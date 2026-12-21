@@ -1,6 +1,6 @@
-# Ink material pack (IW-06A)
+# Ink material pack (IW-06A, integrated in IW-06B)
 
-Reusable, subject-agnostic paper and ink textures for the later art pass. These are assets only: no runtime code references them yet, and integration, UV orientation on real meshes and performance are still to be validated on device.
+Reusable, subject-agnostic paper and ink textures integrated into the Inkweaver runtime in IW-06B (`HomeStage.kt`, `InkWashTextures.kt`, `FreeInkMeshBuilder.kt`, and `InkSpatialScene.kt`).
 
 ## Files
 
@@ -51,4 +51,4 @@ Every pixel is computed by `ink_materials.py` from its seed. No photograph, scan
 
 ## Relation to existing work
 
-`InkWashTextures.kt` on `feat/enter-painting` (IW-04) builds scene-specific sky, mountain, distant-ridge, mist and water bitmaps from gradients, sine bands and a sine-hash grain. `res/drawable/ink_paper_surface.xml` is a flat vector fill. Neither provides a tileable paper surface or a brush-mark material. This pack adds those, replaces no existing scene layer and does not change any current resource. An optional mist wash was not produced: the existing mist band is scene atmosphere, and the gap this task names is paper and mark materials.
+`InkWashTextures.kt` originally built scene-specific sky, mountain, distant-ridge, mist and water bitmaps from gradients, sine bands and a sine-hash grain. As of IW-06B, runtime code loads all three PNG assets directly: `ink_material_xuan.png` tiles the 2D paper sheet (`HomeStage.kt`) and modulates the sky dome (`InkWashTextures.kt`), `ink_material_sumi.png` textures 2D strokes and 3D ink tubes (`FreeInkMeshBuilder.kt`, `InkSpatialScene.kt`) and feeds the trailing wash, and `ink_material_brush_edge.png` drives the feathered stroke-edge ribbons (`REPEAT` on U, `CLAMP_TO_EDGE` on V). The previously unused `res/drawable/ink_paper_surface.xml` was removed. An optional mist wash was not produced: the scene cloud wisp texture covers atmosphere.

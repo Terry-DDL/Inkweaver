@@ -226,7 +226,7 @@ internal class InkWashTextureSet(
         }
 
         /**
-         * Warm Xuan-paper sky dome (1024x512 RGB, seamless along U):
+         * Warm Xuan-paper sky dome (512x256 RGB, seamless along U):
          * - Softly luminous ivory center backlighting the user's strokes.
          * - Deeper warm stone-parchment zenith and base for spatial enclosure.
          * - Real tiled fiber texture extracted from `ink_material_xuan.png`.
@@ -301,10 +301,9 @@ internal class InkWashTextureSet(
         }
 
         /**
-         * Translucent ray-aligned depth echo wash for spatial ink ribbons.
-         * PICO `MeshModel` UV convention:
-         * - Bitmap top (`y = 0`, `v = 1.0f`): smoky sumi charcoal anchoring the stroke spine.
-         * - Bitmap bottom (`y = height - 1`, `v = 0.0f`): strict zero-alpha feathered mist edge.
+         * Symmetrical soft Gaussian ink-wash band (256x128 RGBA) for detached trailing depth ribbons.
+         * Fades smoothly to strict zero alpha along all four edges so lateral views show soft
+         * layered ink with no hard straight edges or clamped borders.
          */
         private fun buildInkEchoWashBitmap(
             width: Int,
@@ -314,48 +313,46 @@ internal class InkWashTextureSet(
             sumiH: Int,
         ): Bitmap {
             val pixels = IntArray(width * height)
-            val spineR = 0x1F.toFloat()
-            val spineG = 0x1D.toFloat()
-            val spineB = 0x1B.toFloat()
-            val midR = 0x58.toFloat()
-            val midG = 0x51.toFloat()
-            val midB = 0x48.toFloat()
-            val mistR = 0xB5.toFloat()
-            val mistG = 0xAA.toFloat()
-            val mistB = 0x98.toFloat()
+            val coreR = 0x2F.toFloat()
+            val coreG = 0x2B.toFloat()
+            val coreB = 0x27.toFloat()
+            val edgeR = 0x6E.toFloat()
+            val edgeG = 0x66.toFloat()
+            val edgeB = 0x5B.toFloat()
 
             for (y in 0 until height) {
-                val v = y.toFloat() / (height - 1).toFloat() // 0 = spine, 1 = trailing mist
-                val fade = (1f - v).coerceIn(0f, 1f)
-                val baseAlpha = fade.let { Math.pow(it.toDouble(), 1.45).toFloat() }
-                // Enforce strict zero-alpha margin on bottom rows so CLAMP_TO_EDGE stays spotless.
-                val bottomClamp = if (y >= height - 6) 0f else smoothstep(1.0f, 0.84f, v)
-
-                val colorT = smoothstep(0.0f, 0.62f, v)
-                val mistT = smoothstep(0.45f, 1.0f, v)
-                val rBase = lerp(lerp(spineR, midR, colorT), mistR, mistT)
-                val gBase = lerp(lerp(spineG, midG, colorT), mistG, mistT)
-                val bBase = lerp(lerp(spineB, midB, colorT), mistB, mistT)
+                val borderY = y < 10 || y >= height - 10
+                val v = y.toFloat() / (height - 1).toFloat()
+                val dv = (v - 0.50f) / 0.34f
+                val vGauss = exp(-dv * dv * 3.8f).toFloat()
+                val vSmooth = smoothstep(0.08f, 0.28f, v) * smoothstep(0.92f, 0.72f, v)
+                val vAlpha = if (borderY) 0f else vGauss * vSmooth
+                val colorT = (abs(v - 0.50f) * 2.0f).coerceIn(0f, 1f)
+                val rBase = lerp(coreR, edgeR, colorT)
+                val gBase = lerp(coreG, edgeG, colorT)
+                val bBase = lerp(coreB, edgeB, colorT)
 
                 for (x in 0 until width) {
-                    val u = x.toFloat() / (width - 1).toFloat()
-                    // Strict zero-alpha side margins to prevent abrupt rectangular ends.
-                    val edgeMask = if (x < 4 || x >= width - 4) {
-                        0f
-                    } else {
-                        smoothstep(0.0f, 0.14f, u) * smoothstep(1.0f, 0.86f, u)
+                    if (borderY || x < 8 || x >= width - 8) {
+                        pixels[y * width + x] = Color.TRANSPARENT
+                        continue
                     }
+                    val u = x.toFloat() / (width - 1).toFloat()
+                    val uSmooth = smoothstep(0.03f, 0.16f, u) * smoothstep(0.97f, 0.84f, u)
 
-                    // Sample real pigment striation from ink_material_sumi.png.
                     val sx = ((u * 2f) * sumiW).toInt() % sumiW
-                    val sy = ((v * 1f) * sumiH).toInt() % sumiH
+                    val sy = (v * sumiH).toInt() % sumiH
                     val sumiLuma = Color.red(sumiPixels[sy * sumiW + sx]) / 255f
                     val pigmentMod = (0.82f + (0.28f - sumiLuma).coerceIn(-0.16f, 0.22f))
-                    val eddy = 0.78f + 0.34f * periodicFbm(u, v, 5, 3, seed = 733)
+                    val eddy = 0.78f + 0.32f * periodicFbm(u, v, 5, 3, seed = 733)
 
-                    val a = (baseAlpha * bottomClamp * edgeMask * pigmentMod * eddy * 235f)
+                    val a = (vAlpha * uSmooth * pigmentMod * eddy * 175f)
                         .toInt()
                         .coerceIn(0, 255)
+                    if (a == 0) {
+                        pixels[y * width + x] = Color.TRANSPARENT
+                        continue
+                    }
                     val r = (rBase * (0.90f + 0.20f * sumiLuma)).toInt().coerceIn(0, 255)
                     val g = (gBase * (0.90f + 0.20f * sumiLuma)).toInt().coerceIn(0, 255)
                     val b = (bBase * (0.90f + 0.20f * sumiLuma)).toInt().coerceIn(0, 255)
@@ -367,8 +364,8 @@ internal class InkWashTextureSet(
         }
 
         /**
-         * Painterly, subject-neutral Chinese ink-wash cloud wisp (512x256 RGBA).
-         * Strict zero-alpha border (>= 10 px on all sides) guarantees zero rectangular seams
+         * Painterly, subject-neutral Chinese ink-wash cloud wisp (256x128 RGBA).
+         * Strict zero-alpha border (>= 8 px on all sides) guarantees zero rectangular seams
          * regardless of viewing angle or mipmap level.
          */
         private fun buildCloudWispBitmap(width: Int, height: Int): Bitmap {

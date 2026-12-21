@@ -25,18 +25,18 @@ import kotlin.math.sqrt
 object FreeInkSpatialMapping {
     val REFERENCE_EYE_WORLD: Vec3 = ContractToWorldTransform.REFERENCE_EYE_WORLD
 
-    const val ARTWORK_CENTER_Y: Float = 1.58f
+    const val ARTWORK_CENTER_Y: Float = 1.62f
     const val ARTWORK_CENTER_Z: Float = -2.25f
-    const val ARTWORK_SCALE: Float = 2.35f
+    const val ARTWORK_SCALE: Float = 1.95f
 
-    const val LAYER_STEP_Z: Float = 0.085f
-    const val MAX_LAYER_HALF_SPAN_Z: Float = 0.32f
-    const val STROKE_BOW_Z: Float = 0.11f
+    const val LAYER_STEP_Z: Float = 0.075f
+    const val MAX_LAYER_HALF_SPAN_Z: Float = 0.26f
+    const val STROKE_BOW_Z: Float = 0.10f
     const val BOW_FULL_LENGTH_THRESHOLD: Float = 0.06f
-    const val ECHO_BACK_OFFSET_Z: Float = -0.34f
+    const val ECHO_BACK_OFFSET_Z: Float = -0.13f
 
-    const val MIN_WORLD_Z: Float = -2.95f
-    const val MAX_WORLD_Z: Float = -1.60f
+    const val MIN_WORLD_Z: Float = -2.80f
+    const val MAX_WORLD_Z: Float = -1.65f
 
     fun nominalPlanePoint(point: PaperPoint): Vec3 = Vec3(
         x = point.x * ARTWORK_SCALE,
@@ -136,8 +136,9 @@ object FreeInkMeshBuilder {
     private const val MAX_WIDTH_RADIUS: Float = 0.0096f
     private const val MIN_DEPTH_RADIUS: Float = 0.0060f
     private const val MAX_DEPTH_RADIUS: Float = 0.0145f
-    private const val DOT_XY_RADIUS: Float = 0.0120f
-    private const val DOT_Z_RADIUS: Float = 0.0150f
+    private const val DOT_XY_RADIUS: Float = 0.022f
+    private const val DOT_Z_RADIUS: Float = 0.024f
+    private const val DOT_EQUATOR_SIDES: Int = 10
 
     private const val SUMI_U_TILE_METERS: Float = 0.16f
     private const val BRUSH_EDGE_TILE_METERS: Float = 0.19f // ~5.2x mean visible ribbon width
@@ -159,7 +160,7 @@ object FreeInkMeshBuilder {
             if (spine.isEmpty()) continue
 
             if (spine.size == 1 || isDegenerateSpine(spine)) {
-                appendDotOctahedron(spine[0], positions, uvs, indices, bounds)
+                appendDotInkBead(spine[0], positions, uvs, indices, bounds)
             } else {
                 appendCalligraphicTube(spine, positions, uvs, indices, bounds)
             }
@@ -295,12 +296,12 @@ object FreeInkMeshBuilder {
     }
 
     /**
-     * Builds double-sided translucent ink-wash depth ribbons extending behind each multi-point
-     * stroke along rays from [FreeInkSpatialMapping.REFERENCE_EYE_WORLD].
+     * Builds detached, view-oriented soft ink-wash ribbons sitting behind each multi-point stroke
+     * along rays from [FreeInkSpatialMapping.REFERENCE_EYE_WORLD].
      *
-     * UV convention matches PICO `MeshModel` + `TextureResource(Bitmap)`:
-     * `v = 1.0f` samples the bitmap top (smoky ink) at the stroke spine,
-     * `v = 0.0f` samples the bitmap bottom (transparent mist) at the trailing edge.
+     * Unlike a front-to-back depth extrusion, no polygon spans between the front stroke and the
+     * trailing wash, preventing ruled straight-edge slabs at corners or curved turning points from
+     * lateral viewpoints while preserving eye-ray alignment and oblique parallax.
      */
     fun buildInkWashEchoMesh(strokes: List<InkStroke>): BuiltMeshData? {
         if (strokes.isEmpty()) return null
@@ -309,6 +310,7 @@ object FreeInkMeshBuilder {
         val uvs = ArrayList<Pair<Float, Float>>()
         val indices = ArrayList<Int>()
         val bounds = BoundsAccumulator()
+        val eye = FreeInkSpatialMapping.REFERENCE_EYE_WORLD
 
         val total = strokes.size
         for (strokeIdx in strokes.indices) {
@@ -317,27 +319,79 @@ object FreeInkMeshBuilder {
             val spine = FreeInkSpatialMapping.mapStrokeTo3DSpine(stroke, strokeIdx, total)
             if (spine.size < 2 || isDegenerateSpine(spine)) continue
 
-            val baseVertex = positions.size
-            val invSpan = 1f / (spine.size - 1).toFloat()
-            for (i in spine.indices) {
-                val u = i.toFloat() * invSpan
-                val depthFactor = 0.28f + 0.72f * sin(PI * u).toFloat().coerceIn(0f, 1f)
-                val front = spine[i]
-                val back = FreeInkSpatialMapping.echoBackPoint(
-                    front,
+            val n = spine.size
+            val arcLens = computeArcLengths(spine)
+            val totalArc = arcLens[n - 1]
+            val backSpine = List(n) { i ->
+                val tNorm = if (totalArc > 1e-6f) arcLens[i] / totalArc else i.toFloat() / (n - 1).toFloat()
+                val depthFactor = 0.60f + 0.40f * sin(PI * tNorm).toFloat().coerceIn(0f, 1f)
+                FreeInkSpatialMapping.echoBackPoint(
+                    spine[i],
                     FreeInkSpatialMapping.ECHO_BACK_OFFSET_Z * depthFactor,
                 )
-
-                positions.add(front)
-                uvs.add(u to 1.0f)
-                bounds.include(front)
-
-                positions.add(back)
-                uvs.add(u to 0.0f)
-                bounds.include(back)
             }
 
-            for (i in 0 until spine.size - 1) {
+            val baseVertex = positions.size
+            var lastTx = 1f
+            var lastTy = 0f
+            var lastTz = 0f
+
+            for (i in 0 until n) {
+                val prev = backSpine[(i - 1).coerceAtLeast(0)]
+                val curr = backSpine[i]
+                val next = backSpine[(i + 1).coerceAtMost(n - 1)]
+
+                var tx = next.x - prev.x
+                var ty = next.y - prev.y
+                var tz = next.z - prev.z
+                val tLen = sqrt(tx * tx + ty * ty + tz * tz)
+                if (tLen > 1e-6f) {
+                    tx /= tLen; ty /= tLen; tz /= tLen
+                    lastTx = tx; lastTy = ty; lastTz = tz
+                } else {
+                    tx = lastTx; ty = lastTy; tz = lastTz
+                }
+
+                var vx = curr.x - eye.x
+                var vy = curr.y - eye.y
+                var vz = curr.z - eye.z
+                val vLen = sqrt(vx * vx + vy * vy + vz * vz)
+                if (vLen > 1e-6f) {
+                    vx /= vLen; vy /= vLen; vz /= vLen
+                } else {
+                    vx = 0f; vy = 0f; vz = -1f
+                }
+
+                // side = normalize(tangent x viewDir) keeps the trailing wash broadside to the viewer.
+                var sx = ty * vz - tz * vy
+                var sy = tz * vx - tx * vz
+                var sz = tx * vy - ty * vx
+                val sLen = sqrt(sx * sx + sy * sy + sz * sz)
+                if (sLen > 1e-6f) {
+                    sx /= sLen; sy /= sLen; sz /= sLen
+                } else {
+                    sx = 1f; sy = 0f; sz = 0f
+                }
+
+                val tNorm = if (totalArc > 1e-6f) arcLens[i] / totalArc else i.toFloat() / (n - 1).toFloat()
+                val taper = strokeProfile(i, backSpine, tNorm)
+                val coreW = MIN_WIDTH_RADIUS + (MAX_WIDTH_RADIUS - MIN_WIDTH_RADIUS) * taper
+                val endFade = sin(PI * tNorm).toFloat().coerceIn(0f, 1f).pow(0.45f)
+                val halfW = (coreW * 2.15f).coerceIn(0.011f, 0.022f) * (0.30f + 0.70f * endFade)
+
+                val p0 = Vec3(curr.x - sx * halfW, curr.y - sy * halfW, curr.z - sz * halfW)
+                val p1 = Vec3(curr.x + sx * halfW, curr.y + sy * halfW, curr.z + sz * halfW)
+
+                positions.add(p0)
+                uvs.add(tNorm to 0.0f)
+                bounds.include(p0)
+
+                positions.add(p1)
+                uvs.add(tNorm to 1.0f)
+                bounds.include(p1)
+            }
+
+            for (i in 0 until n - 1) {
                 val a0 = baseVertex + i * 2
                 val a1 = a0 + 1
                 val b0 = a0 + 2
@@ -403,7 +457,8 @@ object FreeInkMeshBuilder {
         return true
     }
 
-    private fun appendDotOctahedron(
+    /** Rounded 10-sided ink-drop bead so single-point tapped dots read clearly in 3D. */
+    private fun appendDotInkBead(
         center: Vec3,
         positions: MutableList<Vec3>,
         uvs: MutableList<Pair<Float, Float>>,
@@ -411,33 +466,42 @@ object FreeInkMeshBuilder {
         bounds: BoundsAccumulator,
     ) {
         val base = positions.size
-        val rXY = DOT_XY_RADIUS
-        val rZ = DOT_Z_RADIUS
-        val verts = listOf(
-            Vec3(center.x + rXY, center.y, center.z) to (0.80f to 0.50f),
-            Vec3(center.x - rXY, center.y, center.z) to (0.20f to 0.50f),
-            Vec3(center.x, center.y + rXY, center.z) to (0.50f to 0.80f),
-            Vec3(center.x, center.y - rXY, center.z) to (0.50f to 0.20f),
-            Vec3(center.x, center.y, center.z + rZ) to (0.50f to 0.50f),
-            Vec3(center.x, center.y, center.z - rZ) to (0.50f to 0.50f),
-        )
-        for ((v, uv) in verts) {
+        val frontPole = Vec3(center.x, center.y, center.z + DOT_Z_RADIUS)
+        val backPole = Vec3(center.x, center.y, center.z - DOT_Z_RADIUS)
+        positions.add(frontPole)
+        uvs.add(0.50f to 0.50f)
+        bounds.include(frontPole)
+
+        positions.add(backPole)
+        uvs.add(0.50f to 0.50f)
+        bounds.include(backPole)
+
+        val ringStart = base + 2
+        for (k in 0 until DOT_EQUATOR_SIDES) {
+            val theta = 2.0 * PI * k.toDouble() / DOT_EQUATOR_SIDES.toDouble()
+            val c = cos(theta).toFloat()
+            val s = sin(theta).toFloat()
+            val v = Vec3(
+                x = center.x + c * DOT_XY_RADIUS,
+                y = center.y + s * DOT_XY_RADIUS,
+                z = center.z,
+            )
             positions.add(v)
-            uvs.add(uv)
+            uvs.add((0.50f + c * 0.30f) to (0.50f + s * 0.30f))
             bounds.include(v)
         }
-        val tris = intArrayOf(
-            4, 0, 2,
-            4, 2, 1,
-            4, 1, 3,
-            4, 3, 0,
-            5, 2, 0,
-            5, 1, 2,
-            5, 3, 1,
-            5, 0, 3,
-        )
-        for (offset in tris) {
-            indices.add(base + offset)
+
+        val frontIdx = base
+        val backIdx = base + 1
+        for (k in 0 until DOT_EQUATOR_SIDES) {
+            val kNext = (k + 1) % DOT_EQUATOR_SIDES
+            indices.add(frontIdx)
+            indices.add(ringStart + k)
+            indices.add(ringStart + kNext)
+
+            indices.add(backIdx)
+            indices.add(ringStart + kNext)
+            indices.add(ringStart + k)
         }
     }
 

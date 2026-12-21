@@ -29,13 +29,13 @@ private const val SCENE_TAG = "InkSpatialScene"
  * - Warm Xuan-paper sky dome textured with real fiber grain from `ink_material_xuan.png`
  *   plus soft periodic distant ink-wash cloud currents.
  * - Layered subject-neutral spatial atmosphere (far, midground, floor, and peripheral
- *   foreground cloud wisps + a single batched mesh of tiny floating vermilion flecks).
+ *   foreground cloud wisps; no floating flecks that compete with authored dots).
  * - Three-layer user-authored spatial ink artwork driven strictly from [FreeInkEntrySnapshot]:
  *   1. `SpatialInkStrokesEntity` (opaque sumi core tubes using `ink_material_sumi.png`).
  *   2. `SpatialInkBrushRibbonEntity` (transparent feathered dry/wet edges using
  *      `ink_material_brush_edge.png`, U=REPEAT, V=CLAMP_TO_EDGE).
- *   3. `SpatialInkEchoEntity` (transparent ray-aligned smoky depth echo veil).
- * - Smooth unfold/recede transition with gentle atmospheric drift while entered.
+ *   3. `SpatialInkEchoEntity` (detached, view-oriented soft ink-wash trailing ribbons).
+ * - Smooth non-overlapping dissolve transition with gentle atmospheric drift while entered.
  */
 internal class InkSpatialScene {
     val enteredWorldRoot: Entity = Entity().apply {
@@ -179,32 +179,6 @@ internal class InkSpatialScene {
             phase = 5.2f,
         )
 
-        // Single batched opaque mesh of 5 tiny floating vermilion petal flecks for depth cues.
-        val flecksMesh = trackMesh(buildVermilionFlecksMesh())
-        val flecksMat = trackMaterial(
-            UnlitMaterial.create(BlendingMode.OPAQUE).apply {
-                setBaseColor(Color4(0.72f, 0.25f, 0.18f, 1.0f))
-                setCullingMode(MaterialCullingMode.NONE)
-                setApplyToneMapping(false)
-            }
-        )
-        val flecksBasePos = Vector3.ZERO
-        val flecksEntity = ModelEntity(flecksMesh, flecksMat).apply {
-            setName("VermilionFlecksEntity")
-            components[TransformComponent::class.java]?.setPosition(flecksBasePos)
-        }
-        enteredWorldRoot.addChild(flecksEntity)
-        driftingElements.add(
-            DriftingElement(
-                entity = flecksEntity,
-                basePosition = flecksBasePos,
-                amplitudeX = 0.035f,
-                amplitudeY = 0.025f,
-                speed = 0.35f,
-                phaseOffset = 0.9f,
-            )
-        )
-
         // Layer 2: User-authored spatial ink artwork group (3 coordinated material passes).
         val artworkGroup = Entity().apply {
             setName("SpatialArtworkGroup")
@@ -266,7 +240,7 @@ internal class InkSpatialScene {
                 setBaseColorTextureParameter(
                     MaterialTextureParameter(texture = tex.inkEchoWash, sampler = tex.clampUVSampler)
                 )
-                setOpacity(0.84f)
+                setOpacity(0.46f)
                 setCullingMode(MaterialCullingMode.NONE)
                 setDepthWrite(false)
                 setDepthTest(true)
@@ -411,42 +385,49 @@ internal class InkSpatialScene {
         driftPhaseSeconds: Float = 0f,
     ) {
         val t = InkMeshBuilders.smoothstep(0f, 1f, enterProgress)
-        val paperOpacity = 1f - InkMeshBuilders.smoothstep(0f, 0.65f, t)
-        val worldOpacity = InkMeshBuilders.smoothstep(0.06f, 0.88f, t)
 
-        // Paper sheet stays crisp and stationary at t == 0, smoothly dissolves & recedes on entry.
+        // Non-overlapping transition phases prevent AttachmentPanelComponent compositor
+        // punch-through windows over the opaque sky dome on both Enter and Return:
+        // Phase 1 [0.00, 0.40]: paper fades and recedes while entered world stays parked.
+        // Phase 2 [0.42, 0.92]: entered world & artwork unfold with paper already parked.
+        // Phase 3 [0.92, 1.00]: entered Return/Reset bar scales in at full opacity.
+        val paperOpacity = 1f - InkMeshBuilders.smoothstep(0f, 0.40f, t)
+        val worldOpacity = InkMeshBuilders.smoothstep(0.42f, 0.92f, t)
+
         paperEntity?.let { entity ->
             entity.components[OpacityControllerComponent::class.java]?.opacity = paperOpacity
             entity.components[TransformComponent::class.java]?.apply {
-                if (t >= 0.96f) {
+                if (t >= 0.41f) {
                     setPosition(Vector3(0f, -10f, 5f))
                     setScaleVector(Vector3(0.001f))
                 } else {
+                    val pT = (t / 0.40f).coerceIn(0f, 1f)
                     val base = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-                    setPosition(Vector3(base.x, base.y - 0.14f * t, base.z - 0.45f * t))
-                    setEulerAngles(EulerAngles(14f * t, 0f, 0f))
-                    val s = paperBaseScale * (1f + 0.08f * t)
+                    setPosition(Vector3(base.x, base.y - 0.10f * pT, base.z - 0.32f * pT))
+                    setEulerAngles(EulerAngles(10f * pT, 0f, 0f))
+                    val s = paperBaseScale * (1f + 0.05f * pT)
                     setScaleVector(Vector3(s))
                 }
             }
         }
 
-        // Entered Xuan-paper atmosphere unfolds around the stationary viewer.
+        // Entered Xuan-paper atmosphere unfolds around the stationary viewer once paper is parked.
         enteredWorldRoot.components[OpacityControllerComponent::class.java]?.opacity = worldOpacity
         enteredWorldRoot.components[TransformComponent::class.java]?.apply {
-            if (t <= 0.002f) {
+            if (t <= 0.41f) {
                 setScaleVector(Vector3(0.001f))
             } else {
                 setScaleVector(Vector3.ONE)
             }
         }
 
-        // Subtle atmospheric drift on mist wisps & vermilion flecks only while entered.
-        if (t > 0.05f) {
+        // Subtle atmospheric drift on mist wisps only while entered.
+        if (t > 0.42f) {
+            val driftFade = InkMeshBuilders.smoothstep(0.42f, 0.92f, t)
             for (d in driftingElements) {
                 val angle = driftPhaseSeconds * d.speed + d.phaseOffset
-                val ox = sin(angle) * d.amplitudeX * t
-                val oy = cos(angle * 0.7f) * d.amplitudeY * t
+                val ox = sin(angle) * d.amplitudeX * driftFade
+                val oy = cos(angle * 0.7f) * d.amplitudeY * driftFade
                 d.entity.components[TransformComponent::class.java]?.setPosition(
                     Vector3(d.basePosition.x + ox, d.basePosition.y + oy, d.basePosition.z)
                 )
@@ -455,8 +436,9 @@ internal class InkSpatialScene {
 
         // Graceful scale-and-ink bloom for the authored artwork when present.
         if (lastHadContent) {
-            val strokeReveal = InkMeshBuilders.smoothstep(0.10f, 0.78f, t)
-            val veilReveal = InkMeshBuilders.smoothstep(0.22f, 0.95f, t)
+            val strokeReveal = InkMeshBuilders.smoothstep(0.46f, 0.88f, t)
+            val veilReveal = InkMeshBuilders.smoothstep(0.54f, 0.94f, t)
+            val artScaleT = InkMeshBuilders.smoothstep(0.42f, 0.95f, t)
             strokesEntity?.components[OpacityControllerComponent::class.java]?.opacity = strokeReveal
             if (lastHasBrushRibbon) {
                 brushRibbonEntity?.components[OpacityControllerComponent::class.java]?.opacity = veilReveal
@@ -466,7 +448,7 @@ internal class InkSpatialScene {
             }
             artworkGroupEntity?.components[OpacityControllerComponent::class.java]?.opacity = strokeReveal
             artworkGroupEntity?.components[TransformComponent::class.java]?.apply {
-                val scale = 0.90f + 0.10f * t
+                val scale = 0.92f + 0.08f * artScaleT
                 val pivotY = FreeInkSpatialMapping.ARTWORK_CENTER_Y * (1f - scale)
                 val pivotZ = FreeInkSpatialMapping.ARTWORK_CENTER_Z * (1f - scale)
                 setPosition(Vector3(0f, pivotY, pivotZ))
@@ -474,17 +456,20 @@ internal class InkSpatialScene {
             }
         }
 
-        // Quiet Return / Reset control pill visible only inside the entered view.
+        // Return / Reset panel scales in at full opacity after sky dome settles to avoid dark window.
         enteredControlsEntity?.let { ctrl ->
-            val ctrlAlpha = InkMeshBuilders.smoothstep(0.62f, 0.98f, t)
-            ctrl.components[OpacityControllerComponent::class.java]?.opacity = ctrlAlpha
-            ctrl.components[TransformComponent::class.java]?.apply {
-                if (t < 0.55f) {
+            if (t < 0.92f) {
+                ctrl.components[OpacityControllerComponent::class.java]?.opacity = 0f
+                ctrl.components[TransformComponent::class.java]?.apply {
                     setPosition(Vector3(0f, -10f, 5f))
                     setScaleVector(Vector3(0.001f))
-                } else {
-                    setPosition(Vector3(0f, 1.16f, -1.50f))
-                    setScaleVector(Vector3(controlsBaseScale))
+                }
+            } else {
+                val ctrlT = InkMeshBuilders.smoothstep(0.92f, 1.00f, t)
+                ctrl.components[OpacityControllerComponent::class.java]?.opacity = 1f
+                ctrl.components[TransformComponent::class.java]?.apply {
+                    setPosition(Vector3(0f, 1.06f, -1.50f))
+                    setScaleVector(Vector3(controlsBaseScale * (0.86f + 0.14f * ctrlT)))
                 }
             }
         }
@@ -634,46 +619,6 @@ internal class InkSpatialScene {
         val model = MeshModel(positions = positions, triangleIndices = indices, uv0 = uvs)
         val bounds = BoundingBox(center = Vector3.ZERO, halfExtent = Vector3(hw, hh, 0.05f))
         return MeshResource.createWithMeshModel(model = model, bounds = bounds, name = name)
-    }
-
-    /** Five tiny diamond vermilion flecks scattered across outer negative space (10 tris total). */
-    private fun buildVermilionFlecksMesh(): MeshResource {
-        data class FleckSpec(val x: Float, val y: Float, val z: Float, val size: Float, val tilt: Float)
-        val specs = listOf(
-            FleckSpec(-1.46f, 1.92f, -2.55f, 0.015f, 0.45f),
-            FleckSpec(-1.24f, 1.18f, -1.95f, 0.012f, -0.60f),
-            FleckSpec(1.42f, 2.04f, -3.10f, 0.016f, 0.30f),
-            FleckSpec(1.28f, 1.24f, -2.35f, 0.013f, -0.40f),
-            FleckSpec(1.66f, 1.62f, -2.85f, 0.011f, -0.75f),
-        )
-        val positions = ArrayList<Vector3>(specs.size * 4)
-        val uvs = ArrayList<Vector2>(specs.size * 4)
-        val indices = ArrayList<Int>(specs.size * 6)
-        for (spec in specs) {
-            val base = positions.size
-            val c = cos(spec.tilt)
-            val s = sin(spec.tilt)
-            val w = spec.size
-            val h = spec.size * 0.52f
-            fun p(lx: Float, ly: Float, lz: Float) = Vector3(
-                spec.x + lx * c - ly * s,
-                spec.y + lx * s + ly * c,
-                spec.z + lz,
-            )
-            positions.add(p(-w, 0f, 0f))
-            positions.add(p(0f, h, 0.004f))
-            positions.add(p(w, 0f, 0f))
-            positions.add(p(0f, -h, -0.004f))
-            uvs.add(Vector2(0f, 0.5f))
-            uvs.add(Vector2(0.5f, 1f))
-            uvs.add(Vector2(1f, 0.5f))
-            uvs.add(Vector2(0.5f, 0f))
-            indices.add(base); indices.add(base + 1); indices.add(base + 2)
-            indices.add(base); indices.add(base + 2); indices.add(base + 3)
-        }
-        val model = MeshModel(positions = positions, triangleIndices = indices, uv0 = uvs)
-        val bounds = BoundingBox(center = Vector3(0f, 1.6f, -2.6f), halfExtent = Vector3(2.0f, 1.2f, 1.3f))
-        return MeshResource.createWithMeshModel(model = model, bounds = bounds, name = "vermilion_flecks")
     }
 
     /** Full surrounding sphere centered near the reference eye so the viewer sits inside warm Xuan paper. */

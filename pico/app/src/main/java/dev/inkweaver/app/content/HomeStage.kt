@@ -702,19 +702,19 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInkStroke(
             )
         }
         drawCircle(
-            color = InkWashOuter.copy(alpha = 0.12f),
-            radius = 9.0f,
+            color = InkWashOuter.copy(alpha = 0.14f),
+            radius = 10.5f,
             center = center,
         )
         drawCircle(
             brush = sumiBrush,
-            radius = 4.6f,
+            radius = 5.4f,
             center = center,
             alpha = 0.96f,
         )
         drawCircle(
-            color = InkPrimary.copy(alpha = 0.42f),
-            radius = 2.4f,
+            color = InkPrimary.copy(alpha = 0.45f),
+            radius = 2.8f,
             center = center,
         )
         if (highlightSelected) {
