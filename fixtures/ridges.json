@@ -1,0 +1,19 @@
+{
+  "format": "inkweaver.ridges.v1",
+  "units": "metres",
+  "paper_z": 2.0,
+  "paper_width": 1.0,
+  "upper_light": [0.0, 0.3, 0.0],
+  "lower_light": [0.0, -0.3, 0.0],
+  "water_y": 0.0,
+  "reference_points": [
+    {"paper_x": -0.5, "height": 0.0, "thread_xyz": [-0.5, 0.0, 2.0]},
+    {"paper_x": 0.3, "height": 0.3, "thread_xyz": [0.2, 0.1, 1.3333333333333333]},
+    {"paper_x": -0.2, "height": 0.6, "thread_xyz": [-0.1, 0.15, 1.0]}
+  ],
+  "profiles": [
+    {"name": "flat", "heights": [0,0,0,0,0,0,0,0,0], "red_u": null},
+    {"name": "left", "heights": [0,0.22,0.60,0.35,0.12,0.06,0.05,0.02,0], "red_u": 0.375},
+    {"name": "right", "heights": [0,0.10,0.20,0.07,0.04,0.30,0.55,0.20,0], "red_u": 0.375}
+  ]
+}
