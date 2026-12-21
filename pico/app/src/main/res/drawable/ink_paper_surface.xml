@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original warm rice-paper surface VectorDrawable created for Inkweaver IW-02. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="960dp"
+    android:height="620dp"
+    android:viewportWidth="960"
+    android:viewportHeight="620">
+    <!-- Warm Xuan paper base -->
+    <path
+        android:fillColor="#F5EFE3"
+        android:pathData="M20,0 L940,0 Q960,0 960,20 L960,600 Q960,620 940,620 L20,620 Q0,620 0,600 L0,20 Q0,0 20,0 Z" />
+    <!-- Subtle warm tonal wash across lower-right corner -->
+    <path
+        android:fillColor="#0D6E593E"
+        android:pathData="M0,360 Q480,290 960,410 L960,620 L0,620 Z" />
+    <!-- Soft outer paper edge -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#D5C8B3"
+        android:strokeWidth="3"
+        android:pathData="M20,1.5 L940,1.5 Q958.5,1.5 958.5,20 L958.5,600 Q958.5,618.5 940,618.5 L20,618.5 Q1.5,618.5 1.5,600 L1.5,20 Q1.5,1.5 20,1.5 Z" />
+    <!-- Quiet inner frame line -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#246B5B45"
+        android:strokeWidth="1.2"
+        android:pathData="M26,14 L934,14 Q946,14 946,26 L946,594 Q946,606 934,606 L26,606 Q14,606 14,594 L14,26 Q14,14 26,14 Z" />
+</vector>
