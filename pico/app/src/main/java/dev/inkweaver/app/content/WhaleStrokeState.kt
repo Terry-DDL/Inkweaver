@@ -81,6 +81,9 @@ class WhaleStrokeState {
     private val depthBacking = FloatArray(SAMPLE_COUNT) { MIN_DEPTH_METERS }
     private var dragBaselineDepths: FloatArray? = null
     private var dragCenterU: Float = indexToU(DEFAULT_SELECTED_INDEX)
+    private var activeDragDeltaMeters: Float = 0f
+    private var minReachableDeltaMeters: Float = MIN_DEPTH_METERS
+    private var maxReachableDeltaMeters: Float = MAX_DEPTH_METERS
 
     /** Monotonic revision counter to trigger Compose redraws on depth edits. */
     var revision by mutableIntStateOf(0)
@@ -128,28 +131,50 @@ class WhaleStrokeState {
     /** Begins an active drag centered at normalized curve parameter [u] in [0, 1]. */
     fun beginDrag(u: Float) {
         val clampedU = u.coerceIn(0f, 1f)
-        dragCenterU = clampedU
-        selectedU = clampedU
         selectedIndex = uToIndex(clampedU)
-        dragBaselineDepths = depthBacking.copyOf()
+        val snappedU = indexToU(selectedIndex)
+        dragCenterU = snappedU
+        selectedU = snappedU
+        val baseline = depthBacking.copyOf()
+        dragBaselineDepths = baseline
+        val grabbedBaseDepth = baseline[selectedIndex]
+        activeDragDeltaMeters = 0f
+        minReachableDeltaMeters = MIN_DEPTH_METERS - grabbedBaseDepth
+        maxReachableDeltaMeters = MAX_DEPTH_METERS - grabbedBaseDepth
         isDragging = true
         statusNote = "Shaping"
         revision++
     }
 
     /**
-     * Applies a relative depth change [deltaDepthMeters] around the grabbed point using
-     * the local cosine falloff, clamping every sample to [MIN_DEPTH_METERS, MAX_DEPTH_METERS].
+     * Applies an incremental drag step [stepDeltaMeters] while clamping the accumulated
+     * effective delta to the grabbed sample's reachable [MIN_DEPTH_METERS, MAX_DEPTH_METERS]
+     * range. This prevents hidden overshoot/undershoot dead zones when reversing direction.
+     */
+    fun applyDragStep(stepDeltaMeters: Float) {
+        if (dragBaselineDepths == null || !stepDeltaMeters.isFinite()) return
+        activeDragDeltaMeters = (activeDragDeltaMeters + stepDeltaMeters)
+            .coerceIn(minReachableDeltaMeters, maxReachableDeltaMeters)
+        applyEffectiveDragDelta(activeDragDeltaMeters)
+    }
+
+    /**
+     * Applies an absolute relative depth change [deltaDepthMeters] around the grabbed point
+     * using the local cosine falloff, clamped to the grabbed sample's reachable range.
      */
     fun updateDrag(deltaDepthMeters: Float) {
-        val baseline = dragBaselineDepths ?: return
-        if (!deltaDepthMeters.isFinite()) return
-        val clampedDelta = deltaDepthMeters.coerceIn(-MAX_DEPTH_METERS, MAX_DEPTH_METERS)
+        if (dragBaselineDepths == null || !deltaDepthMeters.isFinite()) return
+        activeDragDeltaMeters = deltaDepthMeters
+            .coerceIn(minReachableDeltaMeters, maxReachableDeltaMeters)
+        applyEffectiveDragDelta(activeDragDeltaMeters)
+    }
 
+    private fun applyEffectiveDragDelta(effectiveDeltaMeters: Float) {
+        val baseline = dragBaselineDepths ?: return
         for (i in 0 until SAMPLE_COUNT) {
             val sampleU = indexToU(i)
             val weight = localFalloff(sampleU, dragCenterU)
-            val nextDepth = (baseline[i] + clampedDelta * weight)
+            val nextDepth = (baseline[i] + effectiveDeltaMeters * weight)
                 .coerceIn(MIN_DEPTH_METERS, MAX_DEPTH_METERS)
             depthBacking[i] = nextDepth
         }
@@ -160,6 +185,7 @@ class WhaleStrokeState {
     fun endDrag(cancelled: Boolean = false) {
         if (!isDragging && dragBaselineDepths == null) return
         dragBaselineDepths = null
+        activeDragDeltaMeters = 0f
         isDragging = false
         statusNote = if (cancelled) "Cancelled" else "Held"
         revision++
@@ -168,6 +194,7 @@ class WhaleStrokeState {
     /** Records a missed grab outside the stroke target without trapping input state. */
     fun recordMissedGrab() {
         dragBaselineDepths = null
+        activeDragDeltaMeters = 0f
         isDragging = false
         statusNote = "Missed grab"
         revision++
@@ -176,6 +203,7 @@ class WhaleStrokeState {
     /** Resets all 129 depth samples to 0.0 m and returns the grip to the center. */
     fun reset() {
         dragBaselineDepths = null
+        activeDragDeltaMeters = 0f
         isDragging = false
         for (i in 0 until SAMPLE_COUNT) {
             depthBacking[i] = MIN_DEPTH_METERS

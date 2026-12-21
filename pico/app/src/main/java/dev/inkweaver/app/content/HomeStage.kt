@@ -467,7 +467,6 @@ private suspend fun PointerInputScope.handleStrokePinchDrag(
             ),
         )
 
-        var cumulativeDy = 0f
         var cancelled = false
         try {
             while (true) {
@@ -478,15 +477,18 @@ private suspend fun PointerInputScope.handleStrokePinchDrag(
                     break
                 }
                 if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                    change.consume()
+                    if (change.isConsumed) {
+                        cancelled = true
+                    } else {
+                        change.consume()
+                    }
                     break
                 }
                 val delta = change.positionChange()
                 if (delta != Offset.Zero) {
-                    cumulativeDy += delta.y
-                    val deltaDepthMeters =
-                        (-cumulativeDy / fullRangeDragPx) * WhaleStrokeState.MAX_DEPTH_METERS
-                    strokeState.updateDrag(deltaDepthMeters)
+                    val stepDeltaMeters =
+                        (-delta.y / fullRangeDragPx) * WhaleStrokeState.MAX_DEPTH_METERS
+                    strokeState.applyDragStep(stepDeltaMeters)
                     change.consume()
                 }
             }
