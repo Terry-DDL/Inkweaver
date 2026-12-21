@@ -1,0 +1,80 @@
+# IW-03 independent geometry cases
+
+Frozen, hand-derived geometry cases and an independent checker. They exist to catch a plausible but wrong projection before it reaches the renderer.
+
+## Files
+
+| File | Content |
+| --- | --- |
+| `geometry_cases.json` | Constants, the grid assumption and the valid stroke cases with expected `ink`, `front`, `ridge` and, where observers are named, `observer` values. |
+| `invalid_cases.json` | Invalid stroke inputs, each with `expected: "reject"`, its rule source and its reason. |
+| `check_geometry.py` | Independent checker. Python 3 standard library only. It imports nothing from `tools/` or application code. |
+| `README.md` | This file. |
+
+## Units and constants
+
+All values are in metres. The paper plane is z = D = 2, width 1, x in [-0.5, 0.5], y up. The reference eye is E = (0, 0.3, 0) and the second projection center is L = (0, -0.3, 0). Axial depth d is in [0, 0.4].
+
+For a point (x, y) at depth d, with s = (D - d)/D:
+
+- ink P = (x·s, 0.3 + (y - 0.3)·s, D - d)
+- front = (x, y), where the ray E→P meets z = D
+- ridge = (x, y + 0.6·d/(D - d)), where the ray L→P meets z = D
+- observer: for a test-only observer O = (ox, 0.3, 0), the ray O→P meets z = D at (x - ox·d/(D - d), y, D). The sign matters: for ox > 0 and d > 0 the intersection has a smaller x. At d = 0 it equals (x, y, D) for every observer.
+
+`front` and `ridge` are stored as [x, y] on the paper plane. `observer` entries are stored as [x, y, z].
+
+Tolerance is 1e-9 m absolute per coordinate. A nonfinite computed value fails before the tolerance is applied.
+
+The 129-point grid x_i = -0.5 + i/128, i = 0..128, is a test assumption, because the whale sampler was not read. Case `non_grid_peak` uses x = 0.1234, which is off that grid (0.1234·128 = 15.7952).
+
+## Running
+
+From the repository root:
+
+```
+python3 tests/reference/check_geometry.py
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | All checks passed. |
+| 1 | A check failed: geometry, structural case check, invalid-case classification, self-test, property sweep, legacy check or the required mutation. |
+| 2 | Format error in a case file or fixture. The run stops before any geometry check. |
+
+Options `--valid PATH`, `--invalid PATH` and `--fixture PATH` point the checker at other copies, for example a hand-broken copy outside the repository, to observe exit 2.
+
+## Worked example
+
+Case `worked_example`, point 0: (0.25, 0.5) at d = 0.4, inside the two-point stroke [(0.25, 0.5), (-0.25, 0.1)] with depths [0.4, 0.2].
+
+1. s = (2 - 0.4)/2 = 0.8.
+2. Ink = (0.25·0.8, 0.3 + (0.5 - 0.3)·0.8, 2 - 0.4) = (0.2, 0.46, 1.6).
+3. Ray E→P meets z = 2 at parameter t = 2/1.6 = 1.25. x = 1.25·0.2 = 0.25. y = 0.3 + 1.25·(0.46 - 0.3) = 0.5. z = 1.25·1.6 = 2. Front = (0.25, 0.5).
+4. Ray L→P with the same t: x = 1.25·0.2 = 0.25. y = -0.3 + 1.25·(0.46 + 0.3) = -0.3 + 0.95 = 0.65. z = 2. Ridge = (0.25, 0.65).
+5. Ridge rise = 0.65 - 0.5 = 0.15 = 0.6·0.4/1.6, as the contract states.
+6. Each computed coordinate must be within 1e-9 m absolute of the stored value.
+
+The same point appears in `observer_parallax`. For O = (0.2, 0.3, 0) the intersection is (0.25 - 0.2·0.4/1.6, 0.5, 2) = (0.2, 0.5, 2), 0.05 toward smaller x than for O = (0, 0.3, 0).
+
+## Deliberate error
+
+The checker applies the `mirrored_x` mutation (x replaced by -x) to its own computation only and must see at least one frozen valid case fail. If the mutation is not detected, the checker exits 1. A negative control on an in-memory document with all x = 0 must report "not detected".
+
+## Legacy fixture check
+
+The checker reads `fixtures/ridges.json` read-only and reports it in a separate `legacy` section. Heights h = 0, 0.3 and 0.6 map to axial depths d = h·D/(0.6 + h) = 0, 2/3 and 1. Ink at (`paper_x`, 0) is compared with `thread_xyz` at 1e-9. Depths 2/3 and 1 lie outside the [0, 0.4] stroke limit on purpose. The limit is neither clamped nor relaxed, and these points are not stroke cases.
+
+## Invalid inputs
+
+Nonfinite values are stored as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`, and only inside `points` and `depths` of invalid cases. Any other string there, such as `"nan"`, and any string in a valid case is a format error (exit 2). Bare `NaN`, `Infinity` or `-Infinity` literals and numbers that overflow to infinity, such as `1e999`, are also format errors.
+
+Classification by this checker does not establish Kotlin behavior; verification belongs to IW-01 review.
+
+## Evidence scope
+
+These checks are coordinate evidence only. They cover no emulator, input, rendering, stereo, persistence or performance behavior.
+
+## Freeze statement
+
+The predictions in `geometry_cases.json` and `invalid_cases.json` were derived by hand from the contract in `Inkweaver_Kotlin_Kickoff.md`, `docs/tasks/IW-03.md` and `fixtures/ridges.json`. They were written before any content under `tools/` or any implementation code was read.
