@@ -12,7 +12,11 @@ Order:
 2. Load geometry_cases.json through the checker's strict loader and validator.
 3. For every point of every step of every valid case, compare ink, front and
    ridge from the reference functions in tools/ with the frozen expectations.
-4. Supplementary: observer intersections and the legacy fixture rows.
+4. Supplementary: observer intersections and the legacy fixture rows. Every
+   performed supplementary comparison counts: a mismatch or a reference error
+   fails the run. NOT COMPARED is printed, with a reason, only when the check
+   cannot run because the reference function is unavailable or no valid case
+   defines observers.
 
 Reference functions reused (no other solver is implemented here):
 - tools/verify_whale.py   lift(x, y, depth)          -> ink
@@ -21,10 +25,12 @@ Reference functions reused (no other solver is implemented here):
 - tools/verify_lights.py  project(observer, lift(...)) -> observer (supplementary)
 - tools/verify_lights.py  thread(paper_x, height)    -> legacy (supplementary)
 
-Exit codes: 0 all mandatory comparisons passed; 1 a comparison failed, a
-mandatory comparison was missing or unsupported, the total count was zero, an
-import failed or the comparison self-check failed; otherwise the checker's own
-nonzero code (2 for a format error). This script never writes to any file.
+Exit codes: 0 every performed comparison (mandatory and supplementary) passed;
+1 any mandatory or supplementary comparison failed, a mandatory comparison was
+missing or unsupported, the mandatory total count was zero, the legacy fixture
+was unreadable or empty, an import failed or the comparison self-check failed;
+otherwise the checker's own nonzero code (2 for a format error). This script
+never writes to any file.
 
 Coordinate evidence only: no emulator, input, rendering, stereo, persistence
 or performance behavior is covered.
@@ -62,6 +68,11 @@ verify_lights = _import("verify_lights", TOOLS_DIR / "verify_lights.py")
 verify_whale = _import("verify_whale", TOOLS_DIR / "verify_whale.py")
 check_geometry = _import("check_geometry", REFERENCE_DIR / "check_geometry.py")
 
+# Reference functions as imported, kept for the in-memory self-check so that
+# its known-good baseline does not depend on later attribute changes.
+_IMPORTED_PROJECT = getattr(verify_lights, "project", None)
+_IMPORTED_THREAD = getattr(verify_lights, "thread", None)
+
 
 # ---------------------------------------------------------------------------
 # Shape-only adapters: convert tuples to lists and slice. No geometry here.
@@ -88,9 +99,12 @@ REFERENCE_ERRORS = (ValueError, ArithmeticError, TypeError)
 # Mandatory comparison and counting rule
 # ---------------------------------------------------------------------------
 
+def _field_counts():
+    return {"expected": 0, "compared": 0, "failed": 0, "unsupported": 0}
+
+
 def _new_counts():
-    return {f: {"expected": 0, "compared": 0, "failed": 0, "unsupported": 0}
-            for f in MANDATORY}
+    return {f: _field_counts() for f in MANDATORY}
 
 
 def compare_cases(cases, adapters):
@@ -150,8 +164,156 @@ def verdict(totals):
     return reasons
 
 
+# ---------------------------------------------------------------------------
+# Supplementary comparisons (a failed comparison fails the run)
+# ---------------------------------------------------------------------------
+#
+# Each returns the same counters as a mandatory field plus:
+#   "not_compared": reason string when the check genuinely cannot run
+#                   (reference function unavailable, no observers defined),
+#                   otherwise None;
+#   "errors":       list of reasons the check could not be performed on its
+#                   input (these fail the run, they are not NOT COMPARED).
+# A comparison that raises any exception counts as compared and failed.
+
+def _supplementary_result():
+    result = _field_counts()
+    result["not_compared"] = None
+    result["errors"] = []
+    return result
+
+
+def _quiet(*_args):
+    pass
+
+
+def supplementary_observer(cases, project=None, report=print):
+    result = _supplementary_result()
+    if project is None:
+        project = getattr(verify_lights, "project", None)
+    if not callable(project):
+        result["not_compared"] = "reference function verify_lights.project unavailable"
+        report("  NOT COMPARED: observer: %s" % result["not_compared"])
+        return result
+    for case in cases:
+        observers = case.get("observers") or []
+        if not observers:
+            continue
+        for si, step in enumerate(case["steps"]):
+            for pi, ((x, y), d) in enumerate(zip(step["points"], step["depths"])):
+                for oi, o in enumerate(observers):
+                    result["expected"] += 1
+                    result["compared"] += 1
+                    expected = None
+                    try:
+                        expected = step["expected"][pi]["observer"][oi]
+                        observed = list(project(tuple(o), verify_whale.lift(x, y, d)))
+                        problem = check_geometry.compare_vectors(observed, expected)
+                    except Exception as err:  # any error on an existing point fails
+                        observed, problem = "%s: %s" % (type(err).__name__, err), "reference error"
+                    if problem is not None:
+                        result["failed"] += 1
+                        report("  DISAGREE case=%s step=%d point=%d field=observer[%d] "
+                               "expected=%r observed=%r (%s)"
+                               % (case["id"], si, pi, oi, expected, observed, problem))
+    if result["expected"] == 0:
+        result["not_compared"] = "no valid case defines observers"
+        report("  NOT COMPARED: observer: %s" % result["not_compared"])
+        return result
+    report("  observer: required=%d compared=%d failed=%d"
+           % (result["expected"], result["compared"], result["failed"]))
+    return result
+
+
+def _load_legacy_rows():
+    """Legacy fixture rows; raises FormatError, KeyError or TypeError."""
+    rows = check_geometry.load_json_file(FIXTURE_PATH)["reference_points"]
+    if not isinstance(rows, list):
+        raise TypeError("reference_points is not a list")
+    return rows
+
+
+def supplementary_legacy(rows=None, thread=None, report=print):
+    result = _supplementary_result()
+    if thread is None:
+        thread = getattr(verify_lights, "thread", None)
+    if not callable(thread):
+        result["not_compared"] = "reference function verify_lights.thread unavailable"
+        report("  NOT COMPARED: legacy: %s" % result["not_compared"])
+        return result
+    if rows is None:
+        try:
+            rows = _load_legacy_rows()
+        except (check_geometry.FormatError, KeyError, TypeError) as err:
+            result["errors"].append("legacy fixture unreadable: %s" % (err,))
+            report("  legacy: FAILED, fixture unreadable: %s" % (err,))
+            return result
+    for ri, row in enumerate(rows):
+        result["expected"] += 1
+        result["compared"] += 1
+        expected = None
+        try:
+            expected = row["thread_xyz"]
+            observed = list(thread(row["paper_x"], row["height"]))
+            problem = check_geometry.compare_vectors(observed, expected)
+        except Exception as err:  # any error on an existing row fails
+            observed, problem = "%s: %s" % (type(err).__name__, err), "reference error"
+        if problem is not None:
+            result["failed"] += 1
+            report("  DISAGREE legacy row=%d expected=%r observed=%r (%s)"
+                   % (ri, expected, observed, problem))
+    if result["expected"] == 0:
+        result["errors"].append("legacy fixture has no reference_points")
+        report("  legacy: FAILED, fixture has no reference_points")
+        return result
+    report("  legacy: required=%d compared=%d failed=%d"
+           % (result["expected"], result["compared"], result["failed"]))
+    return result
+
+
+def supplementary_verdict(label, result):
+    """List of reasons a supplementary check fails; empty means pass or NOT COMPARED."""
+    reasons = ["%s: %s" % (label, e) for e in result["errors"]]
+    if result["not_compared"] is not None and result["compared"] == 0 and not reasons:
+        return reasons
+    if result["compared"] != result["expected"]:
+        reasons.append("%s: compared %d of %d required"
+                       % (label, result["compared"], result["expected"]))
+    if result["failed"]:
+        reasons.append("%s: %d of %d failed"
+                       % (label, result["failed"], result["compared"]))
+    return reasons
+
+
+def final_reasons(totals, observer, legacy, guard_ok):
+    """Single verdict path: mandatory, then supplementary, then self-check."""
+    reasons = ["mandatory %s" % r for r in verdict(totals)]
+    reasons += ["supplementary %s" % r for r in supplementary_verdict("observer", observer)]
+    reasons += ["supplementary %s" % r for r in supplementary_verdict("legacy", legacy)]
+    if not guard_ok:
+        reasons.append("comparison self-check failed")
+    return reasons
+
+
+# ---------------------------------------------------------------------------
+# In-memory self-check of the counting rule and the final verdict
+# ---------------------------------------------------------------------------
+
+# Values below are copied from geometry_cases.json (observer_parallax, step 0,
+# point 0) and fixtures/ridges.json (reference_points row 1).
+_SELF_SIDEWAYS = (0.2, 0.3, 0.0)
+_SELF_OBSERVER_CASE = [{"id": "self_check_observer", "observers": [[0.0, 0.3, 0.0], [0.2, 0.3, 0.0]],
+                        "steps": [{"points": [[0.25, 0.5]], "depths": [0.4],
+                                   "expected": [{"observer": [[0.25, 0.5, 2.0], [0.2, 0.5, 2.0]]}]}]}]
+_SELF_LEGACY_ROWS = [{"paper_x": 0.3, "height": 0.3,
+                      "thread_xyz": [0.2, 0.1, 1.3333333333333333]}]
+
+
 def guard_self_check():
-    """In-memory proof that the counting rule rejects empty and unsupported runs."""
+    """In-memory proof that the verdict rejects empty, unsupported and mismatched runs.
+
+    Faults are injected through parameters only; no module attribute is changed.
+    """
     _, empty_totals, _ = compare_cases([], ADAPTERS)
     one_case = [{"id": "self_check", "steps": [{
         "points": [[0.0, 0.3]], "depths": [0.0],
@@ -159,72 +321,38 @@ def guard_self_check():
     }]}]
     _, missing_totals, _ = compare_cases(one_case, {"ink": _ink, "front": _front})
     _, full_totals, _ = compare_cases(one_case, ADAPTERS)
+
+    real_project, real_thread = _IMPORTED_PROJECT, _IMPORTED_THREAD
+
+    def upper_for_sideways(light, point):  # IW03-R1 fault (a)
+        if tuple(float(v) for v in light) == _SELF_SIDEWAYS:
+            return real_project(verify_lights.upper, point)
+        return real_project(light, point)
+
+    def flat_thread(paper_x, _height):  # IW03-R1 fault (b)
+        return [paper_x, 0, 2]
+
+    obs_ok = supplementary_observer(_SELF_OBSERVER_CASE, real_project, _quiet)
+    obs_bad = supplementary_observer(_SELF_OBSERVER_CASE, upper_for_sideways, _quiet)
+    leg_ok = supplementary_legacy(_SELF_LEGACY_ROWS, real_thread, _quiet)
+    leg_bad = supplementary_legacy(_SELF_LEGACY_ROWS, flat_thread, _quiet)
+
     results = [
         ("empty case list fails", bool(verdict(empty_totals))),
         ("missing ridge adapter fails", bool(verdict(missing_totals))),
         ("complete in-memory case passes", not verdict(full_totals)),
+        ("clean in-memory run passes final verdict",
+         not final_reasons(full_totals, obs_ok, leg_ok, True)),
+        ("observer upper-eye substitution fails final verdict",
+         obs_bad["failed"] == 1 and bool(final_reasons(full_totals, obs_bad, leg_ok, True))),
+        ("legacy [paper_x, 0, 2] thread fails final verdict",
+         leg_bad["failed"] == 1 and bool(final_reasons(full_totals, obs_ok, leg_bad, True))),
     ]
     ok = True
     for label, passed in results:
         print("  self-check %s: %s" % (label, "ok" if passed else "FAILED"))
         ok = ok and passed
     return ok
-
-
-# ---------------------------------------------------------------------------
-# Supplementary comparisons (never change the exit code)
-# ---------------------------------------------------------------------------
-
-def supplementary_observer(cases):
-    compared = failed = 0
-    for case in cases:
-        observers = case["observers"]
-        if not observers:
-            continue
-        for si, step in enumerate(case["steps"]):
-            for pi, ((x, y), d) in enumerate(zip(step["points"], step["depths"])):
-                for oi, o in enumerate(observers):
-                    expected = step["expected"][pi]["observer"][oi]
-                    compared += 1
-                    try:
-                        observed = list(verify_lights.project(tuple(o), verify_whale.lift(x, y, d)))
-                        problem = check_geometry.compare_vectors(observed, expected)
-                    except REFERENCE_ERRORS as err:
-                        observed, problem = "%s: %s" % (type(err).__name__, err), "reference error"
-                    if problem is not None:
-                        failed += 1
-                        print("  DISAGREE case=%s step=%d point=%d field=observer[%d] "
-                              "expected=%r observed=%r (%s)"
-                              % (case["id"], si, pi, oi, expected, observed, problem))
-    if compared == 0:
-        print("  NOT COMPARED: no valid case defines observers")
-        return
-    print("  observer: compared=%d failed=%d" % (compared, failed))
-
-
-def supplementary_legacy():
-    try:
-        fixture = check_geometry.load_json_file(FIXTURE_PATH)
-        rows = fixture["reference_points"]
-    except (check_geometry.FormatError, KeyError, TypeError) as err:
-        print("  NOT COMPARED: legacy fixture unreadable: %s" % (err,))
-        return
-    compared = failed = 0
-    for ri, row in enumerate(rows):
-        compared += 1
-        try:
-            observed = list(verify_lights.thread(row["paper_x"], row["height"]))
-            problem = check_geometry.compare_vectors(observed, row["thread_xyz"])
-        except (KeyError,) + REFERENCE_ERRORS as err:
-            observed, problem = "%s: %s" % (type(err).__name__, err), "reference error"
-        if problem is not None:
-            failed += 1
-            print("  DISAGREE legacy row=%d expected=%r observed=%r (%s)"
-                  % (ri, row.get("thread_xyz"), observed, problem))
-    if compared == 0:
-        print("  NOT COMPARED: fixture has no reference_points")
-        return
-    print("  legacy: compared=%d failed=%d" % (compared, failed))
 
 
 # ---------------------------------------------------------------------------
@@ -257,7 +385,7 @@ def main():
         return 2
     cases = doc["cases"]
 
-    print("Counting-rule self-check:")
+    print("Comparison self-check (counting rule and final verdict):")
     guard_ok = guard_self_check()
 
     per_case, totals, disagreements = compare_cases(cases, ADAPTERS)
@@ -281,13 +409,23 @@ def main():
                   % (case_id, si, pi, field, expected, observed, problem))
 
     print()
-    print("== Supplementary (does not change the exit code) ==")
-    supplementary_observer(cases)
-    supplementary_legacy()
+    print("== Supplementary comparison (a failed comparison fails the run) ==")
+    observer = supplementary_observer(cases)
+    legacy = supplementary_legacy()
 
-    reasons = verdict(totals)
-    if not guard_ok:
-        reasons.append("counting-rule self-check failed")
+    reasons = final_reasons(totals, observer, legacy, guard_ok)
+    print()
+    print("Summary:")
+    print("  mandatory: required=%d compared=%d failed=%d unsupported=%d"
+          % (grand["expected"], grand["compared"], grand["failed"], grand["unsupported"]))
+    for label, result in (("observer", observer), ("legacy", legacy)):
+        if result["not_compared"] is not None:
+            print("  supplementary %s: NOT COMPARED: %s" % (label, result["not_compared"]))
+        else:
+            print("  supplementary %s: required=%d compared=%d failed=%d%s"
+                  % (label, result["expected"], result["compared"], result["failed"],
+                     "".join("; %s" % e for e in result["errors"])))
+    print("  self-check: %s" % ("ok" if guard_ok else "FAILED"))
     print()
     print("Note: coordinate evidence only. No emulator, input, rendering, stereo, "
           "persistence or performance behavior is covered.")

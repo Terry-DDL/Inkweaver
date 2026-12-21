@@ -64,7 +64,7 @@ The checker applies the `mirrored_x` mutation (x replaced by -x) to its own comp
 
 ## Legacy fixture check
 
-The checker reads `fixtures/ridges.json` read-only and reports it in a separate `legacy` section. Heights h = 0, 0.3 and 0.6 map to axial depths d = h·D/(0.6 + h) = 0, 2/3 and 1. Ink at (`paper_x`, 0) is compared with `thread_xyz` at 1e-9. Depths 2/3 and 1 lie outside the [0, 0.4] stroke limit on purpose. The limit is neither clamped nor relaxed, and these points are not stroke cases.
+The checker reads `fixtures/ridges.json` read-only and reports it in a separate `legacy` section. Heights h = 0, 0.3 and 0.6 map to axial depths d = h·D/(0.6 + h) = 0, 2/3 and 1. Ink at (`paper_x`, 0) is compared with `thread_xyz` at 1e-9. Depth 0 lies inside the [0, 0.4] stroke domain. Only depths 2/3 and 1 exceed the 0.4 stroke limit, on purpose. This is a separate legacy check: these rows are not stroke cases, and no depth is clamped or the limit relaxed.
 
 ## Invalid inputs
 
@@ -80,13 +80,15 @@ From the repository root:
 python3 tests/reference/compare_reference.py
 ```
 
-The script first runs `check_geometry.py`. If the checker does not exit 0, the script stops and returns the checker's code, so a format error still exits 2. It then compares `ink`, `front` and `ridge` for every point of every step of every valid case against existing reference functions, at 1e-9 m absolute.
+The script first runs `check_geometry.py`. If the checker does not exit 0, the script stops and returns the checker's code, so a format error still exits 2. It then runs an in-memory comparison self-check and compares `ink`, `front` and `ridge` for every point of every step of every valid case against existing reference functions, at 1e-9 m absolute. Last, it runs the supplementary `observer` and legacy comparisons. Every performed supplementary comparison counts: a mismatch or a reference error fails the run.
 
 | Exit code | Meaning |
 | --- | --- |
-| 0 | Every mandatory comparison was made and agreed. |
-| nonzero | A comparison failed, a mandatory comparison could not be made, or zero comparisons were made. |
-| 2 | Format error, propagated from the checker. |
+| 0 | Every mandatory comparison was made and agreed, every performed supplementary comparison (`observer`, legacy) agreed, and the self-check passed. |
+| 1 | A mandatory or supplementary comparison failed, a mandatory comparison was missing or unsupported, zero mandatory comparisons were made, an import failed, the legacy fixture was unreadable or had no rows, or the self-check failed. |
+| checker's code | The checker exited nonzero; its code propagates first (2 for a format error). |
+
+The self-check confirms that an empty case list and a missing `ridge` adapter fail, that a complete case passes, and that two regressions fail the final verdict: substituting the upper eye for the sideways observer during projection, and a legacy `thread` that returns [paper_x, 0, 2].
 
 Reference functions reused, with shape-only adapters (tuple to list, slicing):
 
@@ -98,7 +100,7 @@ Reference functions reused, with shape-only adapters (tuple to list, slicing):
 | `observer` (supplementary) | `tools/verify_lights.py` `project(light, point)` with the observer as origin, applied to `lift(x, y, depth)` |
 | legacy (supplementary) | `tools/verify_lights.py` `thread(x, h)` compared with `thread_xyz` |
 
-No new solver is written. `tools/preflight.py` is not imported. Supplementary checks may print `NOT COMPARED: <reason>`; mandatory checks may not. The script never writes to the JSON files.
+No new solver is written. `tools/preflight.py` is not imported. A supplementary check prints `NOT COMPARED: <reason>` only when it genuinely cannot run: the reference function is unavailable, or no valid case defines observers. NOT COMPARED never masks a mismatch, and mandatory checks may never use it. The script never writes to any file.
 
 The two existing suites run separately from the repository root:
 
@@ -113,4 +115,4 @@ These checks and the comparison are coordinate evidence only. They cover no emul
 
 ## Freeze statement
 
-The predictions in `geometry_cases.json` and `invalid_cases.json` were derived by hand from the contract in `Inkweaver_Kotlin_Kickoff.md`, `docs/tasks/IW-03.md` and `fixtures/ridges.json`. They and `check_geometry.py` were written before any content under `tools/` or any implementation code was read, and were committed in commit 1 `9f1395e7561f4c6277d437fa12b4420653ae00c8`. `compare_reference.py` was written after commit 1, once `tools/` had been inspected.
+The predictions in `geometry_cases.json` and `invalid_cases.json` were derived by hand from the contract in `Inkweaver_Kotlin_Kickoff.md`, `docs/tasks/IW-03.md` and `fixtures/ridges.json`. They and `check_geometry.py` were written before any content under `tools/` or any implementation code was read, and were committed in commit 1 `9f1395e7561f4c6277d437fa12b4420653ae00c8`. Both JSON files and the predictions are unchanged since that commit. In Rework R1 only the legacy note text in `check_geometry.py` was corrected, with no logic change. `compare_reference.py` was written after commit 1, once `tools/` had been inspected, and was corrected in Rework R1.

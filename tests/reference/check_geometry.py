@@ -1387,9 +1387,11 @@ LEGACY_HEIGHTS = (0.0, 0.3, 0.6)
 LEGACY_DEPTHS = (0.0, 2.0 / 3.0, 1.0)
 
 LEGACY_NOTE = (
-    "Legacy depths 0, 2/3 and 1 lie outside the stroke depth domain [0, 0.4]. "
-    "These points are not stroke cases; the 0.4 limit is neither clamped nor "
-    "relaxed, and they are not counted among the valid cases."
+    "Legacy heights 0, 0.3 and 0.6 map to depths 0, 2/3 and 1. Only 2/3 and 1 "
+    "exceed the 0.4 stroke limit; depth 0 lies inside the domain [0, 0.4]. "
+    "The fixture points are a separate legacy check: they are not stroke cases "
+    "and are not counted among the valid cases. The 0.4 limit is neither "
+    "clamped nor relaxed."
 )
 
 
