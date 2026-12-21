@@ -23,16 +23,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.paint
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -42,12 +43,8 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
@@ -56,7 +53,10 @@ import com.pico.spatial.core.ecs.OpacityControllerComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.design.Button
+import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.design.ToggleButton
+import com.pico.spatial.ui.design.ToggleButtonDefaults
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
 import com.pico.spatial.ui.foundation.content.panelSize
@@ -64,44 +64,43 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.R
 import java.util.Locale
-import kotlin.math.hypot
+import kotlin.math.min
 
-private const val TAG = "InkweaverHomeStage"
+private const val TAG = "InkweaverFreeInk"
 
 private val PaperWarmFallback = Color(0xFFF4EDE0)
-private val InkPrimary = Color(0xFF1E1D1B)
+private val InkPrimary = Color(0xFF1C1B19)
+private val InkWashOuter = Color(0xFF2C2824)
 private val InkMuted = Color(0xFF6B6256)
-private val InkSubtle = Color(0xFF9C9182)
-private val GripSealRed = Color(0xFFB83B2A)
+private val PaperStone = Color(0xFFE5DAC7)
+private val PaperStoneText = Color(0xFF3E3830)
+private val QuietEnterBg = Color(0xFF5B5349)
+private val SealVermilion = Color(0xFFB83B2A)
+private val MarginHairline = Color(0x226B5B45)
 
-private const val CONTROLS_PANEL_WIDTH_DP = 460f
+private const val CONTROLS_PANEL_WIDTH_DP = 440f
 private const val CONTROLS_PANEL_HEIGHT_DP = 96f
-private const val CONTROLS_PANEL_WIDTH_M = 0.56f
+private const val CONTROLS_PANEL_WIDTH_M = 0.54f
 
 /**
- * Integrated Inkweaver IW-04 stage:
- * - Connects live editable [WhaleStrokeState] to [StrokeGeometryAdapter.solve] (single result
- *   shared across 3D lifted ink tube, reference-eye depth veil, live ridge preview, and entry).
- * - Unfolds the paper into a layered original Chinese ink-wash mountainscape around a stationary
- *   viewer, preserving the exact edited side and relative peak height.
+ * Inkweaver IW-05 stage ("Free ink — draw anything, enter the work"):
+ * - Cold-starts on blank warm Xuan paper with no forced whale, mountain, or grid.
+ * - Minimal Draw/Edit distinction: Draw creates ordered freehand strokes; Edit drags
+ *   selected stroke geometry directly in the 2D (x, y) paper plane.
+ * - Enter unfolds the complete authored multi-stroke artwork into a restrained 3D
+ *   ink-wash spatial scene driven solely by the canonical [FreeInkState] stroke store.
  */
 @Composable
 fun HomeStage(
-    strokeState: WhaleStrokeState = rememberWhaleStrokeState(),
+    inkState: FreeInkState = rememberFreeInkState(),
 ) {
-    val revision = strokeState.revision
-    // Single coherent StrokeGeometry.shape result per revision.
-    val frameSnapshot = remember(revision) {
-        StrokeGeometryAdapter.solve(strokeState.snapshot(), revision)
-    }
-
     var isEntered by remember { mutableStateOf(false) }
-    var entrySnapshot by remember { mutableStateOf<EntrySnapshot?>(null) }
+    var entrySnapshot by remember { mutableStateOf<FreeInkEntrySnapshot?>(null) }
 
     val enterProgress by animateFloatAsState(
         targetValue = if (isEntered) 1f else 0f,
-        animationSpec = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
-        label = "enterPaintingProgress",
+        animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+        label = "enterFreeInkProgress",
     )
 
     val lengthConverter = LocalPhysicalLengthConverter.current
@@ -117,7 +116,7 @@ fun HomeStage(
     }
     val controlsBaseScale = CONTROLS_PANEL_WIDTH_M / controlsNaturalWidthM
 
-    val scene = remember { InkSpatialScene(sampleCount = WhaleStrokeState.SAMPLE_COUNT) }
+    val scene = remember { InkSpatialScene() }
 
     val paperPanel = attachmentPanelComponent(
         size = panelSize(
@@ -125,14 +124,16 @@ fun HomeStage(
             ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.dp,
         )
     ) {
-        FloatingPaperSheet(
-            strokeState = strokeState,
-            frameSnapshot = frameSnapshot,
+        FloatingFreeInkSheet(
+            inkState = inkState,
             onEnter = {
-                val captured = StrokeGeometryAdapter.captureEntry(frameSnapshot)
+                val captured = inkState.captureEntrySnapshot()
                 entrySnapshot = captured
                 isEntered = true
-                logPeakSummary("Enter landscape", captured.frameSnapshot)
+                Log.i(
+                    TAG,
+                    "Enter spatial artwork: rev=${captured.sourceRevision} strokes=${captured.strokes.size}",
+                )
             },
         )
     }
@@ -143,13 +144,16 @@ fun HomeStage(
         EnteredControlsBar(
             onReturn = {
                 isEntered = false
-                Log.i(TAG, "Returned to preserved paper (rev=${strokeState.revision}, peak=${String.format(Locale.US, "%.2f", strokeState.maxDepthMeters)}m)")
+                Log.i(
+                    TAG,
+                    "Return to paper: rev=${inkState.revision} strokes=${inkState.strokes.size}",
+                )
             },
             onReset = {
-                strokeState.reset()
-                isEntered = false
+                inkState.reset()
                 entrySnapshot = null
-                Log.i(TAG, "Reset from entered view to clean 0.00 m paper")
+                isEntered = false
+                Log.i(TAG, "Reset from entered view to blank paper")
             },
         )
     }
@@ -179,7 +183,7 @@ fun HomeStage(
     SpatialView(
         modifier = Modifier.fillMaxSize(),
         initial = { content, _ ->
-            scene.initialize(frameSnapshot)
+            scene.initialize(entrySnapshot)
             paperEntity.components[TransformComponent::class.java]?.apply {
                 val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
                 setPosition(Vector3(c.x, c.y, c.z))
@@ -191,13 +195,12 @@ fun HomeStage(
             }
             content.addEntity(scene.enteredWorldRoot)
             content.addEntity(paperEntity)
-            content.addEntity(scene.edit3DRoot)
             content.addEntity(enteredControlsEntity)
             Log.i(
                 TAG,
                 String.format(
                     Locale.US,
-                    "Mounted Inkweaver IW-04 stage (paperBaseScale=%.4f, naturalW=%.3fm, center=(%.2f,%.2f,%.3f))",
+                    "Mounted Inkweaver IW-05 stage (paperBaseScale=%.4f, naturalW=%.3fm, center=(%.2f,%.2f,%.3f))",
                     paperBaseScale,
                     paperNaturalWidthM,
                     ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.x,
@@ -207,9 +210,7 @@ fun HomeStage(
             )
         },
         update = { _, _ ->
-            scene.applyEditFrame(frameSnapshot)
-            val heroSource = entrySnapshot?.frameSnapshot ?: frameSnapshot
-            scene.applyHeroFrame(heroSource)
+            scene.applyEnteredArtwork(entrySnapshot)
             scene.applyTransition(
                 enterProgress = enterProgress,
                 paperEntity = paperEntity,
@@ -218,35 +219,6 @@ fun HomeStage(
                 controlsBaseScale = controlsBaseScale,
             )
         },
-    )
-}
-
-private fun logPeakSummary(action: String, snapshot: StrokeFrameSnapshot) {
-    val src = snapshot.paperSnapshot.sourcePoints
-    val ridge = snapshot.frame.ridge
-    var peakIdx = 0
-    var maxAdd = -1.0
-    for (i in src.indices) {
-        val add = ridge[i].y - src[i].y.toDouble()
-        if (add > maxAdd) {
-            maxAdd = add
-            peakIdx = i
-        }
-    }
-    val peakU = WhaleStrokeState.indexToU(peakIdx)
-    Log.i(
-        TAG,
-        String.format(
-            Locale.US,
-            "%s: rev=%d peakIndex=%d u=%.2f maxDepth=%.3fm addedRidge=%.3fm peakRidgeY=%.3fm",
-            action,
-            snapshot.revision,
-            peakIdx,
-            peakU,
-            snapshot.paperSnapshot.depthsMeters[peakIdx],
-            maxAdd,
-            ridge[peakIdx].y,
-        ),
     )
 }
 
@@ -269,21 +241,25 @@ private fun EnteredControlsBar(
         ) {
             Button(
                 onClick = onReturn,
-                modifier = Modifier
-                    .width(220.dp)
-                    .height(60.dp),
+                size = ButtonDefaults.buttonSize(width = 200.dp, height = 58.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = InkPrimary,
+                    contentColor = PaperWarmFallback,
+                ),
             ) {
                 Text(
-                    text = "Return to Paper",
+                    text = "Return",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }
             Button(
                 onClick = onReset,
-                modifier = Modifier
-                    .width(148.dp)
-                    .height(60.dp),
+                size = ButtonDefaults.buttonSize(width = 148.dp, height = 58.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PaperStone,
+                    contentColor = PaperStoneText,
+                ),
             ) {
                 Text(
                     text = "Reset",
@@ -296,37 +272,30 @@ private fun EnteredControlsBar(
 }
 
 @Composable
-private fun FloatingPaperSheet(
-    strokeState: WhaleStrokeState,
-    frameSnapshot: StrokeFrameSnapshot,
+private fun FloatingFreeInkSheet(
+    inkState: FreeInkState,
     onEnter: () -> Unit,
 ) {
-    val revision = strokeState.revision
-    val selectedU = strokeState.selectedU
-    val selectedDepth = strokeState.selectedDepthMeters
-    val peakDepth = strokeState.maxDepthMeters
-    val statusNote = strokeState.statusNote
-
-    var panelRootSize by remember { mutableStateOf(IntSize.Zero) }
-    var canvasBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
+    val mode = inkState.mode
+    val hasStrokes = inkState.strokes.isNotEmpty()
+    val canUndo = inkState.canUndo
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onSizeChanged { panelRootSize = it }
             .clip(RoundedCornerShape(20.dp))
             .background(PaperWarmFallback)
             .paint(
                 painter = painterResource(id = R.drawable.ink_paper_surface),
                 contentScale = ContentScale.FillBounds,
             )
-            .padding(horizontal = 36.dp, vertical = 26.dp),
+            .padding(horizontal = 36.dp, vertical = 24.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Quiet top header with live numeric feedback.
+            // Minimal header: title, concise mode hint, and clear Draw/Edit distinction.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -336,359 +305,505 @@ private fun FloatingPaperSheet(
                     Text(
                         text = "Inkweaver",
                         color = InkPrimary,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = "Pinch and drag the stroke up or down to lift ink and raise the ridge",
-                        color = InkMuted,
-                        fontSize = 18.sp,
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "u %.2f  |  %.2f m",
-                            selectedU,
-                            selectedDepth,
-                        ),
-                        color = if (strokeState.isDragging) GripSealRed else InkPrimary,
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        text = String.format(
-                            Locale.US,
-                            "Peak %.2f m  |  %s",
-                            peakDepth,
-                            statusNote,
-                        ),
+                        text = if (mode == InkToolMode.DRAW) {
+                            "Draw on paper"
+                        } else {
+                            "Drag any stroke to move"
+                        },
                         color = InkMuted,
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                     )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ToggleButton(
+                        checked = mode == InkToolMode.DRAW,
+                        onCheckedChange = {
+                            inkState.setMode(InkToolMode.DRAW)
+                            Log.i(TAG, "Mode switched to DRAW")
+                        },
+                        size = ToggleButtonDefaults.toggleButtonSize(width = 124.dp, height = 52.dp),
+                        colors = ToggleButtonDefaults.toggleButtonColors(
+                            checkedContainerColor = InkPrimary,
+                            checkedContentColor = PaperWarmFallback,
+                            uncheckedContainerColor = PaperStone,
+                            uncheckedContentColor = PaperStoneText,
+                        ),
+                    ) {
+                        Text(
+                            text = "Draw",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    ToggleButton(
+                        checked = mode == InkToolMode.EDIT,
+                        onCheckedChange = {
+                            inkState.setMode(InkToolMode.EDIT)
+                            Log.i(TAG, "Mode switched to EDIT")
+                        },
+                        size = ToggleButtonDefaults.toggleButtonSize(width = 124.dp, height = 52.dp),
+                        colors = ToggleButtonDefaults.toggleButtonColors(
+                            checkedContainerColor = SealVermilion,
+                            checkedContentColor = PaperWarmFallback,
+                            uncheckedContainerColor = PaperStone,
+                            uncheckedContentColor = PaperStoneText,
+                        ),
+                    ) {
+                        Text(
+                            text = "Edit",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
 
-            // Central interactive canvas aligned directly with the 3D ink curve in world space.
-            Box(
+            // Open blank Xuan-paper drawing surface.
+            FreeInkCanvas(
+                inkState = inkState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(vertical = 8.dp),
-            ) {
-                WhaleStrokeCanvas(
-                    strokeState = strokeState,
-                    revision = revision,
-                    frameSnapshot = frameSnapshot,
-                    panelRootSize = panelRootSize,
-                    canvasBoundsInRoot = canvasBoundsInRoot,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onGloballyPositioned { coords ->
-                            canvasBoundsInRoot = coords.boundsInRoot()
-                        },
-                )
-            }
+            )
 
-            // Quiet footer with depth scale cue, Reset, and instant offline Enter button.
+            // Quiet footer: Undo / Reset on the left, Enter on the right (always enabled).
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "129 samples  |  depth 0.00 to 0.40 m",
-                    color = InkSubtle,
-                    fontSize = 16.sp,
-                )
-
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Button(
                         onClick = {
-                            strokeState.reset()
-                            Log.i(TAG, "Reset stroke depths to 0.00 m")
+                            val undone = inkState.undo()
+                            Log.i(
+                                TAG,
+                                "Undo invoked (changed=$undone, strokes=${inkState.strokes.size}, rev=${inkState.revision})",
+                            )
                         },
-                        modifier = Modifier
-                            .width(156.dp)
-                            .height(58.dp),
+                        enabled = canUndo,
+                        size = ButtonDefaults.buttonSize(width = 124.dp, height = 54.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PaperStone,
+                            contentColor = PaperStoneText,
+                        ),
                     ) {
                         Text(
-                            text = "Reset",
-                            fontSize = 20.sp,
+                            text = "Undo",
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Medium,
                         )
                     }
                     Button(
-                        onClick = onEnter,
-                        modifier = Modifier
-                            .width(172.dp)
-                            .height(58.dp),
+                        onClick = {
+                            inkState.reset()
+                            Log.i(TAG, "Reset cleared canvas to blank paper")
+                        },
+                        enabled = hasStrokes,
+                        size = ButtonDefaults.buttonSize(width = 124.dp, height = 54.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PaperStone,
+                            contentColor = PaperStoneText,
+                        ),
                     ) {
                         Text(
-                            text = "Enter",
-                            fontSize = 20.sp,
+                            text = "Reset",
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Medium,
                         )
                     }
                 }
+
+                Button(
+                    onClick = onEnter,
+                    size = ButtonDefaults.buttonSize(width = 168.dp, height = 54.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (hasStrokes) SealVermilion else QuietEnterBg,
+                        contentColor = PaperWarmFallback,
+                    ),
+                ) {
+                    Text(
+                        text = "Enter",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Exact canvas layout metrics mapping contract paper points onto the pixels corresponding to
- * [ContractToWorldTransform.paperToWorld] projected onto the paper panel plane.
+ * Isotropic coordinate mapping between paper metres (`x in [-0.50, 0.50]`, `y in [-0.26, 0.26]`,
+ * +Y up) and Compose Canvas pixels (+Y down).
  */
-private data class SheetMetrics(
+private data class FreeInkCanvasMetrics(
     val canvasWidth: Float,
     val canvasHeight: Float,
-    val panelWidth: Float,
-    val panelHeight: Float,
-    val canvasLeft: Float,
-    val canvasTop: Float,
 ) {
-    fun paperToCanvas(point: PaperPoint): Offset {
-        if (panelWidth <= 1f || panelHeight <= 1f) {
-            // Safe fallback before first layout pass.
-            val pad = canvasWidth * 0.14f
-            val drawW = (canvasWidth - 2f * pad).coerceAtLeast(1f)
-            return Offset(
-                x = pad + (point.x + 0.5f) * drawW,
-                y = canvasHeight * 0.62f - point.y * drawW * 0.8f,
-            )
-        }
-        val worldPt = ContractToWorldTransform.paperToWorld(point)
-        val panelPt = ContractToWorldTransform.projectFromEyeToZ(
-            eyeWorld = ContractToWorldTransform.REFERENCE_EYE_WORLD,
-            pointWorld = worldPt,
-            planeZ = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z,
-        )
-        val (uPanel, vPanel) = ContractToWorldTransform.paperWorldToPanelNormalized(panelPt)
-        val rootX = uPanel * panelWidth
-        val rootY = vPanel * panelHeight
-        return Offset(rootX - canvasLeft, rootY - canvasTop)
-    }
+    private val padX = 18f
+    private val padY = 14f
+    val pxPerMeter: Float = min(
+        (canvasWidth - 2f * padX).coerceAtLeast(1f) / FreeInkState.PAPER_WIDTH,
+        (canvasHeight - 2f * padY).coerceAtLeast(1f) / FreeInkState.PAPER_HEIGHT,
+    )
+    private val centerX = canvasWidth * 0.5f
+    private val centerY = canvasHeight * 0.5f
+
+    fun paperToCanvas(point: PaperPoint): Offset = Offset(
+        x = centerX + point.x * pxPerMeter,
+        y = centerY - point.y * pxPerMeter,
+    )
+
+    fun canvasToPaper(offset: Offset): PaperPoint = PaperPoint(
+        x = (offset.x - centerX) / pxPerMeter,
+        y = (centerY - offset.y) / pxPerMeter,
+    )
+
+    fun paperRectTopLeft(): Offset = paperToCanvas(
+        PaperPoint(FreeInkState.PAPER_MIN_X, FreeInkState.PAPER_MAX_Y)
+    )
+
+    fun paperRectSize(): Size = Size(
+        width = FreeInkState.PAPER_WIDTH * pxPerMeter,
+        height = FreeInkState.PAPER_HEIGHT * pxPerMeter,
+    )
 }
 
 @Composable
-private fun WhaleStrokeCanvas(
-    strokeState: WhaleStrokeState,
-    revision: Int,
-    frameSnapshot: StrokeFrameSnapshot,
-    panelRootSize: IntSize,
-    canvasBoundsInRoot: Rect,
+private fun FreeInkCanvas(
+    inkState: FreeInkState,
     modifier: Modifier = Modifier,
 ) {
+    // Keep pointerInput keyed only on inkState so layout recompositions never cancel an active drag.
+    var latestMetrics by remember { mutableStateOf(FreeInkCanvasMetrics(960f, 480f)) }
+    val currentMetrics by rememberUpdatedState(latestMetrics)
+
     Canvas(
-        modifier = modifier.pointerInput(strokeState, panelRootSize, canvasBoundsInRoot) {
-            val metrics = SheetMetrics(
-                canvasWidth = size.width.toFloat(),
-                canvasHeight = size.height.toFloat(),
-                panelWidth = panelRootSize.width.toFloat(),
-                panelHeight = panelRootSize.height.toFloat(),
-                canvasLeft = canvasBoundsInRoot.left,
-                canvasTop = canvasBoundsInRoot.top,
+        modifier = modifier.pointerInput(inkState) {
+            handleFreeInkPointerInput(
+                inkState = inkState,
+                metricsProvider = { currentMetrics },
             )
-            handleStrokePinchDrag(strokeState, metrics)
         },
     ) {
-        @Suppress("UNUSED_VARIABLE")
-        val rev = revision
-        @Suppress("UNUSED_VARIABLE")
-        val frame = frameSnapshot
+        val metrics = FreeInkCanvasMetrics(size.width, size.height)
+        latestMetrics = metrics
 
-        val metrics = SheetMetrics(
-            canvasWidth = size.width,
-            canvasHeight = size.height,
-            panelWidth = panelRootSize.width.toFloat(),
-            panelHeight = panelRootSize.height.toFloat(),
-            canvasLeft = canvasBoundsInRoot.left,
-            canvasTop = canvasBoundsInRoot.top,
-        )
-        val points = strokeState.sourcePoints
+        // Read Compose state inside draw scope so edits redraw immediately.
+        @Suppress("UNUSED_VARIABLE")
+        val rev = inkState.revision
+        val completedStrokes = inkState.strokes
+        val activeStroke = inkState.activeStroke
+        val mode = inkState.mode
+        val selectedStrokeId = inkState.selectedStrokeId
+        val selectedPointIndex = inkState.selectedPointIndex
+        val isInteracting = inkState.isInteracting
 
-        // 1. Faint horizon guideline aligned with contract y = 0.
-        val leftBase = metrics.paperToCanvas(PaperPoint(-0.52f, 0f))
-        val rightBase = metrics.paperToCanvas(PaperPoint(0.52f, 0f))
-        drawLine(
-            color = InkSubtle.copy(alpha = 0.25f),
-            start = leftBase,
-            end = rightBase,
-            strokeWidth = 1.5f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 10f), 0f),
+        // Delicate paper margin hairline (no grid, no horizon line, no template).
+        drawRoundRect(
+            color = MarginHairline,
+            topLeft = metrics.paperRectTopLeft(),
+            size = metrics.paperRectSize(),
+            cornerRadius = CornerRadius(8f, 8f),
+            style = Stroke(width = 1.5f),
         )
 
-        // 2. Flat reference whale-back curve on the paper plane (NO fake 2D hump!).
-        // At d = 0 the real 3D ink tube rests directly over this trace; pulling forward
-        // reveals physical separation between the 3D ink and this quiet paper trace.
-        val hasLift = strokeState.maxDepthMeters > 0.002f
-        val basePath = buildCurvePath(points) { pt -> metrics.paperToCanvas(pt) }
+        // Render completed strokes in exact authored order.
+        for (stroke in completedStrokes) {
+            val isSelected = mode == InkToolMode.EDIT && stroke.id == selectedStrokeId
+            drawInkStroke(
+                stroke = stroke,
+                metrics = metrics,
+                highlightSelected = isSelected,
+                selectedPointIndex = if (isSelected) selectedPointIndex else null,
+                isDragging = isSelected && isInteracting,
+            )
+        }
+
+        // Render in-progress stroke on top.
+        if (activeStroke != null) {
+            drawInkStroke(
+                stroke = activeStroke,
+                metrics = metrics,
+                highlightSelected = false,
+                selectedPointIndex = null,
+                isDragging = false,
+            )
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInkStroke(
+    stroke: InkStroke,
+    metrics: FreeInkCanvasMetrics,
+    highlightSelected: Boolean,
+    selectedPointIndex: Int?,
+    isDragging: Boolean,
+) {
+    val pts = stroke.points
+    if (pts.isEmpty()) return
+
+    if (pts.size == 1) {
+        val center = metrics.paperToCanvas(pts[0])
+        if (highlightSelected) {
+            drawCircle(
+                color = SealVermilion.copy(alpha = if (isDragging) 0.28f else 0.18f),
+                radius = 18f,
+                center = center,
+            )
+        }
+        drawCircle(
+            color = InkWashOuter.copy(alpha = 0.16f),
+            radius = 9f,
+            center = center,
+        )
+        drawCircle(
+            color = InkPrimary.copy(alpha = 0.94f),
+            radius = 4.8f,
+            center = center,
+        )
+        if (highlightSelected) {
+            drawCircle(
+                color = SealVermilion.copy(alpha = 0.88f),
+                radius = if (isDragging) 14f else 12f,
+                center = center,
+                style = Stroke(width = 2.8f),
+            )
+        }
+        return
+    }
+
+    val path = buildSmoothStrokePath(pts, metrics)
+
+    if (highlightSelected) {
         drawPath(
-            path = basePath,
-            color = InkPrimary.copy(alpha = if (hasLift) 0.26f else 0.42f),
-            style = Stroke(
-                width = if (hasLift) 5f else 7f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
+            path = path,
+            color = SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.16f),
+            style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
+    }
 
-        // 3. Localized vermilion seal anchor at the selected curve position on the paper plane.
-        val selIdx = strokeState.selectedIndex
-        val selPoint = points[selIdx]
-        val selAnchor = metrics.paperToCanvas(selPoint)
+    // Restrained two-pass sumi character: soft outer wash + crisp core stroke.
+    drawPath(
+        path = path,
+        color = InkWashOuter.copy(alpha = 0.14f),
+        style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+    drawPath(
+        path = path,
+        color = InkPrimary.copy(alpha = 0.94f),
+        style = Stroke(width = 6.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
 
-        val outerRadius = if (strokeState.isDragging) 36f else 28f
+    if (highlightSelected && selectedPointIndex != null) {
+        val idx = selectedPointIndex.coerceIn(0, pts.lastIndex)
+        val anchor = metrics.paperToCanvas(pts[idx])
         drawCircle(
-            color = GripSealRed.copy(alpha = if (strokeState.isDragging) 0.22f else 0.12f),
-            radius = outerRadius,
-            center = selAnchor,
+            color = SealVermilion.copy(alpha = if (isDragging) 0.22f else 0.12f),
+            radius = if (isDragging) 24f else 20f,
+            center = anchor,
         )
         drawCircle(
-            color = GripSealRed.copy(alpha = 0.85f),
-            radius = if (strokeState.isDragging) 14f else 11f,
-            center = selAnchor,
-            style = Stroke(width = 3.5f),
+            color = SealVermilion.copy(alpha = 0.88f),
+            radius = if (isDragging) 11f else 9f,
+            center = anchor,
+            style = Stroke(width = 2.8f),
         )
         drawCircle(
             color = PaperWarmFallback,
-            radius = 4.5f,
-            center = selAnchor,
+            radius = 3.5f,
+            center = anchor,
         )
     }
 }
 
-private inline fun buildCurvePath(
+private fun buildSmoothStrokePath(
     points: List<PaperPoint>,
-    mapper: (PaperPoint) -> Offset,
+    metrics: FreeInkCanvasMetrics,
 ): Path {
     val path = Path()
-    points.forEachIndexed { index, point ->
-        val pos = mapper(point)
-        if (index == 0) path.moveTo(pos.x, pos.y) else path.lineTo(pos.x, pos.y)
+    val first = metrics.paperToCanvas(points[0])
+    path.moveTo(first.x, first.y)
+    if (points.size == 2) {
+        val second = metrics.paperToCanvas(points[1])
+        path.lineTo(second.x, second.y)
+        return path
     }
+    for (i in 1 until points.size - 1) {
+        val curr = metrics.paperToCanvas(points[i])
+        val next = metrics.paperToCanvas(points[i + 1])
+        val midX = (curr.x + next.x) * 0.5f
+        val midY = (curr.y + next.y) * 0.5f
+        path.quadraticTo(curr.x, curr.y, midX, midY)
+    }
+    val last = metrics.paperToCanvas(points.last())
+    path.lineTo(last.x, last.y)
     return path
 }
 
-/**
- * Preserved IW-02 pinch-and-drag gesture handler with a generous hit band around the
- * whale-back curve on the paper plane.
- *
- * - Missed grabs outside the hit band never lock or trap subsequent input.
- * - Vertical drag maps linearly to axial depth change (up = pull forward, down = push back),
- *   bounded to [0.0, 0.4] m via [WhaleStrokeState.applyDragStep] (no overshoot dead zones).
- * - Cancelled or interrupted pointers always release cleanly via try/finally.
- */
-private suspend fun PointerInputScope.handleStrokePinchDrag(
-    strokeState: WhaleStrokeState,
-    metrics: SheetMetrics,
+private suspend fun PointerInputScope.handleFreeInkPointerInput(
+    inkState: FreeInkState,
+    metricsProvider: () -> FreeInkCanvasMetrics,
 ) {
-    val hitRadiusPx = 76.dp.toPx()
-    val fullRangeDragPx = 220.dp.toPx()
+    val editHitRadiusPx = 56.dp.toPx()
 
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val hitIndex = findNearestStrokeIndex(
-            pointer = down.position,
-            strokeState = strokeState,
-            metrics = metrics,
-            maxDistancePx = hitRadiusPx,
-        )
+        val metrics = metricsProvider()
+        val gestureMode = inkState.mode
+        val downPaper = metrics.canvasToPaper(down.position)
 
-        if (hitIndex == null) {
-            strokeState.recordMissedGrab()
-            Log.i(TAG, "Missed grab at (${down.position.x.toInt()}, ${down.position.y.toInt()})")
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Main)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (change.changedToUpIgnoreConsumed() || !change.pressed) break
-            }
-            return@awaitEachGesture
-        }
+        if (gestureMode == InkToolMode.DRAW) {
+            down.consume()
+            val started = inkState.beginStroke(downPaper)
+            if (!started) return@awaitEachGesture
 
-        val grabbedU = WhaleStrokeState.indexToU(hitIndex)
-        strokeState.beginDrag(grabbedU)
-        Log.i(
-            TAG,
-            String.format(
-                Locale.US,
-                "Grabbed stroke at u=%.2f (index=%d) depth=%.2fm",
-                grabbedU,
-                hitIndex,
-                strokeState.selectedDepthMeters,
-            ),
-        )
-
-        var cancelled = false
-        try {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Main)
-                val change = event.changes.firstOrNull { it.id == down.id }
-                if (change == null) {
-                    cancelled = true
-                    break
-                }
-                if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                    if (change.isConsumed) {
+            var cancelled = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null) {
                         cancelled = true
-                    } else {
-                        change.consume()
+                        break
                     }
-                    break
-                }
-                val delta = change.positionChange()
-                if (delta != Offset.Zero) {
-                    val stepDeltaMeters =
-                        (-delta.y / fullRangeDragPx) * WhaleStrokeState.MAX_DEPTH_METERS
-                    strokeState.applyDragStep(stepDeltaMeters)
+                    if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                        val upPaper = metricsProvider().canvasToPaper(change.position)
+                        inkState.appendStrokePoint(upPaper)
+                        if (change.isConsumed) {
+                            cancelled = true
+                        } else {
+                            change.consume()
+                        }
+                        break
+                    }
+                    val currPaper = metricsProvider().canvasToPaper(change.position)
+                    inkState.appendStrokePoint(currPaper)
                     change.consume()
                 }
+            } catch (t: Throwable) {
+                cancelled = true
+                throw t
+            } finally {
+                val committed = inkState.endStroke(cancelled = cancelled)
+                if (committed != null) {
+                    val minX = committed.points.minOf { it.x }
+                    val maxX = committed.points.maxOf { it.x }
+                    val minY = committed.points.minOf { it.y }
+                    val maxY = committed.points.maxOf { it.y }
+                    Log.i(
+                        TAG,
+                        String.format(
+                            Locale.US,
+                            "Stroke #%d committed (pts=%d, cancelled=%s, x=[%.3f,%.3f], y=[%.3f,%.3f], total=%d)",
+                            committed.id,
+                            committed.points.size,
+                            cancelled,
+                            minX,
+                            maxX,
+                            minY,
+                            maxY,
+                            inkState.strokes.size,
+                        ),
+                    )
+                } else {
+                    Log.i(TAG, "Stroke discarded (cancelled=$cancelled)")
+                }
             }
-        } catch (t: Throwable) {
-            cancelled = true
-            throw t
-        } finally {
-            strokeState.endDrag(cancelled = cancelled)
-            Log.i(
-                TAG,
-                String.format(
-                    Locale.US,
-                    "Ended drag (cancelled=%s) at u=%.2f depth=%.2fm peak=%.2fm",
-                    cancelled,
-                    strokeState.selectedU,
-                    strokeState.selectedDepthMeters,
-                    strokeState.maxDepthMeters,
-                ),
-            )
-        }
-    }
-}
+        } else {
+            val hitRadiusPaper = editHitRadiusPx / metrics.pxPerMeter
+            val hit = inkState.findNearestStrokeHit(downPaper, hitRadiusPaper)
+            if (hit == null) {
+                inkState.recordMissedHit()
+                Log.i(
+                    TAG,
+                    String.format(
+                        Locale.US,
+                        "Edit missed hit at paper (%.3f, %.3f)",
+                        downPaper.x,
+                        downPaper.y,
+                    ),
+                )
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.changedToUpIgnoreConsumed() || !change.pressed) break
+                }
+                return@awaitEachGesture
+            }
 
-private fun findNearestStrokeIndex(
-    pointer: Offset,
-    strokeState: WhaleStrokeState,
-    metrics: SheetMetrics,
-    maxDistancePx: Float,
-): Int? {
-    var bestIndex = -1
-    var bestDist = Float.MAX_VALUE
-    val points = strokeState.sourcePoints
-    for (i in points.indices) {
-        val pos = metrics.paperToCanvas(points[i])
-        val dist = hypot(pointer.x - pos.x, pointer.y - pos.y)
-        if (dist < bestDist) {
-            bestDist = dist
-            bestIndex = i
+            down.consume()
+            if (!inkState.beginEdit(hit.strokeId, hit.pointIndex)) return@awaitEachGesture
+            val startStroke = inkState.strokes.firstOrNull { it.id == hit.strokeId }
+            val startPt = startStroke?.points?.getOrNull(hit.pointIndex)
+            var totalDx = 0f
+            var totalDy = 0f
+            var cancelled = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null) {
+                        cancelled = true
+                        break
+                    }
+                    if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                        if (change.isConsumed) {
+                            cancelled = true
+                        } else {
+                            change.consume()
+                        }
+                        break
+                    }
+                    val deltaPx = change.positionChange()
+                    if (deltaPx != Offset.Zero) {
+                        val ppm = metricsProvider().pxPerMeter
+                        val dxPaper = deltaPx.x / ppm
+                        // Screen Y increases downward; paper Y increases upward.
+                        val dyPaper = -deltaPx.y / ppm
+                        totalDx += dxPaper
+                        totalDy += dyPaper
+                        inkState.applyEditStep(dxPaper, dyPaper)
+                        change.consume()
+                    }
+                }
+            } catch (t: Throwable) {
+                cancelled = true
+                throw t
+            } finally {
+                inkState.endEdit(cancelled = cancelled)
+                val endStroke = inkState.strokes.firstOrNull { it.id == hit.strokeId }
+                val endPt = endStroke?.points?.getOrNull(hit.pointIndex)
+                Log.i(
+                    TAG,
+                    String.format(
+                        Locale.US,
+                        "Edit stroke #%d idx=%d (cancelled=%s, dragDelta=(%.3f,%.3f), start=(%.3f,%.3f), end=(%.3f,%.3f))",
+                        hit.strokeId,
+                        hit.pointIndex,
+                        cancelled,
+                        totalDx,
+                        totalDy,
+                        startPt?.x ?: Float.NaN,
+                        startPt?.y ?: Float.NaN,
+                        endPt?.x ?: Float.NaN,
+                        endPt?.y ?: Float.NaN,
+                    ),
+                )
+            }
         }
     }
-    return if (bestIndex >= 0 && bestDist <= maxDistancePx) bestIndex else null
 }

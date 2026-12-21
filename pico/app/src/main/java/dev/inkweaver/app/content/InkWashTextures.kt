@@ -14,35 +14,25 @@ import kotlin.math.sin
  *
  * Palette:
  * - Warm Xuan rice paper: #F4EDE0 / #EBE2D0
- * - Deep sumi charcoal ink: #18191B
- * - Mid slate wash: #4D5356
- * - Pale distant mist: #ACA69A -> #F2ECE0
+ * - Deep sumi charcoal ink: #161719
+ * - Smoky wash echo: #232528 -> transparent warm parchment
  */
 internal class InkWashTextureSet(
     val xuanSky: TextureResource,
-    val heroInkWash: TextureResource,
-    val previewInkWash: TextureResource,
-    val distantMountainWash: TextureResource,
     val mistBand: TextureResource,
-    val waterWash: TextureResource,
+    val inkEchoWash: TextureResource,
 ) {
     fun close() {
         xuanSky.close()
-        heroInkWash.close()
-        previewInkWash.close()
-        distantMountainWash.close()
         mistBand.close()
-        waterWash.close()
+        inkEchoWash.close()
     }
 
     companion object {
         fun create(): InkWashTextureSet = InkWashTextureSet(
             xuanSky = bitmapToTexture(buildXuanSkyBitmap(512, 256)),
-            heroInkWash = bitmapToTexture(buildMountainWashBitmap(256, 256, isHero = true)),
-            previewInkWash = bitmapToTexture(buildMountainWashBitmap(256, 128, isHero = false)),
-            distantMountainWash = bitmapToTexture(buildDistantMountainBitmap(256, 128)),
             mistBand = bitmapToTexture(buildMistBandBitmap(256, 128)),
-            waterWash = bitmapToTexture(buildWaterWashBitmap(256, 256)),
+            inkEchoWash = bitmapToTexture(buildInkEchoWashBitmap(256, 128)),
         )
 
         private fun bitmapToTexture(bitmap: Bitmap): TextureResource {
@@ -76,12 +66,10 @@ internal class InkWashTextureSet(
 
             for (y in 0 until height) {
                 val v = y.toFloat() / (height - 1).toFloat()
-                // Smooth warm gradient brightest around the horizon.
                 val horizonFactor = (1f - kotlin.math.abs(v - 0.52f) * 1.9f).coerceIn(0f, 1f)
                 val base = lerpColor(zenithColor, horizonColor, horizonFactor)
                 for (x in 0 until width) {
                     val u = x.toFloat() / width.toFloat()
-                    // Gentle horizontal paper-wash cloud bands.
                     val wash = (
                         sin(u * PI.toFloat() * 4f + v * 3f) * 0.35f +
                             cos(u * PI.toFloat() * 6f - v * 5f) * 0.25f +
@@ -90,58 +78,6 @@ internal class InkWashTextureSet(
                     val grain = (hashNoise(x, y) - 0.5f) * 0.025f
                     val color = lerpColor(base, inkCloudTint, wash * 0.14f + (grain.coerceAtLeast(0f)))
                     pixels[y * width + x] = color
-                }
-            }
-            return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-        }
-
-        /**
-         * Vertical sumi-ink mountain wash (fully opaque for clean depth sorting & crisp contrast):
-         * - v = 0 (ridge crest): deep charcoal ink
-         * - v = 1 (base skirt): warm smoky ink fading into Xuan paper mist tone
-         */
-        private fun buildMountainWashBitmap(width: Int, height: Int, isHero: Boolean): Bitmap {
-            val pixels = IntArray(width * height)
-            val crestInk = if (isHero) Color.rgb(0x14, 0x16, 0x19) else Color.rgb(0x1A, 0x1D, 0x21)
-            val midWash = if (isHero) Color.rgb(0x36, 0x3C, 0x41) else Color.rgb(0x3B, 0x41, 0x46)
-            val lowerWash = if (isHero) Color.rgb(0x8D, 0x87, 0x7C) else Color.rgb(0x7B, 0x75, 0x6B)
-            val baseMist = if (isHero) Color.rgb(0xEC, 0xE5, 0xD6) else Color.rgb(0xC8, 0xC0, 0xB0)
-
-            for (y in 0 until height) {
-                val v = y.toFloat() / (height - 1).toFloat()
-                for (x in 0 until width) {
-                    val u = x.toFloat() / width.toFloat()
-                    // Subtle vertical brush-wash streaks mimicking wet sumi bleeding downward.
-                    val streak = (
-                        sin(u * PI.toFloat() * 14f) * 0.045f +
-                            sin(u * PI.toFloat() * 31f + 1.3f) * 0.025f +
-                            (hashNoise(x / 2, y / 4) - 0.5f) * 0.03f
-                        )
-                    val vn = (v + streak * (0.20f + v * 0.80f)).coerceIn(0f, 1f)
-                    val color = when {
-                        vn < 0.30f -> lerpColor(crestInk, midWash, vn / 0.30f)
-                        vn < 0.72f -> lerpColor(midWash, lowerWash, (vn - 0.30f) / 0.42f)
-                        else -> lerpColor(lowerWash, baseMist, (vn - 0.72f) / 0.28f)
-                    }
-                    pixels[y * width + x] = color
-                }
-            }
-            return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-        }
-
-        /** Subtle low-contrast distant mountain range so it never competes with the hero peak. */
-        private fun buildDistantMountainBitmap(width: Int, height: Int): Bitmap {
-            val pixels = IntArray(width * height)
-            val distantCrest = Color.argb(165, 0xA7, 0xA1, 0x95)
-            val distantBase = Color.argb(30, 0xF0, 0xE9, 0xDC)
-            for (y in 0 until height) {
-                val v = y.toFloat() / (height - 1).toFloat()
-                val base = lerpColor(distantCrest, distantBase, v * v.coerceAtLeast(0f).let { kotlin.math.sqrt(it) })
-                for (x in 0 until width) {
-                    val u = x.toFloat() / width.toFloat()
-                    val edgeFade = sin(PI * u).toFloat().coerceIn(0f, 1f)
-                    val alpha = (Color.alpha(base) * (0.35f + 0.65f * edgeFade)).toInt().coerceIn(0, 255)
-                    pixels[y * width + x] = Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base))
                 }
             }
             return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
@@ -165,18 +101,35 @@ internal class InkWashTextureSet(
             return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
         }
 
-        /** Tranquil warm parchment water plane fading gently into mist toward the horizon. */
-        private fun buildWaterWashBitmap(width: Int, height: Int): Bitmap {
+        /**
+         * Smoky sumi depth-echo texture for spatial ink ribbons.
+         * In PICO `MeshModel` UV convention:
+         * - Bitmap top (`y = 0`, `v = 1.0f`): deep smoky charcoal `#232528` anchoring the ink spine.
+         * - Bitmap bottom (`y = height - 1`, `v = 0.0f`): transparent warm parchment trailing into mist.
+         */
+        private fun buildInkEchoWashBitmap(width: Int, height: Int): Bitmap {
             val pixels = IntArray(width * height)
-            val nearWater = Color.rgb(0xDC, 0xD4, 0xC4)
-            val farMist = Color.rgb(0xF3, 0xED, 0xDF)
+            val spineR = 0x23
+            val spineG = 0x25
+            val spineB = 0x28
+            val mistR = 0xD8
+            val mistG = 0xCE
+            val mistB = 0xBD
+
             for (y in 0 until height) {
-                val v = y.toFloat() / (height - 1).toFloat()
-                val base = lerpColor(farMist, nearWater, v)
+                val v = y.toFloat() / (height - 1).toFloat() // 0 = top (spine), 1 = bottom (trailing mist)
+                val fade = (1f - v)
+                val alphaCurve = fade * fade * (0.85f + 0.15f * fade)
+                val r = lerp(spineR.toFloat(), mistR.toFloat(), v).toInt().coerceIn(0, 255)
+                val g = lerp(spineG.toFloat(), mistG.toFloat(), v).toInt().coerceIn(0, 255)
+                val b = lerp(spineB.toFloat(), mistB.toFloat(), v).toInt().coerceIn(0, 255)
                 for (x in 0 until width) {
-                    val ripple = sin(y * 0.19f + sin(x * 0.04f) * 2f) * 0.04f
-                    val col = lerpColor(base, Color.rgb(0xCE, 0xC5, 0xB4), ripple.coerceAtLeast(0f))
-                    pixels[y * width + x] = col
+                    val u = x.toFloat() / (width - 1).toFloat()
+                    val endFade = 0.35f + 0.65f * sin(PI * u).toFloat().coerceIn(0f, 1f)
+                    val fiber = 0.88f + 0.12f * sin(u * PI.toFloat() * 11f + v * 3f) +
+                        (hashNoise(x / 2, y / 2) - 0.5f) * 0.06f
+                    val a = (alphaCurve * endFade * fiber * 195f).toInt().coerceIn(0, 255)
+                    pixels[y * width + x] = Color.argb(a, r, g, b)
                 }
             }
             return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
