@@ -9,6 +9,7 @@ Frozen, hand-derived geometry cases and an independent checker. They exist to ca
 | `geometry_cases.json` | Constants, the grid assumption and the valid stroke cases with expected `ink`, `front`, `ridge` and, where observers are named, `observer` values. |
 | `invalid_cases.json` | Invalid stroke inputs, each with `expected: "reject"`, its rule source and its reason. |
 | `check_geometry.py` | Independent checker. Python 3 standard library only. It imports nothing from `tools/` or application code. |
+| `compare_reference.py` | Post-freeze comparison of the frozen cases with the existing reference functions under `tools/`. Written after commit 1. |
 | `README.md` | This file. |
 
 ## Units and constants
@@ -71,10 +72,45 @@ Nonfinite values are stored as the strings `"NaN"`, `"Infinity"` and `"-Infinity
 
 Classification by this checker does not establish Kotlin behavior; verification belongs to IW-01 review.
 
+## Comparison with existing reference functions
+
+From the repository root:
+
+```
+python3 tests/reference/compare_reference.py
+```
+
+The script first runs `check_geometry.py`. If the checker does not exit 0, the script stops and returns the checker's code, so a format error still exits 2. It then compares `ink`, `front` and `ridge` for every point of every step of every valid case against existing reference functions, at 1e-9 m absolute.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every mandatory comparison was made and agreed. |
+| nonzero | A comparison failed, a mandatory comparison could not be made, or zero comparisons were made. |
+| 2 | Format error, propagated from the checker. |
+
+Reference functions reused, with shape-only adapters (tuple to list, slicing):
+
+| Field | Function |
+| --- | --- |
+| `ink` | `tools/verify_whale.py` `lift(x, y, depth)` |
+| `front` | `tools/verify_lights.py` `project(light, point)` with `light = upper`, applied to `lift(x, y, depth)` |
+| `ridge` | `tools/verify_whale.py` `linked_ridge(x, y, depth)` |
+| `observer` (supplementary) | `tools/verify_lights.py` `project(light, point)` with the observer as origin, applied to `lift(x, y, depth)` |
+| legacy (supplementary) | `tools/verify_lights.py` `thread(x, h)` compared with `thread_xyz` |
+
+No new solver is written. `tools/preflight.py` is not imported. Supplementary checks may print `NOT COMPARED: <reason>`; mandatory checks may not. The script never writes to the JSON files.
+
+The two existing suites run separately from the repository root:
+
+```
+python3 tools/verify_lights.py
+python3 tools/verify_whale.py
+```
+
 ## Evidence scope
 
-These checks are coordinate evidence only. They cover no emulator, input, rendering, stereo, persistence or performance behavior.
+These checks and the comparison are coordinate evidence only. They cover no emulator, input, rendering, stereo, persistence or performance behavior.
 
 ## Freeze statement
 
-The predictions in `geometry_cases.json` and `invalid_cases.json` were derived by hand from the contract in `Inkweaver_Kotlin_Kickoff.md`, `docs/tasks/IW-03.md` and `fixtures/ridges.json`. They were written before any content under `tools/` or any implementation code was read.
+The predictions in `geometry_cases.json` and `invalid_cases.json` were derived by hand from the contract in `Inkweaver_Kotlin_Kickoff.md`, `docs/tasks/IW-03.md` and `fixtures/ridges.json`. They and `check_geometry.py` were written before any content under `tools/` or any implementation code was read, and were committed in commit 1 `9f1395e7561f4c6277d437fa12b4420653ae00c8`. `compare_reference.py` was written after commit 1, once `tools/` had been inspected.
