@@ -264,4 +264,108 @@ class FreeInkStateTest {
             assertTrue(raisedSpine[i].y > baseSpine[i].y + 0.25f)
         }
     }
+
+    @Test
+    fun longContinuousZigzagBeyondOldCapRetainsSuffixUndoAndSpatialEntry() {
+        val state = FreeInkState()
+        val start = PaperPoint(-0.45f, -0.20f)
+        assertTrue(state.beginStroke(start))
+
+        // 10 full back-and-forth horizontal sweeps (raw subdivided sample count > 450 > 256).
+        for (sweep in 0 until 10) {
+            val y = -0.20f + sweep * 0.036f
+            val targetX = if (sweep % 2 == 0) 0.45f else -0.45f
+            state.appendStrokePoint(PaperPoint(targetX, y))
+        }
+        // Distinctive finishing segment well past the old 256-sample cap.
+        val suffixCorner = PaperPoint(-0.45f, 0.22f)
+        val suffixEnd = PaperPoint(0.42f, 0.24f)
+        state.appendStrokePoint(suffixCorner)
+        state.appendStrokePoint(suffixEnd)
+
+        val committed = state.endStroke()
+        assertNotNull(committed)
+        assertEquals(1, state.strokes.size)
+        assertTrue(
+            "Expected bounded stroke <= ${FreeInkState.MAX_POINTS_PER_STROKE}, got ${committed!!.points.size}",
+            committed.points.size in 2..FreeInkState.MAX_POINTS_PER_STROKE,
+        )
+
+        // Exact start, extrema on both sides, and exact finishing suffix must survive.
+        assertEquals(start.x, committed.points.first().x, 1e-6f)
+        assertEquals(start.y, committed.points.first().y, 1e-6f)
+        assertEquals(suffixEnd.x, committed.points.last().x, 1e-6f)
+        assertEquals(suffixEnd.y, committed.points.last().y, 1e-6f)
+        assertTrue(committed.points.any { it.x <= -0.44f && it.y >= 0.20f })
+        assertTrue(committed.points.any { it.x >= 0.44f && it.y < 0.0f })
+
+        // Entered 3D spatial artwork preserves the finishing suffix endpoint under front projection.
+        val entry = state.captureEntrySnapshot()
+        val mesh = FreeInkMeshBuilder.buildInkStrokesMesh(entry.strokes)
+        assertNotNull(mesh)
+        assertTrue(mesh!!.positions.all { it.x.isFinite() && it.y.isFinite() && it.z.isFinite() })
+        val spine = FreeInkSpatialMapping.mapStrokeTo3DSpine(entry.strokes[0], 0, 1)
+        val expectedSuffix = FreeInkSpatialMapping.nominalPlanePoint(suffixEnd)
+        val projSuffix = ContractToWorldTransform.projectFromEyeToZ(
+            FreeInkSpatialMapping.REFERENCE_EYE_WORLD,
+            spine.last(),
+            FreeInkSpatialMapping.ARTWORK_CENTER_Z,
+        )
+        assertEquals(expectedSuffix.x, projSuffix.x, 1e-4f)
+        assertEquals(expectedSuffix.y, projSuffix.y, 1e-4f)
+
+        // One logical Undo removes the entire long zigzag stroke back to blank paper.
+        assertTrue(state.undo())
+        assertTrue(state.strokes.isEmpty())
+        assertFalse(state.canUndo)
+    }
+
+    @Test
+    fun exactReverseEditDoesNotRecordNoopUndoWhileNonzeroEditDoes() {
+        val state = FreeInkState()
+
+        // Exact PM reproducer: dot at (0,0), +0.125 Y, -0.125 Y, release, Undo removes dot.
+        assertTrue(state.beginStroke(PaperPoint(0.0f, 0.0f)))
+        val dot = state.endStroke()!!
+        state.setMode(InkToolMode.EDIT)
+        assertTrue(state.beginEdit(dot.id, 0))
+        state.applyEditStep(0.0f, 0.125f)
+        state.applyEditStep(0.0f, -0.125f)
+        state.endEdit()
+        assertEquals(0.0f, state.strokes[0].points[0].x, 1e-6f)
+        assertEquals(0.0f, state.strokes[0].points[0].y, 1e-6f)
+        assertTrue(state.undo())
+        assertTrue("First Undo must remove dot rather than consuming a no-op edit", state.strokes.isEmpty())
+        assertFalse(state.canUndo)
+
+        // Cancelled sub-pixel reversal (simulating ray/touch rounding drift of 0.3 mm).
+        state.setMode(InkToolMode.DRAW)
+        state.beginStroke(PaperPoint(0.0f, 0.0f))
+        val dot2 = state.endStroke()!!
+        state.setMode(InkToolMode.EDIT)
+        assertTrue(state.beginEdit(dot2.id, 0))
+        state.applyEditStep(0.0f, 0.1f)
+        state.applyEditStep(0.0f, 0.1f)
+        state.applyEditStep(0.0f, -0.2003f)
+        state.endEdit(cancelled = true)
+        assertEquals(0.0f, state.strokes[0].points[0].y, 1e-6f)
+        assertTrue(state.undo())
+        assertTrue("Cancelled sub-pixel no-op edit must not consume Undo", state.strokes.isEmpty())
+
+        // Genuine nonzero edit (+0.125, -0.05 -> +0.075) MUST record one Undo step.
+        state.setMode(InkToolMode.DRAW)
+        state.beginStroke(PaperPoint(0.0f, 0.0f))
+        val dot3 = state.endStroke()!!
+        state.setMode(InkToolMode.EDIT)
+        assertTrue(state.beginEdit(dot3.id, 0))
+        state.applyEditStep(0.0f, 0.125f)
+        state.applyEditStep(0.0f, -0.05f)
+        state.endEdit()
+        assertEquals(0.075f, state.strokes[0].points[0].y, 1e-5f)
+        assertTrue(state.undo())
+        assertEquals(1, state.strokes.size)
+        assertEquals(0.0f, state.strokes[0].points[0].y, 1e-6f)
+        assertTrue(state.undo())
+        assertTrue(state.strokes.isEmpty())
+    }
 }

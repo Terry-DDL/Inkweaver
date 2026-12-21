@@ -71,8 +71,14 @@ data class FreeInkEntrySnapshot(
  * - Starts blank with no forced template, grid, whale, or mountain ridge.
  * - Preserves stroke order, relative positions, proportions, dots, and short marks.
  * - Linearly subdivides sparse drag gaps without smoothing away authored shape.
+ * - Keeps long uninterrupted strokes bounded to [MAX_POINTS_PER_STROKE] points via
+ *   curvature-preserving decimation to [COMPACT_TARGET_POINTS] when exceeded, always
+ *   retaining the exact start point, corners/bends, and latest finishing segment so
+ *   continuous gestures never truncate silently and remain one logical Undo stroke.
  * - Direct 2D local editing moves selected geometry along the user's (x, y) drag plane
  *   with reachable-range clamping so reversals at paper bounds have zero overshoot dead zone.
+ * - No-op edits whose final geometry matches the baseline within [EDIT_NOOP_EPSILON]
+ *   do not push invisible Undo history entries.
  * - Missed hits, cancellations, Undo, and Reset never trap input state.
  */
 class FreeInkState {
@@ -87,7 +93,10 @@ class FreeInkState {
         const val MIN_SAMPLE_SPACING: Float = 0.006f
         const val MAX_SEGMENT_LENGTH: Float = 0.020f
         const val MAX_POINTS_PER_STROKE: Int = 256
+        const val COMPACT_TARGET_POINTS: Int = 192
         const val MAX_UNDO_DEPTH: Int = 50
+        // 1 mm paper threshold (<1 px on the sheet): ignores exact & sub-pixel ray reversals.
+        const val EDIT_NOOP_EPSILON: Float = 1e-3f
 
         const val RIGID_EDIT_ARC_THRESHOLD: Float = 0.08f
         const val MIN_EDIT_RADIUS: Float = 0.10f
@@ -99,6 +108,79 @@ class FreeInkState {
         )
 
         fun isFinite(point: PaperPoint): Boolean = point.x.isFinite() && point.y.isFinite()
+
+        /**
+         * Curvature-preserving decimation keeping [points] bounded to [targetCount] while
+         * always preserving exact endpoints (`first()` and `last()`).
+         *
+         * Iteratively removes the interior vertex with the smallest importance score
+         * (`perpendicularDeviation + 0.03 * chordLength`), thinning collinear segments
+         * uniformly before touching corners, arcs, or finishing tails.
+         */
+        fun compactStrokePoints(points: List<PaperPoint>, targetCount: Int): List<PaperPoint> {
+            val n = points.size
+            if (n <= targetCount || targetCount < 2) return points
+
+            val prev = IntArray(n) { it - 1 }
+            val next = IntArray(n) { if (it == n - 1) -1 else it + 1 }
+            val alive = BooleanArray(n) { true }
+            var remaining = n
+
+            while (remaining > targetCount) {
+                var bestIdx = -1
+                var bestScore = Float.MAX_VALUE
+                var i = next[0]
+                while (i != -1 && next[i] != -1) {
+                    val p = prev[i]
+                    val q = next[i]
+                    val a = points[p]
+                    val b = points[i]
+                    val c = points[q]
+                    val chordX = c.x - a.x
+                    val chordY = c.y - a.y
+                    val chordLen = hypot(chordX, chordY)
+                    val perp = if (chordLen > 1e-6f) {
+                        abs((b.x - a.x) * chordY - (b.y - a.y) * chordX) / chordLen
+                    } else {
+                        hypot(b.x - a.x, b.y - a.y)
+                    }
+                    val score = perp + 0.03f * chordLen
+                    if (score < bestScore) {
+                        bestScore = score
+                        bestIdx = i
+                    }
+                    i = q
+                }
+                if (bestIdx == -1) break
+                alive[bestIdx] = false
+                val p = prev[bestIdx]
+                val q = next[bestIdx]
+                if (p != -1) next[p] = q
+                if (q != -1) prev[q] = p
+                remaining--
+            }
+
+            val compacted = ArrayList<PaperPoint>(remaining)
+            for (idx in 0 until n) {
+                if (alive[idx]) compacted.add(points[idx])
+            }
+            return compacted
+        }
+
+        private fun hasMeaningfulGeometryChange(
+            baseline: List<PaperPoint>,
+            finalPoints: List<PaperPoint>,
+        ): Boolean {
+            if (baseline.size != finalPoints.size) return true
+            for (i in baseline.indices) {
+                if (abs(finalPoints[i].x - baseline[i].x) > EDIT_NOOP_EPSILON ||
+                    abs(finalPoints[i].y - baseline[i].y) > EDIT_NOOP_EPSILON
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
     }
 
     private var nextStrokeId: Long = 1L
@@ -111,7 +193,6 @@ class FreeInkState {
     private var editBaselinePoints: List<PaperPoint>? = null
     private var editArcLengths: FloatArray? = null
     private var editTotalArcLength: Float = 0f
-    private var editChanged: Boolean = false
     private var editAccumulatedDx: Float = 0f
     private var editAccumulatedDy: Float = 0f
     private var editMinDx: Float = 0f
@@ -196,7 +277,6 @@ class FreeInkState {
     fun appendStrokePoint(point: PaperPoint) {
         val current = activeStroke ?: return
         if (!isFinite(point)) return
-        if (current.points.size >= MAX_POINTS_PER_STROKE) return
 
         val clamped = clampToPaper(point)
         val last = current.points.last()
@@ -211,7 +291,6 @@ class FreeInkState {
         if (dist > MAX_SEGMENT_LENGTH) {
             val steps = ceil(dist / MAX_SEGMENT_LENGTH).toInt().coerceAtLeast(1)
             for (step in 1..steps) {
-                if (updated.size >= MAX_POINTS_PER_STROKE) break
                 val t = step.toFloat() / steps.toFloat()
                 updated.add(
                     clampToPaper(
@@ -226,7 +305,12 @@ class FreeInkState {
             updated.add(clamped)
         }
 
-        activeStroke = current.copy(points = updated)
+        val bounded = if (updated.size > MAX_POINTS_PER_STROKE) {
+            compactStrokePoints(updated, COMPACT_TARGET_POINTS)
+        } else {
+            updated
+        }
+        activeStroke = current.copy(points = bounded)
         revision++
     }
 
@@ -329,7 +413,6 @@ class FreeInkState {
         editBaselinePoints = target.points
         editArcLengths = arcLengths
         editTotalArcLength = arcLengths.last()
-        editChanged = false
         editAccumulatedDx = 0f
         editAccumulatedDy = 0f
         editMinDx = PAPER_MIN_X - anchor.x
@@ -381,27 +464,39 @@ class FreeInkState {
             nextPoints.add(moved)
         }
 
-        if (nextPoints != baseline) {
-            editChanged = true
-        }
         strokes = strokes.map { stroke ->
             if (stroke.id == targetId) stroke.copy(points = nextPoints) else stroke
         }
         revision++
     }
 
-    /** Retains the bounded edited stroke and records one Undo entry when geometry changed. */
+    /**
+     * Retains the bounded edited stroke and records one Undo entry only when the final
+     * geometry meaningfully differs from the edit baseline beyond [EDIT_NOOP_EPSILON].
+     */
     fun endEdit(cancelled: Boolean = false) {
         val preState = editPreState
-        val changed = editChanged
+        val targetId = editStrokeId
+        val baseline = editBaselinePoints
         if (!isInteracting && preState == null) return
 
-        if (changed && preState != null) {
+        val finalPoints = targetId?.let { id ->
+            strokes.firstOrNull { it.id == id }?.points
+        }
+        val netChanged = baseline != null && finalPoints != null &&
+            hasMeaningfulGeometryChange(baseline, finalPoints)
+
+        if (netChanged && preState != null) {
             pushUndoState(preState)
+        } else if (baseline != null && targetId != null && finalPoints != null && finalPoints != baseline) {
+            // Restore exact baseline coordinates to eliminate tiny reversal float drift.
+            strokes = strokes.map { stroke ->
+                if (stroke.id == targetId) stroke.copy(points = baseline) else stroke
+            }
         }
         clearEditScratch()
         isInteracting = false
-        statusNote = if (cancelled) "Cancelled" else "Edited"
+        statusNote = if (cancelled) "Cancelled" else if (netChanged) "Edited" else "Unchanged"
         revision++
     }
 
@@ -461,7 +556,6 @@ class FreeInkState {
         editBaselinePoints = null
         editArcLengths = null
         editTotalArcLength = 0f
-        editChanged = false
         editAccumulatedDx = 0f
         editAccumulatedDy = 0f
         editMinDx = 0f

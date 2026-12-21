@@ -291,7 +291,7 @@ internal class InkSpatialScene {
                     setPosition(Vector3(0f, -10f, 5f))
                     setScaleVector(Vector3(0.001f))
                 } else {
-                    setPosition(Vector3(0f, 0.88f, -1.35f))
+                    setPosition(Vector3(0f, 1.16f, -1.50f))
                     setScaleVector(Vector3(controlsBaseScale))
                 }
             }
