@@ -1,101 +1,30 @@
-# 织墨 · Inkweaver
+# Inkweaver vocabulary
 
-创作者用自己的笔墨塑造空间作品，并从画前走进作品中。
+These names describe the design, including future capabilities.
 
-## Language
-
-**创作起点**
-
-创作者开始一幅作品时使用的空白宣纸或留有未完成部分的画稿。两种起点都允许继续落笔和**赋形**。
-
-**自由创作**
-
-创作者自行决定画什么，具象物体、文字和抽象笔迹都可以成为**空间作品**的起点。中国水墨是共同的表现语言，画稿的题材不受演示案例限制。
-
-**润笔**
-
-创作者用毛笔落墨时，画面自动修饰线条的平滑度、笔锋、粗细与干湿变化。可轻微修正曲线和比例，保留创作者画出的整体轮廓。
-
-**艺术演绎**
-
-从**原稿**的形态线索出发，决定入画时如何表现主体。飞机特征鲜明时保留飞机形象，轮廓兼具机翼与鸟翼特征时，可以演绎为东方机关飞鸟。
-
-**画中角色**
-
-笔墨在作品中承担的作用，由创作者决定。同一条鲸鱼既可以是云中的主角，也可以成为构成天地的远景。
-
-**原稿**
-
-创作者为**赋形**保留的起始画稿。**收画**后仍可单独查看。
-
-**原画视角**
-
-正对**原稿**的指定观察位置。从这里看，仍受原画约束的笔迹在改变纵深后仍保持原来的轮廓。
-
-**赋形**
-
-创作者放下毛笔后，徒手提拉局部笔墨、让相邻笔迹柔和弯曲的过程。创作者也可以整体提取一组笔迹，并可主动解除**原画视角**的约束。
-
-**斜侧视角**
-
-创作者从画卷侧前方同时看见纸面与离纸墨迹的位置。在这里，墨迹的纵深变化直接可见。
-
-**造景**
-
-创作者通过摆放、缩放和选用空间工具，让笔墨参与环境构图的过程。预先设计的山水提供基础景致，创作者可以控制自己的笔迹如何影响它。
-
-**一笔生万象**
-
-创作者主动选取已有笔迹，用它的实际形状**造景**。鲸背的原始曲线决定山脊的基础起伏，局部墨迹离纸越远，相应山峰就升得越高。初始保持**联动**。
-
-**联动**
-
-源笔迹的形状变化会带动由它生成的景物。创作者可主动断开联系，之后两者各自独立。
-
-**入画**
-
-画卷在创作者周围展开，创作者留在原处，成为画中世界的参与者，能在其中认出自己**赋形**时留下的变化。
-
-**掌中天地**
-
-同一件**空间作品**缩小在创作者面前的形态。创作者可以俯看、调整构图，再回到画中。
-
-**悬浮宣纸**
-
-**入画**后可唤出的画卷，呈现当前世界的缩略构图。创作者在纸上绘画、擦除或移动笔迹，周围景物随之改变。
-
-**调境**
-
-创作者调整画中气氛与环境布局的过程。变化直接呈现在景物中，创作者亲手留下的笔墨受保护。
-
-**画中续笔**
-
-创作者在**入画**后直接于空间中增添的笔墨。续笔属于可继续编辑的画中世界。
-
-**隐形宣纸**
-
-**画中续笔**时承接笔迹的平面。创作者也可切换到自由绘制三维笔迹的方式。
-
-**空间作品**
-
-创作者能够保存、重新进入并继续编辑的三维世界，是织墨的首要创作成果。同一件空间作品可以从不同视角**收画**。
-
-**参观**
-
-另一位观看者进入并探索分享的**空间作品**，保留原作者的构图与创作内容。
-
-**成画**
-
-从**空间作品**中选景、**收画**得到的高清二维画卷。
-
-**收画视角**
-
-创作者在画中为最终画卷选定的观察位置和方向。它可以与**原画视角**不同。
-
-**收画**
-
-把**收画视角**下的构图留在一张新画卷上的过程。**原稿**和可编辑的画中世界各自保留。
-
-**落印**
-
-创作者在**收画**所得的画卷上盖下朱印，为这幅作品署名。
+| Term | Meaning |
+| --- | --- |
+| Starting canvas | A blank sheet or unfinished study open to further drawing and shaping |
+| Free creation | The artist chooses any subject, including lettering or abstract marks |
+| Brush refinement | Smoothing, taper, ink density and gentle proportion changes that keep the silhouette |
+| Artistic interpretation | A treatment informed by the drawing. A clear airplane stays an airplane |
+| Role | The artist decides whether a mark becomes a subject, scenery or both |
+| Original | The preserved source drawing, still available after making a print |
+| Reference view | A fixed position from which constrained marks retain the original outline |
+| Shaping | Lifting a local stroke with soft falloff or extracting a group after putting down the brush |
+| Oblique view | A view showing both the paper and the separation of lifted ink |
+| Scene composition | Positioning, scaling and assigning strokes to parts of the environment |
+| One stroke, many forms | A selected stroke shapes scenery through its actual curve and depth |
+| Link | Changes propagate from the stroke until the artist deliberately detaches the derived form |
+| Entry | The painting unfolds around a stationary viewer while retaining their edits |
+| Miniature | The same work at a smaller scale for composition and inspection |
+| Floating paper | An editable overview inside the world. Drawing, erasing or moving marks changes the scene |
+| Atmosphere | Environmental motion and layout that respect authored marks |
+| In-world drawing | New editable marks made after entry |
+| Invisible paper | A drawing plane for new marks in space, with optional free 3D drawing |
+| Spatial work | The editable world that can be saved, reopened and framed in different ways |
+| Visit | Read-only exploration of another artist's work |
+| Print | A high-resolution 2D view of a spatial work |
+| Print viewpoint | The artist's selected framing, independent of the original reference view |
+| Capture | Making a print while retaining the original and editable world |
+| Seal | A vermilion signature applied to a print |

@@ -1,87 +1,35 @@
-# 织墨 · 创作体验讨论记录
+# Product decisions
 
-本文记录已选的体验方向。第七轮已确认首个原型边界与时间预算。离线坐标验证不代表应用功能已经实现。
+Later decisions refine earlier ones. This is design intent. Check the [board](first-tasks.md) for verified progress.
 
-后续选择优先于早期设想。关于入画后如何修改世界、何时使用 AI，以第六轮为准。
+## 1. Creative freedom
 
-## 第一轮 · 创作自由
+1D, 2D, 3BC, 4C. The artist chooses placement, size and role. Start blank or from a study. Shape by hand, enter the work, draw again inside it and return to the original view.
 
-1D、2D、3BC、4C。创作者决定笔墨在空间中的位置、大小和作用。允许自由绘画和预设起步。亲手赋形是核心交互，入画是高潮。入画后可在空间里续笔，回到画前查看作品。
+## 2. Paper and space
 
-## 第二轮 · 画卷与空间
+5B+A, 6B, 7C, 8D, 9C. Bend locally or extract a group. Preserve the reference silhouette by default, with an eventual unlock option. Compose with placement and scale. Frame and seal a print without losing the original or editable work.
 
-5B+A、6B、7C、8D、9C。局部笔迹可柔和弯曲，整组也可提取。默认保留原画视角的轮廓，可主动解除约束。创作者通过移动、缩放和造景工具影响预设环境。收画时自行选景，落印后原稿与可编辑世界仍保留。
+## 3. Input and atmosphere
 
-## 第三轮 · 操作与气氛
+10B makes the lift visible from the side without a preview or second shadow. 11C separates brush drawing from bare-hand shaping. 12ACD includes brush refinement, unfinished studies and blank paper. 13B unfolds the scroll around a stationary artist. 14B keeps fog and water motion subtle, with reactive effects deferred. The natural-language proposal in 15C was superseded by 25 and 29.
 
-| 选择 | 已确认的方向 | 范围边界 |
-|---|---|---|
-| 10B | 从斜侧方看清笔迹离纸 | 首次反馈不依赖第二道影子或侧视小窗 |
-| 11C | 毛笔绘画，放笔后徒手赋形，入画后可以再取笔 | 切换动作待定 |
-| 12ACD | 自动润笔、未完成画稿与空白宣纸 | 暂不要求沿淡色线稿临摹 |
-| 13B | 画卷向外展开，景物包围留在原处的创作者 | 不要求双手拉卷，触发动作待定 |
-| 14B | 云雾、水纹等保持克制的自主动态 | 靠近、挥手等触发的环境反应留作后续扩展 |
-| 15C | 运行时 AI 根据自然语言调节意境 | 具体可改内容和创作者的确认方式待定 |
+## 4. Results and boundaries
 
-旧开工手册中的山脊与水线仍可作为特定示例。它们不足以代表任意笔迹的完整验收要求。
+16AB combines a whale in clouds with layered mountain scenery. 17AC combines negative space and ink washes with a sense of mythical scale. 18BD lets the artist choose which real stroke shapes the scenery. 19AB protects authored content and limits assistance to atmosphere and layout. 20D defaults to an invisible drawing plane with an optional free-space mode. 21AB prioritizes a saved editable world, then a high-resolution print. Cross-device visits remain aspirational.
 
-## 第四轮 · 创作成果与边界
+## 5. Priorities
 
-| 选择 | 已确认的方向 | 仍待决定 |
-|---|---|---|
-| 16AB | 云海游鲸与千里江山 | 两者组合成一次体验，还是独立开放 |
-| 17AC | 传统水墨的留白、浓淡与东方幻想的尺度感结合 | 首次进入画中时的具体构图 |
-| 18BD | 创作者主动选取笔迹，其几何形状影响景物 | 造景后原笔和景物是否持续联动 |
-| 19AB | AI 可调整环境气氛与布局，不新增主体或改写用户笔迹 | 用户用笔迹生成的景物可否被 AI 移动 |
-| 20D | 默认使用隐形宣纸，允许切换自由三维绘制 | 空间中如何确定纸面位置 |
-| 21A+B，B 优先，期望 D | 首要成果是可保存、重开并修改的空间作品，同时支持高清二维成画 | 希望实现跨设备导入与探索，尚未列为首版硬性要求 |
+22C supports multiple starting points in one world. The demo uses route B, from whale to ridge to entry. 23C links the source and scenery until detached. 24C preserves edits across miniature and immersive scales. 25 integrates refinement during drawing and entry without a voice step or AI preview. 26A starts sharing with read-only visits. 27 prioritizes art, then creative interaction, then feature breadth.
 
-第 15 项中的 AI 调节范围由第 19 项细化。第三轮和第四轮均为设计选择，尚无 APK 验收结果。
+## 6. Editing and AI
 
-## 第五轮 · 体验优先级与修改方式
+28AB permits small curve and proportion corrections while retaining the outline. 29B edits the world directly on floating paper. 30A allows mist, ripples and reflections in free creation. Specific decorative subjects such as birds or pavilions belong only in curated studies. 31B requires same-input blind comparisons before including optional AI. Entry must never wait for a model. 32C tries flat overview editing before miniature 3D editing.
 
-本轮对操作与范围的修订优先于前文。尚未通过技术或用户测试。
+## 7. Prototype
 
-| 选择 | 已确定 | 待验证或待讨论 |
-|---|---|---|
-| 22C，演示走 B | 同一世界提供多个起点。演示从云鲸取墨，衍生山脉后入画 | 首次体验的具体引导 |
-| 23C | 原笔与派生景物初始联动，创作者可主动断开 | 如何选择源笔与断开联系 |
-| 24C | 保留微缩与沉浸之间切换的方向 | 优先验证同一处改动在两个尺度是否一致，完整移动与编辑范围待定 |
-| 25 修订 | 美化融入创作和入画转场，不要求语音或 AI 预览确认。入画后若修改，应直接反映在三维世界中 | 识别画意的收益、悬浮宣纸上的输入方式和 AI 是否介入仍待决定。第 15、19 项不再要求固定的自然语言流程 |
-| 26A | 分享以只读参观为基础，二次创作以后再说 | 传递与导入方式待定，暂不排入题跋或实时多人 |
-| 27 A > B > C | 艺术表现优先，其次是创作机制，再次是产品完整性 | 第 21 题选定的首要产出仍是可保存、重开的空间作品。其余交付范围按时间取舍 |
+33B derives base relief from the actual whale curve and adds height from local pull depth. 34A uses one ink aesthetic for many subjects. 35 starts with a repeatable 30-second editable whale, ridge and entry sequence. Test unrelated objects, lettering and ambiguous strokes before claiming free creation. Full drawing, saving and sharing follow the slice. 36 allocates 80 hours with a candidate by hour 50.
 
-## 第六轮 · 润笔、改景与 AI 实验
+## 8. Interpretation
 
-| 选择 | 已确定的体验 | 边界 |
-|---|---|---|
-| 28A+B | 改善笔触质感，允许轻微修正曲线与比例 | 保留整体轮廓，不用标准图案替换原稿 |
-| 29B | 在悬浮宣纸上直接画、擦、移动，三维景物实时响应 | 不要求语音、文字指令或 AI 预览确认 |
-| 30A，预设允许 B | 通用创作只自动补充云雾、水纹、倒影等自然细节 | 飞鸟、亭台等具体物件仅允许在预设主题中少量点缀 |
-| 31B | 先完成不依赖运行时 AI 的核心体验，再对相同手稿做盲测 | 只有明显改善美感且符合原意才保留 AI 增强。转场不等待模型 |
-| 32C | 先用二维悬浮宣纸改景，再尝试让纸上景物浮起成为简化微缩世界 | 完整立体微缩编辑不阻塞首轮验证 |
-
-**两种宣纸的区别**　隐形宣纸承接用户在空中新画的一笔。悬浮宣纸显示已有构图，供用户直接编辑画中世界。
-
-## 第七轮 · 首个可玩原型与预算
-
-| 选择 | 已确认 |
-|---|---|
-| 33B | 取鲸背的原有曲线作为山脊基础，局部墨迹离纸的纵深决定额外山高。原画视角下轮廓不变 |
-| 34A | 集中打磨一套中国水墨空间体验，自由创作不限题材。云鲸山水是首个演示案例，无需为不同物体各建一套独立世界 |
-| 35 接受 | 先完成约 30 秒、可重新操作的片段。可编辑鲸鱼、一段鲸背墨线、实时山脊、一次向外展开的入画转场和代表性美术。完整绘画、存档界面、AI 和分享留到片段通过后 |
-| 36 共 80 小时 | 第 50 小时达到可提交状态。后 30 小时按盲测结果打磨，保留可回退版本 |
-
-详细节奏、验收证据和首个任务见[开工手册](../Inkweaver_Kotlin_Kickoff.md)。小时分配是估计值。
-
-### 范围澄清 · 自由创作与演示
-
-30 秒片段验证鲸背与远山的联动。仅有该片段不能证明自由创作成立。自由创作还应以非山水物体、文字和无法命名的抽象笔迹验证，观察创作者能否在画中认出自己的选择。
-
-AI 增强实验的目标是理解画意，并在入画时融入中国水墨的表现手法。识别不应成为创作门槛。按第 31 项先比较同稿效果，模型是否必需、可以多大程度改变主体仍待确认。
-
-## 第八轮 · 画意与环境
-
-- **37D，修订版。** 演绎幅度随原稿的形态而变。明确画出飞机时呈现飞机，形态较含混时可借原有轮廓演绎成东方神话飞鸟或机关造物。第 28 项的润笔仍保留原稿，跨题材变化属于入画时的艺术演绎。何时自动跨题材、何时由用户主动选择仍待确认。
-- **38B。** 在统一水墨风格下，由 AI 选取并组织可复用的环境元素，如山、水、云、星空、竹林和花瓣。自由创作中引入具体装饰物仍遵循第 30 项。
-- **39B，确认。** 在首个原型阶段并行验证空间几何和视觉模型的画意识别、艺术演绎与环境选择。此项更新第 35 项的实验时间。首轮 AI 实验可独立进行，首个 APK 仍可离线运行。第 31 项的同稿对照决定是否集成运行时模型。
+37D preserves recognizable forms. A wing-like ambiguous sketch could suggest a mechanical bird, but automatic changes of subject remain undecided. Preserve the original by default. 38B explores arranging reusable clouds, mountains, water, bamboo, stars and petals within the limits of 30A. 39B permits a separate early blind study of anonymous drawings. Keep the intended answers hidden until predictions are locked. Compare actual images before adopting runtime assistance. The first build stays offline.

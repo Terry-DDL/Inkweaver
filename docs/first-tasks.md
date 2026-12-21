@@ -1,23 +1,14 @@
-# 织墨 · 第一天任务卡
+# Inkweaver status board
 
-先做 A 和 B。C、D 在第一个可运行版本出现后轮换启动。每人只改自己的路径，完成后给出文件名、复现方法、观察结果、未测范围和下一步。不要自动推送或改主线。
+Codex maintains this board. Ready means prepared for handoff, with no claim that an agent has started. Acknowledge with task ID, branch, base SHA and first risk. Return one PR link and candidate SHA for review.
 
-## A　Codex · 主工作区
+| ID and brief | Implementation | State | Independent reviewer | Evidence |
+| --- | --- | --- | --- | --- |
+| [IW-01](tasks/IW-01.md) | Claude on the second computer | Ready | Fresh Antigravity session | Pending |
+| [IW-02](tasks/IW-02.md) | Antigravity on the primary Mac | Ready | Fresh Kiro session with emulator access | Pending |
+| [IW-03](tasks/IW-03.md) | Kiro | Ready | Fresh Claude session | Pending |
+| [IW-04](tasks/IW-04.md) | Antigravity as integrator | Blocked on 01, 02 and 03 | Fresh agent with no implementation history and local emulator access | Pending |
 
-用官方 PICO Spatial SDK 的 Stage 模板构建第一个 APK。确认能安装、冷启动、再次启动。参考 Welcome Space 实现一个可移动目标并重复抓取和复位三次。注明模拟器与 SDK 版本，保留一段短录屏。不要把几何测试当成实际交互结果。
+Start 01, 02 and 03 in parallel on isolated branches from the same published baseline. Only 02 uses the primary emulator. Review 03 before sharing its unseen examples with 01's reviewer. Reviewers must be different agents from the authors and work from new sessions with no inherited chat or implementation memory. Substitute an independent local reviewer if a named tool cannot run a required test.
 
-## B　Claude · 另一台电脑的空白会话
-
-仅提供盲测画板导出的匿名 PNG 和页面下方的提示。请勿先提供本文件、仓库、原始题目或私有答案。保存回复后再对照作者意图，记录主体误判、过度改写和无法执行的环境建议。第一轮不需要仓库写权限。
-
-## C　Kiro · test/lights
-
-只在 tests/reference/ 工作。开始时只读本段和 fixtures/ridges.json，不读作者实现。先用纸面坐标、两个视点和一条自选的非对称弧线，独立写出零拉伸、局部拉伸、侧移、回压的预期，以及一个反例。固定这份预期后，再对照 tools/verify_whale.py。使用 Python 标准库，交付可执行检查、最小失败案例或明确通过项。不要修改作者测试，不安装 PICO。先暂存自己写的测试，交主工作区复核。
-
-## D　Antigravity · art/ink
-
-只在 art/studies/ 工作。基于同一构图设计两套东方水墨风格，湿墨远岫与干笔近岩。各用同机位表现左峰高与右峰高，先做静帧。保留鲸背局部与山峰的对应、纸面留白和清晰轮廓。注明材质、分层、来源、许可和移动端降级思路。禁止修改 Kotlin、工程配置和依赖，不开第二台模拟器。
-
-## 交接
-
-Kiro 和 Antigravity 在自己的目录里用 git status --short 检查变动，准备好后只提交负责的文件。主工作区先查看差异和验收结果，再决定合并。工作目录不共享未提交文件。
+For every row track acknowledgement, branch, base, candidate, review link, verdict, rework count, next action and blocker in its PR and update the row at each handoff. Use the [delivery form](delivery.md) and [review instructions](review.md). No merge until acceptance. The next batch waits for the real interaction and cannot be inferred from a screenshot.

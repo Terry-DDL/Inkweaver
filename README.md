@@ -1,21 +1,27 @@
-# 织墨 · Inkweaver
+# Inkweaver
 
-自由画下任何题材，亲手给笔墨赋形，走进从自己画稿生长出来的中国水墨世界。
+**Lift a brushstroke off the page. Step inside your painting.**
 
-「云海游鲸 × 千里江山」是首个 30 秒演示案例。鲸背和山脊只用于验证一种空间联动。其他题材同样可以作为作品主角，识别失败也应允许继续创作。
+Inkweaver is a spatial ink painting tool in development for PICO. Imagine a whale drawn on a sheet of paper. Pull one part of its back toward you. From the original viewpoint the whale keeps its silhouette. Lean sideways and a strand of ink hangs in the air. A distant ridge rises with your hand. Push the strand halfway back and the peak follows.
 
-当前版本是 Kotlin 原生路线的开工包。仅含离线数学参考和协作约定。尚无 PICO 应用或 APK。
+When the paper dissolves into mist, the mountain you shaped is still on the same side. One stroke carries two forms. Moving your hand changes its depth. Moving your head reveals how they connect.
 
-先看 [80 小时开工手册](Inkweaver_Kotlin_Kickoff.md)、[七轮选择](docs/design-rounds.md) 和 [术语表](GLOSSARY.md)。在此目录运行下面三条命令，依次检查开发环境、旧水线样例和新鲸背联动。
+The whale is our first study. The longer-term canvas welcomes objects, lettering and abstract marks. We will test whether optional assistance can enrich the surroundings while preserving the artist's intent. The first experience must work offline.
 
-```bash
-python3 tools/preflight.py
+## What works today
+
+The Kotlin Stage template built a debug APK with PICO Spatial SDK 6.3.4. Emulator 6.3.1 started and the installer sent a launch request. The baseline HomeStage is empty. The room alone cannot confirm a visible app. Offline checks cover coordinates only. The interaction above is our target.
+
+## Start here
+
+- [Assignments and live status](docs/first-tasks.md) lists owners, dependencies and review gates.
+- [Working agreement](AGENTS.md) governs every change. Read your assigned brief before starting.
+- [Build and milestones](Inkweaver_Kotlin_Kickoff.md) covers local setup and the geometry contract.
+- [Product decisions](docs/design-rounds.md) and [glossary](GLOSSARY.md) distinguish the first demo from the larger vision.
+
+From the repository root run these offline geometry checks.
+
+```sh
 python3 tools/verify_lights.py
 python3 tools/verify_whale.py
 ```
-
-新检查用 129 个点描述一段不对称弧线。它覆盖原视角、侧视、局部拉伸与山高，尚未接入模拟器。
-
-旧版[三组输入](fixtures/ridges.json) 使用米，纸面在 z = 2，向上为正 y。纸面 x 从左到右为 −0.5 到 0.5。red_u 为横向比例，空值表示没有标记。9 个控制点线性插值到 128 个等距位置，灯系与引擎坐标的转换只在渲染入口完成。红点按连续比例插值，切勿依赖取整后的顶点编号。世界里的装饰可以变化，主山脊和红点必须来自当前编辑数据。
-
-项目代码未来放在 pico/。在仓库根目录执行 Git 操作，禁止将上一级个人文件夹加入仓库。

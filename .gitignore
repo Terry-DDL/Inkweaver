@@ -18,3 +18,9 @@ key.properties
 __pycache__/
 captures/
 private/
+
+# Local agent configuration
+.agents/
+.codex/
+.pico-env.json
+/pico/AGENTS.md
