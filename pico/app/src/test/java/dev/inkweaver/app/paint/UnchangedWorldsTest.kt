@@ -2,6 +2,7 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.FIXTURES
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.InflatedDrawing
 import dev.inkweaver.app.form.design
 import dev.inkweaver.app.form.strokes
 import java.nio.ByteBuffer
@@ -11,24 +12,27 @@ import org.junit.Test
 
 /**
  * Checksums of every array, taken from main at 56bf501, before settings existed. A change that is meant to repaint
- * worlds without a setting must update them. The drawing ones also change when the inflated fixtures do.
+ * worlds without a setting must update them.
  */
 class UnchangedWorldsTest {
     private val before = mapOf(
-        "beast" to "f4c6fb16", "drawing-beast" to "35dc0499", "fish" to "db8279c4", "drawing-fish" to "06e46fa1",
-        "bird" to "247965b1", "drawing-bird" to "695a5e26", "lighthouse" to "543b7e7b", "drawing-lighthouse" to "2cfeb359",
-        "land" to "c96481c8", "drawing-land" to "7afb8db1",
+        "beast" to "f4c6fb16", "fish" to "db8279c4", "bird" to "247965b1", "lighthouse" to "543b7e7b", "land" to "c96481c8",
+        "drawing-beast" to "35dc0499",
+        "body-beast" to "3ce900ec", "body-fish" to "84c2dbe6", "body-bird" to "69fce9d7", "body-lighthouse" to "58884d72",
     )
 
     @Test
     fun worldsWithoutASettingAreTheSameToTheBit() {
-        val now = FIXTURES.flatMap { name ->
-            listOf(
-                name to sum(PaintedWorld.of(FormEngine.build(design(name), 7, PaintLimits.FORM), design(name).skin, 7)),
-                "drawing-$name" to sum(PaintedWorld.of(FormEngine.inflate(strokes(name))!!, 7)),
-            )
-        }.toMap()
-        assertEquals(before, now)
+        val now = HashMap<String, String>()
+        val sheet = FormEngine.inflate(strokes("beast"))!!
+        for (name in FIXTURES) {
+            val form = FormEngine.build(design(name), 7, PaintLimits.FORM)
+            now[name] = sum(PaintedWorld.of(form, design(name).skin, 7))
+            // A finished body in place of a drawing, so that work on the inflater does not touch these.
+            form.sculpture?.let { now["body-$name"] = sum(PaintedWorld.of(InflatedDrawing(it.mesh, null, sheet.transform), 7)) }
+        }
+        now["drawing-beast"] = sum(PaintedWorld.of(sheet, 7))
+        assertEquals(before.toSortedMap(), now.toSortedMap())
     }
 
     private fun sum(w: PaintedWorld): String {
