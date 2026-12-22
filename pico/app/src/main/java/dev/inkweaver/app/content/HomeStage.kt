@@ -1,11 +1,17 @@
 package dev.inkweaver.app.content
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
 import android.util.Log
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -20,20 +26,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.paint
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -42,8 +53,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,44 +74,108 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.R
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 private const val TAG = "InkweaverFreeInk"
 
-private val PaperWarmFallback = Color(0xFFF4EDE0)
-private val InkPrimary = Color(0xFF1C1B19)
-private val InkWashOuter = Color(0xFF2C2824)
-private val InkMuted = Color(0xFF6B6256)
-private val PaperStone = Color(0xFFE5DAC7)
-private val PaperStoneText = Color(0xFF3E3830)
-private val QuietEnterBg = Color(0xFF5B5349)
-private val SealVermilion = Color(0xFFB83B2A)
-private val MarginHairline = Color(0x226B5B45)
+private val PaperWarmFallback = Color(0xFFEFE7D8)
+private val InkPrimary = Color(0xFF1A1816)
+private val InkWashOuter = Color(0xFF332C25)
+private val InkMuted = Color(0xFF62594D)
+private val PaperStone = Color(0xFFE1D5C1)
+private val PaperStoneText = Color(0xFF3B352D)
+private val QuietEnterBg = Color(0xFF5A5248)
+private val SealVermilion = Color(0xFFB33928)
+private val PaperEdgeBorder = Color(0xFFCCBEAA)
+private val MarginHairline = Color(0x2E5E4F3D)
+private val ControlsBorder = Color(0x3D5E4F3D)
 
 private const val CONTROLS_PANEL_WIDTH_DP = 440f
 private const val CONTROLS_PANEL_HEIGHT_DP = 96f
 private const val CONTROLS_PANEL_WIDTH_M = 0.54f
 
 /**
- * Inkweaver IW-05 stage ("Free ink — draw anything, enter the work"):
- * - Cold-starts on blank warm Xuan paper with no forced whale, mountain, or grid.
- * - Minimal Draw/Edit distinction: Draw creates ordered freehand strokes; Edit drags
- *   selected stroke geometry directly in the 2D (x, y) paper plane.
- * - Enter unfolds the complete authored multi-stroke artwork into a restrained 3D
- *   ink-wash spatial scene driven solely by the canonical [FreeInkState] stroke store.
+ * Cached 2D tiled paper and sumi pigment brushes decoded once from the accepted IW-06A assets.
+ */
+private data class InkPaperBrushes(
+    val xuanBrush: ShaderBrush,
+    val sumiBrush: ShaderBrush,
+    val vignetteBrush: Brush,
+)
+
+private fun buildTiledShaderBrush(bitmap: Bitmap, scale: Float): ShaderBrush {
+    val shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+    val matrix = Matrix().apply { setScale(scale, scale) }
+    shader.setLocalMatrix(matrix)
+    return ShaderBrush(shader)
+}
+
+/**
+ * Inkweaver IW-06B stage ("Free ink — enter a living ink artwork"):
+ * - Cold-starts on blank warm Xuan paper textured with `ink_material_xuan.png`.
+ * - Minimal Draw/Edit distinction: Draw creates ordered freehand strokes rendered with
+ *   restrained wet bleed, variable-width textured sumi pigment (`ink_material_sumi.png`),
+ *   and delicate dry-bristle character. Canonical [FreeInkState] data is unchanged.
+ * - Enter unfolds the complete authored multi-stroke artwork into a serene, subject-neutral
+ *   spatial ink-wash atmosphere driven solely by the canonical stroke store.
  */
 @Composable
 fun HomeStage(
     inkState: FreeInkState = rememberFreeInkState(),
 ) {
+    val context = LocalContext.current
     var isEntered by remember { mutableStateOf(false) }
     var entrySnapshot by remember { mutableStateOf<FreeInkEntrySnapshot?>(null) }
+    var driftPhaseSeconds by remember { mutableFloatStateOf(0f) }
 
     val enterProgress by animateFloatAsState(
         targetValue = if (isEntered) 1f else 0f,
         animationSpec = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
         label = "enterFreeInkProgress",
     )
+
+    // Gentle zero-allocation atmospheric drift runs only while inside the spatial artwork.
+    LaunchedEffect(isEntered) {
+        if (!isEntered) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            val frameNanos = withFrameNanos { it }
+            if (lastNanos != 0L) {
+                val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                driftPhaseSeconds += dt
+            }
+            lastNanos = frameNanos
+        }
+    }
+
+    val paperBrushes = remember(context) {
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val xuanBmp = requireNotNull(
+            BitmapFactory.decodeResource(context.resources, R.drawable.ink_material_xuan, opts)
+        ) { "Failed to decode R.drawable.ink_material_xuan" }
+        val sumiBmp = requireNotNull(
+            BitmapFactory.decodeResource(context.resources, R.drawable.ink_material_sumi, opts)
+        ) { "Failed to decode R.drawable.ink_material_sumi" }
+        InkPaperBrushes(
+            xuanBrush = buildTiledShaderBrush(xuanBmp, scale = 0.58f),
+            sumiBrush = buildTiledShaderBrush(sumiBmp, scale = 0.42f),
+            vignetteBrush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.Transparent,
+                    0.72f to Color(0x045A4832),
+                    1.0f to Color(0x1452412C),
+                ),
+            ),
+        )
+    }
 
     val lengthConverter = LocalPhysicalLengthConverter.current
     val paperNaturalWidthM = remember(lengthConverter) {
@@ -126,6 +200,7 @@ fun HomeStage(
     ) {
         FloatingFreeInkSheet(
             inkState = inkState,
+            brushes = paperBrushes,
             onEnter = {
                 val captured = inkState.captureEntrySnapshot()
                 entrySnapshot = captured
@@ -183,7 +258,7 @@ fun HomeStage(
     SpatialView(
         modifier = Modifier.fillMaxSize(),
         initial = { content, _ ->
-            scene.initialize(entrySnapshot)
+            scene.initialize(context, entrySnapshot)
             paperEntity.components[TransformComponent::class.java]?.apply {
                 val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
                 setPosition(Vector3(c.x, c.y, c.z))
@@ -200,7 +275,7 @@ fun HomeStage(
                 TAG,
                 String.format(
                     Locale.US,
-                    "Mounted Inkweaver IW-05 stage (paperBaseScale=%.4f, naturalW=%.3fm, center=(%.2f,%.2f,%.3f))",
+                    "Mounted Inkweaver IW-06B stage (paperBaseScale=%.4f, naturalW=%.3fm, center=(%.2f,%.2f,%.3f))",
                     paperBaseScale,
                     paperNaturalWidthM,
                     ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.x,
@@ -217,6 +292,7 @@ fun HomeStage(
                 paperBaseScale = paperBaseScale,
                 enteredControlsEntity = enteredControlsEntity,
                 controlsBaseScale = controlsBaseScale,
+                driftPhaseSeconds = driftPhaseSeconds,
             )
         },
     )
@@ -231,7 +307,8 @@ private fun EnteredControlsBar(
         modifier = Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(28.dp))
-            .background(Color(0xE8F4EDE0))
+            .background(Color(0xE8EFE7D8))
+            .border(1.2.dp, ControlsBorder, RoundedCornerShape(28.dp))
             .padding(horizontal = 24.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -274,6 +351,7 @@ private fun EnteredControlsBar(
 @Composable
 private fun FloatingFreeInkSheet(
     inkState: FreeInkState,
+    brushes: InkPaperBrushes,
     onEnter: () -> Unit,
 ) {
     val mode = inkState.mode
@@ -285,10 +363,23 @@ private fun FloatingFreeInkSheet(
             .fillMaxSize()
             .clip(RoundedCornerShape(20.dp))
             .background(PaperWarmFallback)
-            .paint(
-                painter = painterResource(id = R.drawable.ink_paper_surface),
-                contentScale = ContentScale.FillBounds,
-            )
+            .drawBehind {
+                drawRect(brush = brushes.xuanBrush)
+                drawRect(brush = brushes.vignetteBrush)
+                drawRoundRect(
+                    color = PaperEdgeBorder,
+                    cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                    style = Stroke(width = 3.dp.toPx()),
+                )
+                val inset = 12.dp.toPx()
+                drawRoundRect(
+                    color = MarginHairline,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
             .padding(horizontal = 36.dp, vertical = 24.dp),
     ) {
         Column(
@@ -369,6 +460,7 @@ private fun FloatingFreeInkSheet(
             // Open blank Xuan-paper drawing surface.
             FreeInkCanvas(
                 inkState = inkState,
+                sumiBrush = brushes.sumiBrush,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -485,6 +577,7 @@ private data class FreeInkCanvasMetrics(
 @Composable
 private fun FreeInkCanvas(
     inkState: FreeInkState,
+    sumiBrush: ShaderBrush,
     modifier: Modifier = Modifier,
 ) {
     // Keep pointerInput keyed only on inkState so layout recompositions never cancel an active drag.
@@ -512,13 +605,53 @@ private fun FreeInkCanvas(
         val selectedPointIndex = inkState.selectedPointIndex
         val isInteracting = inkState.isInteracting
 
+        val paperTopLeft = metrics.paperRectTopLeft()
+        val paperSize = metrics.paperRectSize()
+
         // Delicate paper margin hairline (no grid, no horizon line, no template).
         drawRoundRect(
             color = MarginHairline,
-            topLeft = metrics.paperRectTopLeft(),
-            size = metrics.paperRectSize(),
+            topLeft = paperTopLeft,
+            size = paperSize,
             cornerRadius = CornerRadius(8f, 8f),
-            style = Stroke(width = 1.5f),
+            style = Stroke(width = 1.4f),
+        )
+
+        // Quiet non-interactive vermilion seal chop anchoring the lower-right paper margin.
+        val sealW = 18f
+        val sealH = 24f
+        val sealLeft = paperTopLeft.x + paperSize.width - sealW - 14f
+        val sealTop = paperTopLeft.y + paperSize.height - sealH - 12f
+        drawRoundRect(
+            color = SealVermilion.copy(alpha = 0.10f),
+            topLeft = Offset(sealLeft, sealTop),
+            size = Size(sealW, sealH),
+            cornerRadius = CornerRadius(2.5f, 2.5f),
+        )
+        drawRoundRect(
+            color = SealVermilion.copy(alpha = 0.78f),
+            topLeft = Offset(sealLeft, sealTop),
+            size = Size(sealW, sealH),
+            cornerRadius = CornerRadius(2.5f, 2.5f),
+            style = Stroke(width = 1.9f),
+        )
+        drawLine(
+            color = SealVermilion.copy(alpha = 0.72f),
+            start = Offset(sealLeft + 4.5f, sealTop + 7.5f),
+            end = Offset(sealLeft + sealW - 4.5f, sealTop + 7.5f),
+            strokeWidth = 1.4f,
+        )
+        drawLine(
+            color = SealVermilion.copy(alpha = 0.72f),
+            start = Offset(sealLeft + sealW * 0.5f, sealTop + 7.5f),
+            end = Offset(sealLeft + sealW * 0.5f, sealTop + sealH - 5.5f),
+            strokeWidth = 1.4f,
+        )
+        drawLine(
+            color = SealVermilion.copy(alpha = 0.66f),
+            start = Offset(sealLeft + 5f, sealTop + 15.5f),
+            end = Offset(sealLeft + sealW - 5f, sealTop + 15.5f),
+            strokeWidth = 1.3f,
         )
 
         // Render completed strokes in exact authored order.
@@ -527,6 +660,7 @@ private fun FreeInkCanvas(
             drawInkStroke(
                 stroke = stroke,
                 metrics = metrics,
+                sumiBrush = sumiBrush,
                 highlightSelected = isSelected,
                 selectedPointIndex = if (isSelected) selectedPointIndex else null,
                 isDragging = isSelected && isInteracting,
@@ -538,6 +672,7 @@ private fun FreeInkCanvas(
             drawInkStroke(
                 stroke = activeStroke,
                 metrics = metrics,
+                sumiBrush = sumiBrush,
                 highlightSelected = false,
                 selectedPointIndex = null,
                 isDragging = false,
@@ -549,6 +684,7 @@ private fun FreeInkCanvas(
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInkStroke(
     stroke: InkStroke,
     metrics: FreeInkCanvasMetrics,
+    sumiBrush: ShaderBrush,
     highlightSelected: Boolean,
     selectedPointIndex: Int?,
     isDragging: Boolean,
@@ -566,13 +702,19 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInkStroke(
             )
         }
         drawCircle(
-            color = InkWashOuter.copy(alpha = 0.16f),
-            radius = 9f,
+            color = InkWashOuter.copy(alpha = 0.14f),
+            radius = 10.5f,
             center = center,
         )
         drawCircle(
-            color = InkPrimary.copy(alpha = 0.94f),
-            radius = 4.8f,
+            brush = sumiBrush,
+            radius = 5.4f,
+            center = center,
+            alpha = 0.96f,
+        )
+        drawCircle(
+            color = InkPrimary.copy(alpha = 0.45f),
+            radius = 2.8f,
             center = center,
         )
         if (highlightSelected) {
@@ -586,31 +728,61 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInkStroke(
         return
     }
 
+    val canvasPts = ArrayList<Offset>(pts.size)
+    for (p in pts) {
+        canvasPts.add(metrics.paperToCanvas(p))
+    }
     val path = buildSmoothStrokePath(pts, metrics)
 
     if (highlightSelected) {
         drawPath(
             path = path,
             color = SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.16f),
-            style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 17f, cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
 
-    // Restrained two-pass sumi character: soft outer wash + crisp core stroke.
+    // Pass 1: Soft wet ink bleed absorbed into the Xuan paper fibers.
     drawPath(
         path = path,
         color = InkWashOuter.copy(alpha = 0.14f),
-        style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        style = Stroke(width = 12.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
-    drawPath(
-        path = path,
-        color = InkPrimary.copy(alpha = 0.94f),
-        style = Stroke(width = 6.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
+
+    // Pass 2: Restrained variable-width calligraphic sumi body textured with ink_material_sumi.
+    val ribbonPath = buildCalligraphicRibbonPath(canvasPts)
+    if (ribbonPath != null) {
+        drawPath(
+            path = ribbonPath,
+            brush = sumiBrush,
+            alpha = 0.94f,
+        )
+        // Soft rounded tip seals so short marks never look square-ended.
+        drawCircle(brush = sumiBrush, radius = 2.0f, center = canvasPts.first(), alpha = 0.90f)
+        drawCircle(brush = sumiBrush, radius = 1.9f, center = canvasPts.last(), alpha = 0.90f)
+    } else {
+        drawPath(
+            path = path,
+            brush = sumiBrush,
+            style = Stroke(width = 5.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            alpha = 0.94f,
+        )
+    }
+
+    // Pass 3: Delicate dry-bristle offset hairline along stroke normal for hand-brushed character.
+    val bristlePath = buildOffsetBristlePath(canvasPts, offsetPx = 1.9f)
+    if (bristlePath != null) {
+        drawPath(
+            path = bristlePath,
+            brush = sumiBrush,
+            style = Stroke(width = 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            alpha = 0.26f,
+        )
+    }
 
     if (highlightSelected && selectedPointIndex != null) {
         val idx = selectedPointIndex.coerceIn(0, pts.lastIndex)
-        val anchor = metrics.paperToCanvas(pts[idx])
+        val anchor = canvasPts[idx]
         drawCircle(
             color = SealVermilion.copy(alpha = if (isDragging) 0.22f else 0.12f),
             radius = if (isDragging) 24f else 20f,
@@ -628,6 +800,116 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInkStroke(
             center = anchor,
         )
     }
+}
+
+/**
+ * Builds a closed variable-width polygon ribbon directly around canonical screen-space stroke
+ * points without altering stroke geometry or position. Kept slim (half-width 1.6..3.9 px) so
+ * closely spaced marks and crisp corners never merge.
+ */
+private fun buildCalligraphicRibbonPath(points: List<Offset>): Path? {
+    val n = points.size
+    if (n < 2) return null
+
+    val arcLens = FloatArray(n)
+    var totalLen = 0f
+    for (i in 1 until n) {
+        totalLen += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+        arcLens[i] = totalLen
+    }
+    if (totalLen < 1.5f) return null
+
+    val leftEdge = ArrayList<Offset>(n)
+    val rightEdge = ArrayList<Offset>(n)
+    var lastNx = 0f
+    var lastNy = -1f
+
+    for (i in 0 until n) {
+        val prev = points[(i - 1).coerceAtLeast(0)]
+        val curr = points[i]
+        val next = points[(i + 1).coerceAtMost(n - 1)]
+        val tx = next.x - prev.x
+        val ty = next.y - prev.y
+        val tLen = sqrt(tx * tx + ty * ty)
+        val nx: Float
+        val ny: Float
+        if (tLen > 1e-4f) {
+            nx = -ty / tLen
+            ny = tx / tLen
+            lastNx = nx
+            lastNy = ny
+        } else {
+            nx = lastNx
+            ny = lastNy
+        }
+
+        val u = arcLens[i] / totalLen
+        val taper = sin(PI * u).toFloat().coerceIn(0f, 1f).pow(0.55f)
+        val cornerScale = if (i in 1 until n - 1) {
+            val ax = curr.x - prev.x
+            val ay = curr.y - prev.y
+            val bx = next.x - curr.x
+            val by = next.y - curr.y
+            val al = sqrt(ax * ax + ay * ay)
+            val bl = sqrt(bx * bx + by * by)
+            if (al > 1e-4f && bl > 1e-4f) {
+                val dot = ((ax * bx + ay * by) / (al * bl)).coerceIn(-1f, 1f)
+                0.68f + 0.32f * ((dot + 1f) * 0.5f)
+            } else {
+                1f
+            }
+        } else {
+            0.72f
+        }
+        val halfW = (1.8f + 3.0f * taper) * cornerScale
+        leftEdge.add(Offset(curr.x + nx * halfW, curr.y + ny * halfW))
+        rightEdge.add(Offset(curr.x - nx * halfW, curr.y - ny * halfW))
+    }
+
+    val path = Path()
+    path.moveTo(leftEdge[0].x, leftEdge[0].y)
+    for (i in 1 until n) {
+        path.lineTo(leftEdge[i].x, leftEdge[i].y)
+    }
+    for (i in n - 1 downTo 0) {
+        path.lineTo(rightEdge[i].x, rightEdge[i].y)
+    }
+    path.close()
+    return path
+}
+
+/**
+ * Subtle parallel dry-bristle hairline offset along the local normal for hand-brushed flank texture.
+ */
+private fun buildOffsetBristlePath(points: List<Offset>, offsetPx: Float): Path? {
+    val n = points.size
+    if (n < 2) return null
+    val path = Path()
+    var lastNx = 0f
+    var lastNy = -1f
+    for (i in 0 until n) {
+        val prev = points[(i - 1).coerceAtLeast(0)]
+        val curr = points[i]
+        val next = points[(i + 1).coerceAtMost(n - 1)]
+        val tx = next.x - prev.x
+        val ty = next.y - prev.y
+        val tLen = sqrt(tx * tx + ty * ty)
+        val nx: Float
+        val ny: Float
+        if (tLen > 1e-4f) {
+            nx = -ty / tLen
+            ny = tx / tLen
+            lastNx = nx
+            lastNy = ny
+        } else {
+            nx = lastNx
+            ny = lastNy
+        }
+        val px = curr.x + nx * offsetPx
+        val py = curr.y + ny * offsetPx
+        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+    }
+    return path
 }
 
 private fun buildSmoothStrokePath(
