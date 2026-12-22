@@ -1,0 +1,86 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.Ridge
+import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.hypot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WorldKitTest {
+    private val preview = File("build/paint-preview")
+
+    @Test
+    fun everyKindBuildsAtEveryLevelInsideItsReach() {
+        for (kind in WorldKind.entries) for (variant in 0 until WorldKit.variants(kind)) {
+            var last = Int.MAX_VALUE
+            for (level in 0..WorldKit.COARSEST) {
+                val label = "$kind $variant level $level"
+                val scale = if (kind == WorldKind.MOUNTAIN) 8f else 1f
+                // As close to the viewer's ring as the layout allows.
+                val x = WorldLayout.RING_OUTER + kind.reach * scale
+                val batches = PaintedWorld.item(kind, variant, level, scale, x)
+                for (b in batches) {
+                    checkBatch(label, b)
+                    for (i in b.positions.indices step 3) {
+                        val r = hypot(b.positions[i] - x, b.positions[i + 2])
+                        assertTrue("$label reaches $r", r <= kind.reach * scale)
+                    }
+                }
+                val total = batches.sumOf { it.triangles }
+                assertTrue("$label $total after $last", total <= last)
+                last = total
+                if (level == 0) writePaintObj(File(preview, "kinds/${kind.name.lowercase()}-$variant.obj"), PaintedWorld.item(kind, variant, 0, if (kind == WorldKind.MOUNTAIN) 14f else 1f))
+            }
+            assertTrue("$kind stays cheap when simplified: $last", last <= 520)
+        }
+    }
+
+    @Test
+    fun solidsFaceOutAndContoursFaceIn() {
+        for (kind in WorldKind.entries) for (variant in 0 until WorldKit.variants(kind)) for (b in PaintedWorld.item(kind, variant, 0)) {
+            if (b.texture == PaintTexture.GRAIN && kind != WorldKind.LOTUS) assertTrue("$kind", volume(b.positions, b.indices) > 0)
+            if (b.texture == PaintTexture.SOLID) assertTrue("$kind contour", volume(b.positions, b.indices) < 0)
+        }
+    }
+
+    @Test
+    fun variantsDiffer() {
+        for (kind in WorldKind.entries) if (WorldKit.variants(kind) > 1) {
+            val shapes = List(3) { v -> WorldKit.build(kind, v, 0).let { m -> (m.pieces.map { it.mesh.positions } + m.sheets.map { it.positions }).first() } }
+            assertFalse("$kind", shapes[0].contentEquals(shapes[1]) || shapes[1].contentEquals(shapes[2]) || shapes[0].contentEquals(shapes[2]))
+        }
+    }
+
+    @Test
+    fun everyRidgeStyleHasAnInterestingSkylineAllRound() {
+        for (style in Ridge.entries) for (seed in 1L..12L) {
+            val ranges = Ridges.build(style, MoodPalette.DAWN, seed)
+            assertEquals(3, ranges.size)
+            assertTrue("$style", ranges.sumOf { it.triangles } <= Ridges.TRIANGLES)
+            ranges.forEach { checkBatch("$style ridge", it) }
+            val distance = ranges.map { hypot(it.positions[0], it.positions[2]) }
+            assertEquals("farthest first", distance.sortedDescending(), distance)
+
+            // Highest elevation in each of 72 directions, seen from the middle.
+            val sky = FloatArray(72)
+            for (b in ranges) for (i in b.positions.indices step 3) {
+                val x = b.positions[i]; val z = b.positions[i + 2]
+                val at = ((atan2(x, -z) / (2 * PI) + 1) * 72).toInt() % 72
+                sky[at] = maxOf(sky[at], b.positions[i + 1] / hypot(x, z))
+            }
+            // Any quarter of the view must rise and fall by a visible amount.
+            for (from in 0 until 72 step 6) {
+                val part = List(18) { sky[(from + it) % 72] }
+                val swing = part.max() - part.min()
+                assertTrue("$style $seed is flat at ${from * 5} degrees: $swing", swing > if (style == Ridge.DUNES) 0.03f else 0.055f)
+            }
+            if (seed == 7L) writePaintObj(File(preview, "ridge-${style.name.lowercase()}.obj"), ranges)
+        }
+    }
+}

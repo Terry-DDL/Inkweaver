@@ -1,0 +1,260 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.Mood
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/**
+ * Silk and sky colours of one mood, 0xRRGGBB in sRGB. Distance fades into [paper], so the sky at the
+ * horizon and the far ground should use the same value.
+ */
+enum class MoodPalette(
+    val paper: Int, val top: Int, val sun: Int, val inkPaper: Int,
+    /** Multiplies the scenery, so that a night is not lit like noon. The sculpture keeps its full colour. */
+    internal val tone: Int = 0xffffff,
+) {
+    DAWN(0xf3dfc0, 0xa9c4bd, 0xcf4a2c, 0xe9e2d2),
+    NOON(0xefe6cb, 0x8dbcc0, 0xd9793a, 0xece7da),
+    DUSK(0xf4c795, 0xa07f92, 0xcc3f26, 0xecd3b8),
+    NIGHT(0x5a7393, 0x17284a, 0xf6eccb, 0x8c98ab, 0x8c9cc4),
+    STORM(0xbfc2b6, 0x5f7276, 0xd9d9d0, 0xbfc0bb, 0xd2d8d8),
+    SNOW(0xefeee6, 0xa9c4d2, 0xcf5a48, 0xeef0ef),
+    ;
+
+    companion object {
+        fun of(mood: Mood) = entries[mood.ordinal]
+    }
+}
+
+/** Colour of a surface before light, 0xRRGGBB in sRGB. */
+sealed class Pigment {
+    class Flat(val color: Int) : Pigment()
+
+    /** From [low] at y = 0 to [high] at [height], with an uneven edge. Also turns on brush strokes and gold crests. */
+    class Gradient(val low: Int, val high: Int, val height: Float) : Pigment()
+
+    /** One sRGB r, g, b per vertex. */
+    class Each(val colors: FloatArray) : Pigment()
+
+    /** Only light, for surfaces whose texture carries the pigment. Fully lit is 1. */
+    data object Light : Pigment()
+}
+
+/** Linear r, g, b, a per vertex, in colour and as ink on paper. */
+class Paint(val color: FloatArray, val ink: FloatArray)
+
+/** Where the light comes from, and how far the wash may stray. */
+class Brush(
+    /** Ink tone added in the black version, -0.2 to 0.7. */
+    val dark: Float = 0f,
+    /** 1 for painted surfaces, 0 for things that glow and show their plain pigment. */
+    val shade: Float = 1f,
+    /** 1 for scenery, which takes the tone of the mood, 0 for the sculpture. */
+    val scenery: Float = 0f,
+)
+
+/**
+ * Bakes the blue-green painting into vertices: an uneven stepped wash, cool shadows, brush strokes, gold on lit
+ * crests, and warm mist with distance. The maths follows the prototype's shader, which works on
+ * sRGB values; results are converted to linear at the end.
+ */
+class Painter(private val palette: MoodPalette) {
+    private val paper = rgb(palette.paper)
+    private val inkPaper = rgb(palette.inkPaper)
+    private val tone = rgb(palette.tone)
+
+    /**
+     * @param positions world coordinates, used for distance.
+     * @param local the same vertices in the item's own coordinates, so a wash stays put when an item moves.
+     */
+    fun paint(
+        positions: FloatArray, normals: FloatArray, pigment: Pigment, viewer: FloatArray,
+        local: FloatArray = positions, brush: Brush = Brush(),
+    ): Paint {
+        require(positions.size == normals.size && positions.size == local.size && positions.size % 3 == 0)
+        val count = positions.size / 3
+        val color = FloatArray(count * 4)
+        val ink = FloatArray(count * 4)
+        val low = if (pigment is Pigment.Gradient) rgb(pigment.low) else null
+        val high = when (pigment) {
+            is Pigment.Flat -> rgb(pigment.color)
+            is Pigment.Gradient -> rgb(pigment.high)
+            is Pigment.Each -> FloatArray(3)
+            Pigment.Light -> floatArrayOf(1f, 1f, 1f)
+        }
+        val grade = if (pigment is Pigment.Gradient) pigment.height else 0f
+        val c = FloatArray(3)
+        val b = FloatArray(3)
+        for (i in 0 until count) {
+            val o = i * 3
+            val x = local[o]; val y = local[o + 1]; val z = local[o + 2]
+            val nx = normals[o]; val ny = normals[o + 1]; val nz = normals[o + 2]
+            val g = Noise.cloud(x * 2.2f + 3, y * 2.2f + 3, z * 2.2f + 3)
+            val facing = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]
+            val dx = viewer[0] - positions[o]; val dy = viewer[1] - positions[o + 1]; val dz = viewer[2] - positions[o + 2]
+            val distance = sqrt(dx * dx + dy * dy + dz * dz)
+            val mist = step(14f, 105f, distance) * 0.88f
+
+            // Pigment.
+            if (pigment is Pigment.Each) for (k in 0..2) b[k] = pigment.colors[o + k]
+            else {
+                val t = if (low != null) step(0f, grade, y + (g - 0.5f) * 0.45f * grade) else 1f
+                for (k in 0..2) b[k] = if (low != null) mix(low[k], high[k], t) else high[k]
+            }
+
+            // Colour: a wash in soft steps from cool shadow to warm light.
+            val q = facing + (g - 0.5f) * 0.55f
+            var s = step(-0.45f, 0.75f, q)
+            s = mix(s, floor(s * 4 + 0.5f) / 4, 0.35f)
+            if (pigment === Pigment.Light) {
+                for (k in 0..2) c[k] = mix(SHADOW[k], LIT[k], s) / LIT[0]
+            } else {
+                for (k in 0..2) {
+                    b[k] *= mix(1f, tone[k], brush.scenery * brush.shade)
+                    val lit = b[k] * LIT[k] + WARM[k]
+                    c[k] = mix(mix(b[k] * SHADOW[k], lit, s), paper[k], 0.10f * s)
+                    c[k] = mix(b[k], c[k], brush.shade)
+                }
+                if (grade > 0f) {
+                    val f = 0.55f / max(grade, 0.3f)
+                    val stroke = step(0.60f, 0.80f, Noise.value((x * 9 + y * 5) * f, y * 3.2f * f, z * 9 * f))
+                    val gold = step(0.72f, 0.95f, q) * 0.12f
+                    for (k in 0..2) {
+                        c[k] = mix(c[k], b[k] * 0.42f, stroke * 0.42f * (1 - s * 0.55f))
+                        c[k] = mix(c[k], GOLD[k], gold)
+                    }
+                }
+                for (k in 0..2) c[k] = mix(c[k], paper[k], mist)
+            }
+            for (k in 0..2) color[i * 4 + k] = linear(c[k])
+            color[i * 4 + 3] = 1f
+
+            // Ink: tone only, darker where the surface turns from the light and from the viewer.
+            val front = abs(nx * dx + ny * dy + nz * dz) / max(distance, 1e-6f)
+            val light = mix(facing * 0.5f + 0.5f, front, 0.34f)
+            var tone = step(0.98f, 0.3f, light + (g - 0.5f) * 0.4f) * 0.74f
+            tone = mix(tone, floor(tone * 5 + 0.5f) / 5, 0.35f) + (1 - front) * (1 - front) * (0.3f + 0.3f * g)
+            // The black version keeps a hint of how dark each pigment is, so a roof still reads against a wall.
+            if (pigment !== Pigment.Light) tone += (0.55f - luma(b)) * 0.55f
+            tone = (tone + brush.dark).coerceIn(0f, 1f)
+            for (k in 0..2) ink[i * 4 + k] = linear(mix(mix(inkPaper[k], INK[k], tone), inkPaper[k], mist))
+            ink[i * 4 + 3] = 1f
+        }
+        return Paint(color, ink)
+    }
+
+    /** One plain colour, faded with distance. Used for contours. */
+    fun line(positions: FloatArray, color: FloatArray, viewer: FloatArray): Paint {
+        val count = positions.size / 3
+        val out = FloatArray(count * 4)
+        val ink = FloatArray(count * 4)
+        for (i in 0 until count) {
+            val dx = viewer[0] - positions[i * 3]; val dy = viewer[1] - positions[i * 3 + 1]; val dz = viewer[2] - positions[i * 3 + 2]
+            val mist = step(14f, 105f, sqrt(dx * dx + dy * dy + dz * dz)) * 0.88f
+            for (k in 0..2) {
+                out[i * 4 + k] = linear(mix(color[k], paper[k], mist))
+                ink[i * 4 + k] = linear(mix(INK[k], inkPaper[k], mist))
+            }
+            out[i * 4 + 3] = 1f
+            ink[i * 4 + 3] = 1f
+        }
+        return Paint(out, ink)
+    }
+
+    companion object {
+        /** Toward the key light: high, from the left, a little in front. */
+        internal val LIGHT = floatArrayOf(-0.4151f, 0.7841f, 0.4612f)
+        internal val INK = floatArrayOf(0.085f, 0.075f, 0.07f)
+        private val SHADOW = floatArrayOf(0.46f, 0.50f, 0.60f)
+        private val LIT = floatArrayOf(1.12f, 1.08f, 0.98f)
+        private val WARM = floatArrayOf(0.05f, 0.035f, 0f)
+        private val GOLD = floatArrayOf(0.80f, 0.63f, 0.32f)
+
+        internal fun rgb(hex: Int) =
+            floatArrayOf((hex shr 16 and 255) / 255f, (hex shr 8 and 255) / 255f, (hex and 255) / 255f)
+
+        internal fun luma(c: FloatArray) = c[0] * 0.3f + c[1] * 0.59f + c[2] * 0.11f
+
+        internal fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+        /** Smooth step that also accepts falling edges. */
+        internal fun step(a: Float, b: Float, v: Float): Float {
+            val t = ((v - a) / (b - a)).coerceIn(0f, 1f)
+            return t * t * (3 - 2 * t)
+        }
+
+        /** sRGB to linear, clamped to 0..1. A table keeps this cheap for a whole scene. */
+        internal fun linear(v: Float): Float {
+            val f = min(max(v, 0f), 1f) * (LINEAR.size - 1)
+            val i = min(f.toInt(), LINEAR.size - 2)
+            return (LINEAR[i] + (LINEAR[i + 1] - LINEAR[i]) * (f - i)).coerceIn(0f, 1f)
+        }
+
+        private val LINEAR = FloatArray(1025) {
+            val c = it / 1024.0
+            (if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)).toFloat()
+        }
+    }
+}
+
+/** Repeatable value noise in 0..1. */
+internal object Noise {
+    private fun hash(x: Int, y: Int, z: Int): Float {
+        var n = x * 374761393 + y * 668265263 + z * 1442695041
+        n = (n xor (n ushr 13)) * 1274126177
+        return ((n xor (n ushr 16)) and 0xffffff) / 16777216f
+    }
+
+    fun value(x: Float, y: Float, z: Float): Float {
+        val i = floor(x).toInt(); val j = floor(y).toInt(); val k = floor(z).toInt()
+        var u = x - i; var v = y - j; var w = z - k
+        u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w)
+        fun row(b: Int, c: Int): Float { val a = hash(i, b, c); return a + (hash(i + 1, b, c) - a) * u }
+        val a = row(j, k); val b = row(j + 1, k)
+        val c = row(j, k + 1); val d = row(j + 1, k + 1)
+        val e = a + (b - a) * v
+        return e + (c + (d - c) * v - e) * w
+    }
+
+    /** Four octaves, mostly between 0.2 and 0.8. */
+    fun cloud(x: Float, y: Float, z: Float): Float {
+        var a = 0.5f; var s = 0f
+        var px = x; var py = y; var pz = z
+        repeat(4) {
+            s += a * value(px, py, pz)
+            px = px * 2.03f + 7; py = py * 2.03f + 7; pz = pz * 2.03f + 7
+            a *= 0.5f
+        }
+        return s / 0.9375f
+    }
+
+    /** Sharp creases at 1, as on rock ridges. */
+    fun ridged(x: Float, y: Float, seed: Int, octaves: Int): Float {
+        var a = 0.5f; var s = 0f; var total = 0f
+        var px = x; var py = y
+        for (o in 0 until octaves) {
+            s += a * (1 - abs(2 * value(px, py, seed + o * 17.3f) - 1))
+            total += a
+            px = px * 2.07f + 3.1f; py = py * 2.07f + 5.7f
+            a *= 0.5f
+        }
+        return s / total
+    }
+}
+
+/** Small Lehmer generator, the same one the layout uses. */
+internal class Dice(seed: Long) {
+    private var state = 1 + Math.floorMod(seed, 2147483000L)
+
+    fun next(): Float {
+        state = state * 16807 % 2147483647
+        return state.toFloat() / 2147483648f
+    }
+
+    fun range(a: Float, b: Float) = a + (b - a) * next()
+    fun sign() = if (next() < 0.5f) -1f else 1f
+}
