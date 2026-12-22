@@ -75,6 +75,7 @@ class MountedInstancedBatch(
     val colorOpaqueMat: UnlitMaterial?,
     val transparent: Boolean,
     val trianglesPerInstance: Int,
+    val bloomWindow: Pair<Float, Float> = MeadowMount.MOVER_BLOOM_WINDOW,
 ) {
     val totalTriangles: Int get() = trianglesPerInstance * count
 }
@@ -361,6 +362,7 @@ object PaintedBatchRenderer {
         label: String,
         resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
         resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
+        bloomWindow: Pair<Float, Float> = MeadowMount.MOVER_BLOOM_WINDOW,
         onMounted: ((MountedInstancedBatch) -> Unit)? = null,
     ) {
         if (poses.isEmpty()) return
@@ -378,6 +380,7 @@ object PaintedBatchRenderer {
                 colorOpaqueMat = trio.colorOpaqueMat,
                 transparent = batch.transparent,
                 trianglesPerInstance = batch.triangles,
+                bloomWindow = bloomWindow,
             )
             group.instancedBatches += mounted
             onMounted?.invoke(mounted)

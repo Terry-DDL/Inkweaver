@@ -41,6 +41,7 @@ class PreparedKitScene(
     val light: SkyLight,
     val palette: MoodPalette,
     val batches: List<PreparedBatchModels>,
+    val fields: List<PreparedFieldModels>,
     val movers: List<PreparedMoverModels>,
     val skinBitmap: Bitmap?,
     val skyBitmaps: WorldTextures.SkyBitmaps?,
@@ -133,19 +134,24 @@ class WorldSceneController {
         cancel: CancelCheck,
         startMs: Long,
     ): PreparedKitScene {
+        val plan = MeadowMount.assignDrawOrders(
+            batches = world.batches,
+            isTransparent = { it.transparent },
+            fields = world.fields,
+            movers = world.movers,
+            hasShadows = false,
+        )
         val preparedBatches = ArrayList<PreparedBatchModels>(world.batches.size)
-        var order = 14
-        for (b in world.batches.filter { !it.transparent }) {
-            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order); order += 2
+        for ((b, order) in plan.opaque) {
+            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
         }
-        order = 44
-        for (b in world.batches.filter { it.transparent }) {
-            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order); order += 2
+        val preparedFields = MeadowMount.prepareFields(plan.fields) { cancel.check() }
+        for ((b, order) in plan.transparent) {
+            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
         }
-        var mOrder = 76
-        val preparedMovers = world.movers.map { m ->
+        val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()
-            PreparedMoverModels(m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, mOrder)).also { mOrder += 2 }
+            PreparedMoverModels(m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, order))
         }
         val skinBmp = if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
@@ -166,6 +172,7 @@ class WorldSceneController {
             light = world.light,
             palette = world.palette,
             batches = preparedBatches,
+            fields = preparedFields,
             movers = preparedMovers,
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,
@@ -191,7 +198,7 @@ class WorldSceneController {
         group.rootEntity.addChild(swellRoot)
         sculptureSwellRoot = swellRoot
 
-        val queue = ArrayDeque<UploadTask>(prepared.batches.size * 3 + prepared.movers.size * 3 + 12)
+        val queue = ArrayDeque<UploadTask>(prepared.batches.size * 3 + prepared.fields.size * 3 + prepared.movers.size * 3 + 12)
         environment.enqueueTextureUpdates(queue, prepared)
         activeGround = prepared.ground
         prepared.skinBitmap?.let { bmp ->
@@ -208,6 +215,9 @@ class WorldSceneController {
         for ((idx, pm) in prepared.batches.withIndex()) {
             val parent = if (pm.batch.layer == PaintLayer.SCULPTURE) swellRoot else group.rootEntity
             PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, resolveTex, resolveSampler)
+        }
+        for ((idx, fld) in prepared.fields.withIndex()) {
+            MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", resolveTex, resolveSampler)
         }
         for ((idx, mv) in prepared.movers.withIndex()) {
             PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", resolveTex, resolveSampler)
@@ -289,17 +299,12 @@ class WorldSceneController {
         reflColorMat?.setOpacity(if (reflK > 0.005f) reflK * w else 0f)
 
         activeGroup?.batches?.forEach { b ->
-            val k = when (b.layer) {
-                PaintLayer.SCULPTURE -> smoothstep(0.00f, 0.22f, p)
-                PaintLayer.NEAR -> smoothstep(0.32f, 0.56f, p)
-                PaintLayer.MIDDLE -> smoothstep(0.46f, 0.70f, p)
-                PaintLayer.RIDGES -> smoothstep(0.58f, 0.86f, p)
-            }
-            PaintedBatchRenderer.applyBloom(b, k, w)
+            val (a, z) = MeadowMount.bloomWindowFor(b.layer)
+            PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), w)
         }
-        val moverK = smoothstep(0.36f, 0.68f, p)
         activeGroup?.instancedBatches?.forEach { inst ->
-            PaintedBatchRenderer.applyInstancedBloom(inst, moverK, w)
+            val (a, z) = inst.bloomWindow
+            PaintedBatchRenderer.applyInstancedBloom(inst, smoothstep(a, z, p), w)
         }
 
         val (drawnTris, drawnCalls) = computeDrawnStats()
