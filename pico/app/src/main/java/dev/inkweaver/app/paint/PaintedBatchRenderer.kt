@@ -335,19 +335,17 @@ object PaintedBatchRenderer {
             val colMat = makeMaterial(colTex, sampler, colBlending, culling, colDepthWrite, opacity = 0f).also {
                 group.materials += it
             }
-            val instances = MeshInstancesResource.create("${label}_inst").also {
-                group.meshInstances += it
-            }
-            for ((idx, item) in items.withIndex()) {
+            val instanceList = items.mapIndexed { idx, item ->
                 val pos = Vector3(item.x, item.y, item.z)
                 val yawDeg = item.yaw * 180f / Math.PI.toFloat()
                 val sc = Vector3(item.scale, item.scale, item.scale)
-                instances.add(
-                    MeshInstancesResource.Instance(
-                        id = idx.toString(),
-                        transform = Transform(pos, EulerAngles(0f, yawDeg, 0f), sc),
-                    ),
+                MeshInstancesResource.Instance(
+                    id = idx.toString(),
+                    transform = Transform(pos, EulerAngles(0f, yawDeg, 0f), sc),
                 )
+            }
+            val instances = MeshInstancesResource.create("${label}_inst", instanceList).also {
+                group.meshInstances += it
             }
             val inkEnt = ModelEntity(ir, inkMat).apply {
                 setName("${label}_InkInstanced")
