@@ -41,4 +41,25 @@ object StrokeToFormAdapter {
         }
         return result
     }
+
+    /**
+     * Computes a deterministic positive seed from quantized finite paper strokes so
+     * the same drawing always produces the exact same `PaintedWorld`.
+     */
+    fun computeDrawingSeed(strokes: List<InkStroke>): Long {
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        val prime = 1099511628211L
+        for (stroke in strokes) {
+            hash = (hash xor 0xFFL) * prime
+            for (pt in stroke.points) {
+                if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+                val qx = (pt.x * SHEET_UNITS_PER_METER).toInt().toLong()
+                val qy = (pt.y * SHEET_UNITS_PER_METER).toInt().toLong()
+                hash = (hash xor qx) * prime
+                hash = (hash xor qy) * prime
+            }
+        }
+        val positive = hash and 0x7FFF_FFFF_FFFF_FFFFL
+        return if (positive == 0L) 1L else positive
+    }
 }

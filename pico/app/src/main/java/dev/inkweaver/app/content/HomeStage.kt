@@ -71,9 +71,13 @@ import com.pico.spatial.ui.foundation.content.panelSize
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.R
+import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
 import dev.inkweaver.app.paint.WorldSceneController
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.hypot
@@ -132,133 +136,142 @@ fun HomeStage(
     val context = LocalContext.current
     var isEntered by remember { mutableStateOf(false) }
     var entrySnapshot by remember { mutableStateOf<FreeInkEntrySnapshot?>(null) }
-    var enterProgress by remember { mutableFloatStateOf(0f) }
+    var worldOpacity by remember { mutableFloatStateOf(0f) }
+    var paperOpacity by remember { mutableFloatStateOf(1f) }
     var bloomProgress by remember { mutableFloatStateOf(0f) }
     var swellScaleZ by remember { mutableFloatStateOf(0.04f) }
-    var worldReady by remember { mutableStateOf(false) }
-    var sculptureMounted by remember { mutableStateOf(false) }
-    var maxMainBlockMs by remember { mutableStateOf(0L) }
-    var slowestSdkCall by remember { mutableStateOf("none") }
+    var sharedReady by remember { mutableStateOf(false) }
+    var moverTimeSec by remember { mutableFloatStateOf(0f) }
 
+    val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
 
-    // Pre-warm blue-green world off the main thread while the user draws on paper.
+    // Pre-warm shared textures (GRAIN, NEEDLES, WILLOW, MIST) and sky/ground geometry once.
     LaunchedEffect(Unit) {
-        val assets = worldController.prepareWorldAssets(context)
-        val queue = worldController.buildWorldUploadQueue(assets)
+        val (sharedBmp, sharedMeshes) = worldController.prepareSharedAssets(context)
+        val queue = worldController.buildSharedUploadQueue(sharedBmp, sharedMeshes)
         var maxMs = 0L
         var slowest = "none"
         while (queue.isNotEmpty()) {
             withFrameNanos { }
-            val (nm, ns) = PaintedBatchRenderer.drainQueueStep(queue, budgetMs = 20L, maxMs, slowest)
+            val (nm, ns) = PaintedBatchRenderer.drainQueueStep(queue, budgetMs = 18L, maxMs, slowest)
             maxMs = nm
             slowest = ns
         }
-        maxMainBlockMs = maxMs
-        slowestSdkCall = slowest
-        worldReady = true
-        Log.i(TAG, "World prewarmed (max_main_block_ms=$maxMs slowest=$slowest)")
+        sharedReady = true
+        Log.i(TAG, "Shared world assets ready (max_main_block_ms=$maxMs slowest=$slowest)")
     }
 
-    // Enter / Return orchestration: swell in pure ink -> 1 s hold -> 3 s even outward bloom.
-    LaunchedEffect(isEntered, entrySnapshot, worldReady) {
+    // Enter / Return orchestration driven by EnterWorldTimeline:
+    // - Room-to-world fades smoothly over 0.55 s (no 1-frame cut).
+    // - Swell / 1.0 s ink hold / 3.0 s outward bloom clock starts ONLY on solid mount.
+    // - Returning during build or bloom cancels work and frees GPU resources immediately.
+    LaunchedEffect(isEntered, entrySnapshot) {
         if (isEntered) {
             val snap = entrySnapshot ?: return@LaunchedEffect
             val enterStartMs = SystemClock.elapsedRealtime()
-            sculptureMounted = false
-            bloomProgress = 0f
-            swellScaleZ = 0.04f
-            worldController.applyBloomProgress(0f)
+            timeline.onEnter()
+            val gen = timeline.generation
+            worldOpacity = timeline.worldOpacity
+            paperOpacity = timeline.paperOpacity
+            bloomProgress = timeline.bloomProgress
+            swellScaleZ = timeline.swellScaleZ
 
-            // Wait for pre-warmed world if Enter was tapped very early after cold start.
-            while (!worldController.isWorldReady) {
-                withFrameNanos { }
+            var prepared: PreparedKitScene? = null
+            var uploadQueue = ArrayDeque<UploadTask>()
+            var buildCancelled = false
+            try {
+                while (!worldController.isSharedReady) {
+                    withFrameNanos { }
+                }
+                val cancel = CancelCheck { !isActive }
+                prepared = worldController.prepareDrawingScene(snap.strokes, cancel)
+                if (prepared != null && isActive) {
+                    uploadQueue = worldController.beginMountScene(prepared)
+                }
+            } catch (_: CancellationException) {
+                buildCancelled = true
+                prepared?.recycleUnusedBitmaps()
+                worldController.releaseDynamicWorld()
+                return@LaunchedEffect
             }
 
-            // Build & prepare the inflated drawing off the main thread while paper fades out.
-            val prepared = worldController.prepareInflatedDrawing(snap.strokes)
-            val uploadQueue = if (prepared != null) worldController.beginSwapSculpture(prepared) else ArrayDeque<UploadTask>()
+            if (buildCancelled || !isActive) {
+                prepared?.recycleUnusedBitmaps()
+                worldController.releaseDynamicWorld()
+                return@LaunchedEffect
+            }
+
             var enterMaxMs = 0L
             var enterSlowest = "none"
-
-            // Animate paper -> world ink scene smoothly while draining 1-mesh-per-task uploads.
             var lastNanos = 0L
-            var elapsedSec = 0f
             var solidLogged = false
             var spreadLogged = false
             var completeLogged = false
-            while (isEntered) {
+
+            while (isActive) {
                 val now = withFrameNanos { it }
                 if (uploadQueue.isNotEmpty()) {
                     val (nm, ns) = PaintedBatchRenderer.drainQueueStep(uploadQueue, budgetMs = 18L, enterMaxMs, enterSlowest)
                     enterMaxMs = nm
                     enterSlowest = ns
                 }
-                if (uploadQueue.isEmpty() && !sculptureMounted) {
-                    sculptureMounted = true
-                    if (!solidLogged) {
+                if (uploadQueue.isEmpty() && !timeline.isSolidMounted) {
+                    if (timeline.onSolidMounted(gen) && !solidLogged) {
                         solidLogged = true
                         val totalMs = SystemClock.elapsedRealtime() - enterStartMs
-                        val usedMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024L * 1024L)
                         Log.i(
                             TAG,
-                            "enter_to_solid_ms=$totalMs inflate_ms=${prepared?.buildMs ?: 0} " +
-                                "sculp_tris=${prepared?.totalTris ?: 0} steady_tris=${worldController.totalSteadyTris} " +
-                                "peak_bloom_tris=${worldController.totalPeakBloomTris} " +
-                                "max_main_block_ms=$enterMaxMs slowest_sdk_call=$enterSlowest used_heap_mb=$usedMb",
+                            "enter_to_solid_ms=$totalMs build_ms=${prepared?.buildMs ?: 0} " +
+                                "sculp_tris=${prepared?.totalTris ?: 0} steady_tris=${worldController.activeSteadyTris} " +
+                                "peak_bloom_tris=${worldController.activePeakBloomTris} " +
+                                "draw_calls=${worldController.activeDrawCalls} " +
+                                "max_main_block_ms=$enterMaxMs slowest_sdk_call=$enterSlowest",
                         )
                     }
                 }
                 if (lastNanos != 0L) {
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    elapsedSec += dt
-                    // Transition paper out (0..0.65 s)
-                    enterProgress = (elapsedSec / 0.65f).coerceIn(0f, 1f)
-                    if (sculptureMounted) {
-                        // Swell flat ink outline into 3D solid (0.55 s)
-                        swellScaleZ = 0.04f + 0.96f * (elapsedSec / 0.55f).coerceIn(0f, 1f)
-                        // Hold pure ink for 1.0 s after solid mount, then bloom evenly over 3.0 s.
-                        val b = ((elapsedSec - 1.15f) / 3.0f).coerceIn(0f, 1f)
-                        if (b > 0f && !spreadLogged) {
-                            spreadLogged = true
-                            Log.i(TAG, "bloom_spread_start elapsed_s=$elapsedSec")
-                        }
-                        if (b >= 1f && !completeLogged) {
-                            completeLogged = true
-                            Log.i(TAG, "bloom_complete elapsed_s=$elapsedSec")
-                        }
-                        bloomProgress = b
+                    val prevPhase = timeline.phase
+                    timeline.tick(dt)
+                    moverTimeSec += dt
+                    worldOpacity = timeline.worldOpacity
+                    paperOpacity = timeline.paperOpacity
+                    swellScaleZ = timeline.swellScaleZ
+                    bloomProgress = timeline.bloomProgress
+                    if (prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD && timeline.phase == EnterWorldTimeline.Phase.BLOOMING && !spreadLogged) {
+                        spreadLogged = true
+                        Log.i(TAG, "bloom_spread_start mounted_s=${timeline.mountedElapsedSec}")
+                    }
+                    if (timeline.phase == EnterWorldTimeline.Phase.STEADY && !completeLogged) {
+                        completeLogged = true
+                        Log.i(TAG, "bloom_complete mounted_s=${timeline.mountedElapsedSec}")
                     }
                 }
                 lastNanos = now
             }
         } else {
-            // Shorter reverse Return: drain colour back to ink and return to the exact paper.
-            val startEnter = enterProgress
-            val startBloom = bloomProgress
-            val startSwell = swellScaleZ
-            if (startEnter > 0.001f || startBloom > 0.001f) {
-                var elapsedSec = 0f
+            if (timeline.isActiveWorld) {
+                timeline.onReturn()
                 var lastNanos = 0L
-                while (elapsedSec < 1.15f) {
+                while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) {
                     val now = withFrameNanos { it }
                     if (lastNanos != 0L) {
-                        elapsedSec += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                        val drainK = (elapsedSec / 0.55f).coerceIn(0f, 1f)
-                        bloomProgress = startBloom * (1f - drainK)
-                        val backK = ((elapsedSec - 0.15f) / 0.85f).coerceIn(0f, 1f)
-                        val eased = backK * backK * (3f - 2f * backK)
-                        swellScaleZ = startSwell + (0.04f - startSwell) * eased
-                        enterProgress = startEnter * (1f - eased)
+                        val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        timeline.tick(dt)
+                        worldOpacity = timeline.worldOpacity
+                        paperOpacity = timeline.paperOpacity
+                        swellScaleZ = timeline.swellScaleZ
+                        bloomProgress = timeline.bloomProgress
                     }
                     lastNanos = now
                 }
             }
-            enterProgress = 0f
+            worldOpacity = 0f
+            paperOpacity = 1f
             bloomProgress = 0f
             swellScaleZ = 0.04f
-            worldController.releaseSculpture()
-            sculptureMounted = false
+            worldController.releaseDynamicWorld()
         }
     }
 
@@ -390,28 +403,26 @@ fun HomeStage(
             )
         },
         update = { _, _ ->
-            val t = enterProgress.coerceIn(0f, 1f)
-            val paperAlpha = (1f - (t / 0.65f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+            val w = worldOpacity.coerceIn(0f, 1f)
+            val pAlpha = paperOpacity.coerceIn(0f, 1f)
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-            paperEntity.components[OpacityControllerComponent::class.java]?.opacity = paperAlpha
+            paperEntity.components[OpacityControllerComponent::class.java]?.opacity = pAlpha
             paperEntity.components[TransformComponent::class.java]?.apply {
-                if (paperAlpha <= 0.01f) {
+                if (pAlpha <= 0.01f) {
                     setPosition(Vector3(0f, -10f, 5f))
                     setScaleVector(Vector3(0.001f))
                 } else {
-                    setPosition(Vector3(c.x, c.y, c.z - t * 0.45f))
-                    setScaleVector(Vector3(paperBaseScale * (1f - 0.14f * t)))
+                    setPosition(Vector3(c.x, c.y, c.z - w * 0.45f))
+                    setScaleVector(Vector3(paperBaseScale * (1f - 0.14f * w)))
                 }
             }
 
-            // World fades in as soon as transition starts (always ink-on-paper first).
-            worldController.setWorldVisible(visible = t > 0.01f && worldReady, swellScaleZ = swellScaleZ)
-            if (worldReady) {
-                worldController.applyBloomProgress(bloomProgress)
+            if (sharedReady) {
+                worldController.applyState(bloomProgress, w, swellScaleZ)
+                worldController.updateMovers(moverTimeSec)
             }
 
-            // Low foreground Return/Reset bar stays reachable without covering the sculpture.
-            val ctrlAlpha = ((t - 0.55f) / 0.45f).coerceIn(0f, 1f)
+            val ctrlAlpha = ((w - 0.55f) / 0.45f).coerceIn(0f, 1f)
             enteredControlsEntity.components[OpacityControllerComponent::class.java]?.opacity = ctrlAlpha
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {
                 if (ctrlAlpha <= 0.01f) {

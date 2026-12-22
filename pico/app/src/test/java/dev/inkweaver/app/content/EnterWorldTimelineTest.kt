@@ -1,0 +1,104 @@
+package dev.inkweaver.app.content
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EnterWorldTimelineTest {
+
+    private fun advance(t: EnterWorldTimeline, seconds: Float, step: Float = 0.02f) {
+        var remaining = seconds
+        while (remaining > 1e-5f) {
+            val dt = minOf(step, remaining)
+            t.tick(dt)
+            remaining -= dt
+        }
+    }
+
+    @Test
+    fun slowBuildStillStartsSwellAndFullInkHoldAtMount() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter()
+        val gen = tl.generation
+
+        // Simulate a slow 3.0 s build before onSolidMounted fires.
+        advance(tl, 3.0f)
+        assertEquals(EnterWorldTimeline.Phase.ENTERING_BUILD, tl.phase)
+        assertEquals(1f, tl.worldOpacity, 1e-3f)
+        assertEquals(0f, tl.paperOpacity, 1e-3f)
+        assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
+        assertEquals(0f, tl.bloomProgress, 1e-4f)
+
+        // Mount now: swell and 1.0 s pure ink hold must start fresh from zero.
+        assertTrue(tl.onSolidMounted(gen))
+        assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
+        assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
+        assertEquals(0f, tl.bloomProgress, 1e-4f)
+
+        // Halfway through ink hold: swollen to full depth, still 100% pure ink.
+        advance(tl, 0.70f)
+        assertEquals(1f, tl.swellScaleZ, 1e-3f)
+        assertEquals(0f, tl.bloomProgress, 1e-4f)
+        assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
+
+        // Advance into bloom (0.30 s to end hold + 1.50 s = 50% bloom).
+        advance(tl, 1.80f)
+        assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
+        assertEquals(0.50f, tl.bloomProgress, 0.03f)
+
+        // Complete bloom.
+        advance(tl, 1.60f)
+        assertEquals(EnterWorldTimeline.Phase.STEADY, tl.phase)
+        assertEquals(1f, tl.bloomProgress, 1e-4f)
+    }
+
+    @Test
+    fun roomToWorldFadeTakesHalfSecondNotOneFrame() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter()
+        tl.tick(0.05f)
+        assertTrue("Expected gradual fade after 50ms, got ${tl.worldOpacity}", tl.worldOpacity in 0.01f..0.25f)
+        assertEquals(1f, tl.worldOpacity + tl.paperOpacity, 1e-4f)
+
+        advance(tl, 0.25f)
+        assertTrue("Expected mid-fade around 0.30s, got ${tl.worldOpacity}", tl.worldOpacity in 0.35f..0.75f)
+
+        advance(tl, 0.35f)
+        assertEquals(1f, tl.worldOpacity, 1e-3f)
+        assertEquals(0f, tl.paperOpacity, 1e-3f)
+    }
+
+    @Test
+    fun returnDuringBuildOrBloomCancelsAndAllowsImmediateReenter() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter()
+        val staleGen = tl.generation
+        advance(tl, 0.30f)
+
+        // Leave during build: stale mount must be rejected.
+        tl.onReturn()
+        assertFalse(tl.onSolidMounted(staleGen))
+        assertEquals(EnterWorldTimeline.Phase.RETURNING, tl.phase)
+
+        advance(tl, 1.0f)
+        assertEquals(EnterWorldTimeline.Phase.PAPER, tl.phase)
+        assertEquals(0f, tl.worldOpacity, 1e-4f)
+        assertEquals(1f, tl.paperOpacity, 1e-4f)
+
+        // Re-enter immediately, reach mid-bloom, then return early.
+        tl.onEnter()
+        val gen2 = tl.generation
+        assertTrue(tl.onSolidMounted(gen2))
+        advance(tl, 2.2f)
+        assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
+        assertTrue(tl.bloomProgress in 0.3f..0.5f)
+
+        tl.onReturn()
+        assertEquals(EnterWorldTimeline.Phase.RETURNING, tl.phase)
+        advance(tl, 1.0f)
+        assertEquals(EnterWorldTimeline.Phase.PAPER, tl.phase)
+        assertEquals(0f, tl.bloomProgress, 1e-4f)
+        assertEquals(0f, tl.worldOpacity, 1e-4f)
+    }
+}
