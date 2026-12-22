@@ -203,6 +203,9 @@ class Painter(private val palette: MoodPalette) {
     internal fun plain(colors: FloatArray, inks: FloatArray, toned: Boolean = true, air: (Int) -> Float): Paint {
         val color = FloatArray(inks.size * 4)
         val ink = FloatArray(inks.size * 4)
+        // [paint] and [line] leave the water colour of their last vertex behind. Low plants are seen near eye level.
+        palette.water?.at(0f, paper)
+        palette.inkWater?.at(0f, inkPaper)
         for (i in inks.indices) {
             val mist = air(i)
             for (k in 0..2) {

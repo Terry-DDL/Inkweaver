@@ -24,13 +24,13 @@ import dev.inkweaver.app.form.WorldPlan
 
 class PaintLimits(
     /**
-     * Whole picture without a meadow, counting every copy of a moving item. Only a sculpture that nearly fills this
+     * Whole picture on water or among clouds, counting every copy of a moving item. Only a sculpture that nearly fills this
      * by itself can exceed it, so build the form with [FORM].
      */
     val triangles: Int = 120_000,
-    /** On dry land, everything except the fields. */
+    /** On dry land and under water, everything except the fields. */
     val land: Int = 90_000,
-    /** On dry land, all copies of all fields, on top of [land]. */
+    /** On dry land and under water, all copies of all fields, on top of [land]. */
     val fields: Int = 50_000,
     /** Reeds and lotus on water, taken out of [triangles]. */
     val shore: Int = 12_000,
@@ -52,7 +52,7 @@ class PaintedWorld private constructor(
     val batches: List<PaintedBatch>, val movers: List<PaintedMover>,
     /** Null when the design named none. The water colours of an underwater world are in [palette]. */
     val setting: Setting?,
-    /** Grass, flowers and reeds. Empty on clouds and under water. */
+    /** Grass, flowers, reeds, weeds and stones. Empty on clouds. */
     val fields: List<PaintedField>,
     /** Contact shadows as one transparent batch, or null. Leaving it out changes nothing else. */
     val shadows: PaintedBatch?,
@@ -144,13 +144,15 @@ class PaintedWorld private constructor(
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting)
             val painter = Painter(palette)
-            val dry = world.setting != Setting.UNDERWATER && world.ground in DRY
-            val wet = world.setting != Setting.UNDERWATER && world.ground == Ground.WATER
-            val foot = Footprint(if (dry || wet) solids.map { it.mesh } else emptyList())
+            val sea = world.setting == Setting.UNDERWATER
+            val dry = !sea && world.ground in DRY
+            val wet = !sea && world.ground == Ground.WATER
+            val rich = dry || sea
+            val foot = Footprint(if (rich || wet) solids.map { it.mesh } else emptyList())
             val shadows = if (dry) ContactShadows.of(foot, world.items, world.ground, palette) else null
             val mist = if (dry) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
             val extra = (shadows?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } }
-            val kit = (if (dry) limits.land else if (wet) limits.triangles - limits.shore else limits.triangles) - extra
+            val kit = (if (rich) limits.land else if (wet) limits.triangles - limits.shore else limits.triangles) - extra
             val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel)
             val out = Batches()
 
@@ -180,8 +182,14 @@ class PaintedWorld private constructor(
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + out.build()
-            val room = if (dry) limits.fields else if (wet) limits.triangles - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size } else 0
-            val fields = Meadow(patches ?: GroundLight(world.ground, palette, seed), foot, world.items, painter, seed, cancel).plant(world.ground, minOf(room, if (dry) limits.fields else limits.shore))
+            val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.triangles - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0
+            val sow = Sowing(foot, world.items, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE)
+            when {
+                sea -> Seabed(sow).plant()
+                patches != null && world.ground == Ground.SAND -> SandGarden(patches, sow).plant()
+                else -> Meadow(patches ?: GroundLight(world.ground, palette, seed), sow).plant(world.ground)
+            }
+            val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, patches, petals)
         }
