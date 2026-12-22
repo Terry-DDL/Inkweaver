@@ -23,8 +23,8 @@ internal object SeaPlants {
         for (fan in 0 until 4) {
             val a = fan * 2.4f; val r = 0.3f * sqrt((fan + 0.5f) / 4); val x = cos(a) * r; val z = sin(a) * r
             for (i in 0 until 5) {
-                val b = (i - 2) * 0.55f + d.range(-0.2f, 0.2f); val h = d.range(0.055f, 0.11f)
-                blade(x + (i - 2) * 0.006f, -0.02f, z + (i - 2) * 0.012f, b, h, h * d.range(0.4f, 0.8f), 0.014f, g.foot, blend(g.body, g.tip, d.range(0f, 0.8f)), if (i % 2 == 0) 0.85f else 0.45f, false, b + 1.4f)
+                val b = (i - 2) * 0.55f + d.range(-0.2f, 0.2f); val h = d.range(0.065f, 0.115f)
+                blade(x + (i - 2) * 0.006f, -0.02f, z + (i - 2) * 0.012f, b, h, h * d.range(0.4f, 0.8f), 0.019f, g.foot, blend(g.body, g.tip, d.range(0f, 0.8f)), if (i % 2 == 0) 0.85f else 0.45f, false, b + 1.4f)
             }
         }
     }
@@ -72,19 +72,20 @@ internal object SeaPlants {
         }
     }
 
-    /** Round coral fingers from one foot. */
-    fun fingers(foot: Int, body: Int, tip: Int) = make(271) { d ->
-        for (i in 0 until 7) {
-            val a = i * 2.4f; val out = 0.1f * sqrt(i / 7f)
-            val h = (0.24f - out * 1.3f) * d.range(0.75f, 1.1f); val lean = out * 0.9f; val r = d.range(0.018f, 0.026f)
-            fun ring(t: Float, q: Float, c: Int, ink: Float) = IntArray(4) { k ->
-                val b = k * PI.toFloat() / 2 + a
-                val lit = 0.86f - 0.24f * cos(b)
-                vertex(cos(a) * (out + lean * t) + cos(b) * r * q, h * t - 0.01f, sin(a) * (out + lean * t) + sin(b) * r * q, rgb(c), ink * (1.6f - lit), lit * 1.1f)
+    /** A small bush of coral twigs that end in pale buds. */
+    fun twigs(foot: Int, body: Int, tip: Int) = make(271) { d ->
+        for (i in 0 until 11) {
+            val a = i * 2.4f; val out = 0.075f * sqrt(i / 11f)
+            val h = (0.23f - out * 1.2f) * d.range(0.7f, 1.1f); val lean = out * d.range(1.2f, 2f); val r = d.range(0.009f, 0.013f)
+            fun ring(t: Float, q: Float, c: FloatArray, ink: Float) = IntArray(3) { k ->
+                val b = k * 2 * PI.toFloat() / 3 + a
+                // Paler on the side toward the light.
+                val lit = 0.92f - 0.2f * cos(b)
+                vertex(cos(a) * (out + lean * t) + cos(b) * r * q, h * t - 0.01f, sin(a) * (out + lean * t) + sin(b) * r * q, c, ink * (1.6f - lit), lit)
             }
-            val low = ring(0f, 1.1f, foot, 0.85f); val high = ring(0.86f, 0.95f, body, 0.5f)
+            val low = ring(0f, 1.3f, rgb(foot), 0.9f); val high = ring(0.8f, 1f, rgb(body), 0.55f)
             val end = vertex(cos(a) * (out + lean), h, sin(a) * (out + lean), rgb(tip), 0.05f)
-            for (k in 0..3) { val m = (k + 1) % 4; triangle(low[k], high[k], high[m]); triangle(low[k], high[m], low[m]); triangle(high[k], end, high[m]) }
+            for (k in 0..2) { val m = (k + 1) % 3; triangle(low[k], high[k], high[m]); triangle(low[k], high[m], low[m]); triangle(high[k], end, high[m]) }
         }
     }
 

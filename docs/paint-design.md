@@ -14,7 +14,7 @@ val world = PaintedWorld.of(built, design.skin, seed, cancel = cancel)
 - `batches`: everything that stands still, already in world space, in metres.
 - `movers`: one small mesh per kind for cranes, butterflies, lanterns, small fish and jellyfish, around its own origin, plus the `WorldItem` of every copy. Place a copy by scale, then turn by `yaw` around y (`x' = x cos + z sin`, `z' = z cos - x sin`), then move to `x, y, z`. Cranes, butterflies and small fish face local +z.
 
-- `fields`: grass, flowers, reeds and snow heaps, on every ground except clouds and never under water. See below.
+- `fields`: grass, flowers, reeds, weeds, stones and snow heaps, on every ground except clouds, and on the seabed. See below.
 - `shadows`, `patches`, `petals`: see below. Each may be null.
 
 Draw opaque batches first, then the fields, then the transparent batches in the order given (the ridge batches come farthest first, with bands of mist between them), then `shadows`.
@@ -34,7 +34,7 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 
 ## Meadow
 
-**`fields`.** A `PaintedField` is one small opaque, two-sided GRAIN batch and a `FloatArray` with `x, y, z, yaw, scale` for every copy (`PaintedField.STRIDE` = 5). Place a copy exactly like a mover: scale, turn by `yaw`, move. Draw a field with one instanced call: `MeshInstancesResource` with one transform per copy, set as `ModelComponent.meshInstances`. A mover fits the same path. Copies carry no colour of their own, because the SDK's standard material ignores per-copy data. That is why grass comes in a sunny, a shaded and a distant field. All plants stand on y = 0 and bend from there, so later sway or a touch can move vertices by height.
+**`fields`.** A `PaintedField` is one small opaque, two-sided GRAIN batch and a `FloatArray` with `x, y, z, yaw, scale` for every copy (`PaintedField.STRIDE` = 5). Place a copy exactly like a mover: scale, turn by `yaw`, move. Draw a field with one instanced call: `MeshInstancesResource` with one transform per copy, set as `ModelComponent.meshInstances`. A mover fits the same path. Copies carry no colour of their own, because the SDK's standard material ignores per-copy data. That is why grass comes in a sunny, a shaded and a distant field, and weeds in fields for three distances. Everything stands on y = 0 and plants bend from there, so later sway or a touch can move vertices by height. Stones, shells and ripples never move.
 
 **`patches`.** A `GroundLight`, on grass, snow and sand. Plants choose their colours by `sun(x, z)`. The renderer must show the same patches on the ground: multiply the sRGB colour of the ground picture by `tint(x, z)`, or by `ink(x, z)` in ink, before it fades into the paper colour. `tint` already holds the tone of the mood. Without it the plants change colour where the ground does not, and a night meadow stands on noon grass.
 
@@ -45,14 +45,16 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 **Where things grow.**
 
 - Grass: low fans almost everywhere, tufts, tall clumps in drifts, bare places. Flowers of five kinds (daisy, spike, cup, star, ear) grow in drifts ruled by one species, with seed heads and fallen petals. Farther than about 13 m, fewer and larger marks take over and thin out toward 46 m.
-- Snow: dry stems, soft heaps, snow caps on rocks, roofs, the old tree and plums. Sand: a few dry tufts. Water: reed beds and lotus groups at the foot of whatever stands in the water.
+- Snow: dry stems, soft heaps, snow caps on rocks, roofs, the old tree and plums. Sand: see below. Water: reed beds and lotus groups at the foot of whatever stands in the water.
 - In the viewer's ring nothing is higher than `Meadow.ANKLE`, 12 cm. Between the ring and the subject a plant may be 0.25 m high per metre of distance from the feet, so the feet stay visible.
+- Sand (`SandGarden`): four dry streams of `pebbles`, `flat stones` and `shells` run from the hills to the subject, one of them beside the first viewpoint. `iris`, `chrysanthemum` and pink `bindweed` grow in drifts on their banks, with blue-green `lyme grass` behind them. `ripples` lie on the open sand in rings around the subject. Their edges use the colour of the ground picture, in sun and in shade, so they need the same `patches`.
 - The old tree is a normal item that the layout adds; see `form-design.md`. It is the last item to lose detail.
 
 | File | Job |
 | --- | --- |
-| `Meadow` | Where plants grow, and how many |
-| `Foliage`, `Grasses`, `Flowers`, `Snow`, `Blossoms` | Shapes |
+| `Meadow`, `SandGarden`, `Seabed` | What grows where on grass, snow and water, on sand, and under water |
+| `Sowing` | Drifts, what is in the way, height limits and thinning, shared by these three |
+| `Foliage`, `Grasses`, `Flowers`, `ShorePlants`, `SeaPlants`, `Stones`, `Snow`, `Blossoms` | Shapes |
 | `OldTree` | The foreground tree |
 | `GroundLight`, `ContactShadows`, `Footprint`, `HillMist`, `PetalFall` | One effect each |
 | `DetailBudget`, `Placer` | Level of detail; placing items into batches |
@@ -65,6 +67,9 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 - **Seabed.** Sand that takes the water colours: tinted by `above` near the viewer and gone in `at(up)` by about 46 m, without a visible horizon line.
 - **Surface overhead, light shafts and moving caustics.** None of these are in the batches. The vertex colours hold only soft, still light from above. Caustics should fall on surfaces that face up, and fade with depth and distance.
 - **Sway.** Kelp and sea grass bend toward +x, give or take 0.55 radians. Move vertices with height, not at the foot. They share the GRAIN batches with rocks and corals, so sway needs a rule by height or a gentle one for all.
+- **Fields.** Draw them through the same path as the meadow. There are up to 16, opaque and two-sided, with the water already mixed into their colours: `NEAR_HAZE` within 13.5 m, more in the fields named `farther` and `distant`. `patches` and `shadows` are null.
+  - *Sway.* Fields whose name contains `weed`, `lawn` or `feather` bend toward +x and turn by at most `Seabed.SWAY`, 0.55 radians, so they follow the current of the kelp. Move their vertices along world +x by height, not at the foot; the offset must be turned back by the `yaw` of the copy if it is applied in the local mesh. Everything else, corals, anemones, pebbles and shells, stands still.
+  - *Height.* In the viewer's ring every copy is scaled to at most `Meadow.ANKLE`. The two `lawn` fields, `anemones`, `pebbles` and `shells` are made for that height; larger weeds and corals only stand there as small copies of at least half their size. Between the ring and the subject nothing is higher than `Seabed.CEILING`, 0.35 m, because a floating subject hangs at least 0.6 m above the seabed. A resting subject also keeps the rule for the feet.
 - **Small fish.** All fish with the same `yaw` are one school. Turn the school around the y axis: keep each radius and height, and turn position and yaw by the same angle. That never enters the viewer's ring or the subject. With a position angle `a = atan2(z, x)`, let `a` grow when `x cos(yaw) - z sin(yaw)` is positive for the school's average position, and shrink otherwise; yaw changes by the opposite amount.
 - **Jellyfish.** Drift up and down by up to 0.3 m, in place.
 - **Bubbles.** A transparent GRAIN batch in the NEAR or MIDDLE layer. Its alpha is in the vertex colours.
@@ -79,7 +84,7 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 
 ## Budget
 
-A picture on grass, snow or sand has at most 140,000 triangles: 90,000 for everything except the fields, and 50,000 for all copies of all fields. It has at most 28 batches with movers and shadows, and 16 fields. Every other picture has at most 120,000 triangles and 24 batches, movers included; on water, 12,000 of these are kept for reeds and lotus. When fields need more than their share, grass is thinned evenly before flowers. `PaintLimits` holds these numbers. `PaintLimits.FORM` asks the form engine for 18,000 sculpture and 10,000 detail triangles. The ridges use up to 16,000. Every item has four levels of detail, and underwater kinds step down sooner because water hides them. If a picture is over budget, the farthest items lose detail first, then the ridges, then the contours of the details and of the sculpture. No placed item is ever dropped.
+A picture on grass, snow or sand, or under water, has at most 140,000 triangles: 90,000 for everything except the fields, and 50,000 for all copies of all fields. It has at most 16 fields, and at most 28 batches with movers and shadows on land, or 24 with movers under water. Every other picture has at most 120,000 triangles and 24 batches, movers included; on water, 12,000 of these are kept for reeds and lotus. When fields need more than their share, grass is thinned evenly before flowers. `PaintLimits` holds these numbers. `PaintLimits.FORM` asks the form engine for 18,000 sculpture and 10,000 detail triangles. The ridges use up to 16,000. Every item has four levels of detail, and underwater kinds step down sooner because water hides them. If a picture is over budget, the farthest items lose detail first, then the ridges, then the contours of the details and of the sculpture. No placed item is ever dropped.
 
 ## Reuse
 

@@ -47,9 +47,9 @@ internal class SandGarden(private val light: GroundLight, private val sow: Sowin
 
     private fun Sowing.stones() {
         val pebbles = bed("pebbles", Stones.pebbles()); val slabs = bed("flat stones", Stones.slab()); val shells = bed("shells", Stones.shells())
-        alongStreams(2.6f, 17f, 0.34f) { x, z, r ->
+        alongStreams(2.6f, 16f, 0.42f) { x, z, r ->
             val wide = 0.16f + r * 0.025f
-            put(pebbles, x + dice.range(-wide, wide), z + dice.range(-wide, wide), dice.range(0.8f, 1.35f) * (0.85f + r * 0.03f))
+            put(pebbles, x + dice.range(-wide, wide), z + dice.range(-wide, wide), dice.range(0.8f, 1.35f) * (0.85f + r * 0.035f))
         }
         alongStreams(3f, 15f, 0.8f) { x, z, r -> put(slabs, x + dice.range(-0.2f, 0.2f), z + dice.range(-0.2f, 0.2f), dice.range(0.8f, 1.4f) * (0.8f + r * 0.04f)) }
         alongStreams(4f, 11f, 1.3f) { x, z, _ -> put(shells, x + dice.range(-0.7f, 0.7f), z + dice.range(-0.7f, 0.7f), dice.range(0.9f, 1.4f)) }
@@ -72,8 +72,10 @@ internal class SandGarden(private val light: GroundLight, private val sow: Sowin
 
     private fun Sowing.grass() {
         val low = pair("lyme grass", Grasses::tuft); val tall = pair("tall lyme grass", Grasses::tall)
-        val straw = bed("dry stems", Grasses.dryStems(), thinFirst = true)
+        val sward = bed("shore sward", Grasses.sward(ShorePlants.SUNNY), thinFirst = true); val straw = bed("dry stems", Grasses.dryStems(), thinFirst = true)
         val distant = bed("distant grass", Grasses.distant(ShorePlants.DISTANT), 0.1f, thinFirst = true)
+        // Low fans where the viewer walks.
+        scatter(900, { dice.range(4.8f, 9.4f) }) { x, z -> if (bank(x, z) > 0.5f && patch(x, z) > 0.6f) put(sward, x, z, dice.range(0.9f, 1.4f)) }
         scatter(1500, { near(17f) }) { x, z ->
             val b = bank(x, z)
             if (b > 0.45f && patch(x, z) > 0.42f + b * 0.1f) put(light.pick(low, x, z, dice), x, z, dice.range(0.75f, 1.35f))
@@ -90,15 +92,16 @@ internal class SandGarden(private val light: GroundLight, private val sow: Sowin
     private fun Sowing.ripples() {
         val waves = bed("ripples, sun", Stones.ripple(Stones.SUNNY)) to bed("ripples, shade", Stones.ripple(Stones.SHADED))
         var r = 2.8f
-        while (r < 17f) {
+        while (r < 13f) {
             cancel.check()
             val start = dice.range(0f, TAU)
+            // Each wave starts before the last one has thinned out, so a ring reads as one line.
             for (n in 0 until RING) {
                 val a = start + n * TAU / RING + dice.range(-0.03f, 0.03f)
                 val x = cos(a) * r; val z = sin(a) * r
-                if (bank(x, z) > 0.7f && patch(x, z) < 0.56f && dice.next() < 0.75f) put(light.pick(waves, x, z, dice), x, z, r / Stones.BEND, atan2(x, z))
+                if (bank(x, z) > 0.7f && patch(x, z) < 0.6f) put(light.pick(waves, x, z, dice), x, z, r / Stones.BEND, atan2(x, z))
             }
-            r *= 1.1f
+            r *= 1.075f
         }
     }
 

@@ -15,10 +15,9 @@ internal object Stones {
         val foot = rgb(foot); val body = rgb(body); val crown = rgb(crown)
     }
 
-    private val AZURE = Tint(0x24405c, 0x5583a6, 0xb4cfd6)
-    private val JADE = Tint(0x23504a, 0x5c9683, 0xc4dabd)
+    private val AZURE = Tint(0x2a3b4a, 0x6b8798, 0xc6d3cf)
     private val IVORY = Tint(0x7a6250, 0xe3d3b6, 0xfdf6e6)
-    private val OCHRE = Tint(0x6a3c26, 0xbd7c49, 0xefc794)
+    private val OCHRE = Tint(0x5f3a2a, 0xa9775a, 0xe0c0a0)
     private val INK = Tint(0x222a34, 0x4f6272, 0x9fb1b8)
 
     private const val TURN = 2 * PI.toFloat()
@@ -27,11 +26,12 @@ internal object Stones {
         val turn = d.range(0f, TURN); val long = d.range(1.1f, 1.45f)
         fun ring(q: Float, y: Float, c: FloatArray, lit: FloatArray, ink: Float) = IntArray(sides) { n ->
             val a = TURN * n / sides
-            val u = cos(a) * q * r * long; val v = sin(a) * q * r / long * d.range(0.92f, 1.08f)
+            val u = cos(a) * q * r * long; val v = sin(a) * q * r / long * d.range(0.86f, 1.12f)
             val px = u * cos(turn) - v * sin(turn); val pz = u * sin(turn) + v * cos(turn)
             // The side toward the light is paler.
             val s = (0.5f + 0.9f * (px * Painter.LIGHT[0] + pz * Painter.LIGHT[2]) / (q * r * long)).coerceIn(0f, 1f)
-            vertex(x + px, y, z + pz, blend(c, lit, s * 0.6f), ink * (1.15f - 0.5f * s))
+            // Uneven, like a wash that dried on paper.
+            vertex(x + px, y, z + pz, blend(c, lit, s * 0.6f), ink * (1.15f - 0.5f * s), d.range(0.88f, 1.06f))
         }
         val low = ring(1f, -0.012f, t.foot, t.body, 0.92f)
         val high = ring(0.8f, h * 0.66f, t.body, t.crown, 0.5f)
@@ -42,9 +42,9 @@ internal object Stones {
         }
     }
 
-    /** Five small stones of different colours. */
+    /** Four small stones of different colours. */
     fun pebbles() = make(211) { d ->
-        for ((i, t) in listOf(AZURE, IVORY, OCHRE, JADE, INK).withIndex()) {
+        for ((i, t) in listOf(AZURE, IVORY, INK, OCHRE).withIndex()) {
             val a = i * 2.4f; val r = 0.2f * i.coerceAtLeast(1) / 3 + 0.04f
             val q = d.range(0.035f, 0.07f)
             stone(d, cos(a) * r, sin(a) * r, q, q * d.range(0.6f, 0.85f), t, 5)
@@ -53,7 +53,7 @@ internal object Stones {
 
     /** A broad flat stone with a small one beside it. */
     fun slab() = make(223) { d ->
-        stone(d, 0f, 0f, 0.21f, 0.085f, AZURE, 8)
+        stone(d, 0f, 0f, 0.21f, 0.075f, AZURE, 9)
         stone(d, 0.27f, 0.12f, 0.085f, 0.055f, IVORY, 6)
     }
 
@@ -99,25 +99,26 @@ internal object Stones {
     val SUNNY = Sand(rgb(0xeac684), rgb(0xfbe6b4), rgb(0xb98448))
     val SHADED = Sand(rgb(0xbd9d70), rgb(0xd5b78a), rgb(0x86633f))
 
-    /** The distance from the middle for which [ripple] is bent. */
+    /** The distance from the middle for which [ripple] is bent, and the angle that it covers there. */
     const val BEND = 7f
+    const val WAVE = 0.34f
 
     /**
      * One long low wave, a soft brush line that swells and thins. It bends around a point [BEND] behind it, at local
      * -z, so that waves laid around the subject make rings like those of a raked garden.
      */
     fun ripple(s: Sand) = make(229) { d ->
-        val steps = 7
+        val steps = 6
         var last = IntArray(0)
         for (n in 0..steps) {
             val t = n.toFloat() / steps
-            val a = (t - 0.5f) * 0.27f
+            val a = (t - 0.5f) * WAVE
             val swell = sin(t * PI.toFloat()).coerceAtLeast(0f)
-            val wide = 0.012f + 0.075f * swell; val stray = d.range(-0.012f, 0.012f)
+            val wide = 0.015f + 0.042f * swell; val stray = d.range(-0.012f, 0.012f)
             fun at(off: Float, y: Float, c: FloatArray, ink: Float) = (BEND + off * wide + stray).let { r -> vertex(sin(a) * r, y, cos(a) * r - BEND, c, ink) }
             val now = intArrayOf(
-                at(-1f, 0.001f, s.ground, 0.04f), at(-0.15f, 0.002f + 0.016f * swell, blend(s.ground, s.crest, swell), 0.02f),
-                at(0.3f, 0.002f + 0.008f * swell, blend(s.ground, s.line, swell), 0.12f + 0.5f * swell), at(1f, 0.001f, s.ground, 0.06f),
+                at(-1f, 0.001f, s.ground, 0.1f), at(-0.15f, 0.002f + 0.016f * swell, blend(s.ground, s.crest, swell), 0.08f),
+                at(0.3f, 0.002f + 0.008f * swell, blend(s.ground, s.line, swell), 0.12f + 0.5f * swell), at(1f, 0.001f, s.ground, 0.1f),
             )
             if (n > 0) for (k in 0..2) { triangle(last[k], now[k], now[k + 1]); triangle(last[k], now[k + 1], last[k + 1]) }
             last = now

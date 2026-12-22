@@ -15,14 +15,14 @@ internal class Seabed(private val sow: Sowing) {
         fun at(x: Float, z: Float) = if (hypot(x, z) < MIDDLE) near else middle
     }
 
-    private fun Sowing.depths(name: String, plant: Foliage) = Depths(bed(name, plant, NEAR_HAZE), bed("$name, farther", plant, MIDDLE_HAZE))
+    private fun Sowing.depths(name: String, near: Foliage, middle: Foliage = near) = Depths(bed(name, near, NEAR_HAZE), bed("$name, farther", middle, MIDDLE_HAZE))
 
     fun plant() = with(sow) {
-        val green = depths("ribbon weed", SeaPlants.ribbons(SeaPlants.MALACHITE))
+        val green = depths("ribbon weed", SeaPlants.ribbons(SeaPlants.MALACHITE), Grasses.distant(SeaPlants.MALACHITE))
         val olive = bed("olive weed", SeaPlants.ribbons(SeaPlants.OLIVE), NEAR_HAZE)
         val lawn = bed("sea lawn", SeaPlants.lawn(SeaPlants.MALACHITE), NEAR_HAZE, thinFirst = true); val pale = bed("olive lawn", SeaPlants.lawn(SeaPlants.OLIVE), NEAR_HAZE, thinFirst = true)
         val azure = bed("azure feather", SeaPlants.feather(), NEAR_HAZE); val red = depths("cinnabar weed", SeaPlants.forked())
-        val rose = bed("rose coral", SeaPlants.fingers(0x8f2f4a, 0xdc6f86, 0xffe2d6), NEAR_HAZE); val gold = bed("gold coral", SeaPlants.fingers(0x8a4a22, 0xdf9a3e, 0xfff0ba), NEAR_HAZE)
+        val rose = bed("rose coral", SeaPlants.twigs(0x8a3a44, 0xdb8480, 0xffe9dc), NEAR_HAZE); val gold = bed("gold coral", SeaPlants.twigs(0x84502c, 0xd39c50, 0xfbedc2), NEAR_HAZE)
         val anemones = bed("anemones", SeaPlants.anemones(), NEAR_HAZE)
         val pebbles = bed("pebbles", Stones.pebbles(), NEAR_HAZE); val shells = bed("shells", Stones.shells(), NEAR_HAZE)
 
@@ -32,7 +32,7 @@ internal class Seabed(private val sow: Sowing) {
             val wide = g.core + 0.7f
             drift(g.x, g.z, wide, 8) { x, z -> weed(if (n % 3 == 1 && hypot(x, z) < MIDDLE) olive else green.at(x, z), x, z, 0.8f, 1.5f) }
             drift(g.x, g.z, wide, 4) { x, z -> weed(red.at(x, z), x, z, 0.8f, 1.4f) }
-            drift(g.x, g.z, wide * 1.1f, 3) { x, z -> put(if (n % 2 == 0) rose else gold, x, z, dice.range(0.8f, 1.5f)) }
+            if (hypot(g.x, g.z) < MIDDLE) drift(g.x, g.z, wide * 1.1f, 3) { x, z -> put(if (n % 2 == 0) rose else gold, x, z, dice.range(0.8f, 1.5f)) }
             drift(g.x, g.z, wide * 1.2f, 2) { x, z -> put(pebbles, x, z, dice.range(0.9f, 1.7f)) }
         }
         // Drifts of their own, each ruled by one kind.
@@ -42,13 +42,13 @@ internal class Seabed(private val sow: Sowing) {
                 0 -> drift(x, z, wide, 13) { px, pz -> weed(azure, px, pz, 0.8f, 1.35f) }
                 1 -> drift(x, z, wide, 9) { px, pz -> put(anemones, px, pz, dice.range(0.9f, 1.4f)) }
                 2 -> drift(x, z, wide, 14) { px, pz -> weed(red.at(px, pz), px, pz, 0.8f, 1.4f) }
-                3 -> drift(x, z, wide, 9) { px, pz -> put(if (dice.next() < 0.7f) gold else rose, px, pz, dice.range(0.7f, 1.4f)) }
+                3 -> drift(x, z, wide, 7) { px, pz -> put(if (dice.next() < 0.7f) gold else rose, px, pz, dice.range(0.7f, 1.4f)) }
                 else -> drift(x, z, wide, 14) { px, pz -> weed(if (n % 2 == 0) olive else green.near, px, pz, 0.8f, 1.4f) }
             }
         }
         for (n in 0 until 12) (shift + 1 + n * 0.55f).let { a -> val r = dice.range(4.2f, 9.5f); drift(cos(a) * r, sin(a) * r, 0.6f, 3) { x, z -> put(if (n % 2 == 0) shells else pebbles, x, z, dice.range(0.9f, 1.5f)) } }
         // Low grass where the viewer walks, in patches with a clear edge.
-        scatter(1500, { if (dice.next() < 0.6f) dice.range(4f, 9.5f) else near(13f) }) { x, z -> if (patch(x, z) > OPEN) weed(if (patch(x, z, 60f) > 0.5f) lawn else pale, x, z, 0.9f, 1.5f) }
+        scatter(2600, { if (dice.next() < 0.6f) dice.range(4f, 9.5f) else near(13f) }) { x, z -> if (patch(x, z) > OPEN + 0.02f) weed(if (patch(x, z, 60f) > 0.5f) lawn else pale, x, z, 0.9f, 1.5f) }
         scatter(900, { between(8.6f, 20f) }) { x, z -> if (patch(x, z) > OPEN + 0.05f) weed(green.at(x, z), x, z, 0.8f, 1.5f) }
         val distant = bed("distant weed", Grasses.distant(SeaPlants.DISTANT), FAR_HAZE, thinFirst = true)
         scatter(380, { between(18f, 36f) }) { x, z -> if (patch(x, z) > OPEN) weed(distant, x, z, 1.2f, 2.2f) }
