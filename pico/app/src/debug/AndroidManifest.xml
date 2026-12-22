@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name=".debug.DebugWorldActivity"
+            android:exported="true"
+            android:theme="@style/Theme.InkweaverTheme">
+            <meta-data
+                android:name="pico.spatial.stage.id"
+                android:value="DebugWorldStage" />
+            <meta-data
+                android:name="pico.spatial.stage.style"
+                android:value="3" />
+            <meta-data
+                android:name="pico.spatial.stage.immersion"
+                android:value="100" />
+            <meta-data
+                android:name="pico.spatial.stage.immersion_min"
+                android:value="100" />
+            <meta-data
+                android:name="pico.spatial.stage.immersion_max"
+                android:value="100" />
+        </activity>
+    </application>
+
+</manifest>

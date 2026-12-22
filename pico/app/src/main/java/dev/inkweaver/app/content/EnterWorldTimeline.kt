@@ -1,0 +1,203 @@
+package dev.inkweaver.app.content
+
+/**
+ * Deterministic pure-Kotlin state machine for Enter/Return transitions.
+ *
+ * Guarantees:
+ * - Strictly ordered Enter flow: everything uploaded -> fade -> swell -> hold -> bloom.
+ * - During [Phase.ENTERING_BUILD], `worldOpacity` stays strictly `0f` so no half-built world parts
+ *   ever pop in; [inkWaitProgress] advances smoothly so the paper shows a gentle waiting wash.
+ * - Room-to-world fade (`worldOpacity: 0 -> 1`) runs over [ROOM_FADE_SECONDS] only AFTER
+ *   [onWorldUploaded] confirms every mesh and texture is ready on GPU.
+ * - Swelling, ink hold, and outward colour bloom clocks start ONLY after the fade completes,
+ *   so even a slow build still shows the full [SWELL_SECONDS], [INK_HOLD_SECONDS], and [BLOOM_SECONDS].
+ * - [onReturn] works cleanly from any active phase (during building, fading, holding, blooming,
+ *   or steady), reversing smoothly back to [Phase.PAPER] with a cancel signal for in-flight work.
+ */
+class EnterWorldTimeline {
+    enum class Phase {
+        PAPER,
+        ENTERING_BUILD,
+        FADING_IN,
+        SWELL_AND_HOLD,
+        BLOOMING,
+        STEADY,
+        RETURNING,
+    }
+
+    companion object {
+        const val ROOM_FADE_SECONDS = 0.55f
+        const val SWELL_SECONDS = 0.55f
+        const val INK_HOLD_SECONDS = 1.00f
+        const val BLOOM_SECONDS = 3.00f
+        const val RETURN_SECONDS = 1.60f
+        const val RETURN_DRAIN_SECONDS = 0.90f
+        const val MAX_RETURN_STEP_SECONDS = 1f / 60f
+    }
+
+    var phase: Phase = Phase.PAPER
+        private set
+
+    /** `0f` = full room/paper view, `1f` = full ink/colour world view. */
+    var worldOpacity: Float = 0f
+        private set
+
+    /** `1f` = full floating paper visible, `0f` = paper hidden. */
+    var paperOpacity: Float = 1f
+        private set
+
+    /** Gentle ink-spread progress (`0f..1f`) animated on the paper proxy while waiting. */
+    var inkWaitProgress: Float = 0f
+        private set
+
+    /** `0.04f` = flat on paper plane, `1f` = full 3D solid depth. */
+    var swellScaleZ: Float = 0.04f
+        private set
+
+    /** `0f` = pure ink on paper, `1f` = full mineral colour. */
+    var bloomProgress: Float = 0f
+        private set
+
+    /** Seconds elapsed since [Phase.SWELL_AND_HOLD] began (0 while still building or fading). */
+    var mountedElapsedSec: Float = 0f
+        private set
+
+    /** Incremented on every Enter or Return to invalidate stale async work. */
+    var generation: Int = 0
+        private set
+
+    val isUploaded: Boolean
+        get() = phase == Phase.FADING_IN ||
+            phase == Phase.SWELL_AND_HOLD ||
+            phase == Phase.BLOOMING ||
+            phase == Phase.STEADY
+
+    val isSolidMounted: Boolean
+        get() = phase == Phase.SWELL_AND_HOLD || phase == Phase.BLOOMING || phase == Phase.STEADY
+
+    val isActiveWorld: Boolean
+        get() = phase != Phase.PAPER
+
+    private var fadeElapsedSec = 0f
+    private var waitElapsedSec = 0f
+    private var returnElapsedSec = 0f
+    private var returnStartWorldOpacity = 0f
+    private var returnStartBloom = 0f
+    private var returnStartSwell = 0.04f
+
+    fun onEnter() {
+        generation++
+        phase = Phase.ENTERING_BUILD
+        fadeElapsedSec = 0f
+        waitElapsedSec = 0f
+        mountedElapsedSec = 0f
+        bloomProgress = 0f
+        swellScaleZ = 0.04f
+        worldOpacity = 0f
+        paperOpacity = 1f
+        inkWaitProgress = 0f
+    }
+
+    /** Called strictly when all world meshes and textures are uploaded on GPU. */
+    fun onWorldUploaded(forGeneration: Int): Boolean {
+        if (forGeneration != generation || phase != Phase.ENTERING_BUILD) return false
+        phase = Phase.FADING_IN
+        fadeElapsedSec = 0f
+        mountedElapsedSec = 0f
+        worldOpacity = 0f
+        paperOpacity = 1f
+        swellScaleZ = 0.04f
+        bloomProgress = 0f
+        return true
+    }
+
+    fun onReturn() {
+        if (phase == Phase.PAPER || phase == Phase.RETURNING) return
+        generation++
+        phase = Phase.RETURNING
+        returnElapsedSec = 0f
+        inkWaitProgress = 0f
+        returnStartWorldOpacity = worldOpacity
+        returnStartBloom = bloomProgress
+        returnStartSwell = swellScaleZ
+    }
+
+    /** Advances the active transition by [dtSec] (clamped safely to avoid frame spikes). */
+    fun tick(dtSec: Float) {
+        val dt = if (phase == Phase.RETURNING) {
+            dtSec.coerceIn(0f, MAX_RETURN_STEP_SECONDS)
+        } else {
+            dtSec.coerceIn(0f, 0.05f)
+        }
+        when (phase) {
+            Phase.PAPER -> {
+                worldOpacity = 0f
+                paperOpacity = 1f
+                swellScaleZ = 0.04f
+                bloomProgress = 0f
+                inkWaitProgress = 0f
+            }
+            Phase.ENTERING_BUILD -> {
+                waitElapsedSec += dt
+                // Keep world strictly hidden until ALL uploads complete.
+                worldOpacity = 0f
+                paperOpacity = 1f
+                swellScaleZ = 0.04f
+                bloomProgress = 0f
+                inkWaitProgress = (waitElapsedSec / 2.2f).coerceIn(0f, 1f)
+            }
+            Phase.FADING_IN -> {
+                fadeElapsedSec += dt
+                val fadeK = smoothstep(0f, ROOM_FADE_SECONDS, fadeElapsedSec)
+                worldOpacity = fadeK
+                paperOpacity = 1f - fadeK
+                swellScaleZ = 0.04f
+                bloomProgress = 0f
+                if (fadeElapsedSec >= ROOM_FADE_SECONDS) {
+                    worldOpacity = 1f
+                    paperOpacity = 0f
+                    mountedElapsedSec = 0f
+                    phase = Phase.SWELL_AND_HOLD
+                }
+            }
+            Phase.SWELL_AND_HOLD, Phase.BLOOMING, Phase.STEADY -> {
+                worldOpacity = 1f
+                paperOpacity = 0f
+
+                mountedElapsedSec += dt
+                val swellK = smoothstep(0f, SWELL_SECONDS, mountedElapsedSec)
+                swellScaleZ = 0.04f + 0.96f * swellK
+
+                if (mountedElapsedSec < INK_HOLD_SECONDS) {
+                    bloomProgress = 0f
+                    phase = Phase.SWELL_AND_HOLD
+                } else {
+                    val b = ((mountedElapsedSec - INK_HOLD_SECONDS) / BLOOM_SECONDS).coerceIn(0f, 1f)
+                    bloomProgress = b
+                    phase = if (b >= 1f) Phase.STEADY else Phase.BLOOMING
+                }
+            }
+            Phase.RETURNING -> {
+                returnElapsedSec += dt
+                inkWaitProgress = 0f
+                val drainK = smoothstep(0f, RETURN_DRAIN_SECONDS, returnElapsedSec)
+                bloomProgress = returnStartBloom * (1f - drainK)
+
+                val backK = smoothstep(0.35f, RETURN_SECONDS, returnElapsedSec)
+                swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
+                worldOpacity = returnStartWorldOpacity * (1f - backK)
+                paperOpacity = 1f - worldOpacity
+
+                if (returnElapsedSec >= RETURN_SECONDS) {
+                    phase = Phase.PAPER
+                    worldOpacity = 0f
+                    paperOpacity = 1f
+                    swellScaleZ = 0.04f
+                    bloomProgress = 0f
+                    mountedElapsedSec = 0f
+                    inkWaitProgress = 0f
+                }
+            }
+        }
+    }
+}

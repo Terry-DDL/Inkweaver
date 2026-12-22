@@ -1,9 +1,9 @@
 package dev.inkweaver.app
 
-import dev.inkweaver.app.content.HomeStage
 import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.foundation.dsl.DefaultStage
 import com.pico.spatial.ui.foundation.dsl.SpatialAppScope
+import dev.inkweaver.app.content.HomeStage
 
 fun mainApp(scope: SpatialAppScope) =
     with(scope) {
@@ -12,5 +12,5 @@ fun mainApp(scope: SpatialAppScope) =
                 HomeStage()
             }
         }
+        registerDebugStages(this)
     }
-

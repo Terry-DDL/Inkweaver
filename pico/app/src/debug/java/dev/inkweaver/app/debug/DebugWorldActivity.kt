@@ -1,0 +1,61 @@
+package dev.inkweaver.app.debug
+
+import android.content.Intent
+import android.os.Bundle
+import android.util.Log
+import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
+
+/**
+ * Debug-only launch activity (lives ONLY in `src/debug/`, never shipped in release builds).
+ *
+ * Extras:
+ * - `--es design beast|bird|fish|land`
+ * - `--es drawing animal|fish|house|flower|scribble`
+ * - `--es mood dawn|noon|dusk|night|storm|snow`
+ * - `--es ground water|grass|sand|snow|cloud`
+ * - `--es light sun|moon|none`
+ * - `--es orbit_deg <float>`
+ * - `--es look_away true`
+ * - `--es stress_cycles <int>`
+ */
+class DebugWorldActivity : SpatialLaunchActivity() {
+    companion object {
+        private const val TAG = "InkweaverDebugWorld"
+        @Volatile var designName: String? = null
+        @Volatile var drawingName: String? = null
+        @Volatile var moodOverride: String? = null
+        @Volatile var groundOverride: String? = null
+        @Volatile var lightOverride: String? = null
+        @Volatile var orbitDeg: Float = 0f
+        @Volatile var lookAway: Boolean = false
+        @Volatile var stressCycles: Int = 0
+        @Volatile var launchRevision: Int = 0
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        applyIntent(intent)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        applyIntent(intent)
+        super.onNewIntent(intent)
+    }
+
+    private fun applyIntent(intent: Intent?) {
+        designName = intent?.getStringExtra("design")?.lowercase()
+        drawingName = intent?.getStringExtra("drawing")?.lowercase()
+        moodOverride = intent?.getStringExtra("mood")?.lowercase()
+        groundOverride = intent?.getStringExtra("ground")?.lowercase()
+        lightOverride = intent?.getStringExtra("light")?.lowercase()
+        orbitDeg = intent?.getStringExtra("orbit_deg")?.toFloatOrNull() ?: 0f
+        lookAway = intent?.getStringExtra("look_away")?.toBooleanStrictOrNull() ?: false
+        stressCycles = intent?.getStringExtra("stress_cycles")?.toIntOrNull() ?: 0
+        launchRevision++
+        Log.i(
+            TAG,
+            "launch design=$designName drawing=$drawingName mood=$moodOverride ground=$groundOverride " +
+                "light=$lightOverride orbit_deg=$orbitDeg look_away=$lookAway stress=$stressCycles rev=$launchRevision",
+        )
+    }
+}

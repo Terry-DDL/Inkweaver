@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.form.FormEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -24,7 +25,7 @@ class FreeInkStateTest {
         // Safe no-ops on blank canvas
         assertFalse(state.undo())
         assertNull(state.endStroke())
-        assertNull(FreeInkMeshBuilder.buildInkStrokesMesh(state.strokes))
+        assertTrue(StrokeToFormAdapter.toFormStrokes(state.strokes).isEmpty())
     }
 
     @Test
@@ -176,7 +177,7 @@ class FreeInkStateTest {
         state.reset()
         val clearedEntry = state.captureEntrySnapshot()
         assertTrue(clearedEntry.strokes.isEmpty())
-        assertNull(FreeInkMeshBuilder.buildInkStrokesMesh(clearedEntry.strokes))
+        assertTrue(StrokeToFormAdapter.toFormStrokes(clearedEntry.strokes).isEmpty())
     }
 
     @Test
@@ -200,12 +201,13 @@ class FreeInkStateTest {
         val dotOnly = listOf(InkStroke(1, listOf(PaperPoint(0.0f, 0.0f))))
 
         for (subject in listOf(airplane, letterA, abstractAndDot, dotOnly)) {
-            val mesh = FreeInkMeshBuilder.buildInkStrokesMesh(subject)
-            assertNotNull(mesh)
-            assertTrue(mesh!!.positions.isNotEmpty())
-            assertTrue(mesh.positions.all { it.x.isFinite() && it.y.isFinite() && it.z.isFinite() })
-            assertEquals(0, mesh.indices.size % 3)
-            assertTrue(mesh.indices.all { it in mesh.positions.indices })
+            val inflated = FormEngine.inflate(StrokeToFormAdapter.toFormStrokes(subject))
+            assertNotNull(inflated?.body)
+            val body = inflated!!.body!!
+            assertTrue(body.positions.isNotEmpty())
+            assertTrue(body.positions.all { it.isFinite() })
+            assertEquals(0, body.indices.size % 3)
+            assertTrue(body.indices.all { it in 0 until body.vertexCount })
         }
 
         // Front projection invariance and oblique depth parallax on the airplane.
@@ -289,9 +291,9 @@ class FreeInkStateTest {
 
         // Entered 3D spatial artwork preserves the finishing suffix endpoint under front projection.
         val entry = state.captureEntrySnapshot()
-        val mesh = FreeInkMeshBuilder.buildInkStrokesMesh(entry.strokes)
-        assertNotNull(mesh)
-        assertTrue(mesh!!.positions.all { it.x.isFinite() && it.y.isFinite() && it.z.isFinite() })
+        val inflated = FormEngine.inflate(StrokeToFormAdapter.toFormStrokes(entry.strokes))
+        assertNotNull(inflated?.body)
+        assertTrue(inflated!!.body!!.positions.all { it.isFinite() })
         val spine = FreeInkSpatialMapping.mapStrokeTo3DSpine(entry.strokes[0], 0, 1)
         val expectedSuffix = FreeInkSpatialMapping.nominalPlanePoint(suffixEnd)
         val projSuffix = ContractToWorldTransform.projectFromEyeToZ(

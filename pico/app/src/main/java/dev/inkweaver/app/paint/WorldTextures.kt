@@ -1,0 +1,666 @@
+package dev.inkweaver.app.paint
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
+import com.pico.spatial.core.ecs.resource.SamplerMagFilter
+import com.pico.spatial.core.ecs.resource.SamplerMinFilter
+import com.pico.spatial.core.ecs.resource.SamplerWrapMode
+import com.pico.spatial.core.ecs.resource.TextureCreateOption
+import com.pico.spatial.core.ecs.resource.TextureEncoding
+import com.pico.spatial.core.ecs.resource.TextureMipmapMode
+import com.pico.spatial.core.ecs.resource.TextureResource
+import dev.inkweaver.app.R
+import dev.inkweaver.app.content.smoothstep
+import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Skin
+import dev.inkweaver.app.form.SkinPattern
+import dev.inkweaver.app.form.SkyLight
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Generates textures matching the painted world kit contract (`docs/paint-design.md`):
+ * - `GRAIN`: neutral paper grain close to white (`REPEAT`).
+ * - `NEEDLES`, `WILLOW`, `MIST`: pure white shapes with alpha (`CLAMP_TO_EDGE`).
+ * - `SKIN`: full-colour tileable pattern carrying the `1.12` lit gain (`REPEAT`).
+ * - Sky & Ground bitmaps for all 6 moods (`MoodPalette`), `SkyLight`, and 5 grounds.
+ */
+object WorldTextures {
+    private const val LIT_GAIN = 1.12f
+
+    class SharedBitmaps(
+        val grain: Bitmap,
+        val needles: Bitmap,
+        val willow: Bitmap,
+        val mist: Bitmap,
+        val xuanPixels: IntArray,
+        val xuanW: Int,
+        val xuanH: Int,
+    )
+
+    class SkyBitmaps(val color: Bitmap, val ink: Bitmap)
+    class GroundBitmaps(val color: Bitmap, val ink: Bitmap)
+    class RippleBitmaps(val color: Bitmap, val ink: Bitmap)
+
+    fun decodeXuan(context: Context): Triple<IntArray, Int, Int> {
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bmp = BitmapFactory.decodeResource(context.resources, R.drawable.ink_material_xuan, opts)
+            ?: return Triple(IntArray(0), 0, 0)
+        val w = bmp.width
+        val h = bmp.height
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        bmp.recycle()
+        return Triple(px, w, h)
+    }
+
+    fun prepareSharedBitmaps(context: Context): SharedBitmaps {
+        val (xuanPx, xuanW, xuanH) = decodeXuan(context)
+        return SharedBitmaps(
+            grain = buildNeutralGrain(512, 512, xuanPx, xuanW, xuanH),
+            needles = buildNeedleFanAlpha(256, 256),
+            willow = buildWillowStrandsAlpha(256, 256),
+            mist = buildMistWispAlpha(256, 256),
+            xuanPixels = xuanPx,
+            xuanW = xuanW,
+            xuanH = xuanH,
+        )
+    }
+
+    fun uploadBitmap(
+        bitmap: Bitmap,
+        name: String,
+        global: Boolean = false,
+        premultiplied: Boolean = true,
+    ): TextureResource {
+        if (!premultiplied && bitmap.config == Bitmap.Config.ARGB_8888 && bitmap.hasAlpha()) {
+            bitmap.isPremultiplied = false
+        }
+        val opt = TextureCreateOption().apply {
+            this.name = name
+            textureEncoding = TextureEncoding.SRGB
+            mipmapMode = TextureMipmapMode.GENERATE_ALL
+        }
+        val tex = TextureResource.create(bitmap, opt)
+        bitmap.recycle()
+        if (global) tex.toGlobal()
+        return tex
+    }
+
+    fun makeRepeatSampler(): MaterialTextureSampler = MaterialTextureSampler().apply {
+        sWrapMode = SamplerWrapMode.REPEAT
+        tWrapMode = SamplerWrapMode.REPEAT
+        minFilter = SamplerMinFilter.LINEAR_MIPMAP_LINEAR
+        magFilter = SamplerMagFilter.LINEAR
+    }
+
+    fun makeRepeatUClampVSampler(): MaterialTextureSampler = MaterialTextureSampler().apply {
+        sWrapMode = SamplerWrapMode.REPEAT
+        tWrapMode = SamplerWrapMode.CLAMP_TO_EDGE
+        minFilter = SamplerMinFilter.LINEAR_MIPMAP_LINEAR
+        magFilter = SamplerMagFilter.LINEAR
+    }
+
+    fun makeClampSampler(): MaterialTextureSampler = MaterialTextureSampler().apply {
+        sWrapMode = SamplerWrapMode.CLAMP_TO_EDGE
+        tWrapMode = SamplerWrapMode.CLAMP_TO_EDGE
+        minFilter = SamplerMinFilter.LINEAR_MIPMAP_LINEAR
+        magFilter = SamplerMagFilter.LINEAR
+    }
+
+    /** Neutral paper grain, average close to white (`~0.975`), so vertex colours stay faithful. */
+    private fun buildNeutralGrain(w: Int, h: Int, xuanPx: IntArray, xuanW: Int, xuanH: Int): Bitmap {
+        val px = IntArray(w * h)
+        val hasXuan = xuanPx.isNotEmpty() && xuanW > 0 && xuanH > 0
+        for (y in 0 until h) {
+            val rowOff = y * w
+            val xr = if (hasXuan) (y % xuanH) * xuanW else 0
+            for (x in 0 until w) {
+                val n = periodicNoise(x.toFloat() / w, y.toFloat() / h, 14f, 7)
+                val xLum = if (hasXuan) {
+                    val c = xuanPx[xr + (x % xuanW)]
+                    (Color.red(c) * 0.299f + Color.green(c) * 0.587f + Color.blue(c) * 0.114f) / 255f
+                } else {
+                    0.96f
+                }
+                val v = (0.94f + 0.045f * n + (xLum - 0.90f) * 0.22f).coerceIn(0.90f, 1.0f)
+                val vi = (v * 255f + 0.5f).toInt()
+                px[rowOff + x] = (0xFF shl 24) or (vi shl 16) or (vi shl 8) or vi
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /** Pure white pine-needle fan shape with alpha (`v = 0` base, `v = 1` tips). */
+    private fun buildNeedleFanAlpha(w: Int, h: Int): Bitmap {
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            // Bitmap row 0 is top (v = 1); row h-1 is bottom (v = 0).
+            val v = 1f - y.toFloat() / (h - 1)
+            val py = v * 2f - 1f
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val u = x.toFloat() / (w - 1)
+                val pxf = u * 2f - 1f
+                val a = kotlin.math.atan2(pxf, py + 0.75f)
+                val r = hypot(pxf, py + 0.75f)
+                val rayNoise = n2(a * 22f, 1f, 2) * 0.45f
+                val al = smoothstep(1.55f, 0.88f, r + rayNoise) *
+                    smoothstep(1.38f, 1.04f, abs(a)) *
+                    smoothstep(0.24f, 0.72f, abs(sin(a * 30f + n2(u * 9f, v * 9f, 1) * 3f))) *
+                    smoothstep(0.0f, 0.24f, r)
+                val ai = (al.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                // Keep RGB pure white everywhere (even alpha == 0) to prevent dark mipmap fringes.
+                px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
+            isPremultiplied = false
+        }
+    }
+
+    /** Pure white hanging willow strands with alpha (ported from `web-reference.html` `leafMat(1)`). */
+    private fun buildWillowStrandsAlpha(w: Int, h: Int): Bitmap {
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            val v = 1f - y.toFloat() / (h - 1)
+            val py = v * 2f - 1f
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val u = x.toFloat() / (w - 1)
+                val pxf = u * 2f - 1f
+                val colId = floor(pxf * 7f)
+                val f = (pxf * 7f + n2(pxf * 9f, 2f, 1)).let { it - floor(it) }
+                val strand = smoothstep(0.24f, 0.05f, abs(f - 0.5f + sin(py * 4f + colId) * 0.14f))
+                val breaks = 0.55f + 0.45f * n2(py * 24f, colId, 2)
+                val sideMask = smoothstep(1.0f, 0.48f, abs(pxf))
+                val tipMask = smoothstep(-1.0f, -0.35f + n2(colId, 1f, 3) * 0.35f, py)
+                val topMask = smoothstep(1.0f, 0.72f, py)
+                val al = strand * breaks * sideMask * tipMask * topMask
+                val ai = (al.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                // Keep RGB pure white everywhere (even alpha == 0) to prevent dark mipmap fringes.
+                px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
+            isPremultiplied = false
+        }
+    }
+
+    /** Pure white soft mist wisp with alpha. */
+    private fun buildMistWispAlpha(w: Int, h: Int): Bitmap {
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            val v = 1f - y.toFloat() / (h - 1)
+            val py = v * 2f - 1f
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val u = x.toFloat() / (w - 1)
+                val pxf = u * 2f - 1f
+                val d = fb2(pxf * 1.8f + 4f, py * 3.0f + 5f, 3, 5)
+                val radial = smoothstep(1.0f, 0.18f, hypot(pxf, py * 1.15f))
+                val al = radial * smoothstep(0.30f, 0.64f, d) * 0.85f
+                val ai = (al.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                // Keep RGB pure white everywhere (even alpha == 0) to prevent grey cloud halos.
+                px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
+            isPremultiplied = false
+        }
+    }
+
+    /**
+     * Full-colour tileable `SKIN` texture carrying the `1.12` lit gain expected by `Painter`
+     * when vertex colours are `Pigment.Light` (divided by `1.12`).
+     */
+    fun buildSkinBitmap(skin: Skin, w: Int = 512, h: Int = 512): Bitmap {
+        val px = IntArray(w * h)
+        val br = (((skin.tint shr 16) and 0xFF) / 255f * LIT_GAIN).coerceIn(0f, 1f)
+        val bg = (((skin.tint shr 8) and 0xFF) / 255f * LIT_GAIN).coerceIn(0f, 1f)
+        val bb = ((skin.tint and 0xFF) / 255f * LIT_GAIN).coerceIn(0f, 1f)
+        val ar = (((skin.accent shr 16) and 0xFF) / 255f * LIT_GAIN).coerceIn(0f, 1f)
+        val ag = (((skin.accent shr 8) and 0xFF) / 255f * LIT_GAIN).coerceIn(0f, 1f)
+        val ab = ((skin.accent and 0xFF) / 255f * LIT_GAIN).coerceIn(0f, 1f)
+
+        for (y in 0 until h) {
+            val v = y.toFloat() / h
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val u = x.toFloat() / w
+                val pat = when (skin.pattern) {
+                    SkinPattern.NONE -> 0f
+                    SkinPattern.LEIWEN -> {
+                        val gu = abs(((u * 6f) % 1f) - 0.5f)
+                        val gv = abs(((v * 6f) % 1f) - 0.5f)
+                        val m = maxOf(gu, gv)
+                        val outer = smoothstep(0.35f, 0.39f, m) * (1f - smoothstep(0.42f, 0.46f, m))
+                        val inner = smoothstep(0.16f, 0.20f, m) * (1f - smoothstep(0.23f, 0.27f, m))
+                        (outer + inner).coerceIn(0f, 1f) * 0.85f
+                    }
+                    SkinPattern.SCALES -> {
+                        val row = floor(v * 5f).toInt()
+                        val su = ((u * 4f + (row and 1) * 0.5f) % 1f) - 0.5f
+                        val sv = ((v * 5f) % 1f) - 0.18f
+                        val d = hypot(su * 1.15f, sv)
+                        smoothstep(0.45f, 0.52f, d) * (1f - smoothstep(0.55f, 0.64f, d))
+                    }
+                    SkinPattern.CLOUDS -> {
+                        val n = fb2(u * 4f + 2f, v * 4f + 5f, 3, 29)
+                        val sw = fb2(u * 8f - n * 1.2f, v * 8f + 1f, 2, 13)
+                        smoothstep(0.50f, 0.68f, n * 0.65f + sw * 0.35f) * 0.85f
+                    }
+                    SkinPattern.STRIPES -> {
+                        val wave = sin((u * 6f + v * 2.5f + n2(u * 4f, v * 4f, 19) * 0.35f) * PI.toFloat() * 2f)
+                        smoothstep(0.30f, 0.68f, wave * 0.5f + 0.5f) * 0.88f
+                    }
+                    SkinPattern.FEATHERS -> {
+                        val row = floor(v * 6f).toInt()
+                        val su = ((u * 5f + (row and 1) * 0.5f) % 1f) - 0.5f
+                        val sv = ((v * 6f) % 1f) - 0.28f
+                        val d = hypot(su * 1.55f, sv * 0.85f)
+                        smoothstep(0.38f, 0.46f, d) * (1f - smoothstep(0.49f, 0.58f, d))
+                    }
+                    SkinPattern.PLANKS -> {
+                        val plank = (v * 8f) % 1f
+                        val seam = smoothstep(0.0f, 0.055f, plank) * smoothstep(0.0f, 0.055f, 1f - plank)
+                        val woodGrain = smoothstep(0.45f, 0.78f, fb2(u * 12f, v * 48f, 2, 37)) * 0.22f
+                        ((1f - seam) * 0.78f + woodGrain).coerceIn(0f, 1f)
+                    }
+                }
+                val grain = 0.94f + 0.09f * periodicNoise(u, v, 18f, 13)
+                val r = ((br + (ar - br) * pat) * grain).coerceIn(0f, 1f)
+                val g = ((bg + (ag - bg) * pat) * grain).coerceIn(0f, 1f)
+                val b = ((bb + (ab - bb) * pat) * grain).coerceIn(0f, 1f)
+                px[rowOff + x] = packArgb(r, g, b, 1f)
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /** Sky dome equirectangular bitmaps ported from `MOODC`/`MOOD` and `MoodPalette`. */
+    fun buildSkyBitmaps(
+        mood: Mood,
+        light: SkyLight,
+        palette: MoodPalette,
+        xuanPx: IntArray,
+        xuanW: Int,
+        xuanH: Int,
+        w: Int = 1024,
+        h: Int = 512,
+    ): SkyBitmaps {
+        val pxC = IntArray(w * h)
+        val pxM = IntArray(w * h)
+        val sunDir = normalize(floatArrayOf(0.44f, 0.31f, -0.84f))
+
+        val cPap = rgb(palette.paper)
+        val cTop = rgb(palette.top)
+        val cSun = rgb(palette.sun)
+        val mPap = rgb(palette.inkPaper)
+        val mTop = rgb(inkTopColor(mood))
+        val mSun = rgb(inkSunColor(mood))
+        val hasXuan = xuanPx.isNotEmpty() && xuanW > 0 && xuanH > 0
+        val showLight = light != SkyLight.NONE
+
+        val cosT = FloatArray(w) { x -> cos(x.toFloat() / w * PI.toFloat() * 2f) }
+        val sinT = FloatArray(w) { x -> sin(x.toFloat() / w * PI.toFloat() * 2f) }
+
+        for (y in 0 until h) {
+            val tv = 1f - y.toFloat() / (h - 1)
+            val phi = (1f - tv) * PI.toFloat()
+            val dy = cos(phi)
+            val sp = sin(phi)
+            val gC = smoothstep(0.02f, 0.85f, dy) * 0.82f
+            val gM = smoothstep(0.04f, 0.85f, dy) * 0.90f
+            val cloudElevC = smoothstep(0.0f, 0.20f, dy) * (1f - smoothstep(0.55f, 0.92f, dy))
+            val cloudElevM = smoothstep(-0.04f, 0.35f, dy) * 0.68f
+            val rowOff = y * w
+            val xuanRow = if (hasXuan) ((y * 2) % xuanH) * xuanW else 0
+
+            for (x in 0 until w) {
+                val dx = sp * cosT[x]
+                val dz = sp * sinT[x]
+                val cc = fb2(dx * 2.6f + dz * 1.6f + 10f, dy * 10.5f + 5f, 3, 17)
+                val cmC = smoothstep(0.46f, 0.74f, cc) * cloudElevC * 0.62f
+                val cmM = smoothstep(0.50f, 0.78f, cc) * cloudElevM
+
+                var cr = (cPap[0] * 1.02f).coerceAtMost(1f)
+                var cg = (cPap[1] * 1.02f).coerceAtMost(1f)
+                var cb = (cPap[2] * 1.02f).coerceAtMost(1f)
+                cr += (cTop[0] - cr) * gC; cg += (cTop[1] - cg) * gC; cb += (cTop[2] - cb) * gC
+                val cCloudR = cPap[0] * 0.4f + 0.6f
+                val cCloudG = cPap[1] * 0.4f + 0.588f
+                val cCloudB = cPap[2] * 0.4f + 0.558f
+                cr += (cCloudR - cr) * cmC; cg += (cCloudG - cg) * cmC; cb += (cCloudB - cb) * cmC
+
+                var mr = (mPap[0] * 1.03f).coerceAtMost(1f)
+                var mg = (mPap[1] * 1.03f).coerceAtMost(1f)
+                var mb = (mPap[2] * 1.03f).coerceAtMost(1f)
+                mr += (mTop[0] - mr) * gM; mg += (mTop[1] - mg) * gM; mb += (mTop[2] - mb) * gM
+                mr += (mTop[0] * 0.78f - mr) * cmM
+                mg += (mTop[1] * 0.78f - mg) * cmM
+                mb += (mTop[2] * 0.78f - mb) * cmM
+
+                if (showLight) {
+                    val dot = (dx * sunDir[0] + dy * sunDir[1] + dz * sunDir[2]).coerceIn(-1f, 1f)
+                    if (dot > 0.78f) {
+                        val r = acos(dot)
+                        val halo = exp(-r * 4.5f).toFloat() * 0.30f
+                        cr += (cSun[0] - cr) * halo; cg += (cSun[1] - cg) * halo; cb += (cSun[2] - cb) * halo
+                        mr += (mSun[0] - mr) * (halo * 0.65f)
+                        mg += (mSun[1] - mg) * (halo * 0.65f)
+                        mb += (mSun[2] - mb) * (halo * 0.65f)
+                        if (r < 0.125f) {
+                            val e = n2(dx * 16f, dy * 16f, 41) * 0.008f
+                            val smC = smoothstep(0.106f, 0.097f, r + e) * 0.94f
+                            val sr = cSun[0] + (cPap[0] - cSun[0]) * (0.12f * cc)
+                            val sg = cSun[1] + (cPap[1] - cSun[1]) * (0.12f * cc)
+                            val sb = cSun[2] + (cPap[2] - cSun[2]) * (0.12f * cc)
+                            cr += (sr - cr) * smC; cg += (sg - cg) * smC; cb += (sb - cb) * smC
+
+                            val smM = smoothstep(0.108f, 0.098f, r + e) * (0.75f + 0.25f * cc)
+                            mr += (mSun[0] - mr) * smM
+                            mg += (mSun[1] - mg) * smM
+                            mb += (mSun[2] - mb) * smM
+                        }
+                    }
+                }
+
+                // Fine woven silk grain + Xuan fiber
+                val xuan = if (hasXuan) {
+                    val xc = xuanPx[xuanRow + ((x * 2) % xuanW)]
+                    ((Color.red(xc) + Color.green(xc) + Color.blue(xc)) / (3f * 255f) - 0.92f) * 0.24f
+                } else 0f
+                val weave = 0.965f + 0.055f * periodicNoise(x.toFloat() / w, y.toFloat() / h, 44f, 5) + xuan
+                pxC[rowOff + x] = packArgb(cr * weave, cg * weave, cb * weave, 1f)
+                pxM[rowOff + x] = packArgb(mr * weave, mg * weave, mb * weave, 1f)
+            }
+        }
+        return SkyBitmaps(
+            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888),
+            ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888),
+        )
+    }
+
+    /** Ground disc bitmaps porting all 5 grounds (`WATER`, `GRASS`, `SAND`, `SNOW`, `CLOUD`). */
+    fun buildGroundBitmaps(
+        ground: Ground,
+        palette: MoodPalette,
+        w: Int = 1024,
+        h: Int = 1024,
+    ): GroundBitmaps {
+        val pxC = IntArray(w * h)
+        val pxM = IntArray(w * h)
+        val maxR = WorldSkyGround.GROUND_RADIUS
+        val pap = rgb(palette.paper)
+        val mPap = rgb(palette.inkPaper)
+        val ink = floatArrayOf(0.11f, 0.10f, 0.09f)
+
+        for (y in 0 until h) {
+            val tv = 1f - y.toFloat() / (h - 1)
+            val dz = (0.5f - tv) * 2f * maxR
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val tu = x.toFloat() / (w - 1)
+                val dx = (tu - 0.5f) * 2f * maxR
+                val r = hypot(dx, dz)
+                val edgeAlpha = 1f - smoothstep(maxR * 0.88f, maxR * 0.995f, r)
+                if (edgeAlpha <= 0.002f) {
+                    // Fill transparent border with paper/edge colour (never black) to avoid dark fringes.
+                    pxC[rowOff + x] = packArgb(pap[0], pap[1], pap[2], 0f)
+                    pxM[rowOff + x] = packArgb(mPap[0] * 0.97f, mPap[1] * 0.97f, mPap[2] * 0.97f, 0f)
+                    continue
+                }
+
+                val b = fb2(dx * 0.22f, dz * 0.50f, 3, 11)
+                val fadeDist = 1f - smoothstep(18f, 82f, r)
+
+                val c6 = when (ground) {
+                    Ground.WATER -> {
+                        val ring = (0.5f + 0.5f * sin(r * 4.8f - 0.6f)).toDouble().pow(56.0).toFloat() * exp(-r * 0.22f).toFloat()
+                        val brush = smoothstep(0.64f, 0.84f, fb2(dx * 0.26f + 3.1f, dz * 2.9f - 1.2f, 2, 53)) *
+                            smoothstep(2.5f, 10f, r) * (1f - smoothstep(26f, 62f, r))
+                        val line = smoothstep(0.60f, 0.78f, fb2(dx * 0.40f, dz * 3.0f, 2, 23)) * smoothstep(2f, 9f, r)
+                        val ton = (smoothstep(0.42f, 0.80f, b) * 0.30f + ring * 0.36f + line * 0.18f) * fadeDist
+                        val pf = smoothstep(4f, 62f, r) * 0.86f
+                        val br = 0.30f + (pap[0] - 0.30f) * pf + 0.18f * brush
+                        val bg = 0.57f + (pap[1] - 0.57f) * pf + 0.17f * brush
+                        val bb = 0.55f + (pap[2] - 0.55f) * pf + 0.14f * brush
+                        val ct = (ton * 0.62f).coerceIn(0f, 0.78f)
+                        val mt = (ton * 0.70f).coerceIn(0f, 0.82f)
+                        floatArrayOf(
+                            br + (0.06f - br) * ct, bg + (0.28f - bg) * ct, bb + (0.36f - bb) * ct,
+                            mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
+                            mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
+                            mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
+                        )
+                    }
+                    Ground.GRASS -> {
+                        val blade = smoothstep(0.58f, 0.84f, n2(dx * 6.5f, dz * 1.9f, 2)) * 0.32f * (1f - smoothstep(4f, 26f, r))
+                        val ton = (smoothstep(0.40f, 0.80f, b) * 0.28f + blade) * fadeDist
+                        val pf = smoothstep(15f, 95f, r) * 0.70f
+                        val br = 0.50f + (pap[0] - 0.50f) * pf
+                        val bg = 0.62f + (pap[1] - 0.62f) * pf
+                        val bb = 0.40f + (pap[2] - 0.40f) * pf
+                        val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
+                        val mt = (ton * 0.68f).coerceIn(0f, 0.78f)
+                        floatArrayOf(
+                            br + (0.24f - br) * ct, bg + (0.42f - bg) * ct, bb + (0.30f - bb) * ct,
+                            mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
+                            mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
+                            mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
+                        )
+                    }
+                    Ground.SAND -> {
+                        val dune = smoothstep(0.35f, 0.62f, abs(sin(dz * 0.42f + b * 6.5f))) * 0.16f + b * 0.18f
+                        val ton = dune * fadeDist
+                        val pf = smoothstep(20f, 95f, r) * 0.60f
+                        val br = 0.93f + (pap[0] - 0.93f) * pf
+                        val bg = 0.77f + (pap[1] - 0.77f) * pf
+                        val bb = 0.50f + (pap[2] - 0.50f) * pf
+                        val ct = (ton * 0.70f).coerceIn(0f, 0.75f)
+                        val mt = (ton * 0.65f).coerceIn(0f, 0.75f)
+                        floatArrayOf(
+                            br + (0.70f - br) * ct, bg + (0.44f - bg) * ct, bb + (0.26f - bb) * ct,
+                            mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
+                            mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
+                            mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
+                        )
+                    }
+                    Ground.SNOW -> {
+                        val ton = smoothstep(0.55f, 0.85f, b) * 0.22f * fadeDist
+                        val br = 0.95f + (pap[0] - 0.95f) * 0.20f
+                        val bg = 0.97f + (pap[1] - 0.97f) * 0.20f
+                        val bb = 1.00f + (pap[2] - 1.00f) * 0.20f
+                        val ct = (ton * 0.85f).coerceIn(0f, 0.65f)
+                        val mt = (ton * 0.75f).coerceIn(0f, 0.65f)
+                        floatArrayOf(
+                            br + (0.55f - br) * ct, bg + (0.68f - bg) * ct, bb + (0.85f - bb) * ct,
+                            mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
+                            mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
+                            mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
+                        )
+                    }
+                    Ground.CLOUD -> {
+                        val q = fb2(dx * 0.16f + 2f, dz * 0.16f + 4f, 3, 7)
+                        val ton = smoothstep(0.52f, 0.28f, q) * 0.30f * fadeDist
+                        val br = pap[0] + (1f - pap[0]) * 0.60f
+                        val bg = pap[1] + (1f - pap[1]) * 0.60f
+                        val bb = pap[2] + (1f - pap[2]) * 0.60f
+                        val ct = (ton * 0.82f).coerceIn(0f, 0.70f)
+                        val mt = (ton * 0.72f).coerceIn(0f, 0.70f)
+                        floatArrayOf(
+                            br + (pap[0] * 0.72f - br) * ct, bg + (pap[1] * 0.80f - bg) * ct, bb + (pap[2] * 0.95f - bb) * ct,
+                            mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
+                            mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
+                            mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
+                        )
+                    }
+                }
+                pxC[rowOff + x] = packArgb(c6[0], c6[1], c6[2], edgeAlpha)
+                pxM[rowOff + x] = packArgb(c6[3], c6[4], c6[5], edgeAlpha)
+            }
+        }
+        return GroundBitmaps(
+            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888).apply {
+                isPremultiplied = false
+            },
+            ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888).apply {
+                isPremultiplied = false
+            },
+        )
+    }
+
+    /**
+     * Dedicated near-sculpture water ripple overlay (`radius = 12 m`) with 3 thin, faint
+     * concentric rings. RGB stays constant everywhere (only alpha varies) with unpremultiplied
+     * storage so edges never bleed dark halos.
+     */
+    fun buildNearRippleBitmaps(w: Int = 512, h: Int = 512): RippleBitmaps {
+        val pxC = IntArray(w * h)
+        val pxM = IntArray(w * h)
+        val maxR = WorldSkyGround.RIPPLE_RADIUS
+        // Fixed ink-teal (colour) and sumi (ink) RGB across all pixels.
+        val colRgb = packArgb(0.14f, 0.36f, 0.42f, 0f) and 0x00FFFFFF
+        val inkRgb = packArgb(0.16f, 0.15f, 0.13f, 0f) and 0x00FFFFFF
+        val ringRadii = floatArrayOf(2.4f, 4.3f, 6.6f)
+        val ringWeights = floatArrayOf(0.30f, 0.22f, 0.15f)
+        val ringWidths = floatArrayOf(0.18f, 0.22f, 0.26f)
+
+        for (y in 0 until h) {
+            val tv = 1f - y.toFloat() / (h - 1)
+            val dz = (0.5f - tv) * 2f * maxR
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val tu = x.toFloat() / (w - 1)
+                val dx = (tu - 0.5f) * 2f * maxR
+                val r = hypot(dx, dz)
+                val wobble = n2(dx * 0.45f, dz * 0.45f, 29) * 0.18f
+                var alpha = 0f
+                for (i in ringRadii.indices) {
+                    val d = abs(r + wobble - ringRadii[i]) / ringWidths[i]
+                    alpha = maxOf(alpha, exp(-d * d * 2.2f).toFloat() * ringWeights[i])
+                }
+                val fade = exp(-r * 0.18f).toFloat() * (1f - smoothstep(maxR * 0.72f, maxR * 0.96f, r))
+                val ai = ((alpha * fade).coerceIn(0f, 0.34f) * 255f + 0.5f).toInt()
+                pxC[rowOff + x] = (ai shl 24) or colRgb
+                pxM[rowOff + x] = (ai shl 24) or inkRgb
+            }
+        }
+        return RippleBitmaps(
+            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888).apply {
+                isPremultiplied = false
+            },
+            ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888).apply {
+                isPremultiplied = false
+            },
+        )
+    }
+
+    private fun inkTopColor(mood: Mood): Int = when (mood) {
+        Mood.DAWN -> 0xB9B2A4
+        Mood.NOON -> 0xB8C4C2
+        Mood.DUSK -> 0xB08A83
+        Mood.NIGHT -> 0x27344D
+        Mood.STORM -> 0x5F6469
+        Mood.SNOW -> 0xC3CCD3
+    }
+
+    private fun inkSunColor(mood: Mood): Int = when (mood) {
+        Mood.DAWN -> 0xB2331F
+        Mood.NOON -> 0xD0953A
+        Mood.DUSK -> 0xB5301C
+        Mood.NIGHT -> 0xF3ECD2
+        Mood.STORM -> 0x8D8D86
+        Mood.SNOW -> 0xB9574A
+    }
+
+    private fun rgb(hex: Int): FloatArray = floatArrayOf(
+        ((hex shr 16) and 0xFF) / 255f,
+        ((hex shr 8) and 0xFF) / 255f,
+        (hex and 0xFF) / 255f,
+    )
+
+    private fun packArgb(r: Float, g: Float, b: Float, a: Float): Int {
+        val ai = (a.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        val ri = (r.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        val gi = (g.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        val bi = (b.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        return (ai shl 24) or (ri shl 16) or (gi shl 8) or bi
+    }
+
+    private fun normalize(v: FloatArray): FloatArray {
+        val l = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).coerceAtLeast(1e-6f)
+        return floatArrayOf(v[0] / l, v[1] / l, v[2] / l)
+    }
+
+    private fun hash2(ix: Int, iy: Int, seed: Int): Float {
+        var h = ix * 374761393 + iy * 668265263 + seed * 2147483647
+        h = (h xor (h shr 13)) * 1274126177
+        return ((h xor (h shr 16)) and 0x7FFFFFFF) / 2147483647f
+    }
+
+    private fun n2(x: Float, y: Float, seed: Int): Float {
+        val ix = floor(x).toInt()
+        val iy = floor(y).toInt()
+        val fx = x - ix
+        val fy = y - iy
+        val ux = fx * fx * (3f - 2f * fx)
+        val uy = fy * fy * (3f - 2f * fy)
+        val a = hash2(ix, iy, seed)
+        val b = hash2(ix + 1, iy, seed)
+        val c = hash2(ix, iy + 1, seed)
+        val d = hash2(ix + 1, iy + 1, seed)
+        return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+    }
+
+    private fun fb2(x: Float, y: Float, octaves: Int, seed: Int): Float {
+        var v = 0f
+        var a = 0.5f
+        var f = 1f
+        var norm = 0f
+        for (i in 0 until octaves) {
+            v += a * n2(x * f, y * f, seed + i * 17)
+            norm += a
+            a *= 0.5f
+            f *= 2.03f
+        }
+        return if (norm > 0f) v / norm else 0f
+    }
+
+    private fun periodicNoise(u: Float, v: Float, freq: Float, seed: Int): Float {
+        val x = u * freq
+        val y = v * freq
+        val pf = freq.toInt().coerceAtLeast(1)
+        val ix = floor(x).toInt()
+        val iy = floor(y).toInt()
+        val fx = x - ix
+        val fy = y - iy
+        val ux = fx * fx * (3f - 2f * fx)
+        val uy = fy * fy * (3f - 2f * fy)
+        val x0 = ((ix % pf) + pf) % pf
+        val x1 = (x0 + 1) % pf
+        val y0 = ((iy % pf) + pf) % pf
+        val y1 = (y0 + 1) % pf
+        val a = hash2(x0, y0, seed)
+        val b = hash2(x1, y0, seed)
+        val c = hash2(x0, y1, seed)
+        val d = hash2(x1, y1, seed)
+        return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+    }
+}

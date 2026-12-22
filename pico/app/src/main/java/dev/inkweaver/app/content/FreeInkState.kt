@@ -14,6 +14,16 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 
+/**
+ * Single 2D source sample on the floating paper in metres.
+ * Paper coordinates follow Inkweaver's contract: x in [-0.5, 0.5], y up.
+ */
+@Immutable
+data class PaperPoint(
+    val x: Float,
+    val y: Float,
+)
+
 /** Interaction tool for the floating Xuan paper canvas. */
 enum class InkToolMode {
     DRAW,

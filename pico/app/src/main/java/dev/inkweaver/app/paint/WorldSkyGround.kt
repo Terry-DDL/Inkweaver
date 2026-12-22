@@ -1,0 +1,244 @@
+package dev.inkweaver.app.paint
+
+import com.pico.spatial.core.ecs.BoundingBox
+import com.pico.spatial.core.ecs.resource.MeshModel
+import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.Vector2
+import com.pico.spatial.core.math.Vector3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
+
+/**
+ * Generates sky dome, ground plane, soft irregular ink-soak bloom rings, and faint
+ * depth-fading water reflection geometry for the painted world.
+ */
+object WorldSkyGround {
+    const val SKY_RADIUS = 140f
+    const val GROUND_RADIUS = 120f
+    const val RIPPLE_RADIUS = 12f
+
+    /** Inward-facing sky dome sphere with equirectangular UVs (`v = 0` nadir, `v = 1` zenith). */
+    fun buildSkyDome(segU: Int = 48, segV: Int = 24): PreparedMeshData {
+        val pos = ArrayList<Vector3>((segU + 1) * (segV + 1))
+        val uv = ArrayList<Vector2>((segU + 1) * (segV + 1))
+        val idx = ArrayList<Int>(segU * segV * 6)
+        for (iv in 0..segV) {
+            val v = iv.toFloat() / segV
+            val phi = (1f - v) * PI.toFloat()
+            val y = cos(phi) * SKY_RADIUS
+            val sp = sin(phi) * SKY_RADIUS
+            for (iu in 0..segU) {
+                val u = iu.toFloat() / segU
+                val theta = u * PI.toFloat() * 2f
+                pos.add(Vector3(cos(theta) * sp, y, sin(theta) * sp))
+                uv.add(Vector2(u, v))
+            }
+        }
+        val stride = segU + 1
+        for (iv in 0 until segV) {
+            for (iu in 0 until segU) {
+                val a = iv * stride + iu
+                val b = a + 1
+                val c = a + stride
+                val d = c + 1
+                // Inward-facing winding
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            bounds = BoundingBox(Vector3.ZERO, Vector3(SKY_RADIUS, SKY_RADIUS, SKY_RADIUS)),
+        )
+    }
+
+    /** Flat ground disc centered at origin (`y = -0.02f`). */
+    fun buildGroundDisc(segU: Int = 64, segR: Int = 10, y: Float = -0.02f): PreparedMeshData =
+        buildSoftGroundRing(
+            innerR = 0f,
+            outerR = GROUND_RADIUS,
+            featherIn = 0f,
+            featherOut = 0f,
+            irregularAmp = 0f,
+            segU = segU,
+            segR = segR,
+            y = y,
+        )
+
+    /**
+     * Soft-feathered overlapping ground ring with an irregular organic perimeter so colour
+     * soaks outward like ink on silk (no hard-edged disc rings).
+     */
+    fun buildSoftGroundRing(
+        innerR: Float,
+        outerR: Float,
+        featherIn: Float,
+        featherOut: Float,
+        irregularAmp: Float,
+        segU: Int = 160,
+        segR: Int = 8,
+        y: Float = -0.015f,
+    ): PreparedMeshData {
+        val pos = ArrayList<Vector3>((segU + 1) * (segR + 1))
+        val uv = ArrayList<Vector2>((segU + 1) * (segR + 1))
+        val col = ArrayList<Color4>((segU + 1) * (segR + 1))
+        val idx = ArrayList<Int>(segU * segR * 6)
+        for (ir in 0..segR) {
+            val fr = ir.toFloat() / segR
+            val baseR = innerR + (outerR - innerR) * fr
+            for (iu in 0..segU) {
+                val fu = iu.toFloat() / segU
+                val ang = fu * PI.toFloat() * 2f
+                val wobble = if (irregularAmp > 0f) {
+                    (sin(ang * 3f + 0.7f) * 0.50f + sin(ang * 7f - 1.4f) * 0.32f + sin(ang * 11f + 2.3f) * 0.18f) * irregularAmp
+                } else 0f
+                val r = (baseR + wobble * (if (ir == 0 && innerR <= 0f) 0f else 1f)).coerceAtLeast(0f)
+                val x = cos(ang) * r
+                val z = sin(ang) * r
+                pos.add(Vector3(x, y, z))
+                uv.add(Vector2(x / (GROUND_RADIUS * 2f) + 0.5f, 0.5f - z / (GROUND_RADIUS * 2f)))
+
+                var alpha = 1f
+                if (featherIn > 0f) {
+                    val dIn = ((r - innerR) / featherIn).coerceIn(0f, 1f)
+                    alpha *= dIn * dIn * (3f - 2f * dIn)
+                }
+                if (featherOut > 0f) {
+                    val dOut = ((outerR - r) / featherOut).coerceIn(0f, 1f)
+                    alpha *= dOut * dOut * (3f - 2f * dOut)
+                }
+                col.add(Color4(1f, 1f, 1f, alpha))
+            }
+        }
+        val stride = segU + 1
+        for (ir in 0 until segR) {
+            for (iu in 0 until segU) {
+                val a = ir * stride + iu
+                val b = a + 1
+                val c = a + stride
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
+            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(outerR + irregularAmp, 0.1f, outerR + irregularAmp)),
+        )
+    }
+
+    /** Dedicated thin ripple overlay disc centered around the sculpture (`radius = 12 m`). */
+    fun buildNearRippleDisc(
+        radius: Float = RIPPLE_RADIUS,
+        y: Float = -0.010f,
+        segU: Int = 64,
+        segR: Int = 6,
+    ): PreparedMeshData {
+        val pos = ArrayList<Vector3>((segU + 1) * (segR + 1))
+        val uv = ArrayList<Vector2>((segU + 1) * (segR + 1))
+        val idx = ArrayList<Int>(segU * segR * 6)
+        for (ir in 0..segR) {
+            val r = radius * (ir.toFloat() / segR)
+            for (iu in 0..segU) {
+                val ang = (iu.toFloat() / segU) * PI.toFloat() * 2f
+                val x = cos(ang) * r
+                val z = sin(ang) * r
+                pos.add(Vector3(x, y, z))
+                uv.add(Vector2(x / (radius * 2f) + 0.5f, 0.5f - z / (radius * 2f)))
+            }
+        }
+        val stride = segU + 1
+        for (ir in 0 until segR) {
+            for (iu in 0 until segU) {
+                val a = ir * stride + iu
+                val b = a + 1
+                val c = a + stride
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(radius, 0.05f, radius)),
+        )
+    }
+
+    /** Flat 3D quad facing `+Z` for fading the Xuan paper smoothly without panel cutouts. */
+    fun buildPaperProxyQuad(widthM: Float, heightM: Float): PreparedMeshData {
+        val hw = widthM * 0.5f
+        val hh = heightM * 0.5f
+        val pos = listOf(
+            Vector3(-hw, -hh, 0f),
+            Vector3(hw, -hh, 0f),
+            Vector3(hw, hh, 0f),
+            Vector3(-hw, hh, 0f),
+        )
+        // TextureResource UVs are bottom-up: v = 0 is bottom row, v = 1 is top row.
+        val uv = listOf(
+            Vector2(0f, 0f),
+            Vector2(1f, 0f),
+            Vector2(1f, 1f),
+            Vector2(0f, 1f),
+        )
+        val idx = listOf(0, 1, 2, 0, 2, 3)
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            bounds = BoundingBox(Vector3.ZERO, Vector3(hw, hh, 0.02f)),
+        )
+    }
+
+    /**
+     * Faint mirrored water reflection of the sculpture's main `PaintedBatch`, fading smoothly
+     * with depth (`alpha = 0.18 * exp(-depth * 1.4)` -> invisible past `~1.8 m`).
+     */
+    fun buildFaintReflection(source: PaintedBatch, inkOnly: Boolean): PreparedMeshData? {
+        val vc = source.positions.size / 3
+        if (vc == 0 || source.indices.isEmpty()) return null
+        val pos = ArrayList<Vector3>(vc)
+        val uv = ArrayList<Vector2>(vc)
+        val col = ArrayList<Color4>(vc)
+        val src = if (inkOnly) source.inkColors else source.colors
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var minZ = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+
+        for (i in 0 until vc) {
+            val x = source.positions[i * 3]
+            val sy = source.positions[i * 3 + 1]
+            val z = source.positions[i * 3 + 2]
+            val y = -sy * 0.88f - 0.03f
+            if (x < minX) minX = x; if (x > maxX) maxX = x
+            if (y < minY) minY = y; if (y > maxY) maxY = y
+            if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
+            pos.add(Vector3(x, y, z))
+            uv.add(Vector2(0.5f, 0.5f))
+
+            val depth = abs(y).coerceAtLeast(0f)
+            val fade = (1f - (depth / 1.9f).coerceIn(0f, 1f)).let { it * it }
+            val alpha = (0.18f * exp(-depth * 1.25f).toFloat() * fade).coerceIn(0f, 0.18f)
+            val r = src[i * 4] * 0.55f + 0.08f
+            val g = src[i * 4 + 1] * 0.65f + 0.14f
+            val b = src[i * 4 + 2] * 0.72f + 0.16f
+            col.add(Color4(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f), alpha))
+        }
+        // Flip winding because Y is mirrored
+        val idx = ArrayList<Int>(source.indices.size)
+        var t = 0
+        while (t + 2 < source.indices.size) {
+            idx.add(source.indices[t])
+            idx.add(source.indices[t + 2])
+            idx.add(source.indices[t + 1])
+            t += 3
+        }
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
+            bounds = BoundingBox(
+                Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f),
+                Vector3(((maxX - minX) * 0.5f).coerceAtLeast(0.05f), ((maxY - minY) * 0.5f).coerceAtLeast(0.05f), ((maxZ - minZ) * 0.5f).coerceAtLeast(0.05f)),
+            ),
+        )
+    }
+}
