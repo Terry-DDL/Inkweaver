@@ -15,7 +15,6 @@ import com.pico.spatial.core.ecs.resource.TextureMipmapMode
 import com.pico.spatial.core.ecs.resource.TextureResource
 import dev.inkweaver.app.R
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
@@ -31,18 +30,17 @@ private const val TEXTURE_TAG = "InkSpatialScene"
  * `inScaled = false`, zero per-frame bitmap generation):
  * - `ink_material_xuan.png` (512x512 RGB): fiber grain composited into the surrounding sky dome.
  * - `ink_material_sumi.png` (512x512 RGB): bound directly to spatial ink stroke tubes (U along
- *   stroke, V around tube) and sampled into the trailing ink-wash echo veil.
+ *   stroke, V around tube).
  * - `ink_material_brush_edge.png` (512x128 RGBA straight-alpha PNG, Android-premultiplied on
  *   decode): bound directly to spatial brush-edge ribbons with U=REPEAT, V=CLAMP_TO_EDGE.
  *
- * Plus two lightweight subject-neutral atmospheric textures (`xuanSky`, `cloudWisp`) and the
- * trailing `inkEchoWash` veil with strict zero-alpha borders to prevent quad edge seams.
+ * Plus two lightweight subject-neutral atmospheric textures (`xuanSky`, `cloudWisp`) with strict
+ * zero-alpha borders on `cloudWisp` to prevent quad edge seams.
  */
 internal class InkWashTextureSet(
     val xuanSky: TextureResource,
     val sumiPigment: TextureResource,
     val brushEdgeMask: TextureResource,
-    val inkEchoWash: TextureResource,
     val cloudWisp: TextureResource,
     val repeatUVSampler: MaterialTextureSampler,
     val repeatUClampVSampler: MaterialTextureSampler,
@@ -52,7 +50,6 @@ internal class InkWashTextureSet(
         xuanSky.close()
         sumiPigment.close()
         brushEdgeMask.close()
-        inkEchoWash.close()
         cloudWisp.close()
     }
 
@@ -74,7 +71,7 @@ internal class InkWashTextureSet(
                 BitmapFactory.decodeResource(res, R.drawable.ink_material_brush_edge, decodeOpts)
             ) { "Failed to decode R.drawable.ink_material_brush_edge" }
 
-            // Extract raw ARGB pixel arrays once for offline synthesis of sky and echo textures.
+            // Extract raw Xuan ARGB pixel array once for offline synthesis of the sky texture.
             val xuanW = xuanBmp.width
             val xuanH = xuanBmp.height
             val xuanPixels = IntArray(xuanW * xuanH)
@@ -83,9 +80,6 @@ internal class InkWashTextureSet(
 
             val sumiW = sumiBmp.width
             val sumiH = sumiBmp.height
-            val sumiPixels = IntArray(sumiW * sumiH)
-            sumiBmp.getPixels(sumiPixels, 0, sumiW, 0, 0, sumiW, sumiH)
-
             val brushW = brushEdgeBmp.width
             val brushH = brushEdgeBmp.height
 
@@ -100,10 +94,6 @@ internal class InkWashTextureSet(
             val brushEdgeTex = bitmapToTexture(
                 bitmap = brushEdgeBmp,
                 name = "ink_material_brush_edge",
-            )
-            val echoTex = bitmapToTexture(
-                bitmap = buildInkEchoWashBitmap(256, 128, sumiPixels, sumiW, sumiH),
-                name = "ink_echo_wash",
             )
             val wispTex = bitmapToTexture(
                 bitmap = buildCloudWispBitmap(256, 128),
@@ -132,15 +122,14 @@ internal class InkWashTextureSet(
             Log.i(
                 TEXTURE_TAG,
                 "Loaded IW-06A assets xuan=${xuanW}x${xuanH} sumi=${sumiW}x${sumiH} " +
-                    "brushEdge=${brushW}x${brushH}; synthesized sky=512x256 echo=256x128 wisp=256x128 " +
-                    "(5 GPU textures, 3 samplers cached)",
+                    "brushEdge=${brushW}x${brushH}; synthesized sky=512x256 wisp=256x128 " +
+                    "(4 GPU textures, 3 samplers cached)",
             )
 
             return InkWashTextureSet(
                 xuanSky = xuanSkyTex,
                 sumiPigment = sumiTex,
                 brushEdgeMask = brushEdgeTex,
-                inkEchoWash = echoTex,
                 cloudWisp = wispTex,
                 repeatUVSampler = repeatUV,
                 repeatUClampVSampler = repeatUClampV,
@@ -295,69 +284,6 @@ internal class InkWashTextureSet(
                     val outG = (Color.green(c) + dG).toInt().coerceIn(0, 255)
                     val outB = (Color.blue(c) + dB).toInt().coerceIn(0, 255)
                     pixels[y * width + x] = Color.rgb(outR, outG, outB)
-                }
-            }
-            return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-        }
-
-        /**
-         * Symmetrical soft Gaussian ink-wash band (256x128 RGBA) for detached trailing depth ribbons.
-         * Fades smoothly to strict zero alpha along all four edges so lateral views show soft
-         * layered ink with no hard straight edges or clamped borders.
-         */
-        private fun buildInkEchoWashBitmap(
-            width: Int,
-            height: Int,
-            sumiPixels: IntArray,
-            sumiW: Int,
-            sumiH: Int,
-        ): Bitmap {
-            val pixels = IntArray(width * height)
-            val coreR = 0x2F.toFloat()
-            val coreG = 0x2B.toFloat()
-            val coreB = 0x27.toFloat()
-            val edgeR = 0x6E.toFloat()
-            val edgeG = 0x66.toFloat()
-            val edgeB = 0x5B.toFloat()
-
-            for (y in 0 until height) {
-                val borderY = y < 10 || y >= height - 10
-                val v = y.toFloat() / (height - 1).toFloat()
-                val dv = (v - 0.50f) / 0.34f
-                val vGauss = exp(-dv * dv * 3.8f).toFloat()
-                val vSmooth = smoothstep(0.08f, 0.28f, v) * smoothstep(0.92f, 0.72f, v)
-                val vAlpha = if (borderY) 0f else vGauss * vSmooth
-                val colorT = (abs(v - 0.50f) * 2.0f).coerceIn(0f, 1f)
-                val rBase = lerp(coreR, edgeR, colorT)
-                val gBase = lerp(coreG, edgeG, colorT)
-                val bBase = lerp(coreB, edgeB, colorT)
-
-                for (x in 0 until width) {
-                    if (borderY || x < 8 || x >= width - 8) {
-                        pixels[y * width + x] = Color.TRANSPARENT
-                        continue
-                    }
-                    val u = x.toFloat() / (width - 1).toFloat()
-                    val uSmooth = smoothstep(0.03f, 0.16f, u) * smoothstep(0.97f, 0.84f, u)
-
-                    val sx = ((u * 2f) * sumiW).toInt() % sumiW
-                    val sy = (v * sumiH).toInt() % sumiH
-                    val sumiLuma = Color.red(sumiPixels[sy * sumiW + sx]) / 255f
-                    val pigmentMod = (0.82f + (0.28f - sumiLuma).coerceIn(-0.16f, 0.22f))
-                    val eddy = 0.78f + 0.32f * periodicFbm(u, v, 5, 3, seed = 733)
-
-                    val a = (vAlpha * uSmooth * pigmentMod * eddy * 175f)
-                        .toInt()
-                        .coerceIn(0, 255)
-                    if (a == 0) {
-                        pixels[y * width + x] = Color.TRANSPARENT
-                        continue
-                    }
-                    val r = (rBase * (0.90f + 0.20f * sumiLuma)).toInt().coerceIn(0, 255)
-                    val g = (gBase * (0.90f + 0.20f * sumiLuma)).toInt().coerceIn(0, 255)
-                    val b = (bBase * (0.90f + 0.20f * sumiLuma)).toInt().coerceIn(0, 255)
-                    // Pass straight ARGB; Bitmap.createBitmap premultiplies internally.
-                    pixels[y * width + x] = Color.argb(a, r, g, b)
                 }
             }
             return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)

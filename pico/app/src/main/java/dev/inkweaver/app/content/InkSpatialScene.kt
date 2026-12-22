@@ -30,11 +30,10 @@ private const val SCENE_TAG = "InkSpatialScene"
  *   plus soft periodic distant ink-wash cloud currents.
  * - Layered subject-neutral spatial atmosphere (far, midground, floor, and peripheral
  *   foreground cloud wisps; no floating flecks that compete with authored dots).
- * - Three-layer user-authored spatial ink artwork driven strictly from [FreeInkEntrySnapshot]:
+ * - Two-layer user-authored spatial ink artwork driven strictly from [FreeInkEntrySnapshot]:
  *   1. `SpatialInkStrokesEntity` (opaque sumi core tubes using `ink_material_sumi.png`).
  *   2. `SpatialInkBrushRibbonEntity` (transparent feathered dry/wet edges using
  *      `ink_material_brush_edge.png`, U=REPEAT, V=CLAMP_TO_EDGE).
- *   3. `SpatialInkEchoEntity` (detached, view-oriented soft ink-wash trailing ribbons).
  * - Smooth non-overlapping dissolve transition with gentle atmospheric drift while entered.
  */
 internal class InkSpatialScene {
@@ -62,16 +61,13 @@ internal class InkSpatialScene {
     private var artworkGroupEntity: Entity? = null
     private var strokesEntity: Entity? = null
     private var brushRibbonEntity: Entity? = null
-    private var echoEntity: Entity? = null
 
     private var strokesMesh: MeshResource? = null
     private var brushRibbonMesh: MeshResource? = null
-    private var echoMesh: MeshResource? = null
 
     private var lastAppliedEntryRevision: Int = Int.MIN_VALUE
     private var lastHadContent: Boolean = false
     private var lastHasBrushRibbon: Boolean = false
-    private var lastHasEcho: Boolean = false
     private var emptyCleared: Boolean = false
 
     fun initialize(context: Context, initialEntry: FreeInkEntrySnapshot?) {
@@ -179,7 +175,7 @@ internal class InkSpatialScene {
             phase = 5.2f,
         )
 
-        // Layer 2: User-authored spatial ink artwork group (3 coordinated material passes).
+        // Layer 2: User-authored spatial ink artwork group (2 coordinated material passes).
         val artworkGroup = Entity().apply {
             setName("SpatialArtworkGroup")
             components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
@@ -231,30 +227,6 @@ internal class InkSpatialScene {
         brushRibbonEntity = brushRibbonModelEntity
         artworkGroup.addChild(brushRibbonModelEntity)
 
-        // Pass 3: Translucent ray-aligned ink-wash depth echo veil behind each multi-point stroke.
-        val initialEchoMesh = trackMesh(createPlaceholderMesh("spatial_ink_echo"))
-        echoMesh = initialEchoMesh
-        val echoMat = trackMaterial(
-            UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
-                setBaseColor(Color4(1.0f, 1.0f, 1.0f, 1.0f))
-                setBaseColorTextureParameter(
-                    MaterialTextureParameter(texture = tex.inkEchoWash, sampler = tex.clampUVSampler)
-                )
-                setOpacity(0.46f)
-                setCullingMode(MaterialCullingMode.NONE)
-                setDepthWrite(false)
-                setDepthTest(true)
-                setApplyToneMapping(false)
-            }
-        )
-        val echoModelEntity = ModelEntity(initialEchoMesh, echoMat).apply {
-            setName("SpatialInkEchoEntity")
-            components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
-            components[TransformComponent::class.java]?.setScaleVector(Vector3(0.0001f))
-        }
-        echoEntity = echoModelEntity
-        artworkGroup.addChild(echoModelEntity)
-
         artworkGroupEntity = artworkGroup
         enteredWorldRoot.addChild(artworkGroup)
 
@@ -276,9 +248,9 @@ internal class InkSpatialScene {
     }
 
     /**
-     * Rebuilds the core sumi strokes, feathered brush-edge ribbons, and depth-echo veils from
-     * the canonical [FreeInkEntrySnapshot]. Passing null or an empty stroke list immediately hides
-     * all artwork so Reset followed by re-entry never displays stale geometry.
+     * Rebuilds the core sumi strokes and feathered brush-edge ribbons from the canonical
+     * [FreeInkEntrySnapshot]. Passing null or an empty stroke list immediately hides all
+     * artwork so Reset followed by re-entry never displays stale geometry.
      */
     fun applyEnteredArtwork(snapshot: FreeInkEntrySnapshot?) {
         if (!initialized) return
@@ -288,11 +260,9 @@ internal class InkSpatialScene {
             if (lastHadContent || !emptyCleared) {
                 hideEntity(strokesEntity)
                 hideEntity(brushRibbonEntity)
-                hideEntity(echoEntity)
                 hideEntity(artworkGroupEntity)
                 lastHadContent = false
                 lastHasBrushRibbon = false
-                lastHasEcho = false
                 emptyCleared = true
                 lastAppliedEntryRevision = snapshot?.sourceRevision ?: Int.MIN_VALUE
                 Log.i(SCENE_TAG, "Cleared spatial artwork (empty snapshot)")
@@ -307,11 +277,9 @@ internal class InkSpatialScene {
         if (strokesData == null) {
             hideEntity(strokesEntity)
             hideEntity(brushRibbonEntity)
-            hideEntity(echoEntity)
             hideEntity(artworkGroupEntity)
             lastHadContent = false
             lastHasBrushRibbon = false
-            lastHasEcho = false
             lastAppliedEntryRevision = entry.sourceRevision
             return
         }
@@ -343,22 +311,6 @@ internal class InkSpatialScene {
             lastHasBrushRibbon = false
         }
 
-        val echoData = FreeInkMeshBuilder.buildInkWashEchoMesh(entry.strokes)
-        val currentEchoMesh = echoMesh
-        val currentEchoEntity = echoEntity
-        if (echoData != null && currentEchoMesh != null && currentEchoEntity != null) {
-            currentEchoMesh.replaceWithMeshModel(
-                model = toMeshModel(echoData),
-                bounds = toBoundingBox(echoData),
-            )
-            currentEchoEntity.components[ModelComponent::class.java]?.mesh = currentEchoMesh
-            showEntity(currentEchoEntity)
-            lastHasEcho = true
-        } else {
-            hideEntity(currentEchoEntity)
-            lastHasEcho = false
-        }
-
         showEntity(artworkGroupEntity)
         emptyCleared = false
         lastAppliedEntryRevision = entry.sourceRevision
@@ -367,8 +319,7 @@ internal class InkSpatialScene {
             SCENE_TAG,
             "Applied spatial artwork rev=${entry.sourceRevision} strokes=${entry.strokes.size} " +
                 "coreVerts=${strokesData.positions.size} coreTris=${strokesData.indices.size / 3} " +
-                "brushTris=${(brushData?.indices?.size ?: 0) / 3} " +
-                "echoTris=${(echoData?.indices?.size ?: 0) / 3}",
+                "brushTris=${(brushData?.indices?.size ?: 0) / 3}",
         )
     }
 
@@ -443,9 +394,6 @@ internal class InkSpatialScene {
             if (lastHasBrushRibbon) {
                 brushRibbonEntity?.components[OpacityControllerComponent::class.java]?.opacity = veilReveal
             }
-            if (lastHasEcho) {
-                echoEntity?.components[OpacityControllerComponent::class.java]?.opacity = veilReveal
-            }
             artworkGroupEntity?.components[OpacityControllerComponent::class.java]?.opacity = strokeReveal
             artworkGroupEntity?.components[TransformComponent::class.java]?.apply {
                 val scale = 0.92f + 0.08f * artScaleT
@@ -490,10 +438,8 @@ internal class InkSpatialScene {
         enteredWorldRoot.destroy(true)
         strokesMesh = null
         brushRibbonMesh = null
-        echoMesh = null
         strokesEntity = null
         brushRibbonEntity = null
-        echoEntity = null
         artworkGroupEntity = null
         emptyCleared = false
         initialized = false

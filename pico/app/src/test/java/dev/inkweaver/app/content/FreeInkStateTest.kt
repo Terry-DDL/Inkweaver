@@ -25,7 +25,6 @@ class FreeInkStateTest {
         assertFalse(state.undo())
         assertNull(state.endStroke())
         assertNull(FreeInkMeshBuilder.buildInkStrokesMesh(state.strokes))
-        assertNull(FreeInkMeshBuilder.buildInkWashEchoMesh(state.strokes))
     }
 
     @Test
@@ -178,7 +177,6 @@ class FreeInkStateTest {
         val clearedEntry = state.captureEntrySnapshot()
         assertTrue(clearedEntry.strokes.isEmpty())
         assertNull(FreeInkMeshBuilder.buildInkStrokesMesh(clearedEntry.strokes))
-        assertNull(FreeInkMeshBuilder.buildInkWashEchoMesh(clearedEntry.strokes))
     }
 
     @Test
@@ -208,16 +206,6 @@ class FreeInkStateTest {
             assertTrue(mesh.positions.all { it.x.isFinite() && it.y.isFinite() && it.z.isFinite() })
             assertEquals(0, mesh.indices.size % 3)
             assertTrue(mesh.indices.all { it in mesh.positions.indices })
-
-            val echo = FreeInkMeshBuilder.buildInkWashEchoMesh(subject)
-            if (subject.any { it.points.size >= 2 }) {
-                assertNotNull(echo)
-                assertTrue(echo!!.positions.all { it.x.isFinite() && it.y.isFinite() && it.z.isFinite() })
-                assertEquals(0, echo.indices.size % 3)
-                assertTrue(echo.indices.all { it in echo.positions.indices })
-            } else {
-                assertNull(echo)
-            }
         }
 
         // Front projection invariance and oblique depth parallax on the airplane.
