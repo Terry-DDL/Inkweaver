@@ -174,8 +174,11 @@ class WorldSceneController {
     private var rippleInkMat: UnlitMaterial? = null
     private var rippleColorMat: UnlitMaterial? = null
 
-    private data class SoftRing(val entity: Entity, val mat: UnlitMaterial, val startT: Float, val endT: Float)
+    private data class SoftRing(val entity: Entity, val mat: UnlitMaterial, val startT: Float, val endT: Float, val triangles: Int)
     private val groundRings = ArrayList<SoftRing>()
+    private var skyTris: Int = 0
+    private var groundDiscTris: Int = 0
+    private var rippleTris: Int = 0
 
     // Dynamic world batch group (replaced on every Enter / Return)
     private var activeGroup: BatchGroup? = null
@@ -195,9 +198,10 @@ class WorldSceneController {
         private set
     var waterRingOverlayTris: Int = 0
         private set
-
-    val activePeakBloomTris: Int
-        get() = activeSteadyTris + maxOf(activeSteadyTris / 4, 18_000) + waterRingOverlayTris
+    var activePeakBloomTris: Int = 0
+        private set
+    var activePeakDrawCalls: Int = 0
+        private set
 
     private var lastBloomProgress = -1f
     private var lastWorldOpacity = -1f
@@ -265,6 +269,7 @@ class WorldSceneController {
         queue += UploadTask("tex_ripple_m") { rippleInkTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.ink, "iw11c_ripple_m", global = true, premultiplied = false)) }
 
         queue += UploadTask("mesh_sky") {
+            skyTris = meshes[0].model.triangleIndices.size / 3
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[0], "iw11c_sky"))
             val im = trackMat(PaintedBatchRenderer.makeMaterial(null, repeatUClampVSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             val cm = trackMat(PaintedBatchRenderer.makeMaterial(null, repeatUClampVSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
@@ -284,6 +289,7 @@ class WorldSceneController {
             skyKey = Mood.DAWN to SkyLight.SUN
         }
         queue += UploadTask("mesh_ground") {
+            groundDiscTris = meshes[1].model.triangleIndices.size / 3
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "iw11c_ground"))
             val im = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             val cm = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
@@ -293,6 +299,7 @@ class WorldSceneController {
             groundColorEnt = addSharedEnt("GroundCol", mesh, cm, order = 8)
         }
         queue += UploadTask("mesh_ripples") {
+            rippleTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(assets.rippleDiscMesh, "iw11c_ripples"))
             val im = trackMat(PaintedBatchRenderer.makeMaterial(rippleInkTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             val cm = trackMat(PaintedBatchRenderer.makeMaterial(rippleColorTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
@@ -304,13 +311,14 @@ class WorldSceneController {
         var ringTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
         for (i in 0 until 5) {
             val data = meshes[2 + i]
-            ringTris += data.model.triangleIndices.size / 3
+            val rTris = data.model.triangleIndices.size / 3
+            ringTris += rTris
             queue += UploadTask("mesh_gring_$i") {
                 val rMesh = trackMesh(PaintedBatchRenderer.uploadMesh(data, "iw11c_gring_$i"))
                 val rMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
                 val rEnt = addSharedEnt("GroundRing_$i", rMesh, rMat, order = 3 + i)
                 PaintedBatchRenderer.setTransform(rEnt, pos = kitOriginOffset)
-                groundRings += SoftRing(rEnt, rMat, ringWindows[i].first, ringWindows[i].second)
+                groundRings += SoftRing(rEnt, rMat, ringWindows[i].first, ringWindows[i].second, rTris)
             }
         }
         queue += UploadTask("tex_gnd_default_c") {
@@ -541,11 +549,14 @@ class WorldSceneController {
             }
         }
         queue += UploadTask("world_finalize") {
-            activeSteadyTris = prepared.totalTris + activeReflTris
-            activeDrawCalls = group.drawCallCount + 4
+            activePeakBloomTris = 0
+            activePeakDrawCalls = 0
             lastBloomProgress = -1f
             lastWorldOpacity = -1f
             applyState(bloomProgress = 0f, worldOpacity = 0f, swellScaleZ = 0.04f)
+            val (tris, draws) = computeDrawnStats()
+            activeSteadyTris = tris
+            activeDrawCalls = draws
         }
         return queue
     }
@@ -636,6 +647,47 @@ class WorldSceneController {
         activeGroup?.moverInstances?.forEach { inst ->
             PaintedBatchRenderer.applyMoverBloom(inst, moverK, w)
         }
+
+        // Track REAL drawn triangles and draw calls across every visible entity.
+        val (drawnTris, drawnCalls) = computeDrawnStats()
+        if (drawnTris > activePeakBloomTris) activePeakBloomTris = drawnTris
+        if (drawnCalls > activePeakDrawCalls) activePeakDrawCalls = drawnCalls
+        if (p >= 0.995f && w >= 0.995f) {
+            activeSteadyTris = drawnTris
+            activeDrawCalls = drawnCalls
+        }
+    }
+
+    /** Returns the TRUE sum of drawn triangles and draw calls across all currently visible entities. */
+    fun computeDrawnStats(): Pair<Int, Int> {
+        if (!worldVisible) return 0 to 0
+        var tris = 0
+        var calls = 0
+        fun addIfVisible(ent: Entity?, t: Int) {
+            if (ent?.components?.get(ModelComponent::class.java)?.isVisible == true) {
+                tris += t
+                calls += 1
+            }
+        }
+        addIfVisible(skyInkEnt, skyTris)
+        addIfVisible(skyColorEnt, skyTris)
+        addIfVisible(groundInkEnt, groundDiscTris)
+        addIfVisible(groundColorEnt, groundDiscTris)
+        for (r in groundRings) addIfVisible(r.entity, r.triangles)
+        addIfVisible(rippleInkEnt, rippleTris)
+        addIfVisible(rippleColorEnt, rippleTris)
+        addIfVisible(reflInkEnt, activeReflTris)
+        addIfVisible(reflColorEnt, activeReflTris)
+        activeGroup?.batches?.forEach { b ->
+            addIfVisible(b.inkEntity, b.triangles)
+            addIfVisible(b.colorEntity, b.triangles)
+            addIfVisible(b.colorOpaqueEntity, b.triangles)
+        }
+        activeGroup?.moverInstances?.forEach { inst ->
+            addIfVisible(inst.inkEntity, inst.triangles)
+            addIfVisible(inst.colorEntity, inst.triangles)
+        }
+        return tris to calls
     }
 
     /** Slowly animates cranes (circling), butterflies (fluttering), and lanterns (drifting). */

@@ -30,8 +30,9 @@ class EnterWorldTimeline {
         const val SWELL_SECONDS = 0.55f
         const val INK_HOLD_SECONDS = 1.00f
         const val BLOOM_SECONDS = 3.00f
-        const val RETURN_SECONDS = 0.90f
-        const val RETURN_DRAIN_SECONDS = 0.45f
+        const val RETURN_SECONDS = 1.60f
+        const val RETURN_DRAIN_SECONDS = 0.90f
+        const val MAX_RETURN_STEP_SECONDS = 1f / 60f
     }
 
     var phase: Phase = Phase.PAPER
@@ -115,6 +116,7 @@ class EnterWorldTimeline {
         generation++
         phase = Phase.RETURNING
         returnElapsedSec = 0f
+        inkWaitProgress = 0f
         returnStartWorldOpacity = worldOpacity
         returnStartBloom = bloomProgress
         returnStartSwell = swellScaleZ
@@ -122,7 +124,11 @@ class EnterWorldTimeline {
 
     /** Advances the active transition by [dtSec] (clamped safely to avoid frame spikes). */
     fun tick(dtSec: Float) {
-        val dt = dtSec.coerceIn(0f, 0.05f)
+        val dt = if (phase == Phase.RETURNING) {
+            dtSec.coerceIn(0f, MAX_RETURN_STEP_SECONDS)
+        } else {
+            dtSec.coerceIn(0f, 0.05f)
+        }
         when (phase) {
             Phase.PAPER -> {
                 worldOpacity = 0f
@@ -173,10 +179,11 @@ class EnterWorldTimeline {
             }
             Phase.RETURNING -> {
                 returnElapsedSec += dt
+                inkWaitProgress = 0f
                 val drainK = smoothstep(0f, RETURN_DRAIN_SECONDS, returnElapsedSec)
                 bloomProgress = returnStartBloom * (1f - drainK)
 
-                val backK = smoothstep(0.12f, RETURN_SECONDS, returnElapsedSec)
+                val backK = smoothstep(0.35f, RETURN_SECONDS, returnElapsedSec)
                 swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
                 worldOpacity = returnStartWorldOpacity * (1f - backK)
                 paperOpacity = 1f - worldOpacity

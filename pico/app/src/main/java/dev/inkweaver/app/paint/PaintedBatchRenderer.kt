@@ -45,13 +45,15 @@ class PreparedMoverModels(
     val models: PreparedBatchModels,
 )
 
-/** Live GPU resources belonging to one mounted static batch pair (ink + colour). */
+/** Live GPU resources belonging to one mounted static batch pair (ink + colour + optional opaque colour). */
 class MountedBatch(
     val layer: PaintLayer,
     val inkEntity: Entity,
     val colorEntity: Entity,
+    val colorOpaqueEntity: Entity?,
     val inkMat: UnlitMaterial,
     val colorMat: UnlitMaterial,
+    val colorOpaqueMat: UnlitMaterial?,
     val transparent: Boolean,
     val triangles: Int,
 )
@@ -63,6 +65,7 @@ class MountedMoverInstance(
     val index: Int,
     val inkEntity: Entity,
     val colorEntity: Entity,
+    val triangles: Int,
 )
 
 /** Group of mounted batches & movers that can be updated and released together without leaking. */
@@ -216,6 +219,11 @@ object PaintedBatchRenderer {
             val colorMat = makeMaterial(colTex, sampler, colBlending, culling, colDepthWrite, opacity = 0f).also {
                 group.materials += it
             }
+            val colorOpaqueMat = if (!batch.transparent) {
+                makeMaterial(colTex, sampler, BlendingMode.OPAQUE, culling, depthWrite = true, opacity = 1f).also {
+                    group.materials += it
+                }
+            } else null
             val inkEnt = ModelEntity(im, inkMat).apply {
                 setName("${label}_Ink")
                 components[OpacityControllerComponent::class.java] = OpacityControllerComponent(1f)
@@ -227,16 +235,30 @@ object PaintedBatchRenderer {
                 components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, prepared.order + 1)
                 components[ModelComponent::class.java]?.isVisible = false
             }
+            val colOpaqueEnt = colorOpaqueMat?.let { opaqueMat ->
+                ModelEntity(cm, opaqueMat).apply {
+                    setName("${label}_ColorOpaque")
+                    components[OpacityControllerComponent::class.java] = OpacityControllerComponent(1f)
+                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, prepared.order)
+                    components[ModelComponent::class.java]?.isVisible = false
+                }
+            }
             parent.addChild(inkEnt)
             parent.addChild(colEnt)
             group.entities += inkEnt
             group.entities += colEnt
+            if (colOpaqueEnt != null) {
+                parent.addChild(colOpaqueEnt)
+                group.entities += colOpaqueEnt
+            }
             group.batches += MountedBatch(
                 layer = batch.layer,
                 inkEntity = inkEnt,
                 colorEntity = colEnt,
+                colorOpaqueEntity = colOpaqueEnt,
                 inkMat = inkMat,
                 colorMat = colorMat,
+                colorOpaqueMat = colorOpaqueMat,
                 transparent = batch.transparent,
                 triangles = batch.triangles,
             )
@@ -302,7 +324,7 @@ object PaintedBatchRenderer {
                 group.rootEntity.addChild(colEnt)
                 group.entities += inkEnt
                 group.entities += colEnt
-                group.moverInstances += MountedMoverInstance(mover.kind, item, idx, inkEnt, colEnt)
+                group.moverInstances += MountedMoverInstance(mover.kind, item, idx, inkEnt, colEnt, batch.triangles)
                 group.moverInstanceTriangles += batch.triangles
             }
         }
@@ -314,9 +336,11 @@ object PaintedBatchRenderer {
      */
     fun applyBloom(batch: MountedBatch, k: Float, worldOpacity: Float) {
         val w = worldOpacity.coerceIn(0f, 1f)
+        val opaqueEnt = batch.colorOpaqueEntity
         if (w <= 0.005f) {
             batch.inkEntity.components[ModelComponent::class.java]?.isVisible = false
             batch.colorEntity.components[ModelComponent::class.java]?.isVisible = false
+            opaqueEnt?.components?.get(ModelComponent::class.java)?.isVisible = false
             return
         }
         val c = k.coerceIn(0f, 1f)
@@ -326,22 +350,24 @@ object PaintedBatchRenderer {
                 batch.inkEntity.components[ModelComponent::class.java]?.isVisible = true
                 batch.inkEntity.components[OpacityControllerComponent::class.java]?.opacity = w
                 batch.colorEntity.components[ModelComponent::class.java]?.isVisible = false
+                opaqueEnt?.components?.get(ModelComponent::class.java)?.isVisible = false
             }
-            c >= 0.995f -> {
-                if (batch.transparent) {
-                    batch.inkEntity.components[ModelComponent::class.java]?.isVisible = false
-                } else {
-                    // Keep the opaque ink mesh visible as the depth-writing base under the
-                    // transparent colour pass (at order + 1) so front-face depth never drops.
-                    batch.inkMat.setOpacity(w)
-                    batch.inkEntity.components[ModelComponent::class.java]?.isVisible = true
-                    batch.inkEntity.components[OpacityControllerComponent::class.java]?.opacity = w
-                }
+            c >= 0.995f && w >= 0.995f && opaqueEnt != null -> {
+                // Full colour & full opacity: switch to single opaque depth-writing colour mesh (1x tris/draws).
+                batch.inkEntity.components[ModelComponent::class.java]?.isVisible = false
+                batch.colorEntity.components[ModelComponent::class.java]?.isVisible = false
+                opaqueEnt.components[ModelComponent::class.java]?.isVisible = true
+            }
+            c >= 0.995f && batch.transparent -> {
+                batch.inkEntity.components[ModelComponent::class.java]?.isVisible = false
+                opaqueEnt?.components?.get(ModelComponent::class.java)?.isVisible = false
                 batch.colorMat.setOpacity(w)
                 batch.colorEntity.components[ModelComponent::class.java]?.isVisible = true
                 batch.colorEntity.components[OpacityControllerComponent::class.java]?.opacity = w
             }
             else -> {
+                // Crossfade (or returning while fading): keep opaque ink depth-writing base under transparent colour.
+                opaqueEnt?.components?.get(ModelComponent::class.java)?.isVisible = false
                 batch.inkMat.setOpacity(w)
                 batch.inkEntity.components[ModelComponent::class.java]?.isVisible = true
                 batch.inkEntity.components[OpacityControllerComponent::class.java]?.opacity = w

@@ -158,6 +158,10 @@ fun DebugWorldStage() {
                 slowest = ns
             }
         }
+        // Sweep bloom 0 -> 1 to measure TRUE peak drawn triangles and draw calls during bloom.
+        for (i in 0..50) {
+            controller.applyState(bloomProgress = i / 50f, worldOpacity = 1f, swellScaleZ = 1f)
+        }
         controller.applyState(bloomProgress = 1f, worldOpacity = 1f, swellScaleZ = 1f)
         controller.setOrbitView(orbitDeg, lookAway)
         mounted = true
@@ -166,8 +170,8 @@ fun DebugWorldStage() {
             TAG,
             "debug_mounted design=$design drawing=$drawing mood=$moodOv ground=$groundOv light=$lightOv " +
                 "orbit_deg=$orbitDeg look_away=$lookAway steady_tris=${controller.activeSteadyTris} " +
-                "peak_bloom_tris=${controller.activePeakBloomTris} draw_calls=${controller.activeDrawCalls} " +
-                "max_main_block_ms=$maxMs slowest=$slowest cold_start_ms=$totalMs",
+                "peak_bloom_tris=${controller.activePeakBloomTris} steady_draws=${controller.activeDrawCalls} " +
+                "peak_draws=${controller.activePeakDrawCalls} max_main_block_ms=$maxMs slowest=$slowest cold_start_ms=$totalMs",
         )
         // Gently animate movers while viewed
         var lastNanos = 0L

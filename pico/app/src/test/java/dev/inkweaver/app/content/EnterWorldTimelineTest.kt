@@ -93,15 +93,17 @@ class EnterWorldTimelineTest {
         val staleGen = tl.generation
         advance(tl, 0.30f)
 
-        // Leave during build: stale upload must be rejected.
+        // Leave during build: stale upload must be rejected, and ink wait halo must clear immediately.
         tl.onReturn()
+        assertEquals(0f, tl.inkWaitProgress, 1e-4f)
         assertFalse(tl.onWorldUploaded(staleGen))
         assertEquals(EnterWorldTimeline.Phase.RETURNING, tl.phase)
 
-        advance(tl, 1.0f)
+        advance(tl, EnterWorldTimeline.RETURN_SECONDS + 0.1f, step = EnterWorldTimeline.MAX_RETURN_STEP_SECONDS)
         assertEquals(EnterWorldTimeline.Phase.PAPER, tl.phase)
         assertEquals(0f, tl.worldOpacity, 1e-4f)
         assertEquals(1f, tl.paperOpacity, 1e-4f)
+        assertEquals(0f, tl.inkWaitProgress, 1e-4f)
 
         // Re-enter immediately, complete upload & fade, reach mid-bloom, then return early.
         tl.onEnter()
@@ -113,7 +115,12 @@ class EnterWorldTimelineTest {
 
         tl.onReturn()
         assertEquals(EnterWorldTimeline.Phase.RETURNING, tl.phase)
-        advance(tl, 1.0f)
+        // Simulate a 0.5 s stall during Return: animation must advance by at most one 1/60 s frame.
+        tl.tick(0.5f)
+        assertEquals(EnterWorldTimeline.Phase.RETURNING, tl.phase)
+        assertTrue("Expected stalled Return step to stay small, got ${tl.bloomProgress}", tl.bloomProgress > 0.3f)
+
+        advance(tl, EnterWorldTimeline.RETURN_SECONDS + 0.1f, step = EnterWorldTimeline.MAX_RETURN_STEP_SECONDS)
         assertEquals(EnterWorldTimeline.Phase.PAPER, tl.phase)
         assertEquals(0f, tl.bloomProgress, 1e-4f)
         assertEquals(0f, tl.worldOpacity, 1e-4f)

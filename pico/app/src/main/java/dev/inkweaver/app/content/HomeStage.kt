@@ -381,6 +381,7 @@ fun HomeStage(
     var sharedReady by remember { mutableStateOf(false) }
     var moverTimeSec by remember { mutableFloatStateOf(0f) }
     var proxyActive by remember { mutableStateOf(false) }
+    var isReturning by remember { mutableStateOf(false) }
 
     val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
@@ -422,11 +423,11 @@ fun HomeStage(
         Log.i(TAG, "Shared world assets ready (max_main_block_ms=$maxMs slowest=$slowest)")
     }
 
-    // Build ahead: after a short pause following any stroke/edit while on paper, prepare the
-    // world scene in the background and cache it keyed by inkState.revision.
+    // Build ahead: ONLY run after Return finishes and the user is actually idle on paper
+    // (never during RETURNING, where background allocations stall Return frames).
     val currentRev = inkState.revision
-    LaunchedEffect(currentRev, isEntered, sharedReady) {
-        if (isEntered || !sharedReady) return@LaunchedEffect
+    LaunchedEffect(currentRev, isEntered, isReturning, sharedReady) {
+        if (isEntered || isReturning || !sharedReady) return@LaunchedEffect
         val strokesCopy = inkState.strokes.toList()
         if (strokesCopy.isEmpty()) {
             sceneCache.clear()?.recycleUnusedBitmaps()
@@ -575,23 +576,26 @@ fun HomeStage(
             }
         } else {
             if (timeline.isActiveWorld) {
+                isReturning = true
                 proxyActive = true
+                inkWaitProgress = 0f
                 timeline.onReturn()
                 var lastNanos = 0L
                 while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) {
                     val now = withFrameNanos { it }
                     if (lastNanos != 0L) {
-                        val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                        timeline.tick(dt)
+                        val rawDt = (now - lastNanos) / 1_000_000_000f
+                        timeline.tick(rawDt)
                         worldOpacity = timeline.worldOpacity
                         paperOpacity = timeline.paperOpacity
-                        inkWaitProgress = timeline.inkWaitProgress
+                        inkWaitProgress = 0f
                         swellScaleZ = timeline.swellScaleZ
                         bloomProgress = timeline.bloomProgress
                     }
                     lastNanos = now
                 }
             }
+            isReturning = false
             worldOpacity = 0f
             paperOpacity = 1f
             inkWaitProgress = 0f
@@ -818,7 +822,10 @@ fun HomeStage(
                 }
             }
 
-            val waitVisible = showProxy && inkWaitProgress > 0.01f && w <= 0.01f
+            val waitVisible = showProxy &&
+                timeline.phase == EnterWorldTimeline.Phase.ENTERING_BUILD &&
+                inkWaitProgress > 0.01f &&
+                w <= 0.01f
             paperWaitEntityHolder[0]?.let { ent ->
                 val wa = if (waitVisible) {
                     (0.28f + 0.62f * sin(inkWaitProgress.coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f))
