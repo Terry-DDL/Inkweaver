@@ -85,6 +85,9 @@ enum class Ground { WATER, GRASS, SAND, SNOW, CLOUD }
 enum class Ridge { PEAKS, HILLS, DUNES, KARST }
 enum class SkyLight { SUN, MOON, NONE }
 
+/** Where the subject lives. WATER is on the surface. See [Settings] for what each one enforces. */
+enum class Setting { LAND, WATER, UNDERWATER, AIR }
+
 /**
  * World item kinds. At scale 1, meshes must stay within [reach] metres of the item's vertical axis;
  * the layout relies on it to keep the viewer's ring and the sculpture clear. [core] is the solid
@@ -110,10 +113,26 @@ enum class WorldKind(val reach: Float, val core: Float) {
     CLOUD(8f, 3f),
     CRANE(0.9f, 0.9f),
     BUTTERFLY(0.12f, 0.12f),
+
+    KELP(1.6f, 0.5f),
+    SEA_GRASS(0.7f, 0.3f),
+    CORAL(1.1f, 0.7f),
+    SEA_FAN(1.2f, 0.7f),
+    PLATE_CORAL(1.1f, 0.8f),
+    STARFISH(0.35f, 0.3f),
+    SMALL_FISH(0.3f, 0.2f),
+    JELLYFISH(0.5f, 0.5f),
+
+    /** A loose column that rises from the seabed. */
+    BUBBLES(0.4f, 0.4f),
     ;
 
-    /** Clouds and flyers float above the ground items and do not compete with them for floor space. */
-    val airborne: Boolean get() = this == CLOUD || this == CRANE || this == BUTTERFLY
+    /** Clouds, flyers and swimmers float above the ground items and do not compete with them for floor space. */
+    val airborne: Boolean
+        get() = this == CLOUD || this == CRANE || this == BUTTERFLY || this == SMALL_FISH || this == JELLYFISH || this == BUBBLES
+
+    /** Lives only under water. */
+    val marine: Boolean get() = this >= KELP
 }
 
 class Scatter(val kind: WorldKind, val count: Int)
@@ -126,4 +145,6 @@ class WorldPlan(
     val light: SkyLight,
     val scatter: List<Scatter>,
     val place: List<Placement>,
+    /** Null when the design named none, which leaves the world exactly as it was asked for. */
+    val setting: Setting? = null,
 )
