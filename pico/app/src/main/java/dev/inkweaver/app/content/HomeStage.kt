@@ -148,10 +148,59 @@ private fun buildTiledShaderBrush(bitmap: Bitmap, scale: Float): ShaderBrush {
  * - Enter unfolds the complete authored multi-stroke artwork into a serene, subject-neutral
  *   spatial ink-wash atmosphere driven solely by the canonical stroke store.
  */
-private data class CachedPreparedScene(
-    val revision: Int,
-    val prepared: PreparedKitScene,
-)
+/**
+ * Pure-Kotlin freshness gate that prevents any scene built for an outdated drawing revision from
+ * being stored or reused after a new stroke, Undo, or Reset.
+ */
+internal class PreparedSceneCache<T> {
+    private var entryRevision: Int? = null
+    private var entryValue: T? = null
+
+    val revision: Int? get() = entryRevision
+
+    /**
+     * Stores [value] only when [builtForRevision] still matches [currentRevision] and the paper
+     * has strokes. Returns any displaced or rejected value so the caller can release its resources.
+     */
+    fun storeIfCurrent(
+        builtForRevision: Int,
+        currentRevision: Int,
+        hasStrokes: Boolean,
+        value: T,
+    ): T? {
+        if (!hasStrokes || builtForRevision != currentRevision) {
+            return value
+        }
+        val previous = entryValue
+        entryRevision = builtForRevision
+        entryValue = value
+        return previous
+    }
+
+    /**
+     * Consumes and returns `(hit, staleToDispose)`. A cached scene is returned ONLY when its
+     * revision matches [requestedRevision]; any mismatched entry is cleared and returned for disposal.
+     */
+    fun takeIfMatches(requestedRevision: Int): Pair<T?, T?> {
+        val current = entryValue
+        val rev = entryRevision
+        entryValue = null
+        entryRevision = null
+        return if (current != null && rev == requestedRevision) {
+            current to null
+        } else {
+            null to current
+        }
+    }
+
+    /** Clears the cache (e.g. on Reset, empty canvas, or dispose) and returns the removed value. */
+    fun clear(): T? {
+        val previous = entryValue
+        entryValue = null
+        entryRevision = null
+        return previous
+    }
+}
 
 /** Exact `FreeInkCanvas` bounds inside the `1080 × 680` panel for 1:1 proxy alignment. */
 private data class CanvasPanelBounds(
@@ -335,7 +384,7 @@ fun HomeStage(
 
     val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
-    val cachedSceneHolder = remember { arrayOfNulls<CachedPreparedScene>(1) }
+    val sceneCache = remember { PreparedSceneCache<PreparedKitScene>() }
     val paperProxyTexHolder = remember { arrayOfNulls<TextureResource>(1) }
     val paperWaitTexHolder = remember { arrayOfNulls<TextureResource>(1) }
     val paperProxyMeshHolder = remember { arrayOfNulls<MeshResource>(1) }
@@ -380,11 +429,10 @@ fun HomeStage(
         if (isEntered || !sharedReady) return@LaunchedEffect
         val strokesCopy = inkState.strokes.toList()
         if (strokesCopy.isEmpty()) {
-            cachedSceneHolder[0]?.prepared?.recycleUnusedBitmaps()
-            cachedSceneHolder[0] = null
+            sceneCache.clear()?.recycleUnusedBitmaps()
             return@LaunchedEffect
         }
-        if (cachedSceneHolder[0]?.revision == currentRev) return@LaunchedEffect
+        if (sceneCache.revision == currentRev) return@LaunchedEffect
         delay(350L)
         val cancel = CancelCheck { !isActive }
         val built = try {
@@ -392,12 +440,17 @@ fun HomeStage(
         } catch (_: CancellationException) {
             null
         }
-        if (built != null && isActive) {
-            cachedSceneHolder[0]?.prepared?.recycleUnusedBitmaps()
-            cachedSceneHolder[0] = CachedPreparedScene(currentRev, built)
-            Log.i(TAG, "build_ahead_ready rev=$currentRev build_ms=${built.buildMs} tris=${built.totalTris}")
-        } else {
-            built?.recycleUnusedBitmaps()
+        if (built != null) {
+            val toRecycle = sceneCache.storeIfCurrent(
+                builtForRevision = currentRev,
+                currentRevision = inkState.revision,
+                hasStrokes = inkState.strokes.isNotEmpty() && isActive,
+                value = built,
+            )
+            toRecycle?.recycleUnusedBitmaps()
+            if (toRecycle !== built) {
+                Log.i(TAG, "build_ahead_ready rev=$currentRev build_ms=${built.buildMs} tris=${built.totalTris}")
+            }
         }
     }
 
@@ -442,10 +495,10 @@ fun HomeStage(
                 while (!worldController.isSharedReady) {
                     withFrameNanos { }
                 }
-                val cached = cachedSceneHolder[0]
-                if (cached != null && cached.revision == snap.sourceRevision) {
-                    prepared = cached.prepared
-                    cachedSceneHolder[0] = null
+                val (cachedHit, stale) = sceneCache.takeIfMatches(snap.sourceRevision)
+                stale?.recycleUnusedBitmaps()
+                if (cachedHit != null) {
+                    prepared = cachedHit
                     cacheHit = true
                 } else {
                     val cancel = CancelCheck { !isActive }
@@ -649,8 +702,7 @@ fun HomeStage(
 
     DisposableEffect(Unit) {
         onDispose {
-            cachedSceneHolder[0]?.prepared?.recycleUnusedBitmaps()
-            cachedSceneHolder[0] = null
+            sceneCache.clear()?.recycleUnusedBitmaps()
             paperProxyMatHolder[0]?.close(); paperProxyMatHolder[0] = null
             paperWaitMatHolder[0]?.close(); paperWaitMatHolder[0] = null
             paperProxyMeshHolder[0]?.close(); paperProxyMeshHolder[0] = null
