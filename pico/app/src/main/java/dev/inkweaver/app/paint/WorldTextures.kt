@@ -413,6 +413,28 @@ object WorldTextures {
         val ink = floatArrayOf(0.11f, 0.10f, 0.09f)
         val tintBuf = FloatArray(3)
 
+        fun dryGroundSample(
+            lr0: Float, lg0: Float, lb0: Float,
+            mt: Float,
+            pf: Float,
+            dx: Float, dz: Float,
+        ): FloatArray {
+            var lr = lr0; var lg = lg0; var lb = lb0
+            var mr = mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt
+            var mg = mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt
+            var mb = mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt
+            if (patches != null) {
+                patches.tint(dx, dz, tintBuf)
+                lr *= tintBuf[0]; lg *= tintBuf[1]; lb *= tintBuf[2]
+                val inkMul = patches.ink(dx, dz)
+                mr *= inkMul; mg *= inkMul; mb *= inkMul
+            }
+            return floatArrayOf(
+                lr + (pap[0] - lr) * pf, lg + (pap[1] - lg) * pf, lb + (pap[2] - lb) * pf,
+                mr, mg, mb,
+            )
+        }
+
         for (y in 0 until h) {
             val tv = 1f - y.toFloat() / (h - 1)
             val dz = (0.5f - tv) * 2f * maxR
@@ -455,68 +477,39 @@ object WorldTextures {
                     Ground.GRASS -> {
                         val blade = smoothstep(0.58f, 0.84f, n2(dx * 6.5f, dz * 1.9f, 2)) * 0.32f * (1f - smoothstep(4f, 26f, r))
                         val ton = (smoothstep(0.40f, 0.80f, b) * 0.28f + blade) * fadeDist
-                        val pf = smoothstep(15f, 95f, r) * 0.70f
                         val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
-                        val mt = (ton * 0.68f).coerceIn(0f, 0.78f)
-                        var lr = 0.50f + (0.24f - 0.50f) * ct
-                        var lg = 0.62f + (0.42f - 0.62f) * ct
-                        var lb = 0.40f + (0.30f - 0.40f) * ct
-                        var mr = mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt
-                        var mg = mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt
-                        var mb = mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt
-                        if (patches != null) {
-                            patches.tint(dx, dz, tintBuf)
-                            lr *= tintBuf[0]; lg *= tintBuf[1]; lb *= tintBuf[2]
-                            val inkMul = patches.ink(dx, dz)
-                            mr *= inkMul; mg *= inkMul; mb *= inkMul
-                        }
-                        floatArrayOf(
-                            lr + (pap[0] - lr) * pf, lg + (pap[1] - lg) * pf, lb + (pap[2] - lb) * pf,
-                            mr, mg, mb,
+                        dryGroundSample(
+                            0.50f + (0.24f - 0.50f) * ct,
+                            0.62f + (0.42f - 0.62f) * ct,
+                            0.40f + (0.30f - 0.40f) * ct,
+                            (ton * 0.68f).coerceIn(0f, 0.78f),
+                            smoothstep(15f, 95f, r) * 0.70f,
+                            dx, dz,
                         )
                     }
                     Ground.SAND -> {
                         val dune = smoothstep(0.35f, 0.62f, abs(sin(dz * 0.42f + b * 6.5f))) * 0.16f + b * 0.18f
                         val ton = dune * fadeDist
-                        val pf = smoothstep(20f, 95f, r) * 0.60f
                         val ct = (ton * 0.70f).coerceIn(0f, 0.75f)
-                        val mt = (ton * 0.65f).coerceIn(0f, 0.75f)
-                        var lr = 0.93f + (0.70f - 0.93f) * ct
-                        var lg = 0.77f + (0.44f - 0.77f) * ct
-                        var lb = 0.50f + (0.26f - 0.50f) * ct
-                        var mr = mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt
-                        var mg = mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt
-                        var mb = mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt
-                        if (patches != null) {
-                            patches.tint(dx, dz, tintBuf)
-                            lr *= tintBuf[0]; lg *= tintBuf[1]; lb *= tintBuf[2]
-                            val inkMul = patches.ink(dx, dz)
-                            mr *= inkMul; mg *= inkMul; mb *= inkMul
-                        }
-                        floatArrayOf(
-                            lr + (pap[0] - lr) * pf, lg + (pap[1] - lg) * pf, lb + (pap[2] - lb) * pf,
-                            mr, mg, mb,
+                        dryGroundSample(
+                            0.93f + (0.70f - 0.93f) * ct,
+                            0.77f + (0.44f - 0.77f) * ct,
+                            0.50f + (0.26f - 0.50f) * ct,
+                            (ton * 0.65f).coerceIn(0f, 0.75f),
+                            smoothstep(20f, 95f, r) * 0.60f,
+                            dx, dz,
                         )
                     }
                     Ground.SNOW -> {
                         val ton = smoothstep(0.55f, 0.85f, b) * 0.22f * fadeDist
                         val ct = (ton * 0.85f).coerceIn(0f, 0.65f)
-                        val mt = (ton * 0.75f).coerceIn(0f, 0.65f)
-                        var lr = 0.95f + (0.55f - 0.95f) * ct
-                        var lg = 0.97f + (0.68f - 0.97f) * ct
-                        var lb = 1.00f + (0.85f - 1.00f) * ct
-                        var mr = mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt
-                        var mg = mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt
-                        var mb = mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt
-                        if (patches != null) {
-                            patches.tint(dx, dz, tintBuf)
-                            lr *= tintBuf[0]; lg *= tintBuf[1]; lb *= tintBuf[2]
-                            val inkMul = patches.ink(dx, dz)
-                            mr *= inkMul; mg *= inkMul; mb *= inkMul
-                        }
-                        floatArrayOf(
-                            lr + (pap[0] - lr) * 0.20f, lg + (pap[1] - lg) * 0.20f, lb + (pap[2] - lb) * 0.20f,
-                            mr, mg, mb,
+                        dryGroundSample(
+                            0.95f + (0.55f - 0.95f) * ct,
+                            0.97f + (0.68f - 0.97f) * ct,
+                            1.00f + (0.85f - 1.00f) * ct,
+                            (ton * 0.75f).coerceIn(0f, 0.65f),
+                            0.20f,
+                            dx, dz,
                         )
                     }
                     Ground.CLOUD -> {
