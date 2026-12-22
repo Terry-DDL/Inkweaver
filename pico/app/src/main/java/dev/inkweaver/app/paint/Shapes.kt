@@ -1,0 +1,232 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.Curve
+import dev.inkweaver.app.form.FormMesh
+import dev.inkweaver.app.form.MeshBuffer
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.sin
+
+/** One solid part of an item. [line] scales its ink contour, and 0 leaves the contour out. */
+internal class Piece(val mesh: FormMesh, val pigment: Pigment, val brush: Brush, val line: Float) {
+    val triangles get() = mesh.triangleCount * if (line > 0) 2 else 1
+}
+
+/** Transparent sheets of one texture. [colors] holds sRGB r, g, b and alpha per vertex. */
+internal class Sheets(val texture: PaintTexture, val positions: FloatArray, val uvs: FloatArray, val colors: FloatArray, val indices: IntArray)
+
+/** An item at scale 1, standing on y = 0 at the origin. */
+internal class ItemMesh(val pieces: List<Piece>, val sheets: List<Sheets>) {
+    val triangles = pieces.sumOf { it.triangles } + sheets.sumOf { it.indices.size / 3 }
+}
+
+/** Collects the parts of one item. [level] 0 is the finest, 3 the coarsest. */
+internal class ItemBuilder(val level: Int) {
+    private class Part(val buffer: MeshBuffer, val pigment: Pigment?, val brush: Brush, val line: Float)
+    private class SheetPart(val texture: PaintTexture) {
+        val buffer = MeshBuffer()
+        val uvs = ArrayList<Float>()
+        val alpha = ArrayList<Float>()
+    }
+
+    private val parts = ArrayList<Part>()
+    private val sheets = LinkedHashMap<PaintTexture, SheetPart>()
+
+    fun <T> pick(vararg byLevel: T): T = byLevel[level.coerceAtMost(byLevel.size - 1)]
+
+    /** Without a [pigment] the colours set on the buffer are used. */
+    fun solid(pigment: Pigment? = null, dark: Float = 0f, shade: Float = 1f, line: Float = 1f, fill: MeshBuffer.() -> Unit) {
+        val width = if (level == 3) 0f else line
+        parts.add(Part(MeshBuffer().apply(fill), pigment, Brush(dark, shade, 1f), width))
+    }
+
+    /** A ribbon of quads through [path] (x, y, z triples, bottom first), [width] wide along ([sx], 0, [sz]). */
+    fun sheet(texture: PaintTexture, path: FloatArray, sx: Float, sz: Float, width: Float, low: FloatArray, high: FloatArray, alpha: Float = 1f) {
+        val s = sheets.getOrPut(texture) { SheetPart(texture) }
+        val n = path.size / 3
+        val first = s.buffer.vertexCount
+        for (i in 0 until n) {
+            val v = i.toFloat() / (n - 1)
+            s.buffer.color(Painter.mix(low[0], high[0], v), Painter.mix(low[1], high[1], v), Painter.mix(low[2], high[2], v))
+            for (side in 0..1) {
+                val w = (side - 0.5f) * width
+                s.buffer.vertex(path[i * 3] + sx * w, path[i * 3 + 1], path[i * 3 + 2] + sz * w)
+                s.uvs.add(side.toFloat()); s.uvs.add(v); s.alpha.add(alpha)
+            }
+            if (i > 0) {
+                val a = first + i * 2
+                s.buffer.triangle(a - 2, a - 1, a + 1)
+                s.buffer.triangle(a - 2, a + 1, a)
+            }
+        }
+    }
+
+    /** Finishes the item. Anything that would cross [reach] is drawn in toward the axis. */
+    fun build(reach: Float): ItemMesh {
+        val solids = parts.mapNotNull { p -> p.buffer.build(dropDegenerate = true)?.let { Triple(p, it, it.positions) } }
+        val soft = sheets.values.mapNotNull { s -> s.buffer.build(dropDegenerate = false)?.let { s to it } }
+        var far = 0f
+        for (p in solids.map { it.third } + soft.map { it.second.positions }) {
+            for (i in p.indices step 3) far = max(far, hypot(p[i], p[i + 2]))
+        }
+        val squeeze = if (far > reach * 0.97f) reach * 0.97f / far else 1f
+        fun fit(p: FloatArray) { if (squeeze < 1f) for (i in p.indices) if (i % 3 != 1) p[i] *= squeeze }
+        return ItemMesh(
+            solids.map { (p, mesh, points) ->
+                fit(points)
+                Piece(mesh, p.pigment ?: Pigment.Each(mesh.colors), p.brush, p.line)
+            },
+            soft.map { (s, mesh) ->
+                fit(mesh.positions)
+                val c = FloatArray(mesh.vertexCount * 4) { if (it % 4 < 3) mesh.colors[it / 4 * 3 + it % 4] else s.alpha[it / 4] }
+                Sheets(s.texture, mesh.positions, s.uvs.toFloatArray(), c, mesh.indices)
+            },
+        )
+    }
+}
+
+// --- shapes, all closed and facing out ---
+
+/** Tapered tube along a smooth curve through [control]. */
+internal fun MeshBuffer.tube(control: FloatArray, steps: Int, sides: Int, radius: (Float) -> Float) {
+    Curve.sample(control, steps)?.let { Curve.tube(this, it, sides, radius) }
+}
+
+/** Box with hard edges, turned by [yaw] around y and tilted by [roll] around its own z axis. */
+internal fun MeshBuffer.box(
+    x: Float, y: Float, z: Float, hx: Float, hy: Float, hz: Float, yaw: Float = 0f, roll: Float = 0f,
+) {
+    val cy = cos(yaw); val sy = sin(yaw); val cr = cos(roll); val sr = sin(roll)
+    fun corner(a: Int, b: Int, c: Int): Int {
+        val px = a * hx; val py = b * hy; val pz = c * hz
+        val rx = px * cr - py * sr; val ry = px * sr + py * cr
+        return vertex(x + rx * cy + pz * sy, y + ry, z - rx * sy + pz * cy)
+    }
+    fun face(a: IntArray, b: IntArray, c: IntArray, d: IntArray) {
+        val i = corner(a[0], a[1], a[2]); val j = corner(b[0], b[1], b[2])
+        val k = corner(c[0], c[1], c[2]); val l = corner(d[0], d[1], d[2])
+        triangle(i, j, k); triangle(i, k, l)
+    }
+    fun p(a: Int, b: Int, c: Int) = intArrayOf(a, b, c)
+    face(p(-1, -1, 1), p(1, -1, 1), p(1, 1, 1), p(-1, 1, 1))
+    face(p(1, -1, -1), p(-1, -1, -1), p(-1, 1, -1), p(1, 1, -1))
+    face(p(1, -1, 1), p(1, -1, -1), p(1, 1, -1), p(1, 1, 1))
+    face(p(-1, -1, -1), p(-1, -1, 1), p(-1, 1, 1), p(-1, 1, -1))
+    face(p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), p(-1, 1, -1))
+    face(p(-1, -1, -1), p(1, -1, -1), p(1, -1, 1), p(-1, -1, 1))
+}
+
+/** Upright column with capped ends. */
+internal fun MeshBuffer.column(x: Float, y0: Float, y1: Float, z: Float, r0: Float, r1: Float, sides: Int, turn: Float = 0f) {
+    fun ring(y: Float, r: Float): Int {
+        val first = vertexCount
+        for (s in 0 until sides) {
+            val a = turn + 2 * PI.toFloat() * s / sides
+            vertex(x + cos(a) * r, y, z - sin(a) * r)
+        }
+        return first
+    }
+    val low = ring(y0, r0); val high = ring(y1, r1)
+    val floor = ring(y0, r0); val roof = ring(y1, r1)
+    for (s in 0 until sides) {
+        val t = (s + 1) % sides
+        triangle(low + s, low + t, high + t)
+        triangle(low + s, high + t, high + s)
+        if (s in 1 until sides - 1) {
+            triangle(roof, roof + s, roof + t)
+            triangle(floor, floor + t, floor + s)
+        }
+    }
+}
+
+internal fun MeshBuffer.ball(
+    x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, rings: Int, sides: Int, tint: ((Float) -> Unit)? = null,
+) {
+    tint?.invoke(1f)
+    val top = vertex(x, y + ry, z)
+    for (i in 1 until rings) {
+        val a = PI.toFloat() * i / rings
+        tint?.invoke(cos(a))
+        for (s in 0 until sides) {
+            val b = 2 * PI.toFloat() * s / sides
+            vertex(x + sin(a) * cos(b) * rx, y + cos(a) * ry, z - sin(a) * sin(b) * rz)
+        }
+    }
+    tint?.invoke(-1f)
+    val bottom = vertex(x, y - ry, z)
+    for (s in 0 until sides) {
+        val t = (s + 1) % sides
+        triangle(top, top + 1 + s, top + 1 + t)
+        for (i in 1 until rings - 1) {
+            val up = top + 1 + (i - 1) * sides
+            triangle(up + s, up + sides + s, up + sides + t)
+            triangle(up + s, up + sides + t, up + t)
+        }
+        triangle(bottom, bottom - sides + t, bottom - sides + s)
+    }
+}
+
+/** Small round dot, for blossoms and knobs. */
+internal fun MeshBuffer.dot(x: Float, y: Float, z: Float, r: Float, round: Boolean = false) =
+    if (round) ball(x, y, z, r, r * 0.85f, r, 3, 6) else ball(x, y, z, r, r * 0.85f, r, 2, 5)
+
+/**
+ * Curved roof over a polygon with [corners] corners that sweep up at the ends. Tiles are stripes of two colours
+ * that run down from the top, with a pale edge at the eaves and a dark red underside.
+ */
+internal fun MeshBuffer.roof(
+    y: Float, r: Float, h: Float, corners: Int, stripes: Int, rows: Int,
+    turn: Float = 0f, wide: Float = 1f, deep: Float = 1f, ridge: Float = 0f, lift: Float = 0.45f,
+) {
+    val sector = 2 * PI.toFloat() / corners
+    val flat = cos(sector / 2)
+    val count = corners * stripes
+    fun point(step: Int, u: Float, drop: Float): Int {
+        val a = step * 2 * PI.toFloat() / count
+        val within = a - sector * (step / stripes) - sector / 2
+        val k = flat / cos(within)
+        val corner = ((k - flat) / (1 - flat)).coerceIn(0f, 1f).pow(3)
+        val q = max(0.02f, u.pow(1.2f))
+        val b = a + turn
+        val px = cos(b) * r * q * k * wide
+        val pz = -sin(b) * r * q * k * deep
+        // A ridge line stretches the summit sideways, which makes a house roof out of a tent.
+        val x = px + sign(cos(b)) * ridge * (1 - u)
+        return vertex(x, y + h * (1 - u.pow(0.62f)) + corner * u.pow(3) * h * lift - drop, pz)
+    }
+    for (s in 0 until count) {
+        val n = s + 1
+        val shade = if (s % 2 == 0) TILE else TILE_LIGHT
+        color(shade)
+        var a = point(s, 0f, 0f); var b = point(n, 0f, 0f)
+        for (i in 1..rows) {
+            val u = i.toFloat() / rows
+            val c = point(s, u, 0f); val d = point(n, u, 0f)
+            triangle(a, c, d); triangle(a, d, b)
+            a = c; b = d
+        }
+        val edge = h * 0.05f + 0.025f
+        color(EAVE)
+        val c = point(s, 1f, 0f); val d = point(n, 1f, 0f)
+        val e = point(s, 1f, edge); val f = point(n, 1f, edge)
+        triangle(c, e, f); triangle(c, f, d)
+        color(SOFFIT)
+        val g = point(s, 1f, edge); val i = point(n, 1f, edge)
+        triangle(g, vertex(0f, y + h * 0.12f, 0f), i)
+    }
+}
+
+private fun sign(v: Float) = if (v > 1e-4f) 1f else if (v < -1e-4f) -1f else 0f
+
+internal const val TILE = 0x2c4f6e
+internal const val TILE_LIGHT = 0x41718c
+internal const val EAVE = 0xd2b06a
+internal const val SOFFIT = 0x7d3526
+internal const val TIMBER = 0xc4472e
+internal const val PLASTER = 0xeaddc4
+internal const val STONE = 0xd2c5aa
+internal const val BARK = 0x6b4531
+internal const val GOLD = 0xc9973c
