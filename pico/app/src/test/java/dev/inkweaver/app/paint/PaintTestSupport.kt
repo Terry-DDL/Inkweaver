@@ -1,6 +1,9 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.WorldItem
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -67,4 +70,18 @@ internal fun volume(positions: FloatArray, indices: IntArray): Double {
             p(a, 2) * (p(b, 0) * p(c, 1) - p(b, 1) * p(c, 0))
     }
     return sum / 6
+}
+
+/** All batches, with every copy of the moving items put in its place. */
+internal fun PaintedWorld.everything() = batches + movers.flatMap { m -> m.items.map { m.batch.at(it) } }
+
+private fun PaintedBatch.at(p: WorldItem): PaintedBatch {
+    val c = cos(p.yaw); val s = sin(p.yaw)
+    val q = FloatArray(positions.size)
+    for (i in q.indices step 3) {
+        q[i] = (positions[i] * c + positions[i + 2] * s) * p.scale + p.x
+        q[i + 1] = positions[i + 1] * p.scale + p.y
+        q[i + 2] = (positions[i + 2] * c - positions[i] * s) * p.scale + p.z
+    }
+    return PaintedBatch(texture, layer, q, uvs, colors, inkColors, indices, transparent, twoSided)
 }

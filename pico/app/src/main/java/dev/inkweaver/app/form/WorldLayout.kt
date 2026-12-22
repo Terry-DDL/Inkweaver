@@ -10,7 +10,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** One thing in the world, in metres. [yaw] is radians around y. Cranes and butterflies circle the y axis. */
+/** One thing in the world, in metres. [yaw] is radians around y. Cranes, butterflies and fish circle the y axis. */
 data class WorldItem(
     val kind: WorldKind,
     val x: Float, val y: Float, val z: Float,
@@ -29,6 +29,7 @@ class WorldLayout private constructor(
     val dropped: Int,
     /** Horizontal distance from the centre that no point of the sculpture or its details exceeds. */
     val sculptureReach: Float,
+    val setting: Setting?,
 ) {
     companion object {
         /** The viewer walks between these radii. No item reaches into the ring. */
@@ -37,6 +38,8 @@ class WorldLayout private constructor(
 
         private const val VIEWER_Z = 7f
         private const val TRIES = 24
+        private const val GROVES = 9
+        private const val INNER = 5
 
         /**
          * The same input always gives the same layout. Pass the built sculpture and details as [meshes]:
@@ -59,11 +62,17 @@ class WorldLayout private constructor(
                 b.place(p)
             }
             var nth = 0
-            for (s in world.scatter) repeat(s.count) {
-                cancel.check()
-                b.scatter(s.kind, nth++)
+            for (s in world.scatter) {
+                if (s.kind.marine || (world.setting == Setting.UNDERWATER && s.kind == WorldKind.ROCK)) {
+                    b.reef(s.kind, s.count, cancel)
+                    continue
+                }
+                repeat(s.count) {
+                    cancel.check()
+                    b.scatter(s.kind, nth++)
+                }
             }
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach)
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting)
         }
     }
 
@@ -81,11 +90,14 @@ class WorldLayout private constructor(
                 for (turn in 0 until if (n == 0) 1 else 16) {
                     val a = outward + (PI / 8).toFloat() * (if (turn % 2 == 0) -(turn / 2) else turn / 2 + 1)
                     val moved = item.copy(x = p.x + cos(a) * distance, z = p.z + sin(a) * distance)
-                    if (hypot(moved.x, moved.z) < 100f && fits(moved)) return add(moved)
+                    if (hypot(moved.x, moved.z) < 100f && fits(moved)) return add(headed(moved))
                 }
             }
             dropped++
         }
+
+        /** A single fish follows the circle that the schools use. */
+        private fun headed(item: WorldItem) = if (item.kind == WorldKind.SMALL_FISH) item.copy(yaw = -atan2(item.z, item.x)) else item
 
         fun scatter(kind: WorldKind, nth: Int) {
             if (kind == WorldKind.CRANE || kind == WorldKind.BUTTERFLY) return flyer(kind)
@@ -125,13 +137,116 @@ class WorldLayout private constructor(
                 WorldKind.CLOUD -> 2f + random.next() * 9f
                 WorldKind.LANTERN -> 2.2f + random.next() * 5f
                 WorldKind.ROCK -> -0.1f * scale
+                WorldKind.SMALL_FISH -> 1f + random.next() * 2.5f
+                WorldKind.JELLYFISH -> 2.2f + random.next() * 3.8f
                 else -> 0f
             }
             val yaw = when (kind) {
                 WorldKind.HOUSE, WorldKind.PAVILION, WorldKind.BOAT, WorldKind.BRIDGE, WorldKind.PAGODA -> 0f
+                // One current bends all weeds the same way.
+                WorldKind.KELP, WorldKind.SEA_GRASS -> (random.next() - 0.5f) * 1.1f
                 else -> random.next() * 2 * PI.toFloat()
             }
             return WorldItem(kind, x, y, z, yaw, scale)
+        }
+
+        /** One clump of the reef. Between clumps there is open water. */
+        private class Grove(val x: Float, val z: Float, val wide: Float)
+
+        private val outer by lazy {
+            val start = random.next() * 2 * PI.toFloat()
+            List(GROVES) {
+                val a = start + (it + (random.next() - 0.5f) * 0.5f) * 2 * PI.toFloat() / GROVES
+                // Near and far by turns, which gives the view depth in every direction.
+                val r = (if (it % 2 == 0) 12f else 18.5f) + random.next() * 2.5f
+                Grove(cos(a) * r, sin(a) * r, if (it % 2 == 0) 2.8f else 4.2f)
+            }
+        }
+        private val inner by lazy {
+            val r = (shadow.reach + RING_INNER) / 2
+            val start = random.next() * 2 * PI.toFloat()
+            List(INNER) { (start + (it + random.next() * 0.4f) * 2 * PI.toFloat() / INNER).let { a -> Grove(cos(a) * r, sin(a) * r, 1f) } }
+        }
+
+        /** Everything under water: plants, corals and rocks in clumps, fish in schools, the rest around them. */
+        fun reef(kind: WorldKind, count: Int, cancel: CancelCheck) {
+            var left = count
+            var school = 0
+            var nth = 0
+            while (left > 0) {
+                cancel.check()
+                if (kind == WorldKind.SMALL_FISH) {
+                    // Schools of different sizes, but never a single fish left over.
+                    var size = 5 + (random.next() * 5).toInt()
+                    if (left - size < 4) size = left
+                    school(size, school++)
+                    left -= size
+                    continue
+                }
+                if (kind == WorldKind.JELLYFISH) drift(kind, nth++) else grow(kind, nth++)
+                left--
+            }
+        }
+
+        private fun grow(kind: WorldKind, nth: Int) {
+            // Low things also grow at the subject's feet, as long as there is room before the ring.
+            val low = kind != WorldKind.KELP && kind != WorldKind.BUBBLES
+            val close = low && nth % 3 == 2 && RING_INNER - shadow.reach > 1.2f
+            val scale = when (kind) {
+                WorldKind.KELP -> 0.8f + random.next() * 0.9f
+                WorldKind.ROCK -> 0.45f + random.next() * 1.3f
+                WorldKind.SEA_GRASS -> 0.8f + random.next() * 0.7f
+                WorldKind.STARFISH -> 0.7f + random.next() * 0.5f
+                else -> 0.7f + random.next() * 0.9f
+            } * if (close && kind != WorldKind.STARFISH) 0.45f else 1f
+            repeat(TRIES) { attempt ->
+                val groves = if (close && attempt < TRIES / 2) inner else outer
+                // Every kind starts at another clump, and a full clump passes its turn to the next.
+                val g = groves[(nth / (if (close) 3 else 1) + kind.ordinal * 3 + attempt / 4) % groves.size]
+                val a = random.next() * 2 * PI.toFloat()
+                // Tall weeds stand in the heart of a clump, corals and grass around it.
+                val spread = when (kind) { WorldKind.KELP -> 0.62f; WorldKind.SEA_GRASS, WorldKind.STARFISH -> 1.15f; else -> 0.95f }
+                val r = g.wide * spread * sqrt(random.next()) * (1f + attempt * 0.03f)
+                val item = item(kind, g.x + cos(a) * r, g.z + sin(a) * r, scale)
+                if (fits(item)) return add(item)
+            }
+            dropped++
+        }
+
+        private fun drift(kind: WorldKind, nth: Int) {
+            val scale = 0.7f + random.next() * 0.9f
+            repeat(TRIES) {
+                val a = nth * 2.399f + random.next() * 1.2f
+                val r = RING_OUTER + 1.5f + random.next() * 12f
+                val item = item(kind, cos(a) * r, sin(a) * r, scale)
+                if (fits(item)) return add(item)
+            }
+            dropped++
+        }
+
+        /** A loose school: one heading, one circle around the middle, different heights. */
+        private fun school(size: Int, nth: Int) {
+            val center = nth * 2.399f + 0.6f + random.next() * 0.8f
+            val r = max(11.5f, shadow.reach + 2.5f) + random.next() * 8f
+            // Some schools pass overhead.
+            val y = (if (nth % 3 == 2) 4.5f else 1.4f) + random.next() * 3f
+            val turn = if (random.next() < 0.5f) 0f else PI.toFloat()
+            repeat(size) { n ->
+                for (attempt in 0 until TRIES) {
+                    val loose = 1 + attempt * 0.08f
+                    // Longer than wide, and lower toward the tail of the school.
+                    val along = (random.next() - 0.5f) * size * 0.5f * loose
+                    val across = (random.next() - 0.5f) * 2.2f * loose
+                    val high = y + (random.next() - 0.5f) * 1.7f + n * 0.02f
+                    val a = center + along / r
+                    val item = WorldItem(
+                        WorldKind.SMALL_FISH, cos(a) * (r + across), max(high, 0.6f), sin(a) * (r + across),
+                        -center + turn, 0.75f + random.next() * 0.65f,
+                    )
+                    if (fits(item)) { add(item); return@repeat }
+                }
+                dropped++
+            }
         }
 
         private fun flyer(kind: WorldKind) {
@@ -168,6 +283,8 @@ class WorldLayout private constructor(
             if (items.size >= limit) return false
             val r = hypot(item.x, item.z)
             if (r + item.reach > RING_INNER && r - item.reach < RING_OUTER) return false
+            // A fish swims all the way round, so its whole circle must clear the subject.
+            if (item.kind == WorldKind.SMALL_FISH && r - item.reach < shadow.reach) return false
             if (r - item.reach < shadow.reach && shadow.distance(item.x, item.z) < item.reach) return false
             return items.none { overlaps(it, item) }
         }

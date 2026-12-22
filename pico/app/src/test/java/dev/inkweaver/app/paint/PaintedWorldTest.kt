@@ -12,9 +12,7 @@ import dev.inkweaver.app.form.design
 import dev.inkweaver.app.form.strokes
 import java.io.File
 import java.util.concurrent.CancellationException
-import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -138,19 +136,5 @@ class PaintedWorldTest {
         }
         val drawing = FormEngine.inflate(strokes("beast"))!!
         assertThrows(CancellationException::class.java) { PaintedWorld.of(drawing, 7, cancel = { true }) }
-    }
-
-    /** All batches, with every copy of the moving items put in its place. */
-    private fun PaintedWorld.everything() = batches + movers.flatMap { m -> m.items.map { m.batch.at(it) } }
-
-    private fun PaintedBatch.at(p: WorldItem): PaintedBatch {
-        val c = cos(p.yaw); val s = sin(p.yaw)
-        val q = FloatArray(positions.size)
-        for (i in q.indices step 3) {
-            q[i] = (positions[i] * c + positions[i + 2] * s) * p.scale + p.x
-            q[i + 1] = positions[i + 1] * p.scale + p.y
-            q[i + 2] = (positions[i + 2] * c - positions[i] * s) * p.scale + p.z
-        }
-        return PaintedBatch(texture, layer, q, uvs, colors, inkColors, indices, transparent, twoSided)
     }
 }

@@ -66,7 +66,7 @@ object DesignParser {
             try {
                 val root = reader.read() as Map<*, *>
                 if (root["parts"] is List<*> || root["details"] is List<*> || root["world"] is Map<*, *>) {
-                    val design = design(root)
+                    val design = Settings.enforce(design(root), rest(root["rest"]))
                     val empty = design.parts.all { it is Ball && it.cut } && design.details.isEmpty() &&
                         design.world.scatter.isEmpty() && design.world.place.isEmpty()
                     return if (empty) DesignResult.Failure(DesignResult.Reason.EMPTY) else DesignResult.Success(design)
@@ -88,6 +88,9 @@ object DesignParser {
     private fun design(o: Map<*, *>): FormDesign {
         val skin = o["skin"] as? Map<*, *> ?: emptyMap<Any, Any>()
         val world = o["world"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        val setting = Setting.entries.find { it.name.lowercase(Locale.ROOT) == world["setting"] }
+        // Without a setting the underwater kinds are unknown words, as they were before settings existed.
+        fun known(kind: WorldKind) = setting != null || !kind.marine
         return FormDesign(
             name = text(o["name"], MAX_NAME),
             story = text(o["story"], MAX_STORY),
@@ -106,8 +109,9 @@ object DesignParser {
                 ground = choice(world["ground"], Ground.WATER),
                 ridge = choice(world["ridge"], Ridge.PEAKS),
                 light = choice(world["light"], SkyLight.SUN),
-                scatter = entries(world["scatter"], MAX_SCATTER, ::scatter),
-                place = entries(world["place"], MAX_PLACE, ::placement),
+                scatter = entries(world["scatter"], MAX_SCATTER) { o -> scatter(o)?.takeIf { known(it.kind) } },
+                place = entries(world["place"], MAX_PLACE) { o -> placement(o)?.takeIf { known(it.kind) } },
+                setting = setting,
             ),
         )
     }
@@ -164,9 +168,16 @@ object DesignParser {
 
     private fun scatter(o: Map<*, *>): Scatter? {
         val kind = worldKind(o["k"]) ?: return null
-        val cap = if (kind == WorldKind.REED || kind == WorldKind.LOTUS) 90f else 22f
-        val n = num(o["n"], 0f, cap, 0f).roundToInt()
+        val n = num(o["n"], 0f, most(kind).toFloat(), 0f).roundToInt()
         return if (n > 0) Scatter(kind, n) else null
+    }
+
+    /** Most copies of one kind that a scatter entry may ask for. */
+    internal fun most(kind: WorldKind) = when (kind) {
+        WorldKind.REED, WorldKind.LOTUS, WorldKind.SEA_GRASS -> 90
+        WorldKind.SMALL_FISH -> 60
+        WorldKind.KELP -> 40
+        else -> 22
     }
 
     private fun placement(o: Map<*, *>): Placement? {
@@ -219,6 +230,9 @@ object DesignParser {
     }
 
     private fun flag(v: Any?): Boolean = v == true || (finite(v) ?: 0f) != 0f
+
+    /** Null for anything that is neither a flag nor a number, so that a stray word does not decide it. */
+    private fun rest(v: Any?): Boolean? = v as? Boolean ?: finite(v)?.let { it != 0f }
 
     private fun color(v: Any?, default: Int): Int {
         val s = (v as? String)?.takeIf { it.length <= 16 }?.lowercase(Locale.ROOT) ?: return default

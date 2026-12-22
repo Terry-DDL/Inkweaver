@@ -1,12 +1,30 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Setting
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sqrt
+
+/** The water around the viewer, 0xRRGGBB in sRGB: overhead, at eye level and toward the seabed. */
+class WaterColors(val above: Int, val level: Int, val below: Int) {
+    private val high = Painter.rgb(above)
+    private val middle = Painter.rgb(level)
+    private val low = Painter.rgb(below)
+
+    /**
+     * Writes the sRGB colour seen in a direction whose unit vector has the height [up], -1 to 1. Everything painted
+     * fades into exactly this colour, so the background must use it too.
+     */
+    fun at(up: Float, out: FloatArray = FloatArray(3)): FloatArray {
+        val t = if (up >= 0) Painter.step(0f, 0.9f, up) else Painter.step(0f, 0.75f, -up)
+        for (k in 0..2) out[k] = Painter.mix(middle[k], if (up >= 0) high[k] else low[k], t)
+        return out
+    }
+}
 
 /**
  * Silk and sky colours of one mood, 0xRRGGBB in sRGB. Distance fades into [paper], so the sky at the
@@ -16,6 +34,10 @@ enum class MoodPalette(
     val paper: Int, val top: Int, val sun: Int, val inkPaper: Int,
     /** Multiplies the scenery, so that a night is not lit like noon. The sculpture keeps its full colour. */
     internal val tone: Int = 0xffffff,
+    /** Set under water only. [paper] and [top] then repeat the colours at eye level and overhead. */
+    val water: WaterColors? = null,
+    /** The same water in the ink version: washes on paper. */
+    val inkWater: WaterColors? = null,
 ) {
     DAWN(0xf3dfc0, 0xa9c4bd, 0xcf4a2c, 0xe9e2d2),
     NOON(0xefe6cb, 0x8dbcc0, 0xd9793a, 0xece7da),
@@ -23,10 +45,21 @@ enum class MoodPalette(
     NIGHT(0x5a7393, 0x17284a, 0xf6eccb, 0x8c98ab, 0x8c9cc4),
     STORM(0xbfc2b6, 0x5f7276, 0xd9d9d0, 0xbfc0bb, 0xd2d8d8),
     SNOW(0xefeee6, 0xa9c4d2, 0xcf5a48, 0xeef0ef),
+
+    // Under water, in the order of the moods above.
+    SEA_DAWN(WaterColors(0xf0e8c6, 0x86b9ab, 0x3f8080), WaterColors(0xf3eddf, 0xd9d6c8, 0x8f928c)),
+    SEA_NOON(WaterColors(0xe2f3d6, 0x6fbdb4, 0x2c7f8e), WaterColors(0xf6f2e6, 0xdadbd0, 0x8b9492)),
+    SEA_DUSK(WaterColors(0xf0c493, 0x7f98a0, 0x3d5578), WaterColors(0xf2ddc6, 0xd3c4b4, 0x857f82), 0xf0dcd4),
+    SEA_NIGHT(WaterColors(0x5f93bd, 0x223f70, 0x0e1c40), WaterColors(0xb9c4d2, 0x7f8ca2, 0x3a4560), 0x8ba4d0),
+    SEA_STORM(WaterColors(0xa9bfb2, 0x567a7e, 0x2a454f), WaterColors(0xd4d5cc, 0xa9aca8, 0x5c6467), 0xc4d2d0),
+    SEA_SNOW(WaterColors(0xf0f6f2, 0x9cc3cd, 0x55879c), WaterColors(0xf8f9f7, 0xdce1e1, 0x98a4a9)),
     ;
 
+    constructor(water: WaterColors, ink: WaterColors, tone: Int = 0xffffff) :
+        this(water.level, water.above, water.above, ink.level, tone, water, ink)
+
     companion object {
-        fun of(mood: Mood) = entries[mood.ordinal]
+        fun of(mood: Mood, setting: Setting? = null) = entries[mood.ordinal + if (setting == Setting.UNDERWATER) Mood.entries.size else 0]
     }
 }
 
@@ -66,6 +99,18 @@ class Painter(private val palette: MoodPalette) {
     private val paper = rgb(palette.paper)
     private val inkPaper = rgb(palette.inkPaper)
     private val tone = rgb(palette.tone)
+    private val sea = palette.water != null
+
+    // Under water the light falls from the surface, cool and green, and nothing is gilded by the sun.
+    private val aim = if (sea) DOWN else LIGHT
+    private val shadow = if (sea) floatArrayOf(0.38f, 0.52f, 0.62f) else SHADOW
+    private val bright = if (sea) floatArrayOf(1.08f, 1.12f, 1.02f) else LIT
+    private val warm = if (sea) floatArrayOf(0.01f, 0.035f, 0.03f) else WARM
+    private val crest = if (sea) floatArrayOf(0.80f, 0.92f, 0.70f) else GOLD
+    private val full = bright.max()
+
+    /** How much of a thing is lost at a distance in metres. Water swallows it much sooner than air. */
+    private fun mist(distance: Float) = if (sea) step(5f, 46f, distance) * 0.93f else step(14f, 105f, distance) * 0.88f
 
     /**
      * @param positions world coordinates, used for distance.
@@ -94,10 +139,14 @@ class Painter(private val palette: MoodPalette) {
             val x = local[o]; val y = local[o + 1]; val z = local[o + 2]
             val nx = normals[o]; val ny = normals[o + 1]; val nz = normals[o + 2]
             val g = Noise.cloud(x * 2.2f + 3, y * 2.2f + 3, z * 2.2f + 3)
-            val facing = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]
+            val facing = nx * aim[0] + ny * aim[1] + nz * aim[2]
             val dx = viewer[0] - positions[o]; val dy = viewer[1] - positions[o + 1]; val dz = viewer[2] - positions[o + 2]
             val distance = sqrt(dx * dx + dy * dy + dz * dz)
-            val mist = step(14f, 105f, distance) * 0.88f
+            val mist = mist(distance)
+            // Things fade into the water behind them, which is lighter above and darker below.
+            palette.water?.at(-dy / max(distance, 1e-6f), paper)
+            palette.inkWater?.at(-dy / max(distance, 1e-6f), inkPaper)
+            val depth = if (sea) mix(0.80f, 1.08f, step(-0.5f, 5f, positions[o + 1])) else 1f
 
             // Pigment.
             if (pigment is Pigment.Each) for (k in 0..2) b[k] = pigment.colors[o + k]
@@ -111,12 +160,12 @@ class Painter(private val palette: MoodPalette) {
             var s = step(-0.45f, 0.75f, q)
             s = mix(s, floor(s * 4 + 0.5f) / 4, 0.35f)
             if (pigment === Pigment.Light) {
-                for (k in 0..2) c[k] = mix(SHADOW[k], LIT[k], s) / LIT[0]
+                for (k in 0..2) c[k] = mix(shadow[k], bright[k], s) / full * min(depth, 1f)
             } else {
                 for (k in 0..2) {
                     b[k] *= mix(1f, tone[k], brush.scenery * brush.shade)
-                    val lit = b[k] * LIT[k] + WARM[k]
-                    c[k] = mix(mix(b[k] * SHADOW[k], lit, s), paper[k], 0.10f * s)
+                    val lit = b[k] * bright[k] + warm[k]
+                    c[k] = mix(mix(b[k] * shadow[k], lit, s), paper[k], 0.10f * s) * depth
                     c[k] = mix(b[k], c[k], brush.shade)
                 }
                 if (grade > 0f) {
@@ -125,7 +174,7 @@ class Painter(private val palette: MoodPalette) {
                     val gold = step(0.72f, 0.95f, q) * 0.12f
                     for (k in 0..2) {
                         c[k] = mix(c[k], b[k] * 0.42f, stroke * 0.42f * (1 - s * 0.55f))
-                        c[k] = mix(c[k], GOLD[k], gold)
+                        c[k] = mix(c[k], crest[k], gold)
                     }
                 }
                 for (k in 0..2) c[k] = mix(c[k], paper[k], mist)
@@ -154,7 +203,10 @@ class Painter(private val palette: MoodPalette) {
         val ink = FloatArray(count * 4)
         for (i in 0 until count) {
             val dx = viewer[0] - positions[i * 3]; val dy = viewer[1] - positions[i * 3 + 1]; val dz = viewer[2] - positions[i * 3 + 2]
-            val mist = step(14f, 105f, sqrt(dx * dx + dy * dy + dz * dz)) * 0.88f
+            val distance = sqrt(dx * dx + dy * dy + dz * dz)
+            val mist = mist(distance)
+            palette.water?.at(-dy / max(distance, 1e-6f), paper)
+            palette.inkWater?.at(-dy / max(distance, 1e-6f), inkPaper)
             for (k in 0..2) {
                 out[i * 4 + k] = linear(mix(color[k], paper[k], mist))
                 ink[i * 4 + k] = linear(mix(INK[k], inkPaper[k], mist))
@@ -168,6 +220,7 @@ class Painter(private val palette: MoodPalette) {
     companion object {
         /** Toward the key light: high, from the left, a little in front. */
         internal val LIGHT = floatArrayOf(-0.4151f, 0.7841f, 0.4612f)
+        private val DOWN = floatArrayOf(-0.2f, 0.95f, 0.24f)
         internal val INK = floatArrayOf(0.085f, 0.075f, 0.07f)
         private val SHADOW = floatArrayOf(0.46f, 0.50f, 0.60f)
         private val LIT = floatArrayOf(1.12f, 1.08f, 0.98f)

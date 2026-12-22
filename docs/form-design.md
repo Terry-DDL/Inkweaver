@@ -13,11 +13,12 @@ is skipped.
 |---|---|
 | `name`, `story` | Display text, up to 40 and 200 characters |
 | `kind` | `creature`, `object`, `landscape`, `abstract` |
+| `rest` | Optional. Under water, `true` keeps the subject on the seabed and `false` lets it float. |
 | `dist` | Optional viewing distance, 5.6 to 11 |
 | `skin` | `pattern` (`none`, `leiwen`, `scales`, `clouds`, `stripes`, `feathers`, `planks`), `tint`, `accent`, `dark` (-0.2 to 0.4) |
 | `parts` | Up to 90 solid parts, fused smoothly |
 | `details` | Up to 170 crisp separate pieces |
-| `world` | `mood`, `ground`, `ridge`, `light`, `scatter`, `place` |
+| `world` | `setting`, `mood`, `ground`, `ridge`, `light`, `scatter`, `place` |
 
 Colours are `#rrggbb` or `ink`, `ivory`, `gold`, `red`, `blue`, `green`, `white`. Setting `"m": 1` on any part
 or detail adds a copy mirrored to -z. Angles are in degrees.
@@ -40,18 +41,45 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
 
 **World.**
 
+- `setting`: optional, `land`, `water` (on the surface), `underwater`, `air`. See below.
 - `mood`: `dawn`, `noon`, `dusk`, `night`, `storm`, `snow`
 - `ground`: `water`, `grass`, `sand`, `snow`, `cloud`
 - `ridge`: `peaks`, `hills`, `dunes`, `karst`
 - `light`: `sun`, `moon`, `none`
-- `scatter`: up to 12 of `{"k": kind, "n": count}`. Counts stop at 22, or 90 for `reed` and `lotus`.
+- `scatter`: up to 12 of `{"k": kind, "n": count}`. Counts stop at 22, or 90 for `reed`,
+  `lotus` and `sea_grass`, 60 for `small_fish` and 40 for `kelp`.
 - `place`: up to 40 of `{"k": kind, "x": 0, "z": -12, "s": 1}`
 - Kinds: `pine`, `plum`, `willow`, `bamboo`, `rock`, `reed`, `lotus`, `mountain`, `pavilion`, `house`, `pagoda`,
   `bridge`, `boat`, `lantern`, `cloud`, `crane`, `butterfly`
+- Kinds that need a setting: `kelp`, `sea_grass`, `coral`, `sea_fan`, `plate_coral`, `starfish`, `small_fish`,
+  `jellyfish`, `bubbles`. Without one they are unknown words and are skipped.
 
 The viewer walks between 5.5 and 8.5 m from the centre. The layout moves placed items as little as needed to
 clear that ring, the sculpture and each other, and drops an item when no place is free. World meshes must
 stay within `WorldKind.reach` times the item scale, or the ring is not really clear.
+
+**Setting.** `Settings.enforce` runs right after parsing and makes the world fit the subject, whatever else the
+reply says. A missing or unknown setting changes nothing.
+
+| Setting | Ground | Light | Subject |
+|---|---|---|---|
+| `land` | `water` and `cloud` become `grass`, or `snow` in the snow mood | as asked | as asked |
+| `water` | `water` | as asked | as asked |
+| `underwater` | `sand` | `none` | A `creature` floats: middle at 1.6 m, or higher so that 0.6 m stays free below. Everything else rests on the seabed and is lowered if it hovers. `rest` overrides both. |
+| `air` | `cloud` | as asked | At least 1.2 m stays free below |
+
+The subject moves as one piece: parts, cuts, details and eyes by the same distance, and never past the limits for
+points, so a very tall one moves less. Kinds that do not belong are swapped or left out:
+
+| Setting | Swapped | Left out |
+|---|---|---|
+| `underwater` | `pine`, `plum`, `willow`, `bamboo` to `kelp`; `reed`, `lotus` to `sea_grass`; `mountain` to a `rock` of the same width, at most 12 in scale; `crane`, `butterfly` to `small_fish`; `lantern` to `jellyfish` | `pavilion`, `house`, `pagoda`, `bridge`, `boat`, `cloud` |
+| `land` | `lotus`, `sea_grass` to `reed`; `kelp` to `bamboo`; corals to `rock`; `small_fish` to `butterfly`; `jellyfish` to `lantern` | `boat`, `starfish`, `bubbles` |
+| `water` | `kelp`, `sea_grass` to `reed`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `starfish`, `bubbles` |
+| `air` | `kelp` to `bamboo`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `lotus`, `reed`, `sea_grass`, `bridge`, `boat`, `starfish`, `bubbles` |
+
+Under water, plants, corals and rocks grow in nine clumps around the ring with open water between them, and low
+ones also between the subject and the ring. Small fish swim in schools of four or more with one heading.
 
 ```json
 {"name": "Moon Gate", "kind": "object",
@@ -61,3 +89,15 @@ stay within `WorldKind.reach` times the item scale, or the ring is not really cl
  "details": [{"k": "orb", "c": [0, 3.3, 0], "r": 0.12, "color": "gold"}],
  "world": {"mood": "night", "ground": "water", "light": "moon", "scatter": [{"k": "lotus", "n": 20}]}}
 ```
+
+## Which drawn shapes become solid
+
+The inflated drawing fills a single stroke whose ends nearly meet, and an outline made of two to six strokes.
+`Outlines` looks for rings of strokes before the grid exists, in metres, so the grid step and the number of points
+do not matter. In a ring every stroke runs nearly from end to end. One more stroke may be a base that both ends
+rest on, like the body under an ear or the side of a cup under its handle.
+
+The longest gap allowed is 22 % of the ring's extent for a tiny shape, falling to half of that at 5 m, because a
+hand slips by much the same distance whatever it draws. It is also at most 80 % of the ring's mean width, which
+keeps the space between two parallel lines open. Three or more strokes on a solid base must also end where they
+meet, so that two legs and a ground line do not close the space under a body.

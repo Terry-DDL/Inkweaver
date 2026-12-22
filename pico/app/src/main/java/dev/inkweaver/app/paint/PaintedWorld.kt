@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Bounds
 import dev.inkweaver.app.form.BuiltForm
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.DesignKind
@@ -11,6 +12,8 @@ import dev.inkweaver.app.form.InflatedDrawing
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.Scatter
+import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.Settings
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
@@ -48,6 +51,8 @@ class PaintedMover(val kind: WorldKind, val batch: PaintedBatch, val items: List
 class PaintedWorld private constructor(
     val mood: Mood, val ground: Ground, val light: SkyLight, val palette: MoodPalette,
     val batches: List<PaintedBatch>, val movers: List<PaintedMover>,
+    /** Null when the design named none. The water colours of an underwater world are in [palette]. */
+    val setting: Setting?,
 ) {
     val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size }
 
@@ -74,34 +79,58 @@ class PaintedWorld private constructor(
             return assemble(solids, built.world, seed, limits, cancel)
         }
 
-        /** The person's own drawing in warm ivory with ink marks, in a quiet default world. Needs no design. */
+        /**
+         * The person's own drawing in warm ivory with ink marks. Needs no design. A [setting] gives it a quiet world of
+         * that kind, and lifts it off the seabed or the clouds. Without one it stands above a lake at dawn.
+         */
         fun of(
             drawing: InflatedDrawing, seed: Long,
-            limits: PaintLimits = PaintLimits(), cancel: CancelCheck = CancelCheck.NEVER,
+            limits: PaintLimits = PaintLimits(), cancel: CancelCheck = CancelCheck.NEVER, setting: Setting? = null,
         ): PaintedWorld {
-            val meshes = listOfNotNull(drawing.body, drawing.marks)
+            val meshes = listOfNotNull(drawing.body, drawing.marks).let { m -> Settings.lift(m, setting).let { d -> if (d == 0f) m else m.map { it.raised(d) } } }
+            val body = drawing.body?.let { meshes.first() }
+            val marks = drawing.marks?.let { meshes.last() }
             val solids = listOfNotNull(
-                drawing.body?.let { Solid(it, PaintTexture.GRAIN, Pigment.Flat(0xe9dbc0), Brush(), 1f) },
-                drawing.marks?.let { Solid(it, PaintTexture.GRAIN, Pigment.Flat(0x2a2220), Brush(0.4f), 0f) },
+                body?.let { Solid(it, PaintTexture.GRAIN, Pigment.Flat(0xe9dbc0), Brush(), 1f) },
+                marks?.let { Solid(it, PaintTexture.GRAIN, Pigment.Flat(0x2a2220), Brush(0.4f), 0f) },
             )
-            return assemble(solids, WorldLayout.of(DEFAULT, seed, meshes, cancel = cancel), seed, limits, cancel)
+            return assemble(solids, WorldLayout.of(quiet(setting), seed, meshes, cancel = cancel), seed, limits, cancel)
         }
 
-        private val DEFAULT = FormDesign(
-            "", "", DesignKind.ABSTRACT, null, Skin(SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f), emptyList(), emptyList(),
-            WorldPlan(
-                Mood.DAWN, Ground.WATER, Ridge.PEAKS, SkyLight.SUN,
-                listOf(
-                    Scatter(WorldKind.PINE, 6), Scatter(WorldKind.ROCK, 8), Scatter(WorldKind.REED, 26),
-                    Scatter(WorldKind.LOTUS, 12), Scatter(WorldKind.CRANE, 5), Scatter(WorldKind.CLOUD, 7),
-                ),
-                emptyList(),
-            ),
+        /** The world around a drawing that has no design. */
+        private fun quiet(setting: Setting?): FormDesign {
+            fun of(mood: Mood, ground: Ground, light: SkyLight, vararg scatter: Pair<WorldKind, Int>) = FormDesign(
+                "", "", DesignKind.ABSTRACT, null, Skin(SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f), emptyList(), emptyList(),
+                WorldPlan(mood, ground, Ridge.PEAKS, light, scatter.map { Scatter(it.first, it.second) }, emptyList(), setting),
+            )
+            return when (setting) {
+                null, Setting.WATER -> of(
+                    Mood.DAWN, Ground.WATER, SkyLight.SUN, WorldKind.PINE to 6, WorldKind.ROCK to 8, WorldKind.REED to 26,
+                    WorldKind.LOTUS to 12, WorldKind.CRANE to 5, WorldKind.CLOUD to 7,
+                )
+                Setting.LAND -> of(
+                    Mood.DAWN, Ground.GRASS, SkyLight.SUN, WorldKind.PINE to 7, WorldKind.PLUM to 4, WorldKind.ROCK to 9,
+                    WorldKind.REED to 20, WorldKind.BUTTERFLY to 6, WorldKind.CLOUD to 7,
+                )
+                Setting.AIR -> of(
+                    Mood.DAWN, Ground.CLOUD, SkyLight.SUN, WorldKind.CLOUD to 16, WorldKind.CRANE to 9, WorldKind.PINE to 4, WorldKind.ROCK to 4,
+                )
+                Setting.UNDERWATER -> of(
+                    Mood.NOON, Ground.SAND, SkyLight.NONE, WorldKind.KELP to 20, WorldKind.ROCK to 9, WorldKind.CORAL to 9,
+                    WorldKind.SEA_FAN to 6, WorldKind.PLATE_CORAL to 6, WorldKind.SEA_GRASS to 40, WorldKind.STARFISH to 5,
+                    WorldKind.SMALL_FISH to 24, WorldKind.JELLYFISH to 3, WorldKind.BUBBLES to 6,
+                )
+            }
+        }
+
+        private fun FormMesh.raised(d: Float) = FormMesh(
+            FloatArray(positions.size) { if (it % 3 == 1) positions[it] + d else positions[it] }, normals, colors, indices,
+            Bounds(bounds.minX, bounds.minY + d, bounds.minZ, bounds.maxX, bounds.maxY + d, bounds.maxZ),
         )
 
         private fun assemble(solids: List<Solid>, world: WorldLayout, seed: Long, limits: PaintLimits, cancel: CancelCheck): PaintedWorld {
             cancel.check()
-            val palette = MoodPalette.of(world.mood)
+            val palette = MoodPalette.of(world.mood, world.setting)
             val painter = Painter(palette)
             val plan = Budget(solids, world.items, seed, limits, cancel)
             val out = Batches()
@@ -130,7 +159,7 @@ class PaintedWorld private constructor(
                 }
                 PaintedMover(kind, b.build()!!, group.map { it.item })
             }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, ridges + out.build(), movers)
+            return PaintedWorld(world.mood, world.ground, world.light, palette, ridges + out.build(), movers, world.setting)
         }
 
         /** One item on its own, standing at x = [x]. */
@@ -163,6 +192,8 @@ class PaintedWorld private constructor(
         val line = sqrt(max(nearest, 2.5f) * (distance + RING)) / max(distance, 1f)
         var level = when {
             item.kind == WorldKind.MOUNTAIN -> 0
+            // Water hides fine detail early, which leaves more for the plants beside the viewer.
+            item.kind.marine -> if (nearest < 6.5f) 0 else if (nearest < 11f) 1 else 2
             nearest < 13f -> 0
             nearest < 22f -> 1
             else -> 2
@@ -212,11 +243,11 @@ class PaintedWorld private constructor(
 
     /** Batches by texture and layer, in drawing order. */
     private class Batches {
-        private val all = LinkedHashMap<Pair<PaintTexture, PaintLayer>, BatchBuffer>()
+        private val all = LinkedHashMap<Triple<PaintTexture, PaintLayer, Boolean>, BatchBuffer>()
 
-        fun of(texture: PaintTexture, layer: PaintLayer) = all.getOrPut(texture to layer) {
+        fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false) = all.getOrPut(Triple(texture, layer, clear)) {
             val sheet = texture == PaintTexture.NEEDLES || texture == PaintTexture.WILLOW || texture == PaintTexture.MIST
-            BatchBuffer(texture, layer, sheet, sheet)
+            BatchBuffer(texture, layer, sheet || clear, sheet)
         }
 
         /** Solid things first, then leaves and mist from the far layer to the near one. */
@@ -246,7 +277,8 @@ class PaintedWorld private constructor(
                 // Shifted sideways, so that two copies of one variant are not washed alike.
                 val local = FloatArray(positions.size) { m.positions[it] + if (it % 3 == 1) 0f else p.offset }
                 val paint = painter.paint(positions, normals, piece.pigment, CENTER, local, piece.brush)
-                out.of(PaintTexture.GRAIN, layer).addMetric(positions, normals, m.indices, paint)
+                if (piece.clear) rim(positions, normals, paint)
+                out.of(PaintTexture.GRAIN, layer, piece.clear).addMetric(positions, normals, m.indices, paint)
                 if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer), positions, normals, m.indices, CENTER, piece.line * p.line)
             }
             for (sheet in mesh.sheets) {
@@ -266,6 +298,17 @@ class PaintedWorld private constructor(
                     ink[i] = Painter.linear(Painter.mix(if (mist) Painter.mix(blank[k], 1f, 0.35f) else Painter.INK[k], blank[k], fade))
                 }
                 out.of(sheet.texture, layer).addPlain(positions, sheet.uvs, sheet.indices, Paint(color, ink))
+            }
+        }
+
+        /** Clear in the middle, a pale line around it and a glint on top, seen from the middle of the ring. */
+        private fun rim(positions: FloatArray, normals: FloatArray, paint: Paint) {
+            for (i in positions.indices step 3) {
+                val dx = -positions[i]; val dy = 1.6f - positions[i + 1]; val dz = -positions[i + 2]
+                val front = abs(normals[i] * dx + normals[i + 1] * dy + normals[i + 2] * dz) / max(length(dx, dy, dz), 1e-6f)
+                val alpha = 0.10f + 0.65f * (1 - front) * (1 - front) + 0.25f * Painter.step(0.7f, 1f, normals[i + 1])
+                paint.color[i / 3 * 4 + 3] = alpha
+                paint.ink[i / 3 * 4 + 3] = alpha
             }
         }
 
