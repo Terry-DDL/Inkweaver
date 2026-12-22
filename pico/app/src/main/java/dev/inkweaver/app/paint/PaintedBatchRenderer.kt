@@ -190,19 +190,28 @@ object PaintedBatchRenderer {
     fun uploadMesh(data: PreparedMeshData, name: String): MeshResource =
         MeshResource.createWithMeshModel(model = data.model, bounds = data.bounds, name = name)
 
-    /**
-     * Enqueues 1-mesh-per-task uploads for a static batch pair into [group].
-     * Textures are resolved lazily inside `${label}_mount` so dynamic `SKIN` uploads finish first.
-     */
-    fun enqueueBatch(
+    private class MountedTrio(
+        val inkEntity: Entity,
+        val colorEntity: Entity,
+        val colorOpaqueEntity: Entity?,
+        val inkMat: UnlitMaterial,
+        val colorMat: UnlitMaterial,
+        val colorOpaqueMat: UnlitMaterial?,
+        val instances: MeshInstancesResource?,
+    )
+
+    /** Shared upload + material + entity-trio mounting helper used by both static and instanced paths. */
+    private fun enqueueTrio(
         queue: MutableList<UploadTask>,
         group: BatchGroup,
         drawOrderGroup: DrawOrderGroup,
         prepared: PreparedBatchModels,
         label: String,
-        parent: Entity = group.rootEntity,
+        parent: Entity,
+        poses: List<InstancePose>?,
         resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
         resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
+        onMounted: (MountedTrio) -> Unit,
     ) {
         val batch = prepared.batch
         val culling = if (batch.twoSided) MaterialCullingMode.NONE else MaterialCullingMode.BACK
@@ -211,6 +220,7 @@ object PaintedBatchRenderer {
         // Colour pass crossfades smoothly ON TOP of the ink pass at order + 1 with zero z-fighting.
         val colBlending = BlendingMode.TRANSPARENT
         val colDepthWrite = false
+        val suffix = if (poses != null) "Instanced" else ""
 
         var inkMeshRes: MeshResource? = null
         var colorMeshRes: MeshResource? = null
@@ -239,20 +249,35 @@ object PaintedBatchRenderer {
                     group.materials += it
                 }
             } else null
+            val instances = poses?.let { list ->
+                val instanceList = list.mapIndexed { idx, pose ->
+                    MeshInstancesResource.Instance(id = idx.toString(), transform = pose.toTransform())
+                }
+                MeshInstancesResource.create("${label}_inst", instanceList).also {
+                    group.meshInstances += it
+                }
+            }
             val inkEnt = ModelEntity(im, inkMat).apply {
-                setName("${label}_Ink")
+                setName("${label}_Ink$suffix")
                 components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, prepared.order)
+                if (instances != null) components[ModelComponent::class.java]?.meshInstances = instances
             }
             val colEnt = ModelEntity(cm, colorMat).apply {
-                setName("${label}_Color")
+                setName("${label}_Color$suffix")
                 components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, prepared.order + 1)
-                components[ModelComponent::class.java]?.isVisible = false
+                components[ModelComponent::class.java]?.apply {
+                    if (instances != null) meshInstances = instances
+                    isVisible = false
+                }
             }
             val colOpaqueEnt = colorOpaqueMat?.let { opaqueMat ->
                 ModelEntity(cm, opaqueMat).apply {
-                    setName("${label}_ColorOpaque")
+                    setName("${label}_ColorOpaque$suffix")
                     components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, prepared.order)
-                    components[ModelComponent::class.java]?.isVisible = false
+                    components[ModelComponent::class.java]?.apply {
+                        if (instances != null) meshInstances = instances
+                        isVisible = false
+                    }
                 }
             }
             parent.addChild(inkEnt)
@@ -263,14 +288,34 @@ object PaintedBatchRenderer {
                 parent.addChild(colOpaqueEnt)
                 group.entities += colOpaqueEnt
             }
+            onMounted(MountedTrio(inkEnt, colEnt, colOpaqueEnt, inkMat, colorMat, colorOpaqueMat, instances))
+        }
+    }
+
+    /**
+     * Enqueues 1-mesh-per-task uploads for a static batch pair into [group].
+     * Textures are resolved lazily inside `${label}_mount` so dynamic `SKIN` uploads finish first.
+     */
+    fun enqueueBatch(
+        queue: MutableList<UploadTask>,
+        group: BatchGroup,
+        drawOrderGroup: DrawOrderGroup,
+        prepared: PreparedBatchModels,
+        label: String,
+        parent: Entity = group.rootEntity,
+        resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
+        resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
+    ) {
+        val batch = prepared.batch
+        enqueueTrio(queue, group, drawOrderGroup, prepared, label, parent, poses = null, resolveTexture, resolveSampler) { trio ->
             group.batches += MountedBatch(
                 layer = batch.layer,
-                inkEntity = inkEnt,
-                colorEntity = colEnt,
-                colorOpaqueEntity = colOpaqueEnt,
-                inkMat = inkMat,
-                colorMat = colorMat,
-                colorOpaqueMat = colorOpaqueMat,
+                inkEntity = trio.inkEntity,
+                colorEntity = trio.colorEntity,
+                colorOpaqueEntity = trio.colorOpaqueEntity,
+                inkMat = trio.inkMat,
+                colorMat = trio.colorMat,
+                colorOpaqueMat = trio.colorOpaqueMat,
                 transparent = batch.transparent,
                 triangles = batch.triangles,
             )
@@ -320,84 +365,17 @@ object PaintedBatchRenderer {
     ) {
         if (poses.isEmpty()) return
         val batch = models.batch
-        val culling = if (batch.twoSided) MaterialCullingMode.NONE else MaterialCullingMode.BACK
-        val inkBlending = if (batch.transparent) BlendingMode.TRANSPARENT else BlendingMode.OPAQUE
-        val inkDepthWrite = !batch.transparent
-        val colBlending = BlendingMode.TRANSPARENT
-        val colDepthWrite = false
-        var inkRes: MeshResource? = null
-        var colRes: MeshResource? = null
-
-        queue += UploadTask("${label}_ink") {
-            inkRes = uploadMesh(models.inkData, "${label}_ink").also { group.meshes += it }
-        }
-        queue += UploadTask("${label}_col") {
-            colRes = uploadMesh(models.colorData, "${label}_col").also { group.meshes += it }
-        }
-        queue += UploadTask("${label}_mount") {
-            val ir = inkRes ?: return@UploadTask
-            val cr = colRes ?: return@UploadTask
-            val inkTex = resolveTexture(batch.texture, true)
-            val colTex = resolveTexture(batch.texture, false)
-            val sampler = resolveSampler(batch.texture)
-            val inkMat = makeMaterial(inkTex, sampler, inkBlending, culling, inkDepthWrite, opacity = 1f).also {
-                group.materials += it
-            }
-            val colMat = makeMaterial(colTex, sampler, colBlending, culling, colDepthWrite, opacity = 0f).also {
-                group.materials += it
-            }
-            val colorOpaqueMat = if (!batch.transparent) {
-                makeMaterial(colTex, sampler, BlendingMode.OPAQUE, culling, depthWrite = true, opacity = 1f).also {
-                    group.materials += it
-                }
-            } else null
-            val instanceList = poses.mapIndexed { idx, pose ->
-                MeshInstancesResource.Instance(id = idx.toString(), transform = pose.toTransform())
-            }
-            val instances = MeshInstancesResource.create("${label}_inst", instanceList).also {
-                group.meshInstances += it
-            }
-            val inkEnt = ModelEntity(ir, inkMat).apply {
-                setName("${label}_InkInstanced")
-                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order)
-                components[ModelComponent::class.java]?.meshInstances = instances
-            }
-            val colEnt = ModelEntity(cr, colMat).apply {
-                setName("${label}_ColInstanced")
-                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order + 1)
-                components[ModelComponent::class.java]?.apply {
-                    meshInstances = instances
-                    isVisible = false
-                }
-            }
-            val colOpaqueEnt = colorOpaqueMat?.let { opaqueMat ->
-                ModelEntity(cr, opaqueMat).apply {
-                    setName("${label}_ColOpaqueInstanced")
-                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order)
-                    components[ModelComponent::class.java]?.apply {
-                        meshInstances = instances
-                        isVisible = false
-                    }
-                }
-            }
-            group.rootEntity.addChild(inkEnt)
-            group.rootEntity.addChild(colEnt)
-            group.entities += inkEnt
-            group.entities += colEnt
-            if (colOpaqueEnt != null) {
-                group.rootEntity.addChild(colOpaqueEnt)
-                group.entities += colOpaqueEnt
-            }
+        enqueueTrio(queue, group, drawOrderGroup, models, label, group.rootEntity, poses, resolveTexture, resolveSampler) { trio ->
             val mounted = MountedInstancedBatch(
                 label = label,
                 count = poses.size,
-                instances = instances,
-                inkEntity = inkEnt,
-                colorEntity = colEnt,
-                colorOpaqueEntity = colOpaqueEnt,
-                inkMat = inkMat,
-                colorMat = colMat,
-                colorOpaqueMat = colorOpaqueMat,
+                instances = trio.instances!!,
+                inkEntity = trio.inkEntity,
+                colorEntity = trio.colorEntity,
+                colorOpaqueEntity = trio.colorOpaqueEntity,
+                inkMat = trio.inkMat,
+                colorMat = trio.colorMat,
+                colorOpaqueMat = trio.colorOpaqueMat,
                 transparent = batch.transparent,
                 trianglesPerInstance = batch.triangles,
             )
