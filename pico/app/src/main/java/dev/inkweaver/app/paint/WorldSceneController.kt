@@ -23,6 +23,7 @@ import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
@@ -115,7 +116,13 @@ class WorldSceneController {
             cancel.check()
             val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
             cancel.check()
-            prepareFromWorld(PaintedWorld.of(drawing, seed, PaintLimits(), cancel), skin = null, seed = seed, cancel = cancel, startMs = t0)
+            prepareFromWorld(
+                PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = Setting.LAND),
+                skin = null,
+                seed = seed,
+                cancel = cancel,
+                startMs = t0,
+            )
         }
     }
 
