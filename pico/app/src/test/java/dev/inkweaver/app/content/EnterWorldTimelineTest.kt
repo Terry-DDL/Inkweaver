@@ -118,4 +118,11 @@ class EnterWorldTimelineTest {
         assertEquals(0f, tl.bloomProgress, 1e-4f)
         assertEquals(0f, tl.worldOpacity, 1e-4f)
     }
+
+    @Test
+    fun enterIsDisabledOnEmptyPaperAndEnabledWithAtLeastOneStroke() {
+        assertFalse(canEnterWorld(emptyList()))
+        val stroke = InkStroke(id = 1L, points = listOf(PaperPoint(0f, 0f), PaperPoint(0.1f, 0.1f)))
+        assertTrue(canEnterWorld(listOf(stroke)))
+    }
 }

@@ -188,16 +188,19 @@ object PaintedBatchRenderer {
     ) {
         val batch = prepared.batch
         val culling = if (batch.twoSided) MaterialCullingMode.NONE else MaterialCullingMode.BACK
-        val blending = if (batch.transparent) BlendingMode.TRANSPARENT else BlendingMode.OPAQUE
-        val depthWrite = !batch.transparent
+        val inkBlending = if (batch.transparent) BlendingMode.TRANSPARENT else BlendingMode.OPAQUE
+        val inkDepthWrite = !batch.transparent
+        // Colour pass crossfades smoothly ON TOP of the ink pass at order + 1 with zero z-fighting.
+        val colBlending = BlendingMode.TRANSPARENT
+        val colDepthWrite = false
 
         var inkMeshRes: MeshResource? = null
         var colorMeshRes: MeshResource? = null
 
-        queue += UploadTask("${label}_ink") {
+        queue += UploadTask("${label}_ink_t${batch.triangles}") {
             inkMeshRes = uploadMesh(prepared.inkData, "${label}_ink").also { group.meshes += it }
         }
-        queue += UploadTask("${label}_col") {
+        queue += UploadTask("${label}_col_t${batch.triangles}") {
             colorMeshRes = uploadMesh(prepared.colorData, "${label}_col").also { group.meshes += it }
         }
         queue += UploadTask("${label}_mount") {
@@ -207,10 +210,10 @@ object PaintedBatchRenderer {
             val colTex = resolveTexture(batch.texture, false)
             val sampler = resolveSampler(batch.texture)
 
-            val inkMat = makeMaterial(inkTex, sampler, blending, culling, depthWrite, opacity = 1f).also {
+            val inkMat = makeMaterial(inkTex, sampler, inkBlending, culling, inkDepthWrite, opacity = 1f).also {
                 group.materials += it
             }
-            val colorMat = makeMaterial(colTex, sampler, blending, culling, depthWrite, opacity = 0f).also {
+            val colorMat = makeMaterial(colTex, sampler, colBlending, culling, colDepthWrite, opacity = 0f).also {
                 group.materials += it
             }
             val inkEnt = ModelEntity(im, inkMat).apply {
@@ -221,7 +224,7 @@ object PaintedBatchRenderer {
             val colEnt = ModelEntity(cm, colorMat).apply {
                 setName("${label}_Color")
                 components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
-                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, prepared.order)
+                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, prepared.order + 1)
                 components[ModelComponent::class.java]?.isVisible = false
             }
             parent.addChild(inkEnt)
@@ -253,8 +256,10 @@ object PaintedBatchRenderer {
         if (mover.items.isEmpty()) return
         val batch = mover.models.batch
         val culling = if (batch.twoSided) MaterialCullingMode.NONE else MaterialCullingMode.BACK
-        val blending = if (batch.transparent) BlendingMode.TRANSPARENT else BlendingMode.OPAQUE
-        val depthWrite = !batch.transparent
+        val inkBlending = if (batch.transparent) BlendingMode.TRANSPARENT else BlendingMode.OPAQUE
+        val inkDepthWrite = !batch.transparent
+        val colBlending = BlendingMode.TRANSPARENT
+        val colDepthWrite = false
         var inkRes: MeshResource? = null
         var colRes: MeshResource? = null
 
@@ -270,10 +275,10 @@ object PaintedBatchRenderer {
             val inkTex = resolveTexture(batch.texture, true)
             val colTex = resolveTexture(batch.texture, false)
             val sampler = resolveSampler(batch.texture)
-            val inkMat = makeMaterial(inkTex, sampler, blending, culling, depthWrite, opacity = 1f).also {
+            val inkMat = makeMaterial(inkTex, sampler, inkBlending, culling, inkDepthWrite, opacity = 1f).also {
                 group.materials += it
             }
-            val colMat = makeMaterial(colTex, sampler, blending, culling, depthWrite, opacity = 0f).also {
+            val colMat = makeMaterial(colTex, sampler, colBlending, culling, colDepthWrite, opacity = 0f).also {
                 group.materials += it
             }
             for ((idx, item) in mover.items.withIndex()) {
@@ -288,7 +293,7 @@ object PaintedBatchRenderer {
                 val colEnt = ModelEntity(cr, colMat).apply {
                     setName("${label}_Col_$idx")
                     components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
-                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, mover.models.order)
+                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, mover.models.order + 1)
                     components[ModelComponent::class.java]?.isVisible = false
                 }
                 setTransform(inkEnt, pos, EulerAngles(0f, yawDeg, 0f), sc)
@@ -323,7 +328,15 @@ object PaintedBatchRenderer {
                 batch.colorEntity.components[ModelComponent::class.java]?.isVisible = false
             }
             c >= 0.995f -> {
-                batch.inkEntity.components[ModelComponent::class.java]?.isVisible = false
+                if (batch.transparent) {
+                    batch.inkEntity.components[ModelComponent::class.java]?.isVisible = false
+                } else {
+                    // Keep the opaque ink mesh visible as the depth-writing base under the
+                    // transparent colour pass (at order + 1) so front-face depth never drops.
+                    batch.inkMat.setOpacity(w)
+                    batch.inkEntity.components[ModelComponent::class.java]?.isVisible = true
+                    batch.inkEntity.components[OpacityControllerComponent::class.java]?.opacity = w
+                }
                 batch.colorMat.setOpacity(w)
                 batch.colorEntity.components[ModelComponent::class.java]?.isVisible = true
                 batch.colorEntity.components[OpacityControllerComponent::class.java]?.opacity = w

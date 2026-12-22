@@ -54,7 +54,10 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -150,12 +153,27 @@ private data class CachedPreparedScene(
     val prepared: PreparedKitScene,
 )
 
-/** Renders the current Xuan paper and drawn strokes onto a 3D proxy bitmap for cutout-free fades. */
+/** Exact `FreeInkCanvas` bounds inside the `1080 × 680` panel for 1:1 proxy alignment. */
+private data class CanvasPanelBounds(
+    val left: Float = 36f,
+    val top: Float = 96f,
+    val width: Float = 1008f,
+    val height: Float = 492f,
+)
+
+internal fun canEnterWorld(strokes: List<InkStroke>): Boolean = strokes.isNotEmpty()
+
+/**
+ * Renders the current Xuan paper and drawn strokes onto a `1080 × 680` proxy bitmap matching
+ * the real `AttachmentPanelComponent` layout, stroke widths, wet bleed, margin hairline, and seal
+ * so the swap is seamless in both directions.
+ */
 private fun renderPaperProxyBitmap(
     xuanBmp: Bitmap,
     strokes: List<InkStroke>,
-    w: Int = 720,
-    h: Int = 454,
+    canvasBounds: CanvasPanelBounds,
+    w: Int = 1080,
+    h: Int = 680,
 ): Bitmap {
     val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(out)
@@ -164,7 +182,7 @@ private fun renderPaperProxyBitmap(
     }
     canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
     val shader = BitmapShader(xuanBmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
-        setLocalMatrix(Matrix().apply { setScale(0.42f, 0.42f) })
+        setLocalMatrix(Matrix().apply { setScale(0.58f, 0.58f) })
     }
     canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader })
 
@@ -173,64 +191,131 @@ private fun renderPaperProxyBitmap(
         strokeWidth = 3f
         color = android.graphics.Color.rgb(0xCC, 0xBE, 0xAA)
     }
-    canvas.drawRoundRect(2f, 2f, w - 2f, h - 2f, 16f, 16f, borderPaint)
+    canvas.drawRect(1.5f, 1.5f, w - 1.5f, h - 1.5f, borderPaint)
 
-    val padX = w * 0.055f
-    val padY = h * 0.16f
-    val drawW = w - padX * 2f
-    val drawH = h - padY * 2f
-    val pxPerM = min(drawW / FreeInkState.PAPER_WIDTH, drawH / FreeInkState.PAPER_HEIGHT)
-    val cx = w * 0.5f
-    val cy = h * 0.5f
+    val metrics = FreeInkCanvasMetrics(canvasBounds.width, canvasBounds.height)
+    val ox = canvasBounds.left
+    val oy = canvasBounds.top
+    val tl = metrics.paperRectTopLeft()
+    val sz = metrics.paperRectSize()
 
-    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // Subtle margin hairline matching FreeInkCanvas.
+    canvas.drawRoundRect(
+        ox + tl.x, oy + tl.y, ox + tl.x + sz.width, oy + tl.y + sz.height, 8f, 8f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f
+            color = android.graphics.Color.argb(0x2E, 0x5E, 0x4F, 0x3D)
+        },
+    )
+
+    // Matching vermilion seal chop.
+    val sealW = 18f; val sealH = 24f
+    val sealLeft = ox + tl.x + sz.width - sealW - 14f
+    val sealTop = oy + tl.y + sz.height - sealH - 12f
+    canvas.drawRoundRect(
+        sealLeft, sealTop, sealLeft + sealW, sealTop + sealH, 2.5f, 2.5f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(26, 0xB3, 0x39, 0x28) },
+    )
+    val sealLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f
+        color = android.graphics.Color.argb(192, 0xB3, 0x39, 0x28)
+    }
+    canvas.drawRoundRect(sealLeft, sealTop, sealLeft + sealW, sealTop + sealH, 2.5f, 2.5f, sealLine)
+    canvas.drawLine(sealLeft + 4.5f, sealTop + 7.5f, sealLeft + sealW - 4.5f, sealTop + 7.5f, sealLine)
+    canvas.drawLine(sealLeft + sealW * 0.5f, sealTop + 7.5f, sealLeft + sealW * 0.5f, sealTop + sealH - 5.5f, sealLine)
+    canvas.drawLine(sealLeft + 5f, sealTop + 15.5f, sealLeft + sealW - 5f, sealTop + 15.5f, sealLine)
+
+    // Match FreeInkCanvas Pass 1 (soft wet bleed) + Pass 2 (slim sumi core).
+    val bleedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        color = android.graphics.Color.argb(235, 0x1A, 0x18, 0x16)
+        strokeWidth = 12.5f
+        color = android.graphics.Color.argb(36, 0x33, 0x2C, 0x25)
+    }
+    val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 5.2f
+        color = android.graphics.Color.argb(228, 0x26, 0x22, 0x1E)
     }
     for (stroke in strokes) {
         if (stroke.points.isEmpty()) continue
-        strokePaint.strokeWidth = (0.011f * pxPerM).coerceIn(4f, 12f)
         if (stroke.points.size == 1) {
-            val pt = stroke.points[0]
-            canvas.drawCircle(cx + pt.x * pxPerM, cy - pt.y * pxPerM, strokePaint.strokeWidth * 0.5f, strokePaint)
+            val pt = metrics.paperToCanvas(stroke.points[0])
+            canvas.drawCircle(ox + pt.x, oy + pt.y, 10.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(36, 0x33, 0x2C, 0x25) })
+            canvas.drawCircle(ox + pt.x, oy + pt.y, 4.6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(228, 0x26, 0x22, 0x1E) })
         } else {
             val path = AndroidPath()
             stroke.points.forEachIndexed { i, pt ->
-                val sx = cx + pt.x * pxPerM
-                val sy = cy - pt.y * pxPerM
-                if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                val c = metrics.paperToCanvas(pt)
+                if (i == 0) path.moveTo(ox + c.x, oy + c.y) else path.lineTo(ox + c.x, oy + c.y)
             }
-            canvas.drawPath(path, strokePaint)
+            canvas.drawPath(path, bleedPaint)
+            canvas.drawPath(path, corePaint)
         }
     }
     return out
 }
 
-/** Soft radial ink wash bitmap used on the paper proxy while Enter waits for build/upload. */
-private fun buildInkWaitWashBitmap(size: Int = 256): Bitmap {
-    val px = IntArray(size * size)
-    val inkRgb = 0x0024201C
-    val half = (size - 1) * 0.5f
-    for (y in 0 until size) {
-        val dy = (y - half) / half
-        val row = y * size
-        for (x in 0 until size) {
-            val dx = (x - half) / half
-            val r = hypot(dx, dy)
-            val a = if (r >= 1f) 0f else {
-                val t = 1f - r
-                (t * t * (3f - 2f * t) * 0.34f)
+/**
+ * Renders soft ink halos soaking outward directly from the user's own drawn strokes while Enter
+ * waits for GPU upload. RGB stays fixed sumi ink everywhere with unpremultiplied alpha.
+ */
+private fun renderInkSpreadOverlayBitmap(
+    strokes: List<InkStroke>,
+    canvasBounds: CanvasPanelBounds,
+    w: Int = 540,
+    h: Int = 340,
+): Bitmap {
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(out)
+    val sx = w.toFloat() / 1080f
+    val sy = h.toFloat() / 680f
+    val metrics = FreeInkCanvasMetrics(canvasBounds.width * sx, canvasBounds.height * sy)
+    val ox = canvasBounds.left * sx
+    val oy = canvasBounds.top * sy
+
+    val passes = listOf(
+        54f to 28,
+        32f to 46,
+        16f to 68,
+    )
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    for ((sw, alpha) in passes) {
+        paint.strokeWidth = sw
+        paint.color = android.graphics.Color.argb(alpha, 0x24, 0x20, 0x1C)
+        for (stroke in strokes) {
+            if (stroke.points.isEmpty()) continue
+            if (stroke.points.size == 1) {
+                val pt = metrics.paperToCanvas(stroke.points[0])
+                canvas.drawCircle(ox + pt.x, oy + pt.y, sw * 0.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = paint.color })
+            } else {
+                val path = AndroidPath()
+                stroke.points.forEachIndexed { i, pt ->
+                    val c = metrics.paperToCanvas(pt)
+                    if (i == 0) path.moveTo(ox + c.x, oy + c.y) else path.lineTo(ox + c.x, oy + c.y)
+                }
+                canvas.drawPath(path, paint)
             }
-            val ai = (a.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-            px[row + x] = (ai shl 24) or inkRgb
         }
     }
-    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888).apply {
+    out.isPremultiplied = false
+    return out
+}
+
+/** Tiny blank transparent texture placeholder before the user's stroke-spread overlay is uploaded. */
+private fun buildInkWaitWashBitmap(size: Int = 16): Bitmap =
+    Bitmap.createBitmap(IntArray(size * size), size, size, Bitmap.Config.ARGB_8888).apply {
         isPremultiplied = false
     }
-}
 
 @Composable
 fun HomeStage(
@@ -258,6 +343,7 @@ fun HomeStage(
     val paperWaitMatHolder = remember { arrayOfNulls<UnlitMaterial>(1) }
     val paperProxyEntityHolder = remember { arrayOfNulls<Entity>(1) }
     val paperWaitEntityHolder = remember { arrayOfNulls<Entity>(1) }
+    val canvasBoundsHolder = remember { arrayOf(CanvasPanelBounds()) }
     val proxySampler = remember { WorldTextures.makeClampSampler() }
     val proxyDrawOrder = remember { DrawOrderGroup.create() }
 
@@ -330,13 +416,22 @@ fun HomeStage(
             bloomProgress = timeline.bloomProgress
             swellScaleZ = timeline.swellScaleZ
 
-            // Upload current paper + strokes bitmap onto the 3D paper proxy quad immediately.
-            val proxyBmp = renderPaperProxyBitmap(xuanBmpForProxy, snap.strokes)
+            // Upload 1:1 Xuan paper + strokes proxy AND stroke-spread wait overlay immediately.
+            val bounds = canvasBoundsHolder[0]
+            val proxyBmp = renderPaperProxyBitmap(xuanBmpForProxy, snap.strokes, bounds)
             paperProxyTexHolder[0]?.close()
             val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "iw11c_paper_proxy", global = true)
             paperProxyTexHolder[0] = newProxyTex
             paperProxyMatHolder[0]?.setBaseColorTextureParameter(
                 MaterialTextureParameter(newProxyTex, proxySampler),
+            )
+
+            val spreadBmp = renderInkSpreadOverlayBitmap(snap.strokes, bounds)
+            paperWaitTexHolder[0]?.close()
+            val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "iw11c_paper_spread", global = true, premultiplied = false)
+            paperWaitTexHolder[0] = newSpreadTex
+            paperWaitMatHolder[0]?.setBaseColorTextureParameter(
+                MaterialTextureParameter(newSpreadTex, proxySampler),
             )
 
             var prepared: PreparedKitScene? = null
@@ -502,7 +597,9 @@ fun HomeStage(
         FloatingFreeInkSheet(
             inkState = inkState,
             brushes = paperBrushes,
+            onCanvasBounds = { canvasBoundsHolder[0] = it },
             onEnter = {
+                if (!canEnterWorld(inkState.strokes)) return@FloatingFreeInkSheet
                 val captured = inkState.captureEntrySnapshot()
                 entrySnapshot = captured
                 isEntered = true
@@ -671,16 +768,17 @@ fun HomeStage(
 
             val waitVisible = showProxy && inkWaitProgress > 0.01f && w <= 0.01f
             paperWaitEntityHolder[0]?.let { ent ->
-                val wa = if (waitVisible) (sin(inkWaitProgress * PI.toFloat()).coerceIn(0f, 1f) * 0.65f) else 0f
+                val wa = if (waitVisible) {
+                    (0.28f + 0.62f * sin(inkWaitProgress.coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f))
+                } else 0f
                 ent.components[ModelComponent::class.java]?.isVisible = wa > 0.01f
                 ent.components[OpacityControllerComponent::class.java]?.opacity = wa
                 paperWaitMatHolder[0]?.setOpacity(wa)
                 if (wa > 0.01f) {
-                    val sc = 0.22f + inkWaitProgress * 0.78f
                     PaintedBatchRenderer.setTransform(
                         ent,
                         pos = Vector3(c.x, c.y, c.z + 0.004f),
-                        scale = Vector3(sc, sc * 0.75f, 1f),
+                        scale = Vector3.ONE,
                     )
                 }
             }
@@ -711,12 +809,13 @@ private fun EnteredControlsBar(
     onReturn: () -> Unit,
     onReset: () -> Unit,
 ) {
+    // Fill the entire rectangular AttachmentPanelComponent corner-to-corner with opaque colour
+    // so dark room pixels can never peek through rounded transparent corners.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(28.dp))
-            .background(Color(0xE8EFE7D8))
-            .border(1.2.dp, ControlsBorder, RoundedCornerShape(28.dp))
+            .background(PaperWarmFallback)
+            .border(1.5.dp, ControlsBorder)
             .padding(horizontal = 24.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -760,6 +859,7 @@ private fun EnteredControlsBar(
 private fun FloatingFreeInkSheet(
     inkState: FreeInkState,
     brushes: InkPaperBrushes,
+    onCanvasBounds: (CanvasPanelBounds) -> Unit,
     onEnter: () -> Unit,
 ) {
     val mode = inkState.mode
@@ -866,13 +966,28 @@ private fun FloatingFreeInkSheet(
             }
 
             // Open blank Xuan-paper drawing surface.
+            val density = LocalDensity.current.density.coerceAtLeast(0.5f)
             FreeInkCanvas(
                 inkState = inkState,
                 sumiBrush = brushes.sumiBrush,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 8.dp)
+                    .onGloballyPositioned { coords ->
+                        val p = coords.positionInRoot()
+                        val s = coords.size
+                        if (s.width > 0 && s.height > 0) {
+                            onCanvasBounds(
+                                CanvasPanelBounds(
+                                    left = p.x / density,
+                                    top = p.y / density,
+                                    width = s.width.toFloat() / density,
+                                    height = s.height.toFloat() / density,
+                                ),
+                            )
+                        }
+                    },
             )
 
             // Quiet footer: Undo / Reset on the left, Enter on the right (always enabled).
@@ -928,10 +1043,11 @@ private fun FloatingFreeInkSheet(
 
                 Button(
                     onClick = onEnter,
+                    enabled = hasStrokes,
                     size = ButtonDefaults.buttonSize(width = 168.dp, height = 54.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (hasStrokes) SealVermilion else QuietEnterBg,
-                        contentColor = PaperWarmFallback,
+                        containerColor = if (hasStrokes) SealVermilion else PaperStone,
+                        contentColor = if (hasStrokes) PaperWarmFallback else InkMuted.copy(alpha = 0.65f),
                     ),
                 ) {
                     Text(

@@ -39,6 +39,53 @@ import kotlin.math.sin
 
 private const val TAG = "InkweaverWorld"
 
+/**
+ * Pure-Kotlin continuous weight schedule for the ground disc and 5 soft irregular bloom rings.
+ *
+ * Guarantees:
+ * - At `p <= 0.06`: pure ink ground (`ink = 1, color = 0, rings = 0`).
+ * - From `0.06` to `0.80`: 5 soft rings soak outward over the ink ground.
+ * - From `0.66` to `0.90`: full coloured ground (`order = 8`, strictly above ink & rings) smoothly
+ *   fades IN `0 -> 1` so both sides of every handoff match identically.
+ * - From `0.90` to `0.98`: ink ground and rings (already 100% occluded by full colour) fade smoothly
+ *   down to `0` so no weight has a step jump anywhere on `[0, 1]`.
+ */
+data class GroundBloomWeights(
+    val inkWeight: Float,
+    val colorWeight: Float,
+    val ringWeights: FloatArray,
+) {
+    companion object {
+        val RING_WINDOWS: List<Pair<Float, Float>> = listOf(
+            0.06f to 0.28f,
+            0.18f to 0.42f,
+            0.30f to 0.54f,
+            0.42f to 0.66f,
+            0.54f to 0.78f,
+        )
+
+        fun compute(progress: Float): GroundBloomWeights {
+            val p = progress.coerceIn(0f, 1f)
+            val colorW = smoothstep(0.66f, 0.90f, p)
+            val underFade = 1f - smoothstep(0.90f, 0.98f, p)
+            val rings = FloatArray(RING_WINDOWS.size) { i ->
+                val (a, b) = RING_WINDOWS[i]
+                smoothstep(a, b, p) * underFade
+            }
+            return GroundBloomWeights(
+                inkWeight = underFade,
+                colorWeight = colorW,
+                ringWeights = rings,
+            )
+        }
+
+        private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
+            val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+    }
+}
+
 /** Background-prepared world + sculpture assets ready for 1-mesh-per-task upload. */
 class PreparedKitScene(
     val mood: Mood,
@@ -242,17 +289,18 @@ class WorldSceneController {
             val cm = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             groundInkMat = im; groundColorMat = cm
             groundInkEnt = addSharedEnt("GroundInk", mesh, im, order = 2)
-            groundColorEnt = addSharedEnt("GroundCol", mesh, cm, order = 3)
+            // Keep full coloured ground strictly above ink (2) and all 5 soft rings (3..7).
+            groundColorEnt = addSharedEnt("GroundCol", mesh, cm, order = 8)
         }
         queue += UploadTask("mesh_ripples") {
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(assets.rippleDiscMesh, "iw11c_ripples"))
             val im = trackMat(PaintedBatchRenderer.makeMaterial(rippleInkTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             val cm = trackMat(PaintedBatchRenderer.makeMaterial(rippleColorTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             rippleInkMat = im; rippleColorMat = cm
-            rippleInkEnt = addSharedEnt("RippleInk", mesh, im, order = 10).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
-            rippleColorEnt = addSharedEnt("RippleCol", mesh, cm, order = 11).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+            rippleInkEnt = addSharedEnt("RippleInk", mesh, im, order = 11).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+            rippleColorEnt = addSharedEnt("RippleCol", mesh, cm, order = 12).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
         }
-        val ringWindows = listOf(0.08f to 0.30f, 0.20f to 0.44f, 0.32f to 0.56f, 0.44f to 0.68f, 0.56f to 0.82f)
+        val ringWindows = GroundBloomWeights.RING_WINDOWS
         var ringTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
         for (i in 0 until 5) {
             val data = meshes[2 + i]
@@ -260,7 +308,7 @@ class WorldSceneController {
             queue += UploadTask("mesh_gring_$i") {
                 val rMesh = trackMesh(PaintedBatchRenderer.uploadMesh(data, "iw11c_gring_$i"))
                 val rMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
-                val rEnt = addSharedEnt("GroundRing_$i", rMesh, rMat, order = 4 + i)
+                val rEnt = addSharedEnt("GroundRing_$i", rMesh, rMat, order = 3 + i)
                 PaintedBatchRenderer.setTransform(rEnt, pos = kitOriginOffset)
                 groundRings += SoftRing(rEnt, rMat, ringWindows[i].first, ringWindows[i].second)
             }
@@ -325,24 +373,25 @@ class WorldSceneController {
         val opaqueBatches = world.batches.filter { !it.transparent }
         val transBatches = world.batches.filter { it.transparent }
         val preparedBatches = ArrayList<PreparedBatchModels>(world.batches.size)
-        var order = 12
+        // Step draw order by 2 so every colour entity sits strictly at (inkOrder + 1).
+        var order = 14
         for (b in opaqueBatches) {
             cancel.check()
             preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
-            order += 1
+            order += 2
         }
-        order = 32
+        order = 44
         for (b in transBatches) {
             cancel.check()
             preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
-            order += 1
+            order += 2
         }
         val preparedMovers = ArrayList<PreparedMoverModels>(world.movers.size)
-        var mOrder = 60
+        var mOrder = 76
         for (m in world.movers) {
             cancel.check()
             preparedMovers += PreparedMoverModels(m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, mOrder))
-            mOrder += 1
+            mOrder += 2
         }
 
         // Dynamic SKIN bitmap carrying 1.12 lit gain for patterned designs.
@@ -486,7 +535,7 @@ class WorldSceneController {
                 reflColorEnt = ModelEntity(rc, cm).apply {
                     setName("ReflCol")
                     components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
-                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, 9)
+                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, 10)
                 }.also { swellRoot.addChild(it); group.entities += it }
                 activeReflTris = prepared.reflColorData.model.triangleIndices.size / 3
             }
@@ -549,26 +598,13 @@ class WorldSceneController {
         setEntOpacity(skyInkEnt, skyInkMat, if (skyK < 0.995f) w else 0f)
         setEntOpacity(skyColorEnt, skyColorMat, if (skyK > 0.005f) skyK * w else 0f)
 
-        // Ground with 5 soft irregular ink-soak rings (0.08 -> 0.82)
-        when {
-            p <= 0.07f -> {
-                setEntOpacity(groundInkEnt, groundInkMat, w)
-                setEntOpacity(groundColorEnt, groundColorMat, 0f)
-                groundRings.forEach { setEntOpacity(it.entity, it.mat, 0f) }
-            }
-            p >= 0.83f -> {
-                setEntOpacity(groundInkEnt, groundInkMat, 0f)
-                setEntOpacity(groundColorEnt, groundColorMat, w)
-                groundRings.forEach { setEntOpacity(it.entity, it.mat, 0f) }
-            }
-            else -> {
-                setEntOpacity(groundInkEnt, groundInkMat, w)
-                setEntOpacity(groundColorEnt, groundColorMat, 0f)
-                for (ring in groundRings) {
-                    val rk = smoothstep(ring.startT, ring.endT, p)
-                    setEntOpacity(ring.entity, ring.mat, rk * w)
-                }
-            }
+        // Ground with continuous ring-to-full-colour crossfade (zero single-frame jumps).
+        val gw = GroundBloomWeights.compute(p)
+        setEntOpacity(groundInkEnt, groundInkMat, gw.inkWeight * w)
+        setEntOpacity(groundColorEnt, groundColorMat, gw.colorWeight * w)
+        groundRings.forEachIndexed { idx, ring ->
+            val rk = gw.ringWeights.getOrElse(idx) { 0f }
+            setEntOpacity(ring.entity, ring.mat, rk * w)
         }
 
         // Near-sculpture faint water ripples (only on Ground.WATER)
