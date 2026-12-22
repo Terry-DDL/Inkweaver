@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.paint.Blossoms.cushion
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -13,6 +14,8 @@ internal object Trees {
     private val NEEDLE_HIGH = floatArrayOf(0.17f, 0.49f, 0.37f)
     private val WILLOW_LOW = floatArrayOf(0.30f, 0.55f, 0.24f)
     private val WILLOW_HIGH = floatArrayOf(0.55f, 0.74f, 0.33f)
+    /** Where flowers gather along a plum branch, as fractions of its length. */
+    private val CLOUDS = floatArrayOf(0.4f, 0.68f, 0.9f, 1.04f)
     private val LEAF_LOW = floatArrayOf(0.10f, 0.33f, 0.20f)
     private val LEAF_HIGH = floatArrayOf(0.30f, 0.56f, 0.31f)
 
@@ -89,7 +92,7 @@ internal object Trees {
         val d = Dice(911L + variant * 53)
         val t = trunk(d, 3.4f, 0.17f, floatArrayOf(0.9f, 0.3f, 1.2f)[variant], 0.42f)
         val branches = ArrayList<Pair<FloatArray, Float>>()
-        val flowers = ArrayList<FloatArray>()
+        val clouds = ArrayList<FloatArray>()
         for (i in 0 until 11) {
             val u = 0.32f + 0.68f * i / 10
             val o = t.at(u)
@@ -99,28 +102,16 @@ internal object Trees {
             val e = floatArrayOf(o[0] + cos(a) * long, o[1] + rise, o[2] + sin(a) * long)
             // Angular twigs: out first, then sharply up.
             branches.add(floatArrayOf(o[0], o[1], o[2], o[0] + (e[0] - o[0]) * 0.55f, o[1] + rise * 0.18f, o[2] + (e[2] - o[2]) * 0.55f, e[0], e[1], e[2]) to 0.045f)
-            for (l in 0 until 11) {
-                val f = d.range(0.3f, 1.08f)
+            for (f in CLOUDS) {
                 val up = if (f < 0.55f) f / 0.55f * 0.18f else 0.18f + (f - 0.55f) / 0.45f * 0.82f
-                flowers.add(
-                    floatArrayOf(
-                        o[0] + (e[0] - o[0]) * f + d.range(-0.16f, 0.16f), o[1] + rise * up + d.range(-0.14f, 0.18f),
-                        o[2] + (e[2] - o[2]) * f + d.range(-0.16f, 0.16f), d.range(0.055f, 0.115f), d.next(),
-                    ),
-                )
+                clouds.add(floatArrayOf(o[0] + (e[0] - o[0]) * f + d.range(-0.08f, 0.08f), o[1] + rise * up + 0.05f, o[2] + (e[2] - o[2]) * f + d.range(-0.08f, 0.08f)))
             }
         }
         wood(t, branches)
         // Fewer but larger flowers far away keep the same amount of pink.
-        val every = pick(1, 2, 3, 6)
-        val grow = pick(1f, 1.3f, 1.55f, 2f)
-        solid(dark = -0.2f, shade = 0.6f, line = 0f) {
-            flowers.forEachIndexed { i, f ->
-                if (i % every != 0) return@forEachIndexed
-                color(if (f[4] < 0.28f) 0xf6c3bd else if (f[4] < 0.72f) 0xea7f86 else 0xc9405a)
-                dot(f[0], f[1], f[2], f[3] * grow, level < 2)
-            }
-        }
+        val bloom = FoliageBuilder()
+        for (c in clouds) with(bloom) { cushion(d, c[0], c[1], c[2], d.range(0.2f, 0.32f), pick(9, 6, 3, 0), pick(2, 2, 2, 3), pick(0.06f, 0.075f, 0.1f)) }
+        foliage(bloom)
     }
 
     fun willow(b: ItemBuilder, variant: Int) = with(b) {

@@ -23,13 +23,6 @@ class PaintedWorldTest {
 
     private fun built(name: String) = FormEngine.build(design(name), 7, PaintLimits.FORM)
 
-    private fun check(label: String, w: PaintedWorld, limit: Int = 120_000) {
-        for (b in w.batches + w.movers.map { it.batch }) checkBatch("$label ${b.texture} ${b.layer}", b)
-        assertTrue("$label ${w.triangles} triangles", w.triangles <= limit)
-        assertTrue("$label ${w.batchCount} batches", w.batchCount <= 24)
-        assertEquals("$label ridges", 3, w.batches.count { it.layer == PaintLayer.RIDGES })
-    }
-
     @Test
     fun everySceneBuildsWithinBudget() {
         val report = StringBuilder("Triangles and median times in a warm JVM on this computer. These are not headset times.\n")
@@ -44,7 +37,7 @@ class PaintedWorldTest {
                 w = build()
                 times.add((System.nanoTime() - t) / 1e6)
             }
-            check(name, w)
+            checkWorld(name, w)
             assertEquals("$name skin", if (name.startsWith("drawing") || name == "land") 0 else 1, w.batches.count { it.texture == PaintTexture.SKIN })
             val median = times.sorted()[2]
             assertTrue("$name took $median ms", median < 1500)
@@ -91,7 +84,7 @@ class PaintedWorldTest {
         for (kinds in worlds) {
             val (d, form) = crowded(kinds)
             val w = PaintedWorld.of(form, d.skin, 7)
-            check("crowded", w)
+            checkWorld("crowded", w)
             assertEquals(form.world.items.count { WorldKit.moves(it.kind) }, w.movers.sumOf { it.items.size })
             for (item in form.world.items) if (!WorldKit.moves(item.kind)) {
                 assertTrue("${item.kind} is missing", w.batches.any { b ->
@@ -110,7 +103,7 @@ class PaintedWorldTest {
         val rocks = form.world.items.filter { it.kind == WorldKind.ROCK }.sortedBy { hypot(it.x, it.z) }
         val rich = PaintedWorld.of(form, d.skin, 7, PaintLimits(400_000))
         val poor = PaintedWorld.of(form, d.skin, 7, PaintLimits(95_000))
-        check("limited", poor, 95_000)
+        checkWorld("limited", poor, 95_000)
         assertTrue(rich.triangles > poor.triangles)
         fun kept(item: WorldItem) = around(poor, item).toFloat() / around(rich, item)
         assertTrue("near ${kept(rocks.first())}, far ${kept(rocks.last())}", kept(rocks.first()) >= kept(rocks.last()))
@@ -119,7 +112,7 @@ class PaintedWorldTest {
     @Test
     fun aFullSizeSculptureStillFits() {
         val d = design("beast")
-        check("default form limits", PaintedWorld.of(FormEngine.build(d, 7), d.skin, 7))
+        checkWorld("default form limits", PaintedWorld.of(FormEngine.build(d, 7), d.skin, 7))
     }
 
     @Test

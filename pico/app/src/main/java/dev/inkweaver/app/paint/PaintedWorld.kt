@@ -21,22 +21,21 @@ import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.WorldPlan
-import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 class PaintLimits(
     /**
-     * Whole picture, counting every copy of a moving item. Only a sculpture that nearly fills this by itself
-     * can exceed it, so build the form with [FORM].
+     * Whole picture without a meadow, counting every copy of a moving item. Only a sculpture that nearly fills this
+     * by itself can exceed it, so build the form with [FORM].
      */
     val triangles: Int = 120_000,
+    /** On dry land, everything except the fields. */
+    val land: Int = 90_000,
+    /** On dry land, all copies of all fields, on top of [land]. */
+    val fields: Int = 50_000,
+    /** Reeds and lotus on water, taken out of [triangles]. */
+    val shore: Int = 12_000,
 ) {
-    init { require(triangles >= 20_000) }
+    init { require(triangles >= 20_000 && land >= 20_000 && fields >= 0 && shore in 0..triangles / 2) }
 
     companion object {
         /** Pass these to the form engine, so that sculpture, contour, details and ridges leave room for the world. */
@@ -53,18 +52,31 @@ class PaintedWorld private constructor(
     val batches: List<PaintedBatch>, val movers: List<PaintedMover>,
     /** Null when the design named none. The water colours of an underwater world are in [palette]. */
     val setting: Setting?,
+    /** Grass, flowers and reeds. Empty on clouds and under water. */
+    val fields: List<PaintedField>,
+    /** Contact shadows as one transparent batch, or null. Leaving it out changes nothing else. */
+    val shadows: PaintedBatch?,
+    /** Sun and shade on dry land, or null. The ground picture must use it too. */
+    val patches: GroundLight?,
+    /** Petals falling from the old tree, or null where none stands. */
+    val petals: PetalFall?,
 ) {
-    val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size }
+    /** Falling petals are particles and are not counted. */
+    val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size } +
+        fields.sumOf { it.triangles } + (shadows?.triangles ?: 0)
 
-    /** Meshes to upload. Moving items share one mesh per kind. */
-    val batchCount get() = batches.size + movers.size
+    /** Meshes to upload, without [fields]. Moving items share one mesh per kind. */
+    val batchCount get() = batches.size + movers.size + if (shadows == null) 0 else 1
 
     companion object {
         /** Where the viewer stands at first. */
         private val HOME = floatArrayOf(0f, 1.6f, 7f)
 
-        /** The viewer may walk all the way round, so the world is painted for the middle of that ring. */
-        private val CENTER = floatArrayOf(0f, 1.6f, 0f)
+        private val DRY = setOf(Ground.GRASS, Ground.SNOW, Ground.SAND)
+
+        /** Metres from the middle: between the two nearer ranges of hills, and in front of the nearest. */
+        private const val MIST_FAR = 86f
+        private const val MIST_NEAR = 58f
 
         /** The same input always gives the same picture. */
         fun of(
@@ -132,7 +144,14 @@ class PaintedWorld private constructor(
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting)
             val painter = Painter(palette)
-            val plan = Budget(solids, world.items, seed, limits, cancel)
+            val dry = world.setting != Setting.UNDERWATER && world.ground in DRY
+            val wet = world.setting != Setting.UNDERWATER && world.ground == Ground.WATER
+            val foot = Footprint(if (dry || wet) solids.map { it.mesh } else emptyList())
+            val shadows = if (dry) ContactShadows.of(foot, world.items, world.ground, palette) else null
+            val mist = if (dry) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
+            val extra = (shadows?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } }
+            val kit = (if (dry) limits.land else if (wet) limits.triangles - limits.shore else limits.triangles) - extra
+            val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel)
             val out = Batches()
 
             for (s in solids) {
@@ -159,7 +178,12 @@ class PaintedWorld private constructor(
                 }
                 PaintedMover(kind, b.build()!!, group.map { it.item })
             }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, ridges + out.build(), movers, world.setting)
+            val patches = if (dry) GroundLight(world.ground, palette, seed) else null
+            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + out.build()
+            val room = if (dry) limits.fields else if (wet) limits.triangles - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size } else 0
+            val fields = Meadow(patches ?: GroundLight(world.ground, palette, seed), foot, world.items, painter, seed, cancel).plant(world.ground, minOf(room, if (dry) limits.fields else limits.shore))
+            val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
+            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, patches, petals)
         }
 
         /** One item on its own, standing at x = [x]. */
@@ -169,161 +193,5 @@ class PaintedWorld private constructor(
             Placer(placed, Painter(palette), palette, out).add(WorldKit.build(kind, variant, level))
             return out.build()
         }
-
-        private fun contour(
-            painter: Painter, out: BatchBuffer, positions: FloatArray, normals: FloatArray, indices: IntArray, viewer: FloatArray, width: Float,
-        ) {
-            val c = Contours.of(positions, normals, indices, viewer, width)
-            out.addPlain(c.positions, null, c.indices, painter.line(c.positions, LINE, viewer))
-        }
-
-        /** Warm black, a little lighter than pure ink so that it sits in the picture. */
-        private val LINE = floatArrayOf(0.10f, 0.10f, 0.11f)
-    }
-
-    private class Solid(val mesh: FormMesh, val texture: PaintTexture, val pigment: Pigment, val brush: Brush, val line: Float)
-
-    private class Placed(val item: WorldItem, val variant: Int, val offset: Float) {
-        val distance = hypot(item.x, item.z)
-        /** The closest the viewer can come while walking the ring. */
-        val nearest = abs(distance - RING)
-
-        /** Lines are drawn for a distance between the closest and the farthest view of this item. */
-        val line = sqrt(max(nearest, 2.5f) * (distance + RING)) / max(distance, 1f)
-        var level = when {
-            item.kind == WorldKind.MOUNTAIN -> 0
-            // Water hides fine detail early, which leaves more for the plants beside the viewer.
-            item.kind.marine -> if (nearest < 6.5f) 0 else if (nearest < 11f) 1 else 2
-            nearest < 13f -> 0
-            nearest < 22f -> 1
-            else -> 2
-        }
-    }
-
-    /** Chooses how fine each item is. Distant items lose detail first, and nothing is left out. */
-    private class Budget(solids: List<Solid>, items: List<WorldItem>, seed: Long, limits: PaintLimits, cancel: CancelCheck) {
-        private val meshes = HashMap<Int, ItemMesh>()
-        var ridgeDetail = 1f
-            private set
-        private val bare = HashSet<Solid>()
-        val items: List<Placed>
-
-        init {
-            val dice = Dice(seed * 7 + 3)
-            this.items = items.map { Placed(it, (dice.next() * WorldKit.variants(it.kind)).toInt(), dice.range(0f, 40f)) }
-                // Farthest first, which is also the order in which transparent leaves must be drawn.
-                .sortedByDescending { it.distance }
-            var used = solids.sumOf { it.mesh.triangleCount * if (it.line > 0) 2 else 1 } + this.items.sumOf { mesh(it).triangles }
-            fun over() = used + Ridges.TRIANGLES * ridgeDetail > limits.triangles
-            for (target in 1..WorldKit.COARSEST) for (p in this.items) {
-                if (!over()) break
-                if (p.level >= target) continue
-                cancel.check()
-                used -= mesh(p).triangles
-                p.level = target
-                used += mesh(p).triangles
-            }
-            if (over()) ridgeDetail = 0.5f
-            // Only an oversized sculpture gets here. Details lose their contours first, then the body.
-            for (s in solids.sortedBy { it.texture == PaintTexture.SKIN }) if (over() && s.line > 0) {
-                used -= s.mesh.triangleCount
-                bare.add(s)
-            }
-            // One mesh serves all moving items of a kind, so they take the coarsest level, which keeps the budget.
-            for ((_, group) in this.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }) {
-                val level = group.maxOf { it.level }
-                for (p in group) p.level = level
-            }
-        }
-
-        fun contours(s: Solid) = s !in bare
-
-        fun mesh(p: Placed): ItemMesh = meshes.getOrPut(p.item.kind.ordinal * 100 + p.variant * 10 + p.level) { WorldKit.build(p.item.kind, p.variant, p.level) }
-    }
-
-    /** Batches by texture and layer, in drawing order. */
-    private class Batches {
-        private val all = LinkedHashMap<Triple<PaintTexture, PaintLayer, Boolean>, BatchBuffer>()
-
-        fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false) = all.getOrPut(Triple(texture, layer, clear)) {
-            val sheet = texture == PaintTexture.NEEDLES || texture == PaintTexture.WILLOW || texture == PaintTexture.MIST
-            BatchBuffer(texture, layer, sheet || clear, sheet)
-        }
-
-        /** Solid things first, then leaves and mist from the far layer to the near one. */
-        fun build(): List<PaintedBatch> = all.values
-            .sortedWith(compareBy({ it.transparent }, { if (it.transparent) -it.layer.ordinal else it.layer.ordinal }, { it.texture.ordinal }))
-            .mapNotNull { it.build() }
-    }
-
-    /** Moves one item to its place, paints it and adds it to the batches of its layer. */
-    private class Placer(val p: Placed, val painter: Painter, val palette: MoodPalette, val out: Batches) {
-        private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
-        // Mist wisps are flat, so they face the middle of the ring.
-        private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
-        private val c = cos(yaw)
-        private val s = sin(yaw)
-
-        fun add(mesh: ItemMesh) {
-            for (piece in mesh.pieces) {
-                val m = piece.mesh
-                val positions = place(m.positions)
-                val normals = FloatArray(m.normals.size)
-                for (i in normals.indices step 3) {
-                    normals[i] = m.normals[i] * c + m.normals[i + 2] * s
-                    normals[i + 1] = m.normals[i + 1]
-                    normals[i + 2] = m.normals[i + 2] * c - m.normals[i] * s
-                }
-                // Shifted sideways, so that two copies of one variant are not washed alike.
-                val local = FloatArray(positions.size) { m.positions[it] + if (it % 3 == 1) 0f else p.offset }
-                val paint = painter.paint(positions, normals, piece.pigment, CENTER, local, piece.brush)
-                if (piece.clear) rim(positions, normals, paint)
-                out.of(PaintTexture.GRAIN, layer, piece.clear).addMetric(positions, normals, m.indices, paint)
-                if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer), positions, normals, m.indices, CENTER, piece.line * p.line)
-            }
-            for (sheet in mesh.sheets) {
-                val positions = place(sheet.positions)
-                val mist = sheet.texture == PaintTexture.MIST
-                val fade = Painter.step(12f, 80f, max(p.distance, 1f)) * 0.75f
-                val paper = Painter.rgb(palette.paper)
-                val tone = Painter.rgb(palette.tone)
-                val blank = Painter.rgb(palette.inkPaper)
-                val color = FloatArray(sheet.colors.size)
-                val ink = FloatArray(sheet.colors.size)
-                for (i in color.indices) {
-                    val k = i % 4
-                    if (k == 3) { color[i] = sheet.colors[i]; ink[i] = sheet.colors[i]; continue }
-                    val base = if (mist) Painter.mix(paper[k], 1f, 0.6f) else sheet.colors[i] * tone[k]
-                    color[i] = Painter.linear(Painter.mix(base, paper[k], fade))
-                    ink[i] = Painter.linear(Painter.mix(if (mist) Painter.mix(blank[k], 1f, 0.35f) else Painter.INK[k], blank[k], fade))
-                }
-                out.of(sheet.texture, layer).addPlain(positions, sheet.uvs, sheet.indices, Paint(color, ink))
-            }
-        }
-
-        /** Clear in the middle, a pale line around it and a glint on top, seen from the middle of the ring. */
-        private fun rim(positions: FloatArray, normals: FloatArray, paint: Paint) {
-            for (i in positions.indices step 3) {
-                val dx = -positions[i]; val dy = 1.6f - positions[i + 1]; val dz = -positions[i + 2]
-                val front = abs(normals[i] * dx + normals[i + 1] * dy + normals[i + 2] * dz) / max(length(dx, dy, dz), 1e-6f)
-                val alpha = 0.10f + 0.65f * (1 - front) * (1 - front) + 0.25f * Painter.step(0.7f, 1f, normals[i + 1])
-                paint.color[i / 3 * 4 + 3] = alpha
-                paint.ink[i / 3 * 4 + 3] = alpha
-            }
-        }
-
-        private fun place(v: FloatArray): FloatArray {
-            val out = FloatArray(v.size)
-            val k = p.item.scale
-            for (i in v.indices step 3) {
-                out[i] = (v[i] * c + v[i + 2] * s) * k + p.item.x
-                out[i + 1] = v[i + 1] * k + p.item.y
-                out[i + 2] = (v[i + 2] * c - v[i] * s) * k + p.item.z
-            }
-            return out
-        }
     }
 }
-
-private const val RING = 7f
-private const val NEAR = 17f

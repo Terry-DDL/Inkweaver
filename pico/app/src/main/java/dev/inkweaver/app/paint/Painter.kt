@@ -196,6 +196,30 @@ class Painter(private val palette: MoodPalette) {
         return Paint(color, ink)
     }
 
+    /**
+     * Colours that already hold their light, such as petals and blades of grass: only the tone of the mood and the
+     * [air] in front of each vertex, 0 to 1, are added. [inks] holds how dark each vertex is on paper.
+     */
+    internal fun plain(colors: FloatArray, inks: FloatArray, toned: Boolean = true, air: (Int) -> Float): Paint {
+        val color = FloatArray(inks.size * 4)
+        val ink = FloatArray(inks.size * 4)
+        for (i in inks.indices) {
+            val mist = air(i)
+            for (k in 0..2) {
+                color[i * 4 + k] = linear(mix(colors[i * 3 + k] * if (toned) tone[k] else 1f, paper[k], mist))
+                ink[i * 4 + k] = linear(mix(mix(inkPaper[k] * PAPER, INK[k], inks[i]), inkPaper[k], mist))
+            }
+            color[i * 4 + 3] = 1f
+            ink[i * 4 + 3] = 1f
+        }
+        return Paint(color, ink)
+    }
+
+    /** How much air lies between the [viewer] and a vertex of [positions]. */
+    internal fun air(positions: FloatArray, viewer: FloatArray): (Int) -> Float = { i ->
+        mist(length(viewer[0] - positions[i * 3], viewer[1] - positions[i * 3 + 1], viewer[2] - positions[i * 3 + 2]))
+    }
+
     /** One plain colour, faded with distance. Used for contours. */
     fun line(positions: FloatArray, color: FloatArray, viewer: FloatArray): Paint {
         val count = positions.size / 3
@@ -221,6 +245,8 @@ class Painter(private val palette: MoodPalette) {
         /** Toward the key light: high, from the left, a little in front. */
         internal val LIGHT = floatArrayOf(-0.4151f, 0.7841f, 0.4612f)
         private val DOWN = floatArrayOf(-0.2f, 0.95f, 0.24f)
+        /** The painted ground in ink is this much darker than the paper of the sky. */
+        private const val PAPER = 0.97f
         internal val INK = floatArrayOf(0.085f, 0.075f, 0.07f)
         private val SHADOW = floatArrayOf(0.46f, 0.50f, 0.60f)
         private val LIT = floatArrayOf(1.12f, 1.08f, 0.98f)
