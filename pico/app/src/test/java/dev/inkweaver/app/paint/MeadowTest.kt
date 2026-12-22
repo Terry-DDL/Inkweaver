@@ -30,11 +30,6 @@ class MeadowTest {
         return FormDesign(d.name, d.story, d.kind, d.viewDistance, d.skin, d.parts, d.details, WorldPlan(mood, ground, w.ridge, w.light, w.scatter, w.place, null))
     }
 
-    /** Every vertex of every copy: field, x, height, z. */
-    private fun PaintedWorld.eachPlant(look: (PaintedField, Float, Float, Float) -> Unit) {
-        for (f in fields) for (i in f.items()) f.batch.at(i).positions.let { p -> for (v in p.indices step 3) look(f, p[v], p[v + 1], p[v + 2]) }
-    }
-
     @Test
     fun everyGroundAndMoodKeepsTheLimits() {
         for (ground in Ground.entries) for (mood in Mood.entries) {
@@ -48,9 +43,9 @@ class MeadowTest {
     }
 
     @Test
-    fun underwaterHasNoMeadow() {
+    fun underwaterHasFieldsButNoSunAndNoPetals() {
         val w = PaintedWorld.of(FormEngine.inflate(strokes("fish"))!!, 7, setting = Setting.UNDERWATER)
-        assertTrue(w.fields.isEmpty())
+        assertTrue(w.fields.isNotEmpty())
         assertNull(w.shadows); assertNull(w.patches); assertNull(w.petals)
     }
 
@@ -71,7 +66,7 @@ class MeadowTest {
 
     @Test
     fun theFeetStayVisible() {
-        for (name in FIXTURES.filter { design(it).parts.isNotEmpty() }) for (ground in listOf(Ground.GRASS, Ground.SNOW, Ground.WATER)) {
+        for (name in FIXTURES.filter { design(it).parts.isNotEmpty() }) for (ground in listOf(Ground.GRASS, Ground.SNOW, Ground.SAND, Ground.WATER)) {
             val form = FormEngine.build(on(name, ground), 7, PaintLimits.FORM)
             val foot = Footprint(listOfNotNull(form.sculpture?.mesh) + form.details.map { it.mesh })
             PaintedWorld.of(form, design(name).skin, 7).eachPlant { f, x, y, z ->

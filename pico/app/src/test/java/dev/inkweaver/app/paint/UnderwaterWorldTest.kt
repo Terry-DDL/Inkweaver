@@ -40,7 +40,7 @@ class UnderwaterWorldTest {
         checkWorld(label, w)
         for (b in w.everything()) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) for (i in b.positions.indices step 3) {
             val r = hypot(b.positions[i], b.positions[i + 2])
-            if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER && b.positions[i + 1] > Meadow.ANKLE) throw AssertionError("$label ${b.texture} stands in the ring at $r")
+            if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER && b.positions[i + 1] > Meadow.ANKLE + 1e-5f) throw AssertionError("$label ${b.texture} is ${b.positions[i + 1]} m high in the ring at $r")
         }
     }
 

@@ -36,4 +36,7 @@ class GroundLight internal constructor(ground: Ground, palette: MoodPalette, see
 
     /** The same for the ink version: a pale wash in the shade. */
     fun ink(x: Float, z: Float): Float = Painter.mix(0.94f, 1f, sun(x, z))
+
+    /** The sunny or the shaded one of two plants, with a ragged edge between light and shade. */
+    internal fun <T> pick(pair: Pair<T, T>, x: Float, z: Float, dice: Dice) = if (sun(x, z) + dice.range(-0.18f, 0.18f) > 0.5f) pair.first else pair.second
 }
