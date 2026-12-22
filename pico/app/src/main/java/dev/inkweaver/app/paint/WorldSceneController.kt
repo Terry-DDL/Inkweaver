@@ -45,6 +45,7 @@ class PreparedKitScene(
     val fields: List<PreparedFieldModels>,
     val movers: List<PreparedMoverModels>,
     val shadows: PreparedBatchModels?,
+    val petals: PreparedPetalEmitter?,
     val skinBitmap: Bitmap?,
     val skyBitmaps: WorldTextures.SkyBitmaps?,
     val groundBitmaps: WorldTextures.GroundBitmaps?,
@@ -85,6 +86,7 @@ class WorldSceneController {
     private var reflColorMat: UnlitMaterial? = null
     private var activeReflTris: Int = 0
     private var sculptureSwellRoot: Entity? = null
+    private var activePetalEmitter: PetalEmitter? = null
 
     val isSharedReady: Boolean get() = environment.isReady
     val waterRingOverlayTris: Int get() = environment.waterRingOverlayTris
@@ -184,6 +186,7 @@ class WorldSceneController {
             fields = preparedFields,
             movers = preparedMovers,
             shadows = preparedShadows,
+            petals = world.petals?.let { PetalEmitter.prepare(it) },
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,
             groundBitmaps = groundBmp,
@@ -235,6 +238,9 @@ class WorldSceneController {
         prepared.shadows?.let { shd ->
             PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd", group.rootEntity, resolveTex, resolveSampler)
         }
+        prepared.petals?.let { pet ->
+            PetalEmitter.enqueue(queue, group, pet) { activePetalEmitter = it }
+        }
         if (prepared.reflColorData != null && prepared.reflInkData != null) {
             enqueueReflection(queue, group, swellRoot, prepared.reflInkData, prepared.reflColorData)
         }
@@ -278,6 +284,8 @@ class WorldSceneController {
     }
 
     fun releaseDynamicWorld() {
+        activePetalEmitter?.setEmitting(false)
+        activePetalEmitter = null
         activeGroup?.let { rootEntity.removeChild(it.rootEntity); it.release() }
         activeGroup = null
         activeSkinTex?.close(); activeSkinTex = null
@@ -296,7 +304,10 @@ class WorldSceneController {
             worldVisible = shouldShow
             PaintedBatchRenderer.setTransform(rootEntity, scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f))
         }
-        if (!shouldShow) { lastWorldOpacity = w; lastBloomProgress = p; return }
+        if (!shouldShow) {
+            activePetalEmitter?.setEmitting(false)
+            lastWorldOpacity = w; lastBloomProgress = p; return
+        }
 
         sculptureSwellRoot?.let {
             PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, 1f, swellScaleZ.coerceIn(0.04f, 1f)))
@@ -323,6 +334,7 @@ class WorldSceneController {
         val (drawnTris, drawnCalls) = computeDrawnStats()
         if (drawnTris > activePeakBloomTris) activePeakBloomTris = drawnTris
         if (drawnCalls > activePeakDrawCalls) activePeakDrawCalls = drawnCalls
+        activePetalEmitter?.setEmitting(p >= 0.995f && w >= 0.995f)
         if (p >= 0.995f && w >= 0.995f) { activeSteadyTris = drawnTris; activeDrawCalls = drawnCalls }
     }
 
