@@ -12,11 +12,11 @@ import org.junit.Test
 
 /**
  * Checksums of every array, taken from main at 56bf501, before settings existed. A change that is meant to repaint
- * worlds without a setting must update them.
+ * worlds without a setting must update them. The bird has new plum blossoms since the meadow was added.
  */
 class UnchangedWorldsTest {
     private val before = mapOf(
-        "beast" to "f4c6fb16", "fish" to "db8279c4", "bird" to "247965b1", "lighthouse" to "543b7e7b", "land" to "c96481c8",
+        "beast" to "f4c6fb16", "fish" to "db8279c4", "bird" to "e60d2ba4", "lighthouse" to "543b7e7b", "land" to "c96481c8",
         "drawing-beast" to "35dc0499",
         "body-beast" to "3ce900ec", "body-fish" to "84c2dbe6", "body-bird" to "69fce9d7", "body-lighthouse" to "58884d72",
     )

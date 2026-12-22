@@ -125,6 +125,9 @@ enum class WorldKind(val reach: Float, val core: Float) {
 
     /** A loose column that rises from the seabed. */
     BUBBLES(0.4f, 0.4f),
+
+    /** The old blossom tree. The layout adds one by itself; a design cannot ask for it. */
+    OLD_TREE(4.3f, 2.4f),
     ;
 
     /** Clouds, flyers and swimmers float above the ground items and do not compete with them for floor space. */
@@ -132,7 +135,7 @@ enum class WorldKind(val reach: Float, val core: Float) {
         get() = this == CLOUD || this == CRANE || this == BUTTERFLY || this == SMALL_FISH || this == JELLYFISH || this == BUBBLES
 
     /** Lives only under water. */
-    val marine: Boolean get() = this >= KELP
+    val marine: Boolean get() = this in KELP..BUBBLES
 }
 
 class Scatter(val kind: WorldKind, val count: Int)
@@ -147,4 +150,7 @@ class WorldPlan(
     val place: List<Placement>,
     /** Null when the design named none, which leaves the world exactly as it was asked for. */
     val setting: Setting? = null,
-)
+) {
+    /** Ground where an old tree can stand, with grass or snow around it. */
+    internal val hasMeadow: Boolean get() = setting != Setting.UNDERWATER && (ground == Ground.GRASS || ground == Ground.SNOW)
+}

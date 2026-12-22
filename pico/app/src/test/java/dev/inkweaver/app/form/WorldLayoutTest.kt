@@ -28,7 +28,7 @@ class WorldLayoutTest {
                 val built = FormEngine.build(d, seed, FormLimits(sculptureTriangles = 4000))
                 check("$name $seed", built.world, built.details.map { it.mesh } + listOfNotNull(built.sculpture?.mesh))
                 val asked = d.world.place.size + d.world.scatter.sumOf { it.count }
-                assertEquals("$name $seed", asked, built.world.items.size + built.world.dropped)
+                assertEquals("$name $seed", asked, built.world.items.count { it.kind != WorldKind.OLD_TREE } + built.world.dropped)
                 assertTrue("$name $seed dropped ${built.world.dropped} of $asked", built.world.dropped <= asked / 10)
             }
         }
@@ -95,5 +95,42 @@ class WorldLayoutTest {
             check("size $size", w)
             assertTrue(w.items.all { hypot(it.x, it.z) > w.sculptureReach })
         }
+    }
+
+    @Test
+    fun placedMountainsKeepTheirFootOutOfTheRingAndTheSubject() {
+        val random = java.util.Random(3)
+        repeat(60) { n ->
+            val x = random.nextFloat() * 40 - 20; val z = random.nextFloat() * 40 - 20; val s = 0.5f + random.nextFloat() * 11
+            val d = parsed("""{"parts":[{"k":"ball","m":1,"b":0.1,"c":[0,1,0],"s":[1,1,1]}],"world":{"ground":"grass","place":[{"k":"mountain","x":$x,"z":$z,"s":$s}]}}""")
+            for (i in FormEngine.build(d, n.toLong(), FormLimits(sculptureTriangles = 4000)).world.items) if (i.kind == WorldKind.MOUNTAIN) {
+                assertTrue("asked for $x $z $s, got $i", hypot(i.x, i.z) - i.reach >= WorldLayout.RING_OUTER - 1e-3f)
+            }
+        }
+        // One that stands clear stays where it was asked for.
+        val far = parsed("""{"world":{"ground":"grass","place":[{"k":"mountain","x":20,"z":-40,"s":4}]}}""")
+        val kept = FormEngine.build(far, 1).world.items.first { it.kind == WorldKind.MOUNTAIN }
+        assertEquals(20f, kept.x, 0f); assertEquals(-40f, kept.z, 0f)
+    }
+
+    @Test
+    fun oneOldTreeStandsBesideTheFirstViewOnGrassAndSnowOnly() {
+        for (ground in Ground.entries) for (seed in 0L..6L) {
+            val d = parsed("""{"world":{"ground":"${ground.name.lowercase()}","scatter":[{"k":"pine","n":12},{"k":"rock","n":12}],"place":[{"k":"pavilion","x":-9,"z":-8}]}}""")
+            val trees = FormEngine.build(d, seed).world.items.filter { it.kind == WorldKind.OLD_TREE }
+            assertEquals("$ground $seed", if (ground == Ground.GRASS || ground == Ground.SNOW) 1 else 0, trees.size)
+            for (t in trees) {
+                assertTrue("the crown stays outside the ring", hypot(t.x, t.z) - t.reach >= WorldLayout.RING_OUTER)
+                // More than 25 degrees off the first line of sight, so it frames the subject.
+                assertTrue("$t", kotlin.math.abs(kotlin.math.atan2(t.x, 7f - t.z)) > 0.43f)
+            }
+        }
+    }
+
+    @Test
+    fun aDesignCannotAskForTheOldTree() {
+        val d = parsed("""{"world":{"ground":"sand","scatter":[{"k":"old_tree","n":5},{"k":"pine","n":3}],"place":[{"k":"old_tree","x":12,"z":-9}]}}""")
+        assertEquals(listOf(WorldKind.PINE), d.world.scatter.map { it.kind })
+        assertTrue(d.world.place.isEmpty())
     }
 }

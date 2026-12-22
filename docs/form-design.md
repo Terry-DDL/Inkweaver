@@ -58,6 +58,12 @@ The viewer walks between 5.5 and 8.5 m from the centre. The layout moves placed 
 clear that ring, the sculpture and each other, and drops an item when no place is free. World meshes must
 stay within `WorldKind.reach` times the item scale, or the ring is not really clear.
 
+A placed `mountain` moves outward until its whole foot is clear of the ring and the subject, however small it is.
+
+On `grass` and `snow`, except under water, the layout adds one `OLD_TREE` by itself: beside the subject as seen from
+the first viewpoint, leaning toward it, with its crown outside the ring. It comes after the placed items and before the
+scattered ones, so it never moves a placed item, and it prefers a spot that hides none. A design cannot ask for it.
+
 **Setting.** `Settings.enforce` runs right after parsing and makes the world fit the subject, whatever else the
 reply says. A missing or unknown setting changes nothing.
 

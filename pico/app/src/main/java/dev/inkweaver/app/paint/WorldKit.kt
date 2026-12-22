@@ -22,6 +22,7 @@ internal object WorldKit {
         require(variant in 0 until variants(kind) && level in 0..COARSEST)
         val b = ItemBuilder(level)
         when (kind) {
+            WorldKind.OLD_TREE -> OldTree.build(b)
             WorldKind.PINE -> Trees.pine(b, variant)
             WorldKind.PLUM -> Trees.plum(b, variant)
             WorldKind.WILLOW -> Trees.willow(b, variant)

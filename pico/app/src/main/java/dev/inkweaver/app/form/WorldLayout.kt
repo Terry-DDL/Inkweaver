@@ -41,6 +41,11 @@ class WorldLayout private constructor(
         private const val GROVES = 9
         private const val INNER = 5
 
+        /** Degrees from the first line of sight, left first because the sun stands on the right. */
+        private val TREE_ANGLES = intArrayOf(-33, -36, -39, -43, -47, -30, 40, 44, 48, 36, -54, 54, -62, 62, -75, 75, -95, 95)
+        private const val TREE_SCALE = 1.3f
+        private const val TREE_HALF_ANGLE = 0.24f
+
         /**
          * The same input always gives the same layout. Pass the built sculpture and details as [meshes]:
          * blending and coarse grids push them past the outline of the design, which is all that is known without them.
@@ -61,8 +66,10 @@ class WorldLayout private constructor(
                 cancel.check()
                 b.place(p)
             }
+            if (world.hasMeadow) b.oldTree()
             var nth = 0
             for (s in world.scatter) {
+                if (s.kind == WorldKind.OLD_TREE) continue
                 if (s.kind.marine || (world.setting == Setting.UNDERWATER && s.kind == WorldKind.ROCK)) {
                     b.reef(s.kind, s.count, cancel)
                     continue
@@ -84,16 +91,42 @@ class WorldLayout private constructor(
             if (p.kind == WorldKind.CRANE || p.kind == WorldKind.BUTTERFLY) return flyer(p.kind)
             val item = item(p.kind, p.x, p.z, p.scale)
             // Move the item by as little as possible, trying outward from the centre first.
+            // A mountain also keeps out of the space inside the ring, however small it is, so its foot never touches the subject.
+            val clear = if (p.kind == WorldKind.MOUNTAIN) max(RING_OUTER, shadow.reach) else 0f
             val outward = if (hypot(p.x, p.z) > 1e-3f) atan2(p.z, p.x) else (-PI / 2).toFloat()
             for (n in 0..140) {
                 val distance = n * 0.5f
                 for (turn in 0 until if (n == 0) 1 else 16) {
                     val a = outward + (PI / 8).toFloat() * (if (turn % 2 == 0) -(turn / 2) else turn / 2 + 1)
                     val moved = item.copy(x = p.x + cos(a) * distance, z = p.z + sin(a) * distance)
-                    if (hypot(moved.x, moved.z) < 100f && fits(moved)) return add(headed(moved))
+                    if (hypot(moved.x, moved.z).let { it < 100f && it - moved.reach >= clear } && fits(moved)) return add(headed(moved))
                 }
             }
             dropped++
+        }
+
+        /**
+         * One old tree beside the subject as seen from the first viewpoint, leaning toward it. It comes after the placed
+         * items, so it never moves them, and it prefers a spot that hides none of them.
+         */
+        fun oldTree() {
+            val kind = WorldKind.OLD_TREE
+            val r = RING_OUTER + kind.reach * TREE_SCALE + 0.05f
+            fun at(degrees: Int): WorldItem {
+                // Where the line of sight leaves the circle of radius r.
+                val a = degrees * PI.toFloat() / 180
+                val along = VIEWER_Z * cos(a) + sqrt(r * r - VIEWER_Z * VIEWER_Z * sin(a) * sin(a))
+                val x = sin(a) * along; val z = VIEWER_Z - cos(a) * along
+                // The crown points across the view and a little toward the viewer.
+                val side = if (degrees < 0) 1f else -1f
+                return WorldItem(kind, x, 0f, z, atan2(-(z * -0.35f / r + 0.25f), side), TREE_SCALE)
+            }
+            fun hides(tree: WorldItem) = items.any {
+                val a = atan2(it.x, VIEWER_Z - it.z); val b = atan2(tree.x, VIEWER_Z - tree.z)
+                hypot(it.x, VIEWER_Z - it.z) > hypot(tree.x, VIEWER_Z - tree.z) && kotlin.math.abs(a - b) < TREE_HALF_ANGLE
+            }
+            val free = TREE_ANGLES.map(::at).filter(::fits)
+            (free.find { !hides(it) } ?: free.firstOrNull())?.let(::add)
         }
 
         /** A single fish follows the circle that the schools use. */
