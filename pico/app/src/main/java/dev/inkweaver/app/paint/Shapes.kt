@@ -10,8 +10,8 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** One solid part of an item. [line] scales its ink contour, and 0 leaves the contour out. */
-internal class Piece(val mesh: FormMesh, val pigment: Pigment, val brush: Brush, val line: Float) {
+/** One solid part of an item. [line] scales its ink contour, and 0 leaves the contour out. A [clear] part shows mostly its rim. */
+internal class Piece(val mesh: FormMesh, val pigment: Pigment, val brush: Brush, val line: Float, val clear: Boolean = false) {
     val triangles get() = mesh.triangleCount * if (line > 0) 2 else 1
 }
 
@@ -25,7 +25,7 @@ internal class ItemMesh(val pieces: List<Piece>, val sheets: List<Sheets>) {
 
 /** Collects the parts of one item. [level] 0 is the finest, 3 the coarsest. */
 internal class ItemBuilder(val level: Int) {
-    private class Part(val buffer: MeshBuffer, val pigment: Pigment?, val brush: Brush, val line: Float)
+    private class Part(val buffer: MeshBuffer, val pigment: Pigment?, val brush: Brush, val line: Float, val clear: Boolean = false)
     private class SheetPart(val texture: PaintTexture) {
         val buffer = MeshBuffer()
         val uvs = ArrayList<Float>()
@@ -41,6 +41,11 @@ internal class ItemBuilder(val level: Int) {
     fun solid(pigment: Pigment? = null, dark: Float = 0f, shade: Float = 1f, line: Float = 1f, fill: MeshBuffer.() -> Unit) {
         val width = if (level == 3) 0f else line
         parts.add(Part(MeshBuffer().apply(fill), pigment, Brush(dark, shade, 1f), width))
+    }
+
+    /** Something seen through, such as a bubble. */
+    fun clear(fill: MeshBuffer.() -> Unit) {
+        parts.add(Part(MeshBuffer().apply(fill), null, Brush(shade = 0.4f, scenery = 1f), 0f, clear = true))
     }
 
     /** A ribbon of quads through [path] (x, y, z triples, bottom first), [width] wide along ([sx], 0, [sz]). */
@@ -77,7 +82,7 @@ internal class ItemBuilder(val level: Int) {
         return ItemMesh(
             solids.map { (p, mesh, points) ->
                 fit(points)
-                Piece(mesh, p.pigment ?: Pigment.Each(mesh.colors), p.brush, p.line)
+                Piece(mesh, p.pigment ?: Pigment.Each(mesh.colors), p.brush, p.line, p.clear)
             },
             soft.map { (s, mesh) ->
                 fit(mesh.positions)

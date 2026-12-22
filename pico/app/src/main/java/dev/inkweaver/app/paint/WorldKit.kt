@@ -8,12 +8,14 @@ internal object WorldKit {
 
     fun variants(kind: WorldKind) = when (kind) {
         WorldKind.PINE, WorldKind.PLUM, WorldKind.WILLOW, WorldKind.BAMBOO, WorldKind.ROCK, WorldKind.REED,
-        WorldKind.LOTUS, WorldKind.MOUNTAIN, WorldKind.CLOUD -> 3
+        WorldKind.LOTUS, WorldKind.MOUNTAIN, WorldKind.CLOUD,
+        WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL, WorldKind.BUBBLES -> 3
         else -> 1
     }
 
     /** These move once the scene runs, so they are not merged into the still picture. */
-    fun moves(kind: WorldKind) = kind == WorldKind.CRANE || kind == WorldKind.BUTTERFLY || kind == WorldKind.LANTERN
+    fun moves(kind: WorldKind) = kind == WorldKind.CRANE || kind == WorldKind.BUTTERFLY || kind == WorldKind.LANTERN ||
+        kind == WorldKind.SMALL_FISH || kind == WorldKind.JELLYFISH
 
     /** @param level 0 is the finest and [COARSEST] the cheapest. The outline stays the same shape. */
     fun build(kind: WorldKind, variant: Int, level: Int): ItemMesh {
@@ -37,6 +39,15 @@ internal object WorldKit {
             WorldKind.LANTERN -> Buildings.lantern(b)
             WorldKind.CRANE -> Creatures.crane(b)
             WorldKind.BUTTERFLY -> Creatures.butterfly(b)
+            WorldKind.KELP -> Underwater.kelp(b, variant)
+            WorldKind.SEA_GRASS -> Underwater.seaGrass(b, variant)
+            WorldKind.CORAL -> Underwater.coral(b, variant)
+            WorldKind.SEA_FAN -> Underwater.seaFan(b, variant)
+            WorldKind.PLATE_CORAL -> Underwater.plateCoral(b, variant)
+            WorldKind.STARFISH -> Underwater.starfish(b)
+            WorldKind.SMALL_FISH -> Underwater.smallFish(b)
+            WorldKind.JELLYFISH -> Underwater.jellyfish(b)
+            WorldKind.BUBBLES -> Underwater.bubbles(b, variant)
         }
         return b.build(kind.reach)
     }

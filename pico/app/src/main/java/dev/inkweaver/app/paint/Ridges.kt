@@ -70,6 +70,14 @@ object Ridges {
         val tone = Painter.rgb(palette.tone)
         val full = range.height * look.height
 
+        // Under water the ranges are dim rocks, each paler than the one before it, without gold or bright crests.
+        val sea = palette.water != null
+        val strength = range.strength * if (sea) 0.6f else 1f
+        val foot = if (sea) floatArrayOf(0.24f, 0.46f, 0.46f) else OCHRE
+        val middle = if (sea) floatArrayOf(0.15f, 0.40f, 0.43f) else MALACHITE
+        val peak = if (sea) floatArrayOf(0.09f, 0.29f, 0.44f) else AZURITE
+        val sparkle = if (sea) 0.4f else 1f
+
         val count = max(5, (range.count * look.crowd).toInt())
         val strokes = (range.strokes * detail).toInt()
         val rows = if (detail > 0.7f) ROWS else ROWS_COARSE
@@ -211,14 +219,14 @@ object Ridges {
             val blue = Painter.step(0.42f, 0.86f, rise + n2 * 0.75f) * (1 - look.ochre * 0.35f)
             val light = fold(m, u, y) + (Noise.cloud(u * 4, high * 3, m.seed + 0.5f) - 0.5f) * 0.6f
             for (k in 0..2) {
-                var c = Painter.mix(Painter.mix(OCHRE[k], MALACHITE[k], green), AZURITE[k], blue)
+                var c = Painter.mix(Painter.mix(foot[k], middle[k], green), peak[k], blue)
                 c *= Painter.mix(1f, floatArrayOf(0.62f, 0.68f, 0.78f)[k], Painter.step(0.05f, -0.75f, light))
-                c = Painter.mix(c, min(1f, c * 1.25f + 0.10f), Painter.step(0.1f, 0.9f, light) * 0.65f)
-                hue[k] = Painter.mix(paper[k], c * tone[k], range.strength)
-                hue[k] = Painter.mix(hue[k], LINE[k], ink * range.strength)
+                c = Painter.mix(c, min(1f, c * 1.25f + 0.10f), Painter.step(0.1f, 0.9f, light) * 0.65f * sparkle)
+                hue[k] = Painter.mix(paper[k], c * tone[k], strength)
+                hue[k] = Painter.mix(hue[k], LINE[k], ink * strength * sparkle)
             }
             val shade = 0.30f + 0.34f * blue + 0.22f * Painter.step(0.1f, -0.7f, light)
-            return add(m, radius, u, y, hue, Painter.mix(shade, 0.95f, ink) * range.strength, mist(m, u, y))
+            return add(m, radius, u, y, hue, Painter.mix(shade, 0.95f, ink * sparkle) * strength, mist(m, u, y))
         }
 
         /** Clear above, gone at the foot, with an uneven edge. */
@@ -255,12 +263,12 @@ object Ridges {
                 val body = STROKE[i]
                 val alpha = mist(m, u, y) * weight * (1 - t * t)
                 if (i == 0) {
-                    left = add(m, radius, u, y, tint(y / m.height), 0.8f * range.strength, alpha)
+                    left = add(m, radius, u, y, tint(y / m.height), 0.8f * strength, alpha)
                     right = left
                 } else {
                     val w = wide * body / m.half
-                    val a = add(m, radius, u - w, y, tint(y / m.height), 0.8f * range.strength, alpha)
-                    val b = add(m, radius, u + w, y, tint(y / m.height), 0.8f * range.strength, alpha)
+                    val a = add(m, radius, u - w, y, tint(y / m.height), 0.8f * strength, alpha)
+                    val b = add(m, radius, u + w, y, tint(y / m.height), 0.8f * strength, alpha)
                     out.triangle(left, a, b)
                     if (i > 1) out.triangle(left, b, right)
                     left = a; right = b
@@ -273,7 +281,7 @@ object Ridges {
         }
 
         fun tint(high: Float) = FloatArray(3) {
-            Painter.mix(paper[it], Painter.mix(MALACHITE[it] * 0.5f, LINE[it], Painter.step(0.2f, 0.6f, high)) * tone[it], range.strength)
+            Painter.mix(paper[it], Painter.mix(MALACHITE[it] * 0.5f, LINE[it], Painter.step(0.2f, 0.6f, high)) * tone[it], strength)
         }
 
         fun wrap(a: Float): Float {
