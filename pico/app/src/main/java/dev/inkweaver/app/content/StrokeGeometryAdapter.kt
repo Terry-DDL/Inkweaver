@@ -9,78 +9,12 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Pure-Kotlin 3D vector used by the adapter and mesh builders so they stay JVM-testable. */
+/** Pure-Kotlin 3D vector used by the transform and interaction helpers so they stay JVM-testable. */
 data class Vec3(
     val x: Float,
     val y: Float,
     val z: Float,
 )
-
-/**
- * Single immutable result tying one [PaperStrokeSnapshot] revision to its single
- * [StrokeGeometry.shape] output. Shared across 3D ink, depth veil, live ridge preview,
- * and entered hero mountain snapshot so no consumer recomputes geometry independently.
- */
-data class StrokeFrameSnapshot(
-    val revision: Int,
-    val paperSnapshot: PaperStrokeSnapshot,
-    val frame: StrokeFrame,
-)
-
-/**
- * Immutable snapshot captured at the moment the viewer enters the landscape.
- * Survives subsequent edits or reset on the paper sheet.
- */
-data class EntrySnapshot(
-    val sourceRevision: Int,
-    val frameSnapshot: StrokeFrameSnapshot,
-)
-
-/**
- * Explicit Float-to-Double adapter between [WhaleStrokeState] and pure [StrokeGeometry].
- *
- * Boundary note: Kotlin `0.4f.toDouble()` evaluates to `0.4000000059604645`, which exceeds
- * the strict Double upper bound [StrokeGeometry.MAX_DEPTH] (`0.4`). Only the exact accepted
- * Float maximum [WhaleStrokeState.MAX_DEPTH_METERS] (`0.4f`) maps to [StrokeGeometry.MAX_DEPTH];
- * arbitrary invalid values are passed straight through so geometry validation stays strict.
- */
-object StrokeGeometryAdapter {
-
-    /**
-     * Converts a single Float pull depth in metres to the Double contract value without
-     * relaxing validation or clamping arbitrary out-of-range inputs.
-     */
-    fun adaptDepthMeters(depthMeters: Float): Double {
-        if (!depthMeters.isFinite()) return depthMeters.toDouble()
-        if (depthMeters == WhaleStrokeState.MAX_DEPTH_METERS) return StrokeGeometry.MAX_DEPTH
-        if (depthMeters == 0.0f) return 0.0
-        return depthMeters.toDouble()
-    }
-
-    /**
-     * Runs [StrokeGeometry.shape] exactly once on an immutable snapshot, preserving input order.
-     */
-    fun solve(
-        snapshot: PaperStrokeSnapshot,
-        revision: Int,
-    ): StrokeFrameSnapshot {
-        val geomPoints = snapshot.sourcePoints.map { pt ->
-            GeomPaperPoint(pt.x.toDouble(), pt.y.toDouble())
-        }
-        val geomDepths = snapshot.depthsMeters.map(::adaptDepthMeters)
-        val frame = StrokeGeometry.shape(geomPoints, geomDepths)
-        return StrokeFrameSnapshot(
-            revision = revision,
-            paperSnapshot = snapshot,
-            frame = frame,
-        )
-    }
-
-    fun captureEntry(frameSnapshot: StrokeFrameSnapshot): EntrySnapshot = EntrySnapshot(
-        sourceRevision = frameSnapshot.revision,
-        frameSnapshot = frameSnapshot,
-    )
-}
 
 /**
  * Single coordinate boundary mapping Inkweaver's mathematical contract space into

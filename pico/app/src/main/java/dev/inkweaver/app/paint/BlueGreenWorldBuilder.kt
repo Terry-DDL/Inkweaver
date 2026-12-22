@@ -1,4 +1,4 @@
-package dev.inkweaver.app.lookgate
+package dev.inkweaver.app.paint
 
 import kotlin.math.PI
 import kotlin.math.abs
@@ -71,8 +71,9 @@ object BlueGreenWorldBuilder {
     val RIDGE_MAX_H = floatArrayOf(0.92f, 0.94f, 0.96f)
     val RIDGE_FREQ = floatArrayOf(1.15f, 0.95f, 0.80f)
 
-    private val VIEWER_POS = QilinSculptureBuilder.VIEWER_POS
-    private val QILIN_CENTER = QilinSculptureBuilder.WORLD_POS
+    val VIEWER_POS = V3(0f, 1.62f, 0f)
+    val SCULPTURE_WORLD_POS = V3(0f, 0f, -7f)
+    private val QILIN_CENTER = SCULPTURE_WORLD_POS
 
     fun build(): BlueGreenWorldData {
         val skyDome = buildSkyDome(radius = SKY_RADIUS, segU = 48, segV = 32)
@@ -95,8 +96,10 @@ object BlueGreenWorldBuilder {
         val waterDisc = buildWaterRing(innerR = 0f, outerR = WATER_RADIUS, segU = 64, segR = 10, y = -0.022f, uvRadius = WATER_RADIUS)
         val waterNearDisc = buildWaterRing(innerR = 0f, outerR = WATER_NEAR_RADIUS, segU = 64, segR = 8, y = -0.011f, uvRadius = WATER_NEAR_RADIUS)
         val waterBloomRings = listOf(
-            buildWaterRing(innerR = 0f, outerR = 11.0f, segU = 64, segR = 4, y = -0.016f, uvRadius = WATER_RADIUS),
-            buildWaterRing(innerR = 11.0f, outerR = 28.0f, segU = 64, segR = 5, y = -0.016f, uvRadius = WATER_RADIUS),
+            buildWaterRing(innerR = 0f, outerR = 3.5f, segU = 64, segR = 3, y = -0.016f, uvRadius = WATER_RADIUS),
+            buildWaterRing(innerR = 3.5f, outerR = 7.5f, segU = 64, segR = 3, y = -0.016f, uvRadius = WATER_RADIUS),
+            buildWaterRing(innerR = 7.5f, outerR = 14.0f, segU = 64, segR = 4, y = -0.016f, uvRadius = WATER_RADIUS),
+            buildWaterRing(innerR = 14.0f, outerR = 28.0f, segU = 64, segR = 4, y = -0.016f, uvRadius = WATER_RADIUS),
             buildWaterRing(innerR = 28.0f, outerR = WATER_RADIUS, segU = 64, segR = 6, y = -0.016f, uvRadius = WATER_RADIUS),
         )
 

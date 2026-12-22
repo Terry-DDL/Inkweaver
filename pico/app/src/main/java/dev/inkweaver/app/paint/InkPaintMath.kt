@@ -1,4 +1,4 @@
-package dev.inkweaver.app.lookgate
+package dev.inkweaver.app.paint
 
 import kotlin.math.abs
 import kotlin.math.floor

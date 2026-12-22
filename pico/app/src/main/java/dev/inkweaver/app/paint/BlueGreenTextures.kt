@@ -1,4 +1,4 @@
-package dev.inkweaver.app.lookgate
+package dev.inkweaver.app.paint
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -282,10 +282,10 @@ internal class BlueGreenTextureSet(
                 val phi = (1f - tv) * PI.toFloat()
                 val dy = cos(phi)
                 val sp = sin(phi)
-                val gC = InkPaintMath.smoothstep(0.02f, 0.78f, dy) * 0.80f
-                val gM = InkPaintMath.smoothstep(0.04f, 0.82f, dy) * 0.90f
-                val cloudElevC = InkPaintMath.smoothstep(-0.02f, 0.22f, dy) * 0.62f
-                val cloudElevM = InkPaintMath.smoothstep(-0.04f, 0.35f, dy) * 0.65f
+                val gC = InkPaintMath.smoothstep(0.02f, 0.78f, dy) * 0.74f
+                val gM = InkPaintMath.smoothstep(0.04f, 0.82f, dy) * 0.86f
+                val cloudElevC = InkPaintMath.smoothstep(0.01f, 0.16f, dy) * (1f - InkPaintMath.smoothstep(0.45f, 0.88f, dy))
+                val cloudElevM = InkPaintMath.smoothstep(-0.02f, 0.25f, dy) * 0.62f
                 val rowOff = y * w
                 val xuanRow = if (hasXuan) ((y * 2) % xuanH) * xuanW else 0
 
@@ -293,16 +293,18 @@ internal class BlueGreenTextureSet(
                     val dx = sp * cosT[x]
                     val dz = sp * sinT[x]
 
-                    // Soft periodic sky clouds
-                    val cc = InkPaintMath.fb2(dx * 3.0f + dz * 1.7f + 10f, dy * 8.0f + 5f, 3, 17)
-                    val cmC = InkPaintMath.smoothstep(0.46f, 0.75f, cc) * cloudElevC
+                    // Soft brushed horizontal cloud washes over fine woven silk
+                    val warp = InkPaintMath.fb2(dx * 2.2f + dz * 1.4f + 3f, dy * 6.5f + 2f, 2, 11) * 0.18f
+                    val cc = InkPaintMath.fb2(dx * 1.65f + dz * 1.15f + 10f + warp, dy * 13.5f + 5f, 3, 17)
+                    val streak = InkPaintMath.fb2(dx * 3.8f - dz * 2.6f + 7f, dy * 22.0f + 1f, 2, 31)
+                    val cmC = InkPaintMath.smoothstep(0.44f, 0.78f, cc * 0.72f + streak * 0.28f) * cloudElevC * 0.68f
                     val cmM = InkPaintMath.smoothstep(0.48f, 0.78f, cc) * cloudElevM
 
                     var cr = (cPapR * 1.02f).coerceAtMost(1f); var cg = (cPapG * 1.02f).coerceAtMost(1f); var cb = (cPapB * 1.02f).coerceAtMost(1f)
                     cr += (cTopR - cr) * gC; cg += (cTopG - cg) * gC; cb += (cTopB - cb) * gC
-                    cr += ((cPapR * 0.4f + 0.6f) - cr) * cmC
-                    cg += ((cPapG * 0.4f + 0.588f) - cg) * cmC
-                    cb += ((cPapB * 0.4f + 0.558f) - cb) * cmC
+                    cr += (0.985f - cr) * cmC
+                    cg += (0.962f - cg) * cmC
+                    cb += (0.915f - cb) * cmC
 
                     var mr = (mPapR * 1.03f).coerceAtMost(1f); var mg = (mPapG * 1.03f).coerceAtMost(1f); var mb = (mPapB * 1.03f).coerceAtMost(1f)
                     mr += (mTopR - mr) * gM; mg += (mTopG - mg) * gM; mb += (mTopB - mb) * gM
@@ -435,21 +437,24 @@ internal class BlueGreenTextureSet(
                     val b = InkPaintMath.fb2(dx * 0.18f, dz * 0.52f, 3, 11)
                     val line = InkPaintMath.smoothstep(0.58f, 0.78f, InkPaintMath.fb2(dx * 0.30f, dz * 2.4f, 2, 23)) *
                         InkPaintMath.smoothstep(3.5f, 11.0f, r)
+                    // Delicate horizontal pale brush-stroke highlights across mid-water
+                    val brushStroke = InkPaintMath.smoothstep(0.68f, 0.88f, InkPaintMath.fb2(dx * 0.24f + 4.2f, dz * 2.85f - 1.3f, 2, 53)) *
+                        InkPaintMath.smoothstep(3.0f, 9.0f, r) * (1f - InkPaintMath.smoothstep(24f, 52f, r))
                     val spark = InkPaintMath.smoothstep(0.76f, 0.94f, InkPaintMath.n2(dx * 1.4f, dz * 4.2f, 71)) *
                         InkPaintMath.smoothstep(18f, 44f, r) * (1f - InkPaintMath.smoothstep(54f, 68f, r))
                     val distFade = InkPaintMath.smoothstep(18f, 64f, r)
-                    val ton = (InkPaintMath.smoothstep(0.42f, 0.82f, b) * 0.24f + line * 0.16f) * (1f - distFade)
+                    val ton = (InkPaintMath.smoothstep(0.42f, 0.82f, b) * 0.24f + line * 0.14f) * (1f - distFade)
 
                     val pf = InkPaintMath.smoothstep(6f, 54f, r) * 0.86f
                     val shimmer = line * (1f - InkPaintMath.smoothstep(22f, 60f, r))
-                    var cr = 0.33f + (cPapR - 0.33f) * pf + 0.14f * shimmer + 0.34f * spark
-                    var cg = 0.60f + (cPapG - 0.60f) * pf + 0.15f * shimmer + 0.32f * spark
-                    var cb = 0.57f + (cPapB - 0.57f) * pf + 0.12f * shimmer + 0.26f * spark
-                    val ct = (ton * 0.52f).coerceIn(0f, 0.72f)
+                    var cr = 0.33f + (cPapR - 0.33f) * pf + 0.14f * shimmer + 0.26f * brushStroke + 0.34f * spark
+                    var cg = 0.60f + (cPapG - 0.60f) * pf + 0.15f * shimmer + 0.25f * brushStroke + 0.32f * spark
+                    var cb = 0.57f + (cPapB - 0.57f) * pf + 0.12f * shimmer + 0.21f * brushStroke + 0.26f * spark
+                    val ct = (ton * 0.48f).coerceIn(0f, 0.68f)
                     cr += (0.06f - cr) * ct; cg += (0.28f - cg) * ct; cb += (0.36f - cb) * ct
                     pxC[rowOff + x] = packArgb(cr, cg, cb, edgeAlpha)
 
-                    val mt = (ton * 0.64f).coerceIn(0f, 0.78f)
+                    val mt = (ton * 0.62f).coerceIn(0f, 0.76f)
                     val mr = mPapR * 0.97f + (0.085f - mPapR * 0.97f) * mt
                     val mg = mPapG * 0.97f + (0.075f - mPapG * 0.97f) * mt
                     val mb = mPapB * 0.97f + (0.070f - mPapB * 0.97f) * mt
@@ -462,7 +467,7 @@ internal class BlueGreenTextureSet(
 
         /**
          * High-resolution near ripple texture (`1024x1024`, mapped to `r = 12 m`) with thin,
-         * crisp dark teal-ink concentric circles radiating from the Qilin's hooves.
+         * faint dark teal-ink concentric circles that fade smoothly outward from the sculpture.
          */
         private fun buildNearWaterRippleBitmaps(w: Int, h: Int): Pair<Bitmap, Bitmap> {
             val pxC = IntArray(w * h)
@@ -477,17 +482,17 @@ internal class BlueGreenTextureSet(
                     val dx = (tu - 0.5f) * 2f * maxR
                     val r = hypot(dx, dz)
                     if (r >= maxR) continue
-                    val rimFade = 1f - InkPaintMath.smoothstep(maxR * 0.68f, maxR * 0.98f, r)
-                    // Thin sharp concentric dark-ink ripple lines (matching ref-beast-front.jpg)
+                    val rimFade = 1f - InkPaintMath.smoothstep(maxR * 0.52f, maxR * 0.95f, r)
+                    // Thinner, fainter concentric lines that fade gently outward
                     val wave = 0.5f + 0.5f * sin(r * 4.8f - 0.6f)
-                    val thin = wave.toDouble().pow(32.0).toFloat() * exp(-r * 0.16f).toFloat()
-                    // Second delicate inner ripple ring right around the hooves
-                    val hoofRing = exp(-((r - 0.95f) * (r - 0.95f)) / 0.008f).toFloat() * 0.58f
-                    val shadow = exp(-(dx * dx * 0.42f + dz * dz * 1.15f)).toFloat() * 0.24f
-                    val inkStrength = (thin * 0.72f + hoofRing + shadow).coerceIn(0f, 0.86f) * rimFade
+                    val thin = wave.toDouble().pow(56.0).toFloat() * exp(-r * 0.24f).toFloat()
+                    // Delicate inner ripple ring right around the feet
+                    val hoofRing = exp(-((r - 0.95f) * (r - 0.95f)) / 0.0045f).toFloat() * 0.34f
+                    val shadow = exp(-(dx * dx * 0.42f + dz * dz * 1.15f)).toFloat() * 0.16f
+                    val inkStrength = (thin * 0.38f + hoofRing + shadow).coerceIn(0f, 0.52f) * rimFade
                     if (inkStrength <= 0.004f) continue
-                    pxC[rowOff + x] = packArgb(0.06f, 0.25f, 0.32f, inkStrength)
-                    pxM[rowOff + x] = packArgb(0.09f, 0.08f, 0.075f, inkStrength)
+                    pxC[rowOff + x] = packArgb(0.08f, 0.30f, 0.36f, inkStrength)
+                    pxM[rowOff + x] = packArgb(0.11f, 0.10f, 0.095f, inkStrength)
                 }
             }
             return Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888) to
