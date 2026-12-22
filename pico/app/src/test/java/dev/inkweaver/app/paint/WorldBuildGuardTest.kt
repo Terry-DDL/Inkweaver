@@ -31,25 +31,13 @@ class WorldBuildGuardTest {
         assertFalse(logs[0].contains("secret"))
     }
 
-    @Test(expected = CancellationException::class)
-    fun rethrowsCancellationExceptionWithoutLoggingOrFailure() {
-        val logs = ArrayList<String>()
-        var failures = 0
-        try {
-            runWorldBuildSafely<Unit>("drawing", { logs += it }, { failures++ }) {
-                throw CancellationException("cancelled")
-            }
-        } finally {
-            assertTrue(logs.isEmpty())
-            assertEquals(0, failures)
-        }
-    }
-
     @Test
-    fun queueFailureStopsRemainingTasksAndCallsOnFailureOnce() {
+    fun enterFailureMidQueueCallsFailureOnceAndReleasesWorld() {
         val ran = ArrayList<String>()
         val logs = ArrayList<String>()
         var failures = 0
+        var cancels = 0
+        var released = 0
         var now = 0L
         val queue = ArrayDeque(
             listOf(
@@ -59,47 +47,106 @@ class WorldBuildGuardTest {
             ),
         )
 
-        val ok = drainTasksSafely(
-            queue = queue,
-            budgetMs = 18L,
+        val ok = runEnterWithGuard(
             stage = "enter",
-            clockMs = { now++ },
             logFailure = { logs += it },
-            onFailure = { failures++ },
-        )
+            onFailure = {
+                failures++
+                released++
+                queue.clear()
+            },
+            onCancel = { cancels++ },
+        ) {
+            while (queue.isNotEmpty()) {
+                drainTasksWithinBudget(queue, budgetMs = 18L, 0L, "none") { now++ }
+            }
+            true
+        }
 
         assertFalse(ok)
         assertEquals(listOf("first"), ran)
         assertEquals(1, failures)
+        assertEquals(1, released)
+        assertEquals(0, cancels)
+        assertEquals(0, queue.size)
         assertEquals(1, logs.size)
         assertEquals("world_build_failed stage=enter error=IllegalStateException", logs[0])
         assertFalse(logs[0].contains("private"))
-        // Remaining task was not executed.
-        assertEquals(1, queue.size)
     }
 
     @Test(expected = CancellationException::class)
-    fun queueCancellationDoesNotInvokeFailureCallback() {
+    fun enterCancellationDuringUploadDoesNotReleaseOrFail() {
         val logs = ArrayList<String>()
         var failures = 0
+        var cancels = 0
+        var released = 0
         val queue = ArrayDeque(
             listOf(
-                UploadTask("cancel_me") { throw CancellationException("cancelled") },
+                UploadTask("cancel_me") { throw CancellationException("return pressed") },
                 UploadTask("after") { failures += 100 },
             ),
         )
         try {
-            drainTasksSafely(
-                queue = queue,
-                budgetMs = 18L,
+            runEnterWithGuard(
                 stage = "enter",
-                clockMs = { 0L },
                 logFailure = { logs += it },
-                onFailure = { failures++ },
-            )
+                onFailure = { failures++; released++ },
+                onCancel = { cancels++; queue.clear() },
+            ) {
+                drainTasksWithinBudget(queue, budgetMs = 18L, 0L, "none") { 0L }
+                true
+            }
         } finally {
             assertTrue(logs.isEmpty())
             assertEquals(0, failures)
+            assertEquals(0, released)
+            assertEquals(1, cancels)
+            assertEquals(0, queue.size)
         }
+    }
+
+    @Test(expected = CancellationException::class)
+    fun enterCancellationInSteadyLoopDoesNotReleaseOrFail() {
+        val logs = ArrayList<String>()
+        var failures = 0
+        var cancels = 0
+        var released = 0
+        try {
+            runEnterWithGuard(
+                stage = "enter",
+                logFailure = { logs += it },
+                onFailure = { failures++; released++ },
+                onCancel = { cancels++ },
+            ) {
+                // Simulates Return cancelling while the steady world frame loop is running.
+                throw CancellationException("return from steady world")
+            }
+        } finally {
+            assertTrue(logs.isEmpty())
+            assertEquals(0, failures)
+            assertEquals(0, released)
+            assertEquals(1, cancels)
+        }
+    }
+
+    @Test
+    fun inactiveExitDuringEnterCallsCancelOnlyAndKeepsWorld() {
+        val logs = ArrayList<String>()
+        var failures = 0
+        var cancels = 0
+        var released = 0
+
+        val ok = runEnterWithGuard(
+            stage = "enter",
+            logFailure = { logs += it },
+            onFailure = { failures++; released++ },
+            onCancel = { cancels++ },
+        ) { false }
+
+        assertFalse(ok)
+        assertTrue(logs.isEmpty())
+        assertEquals(0, failures)
+        assertEquals(0, released)
+        assertEquals(1, cancels)
     }
 }

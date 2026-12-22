@@ -21,6 +21,34 @@ internal inline fun <T> runWorldBuildSafely(
     null
 }
 
+/**
+ * Runs the Enter lifecycle with the single world-ownership contract:
+ * - On a real failure (snapshot, build, mount, or upload): [onFailure] frees unshown resources,
+ *   releases the dynamic world immediately, and returns the user to paper with strokes intact.
+ * - On Return / cancellation (during upload or the steady frame loop): [onCancel] frees only
+ *   unshown bitmaps and the pending queue; `HomeStage` releases the dynamic world after
+ *   `runReturn` finishes so the world stays visible while flattening and fading.
+ * - When the stage closes: `HomeStage` `onDispose` releases the dynamic world and shared assets.
+ */
+internal inline fun runEnterWithGuard(
+    stage: String,
+    logFailure: (String) -> Unit,
+    onFailure: () -> Unit,
+    onCancel: () -> Unit,
+    block: () -> Boolean,
+): Boolean = try {
+    val completed = runWorldBuildSafely(stage, logFailure, onFailure, block)
+    if (completed == null) {
+        false
+    } else {
+        if (!completed) onCancel()
+        completed
+    }
+} catch (e: CancellationException) {
+    onCancel()
+    throw e
+}
+
 /** Pure-Kotlin queue drain step compatible with JVM tests (no Android `SystemClock`). */
 internal fun drainTasksWithinBudget(
     queue: ArrayDeque<UploadTask>,
@@ -45,21 +73,3 @@ internal fun drainTasksWithinBudget(
     }
     return maxMs to slowest
 }
-
-/**
- * Drains [queue] through [runWorldBuildSafely] so any non-cancellation exception stops the
- * remaining tasks, logs one sanitized line, and invokes [onFailure] once.
- */
-internal fun drainTasksSafely(
-    queue: ArrayDeque<UploadTask>,
-    budgetMs: Long,
-    stage: String,
-    clockMs: () -> Long,
-    logFailure: (String) -> Unit,
-    onFailure: () -> Unit,
-): Boolean = runWorldBuildSafely(stage, logFailure, onFailure) {
-    while (queue.isNotEmpty()) {
-        drainTasksWithinBudget(queue, budgetMs, 0L, "none", clockMs)
-    }
-    true
-} == true
