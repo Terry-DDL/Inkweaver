@@ -13,6 +13,8 @@ import org.junit.Test
 internal val SEA = listOf("carp", "whale", "wreck")
 
 class SettingsTest {
+    /** The old tree cannot be asked for. */
+    private val askable = WorldKind.entries - WorldKind.OLD_TREE
     private val everything = WorldKind.entries.joinToString(",") { """{"k":"${it.name.lowercase()}","x":12,"z":-9}""" }
     private val trees = listOf("pine", "plum", "willow", "bamboo", "kelp", "house", "crane").joinToString(",") { """{"k":"$it","n":3}""" }
 
@@ -38,7 +40,7 @@ class SettingsTest {
             assertEquals(SkyLight.SUN, d.world.light)
             assertEquals(0f, low(d), 0f)
             // Kinds that were unknown before settings existed are still skipped.
-            assertEquals(WorldKind.entries.filter { !it.marine }.toSet(), kinds(d))
+            assertEquals(askable.filter { !it.marine }.toSet(), kinds(d))
         }
     }
 
@@ -52,7 +54,7 @@ class SettingsTest {
         // Pine, plum, willow and bamboo became kelp and joined the kelp that was asked for.
         assertEquals(15, d.world.scatter.first { it.kind == WorldKind.KELP }.count)
         assertEquals(listOf(WorldKind.KELP, WorldKind.SMALL_FISH), d.world.scatter.map { it.kind })
-        assertEquals("houses, boats and clouds are left out", WorldKind.entries.size - 6, d.world.place.size)
+        assertEquals("houses, boats and clouds are left out", askable.size - 6, d.world.place.size)
     }
 
     @Test

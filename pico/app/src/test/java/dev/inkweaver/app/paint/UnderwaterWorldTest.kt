@@ -37,12 +37,10 @@ class UnderwaterWorldTest {
     }
 
     private fun check(label: String, w: PaintedWorld) {
-        for (b in w.batches + w.movers.map { it.batch }) checkBatch("$label ${b.texture} ${b.layer}", b)
-        assertTrue("$label ${w.triangles} triangles", w.triangles <= 120_000)
-        assertTrue("$label ${w.batchCount} batches", w.batchCount <= 24)
+        checkWorld(label, w)
         for (b in w.everything()) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) for (i in b.positions.indices step 3) {
             val r = hypot(b.positions[i], b.positions[i + 2])
-            if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER) throw AssertionError("$label ${b.texture} stands in the ring at $r")
+            if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER && b.positions[i + 1] > Meadow.ANKLE) throw AssertionError("$label ${b.texture} stands in the ring at $r")
         }
     }
 

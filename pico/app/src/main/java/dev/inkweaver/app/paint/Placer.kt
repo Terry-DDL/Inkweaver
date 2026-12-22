@@ -1,0 +1,115 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.WorldKind
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+
+/** The viewer may walk all the way round, so the world is painted for the middle of that ring. */
+private val CENTER = floatArrayOf(0f, 1.6f, 0f)
+
+/** Items closer than this belong to the near layer. */
+private const val NEAR = 17f
+
+/** Warm black, a little lighter than pure ink so that it sits in the picture. */
+private val LINE = floatArrayOf(0.10f, 0.10f, 0.11f)
+
+internal fun contour(
+    painter: Painter, out: BatchBuffer, positions: FloatArray, normals: FloatArray, indices: IntArray, viewer: FloatArray, width: Float,
+) {
+    val c = Contours.of(positions, normals, indices, viewer, width)
+    out.addPlain(c.positions, null, c.indices, painter.line(c.positions, LINE, viewer))
+}
+
+/** Batches by texture and layer, in drawing order. */
+internal class Batches {
+    /** [open] shapes are opaque and seen from both sides. */
+    private data class Key(val texture: PaintTexture, val layer: PaintLayer, val clear: Boolean, val open: Boolean)
+
+    private val all = LinkedHashMap<Key, BatchBuffer>()
+
+    fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false, open: Boolean = false) = all.getOrPut(Key(texture, layer, clear, open)) {
+        val sheet = texture == PaintTexture.NEEDLES || texture == PaintTexture.WILLOW || texture == PaintTexture.MIST
+        BatchBuffer(texture, layer, sheet || clear, sheet || open)
+    }
+
+    /** Solid things first, then leaves and mist from the far layer to the near one. */
+    fun build(): List<PaintedBatch> = all.values
+        .sortedWith(compareBy({ it.transparent }, { if (it.transparent) -it.layer.ordinal else it.layer.ordinal }, { it.texture.ordinal }))
+        .mapNotNull { it.build() }
+}
+
+/** Moves one item to its place, paints it and adds it to the batches of its layer. */
+internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPalette, val out: Batches) {
+    private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
+    // Mist wisps are flat, so they face the middle of the ring.
+    private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
+    private val c = cos(yaw)
+    private val s = sin(yaw)
+
+    fun add(mesh: ItemMesh) {
+        for (piece in mesh.pieces) {
+            val m = piece.mesh
+            val positions = place(m.positions)
+            val normals = FloatArray(m.normals.size)
+            for (i in normals.indices step 3) {
+                normals[i] = m.normals[i] * c + m.normals[i + 2] * s
+                normals[i + 1] = m.normals[i + 1]
+                normals[i + 2] = m.normals[i + 2] * c - m.normals[i] * s
+            }
+            // Shifted sideways, so that two copies of one variant are not washed alike.
+            val local = FloatArray(positions.size) { m.positions[it] + if (it % 3 == 1) 0f else p.offset }
+            val paint = painter.paint(positions, normals, piece.pigment, CENTER, local, piece.brush)
+            if (piece.clear) rim(positions, normals, paint)
+            out.of(PaintTexture.GRAIN, layer, piece.clear).addMetric(positions, normals, m.indices, paint)
+            if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer), positions, normals, m.indices, CENTER, piece.line * p.line)
+        }
+        for (leaf in mesh.foliage) {
+            val positions = place(leaf.positions)
+            val paint = painter.plain(leaf.colors, leaf.inks, air = painter.air(positions, CENTER))
+            out.of(PaintTexture.GRAIN, layer, open = true).addPlain(positions, leaf.uvs(positions), leaf.indices, paint)
+        }
+        for (sheet in mesh.sheets) {
+            val positions = place(sheet.positions)
+            val mist = sheet.texture == PaintTexture.MIST
+            val fade = Painter.step(12f, 80f, max(p.distance, 1f)) * 0.75f
+            val paper = Painter.rgb(palette.paper)
+            val tone = Painter.rgb(palette.tone)
+            val blank = Painter.rgb(palette.inkPaper)
+            val color = FloatArray(sheet.colors.size)
+            val ink = FloatArray(sheet.colors.size)
+            for (i in color.indices) {
+                val k = i % 4
+                if (k == 3) { color[i] = sheet.colors[i]; ink[i] = sheet.colors[i]; continue }
+                val base = if (mist) Painter.mix(paper[k], 1f, 0.6f) else sheet.colors[i] * tone[k]
+                color[i] = Painter.linear(Painter.mix(base, paper[k], fade))
+                ink[i] = Painter.linear(Painter.mix(if (mist) Painter.mix(blank[k], 1f, 0.35f) else Painter.INK[k], blank[k], fade))
+            }
+            out.of(sheet.texture, layer).addPlain(positions, sheet.uvs, sheet.indices, Paint(color, ink))
+        }
+    }
+
+    /** Clear in the middle, a pale line around it and a glint on top, seen from the middle of the ring. */
+    private fun rim(positions: FloatArray, normals: FloatArray, paint: Paint) {
+        for (i in positions.indices step 3) {
+            val dx = -positions[i]; val dy = 1.6f - positions[i + 1]; val dz = -positions[i + 2]
+            val front = abs(normals[i] * dx + normals[i + 1] * dy + normals[i + 2] * dz) / max(length(dx, dy, dz), 1e-6f)
+            val alpha = 0.10f + 0.65f * (1 - front) * (1 - front) + 0.25f * Painter.step(0.7f, 1f, normals[i + 1])
+            paint.color[i / 3 * 4 + 3] = alpha
+            paint.ink[i / 3 * 4 + 3] = alpha
+        }
+    }
+
+    private fun place(v: FloatArray): FloatArray {
+        val out = FloatArray(v.size)
+        val k = p.item.scale
+        for (i in v.indices step 3) {
+            out[i] = (v[i] * c + v[i + 2] * s) * k + p.item.x
+            out[i + 1] = v[i + 1] * k + p.item.y
+            out[i + 2] = (v[i + 2] * c - v[i] * s) * k + p.item.z
+        }
+        return out
+    }
+}

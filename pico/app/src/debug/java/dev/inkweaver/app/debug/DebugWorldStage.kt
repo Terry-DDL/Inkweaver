@@ -1,0 +1,238 @@
+package dev.inkweaver.app.debug
+
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.pico.spatial.ui.foundation.content.SpatialView
+import dev.inkweaver.app.content.InkStroke
+import dev.inkweaver.app.content.PaperPoint
+import dev.inkweaver.app.form.DesignKind
+import dev.inkweaver.app.form.DesignParser
+import dev.inkweaver.app.form.DesignResult
+import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Ridge
+import dev.inkweaver.app.form.Scatter
+import dev.inkweaver.app.form.Skin
+import dev.inkweaver.app.form.SkinPattern
+import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldPlan
+import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.WorldSceneController
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val TAG = "InkweaverDebugWorld"
+
+@Composable
+fun DebugWorldStage() {
+    val context = LocalContext.current
+    val design = DebugWorldActivity.designName
+    val drawing = DebugWorldActivity.drawingName
+    val moodOv = DebugWorldActivity.moodOverride
+    val groundOv = DebugWorldActivity.groundOverride
+    val lightOv = DebugWorldActivity.lightOverride
+    val orbitDeg = DebugWorldActivity.orbitDeg
+    val lookAway = DebugWorldActivity.lookAway
+    val stressCycles = DebugWorldActivity.stressCycles
+    val rev = DebugWorldActivity.launchRevision
+
+    val controller = remember { WorldSceneController() }
+    var viewAttached by remember { mutableStateOf(false) }
+    var mounted by remember { mutableStateOf(false) }
+    var moverTime by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(rev) {
+        mounted = false
+        val startMs = SystemClock.elapsedRealtime()
+        val sharedAssets = controller.prepareSharedAssets(context)
+        val sq = controller.buildSharedUploadQueue(sharedAssets)
+        var maxMs = 0L
+        var slowest = "none"
+        while (sq.isNotEmpty()) {
+            withFrameNanos { }
+            val (nm, ns) = PaintedBatchRenderer.drainQueueStep(sq, budgetMs = 18L, maxMs, slowest)
+            maxMs = nm
+            slowest = ns
+        }
+        while (!viewAttached) {
+            withFrameNanos { }
+        }
+
+        if (stressCycles > 0) {
+            val testStrokes = sampleDrawingStrokes(drawing ?: "animal")
+            Log.i(TAG, "stress_baseline_ready")
+            repeat(60) { withFrameNanos { } }
+            for (cycle in 1..stressCycles) {
+                val cStart = SystemClock.elapsedRealtime()
+                val prep = controller.prepareDrawingScene(testStrokes)
+                var cMax = 0L
+                var cSlow = "none"
+                if (prep != null) {
+                    val q = controller.beginMountScene(prep)
+                    while (q.isNotEmpty()) {
+                        withFrameNanos { }
+                        val (nm, ns) = PaintedBatchRenderer.drainQueueStep(q, budgetMs = 18L, cMax, cSlow)
+                        cMax = nm
+                        cSlow = ns
+                    }
+                }
+                controller.applyState(bloomProgress = 1f, worldOpacity = 1f, swellScaleZ = 1f)
+                withFrameNanos { }
+                val solidMs = SystemClock.elapsedRealtime() - cStart
+                controller.releaseDynamicWorld()
+                controller.applyState(bloomProgress = 0f, worldOpacity = 0f, swellScaleZ = 0.04f)
+                withFrameNanos { }
+                Log.i(
+                    TAG,
+                    "stress_cycle=$cycle/$stressCycles enter_to_solid_ms=$solidMs max_main_block_ms=$cMax slowest=$cSlow",
+                )
+                if (cycle == 1 || cycle == 5 || cycle == 10) {
+                    Log.i(TAG, "stress_mem_checkpoint=$cycle")
+                    repeat(90) { withFrameNanos { } }
+                }
+            }
+            Log.i(TAG, "stress_complete cycles=$stressCycles")
+            return@LaunchedEffect
+        }
+
+        val prepared = when {
+            !moodOv.isNullOrBlank() || !groundOv.isNullOrBlank() || !lightOv.isNullOrBlank() -> {
+                val mood = Mood.entries.firstOrNull { it.name.equals(moodOv, ignoreCase = true) } ?: Mood.DAWN
+                val ground = Ground.entries.firstOrNull { it.name.equals(groundOv, ignoreCase = true) } ?: Ground.WATER
+                val light = SkyLight.entries.firstOrNull { it.name.equals(lightOv, ignoreCase = true) }
+                    ?: if (mood == Mood.NIGHT) SkyLight.MOON else SkyLight.SUN
+                val testDesign = FormDesign(
+                    name = "Preview",
+                    story = "",
+                    kind = DesignKind.LANDSCAPE,
+                    viewDistance = null,
+                    skin = Skin(SkinPattern.NONE, 0xEFE4CF, 0x2A2220, 0f),
+                    parts = emptyList(),
+                    details = emptyList(),
+                    world = WorldPlan(
+                        mood = mood,
+                        ground = ground,
+                        ridge = if (ground == Ground.SAND) Ridge.DUNES else Ridge.PEAKS,
+                        light = light,
+                        scatter = listOf(Scatter(WorldKind.PINE, 6), Scatter(WorldKind.ROCK, 6), Scatter(WorldKind.CRANE, 4)),
+                        place = emptyList(),
+                    ),
+                )
+                controller.prepareDesignScene(testDesign, seed = 42L)
+            }
+            !design.isNullOrBlank() -> {
+                val json = context.assets.open("form/design-$design.json").bufferedReader().use { it.readText() }
+                when (val parsed = DesignParser.parse(json)) {
+                    is DesignResult.Success -> controller.prepareDesignScene(parsed.design, seed = 101L)
+                    is DesignResult.Failure -> {
+                        Log.e(TAG, "Failed to parse design-$design.json: ${parsed.reason}")
+                        null
+                    }
+                }
+            }
+            !drawing.isNullOrBlank() -> controller.prepareDrawingScene(sampleDrawingStrokes(drawing))
+            else -> controller.prepareDrawingScene(sampleDrawingStrokes("animal"))
+        }
+
+        if (prepared != null) {
+            val wq = controller.beginMountScene(prepared)
+            while (wq.isNotEmpty()) {
+                withFrameNanos { }
+                val (nm, ns) = PaintedBatchRenderer.drainQueueStep(wq, budgetMs = 18L, maxMs, slowest)
+                maxMs = nm
+                slowest = ns
+            }
+        }
+        // Sweep bloom 0 -> 1 to measure TRUE peak drawn triangles and draw calls during bloom.
+        for (i in 0..50) {
+            controller.applyState(bloomProgress = i / 50f, worldOpacity = 1f, swellScaleZ = 1f)
+        }
+        controller.applyState(bloomProgress = 1f, worldOpacity = 1f, swellScaleZ = 1f)
+        controller.setOrbitView(orbitDeg, lookAway)
+        mounted = true
+        val totalMs = SystemClock.elapsedRealtime() - startMs
+        Log.i(
+            TAG,
+            "debug_mounted design=$design drawing=$drawing mood=$moodOv ground=$groundOv light=$lightOv " +
+                "orbit_deg=$orbitDeg look_away=$lookAway steady_tris=${controller.activeSteadyTris} " +
+                "peak_bloom_tris=${controller.activePeakBloomTris} steady_draws=${controller.activeDrawCalls} " +
+                "peak_draws=${controller.activePeakDrawCalls} max_main_block_ms=$maxMs slowest=$slowest cold_start_ms=$totalMs",
+        )
+        // Gently animate movers while viewed
+        var lastNanos = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (lastNanos != 0L) {
+                moverTime += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            }
+            lastNanos = now
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { controller.release() }
+    }
+
+    SpatialView(
+        modifier = Modifier.fillMaxSize(),
+        initial = { content, _ ->
+            content.addEntity(controller.rootEntity)
+            viewAttached = true
+        },
+        update = { _, _ ->
+            if (mounted) {
+                controller.updateMovers(moverTime)
+            }
+        },
+    )
+}
+
+internal fun sampleDrawingStrokes(kind: String): List<InkStroke> {
+    var nextId = 1L
+    fun stroke(vararg pts: Pair<Float, Float>) = InkStroke(nextId++, pts.map { PaperPoint(it.first, it.second) })
+    fun oval(cx: Float, cy: Float, rx: Float, ry: Float, n: Int = 20): InkStroke =
+        InkStroke(
+            nextId++,
+            (0..n).map { i ->
+                val a = (i.toFloat() / n) * 2f * PI.toFloat()
+                PaperPoint(cx + cos(a) * rx, cy + sin(a) * ry)
+            },
+        )
+
+    return when (kind) {
+        "fish" -> listOf(
+            oval(-0.04f, 0.0f, 0.24f, 0.11f, 24),
+            stroke(0.19f to 0.0f, 0.34f to 0.12f, 0.31f to 0.0f, 0.34f to -0.12f, 0.19f to 0.0f),
+            stroke(-0.05f to 0.10f, 0.05f to 0.19f, 0.12f to 0.09f),
+            stroke(-0.18f to 0.03f, -0.17f to 0.035f),
+            stroke(-0.11f to 0.05f, -0.09f to 0.0f, -0.11f to -0.05f),
+        )
+        else -> listOf(
+            oval(0.02f, 0.0f, 0.20f, 0.10f, 22),
+            oval(-0.20f, 0.10f, 0.09f, 0.075f, 18),
+            stroke(-0.24f to 0.16f, -0.22f to 0.24f, -0.18f to 0.17f),
+            stroke(-0.17f to 0.16f, -0.14f to 0.23f, -0.12f to 0.15f),
+            stroke(-0.10f to -0.07f, -0.11f to -0.22f),
+            stroke(-0.04f to -0.08f, -0.03f to -0.22f),
+            stroke(0.11f to -0.07f, 0.10f to -0.22f),
+            stroke(0.17f to -0.06f, 0.19f to -0.22f),
+            stroke(0.21f to 0.04f, 0.30f to 0.13f, 0.33f to 0.08f),
+            stroke(-0.23f to 0.12f, -0.225f to 0.12f),
+        )
+    }
+}

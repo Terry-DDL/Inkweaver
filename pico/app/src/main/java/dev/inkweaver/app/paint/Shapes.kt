@@ -19,8 +19,8 @@ internal class Piece(val mesh: FormMesh, val pigment: Pigment, val brush: Brush,
 internal class Sheets(val texture: PaintTexture, val positions: FloatArray, val uvs: FloatArray, val colors: FloatArray, val indices: IntArray)
 
 /** An item at scale 1, standing on y = 0 at the origin. */
-internal class ItemMesh(val pieces: List<Piece>, val sheets: List<Sheets>) {
-    val triangles = pieces.sumOf { it.triangles } + sheets.sumOf { it.indices.size / 3 }
+internal class ItemMesh(val pieces: List<Piece>, val sheets: List<Sheets>, val foliage: List<Foliage> = emptyList()) {
+    val triangles = pieces.sumOf { it.triangles } + sheets.sumOf { it.indices.size / 3 } + foliage.sumOf { it.triangles }
 }
 
 /** Collects the parts of one item. [level] 0 is the finest, 3 the coarsest. */
@@ -34,6 +34,7 @@ internal class ItemBuilder(val level: Int) {
 
     private val parts = ArrayList<Part>()
     private val sheets = LinkedHashMap<PaintTexture, SheetPart>()
+    private val leaves = ArrayList<Foliage>()
 
     fun <T> pick(vararg byLevel: T): T = byLevel[level.coerceAtMost(byLevel.size - 1)]
 
@@ -47,6 +48,9 @@ internal class ItemBuilder(val level: Int) {
     fun clear(fill: MeshBuffer.() -> Unit) {
         parts.add(Part(MeshBuffer().apply(fill), null, Brush(shade = 0.4f, scenery = 1f), 0f, clear = true))
     }
+
+    /** Petals, blades or brush lines that need no light of their own. */
+    fun foliage(from: FoliageBuilder) { from.build()?.let { leaves.add(it) } }
 
     /** A ribbon of quads through [path] (x, y, z triples, bottom first), [width] wide along ([sx], 0, [sz]). */
     fun sheet(texture: PaintTexture, path: FloatArray, sx: Float, sz: Float, width: Float, low: FloatArray, high: FloatArray, alpha: Float = 1f) {
@@ -74,7 +78,7 @@ internal class ItemBuilder(val level: Int) {
         val solids = parts.mapNotNull { p -> p.buffer.build(dropDegenerate = true)?.let { Triple(p, it, it.positions) } }
         val soft = sheets.values.mapNotNull { s -> s.buffer.build(dropDegenerate = false)?.let { s to it } }
         var far = 0f
-        for (p in solids.map { it.third } + soft.map { it.second.positions }) {
+        for (p in solids.map { it.third } + soft.map { it.second.positions } + leaves.map { it.positions }) {
             for (i in p.indices step 3) far = max(far, hypot(p[i], p[i + 2]))
         }
         val squeeze = if (far > reach * 0.97f) reach * 0.97f / far else 1f
@@ -89,6 +93,7 @@ internal class ItemBuilder(val level: Int) {
                 val c = FloatArray(mesh.vertexCount * 4) { if (it % 4 < 3) mesh.colors[it / 4 * 3 + it % 4] else s.alpha[it / 4] }
                 Sheets(s.texture, mesh.positions, s.uvs.toFloatArray(), c, mesh.indices)
             },
+            leaves.onEach { fit(it.positions) },
         )
     }
 }

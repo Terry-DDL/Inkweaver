@@ -14,7 +14,10 @@ val world = PaintedWorld.of(built, design.skin, seed, cancel = cancel)
 - `batches`: everything that stands still, already in world space, in metres.
 - `movers`: one small mesh per kind for cranes, butterflies, lanterns, small fish and jellyfish, around its own origin, plus the `WorldItem` of every copy. Place a copy by scale, then turn by `yaw` around y (`x' = x cos + z sin`, `z' = z cos - x sin`), then move to `x, y, z`. Cranes, butterflies and small fish face local +z.
 
-Draw opaque batches first. Draw transparent ones in the order given: the three ridge batches come farthest first.
+- `fields`: grass, flowers, reeds and snow heaps, on every ground except clouds and never under water. See below.
+- `shadows`, `patches`, `petals`: see below. Each may be null.
+
+Draw opaque batches first, then the fields, then the transparent batches in the order given (the ridge batches come farthest first, with bands of mist between them), then `shadows`.
 
 ## What the textures must look like
 
@@ -28,6 +31,31 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 | SOLID | No texture. Contours use this. |
 
 `inkColors` are for the ink version of the picture. Draw the sculpture without its skin pattern there.
+
+## Meadow
+
+**`fields`.** A `PaintedField` is one small opaque, two-sided GRAIN batch and a `FloatArray` with `x, y, z, yaw, scale` for every copy (`PaintedField.STRIDE` = 5). Place a copy exactly like a mover: scale, turn by `yaw`, move. Draw a field with one instanced call: `MeshInstancesResource` with one transform per copy, set as `ModelComponent.meshInstances`. A mover fits the same path. Copies carry no colour of their own, because the SDK's standard material ignores per-copy data. That is why grass comes in a sunny, a shaded and a distant field. All plants stand on y = 0 and bend from there, so later sway or a touch can move vertices by height.
+
+**`patches`.** A `GroundLight`, on grass, snow and sand. Plants choose their colours by `sun(x, z)`. The renderer must show the same patches on the ground: multiply the sRGB colour of the ground picture by `tint(x, z)`, or by `ink(x, z)` in ink, before it fades into the paper colour. `tint` already holds the tone of the mood. Without it the plants change colour where the ground does not, and a night meadow stands on noon grass.
+
+**`shadows`.** Soft stains 12 mm above y = 0 under the sculpture, trees, rocks and houses, as one transparent batch that nothing else uses. Leave it out if `GroundShadowComponent` works with these materials.
+
+**`petals`.** Only data for the SDK's `ParticleComponent`, where the old tree stands: a petal mesh for `ParticleType.MESH`, its colours, and the centre and size of the emitter box, which lies outside the ring. The kit does not simulate anything.
+
+**Where things grow.**
+
+- Grass: low fans almost everywhere, tufts, tall clumps in drifts, bare places. Flowers of five kinds (daisy, spike, cup, star, ear) grow in drifts ruled by one species, with seed heads and fallen petals. Farther than about 13 m, fewer and larger marks take over and thin out toward 46 m.
+- Snow: dry stems, soft heaps, snow caps on rocks, roofs, the old tree and plums. Sand: a few dry tufts. Water: reed beds and lotus groups at the foot of whatever stands in the water.
+- In the viewer's ring nothing is higher than `Meadow.ANKLE`, 12 cm. Between the ring and the subject a plant may be 0.25 m high per metre of distance from the feet, so the feet stay visible.
+- The old tree is a normal item that the layout adds; see `form-design.md`. It is the last item to lose detail.
+
+| File | Job |
+| --- | --- |
+| `Meadow` | Where plants grow, and how many |
+| `Foliage`, `Grasses`, `Flowers`, `Snow`, `Blossoms` | Shapes |
+| `OldTree` | The foreground tree |
+| `GroundLight`, `ContactShadows`, `Footprint`, `HillMist`, `PetalFall` | One effect each |
+| `DetailBudget`, `Placer` | Level of detail; placing items into batches |
 
 ## Under water
 
@@ -51,7 +79,7 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 
 ## Budget
 
-A picture has at most 120,000 triangles and 24 batches, movers included. `PaintLimits.FORM` asks the form engine for 18,000 sculpture and 10,000 detail triangles. The ridges use up to 16,000. Every item has four levels of detail, and underwater kinds step down sooner because water hides them. If a picture is over budget, the farthest items lose detail first, then the ridges, then the contours of the details and of the sculpture. No placed item is ever dropped.
+A picture on grass, snow or sand has at most 140,000 triangles: 90,000 for everything except the fields, and 50,000 for all copies of all fields. It has at most 28 batches with movers and shadows, and 16 fields. Every other picture has at most 120,000 triangles and 24 batches, movers included; on water, 12,000 of these are kept for reeds and lotus. When fields need more than their share, grass is thinned evenly before flowers. `PaintLimits` holds these numbers. `PaintLimits.FORM` asks the form engine for 18,000 sculpture and 10,000 detail triangles. The ridges use up to 16,000. Every item has four levels of detail, and underwater kinds step down sooner because water hides them. If a picture is over budget, the farthest items lose detail first, then the ridges, then the contours of the details and of the sculpture. No placed item is ever dropped.
 
 ## Reuse
 
@@ -59,4 +87,4 @@ Meshes, curves and layout come from the form engine (`MeshBuffer`, `Curve`, `Wor
 
 ## Previews
 
-The paint tests write coloured OBJ files and a report to `pico/app/build/paint-preview/`. That folder is not committed.
+The paint tests write coloured OBJ files and a report to `pico/app/build/paint-preview/`. That folder is not committed. `INKWEAVER_PREVIEW=1` also writes the meadow scenes, which take several hundred megabytes, with a report of triangles and times.

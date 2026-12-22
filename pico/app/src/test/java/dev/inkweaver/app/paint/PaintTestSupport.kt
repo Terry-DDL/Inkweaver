@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.WorldItem
+import dev.inkweaver.app.form.WorldKind
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.sin
@@ -72,10 +73,30 @@ internal fun volume(positions: FloatArray, indices: IntArray): Double {
     return sum / 6
 }
 
-/** All batches, with every copy of the moving items put in its place. */
-internal fun PaintedWorld.everything() = batches + movers.flatMap { m -> m.items.map { m.batch.at(it) } }
+/** All batches in drawing order, with every copy of the moving items and of the fields put in its place. */
+internal fun PaintedWorld.everything(): List<PaintedBatch> {
+    val (clear, solid) = batches.partition { it.transparent }
+    return solid + movers.flatMap { m -> m.items.map { m.batch.at(it) } } + fields.map { it.planted() } + clear + listOfNotNull(shadows)
+}
 
-private fun PaintedBatch.at(p: WorldItem): PaintedBatch {
+/** The copies of a field as world items, so that tests can place them like any other. */
+internal fun PaintedField.items() = List(count) { n ->
+    val o = n * PaintedField.STRIDE
+    WorldItem(WorldKind.REED, copies[o], copies[o + 1], copies[o + 2], copies[o + 3], copies[o + 4])
+}
+
+/** All copies as one batch. */
+private fun PaintedField.planted(): PaintedBatch {
+    val all = items().map { batch.at(it) }
+    val n = batch.positions.size / 3
+    fun join(part: (PaintedBatch) -> FloatArray) = FloatArray(all.size * part(batch).size) { part(all[it / part(batch).size])[it % part(batch).size] }
+    return PaintedBatch(
+        batch.texture, batch.layer, join { it.positions }, join { it.uvs }, join { it.colors }, join { it.inkColors },
+        IntArray(all.size * batch.indices.size) { batch.indices[it % batch.indices.size] + it / batch.indices.size * n }, batch.transparent, batch.twoSided,
+    )
+}
+
+internal fun PaintedBatch.at(p: WorldItem): PaintedBatch {
     val c = cos(p.yaw); val s = sin(p.yaw)
     val q = FloatArray(positions.size)
     for (i in q.indices step 3) {
@@ -84,4 +105,22 @@ private fun PaintedBatch.at(p: WorldItem): PaintedBatch {
         q[i + 2] = (positions[i + 2] * c - positions[i] * s) * p.scale + p.z
     }
     return PaintedBatch(texture, layer, q, uvs, colors, inkColors, indices, transparent, twoSided)
+}
+
+/** The triangle limit that applies to a world. */
+internal val PaintedWorld.limit get() = if (patches == null) 120_000 else 140_000
+
+/** Everything that every world must keep, on any ground and in any mood. */
+internal fun checkWorld(label: String, w: PaintedWorld, limit: Int = w.limit) {
+    for (b in w.batches + w.movers.map { it.batch } + w.fields.map { it.batch } + listOfNotNull(w.shadows, w.petals?.petal)) checkBatch("$label ${b.texture} ${b.layer}", b)
+    assertTrue("$label ${w.triangles} triangles", w.triangles <= limit)
+    assertTrue("$label ${w.batchCount} batches", w.batchCount <= if (w.patches == null) 24 else 28)
+    assertTrue("$label ${w.fields.size} fields", w.fields.size <= 16)
+    assertTrue("$label ${w.fields.sumOf { it.triangles }} triangles in fields", w.fields.sumOf { it.triangles } <= if (w.patches == null) 12_000 else 50_000)
+    assertEquals("$label ridges", 3, w.batches.count { it.layer == PaintLayer.RIDGES })
+    for (f in w.fields) {
+        assertTrue("$label ${f.name} is empty", f.count > 0 && f.copies.size % PaintedField.STRIDE == 0)
+        assertTrue("$label ${f.name}", f.copies.all { it.isFinite() })
+        for (n in 0 until f.count) assertTrue("$label ${f.name} scale", f.copies[n * PaintedField.STRIDE + 4] in 0.05f..4f)
+    }
 }

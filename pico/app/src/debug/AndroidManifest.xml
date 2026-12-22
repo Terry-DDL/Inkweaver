@@ -4,6 +4,27 @@
     <!-- Debug only: the app talks to the design bridge on the development computer. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <application android:networkSecurityConfig="@xml/ai_bridge_network" />
+    <application android:networkSecurityConfig="@xml/ai_bridge_network">
+        <activity
+            android:name=".debug.DebugWorldActivity"
+            android:exported="true"
+            android:theme="@style/Theme.InkweaverTheme">
+            <meta-data
+                android:name="pico.spatial.stage.id"
+                android:value="DebugWorldStage" />
+            <meta-data
+                android:name="pico.spatial.stage.style"
+                android:value="3" />
+            <meta-data
+                android:name="pico.spatial.stage.immersion"
+                android:value="100" />
+            <meta-data
+                android:name="pico.spatial.stage.immersion_min"
+                android:value="100" />
+            <meta-data
+                android:name="pico.spatial.stage.immersion_max"
+                android:value="100" />
+        </activity>
+    </application>
 
 </manifest>

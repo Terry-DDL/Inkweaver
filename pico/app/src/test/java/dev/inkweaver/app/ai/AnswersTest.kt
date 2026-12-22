@@ -7,13 +7,13 @@ import dev.inkweaver.app.form.parsed
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PaintedWorld
-import dev.inkweaver.app.paint.checkBatch
+import dev.inkweaver.app.paint.at
+import dev.inkweaver.app.paint.checkWorld
 import dev.inkweaver.app.paint.everything
 import dev.inkweaver.app.paint.writePaintObj
 import java.io.File
 import kotlin.math.hypot
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Real answers of the AI to the drawings beside them, kept so that a change here or in the engine is noticed. */
@@ -25,10 +25,10 @@ class AnswersTest {
         for (name in ANSWERED) {
             val design = parsed(resource("answer-$name.json"))
             val world = PaintedWorld.of(FormEngine.build(design, 7, PaintLimits.FORM), design.skin, 7)
-            for (b in world.batches) checkBatch("$name ${b.texture} ${b.layer}", b)
-            assertTrue("$name has ${world.triangles} triangles", world.triangles <= 120_000)
-            assertTrue("$name has ${world.batchCount} batches", world.batchCount <= 24)
-            for (b in world.everything()) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) {
+            checkWorld(name, world)
+            // Grass and flowers may grow where the viewer walks. Nothing else may stand there.
+            val standing = world.batches + world.movers.flatMap { m -> m.items.map { m.batch.at(it) } }
+            for (b in standing) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) {
                 for (i in b.positions.indices step 3) {
                     val r = hypot(b.positions[i], b.positions[i + 2])
                     if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER) throw AssertionError("$name stands in the ring at $r")
