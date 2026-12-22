@@ -63,6 +63,24 @@ class DetailBuilderTest {
     }
 
     @Test
+    fun builtEyesSitOnTheSurface() {
+        val s = Sculptor.build(design("beast").parts, 0)!!
+        val fixture = design("beast").details.filterIsInstance<Eye>().first()
+        val floating = Eye(P3(fixture.center.x, fixture.center.y, fixture.center.z + 0.4f), fixture.radius, fixture.look, fixture.color, true)
+        for (eye in listOf(fixture, floating)) {
+            val mesh = DetailBuilder.build(listOf(eye), s).single { it.eyes }.mesh
+            val p = mesh.positions
+            val half = mesh.vertexCount / 2
+            for (n in 0..1) {
+                // The first and last vertex of each eye are its poles.
+                val a = n * half * 3; val b = ((n + 1) * half - 1) * 3
+                val depth = s.field.sample((p[a] + p[b]) / 2, (p[a + 1] + p[b + 1]) / 2, (p[a + 2] + p[b + 2]) / 2)
+                assertEquals("eye $n depth", -eye.radius / 4, depth, 0.004f)
+            }
+        }
+    }
+
+    @Test
     fun aMisplacedEyeStillFindsTheSurface() {
         val s = Sculptor.build(listOf(Ball(P3(0f, 1f, 0f), P3(0.5f, 0.5f, 0.5f), false, 0.1f, false)), 0)!!
         // Far away looking elsewhere, deep inside, and floating in front.

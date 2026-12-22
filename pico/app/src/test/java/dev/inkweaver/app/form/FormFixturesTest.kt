@@ -81,9 +81,9 @@ class FormFixturesTest {
         t[2] = System.nanoTime()
         val s = Sculptor.build(d.parts, d.skin.tint)
         t[3] = System.nanoTime()
-        DetailBuilder.build(d.details, s)
+        val details = DetailBuilder.build(d.details, s)
         t[4] = System.nanoTime()
-        WorldLayout.of(d, 7)
+        WorldLayout.of(d, 7, listOfNotNull(s?.mesh) + details.map { it.mesh })
         t[5] = System.nanoTime()
         return DoubleArray(5) { (t[it + 1] - t[it]) / 1e6 }
     }

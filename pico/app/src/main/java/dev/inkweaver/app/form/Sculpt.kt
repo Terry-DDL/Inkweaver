@@ -55,7 +55,7 @@ object Sculptor {
         var step = startStep(parts, limits)
 
         // A small grid predicts the step that meets the triangle budget, so the full grid is rarely redone.
-        val coarse = max(step, cbrt(volume(parts, step) / COARSE_CELLS).toFloat())
+        val coarse = step * cbrt(Grid(shapes(parts, step), step).cells / COARSE_CELLS).toFloat()
         if (coarse > step * 1.2f) {
             val rough = fill(parts, coarse, cancel)
             step = max(step, coarse * sqrt(triangles(rough) / (limits.sculptureTriangles * 0.92f)))
@@ -79,6 +79,9 @@ object Sculptor {
         val lo = FloatArray(3)
         val hi = FloatArray(3)
         abstract fun distance(x: Float, y: Float, z: Float): Float
+
+        /** How far outside its box this solid can change the field. */
+        fun pad(step: Float) = blend + step * 3
 
         fun span(axis: Int, a: Float, b: Float) {
             lo[axis] = min(a, b); hi[axis] = max(a, b)
@@ -145,14 +148,28 @@ object Sculptor {
         }
     }
 
-    private class Shapes(val solids: List<Shape>, val cuts: List<Shape>) {
-        val lo = FloatArray(3) { k -> solids.minOf { if (k == 2 && it.mirror) min(it.lo[2], -it.hi[2]) else it.lo[k] } }
-        val hi = FloatArray(3) { k -> solids.maxOf { if (k == 2 && it.mirror) max(it.hi[2], -it.lo[2]) else it.hi[k] } }
+    private class Shapes(val solids: List<Shape>, val cuts: List<Shape>)
+
+    /**
+     * Encloses everything the solids can change, however much their blends add up, so the outermost
+     * layers always stay outside and the surface is never cut open. Cuts only remove, so they do not count.
+     */
+    private class Grid(s: Shapes, step: Float) {
+        val ox = s.solids.minOf { it.lo[0] - it.pad(step) } - step * 2
+        val oy = s.solids.minOf { it.lo[1] - it.pad(step) } - step * 2
+        val zero = ceil(-s.solids.minOf { (if (it.mirror) min(it.lo[2], -it.hi[2]) else it.lo[2]) - it.pad(step) } / step).toInt() + 2
+        val nx = floor((s.solids.maxOf { it.hi[0] + it.pad(step) } - ox) / step).toInt() + 2
+        val ny = floor((s.solids.maxOf { it.hi[1] + it.pad(step) } - oy) / step).toInt() + 2
+        val nz = zero + floor(s.solids.maxOf { (if (it.mirror) max(it.hi[2], -it.lo[2]) else it.hi[2]) + it.pad(step) } / step).toInt() + 2
+        val cells = nx.toDouble() * ny * nz
     }
 
-    /** Solids are kept at least a little thicker than the grid, or a coarse grid would lose thin legs. */
+    /**
+     * Solids the grid cannot hold are thickened. No point is farther than sqrt(3)/2 = 0.866 steps from a
+     * grid point, so a limb of this radius always covers an unbroken row of them, at any place and angle.
+     */
     private fun shapes(parts: List<Part>, step: Float): Shapes {
-        val thin = step * 0.6f
+        val thin = step * 0.87f
         val solids = ArrayList<Shape>()
         val cuts = ArrayList<Shape>()
         for (p in parts) when (p) {
@@ -171,48 +188,36 @@ object Sculptor {
 
     // --- field ---
 
-    private fun volume(parts: List<Part>, step: Float): Double {
-        val s = shapes(parts, step)
-        return (0..2).fold(1.0) { v, k -> v * (s.hi[k] - s.lo[k] + 2 * MARGIN) }
-    }
-
     /** Finest step allowed by the cell limit and by the total work of filling around every part. */
     private fun startStep(parts: List<Part>, limits: FormLimits): Float {
-        var step = max(limits.sculptureStep, cbrt(volume(parts, limits.sculptureStep) / limits.fieldCells).toFloat())
-        repeat(4) {
+        var step = limits.sculptureStep
+        var tries = 0
+        while (true) {
             val s = shapes(parts, step)
             var work = 0.0
             for (q in s.solids + s.cuts) {
-                val pad = q.blend + step * 3
-                var cells = 1.0
-                for (k in 0..2) {
-                    val a = max(q.lo[k] - pad, s.lo[k] - MARGIN)
-                    val b = min(q.hi[k] + pad, s.hi[k] + MARGIN)
-                    cells *= max(0f, b - a) / step + 1
-                }
+                val pad = q.pad(step)
+                val cells = (0..2).fold(1.0) { v, k -> v * ((q.hi[k] - q.lo[k] + 2 * pad) / step + 1) }
                 work += if (q.mirror) cells * 2 else cells
             }
-            if (work <= limits.fieldSamples) return step
-            step *= cbrt(work / limits.fieldSamples).toFloat() * 1.02f
+            // The cell limit always holds. The work of very many parts stops shrinking with the step.
+            val over = max(Grid(s, step).cells / limits.fieldCells, if (tries++ < 8) work / limits.fieldSamples else 0.0)
+            if (over <= 1) return step
+            step *= cbrt(over).toFloat() * 1.02f
         }
-        return step
     }
 
     private fun fill(parts: List<Part>, step: Float, cancel: CancelCheck): SculptField {
         val s = shapes(parts, step)
-        val margin = max(MARGIN, step * 3)
-        val ox = s.lo[0] - margin
-        val oy = s.lo[1] - margin
-        val zero = ceil((margin - s.lo[2]) / step).toInt()
-        val nx = ceil((s.hi[0] + margin - ox) / step).toInt() + 1
-        val ny = ceil((s.hi[1] + margin - oy) / step).toInt() + 1
-        val nz = zero + ceil((s.hi[2] + margin) / step).toInt() + 1
+        val grid = Grid(s, step)
+        val ox = grid.ox; val oy = grid.oy; val zero = grid.zero
+        val nx = grid.nx; val ny = grid.ny; val nz = grid.nz
         val f = FloatArray(nx * ny * nz) { 1f }
         val field = SculptField(nx, ny, nz, ox, oy, step, zero, f)
 
         for (q in s.solids + s.cuts) {
             val cut = q in s.cuts
-            val pad = if (cut) step * 2 else q.blend + step * 3
+            val pad = if (cut) step * 2 else q.pad(step)
             val zLo = q.lo[2]
             val zHi = q.hi[2]
             // A part and its mirror image are fused in one pass, so blending order cannot break symmetry.
@@ -222,14 +227,14 @@ object Sculptor {
                 together -> listOf(min(zLo, -zHi) to max(zHi, -zLo))
                 else -> listOf(zLo to zHi, -zHi to -zLo)
             }
-            val i0 = max(0, floor((q.lo[0] - pad - ox) / step).toInt())
-            val i1 = min(nx - 1, ceil((q.hi[0] + pad - ox) / step).toInt())
-            val j0 = max(0, floor((q.lo[1] - pad - oy) / step).toInt())
-            val j1 = min(ny - 1, ceil((q.hi[1] + pad - oy) / step).toInt())
+            val i0 = max(0, ceil((q.lo[0] - pad - ox) / step).toInt())
+            val i1 = min(nx - 1, floor((q.hi[0] + pad - ox) / step).toInt())
+            val j0 = max(0, ceil((q.lo[1] - pad - oy) / step).toInt())
+            val j1 = min(ny - 1, floor((q.hi[1] + pad - oy) / step).toInt())
             val blend = max(q.blend, 1e-4f)
             for ((n, range) in ranges.withIndex()) {
-                val k0 = max(0, floor((range.first - pad) / step).toInt() + zero)
-                val k1 = min(nz - 1, ceil((range.second + pad) / step).toInt() + zero)
+                val k0 = max(0, ceil((range.first - pad) / step).toInt() + zero)
+                val k1 = min(nz - 1, floor((range.second + pad) / step).toInt() + zero)
                 val flip = if (n == 1) -1f else 1f
                 for (k in k0..k1) {
                     cancel.check()
@@ -374,7 +379,6 @@ object Sculptor {
         return out.build(dropDegenerate = false)
     }
 
-    private const val MARGIN = 0.2f
     private const val COARSE_CELLS = 60_000.0
     private val EDGE_A = intArrayOf(0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3)
     private val EDGE_B = intArrayOf(1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7)

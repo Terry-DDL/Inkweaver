@@ -35,6 +35,28 @@ class WorldLayoutTest {
     }
 
     @Test
+    fun reachCoversTheBuiltSculpture() {
+        val random = java.util.Random(6)
+        fun r(from: Float, to: Float) = from + (to - from) * random.nextFloat()
+        val world = """"world":{"place":[{"k":"rock","x":3,"z":0,"s":0.2},{"k":"rock","x":0,"z":4,"s":0.2}],""" +
+            """"scatter":[{"k":"lotus","n":60},{"k":"reed","n":60},{"k":"butterfly","n":10},{"k":"pine","n":20}]}"""
+        repeat(24) { n ->
+            val parts = if (n % 2 == 0) {
+                List(16) { """{"k":"ball","m":1,"b":0.8,"c":[${r(-2.5f, 2.5f)},1.5,${r(0f, 2.5f)}],"s":[0.8,0.6,0.8]}""" }
+            } else {
+                List(12) { """{"k":"limb","b":0.1,"p":[[${r(-14f, 14f)},${r(0f, 9f)},${r(-14f, 14f)},0.015],[${r(-14f, 14f)},${r(0f, 9f)},${r(-14f, 14f)},0.015]]}""" }
+            }
+            val fan = """{"k":"fan","m":1,"o":[0,1,1],"tips":[[3,2,2],[-3,1,2]],"w":1}"""
+            val built = FormEngine.build(parsed("""{"parts":$parts,"details":[$fan],$world}"""), n.toLong())
+            val meshes = built.details.map { it.mesh } + built.sculpture!!.mesh
+            check("reach $n", built.world, meshes)
+            for (m in meshes) for (v in m.positions.indices step 3) {
+                assertTrue("reach $n", hypot(m.positions[v], m.positions[v + 2]) <= built.world.sculptureReach)
+            }
+        }
+    }
+
+    @Test
     fun sameInputSameLayout() {
         val d = design("land")
         assertEquals(WorldLayout.of(d, 42).items, WorldLayout.of(d, 42).items)

@@ -45,6 +45,7 @@ object FormEngine {
     ): BuiltForm {
         val sculpture = Sculptor.build(design.parts, design.skin.tint, limits, cancel)
         val details = DetailBuilder.build(design.details, sculpture, limits, cancel)
-        return BuiltForm(sculpture, details, WorldLayout.of(design, seed, limits, cancel))
+        val meshes = listOfNotNull(sculpture?.mesh) + details.map { it.mesh }
+        return BuiltForm(sculpture, details, WorldLayout.of(design, seed, meshes, limits, cancel))
     }
 }

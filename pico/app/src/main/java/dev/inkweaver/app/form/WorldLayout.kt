@@ -27,7 +27,7 @@ class WorldLayout private constructor(
     val items: List<WorldItem>,
     /** Requested items left out because no free place was found. */
     val dropped: Int,
-    /** Horizontal distance from the centre to the farthest point of the sculpture. */
+    /** Horizontal distance from the centre that no point of the sculpture or its details exceeds. */
     val sculptureReach: Float,
 ) {
     companion object {
@@ -38,14 +38,19 @@ class WorldLayout private constructor(
         private const val VIEWER_Z = 7f
         private const val TRIES = 24
 
-        /** The same design and seed always give the same layout. */
+        /**
+         * The same input always gives the same layout. Pass the built sculpture and details as [meshes]:
+         * blending and coarse grids push them past the outline of the design, which is all that is known without them.
+         */
         fun of(
             design: FormDesign,
             seed: Long,
+            meshes: List<FormMesh> = emptyList(),
             limits: FormLimits = FormLimits(),
             cancel: CancelCheck = CancelCheck.NEVER,
         ): WorldLayout {
             val shadow = Shadow(design)
+            for (m in meshes) shadow.cover(m, cancel)
             val random = Random(seed)
             val b = Builder(shadow, random, limits.worldItems)
             val world = design.world
@@ -168,7 +173,7 @@ class WorldLayout private constructor(
         }
     }
 
-    /** Horizontal outline of parts and details as capsules, slightly larger than the real sculpture. */
+    /** Horizontal outline of parts and details as capsules, widened where a built mesh reaches past them. */
     private class Shadow(design: FormDesign) {
         private val capsules = FloatList(256)
         var reach = 0f
@@ -211,17 +216,38 @@ class WorldLayout private constructor(
             }
         }
 
+        /** Widens the nearest capsule for every vertex that is still outside. */
+        fun cover(mesh: FormMesh, cancel: CancelCheck) {
+            val p = mesh.positions
+            val c = capsules.data
+            for (v in p.indices step 3) {
+                if (v % 768 == 0) cancel.check()
+                val x = p[v]; val z = p[v + 2]
+                reach = max(reach, hypot(x, z))
+                var nearest = 0
+                var best = Float.MAX_VALUE
+                for (i in 0 until capsules.size step 5) {
+                    val d = distance(i, x, z)
+                    if (d < best) { best = d; nearest = i }
+                    if (d <= 0f) break
+                }
+                if (best > 0f) c[nearest + 4] += best
+            }
+        }
+
         /** Horizontal distance from a point to the sculpture, negative inside. */
         fun distance(x: Float, z: Float): Float {
             var best = Float.MAX_VALUE
-            val c = capsules.data
-            for (i in 0 until capsules.size step 5) {
-                val dx = c[i + 2] - c[i]; val dz = c[i + 3] - c[i + 1]
-                val px = x - c[i]; val pz = z - c[i + 1]
-                val h = ((px * dx + pz * dz) / max(dx * dx + dz * dz, 1e-9f)).coerceIn(0f, 1f)
-                best = min(best, hypot(px - dx * h, pz - dz * h) - c[i + 4])
-            }
+            for (i in 0 until capsules.size step 5) best = min(best, distance(i, x, z))
             return best
+        }
+
+        private fun distance(i: Int, x: Float, z: Float): Float {
+            val c = capsules.data
+            val dx = c[i + 2] - c[i]; val dz = c[i + 3] - c[i + 1]
+            val px = x - c[i]; val pz = z - c[i + 1]
+            val h = ((px * dx + pz * dz) / max(dx * dx + dz * dz, 1e-9f)).coerceIn(0f, 1f)
+            return hypot(px - dx * h, pz - dz * h) - c[i + 4]
         }
     }
 
