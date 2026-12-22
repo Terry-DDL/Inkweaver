@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.Log
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
@@ -101,25 +102,29 @@ class WorldSceneController {
         strokes: List<InkStroke>,
         cancel: CancelCheck = CancelCheck.NEVER,
     ): PreparedKitScene? = withContext(Dispatchers.Default) {
-        val t0 = SystemClock.elapsedRealtime()
-        val formStrokes = StrokeToFormAdapter.toFormStrokes(strokes)
-        if (formStrokes.isEmpty()) return@withContext null
-        val seed = StrokeToFormAdapter.computeDrawingSeed(strokes)
-        cancel.check()
-        val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@withContext null
-        cancel.check()
-        prepareFromWorld(PaintedWorld.of(drawing, seed, PaintLimits(), cancel), skin = null, cancel, t0)
+        runWorldBuildSafely("drawing", { Log.w("InkweaverWorld", it) }) {
+            val t0 = SystemClock.elapsedRealtime()
+            val formStrokes = StrokeToFormAdapter.toFormStrokes(strokes)
+            if (formStrokes.isEmpty()) return@runWorldBuildSafely null
+            val seed = StrokeToFormAdapter.computeDrawingSeed(strokes)
+            cancel.check()
+            val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
+            cancel.check()
+            prepareFromWorld(PaintedWorld.of(drawing, seed, PaintLimits(), cancel), skin = null, cancel, t0)
+        }
     }
 
     suspend fun prepareDesignScene(
         design: FormDesign,
         seed: Long = 101L,
         cancel: CancelCheck = CancelCheck.NEVER,
-    ): PreparedKitScene = withContext(Dispatchers.Default) {
-        val t0 = SystemClock.elapsedRealtime()
-        val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
-        cancel.check()
-        prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, cancel, t0)
+    ): PreparedKitScene? = withContext(Dispatchers.Default) {
+        runWorldBuildSafely("design", { Log.w("InkweaverWorld", it) }) {
+            val t0 = SystemClock.elapsedRealtime()
+            val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
+            cancel.check()
+            prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, cancel, t0)
+        }
     }
 
     private fun prepareFromWorld(

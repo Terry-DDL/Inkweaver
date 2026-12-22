@@ -47,6 +47,7 @@ internal class TransitionDriver(
         snap: FreeInkEntrySnapshot,
         brushes: InkPaperBrushes,
         bounds: CanvasPanelBounds,
+        onBuildFailed: () -> Unit,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         val enterStartMs = SystemClock.elapsedRealtime()
@@ -75,6 +76,11 @@ internal class TransitionDriver(
         if (!isActive) {
             prepared?.recycleUnusedBitmaps()
             worldController.releaseDynamicWorld()
+            return
+        }
+        if (prepared == null) {
+            worldController.releaseDynamicWorld()
+            onBuildFailed()
             return
         }
 
