@@ -13,12 +13,14 @@ import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
+import com.pico.spatial.core.ecs.resource.MeshInstancesResource
 import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Transform
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.WorldItem
@@ -58,41 +60,43 @@ class MountedBatch(
     val triangles: Int,
 )
 
-/** Live animated mover instance referencing shared mesh/material resources. */
-class MountedMoverInstance(
+/**
+ * Live GPU-instanced entity pair sharing one [MeshInstancesResource] across all copies of a
+ * mover or field item (ready for `PaintedMover`, `PaintedField`, and fish schools).
+ */
+class MountedInstancedBatch(
     val kind: WorldKind,
-    val item: WorldItem,
-    val index: Int,
+    val items: List<WorldItem>,
+    val instances: MeshInstancesResource,
     val inkEntity: Entity,
     val colorEntity: Entity,
-    val triangles: Int,
-)
+    val inkMat: UnlitMaterial,
+    val colorMat: UnlitMaterial,
+    val trianglesPerInstance: Int,
+) {
+    val totalTriangles: Int get() = trianglesPerInstance * items.size
+}
 
-/** Group of mounted batches & movers that can be updated and released together without leaking. */
+/** Group of mounted batches & GPU-instanced groups released together without leaking. */
 class BatchGroup(val name: String) {
     val batches = ArrayList<MountedBatch>()
-    val moverInstances = ArrayList<MountedMoverInstance>()
+    val instancedBatches = ArrayList<MountedInstancedBatch>()
     val entities = ArrayList<Entity>()
     val meshes = ArrayList<MeshResource>()
+    val meshInstances = ArrayList<MeshInstancesResource>()
     val materials = ArrayList<UnlitMaterial>()
     val rootEntity = Entity().apply { setName("Group_$name") }
-
-    val totalTriangles: Int
-        get() = batches.sumOf { it.triangles } +
-            moverInstances.size * 0 // counted via moverBatchTriangles below
-
-    var moverInstanceTriangles: Int = 0
-    val drawCallCount: Int get() = batches.size + moverInstances.size
 
     fun release() {
         materials.forEach { it.close() }
         materials.clear()
         meshes.forEach { it.close() }
         meshes.clear()
+        meshInstances.forEach { it.close() }
+        meshInstances.clear()
         batches.clear()
-        moverInstances.clear()
+        instancedBatches.clear()
         entities.clear()
-        moverInstanceTriangles = 0
         rootEntity.destroy(true)
     }
 }
@@ -265,7 +269,10 @@ object PaintedBatchRenderer {
         }
     }
 
-    /** Enqueues one shared mesh pair and mounts one lightweight entity pair per [WorldItem]. */
+    /**
+     * Enqueues one GPU-instanced entity pair backed by [MeshInstancesResource] for all copies of
+     * [mover] (shared path for `PaintedMover`, future `PaintedField`, and fish schools).
+     */
     fun enqueueMover(
         queue: MutableList<UploadTask>,
         group: BatchGroup,
@@ -275,8 +282,33 @@ object PaintedBatchRenderer {
         resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
         resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
     ) {
-        if (mover.items.isEmpty()) return
-        val batch = mover.models.batch
+        enqueueInstancedBatch(
+            queue = queue,
+            group = group,
+            drawOrderGroup = drawOrderGroup,
+            kind = mover.kind,
+            items = mover.items,
+            models = mover.models,
+            label = label,
+            resolveTexture = resolveTexture,
+            resolveSampler = resolveSampler,
+        )
+    }
+
+    /** Shared GPU instancing builder using [MeshInstancesResource] + `ModelComponent.meshInstances`. */
+    fun enqueueInstancedBatch(
+        queue: MutableList<UploadTask>,
+        group: BatchGroup,
+        drawOrderGroup: DrawOrderGroup,
+        kind: WorldKind,
+        items: List<WorldItem>,
+        models: PreparedBatchModels,
+        label: String,
+        resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
+        resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
+    ) {
+        if (items.isEmpty()) return
+        val batch = models.batch
         val culling = if (batch.twoSided) MaterialCullingMode.NONE else MaterialCullingMode.BACK
         val inkBlending = if (batch.transparent) BlendingMode.TRANSPARENT else BlendingMode.OPAQUE
         val inkDepthWrite = !batch.transparent
@@ -286,10 +318,10 @@ object PaintedBatchRenderer {
         var colRes: MeshResource? = null
 
         queue += UploadTask("${label}_ink") {
-            inkRes = uploadMesh(mover.models.inkData, "${label}_ink").also { group.meshes += it }
+            inkRes = uploadMesh(models.inkData, "${label}_ink").also { group.meshes += it }
         }
         queue += UploadTask("${label}_col") {
-            colRes = uploadMesh(mover.models.colorData, "${label}_col").also { group.meshes += it }
+            colRes = uploadMesh(models.colorData, "${label}_col").also { group.meshes += it }
         }
         queue += UploadTask("${label}_mount") {
             val ir = inkRes ?: return@UploadTask
@@ -303,30 +335,49 @@ object PaintedBatchRenderer {
             val colMat = makeMaterial(colTex, sampler, colBlending, culling, colDepthWrite, opacity = 0f).also {
                 group.materials += it
             }
-            for ((idx, item) in mover.items.withIndex()) {
-                val pos = Vector3(item.x, item.y, item.z)
-                val yawDeg = (item.yaw * 180f / Math.PI.toFloat())
-                val sc = Vector3(item.scale, item.scale, item.scale)
-                val inkEnt = ModelEntity(ir, inkMat).apply {
-                    setName("${label}_Ink_$idx")
-                    components[OpacityControllerComponent::class.java] = OpacityControllerComponent(1f)
-                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, mover.models.order)
-                }
-                val colEnt = ModelEntity(cr, colMat).apply {
-                    setName("${label}_Col_$idx")
-                    components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
-                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, mover.models.order + 1)
-                    components[ModelComponent::class.java]?.isVisible = false
-                }
-                setTransform(inkEnt, pos, EulerAngles(0f, yawDeg, 0f), sc)
-                setTransform(colEnt, pos, EulerAngles(0f, yawDeg, 0f), sc)
-                group.rootEntity.addChild(inkEnt)
-                group.rootEntity.addChild(colEnt)
-                group.entities += inkEnt
-                group.entities += colEnt
-                group.moverInstances += MountedMoverInstance(mover.kind, item, idx, inkEnt, colEnt, batch.triangles)
-                group.moverInstanceTriangles += batch.triangles
+            val instances = MeshInstancesResource.create("${label}_inst").also {
+                group.meshInstances += it
             }
+            for ((idx, item) in items.withIndex()) {
+                val pos = Vector3(item.x, item.y, item.z)
+                val yawDeg = item.yaw * 180f / Math.PI.toFloat()
+                val sc = Vector3(item.scale, item.scale, item.scale)
+                instances.add(
+                    MeshInstancesResource.Instance(
+                        id = idx.toString(),
+                        transform = Transform(pos, EulerAngles(0f, yawDeg, 0f), sc),
+                    ),
+                )
+            }
+            val inkEnt = ModelEntity(ir, inkMat).apply {
+                setName("${label}_InkInstanced")
+                components[OpacityControllerComponent::class.java] = OpacityControllerComponent(1f)
+                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order)
+                components[ModelComponent::class.java]?.meshInstances = instances
+            }
+            val colEnt = ModelEntity(cr, colMat).apply {
+                setName("${label}_ColInstanced")
+                components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
+                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order + 1)
+                components[ModelComponent::class.java]?.apply {
+                    meshInstances = instances
+                    isVisible = false
+                }
+            }
+            group.rootEntity.addChild(inkEnt)
+            group.rootEntity.addChild(colEnt)
+            group.entities += inkEnt
+            group.entities += colEnt
+            group.instancedBatches += MountedInstancedBatch(
+                kind = kind,
+                items = items,
+                instances = instances,
+                inkEntity = inkEnt,
+                colorEntity = colEnt,
+                inkMat = inkMat,
+                colorMat = colMat,
+                trianglesPerInstance = batch.triangles,
+            )
         }
     }
 
@@ -378,13 +429,15 @@ object PaintedBatchRenderer {
         }
     }
 
-    fun applyMoverBloom(inst: MountedMoverInstance, k: Float, worldOpacity: Float) {
+    fun applyMoverBloom(inst: MountedInstancedBatch, k: Float, worldOpacity: Float) {
         val w = worldOpacity.coerceIn(0f, 1f)
         val c = k.coerceIn(0f, 1f)
         val showInk = w > 0.005f && c < 0.995f
         val showCol = w > 0.005f && c > 0.005f
+        inst.inkMat.setOpacity(if (showInk) w else 0f)
         inst.inkEntity.components[ModelComponent::class.java]?.isVisible = showInk
         inst.inkEntity.components[OpacityControllerComponent::class.java]?.opacity = if (showInk) w else 0f
+        inst.colorMat.setOpacity(if (showCol) c * w else 0f)
         inst.colorEntity.components[ModelComponent::class.java]?.isVisible = showCol
         inst.colorEntity.components[OpacityControllerComponent::class.java]?.opacity = if (showCol) c * w else 0f
     }

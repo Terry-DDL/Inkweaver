@@ -17,6 +17,7 @@ import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Transform
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.StrokeToFormAdapter
@@ -640,7 +641,7 @@ class WorldSceneController {
             PaintedBatchRenderer.applyBloom(b, k, w)
         }
         val moverK = smoothstep(0.36f, 0.68f, p)
-        activeGroup?.moverInstances?.forEach { inst ->
+        activeGroup?.instancedBatches?.forEach { inst ->
             PaintedBatchRenderer.applyMoverBloom(inst, moverK, w)
         }
 
@@ -679,50 +680,50 @@ class WorldSceneController {
             addIfVisible(b.colorEntity, b.triangles)
             addIfVisible(b.colorOpaqueEntity, b.triangles)
         }
-        activeGroup?.moverInstances?.forEach { inst ->
-            addIfVisible(inst.inkEntity, inst.triangles)
-            addIfVisible(inst.colorEntity, inst.triangles)
+        activeGroup?.instancedBatches?.forEach { inst ->
+            addIfVisible(inst.inkEntity, inst.totalTriangles)
+            addIfVisible(inst.colorEntity, inst.totalTriangles)
         }
         return tris to calls
     }
 
-    /** Slowly animates cranes (circling), butterflies (fluttering), and lanterns (drifting). */
+    /** Slowly animates cranes, butterflies, and lanterns by updating GPU instance transforms. */
     fun updateMovers(timeSec: Float) {
         val group = activeGroup ?: return
         val w = lastWorldOpacity.coerceIn(0f, 1f)
         if (w <= 0.01f) return
-        for (inst in group.moverInstances) {
-            val base = inst.item
-            val phase = inst.index * 1.9f
-            val (px, py, pz, yaw) = when (inst.kind) {
-                WorldKind.CRANE -> {
-                    val r = hypot(base.x, base.z).coerceAtLeast(8f)
-                    val a0 = atan2(base.z, base.x)
-                    val a = a0 + timeSec * 0.08f
-                    val nx = cos(a) * r
-                    val nz = sin(a) * r
-                    val ny = base.y + sin(timeSec * 0.7f + phase) * 0.55f
-                    val nyaw = (-a * 180f / PI.toFloat())
-                    floatArrayOf(nx, ny, nz, nyaw)
+        for (inst in group.instancedBatches) {
+            for ((idx, base) in inst.items.withIndex()) {
+                val phase = idx * 1.9f
+                val (px, py, pz, yaw) = when (inst.kind) {
+                    WorldKind.CRANE -> {
+                        val r = hypot(base.x, base.z).coerceAtLeast(8f)
+                        val a0 = atan2(base.z, base.x)
+                        val a = a0 + timeSec * 0.08f
+                        val nx = cos(a) * r
+                        val nz = sin(a) * r
+                        val ny = base.y + sin(timeSec * 0.7f + phase) * 0.55f
+                        val nyaw = (-a * 180f / PI.toFloat())
+                        floatArrayOf(nx, ny, nz, nyaw)
+                    }
+                    WorldKind.BUTTERFLY -> {
+                        val nx = base.x + sin(timeSec * 0.9f + phase) * 0.6f
+                        val nz = base.z + cos(timeSec * 0.7f + phase) * 0.6f
+                        val ny = base.y + sin(timeSec * 1.6f + phase) * 0.35f
+                        val nyaw = (atan2(cos(timeSec * 0.9f + phase), -sin(timeSec * 0.7f + phase)) * 180f / PI.toFloat())
+                        floatArrayOf(nx, ny, nz, nyaw)
+                    }
+                    WorldKind.LANTERN -> {
+                        val ny = base.y + sin(timeSec * 0.55f + phase) * 0.25f
+                        floatArrayOf(base.x, ny, base.z, base.yaw * 180f / PI.toFloat())
+                    }
+                    else -> floatArrayOf(base.x, base.y, base.z, base.yaw * 180f / PI.toFloat())
                 }
-                WorldKind.BUTTERFLY -> {
-                    val nx = base.x + sin(timeSec * 0.9f + phase) * 0.6f
-                    val nz = base.z + cos(timeSec * 0.7f + phase) * 0.6f
-                    val ny = base.y + sin(timeSec * 1.6f + phase) * 0.35f
-                    val nyaw = (atan2(cos(timeSec * 0.9f + phase), -sin(timeSec * 0.7f + phase)) * 180f / PI.toFloat())
-                    floatArrayOf(nx, ny, nz, nyaw)
-                }
-                WorldKind.LANTERN -> {
-                    val ny = base.y + sin(timeSec * 0.55f + phase) * 0.25f
-                    floatArrayOf(base.x, ny, base.z, base.yaw * 180f / PI.toFloat())
-                }
-                else -> floatArrayOf(base.x, base.y, base.z, base.yaw * 180f / PI.toFloat())
+                inst.instances.update(
+                    idx.toString(),
+                    Transform(Vector3(px, py, pz), EulerAngles(0f, yaw, 0f), Vector3(base.scale, base.scale, base.scale)),
+                )
             }
-            val sc = Vector3(base.scale, base.scale, base.scale)
-            val rot = EulerAngles(0f, yaw, 0f)
-            val pos = Vector3(px, py, pz)
-            PaintedBatchRenderer.setTransform(inst.inkEntity, pos, rot, sc)
-            PaintedBatchRenderer.setTransform(inst.colorEntity, pos, rot, sc)
         }
     }
 
