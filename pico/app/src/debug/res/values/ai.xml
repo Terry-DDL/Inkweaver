@@ -1,0 +1,4 @@
+<resources>
+    <!-- The bridge on the development computer, reached through `adb reverse`. See docs/ai-designer.md. -->
+    <string name="ai_bridge_url" translatable="false">http://127.0.0.1:8787</string>
+</resources>

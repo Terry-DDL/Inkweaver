@@ -1,0 +1,4 @@
+<resources>
+    <!-- Address of the design service. Empty means none: the inflated drawing stays. Debug builds set their own. -->
+    <string name="ai_bridge_url" translatable="false"></string>
+</resources>
