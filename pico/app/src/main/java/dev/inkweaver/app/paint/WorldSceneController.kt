@@ -44,6 +44,7 @@ class PreparedKitScene(
     val batches: List<PreparedBatchModels>,
     val fields: List<PreparedFieldModels>,
     val movers: List<PreparedMoverModels>,
+    val shadows: PreparedBatchModels?,
     val skinBitmap: Bitmap?,
     val skyBitmaps: WorldTextures.SkyBitmaps?,
     val groundBitmaps: WorldTextures.GroundBitmaps?,
@@ -141,7 +142,7 @@ class WorldSceneController {
             isTransparent = { it.transparent },
             fields = world.fields,
             movers = world.movers,
-            hasShadows = false,
+            hasShadows = world.shadows != null,
         )
         val preparedBatches = ArrayList<PreparedBatchModels>(world.batches.size)
         for ((b, order) in plan.opaque) {
@@ -155,6 +156,10 @@ class WorldSceneController {
             cancel.check()
             PreparedMoverModels(m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, order))
         }
+        val preparedShadows = if (world.shadows != null && plan.shadowOrder != null) {
+            cancel.check()
+            PaintedBatchRenderer.prepareModels(world.shadows, plan.shadowOrder)
+        } else null
         val skinBmp = if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
@@ -178,6 +183,7 @@ class WorldSceneController {
             batches = preparedBatches,
             fields = preparedFields,
             movers = preparedMovers,
+            shadows = preparedShadows,
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,
             groundBitmaps = groundBmp,
@@ -225,6 +231,9 @@ class WorldSceneController {
         }
         for ((idx, mv) in prepared.movers.withIndex()) {
             PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", resolveTex, resolveSampler)
+        }
+        prepared.shadows?.let { shd ->
+            PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd", group.rootEntity, resolveTex, resolveSampler)
         }
         if (prepared.reflColorData != null && prepared.reflInkData != null) {
             enqueueReflection(queue, group, swellRoot, prepared.reflInkData, prepared.reflColorData)
