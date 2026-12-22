@@ -1,0 +1,319 @@
+package dev.inkweaver.app.form
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * All details of one colour merged into one mesh. Eyes are kept apart from other pieces of the same
+ * colour because they need a glossy material; their iris and pupil are in the vertex colours.
+ */
+class DetailGroup(val color: Int, val eyes: Boolean, val mesh: FormMesh)
+
+/** Builds the crisp separate pieces of a design. */
+object DetailBuilder {
+    /** Mesh density. Later entries are used when a design exceeds its triangle budget. */
+    private class Quality(
+        val bladeSteps: Int, val tubeSides: Int, val tubeStepsPerPoint: Int, val curlSteps: Int,
+        val ballRings: Int, val ballSides: Int, val coneSides: Int, val eyeAngles: FloatArray, val eyeSides: Int,
+    )
+
+    private val QUALITIES = listOf(
+        Quality(12, 7, 10, 44, 16, 22, 10, floatArrayOf(10f, 17f, 21.5f, 28f, 39f, 50f, 60f, 75f, 90f, 108f, 126f, 144f, 162f), 20),
+        Quality(8, 6, 7, 32, 10, 14, 8, floatArrayOf(17f, 21.5f, 28f, 44f, 60f, 90f, 120f, 150f), 14),
+        Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(17f, 21.5f, 28f, 60f, 100f, 140f), 10),
+    )
+
+    fun build(
+        details: List<Detail>,
+        sculpture: Sculpture?,
+        limits: FormLimits = FormLimits(),
+        cancel: CancelCheck = CancelCheck.NEVER,
+    ): List<DetailGroup> {
+        val quality = QUALITIES.firstOrNull { q -> details.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
+        val kept = fit(details, quality, limits.detailTriangles)
+        val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
+        for (d in kept) {
+            cancel.check()
+            val out = groups.getOrPut(d.color to (d is Eye)) { MeshBuffer() }
+            out.color(d.color)
+            for (side in if (d.mirror) MIRRORED else SINGLE) {
+                // The second copy is an exact reflection, so mirrored pieces always match.
+                val v = out.vertexCount
+                val t = out.indices.size
+                emit(out, d, quality, sculpture, side)
+                if (side < 0) out.reflectZ(v, t)
+            }
+        }
+        return groups.mapNotNull { (key, buffer) ->
+            buffer.build(dropDegenerate = true)?.let { DetailGroup(key.first, key.second, it) }
+        }
+    }
+
+    /** Drops the smallest pieces until the rest fit. Eyes go last, because a face needs them most. */
+    private fun fit(details: List<Detail>, q: Quality, budget: Int): List<Detail> {
+        var total = details.sumOf { cost(it, q) }
+        if (total <= budget) return details
+        val drop = HashSet<Int>()
+        for (i in details.indices.sortedWith(compareBy({ details[it] is Eye }, { size(details[it]) }))) {
+            if (total <= budget) break
+            total -= cost(details[i], q)
+            drop.add(i)
+        }
+        return details.filterIndexed { i, _ -> i !in drop }
+    }
+
+    /** Upper bound on triangles, including the mirrored copy. */
+    private fun cost(d: Detail, q: Quality): Int = (if (d.mirror) 2 else 1) * when (d) {
+        is Eye -> 2 * q.eyeSides * q.eyeAngles.size
+        is Spike -> 2 * q.coneSides
+        is Line -> Curve.tubeTriangles(lineSteps(d, q), q.tubeSides)
+        is Fan -> d.tips.size * (8 * q.bladeSteps - 4)
+        is Curl -> Curve.tubeTriangles(q.curlSteps, q.tubeSides)
+        is Orb -> 2 * q.ballSides * (q.ballRings - 1)
+    }
+
+    private fun lineSteps(d: Line, q: Quality) = min(70, d.points.size * q.tubeStepsPerPoint)
+
+    private fun size(d: Detail): Float = when (d) {
+        is Eye -> d.radius * 2
+        is Orb -> d.radius * 2
+        is Curl -> d.radius * 2
+        is Spike -> extent(listOf(d.base, d.tip)) + d.radius
+        is Line -> extent(d.points) + d.radius
+        is Fan -> extent(d.tips + d.root) + d.width
+    }
+
+    private fun extent(p: List<P3>): Float {
+        val x = p.maxOf { it.x } - p.minOf { it.x }
+        val y = p.maxOf { it.y } - p.minOf { it.y }
+        val z = p.maxOf { it.z } - p.minOf { it.z }
+        return sqrt(x * x + y * y + z * z)
+    }
+
+    private fun emit(out: MeshBuffer, d: Detail, q: Quality, sculpture: Sculpture?, side: Float) {
+        when (d) {
+            is Eye -> {
+                val c = if (sculpture == null) d.center else settle(d, sculpture, side)
+                eye(out, d, c, q)
+            }
+            is Orb -> {
+                val angles = FloatArray(q.ballRings - 1) { 180f * (it + 1) / q.ballRings }
+                ball(out, d.center, d.radius, Y, angles, q.ballSides) {}
+            }
+            is Spike -> spike(out, d, q.coneSides)
+            is Line -> {
+                val control = FloatArray(d.points.size * 3) { d.points[it / 3].axis(it % 3) }
+                Curve.sample(control, lineSteps(d, q))?.let { path ->
+                    Curve.tube(out, path, q.tubeSides) { u -> d.radius * (1 - 0.72f * u) }
+                }
+            }
+            is Curl -> curl(out, d, q)
+            is Fan -> d.tips.forEachIndexed { i, tip -> blade(out, d.root, tip, d.width, i % 2 == 1, q.bladeSteps) }
+        }
+    }
+
+    // --- eyes ---
+
+    /**
+     * Moves the eye along its look direction until a quarter of its radius is sunk in, as the prototype
+     * does, then falls back to the nearest surface point when that line never meets the sculpture.
+     * Works in the +z frame: [side] -1 reads the field at -z.
+     */
+    internal fun settle(eye: Eye, sculpture: Sculpture, side: Float): P3 {
+        val depth = eye.radius * 0.25f
+        val c = eye.center
+        val w = unit(eye.look)
+        fun at(t: Float) = sculpture.field.sample(c.x + w.x * t, c.y + w.y * t, (c.z + w.z * t) * side) + depth
+        val start = at(0f)
+        val way = if (start < 0f) 1f else -1f
+        var near = 0f
+        for (n in 1..70) {
+            var far = near + 0.02f * way
+            if ((at(far) < 0f) == (start < 0f)) { near = far; continue }
+            repeat(12) {
+                val mid = (near + far) / 2
+                if ((at(mid) < 0f) == (start < 0f)) near = mid else far = mid
+            }
+            return P3(c.x + w.x * far, c.y + w.y * far, c.z + w.z * far)
+        }
+        val p = sculpture.mesh.positions
+        val m = sculpture.mesh.normals
+        var best = 0
+        var bestD = Float.MAX_VALUE
+        for (i in p.indices step 3) {
+            val x = p[i] - c.x; val y = p[i + 1] - c.y; val z = p[i + 2] * side - c.z
+            val dd = x * x + y * y + z * z
+            if (dd < bestD) { bestD = dd; best = i }
+        }
+        return P3(p[best] - m[best] * depth, p[best + 1] - m[best + 1] * depth, (p[best + 2] - m[best + 2] * depth) * side)
+    }
+
+    /** Pupil, bright iris edge and darker rim are rings of vertex colour around the look direction. */
+    private fun eye(out: MeshBuffer, d: Eye, center: P3, q: Quality) {
+        ball(out, center, d.radius, unit(d.look), q.eyeAngles, q.eyeSides) { angle ->
+            val facing = cos(angle * PI / 180).toFloat()
+            val gain = 0.25f + 0.9f * smoothStep(0.5f, 0.88f, facing)
+            val pupil = smoothStep(0.93f, 0.955f, facing)
+            fun mix(channel: Int, dark: Float) =
+                (d.color shr channel and 255) / 255f * gain * (1 - pupil) + dark * pupil
+            out.color(mix(16, 0.04f), mix(8, 0.02f), mix(0, 0.02f))
+        }
+    }
+
+    private fun smoothStep(a: Float, b: Float, v: Float): Float {
+        val t = ((v - a) / (b - a)).coerceIn(0f, 1f)
+        return t * t * (3 - 2 * t)
+    }
+
+    /** Sphere with its pole along [pole] and rings at the given angles in degrees. [tint] runs before each ring. */
+    private inline fun ball(
+        out: MeshBuffer, c: P3, r: Float, pole: P3, angles: FloatArray, sides: Int, tint: (Float) -> Unit,
+    ) {
+        val a = unit(if (abs(pole.y) < 0.9f) cross(Y, pole) else cross(X, pole))
+        val b = cross(pole, a)
+        tint(0f)
+        val top = out.vertex(c.x + pole.x * r, c.y + pole.y * r, c.z + pole.z * r)
+        for (angle in angles) {
+            tint(angle)
+            val h = cos(angle * PI / 180).toFloat() * r
+            val w = sin(angle * PI / 180).toFloat() * r
+            for (s in 0 until sides) {
+                val u = cos(2 * PI * s / sides).toFloat() * w
+                val v = sin(2 * PI * s / sides).toFloat() * w
+                out.vertex(
+                    c.x + pole.x * h + a.x * u + b.x * v,
+                    c.y + pole.y * h + a.y * u + b.y * v,
+                    c.z + pole.z * h + a.z * u + b.z * v,
+                )
+            }
+        }
+        tint(180f)
+        val bottom = out.vertex(c.x - pole.x * r, c.y - pole.y * r, c.z - pole.z * r)
+        for (s in 0 until sides) {
+            val t = (s + 1) % sides
+            out.triangle(top, top + 1 + s, top + 1 + t)
+            for (i in 1 until angles.size) {
+                val up = top + 1 + (i - 1) * sides
+                val low = up + sides
+                out.triangle(up + s, low + s, low + t)
+                out.triangle(up + s, low + t, up + t)
+            }
+            out.triangle(bottom, bottom - sides + t, bottom - sides + s)
+        }
+    }
+
+    // --- other pieces ---
+
+    private fun spike(out: MeshBuffer, d: Spike, sides: Int) {
+        val dx = d.tip.x - d.base.x; val dy = d.tip.y - d.base.y; val dz = d.tip.z - d.base.z
+        if (dx * dx + dy * dy + dz * dz < 1e-4f) return
+        val w = unit(P3(dx, dy, dz))
+        val a = unit(if (abs(w.y) < 0.9f) cross(Y, w) else cross(X, w))
+        val b = cross(w, a)
+        fun rim(s: Int): Int {
+            val u = cos(2 * PI * s / sides).toFloat() * d.radius
+            val v = sin(2 * PI * s / sides).toFloat() * d.radius
+            return out.vertex(d.base.x + a.x * u + b.x * v, d.base.y + a.y * u + b.y * v, d.base.z + a.z * u + b.z * v)
+        }
+        // Separate points for the cap, and one tip per side, keep the shading crisp.
+        val wall = out.vertexCount
+        for (s in 0 until sides) rim(s)
+        val cap = out.vertexCount
+        for (s in 0 until sides) rim(s)
+        val middle = out.vertex(d.base.x, d.base.y, d.base.z)
+        for (s in 0 until sides) {
+            val t = (s + 1) % sides
+            out.triangle(wall + s, wall + t, out.vertex(d.tip.x, d.tip.y, d.tip.z))
+            out.triangle(middle, cap + t, cap + s)
+        }
+    }
+
+    private fun curl(out: MeshBuffer, d: Curl, q: Quality) {
+        val yaw = d.yaw * PI / 180
+        val roll = d.roll * PI / 180
+        val cy = cos(yaw).toFloat(); val sy = sin(yaw).toFloat()
+        val cr = cos(roll).toFloat(); val sr = sin(roll).toFloat()
+        val control = FloatArray(25 * 3)
+        for (i in 0..24) {
+            val u = i / 24f
+            val r = d.radius * (1 - 0.82f * u)
+            val px = cos(u * 11) * r; val py = sin(u * 11) * r; val pz = u * d.radius * 0.25f
+            val x = px * cr - py * sr
+            control[i * 3] = d.center.x + x * cy + pz * sy
+            control[i * 3 + 1] = d.center.y + px * sr + py * cr
+            control[i * 3 + 2] = d.center.z - x * sy + pz * cy
+        }
+        val path = Curve.sample(control, q.curlSteps) ?: return
+        Curve.tube(out, path, q.tubeSides) { u -> d.radius * 0.24f * (0.35f + 0.9f * sin(min(1f, u + 0.12f) * 2.7f)) }
+    }
+
+    /** Bowed leaf from root to tip. It has a real front and back, so it also shows with back faces culled. */
+    private fun blade(out: MeshBuffer, root: P3, tip: P3, width: Float, odd: Boolean, steps: Int) {
+        val d = P3(tip.x - root.x, tip.y - root.y, tip.z - root.z)
+        val length = sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+        if (length < 0.01f) return
+        val up = if (abs(d.y) / length > 0.93f) X else Y
+        val along = (up.x * d.x + up.y * d.y + up.z * d.z) / (length * length)
+        val bow = unit(P3(up.x - d.x * along, up.y - d.y * along, up.z - d.z * along))
+        val face = unit(cross(d, bow))
+        val lift = if (odd) 1f else -1f
+        val first = out.vertexCount
+        for (k in 0 until steps) {
+            val u = k.toFloat() / steps
+            val h = width * 0.5f * sin(min(1f, u * 0.93f + 0.07f) * PI).toFloat().pow(0.7f)
+            val arch = sin(u * PI).toFloat() * length * 0.13f
+            val x = root.x + d.x * u + bow.x * arch
+            val y = root.y + d.y * u + bow.y * arch
+            val z = root.z + d.z * u + bow.z * arch
+            for (sheet in 0..1) {
+                val ridge = h * (if (sheet == 0) 0.3f else 0.1f) * lift
+                out.vertex(x - bow.x * h, y - bow.y * h, z - bow.z * h)
+                out.vertex(x + face.x * ridge, y + face.y * ridge, z + face.z * ridge)
+                out.vertex(x + bow.x * h, y + bow.y * h, z + bow.z * h)
+            }
+        }
+        for (sheet in 0..1) {
+            val end = out.vertex(tip.x, tip.y, tip.z)
+            // d x bow = face, so this order faces +face. The outer sheet lies on the lifted side.
+            val outward = (sheet == 0) == (lift > 0)
+            for (k in 0 until steps) {
+                val a = first + k * 6 + sheet * 3
+                val n = a + 6
+                for (s in 0..1) {
+                    if (k == steps - 1) {
+                        oriented(out, a + s, end, a + s + 1, outward)
+                    } else {
+                        oriented(out, a + s, n + s, a + s + 1, outward)
+                        oriented(out, a + s + 1, n + s, n + s + 1, outward)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun oriented(out: MeshBuffer, a: Int, b: Int, c: Int, keep: Boolean) {
+        if (keep) out.triangle(a, b, c) else out.triangle(a, c, b)
+    }
+
+    // --- vectors ---
+
+    private val X = P3(1f, 0f, 0f)
+    private val Y = P3(0f, 1f, 0f)
+    private val SINGLE = floatArrayOf(1f)
+    private val MIRRORED = floatArrayOf(1f, -1f)
+
+    private fun P3.axis(i: Int) = if (i == 0) x else if (i == 1) y else z
+
+    private fun cross(a: P3, b: P3) = P3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+
+    private fun unit(v: P3): P3 {
+        val l = max(sqrt(v.x * v.x + v.y * v.y + v.z * v.z), 1e-9f)
+        return P3(v.x / l, v.y / l, v.z / l)
+    }
+}

@@ -1,0 +1,250 @@
+package dev.inkweaver.app.form
+
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+sealed class DesignResult {
+    class Success(val design: FormDesign) : DesignResult()
+    class Failure(val reason: Reason) : DesignResult()
+
+    enum class Reason {
+        /** The reply is longer than the input limit. */
+        TOO_LARGE,
+
+        /** No JSON object at all, for example a refusal written as text. */
+        NO_JSON,
+
+        /** The reply stopped before the object was complete. */
+        TRUNCATED,
+
+        /** The object is not valid JSON. */
+        MALFORMED,
+
+        /** Nested deeper than any design needs. */
+        TOO_DEEP,
+
+        /** Valid JSON without `parts`, `details` or `world`. */
+        NOT_A_DESIGN,
+
+        /** A design in which nothing usable was left to build. */
+        EMPTY,
+    }
+}
+
+/** Turns an untrusted AI reply into a [FormDesign]. Never throws on bad content. */
+object DesignParser {
+    const val MAX_CHARS = 1_000_000
+    const val MAX_PARTS = 90
+    const val MAX_LIMB_NODES = 24
+    const val MAX_DETAILS = 170
+    const val MAX_LINE_POINTS = 20
+    const val MAX_FAN_TIPS = 26
+    const val MAX_SCATTER = 12
+    const val MAX_PLACE = 40
+
+    private const val MAX_NAME = 40
+    private const val MAX_STORY = 200
+    private const val MAX_STARTS = 16
+
+    private const val DEFAULT_PIGMENT = 0x7a4a30
+    private const val INK = 0x1b1714
+    private val PALETTE = mapOf(
+        "ink" to INK, "ivory" to 0xe9dfc6, "gold" to 0xb98a35, "red" to 0xa8341f,
+        "blue" to 0x2b5f8c, "green" to 0x2f7f63, "white" to 0xf2eee2,
+    )
+
+    fun parse(reply: String): DesignResult {
+        if (reply.length > MAX_CHARS) return DesignResult.Failure(DesignResult.Reason.TOO_LARGE)
+        // Prose around the object may itself contain braces, so try a few starting points.
+        var failure = DesignResult.Reason.NO_JSON
+        var from = 0
+        repeat(MAX_STARTS) {
+            val start = reply.indexOf('{', from)
+            if (start < 0) return DesignResult.Failure(failure)
+            val reader = JsonReader(reply, start)
+            try {
+                val root = reader.read() as Map<*, *>
+                if (root["parts"] is List<*> || root["details"] is List<*> || root["world"] is Map<*, *>) {
+                    val design = design(root)
+                    val empty = design.parts.all { it is Ball && it.cut } && design.details.isEmpty() &&
+                        design.world.scatter.isEmpty() && design.world.place.isEmpty()
+                    return if (empty) DesignResult.Failure(DesignResult.Reason.EMPTY) else DesignResult.Success(design)
+                }
+                failure = DesignResult.Reason.NOT_A_DESIGN
+                from = reader.position
+            } catch (e: JsonError) {
+                when (e.problem) {
+                    JsonError.Problem.TRUNCATED -> return DesignResult.Failure(DesignResult.Reason.TRUNCATED)
+                    JsonError.Problem.TOO_DEEP -> return DesignResult.Failure(DesignResult.Reason.TOO_DEEP)
+                    JsonError.Problem.SYNTAX -> failure = DesignResult.Reason.MALFORMED
+                }
+                from = start + 1
+            }
+        }
+        return DesignResult.Failure(failure)
+    }
+
+    private fun design(o: Map<*, *>): FormDesign {
+        val skin = o["skin"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        val world = o["world"] as? Map<*, *> ?: emptyMap<Any, Any>()
+        return FormDesign(
+            name = text(o["name"], MAX_NAME),
+            story = text(o["story"], MAX_STORY),
+            kind = choice(o["kind"], DesignKind.ABSTRACT),
+            viewDistance = finite(o["dist"])?.coerceIn(5.6f, 11f),
+            skin = Skin(
+                pattern = choice(skin["pattern"], SkinPattern.NONE),
+                tint = color(skin["tint"], DEFAULT_PIGMENT),
+                accent = color(skin["accent"], DEFAULT_PIGMENT),
+                dark = num(skin["dark"], -0.2f, 0.4f, 0f),
+            ),
+            parts = entries(o["parts"], MAX_PARTS, ::part),
+            details = entries(o["details"], MAX_DETAILS, ::detail),
+            world = WorldPlan(
+                mood = choice(world["mood"], Mood.DAWN),
+                ground = choice(world["ground"], Ground.WATER),
+                ridge = choice(world["ridge"], Ridge.PEAKS),
+                light = choice(world["light"], SkyLight.SUN),
+                scatter = entries(world["scatter"], MAX_SCATTER, ::scatter),
+                place = entries(world["place"], MAX_PLACE, ::placement),
+            ),
+        )
+    }
+
+    private fun part(o: Map<*, *>): Part? {
+        val mirror = flag(o["m"])
+        val blend = num(o["b"], 0f, 0.8f, 0.12f)
+        return when (o["k"]) {
+            "limb" -> {
+                val nodes = (o["p"] as? List<*>).orEmpty().asSequence().mapNotNull { raw ->
+                    point(raw)?.let { floatArrayOf(it.x, it.y, it.z, num((raw as List<*>).getOrNull(3), 0.015f, 5f, 0.1f)) }
+                }.take(MAX_LIMB_NODES).toList()
+                if (nodes.isEmpty()) return null
+                Limb(FloatArray(nodes.size * 4) { nodes[it / 4][it % 4] }, blend, mirror)
+            }
+            "ball", "cut" -> Ball(point(o["c"]) ?: return null, extents(o["s"]), o["k"] == "cut", blend, mirror)
+            "box" -> Box(
+                point(o["c"]) ?: return null, extents(o["s"]),
+                num(o["r"], 0f, 0.5f, 0.04f), num(o["yaw"], -360f, 360f, 0f), blend, mirror,
+            )
+            else -> null
+        }
+    }
+
+    private fun detail(o: Map<*, *>): Detail? {
+        val mirror = flag(o["m"])
+        val color = color(o["color"], INK)
+        return when (o["k"]) {
+            "eye" -> Eye(
+                point(o["c"]) ?: return null, num(o["r"], 0.02f, 0.8f, 0.1f),
+                direction(o["d"]) ?: P3(-1f, 0f, 0.6f), color(o["color"], DEFAULT_PIGMENT), mirror,
+            )
+            "spike" -> Spike(
+                point(o["a"]) ?: return null, point(o["e"]) ?: return null,
+                num(o["r"], 0.01f, 1.5f, 0.05f), color, mirror,
+            )
+            "line" -> {
+                val p = points(o["p"], MAX_LINE_POINTS)
+                if (p.size < 2) null else Line(p, num(o["r"], 0.008f, 0.6f, 0.03f), color, mirror)
+            }
+            "fan" -> {
+                val root = point(o["o"]) ?: return null
+                val tips = points(o["tips"], MAX_FAN_TIPS)
+                if (tips.isEmpty()) null else Fan(root, tips, num(o["w"], 0.03f, 2f, 0.2f), color, mirror)
+            }
+            "curl" -> Curl(
+                point(o["c"]) ?: return null, num(o["r"], 0.04f, 2f, 0.2f),
+                num(o["yaw"], -360f, 360f, 0f), num(o["roll"], -360f, 360f, 0f), color, mirror,
+            )
+            "orb" -> Orb(point(o["c"]) ?: return null, num(o["r"], 0.02f, 2f, 0.1f), color, mirror)
+            else -> null
+        }
+    }
+
+    private fun scatter(o: Map<*, *>): Scatter? {
+        val kind = worldKind(o["k"]) ?: return null
+        val cap = if (kind == WorldKind.REED || kind == WorldKind.LOTUS) 90f else 22f
+        val n = num(o["n"], 0f, cap, 0f).roundToInt()
+        return if (n > 0) Scatter(kind, n) else null
+    }
+
+    private fun placement(o: Map<*, *>): Placement? {
+        val kind = worldKind(o["k"]) ?: return null
+        val x = finite(o["x"]) ?: return null
+        val z = finite(o["z"]) ?: return null
+        return Placement(kind, x.coerceIn(-70f, 70f), z.coerceIn(-70f, 70f), num(o["s"], 0.2f, 30f, 1f))
+    }
+
+    private fun worldKind(v: Any?): WorldKind? = WorldKind.entries.find { it.name.lowercase(Locale.ROOT) == v }
+
+    private inline fun <T : Any> entries(v: Any?, max: Int, crossinline read: (Map<*, *>) -> T?): List<T> =
+        (v as? List<*>).orEmpty().asSequence().mapNotNull { (it as? Map<*, *>)?.let { o -> read(o) } }.take(max).toList()
+
+    private fun points(v: Any?, max: Int): List<P3> =
+        (v as? List<*>).orEmpty().asSequence().mapNotNull(::point).take(max).toList()
+
+    /** A point needs three finite numbers. y stops just below the ground. */
+    private fun point(v: Any?): P3? {
+        val a = v as? List<*> ?: return null
+        val x = finite(a.getOrNull(0)) ?: return null
+        val y = finite(a.getOrNull(1)) ?: return null
+        val z = finite(a.getOrNull(2)) ?: return null
+        return P3(x.coerceIn(-14f, 14f), y.coerceIn(-0.3f, 14f), z.coerceIn(-14f, 14f))
+    }
+
+    private fun direction(v: Any?): P3? {
+        val a = v as? List<*> ?: return null
+        fun axis(i: Int) = num(a.getOrNull(i), -14f, 14f, 0f)
+        return P3(axis(0), axis(1), axis(2)).takeIf { abs(it.x) + abs(it.y) + abs(it.z) > 1e-3f }
+    }
+
+    private fun extents(v: Any?): P3 {
+        val a = v as? List<*> ?: emptyList<Any>()
+        fun axis(i: Int) = num(a.getOrNull(i), 0.02f, 6f, 0.3f)
+        return P3(axis(0), axis(1), axis(2))
+    }
+
+    private fun num(v: Any?, min: Float, max: Float, default: Float): Float = finite(v)?.coerceIn(min, max) ?: default
+
+    /** Accepts a finite number, or a string that is one, since models sometimes quote numbers. */
+    private fun finite(v: Any?): Float? {
+        val d = when (v) {
+            is Double -> v
+            is String -> if (v.length <= 32 && NUMBER.matches(v)) v.toDouble() else return null
+            else -> return null
+        }
+        // Clamp before narrowing so a finite but huge Double does not become an infinite Float.
+        return if (d.isFinite()) d.coerceIn(-1e6, 1e6).toFloat() else null
+    }
+
+    private fun flag(v: Any?): Boolean = v == true || (finite(v) ?: 0f) != 0f
+
+    private fun color(v: Any?, default: Int): Int {
+        val s = (v as? String)?.takeIf { it.length <= 16 }?.lowercase(Locale.ROOT) ?: return default
+        return PALETTE[s] ?: if (HEX.matches(s)) s.substring(1).toInt(16) else default
+    }
+
+    private inline fun <reified E : Enum<E>> choice(v: Any?, default: E): E =
+        enumValues<E>().find { it.name.lowercase(Locale.ROOT) == v } ?: default
+
+    /** Single-line display text without control characters or a split surrogate pair. */
+    private fun text(v: Any?, max: Int): String {
+        val s = v as? String ?: return ""
+        val out = StringBuilder()
+        var i = 0
+        while (i < s.length && out.length < max) {
+            val c = s.codePointAt(i)
+            i += Character.charCount(c)
+            when (Character.getType(c).toByte()) {
+                Character.CONTROL, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> out.append(' ')
+                Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED -> Unit
+                else -> if (out.length + Character.charCount(c) <= max) out.appendCodePoint(c)
+            }
+        }
+        return out.toString().trim()
+    }
+
+    private val NUMBER = Regex("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?")
+    private val HEX = Regex("#[0-9a-f]{6}")
+}

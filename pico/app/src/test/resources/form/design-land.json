@@ -1,0 +1,107 @@
+{
+ "name": "Cottage in Deep Cloud",
+ "story": "Your two mountains stood up, the house became a courtyard at their feet, and the line became a river around you.",
+ "kind": "landscape",
+ "skin": {
+  "pattern": "none",
+  "tint": "#4f8a6a",
+  "accent": "#b5402a",
+  "dark": 0
+ },
+ "parts": [],
+ "details": [],
+ "world": {
+  "mood": "dawn",
+  "ground": "water",
+  "ridge": "karst",
+  "light": "sun",
+  "scatter": [
+   {
+    "k": "pine",
+    "n": 6
+   },
+   {
+    "k": "bamboo",
+    "n": 10
+   },
+   {
+    "k": "rock",
+    "n": 9
+   },
+   {
+    "k": "lotus",
+    "n": 22
+   },
+   {
+    "k": "crane",
+    "n": 9
+   },
+   {
+    "k": "cloud",
+    "n": 9
+   }
+  ],
+  "place": [
+   {
+    "k": "mountain",
+    "x": -17,
+    "z": -21,
+    "s": 13
+   },
+   {
+    "k": "mountain",
+    "x": -4,
+    "z": -26,
+    "s": 18
+   },
+   {
+    "k": "mountain",
+    "x": 22,
+    "z": 12,
+    "s": 11
+   },
+   {
+    "k": "mountain",
+    "x": -20,
+    "z": 17,
+    "s": 12
+   },
+   {
+    "k": "pavilion",
+    "x": 7,
+    "z": -9.5,
+    "s": 1.5
+   },
+   {
+    "k": "pagoda",
+    "x": 15,
+    "z": -19,
+    "s": 1.5
+   },
+   {
+    "k": "willow",
+    "x": 12.5,
+    "z": -6,
+    "s": 1.5
+   },
+   {
+    "k": "bridge",
+    "x": 0.5,
+    "z": -10.5,
+    "s": 1.25
+   },
+   {
+    "k": "boat",
+    "x": -3.6,
+    "z": -3.2,
+    "s": 1
+   },
+   {
+    "k": "willow",
+    "x": -9.5,
+    "z": -4,
+    "s": 1.3
+   }
+  ]
+ }
+}
