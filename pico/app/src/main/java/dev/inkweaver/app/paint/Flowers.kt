@@ -93,8 +93,7 @@ internal object Flowers {
     }
 
     /** Dabs of colour that stand for a whole drift. */
-    fun distant() = make(103) { d ->
-        val tints = listOf(WHITE, PINK, FLAME, WHITE, SKY)
+    fun distant(tints: List<FloatArray> = listOf(WHITE, PINK, FLAME, WHITE, SKY)) = make(103) { d ->
         for (i in 0 until 12) {
             val a = i * 2.4f; val r = 0.9f * sqrt((i + 0.5f) / 12); val h = d.range(0.22f, 0.4f); val q = d.range(0.05f, 0.075f)
             blade(cos(a) * r, h, sin(a) * r, a, -q, q * 0.4f, q * 1.7f, tints[i % 5], tints[i % 5], if (i % 3 == 0) 0.5f else 0.12f, false)

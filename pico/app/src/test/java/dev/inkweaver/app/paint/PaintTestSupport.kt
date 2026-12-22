@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import java.io.File
@@ -85,6 +86,11 @@ internal fun PaintedField.items() = List(count) { n ->
     WorldItem(WorldKind.REED, copies[o], copies[o + 1], copies[o + 2], copies[o + 3], copies[o + 4])
 }
 
+/** Every vertex of every copy: field, x, height, z. */
+internal fun PaintedWorld.eachPlant(look: (PaintedField, Float, Float, Float) -> Unit) {
+    for (f in fields) for (i in f.items()) f.batch.at(i).positions.let { p -> for (v in p.indices step 3) look(f, p[v], p[v + 1], p[v + 2]) }
+}
+
 /** All copies as one batch. */
 private fun PaintedField.planted(): PaintedBatch {
     val all = items().map { batch.at(it) }
@@ -107,8 +113,11 @@ internal fun PaintedBatch.at(p: WorldItem): PaintedBatch {
     return PaintedBatch(texture, layer, q, uvs, colors, inkColors, indices, transparent, twoSided)
 }
 
+/** On dry land and under water: 90,000 triangles for the world and 50,000 for the fields. */
+internal val PaintedWorld.rich get() = patches != null || setting == Setting.UNDERWATER
+
 /** The triangle limit that applies to a world. */
-internal val PaintedWorld.limit get() = if (patches == null) 120_000 else 140_000
+internal val PaintedWorld.limit get() = if (rich) 140_000 else 120_000
 
 /** Everything that every world must keep, on any ground and in any mood. */
 internal fun checkWorld(label: String, w: PaintedWorld, limit: Int = w.limit) {
@@ -116,7 +125,8 @@ internal fun checkWorld(label: String, w: PaintedWorld, limit: Int = w.limit) {
     assertTrue("$label ${w.triangles} triangles", w.triangles <= limit)
     assertTrue("$label ${w.batchCount} batches", w.batchCount <= if (w.patches == null) 24 else 28)
     assertTrue("$label ${w.fields.size} fields", w.fields.size <= 16)
-    assertTrue("$label ${w.fields.sumOf { it.triangles }} triangles in fields", w.fields.sumOf { it.triangles } <= if (w.patches == null) 12_000 else 50_000)
+    assertTrue("$label ${w.fields.sumOf { it.triangles }} triangles in fields", w.fields.sumOf { it.triangles } <= if (w.rich) 50_000 else 12_000)
+    if (w.rich) assertTrue("$label without fields", w.triangles - w.fields.sumOf { it.triangles } <= 90_000)
     assertEquals("$label ridges", 3, w.batches.count { it.layer == PaintLayer.RIDGES })
     for (f in w.fields) {
         assertTrue("$label ${f.name} is empty", f.count > 0 && f.copies.size % PaintedField.STRIDE == 0)
