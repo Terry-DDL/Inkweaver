@@ -17,23 +17,38 @@ class EnterWorldTimelineTest {
     }
 
     @Test
-    fun slowBuildStillStartsSwellAndFullInkHoldAtMount() {
+    fun slowBuildKeepsWorldHiddenUntilUploadThenRunsFadeSwellHoldBloom() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
         val gen = tl.generation
 
-        // Simulate a slow 3.0 s build before onSolidMounted fires.
+        // Simulate a slow 3.0 s build/upload before onWorldUploaded fires.
         advance(tl, 3.0f)
         assertEquals(EnterWorldTimeline.Phase.ENTERING_BUILD, tl.phase)
-        assertEquals(1f, tl.worldOpacity, 1e-3f)
-        assertEquals(0f, tl.paperOpacity, 1e-3f)
+        assertEquals(0f, tl.worldOpacity, 1e-4f)
+        assertEquals(1f, tl.paperOpacity, 1e-4f)
+        assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
+        assertEquals(0f, tl.bloomProgress, 1e-4f)
+        assertTrue("Expected waiting ink spread to advance", tl.inkWaitProgress > 0.9f)
+
+        // Upload completes: fade starts strictly at 0 -> 1, swell/bloom still waiting.
+        assertTrue(tl.onWorldUploaded(gen))
+        assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
+        assertEquals(0f, tl.worldOpacity, 1e-4f)
+        assertEquals(1f, tl.paperOpacity, 1e-4f)
+
+        // Mid-fade.
+        advance(tl, 0.28f)
+        assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
+        assertTrue("Expected mid-fade, got ${tl.worldOpacity}", tl.worldOpacity in 0.35f..0.75f)
         assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
         assertEquals(0f, tl.bloomProgress, 1e-4f)
 
-        // Mount now: swell and 1.0 s pure ink hold must start fresh from zero.
-        assertTrue(tl.onSolidMounted(gen))
+        // Finish fade -> enters SWELL_AND_HOLD with fresh swell & full 1.0 s pure ink hold.
+        advance(tl, 0.30f)
         assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
-        assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
+        assertEquals(1f, tl.worldOpacity, 1e-3f)
+        assertEquals(0f, tl.paperOpacity, 1e-3f)
         assertEquals(0f, tl.bloomProgress, 1e-4f)
 
         // Halfway through ink hold: swollen to full depth, still 100% pure ink.
@@ -54,9 +69,10 @@ class EnterWorldTimelineTest {
     }
 
     @Test
-    fun roomToWorldFadeTakesHalfSecondNotOneFrame() {
+    fun roomToWorldFadeTakesHalfSecondAfterUploadNotOneFrame() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
+        assertTrue(tl.onWorldUploaded(tl.generation))
         tl.tick(0.05f)
         assertTrue("Expected gradual fade after 50ms, got ${tl.worldOpacity}", tl.worldOpacity in 0.01f..0.25f)
         assertEquals(1f, tl.worldOpacity + tl.paperOpacity, 1e-4f)
@@ -67,18 +83,19 @@ class EnterWorldTimelineTest {
         advance(tl, 0.35f)
         assertEquals(1f, tl.worldOpacity, 1e-3f)
         assertEquals(0f, tl.paperOpacity, 1e-3f)
+        assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
     }
 
     @Test
-    fun returnDuringBuildOrBloomCancelsAndAllowsImmediateReenter() {
+    fun returnDuringBuildFadeOrBloomCancelsAndAllowsImmediateReenter() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
         val staleGen = tl.generation
         advance(tl, 0.30f)
 
-        // Leave during build: stale mount must be rejected.
+        // Leave during build: stale upload must be rejected.
         tl.onReturn()
-        assertFalse(tl.onSolidMounted(staleGen))
+        assertFalse(tl.onWorldUploaded(staleGen))
         assertEquals(EnterWorldTimeline.Phase.RETURNING, tl.phase)
 
         advance(tl, 1.0f)
@@ -86,11 +103,11 @@ class EnterWorldTimelineTest {
         assertEquals(0f, tl.worldOpacity, 1e-4f)
         assertEquals(1f, tl.paperOpacity, 1e-4f)
 
-        // Re-enter immediately, reach mid-bloom, then return early.
+        // Re-enter immediately, complete upload & fade, reach mid-bloom, then return early.
         tl.onEnter()
         val gen2 = tl.generation
-        assertTrue(tl.onSolidMounted(gen2))
-        advance(tl, 2.2f)
+        assertTrue(tl.onWorldUploaded(gen2))
+        advance(tl, EnterWorldTimeline.ROOM_FADE_SECONDS + 2.2f)
         assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
         assertTrue(tl.bloomProgress in 0.3f..0.5f)
 

@@ -96,6 +96,8 @@ class WorldSceneController {
     private var needlesTex: TextureResource? = null
     private var willowTex: TextureResource? = null
     private var mistTex: TextureResource? = null
+    private var rippleColorTex: TextureResource? = null
+    private var rippleInkTex: TextureResource? = null
 
     private var xuanPixels: IntArray = IntArray(0)
     private var xuanW: Int = 0
@@ -104,6 +106,7 @@ class WorldSceneController {
     // Cached sky & ground textures keyed by (mood, light, ground)
     private var skyKey: Pair<Mood, SkyLight>? = null
     private var groundKey: Pair<Ground, Mood>? = null
+    private var activeGround: Ground = Ground.WATER
     private var skyColorTex: TextureResource? = null
     private var skyInkTex: TextureResource? = null
     private var groundColorTex: TextureResource? = null
@@ -118,6 +121,11 @@ class WorldSceneController {
     private var groundColorEnt: Entity? = null
     private var groundInkMat: UnlitMaterial? = null
     private var groundColorMat: UnlitMaterial? = null
+
+    private var rippleInkEnt: Entity? = null
+    private var rippleColorEnt: Entity? = null
+    private var rippleInkMat: UnlitMaterial? = null
+    private var rippleColorMat: UnlitMaterial? = null
 
     private data class SoftRing(val entity: Entity, val mat: UnlitMaterial, val startT: Float, val endT: Float)
     private val groundRings = ArrayList<SoftRing>()
@@ -148,8 +156,18 @@ class WorldSceneController {
     private var lastWorldOpacity = -1f
     private var worldVisible = false
 
-    /** Prepares shared textures + sky/ground geometry strictly off the main thread. */
-    suspend fun prepareSharedAssets(context: Context): Pair<WorldTextures.SharedBitmaps, List<PreparedMeshData>> =
+    /** Container for background-prepared shared assets + pre-warmed default sky/ground/ripple. */
+    class SharedAssets(
+        val bitmaps: WorldTextures.SharedBitmaps,
+        val meshes: List<PreparedMeshData>,
+        val rippleDiscMesh: PreparedMeshData,
+        val defaultSky: WorldTextures.SkyBitmaps,
+        val defaultGround: WorldTextures.GroundBitmaps,
+        val ripples: WorldTextures.RippleBitmaps,
+    )
+
+    /** Prepares shared textures, default DAWN/SUN sky, DAWN/WATER ground, and ripples off main thread. */
+    suspend fun prepareSharedAssets(context: Context): SharedAssets =
         withContext(Dispatchers.Default) {
             val shared = WorldTextures.prepareSharedBitmaps(context)
             val skyDome = WorldSkyGround.buildSkyDome()
@@ -159,17 +177,31 @@ class WorldSceneController {
                 WorldSkyGround.buildSoftGroundRing(innerR = 3.5f, outerR = 13.5f, featherIn = 2.8f, featherOut = 4.2f, irregularAmp = 1.6f),
                 WorldSkyGround.buildSoftGroundRing(innerR = 9.5f, outerR = 26.0f, featherIn = 3.8f, featherOut = 6.0f, irregularAmp = 2.8f),
                 WorldSkyGround.buildSoftGroundRing(innerR = 20.0f, outerR = 52.0f, featherIn = 5.5f, featherOut = 10.0f, irregularAmp = 5.0f),
-                WorldSkyGround.buildSoftGroundRing(innerR = 42.0f, outerR = WorldSkyGround.GROUND_RADIUS, featherIn = 9.0f, featherOut = 12.0f, irregularAmp = 8.0f),
+                WorldSkyGround.buildSoftGroundRing(innerR = 42.0f, outerR = WorldSkyGround.GROUND_RADIUS, featherIn = 12.0f, featherOut = 18.0f, irregularAmp = 6.0f),
             )
-            shared to (listOf(skyDome, groundDisc) + rings)
+            val rippleDisc = WorldSkyGround.buildNearRippleDisc()
+            val defaultPalette = MoodPalette.of(Mood.DAWN)
+            val defaultSky = WorldTextures.buildSkyBitmaps(
+                Mood.DAWN, SkyLight.SUN, defaultPalette,
+                shared.xuanPixels, shared.xuanW, shared.xuanH,
+            )
+            val defaultGround = WorldTextures.buildGroundBitmaps(Ground.WATER, defaultPalette)
+            val ripples = WorldTextures.buildNearRippleBitmaps()
+            SharedAssets(
+                bitmaps = shared,
+                meshes = listOf(skyDome, groundDisc) + rings,
+                rippleDiscMesh = rippleDisc,
+                defaultSky = defaultSky,
+                defaultGround = defaultGround,
+                ripples = ripples,
+            )
         }
 
-    /** Builds the 1-upload-per-task queue for shared textures, sky dome, and soft ground rings. */
-    fun buildSharedUploadQueue(
-        shared: WorldTextures.SharedBitmaps,
-        meshes: List<PreparedMeshData>,
-    ): ArrayDeque<UploadTask> {
-        val queue = ArrayDeque<UploadTask>(24)
+    /** Builds the 1-upload-per-task queue for shared textures, sky dome, ripples, and soft ground rings. */
+    fun buildSharedUploadQueue(assets: SharedAssets): ArrayDeque<UploadTask> {
+        val shared = assets.bitmaps
+        val meshes = assets.meshes
+        val queue = ArrayDeque<UploadTask>(32)
         xuanPixels = shared.xuanPixels
         xuanW = shared.xuanW
         xuanH = shared.xuanH
@@ -179,9 +211,11 @@ class WorldSceneController {
         clampSampler = WorldTextures.makeClampSampler()
 
         queue += UploadTask("tex_grain") { grainTex = trackTex(WorldTextures.uploadBitmap(shared.grain, "iw11c_grain", global = true)) }
-        queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "iw11c_needles", global = true)) }
-        queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "iw11c_willow", global = true)) }
-        queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "iw11c_mist", global = true)) }
+        queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "iw11c_needles", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "iw11c_willow", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "iw11c_mist", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_ripple_c") { rippleColorTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.color, "iw11c_ripple_c", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_ripple_m") { rippleInkTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.ink, "iw11c_ripple_m", global = true, premultiplied = false)) }
 
         queue += UploadTask("mesh_sky") {
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[0], "iw11c_sky"))
@@ -191,6 +225,17 @@ class WorldSceneController {
             skyInkEnt = addSharedEnt("SkyInk", mesh, im, order = 0)
             skyColorEnt = addSharedEnt("SkyCol", mesh, cm, order = 1)
         }
+        queue += UploadTask("tex_sky_default_c") {
+            skyColorTex?.close()
+            skyColorTex = WorldTextures.uploadBitmap(assets.defaultSky.color, "iw11c_sky_c")
+            skyColorMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(skyColorTex!!, repeatUClampVSampler!!))
+        }
+        queue += UploadTask("tex_sky_default_m") {
+            skyInkTex?.close()
+            skyInkTex = WorldTextures.uploadBitmap(assets.defaultSky.ink, "iw11c_sky_m")
+            skyInkMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(skyInkTex!!, repeatUClampVSampler!!))
+            skyKey = Mood.DAWN to SkyLight.SUN
+        }
         queue += UploadTask("mesh_ground") {
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "iw11c_ground"))
             val im = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
@@ -199,8 +244,16 @@ class WorldSceneController {
             groundInkEnt = addSharedEnt("GroundInk", mesh, im, order = 2)
             groundColorEnt = addSharedEnt("GroundCol", mesh, cm, order = 3)
         }
+        queue += UploadTask("mesh_ripples") {
+            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(assets.rippleDiscMesh, "iw11c_ripples"))
+            val im = trackMat(PaintedBatchRenderer.makeMaterial(rippleInkTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
+            val cm = trackMat(PaintedBatchRenderer.makeMaterial(rippleColorTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
+            rippleInkMat = im; rippleColorMat = cm
+            rippleInkEnt = addSharedEnt("RippleInk", mesh, im, order = 10).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+            rippleColorEnt = addSharedEnt("RippleCol", mesh, cm, order = 11).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+        }
         val ringWindows = listOf(0.08f to 0.30f, 0.20f to 0.44f, 0.32f to 0.56f, 0.44f to 0.68f, 0.56f to 0.82f)
-        var ringTris = 0
+        var ringTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
         for (i in 0 until 5) {
             val data = meshes[2 + i]
             ringTris += data.model.triangleIndices.size / 3
@@ -212,10 +265,24 @@ class WorldSceneController {
                 groundRings += SoftRing(rEnt, rMat, ringWindows[i].first, ringWindows[i].second)
             }
         }
+        queue += UploadTask("tex_gnd_default_c") {
+            groundColorTex?.close()
+            groundColorTex = WorldTextures.uploadBitmap(assets.defaultGround.color, "iw11c_gnd_c", premultiplied = false)
+            groundColorMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundColorTex!!, clampSampler!!))
+            for (ring in groundRings) {
+                ring.mat.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundColorTex!!, clampSampler!!))
+            }
+        }
+        queue += UploadTask("tex_gnd_default_m") {
+            groundInkTex?.close()
+            groundInkTex = WorldTextures.uploadBitmap(assets.defaultGround.ink, "iw11c_gnd_m", premultiplied = false)
+            groundInkMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundInkTex!!, clampSampler!!))
+            groundKey = Ground.WATER to Mood.DAWN
+        }
         queue += UploadTask("shared_done") {
             waterRingOverlayTris = ringTris
             isSharedReady = true
-            Log.i(TAG, "shared_ready ring_overlay_tris=$waterRingOverlayTris")
+            Log.i(TAG, "shared_ready ring_overlay_tris=$waterRingOverlayTris prewarmed=DAWN/SUN/WATER")
         }
         return queue
     }
@@ -355,7 +422,7 @@ class WorldSceneController {
         if (prepared.groundBitmaps != null) {
             queue += UploadTask("tex_gnd_c") {
                 groundColorTex?.close()
-                groundColorTex = WorldTextures.uploadBitmap(prepared.groundBitmaps.color, "iw11c_gnd_c")
+                groundColorTex = WorldTextures.uploadBitmap(prepared.groundBitmaps.color, "iw11c_gnd_c", premultiplied = false)
                 groundColorMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundColorTex!!, clampSampler!!))
                 for (ring in groundRings) {
                     ring.mat.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundColorTex!!, clampSampler!!))
@@ -363,11 +430,12 @@ class WorldSceneController {
             }
             queue += UploadTask("tex_gnd_m") {
                 groundInkTex?.close()
-                groundInkTex = WorldTextures.uploadBitmap(prepared.groundBitmaps.ink, "iw11c_gnd_m")
+                groundInkTex = WorldTextures.uploadBitmap(prepared.groundBitmaps.ink, "iw11c_gnd_m", premultiplied = false)
                 groundInkMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundInkTex!!, clampSampler!!))
                 groundKey = prepared.ground to prepared.mood
             }
         }
+        activeGround = prepared.ground
         if (prepared.skinBitmap != null) {
             queue += UploadTask("tex_skin_c") {
                 activeSkinTex = WorldTextures.uploadBitmap(prepared.skinBitmap, "iw11c_skin_c", global = true)
@@ -501,6 +569,16 @@ class WorldSceneController {
                     setEntOpacity(ring.entity, ring.mat, rk * w)
                 }
             }
+        }
+
+        // Near-sculpture faint water ripples (only on Ground.WATER)
+        if (activeGround == Ground.WATER) {
+            val ripK = smoothstep(0.06f, 0.36f, p)
+            setEntOpacity(rippleInkEnt, rippleInkMat, if (ripK < 0.995f) w else 0f)
+            setEntOpacity(rippleColorEnt, rippleColorMat, if (ripK > 0.005f) ripK * w else 0f)
+        } else {
+            setEntOpacity(rippleInkEnt, rippleInkMat, 0f)
+            setEntOpacity(rippleColorEnt, rippleColorMat, 0f)
         }
 
         // Reflection blooms with the sculpture (0.02 -> 0.28)

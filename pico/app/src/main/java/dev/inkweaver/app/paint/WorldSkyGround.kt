@@ -18,6 +18,7 @@ import kotlin.math.sin
 object WorldSkyGround {
     const val SKY_RADIUS = 140f
     const val GROUND_RADIUS = 120f
+    const val RIPPLE_RADIUS = 12f
 
     /** Inward-facing sky dome sphere with equirectangular UVs (`v = 0` nadir, `v = 1` zenith). */
     fun buildSkyDome(segU: Int = 48, segV: Int = 24): PreparedMeshData {
@@ -77,8 +78,8 @@ object WorldSkyGround {
         featherIn: Float,
         featherOut: Float,
         irregularAmp: Float,
-        segU: Int = 72,
-        segR: Int = 6,
+        segU: Int = 160,
+        segR: Int = 8,
         y: Float = -0.015f,
     ): PreparedMeshData {
         val pos = ArrayList<Vector3>((segU + 1) * (segR + 1))
@@ -92,7 +93,7 @@ object WorldSkyGround {
                 val fu = iu.toFloat() / segU
                 val ang = fu * PI.toFloat() * 2f
                 val wobble = if (irregularAmp > 0f) {
-                    (sin(ang * 5f + 0.7f) * 0.45f + sin(ang * 11f - 1.4f) * 0.30f + sin(ang * 19f + 2.3f) * 0.25f) * irregularAmp
+                    (sin(ang * 3f + 0.7f) * 0.50f + sin(ang * 7f - 1.4f) * 0.32f + sin(ang * 11f + 2.3f) * 0.18f) * irregularAmp
                 } else 0f
                 val r = (baseR + wobble * (if (ir == 0 && innerR <= 0f) 0f else 1f)).coerceAtLeast(0f)
                 val x = cos(ang) * r
@@ -126,6 +127,67 @@ object WorldSkyGround {
         return PreparedMeshData(
             model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
             bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(outerR + irregularAmp, 0.1f, outerR + irregularAmp)),
+        )
+    }
+
+    /** Dedicated thin ripple overlay disc centered around the sculpture (`radius = 12 m`). */
+    fun buildNearRippleDisc(
+        radius: Float = RIPPLE_RADIUS,
+        y: Float = -0.010f,
+        segU: Int = 64,
+        segR: Int = 6,
+    ): PreparedMeshData {
+        val pos = ArrayList<Vector3>((segU + 1) * (segR + 1))
+        val uv = ArrayList<Vector2>((segU + 1) * (segR + 1))
+        val idx = ArrayList<Int>(segU * segR * 6)
+        for (ir in 0..segR) {
+            val r = radius * (ir.toFloat() / segR)
+            for (iu in 0..segU) {
+                val ang = (iu.toFloat() / segU) * PI.toFloat() * 2f
+                val x = cos(ang) * r
+                val z = sin(ang) * r
+                pos.add(Vector3(x, y, z))
+                uv.add(Vector2(x / (radius * 2f) + 0.5f, 0.5f - z / (radius * 2f)))
+            }
+        }
+        val stride = segU + 1
+        for (ir in 0 until segR) {
+            for (iu in 0 until segU) {
+                val a = ir * stride + iu
+                val b = a + 1
+                val c = a + stride
+                val d = c + 1
+                idx.add(a); idx.add(c); idx.add(b)
+                idx.add(b); idx.add(c); idx.add(d)
+            }
+        }
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(radius, 0.05f, radius)),
+        )
+    }
+
+    /** Flat 3D quad facing `+Z` for fading the Xuan paper smoothly without panel cutouts. */
+    fun buildPaperProxyQuad(widthM: Float, heightM: Float): PreparedMeshData {
+        val hw = widthM * 0.5f
+        val hh = heightM * 0.5f
+        val pos = listOf(
+            Vector3(-hw, -hh, 0f),
+            Vector3(hw, -hh, 0f),
+            Vector3(hw, hh, 0f),
+            Vector3(-hw, hh, 0f),
+        )
+        // TextureResource UVs are bottom-up: v = 0 is bottom row, v = 1 is top row.
+        val uv = listOf(
+            Vector2(0f, 0f),
+            Vector2(1f, 0f),
+            Vector2(1f, 1f),
+            Vector2(0f, 1f),
+        )
+        val idx = listOf(0, 1, 2, 0, 2, 3)
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            bounds = BoundingBox(Vector3.ZERO, Vector3(hw, hh, 0.02f)),
         )
     }
 

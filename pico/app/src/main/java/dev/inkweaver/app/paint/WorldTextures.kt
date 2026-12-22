@@ -51,6 +51,7 @@ object WorldTextures {
 
     class SkyBitmaps(val color: Bitmap, val ink: Bitmap)
     class GroundBitmaps(val color: Bitmap, val ink: Bitmap)
+    class RippleBitmaps(val color: Bitmap, val ink: Bitmap)
 
     fun decodeXuan(context: Context): Triple<IntArray, Int, Int> {
         val opts = BitmapFactory.Options().apply {
@@ -80,7 +81,15 @@ object WorldTextures {
         )
     }
 
-    fun uploadBitmap(bitmap: Bitmap, name: String, global: Boolean = false): TextureResource {
+    fun uploadBitmap(
+        bitmap: Bitmap,
+        name: String,
+        global: Boolean = false,
+        premultiplied: Boolean = true,
+    ): TextureResource {
+        if (!premultiplied && bitmap.config == Bitmap.Config.ARGB_8888 && bitmap.hasAlpha()) {
+            bitmap.isPremultiplied = false
+        }
         val opt = TextureCreateOption().apply {
             this.name = name
             textureEncoding = TextureEncoding.SRGB
@@ -155,10 +164,13 @@ object WorldTextures {
                     smoothstep(0.24f, 0.72f, abs(sin(a * 30f + n2(u * 9f, v * 9f, 1) * 3f))) *
                     smoothstep(0.0f, 0.24f, r)
                 val ai = (al.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-                if (ai > 0) px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
+                // Keep RGB pure white everywhere (even alpha == 0) to prevent dark mipmap fringes.
+                px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
             }
         }
-        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
+            isPremultiplied = false
+        }
     }
 
     /** Pure white hanging willow strands with alpha (ported from `web-reference.html` `leafMat(1)`). */
@@ -180,10 +192,13 @@ object WorldTextures {
                 val topMask = smoothstep(1.0f, 0.72f, py)
                 val al = strand * breaks * sideMask * tipMask * topMask
                 val ai = (al.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-                if (ai > 0) px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
+                // Keep RGB pure white everywhere (even alpha == 0) to prevent dark mipmap fringes.
+                px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
             }
         }
-        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
+            isPremultiplied = false
+        }
     }
 
     /** Pure white soft mist wisp with alpha. */
@@ -200,10 +215,13 @@ object WorldTextures {
                 val radial = smoothstep(1.0f, 0.18f, hypot(pxf, py * 1.15f))
                 val al = radial * smoothstep(0.30f, 0.64f, d) * 0.85f
                 val ai = (al.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-                if (ai > 0) px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
+                // Keep RGB pure white everywhere (even alpha == 0) to prevent grey cloud halos.
+                px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
             }
         }
-        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
+            isPremultiplied = false
+        }
     }
 
     /**
@@ -401,7 +419,12 @@ object WorldTextures {
                 val dx = (tu - 0.5f) * 2f * maxR
                 val r = hypot(dx, dz)
                 val edgeAlpha = 1f - smoothstep(maxR * 0.88f, maxR * 0.995f, r)
-                if (edgeAlpha <= 0.002f) continue
+                if (edgeAlpha <= 0.002f) {
+                    // Fill transparent border with paper/edge colour (never black) to avoid dark fringes.
+                    pxC[rowOff + x] = packArgb(pap[0], pap[1], pap[2], 0f)
+                    pxM[rowOff + x] = packArgb(mPap[0] * 0.97f, mPap[1] * 0.97f, mPap[2] * 0.97f, 0f)
+                    continue
+                }
 
                 val b = fb2(dx * 0.22f, dz * 0.50f, 3, 11)
                 val fadeDist = 1f - smoothstep(18f, 82f, r)
@@ -493,8 +516,58 @@ object WorldTextures {
             }
         }
         return GroundBitmaps(
-            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888),
-            ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888),
+            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888).apply {
+                isPremultiplied = false
+            },
+            ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888).apply {
+                isPremultiplied = false
+            },
+        )
+    }
+
+    /**
+     * Dedicated near-sculpture water ripple overlay (`radius = 12 m`) with 3 thin, faint
+     * concentric rings. RGB stays constant everywhere (only alpha varies) with unpremultiplied
+     * storage so edges never bleed dark halos.
+     */
+    fun buildNearRippleBitmaps(w: Int = 512, h: Int = 512): RippleBitmaps {
+        val pxC = IntArray(w * h)
+        val pxM = IntArray(w * h)
+        val maxR = WorldSkyGround.RIPPLE_RADIUS
+        // Fixed ink-teal (colour) and sumi (ink) RGB across all pixels.
+        val colRgb = packArgb(0.14f, 0.36f, 0.42f, 0f) and 0x00FFFFFF
+        val inkRgb = packArgb(0.16f, 0.15f, 0.13f, 0f) and 0x00FFFFFF
+        val ringRadii = floatArrayOf(2.4f, 4.3f, 6.6f)
+        val ringWeights = floatArrayOf(0.30f, 0.22f, 0.15f)
+        val ringWidths = floatArrayOf(0.18f, 0.22f, 0.26f)
+
+        for (y in 0 until h) {
+            val tv = 1f - y.toFloat() / (h - 1)
+            val dz = (0.5f - tv) * 2f * maxR
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val tu = x.toFloat() / (w - 1)
+                val dx = (tu - 0.5f) * 2f * maxR
+                val r = hypot(dx, dz)
+                val wobble = n2(dx * 0.45f, dz * 0.45f, 29) * 0.18f
+                var alpha = 0f
+                for (i in ringRadii.indices) {
+                    val d = abs(r + wobble - ringRadii[i]) / ringWidths[i]
+                    alpha = maxOf(alpha, exp(-d * d * 2.2f).toFloat() * ringWeights[i])
+                }
+                val fade = exp(-r * 0.18f).toFloat() * (1f - smoothstep(maxR * 0.72f, maxR * 0.96f, r))
+                val ai = ((alpha * fade).coerceIn(0f, 0.34f) * 255f + 0.5f).toInt()
+                pxC[rowOff + x] = (ai shl 24) or colRgb
+                pxM[rowOff + x] = (ai shl 24) or inkRgb
+            }
+        }
+        return RippleBitmaps(
+            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888).apply {
+                isPremultiplied = false
+            },
+            ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888).apply {
+                isPremultiplied = false
+            },
         )
     }
 

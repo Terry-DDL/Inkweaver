@@ -3,7 +3,10 @@ package dev.inkweaver.app.content
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path as AndroidPath
 import android.graphics.Shader
 import android.os.SystemClock
 import android.util.Log
@@ -56,9 +59,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
+import com.pico.spatial.core.ecs.DrawOrderGroup
+import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.ModelComponent
+import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.OpacityControllerComponent
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.MaterialCullingMode
+import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
+import com.pico.spatial.core.ecs.resource.MeshResource
+import com.pico.spatial.core.ecs.resource.TextureResource
+import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
@@ -76,7 +89,10 @@ import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
 import dev.inkweaver.app.paint.WorldSceneController
+import dev.inkweaver.app.paint.WorldSkyGround
+import dev.inkweaver.app.paint.WorldTextures
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlin.math.PI
@@ -129,6 +145,93 @@ private fun buildTiledShaderBrush(bitmap: Bitmap, scale: Float): ShaderBrush {
  * - Enter unfolds the complete authored multi-stroke artwork into a serene, subject-neutral
  *   spatial ink-wash atmosphere driven solely by the canonical stroke store.
  */
+private data class CachedPreparedScene(
+    val revision: Int,
+    val prepared: PreparedKitScene,
+)
+
+/** Renders the current Xuan paper and drawn strokes onto a 3D proxy bitmap for cutout-free fades. */
+private fun renderPaperProxyBitmap(
+    xuanBmp: Bitmap,
+    strokes: List<InkStroke>,
+    w: Int = 720,
+    h: Int = 454,
+): Bitmap {
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(out)
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(0xEF, 0xE7, 0xD8)
+    }
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+    val shader = BitmapShader(xuanBmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+        setLocalMatrix(Matrix().apply { setScale(0.42f, 0.42f) })
+    }
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader })
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        color = android.graphics.Color.rgb(0xCC, 0xBE, 0xAA)
+    }
+    canvas.drawRoundRect(2f, 2f, w - 2f, h - 2f, 16f, 16f, borderPaint)
+
+    val padX = w * 0.055f
+    val padY = h * 0.16f
+    val drawW = w - padX * 2f
+    val drawH = h - padY * 2f
+    val pxPerM = min(drawW / FreeInkState.PAPER_WIDTH, drawH / FreeInkState.PAPER_HEIGHT)
+    val cx = w * 0.5f
+    val cy = h * 0.5f
+
+    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = android.graphics.Color.argb(235, 0x1A, 0x18, 0x16)
+    }
+    for (stroke in strokes) {
+        if (stroke.points.isEmpty()) continue
+        strokePaint.strokeWidth = (0.011f * pxPerM).coerceIn(4f, 12f)
+        if (stroke.points.size == 1) {
+            val pt = stroke.points[0]
+            canvas.drawCircle(cx + pt.x * pxPerM, cy - pt.y * pxPerM, strokePaint.strokeWidth * 0.5f, strokePaint)
+        } else {
+            val path = AndroidPath()
+            stroke.points.forEachIndexed { i, pt ->
+                val sx = cx + pt.x * pxPerM
+                val sy = cy - pt.y * pxPerM
+                if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+            }
+            canvas.drawPath(path, strokePaint)
+        }
+    }
+    return out
+}
+
+/** Soft radial ink wash bitmap used on the paper proxy while Enter waits for build/upload. */
+private fun buildInkWaitWashBitmap(size: Int = 256): Bitmap {
+    val px = IntArray(size * size)
+    val inkRgb = 0x0024201C
+    val half = (size - 1) * 0.5f
+    for (y in 0 until size) {
+        val dy = (y - half) / half
+        val row = y * size
+        for (x in 0 until size) {
+            val dx = (x - half) / half
+            val r = hypot(dx, dy)
+            val a = if (r >= 1f) 0f else {
+                val t = 1f - r
+                (t * t * (3f - 2f * t) * 0.34f)
+            }
+            val ai = (a.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+            px[row + x] = (ai shl 24) or inkRgb
+        }
+    }
+    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888).apply {
+        isPremultiplied = false
+    }
+}
+
 @Composable
 fun HomeStage(
     inkState: FreeInkState = rememberFreeInkState(),
@@ -138,18 +241,40 @@ fun HomeStage(
     var entrySnapshot by remember { mutableStateOf<FreeInkEntrySnapshot?>(null) }
     var worldOpacity by remember { mutableFloatStateOf(0f) }
     var paperOpacity by remember { mutableFloatStateOf(1f) }
+    var inkWaitProgress by remember { mutableFloatStateOf(0f) }
     var bloomProgress by remember { mutableFloatStateOf(0f) }
     var swellScaleZ by remember { mutableFloatStateOf(0.04f) }
     var sharedReady by remember { mutableStateOf(false) }
     var moverTimeSec by remember { mutableFloatStateOf(0f) }
+    var proxyActive by remember { mutableStateOf(false) }
 
     val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
+    val cachedSceneHolder = remember { arrayOfNulls<CachedPreparedScene>(1) }
+    val paperProxyTexHolder = remember { arrayOfNulls<TextureResource>(1) }
+    val paperWaitTexHolder = remember { arrayOfNulls<TextureResource>(1) }
+    val paperProxyMeshHolder = remember { arrayOfNulls<MeshResource>(1) }
+    val paperProxyMatHolder = remember { arrayOfNulls<UnlitMaterial>(1) }
+    val paperWaitMatHolder = remember { arrayOfNulls<UnlitMaterial>(1) }
+    val paperProxyEntityHolder = remember { arrayOfNulls<Entity>(1) }
+    val paperWaitEntityHolder = remember { arrayOfNulls<Entity>(1) }
+    val proxySampler = remember { WorldTextures.makeClampSampler() }
+    val proxyDrawOrder = remember { DrawOrderGroup.create() }
 
-    // Pre-warm shared textures (GRAIN, NEEDLES, WILLOW, MIST) and sky/ground geometry once.
+    val xuanBmpForProxy = remember(context) {
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        requireNotNull(
+            BitmapFactory.decodeResource(context.resources, R.drawable.ink_material_xuan, opts)
+        ) { "Failed to decode R.drawable.ink_material_xuan" }
+    }
+
+    // Pre-warm shared textures, default DAWN/SUN sky, DAWN/WATER ground, and ripples once.
     LaunchedEffect(Unit) {
-        val (sharedBmp, sharedMeshes) = worldController.prepareSharedAssets(context)
-        val queue = worldController.buildSharedUploadQueue(sharedBmp, sharedMeshes)
+        val sharedAssets = worldController.prepareSharedAssets(context)
+        val queue = worldController.buildSharedUploadQueue(sharedAssets)
         var maxMs = 0L
         var slowest = "none"
         while (queue.isNotEmpty()) {
@@ -162,30 +287,75 @@ fun HomeStage(
         Log.i(TAG, "Shared world assets ready (max_main_block_ms=$maxMs slowest=$slowest)")
     }
 
+    // Build ahead: after a short pause following any stroke/edit while on paper, prepare the
+    // world scene in the background and cache it keyed by inkState.revision.
+    val currentRev = inkState.revision
+    LaunchedEffect(currentRev, isEntered, sharedReady) {
+        if (isEntered || !sharedReady) return@LaunchedEffect
+        val strokesCopy = inkState.strokes.toList()
+        if (strokesCopy.isEmpty()) {
+            cachedSceneHolder[0]?.prepared?.recycleUnusedBitmaps()
+            cachedSceneHolder[0] = null
+            return@LaunchedEffect
+        }
+        if (cachedSceneHolder[0]?.revision == currentRev) return@LaunchedEffect
+        delay(350L)
+        val cancel = CancelCheck { !isActive }
+        val built = try {
+            worldController.prepareDrawingScene(strokesCopy, cancel)
+        } catch (_: CancellationException) {
+            null
+        }
+        if (built != null && isActive) {
+            cachedSceneHolder[0]?.prepared?.recycleUnusedBitmaps()
+            cachedSceneHolder[0] = CachedPreparedScene(currentRev, built)
+            Log.i(TAG, "build_ahead_ready rev=$currentRev build_ms=${built.buildMs} tris=${built.totalTris}")
+        } else {
+            built?.recycleUnusedBitmaps()
+        }
+    }
+
     // Enter / Return orchestration driven by EnterWorldTimeline:
-    // - Room-to-world fades smoothly over 0.55 s (no 1-frame cut).
-    // - Swell / 1.0 s ink hold / 3.0 s outward bloom clock starts ONLY on solid mount.
-    // - Returning during build or bloom cancels work and frees GPU resources immediately.
+    // Strictly ordered: everything uploaded -> fade (using 3D paper proxy) -> swell -> hold -> bloom.
     LaunchedEffect(isEntered, entrySnapshot) {
         if (isEntered) {
             val snap = entrySnapshot ?: return@LaunchedEffect
             val enterStartMs = SystemClock.elapsedRealtime()
             timeline.onEnter()
             val gen = timeline.generation
+            proxyActive = true
             worldOpacity = timeline.worldOpacity
             paperOpacity = timeline.paperOpacity
+            inkWaitProgress = timeline.inkWaitProgress
             bloomProgress = timeline.bloomProgress
             swellScaleZ = timeline.swellScaleZ
 
+            // Upload current paper + strokes bitmap onto the 3D paper proxy quad immediately.
+            val proxyBmp = renderPaperProxyBitmap(xuanBmpForProxy, snap.strokes)
+            paperProxyTexHolder[0]?.close()
+            val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "iw11c_paper_proxy", global = true)
+            paperProxyTexHolder[0] = newProxyTex
+            paperProxyMatHolder[0]?.setBaseColorTextureParameter(
+                MaterialTextureParameter(newProxyTex, proxySampler),
+            )
+
             var prepared: PreparedKitScene? = null
             var uploadQueue = ArrayDeque<UploadTask>()
+            var cacheHit = false
             var buildCancelled = false
             try {
                 while (!worldController.isSharedReady) {
                     withFrameNanos { }
                 }
-                val cancel = CancelCheck { !isActive }
-                prepared = worldController.prepareDrawingScene(snap.strokes, cancel)
+                val cached = cachedSceneHolder[0]
+                if (cached != null && cached.revision == snap.sourceRevision) {
+                    prepared = cached.prepared
+                    cachedSceneHolder[0] = null
+                    cacheHit = true
+                } else {
+                    val cancel = CancelCheck { !isActive }
+                    prepared = worldController.prepareDrawingScene(snap.strokes, cancel)
+                }
                 if (prepared != null && isActive) {
                     uploadQueue = worldController.beginMountScene(prepared)
                 }
@@ -202,10 +372,11 @@ fun HomeStage(
                 return@LaunchedEffect
             }
 
+            val uploadStartMs = SystemClock.elapsedRealtime()
             var enterMaxMs = 0L
             var enterSlowest = "none"
             var lastNanos = 0L
-            var solidLogged = false
+            var uploadedLogged = false
             var spreadLogged = false
             var completeLogged = false
 
@@ -216,13 +387,16 @@ fun HomeStage(
                     enterMaxMs = nm
                     enterSlowest = ns
                 }
-                if (uploadQueue.isEmpty() && !timeline.isSolidMounted) {
-                    if (timeline.onSolidMounted(gen) && !solidLogged) {
-                        solidLogged = true
-                        val totalMs = SystemClock.elapsedRealtime() - enterStartMs
+                if (uploadQueue.isEmpty() && !timeline.isUploaded) {
+                    if (timeline.onWorldUploaded(gen) && !uploadedLogged) {
+                        uploadedLogged = true
+                        val nowMs = SystemClock.elapsedRealtime()
+                        val totalMs = nowMs - enterStartMs
+                        val uploadMs = nowMs - uploadStartMs
                         Log.i(
                             TAG,
                             "enter_to_solid_ms=$totalMs build_ms=${prepared?.buildMs ?: 0} " +
+                                "upload_ms=$uploadMs cache_hit=$cacheHit " +
                                 "sculp_tris=${prepared?.totalTris ?: 0} steady_tris=${worldController.activeSteadyTris} " +
                                 "peak_bloom_tris=${worldController.activePeakBloomTris} " +
                                 "draw_calls=${worldController.activeDrawCalls} " +
@@ -237,6 +411,7 @@ fun HomeStage(
                     moverTimeSec += dt
                     worldOpacity = timeline.worldOpacity
                     paperOpacity = timeline.paperOpacity
+                    inkWaitProgress = timeline.inkWaitProgress
                     swellScaleZ = timeline.swellScaleZ
                     bloomProgress = timeline.bloomProgress
                     if (prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD && timeline.phase == EnterWorldTimeline.Phase.BLOOMING && !spreadLogged) {
@@ -252,6 +427,7 @@ fun HomeStage(
             }
         } else {
             if (timeline.isActiveWorld) {
+                proxyActive = true
                 timeline.onReturn()
                 var lastNanos = 0L
                 while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) {
@@ -261,6 +437,7 @@ fun HomeStage(
                         timeline.tick(dt)
                         worldOpacity = timeline.worldOpacity
                         paperOpacity = timeline.paperOpacity
+                        inkWaitProgress = timeline.inkWaitProgress
                         swellScaleZ = timeline.swellScaleZ
                         bloomProgress = timeline.bloomProgress
                     }
@@ -269,8 +446,10 @@ fun HomeStage(
             }
             worldOpacity = 0f
             paperOpacity = 1f
+            inkWaitProgress = 0f
             bloomProgress = 0f
             swellScaleZ = 0.04f
+            proxyActive = false
             worldController.releaseDynamicWorld()
         }
     }
@@ -373,6 +552,13 @@ fun HomeStage(
 
     DisposableEffect(Unit) {
         onDispose {
+            cachedSceneHolder[0]?.prepared?.recycleUnusedBitmaps()
+            cachedSceneHolder[0] = null
+            paperProxyMatHolder[0]?.close(); paperProxyMatHolder[0] = null
+            paperWaitMatHolder[0]?.close(); paperWaitMatHolder[0] = null
+            paperProxyMeshHolder[0]?.close(); paperProxyMeshHolder[0] = null
+            paperProxyTexHolder[0]?.close(); paperProxyTexHolder[0] = null
+            paperWaitTexHolder[0]?.close(); paperWaitTexHolder[0] = null
             worldController.release()
         }
     }
@@ -389,14 +575,62 @@ fun HomeStage(
                 setPosition(Vector3(0f, -10f, 5f))
                 setScaleVector(Vector3(0.001f))
             }
+
+            // Ordinary 3D quad used to fade the Xuan paper smoothly without AttachmentPanel cutouts.
+            val quadData = WorldSkyGround.buildPaperProxyQuad(
+                ContractToWorldTransform.PAPER_PANEL_WIDTH_M,
+                ContractToWorldTransform.PAPER_PANEL_HEIGHT_M,
+            )
+            val quadMesh = PaintedBatchRenderer.uploadMesh(quadData, "iw11c_paper_proxy_quad")
+            val proxyMat = PaintedBatchRenderer.makeMaterial(
+                tex = null,
+                sampler = proxySampler,
+                blending = BlendingMode.TRANSPARENT,
+                culling = MaterialCullingMode.NONE,
+                depthWrite = false,
+                opacity = 0f,
+            )
+            val proxyEnt = ModelEntity(quadMesh, proxyMat).apply {
+                setName("InkPaperProxyQuad")
+                components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
+                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(proxyDrawOrder, 100)
+                components[ModelComponent::class.java]?.isVisible = false
+            }
+
+            val waitBmp = buildInkWaitWashBitmap()
+            val waitTex = WorldTextures.uploadBitmap(waitBmp, "iw11c_paper_wait_wash", global = true, premultiplied = false)
+            val waitMat = PaintedBatchRenderer.makeMaterial(
+                tex = waitTex,
+                sampler = proxySampler,
+                blending = BlendingMode.TRANSPARENT,
+                culling = MaterialCullingMode.NONE,
+                depthWrite = false,
+                opacity = 0f,
+            )
+            val waitEnt = ModelEntity(quadMesh, waitMat).apply {
+                setName("InkPaperWaitWash")
+                components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
+                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(proxyDrawOrder, 101)
+                components[ModelComponent::class.java]?.isVisible = false
+            }
+
+            paperProxyMeshHolder[0] = quadMesh
+            paperProxyMatHolder[0] = proxyMat
+            paperProxyEntityHolder[0] = proxyEnt
+            paperWaitTexHolder[0] = waitTex
+            paperWaitMatHolder[0] = waitMat
+            paperWaitEntityHolder[0] = waitEnt
+
             content.addEntity(worldController.rootEntity)
+            content.addEntity(proxyEnt)
+            content.addEntity(waitEnt)
             content.addEntity(paperEntity)
             content.addEntity(enteredControlsEntity)
             Log.i(
                 TAG,
                 String.format(
                     Locale.US,
-                    "Mounted Inkweaver IW-11A stage (paperBaseScale=%.4f, naturalW=%.3fm)",
+                    "Mounted Inkweaver IW-11C R1 stage (paperBaseScale=%.4f, naturalW=%.3fm)",
                     paperBaseScale,
                     paperNaturalWidthM,
                 ),
@@ -406,14 +640,48 @@ fun HomeStage(
             val w = worldOpacity.coerceIn(0f, 1f)
             val pAlpha = paperOpacity.coerceIn(0f, 1f)
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-            paperEntity.components[OpacityControllerComponent::class.java]?.opacity = pAlpha
+
+            // Never render AttachmentPanelComponent at partial opacity in front of the 3D world:
+            // swap immediately to the 3D paper proxy quad on Enter and swap back only when world == 0.
+            val showRealPanel = !proxyActive && w <= 0.005f
+            paperEntity.components[OpacityControllerComponent::class.java]?.opacity = if (showRealPanel) 1f else 0f
             paperEntity.components[TransformComponent::class.java]?.apply {
-                if (pAlpha <= 0.01f) {
+                if (showRealPanel) {
+                    setPosition(Vector3(c.x, c.y, c.z))
+                    setScaleVector(Vector3(paperBaseScale))
+                } else {
                     setPosition(Vector3(0f, -10f, 5f))
                     setScaleVector(Vector3(0.001f))
-                } else {
-                    setPosition(Vector3(c.x, c.y, c.z - w * 0.45f))
-                    setScaleVector(Vector3(paperBaseScale * (1f - 0.14f * w)))
+                }
+            }
+
+            val showProxy = proxyActive && pAlpha > 0.005f
+            paperProxyEntityHolder[0]?.let { ent ->
+                ent.components[ModelComponent::class.java]?.isVisible = showProxy
+                ent.components[OpacityControllerComponent::class.java]?.opacity = if (showProxy) pAlpha else 0f
+                paperProxyMatHolder[0]?.setOpacity(if (showProxy) pAlpha else 0f)
+                if (showProxy) {
+                    PaintedBatchRenderer.setTransform(
+                        ent,
+                        pos = Vector3(c.x, c.y, c.z - w * 0.45f),
+                        scale = Vector3(1f - 0.14f * w),
+                    )
+                }
+            }
+
+            val waitVisible = showProxy && inkWaitProgress > 0.01f && w <= 0.01f
+            paperWaitEntityHolder[0]?.let { ent ->
+                val wa = if (waitVisible) (sin(inkWaitProgress * PI.toFloat()).coerceIn(0f, 1f) * 0.65f) else 0f
+                ent.components[ModelComponent::class.java]?.isVisible = wa > 0.01f
+                ent.components[OpacityControllerComponent::class.java]?.opacity = wa
+                paperWaitMatHolder[0]?.setOpacity(wa)
+                if (wa > 0.01f) {
+                    val sc = 0.22f + inkWaitProgress * 0.78f
+                    PaintedBatchRenderer.setTransform(
+                        ent,
+                        pos = Vector3(c.x, c.y, c.z + 0.004f),
+                        scale = Vector3(sc, sc * 0.75f, 1f),
+                    )
                 }
             }
 
@@ -422,15 +690,16 @@ fun HomeStage(
                 worldController.updateMovers(moverTimeSec)
             }
 
-            val ctrlAlpha = ((w - 0.55f) / 0.45f).coerceIn(0f, 1f)
-            enteredControlsEntity.components[OpacityControllerComponent::class.java]?.opacity = ctrlAlpha
+            // Return bar snaps straight to opacity 1.0 once world is solid, and offscreen immediately on Return.
+            val showControls = isEntered && w >= 0.99f
+            enteredControlsEntity.components[OpacityControllerComponent::class.java]?.opacity = if (showControls) 1f else 0f
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {
-                if (ctrlAlpha <= 0.01f) {
-                    setPosition(Vector3(0f, -10f, 5f))
-                    setScaleVector(Vector3(0.001f))
-                } else {
+                if (showControls) {
                     setPosition(Vector3(0f, 0.88f, -1.65f))
                     setScaleVector(Vector3(controlsBaseScale))
+                } else {
+                    setPosition(Vector3(0f, -10f, 5f))
+                    setScaleVector(Vector3(0.001f))
                 }
             }
         },

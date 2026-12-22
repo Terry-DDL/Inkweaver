@@ -59,8 +59,8 @@ fun DebugWorldStage() {
     LaunchedEffect(rev) {
         mounted = false
         val startMs = SystemClock.elapsedRealtime()
-        val (sharedBmp, sharedMeshes) = controller.prepareSharedAssets(context)
-        val sq = controller.buildSharedUploadQueue(sharedBmp, sharedMeshes)
+        val sharedAssets = controller.prepareSharedAssets(context)
+        val sq = controller.buildSharedUploadQueue(sharedAssets)
         var maxMs = 0L
         var slowest = "none"
         while (sq.isNotEmpty()) {

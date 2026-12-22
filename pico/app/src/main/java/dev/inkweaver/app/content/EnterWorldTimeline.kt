@@ -4,17 +4,21 @@ package dev.inkweaver.app.content
  * Deterministic pure-Kotlin state machine for Enter/Return transitions.
  *
  * Guarantees:
- * - Room-to-world fade (`worldOpacity`) runs smoothly over [ROOM_FADE_SECONDS] (no 1-frame cut).
- * - Swelling, ink hold, and outward colour bloom clocks start ONLY when [onSolidMounted] is called,
- *   never when Enter is tapped. Even if mesh building takes 3+ seconds, swelling starts at `0.04`
- *   and pure ink holds for the full [INK_HOLD_SECONDS].
- * - [onReturn] works cleanly from any active phase (during building, holding, blooming, or steady),
- *   reversing smoothly back to [Phase.PAPER] with a cancel signal for in-flight background work.
+ * - Strictly ordered Enter flow: everything uploaded -> fade -> swell -> hold -> bloom.
+ * - During [Phase.ENTERING_BUILD], `worldOpacity` stays strictly `0f` so no half-built world parts
+ *   ever pop in; [inkWaitProgress] advances smoothly so the paper shows a gentle waiting wash.
+ * - Room-to-world fade (`worldOpacity: 0 -> 1`) runs over [ROOM_FADE_SECONDS] only AFTER
+ *   [onWorldUploaded] confirms every mesh and texture is ready on GPU.
+ * - Swelling, ink hold, and outward colour bloom clocks start ONLY after the fade completes,
+ *   so even a slow build still shows the full [SWELL_SECONDS], [INK_HOLD_SECONDS], and [BLOOM_SECONDS].
+ * - [onReturn] works cleanly from any active phase (during building, fading, holding, blooming,
+ *   or steady), reversing smoothly back to [Phase.PAPER] with a cancel signal for in-flight work.
  */
 class EnterWorldTimeline {
     enum class Phase {
         PAPER,
         ENTERING_BUILD,
+        FADING_IN,
         SWELL_AND_HOLD,
         BLOOMING,
         STEADY,
@@ -41,6 +45,10 @@ class EnterWorldTimeline {
     var paperOpacity: Float = 1f
         private set
 
+    /** Gentle ink-spread progress (`0f..1f`) animated on the paper proxy while waiting. */
+    var inkWaitProgress: Float = 0f
+        private set
+
     /** `0.04f` = flat on paper plane, `1f` = full 3D solid depth. */
     var swellScaleZ: Float = 0.04f
         private set
@@ -49,7 +57,7 @@ class EnterWorldTimeline {
     var bloomProgress: Float = 0f
         private set
 
-    /** Seconds elapsed since [onSolidMounted] (0 while still building). */
+    /** Seconds elapsed since [Phase.SWELL_AND_HOLD] began (0 while still building or fading). */
     var mountedElapsedSec: Float = 0f
         private set
 
@@ -57,13 +65,20 @@ class EnterWorldTimeline {
     var generation: Int = 0
         private set
 
+    val isUploaded: Boolean
+        get() = phase == Phase.FADING_IN ||
+            phase == Phase.SWELL_AND_HOLD ||
+            phase == Phase.BLOOMING ||
+            phase == Phase.STEADY
+
     val isSolidMounted: Boolean
         get() = phase == Phase.SWELL_AND_HOLD || phase == Phase.BLOOMING || phase == Phase.STEADY
 
     val isActiveWorld: Boolean
         get() = phase != Phase.PAPER
 
-    private var enterElapsedSec = 0f
+    private var fadeElapsedSec = 0f
+    private var waitElapsedSec = 0f
     private var returnElapsedSec = 0f
     private var returnStartWorldOpacity = 0f
     private var returnStartBloom = 0f
@@ -72,19 +87,24 @@ class EnterWorldTimeline {
     fun onEnter() {
         generation++
         phase = Phase.ENTERING_BUILD
-        enterElapsedSec = 0f
+        fadeElapsedSec = 0f
+        waitElapsedSec = 0f
         mountedElapsedSec = 0f
         bloomProgress = 0f
         swellScaleZ = 0.04f
         worldOpacity = 0f
         paperOpacity = 1f
+        inkWaitProgress = 0f
     }
 
-    /** Called strictly when the built solid is uploaded and ready to render. */
-    fun onSolidMounted(forGeneration: Int): Boolean {
+    /** Called strictly when all world meshes and textures are uploaded on GPU. */
+    fun onWorldUploaded(forGeneration: Int): Boolean {
         if (forGeneration != generation || phase != Phase.ENTERING_BUILD) return false
-        phase = Phase.SWELL_AND_HOLD
+        phase = Phase.FADING_IN
+        fadeElapsedSec = 0f
         mountedElapsedSec = 0f
+        worldOpacity = 0f
+        paperOpacity = 1f
         swellScaleZ = 0.04f
         bloomProgress = 0f
         return true
@@ -109,21 +129,34 @@ class EnterWorldTimeline {
                 paperOpacity = 1f
                 swellScaleZ = 0.04f
                 bloomProgress = 0f
+                inkWaitProgress = 0f
             }
             Phase.ENTERING_BUILD -> {
-                enterElapsedSec += dt
-                val fadeK = smoothstep(0f, ROOM_FADE_SECONDS, enterElapsedSec)
-                worldOpacity = fadeK
-                paperOpacity = 1f - fadeK
-                // Do NOT advance swell/hold/bloom while waiting for build!
+                waitElapsedSec += dt
+                // Keep world strictly hidden until ALL uploads complete.
+                worldOpacity = 0f
+                paperOpacity = 1f
                 swellScaleZ = 0.04f
                 bloomProgress = 0f
+                inkWaitProgress = (waitElapsedSec / 2.2f).coerceIn(0f, 1f)
             }
-            Phase.SWELL_AND_HOLD, Phase.BLOOMING, Phase.STEADY -> {
-                enterElapsedSec += dt
-                val fadeK = smoothstep(0f, ROOM_FADE_SECONDS, enterElapsedSec)
+            Phase.FADING_IN -> {
+                fadeElapsedSec += dt
+                val fadeK = smoothstep(0f, ROOM_FADE_SECONDS, fadeElapsedSec)
                 worldOpacity = fadeK
                 paperOpacity = 1f - fadeK
+                swellScaleZ = 0.04f
+                bloomProgress = 0f
+                if (fadeElapsedSec >= ROOM_FADE_SECONDS) {
+                    worldOpacity = 1f
+                    paperOpacity = 0f
+                    mountedElapsedSec = 0f
+                    phase = Phase.SWELL_AND_HOLD
+                }
+            }
+            Phase.SWELL_AND_HOLD, Phase.BLOOMING, Phase.STEADY -> {
+                worldOpacity = 1f
+                paperOpacity = 0f
 
                 mountedElapsedSec += dt
                 val swellK = smoothstep(0f, SWELL_SECONDS, mountedElapsedSec)
@@ -155,6 +188,7 @@ class EnterWorldTimeline {
                     swellScaleZ = 0.04f
                     bloomProgress = 0f
                     mountedElapsedSec = 0f
+                    inkWaitProgress = 0f
                 }
             }
         }
