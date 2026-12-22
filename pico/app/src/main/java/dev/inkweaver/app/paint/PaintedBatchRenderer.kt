@@ -503,21 +503,11 @@ object PaintedBatchRenderer {
         budgetMs: Long,
         currentMaxMs: Long,
         currentSlowest: String,
-    ): Pair<Long, String> {
-        val frameStart = SystemClock.elapsedRealtime()
-        var maxMs = currentMaxMs
-        var slowest = currentSlowest
-        while (queue.isNotEmpty()) {
-            val task = queue.removeFirst()
-            val t0 = SystemClock.elapsedRealtime()
-            task.run()
-            val dt = SystemClock.elapsedRealtime() - t0
-            if (dt > maxMs) {
-                maxMs = dt
-                slowest = "${task.label}:$dt"
-            }
-            if (SystemClock.elapsedRealtime() - frameStart >= budgetMs) break
-        }
-        return maxMs to slowest
-    }
+    ): Pair<Long, String> = drainTasksWithinBudget(
+        queue = queue,
+        budgetMs = budgetMs,
+        currentMaxMs = currentMaxMs,
+        currentSlowest = currentSlowest,
+        clockMs = SystemClock::elapsedRealtime,
+    )
 }
