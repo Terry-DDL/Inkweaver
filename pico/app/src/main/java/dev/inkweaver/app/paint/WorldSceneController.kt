@@ -38,6 +38,7 @@ import kotlin.math.sin
 class PreparedKitScene(
     val mood: Mood,
     val ground: Ground,
+    val groundKey: GroundTextureKey,
     val light: SkyLight,
     val palette: MoodPalette,
     val batches: List<PreparedBatchModels>,
@@ -111,7 +112,7 @@ class WorldSceneController {
             cancel.check()
             val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
             cancel.check()
-            prepareFromWorld(PaintedWorld.of(drawing, seed, PaintLimits(), cancel), skin = null, cancel, t0)
+            prepareFromWorld(PaintedWorld.of(drawing, seed, PaintLimits(), cancel), skin = null, seed = seed, cancel = cancel, startMs = t0)
         }
     }
 
@@ -124,13 +125,14 @@ class WorldSceneController {
             val t0 = SystemClock.elapsedRealtime()
             val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
             cancel.check()
-            prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, cancel, t0)
+            prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, seed = seed, cancel = cancel, startMs = t0)
         }
     }
 
     private fun prepareFromWorld(
         world: PaintedWorld,
         skin: Skin?,
+        seed: Long,
         cancel: CancelCheck,
         startMs: Long,
     ): PreparedKitScene {
@@ -160,8 +162,9 @@ class WorldSceneController {
             cancel.check()
             WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH)
         } else null
-        val groundBmp = if (environment.groundKey != (world.ground to world.mood)) {
-            cancel.check(); WorldTextures.buildGroundBitmaps(world.ground, world.palette)
+        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null)
+        val groundBmp = if (environment.groundKey != gKey) {
+            cancel.check(); WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches)
         } else null
         val sculpBody = if (world.ground == Ground.WATER) {
             world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && !it.transparent && it.texture != PaintTexture.SOLID }
@@ -169,6 +172,7 @@ class WorldSceneController {
         return PreparedKitScene(
             mood = world.mood,
             ground = world.ground,
+            groundKey = gKey,
             light = world.light,
             palette = world.palette,
             batches = preparedBatches,

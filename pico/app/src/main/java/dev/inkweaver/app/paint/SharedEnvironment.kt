@@ -95,7 +95,7 @@ internal class SharedEnvironment(
     var xuanH: Int = 0; private set
 
     var skyKey: Pair<Mood, SkyLight>? = null; private set
-    var groundKey: Pair<Ground, Mood>? = null; private set
+    var groundKey: GroundTextureKey? = null; private set
 
     private var skyColorTex: TextureResource? = null
     private var skyInkTex: TextureResource? = null
@@ -204,7 +204,9 @@ internal class SharedEnvironment(
             }
         }
         queue += UploadTask("tex_gnd_default_c") { bindGroundColor(assets.defaultGround.color) }
-        queue += UploadTask("tex_gnd_default_m") { bindGroundInk(assets.defaultGround.ink, Ground.WATER, Mood.DAWN) }
+        queue += UploadTask("tex_gnd_default_m") {
+            bindGroundInk(assets.defaultGround.ink, GroundTextureKey.of(Ground.WATER, Mood.DAWN, null, 0L, hasPatches = false))
+        }
         queue += UploadTask("shared_done") {
             waterRingOverlayTris = ringTris
             isReady = true
@@ -220,7 +222,7 @@ internal class SharedEnvironment(
         }
         prepared.groundBitmaps?.let { gnd ->
             queue += UploadTask("tex_gnd_c") { bindGroundColor(gnd.color) }
-            queue += UploadTask("tex_gnd_m") { bindGroundInk(gnd.ink, prepared.ground, prepared.mood) }
+            queue += UploadTask("tex_gnd_m") { bindGroundInk(gnd.ink, prepared.groundKey) }
         }
     }
 
@@ -303,11 +305,11 @@ internal class SharedEnvironment(
         for (ring in groundRings) ring.mat.setBaseColorTextureParameter(MaterialTextureParameter(groundColorTex!!, clampSampler!!))
     }
 
-    private fun bindGroundInk(bmp: android.graphics.Bitmap, ground: Ground, mood: Mood) {
+    private fun bindGroundInk(bmp: android.graphics.Bitmap, key: GroundTextureKey) {
         groundInkTex?.close()
         groundInkTex = WorldTextures.uploadBitmap(bmp, "inkweaver_gnd_m", premultiplied = false)
         groundInkMat?.setBaseColorTextureParameter(MaterialTextureParameter(groundInkTex!!, clampSampler!!))
-        groundKey = ground to mood
+        groundKey = key
     }
 
     private fun addEnt(name: String, mesh: MeshResource, mat: UnlitMaterial, order: Int): Entity =
