@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -28,6 +29,14 @@ object Inflater {
     private const val MARK_RADIUS = 0.03f
     private const val MARK_SIDES = 7
 
+    /** A single stroke whose ends are this near, or nearer than a share of its length, is closed. */
+    private const val CLOSE = 0.22f
+
+    /** Fewest numbers in a closed stroke: a triangle drawn back to its start. */
+    private const val TRIANGLE = 8
+    private const val WIRE = 0.11f
+    private const val RIM = 0.05f
+
     /**
      * @param strokes one array per pen stroke holding x, y pairs in sheet units, y down.
      * @return null when the sheet has no usable point.
@@ -50,6 +59,7 @@ object Inflater {
         val lines = sheet.map { s ->
             FloatArray(s.size) { if (it % 2 == 0) transform.x(s[it]) else transform.y(s[it]) }
         }
+        val outlines = Outlines.find(lines, BooleanArray(lines.size) { isClosed(lines[it], 0f) }, cancel)
         val halfWidth = (x1 - x0) * scale / 2
         val height = (y1 - y0) * scale
 
@@ -59,16 +69,21 @@ object Inflater {
         while (true) {
             cancel.check()
             val sheetGrid = Grid(step, halfWidth, height)
-            for (line in lines) {
+            for ((i, line) in lines.withIndex()) {
                 cancel.check()
-                sheetGrid.draw(line)
+                if (outlines.none { i in it.members } || isClosed(line, CLOSE)) sheetGrid.draw(line)
+            }
+            for (m in outlines.flatMap { it.members.asList() }.distinct()) sheetGrid.draw(lines[m], RIM)
+            for (o in outlines) {
+                cancel.check()
+                sheetGrid.draw(o)
             }
             sheetGrid.clean()
             val count = sheetGrid.squares() * 4
             if (count <= bodyBudget) {
                 sheetGrid.solve(cancel)
                 val body = sheetGrid.mesh(PAPER)
-                val marks = marks(lines, sheetGrid, limits.inflatedTriangles - (body?.triangleCount ?: 0), cancel)
+                val marks = marks(lines, outlines, sheetGrid, limits.inflatedTriangles - (body?.triangleCount ?: 0), cancel)
                 return InflatedDrawing(body, marks, transform)
             }
             step *= sqrt(count.toFloat() / bodyBudget) * 1.02f
@@ -96,6 +111,14 @@ object Inflater {
         }
     }
 
+    private fun isClosed(line: FloatArray, floor: Float): Boolean {
+        val gap = hypot(line[0] - line[line.size - 2], line[1] - line[line.size - 1])
+        if (line.size < TRIANGLE || gap >= max(floor, length(line) * 0.14f)) return false
+        // A stroke longer than a circle of its size winds or waves. Its length then says less about its size.
+        val around = Outlines.extent(line) * PI.toFloat()
+        return gap < max(floor, 0.14f * around * min(1f, around / length(line)))
+    }
+
     private fun length(line: FloatArray): Float {
         var sum = 0f
         for (i in 2 until line.size step 2) sum += hypot(line[i] - line[i - 2], line[i + 1] - line[i - 1])
@@ -114,11 +137,25 @@ object Inflater {
         private val rise = FloatArray(nx * ny)
 
         fun draw(line: FloatArray) {
-            val gap = hypot(line[0] - line[line.size - 2], line[1] - line[line.size - 1])
-            val closed = line.size > 8 && gap < max(0.22f, length(line) * 0.14f)
+            val closed = isClosed(line, CLOSE)
             if (closed) fillOutline(line)
+            draw(line, if (closed) RIM else WIRE)
+        }
+
+        /** Fills a shape made of several strokes. Ends that stick out stay visible, and grow from rim to wire. */
+        fun draw(o: Outline) {
+            fillOutline(o.ring)
+            val n = o.ring.size / 2
+            for (b in o.starts) {
+                val a = (b + n - 1) % n
+                draw(floatArrayOf(o.ring[a * 2], o.ring[a * 2 + 1], o.ring[b * 2], o.ring[b * 2 + 1]), RIM)
+            }
+            for (tail in o.tails) draw(tail, min(WIRE, RIM + length(tail) * 0.3f))
+        }
+
+        fun draw(line: FloatArray, radius: Float) {
             // Half a step wider, because the outer ring of nodes ends up flat.
-            val r = (if (closed) 0.05f else 0.11f) + step / 2
+            val r = radius + step / 2
             for (i in 0 until max(1, line.size / 2 - 1)) {
                 val j = min(i + 1, line.size / 2 - 1)
                 capsule(line[i * 2], line[i * 2 + 1], line[j * 2], line[j * 2 + 1], r)
@@ -355,10 +392,15 @@ object Inflater {
     private class Mark(val line: FloatArray, val length: Float, var segments: Int)
 
     /** Lays short strokes, and strokes that begin on the body, on its front surface. */
-    private fun marks(lines: List<FloatArray>, grid: Grid, budget: Int, cancel: CancelCheck): FormMesh? {
-        val kept = lines.mapNotNull { line ->
+    private fun marks(lines: List<FloatArray>, outlines: List<Outline>, grid: Grid, budget: Int, cancel: CancelCheck): FormMesh? {
+        val members = outlines.flatMap { it.members.asList() }.toSet()
+        val kept = lines.mapIndexedNotNull { i, line ->
             val length = length(line)
-            if (length >= 1.1f && grid.height(line[0], line[1]) <= 0.16f) return@mapNotNull null
+            // The height at the start depends on the grid step. Outlines of several strokes do not rely on it,
+            // and closed strokes beside them match, so that a head and its body look alike.
+            val edge = i in members || isClosed(line, CLOSE) && (members.isNotEmpty() || line.size == TRIANGLE)
+            val onBody = edge || length < 1.1f || grid.height(line[0], line[1]) > 0.16f
+            if (!onBody) return@mapIndexedNotNull null
             Mark(line, length, min(160, max(line.size * 2 + 6, (length / 0.08f).toInt())))
         }.sortedByDescending { it.length }.toMutableList()
         fun total() = kept.sumOf { Curve.tubeTriangles(it.segments, MARK_SIDES) }
