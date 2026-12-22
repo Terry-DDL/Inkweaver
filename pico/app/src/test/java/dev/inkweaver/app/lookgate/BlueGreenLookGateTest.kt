@@ -25,17 +25,18 @@ class BlueGreenLookGateTest {
     }
 
     @Test
-    fun wholeSceneStaysUnder175kTriangleBudget() {
+    fun wholeSceneStaysUnder120kSteadyTriangleBudget() {
         val qilin = QilinSculptureBuilder.build()
         val world = BlueGreenWorldBuilder.build()
-        val steadyTotal = qilin.totalTris + world.steadyWorldTris
+        val steadyTotal = qilin.totalTris + world.steadyWorldTris + qilin.reflectionTris
         val peakTotal = steadyTotal * 2 + world.waterBloomOverlayTris
-        assertTrue("Expected steady world + Qilin <= 175,000 tris, got $steadyTotal", steadyTotal <= 175_000)
+        assertTrue("Expected steady world + Qilin + reflection <= 120,000 tris, got $steadyTotal", steadyTotal <= 120_000)
         assertTrue("Expected peak bloom <= 175,000 tris, got $peakTotal", peakTotal <= 175_000)
 
         validateMesh(world.skyDome, "world.skyDome")
         world.ridgeRings.forEachIndexed { idx, r -> validateMesh(r, "world.ridge[$idx]") }
         validateMesh(world.waterDisc, "world.waterDisc")
+        validateMesh(world.waterNearDisc, "world.waterNearDisc")
         validateMesh(world.nearMountainColor, "world.nearMountainColor")
         validateMesh(world.nearMountainContourColor, "world.nearMountainContourColor")
         validateMesh(world.pineTrunksColor, "world.pineTrunksColor")
@@ -45,6 +46,34 @@ class BlueGreenLookGateTest {
         validateMesh(world.rocksContourColor, "world.rocksContourColor")
         validateMesh(world.reedsColor, "world.reedsColor")
         validateMesh(world.mistWisps, "world.mistWisps")
+        validateMesh(qilin.reflectionColor, "qilin.reflectionColor")
+
+        // Verify viewer/Qilin 5.5..8.5 m clearance ring has zero reed vertices
+        val qx = QilinSculptureBuilder.WORLD_POS.x
+        val qz = QilinSculptureBuilder.WORLD_POS.z
+        for (i in 0 until world.reedsColor.vertexCount) {
+            val rx = world.reedsColor.positions[i * 3] - qx
+            val rz = world.reedsColor.positions[i * 3 + 2] - qz
+            val d = kotlin.math.hypot(rx, rz)
+            assertTrue("Reed vertex $i violates clear ring (d=$d from Qilin)", d < 5.5f || d > 8.5f)
+        }
+    }
+
+    @Test
+    fun dominantAxisUvProjectionIgnoresInputUvsAndPreservesTriangles() {
+        val sphere = LookGateMeshUtils.buildEllipsoid(V3(0f, 1.5f, 0f), V3(1f, 0.8f, 0.6f), 16, 12)
+        val scrambled = PaintedMesh(
+            sphere.positions,
+            sphere.normals,
+            FloatArray(sphere.uvs.size) { 0f },
+            sphere.colors,
+            sphere.indices,
+        )
+        val projected = LookGateMeshUtils.projectDominantAxisUvs(scrambled, scalePerMeter = 1.0f)
+        assertEquals(sphere.triangleCount, projected.triangleCount)
+        var nonZero = 0
+        for (u in projected.uvs) if (abs(u) > 0.05f) nonZero++
+        assertTrue("Expected projected UVs to span mesh surface even with zeroed input UVs", nonZero > projected.vertexCount)
     }
 
     @Test

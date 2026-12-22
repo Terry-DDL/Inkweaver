@@ -288,6 +288,123 @@ object LookGateMeshUtils {
     }
 
     /**
+     * Generates planar UVs purely from triangle positions and normals (completely ignoring any
+     * existing `mesh.uvs`), matching a UV-less shape engine.
+     *
+     * Each triangle picks its dominant projection axis with seam-hiding bias (favouring `±Z`
+     * flanks, keeping `±X` chest/rump continuous in `v`, and pushing `±Y` seams onto spine/belly).
+     * Vertices are split ONLY where adjacent triangles choose different axes.
+     */
+    fun projectDominantAxisUvs(mesh: PaintedMesh, scalePerMeter: Float): PaintedMesh {
+        val pos = mesh.positions
+        val nrm = mesh.normals
+        val col = mesh.colors
+        val idx = mesh.indices
+
+        val outPos = ArrayList<Float>(mesh.vertexCount * 3)
+        val outNrm = ArrayList<Float>(mesh.vertexCount * 3)
+        val outUv = ArrayList<Float>(mesh.vertexCount * 2)
+        val outCol = if (col != null) ArrayList<Float>(mesh.vertexCount * 4) else null
+        val outIdx = IntArray(idx.size)
+        val remap = HashMap<Long, Int>(mesh.vertexCount + 128)
+
+        fun getOrSplit(origIdx: Int, axis: Int): Int {
+            val key = (origIdx.toLong() shl 2) or axis.toLong()
+            val existing = remap[key]
+            if (existing != null) return existing
+            val newIdx = outPos.size / 3
+            val px = pos[origIdx * 3]
+            val py = pos[origIdx * 3 + 1]
+            val pz = pos[origIdx * 3 + 2]
+            outPos.add(px); outPos.add(py); outPos.add(pz)
+            outNrm.add(nrm[origIdx * 3]); outNrm.add(nrm[origIdx * 3 + 1]); outNrm.add(nrm[origIdx * 3 + 2])
+            if (axis == 0) {
+                // ±Z flanks: XY chart
+                outUv.add(px * scalePerMeter)
+                outUv.add(py * scalePerMeter)
+            } else if (axis == 1) {
+                // ±X chest / snout / rump: ZY chart (continuous vertical v with ±Z flanks!)
+                outUv.add(pz * scalePerMeter)
+                outUv.add(py * scalePerMeter)
+            } else {
+                // ±Y spine / belly: XZ chart (continuous horizontal u with ±Z flanks!)
+                outUv.add(px * scalePerMeter)
+                outUv.add(pz * scalePerMeter)
+            }
+            if (outCol != null && col != null) {
+                outCol.add(col[origIdx * 4])
+                outCol.add(col[origIdx * 4 + 1])
+                outCol.add(col[origIdx * 4 + 2])
+                outCol.add(col[origIdx * 4 + 3])
+            }
+            remap[key] = newIdx
+            return newIdx
+        }
+
+        var t = 0
+        while (t + 2 < idx.size) {
+            val i0 = idx[t]
+            val i1 = idx[t + 1]
+            val i2 = idx[t + 2]
+            val ax0 = pos[i0 * 3]; val ay0 = pos[i0 * 3 + 1]; val az0 = pos[i0 * 3 + 2]
+            val e1x = pos[i1 * 3] - ax0; val e1y = pos[i1 * 3 + 1] - ay0; val e1z = pos[i1 * 3 + 2] - az0
+            val e2x = pos[i2 * 3] - ax0; val e2y = pos[i2 * 3 + 1] - ay0; val e2z = pos[i2 * 3 + 2] - az0
+            val fnx = e1y * e2z - e1z * e2y
+            val fny = e1z * e2x - e1x * e2z
+            val fnz = e1x * e2y - e1y * e2x
+            // Seam-hiding axis weights: bias strongly to ±Z flanks, keep ±X next, push ±Y seams to spine/belly
+            val wz = kotlin.math.abs(fnz) * 1.18f
+            val wx = kotlin.math.abs(fnx) * 1.04f
+            val wy = kotlin.math.abs(fny) * 0.80f
+            val axis = if (wz >= wx && wz >= wy) 0 else if (wx >= wy) 1 else 2
+
+            outIdx[t] = getOrSplit(i0, axis)
+            outIdx[t + 1] = getOrSplit(i1, axis)
+            outIdx[t + 2] = getOrSplit(i2, axis)
+            t += 3
+        }
+        return PaintedMesh(
+            positions = outPos.toFloatArray(),
+            normals = outNrm.toFloatArray(),
+            uvs = outUv.toFloatArray(),
+            colors = outCol?.toFloatArray(),
+            indices = outIdx,
+        )
+    }
+
+    /**
+     * Builds a vertically mirrored faint water reflection mesh fading cleanly downward from y = 0.
+     * Caller renders with `MaterialCullingMode.FRONT` because negative-Y flips triangle handedness.
+     */
+    fun buildQilinReflectionMesh(source: PaintedMesh, mono: Boolean): PaintedMesh {
+        val vc = source.vertexCount
+        val outPos = FloatArray(vc * 3)
+        val outNrm = FloatArray(vc * 3)
+        val outCol = FloatArray(vc * 4)
+        val tintR = if (mono) 0.56f else 0.24f
+        val tintG = if (mono) 0.55f else 0.48f
+        val tintB = if (mono) 0.52f else 0.48f
+        for (i in 0 until vc) {
+            val px = source.positions[i * 3]
+            val py = source.positions[i * 3 + 1]
+            val pz = source.positions[i * 3 + 2]
+            val ry = -py * 0.90f - 0.035f
+            outPos[i * 3] = px
+            outPos[i * 3 + 1] = ry
+            outPos[i * 3 + 2] = pz
+            outNrm[i * 3] = source.normals[i * 3]
+            outNrm[i * 3 + 1] = -source.normals[i * 3 + 1]
+            outNrm[i * 3 + 2] = source.normals[i * 3 + 2]
+            val fade = InkPaintMath.smoothstep(-2.4f, -0.04f, ry)
+            outCol[i * 4] = Rgb.srgbToLinear(tintR)
+            outCol[i * 4 + 1] = Rgb.srgbToLinear(tintG)
+            outCol[i * 4 + 2] = Rgb.srgbToLinear(tintB)
+            outCol[i * 4 + 3] = (0.30f * fade).coerceIn(0f, 1f)
+        }
+        return PaintedMesh(outPos, outNrm, source.uvs.copyOf(), outCol, source.indices.copyOf())
+    }
+
+    /**
      * Offsets a mesh slightly outward along welded smooth normals without flipping winding,
      * used for zero-Z-fighting front-face transparent overlays during bloom crossfade.
      */
@@ -574,6 +691,68 @@ object LookGateMeshUtils {
             capStart = true,
             capEnd = true,
         )
+    }
+
+    /**
+     * Builds a geometry-shaped inside-facing mountain ridge ring whose silhouette follows [heightFn].
+     * Because UV `v` runs from `0` (foot) to `1` (crest) along each column's actual height,
+     * foot mist and mineral gradients scale proportionally to both low and tall peaks with zero
+     * alpha-cut silhouette pixelation.
+     */
+    fun buildRidgeRingMesh(
+        radius: Float,
+        maxHeight: Float,
+        yBottom: Float,
+        segU: Int,
+        segV: Int,
+        heightFn: (Float) -> Float,
+    ): PaintedMesh {
+        val uStride = segU + 1
+        val vStride = segV + 1
+        val vc = uStride * vStride
+        val pos = FloatArray(vc * 3)
+        val nrm = FloatArray(vc * 3)
+        val uv = FloatArray(vc * 2)
+        val idx = IntArray(segU * segV * 6)
+
+        var pIdx = 0
+        var uIdx = 0
+        for (i in 0..segU) {
+            val tu = i.toFloat() / segU
+            val wrapU = if (i == segU) 0f else tu
+            val a = tu * (PI.toFloat() * 2f)
+            val x = cos(a) * radius
+            val z = sin(a) * radius
+            val nx = -cos(a)
+            val nz = -sin(a)
+            val colH = heightFn(wrapU) * maxHeight
+            for (j in 0..segV) {
+                val tv = j.toFloat() / segV
+                pos[pIdx] = x
+                pos[pIdx + 1] = yBottom + tv * colH
+                pos[pIdx + 2] = z
+                nrm[pIdx] = nx
+                nrm[pIdx + 1] = 0f
+                nrm[pIdx + 2] = nz
+                pIdx += 3
+                uv[uIdx++] = tu
+                uv[uIdx++] = tv
+            }
+        }
+
+        var o = 0
+        for (i in 0 until segU) {
+            for (j in 0 until segV) {
+                val a = i * vStride + j
+                val b = a + vStride
+                val c = a + 1
+                val d = b + 1
+                // Inside-facing winding matching buildOpenCylinder()
+                idx[o++] = a; idx[o++] = b; idx[o++] = c
+                idx[o++] = b; idx[o++] = d; idx[o++] = c
+            }
+        }
+        return PaintedMesh(pos, nrm, uv, null, idx)
     }
 
     fun buildOpenCylinder(

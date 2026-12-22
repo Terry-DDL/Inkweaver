@@ -24,6 +24,7 @@ data class BlueGreenWorldData(
     val skyDome: PaintedMesh,
     val ridgeRings: List<PaintedMesh>,
     val waterDisc: PaintedMesh,
+    val waterNearDisc: PaintedMesh,
     val waterBloomRings: List<PaintedMesh>,
     val nearMountainColor: PaintedMesh,
     val nearMountainMono: PaintedMesh,
@@ -46,6 +47,7 @@ data class BlueGreenWorldData(
         get() = skyDome.triangleCount +
             ridgeRings.sumOf { it.triangleCount } +
             waterDisc.triangleCount +
+            waterNearDisc.triangleCount +
             nearMountainColor.triangleCount + nearMountainContourColor.triangleCount +
             pineTrunksColor.triangleCount + pineTrunksContourColor.triangleCount +
             pineNeedles.triangleCount +
@@ -60,9 +62,14 @@ data class BlueGreenWorldData(
 object BlueGreenWorldBuilder {
     const val SKY_RADIUS = 82f
     const val WATER_RADIUS = 74f
+    const val WATER_NEAR_RADIUS = 12f
     val RIDGE_RADII = floatArrayOf(36f, 54f, 72f)
-    val RIDGE_HEIGHTS = floatArrayOf(12.5f, 23.0f, 37.0f)
-    val RIDGE_Y_BOTTOM = floatArrayOf(-0.6f, -0.7f, -0.8f)
+    val RIDGE_HEIGHTS = floatArrayOf(11.0f, 14.5f, 18.5f)
+    val RIDGE_Y_BOTTOM = floatArrayOf(-0.35f, -0.42f, -0.50f)
+    val RIDGE_SEEDS = floatArrayOf(13f, 7f, 2f)
+    val RIDGE_MIN_H = floatArrayOf(0.22f, 0.30f, 0.38f)
+    val RIDGE_MAX_H = floatArrayOf(0.92f, 0.94f, 0.96f)
+    val RIDGE_FREQ = floatArrayOf(1.15f, 0.95f, 0.80f)
 
     private val VIEWER_POS = QilinSculptureBuilder.VIEWER_POS
     private val QILIN_CENTER = QilinSculptureBuilder.WORLD_POS
@@ -70,21 +77,27 @@ object BlueGreenWorldBuilder {
     fun build(): BlueGreenWorldData {
         val skyDome = buildSkyDome(radius = SKY_RADIUS, segU = 48, segV = 32)
         val ridgeRings = List(3) { i ->
-            LookGateMeshUtils.buildOpenCylinder(
+            val seed = RIDGE_SEEDS[i]
+            val minH = RIDGE_MIN_H[i]
+            val maxH = RIDGE_MAX_H[i]
+            val fq = RIDGE_FREQ[i]
+            LookGateMeshUtils.buildRidgeRingMesh(
                 radius = RIDGE_RADII[i],
-                height = RIDGE_HEIGHTS[i],
-                segU = 96,
+                maxHeight = RIDGE_HEIGHTS[i],
                 yBottom = RIDGE_Y_BOTTOM[i],
-                uvRepeatU = 1f,
+                segU = 220,
+                segV = 10,
+                heightFn = { u -> ridgeProfile(u, seed, minH, maxH, fq) },
             )
         }
 
-        // Water disc centered at Qilin (0, 0, -7) so concentric ripples radiate from the hooves.
-        val waterDisc = buildWaterRing(innerR = 0f, outerR = WATER_RADIUS, segU = 64, segR = 12, y = -0.02f)
+        // Far teal lake disc + separate high-res near ripple disc centered beneath the Qilin.
+        val waterDisc = buildWaterRing(innerR = 0f, outerR = WATER_RADIUS, segU = 64, segR = 10, y = -0.022f, uvRadius = WATER_RADIUS)
+        val waterNearDisc = buildWaterRing(innerR = 0f, outerR = WATER_NEAR_RADIUS, segU = 64, segR = 8, y = -0.011f, uvRadius = WATER_NEAR_RADIUS)
         val waterBloomRings = listOf(
-            buildWaterRing(innerR = 0f, outerR = 10.5f, segU = 48, segR = 4, y = -0.014f),
-            buildWaterRing(innerR = 8.0f, outerR = 28.0f, segU = 56, segR = 5, y = -0.014f),
-            buildWaterRing(innerR = 24.0f, outerR = WATER_RADIUS, segU = 64, segR = 6, y = -0.014f),
+            buildWaterRing(innerR = 0f, outerR = 11.0f, segU = 64, segR = 4, y = -0.016f, uvRadius = WATER_RADIUS),
+            buildWaterRing(innerR = 11.0f, outerR = 28.0f, segU = 64, segR = 5, y = -0.016f, uvRadius = WATER_RADIUS),
+            buildWaterRing(innerR = 28.0f, outerR = WATER_RADIUS, segU = 64, segR = 6, y = -0.016f, uvRadius = WATER_RADIUS),
         )
 
         // 1 iconic near mountain placed behind/right of viewer so facing-away & side views shine
@@ -131,13 +144,13 @@ object BlueGreenWorldBuilder {
             )
         )
 
-        // 5 Chinese pines arranged around 360° (keeping clear sightline to Qilin and clear ring around viewer).
+        // 5 Chinese pines arranged around 360°, strictly outside radius 5.5..8.5 m around Qilin (0, 0, -7).
         val pinePlacements = listOf(
-            Triple(V3(5.1f, -0.05f, -15.6f), 1.32f, 17),   // Iconic behind-right of Qilin (clear of cinnabar sun)
-            Triple(V3(-11.5f, -0.05f, -12.8f), 1.25f, 29), // Left midground
-            Triple(V3(14.5f, -0.05f, -3.5f), 1.15f, 43),   // Right side
-            Triple(V3(-13.8f, -0.05f, 3.2f), 1.20f, 59),   // Left side
-            Triple(V3(-5.8f, -0.05f, 9.2f), 1.30f, 71),    // Facing-away foreground right (matches bottom-right ref)
+            Triple(V3(5.2f, -0.05f, -15.8f), 1.32f, 17),   // d=10.2m behind-right of Qilin
+            Triple(V3(-11.5f, -0.05f, -13.0f), 1.25f, 29), // d=13.0m left midground
+            Triple(V3(14.5f, -0.05f, -3.5f), 1.15f, 43),   // d=14.9m right side
+            Triple(V3(-13.8f, -0.05f, 3.2f), 1.20f, 59),   // d=17.2m left side
+            Triple(V3(-6.8f, -0.05f, 9.5f), 1.30f, 71),    // d=17.8m facing-away foreground right
         )
         val trunkList = ArrayList<PaintedMesh>()
         val needleList = ArrayList<PaintedMesh>()
@@ -182,26 +195,27 @@ object BlueGreenWorldBuilder {
         )
         val pineNeedles = LookGateMeshUtils.mergeMeshes(needleList)
 
-        // 6 mossy scholar rocks placed around 360° in the water (ochre feet -> malachite tops).
+        // 6 mossy scholar rocks placed strictly outside 5.5..8.5 m ring around Qilin (0, 0, -7).
         val rockSpecs = listOf(
-            Triple(V3(5.6f, -0.10f, -10.2f), V3(1.55f, 1.15f, 1.25f), 101),  // Right of Qilin (matches top-left ref)
-            Triple(V3(-6.4f, -0.12f, -9.4f), V3(1.45f, 0.95f, 1.15f), 113),  // Left of Qilin
-            Triple(V3(10.8f, -0.15f, 1.8f), V3(1.75f, 1.25f, 1.40f), 127),   // Right side
-            Triple(V3(-10.2f, -0.15f, 4.6f), V3(1.50f, 1.05f, 1.25f), 139),  // Left side
-            Triple(V3(1.8f, -0.15f, 11.4f), V3(1.85f, 1.18f, 1.35f), 149),   // Facing-away hero rock (bottom-right ref)
-            Triple(V3(-1.4f, -0.15f, -17.5f), V3(2.20f, 1.55f, 1.60f), 163), // Distant rock behind Qilin
+            Triple(V3(6.4f, -0.10f, -13.2f), V3(1.55f, 1.15f, 1.25f), 101),  // d=8.9m right of Qilin
+            Triple(V3(-6.6f, -0.12f, -13.5f), V3(1.45f, 0.95f, 1.15f), 113), // d=9.3m left of Qilin
+            Triple(V3(11.2f, -0.15f, -1.0f), V3(1.75f, 1.25f, 1.40f), 127),  // d=12.7m right side
+            Triple(V3(-10.8f, -0.15f, 2.5f), V3(1.50f, 1.05f, 1.25f), 139),  // d=14.4m left side
+            Triple(V3(1.8f, -0.15f, 9.8f), V3(1.85f, 1.18f, 1.35f), 149),    // d=16.9m facing-away rock
+            Triple(V3(-1.6f, -0.15f, -18.5f), V3(2.10f, 1.48f, 1.55f), 163), // d=11.6m distant behind Qilin
         )
         val rockList = ArrayList<PaintedMesh>()
         for ((pos, sc, seed) in rockSpecs) {
             rockList += buildRock(scale = sc, seed = seed).transformed(offset = pos, yawRad = seed * 0.27f)
         }
         val rocksRaw = LookGateMeshUtils.mergeMeshes(rockList)
+        // Rich malachite rock bodies with narrow warm ochre foot (gradHeight = 0.44 m)
         val (rocksCol, rocksMono) = paintMeshPair(
             mesh = rocksRaw,
-            colTop = InkPaintMath.ROCK_MALACHITE,
-            colBottom = InkPaintMath.ROCK_OCHRE,
-            gradHeight = 1.65f,
-            mistNear = 14f,
+            colTop = Rgb.fromHex(0x287878),
+            colBottom = Rgb.fromHex(0xCFA262),
+            gradHeight = 0.44f,
+            mistNear = 16f,
             mistFar = 85f,
             darkMono = 0.04f,
             yBase = -0.12f,
@@ -251,6 +265,7 @@ object BlueGreenWorldBuilder {
             skyDome = skyDome,
             ridgeRings = ridgeRings,
             waterDisc = waterDisc,
+            waterNearDisc = waterNearDisc,
             waterBloomRings = waterBloomRings,
             nearMountainColor = mtnCol,
             nearMountainMono = mtnMono,
@@ -269,6 +284,28 @@ object BlueGreenWorldBuilder {
             reedsMono = reedsMono,
             mistWisps = mistWisps,
         )
+    }
+
+    /**
+     * Seamless 360-degree ridged mountain profile normalized into `[minH, maxH]` so every view
+     * direction shows layered peaks with zero flat gaps.
+     */
+    fun ridgeProfile(u: Float, seed: Float, minH: Float, maxH: Float, freqScale: Float): Float {
+        val wrapped = InkPaintMath.fract(u)
+        var v = 0f
+        var a = 0.5f
+        var freq = 7.5f * freqScale
+        for (oct in 0 until 6) {
+            val s = seed + oct * 9f
+            val wu = InkPaintMath.seedN(wrapped * freq, s)
+            val w1 = InkPaintMath.seedN((wrapped + 1f) * freq, s)
+            val b = if (wrapped < 0.08f) wu * (wrapped / 0.08f) + w1 * (1f - wrapped / 0.08f) else wu
+            v += a * (1f - abs(2f * b - 1f))
+            a *= 0.48f
+            freq *= 2.08f
+        }
+        val shaped = v.coerceIn(0f, 1f).toDouble().pow(1.85).toFloat()
+        return minH + (maxH - minH) * shaped.coerceIn(0f, 1f)
     }
 
     private fun buildSkyDome(radius: Float, segU: Int, segV: Int): PaintedMesh {
@@ -318,8 +355,8 @@ object BlueGreenWorldBuilder {
         return PaintedMesh(pos, nrm, uv, null, idx)
     }
 
-    /** Subdivided polar ring/disc centered at [QILIN_CENTER] with UVs mapped linearly to [-WATER_RADIUS, WATER_RADIUS]. */
-    private fun buildWaterRing(innerR: Float, outerR: Float, segU: Int, segR: Int, y: Float): PaintedMesh {
+    /** Subdivided polar ring/disc centered at [QILIN_CENTER] with UVs mapped linearly to `[-uvRadius, +uvRadius]`. */
+    private fun buildWaterRing(innerR: Float, outerR: Float, segU: Int, segR: Int, y: Float, uvRadius: Float): PaintedMesh {
         val vc = (segR + 1) * (segU + 1)
         val pos = FloatArray(vc * 3)
         val nrm = FloatArray(vc * 3)
@@ -341,9 +378,8 @@ object BlueGreenWorldBuilder {
                 pos[pIdx + 2] = QILIN_CENTER.z + dz
                 nrm[pIdx] = 0f; nrm[pIdx + 1] = 1f; nrm[pIdx + 2] = 0f
                 pIdx += 3
-                // UV mapped globally across full water disc so bloom overlay rings match pixel-for-pixel!
-                uv[uIdx++] = 0.5f + dx / (WATER_RADIUS * 2f)
-                uv[uIdx++] = 0.5f - dz / (WATER_RADIUS * 2f)
+                uv[uIdx++] = 0.5f + dx / (uvRadius * 2f)
+                uv[uIdx++] = 0.5f - dz / (uvRadius * 2f)
             }
         }
         val stride = segU + 1
@@ -470,14 +506,14 @@ object BlueGreenWorldBuilder {
         return LookGateMeshUtils.mergeMeshes(trunkMeshes) to LookGateMeshUtils.mergeMeshes(needleQuads)
     }
 
-    /** Port of `MAKE.rock` from `web-reference.html` line 204. */
+    /** Port of `MAKE.rock` from `web-reference.html` line 204, with welded normals to remove seam creases. */
     private fun buildRock(scale: V3, seed: Int): PaintedMesh {
         val k = seed * 0.37f
-        return LookGateMeshUtils.buildEllipsoid(
+        val raw = LookGateMeshUtils.buildEllipsoid(
             center = V3.ZERO,
             radii = V3(1f, 1f, 1f),
-            segU = 24,
-            segV = 16,
+            segU = 28,
+            segV = 18,
             displaceFn = { p, _ ->
                 val x = p.x; val y = p.y; val z = p.z
                 val disp = 0.48f +
@@ -486,25 +522,33 @@ object BlueGreenWorldBuilder {
                         InkPaintMath.seedN(z * 1.6f + k, 3f)) * 0.32f +
                     (InkPaintMath.seedN(x * 5f + k, 4f) +
                         InkPaintMath.seedN(z * 5f + y * 3f + k, 5f)) * 0.12f
-                // Flatten bottom slightly so rock sits firmly in water
                 val py = if (y < -0.2f) y * 0.5f else y
                 V3(x * disp * scale.x, py * disp * scale.y + 0.18f * scale.y, z * disp * scale.z)
             },
         )
+        val smoothNormals = LookGateMeshUtils.computeWeldedSmoothNormals(raw.positions, raw.indices)
+        return PaintedMesh(raw.positions, smoothNormals, raw.uvs, raw.colors, raw.indices)
     }
 
+    /** Delicate reeds strictly clustered near outer rocks (outside Qilin ring 5.5..8.5 m and far from viewer). */
     private fun buildReedClusters(rockPositions: List<V3>): PaintedMesh {
         val rng = java.util.Random(2026101L)
         val meshes = ArrayList<PaintedMesh>()
         for (rp in rockPositions) {
-            repeat(6) {
+            var placed = 0
+            var tries = 0
+            while (placed < 5 && tries < 30) {
+                tries++
                 val a = rng.nextFloat() * PI.toFloat() * 2f
-                val dist = 1.6f + rng.nextFloat() * 1.9f
+                val dist = 1.6f + rng.nextFloat() * 1.8f
                 val bx = rp.x + cos(a) * dist
                 val bz = rp.z + sin(a) * dist
-                val h = 0.85f + rng.nextFloat() * 1.15f
-                val leanX = (rng.nextFloat() - 0.5f) * 0.65f
-                val leanZ = (rng.nextFloat() - 0.5f) * 0.45f
+                val distToQilin = hypot(bx - QILIN_CENTER.x, bz - QILIN_CENTER.z)
+                val distToViewer = hypot(bx - VIEWER_POS.x, bz - VIEWER_POS.z)
+                if (distToQilin < 9.0f || distToViewer < 4.5f) continue
+                val h = 0.72f + rng.nextFloat() * 0.72f
+                val leanX = (rng.nextFloat() - 0.5f) * 0.52f
+                val leanZ = (rng.nextFloat() - 0.5f) * 0.36f
                 meshes += LookGateMeshUtils.buildLoftedTube(
                     controlPoints = listOf(
                         V3(bx, -0.10f, bz),
@@ -513,10 +557,11 @@ object BlueGreenWorldBuilder {
                     ),
                     lengthSegs = 5,
                     radialSegs = 4,
-                    radiusProfile = { u -> val r = 0.014f * (1f - 0.65f * u); r to r },
+                    radiusProfile = { u -> val r = 0.011f * (1f - 0.65f * u); r to r },
                     capStart = false,
                     capEnd = true,
                 )
+                placed++
             }
         }
         return LookGateMeshUtils.mergeMeshes(meshes)

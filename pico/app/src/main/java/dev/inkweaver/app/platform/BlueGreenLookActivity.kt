@@ -20,6 +20,9 @@ object BlueGreenLookLaunchConfig {
     var orbitDeg: Float = 0f
 
     @Volatile
+    var closeUp: Boolean = false
+
+    @Volatile
     var launchRequestedUptimeMs: Long = 0L
 
     @Volatile
@@ -32,9 +35,10 @@ object BlueGreenLookLaunchConfig {
             else -> "full"
         }
         orbitDeg = intent?.getStringExtra("orbit_deg")?.toFloatOrNull() ?: 0f
+        closeUp = intent?.getStringExtra("close_up")?.trim()?.lowercase() == "true"
         launchRequestedUptimeMs = SystemClock.elapsedRealtime()
         launchRevision += 1
-        Log.i(TAG, "launch_intent mode=$mode orbit_deg=$orbitDeg rev=$launchRevision uptimeMs=$launchRequestedUptimeMs")
+        Log.i(TAG, "launch_intent mode=$mode orbit_deg=$orbitDeg close_up=$closeUp rev=$launchRevision uptimeMs=$launchRequestedUptimeMs")
     }
 }
 

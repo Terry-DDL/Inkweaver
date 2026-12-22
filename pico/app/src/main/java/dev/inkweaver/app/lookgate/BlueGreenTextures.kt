@@ -40,6 +40,8 @@ internal data class PreparedBlueGreenBitmaps(
     val ridgesMono: List<Bitmap>,
     val waterColor: Bitmap,
     val waterMono: Bitmap,
+    val waterNearColor: Bitmap,
+    val waterNearMono: Bitmap,
     val qilinBodyColor: Bitmap,
     val qilinBodyMono: Bitmap,
     val detailAtlasColor: Bitmap,
@@ -58,6 +60,8 @@ internal class BlueGreenTextureSet(
     val ridgesMono: List<TextureResource>,
     val waterColor: TextureResource,
     val waterMono: TextureResource,
+    val waterNearColor: TextureResource,
+    val waterNearMono: TextureResource,
     val qilinBodyColor: TextureResource,
     val qilinBodyMono: TextureResource,
     val detailAtlasColor: TextureResource,
@@ -78,6 +82,8 @@ internal class BlueGreenTextureSet(
         ridgesMono.forEach { it.close() }
         waterColor.close()
         waterMono.close()
+        waterNearColor.close()
+        waterNearMono.close()
         qilinBodyColor.close()
         qilinBodyMono.close()
         detailAtlasColor.close()
@@ -108,13 +114,13 @@ internal class BlueGreenTextureSet(
                 IntArray(0)
             }
 
-            // Sun framed clearly between Qilin's antlers/mane and the midground pine.
-            val sunDir = V3(0.11f, 0.25f, -0.962f).normalized()
+            // Sun framed cleanly in open warm silk sky above the mountain peaks.
+            val sunDir = V3(0.24f, 0.30f, -0.923f).normalized()
 
             val (skyC, skyM) = buildSkyBitmaps(1024, 512, sunDir, xuanPixels, xuanW, xuanH)
             val tSky = SystemClock.elapsedRealtime()
 
-            val ridgeKs = floatArrayOf(0.80f, 0.56f, 0.36f)
+            val ridgeKs = floatArrayOf(0.92f, 0.56f, 0.36f)
             val ridgeSeeds = floatArrayOf(13f, 7f, 2f)
             val ridgesC = ArrayList<Bitmap>(3)
             val ridgesM = ArrayList<Bitmap>(3)
@@ -126,6 +132,7 @@ internal class BlueGreenTextureSet(
             val tRidge = SystemClock.elapsedRealtime()
 
             val (wCol, wMono) = buildWaterBitmaps(512, 512)
+            val (wnCol, wnMono) = buildNearWaterRippleBitmaps(1024, 1024)
             val tWater = SystemClock.elapsedRealtime()
 
             val (qbCol, qbMono) = buildQilinScaleBitmaps(512, 512)
@@ -147,6 +154,8 @@ internal class BlueGreenTextureSet(
                 ridgesMono = ridgesM,
                 waterColor = wCol,
                 waterMono = wMono,
+                waterNearColor = wnCol,
+                waterNearMono = wnMono,
                 qilinBodyColor = qbCol,
                 qilinBodyMono = qbMono,
                 detailAtlasColor = daCol,
@@ -159,6 +168,8 @@ internal class BlueGreenTextureSet(
             )
         }
 
+        fun uploadSingle(bitmap: Bitmap, name: String): TextureResource = upload(bitmap, name)
+
         /** Uploads prepared bitmaps on the main/render thread and recycles all bitmaps. */
         fun uploadPrepared(prepared: PreparedBlueGreenBitmaps): BlueGreenTextureSet {
             val t0 = SystemClock.elapsedRealtime()
@@ -168,6 +179,8 @@ internal class BlueGreenTextureSet(
             val ridgesMono = prepared.ridgesMono.mapIndexed { i, b -> upload(b, "iw10_ridge_m_$i") }
             val waterColor = upload(prepared.waterColor, "iw10_water_color")
             val waterMono = upload(prepared.waterMono, "iw10_water_mono")
+            val waterNearColor = upload(prepared.waterNearColor, "iw10_water_near_c")
+            val waterNearMono = upload(prepared.waterNearMono, "iw10_water_near_m")
             val qilinBodyColor = upload(prepared.qilinBodyColor, "iw10_qilin_body_c")
             val qilinBodyMono = upload(prepared.qilinBodyMono, "iw10_qilin_body_m")
             val detailAtlasColor = upload(prepared.detailAtlasColor, "iw10_detail_c")
@@ -205,6 +218,8 @@ internal class BlueGreenTextureSet(
                 ridgesMono = ridgesMono,
                 waterColor = waterColor,
                 waterMono = waterMono,
+                waterNearColor = waterNearColor,
+                waterNearMono = waterNearMono,
                 qilinBodyColor = qilinBodyColor,
                 qilinBodyMono = qilinBodyMono,
                 detailAtlasColor = detailAtlasColor,
@@ -332,69 +347,62 @@ internal class BlueGreenTextureSet(
                 Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888)
         }
 
+        /**
+         * Relative-height ridge texture mapped onto geometry-profiled ridge rings.
+         * `qy = 0` is each column's foot and `qy = 1` is each column's crest, so foot mist
+         * covers roughly the lowest third of EVERY peak (low or tall) with crisp azurite tops
+         * and zero silhouette pixelation.
+         */
         private fun buildRidgeBitmaps(w: Int, h: Int, seed: Float, darkK: Float): Pair<Bitmap, Bitmap> {
             val pxC = IntArray(w * h)
             val pxM = IntArray(w * h)
             val seedI = seed.toInt()
-            val heights = FloatArray(w)
-            for (i in 0 until w) {
-                val u = i.toFloat() / w
-                var v = 0f
-                var a = 0.5f
-                var freq = 6.0f
-                for (oct in 0 until 6) {
-                    val s = seed + oct * 9f
-                    val wu = InkPaintMath.seedN(u * freq, s)
-                    val w1 = InkPaintMath.seedN((u + 1f) * freq, s)
-                    val b = if (u < 0.08f) wu * (u / 0.08f) + w1 * (1f - u / 0.08f) else wu
-                    v += a * (1f - abs(2f * b - 1f))
-                    a *= 0.48f
-                    freq *= 2.1f
-                }
-                heights[i] = (v.coerceAtLeast(0f).toDouble().pow(1.85) * 0.92).toFloat().coerceIn(0.05f, 0.94f)
-            }
-
             val cPapR = InkPaintMath.COLOR_PAPER.r; val cPapG = InkPaintMath.COLOR_PAPER.g; val cPapB = InkPaintMath.COLOR_PAPER.b
             val mPapR = InkPaintMath.MONO_PAPER.r; val mPapG = InkPaintMath.MONO_PAPER.g; val mPapB = InkPaintMath.MONO_PAPER.b
-            val mixK = (darkK * 1.28f).coerceIn(0f, 0.94f)
+            val mixK = darkK.coerceIn(0f, 0.96f)
 
             for (y in 0 until h) {
-                val qy = 1f - y.toFloat() / (h - 1)
+                val qy = 1f - y.toFloat() / (h - 1) // 0=foot, 1=ridge crest (relative to column height)
                 val rowOff = y * w
+                val crestEdge = exp(-(1f - qy) * 28f).toFloat()
+                val crestLine = exp(-(1f - qy) * 48f).toFloat()
+                val topSoft = if (qy > 0.992f) InkPaintMath.smoothstep(1.0f, 0.992f, qy) else 1f
                 for (x in 0 until w) {
-                    val ridgeH = heights[x]
-                    val e = ridgeH - qy
-                    if (e < -0.02f) continue
                     val qx = x.toFloat() / w
-                    val edgeN = InkPaintMath.n2(qx * 68f, qy * 14f, seedI) * 0.010f - 0.005f
-                    val silAlpha = InkPaintMath.smoothstep(0f, 0.022f, e + edgeN)
-                    if (silAlpha <= 0.003f) continue
+                    val mistN = (InkPaintMath.n2(qx * 24f, qy * 5f, seedI + 9) - 0.5f) * 0.14f
+                    val footMist = InkPaintMath.smoothstep(0.04f, 0.40f, qy + mistN)
+                    val a = footMist * topSoft
+                    if (a <= 0.003f) continue
 
-                    val ePos = max(e, 0f)
-                    val edge = exp(-ePos * 26f).toFloat()
-                    val cun = InkPaintMath.smoothstep(0.48f, 0.72f, InkPaintMath.fb2(qx * 140f + qy * 10f, qy * 12f, 2, seedI + 4)) *
-                        exp(-ePos * 5.2f).toFloat()
-                    val mistN = (InkPaintMath.n2(qx * 22f, qy * 4f, seedI + 9) - 0.5f) * 0.28f
-                    val footMist = InkPaintMath.smoothstep(0.05f, 0.46f, qy + mistN)
-                    val a = silAlpha * footMist
+                    val cun = InkPaintMath.smoothstep(
+                        0.48f,
+                        0.72f,
+                        InkPaintMath.fb2(qx * 130f + qy * 12f, qy * 10f, 2, seedI + 4),
+                    ) * exp(-(1f - qy) * 4.5f).toFloat()
 
-                    // Colour mineral gradient: ochre foot -> malachite mid -> azurite peak
-                    val hh = (qy / max(ridgeH, 0.08f)).coerceIn(0f, 1.2f)
-                    val n1 = (InkPaintMath.n2(qx * 42f, qy * 8f, seedI + 19) - 0.5f) * 0.48f
-                    val n2 = (InkPaintMath.n2(qx * 32f, qy * 9f, seedI + 29) - 0.5f) * 0.56f
-                    val tMal = InkPaintMath.smoothstep(0.05f, 0.45f, hh + n1)
-                    val tAzu = InkPaintMath.smoothstep(0.45f, 0.92f, hh + n2)
-                    var hr = 0.80f + (0.36f - 0.80f) * tMal; var hg = 0.66f + (0.62f - 0.66f) * tMal; var hb = 0.44f + (0.47f - 0.44f) * tMal
-                    hr += (0.10f - hr) * tAzu; hg += (0.36f - hg) * tAzu; hb += (0.53f - hb) * tAzu
+                    // Relative height mineral gradient: ochre foot -> malachite middle -> saturated azurite top
+                    val n1 = (InkPaintMath.n2(qx * 36f, qy * 6f, seedI + 19) - 0.5f) * 0.24f
+                    val n2 = (InkPaintMath.n2(qx * 28f, qy * 7f, seedI + 29) - 0.5f) * 0.26f
+                    val tMal = InkPaintMath.smoothstep(0.14f, 0.42f, qy + n1)
+                    val tAzu = InkPaintMath.smoothstep(0.50f, 0.80f, qy + n2)
+                    var hr = 0.82f + (0.30f - 0.82f) * tMal
+                    var hg = 0.68f + (0.62f - 0.68f) * tMal
+                    var hb = 0.45f + (0.47f - 0.45f) * tMal
+                    hr += (0.09f - hr) * tAzu
+                    hg += (0.35f - hg) * tAzu
+                    hb += (0.52f - hb) * tAzu
+
                     var cr = cPapR + (hr - cPapR) * mixK
                     var cg = cPapG + (hg - cPapG) * mixK
                     var cb = cPapB + (hb - cPapB) * mixK
-                    val inkAmt = (0.64f * exp(-ePos * 62f).toFloat() + 0.34f * cun) * darkK
-                    cr += (0.09f - cr) * inkAmt; cg += (0.20f - cg) * inkAmt; cb += (0.27f - cb) * inkAmt
+                    val inkAmt = (0.44f * crestLine + 0.24f * cun) * darkK
+                    cr += (0.07f - cr) * inkAmt
+                    cg += (0.19f - cg) * inkAmt
+                    cb += (0.29f - cb) * inkAmt
                     pxC[rowOff + x] = packArgb(cr, cg, cb, a)
 
-                    // Monochrome ink-wash ridge
-                    val mt = (0.32f + 0.62f * edge + 0.48f * cun).coerceIn(0f, 1f) * darkK
+                    // Monochrome ink-wash ridge matching the same relative mist profile
+                    val mt = (0.26f + 0.58f * crestEdge + 0.42f * cun).coerceIn(0f, 1f) * darkK
                     val mr = mPapR * 0.94f + (0.085f - mPapR * 0.94f) * mt
                     val mg = mPapG * 0.94f + (0.075f - mPapG * 0.94f) * mt
                     val mb = mPapB * 0.94f + (0.070f - mPapB * 0.94f) * mt
@@ -405,6 +413,7 @@ internal class BlueGreenTextureSet(
                 Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888)
         }
 
+        /** Far teal lake texture with soft horizon mist & crisp pale horizontal brush shimmer (no blurry rings). */
         private fun buildWaterBitmaps(w: Int, h: Int): Pair<Bitmap, Bitmap> {
             val pxC = IntArray(w * h)
             val pxM = IntArray(w * h)
@@ -420,32 +429,27 @@ internal class BlueGreenTextureSet(
                     val tu = x.toFloat() / (w - 1)
                     val dx = (tu - 0.5f) * 2f * maxR
                     val r = hypot(dx, dz)
-                    val edgeAlpha = 1f - InkPaintMath.smoothstep(maxR * 0.84f, maxR * 0.99f, r)
+                    val edgeAlpha = 1f - InkPaintMath.smoothstep(maxR * 0.85f, maxR * 0.99f, r)
                     if (edgeAlpha <= 0.002f) continue
 
-                    val b = InkPaintMath.fb2(dx * 0.22f, dz * 0.48f, 3, 11)
-                    val ringWave = 0.5f + 0.5f * sin(r * 4.2f)
-                    val ring = ringWave * ringWave * ringWave * ringWave * ringWave * ringWave * ringWave * exp(-r * 0.22f).toFloat()
-                    val line = InkPaintMath.smoothstep(0.56f, 0.76f, InkPaintMath.fb2(dx * 0.35f, dz * 2.1f, 2, 23)) *
-                        InkPaintMath.smoothstep(1.8f, 8.0f, r)
-                    val distFade = InkPaintMath.smoothstep(16f, 62f, r)
-                    val ton = (InkPaintMath.smoothstep(0.42f, 0.80f, b) * 0.30f + ring * 0.55f + line * 0.22f) * (1f - distFade)
+                    val b = InkPaintMath.fb2(dx * 0.18f, dz * 0.52f, 3, 11)
+                    val line = InkPaintMath.smoothstep(0.58f, 0.78f, InkPaintMath.fb2(dx * 0.30f, dz * 2.4f, 2, 23)) *
+                        InkPaintMath.smoothstep(3.5f, 11.0f, r)
+                    val spark = InkPaintMath.smoothstep(0.76f, 0.94f, InkPaintMath.n2(dx * 1.4f, dz * 4.2f, 71)) *
+                        InkPaintMath.smoothstep(18f, 44f, r) * (1f - InkPaintMath.smoothstep(54f, 68f, r))
+                    val distFade = InkPaintMath.smoothstep(18f, 64f, r)
+                    val ton = (InkPaintMath.smoothstep(0.42f, 0.82f, b) * 0.24f + line * 0.16f) * (1f - distFade)
 
-                    val pf = InkPaintMath.smoothstep(4f, 52f, r) * 0.86f
-                    val shimmer = line * (1f - InkPaintMath.smoothstep(20f, 58f, r))
-                    var cr = 0.30f + (cPapR - 0.30f) * pf + 0.12f * shimmer
-                    var cg = 0.57f + (cPapG - 0.57f) * pf + 0.13f * shimmer
-                    var cb = 0.55f + (cPapB - 0.55f) * pf + 0.10f * shimmer
-                    val ct = (ton * 0.60f).coerceIn(0f, 0.80f)
+                    val pf = InkPaintMath.smoothstep(6f, 54f, r) * 0.86f
+                    val shimmer = line * (1f - InkPaintMath.smoothstep(22f, 60f, r))
+                    var cr = 0.33f + (cPapR - 0.33f) * pf + 0.14f * shimmer + 0.34f * spark
+                    var cg = 0.60f + (cPapG - 0.60f) * pf + 0.15f * shimmer + 0.32f * spark
+                    var cb = 0.57f + (cPapB - 0.57f) * pf + 0.12f * shimmer + 0.26f * spark
+                    val ct = (ton * 0.52f).coerceIn(0f, 0.72f)
                     cr += (0.06f - cr) * ct; cg += (0.28f - cg) * ct; cb += (0.36f - cb) * ct
-                    val shadow = exp(-(dx * dx * 0.25f + dz * dz * 0.65f)).toFloat() * 0.22f
-                    cr += (0.09f - cr) * shadow; cg += (0.20f - cg) * shadow; cb += (0.27f - cb) * shadow
-                    val crestWave = 0.5f + 0.5f * sin(r * 4.2f - 0.8f)
-                    val crest = crestWave * crestWave * crestWave * crestWave * crestWave * crestWave * crestWave * crestWave * exp(-r * 0.24f).toFloat() * 0.52f
-                    cr += (cPapR - cr) * crest; cg += (cPapG - cg) * crest; cb += (cPapB - cb) * crest
                     pxC[rowOff + x] = packArgb(cr, cg, cb, edgeAlpha)
 
-                    val mt = (ton * 0.72f).coerceIn(0f, 0.82f)
+                    val mt = (ton * 0.64f).coerceIn(0f, 0.78f)
                     val mr = mPapR * 0.97f + (0.085f - mPapR * 0.97f) * mt
                     val mg = mPapG * 0.97f + (0.075f - mPapG * 0.97f) * mt
                     val mb = mPapB * 0.97f + (0.070f - mPapB * 0.97f) * mt
@@ -456,21 +460,54 @@ internal class BlueGreenTextureSet(
                 Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888)
         }
 
+        /**
+         * High-resolution near ripple texture (`1024x1024`, mapped to `r = 12 m`) with thin,
+         * crisp dark teal-ink concentric circles radiating from the Qilin's hooves.
+         */
+        private fun buildNearWaterRippleBitmaps(w: Int, h: Int): Pair<Bitmap, Bitmap> {
+            val pxC = IntArray(w * h)
+            val pxM = IntArray(w * h)
+            val maxR = BlueGreenWorldBuilder.WATER_NEAR_RADIUS
+            for (y in 0 until h) {
+                val tv = 1f - y.toFloat() / (h - 1)
+                val dz = (0.5f - tv) * 2f * maxR
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val tu = x.toFloat() / (w - 1)
+                    val dx = (tu - 0.5f) * 2f * maxR
+                    val r = hypot(dx, dz)
+                    if (r >= maxR) continue
+                    val rimFade = 1f - InkPaintMath.smoothstep(maxR * 0.68f, maxR * 0.98f, r)
+                    // Thin sharp concentric dark-ink ripple lines (matching ref-beast-front.jpg)
+                    val wave = 0.5f + 0.5f * sin(r * 4.8f - 0.6f)
+                    val thin = wave.toDouble().pow(32.0).toFloat() * exp(-r * 0.16f).toFloat()
+                    // Second delicate inner ripple ring right around the hooves
+                    val hoofRing = exp(-((r - 0.95f) * (r - 0.95f)) / 0.008f).toFloat() * 0.58f
+                    val shadow = exp(-(dx * dx * 0.42f + dz * dz * 1.15f)).toFloat() * 0.24f
+                    val inkStrength = (thin * 0.72f + hoofRing + shadow).coerceIn(0f, 0.86f) * rimFade
+                    if (inkStrength <= 0.004f) continue
+                    pxC[rowOff + x] = packArgb(0.06f, 0.25f, 0.32f, inkStrength)
+                    pxM[rowOff + x] = packArgb(0.09f, 0.08f, 0.075f, inkStrength)
+                }
+            }
+            return Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888) to
+                Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888)
+        }
+
         private fun buildQilinScaleBitmaps(w: Int, h: Int): Pair<Bitmap, Bitmap> {
             val pxC = IntArray(w * h)
             val pxM = IntArray(w * h)
-            val br = InkPaintMath.QILIN_MALACHITE.r; val bg = InkPaintMath.QILIN_MALACHITE.g; val bb = InkPaintMath.QILIN_MALACHITE.b
-            val ar = (InkPaintMath.QILIN_ACCENT_CINNABAR.r * 1.15f).coerceAtMost(1f)
-            val ag = (InkPaintMath.QILIN_ACCENT_CINNABAR.g * 1.15f).coerceAtMost(1f)
-            val ab = (InkPaintMath.QILIN_ACCENT_CINNABAR.b * 1.15f).coerceAtMost(1f)
+            // Lit malachite + crisp cinnabar-orange scales sized cleanly for dominant-axis UVs (4x5 per meter).
+            val br = 0.295f; val bg = 0.625f; val bb = 0.495f
+            val ar = 0.880f; val ag = 0.370f; val ab = 0.190f
 
             for (y in 0 until h) {
                 val tv = 1f - y.toFloat() / h
                 val rowOff = y * w
                 for (x in 0 until w) {
                     val tu = x.toFloat() / w
-                    val su = tu * 8f
-                    val sv = tv * 10f
+                    val su = tu * 4f
+                    val sv = tv * 5f
                     var d = 9f
                     for (i in 0..1) {
                         val sh = i * 0.5f
@@ -479,12 +516,12 @@ internal class BlueGreenTextureSet(
                         val dist = abs(hypot(fx, fy * 0.92f) - 0.52f)
                         if (dist < d) d = dist
                     }
-                    val arc = InkPaintMath.smoothstep(0.095f, 0.022f, d)
-                    val vary = 0.58f + 0.36f * InkPaintMath.fb2(tu * 5f + 2f, tv * 5f + 7f, 2, 19)
-                    val grain = InkPaintMath.n2(tu * 52f, tv * 52f, 37)
-                    val gm = 0.90f + 0.18f * grain
+                    val arc = InkPaintMath.smoothstep(0.115f, 0.025f, d)
+                    val vary = 0.72f + 0.28f * InkPaintMath.fb2(tu * 4f + 2f, tv * 4f + 7f, 2, 19)
+                    val grain = InkPaintMath.n2(tu * 48f, tv * 48f, 37)
+                    val gm = 0.94f + 0.11f * grain
 
-                    val sc = (arc * vary * 0.86f).coerceIn(0f, 1f)
+                    val sc = (arc * vary * 0.90f).coerceIn(0f, 1f)
                     val cr = (br + (ar - br) * sc) * gm
                     val cg = (bg + (ag - bg) * sc) * gm
                     val cb = (bb + (ab - bb) * sc) * gm
@@ -514,10 +551,10 @@ internal class BlueGreenTextureSet(
                     val mr: Float; val mg: Float; val mb: Float
                     if (tv >= 0.5f) {
                         if (tu < 0.5f) {
-                            val uL = (tu * 2f).coerceIn(0f, 1f) * 0.85f
-                            cr = InkPaintMath.QILIN_ACCENT_CINNABAR.r + (InkPaintMath.FLAME_ORANGE_TIP.r - InkPaintMath.QILIN_ACCENT_CINNABAR.r) * uL
-                            cg = InkPaintMath.QILIN_ACCENT_CINNABAR.g + (InkPaintMath.FLAME_ORANGE_TIP.g - InkPaintMath.QILIN_ACCENT_CINNABAR.g) * uL
-                            cb = InkPaintMath.QILIN_ACCENT_CINNABAR.b + (InkPaintMath.FLAME_ORANGE_TIP.b - InkPaintMath.QILIN_ACCENT_CINNABAR.b) * uL
+                            val uL = (tu * 2f).coerceIn(0f, 1f) * 0.88f
+                            cr = 0.80f + (0.94f - 0.80f) * uL
+                            cg = 0.27f + (0.45f - 0.27f) * uL
+                            cb = 0.16f + (0.20f - 0.16f) * uL
                             mr = 0.24f + 0.31f * uL; mg = 0.22f + 0.30f * uL; mb = 0.20f + 0.28f * uL
                         } else if (tu < 0.75f) {
                             cr = InkPaintMath.IVORY.r; cg = InkPaintMath.IVORY.g; cb = InkPaintMath.IVORY.b

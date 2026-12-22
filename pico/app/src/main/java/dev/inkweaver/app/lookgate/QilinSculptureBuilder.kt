@@ -18,10 +18,13 @@ data class QilinSculptureData(
     val detailsMono: PaintedMesh,
     val contourColor: PaintedMesh,
     val contourMono: PaintedMesh,
+    val reflectionColor: PaintedMesh,
+    val reflectionMono: PaintedMesh,
 ) {
     val bodyTris: Int get() = bodyColor.triangleCount
     val detailTris: Int get() = detailsColor.triangleCount
     val contourTris: Int get() = contourColor.triangleCount
+    val reflectionTris: Int get() = reflectionColor.triangleCount
     val totalTris: Int get() = bodyTris + detailTris + contourTris
 }
 
@@ -486,13 +489,28 @@ object QilinSculptureBuilder {
         val contourColorAll = LookGateMeshUtils.mergeMeshes(listOf(contourColorBody, contourColorAccent))
         val contourMonoAll = LookGateMeshUtils.mergeMeshes(listOf(contourMonoBody, contourMonoAccent))
 
+        // Strip tube UVs and synthesize uniform world-meter UVs purely from positions & normals
+        // (matching the UV-less smooth-union shape engine).
+        val uvLessBodyColor = LookGateMeshUtils.projectDominantAxisUvs(
+            rawBody.withColors(bodyColorArr),
+            scalePerMeter = 1.02f,
+        )
+        val uvLessBodyMono = LookGateMeshUtils.projectDominantAxisUvs(
+            rawBody.withColors(bodyMonoArr),
+            scalePerMeter = 1.02f,
+        )
+        val reflectionColor = LookGateMeshUtils.buildQilinReflectionMesh(uvLessBodyColor, mono = false)
+        val reflectionMono = LookGateMeshUtils.buildQilinReflectionMesh(uvLessBodyMono, mono = true)
+
         return QilinSculptureData(
-            bodyColor = rawBody.withColors(bodyColorArr),
-            bodyMono = rawBody.withColors(bodyMonoArr),
+            bodyColor = uvLessBodyColor,
+            bodyMono = uvLessBodyMono,
             detailsColor = mergedDetailsColor,
             detailsMono = mergedDetailsMono,
             contourColor = linearizeMeshColors(contourColorAll),
             contourMono = linearizeMeshColors(contourMonoAll),
+            reflectionColor = reflectionColor,
+            reflectionMono = reflectionMono,
         )
     }
 
@@ -541,14 +559,11 @@ object QilinSculptureBuilder {
             s = InkPaintMath.mix(s, kotlin.math.floor(s * 4f + 0.5f) / 4f, 0.35f)
 
             val lightRgb = if (neutralTexScale) {
-                val shadow = Rgb(0.49f, 0.53f, 0.62f)
-                val lit = Rgb(1.00f, 0.99f, 0.93f)
+                val isDetailWarm = baseAlbedo.r > baseAlbedo.g + 0.12f
+                val shadow = if (isDetailWarm) Rgb(0.42f, 0.38f, 0.44f) else Rgb(0.28f, 0.52f, 0.65f)
+                val lit = if (isDetailWarm) Rgb(1.00f, 0.99f, 0.96f) else Rgb(1.00f, 1.00f, 0.96f)
                 val gr = InkPaintMath.n3(wx * 22f, wy * 22f, wz * 22f)
-                var c = InkPaintMath.mix(shadow, lit, s) * (0.92f + 0.14f * gr)
-                // Gentle painted silhouette ink darkening on grazing angles
-                val rim = InkPaintMath.smoothstep(0.28f, 0.04f, max(n.dot(v), 0f)) * 0.28f
-                c = InkPaintMath.mix(c, Rgb(0.14f, 0.16f, 0.18f), rim)
-                c.clamped()
+                (InkPaintMath.mix(shadow, lit, s) * (0.94f + 0.10f * gr)).clamped()
             } else {
                 InkPaintMath.shadeInkMatColor(localP, worldP, worldN, VIEWER_POS, baseAlbedo, pap = papColor)
             }
