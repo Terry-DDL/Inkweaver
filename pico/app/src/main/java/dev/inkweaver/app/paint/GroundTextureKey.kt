@@ -29,3 +29,23 @@ data class GroundTextureKey(
         )
     }
 }
+
+/**
+ * Tracks a two-part (colour + ink) texture binding atomically: clears [key] before binding
+ * starts and records the new key only after both uploads succeed.
+ */
+internal class AtomicTextureKey<K> {
+    var key: K? = null
+        private set
+
+    fun bindPair(newKey: K, bindColor: () -> Unit, bindInk: () -> Unit) {
+        key = null
+        bindColor()
+        bindInk()
+        key = newKey
+    }
+
+    fun clear() {
+        key = null
+    }
+}
