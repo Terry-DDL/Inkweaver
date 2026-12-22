@@ -61,3 +61,15 @@ stay within `WorldKind.reach` times the item scale, or the ring is not really cl
  "details": [{"k": "orb", "c": [0, 3.3, 0], "r": 0.12, "color": "gold"}],
  "world": {"mood": "night", "ground": "water", "light": "moon", "scatter": [{"k": "lotus", "n": 20}]}}
 ```
+
+## Which drawn shapes become solid
+
+The inflated drawing fills a single stroke whose ends nearly meet, and an outline made of two to six strokes.
+`Outlines` looks for rings of strokes before the grid exists, in metres, so the grid step and the number of points
+do not matter. In a ring every stroke runs nearly from end to end. One more stroke may be a base that both ends
+rest on, like the body under an ear or the side of a cup under its handle.
+
+The longest gap allowed is 22 % of the ring's extent for a tiny shape, falling to half of that at 5 m, because a
+hand slips by much the same distance whatever it draws. It is also at most 80 % of the ring's mean width, which
+keeps the space between two parallel lines open. Three or more strokes on a solid base must also end where they
+meet, so that two legs and a ground line do not close the space under a body.
