@@ -166,7 +166,7 @@ fun HomeStage(
             worldOpacity = timeline.worldOpacity; paperOpacity = timeline.paperOpacity
             inkWaitProgress = timeline.inkWaitProgress; bloomProgress = timeline.bloomProgress
             swellScaleZ = timeline.swellScaleZ
-            paperProxy.uploadSnapshot(xuanBmpForProxy, snap.strokes, canvasBounds)
+            paperProxy.uploadSnapshot(paperBrushes, snap.strokes, canvasBounds)
 
             var prepared: PreparedKitScene? = null
             var uploadQueue = ArrayDeque<UploadTask>()
