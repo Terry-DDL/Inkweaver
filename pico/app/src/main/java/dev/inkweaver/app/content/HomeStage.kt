@@ -474,7 +474,7 @@ fun HomeStage(
             val bounds = canvasBoundsHolder[0]
             val proxyBmp = renderPaperProxyBitmap(xuanBmpForProxy, snap.strokes, bounds)
             paperProxyTexHolder[0]?.close()
-            val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "iw11c_paper_proxy", global = true)
+            val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "inkweaver_paper_proxy", global = true)
             paperProxyTexHolder[0] = newProxyTex
             paperProxyMatHolder[0]?.setBaseColorTextureParameter(
                 MaterialTextureParameter(newProxyTex, proxySampler),
@@ -482,7 +482,7 @@ fun HomeStage(
 
             val spreadBmp = renderInkSpreadOverlayBitmap(snap.strokes, bounds)
             paperWaitTexHolder[0]?.close()
-            val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "iw11c_paper_spread", global = true, premultiplied = false)
+            val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "inkweaver_paper_spread", global = true, premultiplied = false)
             paperWaitTexHolder[0] = newSpreadTex
             paperWaitMatHolder[0]?.setBaseColorTextureParameter(
                 MaterialTextureParameter(newSpreadTex, proxySampler),
@@ -734,7 +734,7 @@ fun HomeStage(
                 ContractToWorldTransform.PAPER_PANEL_WIDTH_M,
                 ContractToWorldTransform.PAPER_PANEL_HEIGHT_M,
             )
-            val quadMesh = PaintedBatchRenderer.uploadMesh(quadData, "iw11c_paper_proxy_quad")
+            val quadMesh = PaintedBatchRenderer.uploadMesh(quadData, "inkweaver_paper_proxy_quad")
             val proxyMat = PaintedBatchRenderer.makeMaterial(
                 tex = null,
                 sampler = proxySampler,
@@ -751,7 +751,7 @@ fun HomeStage(
             }
 
             val waitBmp = buildInkWaitWashBitmap()
-            val waitTex = WorldTextures.uploadBitmap(waitBmp, "iw11c_paper_wait_wash", global = true, premultiplied = false)
+            val waitTex = WorldTextures.uploadBitmap(waitBmp, "inkweaver_paper_wait_wash", global = true, premultiplied = false)
             val waitMat = PaintedBatchRenderer.makeMaterial(
                 tex = waitTex,
                 sampler = proxySampler,
@@ -783,7 +783,7 @@ fun HomeStage(
                 TAG,
                 String.format(
                     Locale.US,
-                    "Mounted Inkweaver IW-11C R1 stage (paperBaseScale=%.4f, naturalW=%.3fm)",
+                    "Mounted Inkweaver stage (paperBaseScale=%.4f, naturalW=%.3fm)",
                     paperBaseScale,
                     paperNaturalWidthM,
                 ),

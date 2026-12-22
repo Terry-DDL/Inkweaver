@@ -20,6 +20,7 @@ import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.StrokeToFormAdapter
+import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
@@ -77,11 +78,6 @@ data class GroundBloomWeights(
                 colorWeight = colorW,
                 ringWeights = rings,
             )
-        }
-
-        private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
-            val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
-            return t * t * (3f - 2f * t)
         }
     }
 }
@@ -261,16 +257,16 @@ class WorldSceneController {
         repeatUClampVSampler = WorldTextures.makeRepeatUClampVSampler()
         clampSampler = WorldTextures.makeClampSampler()
 
-        queue += UploadTask("tex_grain") { grainTex = trackTex(WorldTextures.uploadBitmap(shared.grain, "iw11c_grain", global = true)) }
-        queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "iw11c_needles", global = true, premultiplied = false)) }
-        queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "iw11c_willow", global = true, premultiplied = false)) }
-        queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "iw11c_mist", global = true, premultiplied = false)) }
-        queue += UploadTask("tex_ripple_c") { rippleColorTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.color, "iw11c_ripple_c", global = true, premultiplied = false)) }
-        queue += UploadTask("tex_ripple_m") { rippleInkTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.ink, "iw11c_ripple_m", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_grain") { grainTex = trackTex(WorldTextures.uploadBitmap(shared.grain, "inkweaver_grain", global = true)) }
+        queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "inkweaver_needles", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "inkweaver_willow", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "inkweaver_mist", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_ripple_c") { rippleColorTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.color, "inkweaver_ripple_c", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_ripple_m") { rippleInkTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.ink, "inkweaver_ripple_m", global = true, premultiplied = false)) }
 
         queue += UploadTask("mesh_sky") {
             skyTris = meshes[0].model.triangleIndices.size / 3
-            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[0], "iw11c_sky"))
+            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[0], "inkweaver_sky"))
             val im = trackMat(PaintedBatchRenderer.makeMaterial(null, repeatUClampVSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             val cm = trackMat(PaintedBatchRenderer.makeMaterial(null, repeatUClampVSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             skyInkMat = im; skyColorMat = cm
@@ -279,18 +275,18 @@ class WorldSceneController {
         }
         queue += UploadTask("tex_sky_default_c") {
             skyColorTex?.close()
-            skyColorTex = WorldTextures.uploadBitmap(assets.defaultSky.color, "iw11c_sky_c")
+            skyColorTex = WorldTextures.uploadBitmap(assets.defaultSky.color, "inkweaver_sky_c")
             skyColorMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(skyColorTex!!, repeatUClampVSampler!!))
         }
         queue += UploadTask("tex_sky_default_m") {
             skyInkTex?.close()
-            skyInkTex = WorldTextures.uploadBitmap(assets.defaultSky.ink, "iw11c_sky_m")
+            skyInkTex = WorldTextures.uploadBitmap(assets.defaultSky.ink, "inkweaver_sky_m")
             skyInkMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(skyInkTex!!, repeatUClampVSampler!!))
             skyKey = Mood.DAWN to SkyLight.SUN
         }
         queue += UploadTask("mesh_ground") {
             groundDiscTris = meshes[1].model.triangleIndices.size / 3
-            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "iw11c_ground"))
+            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "inkweaver_ground"))
             val im = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             val cm = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             groundInkMat = im; groundColorMat = cm
@@ -300,7 +296,7 @@ class WorldSceneController {
         }
         queue += UploadTask("mesh_ripples") {
             rippleTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
-            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(assets.rippleDiscMesh, "iw11c_ripples"))
+            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(assets.rippleDiscMesh, "inkweaver_ripples"))
             val im = trackMat(PaintedBatchRenderer.makeMaterial(rippleInkTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             val cm = trackMat(PaintedBatchRenderer.makeMaterial(rippleColorTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
             rippleInkMat = im; rippleColorMat = cm
@@ -314,7 +310,7 @@ class WorldSceneController {
             val rTris = data.model.triangleIndices.size / 3
             ringTris += rTris
             queue += UploadTask("mesh_gring_$i") {
-                val rMesh = trackMesh(PaintedBatchRenderer.uploadMesh(data, "iw11c_gring_$i"))
+                val rMesh = trackMesh(PaintedBatchRenderer.uploadMesh(data, "inkweaver_gring_$i"))
                 val rMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f))
                 val rEnt = addSharedEnt("GroundRing_$i", rMesh, rMat, order = 3 + i)
                 PaintedBatchRenderer.setTransform(rEnt, pos = kitOriginOffset)
@@ -323,7 +319,7 @@ class WorldSceneController {
         }
         queue += UploadTask("tex_gnd_default_c") {
             groundColorTex?.close()
-            groundColorTex = WorldTextures.uploadBitmap(assets.defaultGround.color, "iw11c_gnd_c", premultiplied = false)
+            groundColorTex = WorldTextures.uploadBitmap(assets.defaultGround.color, "inkweaver_gnd_c", premultiplied = false)
             groundColorMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundColorTex!!, clampSampler!!))
             for (ring in groundRings) {
                 ring.mat.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundColorTex!!, clampSampler!!))
@@ -331,7 +327,7 @@ class WorldSceneController {
         }
         queue += UploadTask("tex_gnd_default_m") {
             groundInkTex?.close()
-            groundInkTex = WorldTextures.uploadBitmap(assets.defaultGround.ink, "iw11c_gnd_m", premultiplied = false)
+            groundInkTex = WorldTextures.uploadBitmap(assets.defaultGround.ink, "inkweaver_gnd_m", premultiplied = false)
             groundInkMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundInkTex!!, clampSampler!!))
             groundKey = Ground.WATER to Mood.DAWN
         }
@@ -466,12 +462,12 @@ class WorldSceneController {
         if (prepared.skyBitmaps != null) {
             queue += UploadTask("tex_sky_c") {
                 skyColorTex?.close()
-                skyColorTex = WorldTextures.uploadBitmap(prepared.skyBitmaps.color, "iw11c_sky_c")
+                skyColorTex = WorldTextures.uploadBitmap(prepared.skyBitmaps.color, "inkweaver_sky_c")
                 skyColorMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(skyColorTex!!, repeatUClampVSampler!!))
             }
             queue += UploadTask("tex_sky_m") {
                 skyInkTex?.close()
-                skyInkTex = WorldTextures.uploadBitmap(prepared.skyBitmaps.ink, "iw11c_sky_m")
+                skyInkTex = WorldTextures.uploadBitmap(prepared.skyBitmaps.ink, "inkweaver_sky_m")
                 skyInkMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(skyInkTex!!, repeatUClampVSampler!!))
                 skyKey = prepared.mood to prepared.light
             }
@@ -479,7 +475,7 @@ class WorldSceneController {
         if (prepared.groundBitmaps != null) {
             queue += UploadTask("tex_gnd_c") {
                 groundColorTex?.close()
-                groundColorTex = WorldTextures.uploadBitmap(prepared.groundBitmaps.color, "iw11c_gnd_c", premultiplied = false)
+                groundColorTex = WorldTextures.uploadBitmap(prepared.groundBitmaps.color, "inkweaver_gnd_c", premultiplied = false)
                 groundColorMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundColorTex!!, clampSampler!!))
                 for (ring in groundRings) {
                     ring.mat.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundColorTex!!, clampSampler!!))
@@ -487,7 +483,7 @@ class WorldSceneController {
             }
             queue += UploadTask("tex_gnd_m") {
                 groundInkTex?.close()
-                groundInkTex = WorldTextures.uploadBitmap(prepared.groundBitmaps.ink, "iw11c_gnd_m", premultiplied = false)
+                groundInkTex = WorldTextures.uploadBitmap(prepared.groundBitmaps.ink, "inkweaver_gnd_m", premultiplied = false)
                 groundInkMat?.setBaseColorTextureParameter(com.pico.spatial.core.ecs.resource.MaterialTextureParameter(groundInkTex!!, clampSampler!!))
                 groundKey = prepared.ground to prepared.mood
             }
@@ -495,7 +491,7 @@ class WorldSceneController {
         activeGround = prepared.ground
         if (prepared.skinBitmap != null) {
             queue += UploadTask("tex_skin_c") {
-                activeSkinTex = WorldTextures.uploadBitmap(prepared.skinBitmap, "iw11c_skin_c", global = true)
+                activeSkinTex = WorldTextures.uploadBitmap(prepared.skinBitmap, "inkweaver_skin_c", global = true)
             }
         }
 
@@ -527,8 +523,8 @@ class WorldSceneController {
         if (prepared.reflColorData != null && prepared.reflInkData != null) {
             var riRes: MeshResource? = null
             var rcRes: MeshResource? = null
-            queue += UploadTask("refl_ink") { riRes = PaintedBatchRenderer.uploadMesh(prepared.reflInkData, "iw11c_refl_i").also { group.meshes += it } }
-            queue += UploadTask("refl_col") { rcRes = PaintedBatchRenderer.uploadMesh(prepared.reflColorData, "iw11c_refl_c").also { group.meshes += it } }
+            queue += UploadTask("refl_ink") { riRes = PaintedBatchRenderer.uploadMesh(prepared.reflInkData, "inkweaver_refl_i").also { group.meshes += it } }
+            queue += UploadTask("refl_col") { rcRes = PaintedBatchRenderer.uploadMesh(prepared.reflColorData, "inkweaver_refl_c").also { group.meshes += it } }
             queue += UploadTask("refl_mount") {
                 val ri = riRes ?: return@UploadTask
                 val rc = rcRes ?: return@UploadTask
@@ -779,11 +775,6 @@ class WorldSceneController {
         ent.components[ModelComponent::class.java]?.isVisible = vis
         mat.setOpacity(o)
         ent.components[OpacityControllerComponent::class.java]?.opacity = o
-    }
-
-    private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
-        val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
     }
 
     private fun trackMesh(m: MeshResource): MeshResource = m.also { sharedMeshes += it }

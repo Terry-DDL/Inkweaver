@@ -13,6 +13,7 @@ import com.pico.spatial.core.ecs.resource.TextureEncoding
 import com.pico.spatial.core.ecs.resource.TextureMipmapMode
 import com.pico.spatial.core.ecs.resource.TextureResource
 import dev.inkweaver.app.R
+import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Skin
@@ -606,11 +607,6 @@ object WorldTextures {
     private fun normalize(v: FloatArray): FloatArray {
         val l = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).coerceAtLeast(1e-6f)
         return floatArrayOf(v[0] / l, v[1] / l, v[2] / l)
-    }
-
-    private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
-        val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
     }
 
     private fun hash2(ix: Int, iy: Int, seed: Int): Float {
