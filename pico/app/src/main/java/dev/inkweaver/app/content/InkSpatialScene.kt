@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import android.content.Context
 import android.util.Log
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.Entity
@@ -9,6 +10,7 @@ import com.pico.spatial.core.ecs.OpacityControllerComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
+import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
 import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
@@ -23,11 +25,16 @@ import kotlin.math.sin
 private const val SCENE_TAG = "InkSpatialScene"
 
 /**
- * Owns all PICO Spatial SDK 6.3.4 3D ECS entities for Inkweaver IW-05 (Free Ink):
- * - Serene, subject-neutral warm Xuan-paper sky dome and sparse distant mist planes.
- * - Dynamic multi-stroke spatial ink artwork (`SpatialInkStrokesEntity` + `SpatialInkEchoEntity`)
- *   driven strictly from the canonical [FreeInkEntrySnapshot]. No forced whale or mountain ridge.
- * - Smooth unfold/recede transition around the stationary viewer.
+ * Owns all PICO Spatial SDK 6.3.4 3D ECS entities for Inkweaver IW-06B:
+ * - Warm Xuan-paper sky dome textured with real fiber grain from `ink_material_xuan.png`
+ *   plus soft periodic distant ink-wash cloud currents.
+ * - Layered subject-neutral spatial atmosphere (far, midground, floor, and peripheral
+ *   foreground cloud wisps; no floating flecks that compete with authored dots).
+ * - Two-layer user-authored spatial ink artwork driven strictly from [FreeInkEntrySnapshot]:
+ *   1. `SpatialInkStrokesEntity` (opaque sumi core tubes using `ink_material_sumi.png`).
+ *   2. `SpatialInkBrushRibbonEntity` (transparent feathered dry/wet edges using
+ *      `ink_material_brush_edge.png`, U=REPEAT, V=CLAMP_TO_EDGE).
+ * - Smooth non-overlapping dissolve transition with gentle atmospheric drift while entered.
  */
 internal class InkSpatialScene {
     val enteredWorldRoot: Entity = Entity().apply {
@@ -35,92 +42,159 @@ internal class InkSpatialScene {
         components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
     }
 
+    private data class DriftingElement(
+        val entity: Entity,
+        val basePosition: Vector3,
+        val amplitudeX: Float,
+        val amplitudeY: Float,
+        val speed: Float,
+        val phaseOffset: Float,
+    )
+
     private var textures: InkWashTextureSet? = null
     private var initialized: Boolean = false
 
+    private val ownedMeshes = ArrayList<MeshResource>()
+    private val ownedMaterials = ArrayList<UnlitMaterial>()
+    private val driftingElements = ArrayList<DriftingElement>()
+
     private var artworkGroupEntity: Entity? = null
     private var strokesEntity: Entity? = null
-    private var echoEntity: Entity? = null
+    private var brushRibbonEntity: Entity? = null
+
     private var strokesMesh: MeshResource? = null
-    private var echoMesh: MeshResource? = null
+    private var brushRibbonMesh: MeshResource? = null
 
     private var lastAppliedEntryRevision: Int = Int.MIN_VALUE
     private var lastHadContent: Boolean = false
+    private var lastHasBrushRibbon: Boolean = false
+    private var emptyCleared: Boolean = false
 
-    fun initialize(initialEntry: FreeInkEntrySnapshot?) {
+    fun initialize(context: Context, initialEntry: FreeInkEntrySnapshot?) {
         if (initialized) return
-        val tex = InkWashTextureSet.create()
+        val tex = InkWashTextureSet.create(context)
         textures = tex
 
         // Layer 0: Warm Xuan rice-paper sky dome surrounding the stationary viewer.
-        val skyMesh = buildSkyDomeMesh(radius = 14.0f, segmentsU = 36, segmentsV = 18)
-        val skyMat = UnlitMaterial.create(BlendingMode.OPAQUE).apply {
-            setBaseColorTexture(tex.xuanSky)
-            setCullingMode(MaterialCullingMode.NONE)
-            setApplyToneMapping(false)
-        }
+        val skyMesh = trackMesh(buildSkyDomeMesh(radius = 14.0f, segmentsU = 40, segmentsV = 20))
+        val skyMat = trackMaterial(
+            UnlitMaterial.create(BlendingMode.OPAQUE).apply {
+                setBaseColorTextureParameter(
+                    MaterialTextureParameter(texture = tex.xuanSky, sampler = tex.repeatUVSampler)
+                )
+                setCullingMode(MaterialCullingMode.NONE)
+                setApplyToneMapping(false)
+            }
+        )
         enteredWorldRoot.addChild(ModelEntity(skyMesh, skyMat).apply { setName("XuanSkyDome") })
 
-        // Layer 1: Subject-neutral atmospheric mist planes far behind and below the artwork.
-        val upperMistMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
-            setBaseColorTexture(tex.mistBand)
-            setOpacity(0.55f)
-            setCullingMode(MaterialCullingMode.NONE)
-            setDepthWrite(false)
-            setApplyToneMapping(false)
-        }
-        enteredWorldRoot.addChild(
-            ModelEntity(buildStaticQuadMesh("upper_mist_band", width = 14f, height = 2.8f), upperMistMat).apply {
-                setName("UpperMistBand")
-                components[TransformComponent::class.java]?.setPosition(Vector3(0f, 1.85f, -5.8f))
-            }
+        // Layer 1: Subject-neutral atmospheric cloud wisps arranged in depth (liubai framing).
+        // Far frame wisps leave the central zone luminous for the user's strokes.
+        addWisp(
+            name = "FarWispUpperLeft",
+            tex = tex,
+            width = 8.6f,
+            height = 4.0f,
+            position = Vector3(-2.05f, 2.40f, -6.80f),
+            euler = EulerAngles(0f, 12f, -6f),
+            opacity = 0.76f,
+            ampX = 0.08f,
+            ampY = 0.03f,
+            speed = 0.24f,
+            phase = 0.2f,
+        )
+        addWisp(
+            name = "FarWispLowerRight",
+            tex = tex,
+            width = 8.4f,
+            height = 3.8f,
+            position = Vector3(2.15f, 0.88f, -5.90f),
+            euler = EulerAngles(0f, -14f, 5f),
+            opacity = 0.72f,
+            ampX = 0.09f,
+            ampY = 0.025f,
+            speed = 0.21f,
+            phase = 2.1f,
         )
 
-        val lowerMistMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
-            setBaseColorTexture(tex.mistBand)
-            setOpacity(0.50f)
-            setCullingMode(MaterialCullingMode.NONE)
-            setDepthWrite(false)
-            setApplyToneMapping(false)
-        }
-        enteredWorldRoot.addChild(
-            ModelEntity(buildStaticQuadMesh("lower_mist_band", width = 13f, height = 1.8f), lowerMistMat).apply {
-                setName("LowerMistBand")
-                components[TransformComponent::class.java]?.setPosition(Vector3(0f, 0.72f, -4.4f))
-            }
+        // Midground wisps strictly behind MIN_WORLD_Z (-2.95 m).
+        addWisp(
+            name = "MidWispLowerLeft",
+            tex = tex,
+            width = 5.6f,
+            height = 2.5f,
+            position = Vector3(-1.85f, 1.05f, -4.15f),
+            euler = EulerAngles(0f, 18f, 4f),
+            opacity = 0.62f,
+            ampX = 0.06f,
+            ampY = 0.02f,
+            speed = 0.28f,
+            phase = 3.8f,
+        )
+        addWisp(
+            name = "MidWispUpperRight",
+            tex = tex,
+            width = 5.8f,
+            height = 2.5f,
+            position = Vector3(1.95f, 2.25f, -4.55f),
+            euler = EulerAngles(0f, -16f, -5f),
+            opacity = 0.58f,
+            ampX = 0.07f,
+            ampY = 0.025f,
+            speed = 0.26f,
+            phase = 1.4f,
         )
 
-        val floorMistMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
-            setBaseColorTexture(tex.mistBand)
-            setOpacity(0.38f)
-            setCullingMode(MaterialCullingMode.NONE)
-            setDepthWrite(false)
-            setApplyToneMapping(false)
-        }
-        enteredWorldRoot.addChild(
-            ModelEntity(buildStaticQuadMesh("floor_mist_plane", width = 12f, height = 8f), floorMistMat).apply {
-                setName("FloorMistPlane")
-                components[TransformComponent::class.java]?.apply {
-                    setPosition(Vector3(0f, 0.22f, -3.2f))
-                    setEulerAngles(EulerAngles(-90f, 0f, 0f))
-                }
-            }
+        // Soft horizontal wash far below the artwork grounding spatial height.
+        addWisp(
+            name = "FloorMistPlane",
+            tex = tex,
+            width = 11.0f,
+            height = 7.2f,
+            position = Vector3(0f, 0.20f, -3.70f),
+            euler = EulerAngles(-90f, 0f, 0f),
+            opacity = 0.48f,
+            ampX = 0.04f,
+            ampY = 0.0f,
+            speed = 0.18f,
+            phase = 4.7f,
         )
 
-        // Layer 2: User-authored spatial ink artwork group.
+        // Subtle peripheral foreground wisp framing the left edge without occluding artwork.
+        addWisp(
+            name = "ForegroundWispLeft",
+            tex = tex,
+            width = 2.1f,
+            height = 1.0f,
+            position = Vector3(-1.42f, 0.96f, -1.55f),
+            euler = EulerAngles(0f, 26f, -8f),
+            opacity = 0.34f,
+            ampX = 0.03f,
+            ampY = 0.015f,
+            speed = 0.32f,
+            phase = 5.2f,
+        )
+
+        // Layer 2: User-authored spatial ink artwork group (2 coordinated material passes).
         val artworkGroup = Entity().apply {
             setName("SpatialArtworkGroup")
             components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
             components[TransformComponent::class.java]?.setScaleVector(Vector3(0.0001f))
         }
 
-        val initialStrokesMesh = createPlaceholderMesh("spatial_ink_strokes")
+        // Pass 1: Opaque sculpted sumi ink core using IW-06A ink_material_sumi.png.
+        val initialStrokesMesh = trackMesh(createPlaceholderMesh("spatial_ink_strokes"))
         strokesMesh = initialStrokesMesh
-        val sumiInkMat = UnlitMaterial.create(BlendingMode.OPAQUE).apply {
-            setBaseColor(Color4(0.086f, 0.090f, 0.098f, 1f))
-            setCullingMode(MaterialCullingMode.NONE)
-            setApplyToneMapping(false)
-        }
+        val sumiInkMat = trackMaterial(
+            UnlitMaterial.create(BlendingMode.OPAQUE).apply {
+                setBaseColor(Color4(0.92f, 0.90f, 0.87f, 1.0f))
+                setBaseColorTextureParameter(
+                    MaterialTextureParameter(texture = tex.sumiPigment, sampler = tex.repeatUVSampler)
+                )
+                setCullingMode(MaterialCullingMode.NONE)
+                setApplyToneMapping(false)
+            }
+        )
         val strokesModelEntity = ModelEntity(initialStrokesMesh, sumiInkMat).apply {
             setName("SpatialInkStrokesEntity")
             components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
@@ -129,22 +203,29 @@ internal class InkSpatialScene {
         strokesEntity = strokesModelEntity
         artworkGroup.addChild(strokesModelEntity)
 
-        val initialEchoMesh = createPlaceholderMesh("spatial_ink_echo")
-        echoMesh = initialEchoMesh
-        val echoMat = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
-            setBaseColorTexture(tex.inkEchoWash)
-            setOpacity(0.42f)
-            setCullingMode(MaterialCullingMode.NONE)
-            setDepthWrite(false)
-            setApplyToneMapping(false)
-        }
-        val echoModelEntity = ModelEntity(initialEchoMesh, echoMat).apply {
-            setName("SpatialInkEchoEntity")
+        // Pass 2: Feathered dry/wet calligraphic edge ribbon using IW-06A ink_material_brush_edge.png.
+        val initialBrushMesh = trackMesh(createPlaceholderMesh("spatial_ink_brush_ribbon"))
+        brushRibbonMesh = initialBrushMesh
+        val brushRibbonMat = trackMaterial(
+            UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
+                setBaseColor(Color4(1.0f, 1.0f, 1.0f, 1.0f))
+                setBaseColorTextureParameter(
+                    MaterialTextureParameter(texture = tex.brushEdgeMask, sampler = tex.repeatUClampVSampler)
+                )
+                setOpacity(0.90f)
+                setCullingMode(MaterialCullingMode.NONE)
+                setDepthWrite(false)
+                setDepthTest(true)
+                setApplyToneMapping(false)
+            }
+        )
+        val brushRibbonModelEntity = ModelEntity(initialBrushMesh, brushRibbonMat).apply {
+            setName("SpatialInkBrushRibbonEntity")
             components[OpacityControllerComponent::class.java] = OpacityControllerComponent(0f)
             components[TransformComponent::class.java]?.setScaleVector(Vector3(0.0001f))
         }
-        echoEntity = echoModelEntity
-        artworkGroup.addChild(echoModelEntity)
+        brushRibbonEntity = brushRibbonModelEntity
+        artworkGroup.addChild(brushRibbonModelEntity)
 
         artworkGroupEntity = artworkGroup
         enteredWorldRoot.addChild(artworkGroup)
@@ -157,25 +238,32 @@ internal class InkSpatialScene {
             paperBaseScale = 1f,
             enteredControlsEntity = null,
             controlsBaseScale = 1f,
+            driftPhaseSeconds = 0f,
         )
-        Log.i(SCENE_TAG, "Initialized free-ink spatial scene")
+        Log.i(
+            SCENE_TAG,
+            "Initialized IW-06B spatial scene (meshes=${ownedMeshes.size}, materials=${ownedMaterials.size}, " +
+                "drifters=${driftingElements.size})",
+        )
     }
 
     /**
-     * Rebuilds the spatial ink strokes and smoky depth-echo ribbon from the canonical
-     * [FreeInkEntrySnapshot]. Passing null or an empty stroke list immediately hides
-     * all artwork so Reset followed by re-entry never displays stale geometry.
+     * Rebuilds the core sumi strokes and feathered brush-edge ribbons from the canonical
+     * [FreeInkEntrySnapshot]. Passing null or an empty stroke list immediately hides all
+     * artwork so Reset followed by re-entry never displays stale geometry.
      */
     fun applyEnteredArtwork(snapshot: FreeInkEntrySnapshot?) {
         if (!initialized) return
 
         val hasStrokes = snapshot != null && snapshot.strokes.isNotEmpty()
         if (!hasStrokes) {
-            if (lastHadContent || lastAppliedEntryRevision == Int.MIN_VALUE) {
+            if (lastHadContent || !emptyCleared) {
                 hideEntity(strokesEntity)
-                hideEntity(echoEntity)
+                hideEntity(brushRibbonEntity)
                 hideEntity(artworkGroupEntity)
                 lastHadContent = false
+                lastHasBrushRibbon = false
+                emptyCleared = true
                 lastAppliedEntryRevision = snapshot?.sourceRevision ?: Int.MIN_VALUE
                 Log.i(SCENE_TAG, "Cleared spatial artwork (empty snapshot)")
             }
@@ -188,9 +276,10 @@ internal class InkSpatialScene {
         val strokesData = FreeInkMeshBuilder.buildInkStrokesMesh(entry.strokes)
         if (strokesData == null) {
             hideEntity(strokesEntity)
-            hideEntity(echoEntity)
+            hideEntity(brushRibbonEntity)
             hideEntity(artworkGroupEntity)
             lastHadContent = false
+            lastHasBrushRibbon = false
             lastAppliedEntryRevision = entry.sourceRevision
             return
         }
@@ -198,34 +287,39 @@ internal class InkSpatialScene {
         val currentStrokesMesh = strokesMesh
         val currentStrokesEntity = strokesEntity
         if (currentStrokesMesh != null && currentStrokesEntity != null) {
-            val model = toMeshModel(strokesData)
-            val bounds = toBoundingBox(strokesData)
-            currentStrokesMesh.replaceWithMeshModel(model = model, bounds = bounds)
+            currentStrokesMesh.replaceWithMeshModel(
+                model = toMeshModel(strokesData),
+                bounds = toBoundingBox(strokesData),
+            )
             currentStrokesEntity.components[ModelComponent::class.java]?.mesh = currentStrokesMesh
             showEntity(currentStrokesEntity)
         }
 
-        val echoData = FreeInkMeshBuilder.buildInkWashEchoMesh(entry.strokes)
-        val currentEchoMesh = echoMesh
-        val currentEchoEntity = echoEntity
-        if (echoData != null && currentEchoMesh != null && currentEchoEntity != null) {
-            val model = toMeshModel(echoData)
-            val bounds = toBoundingBox(echoData)
-            currentEchoMesh.replaceWithMeshModel(model = model, bounds = bounds)
-            currentEchoEntity.components[ModelComponent::class.java]?.mesh = currentEchoMesh
-            showEntity(currentEchoEntity)
+        val brushData = FreeInkMeshBuilder.buildBrushEdgeRibbonMesh(entry.strokes)
+        val currentBrushMesh = brushRibbonMesh
+        val currentBrushEntity = brushRibbonEntity
+        if (brushData != null && currentBrushMesh != null && currentBrushEntity != null) {
+            currentBrushMesh.replaceWithMeshModel(
+                model = toMeshModel(brushData),
+                bounds = toBoundingBox(brushData),
+            )
+            currentBrushEntity.components[ModelComponent::class.java]?.mesh = currentBrushMesh
+            showEntity(currentBrushEntity)
+            lastHasBrushRibbon = true
         } else {
-            hideEntity(currentEchoEntity)
+            hideEntity(currentBrushEntity)
+            lastHasBrushRibbon = false
         }
 
         showEntity(artworkGroupEntity)
+        emptyCleared = false
         lastAppliedEntryRevision = entry.sourceRevision
         lastHadContent = true
         Log.i(
             SCENE_TAG,
             "Applied spatial artwork rev=${entry.sourceRevision} strokes=${entry.strokes.size} " +
-                "verts=${strokesData.positions.size} tris=${strokesData.indices.size / 3} " +
-                "hasEcho=${echoData != null}",
+                "coreVerts=${strokesData.positions.size} coreTris=${strokesData.indices.size / 3} " +
+                "brushTris=${(brushData?.indices?.size ?: 0) / 3}",
         )
     }
 
@@ -239,42 +333,70 @@ internal class InkSpatialScene {
         paperBaseScale: Float,
         enteredControlsEntity: Entity?,
         controlsBaseScale: Float,
+        driftPhaseSeconds: Float = 0f,
     ) {
         val t = InkMeshBuilders.smoothstep(0f, 1f, enterProgress)
-        val paperOpacity = 1f - InkMeshBuilders.smoothstep(0f, 0.70f, t)
-        val worldOpacity = InkMeshBuilders.smoothstep(0.12f, 0.92f, t)
 
-        // Paper sheet stays crisp and stationary at t == 0, recedes gently on entry.
+        // Non-overlapping transition phases prevent AttachmentPanelComponent compositor
+        // punch-through windows over the opaque sky dome on both Enter and Return:
+        // Phase 1 [0.00, 0.40]: paper fades and recedes while entered world stays parked.
+        // Phase 2 [0.42, 0.92]: entered world & artwork unfold with paper already parked.
+        // Phase 3 [0.92, 1.00]: entered Return/Reset bar scales in at full opacity.
+        val paperOpacity = 1f - InkMeshBuilders.smoothstep(0f, 0.40f, t)
+        val worldOpacity = InkMeshBuilders.smoothstep(0.42f, 0.92f, t)
+
         paperEntity?.let { entity ->
             entity.components[OpacityControllerComponent::class.java]?.opacity = paperOpacity
             entity.components[TransformComponent::class.java]?.apply {
-                if (t >= 0.96f) {
+                if (t >= 0.41f) {
                     setPosition(Vector3(0f, -10f, 5f))
                     setScaleVector(Vector3(0.001f))
                 } else {
+                    val pT = (t / 0.40f).coerceIn(0f, 1f)
                     val base = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-                    setPosition(Vector3(base.x, base.y - 0.14f * t, base.z - 0.45f * t))
-                    setEulerAngles(EulerAngles(14f * t, 0f, 0f))
-                    val s = paperBaseScale * (1f + 0.08f * t)
+                    setPosition(Vector3(base.x, base.y - 0.10f * pT, base.z - 0.32f * pT))
+                    setEulerAngles(EulerAngles(10f * pT, 0f, 0f))
+                    val s = paperBaseScale * (1f + 0.05f * pT)
                     setScaleVector(Vector3(s))
                 }
             }
         }
 
-        // Entered Xuan-paper atmosphere unfolds around the stationary viewer.
+        // Entered Xuan-paper atmosphere unfolds around the stationary viewer once paper is parked.
         enteredWorldRoot.components[OpacityControllerComponent::class.java]?.opacity = worldOpacity
         enteredWorldRoot.components[TransformComponent::class.java]?.apply {
-            if (t <= 0.002f) {
+            if (t <= 0.41f) {
                 setScaleVector(Vector3(0.001f))
             } else {
                 setScaleVector(Vector3.ONE)
             }
         }
 
-        // Subtle scale-in for the artwork itself when present (keeps empty state hidden).
+        // Subtle atmospheric drift on mist wisps only while entered.
+        if (t > 0.42f) {
+            val driftFade = InkMeshBuilders.smoothstep(0.42f, 0.92f, t)
+            for (d in driftingElements) {
+                val angle = driftPhaseSeconds * d.speed + d.phaseOffset
+                val ox = sin(angle) * d.amplitudeX * driftFade
+                val oy = cos(angle * 0.7f) * d.amplitudeY * driftFade
+                d.entity.components[TransformComponent::class.java]?.setPosition(
+                    Vector3(d.basePosition.x + ox, d.basePosition.y + oy, d.basePosition.z)
+                )
+            }
+        }
+
+        // Graceful scale-and-ink bloom for the authored artwork when present.
         if (lastHadContent) {
+            val strokeReveal = InkMeshBuilders.smoothstep(0.46f, 0.88f, t)
+            val veilReveal = InkMeshBuilders.smoothstep(0.54f, 0.94f, t)
+            val artScaleT = InkMeshBuilders.smoothstep(0.42f, 0.95f, t)
+            strokesEntity?.components[OpacityControllerComponent::class.java]?.opacity = strokeReveal
+            if (lastHasBrushRibbon) {
+                brushRibbonEntity?.components[OpacityControllerComponent::class.java]?.opacity = veilReveal
+            }
+            artworkGroupEntity?.components[OpacityControllerComponent::class.java]?.opacity = strokeReveal
             artworkGroupEntity?.components[TransformComponent::class.java]?.apply {
-                val scale = 0.88f + 0.12f * t
+                val scale = 0.92f + 0.08f * artScaleT
                 val pivotY = FreeInkSpatialMapping.ARTWORK_CENTER_Y * (1f - scale)
                 val pivotZ = FreeInkSpatialMapping.ARTWORK_CENTER_Z * (1f - scale)
                 setPosition(Vector3(0f, pivotY, pivotZ))
@@ -282,32 +404,100 @@ internal class InkSpatialScene {
             }
         }
 
-        // Quiet Return / Reset control pill visible only inside the entered view.
+        // Return / Reset panel scales in at full opacity after sky dome settles to avoid dark window.
         enteredControlsEntity?.let { ctrl ->
-            val ctrlAlpha = InkMeshBuilders.smoothstep(0.62f, 0.98f, t)
-            ctrl.components[OpacityControllerComponent::class.java]?.opacity = ctrlAlpha
-            ctrl.components[TransformComponent::class.java]?.apply {
-                if (t < 0.55f) {
+            if (t < 0.92f) {
+                ctrl.components[OpacityControllerComponent::class.java]?.opacity = 0f
+                ctrl.components[TransformComponent::class.java]?.apply {
                     setPosition(Vector3(0f, -10f, 5f))
                     setScaleVector(Vector3(0.001f))
-                } else {
-                    setPosition(Vector3(0f, 1.16f, -1.50f))
-                    setScaleVector(Vector3(controlsBaseScale))
+                }
+            } else {
+                val ctrlT = InkMeshBuilders.smoothstep(0.92f, 1.00f, t)
+                ctrl.components[OpacityControllerComponent::class.java]?.opacity = 1f
+                ctrl.components[TransformComponent::class.java]?.apply {
+                    setPosition(Vector3(0f, 1.06f, -1.50f))
+                    setScaleVector(Vector3(controlsBaseScale * (0.86f + 0.14f * ctrlT)))
                 }
             }
         }
     }
 
     fun release() {
+        for (mat in ownedMaterials) {
+            mat.close()
+        }
+        ownedMaterials.clear()
+        for (mesh in ownedMeshes) {
+            mesh.close()
+        }
+        ownedMeshes.clear()
+        driftingElements.clear()
         textures?.close()
         textures = null
         enteredWorldRoot.destroy(true)
         strokesMesh = null
-        echoMesh = null
+        brushRibbonMesh = null
         strokesEntity = null
-        echoEntity = null
+        brushRibbonEntity = null
         artworkGroupEntity = null
+        emptyCleared = false
         initialized = false
+    }
+
+    private fun trackMesh(mesh: MeshResource): MeshResource {
+        ownedMeshes.add(mesh)
+        return mesh
+    }
+
+    private fun trackMaterial(material: UnlitMaterial): UnlitMaterial {
+        ownedMaterials.add(material)
+        return material
+    }
+
+    private fun addWisp(
+        name: String,
+        tex: InkWashTextureSet,
+        width: Float,
+        height: Float,
+        position: Vector3,
+        euler: EulerAngles,
+        opacity: Float,
+        ampX: Float,
+        ampY: Float,
+        speed: Float,
+        phase: Float,
+    ) {
+        val mat = trackMaterial(
+            UnlitMaterial.create(BlendingMode.TRANSPARENT).apply {
+                setBaseColorTextureParameter(
+                    MaterialTextureParameter(texture = tex.cloudWisp, sampler = tex.clampUVSampler)
+                )
+                setOpacity(opacity)
+                setCullingMode(MaterialCullingMode.NONE)
+                setDepthWrite(false)
+                setApplyToneMapping(false)
+            }
+        )
+        val mesh = trackMesh(buildStaticQuadMesh(name.lowercase(), width = width, height = height))
+        val entity = ModelEntity(mesh, mat).apply {
+            setName(name)
+            components[TransformComponent::class.java]?.apply {
+                setPosition(position)
+                setEulerAngles(euler)
+            }
+        }
+        enteredWorldRoot.addChild(entity)
+        driftingElements.add(
+            DriftingElement(
+                entity = entity,
+                basePosition = position,
+                amplitudeX = ampX,
+                amplitudeY = ampY,
+                speed = speed,
+                phaseOffset = phase,
+            )
+        )
     }
 
     private fun hideEntity(entity: Entity?) {
