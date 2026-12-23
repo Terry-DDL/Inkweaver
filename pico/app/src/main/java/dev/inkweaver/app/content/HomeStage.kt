@@ -182,21 +182,29 @@ fun HomeStage(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> worldSound.setForeground(false)
-                Lifecycle.Event.ON_RESUME -> worldSound.setForeground(true)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    worldSound.setForeground(false)
+                    hmdTracking.stop()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    worldSound.setForeground(true)
+                    val res = hmdTracking.start()
+                    Log.i(TAG, "hmd_tracking start=$res support=${hmdTracking.supportState}")
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            hmdTracking.stop()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     DisposableEffect(Unit) {
         // A reported touch plays its one sound at once; a reaction that lasts no time would otherwise be missed.
         worldController.onTouch { worldSound.play(SoundEvent.CHIME) }
-        hmdTracking.start()
         onDispose {
-            hmdTracking.stop()
             sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldSound.release(); worldController.release()
         }
     }
@@ -209,7 +217,7 @@ fun HomeStage(
                 // whether the world stands. Drawing on the paper and the control bar keep their own input.
                 detectSpatialTapGesture(context, TargetEntity.any { it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
                     val w = subjectLocalOf(viewContent.value, worldController, Vector3(tap.position.x, tap.position.y, tap.position.z))
-                    worldController.reportTouch(tap.targetEntity, w?.x ?: 0f, w?.y ?: 0f, w?.z ?: 0f, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
+                    worldController.reportTouch(tap.targetEntity, w?.x, w?.y, w?.z, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
                 }
             },
         initial = { content, _ ->

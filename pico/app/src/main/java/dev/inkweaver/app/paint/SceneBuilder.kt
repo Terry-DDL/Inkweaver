@@ -25,7 +25,7 @@ class PreparedSea internal constructor(
     /** The subject hangs in the water and does not rest on the seabed. */
     val floats: Boolean,
     /** The pearl batch for the bubbles that rise where the seabed is touched (IW-16A). */
-    internal val pearl: PreparedBatchModels,
+    internal val pearl: PreparedBatchModels?,
 )
 
 /** Background-prepared world + sculpture assets ready for 1-mesh-per-task upload. */
@@ -158,8 +158,9 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         val sea = if (world.palette.water != null) {
             cancel.check()
             // One pearl batch, reused for the bubbles that rise where the seabed is touched (IW-16A).
-            val pearlBatch = PaintedWorld.item(WorldKind.BUBBLES, 0, WorldKit.COARSEST, palette = world.palette).maxByOrNull { it.triangles }!!
-            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world), pearl = PaintedBatchRenderer.prepareModels(pearlBatch, order = 0))
+            val pearlBatch = PaintedWorld.item(WorldKind.BUBBLES, 0, WorldKit.COARSEST, palette = world.palette).maxByOrNull { it.triangles }
+            if (pearlBatch == null) Log.w("InkweaverWorld", "touch bubbles skipped: BUBBLES mesh missing")
+            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world), pearl = pearlBatch?.let { PaintedBatchRenderer.prepareModels(it, order = 0) })
         } else null
         return PreparedKitScene(
             ground = world.ground,

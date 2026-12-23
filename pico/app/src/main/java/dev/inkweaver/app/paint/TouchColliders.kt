@@ -19,11 +19,20 @@ import dev.inkweaver.app.touch.TouchTarget
  * The tap gesture in the stage finds them by the name prefix [NAME] and reads the target back with [targetOf]. A school's
  * collider follows its fish through [follow].
  */
-internal class TouchColliders private constructor(private val entries: Map<Entity, TouchTarget>) {
+internal class TouchColliders private constructor(
+    private val entries: Map<Entity, TouchTarget>,
+    private val shapes: List<ShapeResource>,
+    private val material: PhysicsMaterialResource?,
+) {
 
     val entities: Set<Entity> get() = entries.keys
 
     fun targetOf(entity: Entity?): TouchTarget? = entity?.let { entries[it] }
+
+    /** Enables or disables collider entities so targets cannot be hit while the world does not stand. */
+    fun setEnabled(enabled: Boolean) {
+        for (e in entries.keys) if (e.enabled != enabled) e.enabled = enabled
+    }
 
     /** Moves the collider of [target] to ([x], [y], [z]) so a school's touch area stays over its fish. */
     fun follow(target: TouchTarget, x: Float, y: Float, z: Float) {
@@ -32,30 +41,37 @@ internal class TouchColliders private constructor(private val entries: Map<Entit
 
     fun release() {
         for (e in entries.keys) e.destroy(true)
+        for (s in shapes) s.close()
+        material?.close()
     }
 
     companion object {
         const val NAME = "touch_"
 
-        /** No friction or bounce: the colliders are only there to be hit, never simulated. */
-        private val material by lazy { runCatching { PhysicsMaterialResource(0f, 0f, 0f) }.getOrNull() }
-
-        /** Mounts a collider for every [targets] under [parent]. A shape that cannot be made is skipped, not fatal. */
+        /** Mounts a collider for every [targets] under [parent]. A failed resource is skipped and retried on the next mount. */
         fun mount(parent: Entity, targets: List<TouchTarget>): TouchColliders {
+            val mat = try {
+                PhysicsMaterialResource(0f, 0f, 0f)
+            } catch (e: ResourceLoadingException) {
+                Log.w("InkweaverTouch", "touch colliders skipped: PhysicsMaterialResource failed")
+                return TouchColliders(emptyMap(), emptyList(), null)
+            }
             val map = LinkedHashMap<Entity, TouchTarget>()
+            val shapes = ArrayList<ShapeResource>(targets.size)
             for ((i, t) in targets.withIndex()) {
                 val shape = shapeOf(t) ?: continue
-                val mat = material ?: continue
+                shapes += shape
                 val entity = Entity().apply {
                     setName(NAME + i)
                     components[CollisionComponent::class.java] = CollisionComponent(listOf(shape), mat)
                     components[InteractableComponent::class.java] = InteractableComponent()
+                    enabled = false
                 }
                 PaintedBatchRenderer.setTransform(entity, pos = Vector3(t.x, t.y, t.z))
                 parent.addChild(entity)
                 map[entity] = t
             }
-            return TouchColliders(map)
+            return TouchColliders(map, shapes, mat)
         }
 
         private fun shapeOf(t: TouchTarget): ShapeResource? = try {

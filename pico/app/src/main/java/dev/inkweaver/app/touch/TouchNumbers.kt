@@ -32,6 +32,9 @@ object TouchNumbers {
     /** Seconds to turn back to the resting yaw. */
     const val CREATURE_RETURN = 1.1f
 
+    /** Exponential turn-smoothing rate (1/s) so creature turns stay frame-rate independent across 60/90 Hz. */
+    const val CREATURE_TURN_RATE = 10f
+
     // --- a school darts apart, gathers, goes on ----------------------------
     /** Seconds the fish take to dart apart. */
     const val SCHOOL_SCATTER = 0.5f

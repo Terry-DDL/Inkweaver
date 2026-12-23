@@ -57,13 +57,13 @@ class WorldSceneController {
     fun stageToSubjectLocal(point: Vector3): Vector3? = standing?.root?.convertPositionFrom(point, null)
 
     /**
-     * Debug only: reports a touch on the standing world's first target of [kindName] (the enum name), at its own place,
-     * so the emulator can show each reaction without hand tracking. Returns the kind touched, or null.
+     * Debug only: reports a touch on the standing world's first target of [kindName] (the enum name), at [x]/[y]/[z]
+     * when given or at the target's own place, so the emulator can show each reaction without hand tracking.
      */
-    fun reportTouchOfKind(kindName: String, timeSec: Float): String? {
+    fun reportTouchOfKind(kindName: String, timeSec: Float, x: Float? = null, y: Float? = null, z: Float? = null): String? {
         if (!worldStands()) return null
         val target = standing?.firstTouchTarget(kindName) ?: return null
-        return touch.report(target, target.x, target.y, target.z, timeSec)?.target?.kind?.name
+        return touch.report(target, x ?: target.x, y ?: target.y, z ?: target.z, timeSec)?.target?.kind?.name
     }
 
     val isSharedReady: Boolean get() = environment.isReady
@@ -238,6 +238,7 @@ class WorldSceneController {
         drops.advance(timeSec, painting)
         val standsStill = worldStands()
         touch.setStanding(standsStill)
+        standing?.setTouchActive(standsStill)
         if (standsStill) touch.settle(timeSec)
         standing?.animate(timeSec, touch.active.takeIf { standsStill }, head)
         if (lastHandover > 0f) next?.animate(timeSec)
@@ -248,13 +249,17 @@ class WorldSceneController {
         standing != null && next == null && lastHandover == 0f && lastBloomProgress >= 0.995f && lastWorldOpacity >= 0.995f
 
     /**
-     * Reports a tap on [entity] at ([wx], [wy], [wz]) in this world's local metres (IW-16A). The seabed uses the hit place,
-     * so its bubbles rise where it was touched; others fall back to the target centre if the place is unknown. Taken only
-     * while the world stands and no reaction still runs. Returns the touched kind's name for the log, or null.
+     * Reports a tap on [entity] at ([wx], [wy], [wz]) in this world's local metres (IW-16A). If the hit position could not
+     * be converted (null), skips a seabed touch (whose bubbles depend on the exact place) and falls back to the target
+     * centre for other targets. Taken only while the world stands and no reaction still runs.
      */
-    fun reportTouch(entity: Entity?, wx: Float, wy: Float, wz: Float, timeSec: Float): String? {
+    fun reportTouch(entity: Entity?, wx: Float?, wy: Float?, wz: Float?, timeSec: Float): String? {
         if (!worldStands()) return null
         val target = standing?.touchTargetOf(entity) ?: return null
+        if (wx == null || wy == null || wz == null) {
+            if (target.kind == dev.inkweaver.app.touch.TouchKind.SEABED) return null
+            return touch.report(target, target.x, target.y, target.z, timeSec)?.target?.kind?.name
+        }
         return touch.report(target, wx, wy, wz, timeSec)?.target?.kind?.name
     }
 

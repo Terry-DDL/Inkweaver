@@ -230,7 +230,11 @@ fun DebugWorldStage() {
             lastNanos = now
             if (!touchFired && moverTime > 0.2f) {
                 DebugWorldActivity.touchKind?.let { kind ->
-                    controller.reportTouchOfKind(kind, moverTime)?.let { Log.i(TAG, "debug_touch $it"); touchFired = true }
+                    val p = DebugWorldActivity.touchPos
+                    controller.reportTouchOfKind(kind, moverTime, p?.get(0), p?.get(1), p?.get(2))?.let {
+                        Log.i(TAG, "debug_touch $it pos=${p?.joinToString(",") ?: "target"} at=$moverTime")
+                        touchFired = true
+                    }
                 }
             }
         }

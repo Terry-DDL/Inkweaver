@@ -36,6 +36,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var inkOnly: Boolean = false
         @Volatile var stressCycles: Int = 0
         @Volatile var touchKind: String? = null
+        @Volatile var touchPos: FloatArray? = null
         @Volatile var launchRevision: Int = 0
     }
 
@@ -62,6 +63,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         inkOnly = intent?.getStringExtra("ink")?.toBooleanStrictOrNull() ?: false
         stressCycles = intent?.getStringExtra("stress_cycles")?.toIntOrNull() ?: 0
         touchKind = intent?.getStringExtra("touch")?.uppercase()
+        touchPos = intent?.getStringExtra("touch_pos")?.split(",")?.mapNotNull { it.trim().toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
         launchRevision++
         Log.i(
             TAG,

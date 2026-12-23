@@ -21,6 +21,7 @@ import dev.inkweaver.app.touch.TouchNumbers
 import dev.inkweaver.app.touch.TouchReaction
 import dev.inkweaver.app.touch.TouchTarget
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.sin
 
 /**
@@ -66,6 +67,10 @@ internal class MountedWorld(
     private var lastSeabedTouch: TouchEvent? = null
     /** The darted directions of the touched school, computed once per touch. */
     private var cachedDart: Pair<TouchEvent, Array<FloatArray>>? = null
+    /** School target -> owning mover, and precomputed instance ID strings, built once at mount. */
+    private var targetMovers: Map<TouchTarget, MountedMover> = emptyMap()
+    private var moverIds: Map<MountedMover, Array<String>> = emptyMap()
+    private var lastAnimateSec: Float = Float.NaN
 
     /** Where the sculpture is: pushed back while it dissolves, a little up or down while it floats, and turned on a touch. */
     private var behind = 0f
@@ -98,13 +103,26 @@ internal class MountedWorld(
             mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
         }
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
-        prepared.sea?.let {
-            seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, it.light, environment.resolveSampler(PaintTexture.GRAIN)!!)
-            TouchBubbles.enqueue(queue, group, drawOrderGroup, it.pearl, texture, sampler) { touchBubbles = it }
+        prepared.sea?.let { sea ->
+            seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, sea.light, environment.resolveSampler(PaintTexture.GRAIN)!!)
+            sea.pearl?.let { TouchBubbles.enqueue(queue, group, drawOrderGroup, it, texture, sampler) { touchBubbles = it } }
         }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
-        if (touchTargets.isNotEmpty()) queue += UploadTask("touch_colliders") { touchColliders = TouchColliders.mount(group.rootEntity, touchTargets) }
+        queue += UploadTask("touch_colliders") {
+            val ids = HashMap<MountedMover, Array<String>>(group.movers.size)
+            for (m in group.movers) ids[m] = Array(m.basePoses.size) { it.toString() }
+            moverIds = ids
+            val byTarget = HashMap<TouchTarget, MountedMover>()
+            for (t in touchTargets) {
+                if (t.kind == TouchKind.SCHOOL) {
+                    val found = group.movers.firstOrNull { m -> m.basePoses.any { it.x == t.anchorX && it.z == t.anchorZ } }
+                    if (found != null) byTarget[t] = found
+                }
+            }
+            targetMovers = byTarget
+            if (touchTargets.isNotEmpty()) touchColliders = TouchColliders.mount(group.rootEntity, touchTargets)
+        }
     }
 
     /** The touch target of a tapped collider entity, or null if the tap missed this world's colliders. */
@@ -245,8 +263,20 @@ internal class MountedWorld(
         for (b in group.instancedBatches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.totalTriangles)
     }
 
+    /** Enables colliders only while the world stands, and stops any active bubble burst/reaction cleanly when it leaves. */
+    fun setTouchActive(standsStill: Boolean) {
+        touchColliders?.setEnabled(standsStill)
+        if (!standsStill) {
+            touchBubbles?.stop()
+            lastSeabedTouch = null
+            cachedDart = null
+        }
+    }
+
     /** [head] is the person's head in this world's local metres, or null when it is unknown. */
     fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null) {
+        val dt = if (lastAnimateSec.isNaN()) 0f else (timeSec - lastAnimateSec).coerceIn(0f, 0.05f)
+        lastAnimateSec = timeSec
         seaLight?.animate(timeSec)
         for (c in currents.values) c.animate(timeSec)
 
@@ -256,9 +286,9 @@ internal class MountedWorld(
         val target = if (creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
-        // Ease toward the target turn instead of snapping, so a Return in the middle of a turn does not jerk the subject
-        // back while it is still visible.
-        subjectTurn += (target - subjectTurn) * TURN_EASE
+        // Frame-rate independent exponential smoothing toward the target turn (no snap on Return).
+        val alpha = if (dt <= 0f) 0f else 1f - exp(-TouchNumbers.CREATURE_TURN_RATE * dt)
+        subjectTurn += (target - subjectTurn) * alpha
         if (kotlin.math.abs(subjectTurn) < 1e-4f) subjectTurn = 0f
         if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
         if (floats || subjectTurn != 0f || target != 0f) placeSculpture()
@@ -268,7 +298,7 @@ internal class MountedWorld(
     }
 
     private fun animateSchools(timeSec: Float, schoolTouch: TouchEvent?) {
-        val touchedMover = schoolTouch?.let { moverOf(it.target) }
+        val touchedMover = schoolTouch?.let { targetMovers[it.target] }
         for (mover in group.movers) {
             val live = Array(mover.basePoses.size) { idx ->
                 MoverAnimator.computePose(mover.kind, mover.basePoses[idx], idx, timeSec, mover.turns?.get(idx) ?: 0f)
@@ -276,9 +306,11 @@ internal class MountedWorld(
             // A school target carried by the touched mover darts its own members and follows them with its collider.
             if (mover === touchedMover) scatterAndFollow(schoolTouch!!, live, timeSec)
             followEachSchool(mover, live)
+            val ids = moverIds[mover]
             for (idx in live.indices) {
                 val p = live[idx]
-                mover.instanced.instances.update(idx.toString(), p.copy(scale = p.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
+                val id = ids?.getOrNull(idx) ?: idx.toString()
+                mover.instanced.instances.update(id, p.copy(scale = p.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
             }
         }
     }
@@ -297,7 +329,7 @@ internal class MountedWorld(
 
     /** Each school target carried by [mover] follows the live centre of its own members. */
     private fun followEachSchool(mover: MountedMover, live: Array<InstancePose>) {
-        for (t in touchTargets) if (t.kind == TouchKind.SCHOOL && moverOf(t) === mover) followTarget(t, t.members, live)
+        for ((t, m) in targetMovers) if (m === mover) followTarget(t, t.members, live)
     }
 
     private fun followTarget(target: TouchTarget, members: IntArray, live: Array<InstancePose>) {
@@ -314,7 +346,7 @@ internal class MountedWorld(
      */
     private fun dartDirsFor(touch: TouchEvent): Array<FloatArray> {
         cachedDart?.let { if (it.first === touch) return it.second }
-        val mover = moverOf(touch.target)
+        val mover = targetMovers[touch.target]
         val members = touch.target.members
         val dirs: Array<FloatArray> = if (mover == null) Array(members.size) { floatArrayOf(0f, 0f) } else {
             // Live places at the touch: each fish's pose at touch.atSec, not its resting place.
@@ -334,11 +366,6 @@ internal class MountedWorld(
         }
     }
 
-    /** The mounted mover that holds a SCHOOL target's fish, found by the resting place of its anchor member. */
-    private fun moverOf(target: TouchTarget): MountedMover? = group.movers.firstOrNull { m ->
-        m.basePoses.any { it.x == target.anchorX && it.z == target.anchorZ }
-    }
-
     fun release() {
         letPetalsFall(false)
         petals = null
@@ -350,6 +377,9 @@ internal class MountedWorld(
         touchBubbles = null
         lastSeabedTouch = null
         cachedDart = null
+        targetMovers = emptyMap()
+        moverIds = emptyMap()
+        lastAnimateSec = Float.NaN
         group.release()
         seaLight?.release()
         seaLight = null
@@ -364,8 +394,5 @@ internal class MountedWorld(
         /** A floating subject rises and sinks by this many metres, once in about 14 seconds. */
         private const val FLOAT = 0.04f
         private const val FLOAT_PACE = 0.45f
-
-        /** How fast the subject's yaw follows its touch target per frame, so a cut-short turn eases rather than snaps. */
-        private const val TURN_EASE = 0.25f
     }
 }

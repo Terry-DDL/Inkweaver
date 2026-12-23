@@ -26,6 +26,13 @@ internal class TouchBubbles private constructor(private val batch: MountedInstan
         setVisible(true)
     }
 
+    /** Ends and hides any active burst immediately when the world leaves its standing state. */
+    fun stop() {
+        if (!running) return
+        running = false
+        setVisible(false)
+    }
+
     fun animate(nowSec: Float) {
         if (!running) return
         val since = nowSec - startSec
@@ -41,7 +48,8 @@ internal class TouchBubbles private constructor(private val batch: MountedInstan
     }
 
     private fun setVisible(on: Boolean) {
-        for (e in listOfNotNull(batch.inkEntity, batch.colorEntity, batch.colorOpaqueEntity)) e.components[ModelComponent::class.java]?.isVisible = on
+        // Toggle entity.enabled so applyInstancedBloom keeps ink/colour visibility intact when bloom is at 1.
+        for (e in listOfNotNull(batch.inkEntity, batch.colorEntity, batch.colorOpaqueEntity)) e.enabled = on
     }
 
     fun triangles(): Int = batch.trianglesPerInstance * batch.count
