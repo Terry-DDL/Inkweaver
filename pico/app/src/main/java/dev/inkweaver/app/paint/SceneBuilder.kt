@@ -32,9 +32,9 @@ class PreparedKitScene(
     val movers: List<PreparedMoverModels>,
     val shadows: PreparedBatchModels?,
     val petals: PreparedPetalEmitter?,
-    val skinBitmap: Bitmap?,
-    val skyBitmaps: WorldTextures.SkyBitmaps?,
-    val groundBitmaps: WorldTextures.GroundBitmaps?,
+    skinBitmap: Bitmap?,
+    skyBitmaps: WorldTextures.SkyBitmaps?,
+    groundBitmaps: WorldTextures.GroundBitmaps?,
     val reflColorData: PreparedMeshData?,
     val reflInkData: PreparedMeshData?,
     val nearGround: NearGroundPicture,
@@ -46,12 +46,65 @@ class PreparedKitScene(
     val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
-    skinTexture: TextureResource? = null,
-    val skyTextures: WorldTextures.UploadedTexPair? = null,
-    val groundTextures: WorldTextures.UploadedTexPair? = null,
 ) {
-    private val skinTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(skinTexture)
+    @Volatile var skinBitmap: Bitmap? = skinBitmap; private set
+    @Volatile var skyBitmaps: WorldTextures.SkyBitmaps? = skyBitmaps; private set
+    @Volatile var groundBitmaps: WorldTextures.GroundBitmaps? = groundBitmaps; private set
+
+    private val skinTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(null)
+    private val skyTexRef = java.util.concurrent.atomic.AtomicReference<WorldTextures.UploadedTexPair?>(null)
+    private val groundTexRef = java.util.concurrent.atomic.AtomicReference<WorldTextures.UploadedTexPair?>(null)
+    private val seaNetTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(null)
+
+    fun skyTexturesPresent(): Boolean = skyTexRef.get() != null
+    fun groundTexturesPresent(): Boolean = groundTexRef.get() != null
     fun takeSkinTexture(): TextureResource? = skinTexRef.getAndSet(null)
+    fun takeSkyTextures(): WorldTextures.UploadedTexPair? = skyTexRef.getAndSet(null)
+    fun takeGroundTextures(): WorldTextures.UploadedTexPair? = groundTexRef.getAndSet(null)
+    fun takeSeaNetTexture(): TextureResource? = seaNetTexRef.getAndSet(null)
+
+    /**
+     * Pre-uploads all immutable meshes and textures owned by this scene. Because every container is already registered
+     * here before uploading begins, [recycleUnusedBitmaps] is the single cleanup owner on cancel, failure, or eviction.
+     */
+    internal fun preupload(cancel: CancelCheck) {
+        for ((idx, pm) in batches.withIndex()) pm.preupload("b_$idx") { cancel.check() }
+        for ((idx, pf) in fields.withIndex()) pf.models.preupload("fld_$idx") { cancel.check() }
+        for ((idx, mv) in movers.withIndex()) mv.models.preupload("mv_$idx") { cancel.check() }
+        shadows?.preupload("shd") { cancel.check() }
+        // When PR #31 (feat/touch) is merged, also call sea?.pearl?.preupload("touch_bubbles") { cancel.check() } here.
+        skinBitmap?.let { bmp ->
+            cancel.check()
+            val tex = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c")
+            skinBitmap = null
+            skinTexRef.getAndSet(tex)?.close()
+        }
+        skyBitmaps?.let { sb ->
+            cancel.check()
+            val sc = WorldTextures.uploadBitmap(sb.color, "inkweaver_sky_c")
+            val sm = try {
+                cancel.check()
+                WorldTextures.uploadBitmap(sb.ink, "inkweaver_sky_m")
+            } catch (t: Throwable) { sc.close(); throw t }
+            skyBitmaps = null
+            skyTexRef.getAndSet(WorldTextures.UploadedTexPair(sc, sm))?.close()
+        }
+        groundBitmaps?.let { gb ->
+            cancel.check()
+            val gc = WorldTextures.uploadBitmap(gb.color, "inkweaver_gnd_c", premultiplied = false)
+            val gm = try {
+                cancel.check()
+                WorldTextures.uploadBitmap(gb.ink, "inkweaver_gnd_m", premultiplied = false)
+            } catch (t: Throwable) { gc.close(); throw t }
+            groundBitmaps = null
+            groundTexRef.getAndSet(WorldTextures.UploadedTexPair(gc, gm))?.close()
+        }
+        sea?.light?.net?.let { net ->
+            cancel.check()
+            val tex = WorldTextures.uploadBitmap(net, "inkweaver_sea_net", premultiplied = false)
+            seaNetTexRef.getAndSet(tex)?.close()
+        }
+    }
 
     fun recycleUnusedBitmaps() {
         for (b in batches) b.closeMeshes()
@@ -59,12 +112,14 @@ class PreparedKitScene(
         for (m in movers) m.models.closeMeshes()
         shadows?.closeMeshes()
         skinTexRef.getAndSet(null)?.close()
-        skyTextures?.close()
-        groundTextures?.close()
-        skinBitmap?.takeIf { !it.isRecycled }?.recycle()
+        skyTexRef.getAndSet(null)?.close()
+        groundTexRef.getAndSet(null)?.close()
+        seaNetTexRef.getAndSet(null)?.close()
+        skinBitmap?.takeIf { !it.isRecycled }?.recycle(); skinBitmap = null
         skyBitmaps?.color?.takeIf { !it.isRecycled }?.recycle()
         skyBitmaps?.ink?.takeIf { !it.isRecycled }?.recycle()
-        groundBitmaps?.recycle()
+        skyBitmaps = null
+        groundBitmaps?.recycle(); groundBitmaps = null
         nearGround.recycle()
         sea?.light?.closeTextures()
         sea?.light?.net?.takeIf { !it.isRecycled }?.recycle()
@@ -162,73 +217,9 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } else null
         val sea = if (world.palette.water != null) {
             cancel.check()
-            val preparedSeaLight = SeaLight.prepare(world.palette, seed)
-            PreparedSea(preparedSeaLight, floats = subjectFloats(world))
+            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world))
         } else null
-        var skinTex: TextureResource? = null
-        var skyTex: WorldTextures.UploadedTexPair? = null
-        var groundTex: WorldTextures.UploadedTexPair? = null
-        var seaNetTex: TextureResource? = null
-        val uploadedBatches = ArrayList<PreparedBatchModels>(preparedBatches.size + preparedFields.size + preparedMovers.size + 1)
-        try {
-            // Pre-upload immutable meshes and textures off the main thread so Enter and AI handovers never stall.
-            for ((idx, pm) in preparedBatches.withIndex()) {
-                pm.preupload("b_$idx") { cancel.check() }
-                uploadedBatches += pm
-            }
-            for ((idx, pf) in preparedFields.withIndex()) {
-                pf.models.preupload("fld_$idx") { cancel.check() }
-                uploadedBatches += pf.models
-            }
-            for ((idx, mv) in preparedMovers.withIndex()) {
-                mv.models.preupload("mv_$idx") { cancel.check() }
-                uploadedBatches += mv.models
-            }
-            preparedShadows?.let { sh ->
-                sh.preupload("shd") { cancel.check() }
-                uploadedBatches += sh
-            }
-            if (skinBmp != null) {
-                cancel.check()
-                skinTex = WorldTextures.uploadBitmap(skinBmp, "inkweaver_skin_c")
-            }
-            if (skyBmp != null) {
-                cancel.check()
-                val sc = WorldTextures.uploadBitmap(skyBmp.color, "inkweaver_sky_c")
-                val sm = try {
-                    cancel.check()
-                    WorldTextures.uploadBitmap(skyBmp.ink, "inkweaver_sky_m")
-                } catch (t: Throwable) { sc.close(); throw t }
-                skyTex = WorldTextures.UploadedTexPair(sc, sm)
-            }
-            if (groundBmp != null) {
-                cancel.check()
-                val gc = WorldTextures.uploadBitmap(groundBmp.color, "inkweaver_gnd_c", premultiplied = false)
-                val gm = try {
-                    cancel.check()
-                    WorldTextures.uploadBitmap(groundBmp.ink, "inkweaver_gnd_m", premultiplied = false)
-                } catch (t: Throwable) { gc.close(); throw t }
-                groundTex = WorldTextures.UploadedTexPair(gc, gm)
-            }
-            if (sea != null) {
-                cancel.check()
-                seaNetTex = WorldTextures.uploadBitmap(sea.light.net, "inkweaver_sea_net", premultiplied = false)
-            }
-        } catch (t: Throwable) {
-            for (pm in uploadedBatches) pm.closeMeshes()
-            skinTex?.close()
-            skyTex?.close()
-            groundTex?.close()
-            seaNetTex?.close()
-            skinBmp?.takeIf { !it.isRecycled }?.recycle()
-            skyBmp?.color?.takeIf { !it.isRecycled }?.recycle()
-            skyBmp?.ink?.takeIf { !it.isRecycled }?.recycle()
-            groundBmp?.recycle()
-            sea?.light?.net?.takeIf { !it.isRecycled }?.recycle()
-            throw t
-        }
-        val finalSea = sea?.let { PreparedSea(PreparedSeaLight(it.light.net, it.light.caustics, it.light.surface, it.light.shafts, seaNetTex), it.floats) }
-        return PreparedKitScene(
+        val scene = PreparedKitScene(
             ground = world.ground,
             groundKey = gKey,
             light = world.light,
@@ -238,21 +229,26 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             movers = preparedMovers,
             shadows = preparedShadows,
             petals = world.petals?.let { PetalEmitter.prepare(it) },
-            skinBitmap = if (skinTex != null) null else skinBmp,
-            skyBitmaps = if (skyTex != null) null else skyBmp,
-            groundBitmaps = if (groundTex != null) null else groundBmp,
+            skinBitmap = skinBmp,
+            skyBitmaps = skyBmp,
+            groundBitmaps = groundBmp,
             reflColorData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = false) },
             reflInkData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = true) },
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
-            sea = finalSea,
+            sea = sea,
             design = source as? FormDesign,
             soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
-            skinTexture = skinTex,
-            skyTextures = skyTex,
-            groundTextures = groundTex,
         )
+        // Register first inside scene, then upload, so recycleUnusedBitmaps() owns every cleanup path uniformly.
+        try {
+            scene.preupload(cancel)
+        } catch (t: Throwable) {
+            scene.recycleUnusedBitmaps()
+            throw t
+        }
+        return scene
     }
 }
 

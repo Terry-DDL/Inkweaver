@@ -86,7 +86,7 @@ internal class MountedWorld(
             mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
         }
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
-        prepared.sea?.let { seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, it.light, environment.resolveSampler(PaintTexture.GRAIN)!!) }
+        prepared.sea?.let { seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, it.light, environment.resolveSampler(PaintTexture.GRAIN)!!, prepared.takeSeaNetTexture()) }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
     }

@@ -51,11 +51,22 @@ class PreparedBatchModels(
     /** Uploads both ink and colour `RawMesh` buffers off the main thread and promotes them to global until mounted. */
     fun preupload(name: String, checkCancel: () -> Unit) {
         checkCancel()
-        val ink = PaintedBatchRenderer.uploadBatchRawMesh(this, isInk = true, "${name}_ink").also { it.toGlobal() }
+        val ink = uploadGlobal(isInk = true, "${name}_ink")
         inkMeshRef.getAndSet(ink)?.close()
         checkCancel()
-        val col = PaintedBatchRenderer.uploadBatchRawMesh(this, isInk = false, "${name}_col").also { it.toGlobal() }
+        val col = uploadGlobal(isInk = false, "${name}_col")
         colorMeshRef.getAndSet(col)?.close()
+    }
+
+    private fun uploadGlobal(isInk: Boolean, name: String): MeshResource {
+        val mesh = PaintedBatchRenderer.uploadBatchRawMesh(this, isInk, name)
+        try {
+            mesh.toGlobal()
+        } catch (t: Throwable) {
+            mesh.close()
+            throw t
+        }
+        return mesh
     }
 
     fun takeInkMesh(): MeshResource? = inkMeshRef.getAndSet(null)

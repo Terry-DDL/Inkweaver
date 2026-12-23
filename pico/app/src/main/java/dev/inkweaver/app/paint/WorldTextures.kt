@@ -126,7 +126,12 @@ object WorldTextures {
         }
         val tex = TextureResource.create(bitmap, opt)
         bitmap.recycle()
-        tex.toGlobal()
+        try {
+            tex.toGlobal()
+        } catch (t: Throwable) {
+            tex.close()
+            throw t
+        }
         return tex
     }
 

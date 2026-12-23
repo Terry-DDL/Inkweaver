@@ -117,9 +117,9 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
             ) + beams.withIndex().groupBy({ it.index % 2 }, { it.value }).values.map { shafts(it, glow) }
         }
 
-        fun enqueue(queue: ArrayDeque<UploadTask>, group: BatchGroup, drawOrderGroup: DrawOrderGroup, prepared: PreparedSeaLight, sampler: MaterialTextureSampler): SeaLight {
+        fun enqueue(queue: ArrayDeque<UploadTask>, group: BatchGroup, drawOrderGroup: DrawOrderGroup, prepared: PreparedSeaLight, sampler: MaterialTextureSampler, preuploadedNet: TextureResource? = null): SeaLight {
             val light = SeaLight(group, drawOrderGroup)
-            val preNet = prepared.takeNetTexture()
+            val preNet = preuploadedNet ?: prepared.takeNetTexture()
             if (preNet != null) {
                 light.net = preNet
             } else {
