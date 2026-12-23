@@ -22,7 +22,7 @@ internal object EnvironmentOrder {
     const val WORLD = 16
 
     /** Past every order that a world uses, so it is drawn last. */
-    const val INK_DROPS = 2000
+    const val INK_DROPS = 240
 }
 
 /**

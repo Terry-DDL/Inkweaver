@@ -117,9 +117,11 @@ private fun Scroll(letters: List<String>) {
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // A short name is written larger, as on a hanging scroll.
+        val size = (340f / letters.size.coerceAtLeast(1)).coerceIn(28f, 56f).sp
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             for (letter in letters) {
-                Text(letter, color = PaperSheetStyle.InkPrimary, fontSize = 27.sp, lineHeight = 30.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium)
+                Text(letter, color = PaperSheetStyle.InkPrimary, fontSize = size, lineHeight = size, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium)
             }
         }
         Seal()

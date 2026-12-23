@@ -176,7 +176,7 @@ internal class TransitionDriver(
                     if (timeline.phase == EnterWorldTimeline.Phase.STEADY && !completeLogged) {
                         completeLogged = true
                         val (tris, draws) = worldController.computeDrawnStats()
-                        Log.i(TRANSITION_TAG, "bloom_complete mounted_s=${timeline.mountedElapsedSec} steady_tris=$tris peak_bloom_tris=${worldController.activePeakBloomTris} steady_draws=$draws peak_draws=${worldController.activePeakDrawCalls} $uploads")
+                        Log.i(TRANSITION_TAG, "bloom_complete mounted_s=${timeline.mountedElapsedSec} steady_tris=$tris peak_bloom_tris=${worldController.activePeakBloomTris} steady_draws=$draws peak_draws=${worldController.activePeakDrawCalls} since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs} $uploads")
                     }
                 }
                 lastNanos = now
