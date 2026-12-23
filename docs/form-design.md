@@ -50,9 +50,10 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
   `lotus` and `sea_grass`, 60 for `small_fish` and 40 for `kelp`.
 - `place`: up to 40 of `{"k": kind, "x": 0, "z": -12, "s": 1}`
 - Kinds: `pine`, `plum`, `willow`, `bamboo`, `rock`, `reed`, `lotus`, `mountain`, `pavilion`, `house`, `pagoda`,
-  `bridge`, `boat`, `lantern`, `cloud`, `crane`, `butterfly`
+  `bridge`, `boat`, `lantern`, `cloud`, `crane`, `butterfly`, `peony`, `azalea`, `fern`, `iris`, `young_bamboo`,
+  `silver_grass`, `berry_shrub`, `stone_lantern`, `scholar_rock`, `gate`, `hut`, `column`, `jar`
 - Kinds that need a setting: `kelp`, `sea_grass`, `coral`, `sea_fan`, `plate_coral`, `starfish`, `small_fish`,
-  `jellyfish`, `bubbles`. Without one they are unknown words and are skipped.
+  `striped_fish`, `koi`, `reef_arch`, `giant_clam`, `tube_sponge`, `seaweed`, `jellyfish`, `bubbles`. Without one they are unknown words and are skipped.
 
 The viewer walks between 5.5 and 8.5 m from the centre. The layout moves placed items as little as needed to
 clear that ring, the sculpture and each other, and drops an item when no place is free. World meshes must
@@ -63,6 +64,23 @@ A placed `mountain` moves outward until its whole foot is clear of the ring and 
 On `grass` and `snow`, except under water, the layout adds one `OLD_TREE` by itself: beside the subject as seen from
 the first viewpoint, leaning toward it, with its crown outside the ring. It comes after the placed items and before the
 scattered ones, so it never moves a placed item, and it prefers a spot that hides none. A design cannot ask for it.
+
+**Filling.** After the design's own items, `Filler` makes the world full in every direction. It uses only free places, so
+it never moves or drops an item of the design, and it also works for a plain drawing. In this order it adds:
+
+1. A low rock with flowers on each side of the first line of sight, inside the ring and clear of the subject.
+2. Set pieces from `SetPieces`: composed groups of 3 to 8 items at 9 to 14 m. Each ground has six or seven, and the first of
+   its list gets the best place in the first view. A set piece is a list of kinds with offsets, where +z points to the middle.
+   It is placed whole or not at all; in a crowded design it may be smaller. Its items share one `WorldItem.piece` number, may
+   touch, and may stand on each other. `GUQIN` is an item of its own, so that it can be played later.
+3. Beds of one plant each, not on clouds. Then plants or rocks in every direction that is still empty.
+4. Plants at the foot of rocks, trees and buildings, and small animals: birds on lanterns, gates and huts, butterflies,
+   dragonflies near water, and schools of striped fish and koi.
+
+`WorldLayout.paths` holds up to three paths that lead from the subject through the ring to a set piece. `WorldLayout.planned`
+is the number of items that come from the design and the old tree. Seen from the middle, no gap wider than 25 degrees is left
+without something at least 0.5 m high within 7 m of the ring. `WorldKind.height` is the least height of a kind at scale 1.
+Parts of set pieces that make no sense alone, such as `LOW_TABLE` or `POND`, cannot be asked for (`WorldKind.askable`).
 
 **Setting.** `Settings.enforce` runs right after parsing and makes the world fit the subject, whatever else the
 reply says. A missing or unknown setting changes nothing.
@@ -79,10 +97,13 @@ points, so a very tall one moves less. Kinds that do not belong are swapped or l
 
 | Setting | Swapped | Left out |
 |---|---|---|
-| `underwater` | `pine`, `plum`, `willow`, `bamboo` to `kelp`; `reed`, `lotus` to `sea_grass`; `mountain` to a `rock` of the same width, at most 12 in scale; `crane`, `butterfly` to `small_fish`; `lantern` to `jellyfish` | `pavilion`, `house`, `pagoda`, `bridge`, `boat`, `cloud` |
+| `underwater` | `pine`, `plum`, `willow`, `bamboo` to `kelp`; `reed`, `lotus` to `sea_grass`; `mountain` to a `rock` of the same width, at most 12 in scale; `crane`, `butterfly` to `small_fish`; `lantern` to `jellyfish`; flowers and shrubs to `seaweed`; `scholar_rock` to `rock` | `pavilion`, `house`, `pagoda`, `bridge`, `boat`, `cloud`, `stone_lantern`, `gate`, `hut` |
 | `land` | `lotus`, `sea_grass` to `reed`; `kelp` to `bamboo`; corals to `rock`; `small_fish` to `butterfly`; `jellyfish` to `lantern` | `boat`, `starfish`, `bubbles` |
 | `water` | `kelp`, `sea_grass` to `reed`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `starfish`, `bubbles` |
 | `air` | `kelp` to `bamboo`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `lotus`, `reed`, `sea_grass`, `bridge`, `boat`, `starfish`, `bubbles` |
+
+On `land`, on `water` and in the `air`, `seaweed` becomes `fern`, `reef_arch` and `tube_sponge` become `rock`, `striped_fish` and
+`koi` follow `small_fish`, and `giant_clam` is left out.
 
 Under water, plants, corals and rocks grow in nine clumps around the ring with open water between them, and low
 ones also between the subject and the ring. Small fish swim in schools of four or more with one heading.
