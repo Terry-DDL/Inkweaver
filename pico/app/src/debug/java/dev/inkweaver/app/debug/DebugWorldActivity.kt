@@ -28,6 +28,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var lightOverride: String? = null
         @Volatile var orbitDeg: Float = 0f
         @Volatile var lookAway: Boolean = false
+        @Volatile var inkOnly: Boolean = false
         @Volatile var stressCycles: Int = 0
         @Volatile var launchRevision: Int = 0
     }
@@ -50,6 +51,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         lightOverride = intent?.getStringExtra("light")?.lowercase()
         orbitDeg = intent?.getStringExtra("orbit_deg")?.toFloatOrNull() ?: 0f
         lookAway = intent?.getStringExtra("look_away")?.toBooleanStrictOrNull() ?: false
+        inkOnly = intent?.getStringExtra("ink")?.toBooleanStrictOrNull() ?: false
         stressCycles = intent?.getStringExtra("stress_cycles")?.toIntOrNull() ?: 0
         launchRevision++
         Log.i(

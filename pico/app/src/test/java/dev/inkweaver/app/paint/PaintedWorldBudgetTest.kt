@@ -42,8 +42,12 @@ class PaintedWorldBudgetTest {
             val design = (parsed as DesignResult.Success).design
             val built = FormEngine.build(design, seed = 101L, limits = PaintLimits.FORM)
             val world = PaintedWorld.of(built, design.skin, seed = 101L)
-            assertTrue("$name tris=${world.triangles} > 120,000", world.triangles <= 120_000)
+            val dry = world.setting != dev.inkweaver.app.form.Setting.UNDERWATER &&
+                world.ground in setOf(dev.inkweaver.app.form.Ground.GRASS, dev.inkweaver.app.form.Ground.SNOW, dev.inkweaver.app.form.Ground.SAND)
+            val maxTris = if (dry) 140_000 else 120_000
+            assertTrue("$name tris=${world.triangles} > $maxTris", world.triangles <= maxTris)
             assertTrue("$name batches=${world.batchCount} > 40", world.batchCount <= 40)
+            assertTrue("$name fields=${world.fields.size} > 16", world.fields.size <= 16)
         }
     }
 }

@@ -36,7 +36,6 @@ import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
@@ -109,9 +108,7 @@ fun HomeStage(
         if (strokesCopy.isEmpty()) { sceneCache.clear()?.recycleUnusedBitmaps(); return@LaunchedEffect }
         if (sceneCache.revision == currentRev) return@LaunchedEffect
         delay(350L)
-        val built = try {
-            worldController.prepareDrawingScene(strokesCopy, CancelCheck { !isActive })
-        } catch (_: CancellationException) { null } ?: return@LaunchedEffect
+        val built = worldController.prepareDrawingScene(strokesCopy, CancelCheck { !isActive }) ?: return@LaunchedEffect
         val toRecycle = sceneCache.storeIfCurrent(currentRev, inkState.revision, inkState.strokes.isNotEmpty() && isActive, built)
         toRecycle?.recycleUnusedBitmaps()
         if (toRecycle !== built) Log.i(TAG, "build_ahead_ready rev=$currentRev build_ms=${built.buildMs} tris=${built.totalTris}")
@@ -122,7 +119,18 @@ fun HomeStage(
             val snap = entrySnapshot ?: return@LaunchedEffect
             proxyActive = true
             with(driver) {
-                runEnter(snap, paperBrushes, canvasBounds) { next ->
+                runEnter(
+                    snap = snap,
+                    brushes = paperBrushes,
+                    bounds = canvasBounds,
+                    onBuildFailed = {
+                        isEntered = false
+                        entrySnapshot = null
+                        isReturning = false
+                        proxyActive = false
+                        frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
+                    },
+                ) { next ->
                     moverTimeSec += next.moverDeltaSec
                     frame = next
                 }
