@@ -13,7 +13,10 @@ object MoverAnimator {
         base: InstancePose,
         index: Int,
         timeSec: Float,
+        /** Radians per second around the subject, for a fish of a school under water. Fish in a pond have none. */
+        turn: Float = 0f,
     ): InstancePose {
+        if (turn != 0f) return base.aroundSubject(turn * timeSec)
         val phase = index * 1.9f
         return when (kind) {
             WorldKind.CRANE -> {
@@ -52,11 +55,31 @@ object MoverAnimator {
                 z = base.z + cos(timeSec * 0.4f + phase) * 0.22f,
                 yawRad = base.yawRad + sin(timeSec * 0.3f + phase) * 0.6f,
             )
+            WorldKind.JELLYFISH -> base.copy(y = base.y + sin(timeSec * 0.42f + phase) * 0.28f)
+            WorldKind.BUBBLES -> BubbleColumn.climb(base, index, timeSec)
             // Sits, and looks to one side and back.
             WorldKind.SONGBIRD -> base.copy(yawRad = base.yawRad + sin(timeSec * 0.45f + phase).let { it * it * it } * 0.5f)
             WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI -> swim(base, timeSec)
             else -> base
         }
+    }
+
+    /** The [turn][computePose] of every copy. Fish with the same yaw are one school and swim as one, the way they look. */
+    fun schoolTurns(poses: List<InstancePose>): FloatArray {
+        val out = FloatArray(poses.size)
+        for (school in poses.indices.groupBy { poses[it].yawRad }.values) {
+            val x = school.map { poses[it].x }.average().toFloat(); val z = school.map { poses[it].z }.average().toFloat()
+            val yaw = poses[school.first()].yawRad
+            val way = if (x * cos(yaw) - z * sin(yaw) > 0) 1f else -1f
+            for (i in school) out[i] = way * SCHOOL_SPEED / hypot(x, z).coerceAtLeast(4f)
+        }
+        return out
+    }
+
+    /** Keeps radius and height. The yaw turns against the position angle, because it is counted the other way round. */
+    private fun InstancePose.aroundSubject(angle: Float): InstancePose {
+        val c = cos(angle); val s = sin(angle)
+        return copy(x = x * c - z * s, z = z * c + x * s, yawRad = yawRad - angle)
     }
 
     /** A slow circle ahead of the fish. A school turns together, so nobody meets, and all stay close to their places. */
@@ -72,4 +95,7 @@ object MoverAnimator {
     /** Metres and radians per second: about 12 cm per second. */
     private const val SWIM_RADIUS = 0.45f
     private const val SWIM_TURN = 0.27f
+
+    /** Metres per second along the path of a school. */
+    private const val SCHOOL_SPEED = 0.24f
 }

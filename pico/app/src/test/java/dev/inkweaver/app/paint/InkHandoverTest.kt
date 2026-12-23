@@ -34,7 +34,7 @@ class InkHandoverTest {
     @Test
     fun noPairOfWorldsPassesTheLimitOfTheHeadset() {
         val own = ANSWERED.associateWith { PaintedWorld.of(FormEngine.inflate(drawing(it), PaintLimits.FORM)!!, 101L, setting = Setting.LAND) }
-        val completed = ANSWERED.associateWith { name -> parsed(resource("answer-$name.json")).withoutSea().let { PaintedWorld.of(FormEngine.build(it, 101L, PaintLimits.FORM), it.skin, 101L) } }
+        val completed = ANSWERED.associateWith { name -> parsed(resource("answer-$name.json")).let { PaintedWorld.of(FormEngine.build(it, 101L, PaintLimits.FORM), it.skin, 101L) } }
         for ((from, old) in own + completed.mapKeys { "answer ${it.key}" }) for ((to, new) in completed) {
             val peak = moments.maxOf { k -> standing(old, InkHandover.oldLines(k)) { InkHandover.leaving(it, k) } + standing(new, InkHandover.newLines(k)) { InkHandover.arriving(it, k) } }
             assertTrue("$from to $to: $peak triangles", peak + BloomPeakTest.FLAT_TRIANGLES <= 350_000)
