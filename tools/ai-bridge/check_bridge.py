@@ -121,25 +121,27 @@ def check_cli(folder):
 
 
 class FakeApi(BaseHTTPRequestHandler):
-    """Speaks like https://ai.google.dev/api/interactions-api. The server holds `mode`, and keeps what it was sent."""
+    """Speaks like https://ai.google.dev/api/interactions-api. The server holds `mode` (or a per-call list `modes`), and keeps what it was sent."""
 
     def log_message(self, *args):
         pass
 
     def do_POST(self):
         s = self.server
-        s.seen.append((self.path, dict(self.headers), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
-        if s.mode == "slow":
+        sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        s.seen.append((self.path, dict(self.headers), sent))
+        mode = s.modes.pop(0) if s.modes else s.mode
+        if mode == "slow":
             s.hung_up = self.connection.recv(1) == b""
             return
-        status = {"quota": 429, "down": 503, "key": 400}.get(s.mode, 200)
-        text = {"refuse": "I would rather not."}.get(s.mode, '{"parts":[]}')
-        body = {"status": {"long": "incomplete", "failed": "failed"}.get(s.mode, "completed"), "steps": [
+        status = {"quota": 429, "down": 503, "key": 400}.get(mode, 200)
+        text = {"refuse": "I would rather not."}.get(mode, '{"parts":[]}')
+        body = {"status": {"long": "incomplete", "failed": "failed"}.get(mode, "completed"), "steps": [
             {"type": "thought", "summary": [{"type": "text", "text": "{thinking}"}]},
             {"type": "model_output", "content": [{"type": "text", "text": text}]}],
             "usage": {"total_input_tokens": 3000, "total_cached_tokens": 1000, "total_output_tokens": 1500, "total_thought_tokens": 500}}
         data = json.dumps(body if status == 200 else {"error": {"message": "%s used %s" % (SECRET, KEY)}}).encode()
-        if s.mode == "broken":
+        if mode == "broken":
             data = data[:40]
         self.send_response(status)
         self.send_header("Content-Length", str(len(data)))
@@ -149,14 +151,15 @@ class FakeApi(BaseHTTPRequestHandler):
 
 def check_api(folder):
     api = ThreadingHTTPServer(("127.0.0.1", 0), FakeApi)
-    api.mode, api.seen, api.hung_up = "ok", [], False
+    api.mode, api.modes, api.seen, api.hung_up = "ok", [], [], False
     threading.Thread(target=api.serve_forever, daemon=True).start()
     url = "http://127.0.0.1:%d/v1beta/interactions" % api.server_port
     book = folder / "used" / "day.json"
 
-    def ask(mode, daily=40, limit=2):
+    def ask(mode, daily=40, limit=2, modes=None, level="low"):
         api.mode = mode
-        with serving(ApiDesigner(KEY, "low", limit, Ledger(book, daily), url)) as port:
+        api.modes = list(modes) if modes else []
+        with serving(ApiDesigner(KEY, level, limit, Ledger(book, daily), url)) as port:
             return post(port)
 
     expect("the API: design", ask("ok"), (200, '{"parts":[]}'))
@@ -166,27 +169,54 @@ def check_api(folder):
     expect("limits are sent", (sent["generation_config"]["thinking_level"], sent["generation_config"]["max_output_tokens"], sent["store"]), ("low", 10000, False))
     # 2000 new, 1000 cached and 2000 written tokens.
     expect("the price of the day", {k: v for k, v in json.loads(book.read_text()).items() if k != "day"}, {"requests": 1, "usd": 0.018075})
-    for n, (mode, status, word) in enumerate((("refuse", 422, "refused"), ("quota", 429, "no_quota"), ("down", 502, "upstream_failed"),
-                                              ("key", 502, "upstream_failed"), ("broken", 502, "upstream_failed"), ("failed", 502, "upstream_failed"),
-                                              ("long", 502, "cut_off"), ("slow", 504, "too_slow"))):
+
+    # Busy/quota fall back once to the second model and refund the refused slot.
+    before = len(api.seen)
+    expect("busy then second model", ask("ok", modes=["down", "ok"], level="minimal"), (200, '{"parts":[]}'))
+    expect("two models tried on busy", [x[2]["model"] for x in api.seen[before:]], ["gemini-helium", "gemini-3.8-flash"])
+    expect("minimal clamped for gemini-3.8-flash", api.seen[-1][2]["generation_config"]["thinking_level"], "low")
+    expect("busy fallback counts once", json.loads(book.read_text())["requests"], 2)
+    # Second model price: 2000 * 0.75 + 1000 * 0.075 + 2000 * 3.75 = 9075 / 1e6 = 0.009075
+    expect("second model price recorded", json.loads(book.read_text())["usd"], round(0.018075 + 0.009075, 6))
+
+    before = len(api.seen)
+    expect("both busy returns 502", ask("down", modes=["down", "down"]), (502, '{"error": "upstream_failed"}'))
+    expect("both busy asked both models", len(api.seen) - before, 2)
+    expect("both busy refunds both slots", json.loads(book.read_text())["requests"], 2)
+
+    before = len(api.seen)
+    expect("both quota returns 429", ask("quota", modes=["quota", "quota"]), (429, '{"error": "no_quota"}'))
+    expect("both quota refunds both slots", json.loads(book.read_text())["requests"], 2)
+
+    # Non-retryable failures ask only once and stay counted.
+    expected_count = 2
+    for mode, status, word in (("refuse", 422, "refused"), ("key", 502, "upstream_failed"),
+                               ("broken", 502, "upstream_failed"), ("failed", 502, "upstream_failed"),
+                               ("long", 502, "cut_off"), ("slow", 504, "too_slow")):
+        before = len(api.seen)
         expect("the API: " + mode, ask(mode, limit=0.6 if mode == "slow" else 2), (status, json.dumps({"error": word})))
-        expect("asked once: " + mode, len(api.seen), n + 2)
+        expect("asked once: " + mode, len(api.seen) - before, 1)
+        expected_count += 1
+        expect("counted: " + mode, json.loads(book.read_text())["requests"], expected_count)
     expect("a slow request is hung up", wait(lambda: api.hung_up), True)
 
-    api.mode, api.hung_up = "slow", False
+    api.mode, api.modes, api.hung_up = "slow", [], False
+    seen_before = len(api.seen)
     with serving(ApiDesigner(KEY, "low", 20, Ledger(book, 40), url)) as port:
         c = http.client.HTTPConnection("127.0.0.1", port)
         c.request("POST", "/design", PNG, {"Content-Type": "image/png"})
-        expect("the request starts", wait(lambda: len(api.seen) == 10), True)
+        expect("the request starts", wait(lambda: len(api.seen) == seen_before + 1), True)
         c.close()
         expect("hanging up ends the request", wait(lambda: api.hung_up), True)
         expect("and frees the bridge", wait(lambda: not health(port)["busy"]), True)
+        expected_count += 1
 
-    expect("every request counts", json.loads(book.read_text())["requests"], 10)
-    expect("the limit of the day", ask("ok", daily=10), (429, '{"error": "daily_limit"}'))
-    expect("nothing was sent", len(api.seen), 10)
-    book.write_text(json.dumps({"day": "2000-01-01", "requests": 10, "usd": 1}))
-    expect("a new day", ask("ok", daily=10)[0], 200)
+    expect("every non-refused request counts", json.loads(book.read_text())["requests"], expected_count)
+    seen_before = len(api.seen)
+    expect("the limit of the day", ask("ok", daily=expected_count), (429, '{"error": "daily_limit"}'))
+    expect("nothing was sent", len(api.seen), seen_before)
+    book.write_text(json.dumps({"day": "2000-01-01", "requests": expected_count, "usd": 1}))
+    expect("a new day", ask("ok", daily=expected_count)[0], 200)
     book.write_text("{")
     expect("a broken count stops the bridge", stops(lambda: Ledger(book, 40)), True)
     api.shutdown()

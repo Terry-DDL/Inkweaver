@@ -16,11 +16,20 @@ from pathlib import Path
 from designer import PROMPT, Cancelled, DesignError
 
 API = "https://generativelanguage.googleapis.com/v1beta/interactions"
-MODEL = "gemini-helium"
 ASK = "This is the drawing. Answer with the JSON object."
 MOST_TOKENS = 10_000
-# US dollars for a million tokens, from https://ai.google.dev/gemini-api/docs/pricing on 2026-12-22. Thinking counts as output.
-PRICE_IN, PRICE_CACHED, PRICE_OUT = 1.50, 0.075, 7.50
+# Minimum seconds remaining in the request budget to try a fallback model after a fast 429/503.
+MIN_FALLBACK_SECONDS = 1.0
+# Ordered fallback list: (model_id, input_usd, cached_usd, output_usd) per 1M tokens. Thinking counts as output.
+# Prices from https://ai.google.dev/gemini-api/docs/pricing on 2026-12-23.
+# Note: gemini-3.8-flash intro pricing ends 2026-12-31 ($1.50 / $0.15 / $7.50 starting 2027-01-01).
+MODELS = (
+    ("gemini-helium", 1.50, 0.075, 7.50),
+    ("gemini-3.8-flash", 0.75, 0.075, 3.75),
+)
+MODEL = MODELS[0][0]
+# Status codes that are surely uncharged rejections and may trigger one fallback model.
+RETRYABLE_STATUSES = (429, 503)
 
 NO_KEY = """STOP: there is no Gemini API key. Store it in the keychain; the command asks for it and shows nothing:
   security add-generic-password -a "$USER" -s inkweaver-gemini -w
@@ -46,6 +55,11 @@ def trusted():
     if not context.cert_store_stats()["x509_ca"] and os.path.exists("/etc/ssl/cert.pem"):
         context.load_verify_locations("/etc/ssl/cert.pem")
     return context
+
+
+def _effective_level(model, level):
+    # gemini-3.8-flash rejects "minimal" thinking_level with a validation error.
+    return "low" if level == "minimal" and model == "gemini-3.8-flash" else level
 
 
 class Ledger:
@@ -81,6 +95,13 @@ class Ledger:
         entry["requests"] += 1
         self._keep(entry)
 
+    def release(self):
+        """Gives back one reserved place when Google surely refused without charging (429 or 503)."""
+        entry = self._today()
+        if entry["requests"] > 0:
+            entry["requests"] -= 1
+            self._keep(entry)
+
     def pay(self, usd):
         entry = self._today()
         entry["usd"] = round(entry["usd"] + usd, 6)
@@ -89,29 +110,50 @@ class Ledger:
 
 
 class ApiDesigner:
-    def __init__(self, key, level, limit, ledger, url=API):
+    def __init__(self, key, level, limit, ledger, url=API, models=MODELS):
         self.level, self.limit, self.ledger = level, limit, ledger
+        self.models = tuple(models)
         self._key, self._url = key, urllib.parse.urlsplit(url)
 
     def design(self, png, gone):
-        body = json.dumps({
-            "model": MODEL,
-            "system_instruction": PROMPT.read_text(encoding="utf-8"),
-            "input": [{"type": "text", "text": ASK}, {"type": "image", "data": base64.b64encode(png).decode(), "mime_type": "image/png"}],
-            "generation_config": {"thinking_level": self.level, "max_output_tokens": MOST_TOKENS},
-            "response_format": {"type": "text", "mime_type": "application/json"},
-            "store": False,
-        })
-        self.ledger.reserve()
-        return self._read(*self._send(body, gone))
+        deadline = time.monotonic() + self.limit
+        system_prompt = PROMPT.read_text(encoding="utf-8")
+        encoded_png = base64.b64encode(png).decode()
+        last_status = 502
+        for index, spec in enumerate(self.models):
+            model, price_in, price_cached, price_out = spec
+            remaining = deadline - time.monotonic()
+            if index > 0 and remaining < MIN_FALLBACK_SECONDS:
+                break
+            body = json.dumps({
+                "model": model,
+                "system_instruction": system_prompt,
+                "input": [{"type": "text", "text": ASK}, {"type": "image", "data": encoded_png, "mime_type": "image/png"}],
+                "generation_config": {"thinking_level": _effective_level(model, self.level), "max_output_tokens": MOST_TOKENS},
+                "response_format": {"type": "text", "mime_type": "application/json"},
+                "store": False,
+            })
+            self.ledger.reserve()
+            started = time.monotonic()
+            status, data = self._send(body, gone, deadline)
+            elapsed = time.monotonic() - started
+            if status in RETRYABLE_STATUSES:
+                self.ledger.release()
+                last_status = status
+                print("refused: model=%s status=%d in %.1f s" % (model, status, elapsed), flush=True)
+                continue
+            return self._read(model, (price_in, price_cached, price_out), elapsed, status, data)
+        if last_status == 429:
+            raise DesignError(429, "no_quota")
+        raise DesignError(502, "upstream_failed")
 
-    def _send(self, body, gone):
+    def _send(self, body, gone, deadline):
         """Sends once and never again. The request runs beside this loop, which watches the clock and the app."""
-        # The loop below ends the wait. The socket gives up a little later, in case nobody hung up.
+        wait_limit = max(0.1, deadline - time.monotonic())
         if self._url.scheme == "https":
-            connection = http.client.HTTPSConnection(self._url.hostname, self._url.port, timeout=self.limit + 5, context=trusted())
+            connection = http.client.HTTPSConnection(self._url.hostname, self._url.port, timeout=wait_limit + 5, context=trusted())
         else:
-            connection = http.client.HTTPConnection(self._url.hostname, self._url.port, timeout=self.limit + 5)
+            connection = http.client.HTTPConnection(self._url.hostname, self._url.port, timeout=wait_limit + 5)
         result, line = [], []
 
         def ask():
@@ -127,13 +169,12 @@ class ApiDesigner:
 
         asking = threading.Thread(target=ask, daemon=True)
         asking.start()
-        end = time.monotonic() + self.limit
         try:
             while asking.is_alive():
                 asking.join(0.1)
                 if asking.is_alive() and gone():
                     raise Cancelled()
-                if asking.is_alive() and time.monotonic() > end:
+                if asking.is_alive() and time.monotonic() > deadline:
                     raise DesignError(504, "too_slow")
         finally:
             if asking.is_alive():
@@ -148,9 +189,8 @@ class ApiDesigner:
         except (IndexError, OSError):
             pass  # Not connected yet, or closed already.
 
-    def _read(self, status, data):
-        if status == 429:
-            raise DesignError(429, "no_quota")
+    def _read(self, model, prices, elapsed, status, data):
+        price_in, price_cached, price_out = prices
         try:
             answer = json.loads(data) if status == 200 else None
             usage = answer["usage"]
@@ -161,14 +201,16 @@ class ApiDesigner:
         except (ValueError, KeyError, TypeError, AttributeError):
             raise DesignError(502, "upstream_failed")
         fresh, cached, out = tokens[0] - tokens[1], tokens[1], tokens[2] + tokens[3]
-        usd = (fresh * PRICE_IN + cached * PRICE_CACHED + out * PRICE_OUT) / 1e6
+        usd = (fresh * price_in + cached * price_cached + out * price_out) / 1e6
         day = self.ledger.pay(usd)
-        print("tokens: %d in (%d cached), %d out, %d thinking, about $%.4f. Today: %d of %d requests, about $%.4f"
-              % (*tokens, usd, day["requests"], self.ledger.daily, day["usd"]), flush=True)
+        print("model=%s %.1f s tokens: %d in (%d cached), %d out, %d thinking, about $%.4f. Today: %d of %d requests, about $%.4f"
+              % (model, elapsed, *tokens, usd, day["requests"], self.ledger.daily, day["usd"]), flush=True)
         if state == "incomplete":
             raise DesignError(502, "cut_off")
         if state != "completed":
             raise DesignError(502, "upstream_failed")
         if "{" not in text:
             raise DesignError(422, "refused")
-        return text, {}
+        info = {"model": model, "seconds": round(elapsed, 2), "input": tokens[0], "cached": tokens[1],
+                "output": tokens[2], "thinking": tokens[3], "usd": round(usd, 6)}
+        return text, info
