@@ -266,7 +266,7 @@ def main():
     way.add_argument("--api", action="store_true", help="local: ask the Gemini API")
     way.add_argument("--fake", action="store_true", help="local: answer with a fixture")
     way.add_argument("--hosted", action="store_true", help="hosted: env-only key and public safety limits")
-    p.add_argument("--thinking", choices=("minimal", "low", "medium", "high"), default="low", help="thinking level of --api/--hosted")
+    p.add_argument("--thinking", choices=("minimal", "low", "medium", "high"), default="medium", help="thinking level of --api/--hosted")
     p.add_argument("--daily", type=int, default=40, help="most requests in one day")
     p.add_argument("--ledger", type=Path, default=Path.home() / ".inkweaver/gemini-usage.json", help="where usage counts are stored")
     p.add_argument("--fixture", default=None, help="the answer of --fake")
