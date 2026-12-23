@@ -37,7 +37,8 @@ class WorldSoundTest {
         )
 
         // Enter plays only ENTER event; world loops wait for bloom.
-        sound.onEnter(plan)
+        sound.onEnter()
+        sound.setPlan(plan)
         assertEquals(listOf("ev_enter"), fake.eventsPlayed)
         assertEquals(null, sound.activeAmbientLoop)
         assertTrue(sound.activePointFiles.isEmpty())
@@ -107,7 +108,8 @@ class WorldSoundTest {
         val first = SoundPlan(AmbientLoop.MEADOW, listOf(PointSound(PointFile.RUSTLE, 1f, 0f, 3f, 0.3f)))
         val second = SoundPlan(AmbientLoop.MEADOW, listOf(PointSound(PointFile.RUSTLE, -2f, 0.5f, 2f, 0.35f)))
 
-        sound.onEnter(first)
+        sound.onEnter()
+        sound.setPlan(first)
         sound.onBloom()
         val amb = fake.controllerFor("amb_meadow")
         val pt = fake.controllerFor("pt_rustle")
@@ -137,7 +139,8 @@ class WorldSoundTest {
         val land = SoundPlan(AmbientLoop.MEADOW, listOf(PointSound(PointFile.RUSTLE, 0f, 0f, 2f, 0.3f)))
         val sea = SoundPlan(AmbientLoop.DEEP_WATER, listOf(PointSound(PointFile.DEEP, 1f, 0f, 1f, 0.5f)))
 
-        sound.onEnter(land)
+        sound.onEnter()
+        sound.setPlan(land)
         sound.onBloom()
         val meadow = fake.controllerFor("amb_meadow")
         val rustle = fake.controllerFor("pt_rustle")
@@ -170,7 +173,8 @@ class WorldSoundTest {
         val sound = WorldSound(originOffset, fake)
         sound.preloadNow()
 
-        sound.onEnter(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+        sound.onEnter()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
         sound.onBloom()
         val meadow = fake.controllerFor("amb_meadow")
 
@@ -192,7 +196,8 @@ class WorldSoundTest {
         val meadowPlan = SoundPlan(AmbientLoop.MEADOW, emptyList())
         val seaPlan = SoundPlan(AmbientLoop.DEEP_WATER, emptyList())
 
-        sound.onEnter(meadowPlan)
+        sound.onEnter()
+        sound.setPlan(meadowPlan)
         sound.onBloom()
         val firstMeadow = fake.controllerFor("amb_meadow")
 
@@ -216,24 +221,29 @@ class WorldSoundTest {
         val plan = SoundPlan(AmbientLoop.LAKE, listOf(PointSound(PointFile.WATER, 0f, 0f, 3f, 0.4f)))
 
         // Return during ENTERING_BUILD (before bloom).
-        sound.onEnter(plan)
+        sound.onEnter()
+        sound.setPlan(plan)
         sound.onReturn()
         sound.silenceWorld()
         assertEquals(null, sound.activeAmbientLoop)
         assertTrue(sound.activePointFiles.isEmpty())
 
-        // Reset during BLOOMING.
-        sound.onEnter(plan)
+        // Reset during BLOOMING follows the same return path (fades out, plays RETURN, then cleans up).
+        sound.onEnter()
+        sound.setPlan(plan)
         sound.onBloom()
-        sound.onReset()
+        sound.onReturn()
+        sound.silenceWorld()
         assertEquals(null, sound.activeAmbientLoop)
         assertTrue(sound.activePointFiles.isEmpty())
 
         // Second Enter right after Return leaves no lingering loop.
-        sound.onEnter(plan)
+        sound.onEnter()
+        sound.setPlan(plan)
         sound.onBloom()
         sound.onReturn()
-        sound.onEnter(SoundPlan(AmbientLoop.SAND, emptyList()))
+        sound.onEnter()
+        sound.setPlan(SoundPlan(AmbientLoop.SAND, emptyList()))
         sound.onBloom()
         assertEquals(AmbientLoop.SAND, sound.activeAmbientLoop)
         assertTrue(sound.activePointFiles.isEmpty())
@@ -253,11 +263,13 @@ class WorldSoundTest {
         assertTrue(fake.warnings.any { "audio/brush_1.wav" in it })
 
         // Playing missing ambient is silent; lake still works; brush still works via remaining 2 files.
-        sound.onEnter(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+        sound.onEnter()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
         sound.onBloom()
         assertEquals(null, sound.activeAmbientLoop)
 
-        sound.onEnter(SoundPlan(AmbientLoop.LAKE, emptyList()))
+        sound.onEnter()
+        sound.setPlan(SoundPlan(AmbientLoop.LAKE, emptyList()))
         sound.onBloom()
         assertEquals(AmbientLoop.LAKE, sound.activeAmbientLoop)
 
@@ -274,7 +286,8 @@ class WorldSoundTest {
         val sound = WorldSound(originOffset, fake)
         sound.preloadNow()
 
-        sound.onEnter(SoundPlan(AmbientLoop.SNOW, listOf(PointSound(PointFile.CHIME, 1f, 1f, 4f, 0.3f))))
+        sound.onEnter()
+        sound.setPlan(SoundPlan(AmbientLoop.SNOW, listOf(PointSound(PointFile.CHIME, 1f, 1f, 4f, 0.3f))))
         sound.onBloom()
         val amb = fake.controllerFor("amb_snow")
         val pt = fake.controllerFor("pt_chime")
@@ -313,7 +326,8 @@ class WorldSoundTest {
 
         val plan = SoundPlan(AmbientLoop.MEADOW, listOf(PointSound(PointFile.WATER, 0f, 0f, 3f, 0.4f)))
         repeat(5) {
-            sound.onEnter(plan)
+            sound.onEnter()
+            sound.setPlan(plan)
             sound.onBloom()
             sound.onReturn()
             sound.silenceWorld()
@@ -329,10 +343,35 @@ class WorldSoundTest {
         assertEquals(0, sound.openResourceCount)
         fake.assertEverythingClosedOnce()
         // Calls after release are safe no-ops.
-        sound.onEnter(plan)
+        sound.onEnter()
+        sound.setPlan(plan)
         sound.onBloom()
         sound.play(SoundEvent.BRUSH)
         assertEquals(0, sound.openControllerCount)
+    }
+
+    @Test
+    fun lateLoadAfterBloomStartsActiveWorldLoops() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake)
+        val plan = SoundPlan(AmbientLoop.MEADOW, listOf(PointSound(PointFile.WATER, 1f, 0f, 4f, 0.45f)))
+
+        // World blooms before files finish loading.
+        sound.onEnter()
+        sound.setPlan(plan)
+        sound.onBloom()
+        assertEquals(null, sound.activeAmbientLoop)
+        assertTrue(sound.activePointFiles.isEmpty())
+
+        // Once loading completes while still in front, loops start automatically.
+        sound.preloadNow()
+        assertEquals(AmbientLoop.MEADOW, sound.activeAmbientLoop)
+        assertEquals(setOf(PointFile.WATER), sound.activePointFiles)
+        assertEquals(listOf(SoundTuning.AMBIENT_VOLUME to SoundTuning.AMBIENT_FADE_IN_MS), fake.controllerFor("amb_meadow").fades)
+        assertEquals(listOf(SoundTuning.POINT_MASTER_GAIN to SoundTuning.POINT_FADE_IN_MS), fake.controllerFor("pt_water").fades)
+
+        sound.release()
+        fake.assertEverythingClosedOnce()
     }
 
     // ---- Stand-in fake backend ----
