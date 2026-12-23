@@ -2,6 +2,7 @@
 """Local design service for Inkweaver. See docs/ai-designer.md.
 
 python3 tools/ai-bridge/bridge.py          uses your own signed-in Antigravity CLI
+python3 tools/ai-bridge/bridge.py --api    asks the Gemini API with your key; every answer costs money
 python3 tools/ai-bridge/bridge.py --fake   answers with a fixture and uses no quota
 """
 import argparse
@@ -13,6 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from api_designer import MODEL, ApiDesigner, Ledger, read_key
 from designer import Cancelled, CliDesigner, DesignError, FakeDesigner
 
 MAX_PICTURE = 512 * 1024
@@ -115,18 +117,28 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8787)
-    p.add_argument("--model", default="gemini-helium-medium")
+    p.add_argument("--model", default="gemini-helium-medium", help="model of the Antigravity CLI")
     p.add_argument("--limit", type=float, default=55, help="seconds before a run is stopped")
     p.add_argument("--keep", type=Path, help="debug: keep every drawing and answer in this folder")
-    p.add_argument("--fake", action="store_true", help="answer with a fixture")
+    way = p.add_mutually_exclusive_group()
+    way.add_argument("--api", action="store_true", help="ask the Gemini API")
+    way.add_argument("--fake", action="store_true", help="answer with a fixture")
+    p.add_argument("--thinking", choices=("minimal", "low", "medium", "high"), default="low", help="thinking level of --api")
+    p.add_argument("--daily", type=int, default=40, help="most requests of --api in one day")
+    p.add_argument("--ledger", type=Path, default=Path.home() / ".inkweaver/gemini-usage.json", help="where --api counts them")
     p.add_argument("--fixture", default=FIXTURE, help="the answer of --fake")
     p.add_argument("--delay", type=float, default=3, help="seconds before --fake answers")
     a = p.parse_args()
     if a.keep:
         a.keep.mkdir(parents=True, exist_ok=True)
-    designer = FakeDesigner(a.fixture, a.delay) if a.fake else CliDesigner(a.model, a.limit)
+    if a.fake:
+        designer, name = FakeDesigner(a.fixture, a.delay), "fake"
+    elif a.api:
+        designer, name = ApiDesigner(read_key(), a.thinking, a.limit, Ledger(a.ledger, a.daily)), "%s, thinking %s" % (MODEL, a.thinking)
+    else:
+        designer, name = CliDesigner(a.model, a.limit), a.model
     server = Bridge(a.port, designer, a.keep)
-    print("Inkweaver design bridge on http://127.0.0.1:%d (%s)" % (server.server_port, "fake" if a.fake else a.model), flush=True)
+    print("Inkweaver design bridge on http://127.0.0.1:%d (%s)" % (server.server_port, name), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

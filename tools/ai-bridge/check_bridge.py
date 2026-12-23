@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
-"""Checks the design bridge without the AI. A small script stands in for the Antigravity CLI."""
+"""Checks the design bridge without the AI. A small script stands in for the Antigravity CLI, a small server for the Gemini API."""
+import base64
 import contextlib
 import http.client
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+from api_designer import ApiDesigner, Ledger
 from bridge import FIXTURE, MAX_PICTURE, PNG, Bridge
 from designer import CliDesigner, FakeDesigner
 
 SECRET = "someone@example.com"
+KEY = "test-key-0123456789"
 STUB = """#!%s
 import json, os, sys, time
 from pathlib import Path
@@ -115,12 +120,110 @@ def check_cli(folder):
         expect("hanging up stops the run", alive(int(pid.read_text())), False)
 
 
+class FakeApi(BaseHTTPRequestHandler):
+    """Speaks like https://ai.google.dev/api/interactions-api. The server holds `mode`, and keeps what it was sent."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        s = self.server
+        s.seen.append((self.path, dict(self.headers), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        if s.mode == "slow":
+            s.hung_up = self.connection.recv(1) == b""
+            return
+        status = {"quota": 429, "down": 503, "key": 400}.get(s.mode, 200)
+        text = {"refuse": "I would rather not."}.get(s.mode, '{"parts":[]}')
+        body = {"status": {"long": "incomplete", "failed": "failed"}.get(s.mode, "completed"), "steps": [
+            {"type": "thought", "summary": [{"type": "text", "text": "{thinking}"}]},
+            {"type": "model_output", "content": [{"type": "text", "text": text}]}],
+            "usage": {"total_input_tokens": 3000, "total_cached_tokens": 1000, "total_output_tokens": 1500, "total_thought_tokens": 500}}
+        data = json.dumps(body if status == 200 else {"error": {"message": "%s used %s" % (SECRET, KEY)}}).encode()
+        if s.mode == "broken":
+            data = data[:40]
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def check_api(folder):
+    api = ThreadingHTTPServer(("127.0.0.1", 0), FakeApi)
+    api.mode, api.seen, api.hung_up = "ok", [], False
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d/v1beta/interactions" % api.server_port
+    book = folder / "used" / "day.json"
+
+    def ask(mode, daily=40, limit=2):
+        api.mode = mode
+        with serving(ApiDesigner(KEY, "low", limit, Ledger(book, daily), url)) as port:
+            return post(port)
+
+    expect("the API: design", ask("ok"), (200, '{"parts":[]}'))
+    path, headers, sent = api.seen[0]
+    expect("the key is only in its header", (headers["x-goog-api-key"], KEY in path, KEY in json.dumps(sent)), (KEY, False, False))
+    expect("picture and prompt go together", (base64.b64decode(sent["input"][1]["data"]), "JSON" in sent["system_instruction"]), (PNG, True))
+    expect("limits are sent", (sent["generation_config"]["thinking_level"], sent["generation_config"]["max_output_tokens"], sent["store"]), ("low", 10000, False))
+    # 2000 new, 1000 cached and 2000 written tokens.
+    expect("the price of the day", {k: v for k, v in json.loads(book.read_text()).items() if k != "day"}, {"requests": 1, "usd": 0.018075})
+    for n, (mode, status, word) in enumerate((("refuse", 422, "refused"), ("quota", 429, "no_quota"), ("down", 502, "upstream_failed"),
+                                              ("key", 502, "upstream_failed"), ("broken", 502, "upstream_failed"), ("failed", 502, "upstream_failed"),
+                                              ("long", 502, "cut_off"), ("slow", 504, "too_slow"))):
+        expect("the API: " + mode, ask(mode, limit=0.6 if mode == "slow" else 2), (status, json.dumps({"error": word})))
+        expect("asked once: " + mode, len(api.seen), n + 2)
+    expect("a slow request is hung up", wait(lambda: api.hung_up), True)
+
+    api.mode, api.hung_up = "slow", False
+    with serving(ApiDesigner(KEY, "low", 20, Ledger(book, 40), url)) as port:
+        c = http.client.HTTPConnection("127.0.0.1", port)
+        c.request("POST", "/design", PNG, {"Content-Type": "image/png"})
+        expect("the request starts", wait(lambda: len(api.seen) == 10), True)
+        c.close()
+        expect("hanging up ends the request", wait(lambda: api.hung_up), True)
+        expect("and frees the bridge", wait(lambda: not health(port)["busy"]), True)
+
+    expect("every request counts", json.loads(book.read_text())["requests"], 10)
+    expect("the limit of the day", ask("ok", daily=10), (429, '{"error": "daily_limit"}'))
+    expect("nothing was sent", len(api.seen), 10)
+    book.write_text(json.dumps({"day": "2000-01-01", "requests": 10, "usd": 1}))
+    expect("a new day", ask("ok", daily=10)[0], 200)
+    book.write_text("{")
+    expect("a broken count stops the bridge", stops(lambda: Ledger(book, 40)), True)
+    api.shutdown()
+    api.server_close()
+
+
+def stops(run):
+    try:
+        run()
+    except SystemExit as e:
+        print(e)
+        return True
+    return False
+
+
+def check_key():
+    """In a process of its own, without a keychain, so that no real key is ever read here."""
+    def start(key):
+        code = "import os, api_designer as a; a.os.path.exists = lambda p: False; print('ready', len(a.read_key()))"
+        run = subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(__file__).parent, env=dict(os.environ, GEMINI_API_KEY=key), capture_output=True, text=True)
+        print(run.stdout, run.stderr)
+        return run.returncode, "security add-generic-password" in run.stderr
+    expect("a key", start(KEY)[0], 0)
+    expect("no key", start(""), (1, True))
+    expect("a key with a line break inside", start(KEY + "\nX: 1"), (1, True))
+
+
 def main():
     log = io.StringIO()
     with contextlib.redirect_stdout(log), tempfile.TemporaryDirectory() as folder:
         check_requests()
         check_cli(Path(folder))
+        check_api(Path(folder))
+        check_key()
     expect("no upstream text in the log", SECRET in log.getvalue(), False)
+    expect("no key in the log", KEY in log.getvalue(), False)
+    expect("tokens and price in the log", "3000 in (1000 cached), 1500 out, 500 thinking, about $0.0181. Today: 1 of 40" in log.getvalue(), True)
 
 
 if __name__ == "__main__":
