@@ -15,9 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from api_designer import ApiDesigner, Ledger
-from bridge import FIXTURE, MAX_PICTURE, PNG, Bridge
+from api_designer import MODELS, ApiDesigner, Ledger, worst_case_usd
+from bridge import MAX_PICTURE, PNG, Bridge, default_fixture
 from designer import CliDesigner, FakeDesigner
+
+FIXTURE = default_fixture()
 
 SECRET = "someone@example.com"
 KEY = "test-key-0123456789"
@@ -184,14 +186,19 @@ def check_api(folder):
     before = len(api.seen)
     expect("both busy returns 502", ask("down", modes=["down", "down"]), (502, '{"error": "upstream_failed"}'))
     expect("both busy asked both models", len(api.seen) - before, 2)
+    # Both busy/quota refund both count and reserved worst-case USD.
     expect("both busy refunds both slots", json.loads(book.read_text())["requests"], 2)
+    expect("both busy refunds reserved usd", json.loads(book.read_text())["total_usd"], round(0.018075 + 0.009075, 6))
 
     before = len(api.seen)
     expect("both quota returns 429", ask("quota", modes=["quota", "quota"]), (429, '{"error": "no_quota"}'))
     expect("both quota refunds both slots", json.loads(book.read_text())["requests"], 2)
+    expect("both quota refunds reserved usd", json.loads(book.read_text())["total_usd"], round(0.018075 + 0.009075, 6))
 
-    # Non-retryable failures ask only once and stay counted.
+    # Non-retryable failures ask only once and stay counted at worst-case reserved price.
     expected_count = 2
+    expected_usd = round(0.018075 + 0.009075, 6)
+    worst = worst_case_usd(MODELS[0])
     for mode, status, word in (("refuse", 422, "refused"), ("key", 502, "upstream_failed"),
                                ("broken", 502, "upstream_failed"), ("failed", 502, "upstream_failed"),
                                ("long", 502, "cut_off"), ("slow", 504, "too_slow")):
@@ -199,7 +206,9 @@ def check_api(folder):
         expect("the API: " + mode, ask(mode, limit=0.6 if mode == "slow" else 2), (status, json.dumps({"error": word})))
         expect("asked once: " + mode, len(api.seen) - before, 1)
         expected_count += 1
+        expected_usd = round(expected_usd + (0.018075 if mode in ("refuse", "failed", "long") else worst), 6)
         expect("counted: " + mode, json.loads(book.read_text())["requests"], expected_count)
+        expect("usd budgeted: " + mode, json.loads(book.read_text())["total_usd"], expected_usd)
     expect("a slow request is hung up", wait(lambda: api.hung_up), True)
 
     api.mode, api.modes, api.hung_up = "slow", [], False
@@ -243,30 +252,81 @@ def check_hosted(folder):
     caller_a = "203.0.113.42"
     caller_b = "198.51.100.7"
 
-    # Hosted mode accepts non-localhost Host, rejects bad pictures before charging or rate limiting.
+    # 1. Shallow container layout: copy only Dockerfile files into a 2-level dir and verify /health.
+    shallow = Path(tempfile.mkdtemp(prefix="iw19_"))
+    try:
+        src = Path(__file__).parent
+        for fname in ("api_designer.py", "bridge.py", "designer.py", "prompt.md"):
+            (shallow / fname).write_bytes((src / fname).read_bytes())
+        env = dict(os.environ, GEMINI_API_KEY=KEY, PORT="0", LEDGER_PATH=str(shallow / "usage.json"))
+        proc = subprocess.Popen([sys.executable, "-B", str(shallow / "bridge.py"), "--hosted"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        try:
+            line = proc.stdout.readline()
+            expect("hosted: shallow container starts", "http://0.0.0.0:" in line, True)
+            pnum = int(line.split("http://0.0.0.0:")[1].split()[0])
+            expect("hosted: shallow /health", health(pnum), {"status": "ok", "busy": False})
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+    finally:
+        import shutil
+        shutil.rmtree(shallow, ignore_errors=True)
+
+    # 2. Spoofed X-Forwarded-For ignored when CLIENT_IP_HEADER is empty.
+    with serving(ApiDesigner(KEY, "low", 2, Ledger(book, 20, 5.0), url),
+                 hosted=True, max_concurrent=2, per_minute=6, client_ip_header="") as port:
+        results = [post(port, host="ink.example", extra_headers={"X-Forwarded-For": "10.0.0.%d" % i})[0] for i in range(12)]
+        expect("hosted: spoofed XFF blocked at 6", (results.count(200), results.count(429)), (6, 6))
+    book.unlink()
+    api.seen.clear()
+
+    # 3. Configured host proxy header (e.g. Fly-Client-IP) is trusted; bad pictures refused free; XFF ignored.
     with serving(ApiDesigner(KEY, "low", 2, Ledger(book, 10, 1.0), url),
-                 hosted=True, max_concurrent=2, per_minute=2) as port:
-        expect("hosted: rejects wrong content type", post(port, kind="text/plain", host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 415)
-        expect("hosted: rejects non-PNG", post(port, b"GIF89a", host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 400)
-        expect("hosted: rejects too large", post(port, length=MAX_PICTURE + 1, host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 413)
-        expect("hosted: rejects bad length", post(port, length="-5", host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 411)
+                 hosted=True, max_concurrent=2, per_minute=2, client_ip_header="Fly-Client-IP") as port:
+        expect("hosted: rejects wrong content type", post(port, kind="text/plain", host="ink.example", extra_headers={"Fly-Client-IP": caller_a})[0], 415)
+        expect("hosted: rejects non-PNG", post(port, b"GIF89a", host="ink.example", extra_headers={"Fly-Client-IP": caller_a})[0], 400)
+        expect("hosted: rejects too large", post(port, length=MAX_PICTURE + 1, host="ink.example", extra_headers={"Fly-Client-IP": caller_a})[0], 413)
+        expect("hosted: rejects bad length", post(port, length="-5", host="ink.example", extra_headers={"Fly-Client-IP": caller_a})[0], 411)
         expect("hosted: bad pictures sent nothing", len(api.seen), 0)
 
-        # Per-caller rate limit: 2 allowed for caller_a, 3rd refused; caller_b still allowed.
-        expect("hosted: caller A 1", post(port, host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 200)
-        expect("hosted: caller A 2", post(port, host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 200)
-        expect("hosted: caller A rate limited", post(port, host="ink.example", extra_headers={"X-Forwarded-For": caller_a}), (429, '{"error": "rate_limit"}'))
-        expect("hosted: caller B allowed", post(port, host="ink.example", extra_headers={"X-Forwarded-For": caller_b})[0], 200)
+        expect("hosted: caller A 1", post(port, host="ink.example", extra_headers={"Fly-Client-IP": caller_a, "X-Forwarded-For": "1.1.1.1"})[0], 200)
+        expect("hosted: caller A 2", post(port, host="ink.example", extra_headers={"Fly-Client-IP": caller_a, "X-Forwarded-For": "2.2.2.2"})[0], 200)
+        expect("hosted: caller A rate limited despite XFF", post(port, host="ink.example", extra_headers={"Fly-Client-IP": caller_a, "X-Forwarded-For": "3.3.3.3"}), (429, '{"error": "rate_limit"}'))
+        expect("hosted: caller B allowed", post(port, host="ink.example", extra_headers={"Fly-Client-IP": caller_b})[0], 200)
         expect("hosted: only 3 upstream calls", len(api.seen), 3)
 
-    # Restart persistence: new Ledger on same file preserves requests and total_usd.
+    # 4. Restart persistence + no IP in ledger.
     restarted = Ledger(book, daily=10, total_usd_limit=1.0)
     saved = json.loads(book.read_text())
     expect("hosted: restart keeps count", saved["requests"], 3)
     expect("hosted: restart keeps total_usd", saved["total_usd"], round(0.018075 * 3, 6))
     expect("hosted: caller IP not in ledger", caller_a in book.read_text() or caller_b in book.read_text(), False)
 
-    # Budget cap survives day rollover.
+    # 5. Lost requests (timeout/hangup) keep worst-case reserved USD and stop budget drain.
+    lost_book = folder / "hosted" / "lost.json"
+    worst = worst_case_usd(MODELS[0])
+    api.mode = "slow"
+    with serving(ApiDesigner(KEY, "low", 0.5, Ledger(lost_book, 10, worst * 2.5), url),
+                 hosted=True, max_concurrent=2, per_minute=10) as port:
+        expect("hosted: lost 1 times out", post(port, host="ink.example")[0], 504)
+        expect("hosted: lost 2 times out", post(port, host="ink.example")[0], 504)
+        expect("hosted: lost requests charged worst-case", json.loads(lost_book.read_text())["total_usd"], round(worst * 2, 6))
+        expect("hosted: 3rd blocked by budget_limit", post(port, host="ink.example"), (429, '{"error": "budget_limit"}'))
+
+    # 6. Per-caller daily limit and bounded memory cap.
+    cap_book = folder / "hosted" / "cap.json"
+    api.mode = "ok"
+    with serving(ApiDesigner(KEY, "low", 2, Ledger(cap_book, 20, 10.0), url),
+                 hosted=True, max_concurrent=2, per_minute=10, per_day_caller=2,
+                 max_caller_entries=2, client_ip_header="Fly-Client-IP") as port:
+        expect("hosted: cpd A 1", post(port, host="ink.example", extra_headers={"Fly-Client-IP": "192.0.2.1"})[0], 200)
+        expect("hosted: cpd A 2", post(port, host="ink.example", extra_headers={"Fly-Client-IP": "192.0.2.1"})[0], 200)
+        expect("hosted: cpd A blocked", post(port, host="ink.example", extra_headers={"Fly-Client-IP": "192.0.2.1"}), (429, '{"error": "caller_daily_limit"}'))
+        expect("hosted: cpd B 1", post(port, host="ink.example", extra_headers={"Fly-Client-IP": "192.0.2.2"})[0], 200)
+        expect("hosted: memory cap blocks 3rd caller", post(port, host="ink.example", extra_headers={"Fly-Client-IP": "192.0.2.3"}), (429, '{"error": "rate_limit"}'))
+
+    # 7. Budget cap survives day rollover.
     book.write_text(json.dumps({"day": "2000-01-01", "requests": 99, "usd": 0.5, "total_usd": 1.0}))
     with serving(ApiDesigner(KEY, "low", 2, Ledger(book, 10, 1.0), url),
                  hosted=True, max_concurrent=2, per_minute=10) as port:
@@ -274,7 +334,7 @@ def check_hosted(folder):
         expect("hosted: budget cap across days", post(port, host="ink.example"), (429, '{"error": "budget_limit"}'))
         expect("hosted: budget cap sends nothing", len(api.seen), seen_before)
 
-    # Concurrency limit: 2 slow requests run together, 3rd returns 503 immediately without queueing.
+    # 8. Concurrency limit: 2 slow requests run together, 3rd returns 503 immediately without queueing.
     book.write_text(json.dumps({"day": "2000-01-01", "requests": 0, "usd": 0.0, "total_usd": 0.0}))
     api.mode = "slow"
     seen_before = len(api.seen)
@@ -291,7 +351,7 @@ def check_hosted(folder):
         c2.close()
         expect("hosted: health clears after hangup", wait(lambda: not health(port)["busy"]), True)
 
-    # Pause kill switch keeps /health 200 and refuses /design immediately.
+    # 9. Pause kill switch keeps /health 200 and refuses /design immediately.
     with serving(ApiDesigner(KEY, "low", 2, restarted, url),
                  hosted=True, max_concurrent=2, per_minute=10, paused=True) as port:
         expect("hosted: paused health", health(port), {"status": "ok", "busy": False, "paused": True})
@@ -299,7 +359,12 @@ def check_hosted(folder):
         expect("hosted: paused design", post(port, host="ink.example"), (503, '{"error": "paused"}'))
         expect("hosted: paused sends nothing", len(api.seen), seen_before)
 
-    # CLI flags: hosted mode refuses --fake and --keep, and never reads keychain.
+    # 10. Unwritable ledger path fails clearly at startup.
+    blocker = folder / "not_a_dir"
+    blocker.write_text("x")
+    expect("hosted: unwritable ledger stops", stops(lambda: Ledger(blocker / "usage.json", 10, 1.0)), True)
+
+    # 11. CLI flags: hosted mode refuses --fake and --keep, and never reads keychain.
     script = Path(__file__).parent / "bridge.py"
     expect("hosted: rejects --fake", subprocess.run([sys.executable, "-B", str(script), "--hosted", "--fake"], capture_output=True).returncode != 0, True)
     expect("hosted: rejects --keep", subprocess.run([sys.executable, "-B", str(script), "--hosted", "--keep", str(folder / "k")], env=dict(os.environ, GEMINI_API_KEY=KEY), capture_output=True).returncode != 0, True)

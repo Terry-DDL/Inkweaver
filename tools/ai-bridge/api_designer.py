@@ -28,8 +28,15 @@ MODELS = (
     ("gemini-3.8-flash", 0.75, 0.075, 3.75),
 )
 MODEL = MODELS[0][0]
+# Conservative input token estimate (all 12 measured drawings used 5,176 input tokens) for worst-case budget reservation.
+EST_MAX_INPUT_TOKENS = 6_000
 # Status codes that are surely uncharged rejections and may trigger one fallback model.
 RETRYABLE_STATUSES = (429, 503)
+
+
+def worst_case_usd(spec):
+    _, price_in, _, price_out = spec
+    return round((EST_MAX_INPUT_TOKENS * price_in + MOST_TOKENS * price_out) / 1e6, 6)
 
 NO_KEY = """STOP: there is no Gemini API key. Store it in the keychain; the command asks for it and shows nothing:
   security add-generic-password -a "$USER" -s inkweaver-gemini -w
@@ -68,8 +75,19 @@ class Ledger:
     def __init__(self, path, daily, total_usd_limit=0.0):
         self.path, self.daily, self.total_usd_limit = Path(path), daily, float(total_usd_limit)
         self._lock = threading.Lock()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._check_writable()
         self._today()
+
+    def _check_writable(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            probe = self.path.with_suffix(".probe")
+            probe.write_text("")
+            probe.unlink()
+            if self.path.exists() and not os.access(self.path, os.W_OK):
+                raise PermissionError(13, "Permission denied")
+        except OSError as e:
+            raise SystemExit("STOP: ledger %s is not writable (%s). Check volume mount permissions." % (self.path, e.strerror or e.__class__.__name__))
 
     def _today(self):
         day = datetime.date.today().isoformat()
@@ -96,32 +114,47 @@ class Ledger:
         new.write_text(json.dumps(entry))
         new.replace(self.path)
 
-    def reserve(self):
-        """Counts a request before it is sent, so that a crash cannot hide one."""
+    def reserve(self, reserved_usd=0.0):
+        """Counts a request and its worst-case price before sending, so crashes and timeouts stay budgeted."""
+        reserved_usd = max(0.0, float(reserved_usd))
         with self._lock:
             entry = self._today()
-            if self.total_usd_limit > 0 and entry["total_usd"] >= self.total_usd_limit:
+            if self.total_usd_limit > 0 and (
+                entry["total_usd"] >= self.total_usd_limit
+                or (reserved_usd > 0 and entry["total_usd"] + reserved_usd > self.total_usd_limit)
+            ):
                 raise DesignError(429, "budget_limit")
             if entry["requests"] >= self.daily:
                 raise DesignError(429, "daily_limit")
             entry["requests"] += 1
+            entry["usd"] = round(entry["usd"] + reserved_usd, 6)
+            entry["total_usd"] = round(entry["total_usd"] + reserved_usd, 6)
             self._keep(entry)
+        return reserved_usd
 
-    def release(self):
-        """Gives back one reserved place when Google surely refused without charging (429 or 503)."""
+    def release(self, reserved_usd=0.0):
+        """Gives back one reserved place and its reserved price on uncharged refusals (429 or 503)."""
+        reserved_usd = max(0.0, float(reserved_usd))
         with self._lock:
             entry = self._today()
             if entry["requests"] > 0:
                 entry["requests"] -= 1
-                self._keep(entry)
+            entry["usd"] = round(max(0.0, entry["usd"] - reserved_usd), 6)
+            entry["total_usd"] = round(max(0.0, entry["total_usd"] - reserved_usd), 6)
+            self._keep(entry)
 
-    def pay(self, usd):
+    def settle(self, reserved_usd, actual_usd):
+        """Replaces a request's worst-case reservation with the measured price from the answer."""
         with self._lock:
             entry = self._today()
-            entry["usd"] = round(entry["usd"] + usd, 6)
-            entry["total_usd"] = round(entry["total_usd"] + usd, 6)
+            delta = float(actual_usd) - max(0.0, float(reserved_usd))
+            entry["usd"] = round(max(0.0, entry["usd"] + delta), 6)
+            entry["total_usd"] = round(max(0.0, entry["total_usd"] + delta), 6)
             self._keep(entry)
             return entry
+
+    def pay(self, usd):
+        return self.settle(0.0, usd)
 
 
 class ApiDesigner:
@@ -148,16 +181,16 @@ class ApiDesigner:
                 "response_format": {"type": "text", "mime_type": "application/json"},
                 "store": False,
             })
-            self.ledger.reserve()
+            reserved_usd = self.ledger.reserve(worst_case_usd(spec))
             started = time.monotonic()
             status, data = self._send(body, gone, deadline)
             elapsed = time.monotonic() - started
             if status in RETRYABLE_STATUSES:
-                self.ledger.release()
+                self.ledger.release(reserved_usd)
                 last_status = status
                 print("refused: model=%s status=%d in %.1f s" % (model, status, elapsed), flush=True)
                 continue
-            return self._read(model, (price_in, price_cached, price_out), elapsed, status, data)
+            return self._read(model, (price_in, price_cached, price_out), elapsed, status, data, reserved_usd)
         if last_status == 429:
             raise DesignError(429, "no_quota")
         raise DesignError(502, "upstream_failed")
@@ -204,7 +237,7 @@ class ApiDesigner:
         except (IndexError, OSError):
             pass  # Not connected yet, or closed already.
 
-    def _read(self, model, prices, elapsed, status, data):
+    def _read(self, model, prices, elapsed, status, data, reserved_usd=0.0):
         price_in, price_cached, price_out = prices
         try:
             answer = json.loads(data) if status == 200 else None
@@ -217,7 +250,7 @@ class ApiDesigner:
             raise DesignError(502, "upstream_failed")
         fresh, cached, out = tokens[0] - tokens[1], tokens[1], tokens[2] + tokens[3]
         usd = (fresh * price_in + cached * price_cached + out * price_out) / 1e6
-        day = self.ledger.pay(usd)
+        day = self.ledger.settle(reserved_usd, usd)
         print("model=%s %.1f s tokens: %d in (%d cached), %d out, %d thinking, about $%.4f. Today: %d of %d requests, about $%.4f"
               % (model, elapsed, *tokens, usd, day["requests"], self.ledger.daily, day["usd"]), flush=True)
         if state == "incomplete":
