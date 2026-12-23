@@ -4,6 +4,8 @@ import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.SEA
+import dev.inkweaver.app.form.design
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,6 +18,18 @@ class BloomPeakTest {
             val (triangles, draws) = peak(world(name, ground, seed.toLong()))
             assertTrue("$name on $ground: $triangles triangles", triangles + FLAT_TRIANGLES <= 350_000)
             assertTrue("$name on $ground: $draws draws", draws + FLAT_DRAWS <= 90)
+        }
+    }
+
+    @Test
+    fun theSeaHoldsTheLimitsWithItsLight() {
+        for (name in SEA) {
+            val design = design(name); val world = PaintedWorld.of(FormEngine.build(design, 7, PaintLimits.FORM), design.skin, 7)
+            val light = SeaLight.shapes(world.palette, 7); val triangles = light.sumOf { it.model.triangleIndices.size / 3 }
+            assertTrue("$name: $triangles triangles of light", triangles < 5_000)
+            val (peak, draws) = peak(world)
+            assertTrue("$name: $peak triangles", peak + triangles + FLAT_TRIANGLES <= 350_000)
+            assertTrue("$name: $draws draws", draws + light.size + FLAT_DRAWS <= 90)
         }
     }
 

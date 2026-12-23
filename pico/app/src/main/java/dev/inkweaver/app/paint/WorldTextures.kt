@@ -40,6 +40,9 @@ import kotlin.math.sqrt
 object WorldTextures {
     private const val LIT_GAIN = 1.12f
 
+    /** Pale ivory with a breath of blue. */
+    private val MOON = floatArrayOf(0.965f, 0.960f, 0.915f)
+
     class SharedBitmaps(
         val grain: Bitmap,
         val needles: Bitmap,
@@ -317,10 +320,14 @@ object WorldTextures {
 
         val cPap = rgb(palette.paper)
         val cTop = rgb(palette.top)
-        val cSun = rgb(palette.sun)
+        val moon = light == SkyLight.MOON
+        val cSun = if (moon) MOON else rgb(palette.sun)
         val mPap = rgb(palette.inkPaper)
         val mTop = rgb(inkTopColor(mood))
-        val mSun = rgb(inkSunColor(mood))
+        val mSun = if (moon) MOON else rgb(inkSunColor(mood))
+        // A painted moon is bare silk in a darker wash. The sun glows instead.
+        val cHalo = if (moon) FloatArray(3) { cTop[it] * 0.82f } else cSun
+        val mHalo = if (moon) FloatArray(3) { mTop[it] * 0.80f } else mSun
         val hasXuan = xuanPx.isNotEmpty() && xuanW > 0 && xuanH > 0
         val showLight = light != SkyLight.NONE
 
@@ -367,11 +374,11 @@ object WorldTextures {
                     val dot = (dx * sunDir[0] + dy * sunDir[1] + dz * sunDir[2]).coerceIn(-1f, 1f)
                     if (dot > 0.78f) {
                         val r = acos(dot)
-                        val halo = exp(-r * 4.5f).toFloat() * 0.30f
-                        cr += (cSun[0] - cr) * halo; cg += (cSun[1] - cg) * halo; cb += (cSun[2] - cb) * halo
-                        mr += (mSun[0] - mr) * (halo * 0.65f)
-                        mg += (mSun[1] - mg) * (halo * 0.65f)
-                        mb += (mSun[2] - mb) * (halo * 0.65f)
+                        val halo = exp(-r * 4.5f).toFloat() * if (moon) 0.75f else 0.30f
+                        cr += (cHalo[0] - cr) * halo; cg += (cHalo[1] - cg) * halo; cb += (cHalo[2] - cb) * halo
+                        mr += (mHalo[0] - mr) * (halo * 0.65f)
+                        mg += (mHalo[1] - mg) * (halo * 0.65f)
+                        mb += (mHalo[2] - mb) * (halo * 0.65f)
                         if (r < 0.125f) {
                             val e = n2(dx * 16f, dy * 16f, 41) * 0.008f
                             val smC = smoothstep(0.106f, 0.097f, r + e) * 0.94f

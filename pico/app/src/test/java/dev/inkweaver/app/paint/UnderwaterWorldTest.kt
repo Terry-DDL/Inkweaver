@@ -74,7 +74,7 @@ class UnderwaterWorldTest {
                 val w = PaintedWorld.of(form, d.skin, 7)
                 check("$name $setting", w)
                 assertEquals(setting, w.setting)
-                assertEquals("$name $setting", form.world.items.count { WorldKit.moves(it.kind) }, w.movers.sumOf { it.items.size })
+                assertEquals("$name $setting", form.world.items.filter { WorldKit.moves(it.kind) }.sumOf { WorldKit.copies(it).size }, w.movers.sumOf { it.items.size })
                 same("$name $setting", w, paint(d))
             }
             val w = PaintedWorld.of(drawing, 7, setting = setting)

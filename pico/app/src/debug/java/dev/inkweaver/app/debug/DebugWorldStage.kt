@@ -14,6 +14,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.foundation.content.SpatialView
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.PaperPoint
@@ -25,6 +27,7 @@ import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.Scatter
+import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
@@ -38,6 +41,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private const val TAG = "InkweaverDebugWorld"
+private const val EYE = 1.6f
 
 @Composable
 fun DebugWorldStage() {
@@ -48,6 +52,8 @@ fun DebugWorldStage() {
     val groundOv = DebugWorldActivity.groundOverride
     val lightOv = DebugWorldActivity.lightOverride
     val orbitDeg = DebugWorldActivity.orbitDeg
+    val setting = Setting.entries.firstOrNull { it.name.equals(DebugWorldActivity.settingOverride, ignoreCase = true) } ?: Setting.LAND
+    val pitchDeg = DebugWorldActivity.pitchDeg
     val lookAway = DebugWorldActivity.lookAway
     val inkOnly = DebugWorldActivity.inkOnly
     val stressCycles = DebugWorldActivity.stressCycles
@@ -139,8 +145,8 @@ fun DebugWorldStage() {
                 )
                 controller.prepareDesignScene(testDesign, seed = 42L)
             }
-            !drawing.isNullOrBlank() -> controller.prepareDrawingScene(sampleDrawingStrokes(drawing))
-            else -> controller.prepareDrawingScene(sampleDrawingStrokes("animal"))
+            !drawing.isNullOrBlank() -> controller.prepareDrawingScene(sampleDrawingStrokes(drawing), setting = setting)
+            else -> controller.prepareDrawingScene(sampleDrawingStrokes("animal"), setting = setting)
         } }
 
         if (stressCycles > 0) {
@@ -199,6 +205,11 @@ fun DebugWorldStage() {
         }
         controller.applyState(bloomProgress = if (inkOnly) 0f else 1f, worldOpacity = 1f, swellScaleZ = 1f)
         controller.setOrbitView(orbitDeg, lookAway)
+        if (pitchDeg != 0f) {
+            // Tips the world toward a standing viewer, around the eyes.
+            val a = -pitchDeg * PI.toFloat() / 180f
+            PaintedBatchRenderer.setTransform(controller.rootEntity, Vector3(0f, EYE * (1f - cos(a)), -EYE * sin(a)), EulerAngles(-pitchDeg, 0f, 0f))
+        }
         mounted = true
         val totalMs = SystemClock.elapsedRealtime() - startMs
         Log.i(

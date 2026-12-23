@@ -44,6 +44,8 @@ class PreparedMoverModels(
     val kind: WorldKind,
     val items: List<WorldItem>,
     val models: PreparedBatchModels,
+    /** Set for schools under water, see [MoverAnimator.schoolTurns]. */
+    val turns: FloatArray?,
 )
 
 /** Live GPU resources belonging to one mounted static batch pair (ink + colour + optional opaque colour). */
@@ -87,6 +89,7 @@ class MountedMover(
     val kind: WorldKind,
     val basePoses: List<InstancePose>,
     val instanced: MountedInstancedBatch,
+    val turns: FloatArray?,
 )
 
 /** Group of mounted batches & GPU-instanced groups released together without leaking. */
@@ -353,7 +356,7 @@ object PaintedBatchRenderer {
             resolveTexture = resolveTexture,
             resolveSampler = resolveSampler,
         ) { mounted ->
-            group.movers += MountedMover(mover.kind, poses, mounted)
+            group.movers += MountedMover(mover.kind, poses, mounted, mover.turns)
         }
     }
 

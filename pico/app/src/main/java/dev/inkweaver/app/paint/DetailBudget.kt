@@ -48,16 +48,16 @@ internal class DetailBudget(solids: List<Solid>, items: List<WorldItem>, seed: L
         this.items = items.map { Placed(it, (dice.next() * WorldKit.variants(it.kind)).toInt(), dice.range(0f, 40f)) }
             // Farthest first, which is also the order in which transparent leaves must be drawn.
             .sortedByDescending { it.distance }
-        var used = solids.sumOf { it.mesh.triangleCount * if (it.line > 0) 2 else 1 } + this.items.sumOf { mesh(it).triangles }
+        var used = solids.sumOf { it.mesh.triangleCount * if (it.line > 0) 2 else 1 } + this.items.sumOf(::cost)
         fun over() = used + Ridges.TRIANGLES * ridgeDetail > limit
         val order = this.items.sortedBy { it.item.kind == WorldKind.OLD_TREE }
         for (target in 1..WorldKit.COARSEST) for (p in order) {
             if (!over()) break
             if (p.level >= target) continue
             cancel.check()
-            used -= mesh(p).triangles
+            used -= cost(p)
             p.level = target
-            used += mesh(p).triangles
+            used += cost(p)
         }
         if (over()) ridgeDetail = 0.5f
         // Only an oversized sculpture gets here. Details lose their contours first, then the body.
@@ -73,6 +73,8 @@ internal class DetailBudget(solids: List<Solid>, items: List<WorldItem>, seed: L
     }
 
     fun contours(s: Solid) = s !in bare
+
+    private fun cost(p: Placed) = mesh(p).triangles * WorldKit.copies(p.item).size
 
     fun mesh(p: Placed): ItemMesh = meshes.getOrPut(p.item.kind.ordinal * 100 + p.variant * 10 + p.level) {
         WorldKit.build(p.item.kind, p.variant, p.level).let { if (snowy && p.level < WorldKit.COARSEST) Snow.cover(p.item.kind, it) else it }

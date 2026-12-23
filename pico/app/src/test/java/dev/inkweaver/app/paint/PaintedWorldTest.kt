@@ -85,7 +85,7 @@ class PaintedWorldTest {
             val (d, form) = crowded(kinds)
             val w = PaintedWorld.of(form, d.skin, 7)
             checkWorld("crowded", w)
-            assertEquals(form.world.items.count { WorldKit.moves(it.kind) }, w.movers.sumOf { it.items.size })
+            assertEquals(form.world.items.filter { WorldKit.moves(it.kind) }.sumOf { WorldKit.copies(it).size }, w.movers.sumOf { it.items.size })
             for (item in form.world.items) if (!WorldKit.moves(item.kind)) {
                 assertTrue("${item.kind} is missing", w.batches.any { b ->
                     b.layer != PaintLayer.RIDGES && b.layer != PaintLayer.SCULPTURE &&
