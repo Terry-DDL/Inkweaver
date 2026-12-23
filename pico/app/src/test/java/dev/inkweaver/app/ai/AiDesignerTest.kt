@@ -128,6 +128,18 @@ class AiDesignerTest {
     }
 
     @Test
+    fun aKnownAnswerIsRememberedWithoutAsking() = StubService(StubService.reply(200, resource("answer-cat.json"))).use { service ->
+        runBlocking {
+            val designer = designer(service.url)
+            assertEquals(null, designer.remembered(cat)); assertEquals(null, designer.remembered(emptyList()))
+            assertEquals(0, service.requests)
+            val answered = design(designer.design(cat))
+            assertSame(answered, designer.remembered(cat)); assertEquals(null, designer.remembered(house))
+            assertEquals(1, service.requests)
+        }
+    }
+
+    @Test
     fun aFailureIsNotRemembered() {
         val answer = resource("answer-cat.json")
         StubService { socket, n -> StubService.send(socket, if (n == 1) 502 else 200, answer) }.use { service ->
