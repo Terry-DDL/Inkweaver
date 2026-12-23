@@ -63,6 +63,11 @@ class AiDesigner(
         } ?: unavailable(AiResult.Reason.TOO_SLOW)
     }
 
+    /** The design that [design] would answer from memory, or null. It never asks. */
+    suspend fun remembered(strokes: List<FloatArray>): FormDesign? = withContext(Dispatchers.Default) {
+        PictureFrame.lines(strokes)?.let { memory[memory.key(picture(it))] }
+    }
+
     private suspend fun ask(png: ByteArray): AiResult {
         var reply = client.ask(png)
         if (reply is BridgeReply.NotReached) {

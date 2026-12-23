@@ -38,11 +38,11 @@ class BloomPeakTest {
         return moments.maxOf { m -> m.sumOf { (t, times) -> t * times } } to moments.maxOf { m -> m.sumOf { it.second } }
     }
 
-    private companion object {
-        val SEEDS = 1..7
+    internal companion object {
+        private val SEEDS = 1..7
 
         /** Sky, ground, rings, near ground, ripples and reflection, all visible at once. */
         const val FLAT_TRIANGLES = 30_000
-        const val FLAT_DRAWS = 18
+        private const val FLAT_DRAWS = 18
     }
 }

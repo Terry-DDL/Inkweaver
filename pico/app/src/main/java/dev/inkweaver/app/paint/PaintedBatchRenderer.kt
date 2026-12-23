@@ -49,6 +49,7 @@ class PreparedMoverModels(
 /** Live GPU resources belonging to one mounted static batch pair (ink + colour + optional opaque colour). */
 class MountedBatch(
     val layer: PaintLayer,
+    val texture: PaintTexture,
     val inkEntity: Entity,
     val colorEntity: Entity,
     val colorOpaqueEntity: Entity?,
@@ -65,6 +66,7 @@ class MountedBatch(
  */
 class MountedInstancedBatch(
     val label: String,
+    val layer: PaintLayer,
     val count: Int,
     val instances: MeshInstancesResource,
     val inkEntity: Entity,
@@ -317,6 +319,7 @@ object PaintedBatchRenderer {
         enqueueTrio(queue, group, drawOrderGroup, prepared, label, parent, poses = null, resolveTexture, resolveSampler) { trio ->
             group.batches += MountedBatch(
                 layer = batch.layer,
+                texture = batch.texture,
                 inkEntity = trio.inkEntity,
                 colorEntity = trio.colorEntity,
                 colorOpaqueEntity = trio.colorOpaqueEntity,
@@ -369,13 +372,15 @@ object PaintedBatchRenderer {
         resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
         resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
         bloomWindow: Pair<Float, Float> = MeadowMount.MOVER_BLOOM_WINDOW,
+        parent: Entity = group.rootEntity,
         onMounted: ((MountedInstancedBatch) -> Unit)? = null,
     ) {
         if (poses.isEmpty()) return
         val batch = models.batch
-        enqueueTrio(queue, group, drawOrderGroup, models, label, group.rootEntity, poses, resolveTexture, resolveSampler) { trio ->
+        enqueueTrio(queue, group, drawOrderGroup, models, label, parent, poses, resolveTexture, resolveSampler) { trio ->
             val mounted = MountedInstancedBatch(
                 label = label,
+                layer = batch.layer,
                 count = poses.size,
                 instances = trio.instances!!,
                 inkEntity = trio.inkEntity,

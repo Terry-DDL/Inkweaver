@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import com.pico.spatial.core.ecs.DrawOrderGroup
+import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.TextureResource
 
@@ -89,6 +90,7 @@ object MeadowMount {
         drawOrderGroup: DrawOrderGroup,
         field: PreparedFieldModels,
         label: String,
+        parent: Entity,
         resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
         resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
     ) {
@@ -102,6 +104,7 @@ object MeadowMount {
             resolveTexture = resolveTexture,
             resolveSampler = resolveSampler,
             bloomWindow = bloomWindowFor(field.layer),
+            parent = parent,
         )
     }
 }

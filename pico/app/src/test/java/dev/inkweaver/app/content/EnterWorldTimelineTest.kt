@@ -132,4 +132,56 @@ class EnterWorldTimelineTest {
         val stroke = InkStroke(id = 1L, points = listOf(PaperPoint(0f, 0f), PaperPoint(0.1f, 0.1f)))
         assertTrue(canEnterWorld(listOf(stroke)))
     }
+
+    private fun steady() = EnterWorldTimeline().also { it.onEnter(); it.onWorldUploaded(it.generation); advance(it, 4.8f); assertEquals(EnterWorldTimeline.Phase.STEADY, it.phase) }
+
+    @Test
+    fun aChangeDrainsHandsOverInPureInkAndBloomsAgain() {
+        val tl = steady()
+        assertTrue(tl.onChange(tl.generation))
+        var seconds = 0f; var last = 1f; var lastHandover = 0f
+        while (tl.phase != EnterWorldTimeline.Phase.STEADY) {
+            tl.tick(0.02f); seconds += 0.02f
+            assertEquals("the world never leaves", 1f, tl.worldOpacity, 0f); assertEquals(1f, tl.swellScaleZ, 1e-3f); assertTrue(tl.isUploaded)
+            assertTrue("no hard cut", kotlin.math.abs(tl.bloomProgress - last) < 0.04f); last = tl.bloomProgress
+            if (tl.handover > 0f) { assertEquals(0f, tl.bloomProgress, 0f); assertTrue(tl.handover > lastHandover); lastHandover = tl.handover }
+        }
+        assertTrue("took $seconds s", seconds in 4f..6f)
+        assertEquals(1f, tl.bloomProgress, 0f); assertEquals(0f, tl.handover, 0f)
+    }
+
+    @Test
+    fun aChangeStartsOnlyFromAStandingWorldOfTheSameEntry() {
+        val tl = EnterWorldTimeline()
+        assertFalse(tl.onChange(tl.generation)); tl.onEnter(); assertFalse(tl.onChange(tl.generation))
+        tl.onWorldUploaded(tl.generation); advance(tl, 2f); assertFalse("still blooming", tl.onChange(tl.generation))
+        advance(tl, 3f); assertFalse("another entry", tl.onChange(tl.generation - 1))
+        assertTrue(tl.onChange(tl.generation)); assertFalse("twice", tl.onChange(tl.generation))
+    }
+
+    @Test
+    fun anAbandonedChangeGetsItsColoursBackFromWhereTheyAre() {
+        for (at in listOf(0.1f, 0.6f, 1.2f, 1.5f, 2.8f)) {
+            val tl = steady(); tl.onChange(tl.generation); advance(tl, at)
+            val p = tl.bloomProgress
+            tl.abandonChange()
+            assertEquals(0f, tl.handover, 0f); assertFalse(tl.isChanging)
+            tl.tick(0.02f); assertEquals(p, tl.bloomProgress, 0.02f)
+            advance(tl, 3.1f); assertEquals(EnterWorldTimeline.Phase.STEADY, tl.phase)
+        }
+        steady().let { it.abandonChange(); assertEquals(EnterWorldTimeline.Phase.STEADY, it.phase) }
+    }
+
+    @Test
+    fun returnAtAnyMomentOfAChangeKeepsWhatIsInViewUntilThePaperIsBack() {
+        for (at in listOf(0.02f, 0.7f, 1.4f, 2.1f, 2.86f, 3.5f)) {
+            val tl = steady(); val gen = tl.generation; tl.onChange(gen); advance(tl, at)
+            val handover = tl.handover
+            tl.onReturn(); assertEquals("nothing jumps", 1f, tl.worldOpacity, 0f)
+            while (tl.phase == EnterWorldTimeline.Phase.RETURNING) { if (tl.worldOpacity > 0f) assertEquals(handover, tl.handover, 0f); tl.tick(0.02f) }
+            assertEquals(EnterWorldTimeline.Phase.PAPER, tl.phase); assertEquals(0f, tl.handover, 0f)
+            assertFalse("the old entry is over", tl.onChange(gen))
+            tl.onEnter(); assertTrue(tl.onWorldUploaded(tl.generation)); assertEquals(0f, tl.handover, 0f)
+        }
+    }
 }
