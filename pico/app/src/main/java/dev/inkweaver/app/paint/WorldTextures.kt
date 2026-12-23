@@ -51,7 +51,11 @@ object WorldTextures {
     )
 
     class SkyBitmaps(val color: Bitmap, val ink: Bitmap)
-    class GroundBitmaps(val color: Bitmap, val ink: Bitmap)
+    class GroundBitmaps(val color: Bitmap, val ink: Bitmap) {
+        fun recycle() {
+            for (b in listOf(color, ink)) if (!b.isRecycled) b.recycle()
+        }
+    }
     class RippleBitmaps(val color: Bitmap, val ink: Bitmap)
 
     fun decodeXuan(context: Context): Triple<IntArray, Int, Int> {

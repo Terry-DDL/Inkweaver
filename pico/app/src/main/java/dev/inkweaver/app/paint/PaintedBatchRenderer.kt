@@ -120,12 +120,13 @@ class UploadTask(val label: String, val run: () -> Unit)
  * Single SDK renderer for [PaintedBatch] and [PaintedMover].
  *
  * - Builds boxed [MeshModel] arrays strictly OFF the main thread via [prepareModels].
- * - Uploads at most ONE [MeshResource.createWithMeshModel] per [UploadTask] so main-thread
- *   blocks stay well under 100 ms.
+ * - Uploads at most ONE [MeshResource.createWithMeshModel] per [UploadTask]. The largest meshes, about
+ *   30,000 triangles, still take 0.1 to 0.4 s on the emulator.
  * - Per `docs/paint-design.md`, `PaintTexture.SKIN` binds `GRAIN` for the ink pass (no skin
  *   pattern in ink mode) and `SKIN` for the colour pass.
  */
 object PaintedBatchRenderer {
+    private const val INSTANCES_PER_TASK = 64
 
     /** Populates [MeshModel] instances and bounds off the main thread. */
     fun prepareModels(batch: PaintedBatch, order: Int): PreparedBatchModels {
@@ -232,6 +233,19 @@ object PaintedBatchRenderer {
         queue += UploadTask("${label}_col_t${batch.triangles}") {
             colorMeshRes = uploadMesh(prepared.colorData, "${label}_col").also { group.meshes += it }
         }
+        // Many copies in one call block a frame for too long, so they go up in chunks, before anything is drawn with them.
+        var instances: MeshInstancesResource? = null
+        poses?.chunked(INSTANCES_PER_TASK)?.forEachIndexed { n, chunk ->
+            queue += UploadTask("${label}_inst_$n") {
+                val copies = chunk.mapIndexed { i, pose -> MeshInstancesResource.Instance(id = (n * INSTANCES_PER_TASK + i).toString(), transform = pose.toTransform()) }
+                val made = instances
+                if (made == null) {
+                    instances = MeshInstancesResource.create("${label}_inst", copies).also { group.meshInstances += it }
+                } else {
+                    copies.forEach(made::add)
+                }
+            }
+        }
         queue += UploadTask("${label}_mount") {
             val im = inkMeshRes ?: return@UploadTask
             val cm = colorMeshRes ?: return@UploadTask
@@ -250,14 +264,6 @@ object PaintedBatchRenderer {
                     group.materials += it
                 }
             } else null
-            val instances = poses?.let { list ->
-                val instanceList = list.mapIndexed { idx, pose ->
-                    MeshInstancesResource.Instance(id = idx.toString(), transform = pose.toTransform())
-                }
-                MeshInstancesResource.create("${label}_inst", instanceList).also {
-                    group.meshInstances += it
-                }
-            }
             val inkEnt = ModelEntity(im, inkMat).apply {
                 setName("${label}_Ink$suffix")
                 components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, prepared.order)

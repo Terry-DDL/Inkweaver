@@ -26,7 +26,7 @@ private const val ENV_TAG = "InkweaverWorld"
 
 /**
  * Pure-Kotlin continuous weight schedule for the ground disc and 5 soft irregular bloom rings.
- * Full coloured ground (`drawOrder = 8`) fades smoothly IN over the ink ground and rings before
+ * Full coloured ground ([EnvironmentOrder.GROUND_COLOR]) fades smoothly IN over the ink ground and rings before
  * they fade down to `0`, guaranteeing zero single-frame jumps anywhere on `[0, 1]`.
  */
 data class GroundBloomWeights(
@@ -64,11 +64,12 @@ class SharedAssets(
     val defaultSky: WorldTextures.SkyBitmaps,
     val defaultGround: WorldTextures.GroundBitmaps,
     val ripples: WorldTextures.RippleBitmaps,
+    val nearGroundMeshes: List<PreparedMeshData>,
 )
 
 /**
  * Owns shared static textures (`GRAIN`, `NEEDLES`, `WILLOW`, `MIST`, ripples), sky dome,
- * ground disc, and 5 soft bloom rings kept warm across Enter/Return cycles.
+ * ground disc, near ground, and 5 soft bloom rings kept warm across Enter/Return cycles.
  */
 internal class SharedEnvironment(
     private val rootEntity: Entity,
@@ -94,9 +95,12 @@ internal class SharedEnvironment(
     var xuanW: Int = 0; private set
     var xuanH: Int = 0; private set
 
-    private val skyKeySlot = AtomicTextureKey<Pair<Mood, SkyLight>>()
+    val nearGround = NearGround(rootEntity, drawOrderGroup, kitOriginOffset)
+
+    /** By palette, because one mood has another sky over the desert and under water. */
+    private val skyKeySlot = AtomicTextureKey<Pair<MoodPalette, SkyLight>>()
     private val groundKeySlot = AtomicTextureKey<GroundTextureKey>()
-    val skyKey: Pair<Mood, SkyLight>? get() = skyKeySlot.key
+    val skyKey: Pair<MoodPalette, SkyLight>? get() = skyKeySlot.key
     val groundKey: GroundTextureKey? get() = groundKeySlot.key
 
     private var skyColorTex: TextureResource? = null
@@ -147,6 +151,7 @@ internal class SharedEnvironment(
             defaultSky = WorldTextures.buildSkyBitmaps(Mood.DAWN, SkyLight.SUN, defaultPalette, shared.xuanPixels, shared.xuanW, shared.xuanH),
             defaultGround = WorldTextures.buildGroundBitmaps(Ground.WATER, defaultPalette),
             ripples = WorldTextures.buildNearRippleBitmaps(),
+            nearGroundMeshes = NearGround.prepareMeshes(),
         )
     }
 
@@ -171,12 +176,12 @@ internal class SharedEnvironment(
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[0], "inkweaver_sky"))
             skyInkMat = trackMat(PaintedBatchRenderer.makeMaterial(null, repeatUClampVSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
             skyColorMat = trackMat(PaintedBatchRenderer.makeMaterial(null, repeatUClampVSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
-            skyInkEnt = addEnt("SkyInk", mesh, skyInkMat!!, 0)
-            skyColorEnt = addEnt("SkyCol", mesh, skyColorMat!!, 1)
+            skyInkEnt = addEnt("SkyInk", mesh, skyInkMat!!, EnvironmentOrder.SKY_INK)
+            skyColorEnt = addEnt("SkyCol", mesh, skyColorMat!!, EnvironmentOrder.SKY_COLOR)
         }
         queue += UploadTask("tex_sky_default_pair") {
             skyKeySlot.bindPair(
-                Mood.DAWN to SkyLight.SUN,
+                MoodPalette.of(Mood.DAWN) to SkyLight.SUN,
                 bindColor = { bindSkyColor(assets.defaultSky.color) },
                 bindInk = { bindSkyInk(assets.defaultSky.ink) },
             )
@@ -186,16 +191,16 @@ internal class SharedEnvironment(
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "inkweaver_ground"))
             groundInkMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
             groundColorMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
-            groundInkEnt = addEnt("GroundInk", mesh, groundInkMat!!, 2)
-            groundColorEnt = addEnt("GroundCol", mesh, groundColorMat!!, 8)
+            groundInkEnt = addEnt("GroundInk", mesh, groundInkMat!!, EnvironmentOrder.GROUND_INK).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+            groundColorEnt = addEnt("GroundCol", mesh, groundColorMat!!, EnvironmentOrder.GROUND_COLOR).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
         }
         queue += UploadTask("mesh_ripples") {
             rippleTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(assets.rippleDiscMesh, "inkweaver_ripples"))
             rippleInkMat = trackMat(PaintedBatchRenderer.makeMaterial(rippleInkTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
             rippleColorMat = trackMat(PaintedBatchRenderer.makeMaterial(rippleColorTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
-            rippleInkEnt = addEnt("RippleInk", mesh, rippleInkMat!!, 11).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
-            rippleColorEnt = addEnt("RippleCol", mesh, rippleColorMat!!, 12).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+            rippleInkEnt = addEnt("RippleInk", mesh, rippleInkMat!!, EnvironmentOrder.RIPPLE_INK).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+            rippleColorEnt = addEnt("RippleCol", mesh, rippleColorMat!!, EnvironmentOrder.RIPPLE_COLOR).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
         }
         var ringTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
         for (i in 0 until 5) {
@@ -205,7 +210,7 @@ internal class SharedEnvironment(
             queue += UploadTask("mesh_gring_$i") {
                 val rMesh = trackMesh(PaintedBatchRenderer.uploadMesh(data, "inkweaver_gring_$i"))
                 val rMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
-                val rEnt = addEnt("GroundRing_$i", rMesh, rMat, 3 + i)
+                val rEnt = addEnt("GroundRing_$i", rMesh, rMat, EnvironmentOrder.FIRST_RING + i)
                 PaintedBatchRenderer.setTransform(rEnt, pos = kitOriginOffset)
                 groundRings += SoftRing(rEnt, rMat, rTris)
             }
@@ -217,6 +222,7 @@ internal class SharedEnvironment(
                 bindInk = { bindGroundInk(assets.defaultGround.ink) },
             )
         }
+        nearGround.enqueueMeshes(queue, assets.nearGroundMeshes)
         queue += UploadTask("shared_done") {
             waterRingOverlayTris = ringTris
             isReady = true
@@ -229,7 +235,7 @@ internal class SharedEnvironment(
         prepared.skyBitmaps?.let { sky ->
             queue += UploadTask("tex_sky_pair") {
                 skyKeySlot.bindPair(
-                    prepared.mood to prepared.light,
+                    prepared.palette to prepared.light,
                     bindColor = { bindSkyColor(sky.color) },
                     bindInk = { bindSkyInk(sky.ink) },
                 )
@@ -273,6 +279,7 @@ internal class SharedEnvironment(
             setOpacity(ring.entity, ring.mat, gw.ringWeights.getOrElse(idx) { 0f } * w)
         }
 
+        nearGround.apply(p, w)
         if (activeGround == Ground.WATER) {
             val ripK = smoothstep(0.06f, 0.36f, p)
             setOpacity(rippleInkEnt, rippleInkMat, if (ripK < 0.995f) w else 0f)
@@ -289,11 +296,13 @@ internal class SharedEnvironment(
         addIfVisible(groundInkEnt, groundDiscTris)
         addIfVisible(groundColorEnt, groundDiscTris)
         for (r in groundRings) addIfVisible(r.entity, r.triangles)
+        nearGround.accumulateDrawn(addIfVisible)
         addIfVisible(rippleInkEnt, rippleTris)
         addIfVisible(rippleColorEnt, rippleTris)
     }
 
     fun release() {
+        nearGround.release()
         skyKeySlot.clear()
         groundKeySlot.clear()
         skyColorTex?.close(); skyColorTex = null

@@ -48,4 +48,10 @@ class FieldMountOrderTest {
         assertTrue(MeadowMount.bloomWindowFor(PaintLayer.NEAR).first < MeadowMount.bloomWindowFor(PaintLayer.MIDDLE).first)
         assertTrue(MeadowMount.bloomWindowFor(PaintLayer.MIDDLE).first < MeadowMount.bloomWindowFor(PaintLayer.RIDGES).first)
     }
+
+    @Test
+    fun whatIsNearIsMountedFirstAndKeepsItsOrder() {
+        val things = listOf("ridge" to PaintLayer.RIDGES, "grass" to PaintLayer.NEAR, "tree" to PaintLayer.MIDDLE, "subject" to PaintLayer.SCULPTURE, "flowers" to PaintLayer.NEAR)
+        assertEquals(listOf("subject", "grass", "flowers", "tree", "ridge"), MeadowMount.nearestFirst(things) { it.second }.map { it.first })
+    }
 }

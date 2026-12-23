@@ -27,7 +27,7 @@ object MeadowMount {
 
     fun bloomWindowFor(layer: PaintLayer): Pair<Float, Float> = when (layer) {
         PaintLayer.SCULPTURE -> 0.00f to 0.22f
-        PaintLayer.NEAR -> 0.32f to 0.56f
+        PaintLayer.NEAR -> 0.26f to 0.47f
         PaintLayer.MIDDLE -> 0.46f to 0.70f
         PaintLayer.RIDGES -> 0.58f to 0.86f
     }
@@ -38,7 +38,7 @@ object MeadowMount {
         fields: List<F>,
         movers: List<M>,
         hasShadows: Boolean,
-        startOrder: Int = 14,
+        startOrder: Int = EnvironmentOrder.WORLD,
         step: Int = 2,
     ): OrderedWorldPlan<B, F, M> {
         var order = startOrder
@@ -69,6 +69,9 @@ object MeadowMount {
         val shadowOrder = if (hasShadows) order else null
         return OrderedWorldPlan(opaqueOut, fieldsOut, transparentOut, moversOut, shadowOrder)
     }
+
+    /** The order of mounting, not of drawing: what is near comes first, so that a slow device never shows an empty foreground. */
+    fun <T> nearestFirst(things: List<T>, layerOf: (T) -> PaintLayer): List<T> = things.sortedBy(layerOf)
 
     fun prepareFields(
         orderedFields: List<Pair<PaintedField, Int>>,

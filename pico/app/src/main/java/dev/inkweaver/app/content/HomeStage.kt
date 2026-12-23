@@ -36,6 +36,7 @@ import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
+import dev.inkweaver.app.paint.runWorldBuildSafely
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
@@ -111,7 +112,10 @@ fun HomeStage(
         val built = worldController.prepareDrawingScene(strokesCopy, CancelCheck { !isActive }) ?: return@LaunchedEffect
         val toRecycle = sceneCache.storeIfCurrent(currentRev, inkState.revision, inkState.strokes.isNotEmpty() && isActive, built)
         toRecycle?.recycleUnusedBitmaps()
-        if (toRecycle !== built) Log.i(TAG, "build_ahead_ready rev=$currentRev build_ms=${built.buildMs} tris=${built.totalTris}")
+        if (toRecycle === built) return@LaunchedEffect
+        Log.i(TAG, "build_ahead_ready rev=$currentRev build_ms=${built.buildMs} tris=${built.totalTris}")
+        // The scene is usable without its near ground. An Enter during this step paints it again.
+        runWorldBuildSafely("near_ground_ahead", { Log.w(TAG, it) }) { worldController.prepareNearGround(built) }
     }
 
     LaunchedEffect(isEntered, entrySnapshot) {
@@ -208,7 +212,7 @@ fun HomeStage(
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress)
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ)
-                worldController.updateMovers(moverTimeSec)
+                worldController.animate(moverTimeSec)
             }
             val showControls = isEntered && w >= 0.99f
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {

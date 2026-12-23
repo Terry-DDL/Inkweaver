@@ -54,16 +54,16 @@ object Settings {
     /** The kind to show instead of [kind], or null to leave it out. */
     internal fun swap(setting: Setting, kind: WorldKind): WorldKind? = when (setting) {
         Setting.UNDERWATER -> when (kind) {
-            WorldKind.PINE, WorldKind.PLUM, WorldKind.WILLOW, WorldKind.BAMBOO -> WorldKind.KELP
+            WorldKind.PINE, WorldKind.PLUM, WorldKind.WILLOW, WorldKind.BAMBOO, WorldKind.POPLAR -> WorldKind.KELP
             WorldKind.REED, WorldKind.LOTUS -> WorldKind.SEA_GRASS
             WorldKind.MOUNTAIN -> WorldKind.ROCK
             WorldKind.CRANE, WorldKind.BUTTERFLY -> WorldKind.SMALL_FISH
             WorldKind.LANTERN -> WorldKind.JELLYFISH
             WorldKind.PEONY, WorldKind.AZALEA, WorldKind.FERN, WorldKind.IRIS, WorldKind.YOUNG_BAMBOO, WorldKind.SILVER_GRASS,
-            WorldKind.BERRY_SHRUB -> WorldKind.SEAWEED
+            WorldKind.BERRY_SHRUB, WorldKind.TAMARISK -> WorldKind.SEAWEED
             WorldKind.SCHOLAR_ROCK -> WorldKind.ROCK
             WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA, WorldKind.BRIDGE, WorldKind.BOAT, WorldKind.CLOUD,
-            WorldKind.STONE_LANTERN, WorldKind.GATE, WorldKind.HUT -> null
+            WorldKind.STONE_LANTERN, WorldKind.GATE, WorldKind.HUT, WorldKind.CAMEL, WorldKind.BEACON, WorldKind.CART, WorldKind.BANNER -> null
             else -> kind
         }
         Setting.LAND, Setting.WATER, Setting.AIR -> when (kind) {
@@ -71,6 +71,7 @@ object Settings {
             WorldKind.REED -> kind.takeIf { setting != Setting.AIR }
             WorldKind.BRIDGE -> kind.takeIf { setting != Setting.AIR }
             WorldKind.BOAT -> kind.takeIf { setting == Setting.WATER }
+            WorldKind.CAMEL, WorldKind.BEACON, WorldKind.CART -> kind.takeIf { setting == Setting.LAND }
             WorldKind.KELP -> if (setting == Setting.WATER) WorldKind.REED else WorldKind.BAMBOO
             WorldKind.SEA_GRASS -> WorldKind.REED.takeIf { setting != Setting.AIR }
             WorldKind.SEAWEED -> WorldKind.FERN

@@ -1,9 +1,11 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.CancelCheck
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -148,5 +150,54 @@ class WorldBuildGuardTest {
         assertEquals(0, failures)
         assertEquals(0, released)
         assertEquals(1, cancels)
+    }
+
+    /** What the world needs around the near ground, and an Enter that drains it all as `TransitionDriver` does. */
+    private fun enterWith(ran: MutableList<String>, near: List<UploadTask>, needed: () -> Unit = {}): Pair<Boolean, Int> {
+        var failures = 0
+        val queue = ArrayDeque(listOf(UploadTask("before") { ran += "before" }) + near + UploadTask("after") { needed(); ran += "after" })
+        val ok = runEnterWithGuard("enter", { ran += it }, onFailure = { failures++ }, onCancel = {}) {
+            while (queue.isNotEmpty()) drainTasksWithinBudget(queue, budgetMs = 18L, 0L, "none") { 0L }
+            true
+        }
+        return ok to failures
+    }
+
+    @Test
+    fun aNearGroundThatCannotBePaintedLeavesTheWorldStanding() {
+        val ran = ArrayList<String>()
+        val picture = OneTimePicture({ _: CancelCheck -> error("private path") }) { p: String -> p }
+        assertNull(runWorldBuildSafely("near_ground", { ran += it }) { picture.prepare(CancelCheck.NEVER) })
+        val near = picture.take()?.let { listOf(UploadTask("tex_near_c") { ran += "near" }) }.orEmpty()
+        assertEquals(true to 0, enterWith(ran, near))
+        assertEquals(listOf("world_build_failed stage=near_ground error=IllegalStateException", "before", "after"), ran)
+    }
+
+    @Test
+    fun aNearGroundThatCannotBeUploadedIsFreedOnceAndLeavesTheWorldStanding() {
+        for (failing in 0..2) {
+            val ran = ArrayList<String>()
+            var freed = 0
+            val tasks = List(3) { i -> UploadTask("near_$i") { if (i == failing) error("private path") else ran += "near_$i" } }
+            assertEquals(true to 0, enterWith(ran, optionalTasks("near_ground_upload", tasks, { ran += it }) { freed++ }))
+            assertEquals(1, freed)
+            val done = List(failing) { "near_$it" }
+            assertEquals(listOf("before") + done + "world_build_failed stage=near_ground_upload error=IllegalStateException" + "after", ran)
+        }
+    }
+
+    @Test
+    fun aFaultInWhatTheWorldNeedsStillEndsTheEnter() {
+        val ran = ArrayList<String>()
+        val near = optionalTasks("near_ground_upload", listOf(UploadTask("near") { error("near") }), { ran += it }) {}
+        assertEquals(false to 1, enterWith(ran, near) { error("needed") })
+    }
+
+    @Test
+    fun returnDuringAnOptionalTaskIsNotAFailure() {
+        var freed = 0
+        val task = optionalTasks("near_ground_upload", listOf(UploadTask("near") { throw CancellationException("return") }), { freed++ }) { freed++ }
+        assertThrows(CancellationException::class.java) { task.single().run() }
+        assertEquals(0, freed)
     }
 }

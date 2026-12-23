@@ -32,8 +32,9 @@ class SandAndSeabedTest {
         for (mood in Mood.entries) for ((label, d) in listOf("sand" to beastOn(Ground.SAND, mood), "sea" to sea("carp", mood))) {
             val w = paint(d)
             checkWorld("$label $mood", w)
-            assertTrue("$label $mood: ${w.fields.sumOf { it.triangles }} triangles", w.fields.sumOf { it.triangles } > 40_000)
-            assertTrue("$label $mood: ${w.fields.size} fields", w.fields.size >= 12)
+            // The seabed is dense. The desert stays calm, see DesertTest.
+            assertTrue("$label $mood: ${w.fields.sumOf { it.triangles }} triangles", w.fields.sumOf { it.triangles } > if (label == "sea") 40_000 else 20_000)
+            assertTrue("$label $mood: ${w.fields.size} fields", w.fields.size >= if (label == "sea") 12 else 8)
         }
         for ((name, d) in scenes) for (seed in 0L..4L) checkWorld("$name $seed", paint(d, seed))
         checkWorld("drawing", PaintedWorld.of(FormEngine.inflate(strokes("fish"))!!, 7, setting = Setting.UNDERWATER))
@@ -50,7 +51,7 @@ class SandAndSeabedTest {
                     if (y > Meadow.ANKLE + 1e-3f) throw AssertionError("$name ${f.name} is $y m high at $r")
                 }
             }
-            assertTrue("$name $seed: only $inside vertices in the ring", inside > 5000)
+            assertTrue("$name $seed: only $inside vertices in the ring", inside > if (name == "sand") 2000 else 5000)
         }
     }
 

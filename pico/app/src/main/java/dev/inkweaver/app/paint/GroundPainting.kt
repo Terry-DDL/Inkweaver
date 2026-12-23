@@ -31,7 +31,7 @@ internal class GroundPainting(
         when {
             sea -> { base(SEABED); ripples(4200, rgb(0x8d8a5c), rgb(0xf1e7b8)); roots(); stones(5200); shells(420) }
             layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); grass(30000); clover(2600); stones(900); petals() }
-            layout.ground == Ground.SAND -> { base(SAND); ripples(3400, rgb(0xb98448), rgb(0xfdebc2)); roots(); paths(rgb(0xf6deb0), rgb(0xa8783f)); stubble(2600, 0x3f7f72, 0x8a9a58); stones(5200); shells(300); petals() }
+            layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals() }
             layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
             layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
             else -> { curls(); petals() }
@@ -114,7 +114,7 @@ internal class GroundPainting(
     private fun roots() {
         for (f in fields) {
             val fallen = PETALS[f.name]?.map(::rgb)
-            val shade = if (layout.ground == Ground.SNOW) rgb(0x9db4cc) else if (sea) rgb(0x5a6b52) else if (layout.ground == Ground.SAND) rgb(0xa0764a) else rgb(0x2f5f4a)
+            val shade = if (layout.ground == Ground.SNOW) rgb(0x9db4cc) else if (sea) rgb(0x5a6b52) else if (layout.ground == Ground.SAND) rgb(0xb0906c) else rgb(0x2f5f4a)
             val stains = f.name !in FLAT
             for (i in f.copies.indices step PaintedField.STRIDE) {
                 val x = f.copies[i]; val z = f.copies[i + 2]; val s = f.copies[i + 4]
@@ -133,20 +133,21 @@ internal class GroundPainting(
 
     /** Carpets under the blossom trees, and leaves under bamboo and willow. */
     private fun petals() {
+        val gold = listOf(rgb(0xf2b83a), rgb(0xd98a24), rgb(0xfbe08a))
         val rose = listOf(rgb(0xf6b8c4), rgb(0xfbe0e0), rgb(0xe07f98)); val leaves = listOf(rgb(0xc99a3e), rgb(0x9a5b30), rgb(0xd8c070))
         for (i in layout.items) {
-            val count = when (i.kind) { WorldKind.OLD_TREE -> 1300; WorldKind.PLUM -> 420; WorldKind.BAMBOO, WorldKind.WILLOW -> 160; else -> 0 }
-            val (x, z) = OldTree.foot(i); val of = if (count == 160) leaves else rose
+            val count = when (i.kind) { WorldKind.OLD_TREE -> 1300; WorldKind.PLUM -> 420; WorldKind.POPLAR -> 260; WorldKind.BAMBOO, WorldKind.WILLOW -> 160; else -> 0 }
+            val (x, z) = OldTree.foot(i); val of = if (count == 160) leaves else if (count == 260) gold else rose
             repeat(count) { n -> val a = dice.range(0f, TURN); val r = i.reach * 1.15f * sqrt(dice.next()) * dice.range(0.6f, 1f); val px = x + cos(a) * r; val pz = z + sin(a) * r; if (near(px, pz)) petal(px, pz, of[n % 3], 1.25f) }
         }
         // The wind has carried some of them everywhere.
         if (layout.items.any { it.kind == WorldKind.OLD_TREE || it.kind == WorldKind.PLUM }) scatter(500) { x, z -> petal(x, z, rose[(dice.next() * 3).toInt()], 1.15f) }
     }
 
-    private fun stones(count: Int) = scatter(count, 1f) { x, z ->
+    private fun stones(count: Int, tints: IntArray = STONES, size: Float = 1f) = scatter(count, 1f) { x, z ->
         val gather = Noise.value(x * 0.6f + shift, 7.7f, z * 0.6f)
         if (gather > dice.range(0.35f, 0.8f)) {
-            val a = dice.range(0f, TURN); val s = dice.range(0.025f, 0.085f); val c = rgb(STONES[(dice.next() * STONES.size).toInt()])
+            val a = dice.range(0f, TURN); val s = dice.range(0.025f, 0.085f) * size; val c = rgb(tints[(dice.next() * tints.size).toInt()])
             canvas.dab(x + 0.012f, z + 0.012f, a, s * 1.25f, s, lit(blend(c, rgb(0x2a3040), 0.65f), x, z), 0.8f, 0.75f)
             canvas.dab(x, z, a, s * 1.1f, s * 0.82f, lit(c, x, z), 0.3f, 1f)
             canvas.dab(x - s * 0.15f, z - s * 0.15f, a, s * 0.5f, s * 0.35f, lit(blend(c, rgb(0xffffff), 0.6f), x, z), 0.05f, 0.7f, 0.5f)
@@ -156,6 +157,34 @@ internal class GroundPainting(
     private fun shells(count: Int) = scatter(count, 2.5f) { x, z ->
         val a = dice.range(0f, TURN); val c = rgb(if (dice.next() < 0.5f) 0xe9a08c else 0xf3cf9a)
         for (k in -3..3) canvas.stroke(x, z, a + k * 0.24f, 0.075f, 0.022f, lit(if (k % 2 == 0) rgb(0xfff4e0) else c, x, z), if (k % 2 == 0) 0.05f else 0.55f, 0.95f)
+    }
+
+    /**
+     * What one wind has drawn on the desert: long soft dunes a hand high, then thousands of fine lines that run beside
+     * each other and end in calm places.
+     */
+    private fun wind() {
+        val shade = rgb(0xc9a98a); val pale = rgb(0xfff8e4); val line = rgb(0xbd9870)
+        scatter(150) { x, z ->
+            val a = Wind.angle(x, z, shift); val long = dice.range(2.2f, 4.5f); val wide = dice.range(0.35f, 0.8f)
+            canvas.dab(x, z, a, long, wide, lit(shade, x, z), 0.1f, 0.15f, 0.9f)
+            canvas.dab(x + sin(a) * wide * 0.5f, z - cos(a) * wide * 0.5f, a, long * 0.9f, wide * 0.6f, lit(pale, x, z), 0f, 0.4f, 0.9f)
+        }
+        var row = -REACH
+        while (row < REACH) {
+            var along = -REACH + dice.range(0f, 1f)
+            while (along < REACH) {
+                val (x, z) = Wind.place(along, row, shift); val long = dice.range(0.7f, 1.9f)
+                val calm = Noise.value(x * 0.33f + shift, 3.1f, z * 0.33f)
+                if (near(x, z) && calm > 0.55f) {
+                    val a = Wind.angle(x, z, shift); val bend = dice.range(-0.05f, 0.05f); val strong = Painter.step(0.55f, 0.8f, calm)
+                    canvas.stroke(x, z, a, long, dice.range(0.018f, 0.034f), lit(line, x, z), 0.3f * strong, 0.42f * strong, bend)
+                    canvas.stroke(x + sin(a) * 0.028f, z - cos(a) * 0.028f, a, long, 0.03f, lit(pale, x, z), 0f, 0.42f * strong, bend)
+                }
+                along += long * dice.range(0.75f, 1.15f)
+            }
+            row += dice.range(0.1f, 0.17f)
+        }
     }
 
     /** Fine lines with a pale crest beside each. On land and water they circle the subject, in the sea one current combs them. */
@@ -248,11 +277,12 @@ internal class GroundPainting(
         private const val WAVER = 1.2f
 
         private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
-        private val SAND = Base(0xedc480, 0xc08a54, 2.2f, 0.5f)
+        private val SAND = Base(0xedc480, 0xd8a96e, 2.2f, 0.32f)
         private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
         private val SEABED = Base(0xc6ba8c, 0x7f8260, 1.8f, 0.8f)
 
         private val STONES = intArrayOf(0x6b8798, 0xe3d3b6, 0xa9775a, 0x8b9a94, 0xc9b596)
+        private val DRY_STONES = intArrayOf(0xc9a67a, 0xe8dcc4, 0xb0a89c, 0xd2b68e)
 
         private val BLOOMS = intArrayOf(0xfff6ea, 0xf3b0c0, 0xb8c6f2, 0xf7dd86)
 

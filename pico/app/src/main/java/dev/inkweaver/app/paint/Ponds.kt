@@ -6,7 +6,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Flat pictures that lie on the ground with a rim around them: a pond with carp, a frozen pond and a raked garden. */
+/** Flat pictures that lie on the ground with a rim around them: a pond with carp and a frozen pond. */
 internal object Ponds {
     private const val TURN = 2 * PI.toFloat()
     private fun rgb(c: Int) = Painter.rgb(c)
@@ -112,30 +112,5 @@ internal object Ponds {
             }
         })
         rim(7103, intArrayOf(0xf2f7fa, 0xe3eef5, 0x9fb4c2, 0xf6fafc))
-    }
-
-    /** Pale sand combed in rings around the rocks that stand in it, inside a low border. */
-    fun raked(b: ItemBuilder) = with(b) {
-        val sides = pick(44, 32, 22, 12); val rings = pick(13, 9, 6, 3)
-        val ground = rgb(0xf3e3bd); val crest = rgb(0xfff6dc); val line = rgb(0xc59e64)
-        foliage(FoliageBuilder().apply {
-            sheet(sides, { 2f }, floatArrayOf(0.5f, 1f), { ground }, { 0.05f })
-            for (n in 1..rings) {
-                val r = 1.94f * n / (rings + 0.6f); val w = 1.94f / rings * 0.17f
-                var last = IntArray(0)
-                for (s in 0..sides) {
-                    val a = TURN * s / sides
-                    // The rings give way to the large rock and to the two small ones, see the set piece.
-                    val q = r + 0.09f * sin(a * 3 + 1) * (1 - r / 2.1f)
-                    val now = IntArray(3) { k -> val o = q + (k - 1) * w; vertex(cos(a) * o, LEVEL + if (k == 1) 0.022f else 0.003f, sin(a) * o, if (k == 0) ground else if (k == 1) crest else line, floatArrayOf(0.05f, 0.03f, 0.5f)[k]) }
-                    if (s > 0) for (k in 0..1) { triangle(last[k], now[k + 1], now[k]); triangle(last[k], last[k + 1], now[k + 1]) }
-                    last = now
-                }
-            }
-        })
-        solid(line = if (level < 2) 0.6f else 0f) {
-            val count = pick(26, 22, 16, 10)
-            for (i in 0 until count) { val a = TURN * i / count; color(if (i % 3 == 0) 0x8a9a98 else 0xb8b09a); box(cos(a) * 2.1f, 0.03f, -sin(a) * 2.1f, 0.082f, 0.075f, TURN * 2.1f / count * 0.47f, a) }
-        }
     }
 }

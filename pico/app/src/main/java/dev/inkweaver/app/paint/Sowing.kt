@@ -16,7 +16,7 @@ import kotlin.math.sqrt
 
 /**
  * Puts small plants and stones on any ground: chance, drifts, what is in the way, how high something may grow, and
- * the triangle limit. [Meadow], [SandGarden] and [Seabed] decide what goes where.
+ * the triangle limit. [Meadow], [DesertSand] and [Seabed] decide what goes where.
  */
 internal class Sowing(
     private val foot: Footprint, val items: List<WorldItem>, private val paths: List<WorldPath>, private val painter: Painter, seed: Long, val cancel: CancelCheck,

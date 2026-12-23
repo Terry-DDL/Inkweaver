@@ -12,7 +12,8 @@ internal object WorldKit {
         WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL, WorldKind.BUBBLES,
         WorldKind.TUBE_SPONGE, WorldKind.SEAWEED, WorldKind.COLUMN, WorldKind.JAR, WorldKind.SCHOLAR_ROCK,
         WorldKind.PEONY, WorldKind.AZALEA, WorldKind.FERN, WorldKind.YOUNG_BAMBOO, WorldKind.BERRY_SHRUB -> 3
-        WorldKind.SILVER_GRASS -> 2
+        WorldKind.DUNE, WorldKind.POPLAR, WorldKind.BANNER -> 3
+        WorldKind.SILVER_GRASS, WorldKind.TAMARISK, WorldKind.CAMEL -> 2
         else -> 1
     }
 
@@ -84,9 +85,20 @@ internal object WorldKit {
             WorldKind.STILTS -> Homestead.stilts(b)
             WorldKind.POND -> Ponds.pond(b)
             WorldKind.FROZEN_POND -> Ponds.frozen(b)
-            WorldKind.RAKED_SAND -> Ponds.raked(b)
             WorldKind.SONGBIRD -> Creatures.songbird(b)
             WorldKind.DRAGONFLY -> Creatures.dragonfly(b)
+            WorldKind.DUNE -> Desert.dune(b, variant)
+            WorldKind.SPRING -> Desert.spring(b)
+            WorldKind.BEACON -> Desert.beacon(b)
+            WorldKind.GROTTO -> Desert.grotto(b)
+            WorldKind.POPLAR -> DesertPlants.poplar(b, variant)
+            WorldKind.TAMARISK -> DesertPlants.tamarisk(b, variant)
+            WorldKind.CAMEL_THORN -> DesertPlants.thorn(b)
+            WorldKind.CAMEL -> Caravan.camel(b, variant)
+            WorldKind.CART -> Caravan.cart(b)
+            WorldKind.BANNER -> Caravan.banner(b, variant)
+            WorldKind.BUNDLE -> Caravan.bundle(b)
+            WorldKind.CAMPFIRE -> Caravan.campfire(b)
         }
         return b.build(kind.reach)
     }
