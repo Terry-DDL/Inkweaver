@@ -48,14 +48,21 @@ internal class AiCompletion<S : Any>(
 
     suspend fun ask() {
         guarded("ai_prepare") {
-            when (val answer = designer()) {
+            val answer = designer()
+            if (step == Step.OVER) return
+            when (answer) {
                 is AiResult.Unavailable -> end("ai_unavailable reason=${answer.reason}")
                 is AiResult.Designed -> {
                     log("ai_answered")
                     step = Step.PREPARING
                     design = answer.design
-                    scene = second.prepare(answer.design)
-                    if (scene == null) end("ai_unavailable reason=NOT_BUILT") else step = Step.READY
+                    val made = second.prepare(answer.design)
+                    when {
+                        made == null -> if (step != Step.OVER) end("ai_unavailable reason=NOT_BUILT")
+                        // Too late: the stage was cancelled in the meantime.
+                        step == Step.OVER -> second.free(made)
+                        else -> { scene = made; step = Step.READY }
+                    }
                 }
             }
         }

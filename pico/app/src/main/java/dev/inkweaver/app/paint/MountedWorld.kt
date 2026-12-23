@@ -100,8 +100,10 @@ internal class MountedWorld(
 
     private fun parentOf(layer: PaintLayer): Entity = sceneryRoots[layer] ?: swellRoot
 
-    /** Out of view, whatever the parts say. New parts are visible as soon as they are mounted. */
-    fun hide() = PaintedBatchRenderer.setTransform(root, pos = origin, scale = Vector3(0.0001f))
+    /** Not drawn at all, whatever the parts say. New parts would be visible as soon as they are mounted. */
+    fun hide() {
+        root.enabled = false
+    }
 
     /** [FLAT] is the drawing on its plane, 1 the full body. */
     fun swell(scaleZ: Float) = PaintedBatchRenderer.setTransform(swellRoot, scale = Vector3(1f, 1f, scaleZ.coerceIn(FLAT, 1f)))
@@ -116,7 +118,7 @@ internal class MountedWorld(
     fun arrive(k: Float, w: Float, swell: Float) = change(w, swell, { InkHandover.arriving(it, k) }, InkHandover.newLines(k), 1f, behind = 0f)
 
     private fun change(w: Float, swell: Float, height: (PaintLayer) -> Float, lines: Float, loose: Float, behind: Float) {
-        PaintedBatchRenderer.setTransform(root, pos = origin)
+        root.enabled = true
         val depth = (FLAT + (1f - FLAT) * height(PaintLayer.SCULPTURE)).coerceAtMost(swell.coerceAtLeast(FLAT))
         PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, 0f, -behind), scale = Vector3(loose, loose, depth))
         for ((layer, entity) in sceneryRoots) PaintedBatchRenderer.setTransform(entity, scale = Vector3(1f, height(layer).coerceAtLeast(InkHandover.GONE), 1f))
@@ -125,7 +127,7 @@ internal class MountedWorld(
 
     /** Back to the way it stands alone. */
     fun standAlone() {
-        PaintedBatchRenderer.setTransform(root, pos = origin)
+        root.enabled = true
         for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
         moverScale = 1f
         lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
