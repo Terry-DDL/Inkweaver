@@ -69,7 +69,7 @@ Design contracts: [docs/form-design.md](docs/form-design.md), [docs/paint-design
 
 **In the app:** an optional AI turns a drawing into a design. The app sends only a picture to a small service and never holds a key, a prompt or a model name. In development that service is `tools/ai-bridge`, which runs on your own computer through a signed-in Antigravity CLI and calls a Gemini model (`gemini-helium-medium` in testing). A hosted service can replace it behind the same contract. A release build has no service address and always falls back to the drawing you made.
 
-**In development:** the app and its content were built with the help of coding agents (Claude Code, Antigravity, Kiro) under a human product owner and project manager, each change reviewed by a different agent. The work briefs and reviews are kept outside this repository.
+**In development:** the app and its content were built with the help of coding agents (Claude Code, Antigravity, Kiro, Codex). The product owner is human; the project manager is itself an AI, Claude, and Codex before it. Each change was reviewed by a different agent, agents reviewed one another's work, and the product owner judged the picture by trying the app himself. The work briefs and reviews are kept outside this repository.
 
 ## Superseded pages
 
