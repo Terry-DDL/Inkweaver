@@ -38,9 +38,11 @@ print(json.dumps({"status": "SUCCESS", "response": text, "usage": {"total_tokens
 """
 
 
-def post(port, body=PNG, path="/design", kind="image/png", host=None, length=None):
+def post(port, body=PNG, path="/design", kind="image/png", host=None, length=None, extra_headers=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     headers = {"Content-Type": kind, "Host": host or "127.0.0.1:%d" % port, "Content-Length": str(length or len(body))}
+    if extra_headers:
+        headers.update(extra_headers)
     c.request("POST", path, body, headers)
     r = c.getresponse()
     return r.status, r.read().decode()
@@ -74,8 +76,8 @@ def alive(pid):
 
 
 @contextlib.contextmanager
-def serving(designer):
-    server = Bridge(0, designer)
+def serving(designer, **kwargs):
+    server = Bridge(0, designer, **kwargs)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield server.server_port
@@ -168,7 +170,7 @@ def check_api(folder):
     expect("picture and prompt go together", (base64.b64decode(sent["input"][1]["data"]), "JSON" in sent["system_instruction"]), (PNG, True))
     expect("limits are sent", (sent["generation_config"]["thinking_level"], sent["generation_config"]["max_output_tokens"], sent["store"]), ("low", 10000, False))
     # 2000 new, 1000 cached and 2000 written tokens.
-    expect("the price of the day", {k: v for k, v in json.loads(book.read_text()).items() if k != "day"}, {"requests": 1, "usd": 0.018075})
+    expect("the price of the day", {k: v for k, v in json.loads(book.read_text()).items() if k != "day"}, {"requests": 1, "usd": 0.018075, "total_usd": 0.018075})
 
     # Busy/quota fall back once to the second model and refund the refused slot.
     before = len(api.seen)
@@ -232,6 +234,81 @@ def stops(run):
     return False
 
 
+def check_hosted(folder):
+    api = ThreadingHTTPServer(("127.0.0.1", 0), FakeApi)
+    api.mode, api.modes, api.seen, api.hung_up = "ok", [], [], False
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d/v1beta/interactions" % api.server_port
+    book = folder / "hosted" / "usage.json"
+    caller_a = "203.0.113.42"
+    caller_b = "198.51.100.7"
+
+    # Hosted mode accepts non-localhost Host, rejects bad pictures before charging or rate limiting.
+    with serving(ApiDesigner(KEY, "low", 2, Ledger(book, 10, 1.0), url),
+                 hosted=True, max_concurrent=2, per_minute=2) as port:
+        expect("hosted: rejects wrong content type", post(port, kind="text/plain", host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 415)
+        expect("hosted: rejects non-PNG", post(port, b"GIF89a", host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 400)
+        expect("hosted: rejects too large", post(port, length=MAX_PICTURE + 1, host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 413)
+        expect("hosted: rejects bad length", post(port, length="-5", host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 411)
+        expect("hosted: bad pictures sent nothing", len(api.seen), 0)
+
+        # Per-caller rate limit: 2 allowed for caller_a, 3rd refused; caller_b still allowed.
+        expect("hosted: caller A 1", post(port, host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 200)
+        expect("hosted: caller A 2", post(port, host="ink.example", extra_headers={"X-Forwarded-For": caller_a})[0], 200)
+        expect("hosted: caller A rate limited", post(port, host="ink.example", extra_headers={"X-Forwarded-For": caller_a}), (429, '{"error": "rate_limit"}'))
+        expect("hosted: caller B allowed", post(port, host="ink.example", extra_headers={"X-Forwarded-For": caller_b})[0], 200)
+        expect("hosted: only 3 upstream calls", len(api.seen), 3)
+
+    # Restart persistence: new Ledger on same file preserves requests and total_usd.
+    restarted = Ledger(book, daily=10, total_usd_limit=1.0)
+    saved = json.loads(book.read_text())
+    expect("hosted: restart keeps count", saved["requests"], 3)
+    expect("hosted: restart keeps total_usd", saved["total_usd"], round(0.018075 * 3, 6))
+    expect("hosted: caller IP not in ledger", caller_a in book.read_text() or caller_b in book.read_text(), False)
+
+    # Budget cap survives day rollover.
+    book.write_text(json.dumps({"day": "2000-01-01", "requests": 99, "usd": 0.5, "total_usd": 1.0}))
+    with serving(ApiDesigner(KEY, "low", 2, Ledger(book, 10, 1.0), url),
+                 hosted=True, max_concurrent=2, per_minute=10) as port:
+        seen_before = len(api.seen)
+        expect("hosted: budget cap across days", post(port, host="ink.example"), (429, '{"error": "budget_limit"}'))
+        expect("hosted: budget cap sends nothing", len(api.seen), seen_before)
+
+    # Concurrency limit: 2 slow requests run together, 3rd returns 503 immediately without queueing.
+    book.write_text(json.dumps({"day": "2000-01-01", "requests": 0, "usd": 0.0, "total_usd": 0.0}))
+    api.mode = "slow"
+    seen_before = len(api.seen)
+    with serving(ApiDesigner(KEY, "low", 20, Ledger(book, 10, 10.0), url),
+                 hosted=True, max_concurrent=2, per_minute=10) as port:
+        c1 = http.client.HTTPConnection("127.0.0.1", port)
+        c2 = http.client.HTTPConnection("127.0.0.1", port)
+        c1.request("POST", "/design", PNG, {"Content-Type": "image/png", "Host": "ink.example"})
+        c2.request("POST", "/design", PNG, {"Content-Type": "image/png", "Host": "ink.example"})
+        expect("hosted: two requests run at once", wait(lambda: len(api.seen) == seen_before + 2), True)
+        expect("hosted: health reports busy at cap", health(port)["busy"], True)
+        expect("hosted: third request refused immediately", post(port, host="ink.example"), (503, '{"error": "busy"}'))
+        c1.close()
+        c2.close()
+        expect("hosted: health clears after hangup", wait(lambda: not health(port)["busy"]), True)
+
+    # Pause kill switch keeps /health 200 and refuses /design immediately.
+    with serving(ApiDesigner(KEY, "low", 2, restarted, url),
+                 hosted=True, max_concurrent=2, per_minute=10, paused=True) as port:
+        expect("hosted: paused health", health(port), {"status": "ok", "busy": False, "paused": True})
+        seen_before = len(api.seen)
+        expect("hosted: paused design", post(port, host="ink.example"), (503, '{"error": "paused"}'))
+        expect("hosted: paused sends nothing", len(api.seen), seen_before)
+
+    # CLI flags: hosted mode refuses --fake and --keep, and never reads keychain.
+    script = Path(__file__).parent / "bridge.py"
+    expect("hosted: rejects --fake", subprocess.run([sys.executable, "-B", str(script), "--hosted", "--fake"], capture_output=True).returncode != 0, True)
+    expect("hosted: rejects --keep", subprocess.run([sys.executable, "-B", str(script), "--hosted", "--keep", str(folder / "k")], env=dict(os.environ, GEMINI_API_KEY=KEY), capture_output=True).returncode != 0, True)
+    expect("hosted: missing key fails without keychain", subprocess.run([sys.executable, "-B", str(script), "--hosted"], env={k: v for k, v in os.environ.items() if k != "GEMINI_API_KEY"}, capture_output=True).returncode != 0, True)
+
+    api.shutdown()
+    api.server_close()
+
+
 def check_key():
     """In a process of its own, without a keychain, so that no real key is ever read here."""
     def start(key):
@@ -250,9 +327,11 @@ def main():
         check_requests()
         check_cli(Path(folder))
         check_api(Path(folder))
+        check_hosted(Path(folder))
         check_key()
     expect("no upstream text in the log", SECRET in log.getvalue(), False)
     expect("no key in the log", KEY in log.getvalue(), False)
+    expect("no caller IP in the log", "203.0.113.42" in log.getvalue() or "198.51.100.7" in log.getvalue(), False)
     expect("tokens and price in the log", "3000 in (1000 cached), 1500 out, 500 thinking, about $0.0181. Today: 1 of 40" in log.getvalue(), True)
 
 

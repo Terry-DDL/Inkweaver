@@ -36,10 +36,10 @@ NO_KEY = """STOP: there is no Gemini API key. Store it in the keychain; the comm
 Elsewhere set the environment variable GEMINI_API_KEY."""
 
 
-def read_key():
+def read_key(allow_keychain=True):
     """The key stays in memory. No message here or later may contain it."""
     key = os.environ.get("GEMINI_API_KEY", "")
-    if not key and os.path.exists("/usr/bin/security"):
+    if not key and allow_keychain and os.path.exists("/usr/bin/security"):
         found = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", "inkweaver-gemini", "-w"], capture_output=True, text=True)
         key = found.stdout if found.returncode == 0 else ""
     key = key.strip()
@@ -63,10 +63,11 @@ def _effective_level(model, level):
 
 
 class Ledger:
-    """Counts the requests and the money of one day in a file outside the repository."""
+    """Counts the requests of one day and the dollars of the whole period in a JSON file."""
 
-    def __init__(self, path, daily):
-        self.path, self.daily = Path(path), daily
+    def __init__(self, path, daily, total_usd_limit=0.0):
+        self.path, self.daily, self.total_usd_limit = Path(path), daily, float(total_usd_limit)
+        self._lock = threading.Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._today()
 
@@ -74,13 +75,21 @@ class Ledger:
         day = datetime.date.today().isoformat()
         try:
             kept = json.loads(self.path.read_text())
-            kept = {"day": str(kept["day"]), "requests": int(kept["requests"]), "usd": float(kept["usd"])}
+            usd = float(kept["usd"])
+            kept = {
+                "day": str(kept["day"]),
+                "requests": int(kept["requests"]),
+                "usd": usd,
+                "total_usd": float(kept.get("total_usd", usd)),
+            }
         except FileNotFoundError:
-            kept = {"day": ""}
+            kept = {"day": "", "total_usd": 0.0}
         except (ValueError, KeyError, TypeError):
             # Guessing zero would switch the brake off.
             raise SystemExit("STOP: %s cannot be read. Look at it, then delete it." % self.path)
-        return kept if kept["day"] == day else {"day": day, "requests": 0, "usd": 0.0}
+        if kept["day"] == day:
+            return kept
+        return {"day": day, "requests": 0, "usd": 0.0, "total_usd": kept["total_usd"]}
 
     def _keep(self, entry):
         new = self.path.with_suffix(".new")
@@ -89,24 +98,30 @@ class Ledger:
 
     def reserve(self):
         """Counts a request before it is sent, so that a crash cannot hide one."""
-        entry = self._today()
-        if entry["requests"] >= self.daily:
-            raise DesignError(429, "daily_limit")
-        entry["requests"] += 1
-        self._keep(entry)
+        with self._lock:
+            entry = self._today()
+            if self.total_usd_limit > 0 and entry["total_usd"] >= self.total_usd_limit:
+                raise DesignError(429, "budget_limit")
+            if entry["requests"] >= self.daily:
+                raise DesignError(429, "daily_limit")
+            entry["requests"] += 1
+            self._keep(entry)
 
     def release(self):
         """Gives back one reserved place when Google surely refused without charging (429 or 503)."""
-        entry = self._today()
-        if entry["requests"] > 0:
-            entry["requests"] -= 1
-            self._keep(entry)
+        with self._lock:
+            entry = self._today()
+            if entry["requests"] > 0:
+                entry["requests"] -= 1
+                self._keep(entry)
 
     def pay(self, usd):
-        entry = self._today()
-        entry["usd"] = round(entry["usd"] + usd, 6)
-        self._keep(entry)
-        return entry
+        with self._lock:
+            entry = self._today()
+            entry["usd"] = round(entry["usd"] + usd, 6)
+            entry["total_usd"] = round(entry["total_usd"] + usd, 6)
+            self._keep(entry)
+            return entry
 
 
 class ApiDesigner:
