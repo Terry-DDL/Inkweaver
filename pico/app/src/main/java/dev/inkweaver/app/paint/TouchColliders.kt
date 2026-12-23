@@ -1,0 +1,66 @@
+package dev.inkweaver.app.paint
+
+import android.util.Log
+import com.pico.spatial.core.ecs.CollisionComponent
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.InteractableComponent
+import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
+import com.pico.spatial.core.ecs.resource.ResourceLoadingException
+import com.pico.spatial.core.ecs.resource.ShapeResource
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.touch.TouchShape
+import dev.inkweaver.app.touch.TouchTarget
+
+/**
+ * Invisible entities that make the touch targets of one world reachable: each carries a simple box, sphere or capsule
+ * [CollisionComponent] and an [InteractableComponent], and no model, so nothing is drawn and nothing of the still picture
+ * is split. They are children of the world's root, so they move with it and are freed with it in [release].
+ *
+ * The tap gesture in the stage finds them by the name prefix [NAME] and reads the target back with [targetOf].
+ */
+internal class TouchColliders private constructor(private val entries: Map<Entity, TouchTarget>) {
+
+    val entities: Set<Entity> get() = entries.keys
+
+    fun targetOf(entity: Entity?): TouchTarget? = entity?.let { entries[it] }
+
+    fun release() {
+        for (e in entries.keys) e.destroy(true)
+    }
+
+    companion object {
+        const val NAME = "touch_"
+
+        /** No friction or bounce: the colliders are only there to be hit, never simulated. */
+        private val material by lazy { runCatching { PhysicsMaterialResource(0f, 0f, 0f) }.getOrNull() }
+
+        /** Mounts a collider for every [targets] under [parent]. A shape that cannot be made is skipped, not fatal. */
+        fun mount(parent: Entity, targets: List<TouchTarget>): TouchColliders {
+            val map = LinkedHashMap<Entity, TouchTarget>()
+            for ((i, t) in targets.withIndex()) {
+                val shape = shapeOf(t) ?: continue
+                val mat = material ?: continue
+                val entity = Entity().apply {
+                    setName(NAME + i)
+                    components[CollisionComponent::class.java] = CollisionComponent(listOf(shape), mat)
+                    components[InteractableComponent::class.java] = InteractableComponent()
+                }
+                PaintedBatchRenderer.setTransform(entity, pos = Vector3(t.x, t.y, t.z))
+                parent.addChild(entity)
+                map[entity] = t
+            }
+            return TouchColliders(map)
+        }
+
+        private fun shapeOf(t: TouchTarget): ShapeResource? = try {
+            when (t.shape) {
+                TouchShape.SPHERE -> ShapeResource.createSphere(t.radius)
+                TouchShape.CAPSULE -> ShapeResource.createCapsule(t.radius, t.height)
+                TouchShape.BOX -> ShapeResource.createBox(Vector3(t.radius, t.height, t.radius))
+            }
+        } catch (e: ResourceLoadingException) {
+            Log.w("InkweaverTouch", "touch collider skipped: ${t.kind}")
+            null
+        }
+    }
+}

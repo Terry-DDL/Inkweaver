@@ -12,8 +12,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
@@ -164,7 +167,15 @@ fun HomeStage(
     }
 
     SpatialView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                // Touch (IW-16A): a tap on an invisible world collider is reported once to the controller, which decides
+                // whether the world stands. Drawing on the paper and the control bar keep their own input.
+                detectSpatialTapGesture(context, TargetEntity.any { it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
+                    worldController.reportTouch(tap.targetEntity, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
+                }
+            },
         initial = { content, _ ->
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             paperEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }

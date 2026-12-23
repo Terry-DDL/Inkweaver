@@ -11,6 +11,7 @@ import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.touch.TouchState
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -34,6 +35,10 @@ class WorldSceneController {
     private val drops = InkDrops(rootEntity, drawOrderGroup, kitOriginOffset)
     private var standing: MountedWorld? = null
     private var next: MountedWorld? = null
+    private val touch = TouchState()
+
+    /** The collider-entity name prefix the stage's tap gesture targets (IW-16A). */
+    val touchColliderPrefix: String get() = TouchColliders.NAME
 
     val isSharedReady: Boolean get() = environment.isReady
     val waterRingOverlayTris: Int get() = environment.waterRingOverlayTris
@@ -202,8 +207,26 @@ class WorldSceneController {
         environment.nearGround.advance(timeSec)
         if (lastWorldOpacity <= 0.01f) return
         drops.advance(timeSec, painting)
-        standing?.animate(timeSec)
+        val standsStill = worldStands()
+        touch.setStanding(standsStill)
+        if (standsStill) touch.settle(timeSec)
+        standing?.animate(timeSec, touch.active.takeIf { standsStill })
         if (lastHandover > 0f) next?.animate(timeSec)
+    }
+
+    /** True only while one world stands whole and still: full bloom and opacity, no handover and no next world. */
+    private fun worldStands(): Boolean =
+        standing != null && next == null && lastHandover == 0f && lastBloomProgress >= 0.995f && lastWorldOpacity >= 0.995f
+
+    /**
+     * Reports a tap on [entity] (IW-16A). The place is the touched target's own centre, which is enough for every reaction
+     * and avoids fragile coordinate maths. Taken only while the world stands and no reaction still runs. Returns the touched
+     * kind's name for the log, or null when nothing of the standing world was touched.
+     */
+    fun reportTouch(entity: Entity?, timeSec: Float): String? {
+        if (!worldStands()) return null
+        val target = standing?.touchTargetOf(entity) ?: return null
+        return touch.report(target, target.x, target.y, target.z, timeSec)?.target?.kind?.name
     }
 
     fun setOrbitView(orbitDeg: Float, lookAway: Boolean) {

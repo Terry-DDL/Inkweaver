@@ -11,9 +11,15 @@ import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
+import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.touch.TouchEvent
+import dev.inkweaver.app.touch.TouchKind
+import dev.inkweaver.app.touch.TouchReaction
+import dev.inkweaver.app.touch.TouchTarget
+import kotlin.math.PI
 import kotlin.math.sin
 
 /**
@@ -51,9 +57,18 @@ internal class MountedWorld(
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
 
-    /** Where the sculpture is: pushed back while it dissolves, and a little up or down while it floats. */
+    /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
+    private val touchTargets: List<TouchTarget> = prepared.touchTargets
+    private var touchColliders: TouchColliders? = null
+    /** The prepared movers, kept so a SCHOOL target's source index can be matched to a mounted mover by its base poses. */
+    private var preparedMovers: List<PreparedMoverModels> = emptyList()
+    /** The resting yaw of the subject, kept so the creature can turn back to it. The sculpture faces forward. */
+    private val subjectRestYaw = 0f
+
+    /** Where the sculpture is: pushed back while it dissolves, a little up or down while it floats, and turned on a touch. */
     private var behind = 0f
     private var lift = 0f
+    private var subjectTurn = 0f
     private var sculptureScale = Vector3(1f, 1f, FLAT)
 
     val root: Entity get() = group.rootEntity
@@ -80,11 +95,16 @@ internal class MountedWorld(
         for ((idx, mv) in prepared.movers.withIndex()) {
             mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
         }
+        preparedMovers = prepared.movers
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
         prepared.sea?.let { seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, it.light, environment.resolveSampler(PaintTexture.GRAIN)!!) }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
+        if (touchTargets.isNotEmpty()) queue += UploadTask("touch_colliders") { touchColliders = TouchColliders.mount(group.rootEntity, touchTargets) }
     }
+
+    /** The touch target of a tapped collider entity, or null if the tap missed this world's colliders. */
+    fun touchTargetOf(entity: Entity?): TouchTarget? = touchColliders?.targetOf(entity)
 
     private fun enqueueReflection(queue: ArrayDeque<UploadTask>, inkData: PreparedMeshData, colorData: PreparedMeshData) {
         var inkMesh: MeshResource? = null
@@ -122,10 +142,12 @@ internal class MountedWorld(
     /** [FLAT] is the drawing on its plane, 1 the full body. */
     fun swell(scaleZ: Float) = placeSculpture(Vector3(1f, 1f, scaleZ.coerceIn(FLAT, 1f)), behind = 0f)
 
+    /** The one place that sets where the subject is: its swell scale, its float lift, its handover push-back and its touch turn. */
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, lift, -behind), scale = scale)
+        val yawDeg = (subjectRestYaw + subjectTurn) * 180f / PI.toFloat()
+        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, lift, -behind), eulerDeg = EulerAngles(0f, yawDeg, 0f), scale = scale)
     }
 
     /** Ink at [p] = 0, all colours at 1. */
@@ -215,17 +237,50 @@ internal class MountedWorld(
         for (b in group.instancedBatches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.totalTriangles)
     }
 
-    fun animate(timeSec: Float) {
+    fun animate(timeSec: Float, touch: TouchEvent? = null) {
         seaLight?.animate(timeSec)
         for (c in currents.values) c.animate(timeSec)
-        if (floats) {
-            lift = FLOAT * sin(timeSec * FLOAT_PACE)
-            placeSculpture()
+
+        // The creature turns toward the person when it is touched; its turn, the float, the swell and the handover push-back
+        // all pass through placeSculpture, so there is one place that sets where the subject is.
+        val creatureTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE }
+        subjectTurn = if (creatureTouch != null) {
+            TouchReaction.creatureTurn(subjectRestYaw, TouchReaction.yawToPerson(creatureTouch.x, creatureTouch.z), timeSec - creatureTouch.atSec)
+        } else 0f
+        if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
+        if (floats || creatureTouch != null || subjectTurn != 0f) placeSculpture()
+
+        val schoolTouch = touch?.takeIf { it.target.kind == TouchKind.SCHOOL }
+        val touchedMover = schoolTouch?.let { mountedMoverFor(it.target.source) }
+        for (mover in group.movers) {
+            val scatter = if (mover === touchedMover) schoolScatter(mover, schoolTouch!!, timeSec) else null
+            for ((idx, base) in mover.basePoses.withIndex()) {
+                var pose = MoverAnimator.computePose(mover.kind, base, idx, timeSec, mover.turns?.get(idx) ?: 0f)
+                scatter?.get(idx)?.let { pose = pose.copy(x = pose.x + it[0], y = pose.y + it[1], z = pose.z + it[2]) }
+                mover.instanced.instances.update(idx.toString(), pose.copy(scale = pose.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
+            }
         }
-        for (mover in group.movers) for ((idx, base) in mover.basePoses.withIndex()) {
-            val pose = MoverAnimator.computePose(mover.kind, base, idx, timeSec, mover.turns?.get(idx) ?: 0f)
-            mover.instanced.instances.update(idx.toString(), pose.copy(scale = pose.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
+    }
+
+    /**
+     * The mounted mover for a SCHOOL target's source index. Movers mount out of order, so match on the first base pose,
+     * which comes straight from the same `items` the target was built from.
+     */
+    private fun mountedMoverFor(source: Int): MountedMover? {
+        val items = preparedMovers.getOrNull(source)?.items ?: return null
+        val first = items.firstOrNull() ?: return null
+        return group.movers.firstOrNull { m ->
+            m.kind == preparedMovers[source].kind && m.basePoses.size == items.size &&
+                m.basePoses.firstOrNull()?.let { it.x == first.x && it.z == first.z } == true
         }
+    }
+
+    /** The world-space offset for each fish of a touched school, or null when the burst has ended. Rejoins the path. */
+    private fun schoolScatter(mover: MountedMover, touch: TouchEvent, timeSec: Float): Array<FloatArray>? {
+        val since = timeSec - touch.atSec
+        if (TouchReaction.schoolDart(since) == 0f) return null
+        val cx = mover.basePoses.map { it.x }.average().toFloat(); val cz = mover.basePoses.map { it.z }.average().toFloat()
+        return Array(mover.basePoses.size) { i -> TouchReaction.schoolOffset(i, mover.basePoses[i].x, mover.basePoses[i].z, cx, cz, since) }
     }
 
     fun release() {
@@ -234,6 +289,9 @@ internal class MountedWorld(
         reflection = null
         currents.clear()
         lines.clear()
+        touchColliders?.release()
+        touchColliders = null
+        preparedMovers = emptyList()
         group.release()
         seaLight?.release()
         seaLight = null
