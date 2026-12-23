@@ -8,6 +8,7 @@ import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.InkStroke
+import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Setting
@@ -27,6 +28,8 @@ class WorldSceneController {
     }
 
     private val kitOriginOffset = Vector3(0f, 0f, -7f)
+    /** Pure-Kotlin copy of [kitOriginOffset] so [dev.inkweaver.app.sound.WorldSound] shares the single origin. */
+    val originOffset: Vec3 = Vec3(kitOriginOffset.x, kitOriginOffset.y, kitOriginOffset.z)
     private val drawOrderGroup = DrawOrderGroup.create()
     private val environment = SharedEnvironment(rootEntity, drawOrderGroup, kitOriginOffset)
 

@@ -66,6 +66,7 @@ internal fun FloatingFreeInkSheet(
     brushes: InkPaperBrushes,
     onCanvasBounds: (CanvasPanelBounds) -> Unit,
     onEnter: () -> Unit,
+    onStrokeStart: () -> Unit = {},
 ) {
     val mode = inkState.mode
     val hasStrokes = canEnterWorld(inkState.strokes)
@@ -103,6 +104,7 @@ internal fun FloatingFreeInkSheet(
             FreeInkCanvas(
                 inkState = inkState,
                 sumiBrush = brushes.sumiBrush,
+                onStrokeStart = onStrokeStart,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -215,14 +217,20 @@ private fun SheetFooter(inkState: FreeInkState, hasStrokes: Boolean, onEnter: ()
 private fun FreeInkCanvas(
     inkState: FreeInkState,
     sumiBrush: ShaderBrush,
+    onStrokeStart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var latestMetrics by remember { mutableStateOf(FreeInkCanvasMetrics(960f, 480f)) }
     val currentMetrics by rememberUpdatedState(latestMetrics)
+    val currentOnStrokeStart by rememberUpdatedState(onStrokeStart)
 
     Canvas(
         modifier = modifier.pointerInput(inkState) {
-            handleFreeInkPointerInput(inkState = inkState, metricsProvider = { currentMetrics })
+            handleFreeInkPointerInput(
+                inkState = inkState,
+                metricsProvider = { currentMetrics },
+                onStrokeStart = { currentOnStrokeStart() },
+            )
         },
     ) {
         val metrics = FreeInkCanvasMetrics(size.width, size.height)
@@ -251,6 +259,7 @@ private fun FreeInkCanvas(
 private suspend fun PointerInputScope.handleFreeInkPointerInput(
     inkState: FreeInkState,
     metricsProvider: () -> FreeInkCanvasMetrics,
+    onStrokeStart: () -> Unit,
 ) {
     val editHitRadiusPx = 56.dp.toPx()
     awaitEachGesture {
@@ -260,6 +269,7 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
         if (inkState.mode == InkToolMode.DRAW) {
             down.consume()
             if (!inkState.beginStroke(downPaper)) return@awaitEachGesture
+            onStrokeStart()
             var cancelled = false
             try {
                 while (true) {

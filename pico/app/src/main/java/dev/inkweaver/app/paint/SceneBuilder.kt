@@ -13,6 +13,7 @@ import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.sound.SoundPlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -40,6 +41,8 @@ class PreparedKitScene(
     val sea: PreparedSea?,
     /** The answer that this world shows, or null for the person's own drawing. */
     val design: FormDesign?,
+    /** What is heard in this world, computed in the background alongside the geometry. */
+    val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
 ) {
@@ -164,6 +167,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
             sea = sea,
             design = source as? FormDesign,
+            soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
         )
