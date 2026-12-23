@@ -248,8 +248,10 @@ fun DebugWorldStage() {
         },
         update = { _, _ ->
             if (mounted) {
-                // No HMD in the debug stage: stand the person in front (world z = +7) so a touched creature turns to face it.
-                controller.animate(moverTime, head = floatArrayOf(0f, 1.6f, 7f))
+                // No HMD here: stand the person at the home place in stage metres (0, 1.6, 0) and convert it the same way
+                // the real stage does, so a touched creature turns to face the camera (IW-16A).
+                val head = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))?.let { floatArrayOf(it.x, it.y, it.z) }
+                controller.animate(moverTime, head = head)
             }
         },
     )

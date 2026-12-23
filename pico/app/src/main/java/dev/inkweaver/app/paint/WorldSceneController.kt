@@ -49,8 +49,12 @@ class WorldSceneController {
     /** Sets the one listener for reported touches (IW-16A). IW-16B and the sound attach here. */
     fun onTouch(listener: (TouchEvent) -> Unit) { touchListener = listener }
 
-    /** Converts a point in stage metres into the world root's own metres (origin at the sculpture), for touch (IW-16A). */
-    fun stageToWorldLocal(sx: Float, sy: Float, sz: Float): Vector3 = rootEntity.convertPositionFrom(Vector3(sx, sy, sz), null)
+    /**
+     * Converts a point in stage metres into the standing world's own metres (origin at the sculpture), for touch (IW-16A).
+     * The sculpture sits at the origin of the mounted world's root, which is offset from [rootEntity] by [kitOriginOffset];
+     * both the head and the touched place go through here, so they share one frame. Null when no world stands.
+     */
+    fun stageToSubjectLocal(point: Vector3): Vector3? = standing?.root?.convertPositionFrom(point, null)
 
     /**
      * Debug only: reports a touch on the standing world's first target of [kindName] (the enum name), at its own place,

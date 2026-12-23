@@ -1,8 +1,6 @@
 package dev.inkweaver.app.touch
 
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -67,32 +65,21 @@ class TouchTest {
     }
 
     @Test
-    fun aCreatureWithItsHeadAtMinusXFacesThePersonWhicheverWayTheyStand() {
-        // Head points to -x. Person straight ahead (z = +7): it must turn its -x front to face +z.
-        checkFaces(frontX = -1f, headX = 0f, headZ = 7f)
-        // Person to the right (x = +7): front must end pointing to +x.
-        checkFaces(frontX = -1f, headX = 7f, headZ = 0f)
-        // Head at +x, same two people.
-        checkFaces(frontX = 1f, headX = 0f, headZ = 7f)
-        checkFaces(frontX = 1f, headX = 7f, headZ = 0f)
-    }
-
-    private fun checkFaces(frontX: Float, headX: Float, headZ: Float) {
-        assertEquals("starts at rest", 0f, TouchReaction.creatureTurn(frontX, headX, headZ, 0f), 0f)
-        val hold = TouchNumbers.CREATURE_TURN + TouchNumbers.CREATURE_HOLD / 2
-        val turn = TouchReaction.creatureTurn(frontX, headX, headZ, hold)
-        // After the turn, the front direction (frontAngle + turn) points at the person.
-        val frontAngle = atan2(0f, frontX)
-        val faced = frontAngle + turn
-        val want = atan2(headZ, headX)
-        assertEquals("faces the person", 0f, wrap(want - faced), 1e-3f)
-        val total = TouchReaction.totalSeconds(TouchKind.CREATURE)
-        assertEquals("back to rest", 0f, TouchReaction.creatureTurn(frontX, headX, headZ, total), 1e-4f)
-    }
-
-    private fun wrap(a: Float): Float {
-        val twoPi = (2.0 * PI).toFloat(); var x = a % twoPi
-        if (x > PI) x -= twoPi; if (x < -PI) x += twoPi; return x
+    fun theCreatureFrontEndsPointingAtThePerson() {
+        val people = listOf(0f to 7f, 7f to 0f, -7f to 0f, 5f to 5f, -5f to 5f, 0f to -7f)
+        for (frontX in listOf(-1f, 1f)) for ((px, pz) in people) {
+            val hold = TouchNumbers.CREATURE_TURN + TouchNumbers.CREATURE_HOLD / 2
+            val yaw = TouchReaction.creatureTurn(frontX, px, pz, hold)
+            // Rotate the local front (frontX, 0) by the yaw with exactly Placer.place's formula.
+            val c = cos(yaw); val s = sin(yaw)
+            val wx = frontX * c + 0f * s
+            val wz = 0f * c - frontX * s
+            // The world front must point at the person: unit dot product above 0.999.
+            val dot = (wx * px + wz * pz) / (hypot(wx, wz) * hypot(px, pz))
+            assertTrue("frontX=$frontX person=($px,$pz) dot=$dot", dot > 0.999f)
+            assertEquals("starts at rest", 0f, TouchReaction.creatureTurn(frontX, px, pz, 0f), 0f)
+            assertEquals("back to rest", 0f, TouchReaction.creatureTurn(frontX, px, pz, TouchReaction.totalSeconds(TouchKind.CREATURE)), 1e-4f)
+        }
     }
 
     @Test

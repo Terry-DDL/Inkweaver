@@ -253,11 +253,15 @@ internal class MountedWorld(
         // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
         // push-back all pass through placeSculpture, so there is one place that sets where the subject is.
         val creatureTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE }
-        subjectTurn = if (creatureTouch != null && head != null) {
+        val target = if (creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
+        // Ease toward the target turn instead of snapping, so a Return in the middle of a turn does not jerk the subject
+        // back while it is still visible.
+        subjectTurn += (target - subjectTurn) * TURN_EASE
+        if (kotlin.math.abs(subjectTurn) < 1e-4f) subjectTurn = 0f
         if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
-        if (floats || subjectTurn != 0f) placeSculpture()
+        if (floats || subjectTurn != 0f || target != 0f) placeSculpture()
 
         animateSchools(timeSec, touch?.takeIf { it.target.kind == TouchKind.SCHOOL })
         animateTouchBubbles(timeSec, touch?.takeIf { it.target.kind == TouchKind.SEABED })
@@ -304,16 +308,19 @@ internal class MountedWorld(
         touchColliders?.follow(target, sx / n, sy / n, sz / n)
     }
 
-    /** The darted direction of each member, computed once at the touch and kept while the burst lasts. */
+    /**
+     * The darted direction of each member, from the places the fish are at the moment of the touch (the school has swum
+     * around the subject since it was built). Computed once and kept while the burst lasts.
+     */
     private fun dartDirsFor(touch: TouchEvent): Array<FloatArray> {
         cachedDart?.let { if (it.first === touch) return it.second }
         val mover = moverOf(touch.target)
         val members = touch.target.members
         val dirs: Array<FloatArray> = if (mover == null) Array(members.size) { floatArrayOf(0f, 0f) } else {
-            var cx = 0f; var cz = 0f
-            for (i in members) { cx += mover.basePoses[i].x; cz += mover.basePoses[i].z }
-            val n = members.size.coerceAtLeast(1); cx /= n; cz /= n
-            Array(members.size) { k -> val i = members[k]; TouchReaction.dartDirection(i, mover.basePoses[i].x, mover.basePoses[i].z, cx, cz) }
+            // Live places at the touch: each fish's pose at touch.atSec, not its resting place.
+            val at = members.map { i -> MoverAnimator.computePose(mover.kind, mover.basePoses[i], i, touch.atSec, mover.turns?.get(i) ?: 0f) }
+            val cx = at.map { it.x }.average().toFloat(); val cz = at.map { it.z }.average().toFloat()
+            Array(members.size) { k -> TouchReaction.dartDirection(members[k], at[k].x, at[k].z, cx, cz) }
         }
         cachedDart = touch to dirs
         return dirs
@@ -357,5 +364,8 @@ internal class MountedWorld(
         /** A floating subject rises and sinks by this many metres, once in about 14 seconds. */
         private const val FLOAT = 0.04f
         private const val FLOAT_PACE = 0.45f
+
+        /** How fast the subject's yaw follows its touch target per frame, so a cut-short turn eases rather than snaps. */
+        private const val TURN_EASE = 0.25f
     }
 }
