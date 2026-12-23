@@ -118,7 +118,7 @@ internal fun PaintedBatch.at(p: WorldItem): PaintedBatch {
 internal val PaintedWorld.rich get() = patches != null || setting == Setting.UNDERWATER
 
 /** The triangle limit that applies to a world. */
-internal val PaintedWorld.limit get() = if (rich || ground == Ground.WATER) 185_000 else 120_000
+internal val PaintedWorld.limit get() = PaintLimits().let { if (rich) it.land + it.fields else if (ground == Ground.WATER) it.water else it.triangles }
 
 /** Everything that every world must keep, on any ground and in any mood. */
 internal fun checkWorld(label: String, w: PaintedWorld, limit: Int = w.limit) {
