@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Local design service for Inkweaver. See docs/ai-designer.md.
+"""Design service for Inkweaver. See docs/ai-designer.md and docs/hosting.md.
 
-python3 tools/ai-bridge/bridge.py          uses your own signed-in Antigravity CLI
-python3 tools/ai-bridge/bridge.py --api    asks the Gemini API with your key; every answer costs money
-python3 tools/ai-bridge/bridge.py --fake   answers with a fixture and uses no quota
+python3 tools/ai-bridge/bridge.py          local: uses your signed-in Antigravity CLI
+python3 tools/ai-bridge/bridge.py --api    local: asks the Gemini API with your keychain key
+python3 tools/ai-bridge/bridge.py --fake   local: answers with a fixture and uses no quota
+python3 tools/ai-bridge/bridge.py --hosted hosted: listens on PORT, env-only key and limits
 """
 import argparse
+import datetime
+import hashlib
 import json
+import os
 import select
 import socket
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,23 +24,140 @@ from designer import Cancelled, CliDesigner, DesignError, FakeDesigner
 
 MAX_PICTURE = 512 * 1024
 PNG = b"\x89PNG\r\n\x1a\n"
-FIXTURE = Path(__file__).resolve().parents[2] / "pico/app/src/test/resources/form/design-carp.json"
+DEFAULT_HOSTED_CONCURRENT = 4
+DEFAULT_HOSTED_PER_MINUTE = 4
+DEFAULT_HOSTED_PER_DAY_CALLER = 12
+DEFAULT_HOSTED_TOTAL_USD = 10.0
+DEFAULT_MAX_CALLER_ENTRIES = 10_000
+
+
+def default_fixture():
+    """Resolved lazily so container deployments without repo paths never fail on import."""
+    return Path(__file__).resolve().parents[2] / "pico/app/src/test/resources/form/design-carp.json"
+
+
+def _env_bool(name, default=False):
+    val = os.environ.get(name)
+    if val is None:
+        return default
+    return val.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_int(name, default):
+    val = os.environ.get(name)
+    return int(val) if val is not None and val.strip() != "" else default
+
+
+def _env_float(name, default):
+    val = os.environ.get(name)
+    return float(val) if val is not None and val.strip() != "" else default
+
+
+class RateLimiter:
+    """In-memory per-caller minute and daily limits. Stores only salted SHA-256 hashes, capped and pruned."""
+
+    def __init__(self, limit_per_minute, limit_per_day=0, max_entries=DEFAULT_MAX_CALLER_ENTRIES, window_sec=60.0):
+        self.per_minute = int(limit_per_minute)
+        self.per_day = int(limit_per_day)
+        self.max_entries = max(1, int(max_entries))
+        self.window = float(window_sec)
+        self._salt = os.urandom(16)
+        self._lock = threading.Lock()
+        self._minute_hits = {}
+        self._day = datetime.date.today().isoformat()
+        self._day_hits = {}
+
+    def allow(self, caller):
+        """Returns None when allowed, or the error code ('rate_limit' or 'caller_daily_limit') when refused."""
+        if self.per_minute <= 0 and self.per_day <= 0:
+            return None
+        key = hashlib.sha256(self._salt + caller.encode("utf-8", errors="ignore")).digest()
+        now = time.monotonic()
+        cutoff = now - self.window
+        today = datetime.date.today().isoformat()
+        with self._lock:
+            if today != self._day:
+                self._day = today
+                self._day_hits.clear()
+
+            if self.per_minute > 0:
+                stale = [k for k, q in self._minute_hits.items() if not q or q[-1] < cutoff]
+                for k in stale:
+                    del self._minute_hits[k]
+                q = self._minute_hits.get(key)
+                if q is None and len(self._minute_hits) >= self.max_entries:
+                    return "rate_limit"
+                if q is not None:
+                    while q and q[0] < cutoff:
+                        q.popleft()
+                    if len(q) >= self.per_minute:
+                        return "rate_limit"
+
+            if self.per_day > 0:
+                used = self._day_hits.get(key, 0)
+                if used == 0 and len(self._day_hits) >= self.max_entries:
+                    return "caller_daily_limit"
+                if used >= self.per_day:
+                    return "caller_daily_limit"
+
+            if self.per_minute > 0:
+                self._minute_hits.setdefault(key, deque()).append(now)
+            if self.per_day > 0:
+                self._day_hits[key] = self._day_hits.get(key, 0) + 1
+            return None
 
 
 class Bridge(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port, designer, keep=None):
-        super().__init__(("127.0.0.1", port), Handler)
-        self.designer, self.keep = designer, keep
-        self.slot = threading.Lock()
+    def __init__(
+        self,
+        port,
+        designer,
+        keep=None,
+        host="127.0.0.1",
+        hosted=False,
+        max_concurrent=1,
+        per_minute=0,
+        per_day_caller=0,
+        max_caller_entries=DEFAULT_MAX_CALLER_ENTRIES,
+        client_ip_header="",
+        paused=False,
+    ):
+        super().__init__((host, port), Handler)
+        self.designer = designer
+        self.keep = keep
+        self.hosted = hosted
+        self.paused = paused
+        self.client_ip_header = client_ip_header.strip()
+        self.max_concurrent = max(1, int(max_concurrent))
+        self.slots = threading.BoundedSemaphore(self.max_concurrent)
+        self.rate = RateLimiter(per_minute, per_day_caller, max_caller_entries)
+        self._count_lock = threading.Lock()
+        self._in_flight = 0
+
+    def is_busy(self):
+        with self._count_lock:
+            return self._in_flight >= self.max_concurrent
+
+    def acquire_slot(self):
+        if not self.slots.acquire(blocking=False):
+            return False
+        with self._count_lock:
+            self._in_flight += 1
+        return True
+
+    def release_slot(self):
+        with self._count_lock:
+            self._in_flight = max(0, self._in_flight - 1)
+        self.slots.release()
 
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 10  # Seconds a client may stall while it sends.
 
     def log_message(self, *args):
-        pass  # The default log prints request lines from outside.
+        pass  # Never log request lines, headers, or caller addresses.
 
     def reply(self, status, body):
         data = body.encode("utf-8") if isinstance(body, str) else json.dumps(body).encode()
@@ -47,15 +169,30 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
         self.close_connection = True
 
-    def local(self):
-        """A web page that points its own name at this computer still sends that name."""
+    def allowed_host(self):
+        """In local mode, reject other host names so a web page cannot spend quota."""
+        if self.server.hosted:
+            return True
         return self.headers.get("Host", "").rsplit(":", 1)[0] in ("127.0.0.1", "localhost")
 
+    def caller_address(self):
+        """Trusts only the configured host proxy header; otherwise uses the TCP peer address."""
+        hdr = self.server.client_ip_header
+        if self.server.hosted and hdr:
+            raw = self.headers.get(hdr, "").strip()
+            if raw:
+                # For comma-separated proxy chains, the rightmost value is appended by the host proxy.
+                return raw.rsplit(",", 1)[-1].strip()
+        return self.client_address[0]
+
     def do_GET(self):
-        if not self.local():
+        if not self.allowed_host():
             self.reply(403, {"error": "forbidden"})
         elif self.path == "/health":
-            self.reply(200, {"status": "ok", "busy": self.server.slot.locked()})
+            body = {"status": "ok", "busy": self.server.is_busy()}
+            if self.server.paused:
+                body["paused"] = True
+            self.reply(200, body)
         else:
             self.reply(404, {"error": "not_found"})
 
@@ -77,10 +214,12 @@ class Handler(BaseHTTPRequestHandler):
             pass  # The app hung up while the answer was on its way.
 
     def answer(self):
-        if not self.local():
+        if not self.allowed_host():
             raise DesignError(403, "forbidden")
         if self.path != "/design":
             raise DesignError(404, "not_found")
+        if self.server.paused:
+            raise DesignError(503, "paused")
         # A page in a browser cannot send this type here without asking first, so it cannot spend quota.
         if self.headers.get("Content-Type") != "image/png":
             raise DesignError(415, "not_a_png")
@@ -92,12 +231,15 @@ class Handler(BaseHTTPRequestHandler):
         png = self.rfile.read(int(length))
         if len(png) != int(length) or not png.startswith(PNG):
             raise DesignError(400, "not_a_png")
-        if not self.server.slot.acquire(blocking=False):
+        refusal = self.server.rate.allow(self.caller_address())
+        if refusal:
+            raise DesignError(429, refusal)
+        if not self.server.acquire_slot():
             raise DesignError(503, "busy")
         try:
             text, usage = self.server.designer.design(png, self.gone)
         finally:
-            self.server.slot.release()
+            self.server.release_slot()
         if self.server.keep:
             name = time.strftime("%Y%m%d-%H%M%S")
             (self.server.keep / (name + ".png")).write_bytes(png)
@@ -119,26 +261,58 @@ def main():
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--model", default="gemini-helium-medium", help="model of the Antigravity CLI")
     p.add_argument("--limit", type=float, default=55, help="seconds before a run is stopped")
-    p.add_argument("--keep", type=Path, help="debug: keep every drawing and answer in this folder")
+    p.add_argument("--keep", type=Path, help="debug: keep every drawing and answer in this folder (local only)")
     way = p.add_mutually_exclusive_group()
-    way.add_argument("--api", action="store_true", help="ask the Gemini API")
-    way.add_argument("--fake", action="store_true", help="answer with a fixture")
-    p.add_argument("--thinking", choices=("minimal", "low", "medium", "high"), default="low", help="thinking level of --api")
-    p.add_argument("--daily", type=int, default=40, help="most requests of --api in one day")
-    p.add_argument("--ledger", type=Path, default=Path.home() / ".inkweaver/gemini-usage.json", help="where --api counts them")
-    p.add_argument("--fixture", default=FIXTURE, help="the answer of --fake")
+    way.add_argument("--api", action="store_true", help="local: ask the Gemini API")
+    way.add_argument("--fake", action="store_true", help="local: answer with a fixture")
+    way.add_argument("--hosted", action="store_true", help="hosted: env-only key and public safety limits")
+    p.add_argument("--thinking", choices=("minimal", "low", "medium", "high"), default="low", help="thinking level of --api/--hosted")
+    p.add_argument("--daily", type=int, default=40, help="most requests in one day")
+    p.add_argument("--ledger", type=Path, default=Path.home() / ".inkweaver/gemini-usage.json", help="where usage counts are stored")
+    p.add_argument("--fixture", default=None, help="the answer of --fake")
     p.add_argument("--delay", type=float, default=3, help="seconds before --fake answers")
     a = p.parse_args()
-    if a.keep:
-        a.keep.mkdir(parents=True, exist_ok=True)
-    if a.fake:
-        designer, name = FakeDesigner(a.fixture, a.delay), "fake"
-    elif a.api:
-        designer, name = ApiDesigner(read_key(), a.thinking, a.limit, Ledger(a.ledger, a.daily)), "%s, thinking %s" % (", ".join(m for m, *_ in MODELS), a.thinking)
+
+    if a.hosted:
+        if a.keep:
+            raise SystemExit("STOP: --keep is disabled in --hosted mode.")
+        port = _env_int("PORT", a.port)
+        thinking = os.environ.get("THINKING_LEVEL", a.thinking).strip()
+        if thinking not in ("minimal", "low", "medium", "high"):
+            raise SystemExit("STOP: invalid THINKING_LEVEL.")
+        limit = _env_float("REQUEST_LIMIT", a.limit)
+        daily = _env_int("DAILY_LIMIT", a.daily)
+        total_usd = _env_float("TOTAL_USD_LIMIT", DEFAULT_HOSTED_TOTAL_USD)
+        ledger_path = Path(os.environ.get("LEDGER_PATH", str(a.ledger)))
+        max_concurrent = _env_int("MAX_CONCURRENT", DEFAULT_HOSTED_CONCURRENT)
+        per_minute = _env_int("MAX_PER_MINUTE", DEFAULT_HOSTED_PER_MINUTE)
+        per_day_caller = _env_int("MAX_PER_DAY_PER_CALLER", DEFAULT_HOSTED_PER_DAY_CALLER)
+        max_caller_entries = _env_int("MAX_CALLER_ENTRIES", DEFAULT_MAX_CALLER_ENTRIES)
+        client_ip_header = os.environ.get("CLIENT_IP_HEADER", "").strip()
+        paused = _env_bool("SERVICE_PAUSED", False)
+        designer = ApiDesigner(read_key(allow_keychain=False), thinking, limit, Ledger(ledger_path, daily, total_usd))
+        host = "0.0.0.0"
+        name = "hosted: %s, thinking %s, max=%d, rpm=%d, cpd=%d, daily=%d, cap=$%.2f" % (
+            ", ".join(m for m, *_ in MODELS), thinking, max_concurrent, per_minute, per_day_caller, daily, total_usd,
+        )
+        server = Bridge(port, designer, keep=None, host=host, hosted=True,
+                        max_concurrent=max_concurrent, per_minute=per_minute,
+                        per_day_caller=per_day_caller, max_caller_entries=max_caller_entries,
+                        client_ip_header=client_ip_header, paused=paused)
     else:
-        designer, name = CliDesigner(a.model, a.limit), a.model
-    server = Bridge(a.port, designer, a.keep)
-    print("Inkweaver design bridge on http://127.0.0.1:%d (%s)" % (server.server_port, name), flush=True)
+        if a.keep:
+            a.keep.mkdir(parents=True, exist_ok=True)
+        if a.fake:
+            designer, name = FakeDesigner(a.fixture or default_fixture(), a.delay), "fake"
+        elif a.api:
+            designer = ApiDesigner(read_key(allow_keychain=True), a.thinking, a.limit, Ledger(a.ledger, a.daily))
+            name = "%s, thinking %s" % (", ".join(m for m, *_ in MODELS), a.thinking)
+        else:
+            designer, name = CliDesigner(a.model, a.limit), a.model
+        server = Bridge(a.port, designer, keep=a.keep)
+        host = "127.0.0.1"
+
+    print("Inkweaver design bridge on http://%s:%d (%s)" % (host, server.server_port, name), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
