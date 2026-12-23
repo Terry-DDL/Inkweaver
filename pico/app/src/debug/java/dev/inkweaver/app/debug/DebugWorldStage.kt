@@ -184,8 +184,8 @@ fun DebugWorldStage() {
                         val allTasks = ArrayList<Pair<String, Long>>()
                         val upStart = SystemClock.elapsedRealtime()
                         if (prep != null) {
-                            val skySz = prep.skyTextures?.let { "pre" } ?: prep.skyBitmaps?.let { "${it.color.width}x${it.color.height}" } ?: "cached"
-                            val gndSz = prep.groundTextures?.let { "pre" } ?: prep.groundBitmaps?.let { "${it.color.width}x${it.color.height}" } ?: "cached"
+                            val skySz = if (prep.skyBitmaps == null && prep.skyTexturesPresent()) "pre" else prep.skyBitmaps?.let { "${it.color.width}x${it.color.height}" } ?: "cached"
+                            val gndSz = if (prep.groundBitmaps == null && prep.groundTexturesPresent()) "pre" else prep.groundBitmaps?.let { "${it.color.width}x${it.color.height}" } ?: "cached"
                             val skinSz = prep.skinBitmap?.let { "${it.width}x${it.height}" } ?: "pre/none"
                             val nearReady = prep.nearGround.isReady
                             val q = controller.beginMountScene(prep)
