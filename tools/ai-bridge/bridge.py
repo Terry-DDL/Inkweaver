@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from api_designer import MODEL, ApiDesigner, Ledger, read_key
+from api_designer import MODELS, ApiDesigner, Ledger, read_key
 from designer import Cancelled, CliDesigner, DesignError, FakeDesigner
 
 MAX_PICTURE = 512 * 1024
@@ -134,7 +134,7 @@ def main():
     if a.fake:
         designer, name = FakeDesigner(a.fixture, a.delay), "fake"
     elif a.api:
-        designer, name = ApiDesigner(read_key(), a.thinking, a.limit, Ledger(a.ledger, a.daily)), "%s, thinking %s" % (MODEL, a.thinking)
+        designer, name = ApiDesigner(read_key(), a.thinking, a.limit, Ledger(a.ledger, a.daily)), "%s, thinking %s" % (", ".join(m for m, *_ in MODELS), a.thinking)
     else:
         designer, name = CliDesigner(a.model, a.limit), a.model
     server = Bridge(a.port, designer, a.keep)
