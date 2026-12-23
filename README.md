@@ -8,20 +8,20 @@ Inkweaver is a spatial painting app for PICO headsets, built in native Kotlin wi
 
 - Draw on paper with a brush, then press Enter.
 - The strokes are read into a form engine, which inflates them into a solid shape, and a painter dresses the scene in colour over about two seconds while the ink spreads outward.
-- Four worlds stand complete around you: a flowering meadow, a snow field, a lake, and a Silk Road desert with far dunes, tamarisk, a camel caravan and a beacon tower. Each has its own near ground, scattered plants, animals and structures, a sky and a mood.
+- Four land worlds and an underwater world stand complete around you: a flowering meadow, a snow field, a lake, a Silk Road desert with far dunes, tamarisk, a camel caravan and a beacon tower, and a sunlit seabed with kelp, coral, sea grass, bubbles and schooling fish. Each has its own near ground, scattered plants, animals and structures, a sky and a mood.
+- When you enter, your drawing can also be sent to a local AI design service (`tools/ai-bridge`) that reads what you meant and returns a richer design; the app swaps worlds smoothly while in ink, and keeps your own drawing if the service is offline.
+- Spatial sound accompanies each world: an ambient bed, positioned point sounds, brush strokes and Enter/bloom/Return cues.
 - Press Return to go back to the paper with your strokes intact. Reset clears the paper.
 
 A debug build also carries a separate stage for viewing worlds directly; it is not part of the shipping app.
 
 ### Not finished yet
 
-These parts exist as code or assets but are not yet wired into the main flow:
+- **Interaction** (touching animals, playing a painted guqin): in work, not yet in `main`.
+- **Hosted AI service.** The hosted server code and container are ready (`tools/ai-bridge`, [docs/hosting.md](docs/hosting.md)), but nothing is deployed yet. A build from this repository needs the local service for the AI.
+- **Licence.** There is no licence file yet; the owner has not chosen one.
 
-- **AI designer.** A drawing can be sent to an AI that reads what you meant and returns a richer design (see [docs/ai-designer.md](docs/ai-designer.md)). It is not yet connected to Enter.
-- **Underwater world.** Drawn, not yet entered.
-- **Sound** and **interaction** (touching animals, playing a painted guqin): planned, not in the app.
-
-**Inkweaver has not been run on a headset.** All testing so far is the emulator and offline unit and geometry checks. Frame rate and comfort on real hardware are unknown. There is no licence file yet; the owner has not chosen one.
+**Inkweaver has not been run on a headset.** All testing so far is the emulator and offline unit and geometry checks. Frame rate and comfort on real hardware are unknown.
 
 ## Build and run
 
@@ -60,14 +60,15 @@ Kotlin sources are under `pico/app/src/main/java/dev/inkweaver/app/`:
 - `content/` — the paper, the brush, Enter and Return (`HomeStage`, `TransitionDriver`, `EnterWorldTimeline`).
 - `form/` — the form engine: strokes, or an AI design, become a solid shape (`FormEngine`, `DesignParser`); `Settings` keeps the world matched to its subject; `WorldLayout` places things.
 - `paint/` — the painted world: `PaintedWorld` produces the drawable data; `PaintedBatchRenderer`, `WorldSceneController` and `SharedEnvironment` draw it.
+- `sound/` — spatial audio playback (`WorldSound`, `SoundBackend`, `SoundTuning`, `SoundPlan`, `SoundEvent`).
 - `ai/` — the client for the AI design service.
 - `geometry/`, `interaction/`, `platform/` — coordinates, spatial input and app entry.
 
-Design contracts: [docs/form-design.md](docs/form-design.md), [docs/paint-design.md](docs/paint-design.md), [docs/ai-designer.md](docs/ai-designer.md). The working agreement is in [AGENTS.md](AGENTS.md); the review rules are in [docs/review.md](docs/review.md) and the delivery form in [docs/delivery.md](docs/delivery.md).
+Design contracts: [docs/form-design.md](docs/form-design.md), [docs/paint-design.md](docs/paint-design.md), [docs/sound-design.md](docs/sound-design.md), [docs/ai-designer.md](docs/ai-designer.md), [docs/hosting.md](docs/hosting.md). The working agreement is in [AGENTS.md](AGENTS.md); the review rules are in [docs/review.md](docs/review.md) and the delivery form in [docs/delivery.md](docs/delivery.md).
 
 ## AI tools
 
-**In the app:** an optional AI turns a drawing into a design. The app sends only a picture to a small service and never holds a key, a prompt or a model name. In development that service is `tools/ai-bridge`, which runs on your own computer through a signed-in Antigravity CLI and calls a Gemini model (`gemini-helium-medium` in testing). A hosted service can replace it behind the same contract. A release build has no service address and always falls back to the drawing you made.
+**In the app:** an optional AI turns a drawing into a design during Enter. The app sends only a picture to a small service and never holds a key, a prompt or a model name. In development that service is `tools/ai-bridge`, which runs on your own computer and uses the Gemini API (`gemini-helium`, falling back once to `gemini-3.8-flash` on 429/503) or your signed-in Antigravity CLI. Hosted deployment code is ready, though nothing is running yet, so a build from this repository needs the local service for the AI. A release build has no service address and always falls back to the drawing you made.
 
 **In development:** the app and its content were built with the help of coding agents (Claude Code, Antigravity, Kiro, Codex). The product owner is human; the project manager is itself an AI, Claude, and Codex before it. Each change was reviewed by a different agent, agents reviewed one another's work, and the product owner judged the picture by trying the app himself. The work briefs and reviews are kept outside this repository.
 
