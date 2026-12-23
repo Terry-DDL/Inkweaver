@@ -71,8 +71,30 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
         show()
     }
 
+    /** Attaches pre-uploaded near-ground textures without blocking the main thread on `TextureResource.create`. */
+    fun enqueueUploaded(queue: ArrayDeque<UploadTask>, key: NearGroundKey, pair: WorldTextures.UploadedTexPair) = enqueueUploaded(queue, key, pair) {
+        pictures.settle()
+        reveal.arrived(worldVisible = opacity > 0f)
+        show()
+    }
+
     /** Uploads the pictures of the world that comes next. They stay out of view until [take]. */
     fun enqueueNext(queue: ArrayDeque<UploadTask>, key: NearGroundKey, bitmaps: WorldTextures.GroundBitmaps) = enqueue(queue, key, bitmaps) {}
+
+    /** Attaches pre-uploaded near-ground textures for the next world. They stay out of view until [take]. */
+    fun enqueueNextUploaded(queue: ArrayDeque<UploadTask>, key: NearGroundKey, pair: WorldTextures.UploadedTexPair) = enqueueUploaded(queue, key, pair) {}
+
+    private fun enqueueUploaded(queue: ArrayDeque<UploadTask>, key: NearGroundKey, pair: WorldTextures.UploadedTexPair, then: () -> Unit) {
+        val col = pair.takeColor() ?: return
+        val ink = pair.takeInk() ?: run { col.close(); return }
+        pictures.addColor(col)
+        pictures.addInk(key, ink)
+        val tasks = listOf(UploadTask("tex_near_pair", then))
+        queue += optionalTasks("near_ground_upload", tasks, { Log.w("InkweaverWorld", it) }) {
+            pictures.dropNext()
+            show()
+        }
+    }
 
     private fun enqueue(queue: ArrayDeque<UploadTask>, key: NearGroundKey, bitmaps: WorldTextures.GroundBitmaps, then: () -> Unit) {
         val tasks = listOf(

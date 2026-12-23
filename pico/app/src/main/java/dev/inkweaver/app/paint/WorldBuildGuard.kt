@@ -73,6 +73,7 @@ internal fun drainTasksWithinBudget(
     budgetMs: Long,
     currentMaxMs: Long,
     currentSlowest: String,
+    onTask: ((label: String, dtMs: Long) -> Unit)? = null,
     clockMs: () -> Long,
 ): Pair<Long, String> {
     val frameStart = clockMs()
@@ -83,6 +84,7 @@ internal fun drainTasksWithinBudget(
         val t0 = clockMs()
         task.run()
         val dt = clockMs() - t0
+        onTask?.invoke(task.label, dt)
         if (dt > maxMs) {
             maxMs = dt
             slowest = "${task.label}:$dt"

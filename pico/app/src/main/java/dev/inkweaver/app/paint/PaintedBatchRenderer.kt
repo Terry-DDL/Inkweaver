@@ -12,9 +12,17 @@ import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
+import com.pico.spatial.core.ecs.resource.MeshIndexSizeType
 import com.pico.spatial.core.ecs.resource.MeshInstancesResource
 import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
+import com.pico.spatial.core.ecs.resource.MeshVertexAttribute
+import com.pico.spatial.core.ecs.resource.MeshVertexAttributeType
+import com.pico.spatial.core.ecs.resource.PrimitiveType
+import com.pico.spatial.core.ecs.resource.RawMesh
+import com.pico.spatial.core.ecs.resource.RawMeshDescriptorBuilder
+import com.pico.spatial.core.ecs.resource.RawMeshStreamAttribute
+import com.pico.spatial.core.ecs.resource.RawMeshStreamLayout
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
@@ -31,13 +39,50 @@ class PreparedMeshData(
     val bounds: BoundingBox,
 )
 
-/** Background-prepared `MeshModel` pair for one [PaintedBatch]. */
+/** Background-prepared bounds & metadata for one [PaintedBatch], uploaded directly via `RawMesh`. */
 class PreparedBatchModels(
     val batch: PaintedBatch,
-    val colorData: PreparedMeshData,
-    val inkData: PreparedMeshData,
+    val bounds: BoundingBox,
     val order: Int,
-)
+) {
+    private val inkMeshRef = java.util.concurrent.atomic.AtomicReference<MeshResource?>(null)
+    private val colorMeshRef = java.util.concurrent.atomic.AtomicReference<MeshResource?>(null)
+
+    /** Uploads both ink and colour `RawMesh` buffers off the main thread and promotes them to global until mounted. */
+    fun preupload(name: String, checkCancel: () -> Unit) {
+        checkCancel()
+        val ink = PaintedBatchRenderer.uploadBatchRawMesh(this, isInk = true, "${name}_ink").also { it.toGlobal() }
+        inkMeshRef.getAndSet(ink)?.close()
+        checkCancel()
+        val col = PaintedBatchRenderer.uploadBatchRawMesh(this, isInk = false, "${name}_col").also { it.toGlobal() }
+        colorMeshRef.getAndSet(col)?.close()
+    }
+
+    fun takeInkMesh(): MeshResource? = inkMeshRef.getAndSet(null)
+    fun takeColorMesh(): MeshResource? = colorMeshRef.getAndSet(null)
+
+    fun closeMeshes() {
+        inkMeshRef.getAndSet(null)?.close()
+        colorMeshRef.getAndSet(null)?.close()
+    }
+
+    /** Converts to boxed [MeshModel] only for tiny non-batch SDK callers (`InkDrops`, `PetalEmitter`). */
+    fun toMeshData(isInk: Boolean): PreparedMeshData {
+        val vc = batch.positions.size / 3
+        val srcColors = if (isInk) batch.inkColors else batch.colors
+        val pos = ArrayList<Vector3>(vc)
+        val uv = ArrayList<Vector2>(vc)
+        val col = ArrayList<Color4>(vc)
+        for (i in 0 until vc) {
+            pos.add(Vector3(batch.positions[i * 3], batch.positions[i * 3 + 1], batch.positions[i * 3 + 2]))
+            uv.add(Vector2(batch.uvs[i * 2], batch.uvs[i * 2 + 1]))
+            col.add(Color4(srcColors[i * 4], srcColors[i * 4 + 1], srcColors[i * 4 + 2], srcColors[i * 4 + 3]))
+        }
+        val indices = ArrayList<Int>(batch.indices.size)
+        for (idx in batch.indices) indices.add(idx)
+        return PreparedMeshData(MeshModel(positions = pos, triangleIndices = indices, normals = null, uv0 = uv, colors = col), bounds)
+    }
+}
 
 /** Background-prepared shared mover mesh + instance list. */
 class PreparedMoverModels(
@@ -124,22 +169,17 @@ class UploadTask(val label: String, val run: () -> Unit)
 /**
  * Single SDK renderer for [PaintedBatch] and [PaintedMover].
  *
- * - Builds boxed [MeshModel] arrays strictly OFF the main thread via [prepareModels].
- * - Uploads at most ONE [MeshResource.createWithMeshModel] per [UploadTask]. The largest meshes, about
- *   30,000 triangles, still take 0.1 to 0.4 s on the emulator.
+ * - Computes bounds off the main thread via [prepareModels] without boxing vertex arrays.
+ * - Uploads at most ONE [MeshResource.createWithRawMesh] per [UploadTask], writing primitive arrays
+ *   directly into native buffers (no `MeshModel` adapter copy on the calling thread).
  * - Per `docs/paint-design.md`, `PaintTexture.SKIN` binds `GRAIN` for the ink pass (no skin
  *   pattern in ink mode) and `SKIN` for the colour pass.
  */
 object PaintedBatchRenderer {
-    private const val INSTANCES_PER_TASK = 64
 
-    /** Populates [MeshModel] instances and bounds off the main thread. */
+    /** Computes bounding box off the main thread; raw arrays stay unboxed for `RawMesh` upload. */
     fun prepareModels(batch: PaintedBatch, order: Int): PreparedBatchModels {
         val vc = batch.positions.size / 3
-        val pos = ArrayList<Vector3>(vc)
-        val uv = ArrayList<Vector2>(vc)
-        val col = ArrayList<Color4>(vc)
-        val ink = ArrayList<Color4>(vc)
         var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var minZ = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
         for (i in 0 until vc) {
@@ -149,32 +189,10 @@ object PaintedBatchRenderer {
             if (x < minX) minX = x; if (x > maxX) maxX = x
             if (y < minY) minY = y; if (y > maxY) maxY = y
             if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
-            pos.add(Vector3(x, y, z))
-            uv.add(Vector2(batch.uvs[i * 2], batch.uvs[i * 2 + 1]))
-            col.add(
-                Color4(
-                    batch.colors[i * 4],
-                    batch.colors[i * 4 + 1],
-                    batch.colors[i * 4 + 2],
-                    batch.colors[i * 4 + 3],
-                ),
-            )
-            ink.add(
-                Color4(
-                    batch.inkColors[i * 4],
-                    batch.inkColors[i * 4 + 1],
-                    batch.inkColors[i * 4 + 2],
-                    batch.inkColors[i * 4 + 3],
-                ),
-            )
         }
-        val indices = ArrayList<Int>(batch.indices.size)
-        for (idx in batch.indices) indices.add(idx)
-        val bounds = makeBounds(minX, minY, minZ, maxX, maxY, maxZ)
         return PreparedBatchModels(
             batch = batch,
-            colorData = PreparedMeshData(MeshModel(positions = pos, triangleIndices = indices, normals = null, uv0 = uv, colors = col), bounds),
-            inkData = PreparedMeshData(MeshModel(positions = pos, triangleIndices = indices, normals = null, uv0 = uv, colors = ink), bounds),
+            bounds = makeBounds(minX, minY, minZ, maxX, maxY, maxZ),
             order = order,
         )
     }
@@ -196,6 +214,51 @@ object PaintedBatchRenderer {
 
     fun uploadMesh(data: PreparedMeshData, name: String): MeshResource =
         MeshResource.createWithMeshModel(model = data.model, bounds = data.bounds, name = name)
+
+    /** Uploads a static [PaintedBatch] directly from primitive arrays via `RawMesh` with zero object boxing. */
+    fun uploadBatchRawMesh(prepared: PreparedBatchModels, isInk: Boolean, name: String): MeshResource {
+        val batch = prepared.batch
+        val vc = batch.positions.size / 3
+        val ic = batch.indices.size
+        val useShort = vc <= 65536
+        val colors = if (isInk) batch.inkColors else batch.colors
+        val desc = RawMeshDescriptorBuilder().use { builder ->
+            builder
+                .streamLayout(RawMeshStreamLayout(bufferSlot = 0, stride = 12))
+                .streamLayout(RawMeshStreamLayout(bufferSlot = 1, stride = 8))
+                .streamLayout(RawMeshStreamLayout(bufferSlot = 2, stride = 16))
+                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.POSITION, MeshVertexAttributeType.FLOAT3, streamLayoutIndex = 0))
+                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.UV0, MeshVertexAttributeType.FLOAT2, streamLayoutIndex = 1))
+                .streamAttribute(RawMeshStreamAttribute(MeshVertexAttribute.COLOR, MeshVertexAttributeType.FLOAT4, streamLayoutIndex = 2))
+                .vertexCount(vc)
+                .indexCount(ic)
+                .indexType(if (useShort) MeshIndexSizeType.UNSIGNED_SHORT else MeshIndexSizeType.UNSIGNED_INT)
+                .isDynamic(false)
+                .boundingBox(prepared.bounds)
+                .addSubMesh(0, ic, 0, "main", PrimitiveType.TRIANGLES)
+                .build()
+        }
+        return desc.use { d ->
+            RawMesh.create(d).use { raw ->
+                check(raw.populateVertexBuffer(0) { buf -> buf.asFloatBuffer().put(batch.positions); true })
+                check(raw.populateVertexBuffer(1) { buf -> buf.asFloatBuffer().put(batch.uvs); true })
+                check(raw.populateVertexBuffer(2) { buf -> buf.asFloatBuffer().put(colors); true })
+                check(
+                    raw.populateIndicesBuffer { buf ->
+                        if (useShort) {
+                            val sb = buf.asShortBuffer()
+                            val idx = batch.indices
+                            for (i in idx.indices) sb.put(i, idx[i].toShort())
+                        } else {
+                            buf.asIntBuffer().put(batch.indices)
+                        }
+                        true
+                    },
+                )
+                MeshResource.createWithRawMesh(raw, name)
+            }
+        }
+    }
 
     private class MountedTrio(
         val inkEntity: Entity,
@@ -232,23 +295,28 @@ object PaintedBatchRenderer {
         var inkMeshRes: MeshResource? = null
         var colorMeshRes: MeshResource? = null
 
-        queue += UploadTask("${label}_ink_t${batch.triangles}") {
-            inkMeshRes = uploadMesh(prepared.inkData, "${label}_ink").also { group.meshes += it }
+        val preInk = prepared.takeInkMesh()
+        if (preInk != null) {
+            inkMeshRes = preInk.also { group.meshes += it }
+        } else {
+            queue += UploadTask("${label}_ink_t${batch.triangles}") {
+                inkMeshRes = uploadBatchRawMesh(prepared, isInk = true, "${label}_ink").also { group.meshes += it }
+            }
         }
-        queue += UploadTask("${label}_col_t${batch.triangles}") {
-            colorMeshRes = uploadMesh(prepared.colorData, "${label}_col").also { group.meshes += it }
+        val preCol = prepared.takeColorMesh()
+        if (preCol != null) {
+            colorMeshRes = preCol.also { group.meshes += it }
+        } else {
+            queue += UploadTask("${label}_col_t${batch.triangles}") {
+                colorMeshRes = uploadBatchRawMesh(prepared, isInk = false, "${label}_col").also { group.meshes += it }
+            }
         }
-        // Many copies in one call block a frame for too long, so they go up in chunks, before anything is drawn with them.
         var instances: MeshInstancesResource? = null
-        poses?.chunked(INSTANCES_PER_TASK)?.forEachIndexed { n, chunk ->
-            queue += UploadTask("${label}_inst_$n") {
-                val copies = chunk.mapIndexed { i, pose -> MeshInstancesResource.Instance(id = (n * INSTANCES_PER_TASK + i).toString(), transform = pose.toTransform()) }
-                val made = instances
-                if (made == null) {
-                    instances = MeshInstancesResource.create("${label}_inst", copies).also { group.meshInstances += it }
-                } else {
-                    copies.forEach(made::add)
-                }
+        if (!poses.isNullOrEmpty()) {
+            // SDK recommends batch create over calling add() repeatedly in a loop.
+            queue += UploadTask("${label}_inst_n${poses.size}") {
+                val copies = List(poses.size) { i -> MeshInstancesResource.Instance(id = i.toString(), transform = poses[i].toTransform()) }
+                instances = MeshInstancesResource.create("${label}_inst", copies).also { group.meshInstances += it }
             }
         }
         queue += UploadTask("${label}_mount") {
@@ -517,11 +585,13 @@ object PaintedBatchRenderer {
         budgetMs: Long,
         currentMaxMs: Long,
         currentSlowest: String,
+        onTask: ((label: String, dtMs: Long) -> Unit)? = null,
     ): Pair<Long, String> = drainTasksWithinBudget(
         queue = queue,
         budgetMs = budgetMs,
         currentMaxMs = currentMaxMs,
         currentSlowest = currentSlowest,
         clockMs = SystemClock::elapsedRealtime,
+        onTask = onTask,
     )
 }

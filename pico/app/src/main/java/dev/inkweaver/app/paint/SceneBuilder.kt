@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
+import com.pico.spatial.core.ecs.resource.TextureResource
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.StrokeToFormAdapter
 import dev.inkweaver.app.form.CancelCheck
@@ -45,13 +46,27 @@ class PreparedKitScene(
     val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
+    skinTexture: TextureResource? = null,
+    val skyTextures: WorldTextures.UploadedTexPair? = null,
+    val groundTextures: WorldTextures.UploadedTexPair? = null,
 ) {
+    private val skinTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(skinTexture)
+    fun takeSkinTexture(): TextureResource? = skinTexRef.getAndSet(null)
+
     fun recycleUnusedBitmaps() {
+        for (b in batches) b.closeMeshes()
+        for (f in fields) f.models.closeMeshes()
+        for (m in movers) m.models.closeMeshes()
+        shadows?.closeMeshes()
+        skinTexRef.getAndSet(null)?.close()
+        skyTextures?.close()
+        groundTextures?.close()
         skinBitmap?.takeIf { !it.isRecycled }?.recycle()
         skyBitmaps?.color?.takeIf { !it.isRecycled }?.recycle()
         skyBitmaps?.ink?.takeIf { !it.isRecycled }?.recycle()
         groundBitmaps?.recycle()
         nearGround.recycle()
+        sea?.light?.closeTextures()
         sea?.light?.net?.takeIf { !it.isRecycled }?.recycle()
     }
 }
@@ -147,8 +162,72 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } else null
         val sea = if (world.palette.water != null) {
             cancel.check()
-            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world))
+            val preparedSeaLight = SeaLight.prepare(world.palette, seed)
+            PreparedSea(preparedSeaLight, floats = subjectFloats(world))
         } else null
+        var skinTex: TextureResource? = null
+        var skyTex: WorldTextures.UploadedTexPair? = null
+        var groundTex: WorldTextures.UploadedTexPair? = null
+        var seaNetTex: TextureResource? = null
+        val uploadedBatches = ArrayList<PreparedBatchModels>(preparedBatches.size + preparedFields.size + preparedMovers.size + 1)
+        try {
+            // Pre-upload immutable meshes and textures off the main thread so Enter and AI handovers never stall.
+            for ((idx, pm) in preparedBatches.withIndex()) {
+                pm.preupload("b_$idx") { cancel.check() }
+                uploadedBatches += pm
+            }
+            for ((idx, pf) in preparedFields.withIndex()) {
+                pf.models.preupload("fld_$idx") { cancel.check() }
+                uploadedBatches += pf.models
+            }
+            for ((idx, mv) in preparedMovers.withIndex()) {
+                mv.models.preupload("mv_$idx") { cancel.check() }
+                uploadedBatches += mv.models
+            }
+            preparedShadows?.let { sh ->
+                sh.preupload("shd") { cancel.check() }
+                uploadedBatches += sh
+            }
+            if (skinBmp != null) {
+                cancel.check()
+                skinTex = WorldTextures.uploadBitmap(skinBmp, "inkweaver_skin_c")
+            }
+            if (skyBmp != null) {
+                cancel.check()
+                val sc = WorldTextures.uploadBitmap(skyBmp.color, "inkweaver_sky_c")
+                val sm = try {
+                    cancel.check()
+                    WorldTextures.uploadBitmap(skyBmp.ink, "inkweaver_sky_m")
+                } catch (t: Throwable) { sc.close(); throw t }
+                skyTex = WorldTextures.UploadedTexPair(sc, sm)
+            }
+            if (groundBmp != null) {
+                cancel.check()
+                val gc = WorldTextures.uploadBitmap(groundBmp.color, "inkweaver_gnd_c", premultiplied = false)
+                val gm = try {
+                    cancel.check()
+                    WorldTextures.uploadBitmap(groundBmp.ink, "inkweaver_gnd_m", premultiplied = false)
+                } catch (t: Throwable) { gc.close(); throw t }
+                groundTex = WorldTextures.UploadedTexPair(gc, gm)
+            }
+            if (sea != null) {
+                cancel.check()
+                seaNetTex = WorldTextures.uploadBitmap(sea.light.net, "inkweaver_sea_net", premultiplied = false)
+            }
+        } catch (t: Throwable) {
+            for (pm in uploadedBatches) pm.closeMeshes()
+            skinTex?.close()
+            skyTex?.close()
+            groundTex?.close()
+            seaNetTex?.close()
+            skinBmp?.takeIf { !it.isRecycled }?.recycle()
+            skyBmp?.color?.takeIf { !it.isRecycled }?.recycle()
+            skyBmp?.ink?.takeIf { !it.isRecycled }?.recycle()
+            groundBmp?.recycle()
+            sea?.light?.net?.takeIf { !it.isRecycled }?.recycle()
+            throw t
+        }
+        val finalSea = sea?.let { PreparedSea(PreparedSeaLight(it.light.net, it.light.caustics, it.light.surface, it.light.shafts, seaNetTex), it.floats) }
         return PreparedKitScene(
             ground = world.ground,
             groundKey = gKey,
@@ -159,17 +238,20 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             movers = preparedMovers,
             shadows = preparedShadows,
             petals = world.petals?.let { PetalEmitter.prepare(it) },
-            skinBitmap = skinBmp,
-            skyBitmaps = skyBmp,
-            groundBitmaps = groundBmp,
+            skinBitmap = if (skinTex != null) null else skinBmp,
+            skyBitmaps = if (skyTex != null) null else skyBmp,
+            groundBitmaps = if (groundTex != null) null else groundBmp,
             reflColorData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = false) },
             reflInkData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = true) },
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
-            sea = sea,
+            sea = finalSea,
             design = source as? FormDesign,
             soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
+            skinTexture = skinTex,
+            skyTextures = skyTex,
+            groundTextures = groundTex,
         )
     }
 }

@@ -57,6 +57,7 @@ fun DebugWorldStage() {
     val lookAway = DebugWorldActivity.lookAway
     val inkOnly = DebugWorldActivity.inkOnly
     val stressCycles = DebugWorldActivity.stressCycles
+    val enterBench = DebugWorldActivity.enterBench
     val rev = DebugWorldActivity.launchRevision
 
     val controller = remember { WorldSceneController() }
@@ -68,15 +69,24 @@ fun DebugWorldStage() {
         mounted = false
         val startMs = SystemClock.elapsedRealtime()
         val sharedAssets = controller.prepareSharedAssets(context)
+        val sharedPrepMs = SystemClock.elapsedRealtime() - startMs
         val sq = controller.buildSharedUploadQueue(sharedAssets)
         var maxMs = 0L
         var slowest = "none"
+        var sDrainMs = 0L
+        val sSlow = ArrayList<String>()
+        val sUpStart = SystemClock.elapsedRealtime()
         while (sq.isNotEmpty()) {
             withFrameNanos { }
-            val (nm, ns) = PaintedBatchRenderer.drainQueueStep(sq, budgetMs = 18L, maxMs, slowest)
+            val (nm, ns) = PaintedBatchRenderer.drainQueueStep(sq, budgetMs = 18L, maxMs, slowest) { name, dt ->
+                sDrainMs += dt
+                if (dt > 30L) sSlow += "$name:$dt"
+            }
             maxMs = nm
             slowest = ns
         }
+        val sharedUpMs = SystemClock.elapsedRealtime() - sUpStart
+        Log.i(TAG, "shared_timing prep_ms=$sharedPrepMs upload_ms=$sharedUpMs drain_ms=$sDrainMs frame_wait_ms=${sharedUpMs - sDrainMs} max_ms=$maxMs slowest=$slowest slow=[${sSlow.joinToString(",")}]")
         while (!viewAttached) {
             withFrameNanos { }
         }
@@ -148,6 +158,82 @@ fun DebugWorldStage() {
             !drawing.isNullOrBlank() -> controller.prepareDrawingScene(sampleDrawingStrokes(drawing), setting = setting)
             else -> controller.prepareDrawingScene(sampleDrawingStrokes("animal"), setting = setting)
         } }
+
+        if (enterBench) {
+            // Alternate land and sea inside each run so sky and ground upload fresh like a first Enter from the default DAWN/WATER environment.
+            for (builtAhead in listOf(true, false)) {
+                for (run in 1..3) {
+                    for (c in listOf("land", "carp")) {
+                        val json = context.assets.open("form/design-$c.json").bufferedReader().use { it.readText() }
+                        val parsed = (DesignParser.parse(json) as DesignResult.Success).design
+                        var prePrepared: PreparedKitScene? = null
+                        var preNearMs = 0L
+                        if (builtAhead) {
+                            prePrepared = controller.prepareDesignScene(parsed, seed = 101L)
+                            if (prePrepared != null) {
+                                val tN = SystemClock.elapsedRealtime()
+                                controller.prepareNearGround(prePrepared)
+                                preNearMs = SystemClock.elapsedRealtime() - tN
+                            }
+                            repeat(10) { withFrameNanos { } }
+                        }
+                        val enterStart = SystemClock.elapsedRealtime()
+                        val prep = prePrepared ?: controller.prepareDesignScene(parsed, seed = 101L)
+                        var cMax = 0L; var cSlow = "none"; var cDrain = 0L; var cFrames = 0
+                        val slowList = ArrayList<String>()
+                        val allTasks = ArrayList<Pair<String, Long>>()
+                        val upStart = SystemClock.elapsedRealtime()
+                        if (prep != null) {
+                            val skySz = prep.skyTextures?.let { "pre" } ?: prep.skyBitmaps?.let { "${it.color.width}x${it.color.height}" } ?: "cached"
+                            val gndSz = prep.groundTextures?.let { "pre" } ?: prep.groundBitmaps?.let { "${it.color.width}x${it.color.height}" } ?: "cached"
+                            val skinSz = prep.skinBitmap?.let { "${it.width}x${it.height}" } ?: "pre/none"
+                            val nearReady = prep.nearGround.isReady
+                            val q = controller.beginMountScene(prep)
+                            while (q.isNotEmpty()) {
+                                cFrames++
+                                withFrameNanos { }
+                                val (nm, ns) = PaintedBatchRenderer.drainQueueStep(q, budgetMs = 18L, cMax, cSlow) { name, dt ->
+                                    cDrain += dt
+                                    allTasks += name to dt
+                                    if (dt > 30L) slowList += "$name:$dt"
+                                }
+                                cMax = nm; cSlow = ns
+                            }
+                            val upWall = SystemClock.elapsedRealtime() - upStart
+                            controller.applyState(bloomProgress = 1f, worldOpacity = 1f, swellScaleZ = 1f)
+                            withFrameNanos { }
+                            val solidMs = SystemClock.elapsedRealtime() - enterStart
+                            if (run == 2) {
+                                val top = allTasks.sortedByDescending { it.second }.take(15).joinToString(",") { "${it.first}:${it.second}" }
+                                val byCat = allTasks.groupBy { (n, _) ->
+                                    when {
+                                        n.startsWith("tex_") -> "tex"
+                                        n.contains("_inst_") -> "inst"
+                                        n.endsWith("_mount") -> "mount"
+                                        n.startsWith("sea_") -> "sea"
+                                        n.startsWith("b_") || n.startsWith("fld_") || n.startsWith("mv_") || n.startsWith("shd_") -> "mesh"
+                                        else -> "other"
+                                    }
+                                }.mapValues { (_, list) -> "${list.size}:${list.sumOf { it.second }}ms" }
+                                Log.i(TAG, "bench_profile case=$c built_ahead=$builtAhead cats=$byCat top=[$top]")
+                            }
+                            Log.i(
+                                TAG,
+                                "bench case=$c built_ahead=$builtAhead run=$run enter_ms=$solidMs build_ms=${prep.buildMs} " +
+                                    "pre_near_ms=$preNearMs up_ms=$upWall drain_ms=$cDrain wait_ms=${upWall - cDrain} frames=$cFrames " +
+                                    "tris=${prep.totalTris} sky=$skySz gnd=$gndSz skin=$skinSz near_in_q=$nearReady max_ms=$cMax slowest=$cSlow " +
+                                    "slow=[${slowList.joinToString(",")}]",
+                            )
+                        }
+                        controller.releaseDynamicWorld()
+                        controller.applyState(bloomProgress = 0f, worldOpacity = 0f, swellScaleZ = 0.04f)
+                        repeat(10) { withFrameNanos { } }
+                    }
+                }
+            }
+            Log.i(TAG, "bench_complete")
+            return@LaunchedEffect
+        }
 
         if (stressCycles > 0) {
             Log.i(TAG, "stress_baseline_ready")

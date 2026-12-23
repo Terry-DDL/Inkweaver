@@ -40,7 +40,7 @@ internal class PetalEmitter(
 
     companion object {
         fun prepare(petals: PetalFall): PreparedPetalEmitter {
-            val meshData = PaintedBatchRenderer.prepareModels(petals.petal, 0).colorData
+            val meshData = PaintedBatchRenderer.prepareModels(petals.petal, 0).toMeshData(isInk = false)
             val pale = petals.colors.firstOrNull() ?: 0xF5CAD4
             val deep = petals.colors.lastOrNull() ?: 0xDF7A96
             return PreparedPetalEmitter(
