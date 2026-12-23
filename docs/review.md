@@ -1,21 +1,33 @@
-# Independent acceptance assignment
+# Independent review
 
-Use a new reviewer for each major task or changed candidate. The author, an implementation participant or a session inheriting their context is ineligible. Disable shared memory or use a separate clean session. Disclose any unavoidable exposure. Stop as BLOCKED if independence cannot be established.
+Every substantial change is reviewed by someone who did not write it, in a clean session with no memory of the author's work. The reviewer reads the brief, the full diff and the files it touches, runs the tests once, and returns one verdict: PASS, REWORK or BLOCKED. The reviewer does not fix the code.
 
-## Inputs and order
+The product owner alone judges how the app looks, moves and feels, by trying it on the emulator or a headset. Reviewers do not judge the picture, record no videos and compare no frames. A visual fault seen while running the main flow is written as one note and never changes the verdict.
 
-1. Codex supplies only the task brief, working agreement, referenced contract, base and candidate SHAs, and access to a clean checkout. Keep author chat, summaries, PR discussion, previous verdicts and answers hidden. Never modify the candidate.
-2. For IW-04 first show a separate unbriefed observer two unlabeled silent takes, in random order, before revealing the brief. Record what changed and what survived entry. Then reveal requirements.
-3. Write a timestamped test plan with expected results and at least one original counterexample before inspecting implementation. Check out the exact SHA, inspect the full base-to-head diff and run your own tests. Match each requested behavior to a direct observation. Include failure, reset, boundary and regression cases as applicable.
-4. Inspect existing repository utilities, version-matched SDK examples and suitable libraries. Identify unnecessary custom work, duplicate state, dead dependencies, unrelated changes and license risks. Verify English-only output and absence of secrets. Check omissions as carefully as happy paths.
-5. Lock observations first. Only then compare author evidence, resolve discrepancies and check prior finding IDs for a retest. A build alone cannot establish an interaction. If runtime evidence or hardware access is missing, mark BLOCKED.
+## Send back (REWORK)
 
-## Return an English review on the exact candidate
+1. **Reinvented wheels.** The PICO SDK, Compose, Android, Kotlin or this repository already does it and we wrote it again without a stated reason. Name the existing API or file.
+2. **Hard to maintain.** One file or function with many jobs, copied logic or copied numbers, hidden coupling, state in several places, dead code, or names and comments that mislead.
+3. **Hidden danger.** Leaks, races, stale data, missing cancellation, unbounded growth, wrong threads, failure paths nobody handles, or limits that break with the next planned feature.
+4. **Blocks the plan.** A contract or structure the next tasks cannot build on without tearing it up. The brief lists those next tasks.
+5. **Broken basics.** A crash, a lost drawing, a main flow that does not work, secrets or private paths, a release build with debug entries or unwanted permissions, or a test that cannot catch the failure it claims to catch.
 
-Record reviewer identity, isolation statement, task ID, base and tested SHA, commands, environment, independent cases, observed results, reuse audit, scope audit, limitations and verdict. For each finding include ID, requirement, severity, file or timestamp, smallest reproduction, expected and observed result, required correction and retest.
+## Do not send back
 
-- PASS requires every mandatory criterion reproduced and no unresolved material issue.
-- REWORK returns a demonstrated failure, missing requirement or unjustified duplicate to the original owner. Do not implement the fix.
-- BLOCKED identifies the missing input or access and the owner who can resolve it.
+Small visual jumps, timing, colours, tiny gaps and matters of taste. Write them as notes for the polish list.
 
-Codex records the verdict and sends the owner the findings. The owner fixes the original branch, adds a regression check and supplies a new SHA. A new clean review must repeat failed cases and relevant regressions before acceptance.
+## How to review
+
+- Read the whole diff and the files it touches. Look at size, responsibility and duplication first.
+- For every self-written mechanism, search the SDK documentation and this repository before judging it.
+- Ask of each part: what happens when the next feature arrives, and who will understand this in a month.
+- Give at most ten findings, most serious first, each with the file, the reason, the existing alternative and the smallest correction.
+- Run the tests once. One pass through the main flow is enough to see that it starts, enters, returns and keeps the drawing.
+
+## The verdict
+
+- **PASS**: every required behaviour is reproduced and no material issue is open.
+- **REWORK**: a demonstrated failure, a missing requirement or an unjustified duplicate goes back to the author with a reproduction, the expected and observed result, and the required change.
+- **BLOCKED**: a needed input or access is missing; name it and who can supply it.
+
+The author cannot choose the verdict and cannot review their own change. After a fix, a fresh review repeats the failed cases and the relevant regressions before acceptance.
