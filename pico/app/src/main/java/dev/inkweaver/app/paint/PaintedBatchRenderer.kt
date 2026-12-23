@@ -120,8 +120,8 @@ class UploadTask(val label: String, val run: () -> Unit)
  * Single SDK renderer for [PaintedBatch] and [PaintedMover].
  *
  * - Builds boxed [MeshModel] arrays strictly OFF the main thread via [prepareModels].
- * - Uploads at most ONE [MeshResource.createWithMeshModel] per [UploadTask] so main-thread
- *   blocks stay well under 100 ms.
+ * - Uploads at most ONE [MeshResource.createWithMeshModel] per [UploadTask]. The largest meshes, about
+ *   30,000 triangles, still take 0.1 to 0.4 s on the emulator.
  * - Per `docs/paint-design.md`, `PaintTexture.SKIN` binds `GRAIN` for the ink pass (no skin
  *   pattern in ink mode) and `SKIN` for the colour pass.
  */

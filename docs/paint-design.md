@@ -40,7 +40,7 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 
 **`shadows`.** Soft stains 12 mm above y = 0 under the sculpture, trees, rocks and houses, as one transparent batch that nothing else uses. Leave it out if `GroundShadowComponent` works with these materials.
 
-**`paintGround()`.** The ground within 16 m of the middle as a `GroundPicture`: 2048 by 2048 pixels over 32 by 32 m, 1.6 cm each, once in colour and once in ink. It is not part of `of`, because it takes up to a second and 32 MB. Call it once in the background with a `CancelCheck`, upload it, and drop the arrays.
+**`paintGround()`.** The ground within 16 m of the middle as a `GroundPicture`: 2048 by 2048 pixels over 32 by 32 m, 1.6 cm each, once in colour and once in ink. It is not part of `of`, because it takes up to a second and 32 MB. Call it once in the background with a `CancelCheck`, upload it, and drop the arrays. The app does this in `NearGroundPicture` after the scene is built, and `NearGround` lays it 8 mm above the large ground, where it spreads with the bloom. A picture that comes late fades in, so the world never waits for it. It stays on the GPU for the next Enter with the same drawing (`NearGroundKey`).
 
 - Pixels are sRGB `0xAARRGGBB` with straight alpha. The first pixel is at x = z = -16 m, x grows along a row and z from row to row.
 - Lay it flat just above the ground, below `shadows` (12 mm) and the fields, and blend it by alpha. It fades out between about 12 and 15 m into the large ground picture, whose colours it matches. Use mipmaps and anisotropic filtering, because it is seen at a low angle.
@@ -48,7 +48,7 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 - On water and clouds only the marks are painted: ripples, pads and petals, or curled clouds. The rest is clear, so the water stays visible.
 - `GroundPainting` paints what the world contains: grass strokes and clover, moss, wind lines in sand, drifts and bird tracks in snow, petals under the blossom trees, stains at the roots of the fields, and trodden earth along `WorldLayout.paths`. `GroundCanvas` holds the brush.
 
-**New movers.** `DRAGONFLY` hovers and `SONGBIRD` sits on a roof, so both may stay in place until they are animated. `STRIPED_FISH` and `KOI` swim exactly like `SMALL_FISH`. A renderer that does not know a kind must still draw it at rest.
+**New movers.** `MoverAnimator` lets `DRAGONFLY` hover and `SONGBIRD` turn a little where it sits. `SMALL_FISH`, `STRIPED_FISH` and `KOI` swim slow circles, a school together. A renderer that does not know a kind must still draw it at rest.
 
 **`petals`.** Only data for the SDK's `ParticleComponent`, where the old tree stands: a petal mesh for `ParticleType.MESH`, its colours, and the centre and size of the emitter box, which lies outside the ring. The kit does not simulate anything.
 
@@ -108,3 +108,5 @@ Meshes, curves and layout come from the form engine (`MeshBuffer`, `Curve`, `Wor
 ## Previews
 
 The paint tests write coloured OBJ files and a report to `pico/app/build/paint-preview/`. That folder is not committed. `INKWEAVER_PREVIEW=1` also writes the meadow scenes, which take several hundred megabytes, with a report of triangles and times.
+
+**Bloom peak.** A layer is drawn twice, in ink and in colour, while it changes, so the bloom costs more than the finished picture. The headset holds 350,000 triangles and 90 draw calls. The near layer therefore ends its change before the middle layer begins (`MeadowMount.bloomWindowFor`), and `BloomPeakTest` checks the sum for every ground.
