@@ -265,6 +265,7 @@ class WorldSound internal constructor(
         pendingPlan = null
         activePlan = null
         activeAmbient?.let {
+            backend.logInfo("sound_vol label=amb_${it.key.name.lowercase()} vol=${it.controller.volume} target=${SoundTuning.AMBIENT_VOLUME}")
             fadeOutAndQueue(
                 label = "amb_${it.key.name.lowercase()}",
                 key = it.key,
@@ -278,6 +279,7 @@ class WorldSound internal constructor(
         val pts = activePoints.values.toList()
         activePoints.clear()
         for (p in pts) {
+            backend.logInfo("sound_vol label=pt_${p.key.name.lowercase()} vol=${p.controller.volume} target=${SoundTuning.POINT_MASTER_GAIN}")
             fadeOutAndQueue(
                 label = "pt_${p.key.name.lowercase()}",
                 key = p.key,
@@ -492,8 +494,9 @@ class WorldSound internal constructor(
     }
 
     private fun stopAndClose(label: String, controller: SoundControllerHandle) {
+        val vol = runCatching { controller.volume }.getOrDefault(-1f)
         runCatching { controller.stop() }
-        backend.logInfo("sound_stop label=$label")
+        backend.logInfo("sound_stop label=$label vol=$vol")
         runCatching { controller.close() }
         backend.logInfo("sound_close label=$label ${counts()}")
     }

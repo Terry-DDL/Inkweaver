@@ -30,6 +30,7 @@ internal interface SoundAssetHandle {
 /** Thin handle over an SDK `AudioPlayerController`. */
 internal interface SoundControllerHandle {
     val isPlaying: Boolean
+    val volume: Float
     fun setLoop(loop: Boolean)
     fun setVolume(volume: Float)
     fun fade(targetVolume: Float, durationMs: Long)
@@ -146,6 +147,7 @@ private class PicoAssetHandle(override val label: String, val asset: AudioAsset)
 
 private class PicoControllerHandle(private val ctrl: AudioPlayerController) : SoundControllerHandle {
     override val isPlaying: Boolean get() = ctrl.isPlaying()
+    override val volume: Float get() = ctrl.getVolume()
     override fun setLoop(loop: Boolean) { ctrl.setLoop(loop) }
     override fun setVolume(volume: Float) { ctrl.setVolume(volume.coerceIn(0f, 1f)) }
     override fun fade(targetVolume: Float, durationMs: Long) {

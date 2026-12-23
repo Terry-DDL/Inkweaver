@@ -385,6 +385,7 @@ class WorldSoundTest {
 
     private class FakeController(val label: String, val entity: FakeEntity) : SoundControllerHandle {
         override var isPlaying = false
+        override val volume: Float get() = currentVolume
         var isLooping = false
         var initialVolume = -1f
         var currentVolume = 1f
