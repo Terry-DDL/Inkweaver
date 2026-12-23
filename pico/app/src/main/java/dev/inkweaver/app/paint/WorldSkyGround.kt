@@ -81,6 +81,8 @@ object WorldSkyGround {
         segU: Int = 160,
         segR: Int = 8,
         y: Float = -0.015f,
+        /** Half the width of the picture that lies on it. */
+        uvRadius: Float = GROUND_RADIUS,
     ): PreparedMeshData {
         val pos = ArrayList<Vector3>((segU + 1) * (segR + 1))
         val uv = ArrayList<Vector2>((segU + 1) * (segR + 1))
@@ -99,7 +101,7 @@ object WorldSkyGround {
                 val x = cos(ang) * r
                 val z = sin(ang) * r
                 pos.add(Vector3(x, y, z))
-                uv.add(Vector2(x / (GROUND_RADIUS * 2f) + 0.5f, 0.5f - z / (GROUND_RADIUS * 2f)))
+                uv.add(Vector2(x / (uvRadius * 2f) + 0.5f, 0.5f - z / (uvRadius * 2f)))
 
                 var alpha = 1f
                 if (featherIn > 0f) {

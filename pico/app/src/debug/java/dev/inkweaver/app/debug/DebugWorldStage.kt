@@ -31,6 +31,7 @@ import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldPlan
 import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
 import kotlin.math.PI
 import kotlin.math.cos
@@ -74,45 +75,8 @@ fun DebugWorldStage() {
             withFrameNanos { }
         }
 
-        if (stressCycles > 0) {
-            val testStrokes = sampleDrawingStrokes(drawing ?: "animal")
-            Log.i(TAG, "stress_baseline_ready")
-            repeat(60) { withFrameNanos { } }
-            for (cycle in 1..stressCycles) {
-                val cStart = SystemClock.elapsedRealtime()
-                val prep = controller.prepareDrawingScene(testStrokes)
-                var cMax = 0L
-                var cSlow = "none"
-                if (prep != null) {
-                    val q = controller.beginMountScene(prep)
-                    while (q.isNotEmpty()) {
-                        withFrameNanos { }
-                        val (nm, ns) = PaintedBatchRenderer.drainQueueStep(q, budgetMs = 18L, cMax, cSlow)
-                        cMax = nm
-                        cSlow = ns
-                    }
-                }
-                controller.applyState(bloomProgress = 1f, worldOpacity = 1f, swellScaleZ = 1f)
-                withFrameNanos { }
-                val solidMs = SystemClock.elapsedRealtime() - cStart
-                controller.releaseDynamicWorld()
-                controller.applyState(bloomProgress = 0f, worldOpacity = 0f, swellScaleZ = 0.04f)
-                withFrameNanos { }
-                Log.i(
-                    TAG,
-                    "stress_cycle=$cycle/$stressCycles enter_to_solid_ms=$solidMs max_main_block_ms=$cMax slowest=$cSlow",
-                )
-                if (cycle == 1 || cycle == 5 || cycle == 10) {
-                    Log.i(TAG, "stress_mem_checkpoint=$cycle")
-                    repeat(90) { withFrameNanos { } }
-                }
-            }
-            Log.i(TAG, "stress_complete cycles=$stressCycles")
-            return@LaunchedEffect
-        }
-
         val hasEnvOverride = !moodOv.isNullOrBlank() || !groundOv.isNullOrBlank() || !lightOv.isNullOrBlank()
-        val prepared = when {
+        val buildScene: suspend () -> PreparedKitScene? = { when {
             !design.isNullOrBlank() -> {
                 val json = context.assets.open("form/design-$design.json").bufferedReader().use { it.readText() }
                 when (val parsed = DesignParser.parse(json)) {
@@ -177,9 +141,50 @@ fun DebugWorldStage() {
             }
             !drawing.isNullOrBlank() -> controller.prepareDrawingScene(sampleDrawingStrokes(drawing))
             else -> controller.prepareDrawingScene(sampleDrawingStrokes("animal"))
+        } }
+
+        if (stressCycles > 0) {
+            Log.i(TAG, "stress_baseline_ready")
+            repeat(60) { withFrameNanos { } }
+            for (cycle in 1..stressCycles) {
+                val cStart = SystemClock.elapsedRealtime()
+                val prep = buildScene()
+                var cMax = 0L
+                var cSlow = "none"
+                if (prep != null) {
+                    controller.prepareNearGround(prep)
+                    val q = controller.beginMountScene(prep)
+                    while (q.isNotEmpty()) {
+                        withFrameNanos { }
+                        val (nm, ns) = PaintedBatchRenderer.drainQueueStep(q, budgetMs = 18L, cMax, cSlow)
+                        cMax = nm
+                        cSlow = ns
+                    }
+                }
+                controller.applyState(bloomProgress = 1f, worldOpacity = 1f, swellScaleZ = 1f)
+                withFrameNanos { }
+                val solidMs = SystemClock.elapsedRealtime() - cStart
+                controller.releaseDynamicWorld()
+                controller.applyState(bloomProgress = 0f, worldOpacity = 0f, swellScaleZ = 0.04f)
+                withFrameNanos { }
+                Log.i(
+                    TAG,
+                    "stress_cycle=$cycle/$stressCycles enter_to_solid_ms=$solidMs max_main_block_ms=$cMax slowest=$cSlow",
+                )
+                if (cycle == 1 || cycle == 5 || cycle == 10) {
+                    Log.i(TAG, "stress_mem_checkpoint=$cycle")
+                    repeat(90) { withFrameNanos { } }
+                }
+            }
+            Log.i(TAG, "stress_complete cycles=$stressCycles")
+            return@LaunchedEffect
         }
 
+        val prepared = buildScene()
         if (prepared != null) {
+            val paintMs = SystemClock.elapsedRealtime()
+            controller.prepareNearGround(prepared)
+            Log.i(TAG, "near_ground_paint_ms=${SystemClock.elapsedRealtime() - paintMs} scene_build_ms=${prepared.buildMs}")
             val wq = controller.beginMountScene(prepared)
             while (wq.isNotEmpty()) {
                 withFrameNanos { }
@@ -226,7 +231,7 @@ fun DebugWorldStage() {
         },
         update = { _, _ ->
             if (mounted) {
-                controller.updateMovers(moverTime)
+                controller.animate(moverTime)
             }
         },
     )

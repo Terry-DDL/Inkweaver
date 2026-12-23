@@ -9,7 +9,9 @@ import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.paint.runEnterWithGuard
+import dev.inkweaver.app.paint.runWorldBuildSafely
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 
 private const val TRANSITION_TAG = "InkweaverFreeInk"
@@ -90,12 +92,21 @@ internal class TransitionDriver(
             }
             if (!isActive) return@runEnterWithGuard false
             uploadQueue = worldController.beginMountScene(ready)
+            // Painted ahead, the near ground is in the queue already. Otherwise the world shows first and the ground fades in.
+            val near = ready.nearGround
+            val nearPainting = async { runWorldBuildSafely("near_ground", { Log.w(TRANSITION_TAG, it) }) { worldController.prepareNearGround(ready); true } }
+            var nearPending = true
 
             val uploadStartMs = SystemClock.elapsedRealtime()
             var maxMs = 0L; var slowest = "none"; var lastNanos = 0L
             var uploadedLogged = false; var spreadLogged = false; var completeLogged = false
             while (isActive) {
                 val now = withFrameNanos { it }
+                if (nearPending && nearPainting.isCompleted) {
+                    nearPending = false
+                    checkNotNull(nearPainting.await()) { "near ground" }
+                    worldController.enqueueNearGround(uploadQueue, near)
+                }
                 if (uploadQueue.isNotEmpty()) {
                     val (nm, ns) = PaintedBatchRenderer.drainQueueStep(uploadQueue, budgetMs = 18L, maxMs, slowest)
                     maxMs = nm; slowest = ns
