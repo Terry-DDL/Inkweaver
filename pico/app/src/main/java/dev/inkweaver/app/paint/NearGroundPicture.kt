@@ -19,7 +19,7 @@ class NearGroundPicture internal constructor(internal val key: NearGroundKey, pa
     internal fun take(): WorldTextures.GroundBitmaps? = pictures.take()
 
     fun recycle() {
-        pictures.take()?.let { p -> for (b in listOf(p.color, p.ink)) if (!b.isRecycled) b.recycle() }
+        pictures.take()?.recycle()
     }
 
     private companion object {

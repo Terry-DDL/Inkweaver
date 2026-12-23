@@ -49,6 +49,24 @@ internal inline fun runEnterWithGuard(
     throw e
 }
 
+/**
+ * Wraps [tasks] that the world can do without. The first failure is logged, [onFailure] frees what they made, and the rest
+ * of them do nothing. The tasks around them in the queue run as usual.
+ */
+internal fun optionalTasks(
+    stage: String,
+    tasks: List<UploadTask>,
+    logFailure: (String) -> Unit,
+    onFailure: () -> Unit,
+): List<UploadTask> {
+    var failed = false
+    return tasks.map { task ->
+        UploadTask(task.label) {
+            if (!failed) runWorldBuildSafely(stage, logFailure, onFailure = { failed = true; onFailure() }) { task.run() }
+        }
+    }
+}
+
 /** Pure-Kotlin queue drain step compatible with JVM tests (no Android `SystemClock`). */
 internal fun drainTasksWithinBudget(
     queue: ArrayDeque<UploadTask>,

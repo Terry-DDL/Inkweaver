@@ -11,8 +11,8 @@ import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.paint.runEnterWithGuard
 import dev.inkweaver.app.paint.runWorldBuildSafely
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 private const val TRANSITION_TAG = "InkweaverFreeInk"
 
@@ -94,7 +94,7 @@ internal class TransitionDriver(
             uploadQueue = worldController.beginMountScene(ready)
             // Painted ahead, the near ground is in the queue already. Otherwise the world shows first and the ground fades in.
             val near = ready.nearGround
-            val nearPainting = async { runWorldBuildSafely("near_ground", { Log.w(TRANSITION_TAG, it) }) { worldController.prepareNearGround(ready); true } }
+            val nearPainting = launch { runWorldBuildSafely("near_ground", { Log.w(TRANSITION_TAG, it) }) { worldController.prepareNearGround(ready) } }
             var nearPending = true
 
             val uploadStartMs = SystemClock.elapsedRealtime()
@@ -104,7 +104,7 @@ internal class TransitionDriver(
                 val now = withFrameNanos { it }
                 if (nearPending && nearPainting.isCompleted) {
                     nearPending = false
-                    checkNotNull(nearPainting.await()) { "near ground" }
+                    // A failed painting is logged and leaves nothing to upload: the large ground is enough.
                     worldController.enqueueNearGround(uploadQueue, near)
                 }
                 if (uploadQueue.isNotEmpty()) {

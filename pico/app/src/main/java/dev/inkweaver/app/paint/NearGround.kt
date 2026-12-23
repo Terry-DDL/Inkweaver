@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import android.util.Log
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
@@ -59,27 +60,36 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
         show()
     }
 
-    /** Uploads one picture per task, then binds both in one step. */
+    /** Uploads one picture per task, then binds both in one step. If that fails, the world goes on without its near ground. */
     fun enqueuePictures(queue: ArrayDeque<UploadTask>, key: NearGroundKey, pictures: WorldTextures.GroundBitmaps) {
-        queue += UploadTask("tex_near_c") {
+        val tasks = listOf(
+            UploadTask("tex_near_c") {
+                dropWaiting()
+                waiting += WorldTextures.uploadBitmap(pictures.color, "inkweaver_near_c", premultiplied = false)
+            },
+            UploadTask("tex_near_m") { waiting += WorldTextures.uploadBitmap(pictures.ink, "inkweaver_near_m", premultiplied = false) },
+            UploadTask("tex_near_pair") { bindWaiting(key) },
+        )
+        queue += optionalTasks("near_ground_upload", tasks, { Log.w("InkweaverWorld", it) }) {
+            pictures.recycle()
             dropWaiting()
-            waiting += WorldTextures.uploadBitmap(pictures.color, "inkweaver_near_c", premultiplied = false)
-        }
-        queue += UploadTask("tex_near_m") { waiting += WorldTextures.uploadBitmap(pictures.ink, "inkweaver_near_m", premultiplied = false) }
-        queue += UploadTask("tex_near_pair") {
-            val (color, ink) = waiting
-            slot.bindPair(
-                key,
-                bindColor = { for ((i, p) in parts.withIndex()) if (i != INK) p.material.setBaseColorTextureParameter(MaterialTextureParameter(color, sampler)) },
-                bindInk = { parts[INK].material.setBaseColorTextureParameter(MaterialTextureParameter(ink, sampler)) },
-            )
-            textures.forEach { it.close() }
-            textures.clear()
-            textures += waiting
-            waiting.clear()
-            reveal.arrived(worldVisible = opacity > 0f)
             show()
         }
+    }
+
+    private fun bindWaiting(key: NearGroundKey) {
+        val (color, ink) = waiting
+        slot.bindPair(
+            key,
+            bindColor = { for ((i, p) in parts.withIndex()) if (i != INK) p.material.setBaseColorTextureParameter(MaterialTextureParameter(color, sampler)) },
+            bindInk = { parts[INK].material.setBaseColorTextureParameter(MaterialTextureParameter(ink, sampler)) },
+        )
+        textures.forEach { it.close() }
+        textures.clear()
+        textures += waiting
+        waiting.clear()
+        reveal.arrived(worldVisible = opacity > 0f)
+        show()
     }
 
     fun apply(bloomProgress: Float, worldOpacity: Float) {

@@ -58,8 +58,7 @@ class PreparedKitScene(
         skinBitmap?.takeIf { !it.isRecycled }?.recycle()
         skyBitmaps?.color?.takeIf { !it.isRecycled }?.recycle()
         skyBitmaps?.ink?.takeIf { !it.isRecycled }?.recycle()
-        groundBitmaps?.color?.takeIf { !it.isRecycled }?.recycle()
-        groundBitmaps?.ink?.takeIf { !it.isRecycled }?.recycle()
+        groundBitmaps?.recycle()
         nearGround.recycle()
     }
 }
