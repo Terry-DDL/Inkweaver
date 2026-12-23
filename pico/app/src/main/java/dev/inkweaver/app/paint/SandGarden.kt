@@ -52,6 +52,7 @@ internal class SandGarden(private val light: GroundLight, private val sow: Sowin
             put(pebbles, x + dice.range(-wide, wide), z + dice.range(-wide, wide), dice.range(0.8f, 1.35f) * (0.85f + r * 0.035f))
         }
         alongStreams(3f, 15f, 0.8f) { x, z, r -> put(slabs, x + dice.range(-0.2f, 0.2f), z + dice.range(-0.2f, 0.2f), dice.range(0.8f, 1.4f) * (0.8f + r * 0.04f)) }
+        pave(slabs)
         alongStreams(4f, 11f, 1.3f) { x, z, _ -> put(shells, x + dice.range(-0.7f, 0.7f), z + dice.range(-0.7f, 0.7f), dice.range(0.9f, 1.4f)) }
     }
 

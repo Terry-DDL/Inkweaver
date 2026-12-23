@@ -91,33 +91,34 @@ enum class Setting { LAND, WATER, UNDERWATER, AIR }
 /**
  * World item kinds. At scale 1, meshes must stay within [reach] metres of the item's vertical axis;
  * the layout relies on it to keep the viewer's ring and the sculpture clear. [core] is the solid
- * footprint used between items, so foliage may touch but trunks and walls may not.
+ * footprint used between items, so foliage may touch but trunks and walls may not. Every mesh is at least [height]
+ * metres high; the layout uses it to see where the view is still empty. It is 0 for flat, low and floating things.
  */
-enum class WorldKind(val reach: Float, val core: Float) {
-    PINE(3.2f, 1.6f),
-    PLUM(2.8f, 1.4f),
-    WILLOW(2.8f, 1.4f),
-    BAMBOO(2f, 1.4f),
-    ROCK(2.2f, 1.3f),
-    REED(0.8f, 0.3f),
+enum class WorldKind(val reach: Float, val core: Float, val height: Float = 0f) {
+    PINE(3.2f, 1.6f, 4f),
+    PLUM(2.8f, 1.4f, 3f),
+    WILLOW(2.8f, 1.4f, 3.4f),
+    BAMBOO(2f, 1.4f, 3.9f),
+    ROCK(2.2f, 1.3f, 0.5f),
+    REED(0.8f, 0.3f, 0.7f),
     LOTUS(1.2f, 0.75f),
 
     /** Scale is height in metres. The skirt is nearly flat, so neighbouring mountains may merge there. */
-    MOUNTAIN(1.3f, 1f),
-    PAVILION(2.4f, 2.1f),
-    HOUSE(2.8f, 2.4f),
-    PAGODA(1.9f, 1.9f),
-    BRIDGE(2.5f, 2.5f),
-    BOAT(1.75f, 1.75f),
+    MOUNTAIN(1.3f, 1f, 0.8f),
+    PAVILION(2.4f, 2.1f, 3.6f),
+    HOUSE(2.8f, 2.4f, 3f),
+    PAGODA(1.9f, 1.9f, 6.5f),
+    BRIDGE(2.5f, 2.5f, 1.2f),
+    BOAT(1.75f, 1.75f, 0.5f),
     LANTERN(0.3f, 0.4f),
     CLOUD(8f, 3f),
     CRANE(0.9f, 0.9f),
     BUTTERFLY(0.12f, 0.12f),
 
-    KELP(1.6f, 0.5f),
+    KELP(1.6f, 0.5f, 2.2f),
     SEA_GRASS(0.7f, 0.3f),
-    CORAL(1.1f, 0.7f),
-    SEA_FAN(1.2f, 0.7f),
+    CORAL(1.1f, 0.7f, 0.8f),
+    SEA_FAN(1.2f, 0.7f, 0.8f),
     PLATE_CORAL(1.1f, 0.8f),
     STARFISH(0.35f, 0.3f),
     SMALL_FISH(0.3f, 0.2f),
@@ -126,16 +127,71 @@ enum class WorldKind(val reach: Float, val core: Float) {
     /** A loose column that rises from the seabed. */
     BUBBLES(0.4f, 0.4f),
 
+    // More life under water. They swim in schools like the small fish.
+    STRIPED_FISH(0.35f, 0.25f),
+    KOI(0.6f, 0.4f),
+    REEF_ARCH(2.3f, 1.9f, 2.2f),
+    GIANT_CLAM(0.8f, 0.6f, 0.5f),
+    TUBE_SPONGE(0.5f, 0.3f, 0.6f),
+    SEAWEED(0.9f, 0.3f, 0.6f),
+
     /** The old blossom tree. The layout adds one by itself; a design cannot ask for it. */
-    OLD_TREE(4.3f, 2.4f),
+    OLD_TREE(4.3f, 2.4f, 5f),
+
+    // Plants of middle height.
+    PEONY(0.6f, 0.3f, 0.5f),
+    AZALEA(0.75f, 0.4f, 0.6f),
+    FERN(0.75f, 0.25f),
+    IRIS(0.65f, 0.25f, 0.6f),
+    YOUNG_BAMBOO(0.7f, 0.3f, 1.2f),
+    SILVER_GRASS(0.85f, 0.3f, 1f),
+    BERRY_SHRUB(0.7f, 0.35f, 0.6f),
+
+    // Things that people made or set up.
+    STONE_LANTERN(0.5f, 0.4f, 1.5f),
+    SCHOLAR_ROCK(1f, 0.7f, 2f),
+    GATE(2.1f, 1.9f, 2.8f),
+    HUT(2f, 1.7f, 2.2f),
+    COLUMN(0.95f, 0.5f, 0.5f),
+    JAR(0.5f, 0.35f, 0.5f),
+    FENCE(1.4f, 1.1f, 0.7f),
+    WOODPILE(0.8f, 0.7f, 0.5f),
+    FISHING_NET(1.4f, 1.1f, 1.3f),
+    DRIFTWOOD(1.3f, 0.9f),
+    JETTY(2.1f, 1.8f, 0.5f),
+    STILTS(2.1f, 1.9f, 0.5f),
+    LOW_TABLE(0.85f, 0.6f),
+    CUSHION(0.4f, 0.3f),
+    TEA_SET(0.4f, 0.3f),
+    INCENSE_BURNER(0.4f, 0.15f),
+
+    /** Lies on a [LOW_TABLE], strings up. A separate item, so that the person can play it later. */
+    GUQIN(0.7f, 0.3f),
+    POND(2.4f, 2.1f),
+    FROZEN_POND(2.4f, 2.1f),
+    RAKED_SAND(2.4f, 2.1f),
+
+    // Small animals that sit or hover in one place.
+    SONGBIRD(0.2f, 0.1f),
+    DRAGONFLY(0.15f, 0.12f),
     ;
 
     /** Clouds, flyers and swimmers float above the ground items and do not compete with them for floor space. */
     val airborne: Boolean
-        get() = this == CLOUD || this == CRANE || this == BUTTERFLY || this == SMALL_FISH || this == JELLYFISH || this == BUBBLES
+        get() = this == CLOUD || this == CRANE || this == BUTTERFLY || schooling || this == JELLYFISH || this == BUBBLES ||
+            this == SONGBIRD || this == DRAGONFLY
+
+    /** Swims in schools around the middle. */
+    val schooling: Boolean get() = this == SMALL_FISH || this == STRIPED_FISH || this == KOI
+
+    /** Weeds that lean with the current. They keep their yaw small. */
+    val combed: Boolean get() = this == KELP || this == SEA_GRASS || this == SEAWEED
 
     /** Lives only under water. */
-    val marine: Boolean get() = this in KELP..BUBBLES
+    val marine: Boolean get() = this in KELP..SEAWEED
+
+    /** A design may ask for it by name. The rest is only useful as a part of a set piece, or added by the layout. */
+    val askable: Boolean get() = this < OLD_TREE || this in PEONY..JAR
 }
 
 class Scatter(val kind: WorldKind, val count: Int)

@@ -101,9 +101,9 @@ class PaintedWorldTest {
         fun around(w: PaintedWorld, item: WorldItem) = w.batches.filter { it.texture == PaintTexture.GRAIN && it.layer != PaintLayer.RIDGES && it.layer != PaintLayer.SCULPTURE }
             .sumOf { b -> (b.positions.indices step 3).count { hypot(b.positions[it] - item.x, b.positions[it + 2] - item.z) < item.kind.core * item.scale * 0.5f } }
         val rocks = form.world.items.filter { it.kind == WorldKind.ROCK }.sortedBy { hypot(it.x, it.z) }
-        val rich = PaintedWorld.of(form, d.skin, 7, PaintLimits(400_000))
-        val poor = PaintedWorld.of(form, d.skin, 7, PaintLimits(95_000))
-        checkWorld("limited", poor, 95_000)
+        val rich = PaintedWorld.of(form, d.skin, 7, PaintLimits(water = 400_000))
+        val poor = PaintedWorld.of(form, d.skin, 7, PaintLimits(water = 130_000))
+        checkWorld("limited", poor, 130_000)
         assertTrue(rich.triangles > poor.triangles)
         fun kept(item: WorldItem) = around(poor, item).toFloat() / around(rich, item)
         assertTrue("near ${kept(rocks.first())}, far ${kept(rocks.last())}", kept(rocks.first()) >= kept(rocks.last()))

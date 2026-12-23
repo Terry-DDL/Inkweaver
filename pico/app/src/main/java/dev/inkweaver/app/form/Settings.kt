@@ -59,7 +59,11 @@ object Settings {
             WorldKind.MOUNTAIN -> WorldKind.ROCK
             WorldKind.CRANE, WorldKind.BUTTERFLY -> WorldKind.SMALL_FISH
             WorldKind.LANTERN -> WorldKind.JELLYFISH
-            WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA, WorldKind.BRIDGE, WorldKind.BOAT, WorldKind.CLOUD -> null
+            WorldKind.PEONY, WorldKind.AZALEA, WorldKind.FERN, WorldKind.IRIS, WorldKind.YOUNG_BAMBOO, WorldKind.SILVER_GRASS,
+            WorldKind.BERRY_SHRUB -> WorldKind.SEAWEED
+            WorldKind.SCHOLAR_ROCK -> WorldKind.ROCK
+            WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA, WorldKind.BRIDGE, WorldKind.BOAT, WorldKind.CLOUD,
+            WorldKind.STONE_LANTERN, WorldKind.GATE, WorldKind.HUT -> null
             else -> kind
         }
         Setting.LAND, Setting.WATER, Setting.AIR -> when (kind) {
@@ -69,10 +73,11 @@ object Settings {
             WorldKind.BOAT -> kind.takeIf { setting == Setting.WATER }
             WorldKind.KELP -> if (setting == Setting.WATER) WorldKind.REED else WorldKind.BAMBOO
             WorldKind.SEA_GRASS -> WorldKind.REED.takeIf { setting != Setting.AIR }
-            WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL -> WorldKind.ROCK
-            WorldKind.SMALL_FISH -> if (setting == Setting.LAND) WorldKind.BUTTERFLY else WorldKind.CRANE
+            WorldKind.SEAWEED -> WorldKind.FERN
+            WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL, WorldKind.REEF_ARCH, WorldKind.TUBE_SPONGE -> WorldKind.ROCK
+            WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI -> if (setting == Setting.LAND) WorldKind.BUTTERFLY else WorldKind.CRANE
             WorldKind.JELLYFISH -> WorldKind.LANTERN
-            WorldKind.STARFISH, WorldKind.BUBBLES -> null
+            WorldKind.STARFISH, WorldKind.BUBBLES, WorldKind.GIANT_CLAM -> null
             else -> kind
         }
     }

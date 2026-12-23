@@ -1,6 +1,8 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Filler
 import dev.inkweaver.app.form.Ridge
+import dev.inkweaver.app.form.SetPieces
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
 import java.io.File
@@ -8,7 +10,6 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,16 +45,29 @@ class WorldKitTest {
     @Test
     fun solidsFaceOutAndContoursFaceIn() {
         for (kind in WorldKind.entries) for (variant in 0 until WorldKit.variants(kind)) for (b in PaintedWorld.item(kind, variant, 0)) {
-            if (b.texture == PaintTexture.GRAIN && kind != WorldKind.LOTUS) assertTrue("$kind", volume(b.positions, b.indices) > 0)
+            if (b.texture == PaintTexture.GRAIN && !b.twoSided && kind != WorldKind.LOTUS) assertTrue("$kind", volume(b.positions, b.indices) > 0)
             if (b.texture == PaintTexture.SOLID) assertTrue("$kind contour", volume(b.positions, b.indices) < 0)
         }
+    }
+
+    /** The layout trusts these numbers when it closes gaps, and sets things on top of each other. */
+    @Test
+    fun heightsInTheLayoutAreThoseOfTheMeshes() {
+        fun top(kind: WorldKind, variant: Int, near: Float = 9f) = PaintedWorld.item(kind, variant, 0).maxOf { b ->
+            (b.positions.indices step 3).filter { hypot(b.positions[it], b.positions[it + 2]) < near }.maxOfOrNull { b.positions[it + 1] } ?: 0f
+        }
+        for (kind in WorldKind.entries) for (v in 0 until WorldKit.variants(kind)) assertTrue("$kind $v is ${top(kind, v)} m high", top(kind, v) >= kind.height - 0.01f)
+        assertEquals(Garden.TABLE, SetPieces.TABLE, 0f)
+        assertEquals(Garden.TABLE, top(WorldKind.LOW_TABLE, 0), 0.02f)
+        assertEquals(Homestead.DECK, SetPieces.DECK, 0f)
+        for ((kind, y) in Filler.PERCHES) assertEquals("a bird on $kind", top(kind, 0, 0.25f), y, 0.06f)
     }
 
     @Test
     fun variantsDiffer() {
         for (kind in WorldKind.entries) if (WorldKit.variants(kind) > 1) {
-            val shapes = List(3) { v -> WorldKit.build(kind, v, 0).let { m -> (m.pieces.map { it.mesh.positions } + m.sheets.map { it.positions }).first() } }
-            assertFalse("$kind", shapes[0].contentEquals(shapes[1]) || shapes[1].contentEquals(shapes[2]) || shapes[0].contentEquals(shapes[2]))
+            val shapes = List(WorldKit.variants(kind)) { v -> PaintedWorld.item(kind, v, 0).flatMap { it.positions.asList() } }
+            assertEquals("$kind", shapes.size, shapes.toSet().size)
         }
     }
 

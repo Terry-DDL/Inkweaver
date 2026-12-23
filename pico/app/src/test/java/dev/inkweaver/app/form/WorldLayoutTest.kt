@@ -28,7 +28,7 @@ class WorldLayoutTest {
                 val built = FormEngine.build(d, seed, FormLimits(sculptureTriangles = 4000))
                 check("$name $seed", built.world, built.details.map { it.mesh } + listOfNotNull(built.sculpture?.mesh))
                 val asked = d.world.place.size + d.world.scatter.sumOf { it.count }
-                assertEquals("$name $seed", asked, built.world.items.count { it.kind != WorldKind.OLD_TREE } + built.world.dropped)
+                assertEquals("$name $seed", asked, built.world.items.take(built.world.planned).count { it.kind != WorldKind.OLD_TREE } + built.world.dropped)
                 assertTrue("$name $seed dropped ${built.world.dropped} of $asked", built.world.dropped <= asked / 10)
             }
         }
@@ -91,7 +91,7 @@ class WorldLayoutTest {
         for (size in listOf(1, 5)) {
             val d = parsed("""{"parts":[{"k":"ball","c":[0,1,0],"s":[$size,1,1]}],"world":{"scatter":[{"k":"butterfly","n":10}]}}""")
             val w = WorldLayout.of(d, 3)
-            assertEquals(10, w.items.size)
+            assertEquals(10, w.planned)
             check("size $size", w)
             assertTrue(w.items.all { hypot(it.x, it.z) > w.sculptureReach })
         }

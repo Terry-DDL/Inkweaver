@@ -5,6 +5,7 @@ import dev.inkweaver.app.form.FloatList
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
+import dev.inkweaver.app.form.WorldPath
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -18,7 +19,7 @@ import kotlin.math.sqrt
  * the triangle limit. [Meadow], [SandGarden] and [Seabed] decide what goes where.
  */
 internal class Sowing(
-    private val foot: Footprint, val items: List<WorldItem>, private val painter: Painter, seed: Long, val cancel: CancelCheck,
+    private val foot: Footprint, val items: List<WorldItem>, private val paths: List<WorldPath>, private val painter: Painter, seed: Long, val cancel: CancelCheck,
     /** Highest plant between the ring and the subject. Under water the subject floats, and has no feet to measure from. */
     private val ceiling: Float = Float.MAX_VALUE,
 ) {
@@ -87,9 +88,20 @@ internal class Sowing(
     fun put(bed: Bed, x: Float, z: Float, scale: Float, yaw: Float? = null) {
         val plant = bed.plant
         val s = min(scale, room(x, z, plant.reach * scale) / plant.height)
-        if (s < scale * SMALLEST || items.any { blocks(it, x, z) }) return
+        if (s < scale * SMALLEST || trodden(x, z) || items.any { blocks(it, x, z) }) return
         for (v in floatArrayOf(x, 0f, z, yaw ?: dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
     }
+
+    /** Stepping stones along every path, side by side with [bed]'s own small ones. */
+    fun pave(bed: Bed) {
+        for (p in paths) for (i in p.points.indices step 2) {
+            val x = p.points[i] + dice.range(-0.06f, 0.06f); val z = p.points[i + 1] + dice.range(-0.06f, 0.06f)
+            val s = dice.range(1.05f, 1.45f)
+            if (items.none { blocks(it, x, z) }) for (v in floatArrayOf(x, 0f, z, dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
+        }
+    }
+
+    private fun trodden(x: Float, z: Float) = paths.any { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 } }
 
     /** How high a plant may grow here. */
     private fun room(x: Float, z: Float, reach: Float): Float {
@@ -105,7 +117,7 @@ internal class Sowing(
         val solid = when (item.kind) {
             WorldKind.OLD_TREE -> 0.5f
             WorldKind.PINE, WorldKind.PLUM, WorldKind.WILLOW -> 0.25f
-            WorldKind.REED, WorldKind.LOTUS -> 0f
+            WorldKind.REED, WorldKind.LOTUS, WorldKind.GATE -> 0f
             WorldKind.ROCK, WorldKind.BAMBOO -> item.kind.core * 0.8f
             else -> item.kind.core
         }

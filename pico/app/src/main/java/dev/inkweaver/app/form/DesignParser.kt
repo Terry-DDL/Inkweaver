@@ -187,7 +187,7 @@ object DesignParser {
         return Placement(kind, x.coerceIn(-70f, 70f), z.coerceIn(-70f, 70f), num(o["s"], 0.2f, 30f, 1f))
     }
 
-    private fun worldKind(v: Any?): WorldKind? = WorldKind.entries.find { it != WorldKind.OLD_TREE && it.name.lowercase(Locale.ROOT) == v }
+    private fun worldKind(v: Any?): WorldKind? = WorldKind.entries.find { it.askable && it.name.lowercase(Locale.ROOT) == v }
 
     private inline fun <T : Any> entries(v: Any?, max: Int, crossinline read: (Map<*, *>) -> T?): List<T> =
         (v as? List<*>).orEmpty().asSequence().mapNotNull { (it as? Map<*, *>)?.let { o -> read(o) } }.take(max).toList()

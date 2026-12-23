@@ -1,0 +1,267 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.CancelCheck
+import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
+import dev.inkweaver.app.paint.FoliageBuilder.Companion.blend
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Paints the ground that the viewer walks on, stroke by stroke. It follows the world: grass where the grass grows, petals
+ * under the blossom trees and around the flowers, trodden earth along the paths. The colours at its edge are those of
+ * the large ground picture, into which it fades. On water and clouds only the marks are painted and the rest is clear.
+ */
+internal class GroundPainting(
+    private val layout: WorldLayout, private val fields: List<PaintedField>, private val light: GroundLight?, private val palette: MoodPalette,
+    seed: Long, private val cancel: CancelCheck,
+) {
+    private val dice = Dice(seed * 23 + 9)
+    private val shift = dice.range(0f, 300f)
+    private val tone = Painter.rgb(palette.tone)
+    private val canvas = GroundCanvas(SIZE, WIDTH, FloatArray(3) { Painter.rgb(palette.inkPaper)[it] * 0.97f }, cancel)
+    private val sea = palette.water != null
+
+    fun paint(): GroundPicture {
+        when {
+            sea -> { base(SEABED); ripples(4200, rgb(0x8d8a5c), rgb(0xf1e7b8)); roots(); stones(5200); shells(420) }
+            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); grass(30000); clover(2600); stones(900); petals() }
+            layout.ground == Ground.SAND -> { base(SAND); ripples(3400, rgb(0xb98448), rgb(0xfdebc2)); roots(); paths(rgb(0xf6deb0), rgb(0xa8783f)); stubble(2600, 0x3f7f72, 0x8a9a58); stones(5200); shells(300); petals() }
+            layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
+            layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
+            else -> { curls(); petals() }
+        }
+        return canvas.finish { x, z -> hypot(x, z).let { r -> if (r < FADE - WAVER) 1f else 1 - Painter.step(FADE, WIDTH / 2 - WAVER, r + (Noise.value(x * 0.9f + shift, 2f, z * 0.9f) * 2 - 1) * WAVER) } }
+    }
+
+    private fun rgb(c: Int) = Painter.rgb(c)
+
+    /** The colour of a mark at a place: the tone of the mood, sun or shade, or the water in front of it. */
+    private fun lit(c: FloatArray, x: Float, z: Float): FloatArray {
+        val out = FloatArray(3)
+        if (sea) { val k = haze(x, z); val w = rgb(checkNotNull(palette.water).level); for (i in 0..2) out[i] = Painter.mix(c[i] * tone[i], w[i], k); return out }
+        val s = light?.sun(x, z) ?: 1f
+        for (i in 0..2) out[i] = c[i] * tone[i] * Painter.mix(0.8f, 1f, s)
+        return out
+    }
+
+    private fun haze(x: Float, z: Float) = 0.04f + 0.3f * Painter.step(5f, 24f, hypot(x, z))
+
+    // --- the first wash ---
+
+    /** Colour of a ground, the colour of its darker washes, and how far the washes stretch along x. */
+    private class Base(ground: Int, wash: Int, val stretch: Float, val deep: Float) { val ground = Painter.rgb(ground); val wash = Painter.rgb(wash) }
+
+    private fun base(of: Base) {
+        val tint = FloatArray(3)
+        canvas.wash { x, z, out ->
+            val slow = Noise.cloud(x * 0.22f + shift, 1f, z * 0.22f * of.stretch); val fine = Noise.value(x * 1.6f, 4f + shift, z * 1.6f * of.stretch)
+            val k = (Painter.step(0.4f, 0.8f, slow) * 0.75f + (fine - 0.3f).coerceAtLeast(0f) * 0.35f) * of.deep
+            for (i in 0..2) out[i] = Painter.mix(of.ground[i], of.wash[i], k)
+            if (sea) { val c = lit(out, x, z); c.copyInto(out) } else light?.tint(x, z, tint)?.let { for (i in 0..2) out[i] *= it[i] }
+            out[3] = k * 0.34f + (1 - (light?.ink(x, z) ?: 1f)) * 0.8f
+        }
+    }
+
+    // --- marks ---
+
+    private inline fun scatter(count: Int, from: Float = 0f, at: (x: Float, z: Float) -> Unit) = repeat(count) {
+        val a = dice.range(0f, TURN); val r = sqrt(dice.range((from / REACH).let { it * it }, 1f)) * REACH
+        at(cos(a) * r, sin(a) * r)
+    }
+
+    private fun near(x: Float, z: Float) = hypot(x, z) < REACH
+
+    /** Fans of short strokes, denser and darker where grass gathers. Their direction drifts slowly like combed hair. */
+    private fun grass(count: Int) = scatter(count) { x, z ->
+        val thick = Noise.value(x * 0.55f + shift, 1.3f, z * 0.62f)
+        if (thick > dice.range(0.1f, 0.6f) && !trodden(x, z, 0.42f)) {
+            val sunny = (light?.sun(x, z) ?: 1f) + dice.range(-0.18f, 0.18f) > 0.5f
+            val g = if (sunny) Grasses.SUNNY else Grasses.SHADED
+            val aim = Noise.value(x * 0.2f, 6f, z * 0.2f + shift) * 9f + dice.range(-0.5f, 0.5f)
+            for (k in -1..1) {
+                val dark = dice.next() < 0.3f
+                val c = lit(if (dark) blend(g.foot, g.line, 0.4f) else blend(g.body, g.tip, dice.range(0f, 0.75f)), x, z)
+                canvas.stroke(x + k * 0.02f, z, aim + k * 0.42f, dice.range(0.09f, 0.24f), dice.range(0.014f, 0.032f), c, if (dark) 0.75f else dice.range(0.15f, 0.42f), dice.range(0.45f, 0.85f), dice.range(-0.03f, 0.03f))
+            }
+        }
+    }
+
+    /** Round leaves in threes, and tiny flowers among them. */
+    private fun clover(count: Int) = scatter(count) { x, z ->
+        val gather = Noise.value(x * 0.7f, 8.3f + shift, z * 0.7f)
+        if (gather > 0.52f && !trodden(x, z, 0.45f)) {
+            val a = dice.range(0f, TURN); val s = dice.range(0.03f, 0.05f)
+            val c = lit(blend(Grasses.SHADED.body, Grasses.SUNNY.tip, dice.range(0.1f, 0.7f)), x, z); val under = lit(Grasses.SHADED.foot, x, z)
+            for (k in 0..2) (a + k * TURN / 3).let { b -> canvas.dab(x + cos(b) * s * 0.75f + 0.006f, z + sin(b) * s * 0.75f + 0.008f, b, s * 1.2f, s, under, 0.7f, 0.6f); canvas.dab(x + cos(b) * s * 0.7f, z + sin(b) * s * 0.7f, b, s * 1.1f, s * 0.9f, c, 0.25f, 0.95f) }
+            if (dice.next() < 0.22f) { val f = lit(rgb(BLOOMS[(gather * 40).toInt() % BLOOMS.size]), x, z); for (k in 0..4) (a + k * TURN / 5).let { b -> canvas.dab(x + cos(b) * 0.02f, z + sin(b) * 0.02f, b, 0.03f, 0.02f, f, 0.1f, 1f) }; canvas.dab(x, z, 0f, 0.018f, 0.018f, lit(rgb(0xf2c23c), x, z), 0.5f, 1f) }
+        }
+    }
+
+    /** Soft cushions of blue and yellow green with a speckled edge. */
+    private fun moss() = repeat(46) { n ->
+        val a = n * 2.4f + shift; val r = sqrt((n + 0.5f) / 46) * REACH; val x = cos(a) * r; val z = sin(a) * r; val c = lit(rgb(if (n % 3 == 0) 0x3f7f6c else if (n % 3 == 1) 0x8fae4c else 0x4f8a4c), x, z)
+        canvas.dab(x, z, dice.range(0f, 3f), dice.range(0.9f, 2f), dice.range(0.6f, 1.1f), c, 0.24f, 0.4f, 0.8f)
+        repeat(26) { val b = dice.range(0f, TURN); val q = dice.range(0.25f, 1.1f); canvas.dab(x + cos(b) * q, z + sin(b) * q * 0.7f, b, 0.045f, 0.035f, c, 0.5f, 0.6f) }
+    }
+
+    /** A dark wash where each small plant stands, and a few petals of the flowers around it. */
+    private fun roots() {
+        for (f in fields) {
+            val fallen = PETALS[f.name]?.map(::rgb)
+            val shade = if (layout.ground == Ground.SNOW) rgb(0x9db4cc) else if (sea) rgb(0x5a6b52) else if (layout.ground == Ground.SAND) rgb(0xa0764a) else rgb(0x2f5f4a)
+            val stains = f.name !in FLAT
+            for (i in f.copies.indices step PaintedField.STRIDE) {
+                val x = f.copies[i]; val z = f.copies[i + 2]; val s = f.copies[i + 4]
+                if (!near(x, z)) continue
+                if (stains) canvas.dab(x + 0.03f, z + 0.02f, i * 0.7f, 0.26f * s, 0.17f * s, lit(shade, x, z), 0.5f, 0.2f, 0.8f)
+                if (fallen != null) repeat(3) { n -> val a = dice.range(0f, TURN); val r = dice.range(0.08f, 0.4f); petal(x + cos(a) * r, z + sin(a) * r, fallen[n % fallen.size]) }
+            }
+        }
+    }
+
+    private fun petal(x: Float, z: Float, c: FloatArray, size: Float = 1f) {
+        val a = dice.range(0f, TURN); val long = dice.range(0.03f, 0.05f) * size
+        canvas.dab(x + 0.008f, z + 0.008f, a, long, long * 0.62f, lit(rgb(0x3c5a4c), x, z), 0.55f, 0.4f)
+        canvas.dab(x, z, a, long, long * 0.6f, lit(c, x, z), dice.range(0.12f, 0.45f), 0.95f)
+    }
+
+    /** Carpets under the blossom trees, and leaves under bamboo and willow. */
+    private fun petals() {
+        val rose = listOf(rgb(0xf6b8c4), rgb(0xfbe0e0), rgb(0xe07f98)); val leaves = listOf(rgb(0xc99a3e), rgb(0x9a5b30), rgb(0xd8c070))
+        for (i in layout.items) {
+            val count = when (i.kind) { WorldKind.OLD_TREE -> 1300; WorldKind.PLUM -> 420; WorldKind.BAMBOO, WorldKind.WILLOW -> 160; else -> 0 }
+            val (x, z) = OldTree.foot(i); val of = if (count == 160) leaves else rose
+            repeat(count) { n -> val a = dice.range(0f, TURN); val r = i.reach * 1.15f * sqrt(dice.next()) * dice.range(0.6f, 1f); val px = x + cos(a) * r; val pz = z + sin(a) * r; if (near(px, pz)) petal(px, pz, of[n % 3], 1.25f) }
+        }
+        // The wind has carried some of them everywhere.
+        if (layout.items.any { it.kind == WorldKind.OLD_TREE || it.kind == WorldKind.PLUM }) scatter(500) { x, z -> petal(x, z, rose[(dice.next() * 3).toInt()], 1.15f) }
+    }
+
+    private fun stones(count: Int) = scatter(count, 1f) { x, z ->
+        val gather = Noise.value(x * 0.6f + shift, 7.7f, z * 0.6f)
+        if (gather > dice.range(0.35f, 0.8f)) {
+            val a = dice.range(0f, TURN); val s = dice.range(0.025f, 0.085f); val c = rgb(STONES[(dice.next() * STONES.size).toInt()])
+            canvas.dab(x + 0.012f, z + 0.012f, a, s * 1.25f, s, lit(blend(c, rgb(0x2a3040), 0.65f), x, z), 0.8f, 0.75f)
+            canvas.dab(x, z, a, s * 1.1f, s * 0.82f, lit(c, x, z), 0.3f, 1f)
+            canvas.dab(x - s * 0.15f, z - s * 0.15f, a, s * 0.5f, s * 0.35f, lit(blend(c, rgb(0xffffff), 0.6f), x, z), 0.05f, 0.7f, 0.5f)
+        }
+    }
+
+    private fun shells(count: Int) = scatter(count, 2.5f) { x, z ->
+        val a = dice.range(0f, TURN); val c = rgb(if (dice.next() < 0.5f) 0xe9a08c else 0xf3cf9a)
+        for (k in -3..3) canvas.stroke(x, z, a + k * 0.24f, 0.075f, 0.022f, lit(if (k % 2 == 0) rgb(0xfff4e0) else c, x, z), if (k % 2 == 0) 0.05f else 0.55f, 0.95f)
+    }
+
+    /** Fine lines with a pale crest beside each. On land and water they circle the subject, in the sea one current combs them. */
+    private fun ripples(count: Int, line: FloatArray, crest: FloatArray) {
+        for (n in 0 until count) {
+            val r = sqrt(dice.range(0.02f, 1f)) * REACH; val ring = if (sea) r else (r / 0.21f).toInt() * 0.21f
+            val a = dice.range(0f, TURN); val x = cos(a) * ring; val z = sin(a) * ring
+            if (Noise.value(x * 0.4f + shift, 3.1f, z * 0.4f) < 0.36f) continue
+            val long = dice.range(0.35f, 1.15f)
+            val aim = if (sea) 1.4f + 0.5f * Noise.value(x * 0.35f, 2f, z * 0.35f + shift) else a + PI.toFloat() / 2 + long / (2 * ring)
+            val bend = if (sea) dice.range(-0.05f, 0.05f) else -long * long / (8 * ring)
+            canvas.stroke(x, z, aim, long, 0.034f, lit(line, x, z), 0.4f, 0.4f, bend)
+            canvas.stroke(x + cos(a) * 0.03f, z + sin(a) * 0.03f, aim, long, 0.03f, lit(crest, x, z), 0f, 0.55f, bend)
+        }
+    }
+
+    /** Wind-blown shadows on snow. */
+    private fun drifts() = scatter(700) { x, z ->
+        val aim = 0.35f + Noise.value(x * 0.25f + shift, 1f, z * 0.25f) * 1.1f
+        canvas.stroke(x, z, aim, dice.range(0.5f, 1.7f), dice.range(0.05f, 0.16f), lit(if (dice.next() < 0.6f) rgb(0xbdd2e6) else rgb(0xffffff), x, z), if (dice.next() < 0.6f) 0.12f else 0f, 0.38f, dice.range(-0.15f, 0.15f))
+    }
+
+    /** Pairs of short stalks in two colours. */
+    private fun stubble(count: Int, one: Int, two: Int) = scatter(count) { x, z ->
+        if (Noise.value(x * 0.5f + shift, 5f, z * 0.5f) > 0.45f) { val a = dice.range(0f, TURN); for (k in 0..1) canvas.stroke(x, z, a + k * 0.7f, dice.range(0.05f, 0.13f), 0.013f, lit(rgb(if (k == 0) one else two), x, z), 0.65f, 0.8f) }
+    }
+
+    /** Small birds have crossed the snow. */
+    private fun tracks() = repeat(9) { n ->
+        var a = n * 2.4f + shift; var x = cos(a) * (3f + n); var z = sin(a) * (3f + n); val c = rgb(0x7d97b4)
+        a += dice.range(1f, 2.4f)
+        repeat(34) { k ->
+            a += dice.range(-0.12f, 0.12f); x += cos(a) * 0.13f; z += sin(a) * 0.13f
+            val side = if (k % 2 == 0) 0.035f else -0.035f; val px = x - sin(a) * side; val pz = z + cos(a) * side
+            for (t in -1..1) canvas.stroke(px, pz, a + t * 0.6f, 0.06f, 0.014f, lit(c, px, pz), 0.6f, 0.85f)
+        }
+    }
+
+    /** Lily pads just under the surface, and petals on it. */
+    private fun pads() {
+        for (i in layout.items) if (i.kind == WorldKind.LOTUS || i.kind == WorldKind.IRIS) repeat(5) {
+            val a = dice.range(0f, TURN); val r = dice.range(0.5f, 1.8f); val x = i.x + cos(a) * r; val z = i.z + sin(a) * r; val s = dice.range(0.16f, 0.42f)
+            if (near(x, z)) { canvas.dab(x, z, a, s, s * 0.9f, lit(rgb(0x1f5a52), x, z), 0.6f, 0.75f); canvas.dab(x, z, a, s * 0.9f, s * 0.8f, lit(rgb(if (it % 2 == 0) 0x5f9a68 else 0x3f8468), x, z), 0.3f, 0.8f) }
+        }
+        scatter(260) { x, z -> petal(x, z, rgb(if (dice.next() < 0.5f) 0xf6c4cc else 0xfdf0ea), 1.4f) }
+    }
+
+    /** The curled clouds of old robes and roofs, in a blue line with a white one beside it. */
+    private fun curls() {
+        val paper = rgb(palette.paper); val line = FloatArray(3) { paper[it] * floatArrayOf(0.66f, 0.76f, 0.9f)[it] }; val pale = rgb(0xffffff)
+        repeat(CURLS) { n ->
+            val a = n * 2.4f + shift; val r = sqrt((n + 0.6f) / CURLS) * REACH; val x = cos(a) * r; val z = sin(a) * r
+            val size = dice.range(0.4f, 1.05f); val side = dice.sign(); val start = dice.range(0f, TURN)
+            // A spiral that opens into a long tail, laid down in close dabs: first the white, then the line inside it.
+            for (white in listOf(true, false)) for (k in 0 until CURL) {
+                val t = k / (CURL - 1f); val q = size * (0.14f + t * t * 1.25f); val b = start + side * t * 6.6f
+                val thick = (0.03f + 0.07f * size * sin(t * PI.toFloat())) * if (white) 1.9f else 0.8f; val out = if (white) 0.03f else 0f
+                canvas.dab(x + cos(b) * (q + out), z + sin(b) * (q + out), b + PI.toFloat() / 2, thick * 1.3f + 0.05f, thick, if (white) pale else line, if (white) 0f else 0.3f, if (white) 0.35f else 0.5f, 0.5f)
+            }
+        }
+    }
+
+    private fun paths(earth: FloatArray, edge: FloatArray) {
+        for (p in layout.paths) for (i in p.points.indices step 2) {
+            val x = p.points[i]; val z = p.points[i + 1]
+            if (!near(x, z)) continue
+            repeat(3) { val a = dice.range(0f, TURN); canvas.dab(x + cos(a) * 0.14f, z + sin(a) * 0.14f, a, p.width * dice.range(0.9f, 1.25f), p.width * dice.range(0.7f, 0.9f), lit(earth, x, z), 0.1f, 0.5f, 0.45f) }
+            val j = if (i + 3 < p.points.size) i else i - 2
+            val aim = atan2(p.points[j + 3] - p.points[j + 1], p.points[j + 2] - p.points[j])
+            for (side in floatArrayOf(-1f, 1f)) repeat(3) {
+                val off = side * p.width * dice.range(0.42f, 0.56f); val along = dice.range(-0.25f, 0.25f)
+                canvas.stroke(x - sin(aim) * off + cos(aim) * along, z + cos(aim) * off + sin(aim) * along, aim + dice.range(-0.2f, 0.2f), dice.range(0.12f, 0.35f), 0.025f, lit(edge, x, z), 0.6f, 0.6f)
+            }
+        }
+    }
+
+    private fun trodden(x: Float, z: Float, half: Float) = layout.paths.any { p -> (p.points.indices step 2).any { hypot(p.points[it] - x, p.points[it + 1] - z) < p.width * half } }
+
+    companion object {
+        /** Pixels, metres and metres per pixel: 1.6 cm. */
+        const val SIZE = 2048
+        const val WIDTH = 32f
+        private const val CURLS = 150
+        private const val CURL = 110
+        private const val TURN = 2 * PI.toFloat()
+        private const val REACH = 15.6f
+        /** From here on the picture fades into the large one. */
+        private const val FADE = 12f
+        /** How far the edge wanders in and out. */
+        private const val WAVER = 1.2f
+
+        private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
+        private val SAND = Base(0xedc480, 0xc08a54, 2.2f, 0.5f)
+        private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
+        private val SEABED = Base(0xc6ba8c, 0x7f8260, 1.8f, 0.8f)
+
+        private val STONES = intArrayOf(0x6b8798, 0xe3d3b6, 0xa9775a, 0x8b9a94, 0xc9b596)
+
+        private val BLOOMS = intArrayOf(0xfff6ea, 0xf3b0c0, 0xb8c6f2, 0xf7dd86)
+
+        /** What falls from the flowers of a field, by its name. */
+        internal val PETALS = mapOf(
+            "daisy" to intArrayOf(0xfffaf0, 0xf6ead0), "cup" to intArrayOf(0xd8402a, 0xf08a6a), "spike" to intArrayOf(0x5f78c4, 0x9fb0e4), "star" to intArrayOf(0xa9bfea, 0xe4ecfa),
+            "iris" to intArrayOf(0x5a5fb8, 0xa892dc), "chrysanthemum" to intArrayOf(0xf0bc3c, 0xfdf3da), "bindweed" to intArrayOf(0xf3a3bb, 0xdc5c8a),
+        ).mapValues { it.value.toList() }
+        /** Fields that lie flat and leave no stain. */
+        private val FLAT = setOf("ripples, sun", "ripples, shade", "fallen petals", "snow heap")
+    }
+}

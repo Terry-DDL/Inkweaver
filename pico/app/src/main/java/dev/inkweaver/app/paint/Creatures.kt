@@ -2,7 +2,7 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.MeshBuffer
 
-/** Crane and butterfly, flying toward +z around their own origin. Wings are single sheets, seen from both sides. */
+/** Crane, butterfly, dragonfly and songbird, facing +z around their own origin. Wings are single sheets, seen from both sides. */
 internal object Creatures {
     private const val WHITE = 0xf6f1e4
     private const val BLACK = 0x23262b
@@ -68,5 +68,33 @@ internal object Creatures {
             vertex(edge[i * 2] * side, edge[i * 2] * 0.45f, edge[i * 2 + 1])
         }
         for (i in 1 until n) if (side > 0) triangle(hinge, hinge + i, hinge + i + 1) else triangle(hinge, hinge + i + 1, hinge + i)
+    }
+
+    /** Azurite body and four clear, pale wings. */
+    fun dragonfly(b: ItemBuilder) = with(b) {
+        solid(dark = 0.05f, line = 0f) {
+            color(0x1f7f8c); ball(0f, 0f, 0.035f, 0.013f, 0.013f, 0.026f, 3, pick(6, 5, 4, 4))
+            color(0x8c2b1c); ball(0f, 0.004f, 0.066f, 0.014f, 0.012f, 0.011f, 3, pick(6, 5, 4, 4))
+            tube(floatArrayOf(0f, 0f, 0.02f, 0f, 0.006f, -0.05f, 0f, 0f, -0.125f), pick(6, 4, 3, 2), 4) { t -> if ((t * 6).toInt() % 2 == 0) color(0x2a5fb0) else color(0x17324f); 0.0065f }
+            for (side in floatArrayOf(1f, -1f)) {
+                wing(side, 0.044f, floatArrayOf(0.05f, 0.07f, 0.115f, 0.068f, 0.12f, 0.048f, 0.05f, 0.036f), 0xbfe0dc, 0xf4f8ec)
+                wing(side, 0.026f, floatArrayOf(0.05f, 0.026f, 0.105f, 0.008f, 0.102f, -0.014f, 0.045f, 0.002f), 0xbfe0dc, 0xf4f8ec)
+            }
+        }
+    }
+
+    /** A small bird that sits on y = 0: azurite back, ochre breast and a pale cheek. */
+    fun songbird(b: ItemBuilder) = with(b) {
+        val sides = pick(9, 7, 6, 5); val rings = pick(6, 5, 4, 3)
+        solid(dark = 0f, line = 0.5f) {
+            ball(0f, 0.085f, 0f, 0.05f, 0.052f, 0.078f, rings, sides) { up -> if (up > 0.25f) color(0x2f62a4) else if (up > -0.4f) color(0xe08a48) else color(0xf6e6cc) }
+            ball(0f, 0.145f, 0.055f, 0.036f, 0.036f, 0.038f, rings, sides) { up -> if (up > 0.2f) color(0x244f8c) else if (up > -0.45f) color(0xfaf2e2) else color(0xe08a48) }
+        }
+        solid(line = 0f) {
+            color(0x2b2522); tube(floatArrayOf(0f, 0.142f, 0.088f, 0f, 0.136f, 0.116f), 1, 4) { 0.009f * (1.15f - it) }
+            if (level < 2) for (s in floatArrayOf(-1f, 1f)) { dot(s * 0.031f, 0.152f, 0.075f, 0.0065f); tube(floatArrayOf(s * 0.02f, 0.045f, 0.01f, s * 0.022f, 0f, 0.02f), 1, 3) { 0.0045f } }
+            color(0x1f4478); box(0f, 0.093f, -0.105f, 0.018f, 0.006f, 0.055f)
+            for (s in floatArrayOf(-1f, 1f)) { color(0x1c3c6c); ball(s * 0.043f, 0.092f, -0.022f, 0.014f, 0.032f, 0.066f, 3, pick(6, 5, 4, 4)) }
+        }
     }
 }
