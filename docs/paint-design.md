@@ -46,7 +46,7 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 - Lay it flat just above the ground, below `shadows` (12 mm) and the fields, and blend it by alpha. It fades out between about 12 and 15 m into the large ground picture, whose colours it matches. Use mipmaps and anisotropic filtering, because it is seen at a low angle.
 - It already contains `patches` and the tone of the mood, and under water the haze. Do not multiply it by `tint` or `ink` again. Moving caustics still go on top.
 - On water and clouds only the marks are painted: ripples, pads and petals, or curled clouds. The rest is clear, so the water stays visible.
-- `GroundPainting` paints what the world contains: grass strokes and clover, moss, raked sand, drifts and bird tracks in snow, petals under the blossom trees, stains at the roots of the fields, and trodden earth along `WorldLayout.paths`. `GroundCanvas` holds the brush.
+- `GroundPainting` paints what the world contains: grass strokes and clover, moss, wind lines in sand, drifts and bird tracks in snow, petals under the blossom trees, stains at the roots of the fields, and trodden earth along `WorldLayout.paths`. `GroundCanvas` holds the brush.
 
 **New movers.** `DRAGONFLY` hovers and `SONGBIRD` sits on a roof, so both may stay in place until they are animated. `STRIPED_FISH` and `KOI` swim exactly like `SMALL_FISH`. A renderer that does not know a kind must still draw it at rest.
 
@@ -58,17 +58,19 @@ Vertex colours are linear and never exceed 1. The texture is multiplied by them.
 - Snow: dry stems, soft heaps, snow caps on rocks, roofs, the old tree and plums. Sand: see below. Water: reed beds and lotus groups at the foot of whatever stands in the water, sheets of lotus between them, and `water lilies` that drift across the ring.
 - Paths: `flat stones` lie along every path on grass, sand and snow, and nothing tall grows on it.
 - In the viewer's ring nothing is higher than `Meadow.ANKLE`, 12 cm. Between the ring and the subject a plant may be 0.25 m high per metre of distance from the feet, so the feet stay visible.
-- Sand (`SandGarden`): four dry streams of `pebbles`, `flat stones` and `shells` run from the hills to the subject, one of them beside the first viewpoint. `iris`, `chrysanthemum` and pink `bindweed` grow in drifts on their banks, with blue-green `lyme grass` behind them. `ripples` lie on the open sand in rings around the subject. Their edges use the colour of the ground picture, in sun and in shade, so they need the same `patches`.
+- Sand (`DesertSand`): a painted desert, mostly calm. One wind (`Wind`) combs the fields and the painted ground into long lines. Straw, `thorn`, `gravel` and `dry stems` gather only at the foot of something broad, and flowers and reeds only at the spring. The edges of the `ripples` use the colour of the ground picture, in sun and in shade, so they need the same `patches`, and `GroundLight` turns the orange picture into warm white.
+- The desert has its own palettes, `MoodPalette.DESERT_*`, with a sky that is darker than the sand. `FarDunes` replaces `Ridges` there, whatever `ridge` the design names. Build the sky from `world.palette`, and do not cache it by mood alone.
 - The old tree is a normal item that the layout adds; see `form-design.md`. It is the last item to lose detail.
 
 | File | Job |
 | --- | --- |
-| `Meadow`, `SandGarden`, `Seabed` | What grows where on grass, snow and water, on sand, and under water |
+| `Meadow`, `DesertSand`, `Seabed` | What grows where on grass, snow and water, on sand, and under water |
 | `Sowing` | Drifts, what is in the way, height limits and thinning, shared by these three |
 | `Foliage`, `Grasses`, `Flowers`, `ShorePlants`, `SeaPlants`, `Stones`, `Snow`, `Blossoms` | Shapes |
 | `OldTree` | The foreground tree |
-| `Shrubs`, `Garden`, `Homestead`, `Ponds`, `Reef`, `Fishes` | Shapes for set pieces and the plants between them |
+| `Shrubs`, `Garden`, `Homestead`, `Ponds`, `Reef`, `Fishes`, `Desert`, `DesertPlants`, `Caravan` | Shapes for set pieces and the plants between them |
 | `GroundPainting`, `GroundPicture` | The near ground, and the brush that paints it |
+| `Ridges`, `FarDunes` | The horizon: mountains, or the dunes of the desert |
 | `GroundLight`, `ContactShadows`, `Footprint`, `HillMist`, `PetalFall` | One effect each |
 | `DetailBudget`, `Placer` | Level of detail; placing items into batches |
 

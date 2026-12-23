@@ -51,7 +51,8 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
 - `place`: up to 40 of `{"k": kind, "x": 0, "z": -12, "s": 1}`
 - Kinds: `pine`, `plum`, `willow`, `bamboo`, `rock`, `reed`, `lotus`, `mountain`, `pavilion`, `house`, `pagoda`,
   `bridge`, `boat`, `lantern`, `cloud`, `crane`, `butterfly`, `peony`, `azalea`, `fern`, `iris`, `young_bamboo`,
-  `silver_grass`, `berry_shrub`, `stone_lantern`, `scholar_rock`, `gate`, `hut`, `column`, `jar`
+  `silver_grass`, `berry_shrub`, `stone_lantern`, `scholar_rock`, `gate`, `hut`, `column`, `jar`,
+  and for the desert `poplar`, `tamarisk`, `camel`, `beacon`, `cart`, `banner`
 - Kinds that need a setting: `kelp`, `sea_grass`, `coral`, `sea_fan`, `plate_coral`, `starfish`, `small_fish`,
   `striped_fish`, `koi`, `reef_arch`, `giant_clam`, `tube_sponge`, `seaweed`, `jellyfish`, `bubbles`. Without one they are unknown words and are skipped.
 
@@ -97,10 +98,10 @@ points, so a very tall one moves less. Kinds that do not belong are swapped or l
 
 | Setting | Swapped | Left out |
 |---|---|---|
-| `underwater` | `pine`, `plum`, `willow`, `bamboo` to `kelp`; `reed`, `lotus` to `sea_grass`; `mountain` to a `rock` of the same width, at most 12 in scale; `crane`, `butterfly` to `small_fish`; `lantern` to `jellyfish`; flowers and shrubs to `seaweed`; `scholar_rock` to `rock` | `pavilion`, `house`, `pagoda`, `bridge`, `boat`, `cloud`, `stone_lantern`, `gate`, `hut` |
+| `underwater` | `pine`, `plum`, `willow`, `bamboo` to `kelp`; `reed`, `lotus` to `sea_grass`; `mountain` to a `rock` of the same width, at most 12 in scale; `crane`, `butterfly` to `small_fish`; `lantern` to `jellyfish`; flowers and shrubs to `seaweed`; `poplar` to `kelp`; `tamarisk` to `seaweed`; `scholar_rock` to `rock` | `pavilion`, `house`, `pagoda`, `bridge`, `boat`, `cloud`, `stone_lantern`, `gate`, `hut`, `camel`, `beacon`, `cart`, `banner` |
 | `land` | `lotus`, `sea_grass` to `reed`; `kelp` to `bamboo`; corals to `rock`; `small_fish` to `butterfly`; `jellyfish` to `lantern` | `boat`, `starfish`, `bubbles` |
-| `water` | `kelp`, `sea_grass` to `reed`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `starfish`, `bubbles` |
-| `air` | `kelp` to `bamboo`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `lotus`, `reed`, `sea_grass`, `bridge`, `boat`, `starfish`, `bubbles` |
+| `water` | `kelp`, `sea_grass` to `reed`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `starfish`, `bubbles`, `camel`, `beacon`, `cart` |
+| `air` | `kelp` to `bamboo`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `lotus`, `reed`, `sea_grass`, `bridge`, `boat`, `starfish`, `bubbles`, `camel`, `beacon`, `cart` |
 
 On `land`, on `water` and in the `air`, `seaweed` becomes `fern`, `reef_arch` and `tube_sponge` become `rock`, `striped_fish` and
 `koi` follow `small_fish`, and `giant_clam` is left out.

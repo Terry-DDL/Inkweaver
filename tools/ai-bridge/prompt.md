@@ -39,6 +39,8 @@ The viewer starts at (0, 1.6, 7) and walks around at a radius of 5.5 to 8.5 m. A
 {"k":"orb","c":[x,y,z],"r":0.1,"color":"gold"}
 
 World kinds on land, on water and in the air: pine plum willow bamboo rock reed lotus mountain pavilion house pagoda bridge boat lantern cloud crane butterfly peony azalea fern iris young_bamboo silver_grass berry_shrub stone_lantern scholar_rock gate hut column jar.
+World kinds only on dry land, made for `sand`: poplar (golden tree) tamarisk (pink shrub) camel beacon (earth tower) cart banner.
+Ground `sand` on land is a painted desert with dunes, a spring and a caravan. Choose it for creatures and things of heat, wind, travel, trade or old ruins, not as a beach.
 World kinds under water: kelp sea_grass coral sea_fan plate_coral starfish small_fish striped_fish koi reef_arch giant_clam tube_sponge seaweed column jar jellyfish bubbles rock.
 At s = 1 trees are 4 to 6 m tall, a pavilion 3.8, a house 3.3, a pagoda 7.5. A mountain is s metres high.
 
