@@ -15,6 +15,7 @@ import dev.inkweaver.app.touch.TouchReaction
  * lasts and hidden otherwise. One burst at a time, which is enough for one touch at a time.
  */
 internal class TouchBubbles private constructor(private val batch: MountedInstancedBatch) {
+    private val ids = Array(BubbleColumn.COUNT) { it.toString() }
     private var startSec = 0f
     private var baseX = 0f
     private var baseZ = 0f
@@ -26,25 +27,32 @@ internal class TouchBubbles private constructor(private val batch: MountedInstan
         setVisible(true)
     }
 
-    /** Ends and hides any active burst immediately when the world leaves its standing state. */
+    /** Ends, hides, and parks any active burst below the seabed when the world leaves its standing state. */
     fun stop() {
         if (!running) return
         running = false
-        setVisible(false)
+        hideAndPark()
     }
 
     fun animate(nowSec: Float) {
         if (!running) return
         val since = nowSec - startSec
         val risen = TouchReaction.seabedRise(since)
-        if (risen <= 0f && since > 0f) { running = false; setVisible(false); return }
+        if (risen <= 0f && since > 0f) { running = false; hideAndPark(); return }
         val column = WorldItem(WorldKind.BUBBLES, baseX, 0f, baseZ, 0f, 1f)
         val pearls = BubbleColumn.pearls(column)
         for ((i, pearl) in pearls.withIndex()) {
             val pose = BubbleColumn.climb(InstancePose(pearl.x, pearl.y, pearl.z, pearl.yaw, pearl.scale), i, since)
             // Lift the whole column by how far the touch bubbles have risen, on top of each pearl's own climb.
-            batch.instances.update(i.toString(), pose.copy(y = pose.y + risen * (i.toFloat() / BubbleColumn.COUNT)).toTransform())
+            batch.instances.update(ids[i], pose.copy(y = pose.y + risen * (i.toFloat() / BubbleColumn.COUNT)).toTransform())
         }
+    }
+
+    /** Hides pearls and returns them to y = -10 so a bloom pass on Return cannot reveal a finished burst. */
+    private fun hideAndPark() {
+        setVisible(false)
+        val parked = InstancePose(0f, -10f, 0f, 0f, 1f).toTransform()
+        for (id in ids) batch.instances.update(id, parked)
     }
 
     private fun setVisible(on: Boolean) {
