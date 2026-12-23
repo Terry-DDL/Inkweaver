@@ -4,6 +4,8 @@ import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Ridge
+import dev.inkweaver.app.form.SEA
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Settings
 import dev.inkweaver.app.form.WorldPlan
@@ -26,6 +28,13 @@ class UnchangedMeadowsTest {
         "drawing LAND" to "9c4c986e", "drawing WATER" to "4c93660a", "drawing AIR" to "b56b9d34",
     )
 
+    /** Taken before the desert was painted anew. */
+    private val besideTheDesert = mapOf(
+        "carp" to "27c6a89d", "carp near" to "71e61254", "grass dunes" to "71a1a67a", "grass dunes near" to "86eecfde",
+        "snow dunes" to "aa7bbe9d", "snow dunes near" to "ac86ea80", "water dunes" to "31f9d707", "water dunes near" to "09affabf",
+        "whale" to "3406ae61", "wreck" to "bf9bb262",
+    )
+
     @Test
     fun grassSnowWaterAndAirAreTheSameToTheBit() {
         val now = HashMap<String, String>()
@@ -40,9 +49,26 @@ class UnchangedMeadowsTest {
         assertEquals(before.toSortedMap(), now.toSortedMap())
     }
 
-    private fun world(name: String, setting: Setting, ground: Ground, mood: Mood): PaintedWorld {
+    /** What the painted desert must not touch: the seabed, dunes on the horizon of other grounds, and their near ground. */
+    @Test
+    fun theDesertLeavesTheOtherWorldsAlone() {
+        val worlds = SEA.associateWith { paint(design(it)) } + mapOf(
+            "grass dunes" to world("beast", Setting.LAND, Ground.GRASS, Mood.DUSK, Ridge.DUNES), "snow dunes" to world("beast", Setting.LAND, Ground.SNOW, Mood.NIGHT, Ridge.DUNES),
+            "water dunes" to world("land", Setting.WATER, Ground.WATER, Mood.STORM, Ridge.DUNES),
+        )
+        val now = worlds.mapValues { sum(it.value) } + worlds.filterKeys { it in NEAR }.map { (name, w) -> "$name near" to picture(w.paintGround()) }
+        assertEquals(besideTheDesert.toSortedMap(), now.toSortedMap())
+    }
+
+    private fun picture(g: GroundPicture): String {
+        val crc = CRC32()
+        for (a in listOf(g.color, g.ink)) crc.update(ByteBuffer.allocate(a.size * 4).also { it.asIntBuffer().put(a) }.array())
+        return "%08x".format(crc.value)
+    }
+
+    private fun world(name: String, setting: Setting, ground: Ground, mood: Mood, ridge: Ridge? = null): PaintedWorld {
         val d = design(name); val w = d.world
-        val plan = WorldPlan(mood, ground, w.ridge, w.light, w.scatter, w.place, setting)
+        val plan = WorldPlan(mood, ground, ridge ?: w.ridge, w.light, w.scatter, w.place, setting)
         return paint(Settings.enforce(FormDesign(d.name, d.story, d.kind, d.viewDistance, d.skin, d.parts, d.details, plan)))
     }
 
@@ -57,5 +83,9 @@ class UnchangedMeadowsTest {
         for (f in w.fields) floats(f.copies)
         w.patches?.let { for (n in 0 until 40) floats(it.tint(n * 0.7f - 14, n * 0.4f - 8)) }
         return "%08x".format(crc.value)
+    }
+
+    private companion object {
+        val NEAR = setOf("carp", "grass dunes", "snow dunes", "water dunes")
     }
 }
