@@ -9,11 +9,13 @@ import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
  * Debug-only launch activity (lives ONLY in `src/debug/`, never shipped in release builds).
  *
  * Extras:
- * - `--es design beast|bird|fish|land`
+ * - `--es design beast|bird|fish|land|carp|whale|wreck`
  * - `--es drawing animal|fish|house|flower|scribble`
  * - `--es mood dawn|noon|dusk|night|storm|snow`
  * - `--es ground water|grass|sand|snow|cloud`
  * - `--es light sun|moon|none`
+ * - `--es setting water|land|air|underwater` for a drawing
+ * - `--es pitch_deg <float>` looks up, only without an orbit
  * - `--es orbit_deg <float>`
  * - `--es look_away true`
  * - `--es stress_cycles <int>`
@@ -26,6 +28,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var moodOverride: String? = null
         @Volatile var groundOverride: String? = null
         @Volatile var lightOverride: String? = null
+        @Volatile var settingOverride: String? = null
+        @Volatile var pitchDeg: Float = 0f
         @Volatile var orbitDeg: Float = 0f
         @Volatile var lookAway: Boolean = false
         @Volatile var inkOnly: Boolean = false
@@ -49,6 +53,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         moodOverride = intent?.getStringExtra("mood")?.lowercase()
         groundOverride = intent?.getStringExtra("ground")?.lowercase()
         lightOverride = intent?.getStringExtra("light")?.lowercase()
+        settingOverride = intent?.getStringExtra("setting")?.lowercase()
+        pitchDeg = intent?.getStringExtra("pitch_deg")?.toFloatOrNull() ?: 0f
         orbitDeg = intent?.getStringExtra("orbit_deg")?.toFloatOrNull() ?: 0f
         lookAway = intent?.getStringExtra("look_away")?.toBooleanStrictOrNull() ?: false
         inkOnly = intent?.getStringExtra("ink")?.toBooleanStrictOrNull() ?: false
