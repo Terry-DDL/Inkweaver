@@ -125,4 +125,13 @@ internal object Flowers {
             bloom(x, h, z, 0f, 1f, 0f, 0.09f, a + 0.4f, 6, CREAM, ROSE, 0.3f, 0.35f, 1.15f, 1.35f, full = true)
         }
     }
+
+    /** Small pads and two flowers that float on the water. Low enough for the viewer's ring. */
+    fun waterLilies() = make(149) { d ->
+        for (i in 0 until 5) {
+            val a = i * 2.4f; val r = 0.42f * sqrt((i + 0.3f) / 5); val q = d.range(0.1f, 0.17f)
+            bloom(cos(a) * r, 0.012f + 0.005f * i, sin(a) * r, 0f, 1f, 0f, q, a, 6, rgb(0x8fbd74), if (i % 2 == 0) rgb(0x3f8468) else rgb(0x5f9a68), 0.15f, 0.55f, 1.02f, 0.03f)
+        }
+        for (i in 0..1) (0.9f + i * 3.1f).let { a -> bloom(cos(a) * 0.2f, 0.035f, sin(a) * 0.2f, 0f, 1f, 0f, 0.095f, a, 7, rgb(0xf6d465), if (i == 0) CREAM else ROSE, 0.2f, 0.1f, 0.95f, 0.5f) }
+    }
 }

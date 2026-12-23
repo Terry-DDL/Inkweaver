@@ -16,10 +16,15 @@ data class WorldItem(
     val x: Float, val y: Float, val z: Float,
     val yaw: Float,
     val scale: Float,
+    /** Items with the same number above 0 belong to one set piece and may touch or stand on each other. */
+    val piece: Int = 0,
 ) {
     val reach: Float get() = kind.reach * scale
     val core: Float get() = kind.core * scale
 }
+
+/** A trodden path. [points] holds x and z in metres, about 0.35 m apart, from the subject outward. */
+class WorldPath(val points: FloatArray, val width: Float)
 
 /** Where everything around the sculpture goes. Data only; the world kit supplies the meshes. */
 class WorldLayout private constructor(
@@ -30,6 +35,10 @@ class WorldLayout private constructor(
     /** Horizontal distance from the centre that no point of the sculpture or its details exceeds. */
     val sculptureReach: Float,
     val setting: Setting?,
+    /** Paths that lead to set pieces. They may cross the viewer's ring, because they are flat. */
+    val paths: List<WorldPath>,
+    /** So many of the first [items] come from the design, with the old tree. The rest fills the space between them. */
+    val planned: Int,
 ) {
     companion object {
         /** The viewer walks between these radii. No item reaches into the ring. */
@@ -79,11 +88,15 @@ class WorldLayout private constructor(
                     b.scatter(s.kind, nth++)
                 }
             }
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting)
+            // Last, so that nothing the design asked for is ever moved or left out for them.
+            val planned = b.items.size
+            val filler = Filler(b, world, cancel)
+            filler.fill()
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned)
         }
     }
 
-    private class Builder(val shadow: Shadow, val random: Random, val limit: Int) {
+    internal class Builder(val shadow: Shadow, val random: Random, val limit: Int) {
         val items = ArrayList<WorldItem>()
         var dropped = 0
 
@@ -130,7 +143,7 @@ class WorldLayout private constructor(
         }
 
         /** A single fish follows the circle that the schools use. */
-        private fun headed(item: WorldItem) = if (item.kind == WorldKind.SMALL_FISH) item.copy(yaw = -atan2(item.z, item.x)) else item
+        private fun headed(item: WorldItem) = if (item.kind.schooling) item.copy(yaw = -atan2(item.z, item.x)) else item
 
         fun scatter(kind: WorldKind, nth: Int) {
             if (kind == WorldKind.CRANE || kind == WorldKind.BUTTERFLY) return flyer(kind)
@@ -170,14 +183,14 @@ class WorldLayout private constructor(
                 WorldKind.CLOUD -> 2f + random.next() * 9f
                 WorldKind.LANTERN -> 2.2f + random.next() * 5f
                 WorldKind.ROCK -> -0.1f * scale
-                WorldKind.SMALL_FISH -> 1f + random.next() * 2.5f
+                WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI -> 1f + random.next() * 2.5f
                 WorldKind.JELLYFISH -> 2.2f + random.next() * 3.8f
                 else -> 0f
             }
             val yaw = when (kind) {
                 WorldKind.HOUSE, WorldKind.PAVILION, WorldKind.BOAT, WorldKind.BRIDGE, WorldKind.PAGODA -> 0f
                 // One current bends all weeds the same way.
-                WorldKind.KELP, WorldKind.SEA_GRASS -> (random.next() - 0.5f) * 1.1f
+                WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.SEAWEED -> (random.next() - 0.5f) * 1.1f
                 else -> random.next() * 2 * PI.toFloat()
             }
             return WorldItem(kind, x, y, z, yaw, scale)
@@ -208,11 +221,11 @@ class WorldLayout private constructor(
             var nth = 0
             while (left > 0) {
                 cancel.check()
-                if (kind == WorldKind.SMALL_FISH) {
+                if (kind.schooling) {
                     // Schools of different sizes, but never a single fish left over.
                     var size = 5 + (random.next() * 5).toInt()
                     if (left - size < 4) size = left
-                    school(size, school++)
+                    school(kind, size, school++)
                     left -= size
                     continue
                 }
@@ -258,7 +271,7 @@ class WorldLayout private constructor(
         }
 
         /** A loose school: one heading, one circle around the middle, different heights. */
-        private fun school(size: Int, nth: Int) {
+        fun school(kind: WorldKind, size: Int, nth: Int) {
             val center = nth * 2.399f + 0.6f + random.next() * 0.8f
             val r = max(11.5f, shadow.reach + 2.5f) + random.next() * 8f
             // Some schools pass overhead.
@@ -273,7 +286,7 @@ class WorldLayout private constructor(
                     val high = y + (random.next() - 0.5f) * 1.7f + n * 0.02f
                     val a = center + along / r
                     val item = WorldItem(
-                        WorldKind.SMALL_FISH, cos(a) * (r + across), max(high, 0.6f), sin(a) * (r + across),
+                        kind, cos(a) * (r + across), max(high, 0.6f), sin(a) * (r + across),
                         -center + turn, 0.75f + random.next() * 0.65f,
                     )
                     if (fits(item)) { add(item); return@repeat }
@@ -282,7 +295,7 @@ class WorldLayout private constructor(
             }
         }
 
-        private fun flyer(kind: WorldKind) {
+        fun flyer(kind: WorldKind) {
             val crane = kind == WorldKind.CRANE
             // Butterflies keep between the sculpture and the ring, or stay outside the ring if it is too wide.
             val near = when {
@@ -312,19 +325,19 @@ class WorldLayout private constructor(
             )
         }
 
-        private fun fits(item: WorldItem): Boolean {
+        fun fits(item: WorldItem): Boolean {
             if (items.size >= limit) return false
             val r = hypot(item.x, item.z)
             if (r + item.reach > RING_INNER && r - item.reach < RING_OUTER) return false
             // A fish swims all the way round, so its whole circle must clear the subject.
-            if (item.kind == WorldKind.SMALL_FISH && r - item.reach < shadow.reach) return false
+            if (item.kind.schooling && r - item.reach < shadow.reach) return false
             if (r - item.reach < shadow.reach && shadow.distance(item.x, item.z) < item.reach) return false
             return items.none { overlaps(it, item) }
         }
     }
 
     /** Horizontal outline of parts and details as capsules, widened where a built mesh reaches past them. */
-    private class Shadow(design: FormDesign) {
+    internal class Shadow(design: FormDesign) {
         private val capsules = FloatList(256)
         var reach = 0f
             private set
@@ -402,7 +415,7 @@ class WorldLayout private constructor(
     }
 
     /** Small Lehmer generator, the same one the prototype uses. */
-    private class Random(seed: Long) {
+    internal class Random(seed: Long) {
         private var state = 1 + Math.floorMod(seed, 2147483000L)
 
         fun next(): Float {
@@ -414,6 +427,7 @@ class WorldLayout private constructor(
 
 /** Whether two items stand in the same place. Clouds and flyers only compete with each other. */
 internal fun overlaps(a: WorldItem, b: WorldItem): Boolean {
+    if (a.piece > 0 && a.piece == b.piece) return false
     if (a.kind.airborne != b.kind.airborne) return false
     // Two mountains may share their low skirts, which makes a range.
     val share = if (a.kind == WorldKind.MOUNTAIN && b.kind == WorldKind.MOUNTAIN) 0.5f else 1f
