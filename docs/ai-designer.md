@@ -6,18 +6,22 @@
 
 During development the service is `tools/ai-bridge`, which runs on your own computer and uses your signed-in Antigravity CLI. A hosted service can replace it behind the same contract. The design format is in [form-design.md](form-design.md).
 
-## Use it from the stage
+## On the stage
 
-```kotlin
-// Once, for as long as the stage lives. It remembers the latest eight designs.
-val designer = AiDesigner.of(context)
+Enter shows the person's own drawing at once and asks at the same moment. When the answer is there, its world is built and uploaded out of view, and takes the place of the first one once that stands in all its colours.
 
-// On Enter: show the inflated drawing at once, then ask. `strokes` are those given to FormEngine.inflate.
-when (val result = designer.design(strokes)) {
-    is AiResult.Designed -> // build with FormEngine and PaintedWorld, then change over
-    is AiResult.Unavailable -> // keep the inflated drawing; result.reason says why
-}
-```
+| Part | Job |
+|---|---|
+| `EntryScenes` | Keeps the one `AiDesigner` and builds both worlds from the seed of the drawing. A known answer is built directly, without the first world. |
+| `AiCompletion` | One answer on its way: asking, preparing, waiting, uploading, changing. Every fault ends there with one log line, and the person's own world stays. |
+| `EnterWorldTimeline` | The change: 1.3 s of draining, 1.6 s of handover in pure ink, 3 s of bloom. |
+| `WorldSceneController` | Holds the standing `MountedWorld` and for a short time the next one. |
+| `InkHandover`, `SurfacePictures` | What each layer, the sky and the ground do during the handover. |
+| `InkDrops`, `Inscription` | The quiet sign while the AI works, and the name when the new world stands. |
+
+The log tag `InkweaverFreeInk` shows `ai_answered`, `ai_change_start` and `bloom_complete`, or `ai_unavailable` with its reason. A design under water stands on the lake until the stage can draw water: `SeaStandIn.kt`.
+
+`AiDesigner` itself has two calls, `design(strokes)` and `remembered(strokes)`. The strokes are those given to `FormEngine.inflate`.
 
 - `design` suspends, does its work off the main thread and may be called from any thread. It returns within 60 seconds.
 - It throws only `CancellationException`. Cancel it on Return, on Reset and when the drawing changes. That closes the connection, and the service stops the AI.
@@ -61,7 +65,7 @@ Python 3 and the standard library are enough. From the repository root:
 python3 tools/ai-bridge/bridge.py --fake
 ```
 
-This answers with a fixture after 3 seconds and uses no quota. `--delay` and `--fixture` change that. Leave out `--fake` to use your own Antigravity CLI, which must be signed in already. Then let the emulator or headset reach your computer:
+This answers with a fixture after 3 seconds and uses no quota. `--delay` and `--fixture` change that; more answers are in `pico/app/src/test/resources/ai`. Leave out `--fake` to use your own Antigravity CLI, which must be signed in already. Then let the emulator or headset reach your computer:
 
 ```bash
 adb reverse tcp:8787 tcp:8787
