@@ -11,8 +11,8 @@ import kotlin.math.sin
 internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
     fun plant(ground: Ground) = with(sow) {
         when (ground) {
-            Ground.GRASS -> { grass(); flowers() }
-            Ground.SNOW -> snow()
+            Ground.GRASS -> { pave(bed("flat stones", Stones.slab())); grass(); flowers() }
+            Ground.SNOW -> { pave(bed("flat stones", Stones.slab())); snow() }
             Ground.WATER -> shore()
             // Sand has its own garden, and nothing grows on clouds.
             Ground.SAND, Ground.CLOUD -> Unit
@@ -73,6 +73,10 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
             drift(b[0], b[1], b[2], 9) { x, z -> put(reeds, x, z, dice.range(0.7f, 1.15f)) }
             drift(b[0] * 0.92f, b[1] * 0.92f, b[2] * 1.3f, 5) { x, z -> put(if (n % 2 == 0) open else bud, x, z, dice.range(0.8f, 1.3f)) }
         }
+        // Sheets of lotus between them, and lilies that drift across the viewer's ring.
+        for (n in 0 until 16) (shift + n * 2.4f).let { a -> val r = 9.8f + n % 4 * 1.7f; drift(cos(a) * r, sin(a) * r, 1.5f, 8) { x, z -> put(if (n % 3 == 0) bud else open, x, z, dice.range(0.8f, 1.35f)) } }
+        val lilies = bed("water lilies", Flowers.waterLilies())
+        for (n in 0 until 20) (shift + 1 + n * 2.4f).let { a -> val r = floatArrayOf(4.4f, 6.3f, 9.4f, 7.8f, 5.2f)[n % 5]; drift(cos(a) * r, sin(a) * r, 0.9f, 9) { x, z -> put(lilies, x, z, dice.range(0.8f, 1.2f)) } }
     }
 
     /** A carpet under the old tree. */

@@ -27,7 +27,7 @@ class PaintedWorldBudgetTest {
         val inflated = FormEngine.inflate(StrokeToFormAdapter.toFormStrokes(strokes), PaintLimits.FORM)
         assertNotNull(inflated)
         val world = PaintedWorld.of(inflated!!, s1)
-        assertTrue("Expected steady tris <= 120,000, got ${world.triangles}", world.triangles <= 120_000)
+        assertTrue("Expected steady tris <= ${world.limit}, got ${world.triangles}", world.triangles <= world.limit)
         assertTrue("Expected steady batches <= 40, got ${world.batchCount}", world.batchCount <= 40)
     }
 
@@ -42,10 +42,7 @@ class PaintedWorldBudgetTest {
             val design = (parsed as DesignResult.Success).design
             val built = FormEngine.build(design, seed = 101L, limits = PaintLimits.FORM)
             val world = PaintedWorld.of(built, design.skin, seed = 101L)
-            val dry = world.setting != dev.inkweaver.app.form.Setting.UNDERWATER &&
-                world.ground in setOf(dev.inkweaver.app.form.Ground.GRASS, dev.inkweaver.app.form.Ground.SNOW, dev.inkweaver.app.form.Ground.SAND)
-            val maxTris = if (dry) 140_000 else 120_000
-            assertTrue("$name tris=${world.triangles} > $maxTris", world.triangles <= maxTris)
+            assertTrue("$name tris=${world.triangles} > ${world.limit}", world.triangles <= world.limit)
             assertTrue("$name batches=${world.batchCount} > 40", world.batchCount <= 40)
             assertTrue("$name fields=${world.fields.size} > 16", world.fields.size <= 16)
         }

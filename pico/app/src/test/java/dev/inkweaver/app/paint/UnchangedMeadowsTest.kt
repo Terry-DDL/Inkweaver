@@ -15,15 +15,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Checksums of worlds with a setting, with their fields and shadows, taken from main at 58d4c30, before sand and seabed
- * got plants of their own. [UnchangedWorldsTest] does the same for worlds without a setting, and leaves the fields out.
+ * Checksums of worlds with a setting, with their fields and shadows, taken after set pieces, plants and
+ * animals filled every world, which changed all of them. [UnchangedWorldsTest] does the same for worlds without a setting, and leaves the fields out.
  * A change that is meant to repaint these worlds must update them.
  */
 class UnchangedMeadowsTest {
     private val before = mapOf(
-        "beast grass" to "a67c2f2e", "beast snow" to "0794ea73", "beast water" to "02ae41ca", "beast air" to "c889bef1",
-        "land grass" to "7af90a58", "land snow" to "6d673cb1", "land water" to "0c18ccde", "land air" to "c502dc9c",
-        "drawing LAND" to "bf6ded0f", "drawing WATER" to "4f526dfd", "drawing AIR" to "b0eade61",
+        "beast grass" to "dedf97e8", "beast snow" to "24b30ae7", "beast water" to "e6e140ad", "beast air" to "87344002",
+        "land grass" to "55b56657", "land snow" to "07543f88", "land water" to "12c5faf8", "land air" to "b4a46cdf",
+        "drawing LAND" to "9c4c986e", "drawing WATER" to "4c93660a", "drawing AIR" to "b56b9d34",
     )
 
     @Test

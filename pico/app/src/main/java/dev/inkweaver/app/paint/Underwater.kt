@@ -220,29 +220,6 @@ internal object Underwater {
 
     // --- swimmers ---
 
-    /** Swims toward +z. Cinnabar back, ivory belly and long soft fins. */
-    fun smallFish(b: ItemBuilder) = with(b) {
-        val sides = pick(8, 6, 5, 4)
-        //            nose  gill  middle  rear  tail root
-        val z = floatArrayOf(0.25f, 0.21f, 0.11f, -0.02f, -0.13f, -0.19f)
-        val high = floatArrayOf(0f, 0.036f, 0.068f, 0.062f, 0.028f, 0f)
-        solid(dark = 0.05f, shade = 0.8f, line = 0f) {
-            lathe(z.size, sides, { n, s ->
-                val top = sin(2 * PI.toFloat() * s / sides)
-                when { n == 0 -> color(0xe8a27a); n == 5 -> color(0xc23a22); top > 0.3f -> color(0xc8391f); top > -0.3f -> color(0xef8a4e); else -> color(0xf8ead0) }
-            }) { n, a -> floatArrayOf(cos(a) * high[n] * 0.55f, sin(a) * high[n], z[n]) }
-            // Forked tail, back fin and a pair of side fins, seen from both sides.
-            fun fin(vararg p: Float) {
-                color(0xb5301e); val root = vertex(p[0], p[1], p[2])
-                for (i in 1 until p.size / 3) { if (i % 2 == 1) color(0xf0a060) else color(0xd9583a); vertex(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]) }
-                for (i in 1 until p.size / 3 - 1) triangle(root, root + i, root + i + 1)
-            }
-            fin(0f, 0f, -0.15f, 0.012f, 0.1f, -0.29f, 0.016f, 0.045f, -0.25f, 0.018f, 0.0f, -0.225f, 0.012f, -0.05f, -0.25f, 0.004f, -0.095f, -0.28f)
-            fin(0f, 0.05f, 0.09f, 0f, 0.115f, 0.03f, 0f, 0.1f, -0.03f, 0f, 0.05f, -0.06f)
-            if (level < 3) for (s in floatArrayOf(-1f, 1f)) fin(s * 0.03f, -0.03f, 0.12f, s * 0.1f, -0.07f, 0.07f, s * 0.075f, -0.075f, 0.03f)
-        }
-    }
-
     /** Ivory bell with a rose heart and trailing arms. */
     fun jellyfish(b: ItemBuilder) = with(b) {
         val sides = pick(14, 10, 8, 6)
@@ -290,7 +267,7 @@ internal object Underwater {
         return out
     }
 
-    private fun MeshBuffer.mixed(a: Int, b: Int, t: Float) {
+    internal fun MeshBuffer.mixed(a: Int, b: Int, t: Float) {
         val k = t.coerceIn(0f, 1f)
         fun c(shift: Int) = Painter.mix((a shr shift and 255) / 255f, (b shr shift and 255) / 255f, k)
         color(c(16), c(8), c(0))
@@ -343,23 +320,6 @@ internal object Underwater {
                 triangle(previous + k, previous + m, ring + m); triangle(previous + k, ring + m, ring + k)
             }
             previous = ring
-        }
-    }
-
-    /** Closed skin over [count] rings. The first and the last ring are single points. Angles run as in [ball]. */
-    private fun MeshBuffer.lathe(count: Int, sides: Int, tint: (Int, Int) -> Unit, at: (Int, Float) -> FloatArray) {
-        fun put(n: Int, s: Int) = at(n, 2 * PI.toFloat() * s / sides).let { tint(n, s); vertex(it[0], it[1], it[2]) }
-        val top = put(0, 0)
-        for (n in 1 until count - 1) for (s in 0 until sides) put(n, s)
-        val bottom = put(count - 1, 0)
-        for (s in 0 until sides) {
-            val t = (s + 1) % sides
-            triangle(top, top + 1 + s, top + 1 + t)
-            for (n in 1 until count - 2) {
-                val up = top + 1 + (n - 1) * sides
-                triangle(up + s, up + sides + s, up + sides + t); triangle(up + s, up + sides + t, up + t)
-            }
-            triangle(bottom, bottom - sides + t, bottom - sides + s)
         }
     }
 }

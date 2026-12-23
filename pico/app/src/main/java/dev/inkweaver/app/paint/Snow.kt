@@ -33,7 +33,8 @@ internal object Snow {
     private val FIELD = Painter.rgb(0xcfd9e5)
     private val DIM = Painter.rgb(0xb4c8e0)
 
-    private val CARRIERS = setOf(WorldKind.ROCK, WorldKind.OLD_TREE, WorldKind.PLUM, WorldKind.HOUSE, WorldKind.PAVILION, WorldKind.PAGODA)
+    private val CARRIERS = setOf(WorldKind.ROCK, WorldKind.OLD_TREE, WorldKind.PLUM, WorldKind.HOUSE, WorldKind.PAVILION, WorldKind.PAGODA,
+        WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN, WorldKind.WOODPILE, WorldKind.SCHOLAR_ROCK)
     private const val WHITE = 0xf6f9fb
 
     /** The same item with a white layer on everything that faces the sky. */
