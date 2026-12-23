@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 
 /** The mesh of every world item, at scale 1. */
@@ -9,7 +10,7 @@ internal object WorldKit {
     fun variants(kind: WorldKind) = when (kind) {
         WorldKind.PINE, WorldKind.PLUM, WorldKind.WILLOW, WorldKind.BAMBOO, WorldKind.ROCK, WorldKind.REED,
         WorldKind.LOTUS, WorldKind.MOUNTAIN, WorldKind.CLOUD,
-        WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL, WorldKind.BUBBLES,
+        WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL,
         WorldKind.TUBE_SPONGE, WorldKind.SEAWEED, WorldKind.COLUMN, WorldKind.JAR, WorldKind.SCHOLAR_ROCK,
         WorldKind.PEONY, WorldKind.AZALEA, WorldKind.FERN, WorldKind.YOUNG_BAMBOO, WorldKind.BERRY_SHRUB -> 3
         WorldKind.DUNE, WorldKind.POPLAR, WorldKind.BANNER -> 3
@@ -19,7 +20,13 @@ internal object WorldKit {
 
     /** These move once the scene runs, so they are not merged into the still picture. */
     fun moves(kind: WorldKind) = kind == WorldKind.CRANE || kind == WorldKind.BUTTERFLY || kind == WorldKind.LANTERN ||
-        kind.schooling || kind == WorldKind.JELLYFISH || kind == WorldKind.DRAGONFLY || kind == WorldKind.SONGBIRD
+        kind.schooling || kind == WorldKind.JELLYFISH || kind == WorldKind.BUBBLES || kind == WorldKind.DRAGONFLY || kind == WorldKind.SONGBIRD
+
+    /** The copies of the mesh that make one item. Bubbles are a column of single pearls, so that each can rise on its own. */
+    fun copies(item: WorldItem): List<WorldItem> = if (item.kind == WorldKind.BUBBLES) BubbleColumn.pearls(item) else listOf(item)
+
+    /** These bend in the current, so they get batches without rocks and corals. */
+    fun sways(kind: WorldKind) = kind == WorldKind.KELP || kind == WorldKind.SEA_GRASS || kind == WorldKind.SEAWEED
 
     /** @param level 0 is the finest and [COARSEST] the cheapest. The outline stays the same shape. */
     fun build(kind: WorldKind, variant: Int, level: Int): ItemMesh {
@@ -52,7 +59,7 @@ internal object WorldKit {
             WorldKind.STARFISH -> Underwater.starfish(b)
             WorldKind.SMALL_FISH -> Fishes.small(b)
             WorldKind.JELLYFISH -> Underwater.jellyfish(b)
-            WorldKind.BUBBLES -> Underwater.bubbles(b, variant)
+            WorldKind.BUBBLES -> Underwater.pearl(b)
             WorldKind.STRIPED_FISH -> Fishes.striped(b)
             WorldKind.KOI -> Fishes.koi(b)
             WorldKind.REEF_ARCH -> Reef.arch(b)

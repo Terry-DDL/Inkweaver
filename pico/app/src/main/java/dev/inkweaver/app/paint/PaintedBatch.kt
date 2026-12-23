@@ -38,6 +38,8 @@ class PaintedBatch(
     val indices: IntArray,
     val transparent: Boolean = false,
     val twoSided: Boolean = false,
+    /** Weeds that may bend in the current, more with height. Nothing in it stands above another thing. */
+    val sways: Boolean = false,
 ) {
     val triangles: Int get() = indices.size / 3
 }

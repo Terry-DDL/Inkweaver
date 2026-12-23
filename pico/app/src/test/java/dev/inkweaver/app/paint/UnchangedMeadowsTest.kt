@@ -28,11 +28,11 @@ class UnchangedMeadowsTest {
         "drawing LAND" to "9c4c986e", "drawing WATER" to "4c93660a", "drawing AIR" to "b56b9d34",
     )
 
-    /** Taken before the desert was painted anew. */
+    /** Taken before the desert was painted anew. The three under water were taken again when bubbles began to rise and weeds got batches of their own. */
     private val besideTheDesert = mapOf(
-        "carp" to "27c6a89d", "carp near" to "71e61254", "grass dunes" to "71a1a67a", "grass dunes near" to "86eecfde",
+        "carp" to "753229db", "carp near" to "71e61254", "grass dunes" to "71a1a67a", "grass dunes near" to "86eecfde",
         "snow dunes" to "aa7bbe9d", "snow dunes near" to "ac86ea80", "water dunes" to "31f9d707", "water dunes near" to "09affabf",
-        "whale" to "3406ae61", "wreck" to "bf9bb262",
+        "whale" to "ce737bd7", "wreck" to "53b56462",
     )
 
     @Test

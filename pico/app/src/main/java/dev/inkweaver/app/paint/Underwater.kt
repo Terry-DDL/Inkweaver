@@ -244,20 +244,13 @@ internal object Underwater {
         }
     }
 
-    /** Clear pearls that widen as they rise. */
-    fun bubbles(b: ItemBuilder, variant: Int) = with(b) {
-        val d = Dice(4001L + variant * 61)
+    /** One clear pearl. [BubbleColumn] strings them. */
+    fun pearl(b: ItemBuilder) = with(b) {
         clear {
             color(0xeaf7f0)
-            for (i in 0 until pick(9, 7, 6, 5)) {
-                val t = (i + d.range(0f, 0.7f)) / 9f
-                val r = 0.022f + 0.07f * t * d.range(0.5f, 1.2f)
-                ball(sin(i * 1.9f + variant) * 0.2f * (0.4f + t), 0.15f + 3.1f * t, cos(i * 2.7f) * 0.2f * (0.4f + t), r, r * 0.94f, r, pick(4, 4, 3, 3), pick(8, 6, 5, 4))
-            }
+            ball(0f, 0f, 0f, BubbleColumn.PEARL, BubbleColumn.PEARL * 0.94f, BubbleColumn.PEARL, pick(4, 4, 3, 3), pick(8, 6, 5, 4))
         }
     }
-
-    // --- shapes ---
 
     private inline fun curve(steps: Int, at: (Float) -> FloatArray) = floats(steps) { at(it.toFloat() / steps) }
 

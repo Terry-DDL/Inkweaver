@@ -25,14 +25,14 @@ internal fun contour(
 
 /** Batches by texture and layer, in drawing order. */
 internal class Batches {
-    /** [open] shapes are opaque and seen from both sides. */
-    private data class Key(val texture: PaintTexture, val layer: PaintLayer, val clear: Boolean, val open: Boolean)
+    /** [open] shapes are opaque and seen from both sides. [sways] keeps weeds apart from what stands still. */
+    private data class Key(val texture: PaintTexture, val layer: PaintLayer, val clear: Boolean, val open: Boolean, val sways: Boolean)
 
     private val all = LinkedHashMap<Key, BatchBuffer>()
 
-    fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false, open: Boolean = false) = all.getOrPut(Key(texture, layer, clear, open)) {
+    fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false, open: Boolean = false, sways: Boolean = false) = all.getOrPut(Key(texture, layer, clear, open, sways)) {
         val sheet = texture == PaintTexture.NEEDLES || texture == PaintTexture.WILLOW || texture == PaintTexture.MIST
-        BatchBuffer(texture, layer, sheet || clear, sheet || open)
+        BatchBuffer(texture, layer, sheet || clear, sheet || open, sways)
     }
 
     /** Solid things first, then leaves and mist from the far layer to the near one. */
@@ -46,6 +46,7 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
     private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
     // Mist wisps are flat, so they face the middle of the ring.
     private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
+    private val sways = WorldKit.sways(p.item.kind)
     private val c = cos(yaw)
     private val s = sin(yaw)
 
@@ -62,14 +63,14 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             // Shifted sideways, so that two copies of one variant are not washed alike.
             val local = FloatArray(positions.size) { m.positions[it] + if (it % 3 == 1) 0f else p.offset }
             val paint = painter.paint(positions, normals, piece.pigment, CENTER, local, piece.brush)
-            if (piece.clear) rim(positions, normals, paint)
-            out.of(PaintTexture.GRAIN, layer, piece.clear).addMetric(positions, normals, m.indices, paint)
-            if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer), positions, normals, m.indices, CENTER, piece.line * p.line)
+            if (piece.clear) rim(positions, normals, paint, CENTER)
+            out.of(PaintTexture.GRAIN, layer, piece.clear, sways = sways).addMetric(positions, normals, m.indices, paint)
+            if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
         }
         for (leaf in mesh.foliage) {
             val positions = place(leaf.positions)
             val paint = painter.plain(leaf.colors, leaf.inks, air = painter.air(positions, CENTER))
-            out.of(PaintTexture.GRAIN, layer, open = true).addPlain(positions, leaf.uvs(positions), leaf.indices, paint)
+            out.of(PaintTexture.GRAIN, layer, open = true, sways = sways).addPlain(positions, leaf.uvs(positions), leaf.indices, paint)
         }
         for (sheet in mesh.sheets) {
             val positions = place(sheet.positions)
@@ -91,17 +92,6 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
         }
     }
 
-    /** Clear in the middle, a pale line around it and a glint on top, seen from the middle of the ring. */
-    private fun rim(positions: FloatArray, normals: FloatArray, paint: Paint) {
-        for (i in positions.indices step 3) {
-            val dx = -positions[i]; val dy = 1.6f - positions[i + 1]; val dz = -positions[i + 2]
-            val front = abs(normals[i] * dx + normals[i + 1] * dy + normals[i + 2] * dz) / max(length(dx, dy, dz), 1e-6f)
-            val alpha = 0.10f + 0.65f * (1 - front) * (1 - front) + 0.25f * Painter.step(0.7f, 1f, normals[i + 1])
-            paint.color[i / 3 * 4 + 3] = alpha
-            paint.ink[i / 3 * 4 + 3] = alpha
-        }
-    }
-
     private fun place(v: FloatArray): FloatArray {
         val out = FloatArray(v.size)
         val k = p.item.scale
@@ -111,5 +101,16 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             out[i + 2] = (v[i + 2] * c - v[i] * s) * k + p.item.z
         }
         return out
+    }
+}
+
+/** Clear in the middle, a pale line around it and a glint on top, seen from [viewer]. */
+internal fun rim(positions: FloatArray, normals: FloatArray, paint: Paint, viewer: FloatArray) {
+    for (i in positions.indices step 3) {
+        val dx = viewer[0] - positions[i]; val dy = viewer[1] - positions[i + 1]; val dz = viewer[2] - positions[i + 2]
+        val front = abs(normals[i] * dx + normals[i + 1] * dy + normals[i + 2] * dz) / max(length(dx, dy, dz), 1e-6f)
+        val alpha = 0.10f + 0.65f * (1 - front) * (1 - front) + 0.25f * Painter.step(0.7f, 1f, normals[i + 1])
+        paint.color[i / 3 * 4 + 3] = alpha
+        paint.ink[i / 3 * 4 + 3] = alpha
     }
 }

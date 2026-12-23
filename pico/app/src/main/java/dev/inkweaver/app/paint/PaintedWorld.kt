@@ -183,13 +183,17 @@ class PaintedWorld private constructor(
             val ridges = if (desert) FarDunes.build(palette, seed, cancel) else Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel)
             val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
-                val b = BatchBuffer(PaintTexture.GRAIN, PaintLayer.MIDDLE, twoSided = kind != WorldKind.LANTERN)
-                for (piece in plan.mesh(group.first()).pieces) {
+                val pieces = plan.mesh(group.first()).pieces
+                val clear = pieces.any { it.clear }
+                val b = BatchBuffer(PaintTexture.GRAIN, PaintLayer.MIDDLE, transparent = clear, twoSided = !clear && kind != WorldKind.LANTERN)
+                for (piece in pieces) {
                     val m = piece.mesh
                     // Far enough to be out of the mist, because the same mesh serves near and far copies.
-                    b.addMetric(m.positions, m.normals, m.indices, painter.paint(m.positions, m.normals, piece.pigment, HOME, brush = piece.brush))
+                    val paint = painter.paint(m.positions, m.normals, piece.pigment, HOME, brush = piece.brush)
+                    if (piece.clear) rim(m.positions, m.normals, paint, HOME)
+                    b.addMetric(m.positions, m.normals, m.indices, paint)
                 }
-                PaintedMover(kind, b.build()!!, group.map { it.item })
+                PaintedMover(kind, b.build()!!, group.flatMap { WorldKit.copies(it.item) })
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + out.build()
