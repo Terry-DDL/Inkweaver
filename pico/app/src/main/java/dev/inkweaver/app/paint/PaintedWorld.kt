@@ -62,7 +62,13 @@ class PaintedWorld private constructor(
     val patches: GroundLight?,
     /** Petals falling from the old tree, or null where none stands. */
     val petals: PetalFall?,
+    private val layout: WorldLayout, private val seed: Long,
 ) {
+    /**
+     * The ground within 16 m of the middle in fine strokes, to lay over the large ground picture just above its height. Takes
+     * a second and 32 MB, so call it once in the background and let go of the arrays after the upload.
+     */
+    fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel).paint()
 
     /** Falling petals are particles and are not counted. */
     val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size } +
@@ -194,7 +200,7 @@ class PaintedWorld private constructor(
             }
             val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, patches, petals)
+            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, patches, petals, world, seed)
         }
 
         /** One item on its own, standing at x = [x]. */
