@@ -267,7 +267,7 @@ internal class SharedEnvironment(
         PaintTexture.SOLID -> null
     }
 
-    fun apply(p: Float, w: Float, activeGround: Ground) {
+    fun apply(p: Float, w: Float, activeGround: Ground?) {
         val skyK = smoothstep(0.76f, 1.00f, p)
         setOpacity(skyInkEnt, skyInkMat, if (skyK < 0.995f) w else 0f)
         setOpacity(skyColorEnt, skyColorMat, if (skyK > 0.005f) skyK * w else 0f)
