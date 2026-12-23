@@ -19,9 +19,14 @@ internal object EnvironmentOrder {
     const val REFLECTION_COLOR = 12
     const val RIPPLE_INK = 13
     const val RIPPLE_COLOR = 14
-    const val WORLD = 16
+    const val CAUSTICS = 15
+    const val SEA_SURFACE = 16
+    const val WORLD = 17
 
-    /** Past every order that a world uses, so it is drawn last. */
+    /** Past every order that a world uses, so that the light lies over what is behind it. */
+    const val LIGHT_SHAFTS = 236
+
+    /** Drawn last. */
     const val INK_DROPS = 240
 }
 

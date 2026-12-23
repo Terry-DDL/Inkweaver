@@ -8,7 +8,7 @@ import kotlin.math.sqrt
 /** Growing vertices and triangles of one batch. */
 internal class BatchBuffer(
     val texture: PaintTexture, val layer: PaintLayer,
-    val transparent: Boolean = false, val twoSided: Boolean = false,
+    val transparent: Boolean = false, val twoSided: Boolean = false, val sways: Boolean = false,
 ) {
     private val positions = FloatList(4096)
     private val uvs = FloatList(4096)
@@ -34,7 +34,7 @@ internal class BatchBuffer(
         texture, layer,
         positions.data.copyOf(positions.size), uvs.data.copyOf(uvs.size),
         colors.data.copyOf(colors.size), inks.data.copyOf(inks.size), indices.data.copyOf(indices.size),
-        transparent, twoSided,
+        transparent, twoSided, sways,
     )
 
     /**

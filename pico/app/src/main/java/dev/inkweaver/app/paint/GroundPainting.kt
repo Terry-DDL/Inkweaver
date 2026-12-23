@@ -50,21 +50,30 @@ internal class GroundPainting(
         return out
     }
 
-    private fun haze(x: Float, z: Float) = 0.04f + 0.3f * Painter.step(5f, 24f, hypot(x, z))
+    private fun haze(x: Float, z: Float) = seaHaze(hypot(x, z))
 
     // --- the first wash ---
 
     /** Colour of a ground, the colour of its darker washes, and how far the washes stretch along x. */
-    private class Base(ground: Int, wash: Int, val stretch: Float, val deep: Float) { val ground = Painter.rgb(ground); val wash = Painter.rgb(wash) }
+    internal class Base(ground: Int, wash: Int, val stretch: Float, val deep: Float) {
+        private val ground = Painter.rgb(ground)
+        private val wash = Painter.rgb(wash)
+
+        /** Writes the sRGB colour at a place and returns how dark its wash is. */
+        fun at(x: Float, z: Float, shift: Float, out: FloatArray): Float {
+            val slow = Noise.cloud(x * 0.22f + shift, 1f, z * 0.22f * stretch); val fine = Noise.value(x * 1.6f, 4f + shift, z * 1.6f * stretch)
+            val k = (Painter.step(0.4f, 0.8f, slow) * 0.75f + (fine - 0.3f).coerceAtLeast(0f) * 0.35f) * deep
+            for (i in 0..2) out[i] = Painter.mix(ground[i], wash[i], k)
+            return k
+        }
+    }
 
     private fun base(of: Base) {
         val tint = FloatArray(3)
         canvas.wash { x, z, out ->
-            val slow = Noise.cloud(x * 0.22f + shift, 1f, z * 0.22f * of.stretch); val fine = Noise.value(x * 1.6f, 4f + shift, z * 1.6f * of.stretch)
-            val k = (Painter.step(0.4f, 0.8f, slow) * 0.75f + (fine - 0.3f).coerceAtLeast(0f) * 0.35f) * of.deep
-            for (i in 0..2) out[i] = Painter.mix(of.ground[i], of.wash[i], k)
+            val k = of.at(x, z, shift, out)
             if (sea) { val c = lit(out, x, z); c.copyInto(out) } else light?.tint(x, z, tint)?.let { for (i in 0..2) out[i] *= it[i] }
-            out[3] = k * 0.34f + (1 - (light?.ink(x, z) ?: 1f)) * 0.8f
+            out[3] = k * WASH_INK + (1 - (light?.ink(x, z) ?: 1f)) * 0.8f
         }
     }
 
@@ -271,6 +280,12 @@ internal class GroundPainting(
         private const val CURL = 110
         private const val TURN = 2 * PI.toFloat()
         private const val REACH = 15.6f
+        /** How dark a wash is in ink. */
+        internal const val WASH_INK = 0.34f
+
+        /** How much water lies before the seabed at [r] metres. */
+        internal fun seaHaze(r: Float) = 0.04f + 0.3f * Painter.step(5f, 24f, r)
+
         /** From here on the picture fades into the large one. */
         private const val FADE = 12f
         /** How far the edge wanders in and out. */
@@ -279,7 +294,7 @@ internal class GroundPainting(
         private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
         private val SAND = Base(0xedc480, 0xd8a96e, 2.2f, 0.32f)
         private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
-        private val SEABED = Base(0xc6ba8c, 0x7f8260, 1.8f, 0.8f)
+        internal val SEABED = Base(0xc6ba8c, 0x7f8260, 1.8f, 0.8f)
 
         private val STONES = intArrayOf(0x6b8798, 0xe3d3b6, 0xa9775a, 0x8b9a94, 0xc9b596)
         private val DRY_STONES = intArrayOf(0xc9a67a, 0xe8dcc4, 0xb0a89c, 0xd2b68e)

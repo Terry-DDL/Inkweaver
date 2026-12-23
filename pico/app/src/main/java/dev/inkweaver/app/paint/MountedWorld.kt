@@ -14,6 +14,7 @@ import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.Ground
+import kotlin.math.sin
 
 /**
  * One world on the stage with everything that belongs only to it. It is mounted, shown and released on its own. What all
@@ -46,6 +47,14 @@ internal class MountedWorld(
     private var skin: TextureResource? = null
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
+    private var seaLight: SeaLight? = null
+    private val floats = prepared.sea?.floats == true
+    private val currents = HashMap<PaintLayer, Current>()
+
+    /** Where the sculpture is: pushed back while it dissolves, and a little up or down while it floats. */
+    private var behind = 0f
+    private var lift = 0f
+    private var sculptureScale = Vector3(1f, 1f, FLAT)
 
     val root: Entity get() = group.rootEntity
 
@@ -65,12 +74,14 @@ internal class MountedWorld(
             mounts += fld.layer to { MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", parentOf(fld.layer), texture, sampler) }
         }
         for ((idx, pm) in prepared.batches.withIndex()) {
-            mounts += pm.batch.layer to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parentOf(pm.batch.layer), texture, sampler) }
+            val parent = if (pm.batch.sways) inCurrent(pm.batch.layer) else parentOf(pm.batch.layer)
+            mounts += pm.batch.layer to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler) }
         }
         for ((idx, mv) in prepared.movers.withIndex()) {
             mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
         }
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
+        prepared.sea?.let { seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, it.light, environment.resolveSampler(PaintTexture.GRAIN)!!) }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
     }
@@ -100,13 +111,22 @@ internal class MountedWorld(
 
     private fun parentOf(layer: PaintLayer): Entity = sceneryRoots[layer] ?: swellRoot
 
+    /** Contours and leaves of a layer hang together, so they share one current. */
+    private fun inCurrent(layer: PaintLayer): Entity = currents.getOrPut(layer) { Current(parentOf(layer), phase = layer.ordinal * 1.7f) }.inner
+
     /** Not drawn at all, whatever the parts say. New parts would be visible as soon as they are mounted. */
     fun hide() {
         root.enabled = false
     }
 
     /** [FLAT] is the drawing on its plane, 1 the full body. */
-    fun swell(scaleZ: Float) = PaintedBatchRenderer.setTransform(swellRoot, scale = Vector3(1f, 1f, scaleZ.coerceIn(FLAT, 1f)))
+    fun swell(scaleZ: Float) = placeSculpture(Vector3(1f, 1f, scaleZ.coerceIn(FLAT, 1f)), behind = 0f)
+
+    private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
+        sculptureScale = scale
+        this.behind = behind
+        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, lift, -behind), scale = scale)
+    }
 
     /** Ink at [p] = 0, all colours at 1. */
     fun apply(p: Float, w: Float) = show(p, w, height = { 1f }, lines = 1f)
@@ -120,7 +140,7 @@ internal class MountedWorld(
     private fun change(w: Float, swell: Float, height: (PaintLayer) -> Float, lines: Float, loose: Float, behind: Float) {
         root.enabled = true
         val depth = (FLAT + (1f - FLAT) * height(PaintLayer.SCULPTURE)).coerceAtMost(swell.coerceAtLeast(FLAT))
-        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, 0f, -behind), scale = Vector3(loose, loose, depth))
+        placeSculpture(Vector3(loose, loose, depth), behind)
         for ((layer, entity) in sceneryRoots) PaintedBatchRenderer.setTransform(entity, scale = Vector3(1f, height(layer).coerceAtLeast(InkHandover.GONE), 1f))
         show(0f, w, height, lines)
     }
@@ -151,6 +171,7 @@ internal class MountedWorld(
             val (a, z) = b.bloomWindow
             PaintedBatchRenderer.applyInstancedBloom(b, smoothstep(a, z, p), opacity(height(b.layer), b.transparent, w))
         }
+        seaLight?.apply(p, w * height(PaintLayer.MIDDLE))
         if (lines < 1f) dissolve(lines * w) else this.lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
         letPetalsFall(p >= 0.995f && w >= 0.995f)
     }
@@ -187,6 +208,7 @@ internal class MountedWorld(
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
+        seaLight?.accumulateDrawn(addIfVisible)
         reflection?.let { r -> addIfVisible(r.ink, r.triangles); addIfVisible(r.color, r.triangles) }
         for (b in group.batches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.triangles)
         for (l in lines) addIfVisible(l.entity, l.of.triangles)
@@ -194,8 +216,14 @@ internal class MountedWorld(
     }
 
     fun animate(timeSec: Float) {
+        seaLight?.animate(timeSec)
+        for (c in currents.values) c.animate(timeSec)
+        if (floats) {
+            lift = FLOAT * sin(timeSec * FLOAT_PACE)
+            placeSculpture()
+        }
         for (mover in group.movers) for ((idx, base) in mover.basePoses.withIndex()) {
-            val pose = MoverAnimator.computePose(mover.kind, base, idx, timeSec)
+            val pose = MoverAnimator.computePose(mover.kind, base, idx, timeSec, mover.turns?.get(idx) ?: 0f)
             mover.instanced.instances.update(idx.toString(), pose.copy(scale = pose.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
         }
     }
@@ -204,8 +232,11 @@ internal class MountedWorld(
         letPetalsFall(false)
         petals = null
         reflection = null
+        currents.clear()
         lines.clear()
         group.release()
+        seaLight?.release()
+        seaLight = null
         skin?.close()
         skin = null
     }
@@ -213,5 +244,9 @@ internal class MountedWorld(
     companion object {
         /** The depth of a drawing that still lies on its plane. */
         const val FLAT = 0.04f
+
+        /** A floating subject rises and sinks by this many metres, once in about 14 seconds. */
+        private const val FLOAT = 0.04f
+        private const val FLOAT_PACE = 0.45f
     }
 }

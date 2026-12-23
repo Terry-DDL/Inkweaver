@@ -14,6 +14,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
@@ -27,6 +30,8 @@ import dev.inkweaver.app.ai.AiDesigner
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
+import dev.inkweaver.app.sound.SoundEvent
+import dev.inkweaver.app.sound.WorldSound
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
@@ -56,11 +61,13 @@ fun HomeStage(
 
     val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
+    val worldSound = remember { WorldSound(worldController.originOffset) }
     val sceneCache = remember { PreparedSceneCache<PreparedKitScene>() }
     val paperProxy = remember { PaperProxyOverlay() }
-    val scenes = remember { EntryScenes(worldController, AiDesigner.of(context)) }
-    val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes) }
+    val scenes = remember { EntryScenes(worldController, AiDesigner.of(context), worldSound::onWorldCommitted) }
+    val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes, worldSound) }
     val inscription = rememberInscription(frame.title)
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val paperBrushes = rememberInkPaperBrushes()
 
@@ -74,6 +81,7 @@ fun HomeStage(
         }
         sharedReady = true
         Log.i(TAG, "Shared world assets ready (max_main_block_ms=$maxMs slowest=$slowest)")
+        worldSound.preload()
     }
 
     val currentRev = inkState.revision
@@ -120,6 +128,7 @@ fun HomeStage(
             }
             isReturning = false; proxyActive = false
             frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
+            worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
         }
     }
@@ -137,6 +146,7 @@ fun HomeStage(
             inkState = inkState,
             brushes = paperBrushes,
             onCanvasBounds = { canvasBounds = it },
+            onStrokeStart = { worldSound.play(SoundEvent.BRUSH) },
             onEnter = {
                 if (!canEnterWorld(inkState.strokes)) return@FloatingFreeInkSheet
                 val captured = inkState.captureEntrySnapshot()
@@ -159,8 +169,20 @@ fun HomeStage(
         Entity().apply { setName("InkEnteredControlsEntity"); components[AttachmentPanelComponent::class.java] = controlsPanel }
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> worldSound.setForeground(false)
+                Lifecycle.Event.ON_RESUME -> worldSound.setForeground(true)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     DisposableEffect(Unit) {
-        onDispose { sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldController.release() }
+        onDispose { sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldSound.release(); worldController.release() }
     }
 
     SpatialView(
@@ -170,6 +192,7 @@ fun HomeStage(
             paperEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
             enteredControlsEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
             content.addEntity(worldController.rootEntity)
+            worldSound.attachTo(content::addEntity, worldController.rootEntity::addChild)
             paperProxy.attachTo { content.addEntity(it) }
             content.addEntity(paperEntity)
             content.addEntity(enteredControlsEntity)

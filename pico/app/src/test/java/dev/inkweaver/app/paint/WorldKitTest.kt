@@ -56,7 +56,8 @@ class WorldKitTest {
         fun top(kind: WorldKind, variant: Int, near: Float = 9f) = PaintedWorld.item(kind, variant, 0).maxOf { b ->
             (b.positions.indices step 3).filter { hypot(b.positions[it], b.positions[it + 2]) < near }.maxOfOrNull { b.positions[it + 1] } ?: 0f
         }
-        for (kind in WorldKind.entries) for (v in 0 until WorldKit.variants(kind)) assertTrue("$kind $v is ${top(kind, v)} m high", top(kind, v) >= kind.height - 0.01f)
+        // A mesh of bubbles is only one pearl of the column.
+        for (kind in WorldKind.entries - WorldKind.BUBBLES) for (v in 0 until WorldKit.variants(kind)) assertTrue("$kind $v is ${top(kind, v)} m high", top(kind, v) >= kind.height - 0.01f)
         assertEquals(Garden.TABLE, SetPieces.TABLE, 0f)
         assertEquals(Garden.TABLE, top(WorldKind.LOW_TABLE, 0), 0.02f)
         assertEquals(Homestead.DECK, SetPieces.DECK, 0f)

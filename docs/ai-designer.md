@@ -19,7 +19,7 @@ Enter shows the person's own drawing at once and asks at the same moment. When t
 | `InkHandover`, `SurfacePictures` | What each layer, the sky and the ground do during the handover. |
 | `InkDrops`, `Inscription` | The quiet sign while the AI works, and the name when the new world stands. |
 
-The log tag `InkweaverFreeInk` shows `ai_answered`, `ai_change_start` and `bloom_complete`, or `ai_unavailable` with its reason. A design under water stands on the lake until the stage can draw water: `SeaStandIn.kt`.
+The log tag `InkweaverFreeInk` shows `ai_answered`, `ai_change_start` and `bloom_complete`, or `ai_unavailable` with its reason.
 
 `AiDesigner` itself has two calls, `design(strokes)` and `remembered(strokes)`. The strokes are those given to `FormEngine.inflate`.
 

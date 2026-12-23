@@ -13,8 +13,12 @@ import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.sound.SoundPlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** What only a world under water has. */
+class PreparedSea internal constructor(internal val light: PreparedSeaLight, /** The subject hangs in the water and does not rest on the seabed. */ val floats: Boolean)
 
 /** Background-prepared world + sculpture assets ready for 1-mesh-per-task upload. */
 class PreparedKitScene(
@@ -33,8 +37,12 @@ class PreparedKitScene(
     val reflColorData: PreparedMeshData?,
     val reflInkData: PreparedMeshData?,
     val nearGround: NearGroundPicture,
+    /** Set under water. */
+    val sea: PreparedSea?,
     /** The answer that this world shows, or null for the person's own drawing. */
     val design: FormDesign?,
+    /** What is heard in this world, computed in the background alongside the geometry. */
+    val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
 ) {
@@ -44,6 +52,7 @@ class PreparedKitScene(
         skyBitmaps?.ink?.takeIf { !it.isRecycled }?.recycle()
         groundBitmaps?.recycle()
         nearGround.recycle()
+        sea?.light?.net?.takeIf { !it.isRecycled }?.recycle()
     }
 }
 
@@ -52,6 +61,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
     suspend fun drawing(
         strokes: List<InkStroke>,
         cancel: CancelCheck = CancelCheck.NEVER,
+        setting: Setting = Setting.LAND,
     ): PreparedKitScene? = withContext(Dispatchers.Default) {
         runWorldBuildSafely("drawing", { Log.w("InkweaverWorld", it) }) {
             val t0 = SystemClock.elapsedRealtime()
@@ -62,7 +72,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
             cancel.check()
             prepareFromWorld(
-                PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = Setting.LAND),
+                PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = setting),
                 skin = null,
                 source = strokes,
                 seed = seed,
@@ -79,7 +89,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
     ): PreparedKitScene? = withContext(Dispatchers.Default) {
         runWorldBuildSafely("design", { Log.w("InkweaverWorld", it) }) {
             val t0 = SystemClock.elapsedRealtime()
-            val built = FormEngine.build(design.withoutSea(), seed, PaintLimits.FORM, cancel)
+            val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
             cancel.check()
             prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
         }
@@ -110,7 +120,10 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         }
         val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()
-            PreparedMoverModels(m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, order))
+            PreparedMoverModels(
+                m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, order),
+                turns = if (world.palette.water != null && m.kind.schooling) MoverAnimator.schoolTurns(InstancePose.fromWorldItems(m.items)) else null,
+            )
         }
         val preparedShadows = if (world.shadows != null && plan.shadowOrder != null) {
             cancel.check()
@@ -121,14 +134,20 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } else null
         val skyBmp = if (environment.skyKey != (world.palette to world.light)) {
             cancel.check()
-            WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH)
+            if (world.palette.water != null) WaterPictures.surround(world.palette)
+            else WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH)
         } else null
         val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null)
         val groundBmp = if (environment.groundKey != gKey) {
-            cancel.check(); WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches)
+            cancel.check()
+            if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches)
         } else null
         val sculpBody = if (world.ground == Ground.WATER) {
             world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && !it.transparent && it.texture != PaintTexture.SOLID }
+        } else null
+        val sea = if (world.palette.water != null) {
+            cancel.check()
+            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world))
         } else null
         return PreparedKitScene(
             ground = world.ground,
@@ -146,9 +165,17 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             reflColorData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = false) },
             reflInkData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = true) },
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
+            sea = sea,
             design = source as? FormDesign,
+            soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
         )
     }
+}
+
+/** Whether the lowest point of the sculpture is clearly above the ground. */
+internal fun subjectFloats(world: PaintedWorld): Boolean {
+    val low = world.batches.filter { it.layer == PaintLayer.SCULPTURE }.minOfOrNull { b -> (1 until b.positions.size step 3).minOf { b.positions[it] } }
+    return low != null && low > 0.3f
 }

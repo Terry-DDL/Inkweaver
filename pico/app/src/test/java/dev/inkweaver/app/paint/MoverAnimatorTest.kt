@@ -64,4 +64,33 @@ class MoverAnimatorTest {
             assertEquals(1f, ((b.x - a.x) * sin(a.yawRad) + (b.z - a.z) * cos(a.yawRad)) / hypot(b.x - a.x, b.z - a.z), 1e-2f)
         }
     }
+
+    @Test
+    fun aSchoolTurnsAroundTheSubjectAsOneAndSwimsTheWayItLooks() {
+        // Two schools: one looks along the growing angle, the other against it.
+        fun school(x: Float, z: Float, yaw: Float) = List(5) { InstancePose(x + it * 0.4f, 2f + it * 0.1f, z + (it % 2) * 0.5f, yaw, 1f) }
+        val along = school(9f, 2f, -0.3f); val against = school(9f, 2f, -0.3f + Math.PI.toFloat())
+        val all = along + against
+        val turns = MoverAnimator.schoolTurns(all)
+        assertTrue("one looks each way", turns[0] > 0 && turns[5] < 0)
+        for (s in listOf(0..4, 5..9)) for (t in listOf(0f, 20f, 200f)) {
+            val a = s.map { MoverAnimator.computePose(WorldKind.SMALL_FISH, all[it], it, t, turns[it]) }
+            val b = s.map { MoverAnimator.computePose(WorldKind.SMALL_FISH, all[it], it, t + 0.1f, turns[it]) }
+            for ((n, i) in s.withIndex()) {
+                assertEquals("radius", hypot(all[i].x, all[i].z), hypot(a[n].x, a[n].z), 1e-3f)
+                assertEquals("height", all[i].y, a[n].y, 0f)
+                assertEquals("distance in the school", hypot(all[i].x - all[s.first].x, all[i].z - all[s.first].z), hypot(a[n].x - a[0].x, a[n].z - a[0].z), 1e-3f)
+                val far = hypot(b[n].x - a[n].x, b[n].z - a[n].z)
+                assertTrue("swims forward", ((b[n].x - a[n].x) * sin(a[n].yawRad) + (b[n].z - a[n].z) * cos(a[n].yawRad)) / far > 0.9f)
+                assertTrue("calmly: $far", far in 0.01f..0.04f)
+            }
+        }
+    }
+
+    @Test
+    fun jellyfishDriftUpAndDownInPlace() {
+        val base = InstancePose(x = 3f, y = 3f, z = -8f, yawRad = 0.2f, scale = 1f)
+        val heights = (0..400).map { MoverAnimator.computePose(WorldKind.JELLYFISH, base, 1, it * 0.1f).also { p -> assertEquals(base.copy(y = p.y), p) }.y }
+        assertTrue(heights.max() - 3f in 0.2f..0.3f && 3f - heights.min() in 0.2f..0.3f)
+    }
 }
