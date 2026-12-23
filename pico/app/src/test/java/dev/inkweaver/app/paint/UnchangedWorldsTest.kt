@@ -11,14 +11,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Checksums of every array, taken from main at 56bf501, before settings existed. A change that is meant to repaint
- * worlds without a setting must update them. The bird has new plum blossoms since the meadow was added.
+ * Checksums of every array, taken after set pieces, plants and animals filled every world. A change that is meant to repaint
+ * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
     private val before = mapOf(
-        "beast" to "f4c6fb16", "fish" to "db8279c4", "bird" to "e60d2ba4", "lighthouse" to "543b7e7b", "land" to "c96481c8",
-        "drawing-beast" to "35dc0499",
-        "body-beast" to "3ce900ec", "body-fish" to "84c2dbe6", "body-bird" to "69fce9d7", "body-lighthouse" to "58884d72",
+        "beast" to "cf2768d0", "fish" to "1dbc56b9", "bird" to "91a3d849", "lighthouse" to "5a5b7e30", "land" to "5b2b7848",
+        "drawing-beast" to "3bd6dd71",
+        "body-beast" to "93a55cc2", "body-fish" to "2e64c52d", "body-bird" to "c9cecc94", "body-lighthouse" to "c48e8df2",
     )
 
     @Test

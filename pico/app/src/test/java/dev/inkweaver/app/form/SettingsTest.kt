@@ -13,8 +13,8 @@ import org.junit.Test
 internal val SEA = listOf("carp", "whale", "wreck")
 
 class SettingsTest {
-    /** The old tree cannot be asked for. */
-    private val askable = WorldKind.entries - WorldKind.OLD_TREE
+    /** The old tree and the parts of set pieces cannot be asked for. */
+    private val askable = WorldKind.entries.filter { it.askable }
     private val everything = WorldKind.entries.joinToString(",") { """{"k":"${it.name.lowercase()}","x":12,"z":-9}""" }
     private val trees = listOf("pine", "plum", "willow", "bamboo", "kelp", "house", "crane").joinToString(",") { """{"k":"$it","n":3}""" }
 
@@ -54,7 +54,7 @@ class SettingsTest {
         // Pine, plum, willow and bamboo became kelp and joined the kelp that was asked for.
         assertEquals(15, d.world.scatter.first { it.kind == WorldKind.KELP }.count)
         assertEquals(listOf(WorldKind.KELP, WorldKind.SMALL_FISH), d.world.scatter.map { it.kind })
-        assertEquals("houses, boats and clouds are left out", askable.size - 6, d.world.place.size)
+        assertEquals("houses, boats and clouds are left out", askable.take(DesignParser.MAX_PLACE).count { Settings.swap(Setting.UNDERWATER, it) != null }, d.world.place.size)
     }
 
     @Test
@@ -127,7 +127,7 @@ class SettingsTest {
     @Test
     fun aReefHasClumpsAndOpenWaterAllRound() {
         for (name in SEA) for (seed in 1L..12L) {
-            val items = WorldLayout.of(design(name), seed).items.filter { hypot(it.x, it.z) > WorldLayout.RING_OUTER }
+            val items = WorldLayout.of(design(name), seed).let { it.items.take(it.planned) }.filter { hypot(it.x, it.z) > WorldLayout.RING_OUTER }
             val plants = items.filter { it.kind.marine && !it.kind.airborne }
             // Fewer than half of the even share in a sector is open water, more than twice as much is a clump.
             val sectors = IntArray(36)
@@ -144,7 +144,7 @@ class SettingsTest {
         for (name in SEA) for (seed in 1L..12L) {
             val w = WorldLayout.of(design(name), seed)
             val schools = w.items.filter { it.kind == WorldKind.SMALL_FISH }.groupBy { it.yaw }
-            assertTrue("$name $seed", schools.size >= 2 && schools.values.all { it.size >= 4 })
+            assertTrue("$name $seed ${schools.mapValues { it.value.size }}", schools.size >= 2 && schools.values.all { it.size >= 4 })
             for (school in schools.values) {
                 assertTrue("different heights", school.maxOf { it.y } - school.minOf { it.y } > 0.3f)
                 for (f in school) {
@@ -157,7 +157,7 @@ class SettingsTest {
             }
         }
         val single = parsed("""{"parts":[{"k":"ball","c":[0,1,0],"s":[2,1,1]}],"world":{"setting":"underwater","place":[{"k":"small_fish","x":0,"z":1}]}}""")
-        val fish = WorldLayout.of(single, 1).items.single()
+        val fish = WorldLayout.of(single, 1).items.first()
         assertTrue("$fish", hypot(fish.x, fish.z) > 2f)
     }
 
