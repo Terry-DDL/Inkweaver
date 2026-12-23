@@ -9,13 +9,16 @@ internal object WorldKit {
     fun variants(kind: WorldKind) = when (kind) {
         WorldKind.PINE, WorldKind.PLUM, WorldKind.WILLOW, WorldKind.BAMBOO, WorldKind.ROCK, WorldKind.REED,
         WorldKind.LOTUS, WorldKind.MOUNTAIN, WorldKind.CLOUD,
-        WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL, WorldKind.BUBBLES -> 3
+        WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL, WorldKind.BUBBLES,
+        WorldKind.TUBE_SPONGE, WorldKind.SEAWEED, WorldKind.COLUMN, WorldKind.JAR, WorldKind.SCHOLAR_ROCK,
+        WorldKind.PEONY, WorldKind.AZALEA, WorldKind.FERN, WorldKind.YOUNG_BAMBOO, WorldKind.BERRY_SHRUB -> 3
+        WorldKind.SILVER_GRASS -> 2
         else -> 1
     }
 
     /** These move once the scene runs, so they are not merged into the still picture. */
     fun moves(kind: WorldKind) = kind == WorldKind.CRANE || kind == WorldKind.BUTTERFLY || kind == WorldKind.LANTERN ||
-        kind == WorldKind.SMALL_FISH || kind == WorldKind.JELLYFISH
+        kind.schooling || kind == WorldKind.JELLYFISH || kind == WorldKind.DRAGONFLY || kind == WorldKind.SONGBIRD
 
     /** @param level 0 is the finest and [COARSEST] the cheapest. The outline stays the same shape. */
     fun build(kind: WorldKind, variant: Int, level: Int): ItemMesh {
@@ -46,9 +49,44 @@ internal object WorldKit {
             WorldKind.SEA_FAN -> Underwater.seaFan(b, variant)
             WorldKind.PLATE_CORAL -> Underwater.plateCoral(b, variant)
             WorldKind.STARFISH -> Underwater.starfish(b)
-            WorldKind.SMALL_FISH -> Underwater.smallFish(b)
+            WorldKind.SMALL_FISH -> Fishes.small(b)
             WorldKind.JELLYFISH -> Underwater.jellyfish(b)
             WorldKind.BUBBLES -> Underwater.bubbles(b, variant)
+            WorldKind.STRIPED_FISH -> Fishes.striped(b)
+            WorldKind.KOI -> Fishes.koi(b)
+            WorldKind.REEF_ARCH -> Reef.arch(b)
+            WorldKind.GIANT_CLAM -> Reef.clam(b)
+            WorldKind.TUBE_SPONGE -> Reef.sponge(b, variant)
+            WorldKind.COLUMN -> Reef.column(b, variant)
+            WorldKind.SEAWEED -> Shrubs.seaweed(b, variant)
+            WorldKind.PEONY -> Shrubs.peony(b, variant)
+            WorldKind.AZALEA -> Shrubs.azalea(b, variant)
+            WorldKind.FERN -> Shrubs.fern(b, variant)
+            WorldKind.IRIS -> Shrubs.iris(b)
+            WorldKind.YOUNG_BAMBOO -> Shrubs.youngBamboo(b, variant)
+            WorldKind.SILVER_GRASS -> Shrubs.silverGrass(b, variant)
+            WorldKind.BERRY_SHRUB -> Shrubs.berries(b, variant)
+            WorldKind.STONE_LANTERN -> Garden.stoneLantern(b)
+            WorldKind.SCHOLAR_ROCK -> Garden.scholarRock(b, variant)
+            WorldKind.GATE -> Garden.gate(b)
+            WorldKind.FENCE -> Garden.fence(b)
+            WorldKind.JAR -> Garden.jar(b, variant)
+            WorldKind.LOW_TABLE -> Garden.table(b)
+            WorldKind.CUSHION -> Garden.cushion(b)
+            WorldKind.TEA_SET -> Garden.tea(b)
+            WorldKind.INCENSE_BURNER -> Garden.incense(b)
+            WorldKind.GUQIN -> Garden.guqin(b)
+            WorldKind.HUT -> Homestead.hut(b)
+            WorldKind.WOODPILE -> Homestead.woodpile(b)
+            WorldKind.FISHING_NET -> Homestead.net(b)
+            WorldKind.DRIFTWOOD -> Homestead.driftwood(b)
+            WorldKind.JETTY -> Homestead.jetty(b)
+            WorldKind.STILTS -> Homestead.stilts(b)
+            WorldKind.POND -> Ponds.pond(b)
+            WorldKind.FROZEN_POND -> Ponds.frozen(b)
+            WorldKind.RAKED_SAND -> Ponds.raked(b)
+            WorldKind.SONGBIRD -> Creatures.songbird(b)
+            WorldKind.DRAGONFLY -> Creatures.dragonfly(b)
         }
         return b.build(kind.reach)
     }

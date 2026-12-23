@@ -229,6 +229,36 @@ internal fun MeshBuffer.roof(
     }
 }
 
+/** Closed skin over [count] rings. The first and the last ring are single points. Angles run as in [ball]. */
+internal fun MeshBuffer.lathe(count: Int, sides: Int, tint: (Int, Int) -> Unit, at: (Int, Float) -> FloatArray) {
+    fun put(n: Int, s: Int) = at(n, 2 * PI.toFloat() * s / sides).let { tint(n, s); vertex(it[0], it[1], it[2]) }
+    val top = put(0, 0)
+    for (n in 1 until count - 1) for (s in 0 until sides) put(n, s)
+    val bottom = put(count - 1, 0)
+    for (s in 0 until sides) {
+        val t = (s + 1) % sides
+        triangle(top, top + 1 + s, top + 1 + t)
+        for (n in 1 until count - 2) {
+            val up = top + 1 + (n - 1) * sides
+            triangle(up + s, up + sides + s, up + sides + t); triangle(up + s, up + sides + t, up + t)
+        }
+        triangle(bottom, bottom - sides + t, bottom - sides + s)
+    }
+}
+
+/** A round thing turned around the axis through ([x], [z]). [profile] holds radius and height from the top down. */
+internal fun MeshBuffer.turned(x: Float, z: Float, sides: Int, profile: FloatArray, tint: (Int, Int) -> Unit = { _, _ -> }) =
+    lathe(profile.size / 2, sides, tint) { n, a -> floatArrayOf(x + cos(a) * profile[n * 2], profile[n * 2 + 1], z - sin(a) * profile[n * 2]) }
+
+/** Lumps and hollows of worn stone on every vertex from [first] on. */
+internal fun MeshBuffer.roughen(first: Int, fine: Float, deep: Float) {
+    val p = positions.data
+    for (k in first * 3 until vertexCount * 3 step 3) {
+        val x = p[k] * fine; val y = p[k + 1] * fine; val z = p[k + 2] * fine
+        p[k] += (Noise.value(x, y, z) - 0.5f) * deep; p[k + 1] += (Noise.value(x + 7, y, z) - 0.5f) * deep * 0.4f; p[k + 2] += (Noise.value(x, y + 7, z) - 0.5f) * deep
+    }
+}
+
 private fun sign(v: Float) = if (v > 1e-4f) 1f else if (v < -1e-4f) -1f else 0f
 
 internal const val TILE = 0x2c4f6e
