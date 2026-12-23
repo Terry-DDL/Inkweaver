@@ -29,7 +29,7 @@ docker run --rm -p 8080:8080 \
 | `GEMINI_API_KEY` | required | Read from env only; macOS keychain is never used in hosted mode. |
 | `PORT` | `8080` (container) / `--port` | Listening port on `0.0.0.0`. |
 | `CLIENT_IP_HEADER` | `""` (empty) | Host-set proxy header (e.g. `Fly-Client-IP`). When empty, uses the TCP peer address and ignores `X-Forwarded-For`. |
-| `THINKING_LEVEL` | `low` | `minimal`, `low`, `medium`, or `high` (`minimal` clamps to `low` for `gemini-3.8-flash`). |
+| `THINKING_LEVEL` | `medium` | `minimal`, `low`, `medium`, or `high` (`minimal` clamps to `low` for `gemini-3.8-flash`). |
 | `REQUEST_LIMIT` | `55` | Total seconds allowed per `/design` call across primary and fallback model. |
 | `MAX_CONCURRENT` | `4` | Active requests allowed at once; extras receive `503 {"error":"busy"}` immediately (no queue). |
 | `MAX_PER_MINUTE` | `4` | Requests per caller per 60 s; extras receive `429 {"error":"rate_limit"}`. |
@@ -60,7 +60,7 @@ From `BridgeClient.kt` and `AiDesigner.kt`:
 
 - Each request reserves its worst-case price before sending (`EST_MAX_INPUT_TOKENS=6000` + `MOST_TOKENS=10000`, about **$0.084** on `gemini-helium`), and replaces it with the measured price when the answer arrives.
 - Only HTTP `429` and `503` refund the request count and reserved price. Timeouts, cancellations, crashes, and broken responses keep their reserved worst-case price so the balance cannot be drained below `TOTAL_USD_LIMIT`.
-- At measured `low` thinking (~$0.025/answer): `$10` buys about **400 answers** (~119 worst case); `$20` buys about **800 answers** (~238 worst case).
+- At measured `medium` thinking (~$0.035 and ~14 s average per answer, slowest 17 s): `$10` buys about **285 answers** (~119 worst case at ~$0.084); `$20` buys about **570 answers** (~238 worst case).
 
 ## Privacy
 

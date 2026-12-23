@@ -93,7 +93,7 @@ python3 tools/ai-bridge/bridge.py --api
 ```
 
 - Outside a Mac the bridge takes the key from the environment variable `GEMINI_API_KEY`. That variable also wins on a Mac. The key is in no file, command line, log or error.
-- `--thinking` is `minimal`, `low`, `medium` or `high`; `low` is the default. The model is `gemini-helium`.
+- `--thinking` is `minimal`, `low`, `medium` or `high`; `medium` is the default. The primary model is `gemini-helium`, falling back once to `gemini-3.8-flash` on `429`/`503`.
 - `--daily` is the most requests in one day, 40 unless you change it. They are counted before they are sent, in `~/.inkweaver/gemini-usage.json`. If that file is damaged the bridge does not start.
 - Nothing is sent twice. An answer has at most 10,000 tokens, thinking included, which is about 0.08 US dollars.
 - After each answer the bridge prints its tokens and the estimated price of it and of the day. The prices are in `api_designer.py` with their source and date. A request that was cancelled or timed out is counted, but its price is unknown and not in the sum; Google may still charge it.
@@ -103,7 +103,9 @@ python3 tools/ai-bridge/bridge.py --api
 
 ## Speed
 
-Measured on 2026-12-22 with the CLI and `gemini-helium-medium`: 13 to 29 seconds for eleven answers, most of them 19 to 21. The first test took 46 seconds with the same model.
+Measured on 2026-12-23 with the Gemini API (`gemini-helium`) on the six test drawings: `medium` averaged **13.8 s** (7.6–17.0 s) and **$0.035** per answer ($10 ≈ 285 answers); `low` averaged **9.5 s** (6.5–11.9 s) and **$0.025** per answer. `medium` is the default from 2026-12-23.
+
+Earlier CLI measurements on 2026-12-22 with `gemini-helium-medium`: 13 to 29 seconds for eleven answers, most of them 19 to 21. The first test took 46 seconds with the same model.
 
 - Writing the answer costs the most: 1,800 to 5,900 tokens, thinking included. The first test wrote about 9,000.
 - The prompt asks for a quick decision, 8 to 18 parts and two decimals. That took thinking from 5,700 tokens to about 1,000. One cat still thought for 3,400 tokens and needed 29 seconds.
