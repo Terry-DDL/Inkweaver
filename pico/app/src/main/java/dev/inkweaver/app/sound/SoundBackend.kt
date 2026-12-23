@@ -173,7 +173,12 @@ private class PicoEntityHandle(val entity: Entity, private val isPoint: Boolean)
 
     override fun prepare(asset: SoundAssetHandle): SoundControllerHandle? {
         val audioAsset = (asset as? PicoAssetHandle)?.asset ?: return null
-        return runCatching { PicoControllerHandle(entity.prepareAudio(audioAsset)) }.getOrNull()
+        return try {
+            PicoControllerHandle(entity.prepareAudio(audioAsset))
+        } catch (t: Throwable) {
+            Log.w(TAG, "sound_prepare_error label=${asset.label} reason=${t.message ?: t.javaClass.simpleName}")
+            null
+        }
     }
 
     override fun destroy() {

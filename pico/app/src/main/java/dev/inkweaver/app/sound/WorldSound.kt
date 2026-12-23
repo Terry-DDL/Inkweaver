@@ -40,15 +40,12 @@ class WorldSound internal constructor(
         val key: K,
         val entity: SoundEntityHandle,
         val controller: SoundControllerHandle,
-        val ownsEntity: Boolean,
     )
 
     private class FadingLoop(
         val label: String,
         val key: Any,
         val controller: SoundControllerHandle,
-        val entity: SoundEntityHandle?,
-        val ownsEntity: Boolean,
         var remainingSec: Float,
     )
 
@@ -59,6 +56,7 @@ class WorldSound internal constructor(
 
     private var ambientEntity: SoundEntityHandle? = null
     private var eventEntity: SoundEntityHandle? = null
+    private val pointEntities = HashMap<PointFile, SoundEntityHandle>()
     private val eventControllers = HashMap<SoundEvent, SoundControllerHandle>()
 
     private var activeAmbient: ActiveLoop<AmbientLoop>? = null
@@ -215,15 +213,13 @@ class WorldSound internal constructor(
         val currentAmb = activeAmbient
         if (currentAmb?.key != newPlan.ambient) {
             if (currentAmb != null) {
+                activeAmbient = null
                 fadeOutAndQueue(
                     label = "amb_${currentAmb.key.name.lowercase()}",
                     key = currentAmb.key,
                     controller = currentAmb.controller,
-                    entity = null,
-                    ownsEntity = false,
                     durationMs = SoundTuning.CROSSFADE_MS,
                 )
-                activeAmbient = null
             }
             startAmbient(newPlan.ambient, SoundTuning.CROSSFADE_MS)
         } else {
@@ -239,8 +235,6 @@ class WorldSound internal constructor(
                 label = "pt_${file.name.lowercase()}",
                 key = file,
                 controller = old.controller,
-                entity = old.entity,
-                ownsEntity = old.ownsEntity,
                 durationMs = SoundTuning.CROSSFADE_MS,
             )
         }
@@ -265,16 +259,14 @@ class WorldSound internal constructor(
         pendingPlan = null
         activePlan = null
         activeAmbient?.let {
+            activeAmbient = null
             backend.logInfo("sound_vol label=amb_${it.key.name.lowercase()} vol=${it.controller.volume} target=${SoundTuning.AMBIENT_VOLUME}")
             fadeOutAndQueue(
                 label = "amb_${it.key.name.lowercase()}",
                 key = it.key,
                 controller = it.controller,
-                entity = null,
-                ownsEntity = false,
                 durationMs = SoundTuning.AMBIENT_FADE_OUT_MS,
             )
-            activeAmbient = null
         }
         val pts = activePoints.values.toList()
         activePoints.clear()
@@ -284,8 +276,6 @@ class WorldSound internal constructor(
                 label = "pt_${p.key.name.lowercase()}",
                 key = p.key,
                 controller = p.controller,
-                entity = p.entity,
-                ownsEntity = p.ownsEntity,
                 durationMs = SoundTuning.POINT_FADE_OUT_MS,
             )
         }
@@ -324,7 +314,7 @@ class WorldSound internal constructor(
             f.remainingSec -= dt
             if (f.remainingSec <= 0f) {
                 fadingOut.removeAt(i)
-                retire(f.label, f.controller, f.entity, f.ownsEntity)
+                stopAndClose(f.label, f.controller)
             }
             i--
         }
@@ -378,6 +368,9 @@ class WorldSound internal constructor(
         }
         ambientEntity?.destroy(); ambientEntity = null
         eventEntity?.destroy(); eventEntity = null
+        val pts = pointEntities.values.toList()
+        pointEntities.clear()
+        for (e in pts) e.destroy()
         backend.logInfo("sound_release ${counts()}")
     }
 
@@ -391,12 +384,12 @@ class WorldSound internal constructor(
     private fun retireWorldLoops() {
         activeAmbient?.let {
             activeAmbient = null
-            retire("amb_${it.key.name.lowercase()}", it.controller, null, false)
+            stopAndClose("amb_${it.key.name.lowercase()}", it.controller)
         }
         val pts = activePoints.values.toList()
         activePoints.clear()
         for (p in pts) {
-            retire("pt_${p.key.name.lowercase()}", p.controller, p.entity, p.ownsEntity)
+            stopAndClose("pt_${p.key.name.lowercase()}", p.controller)
         }
         stopFadingOut()
     }
@@ -417,7 +410,7 @@ class WorldSound internal constructor(
         ctrl.setVolume(0f)
         ctrl.play()
         ctrl.fade(SoundTuning.AMBIENT_VOLUME.coerceIn(0f, 1f), fadeInMs)
-        activeAmbient = ActiveLoop(loop, entity, ctrl, ownsEntity = false)
+        activeAmbient = ActiveLoop(loop, entity, ctrl)
         backend.logInfo("sound_start label=amb_${loop.name.lowercase()} fade_ms=$fadeInMs ${counts()}")
     }
 
@@ -426,10 +419,14 @@ class WorldSound internal constructor(
         val asset = pointResources[point.file] ?: return
         val stagePos = planPointToStage(point, worldOriginOffset)
         val gain = point.gain.coerceIn(0f, 1f)
-        val entity = backend.createPointEntity("InkweaverSoundPt_${point.file.name}", stagePos, gain)
-        backend.attachToWorld(entity)
+        val entity = pointEntities[point.file]?.also {
+            it.setPosition(stagePos)
+            it.setComponentVolume(gain)
+        } ?: backend.createPointEntity("InkweaverSoundPt_${point.file.name}", stagePos, gain).also {
+            pointEntities[point.file] = it
+            backend.attachToWorld(it)
+        }
         val ctrl = entity.prepare(asset) ?: run {
-            entity.destroy()
             backend.logWarn("sound_prepare_failed label=pt_${point.file.name.lowercase()}")
             return
         }
@@ -437,7 +434,7 @@ class WorldSound internal constructor(
         ctrl.setVolume(0f)
         ctrl.play()
         ctrl.fade(SoundTuning.POINT_MASTER_GAIN.coerceIn(0f, 1f), fadeInMs)
-        activePoints[point.file] = ActiveLoop(point.file, entity, ctrl, ownsEntity = true)
+        activePoints[point.file] = ActiveLoop(point.file, entity, ctrl)
         backend.logInfo("sound_start label=pt_${point.file.name.lowercase()} gain=$gain fade_ms=$fadeInMs ${counts()}")
     }
 
@@ -445,16 +442,14 @@ class WorldSound internal constructor(
         label: String,
         key: Any,
         controller: SoundControllerHandle,
-        entity: SoundEntityHandle?,
-        ownsEntity: Boolean,
         durationMs: Long,
     ) {
         if (durationMs <= 0L) {
-            retire(label, controller, entity, ownsEntity)
+            stopAndClose(label, controller)
             return
         }
         controller.fade(0f, durationMs)
-        fadingOut += FadingLoop(label, key, controller, entity, ownsEntity, durationMs / 1000f)
+        fadingOut += FadingLoop(label, key, controller, durationMs / 1000f)
         backend.logInfo("sound_fade_out label=$label fade_ms=$durationMs ${counts()}")
     }
 
@@ -465,7 +460,7 @@ class WorldSound internal constructor(
             val f = fadingOut[i]
             if (f.key == key) {
                 fadingOut.removeAt(i)
-                retire(f.label, f.controller, f.entity, f.ownsEntity)
+                stopAndClose(f.label, f.controller)
             }
             i--
         }
@@ -475,7 +470,7 @@ class WorldSound internal constructor(
         val pending = fadingOut.toList()
         fadingOut.clear()
         for (f in pending) {
-            retire(f.label, f.controller, f.entity, f.ownsEntity)
+            stopAndClose(f.label, f.controller)
         }
     }
 
@@ -486,11 +481,6 @@ class WorldSound internal constructor(
                 backend.logInfo("sound_stop label=ev_${ev.name.lowercase()} ${counts()}")
             }
         }
-    }
-
-    private fun retire(label: String, controller: SoundControllerHandle, entity: SoundEntityHandle?, ownsEntity: Boolean) {
-        stopAndClose(label, controller)
-        if (ownsEntity) entity?.destroy()
     }
 
     private fun stopAndClose(label: String, controller: SoundControllerHandle) {
