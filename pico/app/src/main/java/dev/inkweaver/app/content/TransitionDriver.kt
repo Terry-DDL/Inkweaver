@@ -9,6 +9,7 @@ import dev.inkweaver.app.paint.UploadTask
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.paint.runEnterWithGuard
 import dev.inkweaver.app.paint.runWorldBuildSafely
+import dev.inkweaver.app.sound.WorldSound
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -55,6 +56,7 @@ internal class TransitionDriver(
     private val sceneCache: PreparedSceneCache<PreparedKitScene>,
     private val paperProxy: PaperProxyOverlay,
     private val scenes: EntryScenes,
+    private val worldSound: WorldSound,
 ) {
     private fun snapshotFrame(dt: Float = 0f) = TransitionFrame(
         worldOpacity = timeline.worldOpacity,
@@ -75,6 +77,7 @@ internal class TransitionDriver(
     ) {
         val enterStartMs = SystemClock.elapsedRealtime()
         timeline.onEnter()
+        worldSound.onEnter()
         val gen = timeline.generation
         onFrame(snapshotFrame())
 
@@ -89,6 +92,7 @@ internal class TransitionDriver(
         var completion: AiCompletion<PreparedKitScene>? = null
         val handleFailure: () -> Unit = {
             freeUnshown()
+            worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
             timeline.onReturn()
             onBuildFailed()
@@ -116,6 +120,7 @@ internal class TransitionDriver(
             var nearPainting: Job? = null
             val uploads = UploadMeter()
             fun mount(scene: PreparedKitScene) {
+                worldSound.setPlan(scene.soundPlan)
                 uploadQueue = worldController.beginMountScene(scene)
                 // Painted ahead, the near ground is in the queue already. Otherwise the world shows first and the ground fades in.
                 nearPainting = launch { worldController.prepareNearGroundSafely(scene) }
@@ -166,12 +171,15 @@ internal class TransitionDriver(
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val prevPhase = timeline.phase
                     timeline.tick(dt)
+                    worldSound.tick(dt)
                     completion?.frame()
                     val steady = timeline.phase == EnterWorldTimeline.Phase.STEADY
                     val design = ready.design ?: completion?.shown
                     onFrame(snapshotFrame(dt).copy(painting = steady && completion?.isPainting == true, title = design?.name.takeIf { steady }))
                     if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.BLOOMING) {
-                        completeLogged = false; Log.i(TRANSITION_TAG, "bloom_spread_start mounted_s=${timeline.mountedElapsedSec}")
+                        completeLogged = false
+                        if (prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD) worldSound.onBloom()
+                        Log.i(TRANSITION_TAG, "bloom_spread_start mounted_s=${timeline.mountedElapsedSec}")
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.STEADY && !completeLogged) {
                         completeLogged = true
@@ -188,12 +196,15 @@ internal class TransitionDriver(
     suspend fun runReturn(onFrame: (TransitionFrame) -> Unit) {
         if (!timeline.isActiveWorld) return
         timeline.onReturn()
+        worldSound.onReturn()
         onFrame(snapshotFrame().copy(inkWaitProgress = 0f))
         var lastNanos = 0L
         while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) {
             val now = withFrameNanos { it }
             if (lastNanos != 0L) {
-                timeline.tick((now - lastNanos) / 1_000_000_000f)
+                val dt = (now - lastNanos) / 1_000_000_000f
+                timeline.tick(dt)
+                worldSound.tick(dt)
                 onFrame(snapshotFrame().copy(inkWaitProgress = 0f))
             }
             lastNanos = now

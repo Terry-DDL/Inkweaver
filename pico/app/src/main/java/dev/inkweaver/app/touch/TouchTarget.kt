@@ -2,10 +2,10 @@ package dev.inkweaver.app.touch
 
 /** What a touch can land on. Movement and, later, sound read the [TouchEvent] that carries it. */
 enum class TouchKind {
-    /** The drawing itself, when it is a creature: it turns toward the person. */
+    /** The drawing itself, when it is a creature with eyes: it turns its front toward the person. */
     CREATURE,
 
-    /** The drawing itself, when it is not a creature: the touch is reported only. */
+    /** The drawing itself otherwise: the touch is reported only. */
     SUBJECT,
 
     /** One school of fish under water: it darts apart and gathers again. */
@@ -26,8 +26,12 @@ enum class TouchShape { BOX, SPHERE, CAPSULE }
 
 /**
  * One touchable thing of the finished world, in pure data. [x], [y], [z] is its centre in the world's local metres and
- * [radius] its simple half-size. A [TouchShape.CAPSULE] stands [radius] wide and [height] tall. [source] is the index of
- * the mover (for [TouchKind.SCHOOL]) or -1, so a reaction can find the copies it moves.
+ * [radius] its simple half-size. A [TouchShape.CAPSULE] stands [radius] wide and [height] tall.
+ *
+ * A [TouchKind.SCHOOL] target is matched to its mounted mover by [anchorX], [anchorZ] (the resting place of its first
+ * member), not by a list index, because movers mount out of order. [members] are the copy indices of the school within
+ * that mover, so the collider follows its fish and a reaction moves exactly them. [frontX] is +1 or -1 for a
+ * [TouchKind.CREATURE]: the world-x direction its head points (from the eyes), so it can turn the short way to the person.
  */
 data class TouchTarget(
     val kind: TouchKind,
@@ -37,8 +41,15 @@ data class TouchTarget(
     val radius: Float,
     val height: Float,
     val shape: TouchShape,
-    val source: Int = -1,
-)
+    val members: IntArray = IntArray(0),
+    val anchorX: Float = 0f,
+    val anchorZ: Float = 0f,
+    val frontX: Float = 0f,
+) {
+    // data class with an array field: identity is enough for our use (one instance per target), so keep the defaults off.
+    override fun equals(other: Any?) = this === other
+    override fun hashCode() = System.identityHashCode(this)
+}
 
 /** A touch, reported once. [x], [y], [z] is where it landed, in the world's local metres. */
 data class TouchEvent(

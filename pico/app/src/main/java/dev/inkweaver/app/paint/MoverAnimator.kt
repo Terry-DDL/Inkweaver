@@ -64,10 +64,13 @@ object MoverAnimator {
         }
     }
 
+    /** The copies of one kind, split into schools: fish with the same yaw swim as one. Touch and [schoolTurns] share this. */
+    fun schools(poses: List<InstancePose>): List<List<Int>> = poses.indices.groupBy { poses[it].yawRad }.values.toList()
+
     /** The [turn][computePose] of every copy. Fish with the same yaw are one school and swim as one, the way they look. */
     fun schoolTurns(poses: List<InstancePose>): FloatArray {
         val out = FloatArray(poses.size)
-        for (school in poses.indices.groupBy { poses[it].yawRad }.values) {
+        for (school in schools(poses)) {
             val x = school.map { poses[it].x }.average().toFloat(); val z = school.map { poses[it].z }.average().toFloat()
             val yaw = poses[school.first()].yawRad
             val way = if (x * cos(yaw) - z * sin(yaw) > 0) 1f else -1f

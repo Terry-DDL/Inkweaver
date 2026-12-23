@@ -219,14 +219,20 @@ fun DebugWorldStage() {
                 "peak_bloom_tris=${controller.activePeakBloomTris} steady_draws=${controller.activeDrawCalls} " +
                 "peak_draws=${controller.activePeakDrawCalls} max_main_block_ms=$maxMs slowest=$slowest cold_start_ms=$totalMs",
         )
-        // Gently animate movers while viewed
+        // Gently animate movers while viewed. A debug `touch` extra fires one touch once the world stands (IW-16A).
         var lastNanos = 0L
+        var touchFired = false
         while (true) {
             val now = withFrameNanos { it }
             if (lastNanos != 0L) {
                 moverTime += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             }
             lastNanos = now
+            if (!touchFired && moverTime > 0.2f) {
+                DebugWorldActivity.touchKind?.let { kind ->
+                    controller.reportTouchOfKind(kind, moverTime)?.let { Log.i(TAG, "debug_touch $it"); touchFired = true }
+                }
+            }
         }
     }
 
@@ -242,7 +248,8 @@ fun DebugWorldStage() {
         },
         update = { _, _ ->
             if (mounted) {
-                controller.animate(moverTime)
+                // No HMD in the debug stage: stand the person in front (world z = +7) so a touched creature turns to face it.
+                controller.animate(moverTime, head = floatArrayOf(0f, 1.6f, 7f))
             }
         },
     )

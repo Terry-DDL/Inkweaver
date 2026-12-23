@@ -16,13 +16,19 @@ import dev.inkweaver.app.touch.TouchTarget
  * [CollisionComponent] and an [InteractableComponent], and no model, so nothing is drawn and nothing of the still picture
  * is split. They are children of the world's root, so they move with it and are freed with it in [release].
  *
- * The tap gesture in the stage finds them by the name prefix [NAME] and reads the target back with [targetOf].
+ * The tap gesture in the stage finds them by the name prefix [NAME] and reads the target back with [targetOf]. A school's
+ * collider follows its fish through [follow].
  */
 internal class TouchColliders private constructor(private val entries: Map<Entity, TouchTarget>) {
 
     val entities: Set<Entity> get() = entries.keys
 
     fun targetOf(entity: Entity?): TouchTarget? = entity?.let { entries[it] }
+
+    /** Moves the collider of [target] to ([x], [y], [z]) so a school's touch area stays over its fish. */
+    fun follow(target: TouchTarget, x: Float, y: Float, z: Float) {
+        for ((e, t) in entries) if (t === target) { PaintedBatchRenderer.setTransform(e, pos = Vector3(x, y, z)); return }
+    }
 
     fun release() {
         for (e in entries.keys) e.destroy(true)
@@ -55,8 +61,10 @@ internal class TouchColliders private constructor(private val entries: Map<Entit
         private fun shapeOf(t: TouchTarget): ShapeResource? = try {
             when (t.shape) {
                 TouchShape.SPHERE -> ShapeResource.createSphere(t.radius)
-                TouchShape.CAPSULE -> ShapeResource.createCapsule(t.radius, t.height)
-                TouchShape.BOX -> ShapeResource.createBox(Vector3(t.radius, t.height, t.radius))
+                // createCapsule(height, radius): name the arguments so the shape is not built on its side.
+                TouchShape.CAPSULE -> ShapeResource.createCapsule(height = t.height, radius = t.radius)
+                // createBox takes the whole size, as the SDK example passes boundingBox.size.
+                TouchShape.BOX -> ShapeResource.createBox(Vector3(t.radius * 2f, t.height * 2f, t.radius * 2f))
             }
         } catch (e: ResourceLoadingException) {
             Log.w("InkweaverTouch", "touch collider skipped: ${t.kind}")

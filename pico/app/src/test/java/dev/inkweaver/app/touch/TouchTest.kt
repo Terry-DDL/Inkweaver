@@ -1,7 +1,11 @@
 package dev.inkweaver.app.touch
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -10,85 +14,98 @@ import org.junit.Test
 
 class TouchTest {
 
-    private fun school(moverIndex: Int, n: Int, cx: Float, cz: Float) = SchoolInput(
-        moverIndex,
-        FloatArray(n) { cx + (it - n / 2) * 0.4f },
-        FloatArray(n) { cz + (it % 2) * 0.5f },
-        FloatArray(n) { 1.4f + it * 0.05f },
-    )
+    /** Group a mover's fish the way the renderer does: by equal yaw. */
+    private val byYaw: (MoverFish) -> List<List<Int>> = { mf -> mf.yaws.indices.groupBy { mf.yaws[it] }.values.toList() }
+
+    private fun fish(n: Int, cx: Float, cz: Float, yaw: Float) =
+        MoverFish(FloatArray(n) { cx + (it - n / 2) * 0.4f }, FloatArray(n) { 1.4f + it * 0.05f }, FloatArray(n) { cz + (it % 2) * 0.5f }, FloatArray(n) { yaw })
 
     @Test
     fun aLandWorldHasTheSubjectTheTreeAndTheGuqinButNoSchoolOrSeabed() {
         val targets = TouchTargets.build(
-            subjectReach = 1.2f, subjectY = 1.2f, isCreature = true,
-            schools = emptyList(),
-            items = listOf(ItemInput(oldTree = true, guqin = false, x = -6f, y = 2f, z = -4f, reach = 2.3f), ItemInput(false, true, 3f, 0.4f, -2f, 0.7f)),
-            hasSeabed = false,
+            subjectReach = 1.2f, subjectY = 1.2f, creatureFrontX = -1f,
+            movers = emptyList(),
+            items = listOf(ItemInput(true, false, -6f, 2f, -4f, reach = 2.3f, core = 0.4f), ItemInput(false, true, 3f, 0.4f, -2f, reach = 0.7f, core = 0.3f)),
+            hasSeabed = false, groupSchool = byYaw,
         )
         assertEquals(TouchKind.CREATURE, targets.first().kind)
         val kinds = targets.map { it.kind }
         assertTrue(TouchKind.OLD_TREE in kinds && TouchKind.GUQIN in kinds)
         assertTrue(TouchKind.SCHOOL !in kinds && TouchKind.SEABED !in kinds)
+        // The tree's collider is a thin trunk, not its whole crown, so it does not hide what stands behind it.
+        assertTrue(targets.first { it.kind == TouchKind.OLD_TREE }.radius < 1f)
     }
 
     @Test
-    fun aSeaWorldHasSchoolsAndASeabedAndTheSubjectReportsOnlyWhenItIsNoCreature() {
-        val targets = TouchTargets.build(
-            subjectReach = 2f, subjectY = 1.6f, isCreature = false,
-            schools = listOf(school(0, 6, 8f, 2f), school(1, 5, -7f, -3f)),
-            items = emptyList(),
-            hasSeabed = true,
+    fun twoSchoolsOfOneKindAreTwoTargetsEachOverItsOwnFish() {
+        val left = fish(6, -8f, 2f, 0.6f)
+        val together = MoverFish(
+            left.xs + FloatArray(5) { 9f + it * 0.3f },
+            left.ys + FloatArray(5) { 2f },
+            left.zs + FloatArray(5) { -3f + (it % 2) },
+            left.yaws + FloatArray(5) { 2.1f },
         )
-        assertEquals(TouchKind.SUBJECT, targets.first().kind)
-        assertEquals(2, targets.count { it.kind == TouchKind.SCHOOL })
-        assertEquals(TouchKind.SEABED, targets.last().kind)
-        // A school target keeps the mover source so a reaction can find its fish.
-        assertEquals(setOf(0, 1), targets.filter { it.kind == TouchKind.SCHOOL }.map { it.source }.toSet())
+        val targets = TouchTargets.build(2f, 1.6f, 0f, listOf(together), emptyList(), hasSeabed = true, groupSchool = byYaw)
+        val schools = targets.filter { it.kind == TouchKind.SCHOOL }
+        assertEquals(2, schools.size)
+        assertTrue("one school is on the left", schools.any { it.x < 0 } && schools.any { it.x > 0 })
+        // The members of the two schools do not overlap.
+        assertTrue((schools[0].members.toSet() intersect schools[1].members.toSet()).isEmpty())
     }
 
     @Test
-    fun aWorldWithoutAGuqinHasNoGuqinTarget() {
-        val targets = TouchTargets.build(1.2f, 1.2f, true, emptyList(), listOf(ItemInput(true, false, 0f, 2f, -5f, 2.3f)), hasSeabed = false)
-        assertTrue(targets.none { it.kind == TouchKind.GUQIN })
+    fun noEyesOrNoDesignMeansReportOnly() {
+        val t = TouchTargets.build(1.2f, 1.2f, creatureFrontX = 0f, movers = emptyList(), items = emptyList(), hasSeabed = false, groupSchool = byYaw)
+        assertEquals(TouchKind.SUBJECT, t.first().kind)
     }
 
     @Test
     fun thereAreNeverMoreThanTwentyFourTargets() {
-        val many = List(40) { school(it, 5, it.toFloat(), 0f) }
-        val targets = TouchTargets.build(1f, 1f, true, many, emptyList(), hasSeabed = true)
+        val many = List(40) { fish(5, it.toFloat(), 0f, it * 0.13f) }
+        val targets = TouchTargets.build(1f, 1f, -1f, many, emptyList(), hasSeabed = true, groupSchool = byYaw)
         assertTrue("${targets.size}", targets.size <= TouchTargets.MAX)
     }
 
     @Test
-    fun theCreatureTurnsTowardThePersonThenBackToRest() {
-        val rest = 0.3f; val person = TouchReaction.yawToPerson(x = 3f, z = -4f)
-        assertEquals("starts at rest", 0f, TouchReaction.creatureTurn(rest, person, 0f), 0f)
+    fun aCreatureWithItsHeadAtMinusXFacesThePersonWhicheverWayTheyStand() {
+        // Head points to -x. Person straight ahead (z = +7): it must turn its -x front to face +z.
+        checkFaces(frontX = -1f, headX = 0f, headZ = 7f)
+        // Person to the right (x = +7): front must end pointing to +x.
+        checkFaces(frontX = -1f, headX = 7f, headZ = 0f)
+        // Head at +x, same two people.
+        checkFaces(frontX = 1f, headX = 0f, headZ = 7f)
+        checkFaces(frontX = 1f, headX = 7f, headZ = 0f)
+    }
+
+    private fun checkFaces(frontX: Float, headX: Float, headZ: Float) {
+        assertEquals("starts at rest", 0f, TouchReaction.creatureTurn(frontX, headX, headZ, 0f), 0f)
+        val hold = TouchNumbers.CREATURE_TURN + TouchNumbers.CREATURE_HOLD / 2
+        val turn = TouchReaction.creatureTurn(frontX, headX, headZ, hold)
+        // After the turn, the front direction (frontAngle + turn) points at the person.
+        val frontAngle = atan2(0f, frontX)
+        val faced = frontAngle + turn
+        val want = atan2(headZ, headX)
+        assertEquals("faces the person", 0f, wrap(want - faced), 1e-3f)
         val total = TouchReaction.totalSeconds(TouchKind.CREATURE)
-        val mid = TouchReaction.creatureTurn(rest, person, TouchNumbers.CREATURE_TURN + TouchNumbers.CREATURE_HOLD / 2)
-        assertEquals("faces the person at the hold", person - rest, mid, 1e-3f)
-        assertEquals("back to rest at the end", 0f, TouchReaction.creatureTurn(rest, person, total), 1e-4f)
-        assertEquals("rest after the end", 0f, TouchReaction.creatureTurn(rest, person, total + 1f), 0f)
+        assertEquals("back to rest", 0f, TouchReaction.creatureTurn(frontX, headX, headZ, total), 1e-4f)
+    }
+
+    private fun wrap(a: Float): Float {
+        val twoPi = (2.0 * PI).toFloat(); var x = a % twoPi
+        if (x > PI) x -= twoPi; if (x < -PI) x += twoPi; return x
     }
 
     @Test
     fun aSchoolScatterBeginsAndEndsOnThePath() {
         val total = TouchReaction.totalSeconds(TouchKind.SCHOOL)
-        assertEquals("no offset at the touch", 0f, TouchReaction.schoolDart(0f), 0f)
-        assertTrue("parts in the middle", TouchReaction.schoolDart(TouchNumbers.SCHOOL_SCATTER + TouchNumbers.SCHOOL_APART / 2) > 0.9f)
-        assertEquals("gathered at the end", 0f, TouchReaction.schoolDart(total), 1e-4f)
-        // The offset of each fish begins at 0, grows, and returns to 0: no jump onto the old path.
-        val cx = 8f; val cz = 2f
-        for (i in 0 until 6) {
-            val fx = cx + (i - 3) * 0.4f; val fz = cz + (i % 2) * 0.5f
-            assertEquals("fish $i starts put", 0f, hypot(TouchReaction.schoolOffset(i, fx, fz, cx, cz, 0f)[0], TouchReaction.schoolOffset(i, fx, fz, cx, cz, 0f)[2]), 0f)
-            val at = TouchReaction.schoolOffset(i, fx, fz, cx, cz, total)
-            assertEquals("fish $i back on path", 0f, hypot(at[0], at[2]), 1e-4f)
-            var last = 0f
-            for (s in 0..100) {
-                val o = TouchReaction.schoolOffset(i, fx, fz, cx, cz, s * total / 100f)
-                val d = hypot(o[0], o[2]); assertTrue("fish $i has no jump", abs(d - last) < 0.1f); last = d
-            }
-        }
+        assertEquals(0f, TouchReaction.schoolDart(0f), 0f)
+        assertTrue(TouchReaction.schoolDart(TouchNumbers.SCHOOL_SCATTER + TouchNumbers.SCHOOL_APART / 2) > 0.9f)
+        assertEquals(0f, TouchReaction.schoolDart(total), 1e-4f)
+        // A direction is a unit vector away from the centre and stays constant; dart scales it to 0 at the ends.
+        val d = TouchReaction.dartDirection(0, 9f, 2f, 8f, 1f)
+        assertEquals(1f, hypot(d[0], d[1]), 1e-4f)
+        var last = 0f
+        for (s in 0..100) { val k = TouchReaction.schoolDart(s * total / 100f); assertTrue("no jump", abs(k - last) < 0.1f); last = k }
     }
 
     @Test
@@ -99,27 +116,30 @@ class TouchTest {
     }
 
     @Test
-    fun aTouchIsRefusedUnlessTheWorldStands() {
-        val state = TouchState()
-        val t = TouchTarget(TouchKind.CREATURE, 0f, 1f, 0f, 1f, 1f, TouchShape.SPHERE)
-        assertNull("no touch before the world stands", state.report(t, 0f, 1f, 0f, 1f))
+    fun aTouchIsRefusedUnlessTheWorldStandsAndIsGivenToTheListenerOnce() {
+        val heard = ArrayList<TouchEvent>()
+        val state = TouchState { heard += it }
+        val t = TouchTarget(TouchKind.GUQIN, 1f, 0.4f, -2f, 0.4f, 0.8f, TouchShape.CAPSULE)
+        assertNull(state.report(t, 1f, 0.4f, -2f, 1f))
+        assertTrue(heard.isEmpty())
         state.setStanding(true)
-        assertNotNull("touch while it stands", state.report(t, 0f, 1f, 0f, 1f))
+        assertNotNull(state.report(t, 1f, 0.4f, -2f, 1f))
+        // A report-only touch lasts no time, but the listener still heard it once.
+        assertEquals(1, heard.size)
+        state.settle(1f)
+        assertNull("report-only leaves nothing standing", state.active)
     }
 
     @Test
     fun oneTouchAtATimeAndLeavingTheStandingStateEndsIt() {
         val state = TouchState()
-        val creature = TouchTarget(TouchKind.CREATURE, 0f, 1f, 0f, 1f, 1f, TouchShape.SPHERE)
+        val creature = TouchTarget(TouchKind.CREATURE, 0f, 1f, 0f, 1f, 1f, TouchShape.SPHERE, frontX = -1f)
         state.setStanding(true)
         assertNotNull(state.report(creature, 0f, 1f, 0f, 0f))
-        // A second tap during the running reaction is ignored.
         assertNull(state.report(creature, 0f, 1f, 0f, 0.2f))
-        // After the reaction ends it is free again.
         val after = TouchReaction.totalSeconds(TouchKind.CREATURE) + 0.1f
         state.settle(after)
         assertNotNull(state.report(creature, 0f, 1f, 0f, after))
-        // Enter, Return or Reset ends any reaction at once.
         state.setStanding(false)
         assertNull(state.active)
     }

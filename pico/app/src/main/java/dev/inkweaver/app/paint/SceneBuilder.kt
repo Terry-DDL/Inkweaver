@@ -6,7 +6,6 @@ import android.util.Log
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.StrokeToFormAdapter
 import dev.inkweaver.app.form.CancelCheck
-import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
@@ -15,15 +14,19 @@ import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.WorldKind
-import dev.inkweaver.app.touch.ItemInput
-import dev.inkweaver.app.touch.SchoolInput
+import dev.inkweaver.app.sound.SoundPlan
 import dev.inkweaver.app.touch.TouchTarget
-import dev.inkweaver.app.touch.TouchTargets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** What only a world under water has. */
-class PreparedSea internal constructor(internal val light: PreparedSeaLight, /** The subject hangs in the water and does not rest on the seabed. */ val floats: Boolean)
+class PreparedSea internal constructor(
+    internal val light: PreparedSeaLight,
+    /** The subject hangs in the water and does not rest on the seabed. */
+    val floats: Boolean,
+    /** The pearl batch for the bubbles that rise where the seabed is touched (IW-16A). */
+    internal val pearl: PreparedBatchModels,
+)
 
 /** Background-prepared world + sculpture assets ready for 1-mesh-per-task upload. */
 class PreparedKitScene(
@@ -48,6 +51,8 @@ class PreparedKitScene(
     val design: FormDesign?,
     /** The touchable things of this world, in pure data (IW-16A). */
     val touchTargets: List<TouchTarget>,
+    /** What is heard in this world, computed in the background alongside the geometry. */
+    val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
 ) {
@@ -152,7 +157,9 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } else null
         val sea = if (world.palette.water != null) {
             cancel.check()
-            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world))
+            // One pearl batch, reused for the bubbles that rise where the seabed is touched (IW-16A).
+            val pearlBatch = PaintedWorld.item(WorldKind.BUBBLES, 0, WorldKit.COARSEST, palette = world.palette).maxByOrNull { it.triangles }!!
+            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world), pearl = PaintedBatchRenderer.prepareModels(pearlBatch, order = 0))
         } else null
         return PreparedKitScene(
             ground = world.ground,
@@ -172,32 +179,10 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
             sea = sea,
             design = source as? FormDesign,
-            touchTargets = buildTouchTargets(world, preparedMovers, source as? FormDesign),
+            touchTargets = TouchWorld.targetsOf(world, source as? FormDesign),
+            soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
-        )
-    }
-
-    /** The touchable things of [world], in pure data. The school source is the index into [movers] (the mount order). */
-    private fun buildTouchTargets(world: PaintedWorld, movers: List<PreparedMoverModels>, design: FormDesign?): List<TouchTarget> {
-        val schools = movers.mapIndexedNotNull { index, m ->
-            if (!m.kind.schooling || m.items.isEmpty()) null
-            else SchoolInput(index, FloatArray(m.items.size) { m.items[it].x }, FloatArray(m.items.size) { m.items[it].z }, FloatArray(m.items.size) { m.items[it].y })
-        }
-        val items = world.worldItems.mapNotNull { i ->
-            val isTree = i.kind == WorldKind.OLD_TREE; val isGuqin = i.kind == WorldKind.GUQIN
-            if (isTree || isGuqin) ItemInput(isTree, isGuqin, i.x, i.y + i.reach * 0.5f, i.z, i.reach) else null
-        }
-        val subjectY = if (world.setting == Setting.UNDERWATER && world.batches.any { it.layer == PaintLayer.SCULPTURE }) {
-            world.batches.filter { it.layer == PaintLayer.SCULPTURE }.flatMap { b -> (1 until b.positions.size step 3).map { b.positions[it] } }.average().toFloat()
-        } else 1.2f
-        return TouchTargets.build(
-            subjectReach = world.sculptureReach,
-            subjectY = subjectY,
-            isCreature = design?.kind == DesignKind.CREATURE,
-            schools = schools,
-            items = items,
-            hasSeabed = world.setting == Setting.UNDERWATER,
         )
     }
 }

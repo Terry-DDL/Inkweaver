@@ -1,6 +1,7 @@
 package dev.inkweaver.app.touch
 
 import kotlin.math.atan2
+import kotlin.math.hypot
 
 /**
  * How a touch moves things, as pure functions of the seconds since the touch. Every reaction begins and ends at rest, so
@@ -21,68 +22,54 @@ object TouchReaction {
     }
 
     /**
-     * The extra yaw, in radians, to add to the creature's resting yaw at [sinceSec] after a touch from the person at
-     * [personYaw] (the yaw that faces the person). It eases from 0 up to the facing turn, holds, then eases back to 0.
+     * The yaw, in radians, to add to the creature's current transform at [sinceSec] so its front faces the person. The
+     * sculpture sits at the origin, so the front points along world x in the direction [frontX] (+1 or -1) and the person
+     * is at ([headX], [headZ]). The turn eases to face the person the short way, holds, then eases back to 0.
      */
-    fun creatureTurn(restingYaw: Float, personYaw: Float, sinceSec: Float): Float {
-        val toward = wrap(personYaw - restingYaw)
-        val turn = TouchNumbers.CREATURE_TURN
-        val hold = TouchNumbers.CREATURE_HOLD
-        val back = TouchNumbers.CREATURE_RETURN
-        return when {
-            sinceSec <= 0f -> 0f
-            sinceSec < turn -> toward * TouchNumbers.ease(sinceSec / turn)
-            sinceSec < turn + hold -> toward
-            sinceSec < turn + hold + back -> toward * (1f - TouchNumbers.ease((sinceSec - turn - hold) / back))
-            else -> 0f
-        }
+    fun creatureTurn(frontX: Float, headX: Float, headZ: Float, sinceSec: Float): Float {
+        if (frontX == 0f || hypot(headX, headZ) < 1e-3f) return 0f
+        // Angle of the front (frontX, 0) and of the person, measured the same way; turn the short way between them.
+        val frontAngle = atan2(0f, frontX)
+        val personAngle = atan2(headZ, headX)
+        val toward = wrap(personAngle - frontAngle)
+        return toward * envelope(sinceSec, TouchNumbers.CREATURE_TURN, TouchNumbers.CREATURE_HOLD, TouchNumbers.CREATURE_RETURN)
     }
-
-    /** The yaw that faces the person standing at the ring centre from a point at ([x], [z]). */
-    fun yawToPerson(x: Float, z: Float): Float = atan2(-x, -z)
 
     /**
      * How far, from 0 to 1, a touched fish is darted out from its place at [sinceSec]. It rises from 0, holds near 1, then
      * eases back to 0, so the school gathers onto its old path. A reaction that has ended gives 0.
      */
-    fun schoolDart(sinceSec: Float): Float {
-        val out = TouchNumbers.SCHOOL_SCATTER
-        val apart = TouchNumbers.SCHOOL_APART
-        val gather = TouchNumbers.SCHOOL_GATHER
-        return when {
-            sinceSec <= 0f -> 0f
-            sinceSec < out -> TouchNumbers.ease(sinceSec / out)
-            sinceSec < out + apart -> 1f
-            sinceSec < out + apart + gather -> 1f - TouchNumbers.ease((sinceSec - out - apart) / gather)
-            else -> 0f
-        }
-    }
+    fun schoolDart(sinceSec: Float): Float =
+        envelope(sinceSec, TouchNumbers.SCHOOL_SCATTER, TouchNumbers.SCHOOL_APART, TouchNumbers.SCHOOL_GATHER)
 
     /**
-     * The world-space offset (x, y, z) of one darted fish [index] of a school at [sinceSec]. It pushes each fish outward
-     * from the school centre ([cx], [cz]) in its own steady direction, so the school opens and closes without a jump.
+     * The steady outward direction (dx, dz, unit length) that fish [index] darts along: away from the school centre, or a
+     * fixed ring angle for a fish at the centre. Compute once at the touch; [schoolDart] scales it over time.
      */
-    fun schoolOffset(index: Int, fx: Float, fz: Float, cx: Float, cz: Float, sinceSec: Float): FloatArray {
-        val dart = schoolDart(sinceSec)
-        if (dart == 0f) return floatArrayOf(0f, 0f, 0f)
+    fun dartDirection(index: Int, fx: Float, fz: Float, cx: Float, cz: Float): FloatArray {
         var dx = fx - cx; var dz = fz - cz
-        val len = kotlin.math.hypot(dx, dz)
+        val len = hypot(dx, dz)
         if (len < 1e-4f) {
-            // A fish at the centre is pushed along a fixed ring angle from its index, so it still parts.
             val a = index * 2.399f
-            dx = kotlin.math.cos(a); dz = kotlin.math.sin(a)
-        } else {
-            dx /= len; dz /= len
+            return floatArrayOf(kotlin.math.cos(a), kotlin.math.sin(a))
         }
-        val reach = dart * TouchNumbers.SCHOOL_DART
-        return floatArrayOf(dx * reach, 0f, dz * reach)
+        return floatArrayOf(dx / len, dz / len)
     }
 
-    /** How high, in metres, touch bubbles have risen from the seabed at [sinceSec], and whether the burst is still seen. */
+    /** How high, in metres, touch bubbles have risen from the seabed at [sinceSec]. 0 before and after the burst. */
     fun seabedRise(sinceSec: Float): Float {
         val span = TouchNumbers.SEABED_BUBBLES
         if (sinceSec !in 0f..span) return 0f
         return TouchNumbers.ease(sinceSec / span) * TouchNumbers.SEABED_RISE
+    }
+
+    /** 0 at the touch, eases up to 1, holds, eases back to 0 over [up] + [hold] + [down] seconds, then stays 0. */
+    private fun envelope(sinceSec: Float, up: Float, hold: Float, down: Float): Float = when {
+        sinceSec <= 0f -> 0f
+        sinceSec < up -> TouchNumbers.ease(sinceSec / up)
+        sinceSec < up + hold -> 1f
+        sinceSec < up + hold + down -> 1f - TouchNumbers.ease((sinceSec - up - hold) / down)
+        else -> 0f
     }
 
     /** Turns an angle into -PI..PI, so the creature turns the short way. */

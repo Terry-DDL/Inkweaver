@@ -2,11 +2,13 @@ package dev.inkweaver.app.touch
 
 /**
  * Holds the one touch that is being answered and decides when a touch is allowed. Pure Kotlin, so the "when" and the "one
- * event" rules can be tested on the JVM. The SDK layer feeds it the world clock and whether the world stands; movement and
- * sound read [active].
+ * event" rules can be tested on the JVM. The SDK layer feeds it the world clock and whether the world stands.
+ *
+ * Movement reads [active] every frame. A one-shot listener is told the moment a touch is reported, so a reaction that
+ * lasts no time (tree, guqin, a non-creature subject) still reaches IW-16B and the sound, which [active] alone would miss.
  */
-class TouchState {
-    /** The touch now being answered, or null. Movement and sound read it. */
+class TouchState(private val onTouch: (TouchEvent) -> Unit = {}) {
+    /** The touch now being answered, or null. Movement reads it. */
     var active: TouchEvent? = null
         private set
 
@@ -21,7 +23,7 @@ class TouchState {
 
     /**
      * Reports a touch, once. It is taken only while the world stands and no reaction is still running, so a second tap is
-     * ignored until the first is done. Returns the event when it is taken, or null when it is refused.
+     * ignored until the first is done. On success the listener is told at once. Returns the event, or null when refused.
      */
     fun report(target: TouchTarget, x: Float, y: Float, z: Float, nowSec: Float): TouchEvent? {
         if (!standing) return null
@@ -29,6 +31,7 @@ class TouchState {
         if (current != null && TouchReaction.isRunning(current.target.kind, nowSec - current.atSec)) return null
         val event = TouchEvent(target, x, y, z, nowSec)
         active = event
+        onTouch(event)
         return event
     }
 

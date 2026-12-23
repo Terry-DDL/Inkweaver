@@ -15,21 +15,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.pico.spatial.ui.foundation.gesture.TargetEntity
-import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
 import com.pico.spatial.ui.foundation.content.panelSize
+import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
+import com.pico.spatial.ui.platform.PhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
+import dev.inkweaver.app.sound.SoundEvent
+import dev.inkweaver.app.sound.WorldSound
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
@@ -59,11 +66,15 @@ fun HomeStage(
 
     val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
+    val worldSound = remember { WorldSound(worldController.originOffset) }
+    // The head pose turns a touched creature toward the person (IW-16A).
+    val hmdTracking = remember { HMDTrackingProvider() }
     val sceneCache = remember { PreparedSceneCache<PreparedKitScene>() }
     val paperProxy = remember { PaperProxyOverlay() }
-    val scenes = remember { EntryScenes(worldController, AiDesigner.of(context)) }
-    val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes) }
+    val scenes = remember { EntryScenes(worldController, AiDesigner.of(context), worldSound::onWorldCommitted) }
+    val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes, worldSound) }
     val inscription = rememberInscription(frame.title)
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val paperBrushes = rememberInkPaperBrushes()
 
@@ -77,6 +88,7 @@ fun HomeStage(
         }
         sharedReady = true
         Log.i(TAG, "Shared world assets ready (max_main_block_ms=$maxMs slowest=$slowest)")
+        worldSound.preload()
     }
 
     val currentRev = inkState.revision
@@ -123,6 +135,7 @@ fun HomeStage(
             }
             isReturning = false; proxyActive = false
             frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
+            worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
         }
     }
@@ -140,6 +153,7 @@ fun HomeStage(
             inkState = inkState,
             brushes = paperBrushes,
             onCanvasBounds = { canvasBounds = it },
+            onStrokeStart = { worldSound.play(SoundEvent.BRUSH) },
             onEnter = {
                 if (!canEnterWorld(inkState.strokes)) return@FloatingFreeInkSheet
                 val captured = inkState.captureEntrySnapshot()
@@ -162,8 +176,26 @@ fun HomeStage(
         Entity().apply { setName("InkEnteredControlsEntity"); components[AttachmentPanelComponent::class.java] = controlsPanel }
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> worldSound.setForeground(false)
+                Lifecycle.Event.ON_RESUME -> worldSound.setForeground(true)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     DisposableEffect(Unit) {
-        onDispose { sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldController.release() }
+        // A reported touch plays its one sound at once; a reaction that lasts no time would otherwise be missed.
+        worldController.onTouch { worldSound.play(SoundEvent.CHIME) }
+        hmdTracking.start()
+        onDispose {
+            hmdTracking.stop()
+            sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldSound.release(); worldController.release()
+        }
     }
 
     SpatialView(
@@ -173,7 +205,8 @@ fun HomeStage(
                 // Touch (IW-16A): a tap on an invisible world collider is reported once to the controller, which decides
                 // whether the world stands. Drawing on the paper and the control bar keep their own input.
                 detectSpatialTapGesture(context, TargetEntity.any { it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
-                    worldController.reportTouch(tap.targetEntity, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
+                    val w = worldController.stageToWorldLocal(toMeters(converter, tap.position.x), toMeters(converter, tap.position.y), toMeters(converter, tap.position.z))
+                    worldController.reportTouch(tap.targetEntity, w.x, w.y, w.z, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
                 }
             },
         initial = { content, _ ->
@@ -181,6 +214,7 @@ fun HomeStage(
             paperEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
             enteredControlsEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
             content.addEntity(worldController.rootEntity)
+            worldSound.attachTo(content::addEntity, worldController.rootEntity::addChild)
             paperProxy.attachTo { content.addEntity(it) }
             content.addEntity(paperEntity)
             content.addEntity(enteredControlsEntity)
@@ -198,7 +232,7 @@ fun HomeStage(
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress)
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover)
-                worldController.animate(moverTimeSec, frame.painting)
+                worldController.animate(moverTimeSec, frame.painting, headInWorld(hmdTracking, worldController))
             }
             val showControls = isEntered && w >= 0.99f
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {
@@ -207,4 +241,15 @@ fun HomeStage(
             }
         },
     )
+}
+
+/** Turns a length in view pixels into metres with the physical converter (a [androidx.compose.ui.unit.Density]). */
+private fun toMeters(converter: PhysicalLengthConverter, pixels: Float): Float =
+    with(converter) { converter.dpToLength(pixels.toDp(), LengthUnit.Meters) }
+
+/** The person's head in the world root's own metres, or null when the HMD pose is not available yet. */
+private fun headInWorld(provider: HMDTrackingProvider, controller: WorldSceneController): FloatArray? {
+    val pose = provider.latestData?.hmdPose ?: return null
+    val local = controller.rootEntity.convertPositionFrom(pose.position, null)
+    return floatArrayOf(local.x, local.y, local.z)
 }
