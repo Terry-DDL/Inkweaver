@@ -1,0 +1,52 @@
+package dev.inkweaver.app.sound
+
+/**
+ * Single tuning table for every volume, fade duration, and spatial audio parameter used by [WorldSound].
+ * Shape how loud and when sounds move here; playback logic stays in [WorldSound].
+ */
+object SoundTuning {
+    /** Steady volume of the surrounding ambient loop (`AmbientAudioComponent`, `ORIENTATION_ONLY`). */
+    const val AMBIENT_VOLUME = 0.28f
+
+    /** Fade-in time of the ambient loop as colours spread across the world (`BLOOM_SECONDS = 3.0s`). */
+    const val AMBIENT_FADE_IN_MS = 2600L
+
+    /** Fade-out time of the ambient loop on Return (`RETURN_SECONDS = 1.6s`). */
+    const val AMBIENT_FADE_OUT_MS = 1400L
+
+    /** Cross-fade duration when the AI's world replaces the first world with a different loop. */
+    const val CROSSFADE_MS = 1600L
+
+    /** Master multiplier applied via controller volume on point sounds; never raises `PointSound.gain`. */
+    const val POINT_MASTER_GAIN = 0.50f
+
+    /** Fade-in time of point sounds as colours spread. */
+    const val POINT_FADE_IN_MS = 2200L
+
+    /** Fade-out time of point sounds on Return. */
+    const val POINT_FADE_OUT_MS = 1200L
+
+    /** Reverb contribution for `ObjectAudioComponent` point sources (0..1). */
+    const val POINT_REVERB_VOLUME = 0.35f
+
+    /** Omnidirectional directivity pattern (0 = equal in all directions). */
+    const val POINT_DIRECTIVITY_PATTERN = 0f
+
+    /** Directivity sharpness (0 = widest radiation). */
+    const val POINT_DIRECTIVITY_SHARPNESS = 0f
+
+    /** One-shot volume for each [SoundEvent] played through `ChannelAudioComponent`. */
+    val EVENT_VOLUMES: Map<SoundEvent, Float> = mapOf(
+        SoundEvent.BRUSH to 0.35f,
+        SoundEvent.ENTER to 0.55f,
+        SoundEvent.BLOOM to 0.50f,
+        SoundEvent.RETURN to 0.45f,
+        SoundEvent.BUBBLE to 0.35f,
+        SoundEvent.CHIME to 0.40f,
+        SoundEvent.GUQIN_PLUCK to 0.60f,
+        SoundEvent.GUQIN_PHRASE to 0.55f,
+        SoundEvent.CREATURE to 0.45f,
+    )
+
+    fun eventVolume(event: SoundEvent): Float = EVENT_VOLUMES[event] ?: 0.5f
+}
