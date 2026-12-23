@@ -21,9 +21,12 @@ import com.pico.spatial.core.math.Vector3
 internal class NearGround(private val root: Entity, private val drawOrderGroup: DrawOrderGroup, private val origin: Vector3) {
     private class Part(val entity: Entity, val material: UnlitMaterial, val triangles: Int)
 
-    private val slot = AtomicTextureKey<NearGroundKey>()
-    private val textures = ArrayList<TextureResource>()
-    private val waiting = ArrayList<TextureResource>()
+    private val pictures = SurfacePictures<NearGroundKey, TextureResource>(
+        showInk = { bind(parts[INK], it) },
+        showColor = { for ((i, p) in parts.withIndex()) if (i != INK) bind(p, it) },
+        showCover = { bind(parts.last(), it) },
+        close = { it.close() },
+    )
     private val meshes = ArrayList<MeshResource>()
     private var parts: List<Part> = emptyList()
     private val sampler = WorldTextures.makeClampSampler()
@@ -33,8 +36,9 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
     private var wanted: NearGroundKey? = null
     private var bloom = 0f
     private var opacity = 0f
+    private var handover = 0f
 
-    fun holds(key: NearGroundKey) = slot.key == key
+    fun holds(key: NearGroundKey) = pictures.key == key
 
     fun enqueueMeshes(queue: ArrayDeque<UploadTask>, prepared: List<PreparedMeshData>) {
         queue += UploadTask("mesh_near_ground") {
@@ -60,41 +64,43 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
         show()
     }
 
-    /** Uploads one picture per task, then binds both in one step. If that fails, the world goes on without its near ground. */
-    fun enqueuePictures(queue: ArrayDeque<UploadTask>, key: NearGroundKey, pictures: WorldTextures.GroundBitmaps) {
-        val tasks = listOf(
-            UploadTask("tex_near_c") {
-                dropWaiting()
-                waiting += WorldTextures.uploadBitmap(pictures.color, "inkweaver_near_c", premultiplied = false)
-            },
-            UploadTask("tex_near_m") { waiting += WorldTextures.uploadBitmap(pictures.ink, "inkweaver_near_m", premultiplied = false) },
-            UploadTask("tex_near_pair") { bindWaiting(key) },
-        )
-        queue += optionalTasks("near_ground_upload", tasks, { Log.w("InkweaverWorld", it) }) {
-            pictures.recycle()
-            dropWaiting()
-            show()
-        }
-    }
-
-    private fun bindWaiting(key: NearGroundKey) {
-        val (color, ink) = waiting
-        slot.bindPair(
-            key,
-            bindColor = { for ((i, p) in parts.withIndex()) if (i != INK) p.material.setBaseColorTextureParameter(MaterialTextureParameter(color, sampler)) },
-            bindInk = { parts[INK].material.setBaseColorTextureParameter(MaterialTextureParameter(ink, sampler)) },
-        )
-        textures.forEach { it.close() }
-        textures.clear()
-        textures += waiting
-        waiting.clear()
+    /** Uploads the pictures of the world that is being mounted. If that fails, it goes on without its near ground. */
+    fun enqueuePictures(queue: ArrayDeque<UploadTask>, key: NearGroundKey, bitmaps: WorldTextures.GroundBitmaps) = enqueue(queue, key, bitmaps) {
+        pictures.settle()
         reveal.arrived(worldVisible = opacity > 0f)
         show()
     }
 
-    fun apply(bloomProgress: Float, worldOpacity: Float) {
+    /** Uploads the pictures of the world that comes next. They stay out of view until [take]. */
+    fun enqueueNext(queue: ArrayDeque<UploadTask>, key: NearGroundKey, bitmaps: WorldTextures.GroundBitmaps) = enqueue(queue, key, bitmaps) {}
+
+    private fun enqueue(queue: ArrayDeque<UploadTask>, key: NearGroundKey, bitmaps: WorldTextures.GroundBitmaps, then: () -> Unit) {
+        val tasks = listOf(
+            UploadTask("tex_near_c") { pictures.addColor(WorldTextures.uploadBitmap(bitmaps.color, "inkweaver_near_c", premultiplied = false)) },
+            UploadTask("tex_near_m") { pictures.addInk(key, WorldTextures.uploadBitmap(bitmaps.ink, "inkweaver_near_m", premultiplied = false)) },
+            UploadTask("tex_near_pair", then),
+        )
+        queue += optionalTasks("near_ground_upload", tasks, { Log.w("InkweaverWorld", it) }) {
+            bitmaps.recycle()
+            pictures.dropNext()
+            show()
+        }
+    }
+
+    /** The world with [key] now stands alone, with the pictures that waited for it, if there are any. */
+    fun take(key: NearGroundKey) {
+        pictures.settle()
+        expect(key)
+    }
+
+    fun dropNext() = pictures.dropNext()
+
+    /** [handover] goes from 0 to 1 while all is ink and the next world takes over. */
+    fun apply(bloomProgress: Float, worldOpacity: Float, handover: Float) {
         bloom = bloomProgress
         opacity = worldOpacity
+        this.handover = handover
+        if (handover > 0f) pictures.cover()
         show()
     }
 
@@ -108,26 +114,28 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
     }
 
     private fun show() {
-        val shown = if (wanted != null && slot.key == wanted) opacity * reveal.amount else 0f
+        val shown = if (wanted != null && pictures.key == wanted) opacity * reveal.amount else 0f
         val weights = nearGroundWeights(bloom)
+        val changing = handover > 0f
         for ((i, p) in parts.withIndex()) {
-            val o = (weights[i] * shown).coerceIn(0f, 1f)
+            // The old ink stays under the next one, or goes when there is none.
+            val weight = when {
+                !changing -> weights[i] * shown
+                i == INK -> shown * if (pictures.hasNext) 1f else 1f - handover
+                i == parts.lastIndex && pictures.hasNext -> handover * opacity
+                else -> 0f
+            }
+            val o = weight.coerceIn(0f, 1f)
             p.entity.components[ModelComponent::class.java]?.isVisible = o > 0.005f
             p.material.setOpacity(o)
         }
     }
 
-    private fun dropWaiting() {
-        waiting.forEach { it.close() }
-        waiting.clear()
-    }
+    private fun bind(part: Part, texture: TextureResource) = part.material.setBaseColorTextureParameter(MaterialTextureParameter(texture, sampler))
 
     fun release() {
-        slot.clear()
         wanted = null
-        dropWaiting()
-        textures.forEach { it.close() }
-        textures.clear()
+        pictures.release()
         parts.forEach { it.material.close() }
         parts = emptyList()
         meshes.forEach { it.close() }

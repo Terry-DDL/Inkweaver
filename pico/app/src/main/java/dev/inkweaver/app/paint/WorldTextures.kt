@@ -86,10 +86,13 @@ object WorldTextures {
         )
     }
 
+    /**
+     * Uploads and recycles [bitmap]. The SDK would close the texture as soon as no material shows it, but pictures wait for their
+     * turn. So it is global, and whoever asked for it closes it.
+     */
     fun uploadBitmap(
         bitmap: Bitmap,
         name: String,
-        global: Boolean = false,
         premultiplied: Boolean = true,
     ): TextureResource {
         if (!premultiplied && bitmap.config == Bitmap.Config.ARGB_8888 && bitmap.hasAlpha()) {
@@ -102,7 +105,7 @@ object WorldTextures {
         }
         val tex = TextureResource.create(bitmap, opt)
         bitmap.recycle()
-        if (global) tex.toGlobal()
+        tex.toGlobal()
         return tex
     }
 

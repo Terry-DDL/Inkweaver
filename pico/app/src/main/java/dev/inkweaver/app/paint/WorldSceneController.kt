@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import android.content.Context
+import android.util.Log
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
@@ -14,7 +15,10 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Holds the world that stands on the stage, and shows it together with the shared sky and ground. */
+/**
+ * Shows the world that stands on the stage together with the shared sky and ground. For a short time it also holds the next
+ * world, which is mounted out of view and takes the place of the first one while everything is ink.
+ */
 class WorldSceneController {
     val rootEntity = Entity().apply {
         setName("InkweaverWorldRoot")
@@ -26,7 +30,9 @@ class WorldSceneController {
     private val environment = SharedEnvironment(rootEntity, drawOrderGroup, kitOriginOffset)
 
     private val scenes = SceneBuilder(environment)
+    private val drops = InkDrops(rootEntity, drawOrderGroup, kitOriginOffset)
     private var standing: MountedWorld? = null
+    private var next: MountedWorld? = null
 
     val isSharedReady: Boolean get() = environment.isReady
     val waterRingOverlayTris: Int get() = environment.waterRingOverlayTris
@@ -37,11 +43,12 @@ class WorldSceneController {
 
     private var lastBloomProgress = -1f
     private var lastWorldOpacity = -1f
+    private var lastHandover = 0f
     private var worldVisible = false
 
     suspend fun prepareSharedAssets(context: Context): SharedAssets = environment.prepare(context)
 
-    fun buildSharedUploadQueue(assets: SharedAssets): ArrayDeque<UploadTask> = environment.buildUploadQueue(assets)
+    fun buildSharedUploadQueue(assets: SharedAssets): ArrayDeque<UploadTask> = environment.buildUploadQueue(assets).also(drops::enqueue)
 
     suspend fun prepareDrawingScene(strokes: List<InkStroke>, cancel: CancelCheck = CancelCheck.NEVER): PreparedKitScene? =
         scenes.drawing(strokes, cancel)
@@ -51,16 +58,17 @@ class WorldSceneController {
 
     fun beginMountScene(prepared: PreparedKitScene): ArrayDeque<UploadTask> {
         releaseDynamicWorld()
-        val world = MountedWorld(environment, drawOrderGroup, kitOriginOffset, prepared.ground)
+        val world = MountedWorld(environment, drawOrderGroup, kitOriginOffset, prepared)
         rootEntity.addChild(world.root)
         standing = world
-        val queue = ArrayDeque<UploadTask>(prepared.batches.size * 3 + prepared.fields.size * 3 + prepared.movers.size * 3 + 12)
-        environment.enqueueTextureUpdates(queue, prepared)
-        environment.nearGround.expect(prepared.nearGround.key)
+        val queue = queueFor(prepared)
+        environment.enqueuePictures(queue, prepared)
+        queue += UploadTask("tex_env_pair") { environment.settle() }
+        environment.nearGround.expect(world.nearGround)
         world.enqueue(queue, prepared) { enqueueNearGround(queue, prepared.nearGround) }
         queue += UploadTask("world_finalize") {
             activePeakBloomTris = 0; activePeakDrawCalls = 0
-            lastBloomProgress = -1f; lastWorldOpacity = -1f
+            redraw()
             applyState(bloomProgress = 0f, worldOpacity = 0f, swellScaleZ = MountedWorld.FLAT)
             val (tris, draws) = computeDrawnStats()
             activeSteadyTris = tris; activeDrawCalls = draws
@@ -68,9 +76,64 @@ class WorldSceneController {
         return queue
     }
 
+    private fun queueFor(prepared: PreparedKitScene) = ArrayDeque<UploadTask>(prepared.batches.size * 3 + prepared.fields.size * 3 + prepared.movers.size * 3 + 16)
+
+    /** Uploads [prepared] beside the standing world. Nothing of it is in view until [applyState] is given a handover. */
+    fun mountNext(prepared: PreparedKitScene): ArrayDeque<UploadTask> {
+        dropNext()
+        val world = MountedWorld(environment, drawOrderGroup, kitOriginOffset, prepared).also { it.hide() }
+        rootEntity.addChild(world.root)
+        next = world
+        val queue = queueFor(prepared)
+        environment.enqueuePictures(queue, prepared)
+        world.enqueue(queue, prepared) {
+            prepared.nearGround.take()?.let { environment.nearGround.enqueueNext(queue, prepared.nearGround.key, it) }
+        }
+        return queue
+    }
+
+    /** The next world stands alone from now on, still in ink, and the old one is released. */
+    fun commitNext() {
+        val world = next ?: return
+        environment.settle()
+        environment.nearGround.take(world.nearGround)
+        val old = standing
+        standing = world
+        next = null
+        world.standAlone()
+        redraw()
+        applyState(bloomProgress = 0f, worldOpacity = 1f, swellScaleZ = 1f)
+        old?.let(::remove)
+    }
+
+    /** Forgets the next world, at any point before [commitNext]. The standing one is whole again. */
+    fun dropNext() {
+        val world = next ?: return
+        next = null
+        environment.dropNext()
+        standing?.standAlone()
+        redraw()
+        remove(world)
+    }
+
+    private fun remove(world: MountedWorld) {
+        rootEntity.removeChild(world.root)
+        world.release()
+    }
+
+    /** The next [applyState] sets everything again. */
+    private fun redraw() {
+        lastBloomProgress = -1f; lastWorldOpacity = -1f; lastHandover = 0f
+    }
+
     /** Paints the near ground of [prepared] in the background, unless its picture is still on the GPU. */
     suspend fun prepareNearGround(prepared: PreparedKitScene) {
         if (!environment.nearGround.holds(prepared.nearGround.key)) prepared.nearGround.prepare()
+    }
+
+    /** The same for a world that can stand without it. A fault is logged. */
+    suspend fun prepareNearGroundSafely(prepared: PreparedKitScene) {
+        runWorldBuildSafely("near_ground", { Log.w("InkweaverWorld", it) }) { prepareNearGround(prepared) }
     }
 
     /** Uploads the near ground if it is painted. Call it again when [prepareNearGround] ends after the world was mounted. */
@@ -79,16 +142,20 @@ class WorldSceneController {
     }
 
     fun releaseDynamicWorld() {
-        standing?.let { rootEntity.removeChild(it.root); it.release() }
+        dropNext()
+        standing?.let(::remove)
         standing = null
+        drops.clear()
         activeSteadyTris = 0; activeDrawCalls = 0
-        lastBloomProgress = -1f; lastWorldOpacity = -1f
+        redraw()
     }
 
-    fun applyState(bloomProgress: Float, worldOpacity: Float, swellScaleZ: Float) {
+    /** [handover] runs from 0 to 1 while the bloom is at 0 and the next world takes over. See [InkHandover]. */
+    fun applyState(bloomProgress: Float, worldOpacity: Float, swellScaleZ: Float, handover: Float = 0f) {
         if (!environment.isReady) return
         val w = worldOpacity.coerceIn(0f, 1f)
         val p = bloomProgress.coerceIn(0f, 1f)
+        val h = if (next == null) 0f else handover.coerceIn(0f, 1f)
         val shouldShow = w > 0.005f
         if (shouldShow != worldVisible) {
             worldVisible = shouldShow
@@ -99,12 +166,17 @@ class WorldSceneController {
             lastWorldOpacity = w; lastBloomProgress = p; return
         }
 
-        standing?.swell(swellScaleZ)
-        if (abs(p - lastBloomProgress) < 0.002f && abs(w - lastWorldOpacity) < 0.002f) return
-        lastBloomProgress = p; lastWorldOpacity = w
+        if (h == 0f) standing?.swell(swellScaleZ)
+        if (abs(p - lastBloomProgress) < 0.002f && abs(w - lastWorldOpacity) < 0.002f && h == lastHandover) return
+        lastBloomProgress = p; lastWorldOpacity = w; lastHandover = h
 
-        environment.apply(p, w, standing?.ground)
-        standing?.apply(p, w)
+        environment.apply(p, w, standing?.ground, h, next?.ground)
+        if (h == 0f) {
+            standing?.apply(p, w)
+        } else {
+            standing?.leave(h, w, swellScaleZ)
+            next?.arrive(h, w, swellScaleZ)
+        }
 
         val (drawnTris, drawnCalls) = computeDrawnStats()
         if (drawnTris > activePeakBloomTris) activePeakBloomTris = drawnTris
@@ -120,13 +192,17 @@ class WorldSceneController {
         }
         environment.accumulateDrawn(addIfVisible)
         standing?.accumulateDrawn(addIfVisible)
+        if (lastHandover > 0f) next?.accumulateDrawn(addIfVisible)
         return tris to calls
     }
 
-    /** Everything that moves by itself while the world stands. */
-    fun animate(timeSec: Float) {
+    /** Everything that moves by itself while the world stands. [painting] shows the sign that something is being painted. */
+    fun animate(timeSec: Float, painting: Boolean = false) {
         environment.nearGround.advance(timeSec)
-        if (lastWorldOpacity > 0.01f) standing?.animate(timeSec)
+        if (lastWorldOpacity <= 0.01f) return
+        drops.advance(timeSec, painting)
+        standing?.animate(timeSec)
+        if (lastHandover > 0f) next?.animate(timeSec)
     }
 
     fun setOrbitView(orbitDeg: Float, lookAway: Boolean) {
@@ -145,6 +221,7 @@ class WorldSceneController {
 
     fun release() {
         releaseDynamicWorld()
+        drops.release()
         environment.release()
         worldVisible = false
         rootEntity.destroy(true)

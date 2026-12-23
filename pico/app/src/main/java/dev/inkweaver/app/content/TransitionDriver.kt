@@ -3,7 +3,6 @@ package dev.inkweaver.app.content
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.withFrameNanos
-import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
@@ -11,6 +10,7 @@ import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.paint.runEnterWithGuard
 import dev.inkweaver.app.paint.runWorldBuildSafely
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -24,10 +24,29 @@ internal data class TransitionFrame(
     val bloomProgress: Float,
     val swellScaleZ: Float,
     val moverDeltaSec: Float = 0f,
+    val handover: Float = 0f,
+    /** The AI is still at work on the drawing. */
+    val painting: Boolean = false,
+    /** The name of the completed drawing, once its world stands in all its colours. */
+    val title: String? = null,
 )
 
+/** Drains uploads a little in each frame and remembers the longest step. */
+private class UploadMeter {
+    private var maxMs = 0L
+    private var slowest = "none"
+
+    fun drain(queue: ArrayDeque<UploadTask>) {
+        val (ms, label) = PaintedBatchRenderer.drainQueueStep(queue, budgetMs = 18L, maxMs, slowest)
+        maxMs = ms
+        slowest = label
+    }
+
+    override fun toString() = "max_main_block_ms=$maxMs slowest_sdk_call=$slowest"
+}
+
 /**
- * Runs the Enter upload/fade/swell/hold/bloom loop and the Return drain loop outside Compose UI
+ * Runs the Enter loop with the change into the AI's world, and the Return drain loop, outside Compose UI
  * so [HomeStage] stays a thin state binder.
  */
 internal class TransitionDriver(
@@ -35,6 +54,7 @@ internal class TransitionDriver(
     private val worldController: WorldSceneController,
     private val sceneCache: PreparedSceneCache<PreparedKitScene>,
     private val paperProxy: PaperProxyOverlay,
+    private val scenes: EntryScenes,
 ) {
     private fun snapshotFrame(dt: Float = 0f) = TransitionFrame(
         worldOpacity = timeline.worldOpacity,
@@ -43,6 +63,7 @@ internal class TransitionDriver(
         bloomProgress = timeline.bloomProgress,
         swellScaleZ = timeline.swellScaleZ,
         moverDeltaSec = dt,
+        handover = timeline.handover,
     )
 
     suspend fun CoroutineScope.runEnter(
@@ -65,6 +86,7 @@ internal class TransitionDriver(
             prepared = null
             uploadQueue.clear()
         }
+        var completion: AiCompletion<PreparedKitScene>? = null
         val handleFailure: () -> Unit = {
             freeUnshown()
             worldController.releaseDynamicWorld()
@@ -78,38 +100,57 @@ internal class TransitionDriver(
             stage = "enter",
             logFailure = { Log.w(TRANSITION_TAG, it) },
             onFailure = handleFailure,
-            onCancel = freeUnshown,
+            onCancel = { freeUnshown(); completion?.cancel() },
         ) {
             paperProxy.uploadSnapshot(brushes, snap.strokes, bounds)
             while (!worldController.isSharedReady) withFrameNanos { }
             val (cachedHit, stale) = sceneCache.takeIfMatches(snap.sourceRevision)
             stale?.recycleUnusedBitmaps()
             prepared = cachedHit?.also { cacheHit = true }
-                ?: worldController.prepareDrawingScene(snap.strokes, CancelCheck { !isActive })
-            val ready = prepared ?: run {
+                ?: scenes.first(snap.strokes)
+            var ready = prepared ?: run {
                 handleFailure()
                 return@runEnterWithGuard false
             }
             if (!isActive) return@runEnterWithGuard false
-            uploadQueue = worldController.beginMountScene(ready)
-            // Painted ahead, the near ground is in the queue already. Otherwise the world shows first and the ground fades in.
-            val near = ready.nearGround
-            val nearPainting = launch { runWorldBuildSafely("near_ground", { Log.w(TRANSITION_TAG, it) }) { worldController.prepareNearGround(ready) } }
-            var nearPending = true
+            var nearPainting: Job? = null
+            val uploads = UploadMeter()
+            fun mount(scene: PreparedKitScene) {
+                uploadQueue = worldController.beginMountScene(scene)
+                // Painted ahead, the near ground is in the queue already. Otherwise the world shows first and the ground fades in.
+                nearPainting = launch { worldController.prepareNearGroundSafely(scene) }
+                if (scene.design != null) return
+                val second = UploadMeter()
+                val ai = AiCompletion(timeline, scenes.second(snap.strokes), { scenes.answer(snap.strokes) }, second::drain) {
+                    Log.i(TRANSITION_TAG, "$it since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs} $second")
+                }
+                completion = ai
+                launch { ai.ask() }
+            }
+            mount(ready)
 
             val uploadStartMs = SystemClock.elapsedRealtime()
-            var maxMs = 0L; var slowest = "none"; var lastNanos = 0L
-            var uploadedLogged = false; var spreadLogged = false; var completeLogged = false
+            var lastNanos = 0L
+            var uploadedLogged = false; var completeLogged = false
             while (isActive) {
                 val now = withFrameNanos { it }
-                if (nearPending && nearPainting.isCompleted) {
-                    nearPending = false
+                if (nearPainting?.isCompleted == true) {
+                    nearPainting = null
                     // A failed painting is logged and leaves nothing to upload: the large ground is enough.
-                    worldController.enqueueNearGround(uploadQueue, near)
+                    worldController.enqueueNearGround(uploadQueue, ready.nearGround)
                 }
                 if (uploadQueue.isNotEmpty()) {
-                    val (nm, ns) = PaintedBatchRenderer.drainQueueStep(uploadQueue, budgetMs = 18L, maxMs, slowest)
-                    maxMs = nm; slowest = ns
+                    val drain = { uploads.drain(uploadQueue) }
+                    // Only the person's own world may lead back to the paper.
+                    if (ready.design == null) drain() else if (runWorldBuildSafely("ai_first", { Log.w(TRANSITION_TAG, it) }, block = drain) == null) {
+                        nearPainting?.cancel()
+                        freeUnshown()
+                        ready = scenes.own(snap.strokes).also { prepared = it } ?: run {
+                            handleFailure()
+                            return@runEnterWithGuard false
+                        }
+                        mount(ready)
+                    }
                 }
                 if (uploadQueue.isEmpty() && !timeline.isUploaded && timeline.onWorldUploaded(gen) && !uploadedLogged) {
                     uploadedLogged = true
@@ -118,21 +159,24 @@ internal class TransitionDriver(
                         TRANSITION_TAG,
                         "enter_to_solid_ms=${nowMs - enterStartMs} build_ms=${ready.buildMs} " +
                             "upload_ms=${nowMs - uploadStartMs} cache_hit=$cacheHit sculp_tris=${ready.totalTris} " +
-                            "max_main_block_ms=$maxMs slowest_sdk_call=$slowest",
+                            "$uploads",
                     )
                 }
                 if (lastNanos != 0L) {
                     val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     val prevPhase = timeline.phase
                     timeline.tick(dt)
-                    onFrame(snapshotFrame(dt))
-                    if (prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD && timeline.phase == EnterWorldTimeline.Phase.BLOOMING && !spreadLogged) {
-                        spreadLogged = true; Log.i(TRANSITION_TAG, "bloom_spread_start mounted_s=${timeline.mountedElapsedSec}")
+                    completion?.frame()
+                    val steady = timeline.phase == EnterWorldTimeline.Phase.STEADY
+                    val design = ready.design ?: completion?.shown
+                    onFrame(snapshotFrame(dt).copy(painting = steady && completion?.isPainting == true, title = design?.name.takeIf { steady }))
+                    if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.BLOOMING) {
+                        completeLogged = false; Log.i(TRANSITION_TAG, "bloom_spread_start mounted_s=${timeline.mountedElapsedSec}")
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.STEADY && !completeLogged) {
                         completeLogged = true
                         val (tris, draws) = worldController.computeDrawnStats()
-                        Log.i(TRANSITION_TAG, "bloom_complete mounted_s=${timeline.mountedElapsedSec} steady_tris=$tris peak_bloom_tris=${worldController.activePeakBloomTris} steady_draws=$draws peak_draws=${worldController.activePeakDrawCalls}")
+                        Log.i(TRANSITION_TAG, "bloom_complete mounted_s=${timeline.mountedElapsedSec} steady_tris=$tris peak_bloom_tris=${worldController.activePeakBloomTris} steady_draws=$draws peak_draws=${worldController.activePeakDrawCalls} $uploads")
                     }
                 }
                 lastNanos = now

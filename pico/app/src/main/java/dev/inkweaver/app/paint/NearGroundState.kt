@@ -20,6 +20,9 @@ internal object EnvironmentOrder {
     const val RIPPLE_INK = 13
     const val RIPPLE_COLOR = 14
     const val WORLD = 16
+
+    /** Past every order that a world uses, so it is drawn last. */
+    const val INK_DROPS = 2000
 }
 
 /**

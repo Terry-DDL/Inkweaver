@@ -22,9 +22,14 @@ import dev.inkweaver.app.form.Ground
 internal class MountedWorld(
     private val environment: SharedEnvironment,
     private val drawOrderGroup: DrawOrderGroup,
-    origin: Vector3,
-    val ground: Ground,
+    private val origin: Vector3,
+    prepared: PreparedKitScene,
 ) {
+    val ground: Ground = prepared.ground
+    val nearGround: NearGroundKey = prepared.nearGround.key
+
+    /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */
+    private class FadingInk(val of: MountedBatch, val entity: Entity, val material: UnlitMaterial)
     private class Reflection(val ink: Entity, val inkMat: UnlitMaterial, val color: Entity, val colorMat: UnlitMaterial, val triangles: Int)
 
     private val group = BatchGroup("KitWorld").also { PaintedBatchRenderer.setTransform(it.rootEntity, pos = origin) }
@@ -32,6 +37,12 @@ internal class MountedWorld(
         setName("SculptureSwellRoot")
         PaintedBatchRenderer.setTransform(this, scale = Vector3(1f, 1f, FLAT))
     }.also { group.rootEntity.addChild(it) }
+    /** Each layer of the scenery stands on a root of its own, so that it can sink and rise. */
+    private val sceneryRoots = PaintLayer.entries.filter { it != PaintLayer.SCULPTURE }.associateWith { layer ->
+        Entity().apply { setName("Scenery_$layer") }.also { group.rootEntity.addChild(it) }
+    }
+    private val lines = ArrayList<FadingInk>()
+    private var moverScale = 1f
     private var skin: TextureResource? = null
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
@@ -41,7 +52,7 @@ internal class MountedWorld(
     /** Adds the upload of [prepared]. [nearGround] adds that of its near ground, at the place in the order where it belongs. */
     fun enqueue(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene, nearGround: () -> Unit) {
         prepared.skinBitmap?.let { bmp ->
-            queue += UploadTask("tex_skin_c") { skin = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c", global = true) }
+            queue += UploadTask("tex_skin_c") { skin = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c") }
         }
         val texture: (PaintTexture, Boolean) -> TextureResource? = { pt, isInk -> environment.resolveTexture(pt, isInk, skin) }
         val sampler: (PaintTexture) -> MaterialTextureSampler? = environment::resolveSampler
@@ -51,11 +62,10 @@ internal class MountedWorld(
         }
         mounts += PaintLayer.SCULPTURE to nearGround
         for ((idx, fld) in prepared.fields.withIndex()) {
-            mounts += fld.layer to { MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", texture, sampler) }
+            mounts += fld.layer to { MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", parentOf(fld.layer), texture, sampler) }
         }
         for ((idx, pm) in prepared.batches.withIndex()) {
-            val parent = if (pm.batch.layer == PaintLayer.SCULPTURE) swellRoot else root
-            mounts += pm.batch.layer to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler) }
+            mounts += pm.batch.layer to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parentOf(pm.batch.layer), texture, sampler) }
         }
         for ((idx, mv) in prepared.movers.withIndex()) {
             mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
@@ -88,27 +98,86 @@ internal class MountedWorld(
         return entity to material
     }
 
+    private fun parentOf(layer: PaintLayer): Entity = sceneryRoots[layer] ?: swellRoot
+
+    /** Out of view, whatever the parts say. New parts are visible as soon as they are mounted. */
+    fun hide() = PaintedBatchRenderer.setTransform(root, pos = origin, scale = Vector3(0.0001f))
+
     /** [FLAT] is the drawing on its plane, 1 the full body. */
     fun swell(scaleZ: Float) = PaintedBatchRenderer.setTransform(swellRoot, scale = Vector3(1f, 1f, scaleZ.coerceIn(FLAT, 1f)))
 
     /** Ink at [p] = 0, all colours at 1. */
-    fun apply(p: Float, w: Float) {
+    fun apply(p: Float, w: Float) = show(p, w, height = { 1f }, lines = 1f)
+
+    /** One moment of the handover, in ink. [swell] is the depth that the sculpture has when it stands alone. */
+    fun leave(k: Float, w: Float, swell: Float) =
+        change(w, swell, { InkHandover.leaving(it, k) }, InkHandover.oldLines(k), InkHandover.loosened(k), behind = 0.03f * k)
+
+    fun arrive(k: Float, w: Float, swell: Float) = change(w, swell, { InkHandover.arriving(it, k) }, InkHandover.newLines(k), 1f, behind = 0f)
+
+    private fun change(w: Float, swell: Float, height: (PaintLayer) -> Float, lines: Float, loose: Float, behind: Float) {
+        PaintedBatchRenderer.setTransform(root, pos = origin)
+        val depth = (FLAT + (1f - FLAT) * height(PaintLayer.SCULPTURE)).coerceAtMost(swell.coerceAtLeast(FLAT))
+        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, 0f, -behind), scale = Vector3(loose, loose, depth))
+        for ((layer, entity) in sceneryRoots) PaintedBatchRenderer.setTransform(entity, scale = Vector3(1f, height(layer).coerceAtLeast(InkHandover.GONE), 1f))
+        show(0f, w, height, lines)
+    }
+
+    /** Back to the way it stands alone. */
+    fun standAlone() {
+        PaintedBatchRenderer.setTransform(root, pos = origin)
+        for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
+        moverScale = 1f
+        lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
+    }
+
+    private fun show(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float) {
+        moverScale = height(PaintLayer.MIDDLE)
         reflection?.let { r ->
             val k = smoothstep(0.02f, 0.28f, p)
-            r.ink.components[ModelComponent::class.java]?.isVisible = k < 0.995f && w > 0.005f
-            r.inkMat.setOpacity(if (k < 0.995f) w else 0f)
-            r.color.components[ModelComponent::class.java]?.isVisible = k > 0.005f && w > 0.005f
-            r.colorMat.setOpacity(if (k > 0.005f) k * w else 0f)
+            val o = w * lines
+            r.ink.components[ModelComponent::class.java]?.isVisible = k < 0.995f && o > 0.005f
+            r.inkMat.setOpacity(if (k < 0.995f) o else 0f)
+            r.color.components[ModelComponent::class.java]?.isVisible = k > 0.005f && o > 0.005f
+            r.colorMat.setOpacity(if (k > 0.005f) k * o else 0f)
         }
         for (b in group.batches) {
             val (a, z) = MeadowMount.bloomWindowFor(b.layer)
-            PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), w)
+            PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), if (b.layer == PaintLayer.SCULPTURE) w else opacity(height(b.layer), b.transparent, w))
         }
         for (b in group.instancedBatches) {
             val (a, z) = b.bloomWindow
-            PaintedBatchRenderer.applyInstancedBloom(b, smoothstep(a, z, p), w)
+            PaintedBatchRenderer.applyInstancedBloom(b, smoothstep(a, z, p), opacity(height(b.layer), b.transparent, w))
         }
+        if (lines < 1f) dissolve(lines * w) else this.lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
         letPetalsFall(p >= 0.995f && w >= 0.995f)
+    }
+
+    /** Solid parts only shrink. Soft ones, such as mist and shadows, also fade. */
+    private fun opacity(height: Float, transparent: Boolean, w: Float) = if (height <= InkHandover.GONE) 0f else if (transparent) w * height else w
+
+    private fun dissolve(amount: Float) {
+        if (lines.isEmpty()) group.batches.filter { it.layer == PaintLayer.SCULPTURE }.mapTo(lines, ::fadingInk)
+        for (l in lines) {
+            l.of.inkEntity.components[ModelComponent::class.java]?.isVisible = false
+            l.entity.components[ModelComponent::class.java]?.isVisible = amount > 0.005f
+            l.material.setOpacity(amount)
+        }
+    }
+
+    private fun fadingInk(batch: MountedBatch): FadingInk {
+        val material = PaintedBatchRenderer.makeMaterial(
+            environment.resolveTexture(batch.texture, true, null), environment.resolveSampler(batch.texture),
+            // With depth, so that the far side of the body does not show through.
+            BlendingMode.TRANSPARENT, MaterialCullingMode.BACK, depthWrite = true, opacity = 0f,
+        ).also { group.materials += it }
+        val entity = ModelEntity(batch.inkEntity.components[ModelComponent::class.java]!!.mesh, material).apply {
+            setName("FadingInk")
+            batch.inkEntity.components[DrawOrderGroupComponent::class.java]?.let { components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, it.order) }
+        }
+        swellRoot.addChild(entity)
+        group.entities += entity
+        return FadingInk(batch, entity, material)
     }
 
     fun letPetalsFall(fall: Boolean) {
@@ -118,12 +187,14 @@ internal class MountedWorld(
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
         reflection?.let { r -> addIfVisible(r.ink, r.triangles); addIfVisible(r.color, r.triangles) }
         for (b in group.batches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.triangles)
+        for (l in lines) addIfVisible(l.entity, l.of.triangles)
         for (b in group.instancedBatches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.totalTriangles)
     }
 
     fun animate(timeSec: Float) {
         for (mover in group.movers) for ((idx, base) in mover.basePoses.withIndex()) {
-            mover.instanced.instances.update(idx.toString(), MoverAnimator.computePose(mover.kind, base, idx, timeSec).toTransform())
+            val pose = MoverAnimator.computePose(mover.kind, base, idx, timeSec)
+            mover.instanced.instances.update(idx.toString(), pose.copy(scale = pose.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
         }
     }
 
@@ -131,6 +202,7 @@ internal class MountedWorld(
         letPetalsFall(false)
         petals = null
         reflection = null
+        lines.clear()
         group.release()
         skin?.close()
         skin = null

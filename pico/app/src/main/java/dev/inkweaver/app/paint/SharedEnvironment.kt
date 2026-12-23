@@ -98,15 +98,20 @@ internal class SharedEnvironment(
     val nearGround = NearGround(rootEntity, drawOrderGroup, kitOriginOffset)
 
     /** By palette, because one mood has another sky over the desert and under water. */
-    private val skyKeySlot = AtomicTextureKey<Pair<MoodPalette, SkyLight>>()
-    private val groundKeySlot = AtomicTextureKey<GroundTextureKey>()
-    val skyKey: Pair<MoodPalette, SkyLight>? get() = skyKeySlot.key
-    val groundKey: GroundTextureKey? get() = groundKeySlot.key
-
-    private var skyColorTex: TextureResource? = null
-    private var skyInkTex: TextureResource? = null
-    private var groundColorTex: TextureResource? = null
-    private var groundInkTex: TextureResource? = null
+    private val sky = SurfacePictures<Pair<MoodPalette, SkyLight>, TextureResource>(
+        showInk = { bind(skyInkMat, it, repeatUClampVSampler) },
+        showColor = { bind(skyColorMat, it, repeatUClampVSampler) },
+        showCover = { bind(skyColorMat, it, repeatUClampVSampler) },
+        close = { it.close() },
+    )
+    private val groundDisc = SurfacePictures<GroundTextureKey, TextureResource>(
+        showInk = { bind(groundInkMat, it, clampSampler) },
+        showColor = { bind(groundColorMat, it, clampSampler); for (ring in groundRings) bind(ring.mat, it, clampSampler) },
+        showCover = { bind(groundColorMat, it, clampSampler) },
+        close = { it.close() },
+    )
+    val skyKey: Pair<MoodPalette, SkyLight>? get() = sky.key
+    val groundKey: GroundTextureKey? get() = groundDisc.key
 
     private var skyInkEnt: Entity? = null
     private var skyColorEnt: Entity? = null
@@ -135,7 +140,7 @@ internal class SharedEnvironment(
     suspend fun prepare(context: Context): SharedAssets = withContext(Dispatchers.Default) {
         val shared = WorldTextures.prepareSharedBitmaps(context)
         val skyDome = WorldSkyGround.buildSkyDome()
-        val groundDisc = WorldSkyGround.buildGroundDisc()
+        val discMesh = WorldSkyGround.buildGroundDisc()
         val rings = listOf(
             WorldSkyGround.buildSoftGroundRing(0f, 6.5f, 0f, 3.2f, 0.8f),
             WorldSkyGround.buildSoftGroundRing(3.5f, 13.5f, 2.8f, 4.2f, 1.6f),
@@ -146,7 +151,7 @@ internal class SharedEnvironment(
         val defaultPalette = MoodPalette.of(Mood.DAWN)
         SharedAssets(
             bitmaps = shared,
-            meshes = listOf(skyDome, groundDisc) + rings,
+            meshes = listOf(skyDome, discMesh) + rings,
             rippleDiscMesh = WorldSkyGround.buildNearRippleDisc(),
             defaultSky = WorldTextures.buildSkyBitmaps(Mood.DAWN, SkyLight.SUN, defaultPalette, shared.xuanPixels, shared.xuanW, shared.xuanH),
             defaultGround = WorldTextures.buildGroundBitmaps(Ground.WATER, defaultPalette),
@@ -164,12 +169,12 @@ internal class SharedEnvironment(
         repeatUClampVSampler = WorldTextures.makeRepeatUClampVSampler()
         clampSampler = WorldTextures.makeClampSampler()
 
-        queue += UploadTask("tex_grain") { grainTex = trackTex(WorldTextures.uploadBitmap(shared.grain, "inkweaver_grain", global = true)) }
-        queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "inkweaver_needles", global = true, premultiplied = false)) }
-        queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "inkweaver_willow", global = true, premultiplied = false)) }
-        queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "inkweaver_mist", global = true, premultiplied = false)) }
-        queue += UploadTask("tex_ripple_c") { rippleColorTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.color, "inkweaver_ripple_c", global = true, premultiplied = false)) }
-        queue += UploadTask("tex_ripple_m") { rippleInkTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.ink, "inkweaver_ripple_m", global = true, premultiplied = false)) }
+        queue += UploadTask("tex_grain") { grainTex = trackTex(WorldTextures.uploadBitmap(shared.grain, "inkweaver_grain")) }
+        queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "inkweaver_needles", premultiplied = false)) }
+        queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "inkweaver_willow", premultiplied = false)) }
+        queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "inkweaver_mist", premultiplied = false)) }
+        queue += UploadTask("tex_ripple_c") { rippleColorTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.color, "inkweaver_ripple_c", premultiplied = false)) }
+        queue += UploadTask("tex_ripple_m") { rippleInkTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.ink, "inkweaver_ripple_m", premultiplied = false)) }
 
         queue += UploadTask("mesh_sky") {
             skyTris = meshes[0].model.triangleIndices.size / 3
@@ -179,13 +184,8 @@ internal class SharedEnvironment(
             skyInkEnt = addEnt("SkyInk", mesh, skyInkMat!!, EnvironmentOrder.SKY_INK)
             skyColorEnt = addEnt("SkyCol", mesh, skyColorMat!!, EnvironmentOrder.SKY_COLOR)
         }
-        queue += UploadTask("tex_sky_default_pair") {
-            skyKeySlot.bindPair(
-                MoodPalette.of(Mood.DAWN) to SkyLight.SUN,
-                bindColor = { bindSkyColor(assets.defaultSky.color) },
-                bindInk = { bindSkyInk(assets.defaultSky.ink) },
-            )
-        }
+        enqueueSky(queue, MoodPalette.of(Mood.DAWN) to SkyLight.SUN, assets.defaultSky)
+        queue += UploadTask("tex_sky_pair") { sky.settle() }
         queue += UploadTask("mesh_ground") {
             groundDiscTris = meshes[1].model.triangleIndices.size / 3
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "inkweaver_ground"))
@@ -215,13 +215,8 @@ internal class SharedEnvironment(
                 groundRings += SoftRing(rEnt, rMat, rTris)
             }
         }
-        queue += UploadTask("tex_gnd_default_pair") {
-            groundKeySlot.bindPair(
-                GroundTextureKey.of(Ground.WATER, Mood.DAWN, null, 0L, hasPatches = false),
-                bindColor = { bindGroundColor(assets.defaultGround.color) },
-                bindInk = { bindGroundInk(assets.defaultGround.ink) },
-            )
-        }
+        enqueueGround(queue, GroundTextureKey.of(Ground.WATER, Mood.DAWN, null, 0L, hasPatches = false), assets.defaultGround)
+        queue += UploadTask("tex_gnd_pair") { groundDisc.settle() }
         nearGround.enqueueMeshes(queue, assets.nearGroundMeshes)
         queue += UploadTask("shared_done") {
             waterRingOverlayTris = ringTris
@@ -231,25 +226,33 @@ internal class SharedEnvironment(
         return queue
     }
 
-    fun enqueueTextureUpdates(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene) {
-        prepared.skyBitmaps?.let { sky ->
-            queue += UploadTask("tex_sky_pair") {
-                skyKeySlot.bindPair(
-                    prepared.palette to prepared.light,
-                    bindColor = { bindSkyColor(sky.color) },
-                    bindInk = { bindSkyInk(sky.ink) },
-                )
-            }
-        }
-        prepared.groundBitmaps?.let { gnd ->
-            queue += UploadTask("tex_gnd_pair") {
-                groundKeySlot.bindPair(
-                    prepared.groundKey,
-                    bindColor = { bindGroundColor(gnd.color) },
-                    bindInk = { bindGroundInk(gnd.ink) },
-                )
-            }
-        }
+    /** Uploads the sky and ground of [prepared], one picture per task, where they differ from what is in view. [settle] then shows them. */
+    fun enqueuePictures(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene) {
+        prepared.skyBitmaps?.let { enqueueSky(queue, prepared.palette to prepared.light, it) }
+        prepared.groundBitmaps?.let { enqueueGround(queue, prepared.groundKey, it) }
+    }
+
+    private fun enqueueSky(queue: ArrayDeque<UploadTask>, key: Pair<MoodPalette, SkyLight>, bitmaps: WorldTextures.SkyBitmaps) {
+        queue += UploadTask("tex_sky_c") { sky.addColor(WorldTextures.uploadBitmap(bitmaps.color, "inkweaver_sky_c")) }
+        queue += UploadTask("tex_sky_m") { sky.addInk(key, WorldTextures.uploadBitmap(bitmaps.ink, "inkweaver_sky_m")) }
+    }
+
+    private fun enqueueGround(queue: ArrayDeque<UploadTask>, key: GroundTextureKey, bitmaps: WorldTextures.GroundBitmaps) {
+        queue += UploadTask("tex_gnd_c") { groundDisc.addColor(WorldTextures.uploadBitmap(bitmaps.color, "inkweaver_gnd_c", premultiplied = false)) }
+        queue += UploadTask("tex_gnd_m") { groundDisc.addInk(key, WorldTextures.uploadBitmap(bitmaps.ink, "inkweaver_gnd_m", premultiplied = false)) }
+    }
+
+    /** The uploaded sky and ground take over. */
+    fun settle() {
+        sky.settle()
+        groundDisc.settle()
+    }
+
+    /** Forgets what was uploaded for a world that will not come. */
+    fun dropNext() {
+        sky.dropNext()
+        groundDisc.dropNext()
+        nearGround.dropNext()
     }
 
     fun resolveTexture(pt: PaintTexture, isInk: Boolean, activeSkinTex: TextureResource?): TextureResource? = when (pt) {
@@ -267,27 +270,29 @@ internal class SharedEnvironment(
         PaintTexture.SOLID -> null
     }
 
-    fun apply(p: Float, w: Float, activeGround: Ground?) {
-        val skyK = smoothstep(0.76f, 1.00f, p)
+    /**
+     * Shows sky and ground at bloom [p] and opacity [w]. While the bloom is at 0, [handover] brings in the ink of the next sky
+     * and ground, and [next] is the ground of the next world.
+     */
+    fun apply(p: Float, w: Float, ground: Ground?, handover: Float = 0f, next: Ground? = null) {
+        val k = smoothstep(0.15f, 0.85f, handover)
+        if (handover > 0f) { sky.cover(); groundDisc.cover() }
+        val skyK = if (handover > 0f) (if (sky.hasNext) k else 0f) else smoothstep(0.76f, 1.00f, p)
         setOpacity(skyInkEnt, skyInkMat, if (skyK < 0.995f) w else 0f)
         setOpacity(skyColorEnt, skyColorMat, if (skyK > 0.005f) skyK * w else 0f)
 
         val gw = GroundBloomWeights.compute(p)
         setOpacity(groundInkEnt, groundInkMat, gw.inkWeight * w)
-        setOpacity(groundColorEnt, groundColorMat, gw.colorWeight * w)
+        setOpacity(groundColorEnt, groundColorMat, (if (handover > 0f) (if (groundDisc.hasNext) k else 0f) else gw.colorWeight) * w)
         groundRings.forEachIndexed { idx, ring ->
             setOpacity(ring.entity, ring.mat, gw.ringWeights.getOrElse(idx) { 0f } * w)
         }
 
-        nearGround.apply(p, w)
-        if (activeGround == Ground.WATER) {
-            val ripK = smoothstep(0.06f, 0.36f, p)
-            setOpacity(rippleInkEnt, rippleInkMat, if (ripK < 0.995f) w else 0f)
-            setOpacity(rippleColorEnt, rippleColorMat, if (ripK > 0.005f) ripK * w else 0f)
-        } else {
-            setOpacity(rippleInkEnt, rippleInkMat, 0f)
-            setOpacity(rippleColorEnt, rippleColorMat, 0f)
-        }
+        nearGround.apply(p, w, k)
+        val water = (if (ground == Ground.WATER) 1f - k else 0f) + (if (next == Ground.WATER) k else 0f)
+        val ripK = smoothstep(0.06f, 0.36f, p)
+        setOpacity(rippleInkEnt, rippleInkMat, if (ripK < 0.995f) water * w else 0f)
+        setOpacity(rippleColorEnt, rippleColorMat, if (ripK > 0.005f) water * ripK * w else 0f)
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
@@ -303,12 +308,8 @@ internal class SharedEnvironment(
 
     fun release() {
         nearGround.release()
-        skyKeySlot.clear()
-        groundKeySlot.clear()
-        skyColorTex?.close(); skyColorTex = null
-        skyInkTex?.close(); skyInkTex = null
-        groundColorTex?.close(); groundColorTex = null
-        groundInkTex?.close(); groundInkTex = null
+        sky.release()
+        groundDisc.release()
         sharedMaterials.forEach { it.close() }; sharedMaterials.clear()
         sharedMeshes.forEach { it.close() }; sharedMeshes.clear()
         sharedTextures.forEach { it.close() }; sharedTextures.clear()
@@ -316,29 +317,8 @@ internal class SharedEnvironment(
         isReady = false
     }
 
-    private fun bindSkyColor(bmp: android.graphics.Bitmap) {
-        skyColorTex?.close()
-        skyColorTex = WorldTextures.uploadBitmap(bmp, "inkweaver_sky_c")
-        skyColorMat?.setBaseColorTextureParameter(MaterialTextureParameter(skyColorTex!!, repeatUClampVSampler!!))
-    }
-
-    private fun bindSkyInk(bmp: android.graphics.Bitmap) {
-        skyInkTex?.close()
-        skyInkTex = WorldTextures.uploadBitmap(bmp, "inkweaver_sky_m")
-        skyInkMat?.setBaseColorTextureParameter(MaterialTextureParameter(skyInkTex!!, repeatUClampVSampler!!))
-    }
-
-    private fun bindGroundColor(bmp: android.graphics.Bitmap) {
-        groundColorTex?.close()
-        groundColorTex = WorldTextures.uploadBitmap(bmp, "inkweaver_gnd_c", premultiplied = false)
-        groundColorMat?.setBaseColorTextureParameter(MaterialTextureParameter(groundColorTex!!, clampSampler!!))
-        for (ring in groundRings) ring.mat.setBaseColorTextureParameter(MaterialTextureParameter(groundColorTex!!, clampSampler!!))
-    }
-
-    private fun bindGroundInk(bmp: android.graphics.Bitmap) {
-        groundInkTex?.close()
-        groundInkTex = WorldTextures.uploadBitmap(bmp, "inkweaver_gnd_m", premultiplied = false)
-        groundInkMat?.setBaseColorTextureParameter(MaterialTextureParameter(groundInkTex!!, clampSampler!!))
+    private fun bind(material: UnlitMaterial?, texture: TextureResource, sampler: MaterialTextureSampler?) {
+        material?.setBaseColorTextureParameter(MaterialTextureParameter(texture, sampler!!))
     }
 
     private fun addEnt(name: String, mesh: MeshResource, mat: UnlitMaterial, order: Int): Entity =

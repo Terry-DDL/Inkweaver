@@ -1,10 +1,5 @@
 package dev.inkweaver.app.content
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.BitmapShader
-import android.graphics.Matrix
-import android.graphics.Shader
 import android.util.Log
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -17,9 +12,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
@@ -31,12 +23,10 @@ import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
 import com.pico.spatial.ui.foundation.content.panelSize
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
-import dev.inkweaver.app.R
-import dev.inkweaver.app.form.CancelCheck
+import dev.inkweaver.app.ai.AiDesigner
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
-import dev.inkweaver.app.paint.runWorldBuildSafely
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
@@ -45,13 +35,6 @@ private const val TAG = "InkweaverFreeInk"
 private const val CONTROLS_PANEL_WIDTH_DP = 440f
 private const val CONTROLS_PANEL_HEIGHT_DP = 96f
 private const val CONTROLS_PANEL_WIDTH_M = 0.54f
-
-private fun buildTiledShaderBrush(bitmap: Bitmap, scale: Float): ShaderBrush =
-    ShaderBrush(
-        BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
-            setLocalMatrix(Matrix().apply { setScale(scale, scale) })
-        },
-    )
 
 /**
  * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [EnteredControlsBar],
@@ -75,20 +58,11 @@ fun HomeStage(
     val worldController = remember { WorldSceneController() }
     val sceneCache = remember { PreparedSceneCache<PreparedKitScene>() }
     val paperProxy = remember { PaperProxyOverlay() }
-    val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy) }
+    val scenes = remember { EntryScenes(worldController, AiDesigner.of(context)) }
+    val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes) }
+    val inscription = rememberInscription(frame.title)
 
-    val paperBrushes = remember(context) {
-        val opts = BitmapFactory.Options().apply { inScaled = false; inPreferredConfig = Bitmap.Config.ARGB_8888 }
-        val xuan = requireNotNull(BitmapFactory.decodeResource(context.resources, R.drawable.ink_material_xuan, opts))
-        val sumi = requireNotNull(BitmapFactory.decodeResource(context.resources, R.drawable.ink_material_sumi, opts))
-        InkPaperBrushes(
-            xuanBrush = buildTiledShaderBrush(xuan, PaperSheetStyle.XUAN_SHADER_SCALE),
-            sumiBrush = buildTiledShaderBrush(sumi, PaperSheetStyle.SUMI_SHADER_SCALE),
-            vignetteBrush = Brush.radialGradient(
-                0.0f to Color.Transparent, 0.72f to Color(0x045A4832), 1.0f to Color(0x1452412C),
-            ),
-        )
-    }
+    val paperBrushes = rememberInkPaperBrushes()
 
     LaunchedEffect(Unit) {
         val queue = worldController.buildSharedUploadQueue(worldController.prepareSharedAssets(context))
@@ -109,13 +83,13 @@ fun HomeStage(
         if (strokesCopy.isEmpty()) { sceneCache.clear()?.recycleUnusedBitmaps(); return@LaunchedEffect }
         if (sceneCache.revision == currentRev) return@LaunchedEffect
         delay(350L)
-        val built = worldController.prepareDrawingScene(strokesCopy, CancelCheck { !isActive }) ?: return@LaunchedEffect
+        val built = scenes.first(strokesCopy) ?: return@LaunchedEffect
         val toRecycle = sceneCache.storeIfCurrent(currentRev, inkState.revision, inkState.strokes.isNotEmpty() && isActive, built)
         toRecycle?.recycleUnusedBitmaps()
         if (toRecycle === built) return@LaunchedEffect
         Log.i(TAG, "build_ahead_ready rev=$currentRev build_ms=${built.buildMs} tris=${built.totalTris}")
         // The scene is usable without its near ground. An Enter during this step paints it again.
-        runWorldBuildSafely("near_ground_ahead", { Log.w(TAG, it) }) { worldController.prepareNearGround(built) }
+        worldController.prepareNearGroundSafely(built)
     }
 
     LaunchedEffect(isEntered, entrySnapshot) {
@@ -199,6 +173,7 @@ fun HomeStage(
             paperProxy.attachTo { content.addEntity(it) }
             content.addEntity(paperEntity)
             content.addEntity(enteredControlsEntity)
+            content.addEntity(inscription.entity)
             Log.i(TAG, String.format(Locale.US, "Mounted Inkweaver stage (paperBaseScale=%.4f)", paperBaseScale))
         },
         update = { _, _ ->
@@ -211,8 +186,8 @@ fun HomeStage(
             }
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress)
             if (sharedReady) {
-                worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ)
-                worldController.animate(moverTimeSec)
+                worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover)
+                worldController.animate(moverTimeSec, frame.painting)
             }
             val showControls = isEntered && w >= 0.99f
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {

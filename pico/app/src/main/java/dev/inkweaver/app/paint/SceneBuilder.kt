@@ -33,6 +33,8 @@ class PreparedKitScene(
     val reflColorData: PreparedMeshData?,
     val reflInkData: PreparedMeshData?,
     val nearGround: NearGroundPicture,
+    /** The answer that this world shows, or null for the person's own drawing. */
+    val design: FormDesign?,
     val totalTris: Int,
     val buildMs: Long,
 ) {
@@ -77,7 +79,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
     ): PreparedKitScene? = withContext(Dispatchers.Default) {
         runWorldBuildSafely("design", { Log.w("InkweaverWorld", it) }) {
             val t0 = SystemClock.elapsedRealtime()
-            val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
+            val built = FormEngine.build(design.withoutSea(), seed, PaintLimits.FORM, cancel)
             cancel.check()
             prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
         }
@@ -144,6 +146,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             reflColorData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = false) },
             reflInkData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = true) },
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
+            design = source as? FormDesign,
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
         )

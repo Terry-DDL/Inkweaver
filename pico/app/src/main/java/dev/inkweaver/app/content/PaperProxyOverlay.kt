@@ -75,7 +75,6 @@ internal class PaperProxyOverlay {
                 isPremultiplied = false
             },
             "inkweaver_paper_wait_blank",
-            global = true,
             premultiplied = false,
         )
         val wMat = PaintedBatchRenderer.makeMaterial(
@@ -106,13 +105,13 @@ internal class PaperProxyOverlay {
     fun uploadSnapshot(brushes: InkPaperBrushes, strokes: List<InkStroke>, bounds: CanvasPanelBounds) {
         val proxyBmp = renderProxyBitmap(brushes, strokes, bounds)
         proxyTex?.close()
-        val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "inkweaver_paper_proxy", global = true)
+        val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "inkweaver_paper_proxy")
         proxyTex = newProxyTex
         proxyMat?.setBaseColorTextureParameter(MaterialTextureParameter(newProxyTex, sampler))
 
         val spreadBmp = renderInkSpreadBitmap(strokes, bounds)
         waitTex?.close()
-        val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "inkweaver_paper_spread", global = true, premultiplied = false)
+        val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "inkweaver_paper_spread", premultiplied = false)
         waitTex = newSpreadTex
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
     }
