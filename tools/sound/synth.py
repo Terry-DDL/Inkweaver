@@ -5,15 +5,14 @@ No third-party package, nothing to install. Run it from the repository root:
 
     python3 tools/sound/synth.py pico/app/src/main/assets/audio
 
-It writes every WAV named in docs/sound-design.md: five ground loops, one
-underwater loop, the guqin plucks and phrase, and the short event sounds. Loops
-are built so that the end meets the start without a click: the body is laid down
-as whole cycles of its own period, and a short cross-fade wraps the last samples
-onto the first. Every file is mono 48 kHz 16-bit PCM, peak-limited below 0 dBFS.
-
-The guqin uses a Karplus-Strong plucked string, as the brief allows when no
-recording with a clear licence is good enough. Wind, water and the rest are
-shaped noise and simple oscillators. All of it is our own work and is CC0.
+It writes only the five short event sounds that are still synthesised:
+enter, return, bubble, chime and creature. The ground loops, the guqin
+(guqin, bloom, guqin_pluck) and the brush are now real recordings (see
+docs/sound-credits.md) and are left untouched, so running this never
+overwrites them. Every synthesised file is mono 48 kHz 16-bit PCM,
+peak-limited below 0 dBFS, and is our own work under CC0. The loop, guqin
+(Karplus-Strong) and brush generators are kept below as a record of how the
+earlier all-synthetic kit was made.
 """
 
 import array
@@ -411,22 +410,12 @@ def build_all(out_dir):
         made[name] = write_wav(os.path.join(out_dir, name), fn(rng), RATE)
         rates[name] = RATE
 
-    # Loops.
-    loop('meadow.wav', meadow, 1001)
-    loop('lake.wav', lake, 1002)
-    loop('snow.wav', snow_wind, 1003)
-    loop('sand.wav', sand_wind, 1004)
-    loop('deep_water.wav', deep_water, 1005)
-
-    # Guqin.
-    one('guqin.wav', lambda r: guqin_phrase(r, rising=False), 2001)
-    one('guqin_pluck.wav', guqin_single, 2002)
-
-    # Events.
-    for v in range(3):
-        one(f'brush_{v + 1}.wav', lambda r, v=v: brush(r, v), 3000 + v)
+    # Only the five event sounds that are still synthesised are written here.
+    # The loops, the guqin (guqin, bloom, guqin_pluck) and the brush are real
+    # recordings (see docs/sound-credits.md) and are NOT written, so running
+    # this script never overwrites them. The loop/guqin/brush generators above
+    # are kept as a record of how the earlier synthetic kit was made.
     one('enter.wav', enter_swell, 3100)
-    one('bloom.wav', bloom, 3200)
     one('return.wav', return_sound, 3300)
     one('bubble.wav', soft_bubble, 3400)
     one('chime.wav', chime, 3500)

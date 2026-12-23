@@ -12,32 +12,36 @@ but plays nothing. The PICO Spatial SDK plays the files. The files live in
 ## Files and formats
 
 All files are **mono, 16-bit PCM WAV**. The five ground loops and the
-underwater loop are 24 kHz; everything else is 48 kHz. Together they are under
-6 MB (about 3.9 MB). Point sounds are mono, as `ObjectAudioComponent` requires.
+underwater loop are 24 kHz; the kept event sounds are 48 kHz. Together they are
+under 8 MB (about 7.1 MB). Point sounds are mono, as `ObjectAudioComponent`
+requires. The loops, the guqin and the brush are real recordings (see
+`docs/sound-credits.md`); the remaining events are still synthesised.
 
 | File | Kind | Length | Loops |
 |---|---|---|---|
-| `meadow.wav` | ambient loop | ~10 s | yes |
-| `lake.wav` | ambient loop | ~10 s | yes |
-| `snow.wav` | ambient loop | ~10 s | yes |
-| `sand.wav` | ambient loop | ~10 s | yes |
-| `deep_water.wav` | ambient loop | ~10 s | yes |
-| `guqin.wav` | guqin phrase | ~3 s | no |
+| `meadow.wav` | ambient loop | ~25 s | yes |
+| `lake.wav` | ambient loop | ~25 s | yes |
+| `snow.wav` | ambient loop | ~25 s | yes |
+| `sand.wav` | ambient loop | ~24 s | yes |
+| `deep_water.wav` | ambient loop | ~22 s | yes |
+| `guqin.wav` | guqin phrase | ~8 s | no |
 | `guqin_pluck.wav` | single pluck | ~1.6 s | no |
-| `brush_1/2/3.wav` | event | ~0.25 s | no |
+| `brush_1/2/3.wav` | event | ~0.6 s | no |
 | `enter.wav` | event | ~2.2 s | no |
-| `bloom.wav` | event | ~2.8 s | no |
+| `bloom.wav` | rising guqin phrase | ~7.5 s | no |
 | `return.wav` | event | ~2.2 s | no |
 | `bubble.wav` | event | ~0.4 s | no |
 | `chime.wav` | event | ~1.8 s | no |
 | `creature.wav` | event | ~0.6 s | no |
 
-**Levels.** Every file peaks below 0 dBFS (about −3.6 dB or quieter) and starts
-from silence, so nothing clicks or jumps in loud. The six loops are built so the
-end meets the start without a seam: `tools/sound/synth.py` lays the body down as
-noise and wraps the last samples onto the first with an equal-power cross-fade.
+**Levels.** Every file peaks below 0 dBFS (the loops at −4 dB or quieter, the
+guqin at −3 dB) and starts from silence, so nothing clicks or jumps in loud. The
+real loops are cut from longer recordings and their last seconds are
+cross-faded onto their first so the wrap has no seam; the quiet recordings
+(deep water, brush) are lifted, stopping short of making their hiss obvious.
 `tools/sound/check.py` measures peak, RMS, DC offset and the seam, and
-`SoundKitTest` checks the same from Kotlin.
+`SoundKitTest` checks the same from Kotlin. The synthesised events are still
+built by `tools/sound/synth.py`.
 
 **Gapless looping is untested.** WAV/PCM was chosen for the loops because, unlike
 MP3, AAC and Ogg Vorbis, it carries no encoder delay or padding that would leave
@@ -110,9 +114,15 @@ Mixing, distance and fading belong to the SDK. The kit writes none of them.
 
 ## Rebuilding the sounds
 
+The loops, guqin and brush are cut from recordings that are not kept in the
+repository, so they are not rebuilt from a script here. To re-synthesise the
+kept event sounds, and to measure every file:
+
 ```
 python3 tools/sound/synth.py pico/app/src/main/assets/audio
 python3 tools/sound/check.py  pico/app/src/main/assets/audio
 ```
 
-Install nothing: both scripts use only the Python standard library.
+`synth.py` overwrites only the files it generates; it leaves the recorded
+files in place. Install nothing: both scripts use only the Python standard
+library.
