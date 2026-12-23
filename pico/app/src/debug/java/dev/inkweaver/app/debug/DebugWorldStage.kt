@@ -48,6 +48,7 @@ fun DebugWorldStage() {
     val lightOv = DebugWorldActivity.lightOverride
     val orbitDeg = DebugWorldActivity.orbitDeg
     val lookAway = DebugWorldActivity.lookAway
+    val inkOnly = DebugWorldActivity.inkOnly
     val stressCycles = DebugWorldActivity.stressCycles
     val rev = DebugWorldActivity.launchRevision
 
@@ -110,8 +111,47 @@ fun DebugWorldStage() {
             return@LaunchedEffect
         }
 
+        val hasEnvOverride = !moodOv.isNullOrBlank() || !groundOv.isNullOrBlank() || !lightOv.isNullOrBlank()
         val prepared = when {
-            !moodOv.isNullOrBlank() || !groundOv.isNullOrBlank() || !lightOv.isNullOrBlank() -> {
+            !design.isNullOrBlank() -> {
+                val json = context.assets.open("form/design-$design.json").bufferedReader().use { it.readText() }
+                when (val parsed = DesignParser.parse(json)) {
+                    is DesignResult.Success -> {
+                        val base = parsed.design
+                        val overridden = if (hasEnvOverride) {
+                            val mood = Mood.entries.firstOrNull { it.name.equals(moodOv, ignoreCase = true) } ?: base.world.mood
+                            val ground = Ground.entries.firstOrNull { it.name.equals(groundOv, ignoreCase = true) } ?: base.world.ground
+                            val light = SkyLight.entries.firstOrNull { it.name.equals(lightOv, ignoreCase = true) } ?: base.world.light
+                            val ridge = if (ground == Ground.SAND) Ridge.DUNES else base.world.ridge
+                            val worldPlan = WorldPlan(
+                                mood = mood,
+                                ground = ground,
+                                ridge = ridge,
+                                light = light,
+                                scatter = base.world.scatter,
+                                place = base.world.place,
+                                setting = base.world.setting,
+                            )
+                            FormDesign(
+                                name = base.name,
+                                story = base.story,
+                                kind = base.kind,
+                                viewDistance = base.viewDistance,
+                                skin = base.skin,
+                                parts = base.parts,
+                                details = base.details,
+                                world = worldPlan,
+                            )
+                        } else base
+                        controller.prepareDesignScene(overridden, seed = 101L)
+                    }
+                    is DesignResult.Failure -> {
+                        Log.e(TAG, "Failed to parse design-$design.json: ${parsed.reason}")
+                        null
+                    }
+                }
+            }
+            hasEnvOverride -> {
                 val mood = Mood.entries.firstOrNull { it.name.equals(moodOv, ignoreCase = true) } ?: Mood.DAWN
                 val ground = Ground.entries.firstOrNull { it.name.equals(groundOv, ignoreCase = true) } ?: Ground.WATER
                 val light = SkyLight.entries.firstOrNull { it.name.equals(lightOv, ignoreCase = true) }
@@ -135,16 +175,6 @@ fun DebugWorldStage() {
                 )
                 controller.prepareDesignScene(testDesign, seed = 42L)
             }
-            !design.isNullOrBlank() -> {
-                val json = context.assets.open("form/design-$design.json").bufferedReader().use { it.readText() }
-                when (val parsed = DesignParser.parse(json)) {
-                    is DesignResult.Success -> controller.prepareDesignScene(parsed.design, seed = 101L)
-                    is DesignResult.Failure -> {
-                        Log.e(TAG, "Failed to parse design-$design.json: ${parsed.reason}")
-                        null
-                    }
-                }
-            }
             !drawing.isNullOrBlank() -> controller.prepareDrawingScene(sampleDrawingStrokes(drawing))
             else -> controller.prepareDrawingScene(sampleDrawingStrokes("animal"))
         }
@@ -162,7 +192,7 @@ fun DebugWorldStage() {
         for (i in 0..50) {
             controller.applyState(bloomProgress = i / 50f, worldOpacity = 1f, swellScaleZ = 1f)
         }
-        controller.applyState(bloomProgress = 1f, worldOpacity = 1f, swellScaleZ = 1f)
+        controller.applyState(bloomProgress = if (inkOnly) 0f else 1f, worldOpacity = 1f, swellScaleZ = 1f)
         controller.setOrbitView(orbitDeg, lookAway)
         mounted = true
         val totalMs = SystemClock.elapsedRealtime() - startMs

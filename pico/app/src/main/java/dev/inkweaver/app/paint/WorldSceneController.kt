@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.Log
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
@@ -22,6 +23,7 @@ import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
@@ -37,10 +39,14 @@ import kotlin.math.sin
 class PreparedKitScene(
     val mood: Mood,
     val ground: Ground,
+    val groundKey: GroundTextureKey,
     val light: SkyLight,
     val palette: MoodPalette,
     val batches: List<PreparedBatchModels>,
+    val fields: List<PreparedFieldModels>,
     val movers: List<PreparedMoverModels>,
+    val shadows: PreparedBatchModels?,
+    val petals: PreparedPetalEmitter?,
     val skinBitmap: Bitmap?,
     val skyBitmaps: WorldTextures.SkyBitmaps?,
     val groundBitmaps: WorldTextures.GroundBitmaps?,
@@ -81,6 +87,7 @@ class WorldSceneController {
     private var reflColorMat: UnlitMaterial? = null
     private var activeReflTris: Int = 0
     private var sculptureSwellRoot: Entity? = null
+    private var activePetalEmitter: PetalEmitter? = null
 
     val isSharedReady: Boolean get() = environment.isReady
     val waterRingOverlayTris: Int get() = environment.waterRingOverlayTris
@@ -101,47 +108,67 @@ class WorldSceneController {
         strokes: List<InkStroke>,
         cancel: CancelCheck = CancelCheck.NEVER,
     ): PreparedKitScene? = withContext(Dispatchers.Default) {
-        val t0 = SystemClock.elapsedRealtime()
-        val formStrokes = StrokeToFormAdapter.toFormStrokes(strokes)
-        if (formStrokes.isEmpty()) return@withContext null
-        val seed = StrokeToFormAdapter.computeDrawingSeed(strokes)
-        cancel.check()
-        val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@withContext null
-        cancel.check()
-        prepareFromWorld(PaintedWorld.of(drawing, seed, PaintLimits(), cancel), skin = null, cancel, t0)
+        runWorldBuildSafely("drawing", { Log.w("InkweaverWorld", it) }) {
+            val t0 = SystemClock.elapsedRealtime()
+            val formStrokes = StrokeToFormAdapter.toFormStrokes(strokes)
+            if (formStrokes.isEmpty()) return@runWorldBuildSafely null
+            val seed = StrokeToFormAdapter.computeDrawingSeed(strokes)
+            cancel.check()
+            val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
+            cancel.check()
+            prepareFromWorld(
+                PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = Setting.LAND),
+                skin = null,
+                seed = seed,
+                cancel = cancel,
+                startMs = t0,
+            )
+        }
     }
 
     suspend fun prepareDesignScene(
         design: FormDesign,
         seed: Long = 101L,
         cancel: CancelCheck = CancelCheck.NEVER,
-    ): PreparedKitScene = withContext(Dispatchers.Default) {
-        val t0 = SystemClock.elapsedRealtime()
-        val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
-        cancel.check()
-        prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, cancel, t0)
+    ): PreparedKitScene? = withContext(Dispatchers.Default) {
+        runWorldBuildSafely("design", { Log.w("InkweaverWorld", it) }) {
+            val t0 = SystemClock.elapsedRealtime()
+            val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
+            cancel.check()
+            prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, seed = seed, cancel = cancel, startMs = t0)
+        }
     }
 
     private fun prepareFromWorld(
         world: PaintedWorld,
         skin: Skin?,
+        seed: Long,
         cancel: CancelCheck,
         startMs: Long,
     ): PreparedKitScene {
+        val plan = MeadowMount.assignDrawOrders(
+            batches = world.batches,
+            isTransparent = { it.transparent },
+            fields = world.fields,
+            movers = world.movers,
+            hasShadows = world.shadows != null,
+        )
         val preparedBatches = ArrayList<PreparedBatchModels>(world.batches.size)
-        var order = 14
-        for (b in world.batches.filter { !it.transparent }) {
-            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order); order += 2
+        for ((b, order) in plan.opaque) {
+            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
         }
-        order = 44
-        for (b in world.batches.filter { it.transparent }) {
-            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order); order += 2
+        val preparedFields = MeadowMount.prepareFields(plan.fields) { cancel.check() }
+        for ((b, order) in plan.transparent) {
+            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
         }
-        var mOrder = 76
-        val preparedMovers = world.movers.map { m ->
+        val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()
-            PreparedMoverModels(m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, mOrder)).also { mOrder += 2 }
+            PreparedMoverModels(m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, order))
         }
+        val preparedShadows = if (world.shadows != null && plan.shadowOrder != null) {
+            cancel.check()
+            PaintedBatchRenderer.prepareModels(world.shadows, plan.shadowOrder)
+        } else null
         val skinBmp = if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
@@ -149,8 +176,9 @@ class WorldSceneController {
             cancel.check()
             WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH)
         } else null
-        val groundBmp = if (environment.groundKey != (world.ground to world.mood)) {
-            cancel.check(); WorldTextures.buildGroundBitmaps(world.ground, world.palette)
+        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null)
+        val groundBmp = if (environment.groundKey != gKey) {
+            cancel.check(); WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches)
         } else null
         val sculpBody = if (world.ground == Ground.WATER) {
             world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && !it.transparent && it.texture != PaintTexture.SOLID }
@@ -158,10 +186,14 @@ class WorldSceneController {
         return PreparedKitScene(
             mood = world.mood,
             ground = world.ground,
+            groundKey = gKey,
             light = world.light,
             palette = world.palette,
             batches = preparedBatches,
+            fields = preparedFields,
             movers = preparedMovers,
+            shadows = preparedShadows,
+            petals = world.petals?.let { PetalEmitter.prepare(it) },
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,
             groundBitmaps = groundBmp,
@@ -186,7 +218,7 @@ class WorldSceneController {
         group.rootEntity.addChild(swellRoot)
         sculptureSwellRoot = swellRoot
 
-        val queue = ArrayDeque<UploadTask>(prepared.batches.size * 3 + prepared.movers.size * 3 + 12)
+        val queue = ArrayDeque<UploadTask>(prepared.batches.size * 3 + prepared.fields.size * 3 + prepared.movers.size * 3 + 12)
         environment.enqueueTextureUpdates(queue, prepared)
         activeGround = prepared.ground
         prepared.skinBitmap?.let { bmp ->
@@ -204,8 +236,17 @@ class WorldSceneController {
             val parent = if (pm.batch.layer == PaintLayer.SCULPTURE) swellRoot else group.rootEntity
             PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, resolveTex, resolveSampler)
         }
+        for ((idx, fld) in prepared.fields.withIndex()) {
+            MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", resolveTex, resolveSampler)
+        }
         for ((idx, mv) in prepared.movers.withIndex()) {
             PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", resolveTex, resolveSampler)
+        }
+        prepared.shadows?.let { shd ->
+            PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd", group.rootEntity, resolveTex, resolveSampler)
+        }
+        prepared.petals?.let { pet ->
+            PetalEmitter.enqueue(queue, group, pet) { activePetalEmitter = it }
         }
         if (prepared.reflColorData != null && prepared.reflInkData != null) {
             enqueueReflection(queue, group, swellRoot, prepared.reflInkData, prepared.reflColorData)
@@ -250,6 +291,8 @@ class WorldSceneController {
     }
 
     fun releaseDynamicWorld() {
+        activePetalEmitter?.setEmitting(false)
+        activePetalEmitter = null
         activeGroup?.let { rootEntity.removeChild(it.rootEntity); it.release() }
         activeGroup = null
         activeSkinTex?.close(); activeSkinTex = null
@@ -268,7 +311,10 @@ class WorldSceneController {
             worldVisible = shouldShow
             PaintedBatchRenderer.setTransform(rootEntity, scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f))
         }
-        if (!shouldShow) { lastWorldOpacity = w; lastBloomProgress = p; return }
+        if (!shouldShow) {
+            activePetalEmitter?.setEmitting(false)
+            lastWorldOpacity = w; lastBloomProgress = p; return
+        }
 
         sculptureSwellRoot?.let {
             PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, 1f, swellScaleZ.coerceIn(0.04f, 1f)))
@@ -284,22 +330,18 @@ class WorldSceneController {
         reflColorMat?.setOpacity(if (reflK > 0.005f) reflK * w else 0f)
 
         activeGroup?.batches?.forEach { b ->
-            val k = when (b.layer) {
-                PaintLayer.SCULPTURE -> smoothstep(0.00f, 0.22f, p)
-                PaintLayer.NEAR -> smoothstep(0.32f, 0.56f, p)
-                PaintLayer.MIDDLE -> smoothstep(0.46f, 0.70f, p)
-                PaintLayer.RIDGES -> smoothstep(0.58f, 0.86f, p)
-            }
-            PaintedBatchRenderer.applyBloom(b, k, w)
+            val (a, z) = MeadowMount.bloomWindowFor(b.layer)
+            PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), w)
         }
-        val moverK = smoothstep(0.36f, 0.68f, p)
         activeGroup?.instancedBatches?.forEach { inst ->
-            PaintedBatchRenderer.applyInstancedBloom(inst, moverK, w)
+            val (a, z) = inst.bloomWindow
+            PaintedBatchRenderer.applyInstancedBloom(inst, smoothstep(a, z, p), w)
         }
 
         val (drawnTris, drawnCalls) = computeDrawnStats()
         if (drawnTris > activePeakBloomTris) activePeakBloomTris = drawnTris
         if (drawnCalls > activePeakDrawCalls) activePeakDrawCalls = drawnCalls
+        activePetalEmitter?.setEmitting(p >= 0.995f && w >= 0.995f)
         if (p >= 0.995f && w >= 0.995f) { activeSteadyTris = drawnTris; activeDrawCalls = drawnCalls }
     }
 
