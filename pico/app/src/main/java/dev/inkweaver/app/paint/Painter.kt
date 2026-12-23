@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Setting
 import kotlin.math.abs
@@ -53,13 +54,22 @@ enum class MoodPalette(
     SEA_NIGHT(WaterColors(0x5f93bd, 0x223f70, 0x0e1c40), WaterColors(0xb9c4d2, 0x7f8ca2, 0x3a4560), 0x8ba4d0),
     SEA_STORM(WaterColors(0xa9bfb2, 0x567a7e, 0x2a454f), WaterColors(0xd4d5cc, 0xa9aca8, 0x5c6467), 0xc4d2d0),
     SEA_SNOW(WaterColors(0xf0f6f2, 0x9cc3cd, 0x55879c), WaterColors(0xf8f9f7, 0xdce1e1, 0x98a4a9)),
+
+    // The painted desert, in the same order. The sky is cooler and darker than the sand, so that both read apart.
+    DESERT_DAWN(0xa9cac6, 0x6fa9b4, 0xcf4a2c, 0xe9e2d2),
+    DESERT_NOON(0x9ccbd0, 0x3f8fae, 0xe08a3c, 0xece7da),
+    DESERT_DUSK(0xcb9d9b, 0x5f6c98, 0xcc3f26, 0xecd3b8, 0xfaf0ee),
+    DESERT_NIGHT(0x3f5c86, 0x14264a, 0xf6eccb, 0x8c98ab, 0x94a4cc),
+    DESERT_STORM(0x9f927c, 0x7d7a72, 0xe6d9b4, 0xbfc0bb, 0xdcd8d0),
+    DESERT_SNOW(0xa8c4d2, 0x8fb4c8, 0xcf5a48, 0xeef0ef),
     ;
 
     constructor(water: WaterColors, ink: WaterColors, tone: Int = 0xffffff) :
         this(water.level, water.above, water.above, ink.level, tone, water, ink)
 
     companion object {
-        fun of(mood: Mood, setting: Setting? = null) = entries[mood.ordinal + if (setting == Setting.UNDERWATER) Mood.entries.size else 0]
+        fun of(mood: Mood, setting: Setting? = null, ground: Ground? = null) =
+            entries[mood.ordinal + Mood.entries.size * if (setting == Setting.UNDERWATER) 1 else if (ground == Ground.SAND) 2 else 0]
     }
 }
 

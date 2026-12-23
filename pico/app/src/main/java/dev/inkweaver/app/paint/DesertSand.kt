@@ -1,0 +1,92 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.WorldKind
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * The open sand of the painted desert. Most of it stays calm: one wind has combed it into long ripples. Plants and
+ * stones gather only at the foot of something, and flowers only at the water.
+ */
+internal class DesertSand(private val light: GroundLight, private val sow: Sowing) {
+    fun plant() = with(sow) {
+        pave(bed("flat stones", Stones.slab(Stones.CHALK, Stones.OCHRE)))
+        ripples()
+        groups()
+        distance()
+    }
+
+    private fun Sowing.ripples() {
+        val waves = bed("ripples, sun", Stones.ripple(Stones.WARM)) to bed("ripples, shade", Stones.ripple(Stones.COOL))
+        // Rows across the wind. They come and go, and bend a little together.
+        var row = -REACH
+        while (row < REACH) {
+            cancel.check()
+            var along = -REACH + dice.range(0f, 1.5f)
+            while (along < REACH) {
+                val s = dice.range(0.75f, 1.05f)
+                val (x, z) = Wind.place(along, row, shift)
+                if (hypot(x, z).let { it > 2.5f && it < REACH } && patch(x, z, 20f) > 0.64f) put(light.pick(waves, x, z, dice), x, z, s, Wind.heading(x, z, shift))
+                along += 1.9f * s
+            }
+            row += 0.36f + 0.022f * abs(row)
+        }
+    }
+
+    /** Small things that lean on larger ones. */
+    private fun Sowing.groups() {
+        val gravel = bed("gravel", Stones.gravel()); val straw = bed("straw tufts", Grasses.tuft(DesertPlants.STRAW)); val thorn = bed("thorn", DesertPlants.thorn()); val dry = bed("dry stems", Grasses.dryStems())
+        val gold = bed("chrysanthemum", ShorePlants.chrysanthemum()); val vine = bed("bindweed", ShorePlants.bindweed()); val reeds = bed("reeds", Grasses.reedBed())
+        for (i in items) {
+            val r = hypot(i.x, i.z)
+            if (i.kind.airborne || i.kind == WorldKind.DUNE || r > 24f || i.y > 0.1f) continue
+            if (i.kind == WorldKind.SPRING) {
+                drift(i.x, i.z, i.reach * 1.05f, 110) { x, z -> if (dice.next() < 0.6f) put(gold, x, z, dice.range(0.8f, 1.25f)) else put(vine, x, z, dice.range(0.9f, 1.3f)) }
+                drift(i.x, i.z, i.reach, 34) { x, z -> put(reeds, x, z, dice.range(0.55f, 0.95f)) }
+                continue
+            }
+            // Most small plants stand in clear sand. Only what is broad and near gathers stones and straw.
+            if (i.core < 0.4f || r > 15f) { drift(i.x, i.z, 0.5f, 1) { x, z -> put(straw, x, z, dice.range(0.7f, 1.1f)) }; continue }
+            val wide = i.core * 1.35f + 0.35f
+            drift(i.x, i.z, wide, 4) { x, z -> put(gravel, x, z, dice.range(0.7f, 1.35f)) }
+            drift(i.x, i.z, wide, 7) { x, z -> put(straw, x, z, dice.range(0.75f, 1.3f)) }
+            drift(i.x, i.z, wide * 1.2f, 2) { x, z -> put(thorn, x, z, dice.range(0.8f, 1.3f)) }
+            drift(i.x, i.z, wide * 1.2f, 2) { x, z -> put(dry, x, z, dice.range(0.7f, 1.2f)) }
+        }
+        // A few groups on their own inside the ring and on it.
+        for (n in 0 until ISLANDS) {
+            val a = shift + n * 2.4f; val r = 3.2f + (n * 5 % ISLANDS) * 0.55f; val x = cos(a) * r; val z = sin(a) * r
+            drift(x, z, 0.45f, 5) { px, pz -> put(gravel, px, pz, dice.range(0.6f, 1.2f)) }
+            drift(x, z, 0.4f, 5) { px, pz -> put(if (n % 3 == 0) vine else straw, px, pz, dice.range(0.7f, 1.1f)) }
+        }
+    }
+
+    private fun Sowing.distance() {
+        val far = bed("distant tufts", Grasses.distant(DesertPlants.STRAW), 0.12f, thinFirst = true)
+        scatter(420, { between(15f, 44f) }) { x, z -> if (patch(x, z) > 0.6f) put(far, x, z, dice.range(0.7f, 1.1f) * (1 + hypot(x, z) * 0.01f)) }
+    }
+
+    private companion object {
+        const val REACH = 19f
+        const val ISLANDS = 11
+    }
+}
+
+/** The one wind of a desert. The ripples of the fields and the lines of the painted ground both follow it. */
+internal object Wind {
+    private const val ALONG = 0.32f
+
+    /** Direction of a ripple at a place, as an angle around y from +x toward +z. */
+    fun angle(x: Float, z: Float, shift: Float) = ALONG + (Noise.value(x * 0.09f + shift, 5.5f, z * 0.09f) - 0.5f) * 1.5f
+
+    /** The same as the yaw of a mesh that lies along local x. */
+    fun heading(x: Float, z: Float, shift: Float) = -angle(x, z, shift)
+
+    /** World x and z of a point [along] a row of ripples and [across] the rows. */
+    fun place(along: Float, across: Float, shift: Float): Pair<Float, Float> {
+        val c = cos(ALONG); val s = sin(ALONG); val q = across + 0.55f * sin(along * 0.4f + shift)
+        return along * c - q * s to along * s + q * c
+    }
+}

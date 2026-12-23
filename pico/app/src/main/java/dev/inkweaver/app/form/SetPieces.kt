@@ -44,14 +44,21 @@ internal object SetPieces {
         hut(Prop(WOODPILE, 1.95f, 0.1f, 1f, 0.3f), Prop(JAR, 1.35f, 0.75f), Prop(FENCE, -2.35f, 0.65f, 1f, 0.3f), Prop(PEONY, -1.35f, 0.85f), Prop(SILVER_GRASS, 2.3f, -0.95f)),
     )
 
+    /** Rest places along a desert road, in the colours of old murals. */
     private val SAND = listOf(
-        piece("raked garden", Prop(RAKED_SAND, 0f, 0f), Prop(SCHOLAR_ROCK, -0.45f, -0.4f, 0.72f), Prop(ROCK, 0.75f, 0.35f, 0.24f), Prop(ROCK, 0.45f, -0.95f, 0.17f, 2f), Prop(STONE_LANTERN, 2.35f, -0.75f), Prop(YOUNG_BAMBOO, -2.2f, -1.1f, 1.2f), Prop(IRIS, -2.4f, 0.1f)),
-        piece("old boat", Prop(BOAT, 0f, 0.1f, 1.1f, 0.35f), Prop(FISHING_NET, 1.1f, -1.35f, 1.1f, -0.2f), Prop(DRIFTWOOD, -1.75f, 0.75f, 0.8f, 0.7f), Prop(JAR, 1.95f, 0.3f), Prop(SILVER_GRASS, -1.7f, -0.85f, 1.1f)),
-        piece("gate", Prop(GATE, 0f, 0f), Prop(STONE_LANTERN, 2.0f, 0.35f), Prop(FENCE, -2.45f, -0.05f, 1f, 0.12f), Prop(SILVER_GRASS, 1.65f, -0.7f), Prop(IRIS, -1.45f, 0.6f), path = true),
-        guqin(PINE, IRIS),
-        hut(Prop(FISHING_NET, -2.6f, 0.2f, 1f, 0.5f), Prop(JAR, 1.35f, 0.75f), Prop(JAR, 1.85f, 0.35f, 0.9f), Prop(SILVER_GRASS, 1.9f, -0.75f, 1.1f)),
-        piece("shore rock", Prop(SCHOLAR_ROCK, 0f, -0.2f, 1.1f), Prop(IRIS, -0.95f, 0.45f, 1.2f), Prop(IRIS, 0.9f, 0.5f, 1.1f, 2f), Prop(AZALEA, 1.35f, -0.4f, 1.1f), Prop(DRIFTWOOD, -0.4f, 1.15f, 0.6f, 0.2f)),
-        TEA,
+        piece(
+            "crescent spring", Prop(SPRING, 0f, 0.2f), Prop(PAVILION, -0.5f, -2.1f, 0.78f), Prop(POPLAR, 2.35f, -1.55f, 0.95f), Prop(WILLOW, -2.95f, -1.35f, 0.72f, 1f),
+            Prop(REED, 2.35f, 0.15f, 1.15f), Prop(REED, -2.3f, 0.1f, 1.1f, 2f), Prop(IRIS, 1.55f, -0.6f, 1.1f),
+        ),
+        piece("poplars", Prop(POPLAR, -1.35f, -0.55f, 1.1f), Prop(POPLAR, 1.45f, -0.95f, 0.95f, 2f), Prop(POPLAR, 0.35f, 0.85f, 0.62f, 4f), Prop(DRIFTWOOD, -0.65f, 1.35f, 0.85f, 0.3f), Prop(CAMEL_THORN, 1.75f, 0.75f, 1.1f)),
+        piece("beacon", Prop(BEACON, 0f, -0.3f, 1.05f), Prop(BANNER, 1.95f, 0.15f, 1f, 0.2f), Prop(JAR, -1.55f, 1f, 0.95f), Prop(TAMARISK, -2.05f, 0.1f, 1.1f), Prop(CAMEL_THORN, 1.35f, 1.15f), path = true),
+        piece(
+            "caravan", Prop(CAMEL, -1.35f, -0.35f, 1f, 0.35f), Prop(CAMEL, 1.55f, -0.75f, 1.05f, -0.3f), Prop(CAMPFIRE, 0.25f, 1.05f, 1.15f), Prop(BUNDLE, -0.55f, 0.85f, 1.05f, 0.5f),
+            Prop(BUNDLE, 1.3f, 0.75f, 0.95f, -0.4f), Prop(BANNER, 0.15f, -1.35f, 1.05f, 0.1f),
+        ),
+        piece("painted grotto", Prop(GROTTO, 0f, -0.4f, 1.1f), Prop(BANNER, -2.55f, 0.75f, 0.95f, 0.1f), Prop(BANNER, 2.5f, 0.75f, 0.95f, 0.1f), Prop(JAR, 1.35f, 1.15f, 0.9f), Prop(TAMARISK, -1.6f, 1.25f, 0.9f), path = true),
+        piece("old cart", Prop(CART, 0f, 0f, 1.1f, 0.5f), Prop(JAR, 1.75f, 0.75f, 1.05f), Prop(JAR, 2.1f, 0.05f, 0.85f, 2f), Prop(TAMARISK, -1.75f, -0.75f, 1.2f), Prop(SILVER_GRASS, 1.1f, -1.35f, 1.1f)),
+        guqin(POPLAR, TAMARISK),
     )
 
     private val SNOW = listOf(

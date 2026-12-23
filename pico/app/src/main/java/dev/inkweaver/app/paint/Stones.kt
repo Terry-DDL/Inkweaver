@@ -11,14 +11,19 @@ internal object Stones {
     private fun rgb(c: Int) = Painter.rgb(c)
 
     /** A painted stone: dark ink where it meets the sand, its pigment, and a pale crown. */
-    private class Tint(foot: Int, body: Int, crown: Int) {
+    class Tint(foot: Int, body: Int, crown: Int) {
         val foot = rgb(foot); val body = rgb(body); val crown = rgb(crown)
     }
 
     private val AZURE = Tint(0x2a3b4a, 0x6b8798, 0xc6d3cf)
     private val IVORY = Tint(0x7a6250, 0xe3d3b6, 0xfdf6e6)
-    private val OCHRE = Tint(0x5f3a2a, 0xa9775a, 0xe0c0a0)
+    val OCHRE = Tint(0x5f3a2a, 0xa9775a, 0xe0c0a0)
     private val INK = Tint(0x222a34, 0x4f6272, 0x9fb1b8)
+
+    /** Dry stones of the desert: chalk, sandstone and grey, all matt. */
+    val CHALK = Tint(0x9a8468, 0xd6c5a4, 0xe9dabd)
+    private val SAND = Tint(0x8f6c4a, 0xc9a67a, 0xdcc199)
+    private val GREY = Tint(0x7d746b, 0xb0a89c, 0xcbc4b8)
 
     private const val TURN = 2 * PI.toFloat()
 
@@ -51,10 +56,18 @@ internal object Stones {
         }
     }
 
+    /** Five small dull stones, close together. */
+    fun gravel() = make(217) { d ->
+        for ((i, t) in listOf(SAND, CHALK, GREY, SAND, CHALK).withIndex()) {
+            val a = i * 2.4f; val r = 0.045f * i; val q = d.range(0.018f, 0.045f)
+            stone(d, cos(a) * r, sin(a) * r, q, q * d.range(0.5f, 0.75f), t, 5)
+        }
+    }
+
     /** A broad flat stone with a small one beside it. */
-    fun slab() = make(223) { d ->
-        stone(d, 0f, 0f, 0.21f, 0.075f, AZURE, 9)
-        stone(d, 0.27f, 0.12f, 0.085f, 0.055f, IVORY, 6)
+    fun slab(large: Tint = AZURE, small: Tint = IVORY) = make(223) { d ->
+        stone(d, 0f, 0f, 0.21f, 0.075f, large, 9)
+        stone(d, 0.27f, 0.12f, 0.085f, 0.055f, small, 6)
     }
 
     /** Two scallops and an auger. */
@@ -93,35 +106,30 @@ internal object Stones {
         for (k in 0..3) triangle(last[k], tip, last[(k + 1) % 4])
     }
 
-    /** Colours of a ripple: the sand itself, its lit side and the brush line in its shadow. */
+    /** Colours of a ripple: the sand itself, its lit side and the brush line in its shadow. The sand must match [GroundLight]. */
     class Sand(val ground: FloatArray, val crest: FloatArray, val line: FloatArray)
 
-    val SUNNY = Sand(rgb(0xeac684), rgb(0xfbe6b4), rgb(0xb98448))
-    val SHADED = Sand(rgb(0xbd9d70), rgb(0xd5b78a), rgb(0x86633f))
+    val WARM = Sand(rgb(0xf5e4b9), rgb(0xfbefcf), rgb(0xdfc399))
+    val COOL = Sand(rgb(0xdac2a4), rgb(0xe3ceb0), rgb(0xc2a487))
 
-    /** The distance from the middle for which [ripple] is bent, and the angle that it covers there. */
-    const val BEND = 7f
-    const val WAVE = 0.34f
-
-    /**
-     * One long low wave, a soft brush line that swells and thins. It bends around a point [BEND] behind it, at local
-     * -z, so that waves laid around the subject make rings like those of a raked garden.
-     */
+    /** One long low wave along x, a soft brush line that swells and thins. */
     fun ripple(s: Sand) = make(229) { d ->
         val steps = 6
         var last = IntArray(0)
         for (n in 0..steps) {
             val t = n.toFloat() / steps
-            val a = (t - 0.5f) * WAVE
             val swell = sin(t * PI.toFloat()).coerceAtLeast(0f)
-            val wide = 0.015f + 0.042f * swell; val stray = d.range(-0.012f, 0.012f)
-            fun at(off: Float, y: Float, c: FloatArray, ink: Float) = (BEND + off * wide + stray).let { r -> vertex(sin(a) * r, y, cos(a) * r - BEND, c, ink) }
+            val wide = 0.015f + 0.045f * swell; val stray = 0.05f * sin(t * 5.5f) + d.range(-0.01f, 0.01f)
+            fun at(off: Float, y: Float, c: FloatArray, ink: Float) = vertex((t - 0.5f) * WAVE, y, off * wide + stray, c, ink)
             val now = intArrayOf(
-                at(-1f, 0.001f, s.ground, 0.1f), at(-0.15f, 0.002f + 0.016f * swell, blend(s.ground, s.crest, swell), 0.08f),
-                at(0.3f, 0.002f + 0.008f * swell, blend(s.ground, s.line, swell), 0.12f + 0.5f * swell), at(1f, 0.001f, s.ground, 0.1f),
+                at(-1f, 0.001f, s.ground, 0.1f), at(-0.15f, 0.002f + 0.018f * swell, blend(s.ground, s.crest, swell), 0.06f),
+                at(0.3f, 0.002f + 0.008f * swell, blend(s.ground, s.line, swell), 0.1f + 0.4f * swell), at(1f, 0.001f, s.ground, 0.1f),
             )
             if (n > 0) for (k in 0..2) { triangle(last[k], now[k], now[k + 1]); triangle(last[k], now[k + 1], last[k + 1]) }
             last = now
         }
     }
+
+    /** Length of a [ripple]. */
+    private const val WAVE = 2.2f
 }

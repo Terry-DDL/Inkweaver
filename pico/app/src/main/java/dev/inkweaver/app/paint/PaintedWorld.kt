@@ -151,7 +151,7 @@ class PaintedWorld private constructor(
 
         private fun assemble(solids: List<Solid>, world: WorldLayout, seed: Long, limits: PaintLimits, cancel: CancelCheck): PaintedWorld {
             cancel.check()
-            val palette = MoodPalette.of(world.mood, world.setting)
+            val palette = MoodPalette.of(world.mood, world.setting, world.ground)
             val painter = Painter(palette)
             val sea = world.setting == Setting.UNDERWATER
             val dry = !sea && world.ground in DRY
@@ -178,7 +178,9 @@ class PaintedWorld private constructor(
                 cancel.check()
                 Placer(p, painter, palette, out).add(plan.mesh(p))
             }
-            val ridges = Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel)
+            val desert = dry && world.ground == Ground.SAND
+            // A desert ends in dunes, whatever hills the design names.
+            val ridges = if (desert) FarDunes.build(palette, seed, cancel) else Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel)
             val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val b = BatchBuffer(PaintTexture.GRAIN, PaintLayer.MIDDLE, twoSided = kind != WorldKind.LANTERN)
@@ -195,7 +197,7 @@ class PaintedWorld private constructor(
             val sow = Sowing(foot, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE)
             when {
                 sea -> Seabed(sow).plant()
-                patches != null && world.ground == Ground.SAND -> SandGarden(patches, sow).plant()
+                desert && patches != null -> DesertSand(patches, sow).plant()
                 else -> Meadow(patches ?: GroundLight(world.ground, palette, seed), sow).plant(world.ground)
             }
             val fields = sow.fields(room)

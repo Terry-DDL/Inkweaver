@@ -27,7 +27,8 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
     fun fill() {
         frame()
         pieces()
-        if (world.ground != Ground.CLOUD) beds()
+        if (plants.dunes) dunes()
+        if (plants.beds > 0) beds()
         gaps()
         company()
         life()
@@ -47,10 +48,10 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
         val best = shuffled(HERO.toList()).sortedBy { a -> if (abs(a) < 0.62f) 0 else 1 }.map(::seen)
         for (n in 0 until SLOTS) slots.add(start + (n + range(-0.22f, 0.22f)) * TURN / SLOTS)
         for ((n, piece) in (all.take(1) + shuffled(all.drop(1))).withIndex()) {
-            if (n == 0 && best.any { put(piece, it, 1, 0.05f) }) continue
+            if (n == 0 && plants.hero.any { size -> best.any { put(piece, it, 1, 0.05f, size) } }) continue
             val free = shuffled(slots).sortedByDescending(::openness)
             // A crowded design leaves small places only.
-            val taken = listOf(SIZE, SMALL).firstNotNullOfOrNull { size -> free.firstOrNull { put(piece, it, n + 1, TURN / SLOTS * 0.45f, size) } }
+            val taken = (listOf(SIZE, SMALL) + plants.hero).distinct().firstNotNullOfOrNull { size -> free.firstOrNull { put(piece, it, n + 1, TURN / SLOTS * 0.45f, size) } }
             taken?.let(slots::remove)
         }
     }
@@ -135,13 +136,29 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
 
     // --- everything between ---
 
+    /** Two rings of dunes behind the set pieces, low ones in front and tall ones far away. */
+    private fun dunes() {
+        val start = range(0f, TURN)
+        for (n in 0 until DUNES) {
+            cancel.check()
+            val far = n % 2 == 1
+            for (attempt in 0 until 12) {
+                val a = start + (n + range(-0.3f, 0.3f)) * TURN / DUNES + attempt * 0.03f
+                val scale = if (far) range(4.6f, 6.4f) else range(2.4f, 3.6f)
+                val r = DUNES_FROM + WorldKind.DUNE.reach * scale * range(1f, 1.25f); val x = cos(a) * r; val z = sin(a) * r
+                val item = WorldItem(WorldKind.DUNE, x, 0f, z, atan2(-x, -z) + range(-0.35f, 0.35f), scale)
+                if (b.fits(item)) { b.items.add(item); break }
+            }
+        }
+    }
+
     /** Drifts of one flower or grass, knee to hip high, all the way round. They leave the view of the set pieces open. */
     private fun beds() {
         val start = range(0f, TURN)
-        for (n in 0 until BEDS) {
+        for (n in 0 until plants.beds) {
             cancel.check()
             val kind = plants.kinds[n % plants.kinds.size]; val group = number++
-            val a = start + n * TURN / BEDS + range(-0.1f, 0.1f); val r = 9.6f + (n * 7 % 5) * 1.05f + range(0f, 0.5f)
+            val a = start + n * TURN / plants.beds + range(-0.1f, 0.1f); val r = 9.6f + (n * 7 % 5) * 1.05f + range(0f, 0.5f)
             for (i in 0 until BED) {
                 // A sunflower spiral, stretched around the middle of the world.
                 val scale = range(1.05f, 1.6f) * if (i > BED / 2) 0.85f else 1f
@@ -190,15 +207,15 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
     /** Thick groups of one plant at the foot of set pieces, trees and rocks. */
     private fun company() {
         val hosts = b.items.filter { !it.kind.airborne && it.kind.core >= 0.4f && it.kind !in plants.kinds && it.y < 0.1f && hypot(it.x, it.z) in WorldLayout.RING_OUTER..REACH && it.kind != WorldKind.MOUNTAIN }
-        var left = MOST_PLANTS
+        var left = plants.most
         for ((n, host) in shuffled(hosts).withIndex()) {
             cancel.check()
             val kind = plants.kinds[n % plants.kinds.size]
             val out = atan2(host.z, host.x)
             // Behind and beside the host. In front only something low, so that it hides nothing.
-            repeat(GROUP) { k ->
+            repeat(plants.group) { k ->
                 if (left == 0) return
-                val front = k == GROUP - 1
+                val front = k == plants.group - 1
                 val what = if (front) plants.low else kind
                 val scale = if (front) range(0.55f, 0.75f) else range(0.95f, 1.55f)
                 for (attempt in 0 until 5) {
@@ -233,7 +250,7 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
         if (world.ground == Ground.CLOUD) return
         if (world.ground == Ground.GRASS) repeat(6) { b.flyer(WorldKind.BUTTERFLY) }
         if (world.ground == Ground.SNOW) return
-        val wet = shuffled(b.items.filter { it.kind == WorldKind.POND || it.kind == WorldKind.LOTUS || it.kind == WorldKind.IRIS })
+        val wet = shuffled(b.items.filter { it.kind == WorldKind.POND || it.kind == WorldKind.SPRING || it.kind == WorldKind.LOTUS || it.kind == WorldKind.IRIS })
         for (i in wet.take(MOST_DRAGONFLIES)) {
             val item = WorldItem(WorldKind.DRAGONFLY, i.x + range(-0.5f, 0.5f), range(0.75f, 1.35f), i.z + range(-0.5f, 0.5f), range(0f, TURN), range(1.1f, 1.5f))
             if (b.fits(item)) b.items.add(item)
@@ -251,8 +268,9 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
         private const val FAR = 11.5f
         private const val SLOTS = 7
         /** Set pieces are a little larger than life, because they stand 10 to 20 m from the viewer. */
-        private const val SIZE = 1.18f
-        private const val SMALL = 0.85f
+        internal const val SIZE = 1.18f
+        internal const val SMALL = 0.85f
+        internal const val TINY = 0.68f
         private const val PLACES = 40
         /** Farthest middle of a set piece. */
         private const val NEAR_EDGE = 14f
@@ -268,10 +286,10 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
         private const val WIDEST = 0.36f
 
         private const val REACH = 17f
-        private const val MOST_PLANTS = 90
-        private const val GROUP = 4
-        private const val BEDS = 15
         private const val BED = 8
+        private const val DUNES = 18
+        /** No dune comes closer to the middle, so none buries a set piece. */
+        private const val DUNES_FROM = 16.5f
 
         private const val MOST_PATHS = 3
         private const val PATH_STEP = 0.52f
@@ -289,14 +307,22 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
 /** What grows between the set pieces on one ground. */
 internal class Plants private constructor(
     val kinds: List<WorldKind>, val low: WorldKind, val tall: List<WorldKind>, val frame: List<Prop>,
+    /** Drifts around the ring, and small plants at the foot of things: how many in all and how many together. */
+    val beds: Int = 15, val most: Int = 90, val group: Int = 4,
+    val dunes: Boolean = false,
+    /** Sizes to try for the first set piece in the first view. All pieces may use them when there is no room for more. */
+    val hero: List<Float> = listOf(Filler.SIZE),
 ) {
     /** A small group that closes a gap: a rock or a taller plant, with others leaning on it. */
     fun nook(random: WorldLayout.Random): List<Prop> {
         fun any(of: List<WorldKind>) = of[(random.next() * of.size).toInt()]
         val big = any(tall)
-        val first = if (random.next() < 0.5f) Prop(WorldKind.ROCK, 0f, -0.3f, 0.6f + random.next() * 0.4f, random.next() * 6f) else Prop(big, 0f, -0.3f, 1.3f)
+        val first = if (random.next() < 0.5f) back(random) else Prop(big, 0f, -0.3f, 1.3f)
         return listOf(first, Prop(big, 0.95f, -0.1f, 1.15f, 1f), Prop(any(kinds), -0.95f, 0.15f, 1.1f, 2f), Prop(low, 0.3f, 0.75f, 0.8f, 3f))
     }
+
+    private fun back(random: WorldLayout.Random) = if (dunes) Prop(WorldKind.DUNE, 0f, -0.9f, 0.85f + random.next() * 0.3f, random.next() - 0.5f) else
+        Prop(WorldKind.ROCK, 0f, -0.3f, 0.6f + random.next() * 0.4f, random.next() * 6f)
 
     companion object {
         private fun framed(a: WorldKind, b: WorldKind) = listOf(Prop(WorldKind.ROCK, 0.1f, 0f, 0.26f, 0.6f), Prop(a, -0.2f, 0.2f, 0.62f, 1f), Prop(b, 0.28f, -0.25f, 0.6f, 3f))
@@ -311,9 +337,10 @@ internal class Plants private constructor(
                     listOf(WorldKind.PEONY, WorldKind.FERN, WorldKind.AZALEA, WorldKind.IRIS, WorldKind.YOUNG_BAMBOO, WorldKind.SILVER_GRASS), WorldKind.FERN,
                     listOf(WorldKind.AZALEA, WorldKind.YOUNG_BAMBOO, WorldKind.SILVER_GRASS), framed(WorldKind.PEONY, WorldKind.IRIS),
                 )
+                // Few and well placed, with calm sand between them.
                 Ground.SAND -> Plants(
-                    listOf(WorldKind.SILVER_GRASS, WorldKind.IRIS, WorldKind.AZALEA, WorldKind.YOUNG_BAMBOO), WorldKind.IRIS,
-                    listOf(WorldKind.SILVER_GRASS, WorldKind.AZALEA, WorldKind.YOUNG_BAMBOO), framed(WorldKind.IRIS, WorldKind.AZALEA),
+                    listOf(WorldKind.TAMARISK, WorldKind.CAMEL_THORN, WorldKind.SILVER_GRASS), WorldKind.CAMEL_THORN, listOf(WorldKind.TAMARISK, WorldKind.SILVER_GRASS),
+                    listOf(Prop(WorldKind.TAMARISK, 0f, 0f, 0.62f), Prop(WorldKind.CAMEL_THORN, 0.45f, 0.3f, 0.75f, 2f)), beds = 4, most = 26, group = 2, dunes = true, hero = listOf(Filler.SIZE, Filler.SMALL, Filler.TINY),
                 )
                 Ground.SNOW -> Plants(
                     listOf(WorldKind.BERRY_SHRUB, WorldKind.SILVER_GRASS, WorldKind.YOUNG_BAMBOO), WorldKind.BERRY_SHRUB,
@@ -324,7 +351,7 @@ internal class Plants private constructor(
                     listOf(WorldKind.IRIS, WorldKind.SILVER_GRASS, WorldKind.REED), framed(WorldKind.IRIS, WorldKind.IRIS),
                 )
                 Ground.CLOUD -> Plants(
-                    listOf(WorldKind.FERN, WorldKind.AZALEA), WorldKind.FERN, listOf(WorldKind.AZALEA, WorldKind.YOUNG_BAMBOO), framed(WorldKind.AZALEA, WorldKind.FERN),
+                    listOf(WorldKind.FERN, WorldKind.AZALEA), WorldKind.FERN, listOf(WorldKind.AZALEA, WorldKind.YOUNG_BAMBOO), framed(WorldKind.AZALEA, WorldKind.FERN), beds = 0,
                 )
             }
         }

@@ -169,11 +169,27 @@ enum class WorldKind(val reach: Float, val core: Float, val height: Float = 0f) 
     GUQIN(0.7f, 0.3f),
     POND(2.4f, 2.1f),
     FROZEN_POND(2.4f, 2.1f),
-    RAKED_SAND(2.4f, 2.1f),
 
     // Small animals that sit or hover in one place.
     SONGBIRD(0.2f, 0.1f),
     DRAGONFLY(0.15f, 0.12f),
+
+    // The painted desert.
+    /** A sand dune with one lit and one shaded side. Things may stand on its low flanks, so its [core] is small. */
+    DUNE(2.2f, 0.8f, 0.7f),
+    /** A crescent of clear water. */
+    SPRING(3.4f, 2.6f),
+    POPLAR(2.6f, 1.1f, 3f),
+    TAMARISK(0.85f, 0.35f, 0.9f),
+    CAMEL_THORN(0.5f, 0.2f),
+    /** Lies down or stands. */
+    CAMEL(1.5f, 1.1f, 1.2f),
+    BEACON(1.7f, 1.4f, 3f),
+    GROTTO(2.7f, 2.3f, 2.6f),
+    CART(1.8f, 1.3f, 0.9f),
+    BANNER(1.1f, 0.15f, 2.6f),
+    BUNDLE(0.6f, 0.45f),
+    CAMPFIRE(0.45f, 0.35f),
     ;
 
     /** Clouds, flyers and swimmers float above the ground items and do not compete with them for floor space. */
@@ -191,7 +207,11 @@ enum class WorldKind(val reach: Float, val core: Float, val height: Float = 0f) 
     val marine: Boolean get() = this in KELP..SEAWEED
 
     /** A design may ask for it by name. The rest is only useful as a part of a set piece, or added by the layout. */
-    val askable: Boolean get() = this < OLD_TREE || this in PEONY..JAR
+    val askable: Boolean get() = this < OLD_TREE || this in PEONY..JAR || this in DESERT
+
+    private companion object {
+        val DESERT = setOf(POPLAR, TAMARISK, CAMEL, BEACON, CART, BANNER)
+    }
 }
 
 class Scatter(val kind: WorldKind, val count: Int)

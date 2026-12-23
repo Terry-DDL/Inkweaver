@@ -82,10 +82,12 @@ internal object ContactShadows {
         WorldKind.ROCK -> 1.75f
         WorldKind.OLD_TREE -> 2.3f
         WorldKind.PINE, WorldKind.WILLOW, WorldKind.PLUM -> 1.15f
+        WorldKind.POPLAR -> 1.5f
         WorldKind.BAMBOO -> 1.4f
-        WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA -> kind.core * 1.15f
+        WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA, WorldKind.BEACON, WorldKind.GROTTO, WorldKind.CAMEL, WorldKind.CART -> kind.core * 1.15f
         WorldKind.HUT, WorldKind.SCHOLAR_ROCK, WorldKind.STONE_LANTERN, WorldKind.WOODPILE, WorldKind.LOW_TABLE, WorldKind.JAR,
-        WorldKind.CUSHION, WorldKind.PEONY, WorldKind.AZALEA, WorldKind.FERN, WorldKind.BERRY_SHRUB -> kind.core * 1.5f
+        WorldKind.CUSHION, WorldKind.PEONY, WorldKind.AZALEA, WorldKind.FERN, WorldKind.BERRY_SHRUB,
+        WorldKind.TAMARISK, WorldKind.BUNDLE, WorldKind.CAMPFIRE -> kind.core * 1.5f
         else -> 0f
     }
 
