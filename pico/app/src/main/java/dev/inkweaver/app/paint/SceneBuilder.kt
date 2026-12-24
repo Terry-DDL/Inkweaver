@@ -46,7 +46,7 @@ class PreparedKitScene(
     val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
-) {
+) : RecyclableScene {
     @Volatile var skinBitmap: Bitmap? = skinBitmap; private set
     @Volatile var skyBitmaps: WorldTextures.SkyBitmaps? = skyBitmaps; private set
     @Volatile var groundBitmaps: WorldTextures.GroundBitmaps? = groundBitmaps; private set
@@ -106,7 +106,7 @@ class PreparedKitScene(
         }
     }
 
-    fun recycleUnusedBitmaps() {
+    override fun recycleUnusedBitmaps() {
         for (b in batches) b.closeMeshes()
         for (f in fields) f.models.closeMeshes()
         for (m in movers) m.models.closeMeshes()
@@ -132,23 +132,28 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         strokes: List<InkStroke>,
         cancel: CancelCheck = CancelCheck.NEVER,
         setting: Setting = Setting.LAND,
-    ): PreparedKitScene? = withContext(Dispatchers.Default) {
-        runWorldBuildSafely("drawing", { Log.w("InkweaverWorld", it) }) {
-            val t0 = SystemClock.elapsedRealtime()
-            val formStrokes = StrokeToFormAdapter.toFormStrokes(strokes)
-            if (formStrokes.isEmpty()) return@runWorldBuildSafely null
-            val seed = StrokeToFormAdapter.computeDrawingSeed(strokes)
-            cancel.check()
-            val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
-            cancel.check()
-            prepareFromWorld(
-                PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = setting),
-                skin = null,
-                source = strokes,
-                seed = seed,
-                cancel = cancel,
-                startMs = t0,
-            )
+    ): PreparedKitScene? {
+        var built: PreparedKitScene? = null
+        return deliverOrRecycle({ built?.recycleUnusedBitmaps() }) {
+            withContext(Dispatchers.Default) {
+                runWorldBuildSafely("drawing", { Log.w("InkweaverWorld", it) }) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    val formStrokes = StrokeToFormAdapter.toFormStrokes(strokes)
+                    if (formStrokes.isEmpty()) return@runWorldBuildSafely null
+                    val seed = StrokeToFormAdapter.computeDrawingSeed(strokes)
+                    cancel.check()
+                    val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
+                    cancel.check()
+                    prepareFromWorld(
+                        PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = setting),
+                        skin = null,
+                        source = strokes,
+                        seed = seed,
+                        cancel = cancel,
+                        startMs = t0,
+                    ).also { built = it }
+                }
+            }
         }
     }
 
@@ -156,12 +161,18 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         design: FormDesign,
         seed: Long = 101L,
         cancel: CancelCheck = CancelCheck.NEVER,
-    ): PreparedKitScene? = withContext(Dispatchers.Default) {
-        runWorldBuildSafely("design", { Log.w("InkweaverWorld", it) }) {
-            val t0 = SystemClock.elapsedRealtime()
-            val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
-            cancel.check()
-            prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
+    ): PreparedKitScene? {
+        var built: PreparedKitScene? = null
+        return deliverOrRecycle({ built?.recycleUnusedBitmaps() }) {
+            withContext(Dispatchers.Default) {
+                runWorldBuildSafely("design", { Log.w("InkweaverWorld", it) }) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    val builtWorld = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
+                    cancel.check()
+                    prepareFromWorld(PaintedWorld.of(builtWorld, design.skin, seed, PaintLimits(), cancel), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
+                        .also { built = it }
+                }
+            }
         }
     }
 

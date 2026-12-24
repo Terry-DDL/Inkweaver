@@ -6,6 +6,7 @@ import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
+import dev.inkweaver.app.paint.deliverOrRecycle
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.sound.SoundPlan
 import kotlin.coroutines.coroutineContext
@@ -30,7 +31,12 @@ internal class EntryScenes(
     /** The second world of one entry. */
     fun second(strokes: List<InkStroke>) = object : SecondWorld<PreparedKitScene> {
         private var mounted: PreparedKitScene? = null
-        override suspend fun prepare(design: FormDesign) = completed(design, strokes)?.also { worlds.prepareNearGroundSafely(it) }
+        override suspend fun prepare(design: FormDesign): PreparedKitScene? {
+            var built: PreparedKitScene? = null
+            return deliverOrRecycle({ built?.recycleUnusedBitmaps() }) {
+                completed(design, strokes)?.also { built = it; worlds.prepareNearGroundSafely(it) }
+            }
+        }
         override fun mount(scene: PreparedKitScene): ArrayDeque<UploadTask> {
             mounted = scene
             return worlds.mountNext(scene)
