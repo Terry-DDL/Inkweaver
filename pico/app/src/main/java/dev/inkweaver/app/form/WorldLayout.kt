@@ -45,6 +45,12 @@ class WorldLayout private constructor(
         const val RING_INNER = 5.5f
         const val RING_OUTER = 8.5f
 
+        /** Viewer stands at (0, 1.6, 7.0) in world-local metres facing -z; the near school passes 1.5-3 m ahead (IW-37). */
+        const val NEAR_SCHOOL_Z = 4.45f
+
+        /** Unique yaw grouping marker so the near school is always split into its own touchable school target (IW-37). */
+        const val NEAR_SCHOOL_YAW = 0.137f
+
         private const val VIEWER_Z = 7f
         private const val TRIES = 24
         private const val GROVES = 9
@@ -270,8 +276,22 @@ class WorldLayout private constructor(
             dropped++
         }
 
-        /** A loose school: one heading, one circle around the middle, different heights. */
+        /** A loose school: the first underwater school passes close to the person; the rest circle further out (IW-37). */
+        private var placedNearSchool = false
+
         fun school(kind: WorldKind, size: Int, nth: Int) {
+            if (!placedNearSchool && kind.schooling) {
+                placedNearSchool = true
+                // Centered 2.05 m in front of the person (at (0, 1.6, 7.0) facing -z), at chest/eye height.
+                val count = size.coerceIn(5, 8)
+                repeat(count) { n ->
+                    val along = (n - (count - 1) * 0.5f) * 0.30f
+                    val across = (random.next() - 0.5f) * 0.72f
+                    val high = 1.48f + (random.next() - 0.5f) * 0.40f
+                    add(WorldItem(kind, along, high, NEAR_SCHOOL_Z + across, NEAR_SCHOOL_YAW, 1.08f + random.next() * 0.22f))
+                }
+                return
+            }
             val center = nth * 2.399f + 0.6f + random.next() * 0.8f
             val r = max(11.5f, shadow.reach + 2.5f) + random.next() * 8f
             // Some schools pass overhead.

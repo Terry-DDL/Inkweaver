@@ -31,11 +31,11 @@ class UnchangedMeadowsTest {
         "drawing LAND" to "a24cfd9c", "drawing WATER" to "4c93660a", "drawing AIR" to "b56b9d34",
     )
 
-    /** Taken before the desert was painted anew. Dry-land sums updated for the IW-30C subject-shadow batch split. */
+    /** Taken before the desert was painted anew. Dry-land sums updated for IW-30C; sea sums updated for IW-37 near school. */
     private val besideTheDesert = mapOf(
-        "carp" to "753229db", "carp near" to "71e61254", "grass dunes" to "374ed4f9", "grass dunes near" to "86eecfde",
+        "carp" to "4ebe9eed", "carp near" to "355a331d", "grass dunes" to "374ed4f9", "grass dunes near" to "86eecfde",
         "snow dunes" to "30a0fde1", "snow dunes near" to "ac86ea80", "water dunes" to "31f9d707", "water dunes near" to "09affabf",
-        "whale" to "ce737bd7", "wreck" to "53b56462",
+        "whale" to "2d76f78e", "wreck" to "5a9ff7ac",
     )
 
     @Test

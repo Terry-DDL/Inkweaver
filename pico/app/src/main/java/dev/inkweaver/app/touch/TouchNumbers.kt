@@ -12,11 +12,11 @@ object TouchNumbers {
     /** A collider is at least this wide, so a small item is still easy to touch. */
     const val MIN_RADIUS = 0.25f
 
-    /** The subject's collider radius is its reach times this. */
-    const val SUBJECT_RADIUS_OF_REACH = 0.9f
+    /** The subject's collider radius is its reach times this (kept compact so it never swallows school/seabed taps, IW-37). */
+    const val SUBJECT_RADIUS_OF_REACH = 0.55f
 
     /** A school's collider radius is the spread of its fish times this. */
-    const val SCHOOL_RADIUS_OF_SPREAD = 1.1f
+    const val SCHOOL_RADIUS_OF_SPREAD = 1.35f
 
     /** The seabed is touched through one flat box this many metres to each side of the ring centre, and this thin. */
     const val SEABED_HALF = 16f

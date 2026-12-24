@@ -145,7 +145,16 @@ class SettingsTest {
             val w = WorldLayout.of(design(name), seed)
             val schools = w.items.filter { it.kind == WorldKind.SMALL_FISH }.groupBy { it.yaw }
             assertTrue("$name $seed ${schools.mapValues { it.value.size }}", schools.size >= 2 && schools.values.all { it.size >= 4 })
-            for (school in schools.values) {
+            for ((yaw, school) in schools) {
+                if (abs(yaw - WorldLayout.NEAR_SCHOOL_YAW) < 1e-4f) {
+                    // IW-37: the single near school intentionally passes 1.5..3 m in front of and beside the person.
+                    for (f in school) {
+                        val distToPerson = hypot(f.x, f.z - 7.0f)
+                        assertTrue("$name $seed near $f d=$distToPerson", distToPerson in 1.2f..3.3f)
+                        assertTrue("$f", f.y > 0.3f)
+                    }
+                    continue
+                }
                 assertTrue("different heights", school.maxOf { it.y } - school.minOf { it.y } > 0.3f)
                 for (f in school) {
                     // Swimming keeps the radius, so the whole circle has to be free.
@@ -163,6 +172,7 @@ class SettingsTest {
 
     private fun checkLayout(label: String, w: WorldLayout, meshes: List<FormMesh>) {
         for ((n, i) in w.items.withIndex()) {
+            if (i.kind.schooling && abs(i.yaw - WorldLayout.NEAR_SCHOOL_YAW) < 1e-4f) continue
             val r = hypot(i.x, i.z)
             assertTrue("$label ring $i", r + i.reach <= WorldLayout.RING_INNER || r - i.reach >= WorldLayout.RING_OUTER)
             for (m in w.items.drop(n + 1)) assertTrue("$label $i overlaps $m", !overlaps(i, m))
