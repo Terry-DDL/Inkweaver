@@ -42,10 +42,14 @@ object DesignParser {
     const val MAX_FAN_TIPS = 26
     const val MAX_SCATTER = 12
     const val MAX_PLACE = 40
+    /** The first subject and at most this many further ones. */
+    const val MAX_OTHERS = 3
 
     private const val MAX_NAME = 40
     private const val MAX_STORY = 200
     private const val MAX_STARTS = 16
+    /** A further subject stays inside the ring on which the person walks. */
+    private const val AT_REACH = 4f
 
     private const val DEFAULT_PIGMENT = 0x7a4a30
     private const val INK = 0x1b1714
@@ -67,7 +71,7 @@ object DesignParser {
                 val root = reader.read() as Map<*, *>
                 if (root["parts"] is List<*> || root["details"] is List<*> || root["world"] is Map<*, *>) {
                     val design = Settings.enforce(design(root), rest(root["rest"]))
-                    val empty = design.parts.all { it is Ball && it.cut } && design.details.isEmpty() &&
+                    val empty = design.parts.all { it is Ball && it.cut } && design.details.isEmpty() && design.others.isEmpty() &&
                         design.world.scatter.isEmpty() && design.world.place.isEmpty()
                     return if (empty) DesignResult.Failure(DesignResult.Reason.EMPTY) else DesignResult.Success(design)
                 }
@@ -83,6 +87,21 @@ object DesignParser {
             }
         }
         return DesignResult.Failure(failure)
+    }
+
+    /** A further subject, or null where it has nothing solid to show. It shares the world and, unless it says, the skin. */
+    private fun other(v: Any?, whole: Map<*, *>): FormDesign? {
+        val o = v as? Map<*, *> ?: return null
+        val skin = o["skin"] ?: whole["skin"]
+        val made = design(o.filterKeys { it != "subjects" } + mapOf("skin" to skin, "world" to whole["world"]))
+        if (made.parts.all { it is Ball && it.cut } && made.details.isEmpty()) return null
+        val at = o["at"] as? List<*>
+        return FormDesign(
+            made.name, made.story, made.kind, null, made.skin, made.parts, made.details, made.world, made.nature, made.life,
+            made.declaredLegs,
+            atX = num(at?.getOrNull(0), -AT_REACH, AT_REACH, 0f),
+            atZ = num(at?.getOrNull(1), -AT_REACH, AT_REACH, 0f),
+        )
     }
 
     private fun design(o: Map<*, *>): FormDesign {
@@ -125,6 +144,7 @@ object DesignParser {
             nature = parsedNature,
             life = LifeParser.parse(o["life"], kind, parsedNature, setting, normalizedParts, tags),
             declaredLegs = declaredLegs,
+            others = (o["subjects"] as? List<*>).orEmpty().asSequence().mapNotNull { other(it, o) }.take(MAX_OTHERS).toList(),
         )
     }
 

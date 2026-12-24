@@ -38,7 +38,7 @@ class PreparedActs(
         private const val ITEM_HEIGHT = 0.5f
 
         internal fun of(world: PaintedWorld, design: FormDesign?, batches: List<PaintedBatch>): PreparedActs {
-            val sculpture = batches.indices.filter { batches[it].layer == PaintLayer.SCULPTURE }
+            val sculpture = batches.indices.filter { batches[it].layer == PaintLayer.SCULPTURE && batches[it].subject == 0 }
             val subject = if (design == null || sculpture.isEmpty()) null else SubjectActPlan.of(
                 design,
                 sculpture.map { batches[it].positions },

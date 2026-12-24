@@ -40,10 +40,10 @@ class BloomPeakTest {
         return PaintedWorld.of(FormEngine.build(design, seed, PaintLimits.FORM), design.skin, seed)
     }
 
-    private class Load(val triangles: Int, val window: Pair<Float, Float>)
+    internal class Load(val triangles: Int, val window: Pair<Float, Float>)
 
-    private fun peak(world: PaintedWorld): Pair<Int, Int> {
-        val loads = (world.batches + listOfNotNull(world.shadows)).map { Load(it.triangles, MeadowMount.bloomWindowFor(it.layer)) } +
+    internal fun peak(world: PaintedWorld): Pair<Int, Int> {
+        val loads = (world.batches + listOfNotNull(world.shadows, world.subjectShadow) + world.subjectShadows).map { Load(it.triangles, MeadowMount.bloomWindowFor(it.layer)) } +
             world.fields.map { Load(it.triangles, MeadowMount.bloomWindowFor(it.batch.layer)) } +
             world.movers.map { Load(it.batch.triangles * it.items.size, MeadowMount.MOVER_BLOOM_WINDOW) }
         val moments = (0..100).map { i ->

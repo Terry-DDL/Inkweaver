@@ -17,6 +17,11 @@ class FormDesign(
     val life: LifePlan? = null,
     /** Optional declared leg count from the design (`0..40`, IW-39). */
     val declaredLegs: Int? = null,
+    /** Further subjects of the same drawing, each with its own parts, life and rules (IW-43). They have none themselves. */
+    val others: List<FormDesign> = emptyList(),
+    /** Where a further subject stands: added to its x and z, so that its own numbers stay about its middle. */
+    val atX: Float = 0f,
+    val atZ: Float = 0f,
 ) {
     fun effectiveLife(): LifePlan = life ?: LifeDefaults.forKind(kind, nature)
 }

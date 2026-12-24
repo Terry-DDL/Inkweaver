@@ -2,6 +2,8 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.Bounds
 import dev.inkweaver.app.form.BuiltForm
+import dev.inkweaver.app.form.BuiltSubject
+import dev.inkweaver.app.form.moved
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
@@ -51,6 +53,9 @@ class PaintedMover(val kind: WorldKind, val batch: PaintedBatch, val items: List
 /** The vertices [from] until [to] of [batch] that one standing item added. */
 class ItemRange(val batch: PaintedBatch, val from: Int, val to: Int)
 
+/** A further subject in the picture: [x], [z] is where it stands, [reach] how wide it is about its own middle. */
+class PaintedSubject(val design: FormDesign, val x: Float, val z: Float, val reach: Float)
+
 /** The finished picture. Draw transparent batches in list order. Sky and ground are not included. */
 class PaintedWorld private constructor(
     val mood: Mood, val ground: Ground, val light: SkyLight, val palette: MoodPalette,
@@ -75,8 +80,15 @@ class PaintedWorld private constructor(
      */
     fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel).paint()
 
-    /** Horizontal reach of the sculpture, for the touch target of the subject (IW-16A). */
-    internal val sculptureReach: Float get() = layout.sculptureReach
+    /** The further subjects; their meshes are the [batches] and [subjectShadows] that carry their number. */
+    internal var others: List<PaintedSubject> = emptyList()
+        private set
+    internal var subjectShadows: List<PaintedBatch> = emptyList()
+        private set
+    private var firstReach: Float? = null
+
+    /** Horizontal reach of the first sculpture, for the touch target of the subject (IW-16A). */
+    internal val sculptureReach: Float get() = firstReach ?: layout.sculptureReach
 
     /** Where the items near the middle lie in the merged batches, so that one of them can move by itself (IW-43). */
     internal var itemRanges: Map<WorldItem, List<ItemRange>> = emptyMap()
@@ -87,7 +99,7 @@ class PaintedWorld private constructor(
 
     /** Falling petals are particles and are not counted. */
     val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size } +
-        fields.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0)
+        fields.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + subjectShadows.sumOf { it.triangles }
 
     /** Meshes to upload, without [fields]. Moving items share one mesh per kind. */
     val batchCount get() = batches.size + movers.size + (if (shadows == null) 0 else 1) + (if (subjectShadow == null) 0 else 1)
@@ -111,6 +123,15 @@ class PaintedWorld private constructor(
             limits: PaintLimits = PaintLimits(), cancel: CancelCheck = CancelCheck.NEVER,
         ): PaintedWorld {
             val solids = ArrayList<Solid>()
+            val others = built.others.map { s ->
+                val own = ArrayList<Solid>()
+                // The skin picture is the first subject's, so a further one is plain paint in its own colour.
+                s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, Pigment.Flat(s.design.skin.tint), Brush(s.design.skin.dark), 1f)) }
+                for (d in s.details) {
+                    own.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
+                }
+                s to own
+            }
             built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f)) }
             for (d in built.details) {
                 if (d.skinned) {
@@ -119,7 +140,7 @@ class PaintedWorld private constructor(
                     solids.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
                 }
             }
-            return assemble(solids, built.world, seed, limits, cancel)
+            return assemble(solids, built.world, seed, limits, cancel, others)
         }
 
         /**
@@ -166,12 +187,18 @@ class PaintedWorld private constructor(
             }
         }
 
+        /** True when a subject can leave the place where it was drawn. */
+        private fun travels(design: FormDesign) = design.effectiveLife().let { it.moves || it.motion != null } || design.nature.moves
+
         private fun FormMesh.raised(d: Float) = FormMesh(
             FloatArray(positions.size) { if (it % 3 == 1) positions[it] + d else positions[it] }, normals, colors, indices,
             Bounds(bounds.minX, bounds.minY + d, bounds.minZ, bounds.maxX, bounds.maxY + d, bounds.maxZ),
         )
 
-        private fun assemble(solids: List<Solid>, world: WorldLayout, seed: Long, limits: PaintLimits, cancel: CancelCheck): PaintedWorld {
+        private fun assemble(
+            solids: List<Solid>, world: WorldLayout, seed: Long, limits: PaintLimits, cancel: CancelCheck,
+            others: List<Pair<BuiltSubject, List<Solid>>> = emptyList(),
+        ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
             val painter = Painter(palette)
@@ -181,11 +208,32 @@ class PaintedWorld private constructor(
             val rich = dry || sea
             val foot = Footprint(if (rich || wet) solids.map { it.mesh } else emptyList())
             // Split the subject's foot shadow into its own batch so a living subject carries it (IW-30C); at rest identical.
-            val shadowResult = if (dry) ContactShadows.of(foot, world.items, world.ground, palette, splitSubject = true) else ContactShadows.Result(null, null)
+            val standing = others.filterNot { travels(it.first.design) }.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } }
+            val shadowResult = if (dry) ContactShadows.of(
+                foot, world.items, world.ground, palette, splitSubject = true,
+                still = if (standing.isEmpty()) null else Footprint(standing),
+            ) else ContactShadows.Result(null, null)
             val shadows = shadowResult.items
             val subjectShadow = shadowResult.subject
+            val extraSubjects = others.mapIndexed { n, (subject, own) ->
+                cancel.check()
+                val out = Batches()
+                for (s in own) {
+                    val m = s.mesh
+                    out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush))
+                    // Lines go into the same batch: each further subject then costs one draw call, not two.
+                    if (s.line > 0) contour(painter, out.of(s.texture, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line)
+                }
+                // Only one that travels needs a shadow of its own; the others' lie with the items' shadows.
+                val shadow = if (dry && travels(subject.design)) {
+                    ContactShadows.of(Footprint(own.map { it.mesh }), emptyList(), world.ground, palette, splitSubject = true).subject
+                } else null
+                val circle = subject.circle()
+                Triple(PaintedSubject(subject.design, circle[0], circle[1], circle[2]), out.build().map { it.ownedBy(n + 1) }, shadow?.ownedBy(n + 1))
+            }
             val mist = if (dry) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
-            val extra = (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } }
+            val extra = (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } } +
+                extraSubjects.sumOf { s -> s.second.sumOf { it.triangles } + (s.third?.triangles ?: 0) }
             val kit = (if (rich) limits.land else if (wet) limits.water - limits.shore else limits.triangles) - extra
             val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel)
             val out = Batches()
@@ -229,11 +277,15 @@ class PaintedWorld private constructor(
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()
-            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + out.build(built)
+            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + out.build(built) + extraSubjects.flatMap { it.second }
             val ranges = added.mapNotNull { (item, buffer, span) -> built[buffer]?.let { item to ItemRange(it, span.first, span.last + 1) } }
                 .groupBy({ it.first }, { it.second })
             val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.water - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0
-            val sow = Sowing(foot, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE)
+            // Nothing grows under a further subject either.
+            val under = if (others.isEmpty() || !(rich || wet)) foot else Footprint(
+                solids.map { it.mesh } + others.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } },
+            )
+            val sow = Sowing(under, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE)
             when {
                 sea -> Seabed(sow).plant()
                 desert && patches != null -> DesertSand(patches, sow).plant()
@@ -242,7 +294,16 @@ class PaintedWorld private constructor(
             val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed)
-                .also { it.itemRanges = ranges }
+                .also { w ->
+                    w.itemRanges = ranges
+                    w.others = extraSubjects.map { it.first }
+                    w.subjectShadows = extraSubjects.mapNotNull { it.third }
+                    if (others.isNotEmpty()) w.firstReach = solids.maxOfOrNull { s ->
+                        var r = 0f
+                        for (i in s.mesh.positions.indices step 3) r = maxOf(r, kotlin.math.hypot(s.mesh.positions[i], s.mesh.positions[i + 2]))
+                        r
+                    } ?: 0f
+                }
         }
 
         /** One item on its own, standing at x = [x]. */

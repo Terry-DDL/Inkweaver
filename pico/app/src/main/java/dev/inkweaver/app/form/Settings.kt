@@ -43,6 +43,9 @@ object Settings {
             design.nature,
             design.life,
             design.declaredLegs,
+            design.others.map { enforce(it, rest) },
+            design.atX,
+            design.atZ,
         )
     }
 

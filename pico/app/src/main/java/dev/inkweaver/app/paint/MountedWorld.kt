@@ -78,7 +78,9 @@ internal class MountedWorld(
     private var lastAnimateSec: Float = Float.NaN
 
     /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
-    private val subjectTarget: TouchTarget? = touchTargets.firstOrNull { it.kind == TouchKind.CREATURE || it.kind == TouchKind.SUBJECT }
+    private val otherTargets = prepared.others.map { it.target }
+    private val subjectTarget: TouchTarget? =
+        touchTargets.firstOrNull { (it.kind == TouchKind.CREATURE || it.kind == TouchKind.SUBJECT) && it !in otherTargets }
     /** Procedural leg/wing/tail rig bound to dynamic sculpture batches (IW-35). Active only while moving. */
     private val partRig: PreparedPartRig? = prepared.partRig
     /** Drives both moving and still subjects, plus the person's own drawing before AI answers (IW-34/IW-39/IW-40). */
@@ -91,6 +93,8 @@ internal class MountedWorld(
     /** The design's own steps answer a touch on the whole subject. */
     private val stepsAnswer = prepared.design?.life?.touch.isNullOrEmpty().not()
     private var wasNear = false
+    /** The batches of further subjects that hang from a root of their own. */
+    private val ownRoots = HashMap<String, Entity>()
     /** Rules run only while the world stands. */
     private var standing = false
 
@@ -103,9 +107,17 @@ internal class MountedWorld(
     }
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
     private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
-    /** The walking pose of each skinned sculpture batch; [acts] writes it to the meshes. */
-    private val rigPose: Map<Int, FloatArray> =
-        partRig?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
+    /** The further subjects of the drawing (IW-43). */
+    private val others: List<SubjectStage> = prepared.others.mapIndexed { n, other ->
+        SubjectStage(
+            group, swellRoot, drawOrderGroup, environment, other, prepared.batches, lifeFx, prepared.obstacles, prepared.seed + n + 1,
+            onCall = { voice, size, gain -> if (voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) onSubjectVoice?.invoke(voice, size, gain) },
+            onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
+        )
+    }
+    /** The walking pose of the first sculpture; [acts] writes it to the meshes. */
+    private val rig = RigDrive(partRig)
+    private val rigPose = rig.pose
     private var rigChanged = false
     /** The rules of the subject and the scenery (IW-43). */
     private val acts = ActStage(
@@ -114,8 +126,6 @@ internal class MountedWorld(
         subjectPlace = { floatArrayOf(life?.offsetX ?: 0f, life?.offsetY ?: 0f, life?.offsetZ ?: 0f) },
         onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
     )
-    private var rigWasActive = false
-    private var rigWeight = 0f
     private var debugWalkPhase: Float? = null
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
@@ -124,7 +134,7 @@ internal class MountedWorld(
     private val rollAxleY: Float = run {
         var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
         for (b in prepared.batches) {
-            if (b.batch.layer != PaintLayer.SCULPTURE) continue
+            if (b.batch.layer != PaintLayer.SCULPTURE || b.batch.subject != 0) continue
             val pos = b.batch.positions
             var i = 1
             while (i < pos.size) { if (pos[i] < minY) minY = pos[i]; if (pos[i] > maxY) maxY = pos[i]; i += 3 }
@@ -194,12 +204,17 @@ internal class MountedWorld(
             // On its own root so it slides and turns with a living subject; still at rest, where it was before (IW-30C).
             mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd_subject", subjectShadowRoot, texture, sampler) }
         }
+        for ((n, other) in others.withIndex()) other.prepared.shadow?.let { shd ->
+            mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd_other_$n", other.shadowInner, texture, sampler) }
+        }
         mounts += PaintLayer.SCULPTURE to nearGround
         for ((idx, fld) in prepared.fields.withIndex()) {
             mounts += fld.layer to { MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", parentOf(fld.layer), texture, sampler) }
         }
         for ((idx, pm) in prepared.batches.withIndex()) {
-            val parent = if (pm.batch.sways) inCurrent(pm.batch.layer) else parentOf(pm.batch.layer)
+            val own = others.getOrNull(pm.batch.subject - 1)
+            val parent = own?.inner ?: if (pm.batch.sways) inCurrent(pm.batch.layer) else parentOf(pm.batch.layer)
+            if (own != null) ownRoots["b_${idx}_Ink"] = own.inner
             mounts += pm.batch.layer to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler) }
         }
         for ((idx, mv) in prepared.movers.withIndex()) {
@@ -211,11 +226,13 @@ internal class MountedWorld(
             sea.pearl?.let { TouchBubbles.enqueue(queue, group, drawOrderGroup, it, texture, sampler) { touchBubbles = it } }
         }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
-        lifeFx.enqueue(queue, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE })
+        lifeFx.enqueue(queue, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
         acts.enqueue(queue)
+        for (other in others) other.enqueue(queue)
         queue += UploadTask("touch_colliders") {
             acts.bind()
+            for (other in others) other.bind()
             val ids = HashMap<MountedMover, Array<String>>(group.movers.size)
             for (m in group.movers) ids[m] = Array(m.basePoses.size) { it.toString() }
             moverIds = ids
@@ -234,6 +251,10 @@ internal class MountedWorld(
     /** A tap on [target] at a point of this world, for the rules of the subject or the scenery (IW-43). */
     fun tapped(target: TouchTarget, x: Float, y: Float, z: Float, timeSec: Float) {
         acts.clock = timeSec
+        others.firstOrNull { it.prepared.target === target }?.let {
+            it.tapped(x, y, z, timeSec)
+            return
+        }
         when (target.kind) {
             TouchKind.CREATURE, TouchKind.SUBJECT -> {
                 val dx = x - (life?.offsetX ?: 0f); val dz = z - (life?.offsetZ ?: 0f)
@@ -390,7 +411,7 @@ internal class MountedWorld(
             setName("FadingInk")
             batch.inkEntity.components[DrawOrderGroupComponent::class.java]?.let { components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, it.order) }
         }
-        swellRoot.addChild(entity)
+        (ownRoots[batch.inkEntity.getName()] ?: swellRoot).addChild(entity)
         group.entities += entity
         return FadingInk(batch, entity, material)
     }
@@ -418,7 +439,8 @@ internal class MountedWorld(
         if (!standsStill) {
             touchBubbles?.stop()
             lifeFx.clear()
-            restoreRestRig()
+            if (rig.rest()) rigChanged = true
+            for (other in others) other.reset()
             acts.reset(rigChanged)
             rigChanged = false
             lastSeabedTouch = null
@@ -440,17 +462,12 @@ internal class MountedWorld(
 
         // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
         // push-back all pass through placeSculpture, so there is one place that sets where the subject is.
-        val subjectTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE || it.target.kind == TouchKind.SUBJECT }
-        val creatureTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE }
+        val subjectTouch = touch?.takeIf { it.target === subjectTarget }
+        val creatureTouch = subjectTouch?.takeIf { it.target.kind == TouchKind.CREATURE }
         if (life != null) {
             // Forward each distinct touch event once (never re-triggering while held).
             life.forwardTouch(subjectTouch, subjectTouch?.atSec ?: 0f, head)
-            val call = life.advance(timeSec, head) { ev ->
-                val listener = onMotionCue ?: return@advance
-                motionJitterSeed = motionJitterSeed * 1103515245 + 12345
-                val jitter = (((motionJitterSeed ushr 16) and 0x7fff) / 16383.5f) - 1f
-                listener(dev.inkweaver.app.sound.MotionSoundMap.resolve(ev, life.material, life.ground, life.setting, jitter))
-            }
+            val call = life.advance(timeSec, head) { ev -> motionSound(ev, life) }
             if (call) {
                 if (life.voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) {
                     onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale)
@@ -480,7 +497,7 @@ internal class MountedWorld(
             placeSculpture()
         }
         acts.clock = timeSec
-        updatePartRig(dt)
+        if (rig.update(dt, life, debugWalkPhase)) rigChanged = true
         if (head != null && standing) {
             val dx = head[0] - (life?.offsetX ?: 0f); val dz = head[2] - (life?.offsetZ ?: 0f)
             // A little wider to leave than to enter, so that standing on the edge does not flicker.
@@ -490,6 +507,11 @@ internal class MountedWorld(
         }
         acts.advance(if (standing) dt else 0f, rigChanged)
         rigChanged = false
+        animateOthers(timeSec, dt, head)
+        for (other in others) {
+            val t = other.prepared.target
+            touchColliders?.follow(t, t.x + other.x - other.prepared.homeX, t.y, t.z + other.z - other.prepared.homeZ)
+        }
         lifeFx.animate(timeSec)
         val target = if (!creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
@@ -503,6 +525,29 @@ internal class MountedWorld(
 
         animateSchools(timeSec, touch?.takeIf { it.target.kind == TouchKind.SCHOOL })
         animateTouchBubbles(timeSec, touch?.takeIf { it.target.kind == TouchKind.SEABED })
+    }
+
+    private fun motionSound(ev: dev.inkweaver.app.touch.MotionSoundEvent, of: CreatureLife) {
+        val listener = onMotionCue ?: return
+        motionJitterSeed = motionJitterSeed * 1103515245 + 12345
+        val jitter = (((motionJitterSeed ushr 16) and 0x7fff) / 16383.5f) - 1f
+        listener(dev.inkweaver.app.sound.MotionSoundMap.resolve(ev, of.material, of.ground, of.setting, jitter))
+    }
+
+    /** Each further subject moves, going round where the others are now. */
+    private fun animateOthers(timeSec: Float, dt: Float, head: FloatArray?) {
+        for ((n, other) in others.withIndex()) {
+            val round = ArrayList<FloatArray>(others.size)
+            fun add(x: Float, z: Float, reach: Float) {
+                // Never so wide that two which were drawn close together start inside each other.
+                val d = kotlin.math.hypot(x - other.prepared.homeX, z - other.prepared.homeZ)
+                round += floatArrayOf(x, z, minOf(reach * 0.7f, d * 0.45f))
+            }
+            if (subjectTarget != null) add(life?.offsetX ?: 0f, life?.offsetZ ?: 0f, subjectRadius)
+            for ((m, o) in others.withIndex()) if (m != n) add(o.x, o.z, o.reach)
+            other.keepClearOf(round)
+            other.animate(timeSec, dt, head, standing, ::motionSound)
+        }
     }
 
     private fun animateSchools(timeSec: Float, schoolTouch: TouchEvent?) {
@@ -574,67 +619,10 @@ internal class MountedWorld(
         }
     }
 
-    private fun updatePartRig(dt: Float) {
-        val pr = partRig ?: return
-        if (rigPose.isEmpty()) return
-        val phaseOverride = debugWalkPhase
-        val restAlive = life?.keepsAliveAtRest == true
-        val targetWeight = when {
-            phaseOverride != null -> 1f
-            life != null && life.isActive -> 1f
-            restAlive -> 0.55f
-            else -> 0f
-        }
-        val step = if (phaseOverride != null) 1f else (dt / RIG_EASE_SEC).coerceIn(0f, 1f)
-        rigWeight = when {
-            rigWeight < targetWeight -> minOf(targetWeight, rigWeight + step)
-            rigWeight > targetWeight -> maxOf(targetWeight, rigWeight - step)
-            else -> rigWeight
-        }
-        if (rigWeight <= 1e-3f) {
-            if (rigWasActive) restoreRestRig()
-            return
-        }
-        val curLife = life
-        val phase = phaseOverride ?: curLife?.cyclePhase ?: 0f
-        val allowFlap = phaseOverride != null || curLife?.isAirborne == true
-        if (curLife != null) {
-            val bodyLift = if (curLife.motion.carry == dev.inkweaver.app.form.MotionCarry.GROUND) curLife.offsetY else 0f
-            pr.rig.poseAt(
-                phase,
-                active = true,
-                allowFlap = allowFlap,
-                blend = rigWeight,
-                motion = curLife.motion,
-                effSpring = curLife.effSpring,
-                duty = curLife.duty,
-                stride = curLife.effStride,
-                bodyLiftY = bodyLift,
-            )
-        } else {
-            pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = rigWeight)
-        }
-        val dq = pr.rig.boneDq
-        for (bind in pr.bindingsByBatchIndex.values) bind.deform(dq)
-        rigChanged = true
-        rigWasActive = true
-    }
-
-    private fun restoreRestRig() {
-        val pr = partRig ?: return
-        rigWeight = 0f
-        if (!rigWasActive) return
-        pr.rig.poseAt(0f, active = false)
-        for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
-        rigChanged = true
-        rigWasActive = false
-    }
-
     fun release() {
         letPetalsFall(false)
         petals = null
         lifeFx.release()
-        rigWasActive = false
         reflection = null
         currents.clear()
         lines.clear()
@@ -667,7 +655,5 @@ internal class MountedWorld(
         /** Height over which a flyer's shadow shrinks to its smallest, and that smallest scale (IW-30C). */
         private const val SHADOW_AIR_FADE = 2.4f
         private const val SHADOW_MIN_SCALE = 0.45f
-        /** Ease-in / ease-out duration for moving legs and wings when starting or stopping (IW-36). */
-        private const val RIG_EASE_SEC = 0.30f
     }
 }
