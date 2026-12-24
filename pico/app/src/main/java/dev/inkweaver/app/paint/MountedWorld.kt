@@ -11,9 +11,17 @@ import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
+import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.touch.TouchEvent
+import dev.inkweaver.app.touch.TouchKind
+import dev.inkweaver.app.touch.TouchNumbers
+import dev.inkweaver.app.touch.TouchReaction
+import dev.inkweaver.app.touch.TouchTarget
+import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.sin
 
 /**
@@ -51,9 +59,23 @@ internal class MountedWorld(
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
 
-    /** Where the sculpture is: pushed back while it dissolves, and a little up or down while it floats. */
+    /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
+    private val touchTargets: List<TouchTarget> = prepared.touchTargets
+    private var touchColliders: TouchColliders? = null
+    /** Bubbles that rise where the seabed is touched, reusing the pearl mesh. Null on land. */
+    private var touchBubbles: TouchBubbles? = null
+    private var lastSeabedTouch: TouchEvent? = null
+    /** The darted directions of the touched school, computed once per touch. */
+    private var cachedDart: Pair<TouchEvent, Array<FloatArray>>? = null
+    /** School target -> owning mover, and precomputed instance ID strings, built once at mount. */
+    private var targetMovers: Map<TouchTarget, MountedMover> = emptyMap()
+    private var moverIds: Map<MountedMover, Array<String>> = emptyMap()
+    private var lastAnimateSec: Float = Float.NaN
+
+    /** Where the sculpture is: pushed back while it dissolves, a little up or down while it floats, and turned on a touch. */
     private var behind = 0f
     private var lift = 0f
+    private var subjectTurn = 0f
     private var sculptureScale = Vector3(1f, 1f, FLAT)
 
     val root: Entity get() = group.rootEntity
@@ -86,10 +108,33 @@ internal class MountedWorld(
             mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
         }
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
-        prepared.sea?.let { seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, it.light, environment.resolveSampler(PaintTexture.GRAIN)!!, prepared.takeSeaNetTexture()) }
+        prepared.sea?.let { sea ->
+            seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, sea.light, environment.resolveSampler(PaintTexture.GRAIN)!!, prepared.takeSeaNetTexture())
+            sea.pearl?.let { TouchBubbles.enqueue(queue, group, drawOrderGroup, it, texture, sampler) { touchBubbles = it } }
+        }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
+        queue += UploadTask("touch_colliders") {
+            val ids = HashMap<MountedMover, Array<String>>(group.movers.size)
+            for (m in group.movers) ids[m] = Array(m.basePoses.size) { it.toString() }
+            moverIds = ids
+            val byTarget = HashMap<TouchTarget, MountedMover>()
+            for (t in touchTargets) {
+                if (t.kind == TouchKind.SCHOOL) {
+                    val found = group.movers.firstOrNull { m -> m.basePoses.any { it.x == t.anchorX && it.z == t.anchorZ } }
+                    if (found != null) byTarget[t] = found
+                }
+            }
+            targetMovers = byTarget
+            if (touchTargets.isNotEmpty()) touchColliders = TouchColliders.mount(group.rootEntity, touchTargets)
+        }
     }
+
+    /** The touch target of a tapped collider entity, or null if the tap missed this world's colliders. */
+    fun touchTargetOf(entity: Entity?): TouchTarget? = touchColliders?.targetOf(entity)
+
+    /** Debug only: the first target of a kind by its enum name, so the emulator can fire a touch without hand tracking. */
+    fun firstTouchTarget(kindName: String): TouchTarget? = touchTargets.firstOrNull { it.kind.name == kindName }
 
     private fun enqueueReflection(queue: ArrayDeque<UploadTask>, inkData: PreparedMeshData, colorData: PreparedMeshData) {
         var inkMesh: MeshResource? = null
@@ -127,10 +172,13 @@ internal class MountedWorld(
     /** [FLAT] is the drawing on its plane, 1 the full body. */
     fun swell(scaleZ: Float) = placeSculpture(Vector3(1f, 1f, scaleZ.coerceIn(FLAT, 1f)), behind = 0f)
 
+    /** The one place that sets where the subject is: its swell scale, its float lift, its handover push-back and its touch turn. */
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, lift, -behind), scale = scale)
+        // The sculpture is painted facing forward (rest yaw 0); a touch adds the creature's turn.
+        val yawDeg = subjectTurn * 180f / PI.toFloat()
+        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, lift, -behind), eulerDeg = EulerAngles(0f, yawDeg, 0f), scale = scale)
     }
 
     /** Ink at [p] = 0, all colours at 1. */
@@ -220,16 +268,106 @@ internal class MountedWorld(
         for (b in group.instancedBatches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.totalTriangles)
     }
 
-    fun animate(timeSec: Float) {
+    /** Enables colliders only while the world stands, and stops any active bubble burst/reaction cleanly when it leaves. */
+    fun setTouchActive(standsStill: Boolean) {
+        touchColliders?.setEnabled(standsStill)
+        if (!standsStill) {
+            touchBubbles?.stop()
+            lastSeabedTouch = null
+            cachedDart = null
+        }
+    }
+
+    /** [head] is the person's head in this world's local metres, or null when it is unknown. */
+    fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null) {
+        val dt = if (lastAnimateSec.isNaN()) 0f else (timeSec - lastAnimateSec).coerceIn(0f, 0.05f)
+        lastAnimateSec = timeSec
         seaLight?.animate(timeSec)
         for (c in currents.values) c.animate(timeSec)
-        if (floats) {
-            lift = FLOAT * sin(timeSec * FLOAT_PACE)
-            placeSculpture()
+
+        // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
+        // push-back all pass through placeSculpture, so there is one place that sets where the subject is.
+        val creatureTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE }
+        val target = if (creatureTouch != null && head != null) {
+            TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
+        } else 0f
+        // Frame-rate independent exponential smoothing toward the target turn (no snap on Return).
+        val alpha = if (dt <= 0f) 0f else 1f - exp(-TouchNumbers.CREATURE_TURN_RATE * dt)
+        subjectTurn += (target - subjectTurn) * alpha
+        if (kotlin.math.abs(subjectTurn) < 1e-4f) subjectTurn = 0f
+        if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
+        if (floats || subjectTurn != 0f || target != 0f) placeSculpture()
+
+        animateSchools(timeSec, touch?.takeIf { it.target.kind == TouchKind.SCHOOL })
+        animateTouchBubbles(timeSec, touch?.takeIf { it.target.kind == TouchKind.SEABED })
+    }
+
+    private fun animateSchools(timeSec: Float, schoolTouch: TouchEvent?) {
+        val touchedMover = schoolTouch?.let { targetMovers[it.target] }
+        for (mover in group.movers) {
+            val live = Array(mover.basePoses.size) { idx ->
+                MoverAnimator.computePose(mover.kind, mover.basePoses[idx], idx, timeSec, mover.turns?.get(idx) ?: 0f)
+            }
+            // A school target carried by the touched mover darts its own members and follows them with its collider.
+            if (mover === touchedMover) scatterAndFollow(schoolTouch!!, live, timeSec)
+            followEachSchool(mover, live)
+            val ids = moverIds[mover]
+            for (idx in live.indices) {
+                val p = live[idx]
+                val id = ids?.getOrNull(idx) ?: idx.toString()
+                mover.instanced.instances.update(id, p.copy(scale = p.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
+            }
         }
-        for (mover in group.movers) for ((idx, base) in mover.basePoses.withIndex()) {
-            val pose = MoverAnimator.computePose(mover.kind, base, idx, timeSec, mover.turns?.get(idx) ?: 0f)
-            mover.instanced.instances.update(idx.toString(), pose.copy(scale = pose.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
+    }
+
+    /** Darts the touched school's members outward by its reaction. Following happens for every school in [followEachSchool]. */
+    private fun scatterAndFollow(touch: TouchEvent, live: Array<InstancePose>, timeSec: Float) {
+        val members = touch.target.members
+        val dart = TouchReaction.schoolDart(timeSec - touch.atSec)
+        if (dart <= 0f) return
+        val dirs = dartDirsFor(touch)
+        for ((n, idx) in members.withIndex()) {
+            val d = dirs[n]; val reach = dart * TouchNumbers.SCHOOL_DART
+            live[idx] = live[idx].copy(x = live[idx].x + d[0] * reach, z = live[idx].z + d[1] * reach)
+        }
+    }
+
+    /** Each school target carried by [mover] follows the live centre of its own members. */
+    private fun followEachSchool(mover: MountedMover, live: Array<InstancePose>) {
+        for ((t, m) in targetMovers) if (m === mover) followTarget(t, t.members, live)
+    }
+
+    private fun followTarget(target: TouchTarget, members: IntArray, live: Array<InstancePose>) {
+        if (members.isEmpty()) return
+        var sx = 0f; var sy = 0f; var sz = 0f
+        for (i in members) { sx += live[i].x; sy += live[i].y; sz += live[i].z }
+        val n = members.size
+        touchColliders?.follow(target, sx / n, sy / n, sz / n)
+    }
+
+    /**
+     * The darted direction of each member, from the places the fish are at the moment of the touch (the school has swum
+     * around the subject since it was built). Computed once and kept while the burst lasts.
+     */
+    private fun dartDirsFor(touch: TouchEvent): Array<FloatArray> {
+        cachedDart?.let { if (it.first === touch) return it.second }
+        val mover = targetMovers[touch.target]
+        val members = touch.target.members
+        val dirs: Array<FloatArray> = if (mover == null) Array(members.size) { floatArrayOf(0f, 0f) } else {
+            // Live places at the touch: each fish's pose at touch.atSec, not its resting place.
+            val at = members.map { i -> MoverAnimator.computePose(mover.kind, mover.basePoses[i], i, touch.atSec, mover.turns?.get(i) ?: 0f) }
+            val cx = at.map { it.x }.average().toFloat(); val cz = at.map { it.z }.average().toFloat()
+            Array(members.size) { k -> TouchReaction.dartDirection(members[k], at[k].x, at[k].z, cx, cz) }
+        }
+        cachedDart = touch to dirs
+        return dirs
+    }
+
+    private fun animateTouchBubbles(timeSec: Float, seabedTouch: TouchEvent?) {
+        touchBubbles?.animate(timeSec)
+        if (seabedTouch != null && seabedTouch !== lastSeabedTouch) {
+            lastSeabedTouch = seabedTouch
+            touchBubbles?.start(seabedTouch.x, seabedTouch.z, timeSec)
         }
     }
 
@@ -239,6 +377,14 @@ internal class MountedWorld(
         reflection = null
         currents.clear()
         lines.clear()
+        touchColliders?.release()
+        touchColliders = null
+        touchBubbles = null
+        lastSeabedTouch = null
+        cachedDart = null
+        targetMovers = emptyMap()
+        moverIds = emptyMap()
+        lastAnimateSec = Float.NaN
         group.release()
         seaLight?.release()
         seaLight = null

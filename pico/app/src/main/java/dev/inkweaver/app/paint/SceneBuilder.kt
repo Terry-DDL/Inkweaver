@@ -14,12 +14,20 @@ import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.sound.SoundPlan
+import dev.inkweaver.app.touch.TouchTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** What only a world under water has. */
-class PreparedSea internal constructor(internal val light: PreparedSeaLight, /** The subject hangs in the water and does not rest on the seabed. */ val floats: Boolean)
+class PreparedSea internal constructor(
+    internal val light: PreparedSeaLight,
+    /** The subject hangs in the water and does not rest on the seabed. */
+    val floats: Boolean,
+    /** The pearl batch for the bubbles that rise where the seabed is touched (IW-16A). */
+    internal val pearl: PreparedBatchModels?,
+)
 
 /** Background-prepared world + sculpture assets ready for 1-mesh-per-task upload. */
 class PreparedKitScene(
@@ -42,6 +50,8 @@ class PreparedKitScene(
     val sea: PreparedSea?,
     /** The answer that this world shows, or null for the person's own drawing. */
     val design: FormDesign?,
+    /** The touchable things of this world, in pure data (IW-16A). */
+    val touchTargets: List<TouchTarget>,
     /** What is heard in this world, computed in the background alongside the geometry. */
     val soundPlan: SoundPlan,
     val totalTris: Int,
@@ -72,7 +82,7 @@ class PreparedKitScene(
         for ((idx, pf) in fields.withIndex()) pf.models.preupload("fld_$idx") { cancel.check() }
         for ((idx, mv) in movers.withIndex()) mv.models.preupload("mv_$idx") { cancel.check() }
         shadows?.preupload("shd") { cancel.check() }
-        // When PR #31 (feat/touch) is merged, also call sea?.pearl?.preupload("touch_bubbles") { cancel.check() } here.
+        sea?.pearl?.preupload("touch_bubbles") { cancel.check() }
         skinBitmap?.let { bmp ->
             cancel.check()
             val tex = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c")
@@ -121,6 +131,7 @@ class PreparedKitScene(
         skyBitmaps = null
         groundBitmaps?.recycle(); groundBitmaps = null
         nearGround.recycle()
+        sea?.pearl?.closeMeshes()
         sea?.light?.closeTextures()
         sea?.light?.net?.takeIf { !it.isRecycled }?.recycle()
     }
@@ -228,7 +239,10 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } else null
         val sea = if (world.palette.water != null) {
             cancel.check()
-            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world))
+            // One pearl batch, reused for the bubbles that rise where the seabed is touched (IW-16A).
+            val pearlBatch = PaintedWorld.item(WorldKind.BUBBLES, 0, WorldKit.COARSEST, palette = world.palette).maxByOrNull { it.triangles }
+            if (pearlBatch == null) Log.w("InkweaverWorld", "touch bubbles skipped: BUBBLES mesh missing")
+            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world), pearl = pearlBatch?.let { PaintedBatchRenderer.prepareModels(it, order = 0) })
         } else null
         val scene = PreparedKitScene(
             ground = world.ground,
@@ -248,6 +262,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
             sea = sea,
             design = source as? FormDesign,
+            touchTargets = TouchWorld.targetsOf(world, source as? FormDesign),
             soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,

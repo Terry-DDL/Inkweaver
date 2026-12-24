@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -20,10 +21,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.container.SpatialViewContent
+import com.pico.spatial.core.ecs.ViewCoordinateSpace
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
 import com.pico.spatial.ui.foundation.content.panelSize
+import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
@@ -62,6 +68,10 @@ fun HomeStage(
     val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
     val worldSound = remember { WorldSound(worldController.originOffset) }
+    // The head pose turns a touched creature toward the person (IW-16A).
+    val hmdTracking = remember { HMDTrackingProvider() }
+    // Kept so the tap gesture can turn a view-space hit into stage metres (IW-16A).
+    val viewContent = remember { mutableStateOf<SpatialViewContent?>(null) }
     val sceneCache = remember { PreparedSceneCache<PreparedKitScene>() }
     val paperProxy = remember { PaperProxyOverlay() }
     val scenes = remember { EntryScenes(worldController, AiDesigner.of(context), worldSound::onWorldCommitted) }
@@ -174,22 +184,46 @@ fun HomeStage(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> worldSound.setForeground(false)
-                Lifecycle.Event.ON_RESUME -> worldSound.setForeground(true)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    worldSound.setForeground(false)
+                    hmdTracking.stop()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    worldSound.setForeground(true)
+                    val res = hmdTracking.start()
+                    Log.i(TAG, "hmd_tracking start=$res support=${hmdTracking.supportState}")
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            hmdTracking.stop()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     DisposableEffect(Unit) {
-        onDispose { sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldSound.release(); worldController.release() }
+        // A reported touch plays its one sound at once; a reaction that lasts no time would otherwise be missed.
+        worldController.onTouch { worldSound.play(SoundEvent.CHIME) }
+        onDispose {
+            sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldSound.release(); worldController.release()
+        }
     }
 
     SpatialView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                // Touch (IW-16A): a tap on an invisible world collider is reported once to the controller, which decides
+                // whether the world stands. Drawing on the paper and the control bar keep their own input.
+                detectSpatialTapGesture(context, TargetEntity.any { it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
+                    val w = subjectLocalOf(viewContent.value, worldController, Vector3(tap.position.x, tap.position.y, tap.position.z))
+                    worldController.reportTouch(tap.targetEntity, w?.x, w?.y, w?.z, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
+                }
+            },
         initial = { content, _ ->
+            viewContent.value = content
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             paperEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
             enteredControlsEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
@@ -212,7 +246,7 @@ fun HomeStage(
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress)
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover)
-                worldController.animate(moverTimeSec, frame.painting)
+                worldController.animate(moverTimeSec, frame.painting, headInSubjectLocal(hmdTracking, worldController))
             }
             val showControls = isEntered && w >= 0.99f
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {
@@ -221,4 +255,20 @@ fun HomeStage(
             }
         },
     )
+}
+
+/**
+ * Turns a tap's view-space hit (`ViewCoordinateSpace.Local`: pixels, origin top-left-back, y down) into the standing
+ * subject's own metres, in two steps the SDK pages show: view -> the SpatialView's spatial space, then -> the subject.
+ */
+private fun subjectLocalOf(content: SpatialViewContent?, controller: WorldSceneController, hit: Vector3): Vector3? {
+    val stage = content?.convertPosition(hit, ViewCoordinateSpace.Local, content.localSpatialCoordinateSpace) ?: return null
+    return controller.stageToSubjectLocal(stage)
+}
+
+/** The person's head in the standing subject's own metres, or null when the HMD pose or world is not available yet. */
+private fun headInSubjectLocal(provider: HMDTrackingProvider, controller: WorldSceneController): FloatArray? {
+    val pose = provider.latestData?.hmdPose ?: return null
+    val local = controller.stageToSubjectLocal(pose.position) ?: return null
+    return floatArrayOf(local.x, local.y, local.z)
 }

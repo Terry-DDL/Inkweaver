@@ -70,6 +70,12 @@ class PaintedWorld private constructor(
      */
     fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel).paint()
 
+    /** Horizontal reach of the sculpture, for the touch target of the subject (IW-16A). */
+    internal val sculptureReach: Float get() = layout.sculptureReach
+
+    /** The standing items the touch layer may make into targets, in layout order (IW-16A). */
+    internal val worldItems: List<WorldItem> get() = layout.items
+
     /** Falling petals are particles and are not counted. */
     val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size } +
         fields.sumOf { it.triangles } + (shadows?.triangles ?: 0)

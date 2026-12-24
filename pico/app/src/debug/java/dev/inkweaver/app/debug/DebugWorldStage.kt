@@ -305,14 +305,24 @@ fun DebugWorldStage() {
                 "peak_bloom_tris=${controller.activePeakBloomTris} steady_draws=${controller.activeDrawCalls} " +
                 "peak_draws=${controller.activePeakDrawCalls} max_main_block_ms=$maxMs slowest=$slowest cold_start_ms=$totalMs",
         )
-        // Gently animate movers while viewed
+        // Gently animate movers while viewed. A debug `touch` extra fires one touch once the world stands (IW-16A).
         var lastNanos = 0L
+        var touchFired = false
         while (true) {
             val now = withFrameNanos { it }
             if (lastNanos != 0L) {
                 moverTime += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             }
             lastNanos = now
+            if (!touchFired && moverTime > 0.2f) {
+                DebugWorldActivity.touchKind?.let { kind ->
+                    val p = DebugWorldActivity.touchPos
+                    controller.reportTouchOfKind(kind, moverTime, p?.get(0), p?.get(1), p?.get(2))?.let {
+                        Log.i(TAG, "debug_touch $it pos=${p?.joinToString(",") ?: "target"} at=$moverTime")
+                        touchFired = true
+                    }
+                }
+            }
         }
     }
 
@@ -328,7 +338,10 @@ fun DebugWorldStage() {
         },
         update = { _, _ ->
             if (mounted) {
-                controller.animate(moverTime)
+                // No HMD here: stand the person at the home place in stage metres (0, 1.6, 0) and convert it the same way
+                // the real stage does, so a touched creature turns to face the camera (IW-16A).
+                val head = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))?.let { floatArrayOf(it.x, it.y, it.z) }
+                controller.animate(moverTime, head = head)
             }
         },
     )

@@ -12,6 +12,8 @@ import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.touch.TouchEvent
+import dev.inkweaver.app.touch.TouchState
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -37,6 +39,32 @@ class WorldSceneController {
     private val drops = InkDrops(rootEntity, drawOrderGroup, kitOriginOffset)
     private var standing: MountedWorld? = null
     private var next: MountedWorld? = null
+    /** One listener, told the moment a touch is reported, so a report-only touch still reaches IW-16B and the sound. */
+    private var touchListener: (TouchEvent) -> Unit = {}
+    private val touch = TouchState { touchListener(it) }
+
+    /** The collider-entity name prefix the stage's tap gesture targets (IW-16A). */
+    val touchColliderPrefix: String get() = TouchColliders.NAME
+
+    /** Sets the one listener for reported touches (IW-16A). IW-16B and the sound attach here. */
+    fun onTouch(listener: (TouchEvent) -> Unit) { touchListener = listener }
+
+    /**
+     * Converts a point in stage metres into the standing world's own metres (origin at the sculpture), for touch (IW-16A).
+     * The sculpture sits at the origin of the mounted world's root, which is offset from [rootEntity] by [kitOriginOffset];
+     * both the head and the touched place go through here, so they share one frame. Null when no world stands.
+     */
+    fun stageToSubjectLocal(point: Vector3): Vector3? = standing?.root?.convertPositionFrom(point, null)
+
+    /**
+     * Debug only: reports a touch on the standing world's first target of [kindName] (the enum name), at [x]/[y]/[z]
+     * when given or at the target's own place, so the emulator can show each reaction without hand tracking.
+     */
+    fun reportTouchOfKind(kindName: String, timeSec: Float, x: Float? = null, y: Float? = null, z: Float? = null): String? {
+        if (!worldStands()) return null
+        val target = standing?.firstTouchTarget(kindName) ?: return null
+        return touch.report(target, x ?: target.x, y ?: target.y, z ?: target.z, timeSec)?.target?.kind?.name
+    }
 
     val isSharedReady: Boolean get() = environment.isReady
     val waterRingOverlayTris: Int get() = environment.waterRingOverlayTris
@@ -208,13 +236,39 @@ class WorldSceneController {
         return tris to calls
     }
 
-    /** Everything that moves by itself while the world stands. [painting] shows the sign that something is being painted. */
-    fun animate(timeSec: Float, painting: Boolean = false) {
+    /**
+     * Everything that moves by itself while the world stands. [painting] shows the sign that something is being painted.
+     * [head] gives the person's head in world-local metres, for the creature's turn.
+     */
+    fun animate(timeSec: Float, painting: Boolean = false, head: FloatArray? = null) {
         environment.nearGround.advance(timeSec)
         if (lastWorldOpacity <= 0.01f) return
         drops.advance(timeSec, painting)
-        standing?.animate(timeSec)
+        val standsStill = worldStands()
+        touch.setStanding(standsStill)
+        standing?.setTouchActive(standsStill)
+        if (standsStill) touch.settle(timeSec)
+        standing?.animate(timeSec, touch.active.takeIf { standsStill }, head)
         if (lastHandover > 0f) next?.animate(timeSec)
+    }
+
+    /** True only while one world stands whole and still: full bloom and opacity, no handover and no next world. */
+    private fun worldStands(): Boolean =
+        standing != null && next == null && lastHandover == 0f && lastBloomProgress >= 0.995f && lastWorldOpacity >= 0.995f
+
+    /**
+     * Reports a tap on [entity] at ([wx], [wy], [wz]) in this world's local metres (IW-16A). If the hit position could not
+     * be converted (null), skips a seabed touch (whose bubbles depend on the exact place) and falls back to the target
+     * centre for other targets. Taken only while the world stands and no reaction still runs.
+     */
+    fun reportTouch(entity: Entity?, wx: Float?, wy: Float?, wz: Float?, timeSec: Float): String? {
+        if (!worldStands()) return null
+        val target = standing?.touchTargetOf(entity) ?: return null
+        if (wx == null || wy == null || wz == null) {
+            if (target.kind == dev.inkweaver.app.touch.TouchKind.SEABED) return null
+            return touch.report(target, target.x, target.y, target.z, timeSec)?.target?.kind?.name
+        }
+        return touch.report(target, wx, wy, wz, timeSec)?.target?.kind?.name
     }
 
     fun setOrbitView(orbitDeg: Float, lookAway: Boolean) {
