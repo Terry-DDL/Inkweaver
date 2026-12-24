@@ -114,7 +114,10 @@ object DetailBuilder {
                 }
             }
             is Curl -> curl(out, d, q)
-            is Fan -> d.tips.forEachIndexed { i, tip -> blade(out, d.root, tip, d.width, i % 2 == 1, q.bladeSteps) }
+            is Fan -> {
+                val radial = isRadialFan(d.root, d.tips)
+                d.tips.forEachIndexed { i, tip -> blade(out, d.root, tip, d.width, i % 2 == 1, q.bladeSteps, radial) }
+            }
         }
     }
 
@@ -253,15 +256,39 @@ object DetailBuilder {
         Curve.tube(out, path, q.tubeSides) { u -> d.radius * 0.24f * (0.35f + 0.9f * sin(min(1f, u + 0.12f) * 2.7f)) }
     }
 
-    /** Bowed leaf from root to tip. It has a real front and back, so it also shows with back faces culled. */
-    private fun blade(out: MeshBuffer, root: P3, tip: P3, width: Float, odd: Boolean, steps: Int) {
+    /** True when tips encircle the root across all four horizontal quadrants (dome, canopy, flower crown). */
+    private fun isRadialFan(root: P3, tips: List<P3>): Boolean {
+        if (tips.size < 4) return false
+        var qPP = false; var qPN = false; var qNP = false; var qNN = false
+        for (t in tips) {
+            val dx = t.x - root.x; val dz = t.z - root.z
+            if (dx > 0.05f && dz > 0.05f) qPP = true
+            if (dx > 0.05f && dz < -0.05f) qPN = true
+            if (dx < -0.05f && dz > 0.05f) qNP = true
+            if (dx < -0.05f && dz < -0.05f) qNN = true
+        }
+        return qPP && qPN && qNP && qNN
+    }
+
+    /** Bowed leaf from root to tip. Radial fans orient width tangentially so canopies open flat and full. */
+    private fun blade(out: MeshBuffer, root: P3, tip: P3, width: Float, odd: Boolean, steps: Int, radial: Boolean = false) {
         val d = P3(tip.x - root.x, tip.y - root.y, tip.z - root.z)
         val length = sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
         if (length < 0.01f) return
-        val up = if (abs(d.y) / length > 0.93f) X else Y
-        val along = (up.x * d.x + up.y * d.y + up.z * d.z) / (length * length)
-        val bow = unit(P3(up.x - d.x * along, up.y - d.y * along, up.z - d.z * along))
-        val face = unit(cross(d, bow))
+        val bow: P3
+        val face: P3
+        if (radial) {
+            // Tangential width around Y so adjacent blades fan outward into an open dome/ring rather than vertical slats.
+            val tangent = cross(Y, d)
+            val tLen = sqrt(tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z)
+            bow = if (tLen > 1e-4f) unit(tangent) else X
+            face = unit(cross(d, bow))
+        } else {
+            val up = if (abs(d.y) / length > 0.93f) X else Y
+            val along = (up.x * d.x + up.y * d.y + up.z * d.z) / (length * length)
+            bow = unit(P3(up.x - d.x * along, up.y - d.y * along, up.z - d.z * along))
+            face = unit(cross(d, bow))
+        }
         val lift = if (odd) 1f else -1f
         val first = out.vertexCount
         for (k in 0 until steps) {

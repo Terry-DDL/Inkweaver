@@ -81,6 +81,77 @@ fun HomeStage(
 
     val paperBrushes = rememberInkPaperBrushes()
 
+    // Track longest frame while entered and report real timings for automated whole-way tests (IW-41).
+    LaunchedEffect(isEntered) {
+        if (!isEntered) return@LaunchedEffect
+        var prevN = 0L
+        var maxFrameMs = 0L
+        var peakPlayers = 0
+        var lastLogSec = 0L
+        while (isEntered) {
+            val n = withFrameNanos { it }
+            if (prevN != 0L) {
+                val fms = (n - prevN) / 1_000_000L
+                if (fms in 1..2000) maxFrameMs = maxOf(maxFrameMs, fms)
+            }
+            prevN = n
+            peakPlayers = maxOf(peakPlayers, worldSound.activePlayerCount)
+            val nowSec = n / 1_000_000_000L
+            if (nowSec - lastLogSec >= 2L) {
+                lastLogSec = nowSec
+                Log.i(TAG, "ww_stats max_frame_ms=$maxFrameMs peak_players=$peakPlayers open_ctrl=${worldSound.openControllerCount} moving=${worldController.creatureMoves}")
+            }
+        }
+        Log.i(TAG, "ww_round_end max_frame_ms=$maxFrameMs peak_players=$peakPlayers open_ctrl=${worldSound.openControllerCount}")
+    }
+
+    LaunchedEffect(Unit) {
+        WholeWayHook.commands.collect { cmd ->
+            when {
+                cmd.startsWith("enter") -> {
+                    val idx = cmd.substringAfter(":", "0").toIntOrNull() ?: 0
+                    val shift = (idx % 20) * 0.006f
+                    inkState.reset()
+                    inkState.beginStroke(PaperPoint(-0.18f + shift, 0.04f))
+                    inkState.appendStrokePoint(PaperPoint(0.0f + shift, 0.14f))
+                    inkState.appendStrokePoint(PaperPoint(0.18f, 0.04f))
+                    inkState.appendStrokePoint(PaperPoint(0.0f, -0.08f))
+                    inkState.appendStrokePoint(PaperPoint(-0.18f + shift, 0.04f))
+                    inkState.endStroke()
+                    inkState.beginStroke(PaperPoint(-0.10f, -0.06f))
+                    inkState.appendStrokePoint(PaperPoint(-0.12f - shift * 0.5f, -0.22f))
+                    inkState.endStroke()
+                    inkState.beginStroke(PaperPoint(0.10f, -0.06f))
+                    inkState.appendStrokePoint(PaperPoint(0.12f + shift * 0.5f, -0.22f))
+                    inkState.endStroke()
+                    if (!isEntered && sharedReady) {
+                        val captured = inkState.captureEntrySnapshot()
+                        entrySnapshot = captured; isEntered = true
+                        Log.i(TAG, "ww_enter idx=$idx rev=${captured.sourceRevision} strokes=${captured.strokes.size}")
+                    }
+                }
+                cmd == "touch" -> {
+                    val hit = worldController.reportTouchOfKind("CREATURE", moverTimeSec)
+                        ?: worldController.reportTouchOfKind("SUBJECT", moverTimeSec)
+                    Log.i(TAG, "ww_touch kind=${hit ?: "none"} players=${worldSound.activePlayerCount} t=${"%.2f".format(moverTimeSec)}")
+                }
+                cmd == "near" -> {
+                    WholeWayHook.headOverride = floatArrayOf(0f, 1.6f, 2.1f)
+                    Log.i(TAG, "ww_near players=${worldSound.activePlayerCount}")
+                }
+                cmd == "far" -> {
+                    WholeWayHook.headOverride = null
+                    Log.i(TAG, "ww_far")
+                }
+                cmd == "return" -> {
+                    WholeWayHook.headOverride = null
+                    isEntered = false
+                    Log.i(TAG, "ww_return players=${worldSound.activePlayerCount} open_ctrl=${worldSound.openControllerCount}")
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         val queue = worldController.buildSharedUploadQueue(worldController.prepareSharedAssets(context))
         var maxMs = 0L; var slowest = "none"
@@ -253,7 +324,7 @@ fun HomeStage(
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress)
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover)
-                worldController.animate(moverTimeSec, frame.painting, headInSubjectLocal(hmdTracking, worldController))
+                worldController.animate(moverTimeSec, frame.painting, WholeWayHook.headOverride ?: headInSubjectLocal(hmdTracking, worldController))
             }
             val showControls = isEntered && w >= 0.99f
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {

@@ -139,6 +139,21 @@ class OneMotorTest {
     }
 
     @Test
+    fun narrowMirroredLegPairsAreSpacedByBodyWidth() {
+        val json = """{
+            "name":"Narrow Pair Shape","kind":"object","legs":2,
+            "parts":[
+                {"k":"ball","b":0.15,"c":[0,0.9,0],"s":[0.55,0.4,0.52]},
+                {"k":"limb","b":0.06,"move":"step","m":1,"p":[[0,0.55,0.12,0.08],[0,0.05,0.12,0.07]]}
+            ],
+            "life":{"motion":{"carry":"ground"},"touch":[[{"do":"come","far":2},{"do":"home"}]]}
+        }"""
+        val design = (DesignParser.parse(json) as DesignResult.Success).design
+        val leg = design.parts.filterIsInstance<dev.inkweaver.app.form.Limb>().single()
+        assertTrue("Mirrored leg pair should be spaced outward (got z=${leg.nodes[2]})", abs(leg.nodes[2]) >= 0.28f)
+    }
+
+    @Test
     fun stanceFootStaysPinnedOnGroundWhenBodyRises() {
         val json = javaClass.classLoader!!.getResourceAsStream("motion/ostrich.json")!!.bufferedReader().readText()
         val design = (DesignParser.parse(json) as DesignResult.Success).design

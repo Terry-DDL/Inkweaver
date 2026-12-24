@@ -36,20 +36,55 @@ object LegGuard {
                 val limb = out[idx] as Limb
                 out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move)
             }
-            return out
+            return spaceNarrowLegPairs(out)
         }
 
         // No explicit leg count: keep drawn number unless mirrored pairs stand doubled at the same x place.
-        if (total <= 4) return parts
-        while (total > 4 && mirrored.size >= 2) {
-            val (bestA, bestB) = closestPair(out, mirrored)
-            val dx = abs((out[bestA] as Limb).nodes[0] - (out[bestB] as Limb).nodes[0])
-            if (dx > DOUBLE_PAIR_DX) break
-            out[bestA] = withSide(out[bestA] as Limb, +1f)
-            out[bestB] = withSide(out[bestB] as Limb, -1f)
-            mirrored.remove(bestA)
-            mirrored.remove(bestB)
-            total -= 2
+        if (total > 4) {
+            while (total > 4 && mirrored.size >= 2) {
+                val (bestA, bestB) = closestPair(out, mirrored)
+                val dx = abs((out[bestA] as Limb).nodes[0] - (out[bestB] as Limb).nodes[0])
+                if (dx > DOUBLE_PAIR_DX) break
+                out[bestA] = withSide(out[bestA] as Limb, +1f)
+                out[bestB] = withSide(out[bestB] as Limb, -1f)
+                mirrored.remove(bestA)
+                mirrored.remove(bestB)
+                total -= 2
+            }
+        }
+        return spaceNarrowLegPairs(out)
+    }
+
+    /** Spaces any mirrored leg pair whose hip z sits too close to the centre plane using the body's half-width. */
+    private fun spaceNarrowLegPairs(parts: List<Part>): List<Part> {
+        var maxHalfZ = 0f
+        for (p in parts) {
+            when (p) {
+                is Ball -> if (!p.cut) maxHalfZ = maxOf(maxHalfZ, p.radii.z + abs(p.center.z))
+                is Box -> maxHalfZ = maxOf(maxHalfZ, p.half.z + abs(p.center.z))
+                is Limb -> if (!isLeg(p) && p.move != PartMove.STEP) {
+                    var i = 2
+                    while (i + 1 < p.nodes.size) { maxHalfZ = maxOf(maxHalfZ, abs(p.nodes[i]) + p.nodes[i + 1]); i += 4 }
+                }
+            }
+        }
+        if (maxHalfZ < 0.42f) return parts
+        val minHipZ = (maxHalfZ * 0.60f).coerceIn(0.28f, 0.72f)
+        val out = parts.toMutableList()
+        for (i in out.indices) {
+            val l = out[i] as? Limb ?: continue
+            if (!l.mirror || (l.move != PartMove.STEP && !isLeg(l))) continue
+            val hipZ = abs(l.nodes[2])
+            if (hipZ >= maxHalfZ * 0.38f || hipZ >= minHipZ) continue
+            val shift = minHipZ - hipZ
+            val copy = l.nodes.copyOf()
+            var k = 2
+            while (k < copy.size) {
+                val s = if (copy[k] < 0f) -1f else 1f
+                copy[k] = (abs(copy[k]) + shift) * s
+                k += 4
+            }
+            out[i] = Limb(copy, l.blend, mirror = true, move = l.move)
         }
         return out
     }
