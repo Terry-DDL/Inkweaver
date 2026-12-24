@@ -114,7 +114,14 @@ object SkyCelestial {
         )
     }
 
-    private fun rgb(hex: Int) = floatArrayOf(((hex shr 16) and 0xFF) / 255f, ((hex shr 8) and 0xFF) / 255f, (hex and 0xFF) / 255f)
+    private fun srgbToLinear(c: Float): Float =
+        if (c <= 0.04045f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+
+    private fun rgb(hex: Int) = floatArrayOf(
+        srgbToLinear(((hex shr 16) and 0xFF) / 255f),
+        srgbToLinear(((hex shr 8) and 0xFF) / 255f),
+        srgbToLinear((hex and 0xFF) / 255f),
+    )
 
     private fun inkTopColor(mood: Mood): Int = when (mood) {
         Mood.DAWN -> 0x4A453F; Mood.NOON -> 0x3F4349; Mood.DUSK -> 0x3A3430
