@@ -39,6 +39,8 @@ object Settings {
             if (lift == 0f) design.details else design.details.map { it.lifted(lift) },
             world,
             design.nature,
+            design.life,
+            design.declaredLegs,
         )
     }
 
@@ -145,7 +147,7 @@ object Settings {
     private fun P3.up(d: Float) = P3(x, y + d, z)
 
     private fun Part.lifted(d: Float): Part = when (this) {
-        is Limb -> Limb(FloatArray(nodes.size) { if (it % 4 == 1) nodes[it] + d else nodes[it] }, blend, mirror)
+        is Limb -> Limb(FloatArray(nodes.size) { if (it % 4 == 1) nodes[it] + d else nodes[it] }, blend, mirror, move)
         is Ball -> Ball(center.up(d), radii, cut, blend, mirror)
         is Box -> Box(center.up(d), half, round, yaw, blend, mirror)
     }
@@ -154,7 +156,7 @@ object Settings {
         is Eye -> Eye(center.up(d), radius, look, color, mirror)
         is Spike -> Spike(base.up(d), tip.up(d), radius, color, mirror)
         is Line -> Line(points.map { it.up(d) }, radius, color, mirror)
-        is Fan -> Fan(root.up(d), tips.map { it.up(d) }, width, color, mirror)
+        is Fan -> Fan(root.up(d), tips.map { it.up(d) }, width, color, mirror, move)
         is Curl -> Curl(center.up(d), radius, yaw, roll, color, mirror)
         is Orb -> Orb(center.up(d), radius, color, mirror)
     }

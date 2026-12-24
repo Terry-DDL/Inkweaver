@@ -15,6 +15,8 @@ class FormDesign(
     val nature: Nature = Nature.STILL,
     /** AI-invented step-list behaviour (IW-33), or null to fall back to [LifeDefaults.forKind]. */
     val life: LifePlan? = null,
+    /** Optional declared leg count from the design (`0..40`, IW-39). */
+    val declaredLegs: Int? = null,
 ) {
     fun effectiveLife(): LifePlan = life ?: LifeDefaults.forKind(kind, nature)
 }

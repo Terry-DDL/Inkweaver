@@ -79,12 +79,12 @@ internal class MountedWorld(
 
     /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
     private val subjectTarget: TouchTarget? = touchTargets.firstOrNull { it.kind == TouchKind.CREATURE || it.kind == TouchKind.SUBJECT }
-    /** True when the mounted subject moves across the world under its nature (so voice owns its touch call). */
-    val creatureMoves: Boolean = prepared.design?.nature?.moves == true
-    /** Drives both moving creatures (walk/hop/fly/swim) and still subjects (sway/nod/glow/mist/petals/rings, IW-34). */
+    /** Drives both moving and still subjects, plus the person's own drawing before AI answers (IW-34/IW-39). */
     private val life: CreatureLife? = prepared.design?.let {
         CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f)
-    }
+    } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
+    /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
+    val creatureMoves: Boolean = life?.canMove == true
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
     private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
     /** Procedural leg/wing/tail rig bound to dynamic sculpture batches (IW-35). Active only while moving. */
@@ -249,9 +249,11 @@ internal class MountedWorld(
         val oy = if (creatureMoves) life?.offsetY ?: 0f else 0f
         val oz = if (creatureMoves) life?.offsetZ ?: 0f else 0f
         val pitch = life?.pitchDeg ?: 0f
-        val roll = life?.rollDeg ?: 0f
+        val roll = (life?.rollDeg ?: 0f) + (life?.rollSpinDeg ?: 0f)
         val sm = life?.scaleMul ?: 1f
-        val sc = if (sm == 1f) scale else Vector3(scale.x * sm, scale.y * sm, scale.z * sm)
+        val sq = (life?.squashY ?: 1f).coerceIn(0.6f, 1.45f)
+        val xz = sm / kotlin.math.sqrt(sq)
+        val sc = if (sm == 1f && sq == 1f) scale else Vector3(scale.x * xz, scale.y * sm * sq, scale.z * xz)
         PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(ox, lift + oy, oz - behind), eulerDeg = EulerAngles(pitch, yawDeg, roll), scale = sc)
     }
 
@@ -489,11 +491,11 @@ internal class MountedWorld(
         val pr = partRig ?: return
         if (boundRigMeshes.isEmpty()) return
         val phaseOverride = debugWalkPhase
-        val swimmingIdle = life?.isSwimmer == true
+        val restAlive = life?.keepsAliveAtRest == true
         val targetWeight = when {
             phaseOverride != null -> 1f
-            life != null && life.isMoving -> 1f
-            swimmingIdle -> 0.55f
+            life != null && life.isActive -> 1f
+            restAlive -> 0.55f
             else -> 0f
         }
         val step = if (phaseOverride != null) 1f else (dt / RIG_EASE_SEC).coerceIn(0f, 1f)
@@ -506,9 +508,23 @@ internal class MountedWorld(
             if (rigWasActive) restoreRestRig()
             return
         }
-        val phase = phaseOverride ?: life!!.stridePhase
-        val allowFlap = phaseOverride != null || life?.isAirborne == true
-        pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = rigWeight)
+        val curLife = life
+        val phase = phaseOverride ?: curLife?.cyclePhase ?: 0f
+        val allowFlap = phaseOverride != null || curLife?.isAirborne == true
+        if (curLife != null) {
+            pr.rig.poseAt(
+                phase,
+                active = true,
+                allowFlap = allowFlap,
+                blend = rigWeight,
+                motion = curLife.motion,
+                effSpring = curLife.effSpring,
+                duty = curLife.duty,
+                stride = curLife.effStride,
+            )
+        } else {
+            pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = rigWeight)
+        }
         val dq = pr.rig.boneDq
         for ((bind, inkMesh, colMesh) in boundRigMeshes) {
             bind.deform(dq)

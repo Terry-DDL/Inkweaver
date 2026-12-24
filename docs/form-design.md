@@ -114,6 +114,17 @@ points, so a very tall one moves less. Kinds that do not belong are swapped or l
 On `land`, on `water` and in the `air`, `seaweed` becomes `fern`, `reef_arch` and `tube_sponge` become `rock`, `striped_fish` and
 `koi` follow `small_fish`, and `giant_clam` is left out.
 
+Optional top-level `legs` (`0..40`) declares the intended leg count; `LegGuard` caps mirrored legs to it without any animal-word list (or splits doubled pairs when omitted).
+
+Optional `life.motion` drives one parametric motor for every `kind` (`creature`, `object`, `landscape`, `abstract`):
+- `carry`: `ground`, `float`, or `roll`
+- `wave` (`0..1`), `wave_axis` (`side`|`up`), `wave_len` (`0.25..4.0`)
+- `spring` (`0..1`), `stride` (`0.05..2.5`), `tempo` (`0.2..3.0`), `lift` (`0..1.5`)
+- `order`: `alternate`, `ripple`, `together`, or `pairs`
+- `lean` (`0..1`), `squash` (`0..1`), `heading` (`-180..180` degrees)
+
+Unreadable `abstract` drawings default to an ink spirit that hovers (`float`), breathes, comes closer, shies back, calls, and ripples ink.
+
 Under water, plants, corals and rocks grow in nine clumps around the ring with open water between them, and low
 ones also between the subject and the ring. Small fish swim in schools of four or more with one heading.
 

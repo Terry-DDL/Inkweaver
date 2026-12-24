@@ -222,7 +222,15 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         )
         val preparedBatches = ArrayList<PreparedBatchModels>(world.batches.size)
         val rigSource = source as? FormDesign
-        val rigCandidate = if (rigSource != null && (rigSource.nature.moves || rigSource.kind == dev.inkweaver.app.form.DesignKind.CREATURE)) {
+        val rigCandidate = if (rigSource != null && (
+                rigSource.effectiveLife().moves ||
+                    rigSource.effectiveLife().motion != null ||
+                    rigSource.parts.any { it is dev.inkweaver.app.form.Limb && it.move != null } ||
+                    rigSource.details.any { it is dev.inkweaver.app.form.Fan && it.move != null } ||
+                    rigSource.nature.moves ||
+                    rigSource.kind == dev.inkweaver.app.form.DesignKind.CREATURE
+                )
+        ) {
             val sculpMinY = world.batches
                 .filter { it.layer == PaintLayer.SCULPTURE }
                 .minOfOrNull { b ->
@@ -230,7 +238,9 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                     while (i < b.positions.size) { if (b.positions[i] < m) m = b.positions[i]; i += 3 }
                     m
                 } ?: 0f
-            PartRig.create(rigSource, groundY = sculpMinY)
+            val eyeList = rigSource.details.filterIsInstance<dev.inkweaver.app.form.Eye>()
+            val fx = if (eyeList.isEmpty()) 1f else if (eyeList.map { it.center.x }.average() < 0) -1f else 1f
+            PartRig.create(rigSource, groundY = sculpMinY, frontX = fx)
         } else null
         val rigBindings = HashMap<Int, PartRig.SkinBinding>()
         for ((b, order) in plan.opaque) {

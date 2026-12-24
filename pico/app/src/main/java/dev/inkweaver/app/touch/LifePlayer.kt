@@ -1,8 +1,11 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.form.LegOrder
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.MotionCarry
+import dev.inkweaver.app.form.MotionParams
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -12,20 +15,24 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Pure-Kotlin player for any AI-authored [LifePlan] step list (IW-33).
+ * Pure-Kotlin single-motor player for any AI-authored [LifePlan] and [MotionParams] (IW-33/IW-39).
  *
- * Enforces every safety rule regardless of what the AI wrote:
+ * One continuous parametric law produces walking, bounding, hopping, rolling, crawling, and floating from the numbers
+ * in [motion] plus instantaneous speed. Enforces every safety invariant regardless of what the AI wrote:
  * - Surface distance to head >= 0.8 m (and centre >= 3.0 m when `size > 0.7f`).
  * - Never frontal and fast (via [CreaturePath.stepInto]).
  * - Every answer finishes within 12.0 s and ends safely at home `(0, 0)`.
- * - Instant, clean [reset] for Return, Reset, and AI handover.
+ * - First visible movement starts promptly on touch (<= 0.15 s), and a second touch queues cleanly for the next step.
  */
 class LifePlayer(
     private val plan: LifePlan,
     private val radius: Float,
     private val obstacles: List<Obstacle>,
     private val initialHeading: Float = 0f,
+    motion: MotionParams = plan.effectiveMotion(),
 ) {
+    val motion: MotionParams = motion.clamped()
+
     /** Current position, heading, body pose offsets, and one-shot cues (updated in-place each [advance]). */
     var posX = 0f; private set
     var posZ = 0f; private set
@@ -33,27 +40,42 @@ class LifePlayer(
     var heading = initialHeading; private set
     var pitchRad = 0f; private set
     var rollRad = 0f; private set
+    var rollSpinRad = 0f; private set
     var scaleMul = 1f; private set
+    var squashY = 1f; private set
+    var speedNow = 0f; private set
+    var turnRateNow = 0f; private set
+    var cyclePhase = 0f; private set
+    var effSpring = this.motion.spring; private set
+    var effTempo = this.motion.tempo; private set
+    var duty = computeDuty(this.motion.spring); private set
+    var effStride = this.motion.stride; private set
     var callNow = false; private set
     var worldFx: LifeAction? = null; private set
 
+    private val headingOffsetRad = this.motion.headingDeg * (PI.toFloat() / 180f)
     private var activeSteps: List<LifeStep> = emptyList()
     private var stepIdx = -1
     private var stepSec = 0f
     private var answerSec = 0f
     private var returningHome = false
+    private var queuedTouch = false
+    private var queuedHeadX = 7f
+    private var queuedHeadZ = 0f
     private var touchCursor = 0
     private var lastTouchEvent: Any? = null
     private var idleWait = 4.0f
+    private var clockSec = 0f
     private var targetX = 0f
     private var targetZ = 0f
     private var circleStartAng = 0f
     private var targetPitch = 0f
     private var targetRoll = 0f
     private var targetScale = 1f
+    private var targetSquashY = 1f
     private var targetY = 0f
     private var baseCrouchY = 0f
-    private var stepPhase = 0f
+    private var prevHeading = initialHeading
     private val clampOut = FloatArray(2)
     private val nextOut = FloatArray(2)
 
@@ -68,6 +90,9 @@ class LifePlayer(
     /** True while at home with no active step list. */
     val atHome: Boolean get() = activeSteps.isEmpty() && !returningHome && hypot(posX, posZ) < CreatureNumbers.REACH_EPS
 
+    /** True when the body is visibly away from the ground via floating or spring arc. */
+    val isAirborne: Boolean get() = motion.carry == MotionCarry.FLOAT || offsetY > 0.12f
+
     /** Forwards each distinct touch event once, cycling through `plan.touch` answers in turn. */
     fun forwardTouch(event: Any?, headX: Float, headZ: Float) {
         if (event == null || event === lastTouchEvent) return
@@ -75,12 +100,22 @@ class LifePlayer(
         triggerTouch(headX, headZ)
     }
 
-    /** Starts the next `plan.touch` answer list when settled (never interrupts mid-reaction with a jump). */
+    /**
+     * Starts the next `plan.touch` answer list at once when settled/returning, or queues it to begin the instant the
+     * current step finishes (IW-39: never drops a second touch while away).
+     */
     fun triggerTouch(headX: Float, headZ: Float) {
-        if (activeSteps.isNotEmpty() || returningHome) return
         if (plan.touch.isEmpty()) return
+        if (activeSteps.isNotEmpty()) {
+            queuedTouch = true
+            queuedHeadX = headX
+            queuedHeadZ = headZ
+            return
+        }
         val list = plan.touch[touchCursor % plan.touch.size]
         touchCursor++
+        returningHome = false
+        queuedTouch = false
         startList(list, headX, headZ)
     }
 
@@ -94,12 +129,16 @@ class LifePlayer(
     fun reset() {
         posX = 0f; posZ = 0f; offsetY = 0f
         heading = initialHeading
-        pitchRad = 0f; rollRad = 0f; scaleMul = 1f
+        prevHeading = initialHeading
+        pitchRad = 0f; rollRad = 0f; rollSpinRad = 0f; scaleMul = 1f; squashY = 1f
+        speedNow = 0f; turnRateNow = 0f; cyclePhase = 0f
+        effSpring = motion.spring; effTempo = motion.tempo; duty = computeDuty(motion.spring); effStride = motion.stride
         callNow = false; worldFx = null
         activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f; returningHome = false
+        queuedTouch = false
         lastTouchEvent = null
-        targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetY = 0f; baseCrouchY = 0f
-        stepPhase = 0f
+        targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = 0f; baseCrouchY = 0f
+        clockSec = 0f
     }
 
     /** Advances by [dtRaw] seconds with person's head at ([headX], [headZ]). Zero per-frame allocations. */
@@ -108,6 +147,7 @@ class LifePlayer(
         callNow = false
         worldFx = null
         if (dt <= 0f) return
+        clockSec += dt
 
         // Safety cap: every answer ends within MAX_ANSWER_SEC and heads home cleanly.
         if (activeSteps.isNotEmpty()) {
@@ -131,14 +171,14 @@ class LifePlayer(
         var goalX = posX
         var goalZ = posZ
         var speedCap = CreatureNumbers.SPEED * sizeSpeedScale
-        var faceTarget = heading
+        var travelFaceTarget = heading + headingOffsetRad
         var movingAllowed = false
 
-        targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetY = baseCrouchY
+        targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = baseCrouchY
 
         if (returningHome) {
             goalX = 0f; goalZ = 0f; movingAllowed = true
-            faceTarget = if (hypot(posX, posZ) > 1e-3f) atan2(-posZ, -posX) else initialHeading
+            travelFaceTarget = if (hypot(posX, posZ) > 1e-3f) atan2(-posZ, -posX) else initialHeading
             if (hypot(posX, posZ) <= CreatureNumbers.REACH_EPS) {
                 posX = 0f; posZ = 0f; returningHome = false; baseCrouchY = 0f
             }
@@ -152,40 +192,51 @@ class LifePlayer(
             speedCap = CreatureNumbers.SPEED * s.speed.coerceIn(0.2f, 2.5f) * sizeSpeedScale
 
             when (s.action) {
-                LifeAction.LOOK -> faceTarget = toward
-                LifeAction.TURN_AWAY -> faceTarget = atan2(-(headZ - posZ), -(headX - posX))
+                LifeAction.LOOK -> travelFaceTarget = toward
+                LifeAction.TURN_AWAY -> travelFaceTarget = atan2(-(headZ - posZ), -(headX - posX))
                 LifeAction.COME, LifeAction.PASS_BY, LifeAction.LEAVE, LifeAction.HIDE, LifeAction.HOME -> {
                     goalX = targetX; goalZ = targetZ; movingAllowed = true
-                    faceTarget = if (hypot(goalX - posX, goalZ - posZ) > 1e-3f) atan2(goalZ - posZ, goalX - posX) else toward
+                    travelFaceTarget = if (hypot(goalX - posX, goalZ - posZ) > 1e-3f) atan2(goalZ - posZ, goalX - posX) else toward
                 }
                 LifeAction.CIRCLE -> {
                     val r = s.far.coerceIn(1.2f, 3.0f)
                     val a = circleStartAng + prog * (2f * PI.toFloat())
                     goalX = cos(a) * r; goalZ = sin(a) * r; movingAllowed = true
-                    faceTarget = atan2(goalZ - posZ, goalX - posX)
+                    travelFaceTarget = atan2(goalZ - posZ, goalX - posX)
                 }
-                LifeAction.CROUCH -> { targetY = -0.18f * amt; targetPitch = 0.08f * amt; baseCrouchY = targetY; faceTarget = toward }
-                LifeAction.STRETCH -> { targetY = 0.10f * amt; targetScale = 1f + 0.08f * amt; faceTarget = toward }
+                LifeAction.CROUCH -> { targetY = -0.18f * amt; targetPitch = 0.08f * amt; baseCrouchY = targetY; travelFaceTarget = toward }
+                LifeAction.STRETCH -> { targetY = 0.10f * amt; targetScale = 1f + 0.08f * amt; travelFaceTarget = toward }
                 LifeAction.HOP -> targetY = abs(sin(prog * s.times * PI.toFloat())) * (0.28f + 0.18f * (1f - plan.size)) * amt
                 LifeAction.SHAKE -> targetRoll = osc * 0.16f * amt
                 LifeAction.NOD -> targetPitch = osc * 0.22f * amt
                 LifeAction.SWAY -> targetRoll = osc * 0.12f * amt
-                LifeAction.SPIN -> faceTarget = initialHeading + prog * s.times * 2f * PI.toFloat()
+                LifeAction.SPIN -> travelFaceTarget = initialHeading + headingOffsetRad + prog * s.times * 2f * PI.toFloat()
                 LifeAction.SWELL -> targetScale = 1f + 0.22f * amt * sin(prog * PI.toFloat())
                 LifeAction.SHRINK -> targetScale = (1f - 0.18f * amt * sin(prog * PI.toFloat())).coerceAtLeast(0.7f)
-                LifeAction.LIE_DOWN -> { targetY = -0.26f * amt; baseCrouchY = targetY; faceTarget = toward }
-                LifeAction.RISE -> { targetY = 0f; baseCrouchY = 0f; faceTarget = toward }
+                LifeAction.LIE_DOWN -> { targetY = -0.26f * amt; baseCrouchY = targetY; travelFaceTarget = toward }
+                LifeAction.RISE -> { targetY = 0f; baseCrouchY = 0f; travelFaceTarget = toward }
                 LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE, LifeAction.WATER_RING,
                 LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS -> Unit
-                LifeAction.CALL, LifeAction.WAIT -> faceTarget = toward
+                LifeAction.CALL, LifeAction.WAIT -> travelFaceTarget = toward
             }
 
-            if (stepSec >= s.secs || (movingAllowed && s.action != LifeAction.CIRCLE && hypot(goalX - posX, goalZ - posZ) <= CreatureNumbers.REACH_EPS)) {
-                advanceStep(headX, headZ)
+            val instantCue = s.action == LifeAction.CALL || s.action == LifeAction.GLOW ||
+                s.action == LifeAction.PETALS || s.action == LifeAction.INK_RIPPLE ||
+                s.action == LifeAction.WATER_RING || s.action == LifeAction.MIST ||
+                s.action == LifeAction.BUBBLES || s.action == LifeAction.SPARKS
+            if (instantCue || stepSec >= s.secs || (movingAllowed && s.action != LifeAction.CIRCLE && hypot(goalX - posX, goalZ - posZ) <= CreatureNumbers.REACH_EPS)) {
+                if (queuedTouch && plan.touch.isNotEmpty()) {
+                    queuedTouch = false
+                    val nextList = plan.touch[touchCursor % plan.touch.size]
+                    touchCursor++
+                    startList(nextList, queuedHeadX, queuedHeadZ)
+                } else {
+                    advanceStep(headX, headZ)
+                }
             }
         } else {
             // Settled at home: gently return to resting heading and pose.
-            faceTarget = initialHeading
+            travelFaceTarget = initialHeading + headingOffsetRad
             baseCrouchY = 0f
             targetY = 0f
         }
@@ -194,7 +245,6 @@ class LifePlayer(
         if (movingAllowed) {
             clampMinHead(goalX, goalZ, headX, headZ, clampOut)
             CreaturePath.stepInto(posX, posZ, clampOut[0], clampOut[1], headX, headZ, radius, obstacles, dt, nextOut, speedCap)
-            // Enforce large-creature 3 m safety ring strictly.
             clampMinHead(nextOut[0], nextOut[1], headX, headZ, clampOut)
             posX = clampOut[0]; posZ = clampOut[1]
             // Reject any step that would jump more than speedCap * dt + tiny epsilon.
@@ -207,16 +257,79 @@ class LifePlayer(
         }
 
         val distMoved = hypot(posX - prevX, posZ - prevZ)
-        val bob = if (distMoved > 1e-4f) {
-            stepPhase += distMoved * 3.3f
-            0.04f * (0.6f + 0.6f * (1f - plan.size)) * sin(stepPhase)
-        } else 0f
+        speedNow = distMoved / dt
+        prevHeading = heading
+        val bodyTarget = if (movingAllowed || returningHome) travelFaceTarget - headingOffsetRad else travelFaceTarget - headingOffsetRad
+        heading = smoothAngle(heading, bodyTarget, dt)
+        turnRateNow = wrapAngle(heading - prevHeading) / dt
 
-        heading = smoothAngle(heading, faceTarget, dt)
-        val poseAlpha = 1f - exp(-POSE_RATE * dt)
+        // ONE continuous parametric law: speed raises spring and tempo smoothly, lowering duty automatically.
+        val speedNorm = (speedNow / BASE_SPEED).coerceIn(0f, 2.5f)
+        effSpring = (motion.spring + (speedNorm - 0.85f).coerceAtLeast(0f) * SPEED_SPRING_GAIN).coerceIn(0f, 1f)
+        effTempo = (motion.tempo * (0.75f + 0.45f * speedNorm)).coerceIn(0.2f, 3.5f)
+        duty = computeDuty(effSpring)
+        effStride = motion.stride.coerceAtLeast(0.05f)
+
+        // Advance phase in exact lockstep with ground distance so carrying feet never slide (delta_p = delta_s * duty / stride).
+        if (distMoved > 1e-4f) {
+            cyclePhase = (cyclePhase + distMoved * duty / effStride) % 1f
+        } else if (motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f) {
+            cyclePhase = (cyclePhase + dt * IDLE_WAVE_RATE * effTempo) % 1f
+        }
+
+        // Lean and pitch follow speed and turn rate for every carrier.
+        targetRoll += (-turnRateNow * 0.28f * motion.lean).coerceIn(-0.34f, 0.34f)
+        targetPitch += (speedNorm * 0.07f * motion.lean).coerceIn(0f, 0.16f)
+
+        val bob: Float = when (motion.carry) {
+            MotionCarry.ROLL -> {
+                if (distMoved > 1e-4f) {
+                    rollSpinRad = (rollSpinRad + distMoved / radius.coerceAtLeast(0.25f)) % (2f * PI.toFloat())
+                }
+                if (distMoved > 1e-4f && effSpring > 0.2f) {
+                    0.05f * (effSpring - 0.2f) * abs(sin(PI.toFloat() * cyclePhase))
+                } else 0f
+            }
+            MotionCarry.FLOAT -> {
+                val hover = 0.28f + 0.12f * motion.wave + 0.10f * effSpring
+                hover + (0.045f + 0.08f * effSpring) * sin(clockSec * (1.2f + 0.8f * effTempo))
+            }
+            MotionCarry.GROUND -> {
+                if (distMoved <= 1e-4f) {
+                    0f
+                } else {
+                    val u = cyclePhase
+                    if (effSpring <= 0.25f) {
+                        0.032f * (0.4f + effSpring * 2.2f) * sin(2f * PI.toFloat() * u)
+                    } else {
+                        val sAmp = ((effSpring - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                        when {
+                            u < 0.18f -> {
+                                targetSquashY = 1f - 0.24f * motion.squash * sAmp
+                                -0.07f * sAmp * sin(u / 0.18f * PI.toFloat())
+                            }
+                            u < 0.80f -> {
+                                val f = (u - 0.18f) / 0.62f
+                                targetSquashY = 1f + 0.16f * motion.squash * sAmp
+                                sin(f * PI.toFloat()) * (0.14f + 0.34f * sAmp)
+                            }
+                            else -> {
+                                val l = (u - 0.80f) / 0.20f
+                                targetSquashY = 1f - 0.28f * motion.squash * sAmp * sin(l * PI.toFloat())
+                                0f
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val poseRate = if (activeSteps.isNotEmpty() && answerSec < 0.25f) TOUCH_START_POSE_RATE else POSE_RATE
+        val poseAlpha = 1f - exp(-poseRate * dt)
         pitchRad += (targetPitch - pitchRad) * poseAlpha
         rollRad += (targetRoll - rollRad) * poseAlpha
         scaleMul += (targetScale - scaleMul) * poseAlpha
+        squashY += (targetSquashY - squashY) * poseAlpha
         offsetY += ((targetY + bob) - offsetY) * poseAlpha
     }
 
@@ -290,18 +403,47 @@ class LifePlayer(
         out[1] = headZ + uz * minHeadDist
     }
 
-    private companion object {
-        const val LARGE_SIZE = 0.7f
-        const val MAX_ANSWER_SEC = 12.0f
-        const val POSE_RATE = 7.0f
+    companion object {
+        const val BASE_SPEED = 0.95f
+        const val SPEED_SPRING_GAIN = 0.55f
+        private const val IDLE_WAVE_RATE = 0.42f
+        private const val LARGE_SIZE = 0.7f
+        private const val MAX_ANSWER_SEC = 12.0f
+        private const val POSE_RATE = 7.0f
+        private const val TOUCH_START_POSE_RATE = 18.0f
+
+        /** Stance fraction smoothly decreases as spring increases, yielding aerial suspension at high spring. */
+        fun computeDuty(spring: Float): Float = (0.72f - 0.36f * spring.coerceIn(0f, 1f)).coerceIn(0.32f, 0.78f)
+
+        /** Computes normalized phase offset in `[0, 1)` for a leg given [order], its [row] in `[0, rows)`, and [sideSign]. */
+        fun legPhaseForOrder(order: LegOrder, row: Int, rows: Int, sideSign: Int): Float {
+            val safeRows = rows.coerceAtLeast(1)
+            return when (order) {
+                LegOrder.TOGETHER -> 0f
+                LegOrder.PAIRS -> row.toFloat() / safeRows
+                LegOrder.RIPPLE -> {
+                    val base = row.toFloat() / safeRows
+                    if (sideSign < 0) (base + 0.5f / safeRows) % 1f else base
+                }
+                LegOrder.ALTERNATE -> {
+                    val rowFlip = if (row % 2 == 0) 0f else 0.5f
+                    val sideFlip = if (sideSign < 0) 0.5f else 0f
+                    (rowFlip + sideFlip) % 1f
+                }
+            }
+        }
+
+        private fun wrapAngle(a: Float): Float {
+            val twoPi = (2.0 * PI).toFloat()
+            var r = a % twoPi
+            if (r > PI) r -= twoPi
+            if (r < -PI) r += twoPi
+            return r
+        }
 
         fun smoothAngle(from: Float, to: Float, dt: Float): Float {
             val alpha = if (dt <= 0f) 0f else 1f - exp(-CreatureNumbers.TURN_RATE * dt)
-            val twoPi = (2.0 * PI).toFloat()
-            var delta = (to - from) % twoPi
-            if (delta > PI) delta -= twoPi
-            if (delta < -PI) delta += twoPi
-            return from + delta * alpha
+            return from + wrapAngle(to - from) * alpha
         }
     }
 }

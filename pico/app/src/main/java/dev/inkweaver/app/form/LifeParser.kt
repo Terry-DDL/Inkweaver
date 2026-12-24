@@ -3,30 +3,80 @@ package dev.inkweaver.app.form
 import java.util.Locale
 
 /**
- * Untrusted parser for the optional `life` object in a design JSON (IW-33).
- * Unknown words are skipped, numbers are clamped, lists are cut to safe caps, and non-moving kinds drop place steps.
+ * Untrusted parser for the optional `life` object and `life.motion` parameters in a design JSON (IW-33/IW-39).
+ * Unknown words are skipped, numbers are clamped, lists are cut to safe caps, and movement is decided by `motion` /
+ * design kind rather than fixed subject lists.
  */
 object LifeParser {
     const val MAX_STEPS = 6
     const val MAX_TOUCH_LISTS = 3
     const val MAX_MOOD_CHARS = 80
 
-    fun parse(raw: Any?, kind: DesignKind, nature: Nature): LifePlan? {
+    fun parse(
+        raw: Any?,
+        kind: DesignKind,
+        nature: Nature,
+        setting: Setting? = null,
+        parts: List<Part> = emptyList(),
+    ): LifePlan? {
         val o = raw as? Map<*, *> ?: return null
-        val canWalk = kind == DesignKind.CREATURE && nature.moves
+        val parsedMotion = parseMotion(o["motion"], parts, setting, nature.gait)
+        // Movement is allowed for any kind with an explicit `motion` block, creatures, abstract forms, or legacy moving gait.
+        val canMove = parsedMotion != null ||
+            kind == DesignKind.CREATURE ||
+            kind == DesignKind.ABSTRACT ||
+            nature.gait != Gait.NONE
         val mood = (o["mood"] as? String)?.trim()?.take(MAX_MOOD_CHARS).orEmpty()
         val size = num(o["size"], 0f, 1f, 0.4f)
-        val idle = parseSteps(o["idle"], canWalk)
-        val near = parseSteps(o["near"], canWalk)
+        val idle = parseSteps(o["idle"], canMove)
+        val near = parseSteps(o["near"], canMove)
         val touch = (o["touch"] as? List<*>).orEmpty()
             .take(MAX_TOUCH_LISTS)
             .mapNotNull { entry ->
-                val list = parseSteps(entry, canWalk)
+                val list = parseSteps(entry, canMove)
                 list.ifEmpty { null }
             }
         val voice = parseVoice(o["voice"])
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty()) return LifeDefaults.forKind(kind, nature)
-        return LifePlan(mood = mood, size = size, idle = idle, near = near, touch = touch, voice = voice)
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null) {
+            return LifeDefaults.forKind(kind, nature)
+        }
+        return LifePlan(
+            mood = mood,
+            size = size,
+            idle = idle,
+            near = near,
+            touch = touch,
+            voice = voice,
+            motion = parsedMotion,
+        )
+    }
+
+    /** Parses optional `life.motion` numbers, filling missing fields from shape defaults. */
+    fun parseMotion(
+        raw: Any?,
+        parts: List<Part> = emptyList(),
+        setting: Setting? = null,
+        legacyGait: Gait = Gait.NONE,
+    ): MotionParams? {
+        val m = raw as? Map<*, *> ?: return null
+        val base = MotionParams.deriveFromShape(parts, setting, legacyGait)
+        val carry = choice(m["carry"], base.carry)
+        val waveAxis = choice(m["wave_axis"], base.waveAxis)
+        val order = choice(m["order"], base.order)
+        return MotionParams(
+            carry = carry,
+            wave = num(m["wave"], 0f, 1f, base.wave),
+            waveAxis = waveAxis,
+            waveLen = num(m["wave_len"], 0.25f, 4.0f, base.waveLen),
+            spring = num(m["spring"], 0f, 1f, base.spring),
+            stride = num(m["stride"], 0.05f, 2.5f, base.stride),
+            tempo = num(m["tempo"], 0.2f, 3.0f, base.tempo),
+            lift = num(m["lift"], 0f, 1.5f, base.lift),
+            order = order,
+            lean = num(m["lean"], 0f, 1f, base.lean),
+            squash = num(m["squash"], 0f, 1f, base.squash),
+            headingDeg = num(m["heading"], -180f, 180f, base.headingDeg),
+        ).clamped()
     }
 
     fun parseMove(raw: Any?): PartMove? {
@@ -34,7 +84,7 @@ object LifeParser {
         return PartMove.entries.find { it.name.lowercase(Locale.ROOT) == s }
     }
 
-    private fun parseSteps(raw: Any?, canWalk: Boolean): List<LifeStep> {
+    private fun parseSteps(raw: Any?, canMove: Boolean): List<LifeStep> {
         val list = raw as? List<*> ?: return emptyList()
         val out = ArrayList<LifeStep>(minOf(list.size, MAX_STEPS))
         for (item in list) {
@@ -42,7 +92,7 @@ object LifeParser {
             val m = item as? Map<*, *> ?: continue
             val word = (m["do"] as? String)?.lowercase(Locale.ROOT)?.trim() ?: continue
             val action = LifeAction.entries.find { it.name.lowercase(Locale.ROOT) == word } ?: continue
-            if (!canWalk && action in LifePlan.PLACE_MOVES) continue
+            if (!canMove && action in LifePlan.PLACE_MOVES) continue
             out += LifeStep(
                 action = action,
                 far = num(m["far"], 0f, 8f, 0f),
@@ -63,9 +113,15 @@ object LifeParser {
         return LifeVoice(family = family, pitch = pitch)
     }
 
+    private inline fun <reified E : Enum<E>> choice(raw: Any?, default: E): E {
+        val s = (raw as? String)?.lowercase(Locale.ROOT)?.trim() ?: return default
+        return enumValues<E>().find { it.name.lowercase(Locale.ROOT) == s } ?: default
+    }
+
     private fun num(raw: Any?, lo: Float, hi: Float, default: Float): Float {
         val d = when (raw) {
             is Number -> raw.toDouble()
+            is String -> raw.trim().toDoubleOrNull() ?: return default
             else -> return default
         }
         if (!d.isFinite()) return default

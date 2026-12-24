@@ -88,6 +88,23 @@ class CreatureLifeTest {
     }
 
     @Test
+    fun rawDrawingSwaysBreathesAndRipplesInkWithoutMoving() {
+        val raw = CreatureLife.forRawDrawing(radius = 0.4f)
+        raw.forwardTouch(Any(), atSec = 0f, head = head)
+        var maxScale = 1f; var sawRipple = false; var maxRoll = 0f
+        repeat(120) { t ->
+            raw.advance(t * dt, head)
+            maxScale = maxOf(maxScale, raw.scaleMul)
+            maxRoll = maxOf(maxRoll, kotlin.math.abs(raw.rollDeg))
+            if (raw.worldFx == dev.inkweaver.app.form.LifeAction.INK_RIPPLE) sawRipple = true
+        }
+        assertTrue("raw drawing stays home", raw.atHome())
+        assertTrue("raw drawing emits ink ripple", sawRipple)
+        assertTrue("raw drawing breathes (scale=$maxScale)", maxScale > 1.05f)
+        assertTrue("raw drawing sways (roll=$maxRoll)", maxRoll > 1.5f)
+    }
+
+    @Test
     fun negativeFrontWalksNoseFirstTowardViewer() {
         // Point 4: frontX=-1 starts at yaw=0; walking toward +z yields yaw=+pi/2 (not atan2's +pi/2 wrong sign).
         val life = CreatureLife(design(Temper.FRIENDLY, Gait.WALK), radius = 0.4f, obstacles = emptyList(), seed = 7L, frontX = -1f)
