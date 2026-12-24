@@ -45,6 +45,10 @@ private const val EYE = 1.6f
 
 @Composable
 fun DebugWorldStage() {
+    if (DebugWorldActivity.legSpike) {
+        dev.inkweaver.app.debug.legs.LegSpikeStage()
+        return
+    }
     val context = LocalContext.current
     val design = DebugWorldActivity.designName
     val drawing = DebugWorldActivity.drawingName

@@ -38,6 +38,9 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var touchKind: String? = null
         @Volatile var touchPos: FloatArray? = null
         @Volatile var enterBench: Boolean = false
+        @Volatile var legSpike: Boolean = false
+        @Volatile var legPhase: Float? = null
+        @Volatile var legView: String? = null
         @Volatile var launchRevision: Int = 0
     }
 
@@ -66,6 +69,9 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         touchKind = intent?.getStringExtra("touch")?.uppercase()
         touchPos = intent?.getStringExtra("touch_pos")?.split(",")?.mapNotNull { it.trim().toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
         enterBench = intent?.getStringExtra("enter_bench")?.toBooleanStrictOrNull() ?: false
+        legSpike = intent?.getStringExtra("leg_spike")?.toBooleanStrictOrNull() ?: false
+        legPhase = intent?.getStringExtra("leg_phase")?.toFloatOrNull()
+        legView = intent?.getStringExtra("leg_view")?.lowercase()
         launchRevision++
         Log.i(
             TAG,
