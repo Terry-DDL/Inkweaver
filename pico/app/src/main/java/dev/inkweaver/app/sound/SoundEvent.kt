@@ -31,7 +31,14 @@ enum class SoundEvent(vararg val files: String) {
     GUQIN_PHRASE("audio/guqin.wav"),
 
     /** One friendly creature sound, for a later touch. */
-    CREATURE("audio/creature.wav");
+    CREATURE("audio/creature.wav"),
+
+    /** Per-voice animal calls (IW-31). */
+    VOICE_CAT("audio/voice_cat.wav"),
+    VOICE_DOG("audio/voice_dog.wav"),
+    VOICE_BIRD("audio/voice_bird.wav"),
+    VOICE_HORSE("audio/voice_horse.wav"),
+    VOICE_COW("audio/voice_cow.wav");
 
     /** The file when there is exactly one; brush callers read [files]. */
     val file: String get() = files.single()
