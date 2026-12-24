@@ -50,6 +50,8 @@ internal class MountedWorld(
     private val sceneryRoots = PaintLayer.entries.filter { it != PaintLayer.SCULPTURE }.associateWith { layer ->
         Entity().apply { setName("Scenery_$layer") }.also { group.rootEntity.addChild(it) }
     }
+    /** The subject's own contact shadow stays flat on the ground but follows the creature's place and turn (IW-30C). */
+    private val subjectShadowRoot = Entity().apply { setName("SubjectShadowRoot") }.also { group.rootEntity.addChild(it) }
     private val lines = ArrayList<FadingInk>()
     private var moverScale = 1f
     private var skin: TextureResource? = null
@@ -112,6 +114,10 @@ internal class MountedWorld(
         val mounts = ArrayList<Pair<PaintLayer, () -> Unit>>()
         prepared.shadows?.let { shd ->
             mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd", root, texture, sampler) }
+        }
+        prepared.subjectShadow?.let { shd ->
+            // On its own root so it slides and turns with a living subject; still at rest, where it was before (IW-30C).
+            mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd_subject", subjectShadowRoot, texture, sampler) }
         }
         mounts += PaintLayer.SCULPTURE to nearGround
         for ((idx, fld) in prepared.fields.withIndex()) {
@@ -319,6 +325,14 @@ internal class MountedWorld(
             if (call) onVoice?.invoke()
             // Keep the collider over the moving body, so a second touch still lands.
             subjectTarget?.let { touchColliders?.follow(it, life.offsetX, it.y + life.offsetY, life.offsetZ) }
+            // The shadow stays flat on the ground under the body; in the air it draws in and pales via a smaller scale.
+            val airShrink = (1f - (life.offsetY / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
+            PaintedBatchRenderer.setTransform(
+                subjectShadowRoot,
+                pos = Vector3(life.offsetX, 0f, life.offsetZ),
+                eulerDeg = EulerAngles(0f, life.yaw * 180f / PI.toFloat(), 0f),
+                scale = Vector3(airShrink, 1f, airShrink),
+            )
             placeSculpture()
         }
         val target = if (life == null && creatureTouch != null && head != null) {
@@ -432,5 +446,9 @@ internal class MountedWorld(
         /** A floating subject rises and sinks by this many metres, once in about 14 seconds. */
         private const val FLOAT = 0.04f
         private const val FLOAT_PACE = 0.45f
+
+        /** Height over which a flyer's shadow shrinks to its smallest, and that smallest scale (IW-30C). */
+        private const val SHADOW_AIR_FADE = 2.4f
+        private const val SHADOW_MIN_SCALE = 0.45f
     }
 }

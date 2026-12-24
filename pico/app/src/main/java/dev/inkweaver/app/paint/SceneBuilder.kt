@@ -39,6 +39,8 @@ class PreparedKitScene(
     val fields: List<PreparedFieldModels>,
     val movers: List<PreparedMoverModels>,
     val shadows: PreparedBatchModels?,
+    /** The subject's own contact shadow (IW-30C), mounted on a root that follows a living subject. */
+    val subjectShadow: PreparedBatchModels?,
     val petals: PreparedPetalEmitter?,
     skinBitmap: Bitmap?,
     skyBitmaps: WorldTextures.SkyBitmaps?,
@@ -88,6 +90,7 @@ class PreparedKitScene(
         for ((idx, pf) in fields.withIndex()) pf.models.preupload("fld_$idx") { cancel.check() }
         for ((idx, mv) in movers.withIndex()) mv.models.preupload("mv_$idx") { cancel.check() }
         shadows?.preupload("shd") { cancel.check() }
+        subjectShadow?.preupload("shd_subject") { cancel.check() }
         sea?.pearl?.preupload("touch_bubbles") { cancel.check() }
         skinBitmap?.let { bmp ->
             cancel.check()
@@ -127,6 +130,7 @@ class PreparedKitScene(
         for (f in fields) f.models.closeMeshes()
         for (m in movers) m.models.closeMeshes()
         shadows?.closeMeshes()
+        subjectShadow?.closeMeshes()
         skinTexRef.getAndSet(null)?.close()
         skyTexRef.getAndSet(null)?.close()
         groundTexRef.getAndSet(null)?.close()
@@ -227,6 +231,10 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             cancel.check()
             PaintedBatchRenderer.prepareModels(world.shadows, plan.shadowOrder)
         } else null
+        val preparedSubjectShadow = if (world.subjectShadow != null && plan.shadowOrder != null) {
+            cancel.check()
+            PaintedBatchRenderer.prepareModels(world.subjectShadow, plan.shadowOrder)
+        } else null
         val skinBmp = if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
@@ -259,6 +267,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             fields = preparedFields,
             movers = preparedMovers,
             shadows = preparedShadows,
+            subjectShadow = preparedSubjectShadow,
             petals = world.petals?.let { PetalEmitter.prepare(it) },
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,

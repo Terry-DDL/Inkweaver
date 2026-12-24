@@ -122,7 +122,7 @@ internal val PaintedWorld.limit get() = PaintLimits().let { if (rich) it.land + 
 
 /** Everything that every world must keep, on any ground and in any mood. */
 internal fun checkWorld(label: String, w: PaintedWorld, limit: Int = w.limit) {
-    for (b in w.batches + w.movers.map { it.batch } + w.fields.map { it.batch } + listOfNotNull(w.shadows, w.petals?.petal)) checkBatch("$label ${b.texture} ${b.layer}", b)
+    for (b in w.batches + w.movers.map { it.batch } + w.fields.map { it.batch } + listOfNotNull(w.shadows, w.subjectShadow, w.petals?.petal)) checkBatch("$label ${b.texture} ${b.layer}", b)
     assertTrue("$label ${w.triangles} triangles", w.triangles <= limit)
     assertTrue("$label ${w.batchCount} batches", w.batchCount <= 30)
     assertTrue("$label ${w.fields.size} fields", w.fields.size <= 16)

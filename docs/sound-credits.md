@@ -22,11 +22,12 @@ replaced with recordings later.
 
 **Creature voices (IW-30).** A drawn creature's `nature.voice` (cat, dog, bird,
 horse, cow, roar) is wired through one table, `VoiceSounds.eventFor`, so a real
-per-voice recording drops in at one place. No per-voice recordings are bundled
-yet: every voice currently plays the synthesised CC0 `creature.wav`, as the
-brief allows when a natural recording cannot be sourced without a login. When a
-CC0 or CC BY 4.0 recording is added for a voice, give it its own file and
-`SoundEvent`, list it below, and point `VoiceSounds` at it.
+per-voice recording drops in at one place, and the call sounds from where the
+animal is through `onCreatureVoice`. No per-voice recordings are bundled: each
+voice (cat, dog, bird, horse, cow and roar) plays the synthesised CC0
+`creature.wav`, as the brief allows when a natural recording cannot be sourced
+and verified here. When a CC0 or CC BY 4.0 recording is added for a voice, give
+it its own file and `SoundEvent`, list it below, and point `VoiceSounds` at it.
 
 Anyone may replace a file with a better recording, as long as it is CC0 or
 CC BY 4.0 with the licence stated on its own page, it is listed here, and the

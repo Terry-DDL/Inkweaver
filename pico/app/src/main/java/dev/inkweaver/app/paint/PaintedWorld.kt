@@ -56,8 +56,10 @@ class PaintedWorld private constructor(
     val setting: Setting?,
     /** Grass, flowers, reeds, weeds and stones. Empty on clouds. */
     val fields: List<PaintedField>,
-    /** Contact shadows as one transparent batch, or null. Leaving it out changes nothing else. */
+    /** Item contact shadows as one transparent batch, or null. Leaving it out changes nothing else. */
     val shadows: PaintedBatch?,
+    /** The subject's own contact shadow as its own batch (IW-30C), so a living subject can carry it. Null on water. */
+    val subjectShadow: PaintedBatch?,
     /** Sun and shade on dry land, or null. The ground picture must use it too. */
     val patches: GroundLight?,
     /** Petals falling from the old tree, or null where none stands. */
@@ -78,10 +80,10 @@ class PaintedWorld private constructor(
 
     /** Falling petals are particles and are not counted. */
     val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size } +
-        fields.sumOf { it.triangles } + (shadows?.triangles ?: 0)
+        fields.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0)
 
     /** Meshes to upload, without [fields]. Moving items share one mesh per kind. */
-    val batchCount get() = batches.size + movers.size + if (shadows == null) 0 else 1
+    val batchCount get() = batches.size + movers.size + (if (shadows == null) 0 else 1) + (if (subjectShadow == null) 0 else 1)
 
     companion object {
         /** Where the viewer stands at first. */
@@ -164,9 +166,12 @@ class PaintedWorld private constructor(
             val wet = !sea && world.ground == Ground.WATER
             val rich = dry || sea
             val foot = Footprint(if (rich || wet) solids.map { it.mesh } else emptyList())
-            val shadows = if (dry) ContactShadows.of(foot, world.items, world.ground, palette) else null
+            // Split the subject's foot shadow into its own batch so a living subject carries it (IW-30C); at rest identical.
+            val shadowResult = if (dry) ContactShadows.of(foot, world.items, world.ground, palette, splitSubject = true) else ContactShadows.Result(null, null)
+            val shadows = shadowResult.items
+            val subjectShadow = shadowResult.subject
             val mist = if (dry) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
-            val extra = (shadows?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } }
+            val extra = (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } }
             val kit = (if (rich) limits.land else if (wet) limits.water - limits.shore else limits.triangles) - extra
             val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel)
             val out = Batches()
@@ -212,7 +217,7 @@ class PaintedWorld private constructor(
             }
             val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, patches, petals, world, seed)
+            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed)
         }
 
         /** One item on its own, standing at x = [x]. */
