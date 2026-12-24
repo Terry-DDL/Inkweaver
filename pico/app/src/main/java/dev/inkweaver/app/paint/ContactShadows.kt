@@ -29,9 +29,14 @@ internal object ContactShadows {
      * origin, so a root transformed by the creature's offset and turn carries it along; at rest it sits where it did. When
      * [splitSubject] is false both go into one batch as before, so nothing changes for a still subject.
      */
-    fun of(foot: Footprint, items: List<WorldItem>, ground: Ground, palette: MoodPalette, splitSubject: Boolean = false): Result {
+    fun of(
+        foot: Footprint, items: List<WorldItem>, ground: Ground, palette: MoodPalette, splitSubject: Boolean = false,
+        /** Further subjects that never leave their place (IW-43). */
+        still: Footprint? = null,
+    ): Result {
         val itemStains = Stains(ground, palette)
         for (i in items) if (hypot(i.x, i.z) < FARTHEST) spot(itemStains, i)
+        still?.let { body(itemStains, it) }
         if (!splitSubject) {
             body(itemStains, foot)
             return Result(itemStains.buffer.build(), null)

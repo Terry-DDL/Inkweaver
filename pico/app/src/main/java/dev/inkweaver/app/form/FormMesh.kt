@@ -159,3 +159,9 @@ internal class MeshBuffer {
         return FormMesh(pos, nor, col, idx, Bounds(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]))
     }
 }
+
+/** The same mesh, shifted along the ground. */
+fun FormMesh.moved(x: Float, z: Float): FormMesh = if (x == 0f && z == 0f) this else FormMesh(
+    FloatArray(positions.size) { positions[it] + when (it % 3) { 0 -> x; 2 -> z; else -> 0f } }, normals, colors, indices,
+    Bounds(bounds.minX + x, bounds.minY, bounds.minZ + z, bounds.maxX + x, bounds.maxY, bounds.maxZ + z),
+)

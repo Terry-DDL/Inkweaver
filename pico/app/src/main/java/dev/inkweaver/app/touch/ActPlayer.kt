@@ -1,0 +1,189 @@
+package dev.inkweaver.app.touch
+
+import dev.inkweaver.app.form.ActKind
+import dev.inkweaver.app.form.ActRule
+import dev.inkweaver.app.form.ActWhen
+import kotlin.math.abs
+
+/**
+ * Plays [ActRule]s as pure state over time (IW-43): which rules run and how far each is, from 0 (at rest) to 1. The
+ * geometry that moves is read from [value] by the caller; one-shot rules (effects, body steps) arrive at [onFire].
+ */
+class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit = {}) {
+    private class Run {
+        var at = 0f
+        var active = false
+        var returning = false
+        var from = 0f
+        var waiting = -1f
+        var chained = false
+    }
+
+    private val runs = Array(rules.size) { Run() }
+    private val values = FloatArray(rules.size)
+    private val touches = HashMap<String, Int>()
+    private var clock = 0f
+    private var wasNear = false
+    private var lastTouch = -10f
+
+    /** True while anything moves, glows or waits to start. */
+    val busy: Boolean get() = runs.any { it.active || it.waiting >= 0f }
+
+    /** True while the picture differs from rest. */
+    val visible: Boolean get() = values.any { it != 0f }
+
+    fun value(i: Int): Float = values[i]
+
+    /**
+     * A touch nearest to the part [tag] ("" for no particular part). Rules of that part and of the whole answer; if none
+     * do and [mustAnswer], the first touched part's rules answer, so that a touch is never dead. Returns true if any did.
+     */
+    fun touch(tag: String, mustAnswer: Boolean = true): Boolean {
+        if (clock - lastTouch < DEBOUNCE_SEC) return false
+        lastTouch = clock
+        var any = fireTouch(tag)
+        if (!any && mustAnswer) {
+            val other = rules.firstOrNull { it.on == ActWhen.TOUCH }?.part
+            if (other != null) any = fireTouch(other)
+        }
+        return any
+    }
+
+    private fun fireTouch(tag: String): Boolean {
+        val heard = rules.indices.filter {
+            val r = rules[it]
+            (r.on == ActWhen.TOUCH || r.on == ActWhen.AGAIN) && (r.part.isEmpty() || r.part == tag)
+        }
+        if (heard.isEmpty()) return false
+        var any = false
+        for (part in heard.map { rules[it].part }.distinct()) {
+            val ofPart = heard.filter { rules[it].part == part }
+            val count = (touches[part] ?: 0) + 1
+            touches[part] = count
+            val again = ofPart.any { rules[it].on == ActWhen.AGAIN }
+            val first = ofPart.any { rules[it].on == ActWhen.TOUCH }
+            val want = if (again && first && count % 2 == 0) ActWhen.AGAIN else if (first) ActWhen.TOUCH else ActWhen.AGAIN
+            // "Again" alone waits for the second touch.
+            if (!first && count < 2) continue
+            for (i in ofPart) if (rules[i].on == want) {
+                if (want == ActWhen.AGAIN) release(rules[i])
+                start(i)
+                any = true
+            }
+        }
+        return any
+    }
+
+    /** Lets go of everything that stays on the same target in the same way. */
+    private fun release(by: ActRule) {
+        for (i in rules.indices) {
+            val r = rules[i]
+            if (r !== by && r.stay && r.target == by.target && r.kind == by.kind && runs[i].active) sendBack(i)
+        }
+    }
+
+    /** Whether the person is close. Edges fire NEAR and AWAY. */
+    fun near(isNear: Boolean) {
+        if (isNear == wasNear) return
+        wasNear = isNear
+        val want = if (isNear) ActWhen.NEAR else ActWhen.AWAY
+        for (i in rules.indices) if (rules[i].on == want) start(i)
+    }
+
+    private fun start(i: Int) {
+        val run = runs[i]
+        val r = rules[i]
+        if (run.active && r.stay && !run.returning) {
+            sendBack(i)
+            return
+        }
+        if (run.active && !r.stay) return
+        if (run.waiting < 0f) run.waiting = if (r.on == ActWhen.TIME) 0f else r.delay
+        if (run.waiting == 0f) begin(i)
+    }
+
+    private fun sendBack(i: Int) {
+        val run = runs[i]
+        run.returning = true
+        run.from = values[i]
+        run.at = 0f
+    }
+
+    private fun begin(i: Int) {
+        val run = runs[i]
+        run.waiting = -1f
+        run.active = true
+        run.returning = false
+        run.chained = false
+        run.from = values[i]
+        run.at = 0f
+        onFire(rules[i])
+    }
+
+    fun advance(dtRaw: Float) {
+        val dt = if (dtRaw.isFinite()) dtRaw.coerceIn(0f, 0.1f) else 0f
+        if (dt <= 0f) return
+        val before = clock
+        clock += dt
+        for (i in rules.indices) {
+            val r = rules[i]
+            val run = runs[i]
+            if (r.on == ActWhen.TIME && before <= r.delay && clock > r.delay) start(i)
+            if (run.waiting >= 0f) {
+                run.waiting -= dt
+                if (run.waiting <= 0f) begin(i)
+            }
+            if (!run.active) continue
+            run.at += dt
+            val rise = rise(r)
+            val v: Float
+            if (run.returning) {
+                v = run.from * (1f - ease(run.at / rise))
+                if (run.at >= rise) run.active = false
+            } else if (isSpin(r)) {
+                // Full turns end where they began, so they run through once.
+                v = ease(run.at / (rise * abs(r.amount) / 180f))
+                if (run.at >= rise * abs(r.amount) / 180f) {
+                    run.active = false
+                    chain(i)
+                }
+            } else {
+                v = if (run.at < rise) run.from + (1f - run.from) * ease(run.at / rise) else 1f
+                if (run.at >= rise) chain(i)
+                if (!r.stay && run.at >= rise + r.secs) sendBack(i)
+            }
+            values[i] = if (!run.active) 0f else v
+        }
+    }
+
+    private fun chain(of: Int) {
+        val run = runs[of]
+        if (run.chained) return
+        run.chained = true
+        for (i in rules.indices) if (rules[i].on == ActWhen.AFTER && rules[i].after == of) start(i)
+    }
+
+    fun reset() {
+        for (run in runs) {
+            run.active = false; run.returning = false; run.waiting = -1f; run.at = 0f; run.from = 0f; run.chained = false
+        }
+        values.fill(0f)
+        touches.clear()
+        clock = 0f
+        wasNear = false
+        lastTouch = -10f
+    }
+
+    companion object {
+        const val DEBOUNCE_SEC = 0.15f
+
+        fun isSpin(r: ActRule) = r.kind == ActKind.TURN && !r.stay && abs(r.amount) >= 360f && abs(r.amount) % 360f == 0f
+
+        fun rise(r: ActRule): Float = 0.55f / r.speed
+
+        private fun ease(t: Float): Float {
+            val x = t.coerceIn(0f, 1f)
+            return x * x * (3f - 2f * x)
+        }
+    }
+}

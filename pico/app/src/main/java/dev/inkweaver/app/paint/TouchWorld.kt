@@ -46,7 +46,7 @@ internal object TouchWorld {
     /** The mean height of the sculpture's vertices, the centre of the subject's touch sphere, on land as under water. */
     private fun sculptureMidY(world: PaintedWorld): Float {
         var sum = 0.0; var n = 0
-        for (b in world.batches) if (b.layer == PaintLayer.SCULPTURE) { var i = 1; while (i < b.positions.size) { sum += b.positions[i]; n++; i += 3 } }
+        for (b in world.batches) if (b.layer == PaintLayer.SCULPTURE && b.subject == 0) { var i = 1; while (i < b.positions.size) { sum += b.positions[i]; n++; i += 3 } }
         return if (n == 0) 1.2f else (sum / n).toFloat()
     }
 

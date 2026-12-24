@@ -1,5 +1,8 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.touch.TouchKind
+import dev.inkweaver.app.touch.TouchNumbers
+import dev.inkweaver.app.touch.TouchShape
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
@@ -62,6 +65,10 @@ class PreparedKitScene(
     val seed: Long,
     /** Precomputed procedural rig and skin bindings for movable `Limb`/`Fan` parts (IW-35), or null when rigid. */
     val partRig: PreparedPartRig? = null,
+    /** The further subjects of the drawing (IW-43). */
+    val others: List<PreparedSubject> = emptyList(),
+    /** The subject's rules and the items that can move (IW-43). */
+    internal val acts: PreparedActs = PreparedActs(null, IntArray(0), emptyList(), emptyMap()),
     /** What is heard in this world, computed in the background alongside the geometry. */
     val soundPlan: SoundPlan,
     val totalTris: Int,
@@ -232,7 +239,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 )
         ) {
             val sculpMinY = world.batches
-                .filter { it.layer == PaintLayer.SCULPTURE }
+                .filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
                 .minOfOrNull { b ->
                     var m = Float.MAX_VALUE; var i = 1
                     while (i < b.positions.size) { if (b.positions[i] < m) m = b.positions[i]; i += 3 }
@@ -245,7 +252,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         val rigBindings = HashMap<Int, PartRig.SkinBinding>()
         for ((b, order) in plan.opaque) {
             cancel.check()
-            val dynamic = rigCandidate != null && b.layer == PaintLayer.SCULPTURE && b.positions.isNotEmpty()
+            val dynamic = rigCandidate != null && b.layer == PaintLayer.SCULPTURE && b.subject == 0 && b.positions.isNotEmpty()
             val idx = preparedBatches.size
             preparedBatches += PaintedBatchRenderer.prepareModels(b, order).let {
                 if (dynamic) PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true) else it
@@ -262,6 +269,16 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         val preparedFields = MeadowMount.prepareFields(plan.fields) { cancel.check() }
         for ((b, order) in plan.transparent) {
             cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
+        }
+        // What a touch can move stays writable (IW-43).
+        val acts = PreparedActs.of(world, rigSource, preparedBatches.map { it.batch })
+        for (i in acts.moving) preparedBatches[i].let {
+            if (!it.isDynamic) preparedBatches[i] = PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true)
+        }
+        cancel.check()
+        val others = world.others.mapIndexed { n, other ->
+            cancel.check()
+            prepareSubject(n + 1, other, preparedBatches, world, plan.shadowOrder)
         }
         val preparedPartRig = if (rigCandidate != null && rigBindings.isNotEmpty()) {
             PreparedPartRig(rigCandidate, rigBindings)
@@ -295,7 +312,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches)
         } else null
         val sculpBody = if (world.ground == Ground.WATER) {
-            world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && !it.transparent && it.texture != PaintTexture.SOLID }
+            world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.subject == 0 && !it.transparent && it.texture != PaintTexture.SOLID }
         } else null
         val sea = if (world.palette.water != null) {
             cancel.check()
@@ -323,7 +340,12 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
             sea = sea,
             design = source as? FormDesign,
-            touchTargets = TouchWorld.targetsOf(world, source as? FormDesign),
+            // A drawing made only of further subjects has no first one to touch.
+            touchTargets = TouchWorld.targetsOf(world, source as? FormDesign)
+                .filterNot { others.isNotEmpty() && acts.subjectBatches.isEmpty() && (it.kind == TouchKind.SUBJECT || it.kind == TouchKind.CREATURE) } +
+                others.map { it.target } + PreparedActs.targets(acts, world.setting),
+            others = others,
+            acts = acts,
             obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core) },
             subjectRadius = world.sculptureReach,
             seed = seed,
@@ -343,8 +365,53 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
     }
 }
 
+/** Makes the batches of one further subject writable and works out its rig, rules and collider. */
+private fun prepareSubject(
+    number: Int,
+    other: PaintedSubject,
+    batches: MutableList<PreparedBatchModels>,
+    world: PaintedWorld,
+    shadowOrder: Int?,
+): PreparedSubject {
+    val own = batches.indices.filter { batches[it].batch.subject == number }.toIntArray()
+    for (i in own) batches[i].let { batches[i] = PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true) }
+    val meshes = own.map { batches[it].batch }
+    val boxes = meshes.mapNotNull { ActBox.of(it.positions) }
+    val box = ActBox(
+        boxes.minOf { it.minX }, boxes.minOf { it.minY }, boxes.minOf { it.minZ },
+        boxes.maxOf { it.maxX }, boxes.maxOf { it.maxY }, boxes.maxOf { it.maxZ },
+    )
+    val design = other.design
+    val eyes = design.details.filterIsInstance<dev.inkweaver.app.form.Eye>()
+    val front = if (eyes.isEmpty()) 1f else if (eyes.map { it.center.x }.average() < box.cx) -1f else 1f
+    val rig = PartRig.create(design, groundY = box.minY, frontX = front)?.let { rig ->
+        val bindings = own.associateWith { i ->
+            val b = batches[i].batch
+            if (b.texture == PaintTexture.GRAIN) rig.bindDetailsByComponent(b.positions, b.indices) else rig.bindSmooth(b.positions)
+        }
+        PreparedPartRig(rig, bindings)
+    }
+    val plan = SubjectActPlan.of(
+        design, meshes.map { it.positions }, meshes.map { it.indices },
+        BooleanArray(own.size) { meshes[it].texture == PaintTexture.SOLID },
+    )
+    val half = maxOf(box.size(0), box.size(2)) * 0.5f
+    val radius = maxOf(TouchNumbers.MIN_RADIUS, box.radius * 0.85f)
+    val target = TouchTarget(
+        if (design.kind == dev.inkweaver.app.form.DesignKind.CREATURE && eyes.isNotEmpty()) TouchKind.CREATURE else TouchKind.SUBJECT,
+        x = other.x + box.cx, y = box.cy, z = other.z + box.cz, radius = radius, height = radius * 2f,
+        shape = TouchShape.SPHERE, frontX = front,
+    )
+    val shadow = world.subjectShadows.firstOrNull { it.subject == number }
+    return PreparedSubject(
+        design, other.x, other.z, box.cx, box.cz, maxOf(0.2f, half), own,
+        if (shadow != null && shadowOrder != null) PaintedBatchRenderer.prepareModels(shadow, shadowOrder) else null,
+        rig, PreparedActs(plan, own, emptyList(), emptyMap()), target,
+    )
+}
+
 /** Whether the lowest point of the sculpture is clearly above the ground. */
 internal fun subjectFloats(world: PaintedWorld): Boolean {
-    val low = world.batches.filter { it.layer == PaintLayer.SCULPTURE }.minOfOrNull { b -> (1 until b.positions.size step 3).minOf { b.positions[it] } }
+    val low = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }.minOfOrNull { b -> (1 until b.positions.size step 3).minOf { b.positions[it] } }
     return low != null && low > 0.3f
 }

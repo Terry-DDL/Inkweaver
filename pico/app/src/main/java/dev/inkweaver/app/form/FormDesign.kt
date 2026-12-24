@@ -17,6 +17,11 @@ class FormDesign(
     val life: LifePlan? = null,
     /** Optional declared leg count from the design (`0..40`, IW-39). */
     val declaredLegs: Int? = null,
+    /** Further subjects of the same drawing, each with its own parts, life and rules (IW-43). They have none themselves. */
+    val others: List<FormDesign> = emptyList(),
+    /** Where a further subject stands: added to its x and z, so that its own numbers stay about its middle. */
+    val atX: Float = 0f,
+    val atZ: Float = 0f,
 ) {
     fun effectiveLife(): LifePlan = life ?: LifeDefaults.forKind(kind, nature)
 }
@@ -58,6 +63,9 @@ class P3(val x: Float, val y: Float, val z: Float)
 sealed class Part {
     abstract val mirror: Boolean
     abstract val blend: Float
+
+    /** Short name the design gave this part, so that rules can name it (IW-43). */
+    var tag: String = ""
 }
 
 /** Tapered chain. [nodes] holds x, y, z, radius for each node. */
@@ -79,6 +87,7 @@ class Box(
 sealed class Detail {
     abstract val color: Int
     abstract val mirror: Boolean
+    var tag: String = ""
 }
 
 class Eye(
@@ -249,8 +258,8 @@ enum class WorldKind(val reach: Float, val core: Float, val height: Float = 0f) 
     }
 }
 
-class Scatter(val kind: WorldKind, val count: Int)
-class Placement(val kind: WorldKind, val x: Float, val z: Float, val scale: Float)
+class Scatter(val kind: WorldKind, val count: Int, val rules: List<ActRule> = emptyList())
+class Placement(val kind: WorldKind, val x: Float, val z: Float, val scale: Float, val rules: List<ActRule> = emptyList())
 
 class WorldPlan(
     val mood: Mood,

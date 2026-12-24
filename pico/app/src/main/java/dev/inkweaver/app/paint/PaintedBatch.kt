@@ -40,6 +40,10 @@ class PaintedBatch(
     val twoSided: Boolean = false,
     /** Weeds that may bend in the current, more with height. Nothing in it stands above another thing. */
     val sways: Boolean = false,
+    /** 0 for the first subject and everything else; 1 upwards for a further subject, whose places are its own (IW-43). */
+    val subject: Int = 0,
 ) {
     val triangles: Int get() = indices.size / 3
+
+    fun ownedBy(subject: Int) = PaintedBatch(texture, layer, positions, uvs, colors, inkColors, indices, transparent, twoSided, sways, subject)
 }

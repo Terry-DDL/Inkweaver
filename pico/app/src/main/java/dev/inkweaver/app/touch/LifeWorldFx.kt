@@ -28,6 +28,10 @@ class LifeWorldFx {
         val radius: Float,
         var progress: Float = 0f,
         var strength: Float = 0f,
+        /** Started from one place (a part or an item), not from the whole subject. */
+        val local: Boolean = false,
+        /** Bubbles become drops that fall; mist becomes dust that stays low. */
+        val falls: Boolean = false,
     )
 
     private val active = HashMap<LifeAction, ActiveFx>(7)
@@ -42,14 +46,17 @@ class LifeWorldFx {
      * Starts [action] centred at ([x], [y], [z]) with subject [radius] at clock [nowSec].
      * Returns true if the effect started (false for non-FX actions or once the petal cap is reached).
      */
-    fun trigger(action: LifeAction, x: Float, y: Float, z: Float, radius: Float, nowSec: Float): Boolean {
+    fun trigger(
+        action: LifeAction, x: Float, y: Float, z: Float, radius: Float, nowSec: Float,
+        local: Boolean = false, falls: Boolean = false,
+    ): Boolean {
         val dur = durationOf(action) ?: return false
         if (action == LifeAction.PETALS) {
             if (petalBurstsUsed >= MAX_PETAL_BURSTS) return false
             petalBurstsUsed++
         }
-        val r = radius.coerceIn(0.4f, 4.0f)
-        active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, progress = 0f, strength = 0f)
+        val r = radius.coerceIn(if (local) 0.2f else 0.4f, 4.0f)
+        active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, progress = 0f, strength = 0f, local = local, falls = falls)
         return true
     }
 

@@ -62,6 +62,8 @@ internal class CreatureLife(
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion)
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
+    private var lastHeadX = FAR
+    private var lastHeadZ = 0f
     private var idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
     private var wasNear = false
     private var touchCallPending = false
@@ -107,6 +109,9 @@ internal class CreatureLife(
         player.forwardTouch(event, head?.getOrNull(0) ?: FAR, head?.getOrNull(2) ?: 0f)
     }
 
+    /** One body step asked for by a rule (IW-43). */
+    fun play(step: LifeStep) = player.play(listOf(step), lastHeadX, lastHeadZ)
+
     fun reset() {
         player.reset()
         soundEmitter.reset()
@@ -133,6 +138,7 @@ internal class CreatureLife(
         val headX = head?.getOrNull(0) ?: FAR
         val headZ = head?.getOrNull(2) ?: 0f
 
+        lastHeadX = headX; lastHeadZ = headZ
         val prevX = player.posX; val prevZ = player.posZ
         player.advance(dt, headX, headZ)
         val moved = hypot(player.posX - prevX, player.posZ - prevZ)

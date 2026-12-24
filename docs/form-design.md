@@ -139,6 +139,16 @@ ones also between the subject and the ring. Small fish swim in schools of four o
  "world": {"mood": "night", "ground": "water", "light": "moon", "scatter": [{"k": "lotus", "n": 20}]}}
 ```
 
+## Rules: how a person plays with the drawing (IW-43)
+
+A part or detail may carry a short `tag`. `life.rules` (at most 12) says "when this, then that": `on` (`touch`, `again`, `near`, `away`, `time`, `after`), `part` (what is touched), `at` (what acts) and `do` (`turn`, `slide`, `bend`, `swell`, `shake`, `light`, `color`, `drops`, `dust` or any life step), with optional `amount`, `speed`, `secs`, `delay`, `after`, `stay`, `axis`, `hinge` and `color`. A rule that makes no sense is dropped alone. Without rules and without touch steps the answer comes from the shape. `world.place` and `world.scatter` entries may carry `rules` of their own; other scenery and plants answer by their shape.
+
+A standing item moves by rewriting its own vertex range inside the merged batch: no extra draw calls or triangles, and one position upload per touched batch in each frame while it moves. At most 4 lit or coloured parts and 3 lamps add one draw call each.
+
+## Several subjects (IW-43)
+
+A top-level `subjects` list adds up to 3 subjects to the first one. Each has its own `parts`, `details`, `life`, `nature`, `legs`, `kind` and optional `skin`, and `at: [x, z]` (each at most 4 m from the middle). Its x and z are about its own middle. All share the triangle budget by how much they are made of. A further subject is painted in its `skin.tint` without the skin pattern, carries its own shadow, rig and rules, and the others walk round it. Without `subjects` the picture is the same as before.
+
 ## Which drawn shapes become solid
 
 The inflated drawing fills a single stroke whose ends nearly meet, and an outline made of two to six strokes.

@@ -222,6 +222,8 @@ class LifePlan(
     val voice: LifeVoice = LifeVoice(),
     val motion: MotionParams? = null,
     val material: SubjectMaterial? = null,
+    /** "When this, then that", invented for this drawing (IW-43). */
+    val rules: List<ActRule> = emptyList(),
 ) {
     /** True when any step translates the subject across the world. */
     val moves: Boolean by lazy {

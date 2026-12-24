@@ -23,13 +23,15 @@ object Settings {
     fun enforce(design: FormDesign, rest: Boolean? = null): FormDesign {
         val w = design.world
         val setting = w.setting ?: return design
+        /** The rules written for any entry that becomes [kind]. */
+        fun rulesOf(kind: WorldKind) = w.scatter.firstOrNull { it.rules.isNotEmpty() && swap(setting, it.kind) == kind }?.rules.orEmpty()
         val world = WorldPlan(
             w.mood, ground(setting, w), w.ridge,
             if (setting == Setting.UNDERWATER) SkyLight.NONE else w.light,
             // Two kinds may become the same one, and then grow together.
             w.scatter.mapNotNull { s -> swap(setting, s.kind)?.let { it to s.count } }.groupBy({ it.first }, { it.second })
-                .map { (kind, counts) -> Scatter(kind, min(counts.sum(), DesignParser.most(kind))) },
-            w.place.mapNotNull { p -> swap(setting, p.kind)?.let { Placement(it, p.x, p.z, scale(p, it)) } },
+                .map { (kind, counts) -> Scatter(kind, min(counts.sum(), DesignParser.most(kind)), rulesOf(kind)) },
+            w.place.mapNotNull { p -> swap(setting, p.kind)?.let { Placement(it, p.x, p.z, scale(p, it), p.rules) } },
             setting,
         )
         val lift = lift(design, setting, rest ?: (design.kind != DesignKind.CREATURE))
@@ -41,6 +43,9 @@ object Settings {
             design.nature,
             design.life,
             design.declaredLegs,
+            design.others.map { enforce(it, rest) },
+            design.atX,
+            design.atZ,
         )
     }
 
@@ -150,7 +155,7 @@ object Settings {
         is Limb -> Limb(FloatArray(nodes.size) { if (it % 4 == 1) nodes[it] + d else nodes[it] }, blend, mirror, move)
         is Ball -> Ball(center.up(d), radii, cut, blend, mirror)
         is Box -> Box(center.up(d), half, round, yaw, blend, mirror)
-    }
+    }.also { it.tag = tag }
 
     private fun Detail.lifted(d: Float): Detail = when (this) {
         is Eye -> Eye(center.up(d), radius, look, color, mirror)
@@ -159,5 +164,5 @@ object Settings {
         is Fan -> Fan(root.up(d), tips.map { it.up(d) }, width, color, mirror, move, web)
         is Curl -> Curl(center.up(d), radius, yaw, roll, color, mirror)
         is Orb -> Orb(center.up(d), radius, color, mirror)
-    }
+    }.also { it.tag = tag }
 }

@@ -34,7 +34,7 @@ object LegGuard {
             if (total > cap && mirrored.isNotEmpty()) {
                 val idx = mirrored[0]
                 val limb = out[idx] as Limb
-                out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move)
+                out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move).also { it.tag = limb.tag }
             }
             return spaceNarrowLegPairs(out)
         }

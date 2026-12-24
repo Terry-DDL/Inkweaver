@@ -71,8 +71,11 @@ class WorldLayout private constructor(
             meshes: List<FormMesh> = emptyList(),
             limits: FormLimits = FormLimits(),
             cancel: CancelCheck = CancelCheck.NEVER,
+            /** x, z, radius of the further subjects, which also have to stay clear. */
+            others: List<FloatArray> = emptyList(),
         ): WorldLayout {
             val shadow = Shadow(design)
+            for (o in others) shadow.circle(o[0], o[1], o[2])
             for (m in meshes) shadow.cover(m, cancel)
             val random = Random(seed)
             val b = Builder(shadow, random, limits.worldItems)
@@ -388,6 +391,8 @@ class WorldLayout private constructor(
                 }
             }
         }
+
+        fun circle(x: Float, z: Float, r: Float) = add(x, z, x, z, r, false)
 
         private fun dot(c: P3, r: Float, mirror: Boolean) = add(c.x, c.z, c.x, c.z, r, mirror)
         private fun line(a: P3, b: P3, r: Float, mirror: Boolean) = add(a.x, a.z, b.x, b.z, r, mirror)

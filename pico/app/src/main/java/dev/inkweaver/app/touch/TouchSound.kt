@@ -12,5 +12,6 @@ object TouchSound {
         TouchKind.CREATURE -> if (creatureMoves) null else SoundEvent.CREATURE
         TouchKind.SEABED -> SoundEvent.BUBBLE
         TouchKind.SUBJECT, TouchKind.SCHOOL, TouchKind.OLD_TREE, TouchKind.GUQIN -> SoundEvent.CHIME
+        TouchKind.ITEM, TouchKind.GROUND -> SoundEvent.CHIME
     }
 }

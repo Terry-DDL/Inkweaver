@@ -19,6 +19,12 @@ enum class TouchKind {
 
     /** The seabed under water: bubbles rise from the touched place. */
     SEABED,
+
+    /** A standing item of the scenery: the nearest thing to the touched point answers (IW-43). */
+    ITEM,
+
+    /** The ground: the nearest item or plant to the touched point answers (IW-43). */
+    GROUND,
 }
 
 /** The shape of an invisible collider, kept simple so collision stays cheap (no mesh colliders). */

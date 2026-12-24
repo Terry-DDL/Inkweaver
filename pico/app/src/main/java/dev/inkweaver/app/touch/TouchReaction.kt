@@ -18,7 +18,7 @@ object TouchReaction {
         TouchKind.CREATURE -> TouchNumbers.CREATURE_TURN + TouchNumbers.CREATURE_HOLD + TouchNumbers.CREATURE_RETURN
         TouchKind.SCHOOL -> TouchNumbers.SCHOOL_SCATTER + TouchNumbers.SCHOOL_APART + TouchNumbers.SCHOOL_GATHER
         TouchKind.SEABED -> TouchNumbers.SEABED_BUBBLES
-        TouchKind.SUBJECT, TouchKind.OLD_TREE, TouchKind.GUQIN -> 0f
+        TouchKind.SUBJECT, TouchKind.OLD_TREE, TouchKind.GUQIN, TouchKind.ITEM, TouchKind.GROUND -> 0f
     }
 
     /**

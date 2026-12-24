@@ -1,0 +1,213 @@
+package dev.inkweaver.app.paint
+
+import com.pico.spatial.core.ecs.DrawOrderGroup
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.LifeVoice
+import dev.inkweaver.app.form.MotionCarry
+import dev.inkweaver.app.touch.MotionSoundEvent
+import dev.inkweaver.app.touch.Obstacle
+import dev.inkweaver.app.touch.TouchTarget
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** A further subject, prepared in the background (IW-43). Its meshes are about its own middle. */
+class PreparedSubject(
+    val design: FormDesign,
+    /** Where it stands: the number its batches carry is its place in the list plus one. */
+    val atX: Float,
+    val atZ: Float,
+    /** The middle of its meshes seen from above, about which it turns. */
+    val midX: Float,
+    val midZ: Float,
+    /** How wide it is about that middle. */
+    val reach: Float,
+    val batches: IntArray,
+    val shadow: PreparedBatchModels?,
+    val partRig: PreparedPartRig?,
+    val acts: PreparedActs,
+    val target: TouchTarget,
+) {
+    val homeX get() = atX + midX
+    val homeZ get() = atZ + midZ
+}
+
+/** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
+internal class RigDrive(private val prepared: PreparedPartRig?) {
+    /** The posed places of each skinned batch. */
+    val pose: Map<Int, FloatArray> =
+        prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
+    private var weight = 0f
+    private var posed = false
+
+    /** True when [pose] was rewritten in this call. */
+    fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null): Boolean {
+        val pr = prepared ?: return false
+        if (pose.isEmpty()) return false
+        val target = when {
+            phaseOverride != null -> 1f
+            life != null && life.isActive -> 1f
+            life?.keepsAliveAtRest == true -> 0.55f
+            else -> 0f
+        }
+        val step = if (phaseOverride != null) 1f else (dt / EASE_SEC).coerceIn(0f, 1f)
+        weight = if (weight < target) minOf(target, weight + step) else maxOf(target, weight - step)
+        if (weight <= 1e-3f) return rest()
+        val phase = phaseOverride ?: life?.cyclePhase ?: 0f
+        val allowFlap = phaseOverride != null || life?.isAirborne == true
+        if (life != null) {
+            pr.rig.poseAt(
+                phase, active = true, allowFlap = allowFlap, blend = weight, motion = life.motion,
+                effSpring = life.effSpring, duty = life.duty, stride = life.effStride,
+                bodyLiftY = if (life.motion.carry == MotionCarry.GROUND) life.offsetY else 0f,
+            )
+        } else {
+            pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight)
+        }
+        for (bind in pr.bindingsByBatchIndex.values) bind.deform(pr.rig.boneDq)
+        posed = true
+        return true
+    }
+
+    /** Back to the drawn pose. True when [pose] changed. */
+    fun rest(): Boolean {
+        weight = 0f
+        val pr = prepared ?: return false
+        if (!posed) return false
+        posed = false
+        pr.rig.poseAt(0f, active = false)
+        for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
+        return true
+    }
+}
+
+/**
+ * One further subject on the stage (IW-43), driven by the same motor, rig and rules as the first. It hangs from the
+ * sculpture's root, so it rises and dissolves with it, and turns about its own middle.
+ */
+internal class SubjectStage(
+    group: BatchGroup,
+    sculptureRoot: Entity,
+    drawOrderGroup: DrawOrderGroup,
+    environment: SharedEnvironment,
+    val prepared: PreparedSubject,
+    batches: List<PreparedBatchModels>,
+    private val lifeFx: LifeFxLayer,
+    worldObstacles: List<Obstacle>,
+    seed: Long,
+    /** A call, with where it comes from in this world. */
+    private val onCall: (LifeVoice, Float, Float, FloatArray) -> Unit,
+    private val onFxSound: (LifeAction) -> Unit,
+) {
+    /** Turns and moves; [inner] puts the meshes' own numbers back about it. */
+    private val outer = Entity().apply { setName("SubjectRoot") }.also { sculptureRoot.addChild(it) }
+    val inner = Entity().apply { setName("SubjectInner") }.also { outer.addChild(it) }
+    val shadowRoot = Entity().apply { setName("SubjectShadow") }.also { group.rootEntity.addChild(it) }
+    val shadowInner = Entity().apply { setName("SubjectShadowInner") }.also { shadowRoot.addChild(it) }
+
+    /** Obstacles about this subject's own home; the others are written in again as they move. */
+    private val obstacles = ArrayList<Obstacle>().apply {
+        for (o in worldObstacles) add(Obstacle(o.x - prepared.homeX, o.z - prepared.homeZ, o.radius))
+    }
+    private val fixed = obstacles.size
+    private val rig = RigDrive(prepared.partRig)
+    private val life = CreatureLife(
+        prepared.design, prepared.reach, obstacles, seed,
+        frontX = prepared.target.frontX.takeIf { it != 0f } ?: 1f, legCount = prepared.partRig?.rig?.legCount ?: 0,
+    )
+    private val acts = ActStage(
+        group, inner, drawOrderGroup, environment, prepared.acts, batches, emptyList(), lifeFx, rig.pose,
+        playStep = { life.play(it) },
+        subjectPlace = { floatArrayOf(prepared.atX + life.offsetX, life.offsetY, prepared.atZ + life.offsetZ) },
+        onFxSound = onFxSound,
+    )
+    private val stepsAnswer = prepared.design.life?.touch.isNullOrEmpty().not()
+    private var rigChanged = false
+    private var wasNear = false
+
+    /** Where it is now, and how wide, for the others to go round. */
+    val x get() = prepared.homeX + life.offsetX
+    val z get() = prepared.homeZ + life.offsetZ
+    val reach get() = prepared.reach
+
+    init {
+        place()
+    }
+
+    fun enqueue(queue: ArrayDeque<UploadTask>) = acts.enqueue(queue)
+
+    fun bind() = acts.bind()
+
+    fun keepClearOf(others: List<FloatArray>) {
+        while (obstacles.size > fixed) obstacles.removeAt(obstacles.size - 1)
+        for (o in others) obstacles.add(Obstacle(o[0] - prepared.homeX, o[1] - prepared.homeZ, o[2]))
+    }
+
+    /** A tap at a point of this world. */
+    fun tapped(x: Float, y: Float, z: Float, timeSec: Float) {
+        acts.clock = timeSec
+        life.touch(timeSec, lastHeadX, lastHeadZ)
+        val dx = x - this.x; val dz = z - this.z
+        val c = cos(-life.yaw); val s = sin(-life.yaw)
+        acts.touchSubject(prepared.midX + dx * c + dz * s, y - life.offsetY, prepared.midZ + dz * c - dx * s, stepsAnswer)
+    }
+
+    private var lastHeadX = CreatureLife.FAR
+    private var lastHeadZ = 0f
+
+    fun animate(timeSec: Float, dt: Float, head: FloatArray?, standing: Boolean, onMotion: (MotionSoundEvent, CreatureLife) -> Unit) {
+        // The motor works about its own home.
+        val own = head?.let { floatArrayOf(it[0] - prepared.homeX, it[1], it[2] - prepared.homeZ) }
+        lastHeadX = own?.get(0) ?: CreatureLife.FAR
+        lastHeadZ = own?.get(2) ?: 0f
+        val call = life.advance(timeSec, own) { onMotion(it, life) }
+        if (call) onCall(life.voice, life.size, life.lastCallGainScale, floatArrayOf(x, life.offsetY + prepared.target.y, z))
+        life.worldFx?.let {
+            if (lifeFx.triggerAt(it, x, life.offsetY, z, prepared.reach, timeSec)) onFxSound(it)
+        }
+        place()
+        if (rig.update(dt, life)) rigChanged = true
+        acts.clock = timeSec
+        if (own != null && standing) {
+            val edge = prepared.reach + 2.2f + if (wasNear) 0.5f else 0f
+            val ox = lastHeadX - life.offsetX; val oz = lastHeadZ - life.offsetZ
+            wasNear = ox * ox + oz * oz < edge * edge
+            acts.near(wasNear)
+        }
+        acts.advance(if (standing) dt else 0f, rigChanged)
+        rigChanged = false
+    }
+
+    fun reset() {
+        life.reset()
+        if (rig.rest()) rigChanged = true
+        acts.reset(rigChanged)
+        rigChanged = false
+        wasNear = false
+        place()
+    }
+
+    private fun place() {
+        val squash = life.squashY.coerceIn(0.6f, 1.45f)
+        val wide = life.scaleMul / kotlin.math.sqrt(squash)
+        val yaw = life.yaw * DEGREES
+        PaintedBatchRenderer.setTransform(
+            outer,
+            pos = Vector3(x, life.offsetY, z),
+            eulerDeg = EulerAngles(life.pitchDeg, yaw, life.rollDeg + life.rollSpinDeg),
+            scale = Vector3(wide, life.scaleMul * squash, wide),
+        )
+        PaintedBatchRenderer.setTransform(inner, pos = Vector3(-prepared.midX, 0f, -prepared.midZ))
+        PaintedBatchRenderer.setTransform(shadowRoot, pos = Vector3(x, 0f, z), eulerDeg = EulerAngles(0f, yaw, 0f))
+        PaintedBatchRenderer.setTransform(shadowInner, pos = Vector3(-prepared.midX, 0f, -prepared.midZ))
+    }
+
+    private companion object {
+        const val DEGREES = 180f / kotlin.math.PI.toFloat()
+    }
+}
+
+private const val EASE_SEC = 0.30f
