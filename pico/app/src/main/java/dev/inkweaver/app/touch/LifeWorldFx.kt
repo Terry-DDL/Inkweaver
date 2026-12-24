@@ -111,11 +111,11 @@ class LifeWorldFx {
         fun durationOf(action: LifeAction): Float? = when (action) {
             LifeAction.GLOW -> 2.6f
             LifeAction.PETALS -> 2.8f
-            LifeAction.MIST -> 3.2f
+            LifeAction.MIST -> 4.2f
             LifeAction.SPARKS -> 1.8f
             LifeAction.BUBBLES -> 2.2f
             LifeAction.INK_RIPPLE -> 2.0f
-            LifeAction.WATER_RING -> 2.4f
+            LifeAction.WATER_RING -> 2.8f
             else -> null
         }
 

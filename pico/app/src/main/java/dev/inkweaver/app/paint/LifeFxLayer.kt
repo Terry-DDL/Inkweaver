@@ -33,11 +33,11 @@ internal class LifeFxLayer(
     private val state = LifeWorldFx()
     private val fxRoot = Entity().apply { setName("LifeFxRoot") }.also { group.rootEntity.addChild(it) }
 
-    // 1. GLOW: warm bright-face shell on swellRoot + 3 soft painted radial lantern halos.
+    // 1. GLOW: warm bright-face shell on swellRoot + 2 tight soft halos hugging subject/windows (never colouring sky).
     private var glowEnt: Entity? = null
     private var glowMat: UnlitMaterial? = null
     private var glowTris = 0
-    private val glowHalos = ArrayList<Entity>(3)
+    private val glowHalos = ArrayList<Entity>(2)
     private var glowHaloMat: UnlitMaterial? = null
     private var glowCenter = Vector3(0f, 0.9f, 0f)
     private var glowRadius = 0.8f
@@ -47,7 +47,7 @@ internal class LifeFxLayer(
     private var petalMat: UnlitMaterial? = null
     private var petalTris = 0
 
-    // 3. MIST: 7 layered soft ink-wash mist puffs using existing mistTex.
+    // 3. MIST: 5 wide, soft, slow ink-wash mist puffs using existing mistTex.
     private val mistPuffs = ArrayList<Entity>(MIST_COUNT)
     private var mistMat: UnlitMaterial? = null
 
@@ -63,9 +63,9 @@ internal class LifeFxLayer(
     private val inkRings = ArrayList<Entity>(2)
     private var inkRingMat: UnlitMaterial? = null
 
-    // 7. WATER_RING: 2 concentric pale celadon/cream water rings flat on the surface.
-    private val waterRings = ArrayList<Entity>(2)
-    private var waterRingMat: UnlitMaterial? = null
+    // 7. WATER_RING: 3 thin concentric brush rings flat on the pond surface, like painted lake ripples.
+    private val waterRings = ArrayList<Entity>(WATER_RING_COUNT)
+    private val waterRingMats = ArrayList<UnlitMaterial>(WATER_RING_COUNT)
 
     private var quadTris = 0
     private var ringTris = 0
@@ -95,7 +95,7 @@ internal class LifeFxLayer(
             val haloMat = makeFxMat(mistTex, environment.resolveSampler(PaintTexture.MIST), depthWrite = false).also { glowHaloMat = it }
             val quadMesh = uploadSoftQuad(WARM_HALO_LINEAR, 0.95f, "inkweaver_fx_halo")
             quadTris = 2
-            repeat(3) { i ->
+            repeat(2) { i ->
                 glowHalos += addModel("FxGlowHalo_$i", quadMesh, haloMat, EnvironmentOrder.LIGHT_SHAFTS - 3, parent = swellRoot)
             }
         }
@@ -142,12 +142,14 @@ internal class LifeFxLayer(
 
         queue += UploadTask("fx_rings") {
             val irMat = makeFxMat(null, null, depthWrite = false).also { inkRingMat = it }
-            val wrMat = makeFxMat(null, null, depthWrite = false).also { waterRingMat = it }
             val irMesh = uploadBrushRing(INK_RING_LINEAR, innerR = 0.72f, outerR = 1.0f, wobble = 0.055f, name = "inkweaver_fx_inkring")
-            val wrMesh = uploadBrushRing(WATER_RING_LINEAR, innerR = 0.84f, outerR = 1.0f, wobble = 0.025f, name = "inkweaver_fx_waterring")
+            val wrMesh = uploadBrushRing(WATER_RING_LINEAR, innerR = 0.945f, outerR = 1.0f, wobble = 0.032f, name = "inkweaver_fx_waterring")
             ringTris = RING_SEGMENTS * 2
             repeat(2) { i ->
                 inkRings += addModel("FxInkRing_$i", irMesh, irMat, EnvironmentOrder.LIGHT_SHAFTS - 5, parent = fxRoot)
+            }
+            repeat(WATER_RING_COUNT) { i ->
+                val wrMat = makeFxMat(null, null, depthWrite = false).also { waterRingMats += it }
                 waterRings += addModel("FxWaterRing_$i", wrMesh, wrMat, EnvironmentOrder.WORLD + 1, parent = fxRoot)
             }
         }
@@ -161,23 +163,23 @@ internal class LifeFxLayer(
         if (!state.anyActive()) return
         state.advance(nowSec)
 
-        // 1. GLOW: warm sunlit gold shell on bright faces + layered painted lantern halos.
+        // 1. GLOW: warm sunlit gold shell on subject/windows + tight soft halo (never spilling over the sky).
         val glow = state.activeOf(LifeAction.GLOW)
         if (glow != null) {
             val s = glow.strength
             setEntVisible(glowEnt, s > 0.01f)
-            glowMat?.setOpacity(s * 0.72f)
-            glowHaloMat?.setOpacity(s * 0.86f)
-            val pulse = 1f + 0.20f * sin(glow.progress * PI.toFloat())
+            glowMat?.setOpacity(s * 0.82f)
+            glowHaloMat?.setOpacity(s * 0.42f)
+            val pulse = 1f + 0.14f * sin(glow.progress * PI.toFloat())
             glowHalos.forEachIndexed { idx, ent ->
                 setEntVisible(ent, s > 0.01f)
-                val sc = glowRadius * (when (idx) { 0 -> 1.85f; 1 -> 2.75f; else -> 3.65f }) * pulse
-                val zOff = when (idx) { 0 -> 0.55f; 1 -> 0.15f; else -> -0.25f }
+                val sc = glowRadius * (if (idx == 0) 0.90f else 1.32f) * pulse
+                val zOff = if (idx == 0) 0.25f else -0.15f
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(glowCenter.x, glowCenter.y + (idx - 1) * 0.12f, glowCenter.z + zOff),
-                    eulerDeg = EulerAngles(0f, (idx - 1) * 12f, idx * 17f),
-                    scale = Vector3(sc, sc * 0.86f, 1f),
+                    pos = Vector3(glowCenter.x, glowCenter.y, glowCenter.z + zOff),
+                    eulerDeg = EulerAngles(0f, (idx - 0.5f) * 10f, idx * 14f),
+                    scale = Vector3(sc, sc * 0.82f, 1f),
                 )
             }
         } else {
@@ -187,24 +189,24 @@ internal class LifeFxLayer(
             glowHalos.forEach { setEntVisible(it, false) }
         }
 
-        // 2. PETALS: fluttering blossom shower drifting down & outward from crown (capped at 2 bursts).
+        // 2. PETALS: twice as many fluttering blossoms, drawn closer around the subject (capped at 2 bursts).
         val pet = state.activeOf(LifeAction.PETALS)
         if (pet != null) {
             val p = pet.progress
             petalMat?.setOpacity(pet.strength * 0.96f)
             petals.forEachIndexed { i, ent ->
                 setEntVisible(ent, pet.strength > 0.01f)
-                val ang = (i.toFloat() / PETAL_COUNT) * 2f * PI.toFloat() + i * 0.43f
-                val startDelay = (i % 6) * 0.045f
+                val ang = (i.toFloat() / PETAL_COUNT) * 2f * PI.toFloat() + i * 0.37f
+                val startDelay = (i % 6) * 0.04f
                 val lp = ((p - startDelay) / (1f - startDelay)).coerceIn(0f, 1f)
-                val spread = (0.35f + lp * (1.25f + (i % 4) * 0.30f)) * pet.radius
-                val sway = sin(lp * PI.toFloat() * 3f + i * 1.1f) * 0.18f
-                val y = (glowCenter.y + pet.radius * 1.05f + (i % 3) * 0.25f) - lp * (1.85f + (i % 4) * 0.25f)
-                val sc = (1.15f + (i % 3) * 0.28f) * (1f - 0.18f * lp)
+                val spread = (0.18f + lp * (0.68f + (i % 4) * 0.16f)) * pet.radius
+                val sway = sin(lp * PI.toFloat() * 3f + i * 1.1f) * 0.11f
+                val y = (glowCenter.y + pet.radius * 0.72f + (i % 4) * 0.18f) - lp * (1.45f + (i % 3) * 0.22f)
+                val sc = (1.05f + (i % 3) * 0.24f) * (1f - 0.16f * lp)
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(pet.x + cos(ang) * spread + sway, y.coerceAtLeast(0.08f), pet.z + sin(ang) * spread * 0.72f),
-                    eulerDeg = EulerAngles(lp * 220f + i * 25f, lp * 160f + i * 40f, sin(lp * 9f + i) * 55f),
+                    pos = Vector3(pet.x + cos(ang) * spread + sway, y.coerceAtLeast(0.08f), pet.z + sin(ang) * spread * 0.65f + 0.18f),
+                    eulerDeg = EulerAngles(lp * 210f + i * 23f, lp * 150f + i * 37f, sin(lp * 9f + i) * 50f),
                     scale = Vector3(sc, sc, sc),
                 )
             }
@@ -213,21 +215,21 @@ internal class LifeFxLayer(
             petals.forEach { setEntVisible(it, false) }
         }
 
-        // 3. MIST: layered blue-celadon ink-wash puffs drifting outward & rising around subject.
+        // 3. MIST: soft, wide, slow pale cloud-wash bands drifting gently over the water/ground.
         val mist = state.activeOf(LifeAction.MIST)
         if (mist != null) {
-            mistMat?.setOpacity(mist.strength * 0.90f)
+            mistMat?.setOpacity(mist.strength * 0.44f)
             mistPuffs.forEachIndexed { i, ent ->
                 setEntVisible(ent, mist.strength > 0.01f)
-                val ang = (i.toFloat() / MIST_COUNT) * 2f * PI.toFloat() + 0.25f
-                val spread = (0.55f + mist.progress * 1.55f) * mist.radius
-                val rise = 0.35f + mist.progress * (1.35f + (i % 3) * 0.35f) + (i % 2) * 0.35f
-                val sc = mist.radius * (2.35f + mist.progress * 1.55f + (i % 3) * 0.45f)
+                val t = (i - (MIST_COUNT - 1) * 0.5f)
+                val spreadX = t * (0.65f + mist.progress * 0.35f) * mist.radius
+                val rise = 0.45f + mist.progress * 0.55f + (i % 2) * 0.22f
+                val sc = mist.radius * (3.6f + mist.progress * 1.35f + (i % 2) * 0.55f)
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(mist.x + cos(ang) * spread, mist.y + rise, mist.z + 0.45f + sin(ang) * spread * 0.55f),
-                    eulerDeg = EulerAngles(0f, sin(ang) * 14f, (i - 3) * 9f),
-                    scale = Vector3(sc, sc * 0.65f, 1f),
+                    pos = Vector3(mist.x + spreadX, mist.y + rise, mist.z + 0.35f + (i % 3 - 1) * 0.35f),
+                    eulerDeg = EulerAngles(0f, t * 4f, 0f),
+                    scale = Vector3(sc, sc * 0.42f, 1f),
                 )
             }
         } else {
@@ -285,8 +287,28 @@ internal class LifeFxLayer(
         // 6. INK_RIPPLE: sumi-e ink rings clearly above ground meadow texture (depth-tested against sculpture legs).
         animateRings(state.activeOf(LifeAction.INK_RIPPLE), inkRings, inkRingMat, y = 0.06f, baseAlpha = 0.90f, maxMul = 2.45f)
 
-        // 7. WATER_RING: painted pale celadon water rings across the pond surface.
-        animateRings(state.activeOf(LifeAction.WATER_RING), waterRings, waterRingMat, y = 0.055f, baseAlpha = 0.72f, maxMul = 2.75f)
+        // 7. WATER_RING: three thin concentric brush rings that run outward and fade like painted lake ripples.
+        val wr = state.activeOf(LifeAction.WATER_RING)
+        if (wr == null) {
+            waterRingMats.forEach { it.setOpacity(0f) }
+            waterRings.forEach { setEntVisible(it, false) }
+        } else {
+            waterRings.forEachIndexed { i, ent ->
+                val delay = i * 0.22f
+                val p = ((wr.progress - delay) / (1f - delay)).coerceIn(0f, 1f)
+                val vis = p > 0.005f && p < 0.995f
+                setEntVisible(ent, vis)
+                val fade = (1f - p) * (1f - p * 0.3f) * kotlin.math.min(1f, p * 6f)
+                waterRingMats.getOrNull(i)?.setOpacity(fade * 0.58f)
+                val scale = wr.radius * (0.55f + p * 2.85f)
+                PaintedBatchRenderer.setTransform(
+                    ent,
+                    pos = Vector3(wr.x, 0.048f, wr.z),
+                    eulerDeg = EulerAngles(0f, i * 53f, 0f),
+                    scale = Vector3(scale, 1f, scale),
+                )
+            }
+        }
     }
 
     private fun animateRings(
@@ -327,7 +349,7 @@ internal class LifeFxLayer(
         sparkMat?.setOpacity(0f); sparks.forEach { setEntVisible(it, false) }
         bubbleMat?.setOpacity(0f); bubbles.forEach { setEntVisible(it, false) }
         inkRingMat?.setOpacity(0f); inkRings.forEach { setEntVisible(it, false) }
-        waterRingMat?.setOpacity(0f); waterRings.forEach { setEntVisible(it, false) }
+        waterRingMats.forEach { it.setOpacity(0f) }; waterRings.forEach { setEntVisible(it, false) }
     }
 
     fun release() {
@@ -339,7 +361,7 @@ internal class LifeFxLayer(
         sparkMat = null; sparks.clear()
         bubbleMat = null; bubbles.clear()
         inkRingMat = null; inkRings.clear()
-        waterRingMat = null; waterRings.clear()
+        waterRingMats.clear(); waterRings.clear()
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
@@ -446,22 +468,23 @@ internal class LifeFxLayer(
     }
 
     private companion object {
-        const val PETAL_COUNT = 18
-        const val MIST_COUNT = 7
+        const val PETAL_COUNT = 36
+        const val MIST_COUNT = 5
+        const val WATER_RING_COUNT = 3
         const val SPARK_COUNT = 16
         const val BUBBLE_COUNT = 12
         const val RING_SEGMENTS = 64
 
         // Linear-space Chinese painted pigments.
-        val WARM_GLOW_LINEAR = floatArrayOf(1.00f, 0.78f, 0.30f)
-        val WARM_HALO_LINEAR = floatArrayOf(1.00f, 0.82f, 0.38f)
+        val WARM_GLOW_LINEAR = floatArrayOf(1.00f, 0.80f, 0.34f)
+        val WARM_HALO_LINEAR = floatArrayOf(1.00f, 0.84f, 0.42f)
         val PETAL_PALE_LINEAR = floatArrayOf(0.95f, 0.78f, 0.82f)
         val PETAL_PINK_LINEAR = floatArrayOf(0.90f, 0.48f, 0.60f)
         val PETAL_DEEP_LINEAR = floatArrayOf(0.76f, 0.28f, 0.42f)
-        val MIST_LINEAR = floatArrayOf(0.68f, 0.79f, 0.82f)
+        val MIST_LINEAR = floatArrayOf(0.90f, 0.94f, 0.93f)
         val SPARK_LINEAR = floatArrayOf(1.00f, 0.68f, 0.16f)
         val BUBBLE_LINEAR = floatArrayOf(0.78f, 0.92f, 0.90f)
         val INK_RING_LINEAR = floatArrayOf(0.03f, 0.05f, 0.04f)
-        val WATER_RING_LINEAR = floatArrayOf(0.84f, 0.95f, 0.92f)
+        val WATER_RING_LINEAR = floatArrayOf(0.86f, 0.95f, 0.93f)
     }
 }

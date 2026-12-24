@@ -91,6 +91,7 @@ internal class MountedWorld(
     private val partRig: PreparedPartRig? = prepared.partRig
     private var boundRigMeshes: List<Triple<PartRig.SkinBinding, MeshResource, MeshResource>> = emptyList()
     private var rigWasActive = false
+    private var rigWeight = 0f
     private var debugWalkPhase: Float? = null
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
@@ -399,7 +400,7 @@ internal class MountedWorld(
             }
             placeSculpture()
         }
-        updatePartRig()
+        updatePartRig(dt)
         lifeFx.animate(timeSec)
         val target = if (!creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
@@ -484,17 +485,30 @@ internal class MountedWorld(
         }
     }
 
-    private fun updatePartRig() {
+    private fun updatePartRig(dt: Float) {
         val pr = partRig ?: return
         if (boundRigMeshes.isEmpty()) return
         val phaseOverride = debugWalkPhase
-        val active = phaseOverride != null || (life != null && life.isMoving)
-        if (!active) {
+        val swimmingIdle = life?.isSwimmer == true
+        val targetWeight = when {
+            phaseOverride != null -> 1f
+            life != null && life.isMoving -> 1f
+            swimmingIdle -> 0.55f
+            else -> 0f
+        }
+        val step = if (phaseOverride != null) 1f else (dt / RIG_EASE_SEC).coerceIn(0f, 1f)
+        rigWeight = when {
+            rigWeight < targetWeight -> minOf(targetWeight, rigWeight + step)
+            rigWeight > targetWeight -> maxOf(targetWeight, rigWeight - step)
+            else -> rigWeight
+        }
+        if (rigWeight <= 1e-3f) {
             if (rigWasActive) restoreRestRig()
             return
         }
         val phase = phaseOverride ?: life!!.stridePhase
-        pr.rig.poseAt(phase, active = true)
+        val allowFlap = phaseOverride != null || life?.isAirborne == true
+        pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = rigWeight)
         val dq = pr.rig.boneDq
         for ((bind, inkMesh, colMesh) in boundRigMeshes) {
             bind.deform(dq)
@@ -507,6 +521,7 @@ internal class MountedWorld(
 
     private fun restoreRestRig() {
         val pr = partRig ?: return
+        rigWeight = 0f
         if (!rigWasActive || boundRigMeshes.isEmpty()) return
         pr.rig.poseAt(0f, active = false)
         for ((bind, inkMesh, colMesh) in boundRigMeshes) {
@@ -553,5 +568,7 @@ internal class MountedWorld(
         /** Height over which a flyer's shadow shrinks to its smallest, and that smallest scale (IW-30C). */
         private const val SHADOW_AIR_FADE = 2.4f
         private const val SHADOW_MIN_SCALE = 0.45f
+        /** Ease-in / ease-out duration for moving legs and wings when starting or stopping (IW-36). */
+        private const val RIG_EASE_SEC = 0.30f
     }
 }

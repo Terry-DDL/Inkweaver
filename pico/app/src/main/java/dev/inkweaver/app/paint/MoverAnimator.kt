@@ -1,6 +1,8 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -16,6 +18,7 @@ object MoverAnimator {
         /** Radians per second around the subject, for a fish of a school under water. Fish in a pond have none. */
         turn: Float = 0f,
     ): InstancePose {
+        if (kind.schooling && abs(base.yawRad - WorldLayout.NEAR_SCHOOL_YAW) < 1e-4f) return nearSchoolPose(base, index, timeSec)
         if (turn != 0f) return base.aroundSubject(turn * timeSec)
         val phase = index * 1.9f
         return when (kind) {
@@ -71,12 +74,34 @@ object MoverAnimator {
     fun schoolTurns(poses: List<InstancePose>): FloatArray {
         val out = FloatArray(poses.size)
         for (school in schools(poses)) {
-            val x = school.map { poses[it].x }.average().toFloat(); val z = school.map { poses[it].z }.average().toFloat()
             val yaw = poses[school.first()].yawRad
+            if (abs(yaw - WorldLayout.NEAR_SCHOOL_YAW) < 1e-4f) continue
+            val x = school.map { poses[it].x }.average().toFloat(); val z = school.map { poses[it].z }.average().toFloat()
             val way = if (x * cos(yaw) - z * sin(yaw) > 0) 1f else -1f
             for (i in school) out[i] = way * SCHOOL_SPEED / hypot(x, z).coerceAtLeast(4f)
         }
         return out
+    }
+
+    /**
+     * Gentle figure-eight pass 1.5–2.8 m in front of and beside the person (at z=7.0 facing -z), at chest/eye height (IW-37).
+     * Fish stay cohesive around the moving school centre and point nose-first along the curve.
+     */
+    private fun nearSchoolPose(base: InstancePose, index: Int, timeSec: Float): InstancePose {
+        val phase = timeSec * NEAR_OMEGA + NEAR_START_PHASE
+        val leadX = NEAR_AMP_X * sin(phase)
+        val leadZ = WorldLayout.NEAR_SCHOOL_Z + NEAR_AMP_Z * cos(phase * 2f)
+        val vx = NEAR_AMP_X * NEAR_OMEGA * cos(phase)
+        val vz = -2f * NEAR_AMP_Z * NEAR_OMEGA * sin(phase * 2f)
+        val heading = atan2(-vz, vx)
+        val dzOff = base.z - WorldLayout.NEAR_SCHOOL_Z
+        val bobY = sin(timeSec * 0.9f + index * 0.65f) * 0.08f
+        return base.copy(
+            x = leadX + base.x * 0.72f,
+            y = base.y + bobY,
+            z = leadZ + dzOff * 0.75f,
+            yawRad = heading,
+        )
     }
 
     /** Keeps radius and height. The yaw turns against the position angle, because it is counted the other way round. */
@@ -101,4 +126,10 @@ object MoverAnimator {
 
     /** Metres per second along the path of a school. */
     private const val SCHOOL_SPEED = 0.24f
+
+    /** Near school loop in front of and beside the person (IW-37). */
+    private const val NEAR_OMEGA = 0.24f
+    private const val NEAR_START_PHASE = 0.08f
+    private const val NEAR_AMP_X = 1.75f
+    private const val NEAR_AMP_Z = 0.40f
 }
