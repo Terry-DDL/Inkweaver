@@ -370,6 +370,11 @@
    "m": 1
   }
  ],
+ "nature": {
+  "temper": "calm",
+  "voice": "none",
+  "gait": "swim"
+ },
  "world": {
   "setting": "underwater",
   "mood": "noon",

@@ -149,4 +149,49 @@ class DesignParserTest {
         assertTrue(d.story.length <= 200)
         assertFalse(d.story.last().isHighSurrogate())
     }
+
+    @Test
+    fun natureIsReadWhenGiven() {
+        val d = parsed("""{"kind":"creature","parts":[${ball()}],"nature":{"temper":"shy","voice":"cat","gait":"hop"}}""")
+        assertEquals(Temper.SHY, d.nature.temper)
+        assertEquals(Voice.CAT, d.nature.voice)
+        assertEquals(Gait.HOP, d.nature.gait)
+        assertTrue(d.nature.moves)
+    }
+
+    @Test
+    fun unknownNatureWordsFallBackToTheDefaults() {
+        val d = parsed("""{"kind":"creature","parts":[${ball()}],"nature":{"temper":"grumpy","voice":"dragon","gait":"teleport"}}""")
+        assertEquals(Temper.CALM, d.nature.temper)
+        assertEquals(Voice.NONE, d.nature.voice)
+        // An unknown gait on a land creature falls back to walk, not none.
+        assertEquals(Gait.WALK, d.nature.gait)
+    }
+
+    @Test
+    fun aCreatureWithoutNatureSwimsUnderWaterAndWalksOnLand() {
+        val land = parsed("""{"kind":"creature","parts":[${ball()}]}""")
+        assertEquals(Gait.WALK, land.nature.gait)
+        assertEquals(Temper.CALM, land.nature.temper)
+        assertEquals(Voice.NONE, land.nature.voice)
+        val sea = parsed("""{"kind":"creature","parts":[${ball()}],"world":{"setting":"underwater"}}""")
+        assertEquals(Gait.SWIM, sea.nature.gait)
+    }
+
+    @Test
+    fun fierceTemperParsesAndRoars() {
+        val d = parsed("""{"kind":"creature","parts":[${ball()}],"nature":{"temper":"fierce","voice":"roar","gait":"walk"}}""")
+        assertEquals(Temper.FIERCE, d.nature.temper)
+        assertEquals(Voice.ROAR, d.nature.voice)
+        assertEquals(Gait.WALK, d.nature.gait)
+    }
+
+    @Test
+    fun anythingThatIsNotACreatureStaysStillByDefault() {
+        for (kind in listOf("object", "landscape", "abstract")) {
+            val d = parsed("""{"kind":"$kind","parts":[${ball()}]}""")
+            assertEquals(kind, Gait.NONE, d.nature.gait)
+            assertFalse(d.nature.moves)
+        }
+    }
 }

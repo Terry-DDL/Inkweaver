@@ -25,7 +25,9 @@ import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Nature
 import dev.inkweaver.app.form.Ridge
+import dev.inkweaver.app.form.Temper
 import dev.inkweaver.app.form.Scatter
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
@@ -97,7 +99,13 @@ fun DebugWorldStage() {
                 val json = context.assets.open("form/design-$design.json").bufferedReader().use { it.readText() }
                 when (val parsed = DesignParser.parse(json)) {
                     is DesignResult.Success -> {
-                        val base = parsed.design
+                        // One switch per temper (IW-30): force the living subject's temper for a debug run.
+                        val temper = Temper.entries.firstOrNull { it.name.equals(DebugWorldActivity.temperOverride, ignoreCase = true) }
+                        val base = if (temper == null) parsed.design else FormDesign(
+                            parsed.design.name, parsed.design.story, parsed.design.kind, parsed.design.viewDistance,
+                            parsed.design.skin, parsed.design.parts, parsed.design.details, parsed.design.world,
+                            Nature(temper, parsed.design.nature.voice, parsed.design.nature.gait),
+                        )
                         val overridden = if (hasEnvOverride) {
                             val mood = Mood.entries.firstOrNull { it.name.equals(moodOv, ignoreCase = true) } ?: base.world.mood
                             val ground = Ground.entries.firstOrNull { it.name.equals(groundOv, ignoreCase = true) } ?: base.world.ground
@@ -121,6 +129,7 @@ fun DebugWorldStage() {
                                 parts = base.parts,
                                 details = base.details,
                                 world = worldPlan,
+                                nature = base.nature,
                             )
                         } else base
                         controller.prepareDesignScene(overridden, seed = 101L)

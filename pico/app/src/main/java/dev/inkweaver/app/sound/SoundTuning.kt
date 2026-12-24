@@ -46,6 +46,11 @@ object SoundTuning {
         SoundEvent.GUQIN_PLUCK to 0.60f,
         SoundEvent.GUQIN_PHRASE to 0.55f,
         SoundEvent.CREATURE to 0.45f,
+        SoundEvent.VOICE_CAT to 0.45f,
+        SoundEvent.VOICE_DOG to 0.45f,
+        SoundEvent.VOICE_BIRD to 0.45f,
+        SoundEvent.VOICE_HORSE to 0.45f,
+        SoundEvent.VOICE_COW to 0.45f,
     )
 
     fun eventVolume(event: SoundEvent): Float = EVENT_VOLUMES[event] ?: 0.5f

@@ -20,6 +20,7 @@ import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
  * - `--es look_away true`
  * - `--es stress_cycles <int>`
  * - `--es touch creature|subject|school|old_tree|guqin|seabed` fires one touch of that kind once the world stands (IW-16A)
+ * - `--es temper shy|friendly|calm` forces the living subject's temper, one switch per temper (IW-30)
  */
 class DebugWorldActivity : SpatialLaunchActivity() {
     companion object {
@@ -37,6 +38,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var stressCycles: Int = 0
         @Volatile var touchKind: String? = null
         @Volatile var touchPos: FloatArray? = null
+        @Volatile var temperOverride: String? = null
         @Volatile var enterBench: Boolean = false
         @Volatile var launchRevision: Int = 0
     }
@@ -65,6 +67,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         stressCycles = intent?.getStringExtra("stress_cycles")?.toIntOrNull() ?: 0
         touchKind = intent?.getStringExtra("touch")?.uppercase()
         touchPos = intent?.getStringExtra("touch_pos")?.split(",")?.mapNotNull { it.trim().toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
+        temperOverride = intent?.getStringExtra("temper")?.lowercase()
         enterBench = intent?.getStringExtra("enter_bench")?.toBooleanStrictOrNull() ?: false
         launchRevision++
         Log.i(

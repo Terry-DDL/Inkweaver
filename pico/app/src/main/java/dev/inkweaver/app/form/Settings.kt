@@ -38,6 +38,7 @@ object Settings {
             if (lift == 0f) design.parts else design.parts.map { it.lifted(lift) },
             if (lift == 0f) design.details else design.details.map { it.lifted(lift) },
             world,
+            design.nature,
         )
     }
 
