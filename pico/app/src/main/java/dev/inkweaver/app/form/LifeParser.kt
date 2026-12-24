@@ -18,6 +18,7 @@ object LifeParser {
         nature: Nature,
         setting: Setting? = null,
         parts: List<Part> = emptyList(),
+        tags: Set<String> = emptySet(),
     ): LifePlan? {
         val o = raw as? Map<*, *> ?: return null
         val parsedMotion = parseMotion(o["motion"], parts, setting, nature.gait)
@@ -38,7 +39,8 @@ object LifeParser {
             }
         val voice = parseVoice(o["voice"])
         val material = parseMaterial(o["material"])
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null) {
+        val rules = ActParser.parse(o["rules"], tags)
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty()) {
             return LifeDefaults.forKind(kind, nature)
         }
         return LifePlan(
@@ -50,6 +52,7 @@ object LifeParser {
             voice = voice,
             motion = parsedMotion,
             material = material,
+            rules = rules,
         )
     }
 

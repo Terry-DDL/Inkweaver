@@ -35,10 +35,13 @@ internal class Batches {
         BatchBuffer(texture, layer, sheet || clear, sheet || open, sways)
     }
 
-    /** Solid things first, then leaves and mist from the far layer to the near one. */
-    fun build(): List<PaintedBatch> = all.values
+    /** How many vertices each buffer holds now, to find later what one item added. */
+    fun counts(): Map<BatchBuffer, Int> = all.values.associateWith { it.vertexCount }
+
+    /** Solid things first, then leaves and mist from the far layer to the near one. [built] learns which batch came of which buffer. */
+    fun build(built: MutableMap<BatchBuffer, PaintedBatch>? = null): List<PaintedBatch> = all.values
         .sortedWith(compareBy({ it.transparent }, { if (it.transparent) -it.layer.ordinal else it.layer.ordinal }, { it.texture.ordinal }))
-        .mapNotNull { it.build() }
+        .mapNotNull { buffer -> buffer.build()?.also { built?.put(buffer, it) } }
 }
 
 /** Moves one item to its place, paints it and adds it to the batches of its layer. */

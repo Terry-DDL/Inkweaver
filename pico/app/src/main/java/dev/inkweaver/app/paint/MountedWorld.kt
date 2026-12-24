@@ -87,6 +87,12 @@ internal class MountedWorld(
     } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
     /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
     val creatureMoves: Boolean = life?.canMove == true
+    private val subjectRadius = prepared.subjectRadius
+    /** The design's own steps answer a touch on the whole subject. */
+    private val stepsAnswer = prepared.design?.life?.touch.isNullOrEmpty().not()
+    private var wasNear = false
+    /** Rules run only while the world stands. */
+    private var standing = false
 
     /** Read-only pose magnitude used by debug latency checks to detect the first frame of visible motion. */
     fun subjectPoseKey(): Float {
@@ -97,7 +103,17 @@ internal class MountedWorld(
     }
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
     private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
-    private var boundRigMeshes: List<Triple<PartRig.SkinBinding, MeshResource, MeshResource>> = emptyList()
+    /** The walking pose of each skinned sculpture batch; [acts] writes it to the meshes. */
+    private val rigPose: Map<Int, FloatArray> =
+        partRig?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
+    private var rigChanged = false
+    /** The rules of the subject and the scenery (IW-43). */
+    private val acts = ActStage(
+        group, swellRoot, drawOrderGroup, environment, prepared.acts, prepared.batches, prepared.fields, lifeFx, rigPose,
+        playStep = { life?.play(it) },
+        subjectPlace = { floatArrayOf(life?.offsetX ?: 0f, life?.offsetY ?: 0f, life?.offsetZ ?: 0f) },
+        onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
+    )
     private var rigWasActive = false
     private var rigWeight = 0f
     private var debugWalkPhase: Float? = null
@@ -197,7 +213,9 @@ internal class MountedWorld(
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
         lifeFx.enqueue(queue, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE })
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
+        acts.enqueue(queue)
         queue += UploadTask("touch_colliders") {
+            acts.bind()
             val ids = HashMap<MountedMover, Array<String>>(group.movers.size)
             for (m in group.movers) ids[m] = Array(m.basePoses.size) { it.toString() }
             moverIds = ids
@@ -210,17 +228,21 @@ internal class MountedWorld(
             }
             targetMovers = byTarget
             if (touchTargets.isNotEmpty()) touchColliders = TouchColliders.mount(group.rootEntity, touchTargets)
-            partRig?.let { pr ->
-                val list = ArrayList<Triple<PartRig.SkinBinding, MeshResource, MeshResource>>(pr.bindingsByBatchIndex.size)
-                for ((bIdx, bind) in pr.bindingsByBatchIndex) {
-                    val label = "b_${bIdx}_Ink"
-                    val mb = group.batches.firstOrNull { it.inkEntity.getName() == label } ?: continue
-                    val inkMesh = mb.inkEntity.components[ModelComponent::class.java]?.mesh ?: continue
-                    val colMesh = mb.colorEntity.components[ModelComponent::class.java]?.mesh ?: continue
-                    list += Triple(bind, inkMesh, colMesh)
-                }
-                boundRigMeshes = list
+        }
+    }
+
+    /** A tap on [target] at a point of this world, for the rules of the subject or the scenery (IW-43). */
+    fun tapped(target: TouchTarget, x: Float, y: Float, z: Float, timeSec: Float) {
+        acts.clock = timeSec
+        when (target.kind) {
+            TouchKind.CREATURE, TouchKind.SUBJECT -> {
+                val dx = x - (life?.offsetX ?: 0f); val dz = z - (life?.offsetZ ?: 0f)
+                val turn = -(life?.yaw ?: 0f)
+                val c = kotlin.math.cos(turn); val s = kotlin.math.sin(turn)
+                acts.touchSubject(dx * c + dz * s, y - (life?.offsetY ?: 0f), dz * c - dx * s, stepsAnswer)
             }
+            TouchKind.ITEM, TouchKind.GROUND, TouchKind.SEABED -> acts.touchScenery(x, z)
+            else -> Unit
         }
     }
 
@@ -391,11 +413,14 @@ internal class MountedWorld(
 
     /** Enables colliders only while the world stands, and stops any active bubble burst/reaction cleanly when it leaves. */
     fun setTouchActive(standsStill: Boolean) {
+        standing = standsStill
         touchColliders?.setEnabled(standsStill)
         if (!standsStill) {
             touchBubbles?.stop()
             lifeFx.clear()
             restoreRestRig()
+            acts.reset(rigChanged)
+            rigChanged = false
             lastSeabedTouch = null
             cachedDart = null
             // Return, Reset and the AI's handover bring the living subject and its shadow home at once (IW-30).
@@ -454,7 +479,17 @@ internal class MountedWorld(
             }
             placeSculpture()
         }
+        acts.clock = timeSec
         updatePartRig(dt)
+        if (head != null && standing) {
+            val dx = head[0] - (life?.offsetX ?: 0f); val dz = head[2] - (life?.offsetZ ?: 0f)
+            // A little wider to leave than to enter, so that standing on the edge does not flicker.
+            val edge = maxOf(NEAR_EDGE, subjectRadius + 1.8f) + if (wasNear) 0.5f else 0f
+            wasNear = dx * dx + dz * dz < edge * edge
+            acts.near(wasNear)
+        }
+        acts.advance(if (standing) dt else 0f, rigChanged)
+        rigChanged = false
         lifeFx.animate(timeSec)
         val target = if (!creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
@@ -541,7 +576,7 @@ internal class MountedWorld(
 
     private fun updatePartRig(dt: Float) {
         val pr = partRig ?: return
-        if (boundRigMeshes.isEmpty()) return
+        if (rigPose.isEmpty()) return
         val phaseOverride = debugWalkPhase
         val restAlive = life?.keepsAliveAtRest == true
         val targetWeight = when {
@@ -580,26 +615,18 @@ internal class MountedWorld(
             pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = rigWeight)
         }
         val dq = pr.rig.boneDq
-        for ((bind, inkMesh, colMesh) in boundRigMeshes) {
-            bind.deform(dq)
-            val pos = bind.outPos
-            inkMesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(pos); true }
-            colMesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(pos); true }
-        }
+        for (bind in pr.bindingsByBatchIndex.values) bind.deform(dq)
+        rigChanged = true
         rigWasActive = true
     }
 
     private fun restoreRestRig() {
         val pr = partRig ?: return
         rigWeight = 0f
-        if (!rigWasActive || boundRigMeshes.isEmpty()) return
+        if (!rigWasActive) return
         pr.rig.poseAt(0f, active = false)
-        for ((bind, inkMesh, colMesh) in boundRigMeshes) {
-            bind.copyRestToOut()
-            val pos = bind.outPos
-            inkMesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(pos); true }
-            colMesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(pos); true }
-        }
+        for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
+        rigChanged = true
         rigWasActive = false
     }
 
@@ -607,7 +634,6 @@ internal class MountedWorld(
         letPetalsFall(false)
         petals = null
         lifeFx.release()
-        boundRigMeshes = emptyList()
         rigWasActive = false
         reflection = null
         currents.clear()
@@ -628,6 +654,9 @@ internal class MountedWorld(
     }
 
     companion object {
+        /** Metres within which the person counts as near. */
+        private const val NEAR_EDGE = 3.2f
+
         /** The depth of a drawing that still lies on its plane. */
         const val FLAT = 0.04f
 

@@ -119,6 +119,12 @@ class LifePlayer(
         startList(list, headX, headZ)
     }
 
+    /** Performs [steps] for a rule, unless an answer is already running (IW-43). */
+    fun play(steps: List<LifeStep>, headX: Float, headZ: Float) {
+        if (activeSteps.isNotEmpty() || returningHome) return
+        startList(steps, headX, headZ)
+    }
+
     /** Starts `plan.near` when the person comes close and no reaction is running. */
     fun triggerNear(headX: Float, headZ: Float) {
         if (activeSteps.isNotEmpty() || returningHome || plan.near.isEmpty()) return

@@ -58,6 +58,9 @@ class P3(val x: Float, val y: Float, val z: Float)
 sealed class Part {
     abstract val mirror: Boolean
     abstract val blend: Float
+
+    /** Short name the design gave this part, so that rules can name it (IW-43). */
+    var tag: String = ""
 }
 
 /** Tapered chain. [nodes] holds x, y, z, radius for each node. */
@@ -79,6 +82,7 @@ class Box(
 sealed class Detail {
     abstract val color: Int
     abstract val mirror: Boolean
+    var tag: String = ""
 }
 
 class Eye(
@@ -249,8 +253,8 @@ enum class WorldKind(val reach: Float, val core: Float, val height: Float = 0f) 
     }
 }
 
-class Scatter(val kind: WorldKind, val count: Int)
-class Placement(val kind: WorldKind, val x: Float, val z: Float, val scale: Float)
+class Scatter(val kind: WorldKind, val count: Int, val rules: List<ActRule> = emptyList())
+class Placement(val kind: WorldKind, val x: Float, val z: Float, val scale: Float, val rules: List<ActRule> = emptyList())
 
 class WorldPlan(
     val mood: Mood,

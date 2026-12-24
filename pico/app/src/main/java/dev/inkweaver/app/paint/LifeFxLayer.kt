@@ -159,6 +159,11 @@ internal class LifeFxLayer(
     fun trigger(action: LifeAction, x: Float, y: Float, z: Float, nowSec: Float): Boolean =
         state.trigger(action, x, y, z, subjectRadius, nowSec)
 
+    /** Starts [action] at one place of size [radius]. Past the petal cap, petals become sparks so the answer stays. */
+    fun triggerAt(action: LifeAction, x: Float, y: Float, z: Float, radius: Float, nowSec: Float, falls: Boolean = false): Boolean =
+        state.trigger(action, x, y, z, radius, nowSec, local = true, falls = falls) ||
+            (action == LifeAction.PETALS && state.trigger(LifeAction.SPARKS, x, y - 0.5f, z, radius, nowSec, local = true))
+
     fun animate(nowSec: Float) {
         if (!state.anyActive()) return
         state.advance(nowSec)
@@ -204,7 +209,7 @@ internal class LifeFxLayer(
                 val lp = ((p - startDelay) / (1f - startDelay)).coerceIn(0f, 1f)
                 val spread = (0.35f + lp * (1.15f + (i % 4) * 0.24f)) * pet.radius
                 val sway = sin(lp * PI.toFloat() * 3f + i * 1.1f) * 0.14f * sizeK
-                val y = (glowCenter.y + pet.radius * 0.95f + (i % 4) * 0.22f * sizeK) - lp * (1.65f + (i % 3) * 0.26f) * sizeK.coerceAtLeast(0.9f)
+                val y = ((if (pet.local) pet.y else glowCenter.y) + pet.radius * 0.95f + (i % 4) * 0.22f * sizeK) - lp * (1.65f + (i % 3) * 0.26f) * sizeK.coerceAtLeast(0.9f)
                 val sc = (1.65f + (i % 3) * 0.36f) * sizeK.coerceIn(0.75f, 2.2f) * (1f - 0.15f * lp)
                 PaintedBatchRenderer.setTransform(
                     ent,
@@ -226,7 +231,7 @@ internal class LifeFxLayer(
                 setEntVisible(ent, mist.strength > 0.01f)
                 val t = (i - (MIST_COUNT - 1) * 0.5f)
                 val spreadX = t * (0.65f + mist.progress * 0.35f) * mist.radius
-                val rise = 0.45f + mist.progress * 0.55f + (i % 2) * 0.22f
+                val rise = if (mist.falls) 0.08f + mist.progress * 0.2f else 0.45f + mist.progress * 0.55f + (i % 2) * 0.22f
                 val sc = mist.radius * (3.6f + mist.progress * 1.35f + (i % 2) * 0.55f)
                 PaintedBatchRenderer.setTransform(
                     ent,
@@ -274,7 +279,8 @@ internal class LifeFxLayer(
                 val r = (0.65f + (i % 3) * 0.22f + p * 0.28f) * bub.radius
                 val delay = (i % 5) * 0.055f
                 val localP = ((p - delay) / (1f - delay)).coerceIn(0f, 1f)
-                val y = bub.y + 0.35f + localP * (2.25f + (i % 3) * 0.32f)
+                val y = if (bub.falls) maxOf(0.05f, bub.y - localP * localP * (bub.y + 0.2f))
+                    else bub.y + 0.35f + localP * (2.25f + (i % 3) * 0.32f)
                 val sc = (0.72f + (i % 4) * 0.24f) * (0.75f + 0.38f * sin(localP * PI.toFloat()))
                 PaintedBatchRenderer.setTransform(
                     ent,

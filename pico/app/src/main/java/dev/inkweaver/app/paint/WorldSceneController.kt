@@ -122,6 +122,7 @@ class WorldSceneController {
     fun reportTouchOfKind(kindName: String, timeSec: Float, x: Float? = null, y: Float? = null, z: Float? = null): String? {
         if (!worldStands()) return null
         val target = standing?.firstTouchTarget(kindName) ?: return null
+        standing?.tapped(target, x ?: target.x, y ?: target.y, z ?: target.z, timeSec)
         return touch.report(target, x ?: target.x, y ?: target.y, z ?: target.z, timeSec)?.target?.kind?.name
     }
 
@@ -327,8 +328,10 @@ class WorldSceneController {
         val target = standing?.touchTargetOf(entity) ?: return null
         if (wx == null || wy == null || wz == null) {
             if (target.kind == dev.inkweaver.app.touch.TouchKind.SEABED) return null
+            standing?.tapped(target, target.x, target.y, target.z, timeSec)
             return touch.report(target, target.x, target.y, target.z, timeSec)?.target?.kind?.name
         }
+        standing?.tapped(target, wx, wy, wz, timeSec)
         return touch.report(target, wx, wy, wz, timeSec)?.target?.kind?.name
     }
 

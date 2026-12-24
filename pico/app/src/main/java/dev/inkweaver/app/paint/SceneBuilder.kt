@@ -62,6 +62,8 @@ class PreparedKitScene(
     val seed: Long,
     /** Precomputed procedural rig and skin bindings for movable `Limb`/`Fan` parts (IW-35), or null when rigid. */
     val partRig: PreparedPartRig? = null,
+    /** The subject's rules and the items that can move (IW-43). */
+    internal val acts: PreparedActs = PreparedActs(null, IntArray(0), emptyList(), emptyMap()),
     /** What is heard in this world, computed in the background alongside the geometry. */
     val soundPlan: SoundPlan,
     val totalTris: Int,
@@ -263,6 +265,12 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         for ((b, order) in plan.transparent) {
             cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
         }
+        // What a touch can move stays writable (IW-43).
+        val acts = PreparedActs.of(world, rigSource, preparedBatches.map { it.batch })
+        for (i in acts.moving) preparedBatches[i].let {
+            if (!it.isDynamic) preparedBatches[i] = PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true)
+        }
+        cancel.check()
         val preparedPartRig = if (rigCandidate != null && rigBindings.isNotEmpty()) {
             PreparedPartRig(rigCandidate, rigBindings)
         } else null
@@ -323,7 +331,8 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
             sea = sea,
             design = source as? FormDesign,
-            touchTargets = TouchWorld.targetsOf(world, source as? FormDesign),
+            touchTargets = TouchWorld.targetsOf(world, source as? FormDesign) + PreparedActs.targets(acts, world.setting),
+            acts = acts,
             obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core) },
             subjectRadius = world.sculptureReach,
             seed = seed,

@@ -98,6 +98,8 @@ object DesignParser {
         val declaredLegs = finite(o["legs"])?.roundToInt()?.coerceIn(0, LegGuard.MAX_LEGS)
         val normalizedParts = LegGuard.normalize(declaredLegs, rawParts)
         val parsedNature = nature(o["nature"], kind, setting)
+        val details = entries(o["details"], MAX_DETAILS, ::detail)
+        val tags = (normalizedParts.map { it.tag } + details.map { it.tag }).filterTo(HashSet()) { it.isNotEmpty() }
         return FormDesign(
             name = name,
             story = story,
@@ -110,7 +112,7 @@ object DesignParser {
                 dark = num(skin["dark"], -0.2f, 0.4f, 0f),
             ),
             parts = normalizedParts,
-            details = entries(o["details"], MAX_DETAILS, ::detail),
+            details = details,
             world = WorldPlan(
                 mood = choice(world["mood"], Mood.DAWN),
                 ground = choice(world["ground"], Ground.WATER),
@@ -121,7 +123,7 @@ object DesignParser {
                 setting = setting,
             ),
             nature = parsedNature,
-            life = LifeParser.parse(o["life"], kind, parsedNature, setting, normalizedParts),
+            life = LifeParser.parse(o["life"], kind, parsedNature, setting, normalizedParts, tags),
             declaredLegs = declaredLegs,
         )
     }
@@ -149,7 +151,7 @@ object DesignParser {
     private fun part(o: Map<*, *>): Part? {
         val mirror = flag(o["m"])
         val blend = num(o["b"], 0f, 0.8f, 0.12f)
-        return when (o["k"]) {
+        val made: Part? = when (o["k"]) {
             "limb" -> {
                 val nodes = (o["p"] as? List<*>).orEmpty().asSequence().mapNotNull { raw ->
                     point(raw)?.let { floatArrayOf(it.x, it.y, it.z, num((raw as List<*>).getOrNull(3), 0.015f, 5f, 0.1f)) }
@@ -164,12 +166,13 @@ object DesignParser {
             )
             else -> null
         }
+        return made?.also { it.tag = ActParser.tag(o["tag"]) }
     }
 
     private fun detail(o: Map<*, *>): Detail? {
         val mirror = flag(o["m"])
         val color = color(o["color"], INK)
-        return when (o["k"]) {
+        val made: Detail? = when (o["k"]) {
             "eye" -> Eye(
                 point(o["c"]) ?: return null, num(o["r"], 0.02f, 0.8f, 0.1f),
                 direction(o["d"]) ?: P3(-1f, 0f, 0.6f), color(o["color"], DEFAULT_PIGMENT), mirror,
@@ -198,12 +201,13 @@ object DesignParser {
             "orb" -> Orb(point(o["c"]) ?: return null, num(o["r"], 0.02f, 2f, 0.1f), color, mirror)
             else -> null
         }
+        return made?.also { it.tag = ActParser.tag(o["tag"]) }
     }
 
     private fun scatter(o: Map<*, *>): Scatter? {
         val kind = worldKind(o["k"]) ?: return null
         val n = num(o["n"], 0f, most(kind).toFloat(), 0f).roundToInt()
-        return if (n > 0) Scatter(kind, n) else null
+        return if (n > 0) Scatter(kind, n, ActParser.parse(o["rules"], emptySet())) else null
     }
 
     /** Most copies of one kind that a scatter entry may ask for. */
@@ -218,7 +222,7 @@ object DesignParser {
         val kind = worldKind(o["k"]) ?: return null
         val x = finite(o["x"]) ?: return null
         val z = finite(o["z"]) ?: return null
-        return Placement(kind, x.coerceIn(-70f, 70f), z.coerceIn(-70f, 70f), num(o["s"], 0.2f, 30f, 1f))
+        return Placement(kind, x.coerceIn(-70f, 70f), z.coerceIn(-70f, 70f), num(o["s"], 0.2f, 30f, 1f), ActParser.parse(o["rules"], emptySet()))
     }
 
     private fun worldKind(v: Any?): WorldKind? = WorldKind.entries.find { it.askable && it.name.lowercase(Locale.ROOT) == v }

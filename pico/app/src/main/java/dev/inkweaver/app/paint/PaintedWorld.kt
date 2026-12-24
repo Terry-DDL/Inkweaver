@@ -48,6 +48,9 @@ class PaintLimits(
 /** One mesh around its own origin, shown once at each of [items]: turn by yaw around y, scale, then move to x, y, z. */
 class PaintedMover(val kind: WorldKind, val batch: PaintedBatch, val items: List<WorldItem>)
 
+/** The vertices [from] until [to] of [batch] that one standing item added. */
+class ItemRange(val batch: PaintedBatch, val from: Int, val to: Int)
+
 /** The finished picture. Draw transparent batches in list order. Sky and ground are not included. */
 class PaintedWorld private constructor(
     val mood: Mood, val ground: Ground, val light: SkyLight, val palette: MoodPalette,
@@ -75,6 +78,10 @@ class PaintedWorld private constructor(
     /** Horizontal reach of the sculpture, for the touch target of the subject (IW-16A). */
     internal val sculptureReach: Float get() = layout.sculptureReach
 
+    /** Where the items near the middle lie in the merged batches, so that one of them can move by itself (IW-43). */
+    internal var itemRanges: Map<WorldItem, List<ItemRange>> = emptyMap()
+        private set
+
     /** The standing items the touch layer may make into targets, in layout order (IW-16A). */
     internal val worldItems: List<WorldItem> get() = layout.items
 
@@ -86,6 +93,9 @@ class PaintedWorld private constructor(
     val batchCount get() = batches.size + movers.size + (if (shadows == null) 0 else 1) + (if (subjectShadow == null) 0 else 1)
 
     companion object {
+        /** Items nearer to the middle than this can act when touched. */
+        const val ACT_RING = 30f
+
         /** Where the viewer stands at first. */
         private val HOME = floatArrayOf(0f, 1.6f, 7f)
 
@@ -189,9 +199,16 @@ class PaintedWorld private constructor(
                     contour(painter, out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line)
                 }
             }
+            val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
                 cancel.check()
+                val near = p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
+                val before = if (near) out.counts() else null
                 Placer(p, painter, palette, out).add(plan.mesh(p))
+                if (before != null) for ((buffer, now) in out.counts()) {
+                    val was = before[buffer] ?: 0
+                    if (now > was) added += Triple(p.item, buffer, was until now)
+                }
             }
             val desert = dry && world.ground == Ground.SAND
             // A desert ends in dunes, whatever hills the design names.
@@ -211,7 +228,10 @@ class PaintedWorld private constructor(
                 PaintedMover(kind, b.build()!!, group.flatMap { WorldKit.copies(it.item) })
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
-            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + out.build()
+            val built = HashMap<BatchBuffer, PaintedBatch>()
+            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + out.build(built)
+            val ranges = added.mapNotNull { (item, buffer, span) -> built[buffer]?.let { item to ItemRange(it, span.first, span.last + 1) } }
+                .groupBy({ it.first }, { it.second })
             val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.water - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0
             val sow = Sowing(foot, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE)
             when {
@@ -222,6 +242,7 @@ class PaintedWorld private constructor(
             val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed)
+                .also { it.itemRanges = ranges }
         }
 
         /** One item on its own, standing at x = [x]. */
