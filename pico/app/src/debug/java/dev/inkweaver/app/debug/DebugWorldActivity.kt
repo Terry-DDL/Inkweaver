@@ -34,6 +34,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var lookAway: Boolean = false
         @Volatile var inkOnly: Boolean = false
         @Volatile var stressCycles: Int = 0
+        @Volatile var enterBench: Boolean = false
         @Volatile var launchRevision: Int = 0
     }
 
@@ -59,6 +60,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         lookAway = intent?.getStringExtra("look_away")?.toBooleanStrictOrNull() ?: false
         inkOnly = intent?.getStringExtra("ink")?.toBooleanStrictOrNull() ?: false
         stressCycles = intent?.getStringExtra("stress_cycles")?.toIntOrNull() ?: 0
+        enterBench = intent?.getStringExtra("enter_bench")?.toBooleanStrictOrNull() ?: false
         launchRevision++
         Log.i(
             TAG,

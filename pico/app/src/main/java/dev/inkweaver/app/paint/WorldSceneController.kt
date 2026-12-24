@@ -91,7 +91,9 @@ class WorldSceneController {
         val queue = queueFor(prepared)
         environment.enqueuePictures(queue, prepared)
         world.enqueue(queue, prepared) {
-            prepared.nearGround.take()?.let { environment.nearGround.enqueueNext(queue, prepared.nearGround.key, it) }
+            val pre = prepared.nearGround.takeTextures()
+            if (pre != null) environment.nearGround.enqueueNextUploaded(queue, prepared.nearGround.key, pre)
+            else prepared.nearGround.take()?.let { environment.nearGround.enqueueNext(queue, prepared.nearGround.key, it) }
         }
         return queue
     }
@@ -142,11 +144,17 @@ class WorldSceneController {
 
     /** Uploads the near ground if it is painted. Call it again when [prepareNearGround] ends after the world was mounted. */
     fun enqueueNearGround(queue: ArrayDeque<UploadTask>, picture: NearGroundPicture) {
-        picture.take()?.let { environment.nearGround.enqueuePictures(queue, picture.key, it) }
+        val pre = picture.takeTextures()
+        if (pre != null) {
+            environment.nearGround.enqueueUploaded(queue, picture.key, pre)
+        } else {
+            picture.take()?.let { environment.nearGround.enqueuePictures(queue, picture.key, it) }
+        }
     }
 
     fun releaseDynamicWorld() {
         dropNext()
+        environment.dropNext()
         standing?.let(::remove)
         standing = null
         drops.clear()

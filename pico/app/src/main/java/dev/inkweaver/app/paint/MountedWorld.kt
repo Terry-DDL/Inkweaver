@@ -60,8 +60,13 @@ internal class MountedWorld(
 
     /** Adds the upload of [prepared]. [nearGround] adds that of its near ground, at the place in the order where it belongs. */
     fun enqueue(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene, nearGround: () -> Unit) {
-        prepared.skinBitmap?.let { bmp ->
-            queue += UploadTask("tex_skin_c") { skin = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c") }
+        val preSkin = prepared.takeSkinTexture()
+        if (preSkin != null) {
+            skin = preSkin
+        } else {
+            prepared.skinBitmap?.let { bmp ->
+                queue += UploadTask("tex_skin_c") { skin = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c") }
+            }
         }
         val texture: (PaintTexture, Boolean) -> TextureResource? = { pt, isInk -> environment.resolveTexture(pt, isInk, skin) }
         val sampler: (PaintTexture) -> MaterialTextureSampler? = environment::resolveSampler
@@ -81,7 +86,7 @@ internal class MountedWorld(
             mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
         }
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
-        prepared.sea?.let { seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, it.light, environment.resolveSampler(PaintTexture.GRAIN)!!) }
+        prepared.sea?.let { seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, it.light, environment.resolveSampler(PaintTexture.GRAIN)!!, prepared.takeSeaNetTexture()) }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
     }

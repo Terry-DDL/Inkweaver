@@ -226,10 +226,28 @@ internal class SharedEnvironment(
         return queue
     }
 
-    /** Uploads the sky and ground of [prepared], one picture per task, where they differ from what is in view. [settle] then shows them. */
+    /** Attaches pre-uploaded sky and ground textures immediately (owned by [SurfacePictures]), or queues bitmap uploads. */
     fun enqueuePictures(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene) {
-        prepared.skyBitmaps?.let { enqueueSky(queue, prepared.palette to prepared.light, it) }
-        prepared.groundBitmaps?.let { enqueueGround(queue, prepared.groundKey, it) }
+        val preSky = prepared.takeSkyTextures()
+        val sc = preSky?.takeColor()
+        val sm = preSky?.takeInk()
+        if (sc != null && sm != null) {
+            sky.addColor(sc)
+            sky.addInk(prepared.palette to prepared.light, sm)
+        } else {
+            sc?.close(); sm?.close()
+            prepared.skyBitmaps?.let { enqueueSky(queue, prepared.palette to prepared.light, it) }
+        }
+        val preGnd = prepared.takeGroundTextures()
+        val gc = preGnd?.takeColor()
+        val gm = preGnd?.takeInk()
+        if (gc != null && gm != null) {
+            groundDisc.addColor(gc)
+            groundDisc.addInk(prepared.groundKey, gm)
+        } else {
+            gc?.close(); gm?.close()
+            prepared.groundBitmaps?.let { enqueueGround(queue, prepared.groundKey, it) }
+        }
     }
 
     private fun enqueueSky(queue: ArrayDeque<UploadTask>, key: Pair<MoodPalette, SkyLight>, bitmaps: WorldTextures.SkyBitmaps) {

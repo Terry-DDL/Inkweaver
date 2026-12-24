@@ -36,14 +36,22 @@ internal data class TransitionFrame(
 private class UploadMeter {
     private var maxMs = 0L
     private var slowest = "none"
+    private var drainMs = 0L
+    private var frames = 0
+    private val slowTasks = ArrayList<String>()
 
     fun drain(queue: ArrayDeque<UploadTask>) {
-        val (ms, label) = PaintedBatchRenderer.drainQueueStep(queue, budgetMs = 18L, maxMs, slowest)
+        frames++
+        val (ms, label) = PaintedBatchRenderer.drainQueueStep(queue, budgetMs = 18L, maxMs, slowest) { name, dt ->
+            drainMs += dt
+            if (dt > 30L) slowTasks += "$name:$dt"
+        }
         maxMs = ms
         slowest = label
     }
 
-    override fun toString() = "max_main_block_ms=$maxMs slowest_sdk_call=$slowest"
+    override fun toString() =
+        "max_main_block_ms=$maxMs slowest_sdk_call=$slowest drain_ms=$drainMs upload_frames=$frames slow=[${slowTasks.joinToString(",")}]"
 }
 
 /**
