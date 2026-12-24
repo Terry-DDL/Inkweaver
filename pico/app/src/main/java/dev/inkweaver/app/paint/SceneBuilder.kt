@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
+import com.pico.spatial.core.ecs.resource.TextureResource
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.StrokeToFormAdapter
 import dev.inkweaver.app.form.CancelCheck
@@ -39,9 +40,9 @@ class PreparedKitScene(
     val movers: List<PreparedMoverModels>,
     val shadows: PreparedBatchModels?,
     val petals: PreparedPetalEmitter?,
-    val skinBitmap: Bitmap?,
-    val skyBitmaps: WorldTextures.SkyBitmaps?,
-    val groundBitmaps: WorldTextures.GroundBitmaps?,
+    skinBitmap: Bitmap?,
+    skyBitmaps: WorldTextures.SkyBitmaps?,
+    groundBitmaps: WorldTextures.GroundBitmaps?,
     val reflColorData: PreparedMeshData?,
     val reflInkData: PreparedMeshData?,
     val nearGround: NearGroundPicture,
@@ -55,13 +56,83 @@ class PreparedKitScene(
     val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
-) {
-    fun recycleUnusedBitmaps() {
-        skinBitmap?.takeIf { !it.isRecycled }?.recycle()
+) : RecyclableScene {
+    @Volatile var skinBitmap: Bitmap? = skinBitmap; private set
+    @Volatile var skyBitmaps: WorldTextures.SkyBitmaps? = skyBitmaps; private set
+    @Volatile var groundBitmaps: WorldTextures.GroundBitmaps? = groundBitmaps; private set
+
+    private val skinTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(null)
+    private val skyTexRef = java.util.concurrent.atomic.AtomicReference<WorldTextures.UploadedTexPair?>(null)
+    private val groundTexRef = java.util.concurrent.atomic.AtomicReference<WorldTextures.UploadedTexPair?>(null)
+    private val seaNetTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(null)
+
+    fun skyTexturesPresent(): Boolean = skyTexRef.get() != null
+    fun groundTexturesPresent(): Boolean = groundTexRef.get() != null
+    fun takeSkinTexture(): TextureResource? = skinTexRef.getAndSet(null)
+    fun takeSkyTextures(): WorldTextures.UploadedTexPair? = skyTexRef.getAndSet(null)
+    fun takeGroundTextures(): WorldTextures.UploadedTexPair? = groundTexRef.getAndSet(null)
+    fun takeSeaNetTexture(): TextureResource? = seaNetTexRef.getAndSet(null)
+
+    /**
+     * Pre-uploads all immutable meshes and textures owned by this scene. Because every container is already registered
+     * here before uploading begins, [recycleUnusedBitmaps] is the single cleanup owner on cancel, failure, or eviction.
+     */
+    internal fun preupload(cancel: CancelCheck) {
+        for ((idx, pm) in batches.withIndex()) pm.preupload("b_$idx") { cancel.check() }
+        for ((idx, pf) in fields.withIndex()) pf.models.preupload("fld_$idx") { cancel.check() }
+        for ((idx, mv) in movers.withIndex()) mv.models.preupload("mv_$idx") { cancel.check() }
+        shadows?.preupload("shd") { cancel.check() }
+        sea?.pearl?.preupload("touch_bubbles") { cancel.check() }
+        skinBitmap?.let { bmp ->
+            cancel.check()
+            val tex = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c")
+            skinBitmap = null
+            skinTexRef.getAndSet(tex)?.close()
+        }
+        skyBitmaps?.let { sb ->
+            cancel.check()
+            val sc = WorldTextures.uploadBitmap(sb.color, "inkweaver_sky_c")
+            val sm = try {
+                cancel.check()
+                WorldTextures.uploadBitmap(sb.ink, "inkweaver_sky_m")
+            } catch (t: Throwable) { sc.close(); throw t }
+            skyBitmaps = null
+            skyTexRef.getAndSet(WorldTextures.UploadedTexPair(sc, sm))?.close()
+        }
+        groundBitmaps?.let { gb ->
+            cancel.check()
+            val gc = WorldTextures.uploadBitmap(gb.color, "inkweaver_gnd_c", premultiplied = false)
+            val gm = try {
+                cancel.check()
+                WorldTextures.uploadBitmap(gb.ink, "inkweaver_gnd_m", premultiplied = false)
+            } catch (t: Throwable) { gc.close(); throw t }
+            groundBitmaps = null
+            groundTexRef.getAndSet(WorldTextures.UploadedTexPair(gc, gm))?.close()
+        }
+        sea?.light?.net?.let { net ->
+            cancel.check()
+            val tex = WorldTextures.uploadBitmap(net, "inkweaver_sea_net", premultiplied = false)
+            seaNetTexRef.getAndSet(tex)?.close()
+        }
+    }
+
+    override fun recycleUnusedBitmaps() {
+        for (b in batches) b.closeMeshes()
+        for (f in fields) f.models.closeMeshes()
+        for (m in movers) m.models.closeMeshes()
+        shadows?.closeMeshes()
+        skinTexRef.getAndSet(null)?.close()
+        skyTexRef.getAndSet(null)?.close()
+        groundTexRef.getAndSet(null)?.close()
+        seaNetTexRef.getAndSet(null)?.close()
+        skinBitmap?.takeIf { !it.isRecycled }?.recycle(); skinBitmap = null
         skyBitmaps?.color?.takeIf { !it.isRecycled }?.recycle()
         skyBitmaps?.ink?.takeIf { !it.isRecycled }?.recycle()
-        groundBitmaps?.recycle()
+        skyBitmaps = null
+        groundBitmaps?.recycle(); groundBitmaps = null
         nearGround.recycle()
+        sea?.pearl?.closeMeshes()
+        sea?.light?.closeTextures()
         sea?.light?.net?.takeIf { !it.isRecycled }?.recycle()
     }
 }
@@ -72,23 +143,28 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         strokes: List<InkStroke>,
         cancel: CancelCheck = CancelCheck.NEVER,
         setting: Setting = Setting.LAND,
-    ): PreparedKitScene? = withContext(Dispatchers.Default) {
-        runWorldBuildSafely("drawing", { Log.w("InkweaverWorld", it) }) {
-            val t0 = SystemClock.elapsedRealtime()
-            val formStrokes = StrokeToFormAdapter.toFormStrokes(strokes)
-            if (formStrokes.isEmpty()) return@runWorldBuildSafely null
-            val seed = StrokeToFormAdapter.computeDrawingSeed(strokes)
-            cancel.check()
-            val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
-            cancel.check()
-            prepareFromWorld(
-                PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = setting),
-                skin = null,
-                source = strokes,
-                seed = seed,
-                cancel = cancel,
-                startMs = t0,
-            )
+    ): PreparedKitScene? {
+        var built: PreparedKitScene? = null
+        return deliverOrRecycle({ built?.recycleUnusedBitmaps() }) {
+            withContext(Dispatchers.Default) {
+                runWorldBuildSafely("drawing", { Log.w("InkweaverWorld", it) }) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    val formStrokes = StrokeToFormAdapter.toFormStrokes(strokes)
+                    if (formStrokes.isEmpty()) return@runWorldBuildSafely null
+                    val seed = StrokeToFormAdapter.computeDrawingSeed(strokes)
+                    cancel.check()
+                    val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
+                    cancel.check()
+                    prepareFromWorld(
+                        PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = setting),
+                        skin = null,
+                        source = strokes,
+                        seed = seed,
+                        cancel = cancel,
+                        startMs = t0,
+                    ).also { built = it }
+                }
+            }
         }
     }
 
@@ -96,12 +172,18 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         design: FormDesign,
         seed: Long = 101L,
         cancel: CancelCheck = CancelCheck.NEVER,
-    ): PreparedKitScene? = withContext(Dispatchers.Default) {
-        runWorldBuildSafely("design", { Log.w("InkweaverWorld", it) }) {
-            val t0 = SystemClock.elapsedRealtime()
-            val built = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
-            cancel.check()
-            prepareFromWorld(PaintedWorld.of(built, design.skin, seed, PaintLimits(), cancel), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
+    ): PreparedKitScene? {
+        var built: PreparedKitScene? = null
+        return deliverOrRecycle({ built?.recycleUnusedBitmaps() }) {
+            withContext(Dispatchers.Default) {
+                runWorldBuildSafely("design", { Log.w("InkweaverWorld", it) }) {
+                    val t0 = SystemClock.elapsedRealtime()
+                    val builtWorld = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
+                    cancel.check()
+                    prepareFromWorld(PaintedWorld.of(builtWorld, design.skin, seed, PaintLimits(), cancel), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
+                        .also { built = it }
+                }
+            }
         }
     }
 
@@ -162,7 +244,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             if (pearlBatch == null) Log.w("InkweaverWorld", "touch bubbles skipped: BUBBLES mesh missing")
             PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world), pearl = pearlBatch?.let { PaintedBatchRenderer.prepareModels(it, order = 0) })
         } else null
-        return PreparedKitScene(
+        val scene = PreparedKitScene(
             ground = world.ground,
             groundKey = gKey,
             light = world.light,
@@ -185,6 +267,14 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
         )
+        // Register first inside scene, then upload, so recycleUnusedBitmaps() owns every cleanup path uniformly.
+        try {
+            scene.preupload(cancel)
+        } catch (t: Throwable) {
+            scene.recycleUnusedBitmaps()
+            throw t
+        }
+        return scene
     }
 }
 

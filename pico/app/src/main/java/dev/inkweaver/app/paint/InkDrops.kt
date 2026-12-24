@@ -62,7 +62,7 @@ internal class InkDrops(root: Entity, private val drawOrderGroup: DrawOrderGroup
             val rgba = FloatArray(drop.positions.size / 3 * 4) { if (it % 4 == 3) 1f else drop.colors[it / 4 * 3 + it % 4] }
             buffer.addMetric(drop.positions, drop.normals, drop.indices, Paint(rgba, rgba))
             val prepared = PaintedBatchRenderer.prepareModels(buffer.build()!!, EnvironmentOrder.INK_DROPS)
-            val shape = PaintedBatchRenderer.uploadMesh(prepared.inkData, "inkweaver_ink_drop").also { mesh = it }
+            val shape = PaintedBatchRenderer.uploadMesh(prepared.toMeshData(isInk = true), "inkweaver_ink_drop").also { mesh = it }
             val line = MeshInstancesResource.create("inkweaver_ink_drops", List(InkDropPath.COUNT) { MeshInstancesResource.Instance(it.toString(), InkDropPath.drop(it).toTransform()) })
             copies = line
             val ink = PaintedBatchRenderer.makeMaterial(null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.BACK, depthWrite = false, opacity = 0f).also { material = it }

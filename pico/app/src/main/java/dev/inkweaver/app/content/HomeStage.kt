@@ -95,8 +95,10 @@ fun HomeStage(
     }
 
     val currentRev = inkState.revision
-    LaunchedEffect(currentRev, isEntered, isReturning, sharedReady) {
-        if (isEntered || isReturning || !sharedReady) return@LaunchedEffect
+    val isInteracting = inkState.isInteracting
+    LaunchedEffect(currentRev, isInteracting, isEntered, isReturning, sharedReady) {
+        // Never build or pre-upload while the pen is down; cancel at pen down and wait for a short pause after lift.
+        if (isEntered || isReturning || !sharedReady || isInteracting) return@LaunchedEffect
         val strokesCopy = inkState.strokes.toList()
         if (strokesCopy.isEmpty()) { sceneCache.clear()?.recycleUnusedBitmaps(); return@LaunchedEffect }
         if (sceneCache.revision == currentRev) return@LaunchedEffect

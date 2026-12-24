@@ -22,7 +22,17 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Pictures and shapes of [SeaLight], made in the background. */
-internal class PreparedSeaLight(val net: Bitmap, val caustics: PreparedMeshData, val surface: PreparedMeshData, val shafts: List<PreparedMeshData>)
+internal class PreparedSeaLight(
+    val net: Bitmap,
+    val caustics: PreparedMeshData,
+    val surface: PreparedMeshData,
+    val shafts: List<PreparedMeshData>,
+    netTexture: TextureResource? = null,
+) {
+    private val netTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(netTexture)
+    fun takeNetTexture(): TextureResource? = netTexRef.getAndSet(null)
+    fun closeTextures() { netTexRef.getAndSet(null)?.close() }
+}
 
 /**
  * The light of a painted sea: the water surface overhead, a faint net of light on the seabed and a few broad shafts. Four
@@ -107,9 +117,14 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
             ) + beams.withIndex().groupBy({ it.index % 2 }, { it.value }).values.map { shafts(it, glow) }
         }
 
-        fun enqueue(queue: ArrayDeque<UploadTask>, group: BatchGroup, drawOrderGroup: DrawOrderGroup, prepared: PreparedSeaLight, sampler: MaterialTextureSampler): SeaLight {
+        fun enqueue(queue: ArrayDeque<UploadTask>, group: BatchGroup, drawOrderGroup: DrawOrderGroup, prepared: PreparedSeaLight, sampler: MaterialTextureSampler, preuploadedNet: TextureResource? = null): SeaLight {
             val light = SeaLight(group, drawOrderGroup)
-            queue += UploadTask("tex_sea_net") { light.net = WorldTextures.uploadBitmap(prepared.net, "inkweaver_sea_net", premultiplied = false) }
+            val preNet = preuploadedNet ?: prepared.takeNetTexture()
+            if (preNet != null) {
+                light.net = preNet
+            } else {
+                queue += UploadTask("tex_sea_net") { light.net = WorldTextures.uploadBitmap(prepared.net, "inkweaver_sea_net", premultiplied = false) }
+            }
             queue += UploadTask("sea_caustics") { light.caustics = light.mount(prepared.caustics, "sea_caustics", EnvironmentOrder.CAUSTICS, 0.36f, sampler) }
             queue += UploadTask("sea_surface") { light.surface = light.mount(prepared.surface, "sea_surface", EnvironmentOrder.SEA_SURFACE, 0.75f, sampler) }
             for ((n, s) in prepared.shafts.withIndex()) queue += UploadTask("sea_shafts_$n") { light.shafts += light.mount(s, "sea_shafts_$n", EnvironmentOrder.LIGHT_SHAFTS + n, 1f, null) }

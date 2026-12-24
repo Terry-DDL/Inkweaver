@@ -82,8 +82,13 @@ internal class MountedWorld(
 
     /** Adds the upload of [prepared]. [nearGround] adds that of its near ground, at the place in the order where it belongs. */
     fun enqueue(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene, nearGround: () -> Unit) {
-        prepared.skinBitmap?.let { bmp ->
-            queue += UploadTask("tex_skin_c") { skin = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c") }
+        val preSkin = prepared.takeSkinTexture()
+        if (preSkin != null) {
+            skin = preSkin
+        } else {
+            prepared.skinBitmap?.let { bmp ->
+                queue += UploadTask("tex_skin_c") { skin = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c") }
+            }
         }
         val texture: (PaintTexture, Boolean) -> TextureResource? = { pt, isInk -> environment.resolveTexture(pt, isInk, skin) }
         val sampler: (PaintTexture) -> MaterialTextureSampler? = environment::resolveSampler
@@ -104,7 +109,7 @@ internal class MountedWorld(
         }
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
         prepared.sea?.let { sea ->
-            seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, sea.light, environment.resolveSampler(PaintTexture.GRAIN)!!)
+            seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, sea.light, environment.resolveSampler(PaintTexture.GRAIN)!!, prepared.takeSeaNetTexture())
             sea.pearl?.let { TouchBubbles.enqueue(queue, group, drawOrderGroup, it, texture, sampler) { touchBubbles = it } }
         }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }

@@ -53,6 +53,24 @@ object WorldTextures {
         val xuanH: Int,
     )
 
+    /** Atomic pair of already-uploaded color+ink textures waiting to be attached to a surface. */
+    class UploadedTexPair(
+        private val colorRef: java.util.concurrent.atomic.AtomicReference<TextureResource?>,
+        private val inkRef: java.util.concurrent.atomic.AtomicReference<TextureResource?>,
+    ) {
+        constructor(color: TextureResource, ink: TextureResource) : this(
+            java.util.concurrent.atomic.AtomicReference(color),
+            java.util.concurrent.atomic.AtomicReference(ink),
+        )
+
+        fun takeColor(): TextureResource? = colorRef.getAndSet(null)
+        fun takeInk(): TextureResource? = inkRef.getAndSet(null)
+        fun close() {
+            colorRef.getAndSet(null)?.close()
+            inkRef.getAndSet(null)?.close()
+        }
+    }
+
     class SkyBitmaps(val color: Bitmap, val ink: Bitmap)
     class GroundBitmaps(val color: Bitmap, val ink: Bitmap) {
         fun recycle() {
@@ -108,7 +126,12 @@ object WorldTextures {
         }
         val tex = TextureResource.create(bitmap, opt)
         bitmap.recycle()
-        tex.toGlobal()
+        try {
+            tex.toGlobal()
+        } catch (t: Throwable) {
+            tex.close()
+            throw t
+        }
         return tex
     }
 
