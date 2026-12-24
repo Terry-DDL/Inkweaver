@@ -93,9 +93,11 @@ class WorldSceneController {
 
     private fun wireCreatureVoice(world: MountedWorld) {
         world.onLifeFxSound { lifeFxSoundListener(it) }
-        world.onSubjectVoice { lv, size, gainScale ->
+        world.onSubjectVoice { lv, size, gainScale, at ->
+            // A further subject says where it is; the first is asked for.
             val p = world.creaturePlace()
-            subjectVoiceListener(if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z), lv, size, gainScale)
+            val place = if (at != null) Vec3(at[0], at[1], at[2]) else if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
+            subjectVoiceListener(place, lv, size, gainScale)
         }
         world.onMotionSound { cue ->
             val p = world.creaturePlace()
@@ -125,6 +127,22 @@ class WorldSceneController {
         standing?.tapped(target, x ?: target.x, y ?: target.y, z ?: target.z, timeSec)
         return touch.report(target, x ?: target.x, y ?: target.y, z ?: target.z, timeSec)?.target?.kind?.name
     }
+
+    /**
+     * Debug only: touches the nearest thing whose name starts with [name] (a world kind, a plant field or "SUB0"),
+     * and says where it was, or null. [list] is what stands.
+     */
+    fun debugTouchNamed(name: String, timeSec: Float): String? {
+        val world = standing?.takeIf { worldStands() } ?: return null
+        val (found, at) = world.debugPlaces().filter { it.first.startsWith(name, ignoreCase = true) }
+            .minByOrNull { (x, p) -> p[0] * p[0] + p[1] * p[1] + if (p[1] > 0f && !x.startsWith("SUB")) 10_000f else 0f } ?: return null
+        val sub = if (found.startsWith("SUB")) found.removePrefix("SUB").toInt() else -1
+        world.debugTouch(sub, at[0], at[1], timeSec)
+        return "$found at=%.1f,%.1f".format(at[0], at[1])
+    }
+
+    fun debugNames(): String =
+        standing?.debugPlaces()?.groupingBy { it.first }?.eachCount()?.toString().orEmpty()
 
     val isSharedReady: Boolean get() = environment.isReady
     val waterRingOverlayTris: Int get() = environment.waterRingOverlayTris

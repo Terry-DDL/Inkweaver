@@ -125,10 +125,15 @@ class PaintedWorld private constructor(
             val solids = ArrayList<Solid>()
             val others = built.others.map { s ->
                 val own = ArrayList<Solid>()
-                // The skin picture is the first subject's, so a further one is plain paint in its own colour.
-                s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, Pigment.Flat(s.design.skin.tint), Brush(s.design.skin.dark), 1f)) }
+                // The skin picture is the first subject's, so a further one carries its pattern on its own vertices.
+                val skinned = s.design.skin
+                fun skinOf(mesh: FormMesh) =
+                    if (skinned.pattern == SkinPattern.NONE) Pigment.Flat(skinned.tint)
+                    else Pigment.Each(WorldTextures.skinColors(skinned, mesh.positions, mesh.normals))
+                s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark), 1f)) }
                 for (d in s.details) {
-                    own.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
+                    val pigment = if (d.skinned) skinOf(d.mesh) else Pigment.Each(d.mesh.colors)
+                    own.add(Solid(d.mesh, PaintTexture.GRAIN, pigment, Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
                 }
                 s to own
             }

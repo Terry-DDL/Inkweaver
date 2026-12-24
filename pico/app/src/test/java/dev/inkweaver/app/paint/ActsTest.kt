@@ -7,6 +7,8 @@ import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.Skin
+import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.touch.ActPlayer
 import dev.inkweaver.app.touch.TouchKind
@@ -160,5 +162,53 @@ class ActsTest {
         val targets = PreparedActs.targets(acts, world.setting)
         assertEquals(1, targets.count { it.kind == TouchKind.GROUND })
         assertTrue(targets.size <= 21)
+    }
+
+    /** IW-44: seen on the screen. A round heavy thing that twists about its upright looks dead. */
+    @Test
+    fun aHeavyThingRocksSidewaysOnItsFoot() {
+        val rule = ShapeActs.forBox(ActBox(-1.5f, 0f, -1.5f, 1.5f, 2f, 1.5f)).single()
+        val motion = ActMotion(rule, ActBox(-1.5f, 0f, -1.5f, 1.5f, 2f, 1.5f), 0f, 1f, 0f)
+        val top = floatArrayOf(0f, 2f, 0f)
+        val foot = floatArrayOf(0f, 0f, 0f)
+        motion.apply(top, 0, 0.9f, 1f)
+        motion.apply(foot, 0, 0.9f, 1f)
+        assertTrue("the top stays at ${top[0]}", abs(top[0]) > 0.15f)
+        assertEquals(0f, abs(foot[0]) + abs(foot[1]), 1e-3f)
+    }
+
+    /** IW-44: two touching parts that spin about their own pivots would pull the surface apart. */
+    @Test
+    fun touchingPartsThatSpinAlikeTurnAsOne() {
+        val d = design(stored("weathervane"))
+        val world = PaintedWorld.of(FormEngine.build(d, 7, PaintLimits.FORM), d.skin, 7)
+        val acts = PreparedActs.of(world, d, world.batches)
+        val plan = acts.subject!!
+        val spins = plan.rules.indices.filter { ActPlayer.isSpin(plan.rules[it]) }
+        assertEquals(2, spins.size)
+        val moved = spins.map { i ->
+            acts.subjectBatches.indices.sumOf { m ->
+                val rest = world.batches[acts.subjectBatches[m]].positions
+                val points = rest.copyOf()
+                plan.deform(m, points, { if (it == i) 0.25f else 0f })
+                points.indices.count { abs(points[it] - rest[it]) > 0.01f }
+            }
+        }
+        assertTrue("one rule turns both parts: $moved", moved[0] > 0 && moved[1] == 0)
+    }
+
+    /** IW-44: a further subject has no skin picture, so its pattern is painted on its vertices. */
+    @Test
+    fun aSkinPatternIsPaintedOnTheVertices() {
+        val random = Random(3)
+        val positions = FloatArray(600) { random.nextFloat() * 3f - 1.5f }
+        val normals = FloatArray(600) { if (it % 3 == 1) 1f else 0f }
+        for (pattern in SkinPattern.entries) {
+            val colors = WorldTextures.skinColors(Skin(pattern, 0x204060, 0xe0c080, 0f), positions, normals)
+            assertEquals(positions.size, colors.size)
+            assertTrue(colors.all { it in 0f..1f })
+            val shades = (colors.indices step 3).map { colors[it] }.distinct().size
+            assertTrue("$pattern $shades", if (pattern == SkinPattern.NONE) shades == 1 else shades > 1)
+        }
     }
 }

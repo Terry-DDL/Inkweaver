@@ -276,46 +276,7 @@ object WorldTextures {
             val rowOff = y * w
             for (x in 0 until w) {
                 val u = x.toFloat() / w
-                val pat = when (skin.pattern) {
-                    SkinPattern.NONE -> 0f
-                    SkinPattern.LEIWEN -> {
-                        val gu = abs(((u * 6f) % 1f) - 0.5f)
-                        val gv = abs(((v * 6f) % 1f) - 0.5f)
-                        val m = maxOf(gu, gv)
-                        val outer = smoothstep(0.35f, 0.39f, m) * (1f - smoothstep(0.42f, 0.46f, m))
-                        val inner = smoothstep(0.16f, 0.20f, m) * (1f - smoothstep(0.23f, 0.27f, m))
-                        (outer + inner).coerceIn(0f, 1f) * 0.85f
-                    }
-                    SkinPattern.SCALES -> {
-                        val row = floor(v * 5f).toInt()
-                        val su = ((u * 4f + (row and 1) * 0.5f) % 1f) - 0.5f
-                        val sv = ((v * 5f) % 1f) - 0.18f
-                        val d = hypot(su * 1.15f, sv)
-                        smoothstep(0.45f, 0.52f, d) * (1f - smoothstep(0.55f, 0.64f, d))
-                    }
-                    SkinPattern.CLOUDS -> {
-                        val n = fb2(u * 4f + 2f, v * 4f + 5f, 3, 29)
-                        val sw = fb2(u * 8f - n * 1.2f, v * 8f + 1f, 2, 13)
-                        smoothstep(0.50f, 0.68f, n * 0.65f + sw * 0.35f) * 0.85f
-                    }
-                    SkinPattern.STRIPES -> {
-                        val wave = sin((u * 6f + v * 2.5f + n2(u * 4f, v * 4f, 19) * 0.35f) * PI.toFloat() * 2f)
-                        smoothstep(0.30f, 0.68f, wave * 0.5f + 0.5f) * 0.88f
-                    }
-                    SkinPattern.FEATHERS -> {
-                        val row = floor(v * 6f).toInt()
-                        val su = ((u * 5f + (row and 1) * 0.5f) % 1f) - 0.5f
-                        val sv = ((v * 6f) % 1f) - 0.28f
-                        val d = hypot(su * 1.55f, sv * 0.85f)
-                        smoothstep(0.38f, 0.46f, d) * (1f - smoothstep(0.49f, 0.58f, d))
-                    }
-                    SkinPattern.PLANKS -> {
-                        val plank = (v * 8f) % 1f
-                        val seam = smoothstep(0.0f, 0.055f, plank) * smoothstep(0.0f, 0.055f, 1f - plank)
-                        val woodGrain = smoothstep(0.45f, 0.78f, fb2(u * 12f, v * 48f, 2, 37)) * 0.22f
-                        ((1f - seam) * 0.78f + woodGrain).coerceIn(0f, 1f)
-                    }
-                }
+                val pat = skinPattern(skin.pattern, u, v)
                 val grain = 0.94f + 0.09f * periodicNoise(u, v, 18f, 13)
                 val r = ((br + (ar - br) * pat) * grain).coerceIn(0f, 1f)
                 val g = ((bg + (ag - bg) * pat) * grain).coerceIn(0f, 1f)
@@ -324,6 +285,65 @@ object WorldTextures {
             }
         }
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * The skin painted onto the vertices themselves, for a subject that has no skin picture of its own (IW-44): one
+     * sRGB r, g, b per vertex, repeating every metre of the two axes across its normal, as the picture does.
+     */
+    fun skinColors(skin: Skin, positions: FloatArray, normals: FloatArray): FloatArray {
+        val out = FloatArray(positions.size)
+        val tint = Painter.rgb(skin.tint)
+        val accent = Painter.rgb(skin.accent)
+        for (o in positions.indices step 3) {
+            val x = abs(normals[o]); val y = abs(normals[o + 1]); val z = abs(normals[o + 2])
+            val u = positions[o + if (x >= y && x >= z) 2 else 0]
+            val v = positions[o + if (y > x && y >= z) 2 else 1]
+            val pat = skinPattern(skin.pattern, u - floor(u), v - floor(v))
+            for (k in 0..2) out[o + k] = tint[k] + (accent[k] - tint[k]) * pat
+        }
+        return out
+    }
+
+    private fun skinPattern(pattern: SkinPattern, u: Float, v: Float): Float = when (pattern) {
+        SkinPattern.NONE -> 0f
+        SkinPattern.LEIWEN -> {
+            val gu = abs(((u * 6f) % 1f) - 0.5f)
+            val gv = abs(((v * 6f) % 1f) - 0.5f)
+            val m = maxOf(gu, gv)
+            val outer = smoothstep(0.35f, 0.39f, m) * (1f - smoothstep(0.42f, 0.46f, m))
+            val inner = smoothstep(0.16f, 0.20f, m) * (1f - smoothstep(0.23f, 0.27f, m))
+            (outer + inner).coerceIn(0f, 1f) * 0.85f
+        }
+        SkinPattern.SCALES -> {
+            val row = floor(v * 5f).toInt()
+            val su = ((u * 4f + (row and 1) * 0.5f) % 1f) - 0.5f
+            val sv = ((v * 5f) % 1f) - 0.18f
+            val d = hypot(su * 1.15f, sv)
+            smoothstep(0.45f, 0.52f, d) * (1f - smoothstep(0.55f, 0.64f, d))
+        }
+        SkinPattern.CLOUDS -> {
+            val n = fb2(u * 4f + 2f, v * 4f + 5f, 3, 29)
+            val sw = fb2(u * 8f - n * 1.2f, v * 8f + 1f, 2, 13)
+            smoothstep(0.50f, 0.68f, n * 0.65f + sw * 0.35f) * 0.85f
+        }
+        SkinPattern.STRIPES -> {
+            val wave = sin((u * 6f + v * 2.5f + n2(u * 4f, v * 4f, 19) * 0.35f) * PI.toFloat() * 2f)
+            smoothstep(0.30f, 0.68f, wave * 0.5f + 0.5f) * 0.88f
+        }
+        SkinPattern.FEATHERS -> {
+            val row = floor(v * 6f).toInt()
+            val su = ((u * 5f + (row and 1) * 0.5f) % 1f) - 0.5f
+            val sv = ((v * 6f) % 1f) - 0.28f
+            val d = hypot(su * 1.55f, sv * 0.85f)
+            smoothstep(0.38f, 0.46f, d) * (1f - smoothstep(0.49f, 0.58f, d))
+        }
+        SkinPattern.PLANKS -> {
+            val plank = (v * 8f) % 1f
+            val seam = smoothstep(0.0f, 0.055f, plank) * smoothstep(0.0f, 0.055f, 1f - plank)
+            val woodGrain = smoothstep(0.45f, 0.78f, fb2(u * 12f, v * 48f, 2, 37)) * 0.22f
+            ((1f - seam) * 0.78f + woodGrain).coerceIn(0f, 1f)
+        }
     }
 
     /** Sky dome equirectangular bitmaps ported from `MOODC`/`MOOD` and `MoodPalette`. */

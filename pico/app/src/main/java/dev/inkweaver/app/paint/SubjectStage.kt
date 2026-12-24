@@ -98,7 +98,8 @@ internal class SubjectStage(
     private val lifeFx: LifeFxLayer,
     worldObstacles: List<Obstacle>,
     seed: Long,
-    private val onCall: (LifeVoice, Float, Float) -> Unit,
+    /** A call, with where it comes from in this world. */
+    private val onCall: (LifeVoice, Float, Float, FloatArray) -> Unit,
     private val onFxSound: (LifeAction) -> Unit,
 ) {
     /** Turns and moves; [inner] puts the meshes' own numbers back about it. */
@@ -163,7 +164,7 @@ internal class SubjectStage(
         lastHeadX = own?.get(0) ?: CreatureLife.FAR
         lastHeadZ = own?.get(2) ?: 0f
         val call = life.advance(timeSec, own) { onMotion(it, life) }
-        if (call) onCall(life.voice, life.size, life.lastCallGainScale)
+        if (call) onCall(life.voice, life.size, life.lastCallGainScale, floatArrayOf(x, life.offsetY + prepared.target.y, z))
         life.worldFx?.let {
             if (lifeFx.triggerAt(it, x, life.offsetY, z, prepared.reach, timeSec)) onFxSound(it)
         }

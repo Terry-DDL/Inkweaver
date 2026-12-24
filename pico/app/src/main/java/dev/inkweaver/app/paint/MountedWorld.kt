@@ -67,6 +67,9 @@ internal class MountedWorld(
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
     private val touchTargets: List<TouchTarget> = prepared.touchTargets
     private var touchColliders: TouchColliders? = null
+    private val debugScenery: List<Pair<String, FloatArray>> =
+        prepared.acts.items.map { it.item.kind.name to floatArrayOf(it.item.x, it.item.z) } +
+            prepared.fields.flatMap { f -> f.poses.map { f.name to floatArrayOf(it.x, it.z) } }
     /** Bubbles that rise where the seabed is touched, reusing the pearl mesh. Null on land. */
     private var touchBubbles: TouchBubbles? = null
     private var lastSeabedTouch: TouchEvent? = null
@@ -111,7 +114,7 @@ internal class MountedWorld(
     private val others: List<SubjectStage> = prepared.others.mapIndexed { n, other ->
         SubjectStage(
             group, swellRoot, drawOrderGroup, environment, other, prepared.batches, lifeFx, prepared.obstacles, prepared.seed + n + 1,
-            onCall = { voice, size, gain -> if (voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) onSubjectVoice?.invoke(voice, size, gain) },
+            onCall = { voice, size, gain, at -> if (voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) onSubjectVoice?.invoke(voice, size, gain, at) },
             onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
         )
     }
@@ -143,7 +146,7 @@ internal class MountedWorld(
     }
     /** Called from where the creature is when it should call out (IW-30/IW-40). */
     private var onVoice: (() -> Unit)? = null
-    private var onSubjectVoice: ((dev.inkweaver.app.form.LifeVoice, Float, Float) -> Unit)? = null
+    private var onSubjectVoice: ((dev.inkweaver.app.form.LifeVoice, Float, Float, FloatArray?) -> Unit)? = null
     private var onMotionCue: ((dev.inkweaver.app.sound.SoundCue) -> Unit)? = null
     private var motionJitterSeed = prepared.seed.toInt()
     /** Called when a world FX cue wants a gentle one-shot sound (IW-34). */
@@ -155,7 +158,7 @@ internal class MountedWorld(
     fun onCreatureVoice(listener: () -> Unit) { onVoice = listener }
 
     /** Attaches the shaped `LifeVoice` call sink (IW-40). */
-    fun onSubjectVoice(listener: (dev.inkweaver.app.form.LifeVoice, Float, Float) -> Unit) { onSubjectVoice = listener }
+    fun onSubjectVoice(listener: (dev.inkweaver.app.form.LifeVoice, Float, Float, FloatArray?) -> Unit) { onSubjectVoice = listener }
 
     /** Attaches the shaped motor foley sink (IW-40). */
     fun onMotionSound(listener: (dev.inkweaver.app.sound.SoundCue) -> Unit) { onMotionCue = listener }
@@ -270,7 +273,17 @@ internal class MountedWorld(
     /** The touch target of a tapped collider entity, or null if the tap missed this world's colliders. */
     fun touchTargetOf(entity: Entity?): TouchTarget? = touchColliders?.targetOf(entity)
 
-    /** Debug only: the first target of a kind by its enum name, so the emulator can fire a touch without hand tracking. */
+    /** Debug only: where this world's items, plants and further subjects stand, so each can be touched by name. */
+    fun debugPlaces(): List<Pair<String, FloatArray>> = debugScenery + others.mapIndexed { n, o -> "SUB$n" to floatArrayOf(o.x, o.z) }
+
+    /** Debug only: a touch at a place out in the world, or on further subject [sub]. */
+    fun debugTouch(sub: Int, x: Float, z: Float, timeSec: Float) {
+        acts.clock = timeSec
+        val other = others.getOrNull(sub)
+        if (other != null) other.tapped(other.x, other.prepared.target.y, other.z, timeSec) else acts.touchScenery(x, z)
+    }
+
+    /** Debug only. */
     fun firstTouchTarget(kindName: String): TouchTarget? = touchTargets.firstOrNull { it.kind.name == kindName }
 
     private fun enqueueReflection(queue: ArrayDeque<UploadTask>, inkData: PreparedMeshData, colorData: PreparedMeshData) {
@@ -470,7 +483,7 @@ internal class MountedWorld(
             val call = life.advance(timeSec, head) { ev -> motionSound(ev, life) }
             if (call) {
                 if (life.voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) {
-                    onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale)
+                    onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale, null)
                 } else if (creatureMoves) {
                     onVoice?.invoke()
                 }

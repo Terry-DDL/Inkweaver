@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.ActAxis
+import dev.inkweaver.app.form.ActHinge
 import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.ActRule
 import dev.inkweaver.app.form.ActWhen
@@ -16,6 +18,7 @@ import dev.inkweaver.app.form.Orb
 import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.form.Part
 import dev.inkweaver.app.form.Spike
+import dev.inkweaver.app.touch.ActPlayer
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -214,7 +217,10 @@ object ShapeActs {
     fun forBox(box: ActBox, whole: Boolean = true): List<ActRule> {
         val rule = when {
             box.size(1) > 1.8f * maxOf(box.size(0), box.size(2)) -> ActRule(ActWhen.TOUCH, ActKind.BEND, amount = 18f, secs = 0.1f)
-            box.radius > 0.9f -> ActRule(ActWhen.TOUCH, ActKind.SHAKE, amount = 5f, secs = 0.3f)
+            // A twist about its own upright cannot be seen on a round thing: it rocks sideways on its foot.
+            box.radius > 0.9f -> ActRule(
+                ActWhen.TOUCH, ActKind.SHAKE, amount = 7f, speed = 0.6f, secs = 0f, axis = ActAxis.Z, hinge = ActHinge.BOTTOM,
+            )
             box.radius > 0.35f -> ActRule(ActWhen.TOUCH, ActKind.SWELL, amount = 0.12f, speed = 1.6f, secs = 0f)
             else -> ActRule(ActWhen.TOUCH, ActKind.SLIDE, amount = 0.2f, speed = 2f, secs = 0f)
         }
@@ -314,9 +320,11 @@ class SubjectActPlan private constructor(
                 rules += rule.copy(after = after)
                 // The whole thing turns and swells about its own foot.
                 motions += ActMotion(rule, box, body.cx, if (rule.target.isEmpty()) body.minY else body.cy, body.cz)
-                weights += w
+                // A part that spins cannot hand over softly: a vertex half in it would turn half as far and tear the surface.
+                weights += if (ActPlayer.isSpin(rule)) Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } } else w
             }
             if (rules.isEmpty()) return null
+            joinSpins(rules, motions, weights)
             val shells = ArrayList<ActShell>()
             var made = 0
             for ((i, rule) in rules.withIndex()) {
@@ -332,6 +340,31 @@ class SubjectActPlan private constructor(
             }
             return SubjectActPlan(rules, parts, motions, weights, shells)
         }
+
+        /**
+         * Parts that spin alike at the same moment and touch one another turn as one, about the first one's pivot:
+         * about two pivots the surface between them would be pulled apart. The later rule then moves nothing itself.
+         */
+        private fun joinSpins(rules: List<ActRule>, motions: List<ActMotion>, weights: ArrayList<Array<FloatArray>>) {
+            for (j in rules.indices) {
+                val b = rules[j]
+                if (!ActPlayer.isSpin(b)) continue
+                val i = (0 until j).firstOrNull { i ->
+                    val a = rules[i]
+                    ActPlayer.isSpin(a) && a.on == b.on && a.part == b.part && a.after == b.after && a.delay == b.delay &&
+                        a.amount == b.amount && a.speed == b.speed && motions[i].axis == motions[j].axis &&
+                        motions[i].box.touches(motions[j].box)
+                } ?: continue
+                weights[i] = Array(weights[i].size) { m -> FloatArray(weights[i][m].size) { maxOf(weights[i][m][it], weights[j][m][it]) } }
+                weights[j] = Array(weights[j].size) { m -> FloatArray(weights[j][m].size) }
+            }
+        }
+
+        private fun ActBox.touches(o: ActBox) =
+            minX <= o.maxX + SEAM && o.minX <= maxX + SEAM && minY <= o.maxY + SEAM && o.minY <= maxY + SEAM &&
+                minZ <= o.maxZ + SEAM && o.minZ <= maxZ + SEAM
+
+        private const val SEAM = 0.15f
 
         private fun shell(rule: Int, mesh: Int, positions: FloatArray, indices: IntArray, weight: FloatArray): ActShell? {
             val slot = HashMap<Int, Int>()
