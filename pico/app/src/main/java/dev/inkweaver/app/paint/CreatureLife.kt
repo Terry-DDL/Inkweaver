@@ -42,6 +42,7 @@ internal class CreatureLife(
     var yaw = 0f; private set
 
     private var stepPhase = 0f
+    private var crouchCur = 0f
     private var lastSec = Float.NaN
 
     /** A new touch on the creature, taken only at a settled moment (the behaviour decides). */
@@ -62,7 +63,7 @@ internal class CreatureLife(
         behaviour.reset()
         lastTouchEvent = null
         offsetX = 0f; offsetY = 0f; offsetZ = 0f; yaw = 0f
-        stepPhase = 0f; lastSec = Float.NaN
+        stepPhase = 0f; crouchCur = 0f; lastSec = Float.NaN
     }
 
     /** True while the subject is home and resting, so the scene may rest its shadow and collider at the centre. */
@@ -83,7 +84,7 @@ internal class CreatureLife(
         CreaturePath.clampInto(goal.goalX, goal.goalZ, headX, headZ, radius, clampScratch)
         val px = behaviour.posX
         val pz = behaviour.posZ
-        CreaturePath.stepInto(px, pz, clampScratch[0], clampScratch[1], headX, headZ, radius, obstacles, dt, nextScratch)
+        CreaturePath.stepInto(px, pz, clampScratch[0], clampScratch[1], headX, headZ, radius, obstacles, dt, nextScratch, goal.maxSpeed)
         val nx = nextScratch[0]
         val nz = nextScratch[1]
         behaviour.applyStep(nx, nz)
@@ -100,7 +101,9 @@ internal class CreatureLife(
         val speed = stepDist / dt.coerceAtLeast(1e-3f)
         stepPhase += speed * dt * STEP_PER_METRE
         val bob = if (stepDist > 1e-4f) BOB * sin(stepPhase) else 0f
-        offsetY = (if (gait == Gait.FLY) FLY_RISE else 0f) + bob
+        val crouchAlpha = if (dt <= 0f) 0f else 1f - kotlin.math.exp(-CROUCH_RATE * dt)
+        crouchCur += (goal.crouchY - crouchCur) * crouchAlpha
+        offsetY = (if (gait == Gait.FLY) FLY_RISE else 0f) + bob + crouchCur
 
         return goal.call
     }
@@ -117,6 +120,9 @@ internal class CreatureLife(
 
         /** How far above the ground a flyer rises, in metres. */
         const val FLY_RISE = 1.2f
+
+        /** Exponential smoothing rate (1/s) for crouching into and out of a fierce stalk. */
+        const val CROUCH_RATE = 6f
 
         fun wrapAngle(a: Float): Float {
             val twoPi = (2.0 * PI).toFloat()

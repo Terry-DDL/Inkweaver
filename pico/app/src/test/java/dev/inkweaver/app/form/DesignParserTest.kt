@@ -179,6 +179,14 @@ class DesignParserTest {
     }
 
     @Test
+    fun fierceTemperParsesAndRoars() {
+        val d = parsed("""{"kind":"creature","parts":[${ball()}],"nature":{"temper":"fierce","voice":"roar","gait":"walk"}}""")
+        assertEquals(Temper.FIERCE, d.nature.temper)
+        assertEquals(Voice.ROAR, d.nature.voice)
+        assertEquals(Gait.WALK, d.nature.gait)
+    }
+
+    @Test
     fun anythingThatIsNotACreatureStaysStillByDefault() {
         for (kind in listOf("object", "landscape", "abstract")) {
             val d = parsed("""{"kind":"$kind","parts":[${ball()}]}""")

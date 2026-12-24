@@ -18,7 +18,7 @@ class FormDesign(
 enum class DesignKind { CREATURE, OBJECT, LANDSCAPE, ABSTRACT }
 
 /** A living thing's temper: how it answers a touch. */
-enum class Temper { SHY, FRIENDLY, CALM }
+enum class Temper { SHY, FRIENDLY, CALM, FIERCE }
 
 /** The sound it makes. NONE leaves it silent (the generic chime still plays elsewhere). */
 enum class Voice { CAT, DOG, BIRD, HORSE, COW, ROAR, NONE }

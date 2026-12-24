@@ -42,7 +42,7 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
 
 **Nature.** Optional, for a living thing (IW-30). Unknown or missing words fall back.
 
-- `temper`: `shy` (flees and calls), `friendly` (comes near), `calm` (only turns). Default `calm`.
+- `temper`: `shy` (flees and calls), `friendly` (comes near), `calm` (only turns), `fierce` (lowers, roars, takes two slow steps never nearer than 3 m, patrols, returns). Default `calm`.
 - `voice`: `cat`, `dog`, `bird`, `horse`, `cow`, `roar`, `none`. Default `none`.
 - `gait`: `walk`, `hop`, `fly`, `swim`, `none`. A `creature` with no `nature` swims under water and walks
   otherwise; everything else gets `none` and stays where it was placed, as before IW-30.

@@ -36,12 +36,13 @@ object CreaturePath {
         obstacles: List<Obstacle>,
         dt: Float,
         out: FloatArray,
+        maxSpeed: Float = Float.MAX_VALUE,
     ) {
         val toGoal = hypot(goalX - x, goalZ - z)
         if (toGoal < 1e-4f) { out[0] = x; out[1] = z; return }
 
         val near = hypot(headX - x, headZ - z) < CreatureNumbers.NEAR_PERSON
-        val speed = if (near) CreatureNumbers.SPEED_NEAR else CreatureNumbers.SPEED
+        val speed = minOf(maxSpeed, if (near) CreatureNumbers.SPEED_NEAR else CreatureNumbers.SPEED)
         val stepLen = minOf(toGoal, speed * dt.coerceAtLeast(0f))
         if (stepLen <= 0f) { out[0] = x; out[1] = z; return }
 

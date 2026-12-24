@@ -154,4 +154,30 @@ class CreatureBehaviourTest {
         assertTrue("large creature reaches PASS and calls twice (got $calls)", calls >= 2)
         assertTrue("large creature returns home", hypot(m.posX, m.posZ) < 0.3f)
     }
+
+    @Test
+    fun fierceLowersRoarsStepsNoNearerThanThreeMetresPatrolsAndReturns() {
+        val m = CreatureBehaviour(Temper.FIERCE, seed = 42L, radius = 0.4f)
+        m.touch(0f, headX, headZ)
+        var calls = 0
+        var sawCrouch = false
+        var sawPatrol = false
+        var minPersonDist = Float.MAX_VALUE
+        repeat(60 * 18) {
+            val g = m.tick(dt, headX, headZ)
+            if (g.call) calls++
+            if (g.crouchY < -0.1f) sawCrouch = true
+            val dHome = hypot(m.posX, m.posZ)
+            if (dHome > 1.0f && g.crouchY == 0f) sawPatrol = true
+            val clamped = CreaturePath.clampToHeadClearance(g.goalX, g.goalZ, headX, headZ, 0.4f)
+            val next = CreaturePath.step(m.posX, m.posZ, clamped[0], clamped[1], headX, headZ, 0.4f, emptyList(), dt)
+            m.applyStep(next[0], next[1])
+            minPersonDist = minOf(minPersonDist, hypot(headX - m.posX, headZ - m.posZ))
+        }
+        assertTrue("fierce roars", calls >= 1)
+        assertTrue("fierce lowers itself", sawCrouch)
+        assertTrue("fierce walks its round", sawPatrol)
+        assertTrue("never nearer than 3 m (min=$minPersonDist)", minPersonDist >= CreatureNumbers.FIERCE_MIN_DIST - 0.05f)
+        assertTrue("returns home to lie in wait", hypot(m.posX, m.posZ) < 0.3f)
+    }
 }

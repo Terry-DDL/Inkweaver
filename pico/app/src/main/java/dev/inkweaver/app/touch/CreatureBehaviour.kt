@@ -19,6 +19,10 @@ data class CreatureGoal(
     val call: Boolean,
     /** True while the creature is at its home spot and not reacting, so the scene can rest it. */
     val atHome: Boolean,
+    /** Vertical crouch offset in metres (negative lowers the body, e.g. fierce stalking). */
+    val crouchY: Float = 0f,
+    /** Upper speed cap in m/s for this phase (e.g. slow fierce stalking steps). */
+    val maxSpeed: Float = Float.MAX_VALUE,
 )
 
 /**
@@ -35,7 +39,7 @@ class CreatureBehaviour(
     private val radius: Float = 0f,
     private val initialHeading: Float = 0f,
 ) {
-    private enum class Phase { REST, FLEE, WAIT, APPROACH, PASS, HOME, TURN }
+    private enum class Phase { REST, FLEE, WAIT, APPROACH, PASS, HOME, TURN, STALK_HOLD, STALK_STEP, PATROL }
 
     private val rng = Random(seed)
     private val sideOut = FloatArray(2)
@@ -55,6 +59,12 @@ class CreatureBehaviour(
     /** A flee goal, chosen once when a shy creature is touched. */
     private var fleeX = 0f
     private var fleeZ = 0f
+
+    /** Stalk target and patrol waypoint state for [Temper.FIERCE]. */
+    private var stalkX = 0f
+    private var stalkZ = 0f
+    private var patrolIdx = 0
+    private var patrolBaseAng = 0f
 
     /** The world clock of the last calm touch, to warm a calm creature on a quick second touch. Negative = none. */
     private var lastCalmTouch = -1f
@@ -90,6 +100,7 @@ class CreatureBehaviour(
         val warm = temper == Temper.CALM && lastCalmTouch >= 0f && nowSec - lastCalmTouch <= CreatureNumbers.WARM_WINDOW
         when {
             temper == Temper.SHY -> startFlee(headX, headZ)
+            temper == Temper.FIERCE -> startStalk(headX, headZ)
             temper == Temper.FRIENDLY || warm -> phase = Phase.APPROACH
             else -> { phase = Phase.TURN; lastCalmTouch = nowSec }
         }
@@ -113,10 +124,23 @@ class CreatureBehaviour(
             Phase.APPROACH -> if (atPersonSide(headX, headZ)) { phase = Phase.PASS; phaseSec = 0f; call = true }
             Phase.PASS -> if (phaseSec >= CreatureNumbers.FRIENDLY_LINGER) { phase = Phase.HOME }
             Phase.TURN -> if (phaseSec >= CreatureNumbers.CALM_HOLD) { phase = Phase.REST }
+            Phase.STALK_HOLD -> if (phaseSec >= CreatureNumbers.FIERCE_HOLD) { phase = Phase.STALK_STEP; phaseSec = 0f }
+            Phase.STALK_STEP -> if (reached(stalkX, stalkZ)) {
+                phase = Phase.PATROL; phaseSec = 0f; patrolIdx = 0
+            }
+            Phase.PATROL -> {
+                writePatrolPoint(patrolIdx, sideOut)
+                if (reached(sideOut[0], sideOut[1])) {
+                    patrolIdx++
+                    if (patrolIdx >= PATROL_COUNT) { phase = Phase.HOME; phaseSec = 0f }
+                }
+            }
         }
 
         writeGoal(headX, headZ, sideOut)
-        return CreatureGoal(goalX = sideOut[0], goalZ = sideOut[1], faceHeading = faceFor(headX, headZ), call = call, atHome = isHome())
+        val crouch = if (phase == Phase.STALK_HOLD || phase == Phase.STALK_STEP) CreatureNumbers.FIERCE_CROUCH else 0f
+        val maxSpeed = if (phase == Phase.STALK_STEP) CreatureNumbers.FIERCE_SPEED else Float.MAX_VALUE
+        return CreatureGoal(goalX = sideOut[0], goalZ = sideOut[1], faceHeading = faceFor(headX, headZ), call = call, atHome = isHome(), crouchY = crouch, maxSpeed = maxSpeed)
     }
 
     /** Zero-allocation position accessors for the frame loop. */
@@ -159,6 +183,31 @@ class CreatureBehaviour(
         fleeZ = kotlin.math.sin(away) * dist
     }
 
+    private fun startStalk(headX: Float, headZ: Float) {
+        phase = Phase.STALK_HOLD
+        val d = hypot(headX, headZ)
+        if (d < 1e-3f) { stalkX = 0f; stalkZ = 0f; patrolBaseAng = 0f; return }
+        val ux = headX / d; val uz = headZ / d
+        // Two slow steps toward the person, never nearer than FIERCE_MIN_DIST (plus surface radius).
+        val maxStep = (d - maxOf(CreatureNumbers.FIERCE_MIN_DIST, CreatureNumbers.HEAD_CLEARANCE + radius)).coerceAtLeast(0f)
+        val step = minOf(CreatureNumbers.FIERCE_STEPS_TOTAL, maxStep)
+        stalkX = ux * step
+        stalkZ = uz * step
+        patrolBaseAng = atan2(uz, ux)
+    }
+
+    private fun writePatrolPoint(idx: Int, out: FloatArray) {
+        // Walk a gentle triangle round home (+70, +180, -70 deg relative to the person direction).
+        val offset = when (idx) {
+            0 -> 1.22f
+            1 -> Math.PI.toFloat()
+            else -> -1.22f
+        }
+        val a = patrolBaseAng + offset
+        out[0] = kotlin.math.cos(a) * CreatureNumbers.FIERCE_PATROL_RADIUS
+        out[1] = kotlin.math.sin(a) * CreatureNumbers.FIERCE_PATROL_RADIUS
+    }
+
     private fun callAgain(): Boolean = true
 
     private fun reached(gx: Float, gz: Float): Boolean = hypot(gx - x, gz - z) <= CreatureNumbers.REACH_EPS
@@ -183,6 +232,9 @@ class CreatureBehaviour(
 
     private fun writeGoal(headX: Float, headZ: Float, out: FloatArray) = when (phase) {
         Phase.FLEE -> { out[0] = fleeX; out[1] = fleeZ }
+        Phase.STALK_HOLD -> { out[0] = x; out[1] = z }
+        Phase.STALK_STEP -> { out[0] = stalkX; out[1] = stalkZ }
+        Phase.PATROL -> writePatrolPoint(patrolIdx, out)
         Phase.APPROACH, Phase.PASS -> writePersonSide(headX, headZ, out)
         else -> { out[0] = 0f; out[1] = 0f }
     }
@@ -191,7 +243,7 @@ class CreatureBehaviour(
     private fun faceFor(headX: Float, headZ: Float): Float {
         val towardPerson = atan2(headZ, headX)
         return when (phase) {
-            Phase.WAIT, Phase.TURN, Phase.PASS -> towardPerson
+            Phase.WAIT, Phase.TURN, Phase.PASS, Phase.STALK_HOLD -> towardPerson
             Phase.REST, Phase.HOME -> if (glanceLeft > 0f) towardPerson else initialHeading
             else -> {
                 writeGoal(headX, headZ, sideOut)
@@ -201,6 +253,9 @@ class CreatureBehaviour(
     }
 
     private companion object {
+        /** Number of patrol waypoints in a fierce creature's round before returning home. */
+        const val PATROL_COUNT = 3
+
         fun Random.nextFloatIn(lo: Float, hi: Float): Float = lo + nextFloat() * (hi - lo)
 
         /** Exponential smoothing of an angle the short way, frame-rate independent. */
