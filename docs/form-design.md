@@ -36,7 +36,7 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
 - `eye`: centre `c`, radius `r`, look direction `d`, `color`. It is moved onto the surface.
 - `spike`: base `a`, tip `e`, radius `r`
 - `line`: 2 to 20 points `p`, radius `r`, tapering to the end
-- `fan`: root `o`, up to 26 `tips`, blade width `w`
+- `fan`: root `o`, up to 26 `tips`, blade width `w`, optional `web` (0 to 1, default 0) to fill a double-sided sagging surface between neighbouring tips (closed all round when tips encircle the root), wearing the body's skin pattern and ink outline.
 - `curl`: centre `c`, radius `r`, `yaw`, `roll`
 - `orb`: centre `c`, radius `r`
 

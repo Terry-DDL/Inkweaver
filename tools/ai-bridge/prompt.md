@@ -35,7 +35,7 @@ The viewer starts at (0, 1.6, 7) and walks around at a radius of 5.5 to 8.5 m. A
 {"k":"eye","m":1,"c":[x,y,z],"r":0.1,"d":[look x,y,z],"color":"#e0a030"}
 {"k":"spike","a":[base],"e":[tip],"r":0.05,"color":"ivory"} claws, teeth, thorns, finials
 {"k":"line","p":[[x,y,z],...],"r":0.04,"color":"ink"} whiskers, ribbons, antlers, ropes, roof ridges
-{"k":"fan","o":[root],"tips":[[x,y,z],...],"w":0.2,"color":"red"} blades from the root to each tip: wings, fins, manes, tail feathers, petals, leaves
+{"k":"fan","o":[root],"tips":[[x,y,z],...],"w":0.2,"web":0.95,"color":"red"} blades from the root to each tip; optional `web` (0..1) fills a double-sided skin with soft scalloped edges between neighbouring tips (closes all round when tips surround the root) for canopies, wings, fins, sails, roofs, or membranes.
 {"k":"curl","c":[x,y,z],"r":0.2,"color":"gold","yaw":0,"roll":0} cloud spiral
 {"k":"orb","c":[x,y,z],"r":0.1,"color":"gold"}
 

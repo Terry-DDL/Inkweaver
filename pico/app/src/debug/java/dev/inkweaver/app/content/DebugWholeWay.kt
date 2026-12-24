@@ -117,6 +117,11 @@ internal fun rememberDebugWholeWay(
                         if (!reported) Log.i(WW_TAG, "ww_touch_first tag=$cmd kind=$hit dt_ms=-1 by=none")
                     }
                 }
+                cmd.startsWith("fx:") -> {
+                    val fxName = cmd.substringAfter("fx:")
+                    val ok = worldController.triggerLifeFx(fxName, moverTimeSec())
+                    Log.i(WW_TAG, "ww_fx name=$fxName ok=$ok t=${"%.2f".format(moverTimeSec())}")
+                }
                 cmd == "near" -> {
                     DebugWholeWay.headOverride = floatArrayOf(0f, 1.6f, 2.1f)
                     Log.i(WW_TAG, "ww_near players=${worldSound.activePlayerCount}")
