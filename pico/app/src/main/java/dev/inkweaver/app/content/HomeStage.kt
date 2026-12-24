@@ -80,6 +80,24 @@ fun HomeStage(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val paperBrushes = rememberInkPaperBrushes()
+    val onEnterDrawing: () -> Unit = {
+        if (canEnterWorld(inkState.strokes)) {
+            val captured = inkState.captureEntrySnapshot()
+            entrySnapshot = captured; isEntered = true
+            Log.i(TAG, "Enter spatial artwork: rev=${captured.sourceRevision} strokes=${captured.strokes.size}")
+        }
+    }
+    val debugHeadOverride = rememberDebugWholeWay(
+        inkState = inkState,
+        isEntered = isEntered,
+        sharedReady = sharedReady,
+        moverTimeSec = { moverTimeSec },
+        worldSound = worldSound,
+        worldController = worldController,
+        isAiReady = { timeline.phase == EnterWorldTimeline.Phase.STEADY && !frame.painting && frame.title != null },
+        onEnter = onEnterDrawing,
+        onReturn = { isEntered = false },
+    )
 
     LaunchedEffect(Unit) {
         val queue = worldController.buildSharedUploadQueue(worldController.prepareSharedAssets(context))
@@ -159,12 +177,7 @@ fun HomeStage(
             brushes = paperBrushes,
             onCanvasBounds = { canvasBounds = it },
             onStrokeStart = { worldSound.play(SoundEvent.BRUSH) },
-            onEnter = {
-                if (!canEnterWorld(inkState.strokes)) return@FloatingFreeInkSheet
-                val captured = inkState.captureEntrySnapshot()
-                entrySnapshot = captured; isEntered = true
-                Log.i(TAG, "Enter spatial artwork: rev=${captured.sourceRevision} strokes=${captured.strokes.size}")
-            },
+            onEnter = onEnterDrawing,
         )
     }
     val controlsPanel = attachmentPanelComponent(size = panelSize(CONTROLS_PANEL_WIDTH_DP.dp, CONTROLS_PANEL_HEIGHT_DP.dp)) {
@@ -253,7 +266,7 @@ fun HomeStage(
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress)
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover)
-                worldController.animate(moverTimeSec, frame.painting, headInSubjectLocal(hmdTracking, worldController))
+                worldController.animate(moverTimeSec, frame.painting, debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
             }
             val showControls = isEntered && w >= 0.99f
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {

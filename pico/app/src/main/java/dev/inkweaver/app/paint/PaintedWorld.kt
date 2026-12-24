@@ -103,7 +103,11 @@ class PaintedWorld private constructor(
             val solids = ArrayList<Solid>()
             built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f)) }
             for (d in built.details) {
-                solids.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
+                if (d.skinned) {
+                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f))
+                } else {
+                    solids.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
+                }
             }
             return assemble(solids, built.world, seed, limits, cancel)
         }

@@ -100,6 +100,8 @@ class Fan(
     val root: P3, val tips: List<P3>, val width: Float,
     override val color: Int, override val mirror: Boolean,
     val move: PartMove? = null,
+    /** 0 = loose blades (default); (0..1] fills a taut double-sided web between neighbouring tips. */
+    val web: Float = 0f,
 ) : Detail()
 
 /** Cloud spiral. [yaw] and [roll] are in degrees. */

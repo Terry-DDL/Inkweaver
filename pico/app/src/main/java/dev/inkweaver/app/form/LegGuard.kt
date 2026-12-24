@@ -36,20 +36,50 @@ object LegGuard {
                 val limb = out[idx] as Limb
                 out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move)
             }
-            return out
+            return spaceNarrowLegPairs(out)
         }
 
         // No explicit leg count: keep drawn number unless mirrored pairs stand doubled at the same x place.
-        if (total <= 4) return parts
-        while (total > 4 && mirrored.size >= 2) {
-            val (bestA, bestB) = closestPair(out, mirrored)
-            val dx = abs((out[bestA] as Limb).nodes[0] - (out[bestB] as Limb).nodes[0])
-            if (dx > DOUBLE_PAIR_DX) break
-            out[bestA] = withSide(out[bestA] as Limb, +1f)
-            out[bestB] = withSide(out[bestB] as Limb, -1f)
-            mirrored.remove(bestA)
-            mirrored.remove(bestB)
-            total -= 2
+        if (total > 4) {
+            while (total > 4 && mirrored.size >= 2) {
+                val (bestA, bestB) = closestPair(out, mirrored)
+                val dx = abs((out[bestA] as Limb).nodes[0] - (out[bestB] as Limb).nodes[0])
+                if (dx > DOUBLE_PAIR_DX) break
+                out[bestA] = withSide(out[bestA] as Limb, +1f)
+                out[bestB] = withSide(out[bestB] as Limb, -1f)
+                mirrored.remove(bestA)
+                mirrored.remove(bestB)
+                total -= 2
+            }
+        }
+        return spaceNarrowLegPairs(out)
+    }
+
+    /**
+     * Spaces any mirrored leg node outward when its left/right pair would overlap or fuse across the centre plane.
+     * Derived solely from each node's own thickness (radius) and half the SDF smooth-blend width (`2*z >= 2*r + b`),
+     * so legs neither merge nor splay already-clear feet at any body size.
+     */
+    private fun spaceNarrowLegPairs(parts: List<Part>): List<Part> {
+        val out = parts.toMutableList()
+        for (i in out.indices) {
+            val l = out[i] as? Limb ?: continue
+            if (!l.mirror || (l.move != PartMove.STEP && !isLeg(l))) continue
+            var copy: FloatArray? = null
+            var k = 2
+            while (k + 1 < l.nodes.size) {
+                val z = abs(l.nodes[k])
+                val r = l.nodes[k + 1]
+                // Centre distance 2*z must clear thickness 2*r plus SDF smooth-union gap b (i.e. z >= r + b/2).
+                val minZ = r + l.blend * 0.5f
+                if (z < minZ - 1e-4f) {
+                    val c = copy ?: l.nodes.copyOf().also { copy = it }
+                    val s = if (c[k] < 0f) -1f else 1f
+                    c[k] = minZ * s
+                }
+                k += 4
+            }
+            if (copy != null) out[i] = Limb(copy!!, l.blend, mirror = true, move = l.move)
         }
         return out
     }

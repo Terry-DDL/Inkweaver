@@ -87,6 +87,14 @@ internal class MountedWorld(
     } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
     /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
     val creatureMoves: Boolean = life?.canMove == true
+
+    /** Read-only pose magnitude used by debug latency checks to detect the first frame of visible motion. */
+    fun subjectPoseKey(): Float {
+        val l = life ?: return 0f
+        return kotlin.math.abs(l.offsetX) + kotlin.math.abs(l.offsetY) + kotlin.math.abs(l.offsetZ) +
+            kotlin.math.abs(l.pitchDeg) + kotlin.math.abs(l.rollDeg) + kotlin.math.abs(l.rollSpinDeg) +
+            kotlin.math.abs(l.scaleMul - 1f) + kotlin.math.abs(l.squashY - 1f) + kotlin.math.abs(subjectTurn)
+    }
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
     private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
     private var boundRigMeshes: List<Triple<PartRig.SkinBinding, MeshResource, MeshResource>> = emptyList()
@@ -96,6 +104,17 @@ internal class MountedWorld(
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
     private var lastFollowZ = 0f
+    /** Rest axle height (m) for rolling objects so rotation spins cleanly in place on the ground instead of cartwheeling. */
+    private val rollAxleY: Float = run {
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        for (b in prepared.batches) {
+            if (b.batch.layer != PaintLayer.SCULPTURE) continue
+            val pos = b.batch.positions
+            var i = 1
+            while (i < pos.size) { if (pos[i] < minY) minY = pos[i]; if (pos[i] > maxY) maxY = pos[i]; i += 3 }
+        }
+        if (minY <= maxY) ((minY + maxY) * 0.5f).coerceAtLeast(0.25f) else prepared.subjectRadius.coerceAtLeast(0.4f)
+    }
     /** Called from where the creature is when it should call out (IW-30/IW-40). */
     private var onVoice: (() -> Unit)? = null
     private var onSubjectVoice: ((dev.inkweaver.app.form.LifeVoice, Float, Float) -> Unit)? = null
@@ -251,19 +270,32 @@ internal class MountedWorld(
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        // A moving subject's yaw is driven by its behaviour every frame; a still subject keeps its resting yaw / touch turn.
         val yawDeg = (if (creatureMoves && life != null) life.yaw else subjectTurn) * 180f / PI.toFloat()
-        // A living subject carries the whole body, eyes and details on one root, so they move together (IW-30).
         val ox = if (creatureMoves) life?.offsetX ?: 0f else 0f
         val oy = if (creatureMoves) life?.offsetY ?: 0f else 0f
         val oz = if (creatureMoves) life?.offsetZ ?: 0f else 0f
         val pitch = life?.pitchDeg ?: 0f
-        val roll = (life?.rollDeg ?: 0f) + (life?.rollSpinDeg ?: 0f)
+        val spinPreview = if (debugWalkPhase != null && life?.motion?.carry == dev.inkweaver.app.form.MotionCarry.ROLL) {
+            debugWalkPhase!! * 360f
+        } else 0f
+        val rollSpin = (life?.rollSpinDeg ?: 0f) + spinPreview
+        val roll = (life?.rollDeg ?: 0f) + rollSpin
         val sm = life?.scaleMul ?: 1f
         val sq = (life?.squashY ?: 1f).coerceIn(0.6f, 1.45f)
         val xz = sm / kotlin.math.sqrt(sq)
         val sc = if (sm == 1f && sq == 1f) scale else Vector3(scale.x * xz, scale.y * sm * sq, scale.z * xz)
-        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(ox, lift + oy, oz - behind), eulerDeg = EulerAngles(pitch, yawDeg, roll), scale = sc)
+        // Compensate pivot offset when rolling so the body spins around its axle height (0, rollAxleY, 0) instead of y=0.
+        var px = ox; var py = lift + oy; var pz = oz - behind
+        if (kotlin.math.abs(rollSpin) > 0.01f) {
+            val ar = rollSpin * PI.toFloat() / 180f
+            val ay = yawDeg * PI.toFloat() / 180f
+            val lx = rollAxleY * sin(ar)
+            val ly = rollAxleY * (1f - kotlin.math.cos(ar))
+            px += lx * kotlin.math.cos(ay)
+            py += ly
+            pz -= lx * sin(ay)
+        }
+        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(px, py, pz), eulerDeg = EulerAngles(pitch, yawDeg, roll), scale = sc)
     }
 
     /** Ink at [p] = 0, all colours at 1. */

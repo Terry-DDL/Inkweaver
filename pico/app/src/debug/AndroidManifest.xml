@@ -25,6 +25,14 @@
                 android:name="pico.spatial.stage.immersion_max"
                 android:value="100" />
         </activity>
+
+        <receiver
+            android:name=".debug.WholeWayReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.inkweaver.app.WHOLE_WAY" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

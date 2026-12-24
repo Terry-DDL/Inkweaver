@@ -156,7 +156,7 @@ object Settings {
         is Eye -> Eye(center.up(d), radius, look, color, mirror)
         is Spike -> Spike(base.up(d), tip.up(d), radius, color, mirror)
         is Line -> Line(points.map { it.up(d) }, radius, color, mirror)
-        is Fan -> Fan(root.up(d), tips.map { it.up(d) }, width, color, mirror, move)
+        is Fan -> Fan(root.up(d), tips.map { it.up(d) }, width, color, mirror, move, web)
         is Curl -> Curl(center.up(d), radius, yaw, roll, color, mirror)
         is Orb -> Orb(center.up(d), radius, color, mirror)
     }

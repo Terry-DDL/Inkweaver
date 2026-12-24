@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  * All details of one colour merged into one mesh. Eyes are kept apart from other pieces of the same
  * colour because they need a glossy material; their iris and pupil are in the vertex colours.
  */
-class DetailGroup(val color: Int, val eyes: Boolean, val mesh: FormMesh)
+class DetailGroup(val color: Int, val eyes: Boolean, val mesh: FormMesh, val skinned: Boolean = false)
 
 /** Builds the crisp separate pieces of a design. */
 object DetailBuilder {
@@ -21,12 +21,13 @@ object DetailBuilder {
     private class Quality(
         val bladeSteps: Int, val tubeSides: Int, val tubeStepsPerPoint: Int, val curlSteps: Int,
         val ballRings: Int, val ballSides: Int, val coneSides: Int, val eyeAngles: FloatArray, val eyeSides: Int,
+        val webRings: Int, val webCols: Int,
     )
 
     private val QUALITIES = listOf(
-        Quality(12, 7, 10, 44, 16, 22, 10, floatArrayOf(10f, 17f, 21.5f, 28f, 39f, 50f, 60f, 75f, 90f, 108f, 126f, 144f, 162f), 20),
-        Quality(8, 6, 7, 32, 10, 14, 8, floatArrayOf(17f, 21.5f, 28f, 44f, 60f, 90f, 120f, 150f), 14),
-        Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(17f, 21.5f, 28f, 60f, 100f, 140f), 10),
+        Quality(12, 7, 10, 44, 16, 22, 10, floatArrayOf(10f, 17f, 21.5f, 28f, 39f, 50f, 60f, 75f, 90f, 108f, 126f, 144f, 162f), 20, 6, 6),
+        Quality(8, 6, 7, 32, 10, 14, 8, floatArrayOf(17f, 21.5f, 28f, 44f, 60f, 90f, 120f, 150f), 14, 4, 5),
+        Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(17f, 21.5f, 28f, 60f, 100f, 140f), 10, 3, 4),
     )
 
     fun build(
@@ -38,6 +39,7 @@ object DetailBuilder {
         val quality = QUALITIES.firstOrNull { q -> details.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
         val kept = fit(details, quality, limits.detailTriangles)
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
+        var webBuffer: MeshBuffer? = null
         for (d in kept) {
             cancel.check()
             val out = groups.getOrPut(d.color to (d is Eye)) { MeshBuffer() }
@@ -49,10 +51,22 @@ object DetailBuilder {
                 emit(out, d, quality, sculpture, side)
                 if (side < 0) out.reflectZ(v, t)
             }
+            if (d is Fan && d.web > 0.001f && d.tips.size >= 2) {
+                val wb = webBuffer ?: MeshBuffer().also { webBuffer = it }
+                wb.color(d.color)
+                for (side in if (d.mirror) MIRRORED else SINGLE) {
+                    val v = wb.vertexCount
+                    val t = wb.indices.size
+                    Web.emit(wb, d, isRadialFan(d.root, d.tips), quality.webRings, quality.webCols)
+                    if (side < 0) wb.reflectZ(v, t)
+                }
+            }
         }
-        return groups.mapNotNull { (key, buffer) ->
+        val result = groups.mapNotNull { (key, buffer) ->
             buffer.build(dropDegenerate = true)?.let { DetailGroup(key.first, key.second, it) }
         }
+        val webGroup = webBuffer?.build(dropDegenerate = true)?.let { DetailGroup(0xFFFFFF, eyes = false, it, skinned = true) }
+        return if (webGroup != null) result + webGroup else result
     }
 
     /** Drops the smallest pieces until the rest fit. Eyes go last, because a face needs them most. */
@@ -73,7 +87,13 @@ object DetailBuilder {
         is Eye -> 2 * q.eyeSides * q.eyeAngles.size
         is Spike -> 2 * q.coneSides
         is Line -> Curve.tubeTriangles(lineSteps(d, q), q.tubeSides)
-        is Fan -> d.tips.size * (8 * q.bladeSteps - 4)
+        is Fan -> {
+            val bladeTris = d.tips.size * (8 * q.bladeSteps - 4)
+            if (d.web > 0.001f && d.tips.size >= 2) {
+                val sectors = if (isRadialFan(d.root, d.tips)) d.tips.size else d.tips.size - 1
+                bladeTris + sectors * (2 * q.webCols * (2 * q.webRings + 1))
+            } else bladeTris
+        }
         is Curl -> Curve.tubeTriangles(q.curlSteps, q.tubeSides)
         is Orb -> 2 * q.ballSides * (q.ballRings - 1)
     }
@@ -114,7 +134,16 @@ object DetailBuilder {
                 }
             }
             is Curl -> curl(out, d, q)
-            is Fan -> d.tips.forEachIndexed { i, tip -> blade(out, d.root, tip, d.width, i % 2 == 1, q.bladeSteps) }
+            is Fan -> {
+                val radial = isRadialFan(d.root, d.tips)
+                val webbed = d.web > 0.001f && d.tips.size >= 2
+                val ribW = if (webbed) max(0.032f, d.width * 0.24f) else d.width
+                val domeAxis = if (radial && webbed) Web.radialArchAxis(d.root, d.tips) else null
+                val ordered = if (radial && webbed) Web.sortRadialTips(d.root, d.tips) else d.tips
+                ordered.forEachIndexed { i, tip ->
+                    blade(out, d.root, tip, ribW, i % 2 == 1, q.bladeSteps, radial, domeAxis)
+                }
+            }
         }
     }
 
@@ -253,24 +282,56 @@ object DetailBuilder {
         Curve.tube(out, path, q.tubeSides) { u -> d.radius * 0.24f * (0.35f + 0.9f * sin(min(1f, u + 0.12f) * 2.7f)) }
     }
 
-    /** Bowed leaf from root to tip. It has a real front and back, so it also shows with back faces culled. */
-    private fun blade(out: MeshBuffer, root: P3, tip: P3, width: Float, odd: Boolean, steps: Int) {
+    /** True when tips surround the root horizontally (no angular gap >= 165 degrees around Y). */
+    private fun isRadialFan(root: P3, tips: List<P3>): Boolean {
+        if (tips.size < 4) return false
+        val angles = DoubleArray(tips.size)
+        var n = 0
+        for (t in tips) {
+            val dx = (t.x - root.x).toDouble()
+            val dz = (t.z - root.z).toDouble()
+            if (dx * dx + dz * dz > 0.05 * 0.05) angles[n++] = kotlin.math.atan2(dz, dx)
+        }
+        if (n < 4) return false
+        java.util.Arrays.sort(angles, 0, n)
+        var maxGap = (angles[0] + 2.0 * PI) - angles[n - 1]
+        for (i in 1 until n) {
+            val gap = angles[i] - angles[i - 1]
+            if (gap > maxGap) maxGap = gap
+        }
+        return maxGap < Math.toRadians(165.0)
+    }
+
+    /** Bowed leaf from root to tip. Radial fans orient width tangentially so canopies open flat and full. */
+    private fun blade(
+        out: MeshBuffer, root: P3, tip: P3, width: Float, odd: Boolean, steps: Int,
+        radial: Boolean = false, domeAxis: P3? = null,
+    ) {
         val d = P3(tip.x - root.x, tip.y - root.y, tip.z - root.z)
         val length = sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
         if (length < 0.01f) return
-        val up = if (abs(d.y) / length > 0.93f) X else Y
-        val along = (up.x * d.x + up.y * d.y + up.z * d.z) / (length * length)
-        val bow = unit(P3(up.x - d.x * along, up.y - d.y * along, up.z - d.z * along))
-        val face = unit(cross(d, bow))
+        val bow: P3
+        val face: P3
+        val archDir = Web.ribArchVector(d, length, radial, domeAxis)
+        if (radial) {
+            // Tangential width around Y so adjacent blades fan outward into an open dome/ring rather than vertical slats.
+            val tangent = cross(Y, d)
+            val tLen = sqrt(tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z)
+            bow = if (tLen > 1e-4f) unit(tangent) else X
+            face = unit(cross(d, bow))
+        } else {
+            bow = archDir
+            face = unit(cross(d, bow))
+        }
         val lift = if (odd) 1f else -1f
         val first = out.vertexCount
         for (k in 0 until steps) {
             val u = k.toFloat() / steps
             val h = width * 0.5f * sin(min(1f, u * 0.93f + 0.07f) * PI).toFloat().pow(0.7f)
             val arch = sin(u * PI).toFloat() * length * 0.13f
-            val x = root.x + d.x * u + bow.x * arch
-            val y = root.y + d.y * u + bow.y * arch
-            val z = root.z + d.z * u + bow.z * arch
+            val x = root.x + d.x * u + archDir.x * arch
+            val y = root.y + d.y * u + archDir.y * arch
+            val z = root.z + d.z * u + archDir.z * arch
             for (sheet in 0..1) {
                 val ridge = h * (if (sheet == 0) 0.3f else 0.1f) * lift
                 out.vertex(x - bow.x * h, y - bow.y * h, z - bow.z * h)
@@ -303,16 +364,16 @@ object DetailBuilder {
 
     // --- vectors ---
 
-    private val X = P3(1f, 0f, 0f)
-    private val Y = P3(0f, 1f, 0f)
+    internal val X = P3(1f, 0f, 0f)
+    internal val Y = P3(0f, 1f, 0f)
     private val SINGLE = floatArrayOf(1f)
     private val MIRRORED = floatArrayOf(1f, -1f)
 
     private fun P3.axis(i: Int) = if (i == 0) x else if (i == 1) y else z
 
-    private fun cross(a: P3, b: P3) = P3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+    internal fun cross(a: P3, b: P3) = P3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 
-    private fun unit(v: P3): P3 {
+    internal fun unit(v: P3): P3 {
         val l = max(sqrt(v.x * v.x + v.y * v.y + v.z * v.z), 1e-9f)
         return P3(v.x / l, v.y / l, v.z / l)
     }

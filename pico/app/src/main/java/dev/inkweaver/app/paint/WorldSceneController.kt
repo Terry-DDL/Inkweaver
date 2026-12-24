@@ -88,6 +88,9 @@ class WorldSceneController {
     /** True when the standing world's subject moves under [CreatureLife] (so voice owns its touch call). */
     val creatureMoves: Boolean get() = standing?.creatureMoves == true
 
+    /** Read-only pose magnitude for detecting the first visible frame of reaction after touch. */
+    fun subjectPoseKey(): Float = standing?.subjectPoseKey() ?: 0f
+
     private fun wireCreatureVoice(world: MountedWorld) {
         world.onLifeFxSound { lifeFxSoundListener(it) }
         world.onSubjectVoice { lv, size, gainScale ->
