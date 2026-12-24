@@ -55,36 +55,31 @@ object LegGuard {
         return spaceNarrowLegPairs(out)
     }
 
-    /** Spaces any mirrored leg pair whose hip z sits too close to the centre plane using the body's half-width. */
+    /**
+     * Spaces any mirrored leg node outward when its left/right pair would overlap or fuse across the centre plane.
+     * Derived solely from each node's own thickness (radius) and half the SDF smooth-blend width (`2*z >= 2*r + b`),
+     * so legs neither merge nor splay already-clear feet at any body size.
+     */
     private fun spaceNarrowLegPairs(parts: List<Part>): List<Part> {
-        var maxHalfZ = 0f
-        for (p in parts) {
-            when (p) {
-                is Ball -> if (!p.cut) maxHalfZ = maxOf(maxHalfZ, p.radii.z + abs(p.center.z))
-                is Box -> maxHalfZ = maxOf(maxHalfZ, p.half.z + abs(p.center.z))
-                is Limb -> if (!isLeg(p) && p.move != PartMove.STEP) {
-                    var i = 2
-                    while (i + 1 < p.nodes.size) { maxHalfZ = maxOf(maxHalfZ, abs(p.nodes[i]) + p.nodes[i + 1]); i += 4 }
-                }
-            }
-        }
-        if (maxHalfZ < 0.42f) return parts
-        val minHipZ = (maxHalfZ * 0.60f).coerceIn(0.28f, 0.72f)
         val out = parts.toMutableList()
         for (i in out.indices) {
             val l = out[i] as? Limb ?: continue
             if (!l.mirror || (l.move != PartMove.STEP && !isLeg(l))) continue
-            val hipZ = abs(l.nodes[2])
-            if (hipZ >= maxHalfZ * 0.38f || hipZ >= minHipZ) continue
-            val shift = minHipZ - hipZ
-            val copy = l.nodes.copyOf()
+            var copy: FloatArray? = null
             var k = 2
-            while (k < copy.size) {
-                val s = if (copy[k] < 0f) -1f else 1f
-                copy[k] = (abs(copy[k]) + shift) * s
+            while (k + 1 < l.nodes.size) {
+                val z = abs(l.nodes[k])
+                val r = l.nodes[k + 1]
+                // Centre distance 2*z must clear thickness 2*r plus SDF smooth-union gap b (i.e. z >= r + b/2).
+                val minZ = r + l.blend * 0.5f
+                if (z < minZ - 1e-4f) {
+                    val c = copy ?: l.nodes.copyOf().also { copy = it }
+                    val s = if (c[k] < 0f) -1f else 1f
+                    c[k] = minZ * s
+                }
                 k += 4
             }
-            out[i] = Limb(copy, l.blend, mirror = true, move = l.move)
+            if (copy != null) out[i] = Limb(copy!!, l.blend, mirror = true, move = l.move)
         }
         return out
     }

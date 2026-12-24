@@ -87,6 +87,14 @@ internal class MountedWorld(
     } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
     /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
     val creatureMoves: Boolean = life?.canMove == true
+
+    /** Read-only pose magnitude used by debug latency checks to detect the first frame of visible motion. */
+    fun subjectPoseKey(): Float {
+        val l = life ?: return 0f
+        return kotlin.math.abs(l.offsetX) + kotlin.math.abs(l.offsetY) + kotlin.math.abs(l.offsetZ) +
+            kotlin.math.abs(l.pitchDeg) + kotlin.math.abs(l.rollDeg) + kotlin.math.abs(l.rollSpinDeg) +
+            kotlin.math.abs(l.scaleMul - 1f) + kotlin.math.abs(l.squashY - 1f) + kotlin.math.abs(subjectTurn)
+    }
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
     private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
     private var boundRigMeshes: List<Triple<PartRig.SkinBinding, MeshResource, MeshResource>> = emptyList()

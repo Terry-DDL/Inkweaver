@@ -139,18 +139,99 @@ class OneMotorTest {
     }
 
     @Test
-    fun narrowMirroredLegPairsAreSpacedByBodyWidth() {
+    fun narrowMirroredLegPairsAreSpacedByThicknessAtEveryBodySize() {
+        for (s in listOf(0.2f, 1.0f, 5.0f)) {
+            val z0 = 0.08f * s
+            val r0 = 0.12f * s
+            val b = 0.06f * s
+            val json = """{
+                "name":"Scaled Pair Shape","kind":"object","legs":2,
+                "parts":[
+                    {"k":"ball","b":${0.15f * s},"c":[0,${0.9f * s},0],"s":[${0.55f * s},${0.4f * s},${0.52f * s}]},
+                    {"k":"limb","b":$b,"move":"step","m":1,"p":[[0,${0.55f * s},$z0,$r0],[0,${0.05f * s},$z0,${0.08f * s}]]}
+                ],
+                "life":{"motion":{"carry":"ground"},"touch":[[{"do":"come","far":2},{"do":"home"}]]}
+            }"""
+            val design = (DesignParser.parse(json) as DesignResult.Success).design
+            val leg = design.parts.filterIsInstance<dev.inkweaver.app.form.Limb>().single()
+            assertTrue("Scale $s: mirrored leg z=${leg.nodes[2]} must clear r+b/2=${r0 + b * 0.5f}", abs(leg.nodes[2]) >= r0 + b * 0.5f - 1e-4f)
+        }
+    }
+
+    @Test
+    fun touchRespondsWithin150MsForRawAndAllTwelveDesigns() {
+        val dt = 1f / 60f
+        // Raw drawing (before AI answers)
+        val raw = CreatureLife.forRawDrawing(0.6f)
+        raw.advance(0f, floatArrayOf(0f, 1.5f, 3f))
+        val rawEvent = Any()
+        raw.forwardTouch(rawEvent, 0f, floatArrayOf(0f, 1.5f, 3f))
+        var rawFirstSec = -1f
+        for (f in 1..20) {
+            val t = f * dt
+            val call = raw.advance(t, floatArrayOf(0f, 1.5f, 3f))
+            val moved = abs(raw.offsetX) + abs(raw.offsetY) + abs(raw.offsetZ) + abs(raw.rollDeg) + abs(raw.pitchDeg) + abs(raw.scaleMul - 1f) > 1e-3f
+            if (call || moved) { rawFirstSec = t; break }
+        }
+        assertTrue("Raw drawing must respond within 0.15s (got $rawFirstSec s)", rawFirstSec in 0f..0.15f)
+
+        // All 12 AI creatures
+        for (name in twelveNames) {
+            val json = javaClass.classLoader!!.getResourceAsStream("motion/$name.json")!!.bufferedReader().readText()
+            val design = (DesignParser.parse(json) as DesignResult.Success).design
+            val life = CreatureLife(design, radius = 0.5f, obstacles = emptyList(), seed = 1L)
+            life.advance(0f, floatArrayOf(5f, 1.5f, 5f))
+            life.forwardTouch(Any(), 0f, floatArrayOf(5f, 1.5f, 5f))
+            var firstSec = -1f
+            for (f in 1..20) {
+                val t = f * dt
+                val call = life.advance(t, floatArrayOf(5f, 1.5f, 5f))
+                val moved = abs(life.offsetX) + abs(life.offsetY) + abs(life.offsetZ) + abs(life.yaw) + abs(life.rollDeg) + abs(life.pitchDeg) + abs(life.rollSpinDeg) + abs(life.scaleMul - 1f) > 1e-3f
+                if (call || moved) { firstSec = t; break }
+            }
+            assertTrue("$name must respond within 0.15s (got $firstSec s)", firstSec in 0f..0.15f)
+        }
+    }
+
+    @Test
+    fun hoppingThingLeavesGroundAndLands() {
         val json = """{
-            "name":"Narrow Pair Shape","kind":"object","legs":2,
+            "name":"Spring Hopper","kind":"creature","legs":2,
             "parts":[
-                {"k":"ball","b":0.15,"c":[0,0.9,0],"s":[0.55,0.4,0.52]},
-                {"k":"limb","b":0.06,"move":"step","m":1,"p":[[0,0.55,0.12,0.08],[0,0.05,0.12,0.07]]}
+                {"k":"ball","b":0.15,"c":[0,0.8,0],"s":[0.45,0.35,0.35]},
+                {"k":"limb","b":0.06,"move":"step","m":1,"p":[[0,0.65,0.22,0.08],[0,0.05,0.24,0.06]]}
             ],
-            "life":{"motion":{"carry":"ground"},"touch":[[{"do":"come","far":2},{"do":"home"}]]}
+            "life":{"motion":{"carry":"ground","spring":0.85,"stride":0.6,"tempo":1.3,"order":"together"},"touch":[[{"do":"come","far":1.2},{"do":"hop","times":2,"secs":1.6},{"do":"home"}]]}
         }"""
         val design = (DesignParser.parse(json) as DesignResult.Success).design
-        val leg = design.parts.filterIsInstance<dev.inkweaver.app.form.Limb>().single()
-        assertTrue("Mirrored leg pair should be spaced outward (got z=${leg.nodes[2]})", abs(leg.nodes[2]) >= 0.28f)
+        val motion = design.effectiveLife().effectiveMotion(design)
+        val player = LifePlayer(design.effectiveLife(), radius = 0.45f, obstacles = emptyList(), motion = motion)
+        player.triggerTouch(4f, 0f)
+        var maxY = 0f
+        var sawAirborne = false
+        for (i in 0 until 60 * 14) {
+            player.advance(1f / 60f, 4f, 0f)
+            if (player.offsetY > maxY) maxY = player.offsetY
+            if (player.isAirborne && player.offsetY > 0.12f) sawAirborne = true
+        }
+        assertTrue("Hopping subject must leave ground (maxY=$maxY)", sawAirborne && maxY > 0.18f)
+        assertTrue("Hopping subject must land back on ground (finalY=${player.offsetY})", abs(player.offsetY) < 0.04f)
+    }
+
+    @Test
+    fun stanceFeetStayGroundedAcrossAllFourGrounds() {
+        val base = javaClass.classLoader!!.getResourceAsStream("motion/ostrich.json")!!.bufferedReader().readText()
+        for (g in listOf("grass", "water", "snow", "sand")) {
+            val patched = base.replace("\"ground\":\"grass\"", "\"ground\":\"$g\"")
+            val design = (DesignParser.parse(patched) as DesignResult.Success).design
+            val motion = design.effectiveLife().effectiveMotion(design)
+            val rig = PartRig.create(design, groundY = 0f, frontX = 1f)!!
+            val rest = FloatArray(4); val lifted = FloatArray(4)
+            rig.footTargetAt(0, 0.1f, motion, out = rest, bodyLiftY = 0f)
+            assertTrue("$g: leg 0 must be in stance", rest[3] > 0.5f)
+            rig.footTargetAt(0, 0.1f, motion, out = lifted, bodyLiftY = 0.18f)
+            assertEquals("$g: stance foot world Y must stay pinned on ground", rest[1], lifted[1] + 0.18f, 1e-4f)
+        }
     }
 
     @Test

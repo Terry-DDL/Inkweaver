@@ -92,7 +92,7 @@ class FormFixturesTest {
     private fun checkBounds(name: String, mesh: FormMesh, design: FormDesign) {
         val b = mesh.bounds
         val expected = when (name) {
-            "beast" -> floatArrayOf(-2.4f, -0.04f, -0.58f, 1.44f, 2.94f, 0.58f)
+            "beast" -> floatArrayOf(-2.4f, -0.04f, -0.77f, 1.44f, 2.94f, 0.77f)
             "fish" -> floatArrayOf(-3f, 1.58f, -1.12f, 2.2f, 3.82f, 1.12f)
             "bird" -> floatArrayOf(-1.77f, 0.055f, -0.46f, 1.42f, 3.24f, 0.46f)
             else -> floatArrayOf(-1.32f, -0.42f, -0.95f, 1.4f, 3.68f, 1.05f)

@@ -12,6 +12,7 @@ peak active sound players (never > 6), and app errors/crashes in logcat.
 """
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -40,11 +41,18 @@ def pss_kb(device):
 
 
 def capture(device, out_path):
-    r = subprocess.run(
-        ["pico-cli", "capture", "screenshot", "--device", device, "--out", str(out_path), "--replace"],
-        capture_output=True, text=True, timeout=30,
-    )
-    return r.returncode == 0 and out_path.exists()
+    if shutil.which("pico-cli"):
+        r = subprocess.run(
+            ["pico-cli", "capture", "screenshot", "--device", device, "--out", str(out_path), "--replace"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if r.returncode == 0 and out_path.exists():
+            return True
+    r = subprocess.run(["adb", "-s", device, "exec-out", "screencap", "-p"], capture_output=True, timeout=30)
+    if r.returncode == 0 and r.stdout[:8] == b"\x89PNG\r\n\x1a\n":
+        out_path.write_bytes(r.stdout)
+        return True
+    return False
 
 
 def run_one(device, repo, idx, name, fixture, delay, host_port, out_dir, snap_moments=False, record_sec=0):
@@ -68,8 +76,15 @@ def run_one(device, repo, idx, name, fixture, delay, host_port, out_dir, snap_mo
         t_enter = time.monotonic()
         send_cmd(device, f"enter:{idx}")
 
-        # Capture own drawing inflated before AI answers.
-        time.sleep(3.5)
+        # Wait until the person's own drawing finishes blooming so touch_own hits the standing own drawing.
+        own_deadline = time.monotonic() + 12.0
+        while time.monotonic() < own_deadline:
+            lg = adb(device, "logcat", "-d", "-s", "InkweaverFreeInk:I").stdout
+            if "bloom_complete" in lg:
+                break
+            time.sleep(0.3)
+        send_cmd(device, "touch_own")
+        time.sleep(0.35)
         if snap_moments:
             capture(device, out_dir / f"{name}_1_own.png")
 
@@ -79,20 +94,24 @@ def run_one(device, repo, idx, name, fixture, delay, host_port, out_dir, snap_mo
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
 
-        # Wait until fake bridge actually answers AND HomeStage finishes handover + bloom.
-        deadline = time.monotonic() + max(24.0, delay + 18.0)
-        answered = False
+        # Wait until fake bridge actually answers AND the app emits ww_ai_ready (change + bloom complete in full colour).
+        deadline = time.monotonic() + max(35.0, delay + 25.0)
+        bridge_ok = False
+        ai_ready = False
         while time.monotonic() < deadline:
-            if any("ok in " in l for l in bridge_lines):
-                answered = True
-                break
-            time.sleep(0.5)
-        # Allow second world build + ink handover + bloom (about 7 s).
-        time.sleep(7.5)
+            if not bridge_ok and any("ok in " in l for l in bridge_lines):
+                bridge_ok = True
+            if bridge_ok:
+                lg = adb(device, "logcat", "-d", "-s", "InkweaverFreeInk:I").stdout
+                if "ww_ai_ready" in lg:
+                    ai_ready = True
+                    break
+            time.sleep(0.4)
+        time.sleep(0.6)
         if snap_moments:
             capture(device, out_dir / f"{name}_2_changed.png")
 
-        # Touch once -> capture touched.
+        # Touch once -> capture touched (now definitely on the finished AI creature).
         send_cmd(device, "touch")
         time.sleep(1.1)
         if snap_moments:
@@ -132,8 +151,13 @@ def run_one(device, repo, idx, name, fixture, delay, host_port, out_dir, snap_mo
         players = [int(x) for x in re.findall(r"peak_players=(\d+)", full_log)] + [int(x) for x in re.findall(r"players=(\d+)", full_log)]
         peak_players = max(players) if players else -1
 
-        print(f"{name:14s} enter={enter_ms:5d}ms max_frame={max_frame:4d}ms pss={mem:7d}KB peak_players={peak_players:2d} errs={errs} answered={answered}", flush=True)
-        return dict(name=name, enter_ms=enter_ms, max_frame_ms=max_frame, pss_kb=mem, peak_players=peak_players, errs=errs, answered=answered)
+        m_own = re.findall(r"ww_touch_first tag=touch_own[^\n]*dt_ms=(-?\d+) by=(\w+)", full_log)
+        own_ms = f"{m_own[0][0]}({m_own[0][1]})" if m_own else "-"
+        m_ai = re.findall(r"ww_touch_first tag=touch [^\n]*dt_ms=(-?\d+) by=(\w+)", full_log)
+        ai_ms = f"{m_ai[0][0]}({m_ai[0][1]})" if m_ai else "-"
+
+        print(f"{name:14s} enter={enter_ms:5d}ms max_frame={max_frame:4d}ms pss={mem:7d}KB players={peak_players:2d} own={own_ms:10s} ai={ai_ms:10s} errs={errs} bridge_ok={bridge_ok} ai_ready={ai_ready}", flush=True)
+        return dict(name=name, enter_ms=enter_ms, max_frame_ms=max_frame, pss_kb=mem, peak_players=peak_players, own_ms=own_ms, ai_ms=ai_ms, errs=errs, bridge_ok=bridge_ok, ai_ready=ai_ready)
     finally:
         if rec_proc is not None and rec_proc.poll() is None:
             rec_proc.terminate()
@@ -164,7 +188,7 @@ def main():
     adb(a.device, "shell", "am", "start", "-W", "-n", "dev.inkweaver.app/.platform.LaunchActivity")
     time.sleep(6.0)
 
-    print("design         enter_ms  max_frame  pss_kb    peak_players  errs  answered", flush=True)
+    print("design         enter_ms  max_frame  pss_kb    players  own_ms     ai_ms      errs  bridge_ok  ai_ready", flush=True)
     for idx, name in enumerate(a.designs):
         fix = repo / f"pico/app/src/test/resources/motion/{name}.json"
         run_one(
