@@ -185,7 +185,7 @@ object DesignParser {
             "fan" -> {
                 val root = point(o["o"]) ?: return null
                 val tips = points(o["tips"], MAX_FAN_TIPS)
-                if (tips.isEmpty()) null else Fan(root, tips, num(o["w"], 0.03f, 2f, 0.2f), color, mirror, LifeParser.parseMove(o["move"]))
+                if (tips.isEmpty()) null else Fan(root, tips, num(o["w"], 0.03f, 2f, 0.2f), color, mirror, LifeParser.parseMove(o["move"]), num(o["web"], 0f, 1f, 0f))
             }
             "curl" -> Curl(
                 point(o["c"]) ?: return null, num(o["r"], 0.04f, 2f, 0.2f),

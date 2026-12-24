@@ -36,6 +36,8 @@ The viewer starts at (0, 1.6, 7) and walks around at a radius of 5.5 to 8.5 m. A
 {"k":"spike","a":[base],"e":[tip],"r":0.05,"color":"ivory"} claws, teeth, thorns, finials
 {"k":"line","p":[[x,y,z],...],"r":0.04,"color":"ink"} whiskers, ribbons, antlers, ropes, roof ridges
 {"k":"fan","o":[root],"tips":[[x,y,z],...],"w":0.2,"color":"red"} blades from the root to each tip: wings, fins, manes, tail feathers, petals, leaves
+A fan takes `"web":0..1`: one surface between neighbouring tips, that far from the root (0 or absent: separate blades). Use it wherever thin skin, cloth, paper or petals are stretched between ribs and must look whole; list the tips in order, all round the root to close it.
+A webbed fan whose `color` equals `skin.tint` also wears the skin pattern.
 {"k":"curl","c":[x,y,z],"r":0.2,"color":"gold","yaw":0,"roll":0} cloud spiral
 {"k":"orb","c":[x,y,z],"r":0.1,"color":"gold"}
 

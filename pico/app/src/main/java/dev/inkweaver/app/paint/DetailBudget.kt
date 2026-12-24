@@ -13,7 +13,11 @@ import kotlin.math.sqrt
 private const val RING = 7f
 
 /** One mesh of the sculpture and how it is painted. */
-internal class Solid(val mesh: FormMesh, val texture: PaintTexture, val pigment: Pigment, val brush: Brush, val line: Float)
+internal class Solid(
+    val mesh: FormMesh, val texture: PaintTexture, val pigment: Pigment, val brush: Brush, val line: Float,
+    /** Seen from both sides, and kept in a batch of its own. */
+    val open: Boolean = false,
+)
 
 internal class Placed(val item: WorldItem, val variant: Int, val offset: Float) {
     val distance = hypot(item.x, item.z)

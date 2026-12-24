@@ -13,20 +13,23 @@ import kotlin.math.sqrt
  * All details of one colour merged into one mesh. Eyes are kept apart from other pieces of the same
  * colour because they need a glossy material; their iris and pupil are in the vertex colours.
  */
-class DetailGroup(val color: Int, val eyes: Boolean, val mesh: FormMesh)
+class DetailGroup(val color: Int, val eyes: Boolean, val mesh: FormMesh, val webbed: Boolean = false)
 
 /** Builds the crisp separate pieces of a design. */
 object DetailBuilder {
+    private const val RIB_STEPS = 10
+
     /** Mesh density. Later entries are used when a design exceeds its triangle budget. */
     private class Quality(
         val bladeSteps: Int, val tubeSides: Int, val tubeStepsPerPoint: Int, val curlSteps: Int,
         val ballRings: Int, val ballSides: Int, val coneSides: Int, val eyeAngles: FloatArray, val eyeSides: Int,
+        val webRows: Int, val webColumns: Int,
     )
 
     private val QUALITIES = listOf(
-        Quality(12, 7, 10, 44, 16, 22, 10, floatArrayOf(10f, 17f, 21.5f, 28f, 39f, 50f, 60f, 75f, 90f, 108f, 126f, 144f, 162f), 20),
-        Quality(8, 6, 7, 32, 10, 14, 8, floatArrayOf(17f, 21.5f, 28f, 44f, 60f, 90f, 120f, 150f), 14),
-        Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(17f, 21.5f, 28f, 60f, 100f, 140f), 10),
+        Quality(12, 7, 10, 44, 16, 22, 10, floatArrayOf(10f, 17f, 21.5f, 28f, 39f, 50f, 60f, 75f, 90f, 108f, 126f, 144f, 162f), 20, 10, 6),
+        Quality(8, 6, 7, 32, 10, 14, 8, floatArrayOf(17f, 21.5f, 28f, 44f, 60f, 90f, 120f, 150f), 14, 7, 4),
+        Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(17f, 21.5f, 28f, 60f, 100f, 140f), 10, 5, 3),
     )
 
     fun build(
@@ -37,10 +40,10 @@ object DetailBuilder {
     ): List<DetailGroup> {
         val quality = QUALITIES.firstOrNull { q -> details.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
         val kept = fit(details, quality, limits.detailTriangles)
-        val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
+        val groups = LinkedHashMap<Triple<Int, Boolean, Boolean>, MeshBuffer>()
         for (d in kept) {
             cancel.check()
-            val out = groups.getOrPut(d.color to (d is Eye)) { MeshBuffer() }
+            val out = groups.getOrPut(Triple(d.color, d is Eye, d is Fan && d.web > 0f)) { MeshBuffer() }
             out.color(d.color)
             for (side in if (d.mirror) MIRRORED else SINGLE) {
                 // The second copy is an exact reflection, so mirrored pieces always match.
@@ -51,7 +54,7 @@ object DetailBuilder {
             }
         }
         return groups.mapNotNull { (key, buffer) ->
-            buffer.build(dropDegenerate = true)?.let { DetailGroup(key.first, key.second, it) }
+            buffer.build(dropDegenerate = true)?.let { DetailGroup(key.first, key.second, it, key.third) }
         }
     }
 
@@ -73,7 +76,11 @@ object DetailBuilder {
         is Eye -> 2 * q.eyeSides * q.eyeAngles.size
         is Spike -> 2 * q.coneSides
         is Line -> Curve.tubeTriangles(lineSteps(d, q), q.tubeSides)
-        is Fan -> d.tips.size * (8 * q.bladeSteps - 4)
+        is Fan -> if (d.web > 0f) {
+            Web.triangles(d.tips.size, q.webRows, q.webColumns) + d.tips.size * Curve.tubeTriangles(RIB_STEPS, q.tubeSides)
+        } else {
+            d.tips.size * (8 * q.bladeSteps - 4)
+        }
         is Curl -> Curve.tubeTriangles(q.curlSteps, q.tubeSides)
         is Orb -> 2 * q.ballSides * (q.ballRings - 1)
     }
@@ -114,11 +121,26 @@ object DetailBuilder {
                 }
             }
             is Curl -> curl(out, d, q)
-            is Fan -> {
+            is Fan -> if (d.web > 0f) webbed(out, d, q) else {
                 val radial = isRadialFan(d.root, d.tips)
                 d.tips.forEachIndexed { i, tip -> blade(out, d.root, tip, d.width, i % 2 == 1, q.bladeSteps, radial) }
             }
         }
+    }
+
+    /** Ribs as tapered tubes, and the surface between them. */
+    private fun webbed(out: MeshBuffer, d: Fan, q: Quality) {
+        val order = Web.order(d.root, d.tips)
+        val radius = (d.width * 0.14f).coerceIn(0.012f, 0.06f)
+        for (tip in order.tips) {
+            val control = FloatArray(7 * 3)
+            for (i in 0..6) {
+                val p = Web.rib(d.root, tip, order, i / 6f)
+                control[i * 3] = p.x; control[i * 3 + 1] = p.y; control[i * 3 + 2] = p.z
+            }
+            Curve.sample(control, RIB_STEPS)?.let { path -> Curve.tube(out, path, q.tubeSides) { u -> radius * (1 - 0.6f * u) } }
+        }
+        Web.surface(out, d.root, order, d.web, q.webRows, q.webColumns)
     }
 
     // --- eyes ---

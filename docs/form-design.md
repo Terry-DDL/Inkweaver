@@ -36,7 +36,10 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
 - `eye`: centre `c`, radius `r`, look direction `d`, `color`. It is moved onto the surface.
 - `spike`: base `a`, tip `e`, radius `r`
 - `line`: 2 to 20 points `p`, radius `r`, tapering to the end
-- `fan`: root `o`, up to 26 `tips`, blade width `w`
+- `fan`: root `o`, up to 26 `tips`, blade width `w`, optional `web` 0 to 1. Above 0 the tips are ribs (thin tubes) with one
+  thin surface between neighbours, reaching that far from the root, its edge sagging a little. When the ribs surround the root
+  the surface closes and the tips are joined in order of angle; otherwise in the order given. In the colour of `skin.tint` it
+  wears the skin pattern.
 - `curl`: centre `c`, radius `r`, `yaw`, `roll`
 - `orb`: centre `c`, radius `r`
 

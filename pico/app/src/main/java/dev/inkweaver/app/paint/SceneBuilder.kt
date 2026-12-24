@@ -251,7 +251,8 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 if (dynamic) PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true) else it
             }
             if (dynamic) {
-                rigBindings[idx] = if (b.texture == PaintTexture.GRAIN) {
+                // Webbed surfaces and their ribs take per-vertex weights, so that they cannot tear apart.
+                rigBindings[idx] = if (b.texture == PaintTexture.GRAIN && !b.twoSided) {
                     rigCandidate!!.bindDetailsByComponent(b.positions, b.indices)
                 } else {
                     // Body SKIN mesh and SOLID contour shell must share exact per-vertex smooth skin weights so ink outlines stay glued.

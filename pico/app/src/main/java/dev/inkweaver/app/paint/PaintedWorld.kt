@@ -103,7 +103,12 @@ class PaintedWorld private constructor(
             val solids = ArrayList<Solid>()
             built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f)) }
             for (d in built.details) {
-                solids.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
+                // A webbed surface in the body's own pigment wears the body's skin and its pattern.
+                val skinned = d.webbed && d.color == skin.tint && skin.pattern != SkinPattern.NONE
+                solids.add(
+                    if (skinned) Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 0.8f, open = true)
+                    else Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f, open = d.webbed),
+                )
             }
             return assemble(solids, built.world, seed, limits, cancel)
         }
@@ -180,7 +185,7 @@ class PaintedWorld private constructor(
                 cancel.check()
                 val m = s.mesh
                 val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush)
-                out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, paint)
+                out.of(s.texture, PaintLayer.SCULPTURE, open = s.open).addMetric(m.positions, m.normals, m.indices, paint)
                 if (s.line > 0 && plan.contours(s)) {
                     contour(painter, out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line)
                 }

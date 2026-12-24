@@ -100,6 +100,8 @@ class Fan(
     val root: P3, val tips: List<P3>, val width: Float,
     override val color: Int, override val mirror: Boolean,
     val move: PartMove? = null,
+    /** How far the surface between neighbouring ribs reaches from the root, 0 (separate blades) to 1. */
+    val web: Float = 0f,
 ) : Detail()
 
 /** Cloud spiral. [yaw] and [roll] are in degrees. */
