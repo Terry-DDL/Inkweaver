@@ -1,0 +1,259 @@
+package dev.inkweaver.app.touch
+
+import dev.inkweaver.app.content.smoothstep
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.sound.SoundEvent
+import kotlin.math.PI
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Pure-Kotlin state and timing for the seven painted world effects triggered by `LifePlayer.worldFx` (IW-34).
+ *
+ * Enforces:
+ * - At most [MAX_PETAL_BURSTS] petal bursts per mounted world.
+ * - Painted, unhurried fade-in / fade-out curves (never sharp flashing pops).
+ * - Instant, complete [reset] on Return, Reset, handover, or release.
+ */
+class LifeWorldFx {
+
+    data class ActiveFx(
+        val action: LifeAction,
+        val startSec: Float,
+        val durationSec: Float,
+        val x: Float,
+        val y: Float,
+        val z: Float,
+        val radius: Float,
+        var progress: Float = 0f,
+        var strength: Float = 0f,
+    )
+
+    private val active = HashMap<LifeAction, ActiveFx>(7)
+    var petalBurstsUsed: Int = 0
+        private set
+
+    fun isActive(action: LifeAction): Boolean = action in active
+    fun activeOf(action: LifeAction): ActiveFx? = active[action]
+    fun anyActive(): Boolean = active.isNotEmpty()
+
+    /**
+     * Starts [action] centred at ([x], [y], [z]) with subject [radius] at clock [nowSec].
+     * Returns true if the effect started (false for non-FX actions or once the petal cap is reached).
+     */
+    fun trigger(action: LifeAction, x: Float, y: Float, z: Float, radius: Float, nowSec: Float): Boolean {
+        val dur = durationOf(action) ?: return false
+        if (action == LifeAction.PETALS) {
+            if (petalBurstsUsed >= MAX_PETAL_BURSTS) return false
+            petalBurstsUsed++
+        }
+        val r = radius.coerceIn(0.4f, 4.0f)
+        active[action] = ActiveFx(action, nowSec, dur, x, y, z, r, progress = 0f, strength = 0f)
+        return true
+    }
+
+    /** Advances all active effects to [nowSec], removing finished ones. */
+    fun advance(nowSec: Float) {
+        val it = active.entries.iterator()
+        while (it.hasNext()) {
+            val fx = it.next().value
+            val elapsed = nowSec - fx.startSec
+            if (elapsed >= fx.durationSec) {
+                it.remove()
+                continue
+            }
+            if (elapsed < 0f) {
+                fx.progress = 0f
+                fx.strength = 0f
+                continue
+            }
+            val p = (elapsed / fx.durationSec).coerceIn(0f, 1f)
+            fx.progress = p
+            fx.strength = strengthAt(fx.action, p)
+        }
+    }
+
+    /** True while the petal emitter should actively spawn new petals (first slice of the burst only). */
+    fun shouldEmitPetals(): Boolean {
+        val p = active[LifeAction.PETALS] ?: return false
+        return p.progress < PETAL_EMIT_FRACTION
+    }
+
+    /** Clears every active effect at once (called on Return / Reset / handover / release). */
+    fun reset() {
+        active.clear()
+    }
+
+    /** Full reset including the per-world petal burst counter (used only on mount or tests). */
+    fun resetAll() {
+        active.clear()
+        petalBurstsUsed = 0
+    }
+
+    /** Extracted bright/warm vertices for the painted lantern/window glow shell (pure Kotlin). */
+    class GlowSelection(
+        val positions: FloatArray,
+        val normals: FloatArray,
+        val indices: IntArray,
+        val centerX: Float,
+        val centerY: Float,
+        val centerZ: Float,
+        val radius: Float,
+        val matchedBrightFaces: Boolean,
+    )
+
+    companion object {
+        const val MAX_PETAL_BURSTS = 2
+        const val PETAL_EMIT_FRACTION = 0.34f
+
+        /** Duration in seconds for each of the seven world effects, or null for non-FX actions. */
+        fun durationOf(action: LifeAction): Float? = when (action) {
+            LifeAction.GLOW -> 2.6f
+            LifeAction.PETALS -> 2.8f
+            LifeAction.MIST -> 3.2f
+            LifeAction.SPARKS -> 1.8f
+            LifeAction.BUBBLES -> 2.2f
+            LifeAction.INK_RIPPLE -> 2.0f
+            LifeAction.WATER_RING -> 2.4f
+            else -> null
+        }
+
+        /** Optional one-shot sound paired with a world effect (kept gentle and never double-played). */
+        fun soundFor(action: LifeAction): SoundEvent? = when (action) {
+            LifeAction.GLOW, LifeAction.SPARKS, LifeAction.PETALS -> SoundEvent.CHIME
+            LifeAction.BUBBLES, LifeAction.WATER_RING -> SoundEvent.BUBBLE
+            LifeAction.MIST, LifeAction.INK_RIPPLE -> null
+            else -> null
+        }
+
+        /** Painted envelope: soft brush fade-in, warm hold or breath, long unhurried wash-out. */
+        fun strengthAt(action: LifeAction, progress: Float): Float {
+            val p = progress.coerceIn(0f, 1f)
+            return when (action) {
+                LifeAction.GLOW -> {
+                    val rise = smoothstep(0f, 0.16f, p)
+                    val fall = 1f - smoothstep(0.32f, 1f, p)
+                    val breath = 0.88f + 0.12f * sin(p * PI.toFloat() * 3f)
+                    (rise * fall * breath).coerceIn(0f, 1f)
+                }
+                LifeAction.INK_RIPPLE, LifeAction.WATER_RING -> {
+                    val rise = smoothstep(0f, 0.10f, p)
+                    val fall = 1f - smoothstep(0.28f, 1f, p)
+                    (rise * fall).coerceIn(0f, 1f)
+                }
+                LifeAction.MIST -> {
+                    val rise = smoothstep(0f, 0.22f, p)
+                    val fall = 1f - smoothstep(0.45f, 1f, p)
+                    (rise * fall).coerceIn(0f, 1f)
+                }
+                LifeAction.SPARKS, LifeAction.BUBBLES -> {
+                    val rise = smoothstep(0f, 0.10f, p)
+                    val fall = 1f - smoothstep(0.55f, 1f, p)
+                    (rise * fall).coerceIn(0f, 1f)
+                }
+                LifeAction.PETALS -> {
+                    val rise = smoothstep(0f, 0.12f, p)
+                    val fall = 1f - smoothstep(0.75f, 1f, p)
+                    (rise * fall).coerceIn(0f, 1f)
+                }
+                else -> 0f
+            }
+        }
+
+        /**
+         * Scans sculpture triangles and pulls out bright or warm-lit faces (windows, lamps, lanterns, pale paint)
+         * for a gentle warm glow overlay pushed slightly outward along the triangle normal.
+         * Falls back to a halo-only selection centred on the sculpture when no bright faces exist.
+         */
+        fun selectGlowTriangles(
+            positions: FloatArray,
+            colors: FloatArray,
+            indices: IntArray,
+            inflate: Float = 0.012f,
+            maxTriangles: Int = 2400,
+        ): GlowSelection {
+            val vc = positions.size / 3
+            val cc = colors.size / 4
+            if (vc == 0 || cc < vc || indices.size < 3) {
+                return GlowSelection(FloatArray(0), FloatArray(0), IntArray(0), 0f, 0.9f, 0f, 0.7f, false)
+            }
+            var bx = 0f; var by = 0f; var bz = 0f
+            var bMinX = Float.MAX_VALUE; var bMinY = Float.MAX_VALUE; var bMinZ = Float.MAX_VALUE
+            var bMaxX = -Float.MAX_VALUE; var bMaxY = -Float.MAX_VALUE; var bMaxZ = -Float.MAX_VALUE
+            for (i in 0 until vc) {
+                val x = positions[i * 3]; val y = positions[i * 3 + 1]; val z = positions[i * 3 + 2]
+                bx += x; by += y; bz += z
+                if (x < bMinX) bMinX = x; if (x > bMaxX) bMaxX = x
+                if (y < bMinY) bMinY = y; if (y > bMaxY) bMaxY = y
+                if (z < bMinZ) bMinZ = z; if (z > bMaxZ) bMaxZ = z
+            }
+            bx /= vc; by /= vc; bz /= vc
+            val bodyRadius = (hypot(bMaxX - bMinX, hypot(bMaxY - bMinY, bMaxZ - bMinZ)) * 0.5f).coerceIn(0.4f, 4.0f)
+
+            val selected = ArrayList<Int>(minOf(indices.size, maxTriangles * 3))
+            var sx = 0f; var sy = 0f; var sz = 0f
+            var brightVerts = 0
+            var tri = 0
+            while (tri + 2 < indices.size && selected.size / 3 < maxTriangles) {
+                val i0 = indices[tri]; val i1 = indices[tri + 1]; val i2 = indices[tri + 2]
+                if (i0 < vc && i1 < vc && i2 < vc) {
+                    val s0 = isGlowVertex(colors, i0)
+                    val s1 = isGlowVertex(colors, i1)
+                    val s2 = isGlowVertex(colors, i2)
+                    if (s0 || s1 || s2) {
+                        selected += i0; selected += i1; selected += i2
+                        for (v in intArrayOf(i0, i1, i2)) {
+                            sx += positions[v * 3]; sy += positions[v * 3 + 1]; sz += positions[v * 3 + 2]
+                            brightVerts++
+                        }
+                    }
+                }
+                tri += 3
+            }
+
+            if (selected.isEmpty()) {
+                return GlowSelection(FloatArray(0), FloatArray(0), IntArray(0), bx, by, bz, bodyRadius, false)
+            }
+
+            val outTris = selected.size / 3
+            val outPos = FloatArray(outTris * 9)
+            val outNorm = FloatArray(outTris * 9)
+            val outIdx = IntArray(outTris * 3) { it }
+            for (t in 0 until outTris) {
+                val i0 = selected[t * 3]; val i1 = selected[t * 3 + 1]; val i2 = selected[t * 3 + 2]
+                val x0 = positions[i0 * 3]; val y0 = positions[i0 * 3 + 1]; val z0 = positions[i0 * 3 + 2]
+                val x1 = positions[i1 * 3]; val y1 = positions[i1 * 3 + 1]; val z1 = positions[i1 * 3 + 2]
+                val x2 = positions[i2 * 3]; val y2 = positions[i2 * 3 + 1]; val z2 = positions[i2 * 3 + 2]
+                val ux = x1 - x0; val uy = y1 - y0; val uz = z1 - z0
+                val vx = x2 - x0; val vy = y2 - y0; val vz = z2 - z0
+                var nx = uy * vz - uz * vy
+                var ny = uz * vx - ux * vz
+                var nz = ux * vy - uy * vx
+                val nl = sqrt(nx * nx + ny * ny + nz * nz)
+                if (nl > 1e-6f) { nx /= nl; ny /= nl; nz /= nl } else { nx = 0f; ny = 1f; nz = 0f }
+                val base = t * 9
+                outPos[base] = x0 + nx * inflate; outPos[base + 1] = y0 + ny * inflate; outPos[base + 2] = z0 + nz * inflate
+                outPos[base + 3] = x1 + nx * inflate; outPos[base + 4] = y1 + ny * inflate; outPos[base + 5] = z1 + nz * inflate
+                outPos[base + 6] = x2 + nx * inflate; outPos[base + 7] = y2 + ny * inflate; outPos[base + 8] = z2 + nz * inflate
+                for (k in 0..2) {
+                    outNorm[base + k * 3] = nx; outNorm[base + k * 3 + 1] = ny; outNorm[base + k * 3 + 2] = nz
+                }
+            }
+            val cx = if (brightVerts > 0) sx / brightVerts else bx
+            val cy = if (brightVerts > 0) sy / brightVerts else by
+            val cz = if (brightVerts > 0) sz / brightVerts else bz
+            return GlowSelection(outPos, outNorm, outIdx, cx, cy, cz, bodyRadius, true)
+        }
+
+        /** Linear RGBA check: bright cream/white OR warm lantern gold/amber/vermilion. */
+        private fun isGlowVertex(colors: FloatArray, index: Int): Boolean {
+            val r = colors[index * 4]
+            val g = colors[index * 4 + 1]
+            val b = colors[index * 4 + 2]
+            val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
+            val warm = r > 0.32f && g > 0.14f && r > b * 1.45f
+            return lum >= 0.42f || warm
+        }
+    }
+}

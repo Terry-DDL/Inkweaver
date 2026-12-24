@@ -15,6 +15,9 @@ import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.sound.SoundEvent
+import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchNumbers
@@ -74,27 +77,44 @@ internal class MountedWorld(
     private var moverIds: Map<MountedMover, Array<String>> = emptyMap()
     private var lastAnimateSec: Float = Float.NaN
 
-    /** The subject target, so a touch on the creature feeds its behaviour as well as the turn. */
-    private val subjectTarget: TouchTarget? = touchTargets.firstOrNull { it.kind == TouchKind.CREATURE }
-    /** A living subject that walks, hops, flies or swims across the world (IW-30). Null when the design does not move. */
-    private val life: CreatureLife? = prepared.design?.takeIf { it.nature.moves }?.let {
+    /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
+    private val subjectTarget: TouchTarget? = touchTargets.firstOrNull { it.kind == TouchKind.CREATURE || it.kind == TouchKind.SUBJECT }
+    /** True when the mounted subject moves across the world under its nature (so voice owns its touch call). */
+    val creatureMoves: Boolean = prepared.design?.nature?.moves == true
+    /** Drives both moving creatures (walk/hop/fly/swim) and still subjects (sway/nod/glow/mist/petals/rings, IW-34). */
+    private val life: CreatureLife? = prepared.design?.let {
         CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f)
     }
-    /** True when the mounted subject moves under [CreatureLife] (so voice owns its touch call). */
-    val creatureMoves: Boolean get() = life != null
+    /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
+    private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
     private var lastFollowZ = 0f
     /** Called from where the creature is when it should call out (IW-30). Set by the controller; the stage plays the voice. */
     private var onVoice: (() -> Unit)? = null
+    /** Called when a world FX cue wants a gentle one-shot sound (IW-34). */
+    private var onFxSound: ((SoundEvent) -> Unit)? = null
     /** This subject's voice, so the stage plays the right recording from where it is (IW-30). */
     val creatureVoice: dev.inkweaver.app.form.Voice? = prepared.design?.takeIf { it.nature.moves }?.nature?.voice
 
     /** Attaches the one-shot voice sink for this world's living subject. */
     fun onCreatureVoice(listener: () -> Unit) { onVoice = listener }
 
+    /** Attaches the one-shot sound sink for this world's painted life effects (IW-34). */
+    fun onLifeFxSound(listener: (SoundEvent) -> Unit) { onFxSound = listener }
+
+    /** Starts one painted world effect at the subject's current position (used by [life] and debug extras). */
+    fun triggerLifeFx(action: LifeAction, timeSec: Float): Boolean {
+        val x = if (creatureMoves) life?.offsetX ?: 0f else 0f
+        val y = if (creatureMoves) life?.offsetY ?: 0f else 0f
+        val z = if (creatureMoves) life?.offsetZ ?: 0f else 0f
+        val started = lifeFx.trigger(action, x, y, z, timeSec)
+        if (started) LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) }
+        return started
+    }
+
     /** The living subject's current place in world-local metres, so the voice sounds from where it is. Null when still. */
-    fun creaturePlace(): Vector3? = life?.let { Vector3(it.offsetX, it.offsetY, it.offsetZ) }
+    fun creaturePlace(): Vector3? = if (creatureMoves) life?.let { Vector3(it.offsetX, it.offsetY, it.offsetZ) } else null
 
     /** Where the sculpture is: pushed back while it dissolves, a little up or down while it floats, and turned on a touch. */
     private var behind = 0f
@@ -141,6 +161,7 @@ internal class MountedWorld(
             sea.pearl?.let { TouchBubbles.enqueue(queue, group, drawOrderGroup, it, texture, sampler) { touchBubbles = it } }
         }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
+        lifeFx.enqueue(queue, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE })
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
         queue += UploadTask("touch_colliders") {
             val ids = HashMap<MountedMover, Array<String>>(group.movers.size)
@@ -204,13 +225,12 @@ internal class MountedWorld(
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        // A living subject's yaw is driven by its behaviour every frame (walk, glance, turn, rest); a still subject uses
-        // the IW-16A touch turn. life.yaw already carries the glance and calm turn, so never clear it at home.
-        val yawDeg = (if (life != null) life.yaw else subjectTurn) * 180f / PI.toFloat()
+        // A moving subject's yaw is driven by its behaviour every frame; a still subject keeps its resting yaw / touch turn.
+        val yawDeg = (if (creatureMoves && life != null) life.yaw else subjectTurn) * 180f / PI.toFloat()
         // A living subject carries the whole body, eyes and details on one root, so they move together (IW-30).
-        val ox = life?.offsetX ?: 0f
-        val oy = life?.offsetY ?: 0f
-        val oz = life?.offsetZ ?: 0f
+        val ox = if (creatureMoves) life?.offsetX ?: 0f else 0f
+        val oy = if (creatureMoves) life?.offsetY ?: 0f else 0f
+        val oz = if (creatureMoves) life?.offsetZ ?: 0f else 0f
         val pitch = life?.pitchDeg ?: 0f
         val roll = life?.rollDeg ?: 0f
         val sm = life?.scaleMul ?: 1f
@@ -303,6 +323,7 @@ internal class MountedWorld(
         for (b in group.batches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.triangles)
         for (l in lines) addIfVisible(l.entity, l.of.triangles)
         for (b in group.instancedBatches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.totalTriangles)
+        lifeFx.accumulateDrawn(addIfVisible)
     }
 
     /** Enables colliders only while the world stands, and stops any active bubble burst/reaction cleanly when it leaves. */
@@ -310,6 +331,7 @@ internal class MountedWorld(
         touchColliders?.setEnabled(standsStill)
         if (!standsStill) {
             touchBubbles?.stop()
+            lifeFx.clear()
             lastSeabedTouch = null
             cachedDart = null
             // Return, Reset and the AI's handover bring the living subject and its shadow home at once (IW-30).
@@ -329,31 +351,36 @@ internal class MountedWorld(
 
         // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
         // push-back all pass through placeSculpture, so there is one place that sets where the subject is.
+        val subjectTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE || it.target.kind == TouchKind.SUBJECT }
         val creatureTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE }
         if (life != null) {
-            // A living subject walks, hops, flies or swims. Forward each touch event once (never re-triggering while held).
-            life.forwardTouch(creatureTouch, creatureTouch?.atSec ?: 0f, head)
+            // Forward each distinct touch event once (never re-triggering while held).
+            life.forwardTouch(subjectTouch, subjectTouch?.atSec ?: 0f, head)
             val call = life.advance(timeSec, head)
-            if (call) onVoice?.invoke()
-            // Keep the collider over the moving body only when its position actually changed.
-            subjectTarget?.let {
-                val fy = it.y + life.offsetY
-                if (life.offsetX != lastFollowX || fy != lastFollowY || life.offsetZ != lastFollowZ) {
-                    lastFollowX = life.offsetX; lastFollowY = fy; lastFollowZ = life.offsetZ
-                    touchColliders?.follow(it, life.offsetX, fy, life.offsetZ)
+            if (call && creatureMoves) onVoice?.invoke()
+            life.worldFx?.let { triggerLifeFx(it, timeSec) }
+            if (creatureMoves) {
+                // Keep the collider over the moving body only when its position actually changed.
+                subjectTarget?.let {
+                    val fy = it.y + life.offsetY
+                    if (life.offsetX != lastFollowX || fy != lastFollowY || life.offsetZ != lastFollowZ) {
+                        lastFollowX = life.offsetX; lastFollowY = fy; lastFollowZ = life.offsetZ
+                        touchColliders?.follow(it, life.offsetX, fy, life.offsetZ)
+                    }
                 }
+                // The shadow stays flat on the ground under the body; in the air it draws in and pales via a smaller scale.
+                val airShrink = (1f - (life.offsetY / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
+                PaintedBatchRenderer.setTransform(
+                    subjectShadowRoot,
+                    pos = Vector3(life.offsetX, 0f, life.offsetZ),
+                    eulerDeg = EulerAngles(0f, life.yaw * 180f / PI.toFloat(), 0f),
+                    scale = Vector3(airShrink, 1f, airShrink),
+                )
             }
-            // The shadow stays flat on the ground under the body; in the air it draws in and pales via a smaller scale.
-            val airShrink = (1f - (life.offsetY / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
-            PaintedBatchRenderer.setTransform(
-                subjectShadowRoot,
-                pos = Vector3(life.offsetX, 0f, life.offsetZ),
-                eulerDeg = EulerAngles(0f, life.yaw * 180f / PI.toFloat(), 0f),
-                scale = Vector3(airShrink, 1f, airShrink),
-            )
             placeSculpture()
         }
-        val target = if (life == null && creatureTouch != null && head != null) {
+        lifeFx.animate(timeSec)
+        val target = if (!creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
         // Frame-rate independent exponential smoothing toward the target turn (no snap on Return).
@@ -439,6 +466,7 @@ internal class MountedWorld(
     fun release() {
         letPetalsFall(false)
         petals = null
+        lifeFx.release()
         reflection = null
         currents.clear()
         lines.clear()

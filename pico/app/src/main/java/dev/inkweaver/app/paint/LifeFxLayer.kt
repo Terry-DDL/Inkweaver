@@ -1,0 +1,467 @@
+package dev.inkweaver.app.paint
+
+import com.pico.spatial.core.ecs.DrawOrderGroup
+import com.pico.spatial.core.ecs.DrawOrderGroupComponent
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.ModelComponent
+import com.pico.spatial.core.ecs.ModelEntity
+import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.MaterialCullingMode
+import com.pico.spatial.core.ecs.resource.MeshResource
+import com.pico.spatial.core.ecs.resource.UnlitMaterial
+import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.MeshBuffer
+import dev.inkweaver.app.touch.LifeWorldFx
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Renders the seven painted `LifePlayer.worldFx` cues using only existing textures, meshes, and `UnlitMaterial`
+ * transparency (IW-34). All entities start hidden and cost nothing while idle; [clear] hides everything instantly on Return.
+ */
+internal class LifeFxLayer(
+    private val group: BatchGroup,
+    private val swellRoot: Entity,
+    private val drawOrderGroup: DrawOrderGroup,
+    private val environment: SharedEnvironment,
+    private val palette: MoodPalette,
+    private val subjectRadius: Float,
+) {
+    private val state = LifeWorldFx()
+    private val fxRoot = Entity().apply { setName("LifeFxRoot") }.also { group.rootEntity.addChild(it) }
+
+    // 1. GLOW: warm bright-face shell on swellRoot + 3 soft painted radial lantern halos.
+    private var glowEnt: Entity? = null
+    private var glowMat: UnlitMaterial? = null
+    private var glowTris = 0
+    private val glowHalos = ArrayList<Entity>(3)
+    private var glowHaloMat: UnlitMaterial? = null
+    private var glowCenter = Vector3(0f, 0.9f, 0f)
+    private var glowRadius = 0.8f
+
+    // 2. PETALS: short fluttering blossom burst reusing FoliageBuilder.petal (capped at 2 bursts per world).
+    private val petals = ArrayList<Entity>(PETAL_COUNT)
+    private var petalMat: UnlitMaterial? = null
+    private var petalTris = 0
+
+    // 3. MIST: 7 layered soft ink-wash mist puffs using existing mistTex.
+    private val mistPuffs = ArrayList<Entity>(MIST_COUNT)
+    private var mistMat: UnlitMaterial? = null
+
+    // 4. SPARKS: 16 warm vermilion/gold ink flecks drifting upward like painted embers.
+    private val sparks = ArrayList<Entity>(SPARK_COUNT)
+    private var sparkMat: UnlitMaterial? = null
+
+    // 5. BUBBLES: 12 pale painted pearl beads rising gently in a loose spiral (land AND sea).
+    private val bubbles = ArrayList<Entity>(BUBBLE_COUNT)
+    private var bubbleMat: UnlitMaterial? = null
+
+    // 6. INK_RIPPLE: 2 concentric brush-stroked ink rings flat on the ground.
+    private val inkRings = ArrayList<Entity>(2)
+    private var inkRingMat: UnlitMaterial? = null
+
+    // 7. WATER_RING: 2 concentric pale celadon/cream water rings flat on the surface.
+    private val waterRings = ArrayList<Entity>(2)
+    private var waterRingMat: UnlitMaterial? = null
+
+    private var quadTris = 0
+    private var ringTris = 0
+    private var speckTris = 0
+    private var bubbleTris = 0
+
+    fun enqueue(queue: ArrayDeque<UploadTask>, sculptureBatches: List<PreparedBatchModels>) {
+        val primary = sculptureBatches.firstOrNull { !it.batch.transparent } ?: sculptureBatches.firstOrNull()
+        val glowSel = primary?.let {
+            LifeWorldFx.selectGlowTriangles(it.batch.positions, it.batch.colors, it.batch.indices, inflate = 0.022f)
+        }
+        if (glowSel != null) {
+            glowCenter = Vector3(glowSel.centerX, glowSel.centerY, glowSel.centerZ)
+            glowRadius = glowSel.radius
+        } else {
+            glowRadius = subjectRadius.coerceIn(0.6f, 3.0f)
+        }
+
+        queue += UploadTask("fx_glow") {
+            val mat = makeFxMat(null, null, depthWrite = false).also { glowMat = it }
+            if (glowSel != null && glowSel.indices.isNotEmpty()) {
+                val mesh = uploadSimpleMesh(glowSel.positions, glowSel.normals, glowSel.indices, WARM_GLOW_LINEAR, 0.92f, "inkweaver_fx_glow")
+                glowTris = glowSel.indices.size / 3
+                glowEnt = addModel("FxGlowOverlay", mesh, mat, EnvironmentOrder.LIGHT_SHAFTS - 4, parent = swellRoot)
+            }
+            val mistTex = environment.resolveTexture(PaintTexture.MIST, false, null)
+            val haloMat = makeFxMat(mistTex, environment.resolveSampler(PaintTexture.MIST), depthWrite = false).also { glowHaloMat = it }
+            val quadMesh = uploadSoftQuad(WARM_HALO_LINEAR, 0.95f, "inkweaver_fx_halo")
+            quadTris = 2
+            repeat(3) { i ->
+                glowHalos += addModel("FxGlowHalo_$i", quadMesh, haloMat, EnvironmentOrder.LIGHT_SHAFTS - 3, parent = swellRoot)
+            }
+        }
+
+        queue += UploadTask("fx_petals") {
+            val white = Painter.rgb(0xffffff)
+            val petalBatch = FoliageBuilder.make(1) { petal(0f, 0f, 0f, 0f, 0.095f, 0.028f, white, white) }
+                .batch(Painter(palette), haze = 0f, toned = false)
+            petalTris = petalBatch.indices.size / 3
+            val pMat = makeFxMat(null, null, depthWrite = false).also { petalMat = it }
+            val paleMesh = uploadTintedCopy(petalBatch, PETAL_PALE_LINEAR, 0.95f, "inkweaver_fx_petal_pale")
+            val pinkMesh = uploadTintedCopy(petalBatch, PETAL_PINK_LINEAR, 0.95f, "inkweaver_fx_petal_pink")
+            val deepMesh = uploadTintedCopy(petalBatch, PETAL_DEEP_LINEAR, 0.95f, "inkweaver_fx_petal_deep")
+            repeat(PETAL_COUNT) { i ->
+                val m = when (i % 3) { 0 -> paleMesh; 1 -> pinkMesh; else -> deepMesh }
+                petals += addModel("FxPetal_$i", m, pMat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
+            }
+        }
+
+        queue += UploadTask("fx_mist_sparks_bubbles") {
+            val mistTex = environment.resolveTexture(PaintTexture.MIST, false, null)
+            val mMat = makeFxMat(mistTex, environment.resolveSampler(PaintTexture.MIST), depthWrite = false).also { mistMat = it }
+            val mistQuad = uploadSoftQuad(MIST_LINEAR, 0.96f, "inkweaver_fx_mist")
+            repeat(MIST_COUNT) { i ->
+                mistPuffs += addModel("FxMist_$i", mistQuad, mMat, EnvironmentOrder.LIGHT_SHAFTS - 2, parent = fxRoot)
+            }
+
+            val sMat = makeFxMat(null, null, depthWrite = false).also { sparkMat = it }
+            val sBuf = MeshBuffer().apply { color(0xFFFFFF); ball(0f, 0f, 0f, 0.044f, 0.064f, 0.044f, 4, 6) }.build(dropDegenerate = true)!!
+            val sMesh = uploadSimpleMesh(sBuf.positions, sBuf.normals, sBuf.indices, SPARK_LINEAR, 0.98f, "inkweaver_fx_spark")
+            speckTris = sBuf.indices.size / 3
+            repeat(SPARK_COUNT) { i ->
+                sparks += addModel("FxSpark_$i", sMesh, sMat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
+            }
+
+            val bMat = makeFxMat(null, null, depthWrite = false).also { bubbleMat = it }
+            val bBuf = MeshBuffer().apply { color(0xFFFFFF); ball(0f, 0f, 0f, 0.072f, 0.068f, 0.072f, 6, 9) }.build(dropDegenerate = true)!!
+            val bMesh = uploadSimpleMesh(bBuf.positions, bBuf.normals, bBuf.indices, BUBBLE_LINEAR, 0.72f, "inkweaver_fx_bubble")
+            bubbleTris = bBuf.indices.size / 3
+            repeat(BUBBLE_COUNT) { i ->
+                bubbles += addModel("FxBubble_$i", bMesh, bMat, EnvironmentOrder.LIGHT_SHAFTS - 1, parent = fxRoot)
+            }
+        }
+
+        queue += UploadTask("fx_rings") {
+            val irMat = makeFxMat(null, null, depthWrite = false).also { inkRingMat = it }
+            val wrMat = makeFxMat(null, null, depthWrite = false).also { waterRingMat = it }
+            val irMesh = uploadBrushRing(INK_RING_LINEAR, innerR = 0.72f, outerR = 1.0f, wobble = 0.055f, name = "inkweaver_fx_inkring")
+            val wrMesh = uploadBrushRing(WATER_RING_LINEAR, innerR = 0.84f, outerR = 1.0f, wobble = 0.025f, name = "inkweaver_fx_waterring")
+            ringTris = RING_SEGMENTS * 2
+            repeat(2) { i ->
+                inkRings += addModel("FxInkRing_$i", irMesh, irMat, EnvironmentOrder.LIGHT_SHAFTS - 5, parent = fxRoot)
+                waterRings += addModel("FxWaterRing_$i", wrMesh, wrMat, EnvironmentOrder.WORLD + 1, parent = fxRoot)
+            }
+        }
+    }
+
+    /** Triggers [action] at subject position ([x], [y], [z]). Returns true if started. */
+    fun trigger(action: LifeAction, x: Float, y: Float, z: Float, nowSec: Float): Boolean =
+        state.trigger(action, x, y, z, subjectRadius, nowSec)
+
+    fun animate(nowSec: Float) {
+        if (!state.anyActive()) return
+        state.advance(nowSec)
+
+        // 1. GLOW: warm sunlit gold shell on bright faces + layered painted lantern halos.
+        val glow = state.activeOf(LifeAction.GLOW)
+        if (glow != null) {
+            val s = glow.strength
+            setEntVisible(glowEnt, s > 0.01f)
+            glowMat?.setOpacity(s * 0.72f)
+            glowHaloMat?.setOpacity(s * 0.86f)
+            val pulse = 1f + 0.20f * sin(glow.progress * PI.toFloat())
+            glowHalos.forEachIndexed { idx, ent ->
+                setEntVisible(ent, s > 0.01f)
+                val sc = glowRadius * (when (idx) { 0 -> 1.85f; 1 -> 2.75f; else -> 3.65f }) * pulse
+                val zOff = when (idx) { 0 -> 0.55f; 1 -> 0.15f; else -> -0.25f }
+                PaintedBatchRenderer.setTransform(
+                    ent,
+                    pos = Vector3(glowCenter.x, glowCenter.y + (idx - 1) * 0.12f, glowCenter.z + zOff),
+                    eulerDeg = EulerAngles(0f, (idx - 1) * 12f, idx * 17f),
+                    scale = Vector3(sc, sc * 0.86f, 1f),
+                )
+            }
+        } else {
+            setEntVisible(glowEnt, false)
+            glowMat?.setOpacity(0f)
+            glowHaloMat?.setOpacity(0f)
+            glowHalos.forEach { setEntVisible(it, false) }
+        }
+
+        // 2. PETALS: fluttering blossom shower drifting down & outward from crown (capped at 2 bursts).
+        val pet = state.activeOf(LifeAction.PETALS)
+        if (pet != null) {
+            val p = pet.progress
+            petalMat?.setOpacity(pet.strength * 0.96f)
+            petals.forEachIndexed { i, ent ->
+                setEntVisible(ent, pet.strength > 0.01f)
+                val ang = (i.toFloat() / PETAL_COUNT) * 2f * PI.toFloat() + i * 0.43f
+                val startDelay = (i % 6) * 0.045f
+                val lp = ((p - startDelay) / (1f - startDelay)).coerceIn(0f, 1f)
+                val spread = (0.35f + lp * (1.25f + (i % 4) * 0.30f)) * pet.radius
+                val sway = sin(lp * PI.toFloat() * 3f + i * 1.1f) * 0.18f
+                val y = (glowCenter.y + pet.radius * 1.05f + (i % 3) * 0.25f) - lp * (1.85f + (i % 4) * 0.25f)
+                val sc = (1.15f + (i % 3) * 0.28f) * (1f - 0.18f * lp)
+                PaintedBatchRenderer.setTransform(
+                    ent,
+                    pos = Vector3(pet.x + cos(ang) * spread + sway, y.coerceAtLeast(0.08f), pet.z + sin(ang) * spread * 0.72f),
+                    eulerDeg = EulerAngles(lp * 220f + i * 25f, lp * 160f + i * 40f, sin(lp * 9f + i) * 55f),
+                    scale = Vector3(sc, sc, sc),
+                )
+            }
+        } else {
+            petalMat?.setOpacity(0f)
+            petals.forEach { setEntVisible(it, false) }
+        }
+
+        // 3. MIST: layered blue-celadon ink-wash puffs drifting outward & rising around subject.
+        val mist = state.activeOf(LifeAction.MIST)
+        if (mist != null) {
+            mistMat?.setOpacity(mist.strength * 0.90f)
+            mistPuffs.forEachIndexed { i, ent ->
+                setEntVisible(ent, mist.strength > 0.01f)
+                val ang = (i.toFloat() / MIST_COUNT) * 2f * PI.toFloat() + 0.25f
+                val spread = (0.55f + mist.progress * 1.55f) * mist.radius
+                val rise = 0.35f + mist.progress * (1.35f + (i % 3) * 0.35f) + (i % 2) * 0.35f
+                val sc = mist.radius * (2.35f + mist.progress * 1.55f + (i % 3) * 0.45f)
+                PaintedBatchRenderer.setTransform(
+                    ent,
+                    pos = Vector3(mist.x + cos(ang) * spread, mist.y + rise, mist.z + 0.45f + sin(ang) * spread * 0.55f),
+                    eulerDeg = EulerAngles(0f, sin(ang) * 14f, (i - 3) * 9f),
+                    scale = Vector3(sc, sc * 0.65f, 1f),
+                )
+            }
+        } else {
+            mistMat?.setOpacity(0f)
+            mistPuffs.forEach { setEntVisible(it, false) }
+        }
+
+        // 4. SPARKS
+        val spark = state.activeOf(LifeAction.SPARKS)
+        if (spark != null) {
+            sparkMat?.setOpacity(spark.strength * 0.98f)
+            val p = spark.progress
+            sparks.forEachIndexed { i, ent ->
+                setEntVisible(ent, spark.strength > 0.01f)
+                val ang = (i.toFloat() / SPARK_COUNT) * 2f * PI.toFloat() + i * 0.37f
+                val radial = (0.32f + p * (1.15f + (i % 3) * 0.30f)) * spark.radius
+                val y = spark.y + 0.65f + p * (1.55f + (i % 4) * 0.28f) - p * p * 0.45f
+                val sc = (1.15f - 0.50f * p) * (0.9f + (i % 3) * 0.22f)
+                PaintedBatchRenderer.setTransform(
+                    ent,
+                    pos = Vector3(spark.x + cos(ang) * radial, y, spark.z + sin(ang) * radial * 0.8f),
+                    eulerDeg = EulerAngles(p * 95f, i * 33f, p * 50f),
+                    scale = Vector3(sc, sc * 1.3f, sc),
+                )
+            }
+        } else {
+            sparkMat?.setOpacity(0f)
+            sparks.forEach { setEntVisible(it, false) }
+        }
+
+        // 5. BUBBLES: translucent pearl beads rising around the sides and above the subject.
+        val bub = state.activeOf(LifeAction.BUBBLES)
+        if (bub != null) {
+            bubbleMat?.setOpacity(bub.strength * 0.72f)
+            val p = bub.progress
+            bubbles.forEachIndexed { i, ent ->
+                setEntVisible(ent, bub.strength > 0.01f)
+                val ang = (i.toFloat() / BUBBLE_COUNT) * 2f * PI.toFloat() + p * 1.5f
+                val r = (0.65f + (i % 3) * 0.22f + p * 0.28f) * bub.radius
+                val delay = (i % 5) * 0.055f
+                val localP = ((p - delay) / (1f - delay)).coerceIn(0f, 1f)
+                val y = bub.y + 0.35f + localP * (2.25f + (i % 3) * 0.32f)
+                val sc = (0.72f + (i % 4) * 0.24f) * (0.75f + 0.38f * sin(localP * PI.toFloat()))
+                PaintedBatchRenderer.setTransform(
+                    ent,
+                    pos = Vector3(bub.x + cos(ang) * r, y, bub.z + sin(ang) * r * 0.75f),
+                    scale = Vector3(sc, sc * 0.96f, sc),
+                )
+            }
+        } else {
+            bubbleMat?.setOpacity(0f)
+            bubbles.forEach { setEntVisible(it, false) }
+        }
+
+        // 6. INK_RIPPLE: sumi-e ink rings clearly above ground meadow texture (depth-tested against sculpture legs).
+        animateRings(state.activeOf(LifeAction.INK_RIPPLE), inkRings, inkRingMat, y = 0.06f, baseAlpha = 0.90f, maxMul = 2.45f)
+
+        // 7. WATER_RING: painted pale celadon water rings across the pond surface.
+        animateRings(state.activeOf(LifeAction.WATER_RING), waterRings, waterRingMat, y = 0.055f, baseAlpha = 0.72f, maxMul = 2.75f)
+    }
+
+    private fun animateRings(
+        fx: LifeWorldFx.ActiveFx?,
+        rings: List<Entity>,
+        mat: UnlitMaterial?,
+        y: Float,
+        baseAlpha: Float,
+        maxMul: Float,
+    ) {
+        if (fx == null) {
+            mat?.setOpacity(0f)
+            rings.forEach { setEntVisible(it, false) }
+            return
+        }
+        mat?.setOpacity(fx.strength * baseAlpha)
+        rings.forEachIndexed { i, ent ->
+            val p = ((fx.progress - i * 0.20f) / (1f - i * 0.20f)).coerceIn(0f, 1f)
+            val vis = fx.strength > 0.01f && p > 0.005f
+            setEntVisible(ent, vis)
+            val scale = fx.radius * (0.60f + p * maxMul)
+            PaintedBatchRenderer.setTransform(
+                ent,
+                pos = Vector3(fx.x, y, fx.z),
+                eulerDeg = EulerAngles(0f, i * 47f, 0f),
+                scale = Vector3(scale, 1f, scale),
+            )
+        }
+    }
+
+    /** Hides everything immediately on Return, Reset, or handover (leaves burst counter intact while world stays). */
+    fun clear() {
+        state.reset()
+        setEntVisible(glowEnt, false); glowMat?.setOpacity(0f)
+        glowHaloMat?.setOpacity(0f); glowHalos.forEach { setEntVisible(it, false) }
+        petalMat?.setOpacity(0f); petals.forEach { setEntVisible(it, false) }
+        mistMat?.setOpacity(0f); mistPuffs.forEach { setEntVisible(it, false) }
+        sparkMat?.setOpacity(0f); sparks.forEach { setEntVisible(it, false) }
+        bubbleMat?.setOpacity(0f); bubbles.forEach { setEntVisible(it, false) }
+        inkRingMat?.setOpacity(0f); inkRings.forEach { setEntVisible(it, false) }
+        waterRingMat?.setOpacity(0f); waterRings.forEach { setEntVisible(it, false) }
+    }
+
+    fun release() {
+        clear()
+        state.resetAll()
+        glowEnt = null; glowMat = null; glowHaloMat = null; glowHalos.clear()
+        petalMat = null; petals.clear()
+        mistMat = null; mistPuffs.clear()
+        sparkMat = null; sparks.clear()
+        bubbleMat = null; bubbles.clear()
+        inkRingMat = null; inkRings.clear()
+        waterRingMat = null; waterRings.clear()
+    }
+
+    fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
+        addIfVisible(glowEnt, glowTris)
+        glowHalos.forEach { addIfVisible(it, quadTris) }
+        petals.forEach { addIfVisible(it, petalTris) }
+        mistPuffs.forEach { addIfVisible(it, quadTris) }
+        sparks.forEach { addIfVisible(it, speckTris) }
+        bubbles.forEach { addIfVisible(it, bubbleTris) }
+        inkRings.forEach { addIfVisible(it, ringTris) }
+        waterRings.forEach { addIfVisible(it, ringTris) }
+    }
+
+    private fun makeFxMat(
+        tex: com.pico.spatial.core.ecs.resource.TextureResource?,
+        sampler: com.pico.spatial.core.ecs.resource.MaterialTextureSampler?,
+        depthWrite: Boolean,
+    ): UnlitMaterial = PaintedBatchRenderer.makeMaterial(
+        tex, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = depthWrite, opacity = 0f,
+    ).also { group.materials += it }
+
+    private fun addModel(name: String, mesh: MeshResource, mat: UnlitMaterial, order: Int, parent: Entity): Entity =
+        ModelEntity(mesh, mat).apply {
+            setName(name)
+            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, order)
+            components[ModelComponent::class.java]?.isVisible = false
+            parent.addChild(this)
+            group.entities += this
+        }
+
+    private fun setEntVisible(ent: Entity?, visible: Boolean) {
+        ent?.components?.get(ModelComponent::class.java)?.isVisible = visible
+    }
+
+    private fun uploadTintedCopy(source: PaintedBatch, linearRgb: FloatArray, alpha: Float, name: String): MeshResource {
+        val vc = source.positions.size / 3
+        val rgba = FloatArray(vc * 4) { k -> when (k % 4) { 0 -> linearRgb[0]; 1 -> linearRgb[1]; 2 -> linearRgb[2]; else -> alpha } }
+        val batch = PaintedBatch(PaintTexture.SOLID, PaintLayer.SCULPTURE, source.positions, source.uvs, rgba, rgba, source.indices, transparent = true)
+        val prep = PaintedBatchRenderer.prepareModels(batch, EnvironmentOrder.LIGHT_SHAFTS - 1)
+        return PaintedBatchRenderer.uploadBatchRawMesh(prep, isInk = false, name = name).also { group.meshes += it }
+    }
+
+    private fun uploadSimpleMesh(
+        positions: FloatArray,
+        normals: FloatArray,
+        indices: IntArray,
+        linearRgb: FloatArray,
+        alpha: Float,
+        name: String,
+    ): MeshResource {
+        val vc = positions.size / 3
+        val rgba = FloatArray(vc * 4)
+        for (i in 0 until vc) {
+            rgba[i * 4] = linearRgb[0]
+            rgba[i * 4 + 1] = linearRgb[1]
+            rgba[i * 4 + 2] = linearRgb[2]
+            rgba[i * 4 + 3] = alpha
+        }
+        val buf = BatchBuffer(PaintTexture.SOLID, PaintLayer.SCULPTURE, transparent = true)
+        buf.addMetric(positions, normals, indices, Paint(rgba, rgba))
+        val prep = PaintedBatchRenderer.prepareModels(buf.build()!!, EnvironmentOrder.LIGHT_SHAFTS - 2)
+        return PaintedBatchRenderer.uploadBatchRawMesh(prep, isInk = false, name = name).also { group.meshes += it }
+    }
+
+    private fun uploadSoftQuad(linearRgb: FloatArray, alpha: Float, name: String): MeshResource {
+        val pos = floatArrayOf(-0.5f, -0.5f, 0f, 0.5f, -0.5f, 0f, 0.5f, 0.5f, 0f, -0.5f, 0.5f, 0f)
+        val uvs = floatArrayOf(0f, 1f, 1f, 1f, 1f, 0f, 0f, 0f)
+        val idx = intArrayOf(0, 1, 2, 0, 2, 3)
+        val rgba = FloatArray(16) { k -> when (k % 4) { 0 -> linearRgb[0]; 1 -> linearRgb[1]; 2 -> linearRgb[2]; else -> alpha } }
+        val batch = PaintedBatch(PaintTexture.MIST, PaintLayer.SCULPTURE, pos, uvs, rgba, rgba, idx, transparent = true)
+        val prep = PaintedBatchRenderer.prepareModels(batch, EnvironmentOrder.LIGHT_SHAFTS - 2)
+        return PaintedBatchRenderer.uploadBatchRawMesh(prep, isInk = false, name = name).also { group.meshes += it }
+    }
+
+    private fun uploadBrushRing(linearRgb: FloatArray, innerR: Float, outerR: Float, wobble: Float, name: String): MeshResource {
+        val n = RING_SEGMENTS
+        val pos = FloatArray(n * 2 * 3)
+        val uvs = FloatArray(n * 2 * 2)
+        val col = FloatArray(n * 2 * 4)
+        val idx = IntArray(n * 6)
+        for (i in 0 until n) {
+            val a = (i.toFloat() / n) * 2f * PI.toFloat()
+            val c = cos(a); val s = sin(a)
+            val w = 1f + wobble * sin(a * 5f + 0.6f) + wobble * 0.5f * cos(a * 9f)
+            val inkFade = 0.72f + 0.28f * sin(a * 3f + 1.1f)
+            val vi = i * 2
+            pos[vi * 3] = c * innerR * w; pos[vi * 3 + 1] = 0f; pos[vi * 3 + 2] = s * innerR * w
+            pos[(vi + 1) * 3] = c * outerR * w; pos[(vi + 1) * 3 + 1] = 0f; pos[(vi + 1) * 3 + 2] = s * outerR * w
+            uvs[vi * 2] = i.toFloat() / n; uvs[vi * 2 + 1] = 0f
+            uvs[(vi + 1) * 2] = i.toFloat() / n; uvs[(vi + 1) * 2 + 1] = 1f
+            for (k in 0..1) {
+                val base = (vi + k) * 4
+                col[base] = linearRgb[0]; col[base + 1] = linearRgb[1]; col[base + 2] = linearRgb[2]
+                col[base + 3] = if (k == 0) 0.30f * inkFade else 0.96f * inkFade
+            }
+            val next = ((i + 1) % n) * 2
+            val bi = i * 6
+            idx[bi] = vi; idx[bi + 1] = vi + 1; idx[bi + 2] = next + 1
+            idx[bi + 3] = vi; idx[bi + 4] = next + 1; idx[bi + 5] = next
+        }
+        val batch = PaintedBatch(PaintTexture.SOLID, PaintLayer.SCULPTURE, pos, uvs, col, col, idx, transparent = true)
+        val prep = PaintedBatchRenderer.prepareModels(batch, EnvironmentOrder.WORLD + 1)
+        return PaintedBatchRenderer.uploadBatchRawMesh(prep, isInk = false, name = name).also { group.meshes += it }
+    }
+
+    private companion object {
+        const val PETAL_COUNT = 18
+        const val MIST_COUNT = 7
+        const val SPARK_COUNT = 16
+        const val BUBBLE_COUNT = 12
+        const val RING_SEGMENTS = 64
+
+        // Linear-space Chinese painted pigments.
+        val WARM_GLOW_LINEAR = floatArrayOf(1.00f, 0.78f, 0.30f)
+        val WARM_HALO_LINEAR = floatArrayOf(1.00f, 0.82f, 0.38f)
+        val PETAL_PALE_LINEAR = floatArrayOf(0.95f, 0.78f, 0.82f)
+        val PETAL_PINK_LINEAR = floatArrayOf(0.90f, 0.48f, 0.60f)
+        val PETAL_DEEP_LINEAR = floatArrayOf(0.76f, 0.28f, 0.42f)
+        val MIST_LINEAR = floatArrayOf(0.68f, 0.79f, 0.82f)
+        val SPARK_LINEAR = floatArrayOf(1.00f, 0.68f, 0.16f)
+        val BUBBLE_LINEAR = floatArrayOf(0.78f, 0.92f, 0.90f)
+        val INK_RING_LINEAR = floatArrayOf(0.03f, 0.05f, 0.04f)
+        val WATER_RING_LINEAR = floatArrayOf(0.84f, 0.95f, 0.92f)
+    }
+}

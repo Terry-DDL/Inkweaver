@@ -11,7 +11,9 @@ import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.TouchState
 import kotlin.math.PI
@@ -46,6 +48,9 @@ class WorldSceneController {
     /** Told where and with which voice a living subject calls out (IW-30), in world-local metres. */
     private var voiceListener: (Vec3, dev.inkweaver.app.form.Voice) -> Unit = { _, _ -> }
 
+    /** Told when a painted life effect plays an optional one-shot sound (IW-34). */
+    private var lifeFxSoundListener: (SoundEvent) -> Unit = {}
+
     /** The collider-entity name prefix the stage's tap gesture targets (IW-16A). */
     val touchColliderPrefix: String get() = TouchColliders.NAME
 
@@ -55,10 +60,21 @@ class WorldSceneController {
     /** Sets the one listener for a living subject's call (IW-30), carrying where it is and which voice to play. */
     fun onCreatureVoice(listener: (Vec3, dev.inkweaver.app.form.Voice) -> Unit) { voiceListener = listener }
 
+    /** Sets the one listener for painted life-FX sounds (IW-34). */
+    fun onLifeFxSound(listener: (SoundEvent) -> Unit) { lifeFxSoundListener = listener }
+
+    /** Debug only: triggers one painted world FX cue by [LifeAction] name on the standing world. */
+    fun triggerLifeFx(actionName: String, timeSec: Float): Boolean {
+        if (!worldStands()) return false
+        val action = LifeAction.entries.firstOrNull { it.name.equals(actionName, ignoreCase = true) } ?: return false
+        return standing?.triggerLifeFx(action, timeSec) == true
+    }
+
     /** True when the standing world's subject moves under [CreatureLife] (so voice owns its touch call). */
     val creatureMoves: Boolean get() = standing?.creatureMoves == true
 
     private fun wireCreatureVoice(world: MountedWorld) {
+        world.onLifeFxSound { lifeFxSoundListener(it) }
         val voice = world.creatureVoice ?: return
         world.onCreatureVoice {
             val p = world.creaturePlace()
