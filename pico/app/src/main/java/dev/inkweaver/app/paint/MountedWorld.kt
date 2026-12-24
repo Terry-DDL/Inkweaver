@@ -512,6 +512,7 @@ internal class MountedWorld(
         val phase = phaseOverride ?: curLife?.cyclePhase ?: 0f
         val allowFlap = phaseOverride != null || curLife?.isAirborne == true
         if (curLife != null) {
+            val bodyLift = if (curLife.motion.carry == dev.inkweaver.app.form.MotionCarry.GROUND) curLife.offsetY else 0f
             pr.rig.poseAt(
                 phase,
                 active = true,
@@ -521,6 +522,7 @@ internal class MountedWorld(
                 effSpring = curLife.effSpring,
                 duty = curLife.duty,
                 stride = curLife.effStride,
+                bodyLiftY = bodyLift,
             )
         } else {
             pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = rigWeight)

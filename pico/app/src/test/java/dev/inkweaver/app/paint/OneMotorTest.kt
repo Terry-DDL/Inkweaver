@@ -118,6 +118,9 @@ class OneMotorTest {
             if (name == "crab") {
                 assertEquals("crab heading offset must be 90 deg", 90f, motion.headingDeg, 1e-3f)
             }
+            if (name == "ostrich") {
+                assertEquals("ostrich spine must follow trunk volume (X axis), not thin vertical neck", 0, rig!!.spineAxis)
+            }
             if (name == "wheel") {
                 assertEquals(MotionCarry.ROLL, motion.carry)
             }
@@ -133,6 +136,56 @@ class OneMotorTest {
         val outFile = File("build/reports/twelve-motion-snapshots.json")
         outFile.parentFile?.mkdirs()
         outFile.writeText(snapshots.toString())
+    }
+
+    @Test
+    fun stanceFootStaysPinnedOnGroundWhenBodyRises() {
+        val json = javaClass.classLoader!!.getResourceAsStream("motion/ostrich.json")!!.bufferedReader().readText()
+        val design = (DesignParser.parse(json) as DesignResult.Success).design
+        val motion = design.effectiveLife().effectiveMotion(design)
+        val rig = PartRig.create(design, groundY = 0f, frontX = 1f)!!
+        val out = FloatArray(4)
+        val restOut = FloatArray(4)
+        rig.footTargetAt(0, 0.1f, motion, out = restOut, bodyLiftY = 0f)
+        assertTrue("Leg 0 should be in stance at phase 0.1", restOut[3] > 0.5f)
+        val lift = 0.22f
+        rig.footTargetAt(0, 0.1f, motion, out = out, bodyLiftY = lift)
+        val worldY = out[1] + lift
+        assertEquals("Carrying foot must stay pinned at rest ground Y when body lifts", restOut[1], worldY, 1e-4f)
+    }
+
+    @Test
+    fun designKeepsLifeLegsAndMoveAcrossAllFiveSettings() {
+        val settings = listOf(null, "land", "water", "underwater", "air")
+        for (s in settings) {
+            val worldJson = if (s == null) """{"mood":"dawn","ground":"grass","ridge":"hills","light":"sun","scatter":[],"place":[]}"""
+            else """{"setting":"$s","mood":"dawn","ground":"grass","ridge":"hills","light":"sun","scatter":[],"place":[]}"""
+            val json = """{
+                "name":"Five Setting Check","kind":"creature","legs":6,
+                "parts":[
+                    {"k":"ball","b":0.2,"c":[0,1.0,0],"s":[0.6,0.3,0.4]},
+                    {"k":"limb","b":0.08,"move":"step","m":1,"p":[[-0.4,0.9,0.2,0.08],[-0.4,0.05,0.25,0.06]]},
+                    {"k":"limb","b":0.08,"move":"step","m":1,"p":[[0,0.9,0.2,0.08],[0,0.05,0.25,0.06]]},
+                    {"k":"limb","b":0.08,"move":"step","m":1,"p":[[0.4,0.9,0.2,0.08],[0.4,0.05,0.25,0.06]]}
+                ],
+                "details":[{"k":"fan","o":[-0.6,1.0,0],"tips":[[-1.1,1.2,0]],"w":0.2,"color":"gold","move":"wag"}],
+                "life":{"mood":"custom_${s ?: "none"}","size":0.42,"motion":{"carry":"ground","wave":0.33,"wave_axis":"up","spring":0.27,"stride":0.44,"order":"ripple"},"touch":[[{"do":"pass_by","far":1.2,"speed":1.1,"secs":1.8},{"do":"home"}]],"voice":{"family":"bell","pitch":0.1}},
+                "world":$worldJson
+            }"""
+            val parsed = DesignParser.parse(json)
+            assertTrue("setting=$s failed parse: $parsed", parsed is DesignResult.Success)
+            val d = (parsed as DesignResult.Success).design
+            assertEquals("setting=$s lost declaredLegs", 6, d.declaredLegs)
+            assertNotNull("setting=$s lost life", d.life)
+            assertEquals("setting=$s lost life.mood", "custom_${s ?: "none"}", d.life!!.mood)
+            assertEquals("setting=$s lost motion.wave", 0.33f, d.life!!.motion!!.wave, 1e-4f)
+            assertEquals("setting=$s lost Limb.move=STEP", 3, d.parts.count { it is dev.inkweaver.app.form.Limb && it.move == dev.inkweaver.app.form.PartMove.STEP })
+            assertEquals("setting=$s lost Fan.move=WAG", 1, d.details.count { it is dev.inkweaver.app.form.Fan && it.move == dev.inkweaver.app.form.PartMove.WAG })
+            // Verify mounted rig preserves all 6 legs and motion chain.
+            val rig = PartRig.create(d, groundY = 0f, frontX = 1f)!!
+            assertEquals("setting=$s rig legCount", 6, rig.legCount)
+            assertEquals("setting=$s rig motionChainCount", 1, rig.motionChainCount)
+        }
     }
 
     @Test

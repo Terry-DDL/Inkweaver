@@ -49,6 +49,7 @@ private const val EYE = 1.6f
 fun DebugWorldStage() {
     val context = LocalContext.current
     val design = DebugWorldActivity.designName
+    val designFile = DebugWorldActivity.designFile
     val drawing = DebugWorldActivity.drawingName
     val moodOv = DebugWorldActivity.moodOverride
     val groundOv = DebugWorldActivity.groundOverride
@@ -95,8 +96,12 @@ fun DebugWorldStage() {
 
         val hasEnvOverride = !moodOv.isNullOrBlank() || !groundOv.isNullOrBlank() || !lightOv.isNullOrBlank()
         val buildScene: suspend () -> PreparedKitScene? = { when {
-            !design.isNullOrBlank() -> {
-                val json = context.assets.open("form/design-$design.json").bufferedReader().use { it.readText() }
+            !design.isNullOrBlank() || !designFile.isNullOrBlank() -> {
+                val json = if (!designFile.isNullOrBlank()) {
+                    java.io.File(context.getExternalFilesDir(null), designFile).readText()
+                } else {
+                    context.assets.open("form/design-$design.json").bufferedReader().use { it.readText() }
+                }
                 when (val parsed = DesignParser.parse(json)) {
                     is DesignResult.Success -> {
                         // One switch per temper (IW-30): force the living subject's temper for a debug run.
@@ -105,6 +110,7 @@ fun DebugWorldStage() {
                             parsed.design.name, parsed.design.story, parsed.design.kind, parsed.design.viewDistance,
                             parsed.design.skin, parsed.design.parts, parsed.design.details, parsed.design.world,
                             Nature(temper, parsed.design.nature.voice, parsed.design.nature.gait),
+                            parsed.design.life, parsed.design.declaredLegs,
                         )
                         val overridden = if (hasEnvOverride) {
                             val mood = Mood.entries.firstOrNull { it.name.equals(moodOv, ignoreCase = true) } ?: base.world.mood
@@ -130,6 +136,8 @@ fun DebugWorldStage() {
                                 details = base.details,
                                 world = worldPlan,
                                 nature = base.nature,
+                                life = base.life,
+                                declaredLegs = base.declaredLegs,
                             )
                         } else base
                         controller.prepareDesignScene(overridden, seed = 101L)

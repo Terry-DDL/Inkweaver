@@ -26,6 +26,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
     companion object {
         private const val TAG = "InkweaverDebugWorld"
         @Volatile var designName: String? = null
+        @Volatile var designFile: String? = null
         @Volatile var drawingName: String? = null
         @Volatile var moodOverride: String? = null
         @Volatile var groundOverride: String? = null
@@ -57,6 +58,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
 
     private fun applyIntent(intent: Intent?) {
         designName = intent?.getStringExtra("design")?.lowercase()
+        designFile = intent?.getStringExtra("design_file")
         drawingName = intent?.getStringExtra("drawing")?.lowercase()
         moodOverride = intent?.getStringExtra("mood")?.lowercase()
         groundOverride = intent?.getStringExtra("ground")?.lowercase()

@@ -125,6 +125,7 @@ internal class PartRig private constructor(
 
     private class LegChain(
         val boneIndices: IntArray,
+        val parentSpineIdx: Int,
         val hipX: Float, val hipY: Float, val hipZ: Float,
         val midX: Float, val midY: Float, val midZ: Float,
         val ankleX: Float, val ankleY: Float, val ankleZ: Float,
@@ -142,6 +143,7 @@ internal class PartRig private constructor(
 
     private class MotionChain(
         val role: Role,
+        val parentSpineIdx: Int,
         val boneIndices: IntArray,
         val sideSign: Int,
         val phaseOffset: Float,
@@ -318,6 +320,7 @@ internal class PartRig private constructor(
         stride: Float = motion.stride,
         lift: Float = motion.lift,
         out: FloatArray = FloatArray(4),
+        bodyLiftY: Float = 0f,
     ): FloatArray {
         val leg = legChains[legIndex]
         val p = ((phase % 1f) + 1f) % 1f
@@ -329,7 +332,8 @@ internal class PartRig private constructor(
         if (isStance) {
             val u = lp / safeDuty
             dFoot = (0.5f - u) * stride
-            footLiftY = 0f
+            // Carrying foot stays pinned on the ground in world space while the body rises by bodyLiftY.
+            footLiftY = if (motion.carry == MotionCarry.GROUND) -bodyLiftY else 0f
         } else {
             val u = (lp - safeDuty) / (1f - safeDuty)
             val s = u * u * (3f - 2f * u)
@@ -348,6 +352,7 @@ internal class PartRig private constructor(
 
     /**
      * Updates all bone matrices & dual quaternions for cycle [phase] using ONE parametric motor driven by [motion].
+     * When [bodyLiftY] is non-zero (from spring lift on the root), carrying feet compensate downward so they stay on the ground.
      */
     fun poseAt(
         phase: Float,
@@ -358,6 +363,7 @@ internal class PartRig private constructor(
         effSpring: Float = motion.spring,
         duty: Float = LifePlayer.computeDuty(effSpring),
         stride: Float = motion.stride,
+        bodyLiftY: Float = 0f,
     ) {
         val w = if (!active) 0f else blend.coerceIn(0f, 1f)
         if (w <= 1e-4f) { resetPose(); return }
@@ -402,14 +408,20 @@ internal class PartRig private constructor(
             }
         }
 
-        // Leg chains (0..40): unified 3D vertical-plane 2-bone IK (supports any travel heading including sideways!).
+        // Leg chains (0..40): hips ride their parent spine bone so legs never detach during body waves;
+        // carrying feet compensate downward by bodyLiftY so only the body rises during spring steps.
         for (legIdx in legChains.indices) {
             val leg = legChains[legIdx]
-            footTargetAt(legIdx, p, motion, duty, stride, effLift, footScratch)
-            val fx = footScratch[0]; val fy = footScratch[1]; val fz = footScratch[2]
-            val hx = transformX(trunkMat, leg.hipX, leg.hipY, leg.hipZ)
-            val hy = transformY(trunkMat, leg.hipX, leg.hipY, leg.hipZ)
-            val hz = transformZ(trunkMat, leg.hipX, leg.hipY, leg.hipZ)
+            footTargetAt(legIdx, p, motion, duty, stride, effLift, footScratch, bodyLiftY = bodyLiftY)
+            val isStance = footScratch[3] > 0.5f
+            val pm = leg.parentSpineIdx * 12
+            val hx = transformX(boneMats, pm, leg.hipX, leg.hipY, leg.hipZ)
+            val hy = transformY(boneMats, pm, leg.hipX, leg.hipY, leg.hipZ)
+            val hz = transformZ(boneMats, pm, leg.hipX, leg.hipY, leg.hipZ)
+            // Keep stance foot pinned to ground-aligned body-local XZ plus parent-spine lateral bend so it stays attached.
+            val fx = footScratch[0] + (hx - leg.hipX) * if (motion.wave > 0.2f && !isStance) 0.5f else 0f
+            val fy = footScratch[1]
+            val fz = footScratch[2] + (hz - leg.hipZ) * if (motion.wave > 0.2f && !isStance) 0.5f else 0f
             if (leg.hasIK) {
                 val dx = fx - hx; val dz = fz - hz
                 val horiz = hypot(dx, dz)
@@ -452,11 +464,11 @@ internal class PartRig private constructor(
             }
         }
 
-        // Non-leg chains (wings, fins, tentacles, tails, plumes, ribbons): all share one loop.
+        // Non-leg chains (wings, fins, tentacles, tails, plumes, ribbons): follow parent spine bone cleanly.
         val waveGain = 0.7f + 0.6f * motion.wave
         val waveFreq = motion.waveLen.coerceIn(0.4f, 3.0f)
         for (mc in motionChains) {
-            System.arraycopy(trunkMat, 0, prevMat, 0, 12)
+            System.arraycopy(boneMats, mc.parentSpineIdx * 12, prevMat, 0, 12)
             for ((seg, bi) in mc.boneIndices.withIndex()) {
                 val b = bones[bi]
                 val rx: Float; val ry: Float; val rz: Float
@@ -646,12 +658,8 @@ internal class PartRig private constructor(
                 return idx
             }
 
-            // Pass 1: measure solid body bounds to choose longest axis for a 5..7 bone spine chain.
-            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
-            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-            var sumX = 0f; var sumY = 0f; var sumZ = 0f; var cnt = 0
-
+            // Pass 1: measure solid body parts using volume so thin appendages never steal the spine from the trunk.
+            val partInfos = ArrayList<FloatArray>() // (minX,maxX,minY,maxY,minZ,maxZ,cx,cy,cz,vol)
             for (p in design.parts) {
                 when (p) {
                     is Limb -> {
@@ -659,12 +667,28 @@ internal class PartRig private constructor(
                         if (n < 2) continue
                         val role = resolveRole(p, anyExplicitLimbMove, groundY)
                         if (role == Role.BODY) {
-                            for (i in 0 until n) {
-                                val x = p.nodes[i * 4]; val y = p.nodes[i * 4 + 1]; val z = p.nodes[i * 4 + 2]
-                                if (x < minX) minX = x; if (x > maxX) maxX = x
-                                if (y < minY) minY = y; if (y > maxY) maxY = y
-                                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
-                                sumX += x; sumY += y; sumZ += z; cnt++
+                            var lMinX = Float.MAX_VALUE; var lMaxX = -Float.MAX_VALUE
+                            var lMinY = Float.MAX_VALUE; var lMaxY = -Float.MAX_VALUE
+                            var lMinZ = Float.MAX_VALUE; var lMaxZ = -Float.MAX_VALUE
+                            var lVol = 0f; var lcx = 0f; var lcy = 0f; var lcz = 0f
+                            for (i in 0 until n - 1) {
+                                val a = i * 4; val b = (i + 1) * 4
+                                val mx = (p.nodes[a] + p.nodes[b]) * 0.5f
+                                val my = (p.nodes[a + 1] + p.nodes[b + 1]) * 0.5f
+                                val mz = (p.nodes[a + 2] + p.nodes[b + 2]) * 0.5f
+                                val mr = (p.nodes[a + 3] + p.nodes[b + 3]) * 0.5f
+                                val segLen = dist3(p.nodes[a], p.nodes[a + 1], p.nodes[a + 2], p.nodes[b], p.nodes[b + 1], p.nodes[b + 2])
+                                val sv = (PI.toFloat() * mr * mr * segLen.coerceAtLeast(0.05f))
+                                lVol += sv; lcx += mx * sv; lcy += my * sv; lcz += mz * sv
+                                lMinX = minOf(lMinX, minOf(p.nodes[a], p.nodes[b]) - mr)
+                                lMaxX = maxOf(lMaxX, maxOf(p.nodes[a], p.nodes[b]) + mr)
+                                lMinY = minOf(lMinY, minOf(p.nodes[a + 1], p.nodes[b + 1]) - mr)
+                                lMaxY = maxOf(lMaxY, maxOf(p.nodes[a + 1], p.nodes[b + 1]) + mr)
+                                lMinZ = minOf(lMinZ, minOf(p.nodes[a + 2], p.nodes[b + 2]) - mr)
+                                lMaxZ = maxOf(lMaxZ, maxOf(p.nodes[a + 2], p.nodes[b + 2]) + mr)
+                            }
+                            if (lVol > 0f) {
+                                partInfos += floatArrayOf(lMinX, lMaxX, lMinY, lMaxY, lMinZ, lMaxZ, lcx / lVol, lcy / lVol, lcz / lVol, lVol)
                             }
                         } else if (role == Role.STEP) {
                             if (p.mirror) {
@@ -677,39 +701,59 @@ internal class PartRig private constructor(
                         }
                     }
                     is Ball -> if (!p.cut) {
-                        minX = minOf(minX, p.center.x - p.radii.x); maxX = maxOf(maxX, p.center.x + p.radii.x)
-                        minY = minOf(minY, p.center.y - p.radii.y); maxY = maxOf(maxY, p.center.y + p.radii.y)
-                        minZ = minOf(minZ, p.center.z - p.radii.z); maxZ = maxOf(maxZ, p.center.z + p.radii.z)
-                        sumX += p.center.x; sumY += p.center.y; sumZ += p.center.z; cnt++
+                        val vol = (4f / 3f * PI.toFloat()) * p.radii.x * p.radii.y * p.radii.z
+                        partInfos += floatArrayOf(
+                            p.center.x - p.radii.x, p.center.x + p.radii.x,
+                            p.center.y - p.radii.y, p.center.y + p.radii.y,
+                            p.center.z - p.radii.z, p.center.z + p.radii.z,
+                            p.center.x, p.center.y, p.center.z, vol.coerceAtLeast(1e-4f),
+                        )
                     }
                     is Box -> {
-                        minX = minOf(minX, p.center.x - p.half.x); maxX = maxOf(maxX, p.center.x + p.half.x)
-                        minY = minOf(minY, p.center.y - p.half.y); maxY = maxOf(maxY, p.center.y + p.half.y)
-                        minZ = minOf(minZ, p.center.z - p.half.z); maxZ = maxOf(maxZ, p.center.z + p.half.z)
-                        sumX += p.center.x; sumY += p.center.y; sumZ += p.center.z; cnt++
+                        val vol = 8f * p.half.x * p.half.y * p.half.z
+                        partInfos += floatArrayOf(
+                            p.center.x - p.half.x, p.center.x + p.half.x,
+                            p.center.y - p.half.y, p.center.y + p.half.y,
+                            p.center.z - p.half.z, p.center.z + p.half.z,
+                            p.center.x, p.center.y, p.center.z, vol.coerceAtLeast(1e-4f),
+                        )
                     }
                 }
             }
-            if (cnt == 0) { minX = -0.5f; maxX = 0.5f; minY = 0.5f; maxY = 1.1f; minZ = -0.3f; maxZ = 0.3f; sumX = 0f; sumY = 0.8f; sumZ = 0f; cnt = 1 }
+            val maxVol = partInfos.maxOfOrNull { it[9] } ?: 0f
+            val trunkParts = partInfos.filter { it[9] >= maxVol * 0.25f }.ifEmpty { partInfos }
+            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+            var volSum = 0f; var vxSum = 0f; var vySum = 0f; var vzSum = 0f
+            for (tp in trunkParts) {
+                minX = minOf(minX, tp[0]); maxX = maxOf(maxX, tp[1])
+                minY = minOf(minY, tp[2]); maxY = maxOf(maxY, tp[3])
+                minZ = minOf(minZ, tp[4]); maxZ = maxOf(maxZ, tp[5])
+                volSum += tp[9]; vxSum += tp[6] * tp[9]; vySum += tp[7] * tp[9]; vzSum += tp[8] * tp[9]
+            }
+            if (volSum <= 1e-5f) {
+                minX = -0.5f; maxX = 0.5f; minY = 0.5f; maxY = 1.1f; minZ = -0.3f; maxZ = 0.3f
+                vxSum = 0f; vySum = 0.8f; vzSum = 0f; volSum = 1f
+            }
+            val bodyCx = vxSum / volSum; val bodyCy = vySum / volSum; val bodyCz = vzSum / volSum
             val spanX = (maxX - minX).coerceAtLeast(0.2f)
             val spanY = (maxY - minY).coerceAtLeast(0.2f)
             val spanZ = (maxZ - minZ).coerceAtLeast(0.2f)
-            val bodyCx = sumX / cnt; val bodyCy = sumY / cnt; val bodyCz = sumZ / cnt
-
             val spineAxis = when {
                 spanX >= spanY && spanX >= spanZ -> 0
                 spanY >= spanX && spanY >= spanZ -> 1
                 else -> 2
             }
-            val major = maxOf(spanX, maxOf(spanY, spanZ))
-            val minor = minOf(spanX, minOf(spanY, spanZ)).coerceAtLeast(0.2f)
+            val major = maxOf(spanX, maxOf(spanY, spanZ)).coerceAtLeast(0.4f)
+            val minor = minOf(spanX, minOf(spanY, spanZ)).coerceAtLeast(0.15f)
             val aspect = major / minor
             val spineCount = when {
-                aspect > 2.6f -> MAX_SPINE_COUNT
-                aspect < 1.35f -> MIN_SPINE_COUNT
+                aspect > 2.4f -> MAX_SPINE_COUNT
+                aspect < 1.3f -> MIN_SPINE_COUNT
                 else -> 6
             }
-            val segLen = major.coerceAtLeast(0.5f) / spineCount
+            val segLen = major / spineCount
             for (s in 0 until spineCount) {
                 val t0 = s * segLen
                 val t1 = t0 + segLen
@@ -723,6 +767,17 @@ internal class PartRig private constructor(
                 bodyIdx += idx
             }
             val rootIdx = bodyIdx.first()
+
+            fun nearestSpineIndex(px: Float, py: Float, pz: Float): Int {
+                var best = rootIdx
+                var bestD = Float.MAX_VALUE
+                for (bi in bodyIdx) {
+                    val b = bones[bi]
+                    val d = pointToSegmentDist(px, py, pz, b.ax, b.ay, b.az, b.bx, b.by, b.bz)
+                    if (d < bestD) { bestD = d; best = bi }
+                }
+                return best
+            }
 
             // Pass 2: leg chains (0..40), sorted along the major horizontal axis and grouped into rows.
             val cappedLegs = legLimbs.take(MAX_LEGS)
@@ -755,7 +810,9 @@ internal class PartRig private constructor(
                 val nn = ll.nodes
                 val segCount = nn.size / 4 - 1
                 val bIds = IntArray(segCount)
-                var parent = rootIdx
+                val hipX = nn[0]; val hipY = nn[1]; val hipZ = nn[2] * sz
+                val parentSpine = nearestSpineIndex(hipX, hipY, hipZ)
+                var parent = parentSpine
                 for (i in 0 until segCount) {
                     val b = i * 4
                     val bi = addBone(
@@ -767,7 +824,6 @@ internal class PartRig private constructor(
                     bIds[i] = bi
                     parent = bi
                 }
-                val hipX = nn[0]; val hipY = nn[1]; val hipZ = nn[2] * sz
                 val midIdx = 4
                 val ankleIdx = if (segCount >= 2) (segCount * 4) else 4
                 val midX = nn[midIdx]; val midY = nn[midIdx + 1]; val midZ = nn[midIdx + 2] * sz
@@ -779,6 +835,7 @@ internal class PartRig private constructor(
                 } else 1f
                 legChains += LegChain(
                     boneIndices = bIds,
+                    parentSpineIdx = parentSpine,
                     hipX = hipX, hipY = hipY, hipZ = hipZ,
                     midX = midX, midY = midY, midZ = midZ,
                     ankleX = ankleX, ankleY = ankleY, ankleZ = ankleZ,
@@ -803,7 +860,8 @@ internal class PartRig private constructor(
                 for (side in sides) {
                     val sz = if (side == 0) 1f else side.toFloat()
                     val bIds = IntArray(n - 1)
-                    var parent = rootIdx
+                    val parentSpine = nearestSpineIndex(p.nodes[0], p.nodes[1], p.nodes[2] * sz)
+                    var parent = parentSpine
                     for (i in 0 until n - 1) {
                         val b = i * 4
                         val bi = addBone(
@@ -815,7 +873,7 @@ internal class PartRig private constructor(
                         bIds[i] = bi
                         parent = bi
                     }
-                    motionChains += MotionChain(role, bIds, side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.35f)
+                    motionChains += MotionChain(role, parentSpine, bIds, side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.35f)
                 }
                 mCounter++
             }
@@ -836,13 +894,14 @@ internal class PartRig private constructor(
                 val sides = if (d.mirror) intArrayOf(1, -1) else intArrayOf(0)
                 for (side in sides) {
                     val sz = if (side == 0) 1f else side.toFloat()
+                    val parentSpine = nearestSpineIndex(d.root.x, d.root.y, d.root.z * sz)
                     val bi = addBone(
-                        role, 0, rootIdx,
+                        role, 0, parentSpine,
                         d.root.x, d.root.y, d.root.z * sz,
                         tx, ty, tz * sz,
                         side = side, r = d.width.coerceAtLeast(0.08f),
                     )
-                    motionChains += MotionChain(role, intArrayOf(bi), side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.25f)
+                    motionChains += MotionChain(role, parentSpine, intArrayOf(bi), side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.25f)
                 }
                 mCounter++
             }
