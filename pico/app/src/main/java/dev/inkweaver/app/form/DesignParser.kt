@@ -91,10 +91,14 @@ object DesignParser {
         val setting = Setting.entries.find { it.name.lowercase(Locale.ROOT) == world["setting"] }
         // Without a setting the underwater kinds are unknown words, as they were before settings existed.
         fun known(kind: WorldKind) = setting != null || !kind.marine
+        val name = text(o["name"], MAX_NAME)
+        val story = text(o["story"], MAX_STORY)
+        val kind = choice(o["kind"], DesignKind.ABSTRACT)
+        val rawParts = entries(o["parts"], MAX_PARTS, ::part)
         return FormDesign(
-            name = text(o["name"], MAX_NAME),
-            story = text(o["story"], MAX_STORY),
-            kind = choice(o["kind"], DesignKind.ABSTRACT),
+            name = name,
+            story = story,
+            kind = kind,
             viewDistance = finite(o["dist"])?.coerceIn(5.6f, 11f),
             skin = Skin(
                 pattern = choice(skin["pattern"], SkinPattern.NONE),
@@ -102,7 +106,7 @@ object DesignParser {
                 accent = color(skin["accent"], DEFAULT_PIGMENT),
                 dark = num(skin["dark"], -0.2f, 0.4f, 0f),
             ),
-            parts = entries(o["parts"], MAX_PARTS, ::part),
+            parts = LegGuard.normalize(kind, setting, name, story, rawParts),
             details = entries(o["details"], MAX_DETAILS, ::detail),
             world = WorldPlan(
                 mood = choice(world["mood"], Mood.DAWN),

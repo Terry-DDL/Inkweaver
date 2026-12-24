@@ -1,0 +1,139 @@
+package dev.inkweaver.app.paint
+
+import com.pico.spatial.core.ecs.BoundingBox
+import com.pico.spatial.core.ecs.resource.MeshModel
+import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.SkyLight
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Procedural high-segment round sun/moon disc mesh (IW-32D), drawn on top of the sky dome and strictly behind ridges,
+ * clouds, trees, and the subject. Replaces the pixelated disc baked into the equirectangular sky bitmap while preserving
+ * the exact direction, colour, and mood — crisp at every viewing size with a subtly brushed rim and soft radial glow.
+ */
+object SkyCelestial {
+    const val CELESTIAL_DIST = 132f
+    const val DISC_ANGLE_RAD = 0.102f
+    const val SEGMENTS = 96
+
+    /** Exact same normalized sun/moon direction used by [WorldTextures.buildSkyBitmaps]. */
+    val SUN_DIR: FloatArray = normalize(0.44f, 0.31f, -0.84f)
+    private val MOON = floatArrayOf(0.965f, 0.960f, 0.915f)
+
+    /** Builds the crisp round celestial disc and faint radial glow facing the origin. Null when [light] is NONE. */
+    fun buildDisc(
+        mood: Mood,
+        light: SkyLight,
+        palette: MoodPalette,
+        inkOnly: Boolean,
+        segments: Int = SEGMENTS,
+    ): PreparedMeshData? {
+        if (light == SkyLight.NONE) return null
+        val moon = light == SkyLight.MOON
+        val base = when {
+            moon -> MOON
+            inkOnly -> rgb(inkSunColor(mood))
+            else -> rgb(palette.sun)
+        }
+        val glowRgb = when {
+            moon && inkOnly -> rgb(inkTopColor(mood)).let { floatArrayOf(it[0] * 0.80f, it[1] * 0.80f, it[2] * 0.80f) }
+            moon -> rgb(palette.top).let { floatArrayOf(it[0] * 0.82f, it[1] * 0.82f, it[2] * 0.82f) }
+            else -> base
+        }
+
+        val cx = SUN_DIR[0] * CELESTIAL_DIST
+        val cy = SUN_DIR[1] * CELESTIAL_DIST
+        val cz = SUN_DIR[2] * CELESTIAL_DIST
+
+        // Orthonormal tangent basis perpendicular to SUN_DIR, facing back toward origin.
+        val right = normalize(SUN_DIR[2], 0f, -SUN_DIR[0])
+        val up = cross(SUN_DIR, right)
+
+        val discR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
+        val glowR = discR * 1.85f
+        val coreAlpha = if (inkOnly) 0.86f else 0.95f
+        val glowAlpha = if (moon) 0.20f else 0.24f
+
+        val positions = ArrayList<Vector3>(1 + segments * 4)
+        val colors = ArrayList<Color4>(1 + segments * 4)
+        val indices = ArrayList<Int>(segments * 21)
+
+        fun pt(u: Float, v: Float) = Vector3(
+            cx + right[0] * u + up[0] * v,
+            cy + right[1] * u + up[1] * v,
+            cz + right[2] * u + up[2] * v,
+        )
+
+        fun brushJitter(a: Float): Float =
+            1f + 0.014f * sin(a * 5f + 0.7f) + 0.008f * cos(a * 11f - 1.2f) + 0.005f * sin(a * 19f + 2.1f)
+
+        // Vertex 0: centre.
+        positions += pt(0f, 0f)
+        colors += Color4(base[0], base[1], base[2], coreAlpha)
+
+        // Rings: 0 = inner solid (0.90 R), 1 = brushed edge (1.00 R), 2 = soft feather (1.04 R), 3 = outer glow (1.85 R).
+        val ringStart = 1
+        for (i in 0 until segments) {
+            val a = i.toFloat() / segments * (2f * PI.toFloat())
+            val ca = cos(a); val sa = sin(a)
+            val j = brushJitter(a)
+            val r0 = discR * 0.90f * j
+            val r1 = discR * 1.00f * j
+            val r2 = discR * 1.045f * j
+            val r3 = glowR
+
+            positions += pt(ca * r0, sa * r0); colors += Color4(base[0], base[1], base[2], coreAlpha)
+            positions += pt(ca * r1, sa * r1); colors += Color4(base[0], base[1], base[2], coreAlpha * 0.65f)
+            positions += pt(ca * r2, sa * r2); colors += Color4(glowRgb[0], glowRgb[1], glowRgb[2], glowAlpha)
+            positions += pt(ca * r3, sa * r3); colors += Color4(glowRgb[0], glowRgb[1], glowRgb[2], 0f)
+        }
+
+        for (i in 0 until segments) {
+            val next = (i + 1) % segments
+            val i0 = ringStart + i * 4
+            val n0 = ringStart + next * 4
+            // Core fan
+            indices += 0; indices += i0; indices += n0
+            // 3 concentric annular strips (brushed rim, feather, outer glow)
+            for (r in 0 until 3) {
+                val a = i0 + r; val b = n0 + r; val c = i0 + r + 1; val d = n0 + r + 1
+                indices += a; indices += c; indices += b
+                indices += b; indices += c; indices += d
+            }
+        }
+
+        val half = glowR + 2f
+        return PreparedMeshData(
+            model = MeshModel(positions = positions, triangleIndices = indices, normals = null, uv0 = null, colors = colors),
+            bounds = BoundingBox(Vector3(cx, cy, cz), Vector3(half, half, half)),
+        )
+    }
+
+    private fun rgb(hex: Int) = floatArrayOf(((hex shr 16) and 0xFF) / 255f, ((hex shr 8) and 0xFF) / 255f, (hex and 0xFF) / 255f)
+
+    private fun inkTopColor(mood: Mood): Int = when (mood) {
+        Mood.DAWN -> 0x4A453F; Mood.NOON -> 0x3F4349; Mood.DUSK -> 0x3A3430
+        Mood.NIGHT -> 0x1D2229; Mood.STORM -> 0x242A30; Mood.SNOW -> 0x4A4F57
+    }
+
+    private fun inkSunColor(mood: Mood): Int = when (mood) {
+        Mood.DAWN -> 0xD2C4B0; Mood.NOON -> 0xE5DDD0; Mood.DUSK -> 0xC8B098
+        Mood.NIGHT -> 0xEFECE2; Mood.STORM -> 0xB8B6B0; Mood.SNOW -> 0xE8E6E0
+    }
+
+    private fun normalize(x: Float, y: Float, z: Float): FloatArray {
+        val l = sqrt(x * x + y * y + z * z).coerceAtLeast(1e-6f)
+        return floatArrayOf(x / l, y / l, z / l)
+    }
+
+    private fun cross(a: FloatArray, b: FloatArray) = normalize(
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+}

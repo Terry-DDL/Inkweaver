@@ -1,0 +1,43 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.SkyLight
+import kotlin.math.abs
+import kotlin.math.sqrt
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** IW-32D: sharp procedural sun/moon disc mesh replacing the pixelated sky-bitmap disc. */
+class SkyCelestialTest {
+
+    @Test
+    fun noneLightBuildsNoDisc() {
+        assertNull(SkyCelestial.buildDisc(Mood.DAWN, SkyLight.NONE, MoodPalette.of(Mood.DAWN), inkOnly = false))
+    }
+
+    @Test
+    fun sunAndMoonDiscsAreHighResolutionRoundAndFadeGlowToZero() {
+        for (mood in Mood.entries) for (light in listOf(SkyLight.SUN, SkyLight.MOON)) for (ink in listOf(false, true)) {
+            val data = SkyCelestial.buildDisc(mood, light, MoodPalette.of(mood), inkOnly = ink)
+            assertNotNull("$mood/$light/$ink", data)
+            val m = data!!.model
+            assertTrue("smooth rim segment count", m.positions.size == 1 + SkyCelestial.SEGMENTS * 4)
+            assertEquals(SkyCelestial.SEGMENTS * 21, m.triangleIndices.size)
+            val cols = m.colors!!
+            // Centre is solid/opaque; outer glow ring (every 4th vertex after index 0) fades to alpha 0.
+            assertTrue(cols[0].alpha > 0.8f)
+            for (i in 0 until SkyCelestial.SEGMENTS) {
+                val outer = cols[1 + i * 4 + 3]
+                assertEquals(0f, outer.alpha, 1e-4f)
+            }
+            // Bounds centre lies on SUN_DIR at CELESTIAL_DIST.
+            val c = data.bounds.center
+            val len = sqrt(c.x * c.x + c.y * c.y + c.z * c.z)
+            assertTrue("distance matches CELESTIAL_DIST", abs(len - SkyCelestial.CELESTIAL_DIST) < 0.01f)
+            assertTrue("aligns with SUN_DIR", abs(c.x / len - SkyCelestial.SUN_DIR[0]) < 1e-3f)
+        }
+    }
+}

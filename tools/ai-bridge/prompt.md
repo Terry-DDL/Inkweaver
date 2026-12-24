@@ -47,7 +47,7 @@ At s = 1 trees are 4 to 6 m tall, a pavilion 3.8, a house 3.3, a pagoda 7.5. A m
 ## Quality
 
 - A creature or thing has 8 to 18 parts and 14 to 26 details. Spend them on the silhouette and the head: skull, brow, muzzle or beak, eyes. Larger, well-placed shapes beat many small ones.
-- Everything touches something. Feet and walls reach y = 0.05. Eyes sit half outside the head surface, in front of where the head really is. Horns, fins and wings start inside the body.
+- Everything touches something. Feet and walls reach y = 0.05. Eyes sit half outside the head surface, in front of where the head really is. Horns, fins and wings start inside the body. A drawing from the side shows all legs of an animal; an animal with four legs gets two mirrored pairs.
 - Fans carry the drama, never clay lumps or bare spikes. Wings, fins, manes, crests, tail feathers and petals are fans with 6 to 10 long tips that sweep 0.6 to 1.8 m out of the body, curve in one flow and also spread in z, so that they look full from every side. Layer a second, shorter fan in gold or a contrasting pigment over the main ones.
 - A building has a real roof: a long `limb` or slim `box` as the ridge, sloping `fan` blades from the ridge down to the eaves on both sides as tiles, and `line` pieces that turn up at the corners. Never a stack of boxes. Give walls plain or `planks` skin in a light pigment and the roof a contrasting colour.
 - A flower or tree has a slim stem of radius 0.06 to 0.12 and no thick clay petals: each petal is a fan of 5 to 8 tips with w 0.25 to 0.4, set around a small ball that faces the viewer, in two layers.

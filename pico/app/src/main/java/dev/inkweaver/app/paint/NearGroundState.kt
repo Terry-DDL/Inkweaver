@@ -10,18 +10,20 @@ data class NearGroundKey(val source: Any, val seed: Long, val ground: GroundText
 internal object EnvironmentOrder {
     const val SKY_INK = 0
     const val SKY_COLOR = 1
-    const val GROUND_INK = 2
-    const val NEAR_INK = 3
-    const val FIRST_RING = 4
-    const val GROUND_COLOR = 9
-    const val NEAR_COLOR = 10
-    const val REFLECTION_INK = 11
-    const val REFLECTION_COLOR = 12
-    const val RIPPLE_INK = 13
-    const val RIPPLE_COLOR = 14
-    const val CAUSTICS = 15
-    const val SEA_SURFACE = 16
-    const val WORLD = 17
+    const val CELESTIAL_INK = 2
+    const val CELESTIAL_COLOR = 3
+    const val GROUND_INK = 4
+    const val NEAR_INK = 5
+    const val FIRST_RING = 6
+    const val GROUND_COLOR = 11
+    const val NEAR_COLOR = 12
+    const val REFLECTION_INK = 13
+    const val REFLECTION_COLOR = 14
+    const val RIPPLE_INK = 15
+    const val RIPPLE_COLOR = 16
+    const val CAUSTICS = 17
+    const val SEA_SURFACE = 18
+    const val WORLD = 19
 
     /** Past every order that a world uses, so that the light lies over what is behind it. */
     const val LIGHT_SHAFTS = 236
