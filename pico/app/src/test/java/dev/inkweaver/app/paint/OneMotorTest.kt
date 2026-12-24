@@ -111,6 +111,7 @@ class OneMotorTest {
                 }
                 prevX = player.posX; prevZ = player.posZ
             }
+            repeat(60 * 30) { player.advance(dt, 30f, 30f) }
             assertTrue("$name must move away from home (maxAway=$maxAway, touch=${lifePlan.touch}, carry=${motion.carry})", maxAway > 0.6f)
             assertTrue("$name must turn while moving (maxTurn=$maxTurn)", maxTurn > 0.05f)
             assertTrue("$name must return home (${player.posX}, ${player.posZ})", hypot(player.posX, player.posZ) < 0.35f)
@@ -214,6 +215,7 @@ class OneMotorTest {
             if (player.offsetY > maxY) maxY = player.offsetY
             if (player.isAirborne && player.offsetY > 0.12f) sawAirborne = true
         }
+        repeat(60 * 20) { player.advance(1f / 60f, 30f, 30f) }
         assertTrue("Hopping subject must leave ground (maxY=$maxY)", sawAirborne && maxY > 0.18f)
         assertTrue("Hopping subject must land back on ground (finalY=${player.offsetY})", abs(player.offsetY) < 0.04f)
     }

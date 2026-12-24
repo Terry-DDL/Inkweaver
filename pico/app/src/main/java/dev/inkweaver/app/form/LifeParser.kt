@@ -40,7 +40,13 @@ object LifeParser {
         val voice = parseVoice(o["voice"])
         val material = parseMaterial(o["material"])
         val rules = ActParser.parse(o["rules"], tags)
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty()) {
+        val temper = (o["temper"] as? Map<*, *>)?.let {
+            LifeTemper(
+                num(it["fear"], 0f, 1f, 0.3f), num(it["curiosity"], 0f, 1f, 0.5f),
+                num(it["anger"], 0f, 1f, 0.2f), num(it["play"], 0f, 1f, 0.3f),
+            )
+        }
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null) {
             return LifeDefaults.forKind(kind, nature)
         }
         return LifePlan(
@@ -53,6 +59,7 @@ object LifeParser {
             motion = parsedMotion,
             material = material,
             rules = rules,
+            temper = temper,
         )
     }
 

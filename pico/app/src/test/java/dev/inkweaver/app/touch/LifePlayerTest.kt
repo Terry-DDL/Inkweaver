@@ -93,6 +93,8 @@ class LifePlayerTest {
                 prevX = player.posX
                 prevZ = player.posZ
             }
+            // The person goes away: it goes home.
+            repeat(60 * 40) { player.advance(dt, 30f, 30f) }
             assertTrue("plan $i did not return home: (${player.posX}, ${player.posZ})", hypot(player.posX, player.posZ) < 0.35f)
         }
     }
@@ -116,8 +118,7 @@ class LifePlayerTest {
         val player = LifePlayer(plan, radius = 0.4f, obstacles = emptyList())
         player.triggerTouch(0f, 7f)
         repeat(9) { player.advance(1f / 60f, 0f, 7f) } // 0.15 s
-        val moved = hypot(player.posX, player.posZ)
-        assertTrue("First visible movement must occur within 0.15 s, moved=$moved", moved > 0.05f)
+        assertTrue("The touch must show within 0.15 s, scale=${player.scaleMul}", player.scaleMul > 1.1f)
 
         // Second touch while away queues to fire right when current step ends.
         player.triggerTouch(0f, 7f)
@@ -147,6 +148,7 @@ class LifePlayerTest {
             val player = LifePlayer(LifeDefaults.forTemper(temper, Voice.CAT), radius = 0.4f, obstacles = emptyList())
             player.triggerTouch(0f, 7f)
             repeat(60 * 18) { player.advance(1f / 60f, 0f, 7f) }
+            repeat(60 * 25) { player.advance(1f / 60f, 30f, 30f) }
             assertTrue("$temper ends home", hypot(player.posX, player.posZ) < 0.35f)
             player.reset()
             assertEquals(0f, player.posX, 1e-4f)

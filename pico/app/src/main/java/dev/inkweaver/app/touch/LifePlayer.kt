@@ -8,21 +8,25 @@ import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.sign
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Pure-Kotlin single-motor player for any AI-authored [LifePlan] and [MotionParams] (IW-33/IW-39).
+ * Pure-Kotlin single-motor player for any [LifePlan] and [MotionParams] (IW-33/IW-39/IW-45).
  *
- * One continuous parametric law produces walking, bounding, hopping, rolling, crawling, and floating from the numbers
- * in [motion] plus instantaneous speed. Enforces every safety invariant regardless of what the AI wrote:
- * - Surface distance to head >= 0.8 m (and centre >= 3.0 m when `size > 0.7f`).
- * - Never frontal and fast (via [CreaturePath.stepInto]).
- * - Every answer finishes within 12.0 s and ends safely at home `(0, 0)`.
- * - First visible movement starts promptly on touch (<= 0.15 s), and a second touch queues cleanly for the next step.
+ * One body with inertia: speed and turn rate grow and fade, and it travels only where its nose points (plus the
+ * `heading` offset of [motion]), so it turns in curves. Eyes and head turn first ([lookYaw]); the body follows only past
+ * a dead zone. A [Mind] chooses what it wants from what the person does; the AI's step lists are signature moves inside
+ * that. What is not [alive] never turns as a whole unless a step names it.
+ * - Its own steps never bring the body surface nearer to the head than 0.8 m (3.0 m centre when `size > 0.7f`).
+ * - Every step list finishes within 12.0 s; with the person gone it goes home.
+ * - A touch shows within 0.15 s, every time.
  */
 class LifePlayer(
     private val plan: LifePlan,
@@ -30,14 +34,19 @@ class LifePlayer(
     private val obstacles: List<Obstacle>,
     private val initialHeading: Float = 0f,
     motion: MotionParams = plan.effectiveMotion(),
+    private val alive: Boolean = true,
+    seed: Long = 1L,
 ) {
     val motion: MotionParams = motion.clamped()
+    val mind = Mind(plan.effectiveTemper(), seed)
 
     /** Current position, heading, body pose offsets, and one-shot cues (updated in-place each [advance]). */
     var posX = 0f; private set
     var posZ = 0f; private set
     var offsetY = 0f; private set
     var heading = initialHeading; private set
+    /** How far head and eyes are turned from the nose, in radians of heading. */
+    var lookYaw = 0f; private set
     var pitchRad = 0f; private set
     var rollRad = 0f; private set
     var rollSpinRad = 0f; private set
@@ -58,7 +67,6 @@ class LifePlayer(
     private var stepIdx = -1
     private var stepSec = 0f
     private var answerSec = 0f
-    private var returningHome = false
     private var queuedTouch = false
     private var queuedHeadX = 7f
     private var queuedHeadZ = 0f
@@ -75,23 +83,51 @@ class LifePlayer(
     private var targetSquashY = 1f
     private var targetY = 0f
     private var baseCrouchY = 0f
-    private var prevHeading = initialHeading
-    private val clampOut = FloatArray(2)
-    private val nextOut = FloatArray(2)
+    private var speed = 0f
+    private var turnRate = 0f
+    private var lastDist = Float.NaN
+    private var lastHeadAtX = 0f
+    private var lastHeadAtZ = 0f
+    private var approach = 0f
+    private var headSpeed = 0f
+    private var stillSec = 0f
+    private var isNear = false
+    private var bodyFollows = false
+    private var joltSec = 0f
+    private var noticeSec = 0f
+    private var poseScale = 1f
+    private var poseY = 0f
+    private var goalOn = false
+    private var wantX = 0f
+    private var wantZ = 0f
+    private var wantSpeed = 0f
+    private var faceOn = false
+    private var faceTo = 0f
+    private var spin = 0f
 
     /** Large creatures (`size > 0.7f`) keep at least 3.0 m from the person; others keep 0.8 m + surface radius. */
     val minHeadDist: Float =
         if (plan.size > LARGE_SIZE) maxOf(CreatureNumbers.FIERCE_MIN_DIST, CreatureNumbers.HEAD_CLEARANCE + radius)
         else CreatureNumbers.HEAD_CLEARANCE + radius
 
-    /** Size shapes feel: heavy things move slower, light things quicker. */
-    private val sizeSpeedScale: Float = (1.25f - 0.55f * plan.size).coerceIn(0.65f, 1.25f)
+    private val bulk = plan.size.coerceIn(0f, 1f)
+
+    /** Size shapes feel: heavy things move and turn slower, light things quicker. */
+    private val sizeSpeedScale: Float = (1.25f - 0.55f * bulk).coerceIn(0.65f, 1.25f)
+    private val accel = 2.6f - 1.4f * bulk
+    private val turnMax = 2.4f - 1.2f * bulk
+    private val spotTurnMax = 1.1f - 0.5f * bulk
+    private val turnAccel = 4.5f - 2.5f * bulk
 
     /** True while at home with no active step list. */
-    val atHome: Boolean get() = activeSteps.isEmpty() && !returningHome && hypot(posX, posZ) < CreatureNumbers.REACH_EPS
+    val atHome: Boolean get() = activeSteps.isEmpty() && hypot(posX, posZ) < CreatureNumbers.REACH_EPS
 
     /** True when the body is visibly away from the ground via floating or spring arc. */
     val isAirborne: Boolean get() = motion.carry == MotionCarry.FLOAT || offsetY > 0.12f
+
+    /** True while anything of the body moves. */
+    val isMoving: Boolean
+        get() = speed > 0.02f || abs(turnRate) > 0.05f || joltSec > 0f || abs(lookYaw) > 0.02f || activeSteps.isNotEmpty()
 
     /** Forwards each distinct touch event once, cycling through `plan.touch` answers in turn. */
     fun forwardTouch(event: Any?, headX: Float, headZ: Float) {
@@ -101,10 +137,12 @@ class LifePlayer(
     }
 
     /**
-     * Starts the next `plan.touch` answer list at once when settled/returning, or queues it to begin the instant the
-     * current step finishes (IW-39: never drops a second touch while away).
+     * Answers at once with a jolt that is seen from afar, then starts the next `plan.touch` list, or queues it to begin
+     * the instant the current step finishes (IW-39: never drops a second touch while away).
      */
     fun triggerTouch(headX: Float, headZ: Float) {
+        joltSec = JOLT_SEC
+        if (alive) mind.touched()
         if (plan.touch.isEmpty()) return
         if (activeSteps.isNotEmpty()) {
             queuedTouch = true
@@ -112,39 +150,38 @@ class LifePlayer(
             queuedHeadZ = headZ
             return
         }
-        val list = plan.touch[touchCursor % plan.touch.size]
-        touchCursor++
-        returningHome = false
-        queuedTouch = false
-        startList(list, headX, headZ)
+        startNextTouch(headX, headZ)
     }
 
     /** Performs [steps] for a rule, unless an answer is already running (IW-43). */
     fun play(steps: List<LifeStep>, headX: Float, headZ: Float) {
-        if (activeSteps.isNotEmpty() || returningHome) return
+        if (activeSteps.isNotEmpty()) return
         startList(steps, headX, headZ)
     }
 
-    /** Starts `plan.near` when the person comes close and no reaction is running. */
+    /** Answers a person who came close: the AI's `near` moves, or a fresh wish. */
     fun triggerNear(headX: Float, headZ: Float) {
-        if (activeSteps.isNotEmpty() || returningHome || plan.near.isEmpty()) return
-        startList(plan.near, headX, headZ)
+        noticeSec = NOTICE_SEC
+        mind.interrupt()
+        if (activeSteps.isEmpty() && plan.near.isNotEmpty()) startList(plan.near, headX, headZ)
     }
 
     /** Ends everything at once and puts the subject cleanly at home (Return, Reset, AI handover). */
     fun reset() {
         posX = 0f; posZ = 0f; offsetY = 0f
-        heading = initialHeading
-        prevHeading = initialHeading
+        heading = initialHeading; lookYaw = 0f
         pitchRad = 0f; rollRad = 0f; rollSpinRad = 0f; scaleMul = 1f; squashY = 1f
-        speedNow = 0f; turnRateNow = 0f; cyclePhase = 0f
+        speedNow = 0f; turnRateNow = 0f; cyclePhase = 0f; speed = 0f; turnRate = 0f
         effSpring = motion.spring; effTempo = motion.tempo; duty = computeDuty(motion.spring); effStride = motion.stride
         callNow = false; worldFx = null
-        activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f; returningHome = false
+        activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f
         queuedTouch = false
         lastTouchEvent = null
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = 0f; baseCrouchY = 0f
         clockSec = 0f
+        lastDist = Float.NaN; approach = 0f; headSpeed = 0f; stillSec = 0f; isNear = false; bodyFollows = false
+        joltSec = 0f; noticeSec = 0f; poseScale = 1f; poseY = 0f
+        mind.reset()
     }
 
     /** Advances by [dtRaw] seconds with person's head at ([headX], [headZ]). Zero per-frame allocations. */
@@ -154,121 +191,40 @@ class LifePlayer(
         worldFx = null
         if (dt <= 0f) return
         clockSec += dt
+        val dist = hypot(headX - posX, headZ - posZ)
+        sense(dt, dist, headX, headZ)
 
-        // Safety cap: every answer ends within MAX_ANSWER_SEC and heads home cleanly.
+        // Safety cap: every answer ends within MAX_ANSWER_SEC.
         if (activeSteps.isNotEmpty()) {
             answerSec += dt
-            if (answerSec >= MAX_ANSWER_SEC) {
-                activeSteps = emptyList()
-                stepIdx = -1
-                returningHome = hypot(posX, posZ) >= CreatureNumbers.REACH_EPS
-            }
+            if (answerSec >= MAX_ANSWER_SEC) { activeSteps = emptyList(); stepIdx = -1 }
         }
 
-        // Idle trigger when settled at home.
-        if (activeSteps.isEmpty() && !returningHome && plan.idle.isNotEmpty()) {
-            idleWait -= dt
-            if (idleWait <= 0f) {
-                startList(plan.idle, headX, headZ)
-                idleWait = 5.0f
-            }
-        }
-
-        var goalX = posX
-        var goalZ = posZ
-        var speedCap = CreatureNumbers.SPEED * sizeSpeedScale
-        var travelFaceTarget = heading + headingOffsetRad
-        var movingAllowed = false
-
+        goalOn = false; faceOn = false; spin = 0f
+        wantSpeed = CreatureNumbers.SPEED * sizeSpeedScale
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = baseCrouchY
+        val engaged = dist < ATTENTION
+        val toward = atan2(headZ - posZ, headX - posX)
 
-        if (returningHome) {
-            goalX = 0f; goalZ = 0f; movingAllowed = true
-            travelFaceTarget = if (hypot(posX, posZ) > 1e-3f) atan2(-posZ, -posX) else initialHeading
-            if (hypot(posX, posZ) <= CreatureNumbers.REACH_EPS) {
-                posX = 0f; posZ = 0f; returningHome = false; baseCrouchY = 0f
-            }
-        } else if (stepIdx in activeSteps.indices) {
-            val s = activeSteps[stepIdx]
-            stepSec += dt
-            val prog = (stepSec / s.secs.coerceAtLeast(0.2f)).coerceIn(0f, 1f)
-            val amt = s.strength.coerceIn(0f, 1f)
-            val toward = atan2(headZ - posZ, headX - posX)
-            val osc = sin(prog * s.times * 2f * PI.toFloat())
-            speedCap = CreatureNumbers.SPEED * s.speed.coerceIn(0.2f, 2.5f) * sizeSpeedScale
-
-            when (s.action) {
-                LifeAction.LOOK -> travelFaceTarget = toward
-                LifeAction.TURN_AWAY -> travelFaceTarget = atan2(-(headZ - posZ), -(headX - posX))
-                LifeAction.COME, LifeAction.PASS_BY, LifeAction.LEAVE, LifeAction.HIDE, LifeAction.HOME -> {
-                    goalX = targetX; goalZ = targetZ; movingAllowed = true
-                    travelFaceTarget = if (hypot(goalX - posX, goalZ - posZ) > 1e-3f) atan2(goalZ - posZ, goalX - posX) else toward
-                }
-                LifeAction.CIRCLE -> {
-                    val r = s.far.coerceIn(1.2f, 3.0f)
-                    val a = circleStartAng + prog * (2f * PI.toFloat())
-                    goalX = cos(a) * r; goalZ = sin(a) * r; movingAllowed = true
-                    travelFaceTarget = atan2(goalZ - posZ, goalX - posX)
-                }
-                LifeAction.CROUCH -> { targetY = -0.18f * amt; targetPitch = 0.08f * amt; baseCrouchY = targetY; travelFaceTarget = toward }
-                LifeAction.STRETCH -> { targetY = 0.10f * amt; targetScale = 1f + 0.08f * amt; travelFaceTarget = toward }
-                LifeAction.HOP -> targetY = abs(sin(prog * s.times * PI.toFloat())) * (0.28f + 0.18f * (1f - plan.size)) * amt
-                LifeAction.SHAKE -> targetRoll = osc * 0.16f * amt
-                LifeAction.NOD -> targetPitch = osc * 0.22f * amt
-                LifeAction.SWAY -> targetRoll = osc * 0.12f * amt
-                LifeAction.SPIN -> travelFaceTarget = initialHeading + headingOffsetRad + prog * s.times * 2f * PI.toFloat()
-                LifeAction.SWELL -> targetScale = 1f + 0.22f * amt * sin(prog * PI.toFloat())
-                LifeAction.SHRINK -> targetScale = (1f - 0.18f * amt * sin(prog * PI.toFloat())).coerceAtLeast(0.7f)
-                LifeAction.LIE_DOWN -> { targetY = -0.26f * amt; baseCrouchY = targetY; travelFaceTarget = toward }
-                LifeAction.RISE -> { targetY = 0f; baseCrouchY = 0f; travelFaceTarget = toward }
-                LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE, LifeAction.WATER_RING,
-                LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS -> Unit
-                LifeAction.CALL, LifeAction.WAIT -> travelFaceTarget = toward
-            }
-
-            val instantCue = s.action == LifeAction.CALL || s.action == LifeAction.GLOW ||
-                s.action == LifeAction.PETALS || s.action == LifeAction.INK_RIPPLE ||
-                s.action == LifeAction.WATER_RING || s.action == LifeAction.MIST ||
-                s.action == LifeAction.BUBBLES || s.action == LifeAction.SPARKS
-            if (instantCue || stepSec >= s.secs || (movingAllowed && s.action != LifeAction.CIRCLE && hypot(goalX - posX, goalZ - posZ) <= CreatureNumbers.REACH_EPS)) {
-                if (queuedTouch && plan.touch.isNotEmpty()) {
-                    queuedTouch = false
-                    val nextList = plan.touch[touchCursor % plan.touch.size]
-                    touchCursor++
-                    startList(nextList, queuedHeadX, queuedHeadZ)
-                } else {
-                    advanceStep(headX, headZ)
-                }
-            }
+        if (stepIdx in activeSteps.indices) {
+            runStep(dt, headX, headZ, toward)
         } else {
-            // Settled at home: gently return to resting heading and pose.
-            travelFaceTarget = initialHeading + headingOffsetRad
             baseCrouchY = 0f
             targetY = 0f
-        }
-
-        val prevX = posX; val prevZ = posZ
-        if (movingAllowed) {
-            clampMinHead(goalX, goalZ, headX, headZ, clampOut)
-            CreaturePath.stepInto(posX, posZ, clampOut[0], clampOut[1], headX, headZ, radius, obstacles, dt, nextOut, speedCap)
-            clampMinHead(nextOut[0], nextOut[1], headX, headZ, clampOut)
-            posX = clampOut[0]; posZ = clampOut[1]
-            // Reject any step that would jump more than speedCap * dt + tiny epsilon.
-            val jump = hypot(posX - prevX, posZ - prevZ)
-            val maxMove = speedCap * dt + 0.02f
-            if (jump > maxMove && jump > 1e-4f) {
-                posX = prevX + (posX - prevX) / jump * maxMove
-                posZ = prevZ + (posZ - prevZ) / jump * maxMove
+            if (alive && engaged) live(headX, headZ, dist, toward) else goHome(engaged)
+            idleWait -= dt
+            if (idleWait <= 0f && plan.idle.isNotEmpty() && (!engaged || mind.want == Want.WATCH)) {
+                startList(plan.idle, headX, headZ)
+                idleWait = mind.chance(5f, 9f)
             }
         }
 
+        look(dt, engaged, toward)
+        val prevX = posX; val prevZ = posZ
+        steer(dt, headX, headZ)
         val distMoved = hypot(posX - prevX, posZ - prevZ)
         speedNow = distMoved / dt
-        prevHeading = heading
-        val bodyTarget = if (movingAllowed || returningHome) travelFaceTarget - headingOffsetRad else travelFaceTarget - headingOffsetRad
-        heading = smoothAngle(heading, bodyTarget, dt)
-        turnRateNow = wrapAngle(heading - prevHeading) / dt
-
+        turnRateNow = turnRate
         // ONE continuous parametric law: speed raises spring and tempo smoothly, lowering duty automatically.
         val speedNorm = (speedNow / BASE_SPEED).coerceIn(0f, 2.5f)
         effSpring = (motion.spring + (speedNorm - 0.85f).coerceAtLeast(0f) * SPEED_SPRING_GAIN).coerceIn(0f, 1f)
@@ -279,6 +235,9 @@ class LifePlayer(
         // Advance phase in exact lockstep with ground distance so carrying feet never slide (delta_p = delta_s * duty / stride).
         if (distMoved > 1e-4f) {
             cyclePhase = (cyclePhase + distMoved * duty / effStride) % 1f
+        } else if (abs(turnRate) > 0.05f && motion.carry == MotionCarry.GROUND) {
+            // Turning on the spot takes steps.
+            cyclePhase = (cyclePhase + abs(turnRate) * radius * dt * duty / effStride) % 1f
         } else if (motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f) {
             cyclePhase = (cyclePhase + dt * IDLE_WAVE_RATE * effTempo) % 1f
         }
@@ -330,13 +289,247 @@ class LifePlayer(
             }
         }
 
+        joltSec = (joltSec - dt).coerceAtLeast(0f)
+        noticeSec = (noticeSec - dt).coerceAtLeast(0f)
         val poseRate = if (activeSteps.isNotEmpty() && answerSec < 0.25f) TOUCH_START_POSE_RATE else POSE_RATE
         val poseAlpha = 1f - exp(-poseRate * dt)
         pitchRad += (targetPitch - pitchRad) * poseAlpha
         rollRad += (targetRoll - rollRad) * poseAlpha
-        scaleMul += (targetScale - scaleMul) * poseAlpha
         squashY += (targetSquashY - squashY) * poseAlpha
-        offsetY += ((targetY + bob) - offsetY) * poseAlpha
+        poseScale += (targetScale - poseScale) * poseAlpha
+        poseY += ((targetY + bob) - poseY) * poseAlpha
+
+        // The jolt of a touch and the smaller start on noticing lie on top, so no other pose can hide them.
+        val j = if (joltSec > 0f) 1f - joltSec / JOLT_SEC else 0f
+        val jolt = if (joltSec > 0f) sin(PI.toFloat() * sqrt(j)) else 0f
+        val notice = if (noticeSec > 0f) sin(PI.toFloat() * (1f - noticeSec / NOTICE_SEC)) else 0f
+        scaleMul = poseScale + 0.2f * jolt + 0.06f * notice
+        offsetY = poseY + if (alive) 0.22f * jolt * (1f - 0.5f * bulk) else 0f
+        if (!alive) rollRad += 0.05f * jolt * sin(j * 6f * PI.toFloat())
+    }
+
+    private fun sense(dt: Float, dist: Float, headX: Float, headZ: Float) {
+        if (lastDist.isNaN()) { lastDist = dist; lastHeadAtX = headX; lastHeadAtZ = headZ }
+        val step = hypot(headX - lastHeadAtX, headZ - lastHeadAtZ)
+        // The part of the person's own step that brings them nearer, apart from the body's moving.
+        val before = hypot(lastHeadAtX - posX, lastHeadAtZ - posZ)
+        val k = 1f - exp(-6f * dt)
+        // A jump of the tracked head is not a movement.
+        val jumped = step > 1f
+        approach += ((if (jumped) 0f else (before - dist) / dt) - approach) * k
+        headSpeed += ((if (jumped) 0f else step / dt) - headSpeed) * k
+        stillSec = if (headSpeed < 0.15f) stillSec + dt else 0f
+        lastDist = dist; lastHeadAtX = headX; lastHeadAtZ = headZ
+        if (alive) mind.feel(dt, dist, approach, stillSec, (headSpeed - abs(approach)).coerceAtLeast(0f))
+        if (alive && approach > 1f && mind.age > 0.8f) mind.interrupt()
+
+        val edge = maxOf(NEAR_EDGE, minHeadDist + 1.2f)
+        if (!isNear && dist < edge) { isNear = true; triggerNear(headX, headZ) }
+        else if (isNear && dist > edge + 0.5f) isNear = false
+    }
+
+    /** What the body does of itself while the person is about. */
+    private fun live(headX: Float, headZ: Float, dist: Float, toward: Float) {
+        val trick = plan.touch.isNotEmpty()
+        if (mind.choose(dist, approach < -0.25f, obstacles.any { it.radius >= 1.2f }, trick)) {
+            when (mind.want) {
+                Want.TRICK -> { startNextTouch(headX, headZ); return }
+                Want.THREATEN -> callNow = true
+                Want.PLAY -> {
+                    val a = toward + mind.chance(0.7f, 2.4f) * if (mind.chance(0f, 1f) < 0.5f) -1f else 1f
+                    val r = mind.chance(1f, 2.5f)
+                    targetX = posX + cos(a) * r; targetZ = posZ + sin(a) * r
+                }
+                Want.HIDE -> behindSomething(headX, headZ)
+                else -> Unit
+            }
+        }
+        val cruise = CreatureNumbers.SPEED * sizeSpeedScale
+        when (mind.want) {
+            // With nothing to do and the person not close, it strolls back to its own place.
+            Want.WATCH, Want.TRICK -> if (mind.age > 1f && dist > 4.5f) goHome(true)
+            Want.COME -> nearPerson(headX, headZ, minHeadDist + 0.4f, cruise * 0.6f)
+            Want.FOLLOW -> nearPerson(headX, headZ, minHeadDist + 1f, cruise)
+            Want.KEEP_AWAY -> if (dist < minHeadDist + 1.8f) away(toward, 1.2f, cruise * 0.8f)
+            Want.FLEE -> if (dist < minHeadDist + 3f) away(toward, 3f, cruise * 1.8f)
+            Want.THREATEN -> {
+                // Rise and spread, rush, and stop short.
+                if (mind.age < 0.9f) {
+                    faceOn = true; faceTo = toward
+                    targetScale = 1.18f; targetY = 0.12f; targetPitch = -0.12f
+                } else {
+                    targetScale = 1.08f
+                    nearPerson(headX, headZ, minHeadDist + 0.15f, cruise * 1.9f)
+                }
+            }
+            Want.HIDE -> goTo(targetX, targetZ, cruise * 1.4f)
+            Want.PLAY -> {
+                goTo(targetX, targetZ, cruise * 1.1f)
+                if (mind.age % 1.6f < 0.45f) targetY = 0.22f * sin(mind.age % 1.6f / 0.45f * PI.toFloat()) * (1f - 0.6f * bulk)
+            }
+        }
+    }
+
+    private fun goHome(engaged: Boolean) {
+        if (!alive) return
+        if (hypot(posX, posZ) >= CreatureNumbers.REACH_EPS) goTo(0f, 0f, CreatureNumbers.SPEED * sizeSpeedScale * 0.6f)
+        else if (!engaged) { faceOn = true; faceTo = initialHeading }
+    }
+
+    private fun goTo(x: Float, z: Float, speedAt: Float) {
+        val r = hypot(x, z)
+        val k = if (r > LEASH) LEASH / r else 1f
+        goalOn = true; wantX = x * k; wantZ = z * k; wantSpeed = speedAt
+    }
+
+    private fun nearPerson(headX: Float, headZ: Float, keep: Float, speedAt: Float) {
+        val dx = posX - headX; val dz = posZ - headZ
+        val d = hypot(dx, dz)
+        if (d <= keep + 0.3f) return
+        goTo(headX + dx / d * keep, headZ + dz / d * keep, speedAt)
+    }
+
+    private fun away(toward: Float, far: Float, speedAt: Float) {
+        var a = toward + PI.toFloat()
+        // At the edge of its ground it slips off to the side instead.
+        val nx = posX + cos(a) * 1f; val nz = posZ + sin(a) * 1f
+        if (hypot(nx, nz) > LEASH) a += if (wrapAngle(atan2(-posZ, -posX) - a) > 0f) 1.4f else -1.4f
+        goTo(posX + cos(a) * far, posZ + sin(a) * far, speedAt)
+    }
+
+    private fun behindSomething(headX: Float, headZ: Float) {
+        var big: Obstacle? = null
+        for (o in obstacles) if (o.radius >= 1.2f && (big == null || hypot(o.x - posX, o.z - posZ) < hypot(big.x - posX, big.z - posZ))) big = o
+        if (big != null) {
+            val ax = big.x - headX; val az = big.z - headZ
+            val al = hypot(ax, az).coerceAtLeast(1e-3f)
+            targetX = big.x + ax / al * (big.radius + radius + 0.3f)
+            targetZ = big.z + az / al * (big.radius + radius + 0.3f)
+        } else {
+            val off = atan2(-headZ, -headX)
+            targetX = cos(off) * 2.5f; targetZ = sin(off) * 2.5f
+        }
+    }
+
+    /** Turns one step word of the AI into a wish to the body. */
+    private fun runStep(dt: Float, headX: Float, headZ: Float, toward: Float) {
+        val s = activeSteps[stepIdx]
+        stepSec += dt
+        val prog = (stepSec / s.secs.coerceAtLeast(0.2f)).coerceIn(0f, 1f)
+        val amt = s.strength.coerceIn(0f, 1f)
+        val osc = sin(prog * s.times * 2f * PI.toFloat())
+        wantSpeed = CreatureNumbers.SPEED * s.speed.coerceIn(0.2f, 2.5f) * sizeSpeedScale
+        var travels = false
+        when (s.action) {
+            LifeAction.TURN_AWAY -> { faceOn = true; faceTo = toward + PI.toFloat() }
+            LifeAction.COME, LifeAction.PASS_BY, LifeAction.LEAVE, LifeAction.HIDE, LifeAction.HOME ->
+                if (alive) { goTo(targetX, targetZ, wantSpeed); travels = true }
+            LifeAction.CIRCLE -> if (alive) {
+                val r = s.far.coerceIn(1.2f, 3.0f)
+                val a = atan2(posZ, posX) + 0.7f
+                goTo(cos(a) * r, sin(a) * r, wantSpeed)
+            }
+            LifeAction.CROUCH -> { targetY = -0.18f * amt; targetPitch = 0.08f * amt; baseCrouchY = targetY }
+            LifeAction.STRETCH -> { targetY = 0.10f * amt; targetScale = 1f + 0.08f * amt }
+            LifeAction.HOP -> targetY = abs(sin(prog * s.times * PI.toFloat())) * (0.28f + 0.18f * (1f - bulk)) * amt
+            LifeAction.SHAKE -> targetRoll = osc * 0.16f * amt
+            LifeAction.NOD -> targetPitch = osc * 0.22f * amt
+            LifeAction.SWAY -> targetRoll = osc * 0.12f * amt
+            LifeAction.SPIN -> spin = s.times * 2f * PI.toFloat() / s.secs.coerceAtLeast(0.2f)
+            LifeAction.SWELL -> targetScale = 1f + 0.22f * amt * sin(prog * PI.toFloat())
+            LifeAction.SHRINK -> targetScale = (1f - 0.18f * amt * sin(prog * PI.toFloat())).coerceAtLeast(0.7f)
+            LifeAction.LIE_DOWN -> { targetY = -0.26f * amt; baseCrouchY = targetY }
+            LifeAction.RISE -> { targetY = 0f; baseCrouchY = 0f }
+            LifeAction.LOOK, LifeAction.CALL, LifeAction.WAIT, LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE,
+            LifeAction.WATER_RING, LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS -> Unit
+        }
+        val instantCue = s.action == LifeAction.CALL || s.action == LifeAction.GLOW ||
+            s.action == LifeAction.PETALS || s.action == LifeAction.INK_RIPPLE ||
+            s.action == LifeAction.WATER_RING || s.action == LifeAction.MIST ||
+            s.action == LifeAction.BUBBLES || s.action == LifeAction.SPARKS
+        val arrived = travels && hypot(wantX - posX, wantZ - posZ) <= CreatureNumbers.REACH_EPS
+        if (instantCue || stepSec >= s.secs || arrived) {
+            if (queuedTouch && plan.touch.isNotEmpty()) {
+                queuedTouch = false
+                startNextTouch(queuedHeadX, queuedHeadZ)
+            } else {
+                advanceStep(headX, headZ)
+            }
+        }
+    }
+
+    /** Head and eyes first; the body follows only past a wide angle, and stops once it is well inside it. */
+    private fun look(dt: Float, engaged: Boolean, toward: Float) {
+        val rel = if (alive && engaged) wrapAngle(toward - heading) else 0f
+        val target = rel.coerceIn(-HEAD_REACH, HEAD_REACH)
+        val step = (target - lookYaw) * (1f - exp(-8f * dt))
+        lookYaw += step.coerceIn(-HEAD_RATE * dt, HEAD_RATE * dt)
+        if (abs(rel) > BODY_STARTS) bodyFollows = true else if (abs(rel) < BODY_STOPS) bodyFollows = false
+        if (bodyFollows && !goalOn && !faceOn && spin == 0f) { faceOn = true; faceTo = toward }
+    }
+
+    /** The one motor: the turn rate and the speed change only gradually, and the body goes where its nose points. */
+    private fun steer(dt: Float, headX: Float, headZ: Float) {
+        var speedWanted = 0f
+        var error = 0f
+        val distance = if (goalOn) hypot(wantX - posX, wantZ - posZ) else 0f
+        if (goalOn && distance > CreatureNumbers.REACH_EPS * 0.6f) {
+            var desired = atan2(wantZ - posZ, wantX - posX)
+            desired += avoid(desired, headX, headZ)
+            error = wrapAngle(desired - (heading + headingOffsetRad))
+            speedWanted = minOf(wantSpeed, sqrt(2f * accel * distance)) * cos(error).coerceAtLeast(0.2f)
+            // Too near to curve round to it, or far off the nose: turn first.
+            if (abs(error) > 2f || (abs(error) > 0.8f && distance < 2f * speed / turnMax + 0.2f)) speedWanted = 0f
+        } else if (faceOn) {
+            error = wrapAngle(faceTo - heading)
+        }
+        val limit = if (speed > 0.15f) turnMax else spotTurnMax
+        var turnWanted = sign(error) * minOf(limit, sqrt(1.6f * turnAccel * abs(error)), 4f * abs(error))
+        if (spin != 0f) turnWanted = spin.coerceIn(-turnMax, turnMax)
+        turnRate += (turnWanted - turnRate).coerceIn(-turnAccel * dt, turnAccel * dt)
+        heading = wrapAngle(heading + turnRate * dt)
+
+        speed += (speedWanted - speed).coerceIn(-2f * accel * dt, accel * dt)
+        if (speed <= 1e-3f) { speed = 0f; return }
+        val way = heading + headingOffsetRad
+        val nx = posX + cos(way) * speed * dt
+        val nz = posZ + sin(way) * speed * dt
+        if (mayStep(nx, nz, headX, headZ)) { posX = nx; posZ = nz } else speed = 0f
+    }
+
+    /** Never nearer to the head or into a thing than allowed; whoever is already too near may always go farther. */
+    private fun mayStep(nx: Float, nz: Float, headX: Float, headZ: Float): Boolean {
+        val head = hypot(nx - headX, nz - headZ)
+        if (head < minHeadDist && head < hypot(posX - headX, posZ - headZ)) return false
+        for (o in obstacles) {
+            val d = hypot(nx - o.x, nz - o.z)
+            if (d < o.radius + radius * 0.6f && d < hypot(posX - o.x, posZ - o.z)) return false
+        }
+        val out = hypot(nx, nz)
+        return out <= LEASH + 0.5f || out < hypot(posX, posZ)
+    }
+
+    /** How far to steer aside from [desired] for the things and the person ahead. */
+    private fun avoid(desired: Float, headX: Float, headZ: Float): Float {
+        var turn = 0f
+        fun around(x: Float, z: Float, keep: Float) {
+            val d = hypot(x - posX, z - posZ)
+            if (d > keep + 1.2f || d > hypot(wantX - posX, wantZ - posZ) + keep) return
+            val off = wrapAngle(atan2(z - posZ, x - posX) - desired)
+            // Already at its edge: steer a little outward, not merely along it.
+            val half = if (d <= keep) 1.9f else asin((keep / d).coerceIn(0f, 1f))
+            if (abs(off) < half) turn += if (off > 0f) off - half else off + half
+        }
+        for (o in obstacles) around(o.x, o.z, o.radius + radius * 0.6f + 0.3f)
+        around(headX, headZ, minHeadDist)
+        return turn.coerceIn(-1.8f, 1.8f)
+    }
+
+    private fun startNextTouch(headX: Float, headZ: Float) {
+        val list = plan.touch[touchCursor % plan.touch.size]
+        touchCursor++
+        queuedTouch = false
+        startList(list, headX, headZ)
     }
 
     private fun startList(list: List<LifeStep>, headX: Float, headZ: Float) {
@@ -344,7 +537,6 @@ class LifePlayer(
         activeSteps = list
         stepIdx = -1
         answerSec = 0f
-        returningHome = false
         advanceStep(headX, headZ)
     }
 
@@ -354,7 +546,6 @@ class LifePlayer(
         if (stepIdx >= activeSteps.size) {
             activeSteps = emptyList()
             stepIdx = -1
-            if (hypot(posX, posZ) >= CreatureNumbers.REACH_EPS) returningHome = true
             return
         }
         val s = activeSteps[stepIdx]
@@ -367,16 +558,14 @@ class LifePlayer(
                 val ux = headX / d; val uz = headZ / d
                 val want = maxOf(minHeadDist, s.far.coerceAtLeast(minHeadDist))
                 val dist = (d - want).coerceAtLeast(0f)
-                clampMinHead(ux * dist, uz * dist, headX, headZ, clampOut)
-                targetX = clampOut[0]; targetZ = clampOut[1]
+                targetX = ux * dist; targetZ = uz * dist
             }
             LifeAction.PASS_BY -> {
                 val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
                 val ux = headX / d; val uz = headZ / d
                 val side = s.far.coerceIn(0.6f, 2.0f)
                 val stop = (d - minHeadDist).coerceAtLeast(0f)
-                clampMinHead(ux * stop - uz * side, uz * stop + ux * side, headX, headZ, clampOut)
-                targetX = clampOut[0]; targetZ = clampOut[1]
+                targetX = ux * stop - uz * side; targetZ = uz * stop + ux * side
             }
             LifeAction.LEAVE -> {
                 val away = atan2(-headZ, -headX)
@@ -384,29 +573,12 @@ class LifePlayer(
                 targetX = cos(away) * r; targetZ = sin(away) * r
             }
             LifeAction.HIDE -> {
-                val big = obstacles.filter { it.radius >= 1.2f }.minByOrNull { hypot(it.x - posX, it.z - posZ) }
-                if (big != null) {
-                    val ax = big.x - headX; val az = big.z - headZ
-                    val al = hypot(ax, az).coerceAtLeast(1e-3f)
-                    targetX = big.x + ax / al * (big.radius + radius + 0.3f)
-                    targetZ = big.z + az / al * (big.radius + radius + 0.3f)
-                } else {
-                    val away = atan2(-headZ, -headX)
-                    targetX = cos(away) * 2.5f; targetZ = sin(away) * 2.5f
-                }
+                behindSomething(headX, headZ)
             }
             LifeAction.CIRCLE -> circleStartAng = atan2(posZ, posX)
             LifeAction.HOME -> { targetX = 0f; targetZ = 0f }
             else -> Unit
         }
-    }
-
-    private fun clampMinHead(gx: Float, gz: Float, headX: Float, headZ: Float, out: FloatArray) {
-        val d = hypot(gx - headX, gz - headZ)
-        if (d >= minHeadDist || d < 1e-4f) { out[0] = gx; out[1] = gz; return }
-        val ux = (gx - headX) / d; val uz = (gz - headZ) / d
-        out[0] = headX + ux * minHeadDist
-        out[1] = headZ + uz * minHeadDist
     }
 
     companion object {
@@ -416,6 +588,17 @@ class LifePlayer(
         private const val LARGE_SIZE = 0.7f
         private const val MAX_ANSWER_SEC = 12.0f
         private const val POSE_RATE = 7.0f
+        private const val JOLT_SEC = 0.6f
+        private const val NOTICE_SEC = 0.5f
+        private const val NEAR_EDGE = 3.2f
+        /** Within this many metres the person has its attention. */
+        const val ATTENTION = 12f
+        /** It never goes farther from home than this. */
+        const val LEASH = 5f
+        private const val HEAD_REACH = 1.25f
+        private const val HEAD_RATE = 3.5f
+        const val BODY_STARTS = 1.22f
+        const val BODY_STOPS = 0.45f
         private const val TOUCH_START_POSE_RATE = 18.0f
 
         /** Stance fraction smoothly decreases as spring increases, yielding aerial suspension at high spring. */
@@ -439,17 +622,12 @@ class LifePlayer(
             }
         }
 
-        private fun wrapAngle(a: Float): Float {
+        fun wrapAngle(a: Float): Float {
             val twoPi = (2.0 * PI).toFloat()
             var r = a % twoPi
             if (r > PI) r -= twoPi
             if (r < -PI) r += twoPi
             return r
-        }
-
-        fun smoothAngle(from: Float, to: Float, dt: Float): Float {
-            val alpha = if (dt <= 0f) 0f else 1f - exp(-CreatureNumbers.TURN_RATE * dt)
-            return from + wrapAngle(to - from) * alpha
         }
     }
 }

@@ -203,6 +203,29 @@ data class LifeStep(
     val secs: Float = 0.8f,
 )
 
+/** How strongly the four inner values answer what the person does, each 0 to 1. */
+data class LifeTemper(val fear: Float = 0.3f, val curiosity: Float = 0.5f, val anger: Float = 0.2f, val play: Float = 0.3f) {
+    companion object {
+        /** For an answer without numbers: from its mood words, its size and what its `near` and `touch` steps do. */
+        fun derive(mood: String, size: Float, steps: List<LifeStep>): LifeTemper {
+            val words = mood.lowercase()
+            fun said(vararg stems: String) = if (stems.any { it in words }) 0.4f else 0f
+            fun done(vararg actions: LifeAction) =
+                if (steps.isEmpty()) 0f else steps.count { it.action in actions }.toFloat() / steps.size
+            return LifeTemper(
+                fear = (0.2f + said("shy", "timid", "scared", "nervous", "fear") - 0.2f * size +
+                    done(LifeAction.LEAVE, LifeAction.HIDE, LifeAction.TURN_AWAY, LifeAction.SHRINK)).coerceIn(0f, 1f),
+                curiosity = (0.35f + said("curious", "friend", "gentle", "kind", "loving") +
+                    done(LifeAction.LOOK, LifeAction.COME)).coerceIn(0f, 1f),
+                anger = (said("fierce", "angry", "proud", "wild", "guard", "grumpy") + 0.3f * size +
+                    done(LifeAction.CROUCH, LifeAction.SWELL, LifeAction.STRETCH)).coerceIn(0f, 1f),
+                play = (0.2f + said("play", "happy", "lively", "cheer", "joy") +
+                    done(LifeAction.HOP, LifeAction.SPIN, LifeAction.CIRCLE, LifeAction.PASS_BY)).coerceIn(0f, 1f),
+            )
+        }
+    }
+}
+
 /** How the thing sounds: a sound [family] plus a pitch offset in `-1f..1f`. */
 data class LifeVoice(
     val family: VoiceFamily = VoiceFamily.NONE,
@@ -224,7 +247,10 @@ class LifePlan(
     val material: SubjectMaterial? = null,
     /** "When this, then that", invented for this drawing (IW-43). */
     val rules: List<ActRule> = emptyList(),
+    val temper: LifeTemper? = null,
 ) {
+    fun effectiveTemper(): LifeTemper = temper ?: LifeTemper.derive(mood, size, near + touch.flatten())
+
     /** True when any step translates the subject across the world. */
     val moves: Boolean by lazy {
         val all = idle + near + touch.flatten()
