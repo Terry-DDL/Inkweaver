@@ -15,9 +15,11 @@ Inkweaver is a spatial painting app for PICO headsets, built in native Kotlin wi
 
 A debug build also carries a separate stage for viewing worlds directly; it is not part of the shipping app.
 
+- Touch the world and it answers: a touched creature turns its front toward you, a touched school of fish darts apart and regathers, and touching the seabed sends a short burst of bubbles rising. Touching the old tree or the painted guqin only sounds a chime so far, with no motion.
+
 ### Not finished yet
 
-- **Interaction** (touching animals, playing a painted guqin): in work, not yet in `main`.
+- **Richer interaction.** The old tree and the guqin react with a chime only; they have no motion or sound beyond that yet.
 - **Hosted AI service.** The hosted server code and container are ready (`tools/ai-bridge`, [docs/hosting.md](docs/hosting.md)), but nothing is deployed yet. A build from this repository needs the local service for the AI.
 - **Licence.** There is no licence file yet; the owner has not chosen one.
 
