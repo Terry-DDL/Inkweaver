@@ -113,6 +113,27 @@ object DesignParser {
                 place = entries(world["place"], MAX_PLACE) { o -> placement(o)?.takeIf { known(it.kind) } },
                 setting = setting,
             ),
+            nature = nature(o["nature"], choice(o["kind"], DesignKind.ABSTRACT), setting),
+        )
+    }
+
+    /**
+     * Reads the optional `nature` object (IW-30). Unknown or missing words fall back by [DesignKind] and [Setting]: a
+     * creature is `calm`, has no voice and moves (swim under water, walk otherwise); anything else keeps gait `none` and
+     * stays put. The object is untrusted, so each field is a lenient [choice] over a kind-and-setting default.
+     */
+    private fun nature(v: Any?, kind: DesignKind, setting: Setting?): Nature {
+        val isCreature = kind == DesignKind.CREATURE
+        val defaultGait = when {
+            !isCreature -> Gait.NONE
+            setting == Setting.UNDERWATER -> Gait.SWIM
+            else -> Gait.WALK
+        }
+        val o = v as? Map<*, *> ?: return Nature(Temper.CALM, Voice.NONE, defaultGait)
+        return Nature(
+            temper = choice(o["temper"], Temper.CALM),
+            voice = choice(o["voice"], Voice.NONE),
+            gait = choice(o["gait"], defaultGait),
         )
     }
 

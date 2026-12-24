@@ -22,6 +22,7 @@ The viewer starts at (0, 1.6, 7) and walks around at a radius of 5.5 to 8.5 m. A
 {"name":"2 to 4 English words","story":"one vivid English sentence, under 110 characters, on what their drawing became","kind":"creature|object|landscape|abstract","dist":7,
 "skin":{"pattern":"none|leiwen|scales|clouds|stripes|feathers|planks","tint":"#rrggbb body pigment","accent":"#rrggbb pattern colour","dark":0.0},
 "parts":[...],"details":[...],
+"nature":{"temper":"shy|friendly|calm","voice":"cat|dog|bird|horse|cow|roar|none","gait":"walk|hop|fly|swim|none"},
 "world":{"setting":"land|water|underwater|air","mood":"dawn|noon|dusk|night|storm|snow","ground":"water|grass|sand|snow|cloud","ridge":"peaks|hills|dunes|karst","light":"sun|moon|none","scatter":[{"k":kind,"n":count}],"place":[{"k":kind,"x":x,"z":z,"s":scale}]}}
 
 `parts` are solid clay, fused smoothly. `b` is the blend radius, 0.03 to 0.4.
@@ -46,6 +47,7 @@ At s = 1 trees are 4 to 6 m tall, a pavilion 3.8, a house 3.3, a pagoda 7.5. A m
 
 ## Quality
 
+- For a `creature` give `nature`: its `temper` with a touch (shy flees and calls, friendly comes near, calm just turns), its `voice` (the nearest of cat dog bird horse cow roar, or none), and its `gait` (walk, hop, fly for a bird, swim under water). Leave `nature` out for anything that does not live.
 - A creature or thing has 8 to 18 parts and 14 to 26 details. Spend them on the silhouette and the head: skull, brow, muzzle or beak, eyes. Larger, well-placed shapes beat many small ones.
 - Everything touches something. Feet and walls reach y = 0.05. Eyes sit half outside the head surface, in front of where the head really is. Horns, fins and wings start inside the body.
 - Fans carry the drama, never clay lumps or bare spikes. Wings, fins, manes, crests, tail feathers and petals are fans with 6 to 10 long tips that sweep 0.6 to 1.8 m out of the body, curve in one flow and also spread in z, so that they look full from every side. Layer a second, shorter fan in gold or a contrasting pigment over the main ones.

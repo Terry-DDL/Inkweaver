@@ -11,9 +11,35 @@ class FormDesign(
     val parts: List<Part>,
     val details: List<Detail>,
     val world: WorldPlan,
+    /** How the drawn thing moves and answers a touch (IW-30). Defaulted by [Nature.of] when the design gave none. */
+    val nature: Nature = Nature.STILL,
 )
 
 enum class DesignKind { CREATURE, OBJECT, LANDSCAPE, ABSTRACT }
+
+/** A living thing's temper: how it answers a touch. */
+enum class Temper { SHY, FRIENDLY, CALM }
+
+/** The sound it makes. NONE leaves it silent (the generic chime still plays elsewhere). */
+enum class Voice { CAT, DOG, BIRD, HORSE, COW, ROAR, NONE }
+
+/** How it moves across the world. NONE means it stays where it was placed, as things did before IW-30. */
+enum class Gait { WALK, HOP, FLY, SWIM, NONE }
+
+/**
+ * What a drawn thing is and how it behaves (IW-30). The AI may send it; [DesignParser] fills any missing or unknown field
+ * from the design kind and setting with [of], so a thing that said nothing keeps today's behaviour (gait NONE, calm, no
+ * voice) unless it is a creature, which moves under water by swimming and on land by walking.
+ */
+class Nature(val temper: Temper, val voice: Voice, val gait: Gait) {
+    /** True when this thing can move at all. */
+    val moves: Boolean get() = gait != Gait.NONE
+
+    companion object {
+        /** Everything that does not move and makes no sound: the default for objects, landscapes and abstract designs. */
+        val STILL = Nature(Temper.CALM, Voice.NONE, Gait.NONE)
+    }
+}
 
 enum class SkinPattern { NONE, LEIWEN, SCALES, CLOUDS, STRIPES, FEATHERS, PLANKS }
 

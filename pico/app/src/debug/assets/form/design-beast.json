@@ -567,6 +567,11 @@
    "color": "ink"
   }
  ],
+ "nature": {
+  "temper": "shy",
+  "voice": "roar",
+  "gait": "walk"
+ },
  "world": {
   "mood": "dawn",
   "ground": "water",
