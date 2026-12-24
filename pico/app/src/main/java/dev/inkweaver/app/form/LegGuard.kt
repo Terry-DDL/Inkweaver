@@ -1,9 +1,12 @@
 package dev.inkweaver.app.form
 
+import kotlin.math.abs
+
 /**
  * Prevents the AI from turning a side-view four-legged animal into six or eight legs by mirroring every drawn leg (IW-32C).
  * On land (not underwater), when a creature has no hint of an insect/many-legged animal and its drawn + mirrored legs exceed
- * four, removes mirroring from mirrored leg parts until at most four legs remain.
+ * four, pairs mirrored legs that stand beside each other in x: one keeps +|z| and the other flips to -|z|, both un-mirrored,
+ * so every pair keeps one leg on each side (front and back).
  */
 object LegGuard {
     private val MANY_LEGGED = Regex(
@@ -21,30 +24,44 @@ object LegGuard {
         if (total <= 4) return parts
 
         val out = parts.toMutableList()
-        // Un-mirror mirrored legs until total <= 4, preferring pairs that stand beside each other in x.
         val mirrored = legIndices.filter { (parts[it] as Limb).mirror }.toMutableList()
-        while (total > 4 && mirrored.isNotEmpty()) {
-            val pick = if (mirrored.size >= 2) {
-                var bestA = mirrored[0]
-                var bestB = mirrored[1]
-                var bestDx = Float.MAX_VALUE
-                for (i in mirrored.indices) for (j in i + 1 until mirrored.size) {
-                    val a = mirrored[i]; val b = mirrored[j]
-                    val dx = kotlin.math.abs((parts[a] as Limb).nodes[0] - (parts[b] as Limb).nodes[0])
-                    if (dx < bestDx) { bestDx = dx; bestA = a; bestB = b }
-                }
-                if (total >= 6) listOf(bestA, bestB) else listOf(bestA)
-            } else listOf(mirrored[0])
-            for (idx in pick) {
-                val limb = out[idx] as Limb
-                if (limb.mirror && total > 4) {
-                    out[idx] = Limb(limb.nodes, limb.blend, mirror = false)
-                    total--
-                }
-                mirrored.remove(idx)
+        while (total > 4 && mirrored.size >= 2) {
+            // Find the two mirrored legs closest in x (one front or back pair drawn on the same side).
+            var bestA = mirrored[0]
+            var bestB = mirrored[1]
+            var bestDx = Float.MAX_VALUE
+            for (i in mirrored.indices) for (j in i + 1 until mirrored.size) {
+                val a = mirrored[i]; val b = mirrored[j]
+                val dx = abs((out[a] as Limb).nodes[0] - (out[b] as Limb).nodes[0])
+                if (dx < bestDx) { bestDx = dx; bestA = a; bestB = b }
             }
+            val la = out[bestA] as Limb
+            val lb = out[bestB] as Limb
+            // Put one leg on +|z| and the other on -|z| at the same distance so both sides stay symmetric.
+            out[bestA] = withSide(la, +1f)
+            out[bestB] = withSide(lb, -1f)
+            mirrored.remove(bestA)
+            mirrored.remove(bestB)
+            total -= 2
+        }
+        // Edge case: odd single mirrored leg still pushes total > 4 (e.g. 3 unmirrored + 1 mirrored = 5).
+        if (total > 4 && mirrored.isNotEmpty()) {
+            val idx = mirrored[0]
+            val limb = out[idx] as Limb
+            out[idx] = Limb(limb.nodes, limb.blend, mirror = false)
         }
         return out
+    }
+
+    /** Returns a copy of [limb] placed on side [sideSign] (`+1` for `+z`, `-1` for `-z`) with `mirror = false`. */
+    private fun withSide(limb: Limb, sideSign: Float): Limb {
+        val copy = limb.nodes.copyOf()
+        var i = 2
+        while (i < copy.size) {
+            copy[i] = abs(copy[i]) * sideSign
+            i += 4
+        }
+        return Limb(copy, limb.blend, mirror = false)
     }
 
     /** Total leg count of [parts] counting mirrored legs as two. */

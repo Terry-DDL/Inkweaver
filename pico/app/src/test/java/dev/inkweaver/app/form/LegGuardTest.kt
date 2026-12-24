@@ -24,16 +24,25 @@ class LegGuardTest {
     }
 
     @Test
-    fun eightMirroredLegsOnLandCollapseToFour() {
+    fun eightMirroredLegsOnLandCollapseToTwoPerSide() {
         val d = parse("""{"name":"Stripe Tiger","story":"A fierce tiger strides across the meadow.","kind":"creature","parts":[${legJson(-0.9f)},${legJson(-0.6f)},${legJson(0.6f)},${legJson(0.9f)}],"world":{"setting":"land"}}""")
         assertEquals(4, LegGuard.countLegs(d.parts))
-        assertEquals(0, d.parts.count { it is Limb && it.mirror })
+        val limbs = d.parts.filterIsInstance<Limb>()
+        assertEquals(0, limbs.count { it.mirror })
+        assertEquals("two legs on +z", 2, limbs.count { it.nodes[2] > 0f })
+        assertEquals("two legs on -z", 2, limbs.count { it.nodes[2] < 0f })
     }
 
     @Test
-    fun sixMirroredLegsOnLandDropOnePairMirror() {
-        val d = parse("""{"name":"Forest Stag","story":"A quiet deer steps through mist.","kind":"creature","parts":[${legJson(-0.8f)},${legJson(-0.1f)},${legJson(0.8f)}],"world":{"setting":"land"}}""")
+    fun sixMirroredLegsOnLandKeepTwoPerSide() {
+        val d = parse("""{"name":"Forest Stag","story":"A quiet deer steps through mist.","kind":"creature","parts":[${legJson(-0.8f)},${legJson(-0.5f)},${legJson(0.8f)}],"world":{"setting":"land"}}""")
         assertEquals(4, LegGuard.countLegs(d.parts))
+        val limbs = d.parts.filterIsInstance<Limb>()
+        // Closest pair (-0.8, -0.5) splits to +z and -z; rear leg (0.8) stays mirrored (1 on +z, 1 on -z).
+        val plusZ = limbs.count { it.mirror || it.nodes[2] > 0f }
+        val minusZ = limbs.count { it.mirror || it.nodes[2] < 0f }
+        assertEquals("two legs on +z", 2, plusZ)
+        assertEquals("two legs on -z", 2, minusZ)
     }
 
     @Test
