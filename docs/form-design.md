@@ -145,6 +145,10 @@ A part or detail may carry a short `tag`. `life.rules` (at most 12) says "when t
 
 A standing item moves by rewriting its own vertex range inside the merged batch: no extra draw calls or triangles, and one position upload per touched batch in each frame while it moves. At most 4 lit or coloured parts and 3 lamps add one draw call each.
 
+## A living body (IW-45)
+
+One body with inertia travels where its nose points (plus `motion.heading`), so it turns in curves. Eyes and head turn first; the body follows only past a wide angle. `life.temper` (`fear`, `curiosity`, `anger`, `play`, 0 to 1; derived from `mood`, `size`, `near` and `touch` when absent) says how strongly what the person does raises those values, and they choose between watching, coming, following, keeping away, fleeing, threatening, hiding, playing and a signature move. A long chain of joined limbs follows its own head; fish, birds and butterflies flee and burst as a group. What is not alive never turns as a whole. A body with legs stands on the ground under water and in the air too.
+
 ## Several subjects (IW-43)
 
 A top-level `subjects` list adds up to 3 subjects to the first one. Each has its own `parts`, `details`, `life`, `nature`, `legs`, `kind` and optional `skin`, and `at: [x, z]` (each at most 4 m from the middle). Its x and z are about its own middle. All share the triangle budget by how much they are made of. A further subject is painted in its `skin.tint` without the skin pattern, carries its own shadow, rig and rules, and the others walk round it. Without `subjects` the picture is the same as before.

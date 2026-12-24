@@ -26,7 +26,7 @@ class UnchangedMeadowsTest {
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
     // Water and air cast no contact shadow, so they are untouched.
     private val before = mapOf(
-        "beast grass" to "6ecb2799", "beast snow" to "66c30bc7", "beast water" to "dee41e86", "beast air" to "c2192bff",
+        "beast grass" to "6ecb2799", "beast snow" to "66c30bc7", "beast water" to "dee41e86", "beast air" to "2f90b556",
         "land grass" to "55b56657", "land snow" to "07543f88", "land water" to "12c5faf8", "land air" to "b4a46cdf",
         "drawing LAND" to "a24cfd9c", "drawing WATER" to "4c93660a", "drawing AIR" to "b56b9d34",
     )

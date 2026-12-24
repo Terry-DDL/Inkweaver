@@ -13,10 +13,12 @@ import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.sound.SoundEvent
+import dev.inkweaver.app.touch.Flock
 import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.TouchKind
@@ -74,7 +76,8 @@ internal class MountedWorld(
     private var touchBubbles: TouchBubbles? = null
     private var lastSeabedTouch: TouchEvent? = null
     /** The darted directions of the touched school, computed once per touch. */
-    private var cachedDart: Pair<TouchEvent, Array<FloatArray>>? = null
+    private var lastSchoolTouch: TouchEvent? = null
+    private val flocks = HashMap<MountedMover, Flock>()
     /** School target -> owning mover, and precomputed instance ID strings, built once at mount. */
     private var targetMovers: Map<TouchTarget, MountedMover> = emptyMap()
     private var moverIds: Map<MountedMover, Array<String>> = emptyMap()
@@ -457,7 +460,8 @@ internal class MountedWorld(
             acts.reset(rigChanged)
             rigChanged = false
             lastSeabedTouch = null
-            cachedDart = null
+            flocks.values.forEach { it.reset() }
+            lastSchoolTouch = null
             // Return, Reset and the AI's handover bring the living subject and its shadow home at once (IW-30).
             life?.reset()
             lastFollowY = Float.NaN
@@ -536,7 +540,7 @@ internal class MountedWorld(
         if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
         if (floats || subjectTurn != 0f || target != 0f) placeSculpture()
 
-        animateSchools(timeSec, touch?.takeIf { it.target.kind == TouchKind.SCHOOL })
+        animateSchools(timeSec, dt, head, touch?.takeIf { it.target.kind == TouchKind.SCHOOL })
         animateTouchBubbles(timeSec, touch?.takeIf { it.target.kind == TouchKind.SEABED })
     }
 
@@ -563,14 +567,20 @@ internal class MountedWorld(
         }
     }
 
-    private fun animateSchools(timeSec: Float, schoolTouch: TouchEvent?) {
+    private fun animateSchools(timeSec: Float, dt: Float, head: FloatArray?, schoolTouch: TouchEvent?) {
         val touchedMover = schoolTouch?.let { targetMovers[it.target] }
         for (mover in group.movers) {
             val live = Array(mover.basePoses.size) { idx ->
                 MoverAnimator.computePose(mover.kind, mover.basePoses[idx], idx, timeSec, mover.turns?.get(idx) ?: 0f)
             }
-            // A school target carried by the touched mover darts its own members and follows them with its collider.
-            if (mover === touchedMover) scatterAndFollow(schoolTouch!!, live, timeSec)
+            if (standing && (mover.kind.schooling || mover.kind == WorldKind.BUTTERFLY || mover.kind == WorldKind.CRANE)) {
+                val flock = flocks.getOrPut(mover) { Flock(live.size) }
+                if (mover === touchedMover && schoolTouch !== lastSchoolTouch) {
+                    lastSchoolTouch = schoolTouch
+                    flock.burst(schoolTouch!!.target.members)
+                }
+                steerFlock(mover, flock, live, timeSec, dt, head)
+            }
             followEachSchool(mover, live)
             val ids = moverIds[mover]
             for (idx in live.indices) {
@@ -581,15 +591,28 @@ internal class MountedWorld(
         }
     }
 
-    /** Darts the touched school's members outward by its reaction. Following happens for every school in [followEachSchool]. */
-    private fun scatterAndFollow(touch: TouchEvent, live: Array<InstancePose>, timeSec: Float) {
-        val members = touch.target.members
-        val dart = TouchReaction.schoolDart(timeSec - touch.atSec)
-        if (dart <= 0f) return
-        val dirs = dartDirsFor(touch)
-        for ((n, idx) in members.withIndex()) {
-            val d = dirs[n]; val reach = dart * TouchNumbers.SCHOOL_DART
-            live[idx] = live[idx].copy(x = live[idx].x + d[0] * reach, z = live[idx].z + d[1] * reach)
+    /** Lays the flock's own movement over the path, with every nose along the way it really goes. */
+    private fun steerFlock(mover: MountedMover, flock: Flock, live: Array<InstancePose>, timeSec: Float, dt: Float, head: FloatArray?) {
+        if (head != null) flock.person(dt, head[0], head[1], head[2])
+        val noseZ = mover.kind == WorldKind.BUTTERFLY || mover.kind == WorldKind.CRANE
+        for (i in live.indices) {
+            val path = live[i]
+            flock.step(i, dt, path.x, path.y, path.z)
+            if (!flock.disturbed(i)) continue
+            val before = MoverAnimator.computePose(mover.kind, mover.basePoses[i], i, timeSec - PATH_DT, mover.turns?.get(i) ?: 0f)
+            val o = i * 3
+            val vx = flock.velocity[o] + (path.x - before.x) / PATH_DT
+            val vy = flock.velocity[o + 1] + (path.y - before.y) / PATH_DT
+            val vz = flock.velocity[o + 2] + (path.z - before.z) / PATH_DT
+            val flat = kotlin.math.hypot(vx, vz)
+            val moving = flat * flat + vy * vy > 0.0025f
+            live[i] = InstancePose(
+                path.x + flock.offset[o], path.y + flock.offset[o + 1], path.z + flock.offset[o + 2],
+                if (!moving) path.yawRad else if (noseZ) kotlin.math.atan2(vx, vz) else kotlin.math.atan2(-vz, vx),
+                path.scale,
+                if (moving) kotlin.math.atan2(vy, flat) else 0f,
+                noseZ,
+            )
         }
     }
 
@@ -604,24 +627,6 @@ internal class MountedWorld(
         for (i in members) { sx += live[i].x; sy += live[i].y; sz += live[i].z }
         val n = members.size
         touchColliders?.follow(target, sx / n, sy / n, sz / n)
-    }
-
-    /**
-     * The darted direction of each member, from the places the fish are at the moment of the touch (the school has swum
-     * around the subject since it was built). Computed once and kept while the burst lasts.
-     */
-    private fun dartDirsFor(touch: TouchEvent): Array<FloatArray> {
-        cachedDart?.let { if (it.first === touch) return it.second }
-        val mover = targetMovers[touch.target]
-        val members = touch.target.members
-        val dirs: Array<FloatArray> = if (mover == null) Array(members.size) { floatArrayOf(0f, 0f) } else {
-            // Live places at the touch: each fish's pose at touch.atSec, not its resting place.
-            val at = members.map { i -> MoverAnimator.computePose(mover.kind, mover.basePoses[i], i, touch.atSec, mover.turns?.get(i) ?: 0f) }
-            val cx = at.map { it.x }.average().toFloat(); val cz = at.map { it.z }.average().toFloat()
-            Array(members.size) { k -> TouchReaction.dartDirection(members[k], at[k].x, at[k].z, cx, cz) }
-        }
-        cachedDart = touch to dirs
-        return dirs
     }
 
     private fun animateTouchBubbles(timeSec: Float, seabedTouch: TouchEvent?) {
@@ -643,7 +648,8 @@ internal class MountedWorld(
         touchColliders = null
         touchBubbles = null
         lastSeabedTouch = null
-        cachedDart = null
+        flocks.clear()
+        lastSchoolTouch = null
         targetMovers = emptyMap()
         moverIds = emptyMap()
         lastAnimateSec = Float.NaN
@@ -657,6 +663,9 @@ internal class MountedWorld(
     companion object {
         /** Metres within which the person counts as near. */
         private const val NEAR_EDGE = 3.2f
+
+        /** The step over which the speed along a path is measured. */
+        private const val PATH_DT = 0.05f
 
         /** The depth of a drawing that still lies on its plane. */
         const val FLAT = 0.04f

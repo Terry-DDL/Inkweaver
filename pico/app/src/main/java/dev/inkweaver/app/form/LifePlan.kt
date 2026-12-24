@@ -145,6 +145,8 @@ data class MotionParams(
             val elongated = spanX > spanY * 1.45f
 
             val carry = when {
+                // Legs stand on any ground, also on the seabed, unless the drawing swims or flies.
+                legCount > 0 && legacyGait != Gait.SWIM && legacyGait != Gait.FLY -> MotionCarry.GROUND
                 setting == Setting.UNDERWATER || setting == Setting.AIR -> MotionCarry.FLOAT
                 legacyGait == Gait.SWIM || legacyGait == Gait.FLY -> MotionCarry.FLOAT
                 legacyGait != Gait.NONE && clearance > 0.35f && legCount == 0 -> MotionCarry.FLOAT

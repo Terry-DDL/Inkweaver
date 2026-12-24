@@ -34,7 +34,7 @@ object Settings {
             w.place.mapNotNull { p -> swap(setting, p.kind)?.let { Placement(it, p.x, p.z, scale(p, it), p.rules) } },
             setting,
         )
-        val lift = lift(design, setting, rest ?: (design.kind != DesignKind.CREATURE))
+        val lift = lift(design, setting, rest ?: (design.kind != DesignKind.CREATURE), stands(design))
         return FormDesign(
             design.name, design.story, design.kind, design.viewDistance, design.skin,
             if (lift == 0f) design.parts else design.parts.map { it.lifted(lift) },
@@ -96,7 +96,17 @@ object Settings {
         if (p.kind == WorldKind.MOUNTAIN && to == WorldKind.ROCK) min(p.scale, 12f) * WorldKind.MOUNTAIN.reach / WorldKind.ROCK.reach else p.scale
 
     /** How far the whole subject moves up. Negative moves it down. */
-    private fun lift(d: FormDesign, setting: Setting, rest: Boolean): Float {
+    /** A body with legs, or one that the answer says is carried by the ground, stands on it in every setting. */
+    private fun stands(d: FormDesign): Boolean {
+        if (d.kind != DesignKind.CREATURE) return false
+        d.life?.motion?.let { return it.carry == MotionCarry.GROUND && hasLegs(d) }
+        if (d.nature.gait == Gait.SWIM || d.nature.gait == Gait.FLY) return false
+        return hasLegs(d)
+    }
+
+    private fun hasLegs(d: FormDesign) = d.parts.any { it is Limb && (it.move == PartMove.STEP || (it.move == null && LegGuard.isLeg(it))) }
+
+    private fun lift(d: FormDesign, setting: Setting, rest: Boolean, stands: Boolean): Float {
         val solid = Span()
         val points = Span()
         for (p in d.parts) when (p) {
@@ -109,6 +119,8 @@ object Settings {
             t.heights { solid.add(it, r); points.add(it, 0f) }
         }
         if (solid.low > solid.high) return 0f
+        // Feet on the ground, whether they were drawn above it or below.
+        if (stands && (setting == Setting.UNDERWATER || setting == Setting.AIR)) return (-solid.low).coerceIn(min(0f, BOTTOM - points.low), max(0f, TOP - points.high))
         return lift(solid, points, setting, rest)
     }
 
