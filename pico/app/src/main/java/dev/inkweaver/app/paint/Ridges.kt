@@ -17,8 +17,11 @@ import kotlin.math.sin
  * dissolves into mist. The feet are transparent, so draw the batches in order, farthest first.
  */
 object Ridges {
-    /** Upper bound for all three ranges, before [detail] lowers it. */
+    /** Budget reservation used by DetailBudget so saving far-ridge triangles never inflates far-tree LODs. */
     const val TRIANGLES = 16_000
+
+    /** Far ranges beyond 25 m are painted flat layered silhouettes with haze between them (IW-38). */
+    private const val SILHOUETTE_TRIANGLES = 5_400
 
     private class Range(val radius: Float, val height: Float, val strength: Float, val count: Int, val strokes: Int)
 
@@ -83,7 +86,7 @@ object Ridges {
         val rows = if (detail > 0.7f) ROWS else ROWS_COARSE
 
         /** Whatever the strokes leave of the budget goes into the width of the mountains. */
-        val columns = max(8, ((TRIANGLES * detail / RANGES.size / count - strokes * 5) / (2 * (rows.size - 1))).toInt())
+        val columns = max(8, ((SILHOUETTE_TRIANGLES * detail / RANGES.size / count - strokes * 5) / (2 * (rows.size - 1))).toInt())
 
         fun run() {
             val mountains = ArrayList<Mountain>()
@@ -291,7 +294,7 @@ object Ridges {
     }
 
     private const val FINE = 160
-    private val ROWS = floatArrayOf(0f, 0f, 0.13f, 0.3f, 0.52f, 0.76f, 1f)
-    private val ROWS_COARSE = floatArrayOf(0f, 0f, 0.25f, 0.6f, 1f)
+    private val ROWS = floatArrayOf(0f, 0.36f, 1f)
+    private val ROWS_COARSE = floatArrayOf(0f, 1f)
     private val STROKE = floatArrayOf(0f, 1f, 0.8f, 0.12f)
 }

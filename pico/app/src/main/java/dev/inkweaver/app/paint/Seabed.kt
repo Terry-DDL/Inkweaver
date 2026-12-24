@@ -27,7 +27,7 @@ internal class Seabed(private val sow: Sowing) {
         val pebbles = bed("pebbles", Stones.pebbles(), NEAR_HAZE); val shells = bed("shells", Stones.shells(), NEAR_HAZE)
 
         // Around the foot of the larger things, so that each group grows out of the ground.
-        val groups = items.filter { !it.kind.airborne && it.kind != WorldKind.SEA_GRASS && it.kind != WorldKind.STARFISH && hypot(it.x, it.z) < REACH }.sortedBy { hypot(it.x, it.z) }.take(26)
+        val groups = items.filter { !it.kind.airborne && it.kind != WorldKind.SEA_GRASS && it.kind != WorldKind.STARFISH && hypot(it.x, it.z) < REACH }.sortedBy { hypot(it.x, it.z) }.take(20)
         for ((n, g) in groups.withIndex()) {
             val wide = g.core + 0.7f
             drift(g.x, g.z, wide, 8) { x, z -> weed(if (n % 3 == 1 && hypot(x, z) < MIDDLE) olive else green.at(x, z), x, z, 0.8f, 1.5f) }
@@ -48,12 +48,31 @@ internal class Seabed(private val sow: Sowing) {
         }
         for (n in 0 until 12) (shift + 1 + n * 0.55f).let { a -> val r = dice.range(4.2f, 9.5f); drift(cos(a) * r, sin(a) * r, 0.6f, 3) { x, z -> put(if (n % 2 == 0) shells else pebbles, x, z, dice.range(0.9f, 1.5f)) } }
         // Low grass where the viewer walks, in patches with a clear edge.
-        scatter(2600, { if (dice.next() < 0.6f) dice.range(4f, 9.5f) else near(13f) }) { x, z -> if (patch(x, z) > OPEN + 0.02f) weed(if (patch(x, z, 60f) > 0.5f) lawn else pale, x, z, 0.9f, 1.5f) }
-        scatter(900, { between(8.6f, 20f) }) { x, z -> if (patch(x, z) > OPEN + 0.05f) weed(green.at(x, z), x, z, 0.8f, 1.5f) }
+        scatter(1900, { if (dice.next() < 0.6f) dice.range(4f, 9.5f) else near(13f) }) { x, z -> if (patch(x, z) > OPEN + 0.02f) weed(if (patch(x, z, 60f) > 0.5f) lawn else pale, x, z, 0.9f, 1.5f) }
+        scatter(680, { between(8.6f, 20f) }) { x, z -> if (patch(x, z) > OPEN + 0.05f) weed(green.at(x, z), x, z, 0.8f, 1.5f) }
+        // Trim far plants beyond ~24 m; painted seabed and water haze carry the distance (IW-38).
         val distant = bed("distant weed", Grasses.distant(SeaPlants.DISTANT), FAR_HAZE, thinFirst = true)
-        scatter(380, { between(18f, 36f) }) { x, z -> if (patch(x, z) > OPEN) weed(distant, x, z, 1.2f, 2.2f) }
+        scatter(40, { between(18f, 24f) }) { x, z -> if (patch(x, z) > OPEN) weed(distant, x, z, 1.2f, 2.0f) }
         val dabs = bed("distant coral", Flowers.distant(SeaPlants.DABS), MIDDLE_HAZE)
-        for (n in 0 until 10) (shift + n * 2.4f).let { a -> val r = 15f + n; drift(cos(a) * r, sin(a) * r, 2f, 7) { x, z -> put(dabs, x, z, dice.range(0.8f, 1.3f)) } }
+        for (n in 0 until 4) (shift + n * 2.4f).let { a -> val r = 15f + n * 1.5f; drift(cos(a) * r, sin(a) * r, 1.8f, 6) { x, z -> put(dabs, x, z, dice.range(0.8f, 1.3f)) } }
+        // IW-38 dense near reef belt: 2.5..5.0 m around the person (0, 7.0) on both sides & behind (forward corridor kept clear).
+        repeat(420) {
+            val r = dice.range(2.0f, 5.2f)
+            val a = dice.range(0f, 2f * kotlin.math.PI.toFloat())
+            val vx = cos(a) * r; val vz = 7.0f + sin(a) * r
+            weed(if (patch(vx, vz, 60f) > 0.5f) lawn else pale, vx, vz, 0.95f, 1.55f)
+        }
+        for (n in 0 until 14) {
+            val a = 0.72f + (n.toFloat() / 13f) * (2f * kotlin.math.PI.toFloat() - 1.44f)
+            val r = 2.6f + (n % 3) * 0.9f
+            val cx = sin(a) * r; val cz = 7.0f - cos(a) * r
+            when (n % 4) {
+                0 -> drift(cx, cz, 0.9f, 9) { x, z -> weed(azure, x, z, 0.85f, 1.4f) }
+                1 -> drift(cx, cz, 0.9f, 7) { x, z -> put(anemones, x, z, dice.range(0.95f, 1.45f)) }
+                2 -> drift(cx, cz, 0.9f, 7) { x, z -> put(if (n % 2 == 0) rose else gold, x, z, dice.range(0.85f, 1.45f)) }
+                else -> drift(cx, cz, 0.85f, 6) { x, z -> put(if (n % 2 == 0) pebbles else shells, x, z, dice.range(0.95f, 1.55f)) }
+            }
+        }
     }
 
     /** Weeds keep their yaw small, so that one current bends them all. */

@@ -24,11 +24,34 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         val tuft = pair("tuft", Grasses::tuft)
         val tall = pair("tall", Grasses::tall)
         val distant = bed("distant grass", Grasses.distant(Grasses.DISTANT), 0.1f, thinFirst = true)
-        scatter(1500, { if (dice.next() < 0.6f) dice.range(4.8f, 9.2f) else near(12f) }) { x, z -> if (bare(x, z) > 0.27f) put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
-        scatter(760, { near(17f) }) { x, z -> if (bare(x, z) > 0.36f) put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
-        scatter(1100, { near(16f) }) { x, z -> if (patch(x, z) > 0.6f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
-        // Fewer and larger toward the hills, where the painted ground takes over.
-        scatter(560, { between(13f, 46f) }) { x, z -> if (bare(x, z) > 0.3f) put(distant, x, z, dice.range(0.8f, 1.2f) * (1 + hypot(x, z) * 0.012f)) }
+        scatter(1280, { if (dice.next() < 0.6f) dice.range(4.8f, 9.2f) else near(12f) }) { x, z -> if (bare(x, z) > 0.27f) put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
+        scatter(700, { near(17f) }) { x, z -> if (bare(x, z) > 0.36f) put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
+        scatter(1020, { near(16f) }) { x, z -> if (patch(x, z) > 0.6f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
+        // Fewer and larger toward the hills; beyond ~24 m the painted ground and mist carry the distance (IW-38).
+        scatter(80, { between(13f, 24f) }) { x, z -> if (bare(x, z) > 0.3f) put(distant, x, z, dice.range(0.85f, 1.25f) * (1 + hypot(x, z) * 0.012f)) }
+        // IW-38 dense near belt: 2.5..5.0 m around the person (0, 7.0) on both sides & behind, plus fuller low lawn ahead.
+        scatter(720, { dice.range(2.2f, 5.2f) }) { x, z ->
+            val px = x; val pz = 7.0f + (z - 7.0f)
+            val vx = x; val vz = z
+            val ang = kotlin.math.abs(kotlin.math.atan2(vx, 7.0f - vz))
+            if (hypot(px, pz - 7.0f) in 2.2f..5.4f && ang > 0.45f) put(lit(sward, vx, vz), vx, vz, dice.range(0.95f, 1.45f))
+        }
+        repeat(420) {
+            val r = dice.range(1.8f, 5.2f)
+            val a = dice.range(0f, 2f * kotlin.math.PI.toFloat())
+            val vx = cos(a) * r; val vz = 7.0f + sin(a) * r
+            // Keep the viewer's own spot (r<1.8) clear; fuller low sward on both sides, behind, and foreground lawn.
+            put(lit(sward, vx, vz), vx, vz, dice.range(0.85f, 1.35f))
+        }
+        repeat(280) {
+            val r = dice.range(2.5f, 5.1f)
+            val a = dice.range(0f, 2f * kotlin.math.PI.toFloat())
+            val vx = cos(a) * r; val vz = 7.0f + sin(a) * r
+            // Keep forward sight cone toward the subject clear for taller tufts.
+            if (kotlin.math.abs(kotlin.math.atan2(vx, 7.0f - vz)) > 0.60f) {
+                put(lit(tuft, vx, vz), vx, vz, dice.range(0.85f, 1.45f))
+            }
+        }
     }
 
     private fun Sowing.flowers() {
@@ -45,8 +68,15 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         }
         // Blue stars are low enough for the viewer's ring.
         for (n in 0 until 7) (shift + 1 + n * 0.9f).let { a -> drift(cos(a) * 7f, sin(a) * 7f, 0.9f, 8) { x, z -> put(kinds[3], x, z, 0.9f) } }
+        // Second dense low-flower belt at 2.5..5.0 m on both sides and behind the person (IW-38).
+        for (n in 0 until 14) {
+            val a = 0.72f + (n.toFloat() / 13f) * (2f * kotlin.math.PI.toFloat() - 1.44f)
+            val r = 2.6f + (n % 3) * 0.95f
+            val cx = sin(a) * r; val cz = 7.0f - cos(a) * r
+            drift(cx, cz, 0.95f, 14) { x, z -> put(kinds[LOW[n % LOW.size]], x, z, dice.range(0.95f, 1.45f)) }
+        }
         val far = bed("distant flowers", Flowers.distant(), 0.12f)
-        for (n in 0 until 14) (shift + n * 2.4f).let { a -> val r = 17f + n * 1.3f; drift(cos(a) * r, sin(a) * r, 2.6f, 9) { x, z -> put(far, x, z, dice.range(0.9f, 1.5f)) } }
+        for (n in 0 until 5) (shift + n * 2.4f).let { a -> val r = 15f + n * 1.6f; drift(cos(a) * r, sin(a) * r, 2.2f, 7) { x, z -> put(far, x, z, dice.range(0.9f, 1.4f)) } }
         val seeds = bed("seed head", Flowers.seedHead())
         scatter(70, { near(14f) }) { x, z -> put(seeds, x, z, dice.range(0.8f, 1.2f)) }
         petals(110)
