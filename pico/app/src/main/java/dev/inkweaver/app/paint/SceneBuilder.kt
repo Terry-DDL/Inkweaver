@@ -150,6 +150,11 @@ class PreparedKitScene(
 
 /** Builds whole worlds in the background. It leaves out the sky and ground pictures that [environment] already shows. */
 internal class SceneBuilder(private val environment: SharedEnvironment) {
+    private val SOLID_STRUCTURES = setOf(
+        WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA,
+        WorldKind.BRIDGE, WorldKind.ROCK, WorldKind.BOAT, WorldKind.MOUNTAIN,
+    )
+
     suspend fun drawing(
         strokes: List<InkStroke>,
         cancel: CancelCheck = CancelCheck.NEVER,
@@ -279,7 +284,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             sea = sea,
             design = source as? FormDesign,
             touchTargets = TouchWorld.targetsOf(world, source as? FormDesign),
-            obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, it.core) },
+            obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core) },
             subjectRadius = world.sculptureReach,
             seed = seed,
             soundPlan = SoundPlan.of(world),

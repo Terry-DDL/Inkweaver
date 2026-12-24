@@ -135,4 +135,23 @@ class CreatureBehaviourTest {
         assertTrue("reports at home", g.atHome)
         assertTrue("accepts a touch again", m.canAcceptTouch())
     }
+
+    @Test
+    fun friendlyLargeRadiusReachesPassAndCallsAgain() {
+        // Point 3: with radius=1.8 m, personSide must clamp to HEAD_CLEARANCE+radius so APPROACH reaches PASS and calls.
+        val r = 1.8f
+        val m = CreatureBehaviour(Temper.FRIENDLY, seed = 42L, radius = r)
+        m.touch(0f, headX, headZ)
+        var calls = 0
+        repeat(60 * 16) {
+            val g = m.tick(dt, headX, headZ)
+            if (g.call) calls++
+            val clamped = CreaturePath.clampToHeadClearance(g.goalX, g.goalZ, headX, headZ, r)
+            val next = CreaturePath.step(m.posX, m.posZ, clamped[0], clamped[1], headX, headZ, r, emptyList(), dt)
+            m.applyStep(next[0], next[1])
+            m.applyHeading(g.faceHeading, dt)
+        }
+        assertTrue("large creature reaches PASS and calls twice (got $calls)", calls >= 2)
+        assertTrue("large creature returns home", hypot(m.posX, m.posZ) < 0.3f)
+    }
 }

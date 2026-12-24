@@ -29,15 +29,21 @@ data class CreatureGoal(
  * A touch while a reaction already runs is taken only at a settled moment (resting, or home again), so the creature never
  * jumps. [reset] ends everything at once and puts it home, for Return, Reset and the AI's handover.
  */
-class CreatureBehaviour(private val temper: Temper, seed: Long) {
+class CreatureBehaviour(
+    private val temper: Temper,
+    seed: Long,
+    private val radius: Float = 0f,
+    private val initialHeading: Float = 0f,
+) {
     private enum class Phase { REST, FLEE, WAIT, APPROACH, PASS, HOME, TURN }
 
     private val rng = Random(seed)
+    private val sideOut = FloatArray(2)
 
     private var phase = Phase.REST
     private var x = 0f
     private var z = 0f
-    private var heading = 0f
+    private var heading = initialHeading
 
     /** Seconds spent in the current phase. */
     private var phaseSec = 0f
@@ -62,7 +68,7 @@ class CreatureBehaviour(private val temper: Temper, seed: Long) {
     /** Puts the creature home and still at once. Return, Reset and the AI's handover call this. */
     fun reset() {
         phase = Phase.REST
-        x = 0f; z = 0f; heading = 0f
+        x = 0f; z = 0f; heading = initialHeading
         phaseSec = 0f
         glanceLeft = 0f
         untilGlance = rng.nextFloatIn(CreatureNumbers.GLANCE_GAP_MIN, CreatureNumbers.GLANCE_GAP_MAX)
@@ -97,7 +103,11 @@ class CreatureBehaviour(private val temper: Temper, seed: Long) {
         callPending = false
 
         when (phase) {
-            Phase.REST, Phase.HOME -> rest(step)
+            Phase.REST -> rest(step)
+            Phase.HOME -> {
+                if (reached(0f, 0f)) { phase = Phase.REST; phaseSec = 0f }
+                rest(step)
+            }
             Phase.FLEE -> if (reached(fleeX, fleeZ)) { phase = Phase.WAIT; phaseSec = 0f }
             Phase.WAIT -> if (phaseSec >= CreatureNumbers.SHY_WAIT) { phase = Phase.HOME; callAgain().also { call = call || it } }
             Phase.APPROACH -> if (atPersonSide(headX, headZ)) { phase = Phase.PASS; phaseSec = 0f; call = true }
@@ -105,9 +115,13 @@ class CreatureBehaviour(private val temper: Temper, seed: Long) {
             Phase.TURN -> if (phaseSec >= CreatureNumbers.CALM_HOLD) { phase = Phase.REST }
         }
 
-        val goal = goalFor(headX, headZ)
-        return CreatureGoal(goalX = goal.first, goalZ = goal.second, faceHeading = faceFor(headX, headZ), call = call, atHome = isHome())
+        writeGoal(headX, headZ, sideOut)
+        return CreatureGoal(goalX = sideOut[0], goalZ = sideOut[1], faceHeading = faceFor(headX, headZ), call = call, atHome = isHome())
     }
+
+    /** Zero-allocation position accessors for the frame loop. */
+    val posX: Float get() = x
+    val posZ: Float get() = z
 
     /** Where the creature currently is, so the way and the scene can place it. */
     fun position(): FloatArray = floatArrayOf(x, z)
@@ -151,26 +165,26 @@ class CreatureBehaviour(private val temper: Temper, seed: Long) {
 
     private fun isHome(): Boolean = (phase == Phase.REST || phase == Phase.HOME) && hypot(x, z) <= CreatureNumbers.REACH_EPS
 
-    /** The clamped point beside the person the friendly creature aims for, never closer than the head clearance. */
-    private fun personSide(headX: Float, headZ: Float): Pair<Float, Float> {
+    /** The clamped point beside the person the friendly creature aims for, always respecting [radius] + head clearance. */
+    private fun writePersonSide(headX: Float, headZ: Float, out: FloatArray) {
         val d = hypot(headX, headZ)
-        if (d < 1e-3f) return 0f to 0f
+        if (d < 1e-3f) { out[0] = 0f; out[1] = 0f; return }
         val ux = headX / d; val uz = headZ / d
-        // Stop short of the head by the clearance, then step to one side so the pass is never head-on.
-        val stop = (d - CreatureNumbers.HEAD_CLEARANCE).coerceAtLeast(0f)
+        // Stop short of the head by the clearance plus radius, then step to one side so the pass is never head-on.
+        val stop = (d - (CreatureNumbers.HEAD_CLEARANCE + radius)).coerceAtLeast(0f)
         val sx = -uz * CreatureNumbers.FRIENDLY_SIDE; val sz = ux * CreatureNumbers.FRIENDLY_SIDE
-        return ux * stop + sx to uz * stop + sz
+        CreaturePath.clampInto(ux * stop + sx, uz * stop + sz, headX, headZ, radius, out)
     }
 
     private fun atPersonSide(headX: Float, headZ: Float): Boolean {
-        val (px, pz) = personSide(headX, headZ)
-        return hypot(px - x, pz - z) <= CreatureNumbers.REACH_EPS
+        writePersonSide(headX, headZ, sideOut)
+        return hypot(sideOut[0] - x, sideOut[1] - z) <= CreatureNumbers.REACH_EPS
     }
 
-    private fun goalFor(headX: Float, headZ: Float): Pair<Float, Float> = when (phase) {
-        Phase.FLEE -> fleeX to fleeZ
-        Phase.APPROACH, Phase.PASS -> personSide(headX, headZ)
-        else -> 0f to 0f
+    private fun writeGoal(headX: Float, headZ: Float, out: FloatArray) = when (phase) {
+        Phase.FLEE -> { out[0] = fleeX; out[1] = fleeZ }
+        Phase.APPROACH, Phase.PASS -> writePersonSide(headX, headZ, out)
+        else -> { out[0] = 0f; out[1] = 0f }
     }
 
     /** The heading the body should show: toward where it moves, or toward the person while still and reacting/glancing. */
@@ -178,10 +192,10 @@ class CreatureBehaviour(private val temper: Temper, seed: Long) {
         val towardPerson = atan2(headZ, headX)
         return when (phase) {
             Phase.WAIT, Phase.TURN, Phase.PASS -> towardPerson
-            Phase.REST, Phase.HOME -> if (glanceLeft > 0f) towardPerson else heading
+            Phase.REST, Phase.HOME -> if (glanceLeft > 0f) towardPerson else initialHeading
             else -> {
-                val (gx, gz) = goalFor(headX, headZ)
-                if (hypot(gx - x, gz - z) < 1e-3f) heading else atan2(gz - z, gx - x)
+                writeGoal(headX, headZ, sideOut)
+                if (hypot(sideOut[0] - x, sideOut[1] - z) < 1e-3f) heading else atan2(sideOut[1] - z, sideOut[0] - x)
             }
         }
     }

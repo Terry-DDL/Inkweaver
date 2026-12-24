@@ -7,8 +7,9 @@ import dev.inkweaver.app.sound.SoundEvent
  * their own; everything else chimes. Pure, so it tests on the JVM; [dev.inkweaver.app.sound.WorldSound] does the playing.
  */
 object TouchSound {
-    fun soundFor(kind: TouchKind): SoundEvent = when (kind) {
-        TouchKind.CREATURE -> SoundEvent.CREATURE
+    /** Returns the touch sound for [kind], or null when a moving creature's voice owns its call (IW-30 R1). */
+    fun soundFor(kind: TouchKind, creatureMoves: Boolean = false): SoundEvent? = when (kind) {
+        TouchKind.CREATURE -> if (creatureMoves) null else SoundEvent.CREATURE
         TouchKind.SEABED -> SoundEvent.BUBBLE
         TouchKind.SUBJECT, TouchKind.SCHOOL, TouchKind.OLD_TREE, TouchKind.GUQIN -> SoundEvent.CHIME
     }

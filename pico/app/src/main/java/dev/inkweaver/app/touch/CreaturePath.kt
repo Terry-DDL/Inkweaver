@@ -25,14 +25,25 @@ object CreaturePath {
         radius: Float,
         obstacles: List<Obstacle>,
         dt: Float,
-    ): FloatArray {
+    ): FloatArray = FloatArray(2).also { stepInto(x, z, goalX, goalZ, headX, headZ, radius, obstacles, dt, it) }
+
+    /** Zero-allocation variant of [step]; writes next `(x, z)` into [out]. */
+    fun stepInto(
+        x: Float, z: Float,
+        goalX: Float, goalZ: Float,
+        headX: Float, headZ: Float,
+        radius: Float,
+        obstacles: List<Obstacle>,
+        dt: Float,
+        out: FloatArray,
+    ) {
         val toGoal = hypot(goalX - x, goalZ - z)
-        if (toGoal < 1e-4f) return floatArrayOf(x, z)
+        if (toGoal < 1e-4f) { out[0] = x; out[1] = z; return }
 
         val near = hypot(headX - x, headZ - z) < CreatureNumbers.NEAR_PERSON
         val speed = if (near) CreatureNumbers.SPEED_NEAR else CreatureNumbers.SPEED
         val stepLen = minOf(toGoal, speed * dt.coerceAtLeast(0f))
-        if (stepLen <= 0f) return floatArrayOf(x, z)
+        if (stepLen <= 0f) { out[0] = x; out[1] = z; return }
 
         val dirX = (goalX - x) / toGoal
         val dirZ = (goalZ - z) / toGoal
@@ -46,19 +57,23 @@ object CreaturePath {
             val nx = x + sdx * stepLen
             val nz = z + sdz * stepLen
             if (isFree(nx, nz, headX, headZ, radius, obstacles) && !walksIntoHead(x, z, nx, nz, headX, headZ, radius)) {
-                return floatArrayOf(nx, nz)
+                out[0] = nx; out[1] = nz; return
             }
         }
-        return floatArrayOf(x, z)
+        out[0] = x; out[1] = z
     }
 
     /** The clamped point the creature should aim for so its surface never comes nearer than the clearance to the head. */
-    fun clampToHeadClearance(goalX: Float, goalZ: Float, headX: Float, headZ: Float, radius: Float): FloatArray {
+    fun clampToHeadClearance(goalX: Float, goalZ: Float, headX: Float, headZ: Float, radius: Float): FloatArray =
+        FloatArray(2).also { clampInto(goalX, goalZ, headX, headZ, radius, it) }
+
+    /** Zero-allocation variant of [clampToHeadClearance]; writes clamped `(x, z)` into [out]. */
+    fun clampInto(goalX: Float, goalZ: Float, headX: Float, headZ: Float, radius: Float, out: FloatArray) {
         val keep = CreatureNumbers.HEAD_CLEARANCE + radius
         val d = hypot(goalX - headX, goalZ - headZ)
-        if (d >= keep || d < 1e-4f) return floatArrayOf(goalX, goalZ)
+        if (d >= keep || d < 1e-4f) { out[0] = goalX; out[1] = goalZ; return }
         val ux = (goalX - headX) / d; val uz = (goalZ - headZ) / d
-        return floatArrayOf(headX + ux * keep, headZ + uz * keep)
+        out[0] = headX + ux * keep; out[1] = headZ + uz * keep
     }
 
     private fun isFree(nx: Float, nz: Float, headX: Float, headZ: Float, radius: Float, obstacles: List<Obstacle>): Boolean {

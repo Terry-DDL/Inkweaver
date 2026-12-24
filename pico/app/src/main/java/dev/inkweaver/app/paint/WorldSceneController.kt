@@ -55,6 +55,9 @@ class WorldSceneController {
     /** Sets the one listener for a living subject's call (IW-30), carrying where it is and which voice to play. */
     fun onCreatureVoice(listener: (Vec3, dev.inkweaver.app.form.Voice) -> Unit) { voiceListener = listener }
 
+    /** True when the standing world's subject moves under [CreatureLife] (so voice owns its touch call). */
+    val creatureMoves: Boolean get() = standing?.creatureMoves == true
+
     private fun wireCreatureVoice(world: MountedWorld) {
         val voice = world.creatureVoice ?: return
         world.onCreatureVoice {

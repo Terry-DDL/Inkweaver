@@ -6,6 +6,8 @@ import dev.inkweaver.app.touch.CreatureBehaviour
 import dev.inkweaver.app.touch.CreatureNumbers
 import dev.inkweaver.app.touch.CreaturePath
 import dev.inkweaver.app.touch.Obstacle
+import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.sin
 
@@ -22,9 +24,16 @@ internal class CreatureLife(
     private val radius: Float,
     private val obstacles: List<Obstacle>,
     seed: Long,
+    /** +1 or -1: the world-x side the sculpture's nose points at rest, so the body turns nose-first (IW-30 R1). */
+    frontX: Float = 1f,
 ) {
     private val gait = design.nature.gait
-    private val behaviour = CreatureBehaviour(design.nature.temper, seed)
+    /** Rest front angle so world heading turns into right-handed +Y transform yaw (`frontAngle - worldHeading`). */
+    private val frontAngle = atan2(0f, if (frontX >= 0f) 1f else -1f)
+    private val behaviour = CreatureBehaviour(design.nature.temper, seed, radius = radius, initialHeading = frontAngle)
+    private val clampScratch = FloatArray(2)
+    private val nextScratch = FloatArray(2)
+    private var lastTouchEvent: Any? = null
 
     /** The subject's current offset from home, in world-local metres, and its bob height, filled each [advance]. */
     var offsetX = 0f; private set
@@ -38,15 +47,26 @@ internal class CreatureLife(
     /** A new touch on the creature, taken only at a settled moment (the behaviour decides). */
     fun touch(nowSec: Float, headX: Float, headZ: Float) = behaviour.touch(nowSec, headX, headZ)
 
+    /**
+     * Forwards each distinct touch [event] once so a still-active event held by `TouchState` never re-triggers or warms
+     * a calm creature after [CreatureNumbers.CALM_HOLD]. Uses [FAR] when [head] is unknown.
+     */
+    fun forwardTouch(event: Any?, atSec: Float, head: FloatArray?) {
+        if (event == null || event === lastTouchEvent) return
+        lastTouchEvent = event
+        behaviour.touch(atSec, head?.getOrNull(0) ?: FAR, head?.getOrNull(2) ?: 0f)
+    }
+
     /** Return, Reset and the AI's handover end everything at once and bring the subject home. */
     fun reset() {
         behaviour.reset()
+        lastTouchEvent = null
         offsetX = 0f; offsetY = 0f; offsetZ = 0f; yaw = 0f
         stepPhase = 0f; lastSec = Float.NaN
     }
 
     /** True while the subject is home and resting, so the scene may rest its shadow and collider at the centre. */
-    fun atHome(): Boolean = hypot(behaviour.position()[0], behaviour.position()[1]) < CreatureNumbers.REACH_EPS
+    fun atHome(): Boolean = hypot(behaviour.posX, behaviour.posZ) < CreatureNumbers.REACH_EPS
 
     /**
      * Advances one frame with the person's head in world-local metres (or null when unknown). Returns true when a call
@@ -60,23 +80,26 @@ internal class CreatureLife(
 
         val goal = behaviour.tick(dt, headX, headZ)
         // Keep the aimed goal off the head, then let the way find a free step toward it.
-        val clamped = CreaturePath.clampToHeadClearance(goal.goalX, goal.goalZ, headX, headZ, radius)
-        val p = behaviour.position()
-        val next = CreaturePath.step(p[0], p[1], clamped[0], clamped[1], headX, headZ, radius, obstacles, dt)
-        behaviour.applyStep(next[0], next[1])
+        CreaturePath.clampInto(goal.goalX, goal.goalZ, headX, headZ, radius, clampScratch)
+        val px = behaviour.posX
+        val pz = behaviour.posZ
+        CreaturePath.stepInto(px, pz, clampScratch[0], clampScratch[1], headX, headZ, radius, obstacles, dt, nextScratch)
+        val nx = nextScratch[0]
+        val nz = nextScratch[1]
+        behaviour.applyStep(nx, nz)
 
-        // Face the way it moves; while still, face where the behaviour looks.
-        val moving = hypot(next[0] - p[0], next[1] - p[1]) > 1e-4f
-        val faceTarget = if (moving) kotlin.math.atan2(next[1] - p[1], next[0] - p[0]) else goal.faceHeading
+        // Face the way it moves; while still, face where the behaviour looks. Both are world-direction angles.
+        val stepDist = hypot(nx - px, nz - pz)
+        val faceTarget = if (stepDist > 1e-4f) atan2(nz - pz, nx - px) else goal.faceHeading
         behaviour.applyHeading(faceTarget, dt)
-        yaw = behaviour.headingNow()
+        yaw = wrapAngle(frontAngle - behaviour.headingNow())
 
-        offsetX = next[0]
-        offsetZ = next[1]
+        offsetX = nx
+        offsetZ = nz
         // A light bob with each step; a flyer rises above the ground, others stay on it.
-        val speed = hypot(next[0] - p[0], next[1] - p[1]) / dt.coerceAtLeast(1e-3f)
+        val speed = stepDist / dt.coerceAtLeast(1e-3f)
         stepPhase += speed * dt * STEP_PER_METRE
-        val bob = if (moving) BOB * sin(stepPhase) else 0f
+        val bob = if (stepDist > 1e-4f) BOB * sin(stepPhase) else 0f
         offsetY = (if (gait == Gait.FLY) FLY_RISE else 0f) + bob
 
         return goal.call
@@ -94,5 +117,13 @@ internal class CreatureLife(
 
         /** How far above the ground a flyer rises, in metres. */
         const val FLY_RISE = 1.2f
+
+        fun wrapAngle(a: Float): Float {
+            val twoPi = (2.0 * PI).toFloat()
+            var r = a % twoPi
+            if (r > PI) r -= twoPi
+            if (r < -PI) r += twoPi
+            return r
+        }
     }
 }
