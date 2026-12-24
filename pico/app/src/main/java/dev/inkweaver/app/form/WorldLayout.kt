@@ -41,6 +41,9 @@ class WorldLayout private constructor(
     val planned: Int,
 ) {
     companion object {
+        /** The way of composing chosen in the debug stage (IW-46); null leaves the world as before. */
+        @Volatile var composition: Composition? = null
+
         /** The viewer walks between these radii. No item reaches into the ring. */
         const val RING_INNER = 5.5f
         const val RING_OUTER = 8.5f
@@ -80,6 +83,14 @@ class WorldLayout private constructor(
             val random = Random(seed)
             val b = Builder(shadow, random, limits.worldItems)
             val world = design.world
+            composition?.let { way ->
+                // The design's own placements stay; the rest is composed, without stock furniture.
+                for (p in world.place) b.place(p)
+                val planned = b.items.size
+                val composer = Composer(b, world, way, cancel)
+                composer.fill()
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, composer.paths, planned)
+            }
             for (p in world.place) {
                 cancel.check()
                 b.place(p)
