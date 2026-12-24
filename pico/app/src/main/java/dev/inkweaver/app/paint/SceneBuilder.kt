@@ -123,6 +123,7 @@ class PreparedKitScene(
             val tex = WorldTextures.uploadBitmap(net, "inkweaver_sea_net", premultiplied = false)
             seaNetTexRef.getAndSet(tex)?.close()
         }
+        sea?.light?.preupload { cancel.check() }
     }
 
     override fun recycleUnusedBitmaps() {

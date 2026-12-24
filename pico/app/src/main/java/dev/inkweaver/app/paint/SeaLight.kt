@@ -11,6 +11,7 @@ import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.MeshModel
+import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
@@ -31,7 +32,29 @@ internal class PreparedSeaLight(
 ) {
     private val netTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(netTexture)
     fun takeNetTexture(): TextureResource? = netTexRef.getAndSet(null)
-    fun closeTextures() { netTexRef.getAndSet(null)?.close() }
+
+    /**
+     * One [PreparedBatchModels] per layer, in the same order the layers mount: caustics, surface, then the shafts.
+     * They carry the background-uploaded `RawMesh`, exactly as the batches of #34 do, with a single owner here until
+     * [SeaLight.enqueue] takes them. Empty until [preupload] runs; mounting falls back to the boxed path when so.
+     */
+    private val meshModels: List<PreparedBatchModels> =
+        (listOf(caustics, surface) + shafts).map { PaintedBatchRenderer.fromMeshData(it) }
+
+    val causticsMesh: PreparedBatchModels get() = meshModels[0]
+    val surfaceMesh: PreparedBatchModels get() = meshModels[1]
+    val shaftMeshes: List<PreparedBatchModels> get() = meshModels.subList(2, meshModels.size)
+
+    /** Uploads every layer's colour `RawMesh` in the background alongside the scene. One owner; closed by [closeTextures]. */
+    fun preupload(checkCancel: () -> Unit) {
+        for ((idx, m) in meshModels.withIndex()) m.preuploadColorOnly("sea_light_$idx", checkCancel)
+    }
+
+    /** Frees the net texture and every layer mesh that was pre-uploaded but not taken (cancel, failure, eviction). */
+    fun closeTextures() {
+        netTexRef.getAndSet(null)?.close()
+        for (m in meshModels) m.closeMeshes()
+    }
 }
 
 /**
@@ -77,8 +100,13 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
         net = null
     }
 
-    private fun mount(data: PreparedMeshData, name: String, order: Int, strength: Float, sampler: MaterialTextureSampler?): Layer {
-        val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_$name").also { group.meshes += it }
+    /** Mounts one layer from its pre-uploaded `RawMesh` when present, or uploads the boxed [data] on the main thread. */
+    private fun mount(models: PreparedBatchModels, data: PreparedMeshData, name: String, order: Int, strength: Float, sampler: MaterialTextureSampler?): Layer {
+        val mesh = (models.takeColorMesh() ?: PaintedBatchRenderer.uploadMesh(data, "inkweaver_$name")).also { group.meshes += it }
+        return finishLayer(mesh, data, name, order, strength, sampler)
+    }
+
+    private fun finishLayer(mesh: MeshResource, data: PreparedMeshData, name: String, order: Int, strength: Float, sampler: MaterialTextureSampler?): Layer {
         val material = PaintedBatchRenderer.makeMaterial(net.takeIf { sampler != null }, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f).also { group.materials += it }
         val entity = ModelEntity(mesh, material).apply {
             setName(name)
@@ -125,9 +153,10 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
             } else {
                 queue += UploadTask("tex_sea_net") { light.net = WorldTextures.uploadBitmap(prepared.net, "inkweaver_sea_net", premultiplied = false) }
             }
-            queue += UploadTask("sea_caustics") { light.caustics = light.mount(prepared.caustics, "sea_caustics", EnvironmentOrder.CAUSTICS, 0.36f, sampler) }
-            queue += UploadTask("sea_surface") { light.surface = light.mount(prepared.surface, "sea_surface", EnvironmentOrder.SEA_SURFACE, 0.75f, sampler) }
-            for ((n, s) in prepared.shafts.withIndex()) queue += UploadTask("sea_shafts_$n") { light.shafts += light.mount(s, "sea_shafts_$n", EnvironmentOrder.LIGHT_SHAFTS + n, 1f, null) }
+            queue += UploadTask("sea_caustics") { light.caustics = light.mount(prepared.causticsMesh, prepared.caustics, "sea_caustics", EnvironmentOrder.CAUSTICS, 0.36f, sampler) }
+            queue += UploadTask("sea_surface") { light.surface = light.mount(prepared.surfaceMesh, prepared.surface, "sea_surface", EnvironmentOrder.SEA_SURFACE, 0.75f, sampler) }
+            val shaftMeshes = prepared.shaftMeshes
+            for ((n, s) in prepared.shafts.withIndex()) queue += UploadTask("sea_shafts_$n") { light.shafts += light.mount(shaftMeshes[n], s, "sea_shafts_$n", EnvironmentOrder.LIGHT_SHAFTS + n, 1f, null) }
             return light
         }
 
