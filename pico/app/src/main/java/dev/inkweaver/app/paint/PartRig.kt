@@ -305,14 +305,15 @@ internal class PartRig private constructor(
         }
     }
 
-    /** Updates all bone affine matrices & dual quaternions for cycle [phase] in `[0, 1)`. */
-    fun poseAt(phase: Float, active: Boolean = true) {
-        if (!active) { resetPose(); return }
+    /** Updates all bone affine matrices & dual quaternions for cycle [phase] in `[0, 1)`, smoothly weighted by [blend] (`0..1`). */
+    fun poseAt(phase: Float, active: Boolean = true, allowFlap: Boolean = true, blend: Float = 1f) {
+        val w = if (!active) 0f else blend.coerceIn(0f, 1f)
+        if (w <= 1e-4f) { resetPose(); return }
         val p = ((phase % 1f) + 1f) % 1f
         val tau = 2f * PI.toFloat()
 
         // Gentle body bob & sway while moving; calm when only wing/tail moves.
-        val amp = if (hasLegs) 1f else 0.35f
+        val amp = (if (hasLegs) 1f else 0.35f) * w
         val bobY = 0.028f * amp * sin(tau * 2f * p)
         val swayZ = 0.018f * amp * sin(tau * p)
         val pitch = 0.022f * amp * cos(tau * 2f * p)
@@ -387,11 +388,15 @@ internal class PartRig private constructor(
                 val rx: Float; val ry: Float; val rz: Float
                 when (mc.role) {
                     Role.FLAP -> {
-                        // Symmetrical wing flap along X-axis (left +z and right -z mirror cleanly!).
-                        val side = if (mc.sideSign != 0) mc.sideSign.toFloat() else 1f
-                        rx = side * (0.48f - seg * 0.06f) * sin(tau * p + mc.phaseOffset - seg * 0.35f)
-                        ry = 0f
-                        rz = 0.06f * cos(tau * p + mc.phaseOffset)
+                        if (!allowFlap) {
+                            rx = 0f; ry = 0f; rz = 0f
+                        } else {
+                            // Symmetrical wing flap along X-axis (left +z and right -z mirror cleanly!).
+                            val side = if (mc.sideSign != 0) mc.sideSign.toFloat() else 1f
+                            rx = side * (0.48f - seg * 0.06f) * sin(tau * p + mc.phaseOffset - seg * 0.35f)
+                            ry = 0f
+                            rz = 0.06f * cos(tau * p + mc.phaseOffset)
+                        }
                     }
                     Role.WAG -> {
                         // Lively side-to-side yaw wag traveling root -> tip.
@@ -420,8 +425,20 @@ internal class PartRig private constructor(
             }
         }
 
-        // Convert every bone affine 3x4 matrix to a unit dual quaternion for volume-preserving DQS.
-        for (i in bones.indices) matrixToDualQuat(boneMats, i * 12, boneDq, i * 8)
+        // Convert every bone affine 3x4 matrix to a unit dual quaternion and blend softly with identity by [w] (0.3 s ease in/out).
+        for (i in bones.indices) {
+            val q = i * 8
+            matrixToDualQuat(boneMats, i * 12, boneDq, q)
+            if (w < 0.999f) {
+                var qw = boneDq[q]; var qx = boneDq[q + 1]; var qy = boneDq[q + 2]; var qz = boneDq[q + 3]
+                var dw = boneDq[q + 4]; var dx = boneDq[q + 5]; var dy = boneDq[q + 6]; var dz = boneDq[q + 7]
+                if (qw < 0f) { qw = -qw; qx = -qx; qy = -qy; qz = -qz; dw = -dw; dx = -dx; dy = -dy; dz = -dz }
+                val rw = (1f - w) + w * qw; val rx = w * qx; val ry = w * qy; val rz = w * qz
+                val inv = 1f / sqrt(rw * rw + rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-8f)
+                boneDq[q] = rw * inv; boneDq[q + 1] = rx * inv; boneDq[q + 2] = ry * inv; boneDq[q + 3] = rz * inv
+                boneDq[q + 4] = w * dw * inv; boneDq[q + 5] = w * dx * inv; boneDq[q + 6] = w * dy * inv; boneDq[q + 7] = w * dz * inv
+            }
+        }
     }
 
     private fun writeSegmentMat(

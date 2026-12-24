@@ -127,4 +127,25 @@ class PartRigTest {
         val stepCount = out.count { it is Limb && it.move == PartMove.STEP }
         assertEquals("LegGuard must preserve PartMove.STEP on un-mirrored legs", 3, stepCount)
     }
+
+    @Test
+    fun blendEasesSmoothlyBetweenRestAndPoseAndDisablesFlapOnGround() {
+        val wing = Fan(P3(0f, 1.0f, 0.2f), listOf(P3(0.4f, 1.4f, 0.9f)), width = 0.2f, color = 0xcc3322, mirror = true, move = PartMove.FLAP)
+        val rig = PartRig.create(design(parts = listOf(bodyLimb(), legLimb(-0.4f, PartMove.STEP)), details = listOf(wing)), groundY = 0f)!!
+        val tipPos = floatArrayOf(0.4f, 1.4f, 0.9f)
+        val bind = rig.bindSmooth(tipPos)
+
+        rig.poseAt(0.25f, active = true, allowFlap = true, blend = 1f)
+        bind.deform(rig.boneDq)
+        val fullDisp = hypot(bind.outPos[0] - tipPos[0], hypot(bind.outPos[1] - tipPos[1], bind.outPos[2] - tipPos[2]))
+
+        rig.poseAt(0.25f, active = true, allowFlap = true, blend = 0.5f)
+        bind.deform(rig.boneDq)
+        val halfDisp = hypot(bind.outPos[0] - tipPos[0], hypot(bind.outPos[1] - tipPos[1], bind.outPos[2] - tipPos[2]))
+        assertTrue("Expected half blend to ease cleanly ($halfDisp vs $fullDisp)", halfDisp > 0.01f && halfDisp < fullDisp)
+
+        rig.poseAt(0.25f, active = true, allowFlap = false, blend = 1f)
+        val wingBone = rig.bones.first { it.role == PartRig.Role.FLAP }.index * 8
+        assertTrue("Wing should not flap when grounded", abs(rig.boneDq[wingBone + 1]) < 0.03f)
+    }
 }

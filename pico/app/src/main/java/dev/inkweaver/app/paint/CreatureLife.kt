@@ -47,6 +47,10 @@ internal class CreatureLife(
     var isMoving = false; private set
     /** Continuous walk/motion cycle phase in `[0, 1)`, advancing proportionally to distance moved (IW-35). */
     var stridePhase = 0f; private set
+    /** True when the subject is a swimming creature (tail/fins gently scull even while floating at rest, IW-36). */
+    val isSwimmer: Boolean get() = gait == Gait.SWIM
+    /** True when wing flapping is permitted (airborne flyers only; birds on the ground do not flap, IW-36). */
+    val isAirborne: Boolean get() = gait == Gait.FLY && offsetY > 0.12f
 
     /** Direct trigger (primarily for tests). */
     fun touch(@Suppress("UNUSED_PARAMETER") nowSec: Float, headX: Float, headZ: Float) = player.triggerTouch(headX, headZ)
@@ -84,7 +88,9 @@ internal class CreatureLife(
         isMoving = moved > 1e-4f || (gait != Gait.WALK && gait != Gait.NONE && !player.atHome)
         if (moved > 1e-4f) {
             stridePhase = (stridePhase + moved * STRIDE_CYCLES_PER_M) % 1f
-        } else if (gait == Gait.FLY || gait == Gait.SWIM) {
+        } else if (gait == Gait.SWIM) {
+            stridePhase = (stridePhase + dt * SWIM_IDLE_CYCLES_PER_S) % 1f
+        } else if (gait == Gait.FLY) {
             stridePhase = (stridePhase + dt * AIR_WATER_CYCLES_PER_S) % 1f
         }
         offsetX = player.posX
@@ -102,6 +108,7 @@ internal class CreatureLife(
         const val FAR = 7f
         const val FLY_RISE = 1.2f
         const val STRIDE_CYCLES_PER_M = 0.85f
+        const val SWIM_IDLE_CYCLES_PER_S = 0.42f
         const val AIR_WATER_CYCLES_PER_S = 0.9f
         const val RAD_TO_DEG = 180f / PI.toFloat()
 
