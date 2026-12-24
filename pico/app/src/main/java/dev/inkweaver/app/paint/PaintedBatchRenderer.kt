@@ -69,6 +69,16 @@ class PreparedBatchModels(
         return mesh
     }
 
+    /**
+     * Uploads only the colour `RawMesh` buffer and promotes it to global. For single-pass layers (the sea light) that
+     * draw one colour and never an ink pass, so no second mesh is made or owned.
+     */
+    fun preuploadColorOnly(name: String, checkCancel: () -> Unit) {
+        checkCancel()
+        val col = uploadGlobal(isInk = false, "${name}_col")
+        colorMeshRef.getAndSet(col)?.close()
+    }
+
     fun takeInkMesh(): MeshResource? = inkMeshRef.getAndSet(null)
     fun takeColorMesh(): MeshResource? = colorMeshRef.getAndSet(null)
 
@@ -187,6 +197,41 @@ class UploadTask(val label: String, val run: () -> Unit)
  *   pattern in ink mode) and `SKIN` for the colour pass.
  */
 object PaintedBatchRenderer {
+
+    /**
+     * Wraps a boxed [PreparedMeshData] as a [PreparedBatchModels] so single-pass meshes (the sea light) reuse the exact
+     * `RawMesh` upload path of the batches. Colours are copied unchanged; UVs default to zero when the model has none,
+     * which the sea shafts never sample. No ink colours: only [PreparedBatchModels.preuploadColorOnly] is used.
+     */
+    fun fromMeshData(data: PreparedMeshData, order: Int = 0): PreparedBatchModels {
+        val m = data.model
+        val vc = m.positions.size
+        val positions = FloatArray(vc * 3)
+        for (i in 0 until vc) {
+            val p = m.positions[i]
+            positions[i * 3] = p.x; positions[i * 3 + 1] = p.y; positions[i * 3 + 2] = p.z
+        }
+        val uvs = FloatArray(vc * 2)
+        m.uv0?.let { uv -> for (i in 0 until vc) { uvs[i * 2] = uv[i].x; uvs[i * 2 + 1] = uv[i].y } }
+        val colorList = m.colors
+        val colors = FloatArray(vc * 4)
+        if (colorList != null) for (i in 0 until vc) {
+            val c = colorList[i]
+            colors[i * 4] = c.red; colors[i * 4 + 1] = c.green; colors[i * 4 + 2] = c.blue; colors[i * 4 + 3] = c.alpha
+        }
+        val indices = IntArray(m.triangleIndices.size) { m.triangleIndices[it] }
+        val batch = PaintedBatch(
+            texture = PaintTexture.SOLID,
+            layer = PaintLayer.SCULPTURE,
+            positions = positions,
+            uvs = uvs,
+            colors = colors,
+            inkColors = FloatArray(0),
+            indices = indices,
+            transparent = true,
+        )
+        return PreparedBatchModels(batch, data.bounds, order)
+    }
 
     /** Computes bounding box off the main thread; raw arrays stay unboxed for `RawMesh` upload. */
     fun prepareModels(batch: PaintedBatch, order: Int): PreparedBatchModels {
