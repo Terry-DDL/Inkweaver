@@ -300,6 +300,7 @@ fun DebugWorldStage() {
         }
         controller.applyState(bloomProgress = if (inkOnly) 0f else 1f, worldOpacity = 1f, swellScaleZ = 1f)
         controller.setOrbitView(orbitDeg, lookAway)
+        controller.setDebugWalkPhase(DebugWorldActivity.walkPhase)
         if (pitchDeg != 0f) {
             // Tips the world toward a standing viewer, around the eyes.
             val a = -pitchDeg * PI.toFloat() / 180f
@@ -317,12 +318,21 @@ fun DebugWorldStage() {
         // Gently animate movers while viewed. A debug `touch` extra fires one touch once the world stands (IW-16A).
         var lastNanos = 0L
         var touchFired = false
+        var fxFired = false
         while (true) {
             val now = withFrameNanos { it }
             if (lastNanos != 0L) {
                 moverTime += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             }
             lastNanos = now
+            if (!fxFired && moverTime > 0.2f) {
+                DebugWorldActivity.lifeFxName?.let { fx ->
+                    if (controller.triggerLifeFx(fx, moverTime)) {
+                        Log.i(TAG, "debug_life_fx $fx at=$moverTime")
+                        fxFired = true
+                    }
+                }
+            }
             if (!touchFired && moverTime > 0.2f) {
                 DebugWorldActivity.touchKind?.let { kind ->
                     val p = DebugWorldActivity.touchPos

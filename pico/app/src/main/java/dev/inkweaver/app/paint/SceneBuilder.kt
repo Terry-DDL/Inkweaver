@@ -60,6 +60,8 @@ class PreparedKitScene(
     val subjectRadius: Float,
     /** The drawing seed, so the creature's behaviour is the same each time this world is entered (IW-30). */
     val seed: Long,
+    /** Precomputed procedural rig and skin bindings for movable `Limb`/`Fan` parts (IW-35), or null when rigid. */
+    val partRig: PreparedPartRig? = null,
     /** What is heard in this world, computed in the background alongside the geometry. */
     val soundPlan: SoundPlan,
     val totalTris: Int,
@@ -219,13 +221,41 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             hasShadows = world.shadows != null,
         )
         val preparedBatches = ArrayList<PreparedBatchModels>(world.batches.size)
+        val rigSource = source as? FormDesign
+        val rigCandidate = if (rigSource != null && (rigSource.nature.moves || rigSource.kind == dev.inkweaver.app.form.DesignKind.CREATURE)) {
+            val sculpMinY = world.batches
+                .filter { it.layer == PaintLayer.SCULPTURE }
+                .minOfOrNull { b ->
+                    var m = Float.MAX_VALUE; var i = 1
+                    while (i < b.positions.size) { if (b.positions[i] < m) m = b.positions[i]; i += 3 }
+                    m
+                } ?: 0f
+            PartRig.create(rigSource, groundY = sculpMinY)
+        } else null
+        val rigBindings = HashMap<Int, PartRig.SkinBinding>()
         for ((b, order) in plan.opaque) {
-            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
+            cancel.check()
+            val dynamic = rigCandidate != null && b.layer == PaintLayer.SCULPTURE && b.positions.isNotEmpty()
+            val idx = preparedBatches.size
+            preparedBatches += PaintedBatchRenderer.prepareModels(b, order).let {
+                if (dynamic) PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true) else it
+            }
+            if (dynamic) {
+                rigBindings[idx] = if (b.texture == PaintTexture.GRAIN) {
+                    rigCandidate!!.bindDetailsByComponent(b.positions, b.indices)
+                } else {
+                    // Body SKIN mesh and SOLID contour shell must share exact per-vertex smooth skin weights so ink outlines stay glued.
+                    rigCandidate!!.bindSmooth(b.positions)
+                }
+            }
         }
         val preparedFields = MeadowMount.prepareFields(plan.fields) { cancel.check() }
         for ((b, order) in plan.transparent) {
             cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
         }
+        val preparedPartRig = if (rigCandidate != null && rigBindings.isNotEmpty()) {
+            PreparedPartRig(rigCandidate, rigBindings)
+        } else null
         val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()
             PreparedMoverModels(
@@ -287,6 +317,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core) },
             subjectRadius = world.sculptureReach,
             seed = seed,
+            partRig = preparedPartRig,
             soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,

@@ -397,24 +397,12 @@ object WorldTextures {
                     val dot = (dx * sunDir[0] + dy * sunDir[1] + dz * sunDir[2]).coerceIn(-1f, 1f)
                     if (dot > 0.78f) {
                         val r = acos(dot)
+                        // Soft wide sky aura stays in the sky bitmap; the crisp round disc is its own mesh (SkyCelestial, IW-32D).
                         val halo = exp(-r * 4.5f).toFloat() * if (moon) 0.75f else 0.30f
                         cr += (cHalo[0] - cr) * halo; cg += (cHalo[1] - cg) * halo; cb += (cHalo[2] - cb) * halo
                         mr += (mHalo[0] - mr) * (halo * 0.65f)
                         mg += (mHalo[1] - mg) * (halo * 0.65f)
                         mb += (mHalo[2] - mb) * (halo * 0.65f)
-                        if (r < 0.125f) {
-                            val e = n2(dx * 16f, dy * 16f, 41) * 0.008f
-                            val smC = smoothstep(0.106f, 0.097f, r + e) * 0.94f
-                            val sr = cSun[0] + (cPap[0] - cSun[0]) * (0.12f * cc)
-                            val sg = cSun[1] + (cPap[1] - cSun[1]) * (0.12f * cc)
-                            val sb = cSun[2] + (cPap[2] - cSun[2]) * (0.12f * cc)
-                            cr += (sr - cr) * smC; cg += (sg - cg) * smC; cb += (sb - cb) * smC
-
-                            val smM = smoothstep(0.108f, 0.098f, r + e) * (0.75f + 0.25f * cc)
-                            mr += (mSun[0] - mr) * smM
-                            mg += (mSun[1] - mg) * smM
-                            mb += (mSun[2] - mb) * smM
-                        }
                     }
                 }
 

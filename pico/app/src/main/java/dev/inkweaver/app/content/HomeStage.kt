@@ -208,6 +208,8 @@ fun HomeStage(
         worldController.onTouch { ev -> dev.inkweaver.app.touch.TouchSound.soundFor(ev.target.kind, worldController.creatureMoves)?.let(worldSound::play) }
         // A living subject calls as it moves (IW-30); the voice of its design plays from where it is.
         worldController.onCreatureVoice { place, voice -> worldSound.playCreatureVoice(voice, place) }
+        // Painted world FX cues play gentle paired one-shots (IW-34).
+        worldController.onLifeFxSound { ev -> worldSound.play(ev) }
         onDispose {
             sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldSound.release(); worldController.release()
         }

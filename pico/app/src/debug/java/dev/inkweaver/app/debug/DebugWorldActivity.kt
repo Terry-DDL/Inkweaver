@@ -39,6 +39,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var touchKind: String? = null
         @Volatile var touchPos: FloatArray? = null
         @Volatile var temperOverride: String? = null
+        @Volatile var lifeFxName: String? = null
+        @Volatile var walkPhase: Float? = null
         @Volatile var enterBench: Boolean = false
         @Volatile var launchRevision: Int = 0
     }
@@ -68,6 +70,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         touchKind = intent?.getStringExtra("touch")?.uppercase()
         touchPos = intent?.getStringExtra("touch_pos")?.split(",")?.mapNotNull { it.trim().toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
         temperOverride = intent?.getStringExtra("temper")?.lowercase()
+        lifeFxName = intent?.getStringExtra("life_fx")?.lowercase()
+        walkPhase = intent?.getStringExtra("walk_phase")?.toFloatOrNull()
         enterBench = intent?.getStringExtra("enter_bench")?.toBooleanStrictOrNull() ?: false
         launchRevision++
         Log.i(
