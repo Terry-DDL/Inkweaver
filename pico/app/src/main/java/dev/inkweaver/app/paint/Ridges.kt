@@ -20,8 +20,8 @@ object Ridges {
     /** Budget reservation used by DetailBudget so saving far-ridge triangles never inflates far-tree LODs. */
     const val TRIANGLES = 16_000
 
-    /** Far ranges beyond 25 m are painted flat layered silhouettes with haze between them (IW-38). */
-    private const val SILHOUETTE_TRIANGLES = 5_400
+    /** Far ranges beyond 25 m are painted flat layered silhouettes with full mineral blue-green crest and mist foot (IW-38 R1). */
+    private const val SILHOUETTE_TRIANGLES = 7_200
 
     private class Range(val radius: Float, val height: Float, val strength: Float, val count: Int, val strokes: Int)
 
@@ -294,7 +294,8 @@ object Ridges {
     }
 
     private const val FINE = 160
-    private val ROWS = floatArrayOf(0f, 0.36f, 1f)
-    private val ROWS_COARSE = floatArrayOf(0f, 1f)
+    /** Six rows keep the crest ink line (row 1) plus malachite/azurite mineral bands dissolving into mist (IW-38 R1). */
+    private val ROWS = floatArrayOf(0f, 0f, 0.18f, 0.45f, 0.72f, 1f)
+    private val ROWS_COARSE = floatArrayOf(0f, 0f, 0.35f, 0.72f, 1f)
     private val STROKE = floatArrayOf(0f, 1f, 0.8f, 0.12f)
 }

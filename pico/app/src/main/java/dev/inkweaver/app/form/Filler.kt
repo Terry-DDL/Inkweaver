@@ -26,12 +26,91 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
 
     fun fill() {
         frame()
+        nearBelt()
         pieces()
         if (plants.dunes) dunes()
         if (plants.beds > 0) beds()
         gaps()
         company()
         life()
+    }
+
+    /**
+     * IW-38 R1: curated 3D clumps with height and shape at 2.5..6 m on the left, right, and behind the person
+     * (who stands at (0, 1.6, 7.0) facing -z). Leaves free lawn/sand between groups and keeps the view to the subject open.
+     */
+    private fun nearBelt() {
+        val pieceNum = number++
+        fun place(kind: WorldKind, x: Float, z: Float, scale: Float, y: Float = 0f, yaw: Float = range(0f, TURN)) {
+            if (b.items.size < b.limit) b.items.add(WorldItem(kind, x, y, z, yaw, scale, pieceNum))
+        }
+        if (sea) {
+            // Left reef clump (~3.8 m left-front, outside forward sight cone to carp and near school)
+            place(WorldKind.ROCK, -3.35f, 5.45f, 0.56f, y = -0.04f, yaw = 0.4f)
+            place(WorldKind.STARFISH, -3.28f, 5.38f, 1.10f, y = 0.24f, yaw = 0.9f)
+            place(WorldKind.CORAL, -3.75f, 5.05f, 1.15f)
+            place(WorldKind.SEA_FAN, -2.95f, 4.95f, 1.18f, yaw = 0.55f)
+            place(WorldKind.PLATE_CORAL, -3.55f, 5.95f, 0.95f)
+            place(WorldKind.KELP, -4.45f, 4.95f, 0.96f, yaw = 0.2f)
+
+            // Right reef clump with giant clam (~3.8 m right-front)
+            place(WorldKind.GIANT_CLAM, 3.05f, 5.35f, 1.22f, yaw = -2.2f)
+            place(WorldKind.ROCK, 3.70f, 5.55f, 0.48f, y = -0.04f, yaw = 1.7f)
+            place(WorldKind.STARFISH, 3.66f, 5.46f, 1.05f, y = 0.20f, yaw = -0.4f)
+            place(WorldKind.CORAL, 3.95f, 4.95f, 1.12f)
+            place(WorldKind.SEA_FAN, 3.15f, 4.80f, 1.20f, yaw = -0.6f)
+            place(WorldKind.TUBE_SPONGE, 3.45f, 6.00f, 1.05f)
+            place(WorldKind.KELP, 4.55f, 4.90f, 0.98f, yaw = -0.15f)
+
+            // Behind-left reef clump (~4.3 m behind person)
+            place(WorldKind.GIANT_CLAM, -2.25f, 10.35f, 1.15f, yaw = 0.6f)
+            place(WorldKind.ROCK, -2.95f, 10.65f, 0.58f, y = -0.04f, yaw = 2.1f)
+            place(WorldKind.STARFISH, -2.86f, 10.56f, 1.08f, y = 0.25f, yaw = 1.3f)
+            place(WorldKind.CORAL, -2.55f, 11.15f, 1.20f)
+            place(WorldKind.SEA_FAN, -1.85f, 10.85f, 1.15f, yaw = 0.3f)
+            place(WorldKind.KELP, -3.55f, 10.20f, 1.02f, yaw = 0.1f)
+
+            // Behind-right reef clump (~4.6 m behind person, free sand between behind clumps)
+            place(WorldKind.PLATE_CORAL, 2.35f, 10.55f, 1.12f)
+            place(WorldKind.ROCK, 2.95f, 10.95f, 0.54f, y = -0.04f, yaw = -1.1f)
+            place(WorldKind.STARFISH, 2.86f, 10.88f, 1.05f, y = 0.23f, yaw = 0.5f)
+            place(WorldKind.CORAL, 2.15f, 11.30f, 1.18f)
+            place(WorldKind.SEA_FAN, 3.35f, 10.35f, 1.22f, yaw = -0.5f)
+            place(WorldKind.TUBE_SPONGE, 2.55f, 10.10f, 1.15f)
+            place(WorldKind.KELP, 3.90f, 10.75f, 1.00f, yaw = -0.2f)
+            return
+        }
+        if (world.ground != Ground.GRASS) return
+        // Meadow left cluster: scholar's rock + ferns, peony & azalea at hip height, leaning plum branch framing left edge
+        place(WorldKind.SCHOLAR_ROCK, -3.55f, 5.15f, 1.05f, yaw = 0.7f)
+        place(WorldKind.FERN, -3.05f, 5.55f, 1.12f)
+        place(WorldKind.FERN, -3.95f, 5.65f, 0.95f)
+        place(WorldKind.PEONY, -2.85f, 4.95f, 1.20f)
+        place(WorldKind.AZALEA, -4.15f, 4.75f, 1.12f)
+        place(WorldKind.SILVER_GRASS, -3.25f, 4.45f, 1.15f)
+        place(WorldKind.PLUM, -5.25f, 4.10f, 0.92f, yaw = 0.35f)
+
+        // Meadow right cluster: hip-height azalea & peony bushes, mossy stone, ferns, tall silver grass
+        place(WorldKind.AZALEA, 3.45f, 5.10f, 1.18f)
+        place(WorldKind.PEONY, 2.95f, 5.45f, 1.15f)
+        place(WorldKind.ROCK, 3.85f, 5.65f, 0.44f, y = -0.04f)
+        place(WorldKind.FERN, 3.40f, 5.85f, 1.05f)
+        place(WorldKind.SILVER_GRASS, 4.15f, 4.95f, 1.22f)
+        place(WorldKind.SILVER_GRASS, 3.65f, 4.45f, 1.05f)
+
+        // Meadow behind-left cluster (~4.5 m behind person)
+        place(WorldKind.SCHOLAR_ROCK, -2.55f, 10.75f, 0.98f, yaw = -0.8f)
+        place(WorldKind.FERN, -2.05f, 10.35f, 1.08f)
+        place(WorldKind.FERN, -3.05f, 10.25f, 0.95f)
+        place(WorldKind.PEONY, -1.75f, 10.95f, 1.22f)
+        place(WorldKind.SILVER_GRASS, -3.25f, 11.10f, 1.18f)
+
+        // Meadow behind-right cluster (~4.7 m behind person, free lawn in between)
+        place(WorldKind.AZALEA, 2.65f, 10.85f, 1.20f)
+        place(WorldKind.PEONY, 2.15f, 10.45f, 1.12f)
+        place(WorldKind.FERN, 3.15f, 10.45f, 1.02f)
+        place(WorldKind.SILVER_GRASS, 3.35f, 11.20f, 1.22f)
+        place(WorldKind.SILVER_GRASS, 2.30f, 11.45f, 1.08f)
     }
 
     private fun range(from: Float, to: Float) = from + (to - from) * random.next()

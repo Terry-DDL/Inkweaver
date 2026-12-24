@@ -24,9 +24,9 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         val tuft = pair("tuft", Grasses::tuft)
         val tall = pair("tall", Grasses::tall)
         val distant = bed("distant grass", Grasses.distant(Grasses.DISTANT), 0.1f, thinFirst = true)
-        scatter(1280, { if (dice.next() < 0.6f) dice.range(4.8f, 9.2f) else near(12f) }) { x, z -> if (bare(x, z) > 0.27f) put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
-        scatter(700, { near(17f) }) { x, z -> if (bare(x, z) > 0.36f) put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
-        scatter(1020, { near(16f) }) { x, z -> if (patch(x, z) > 0.6f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
+        scatter(1100, { if (dice.next() < 0.6f) dice.range(4.8f, 9.2f) else near(12f) }) { x, z -> if (bare(x, z) > 0.27f) put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
+        scatter(620, { near(17f) }) { x, z -> if (bare(x, z) > 0.36f) put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
+        scatter(920, { near(16f) }) { x, z -> if (patch(x, z) > 0.6f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
         // Fewer and larger toward the hills; beyond ~24 m the painted ground and mist carry the distance (IW-38).
         scatter(80, { between(13f, 24f) }) { x, z -> if (bare(x, z) > 0.3f) put(distant, x, z, dice.range(0.85f, 1.25f) * (1 + hypot(x, z) * 0.012f)) }
         // IW-38 dense near belt: 2.5..5.0 m around the person (0, 7.0) on both sides & behind, plus fuller low lawn ahead.
