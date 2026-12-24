@@ -91,10 +91,12 @@ object DesignParser {
         val setting = Setting.entries.find { it.name.lowercase(Locale.ROOT) == world["setting"] }
         // Without a setting the underwater kinds are unknown words, as they were before settings existed.
         fun known(kind: WorldKind) = setting != null || !kind.marine
+        val kind = choice(o["kind"], DesignKind.ABSTRACT)
+        val parsedNature = nature(o["nature"], kind, setting)
         return FormDesign(
             name = text(o["name"], MAX_NAME),
             story = text(o["story"], MAX_STORY),
-            kind = choice(o["kind"], DesignKind.ABSTRACT),
+            kind = kind,
             viewDistance = finite(o["dist"])?.coerceIn(5.6f, 11f),
             skin = Skin(
                 pattern = choice(skin["pattern"], SkinPattern.NONE),
@@ -113,7 +115,8 @@ object DesignParser {
                 place = entries(world["place"], MAX_PLACE) { o -> placement(o)?.takeIf { known(it.kind) } },
                 setting = setting,
             ),
-            nature = nature(o["nature"], choice(o["kind"], DesignKind.ABSTRACT), setting),
+            nature = parsedNature,
+            life = LifeParser.parse(o["life"], kind, parsedNature),
         )
     }
 
@@ -146,7 +149,7 @@ object DesignParser {
                     point(raw)?.let { floatArrayOf(it.x, it.y, it.z, num((raw as List<*>).getOrNull(3), 0.015f, 5f, 0.1f)) }
                 }.take(MAX_LIMB_NODES).toList()
                 if (nodes.isEmpty()) return null
-                Limb(FloatArray(nodes.size * 4) { nodes[it / 4][it % 4] }, blend, mirror)
+                Limb(FloatArray(nodes.size * 4) { nodes[it / 4][it % 4] }, blend, mirror, LifeParser.parseMove(o["move"]))
             }
             "ball", "cut" -> Ball(point(o["c"]) ?: return null, extents(o["s"]), o["k"] == "cut", blend, mirror)
             "box" -> Box(
@@ -176,7 +179,7 @@ object DesignParser {
             "fan" -> {
                 val root = point(o["o"]) ?: return null
                 val tips = points(o["tips"], MAX_FAN_TIPS)
-                if (tips.isEmpty()) null else Fan(root, tips, num(o["w"], 0.03f, 2f, 0.2f), color, mirror)
+                if (tips.isEmpty()) null else Fan(root, tips, num(o["w"], 0.03f, 2f, 0.2f), color, mirror, LifeParser.parseMove(o["move"]))
             }
             "curl" -> Curl(
                 point(o["c"]) ?: return null, num(o["r"], 0.04f, 2f, 0.2f),

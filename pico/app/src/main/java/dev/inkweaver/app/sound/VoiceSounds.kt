@@ -1,20 +1,27 @@
 package dev.inkweaver.app.sound
 
+import dev.inkweaver.app.form.LifeDefaults
 import dev.inkweaver.app.form.Voice
+import dev.inkweaver.app.form.VoiceFamily
 
 /**
- * The one-shot sound for each creature voice (IW-30/IW-31). A table, so a new recording is wired in one place.
- * [Voice.NONE] answers with nothing; [Voice.ROAR] still shares [SoundEvent.CREATURE].
+ * The one-shot sound for each sound family (IW-33) and legacy [Voice]. A table, so new recordings drop in at one place.
+ * Families without their own recording use the nearest existing file.
  */
 object VoiceSounds {
-    /** The sound a voice plays, or null when the creature is silent. */
-    fun eventFor(voice: Voice): SoundEvent? = when (voice) {
-        Voice.CAT -> SoundEvent.VOICE_CAT
-        Voice.DOG -> SoundEvent.VOICE_DOG
-        Voice.BIRD -> SoundEvent.VOICE_BIRD
-        Voice.HORSE -> SoundEvent.VOICE_HORSE
-        Voice.COW -> SoundEvent.VOICE_COW
-        Voice.ROAR -> SoundEvent.CREATURE
-        Voice.NONE -> null
+    fun eventFor(family: VoiceFamily): SoundEvent? = when (family) {
+        VoiceFamily.MEOW -> SoundEvent.VOICE_CAT
+        VoiceFamily.BARK -> SoundEvent.VOICE_DOG
+        VoiceFamily.CHIRP -> SoundEvent.VOICE_BIRD
+        VoiceFamily.NEIGH -> SoundEvent.VOICE_HORSE
+        VoiceFamily.MOO -> SoundEvent.VOICE_COW
+        VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.HISS, VoiceFamily.SQUEAK -> SoundEvent.CREATURE
+        VoiceFamily.BELL, VoiceFamily.WOOD -> SoundEvent.CHIME
+        VoiceFamily.STRING -> SoundEvent.GUQIN_PLUCK
+        VoiceFamily.WATER -> SoundEvent.BUBBLE
+        VoiceFamily.WIND, VoiceFamily.NONE -> null
     }
+
+    /** The sound a legacy [Voice] plays, or null when silent. */
+    fun eventFor(voice: Voice): SoundEvent? = eventFor(LifeDefaults.voiceFrom(voice))
 }

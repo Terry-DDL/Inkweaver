@@ -13,7 +13,11 @@ class FormDesign(
     val world: WorldPlan,
     /** How the drawn thing moves and answers a touch (IW-30). Defaulted by [Nature.of] when the design gave none. */
     val nature: Nature = Nature.STILL,
-)
+    /** AI-invented step-list behaviour (IW-33), or null to fall back to [LifeDefaults.forKind]. */
+    val life: LifePlan? = null,
+) {
+    fun effectiveLife(): LifePlan = life ?: LifeDefaults.forKind(kind, nature)
+}
 
 enum class DesignKind { CREATURE, OBJECT, LANDSCAPE, ABSTRACT }
 
@@ -55,7 +59,7 @@ sealed class Part {
 }
 
 /** Tapered chain. [nodes] holds x, y, z, radius for each node. */
-class Limb(val nodes: FloatArray, override val blend: Float, override val mirror: Boolean) : Part()
+class Limb(val nodes: FloatArray, override val blend: Float, override val mirror: Boolean, val move: PartMove? = null) : Part()
 
 /** Ellipsoid that adds clay, or carves it away when [cut]. */
 class Ball(
@@ -93,6 +97,7 @@ class Line(
 class Fan(
     val root: P3, val tips: List<P3>, val width: Float,
     override val color: Int, override val mirror: Boolean,
+    val move: PartMove? = null,
 ) : Detail()
 
 /** Cloud spiral. [yaw] and [roll] are in degrees. */

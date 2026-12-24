@@ -211,7 +211,11 @@ internal class MountedWorld(
         val ox = life?.offsetX ?: 0f
         val oy = life?.offsetY ?: 0f
         val oz = life?.offsetZ ?: 0f
-        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(ox, lift + oy, oz - behind), eulerDeg = EulerAngles(0f, yawDeg, 0f), scale = scale)
+        val pitch = life?.pitchDeg ?: 0f
+        val roll = life?.rollDeg ?: 0f
+        val sm = life?.scaleMul ?: 1f
+        val sc = if (sm == 1f) scale else Vector3(scale.x * sm, scale.y * sm, scale.z * sm)
+        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(ox, lift + oy, oz - behind), eulerDeg = EulerAngles(pitch, yawDeg, roll), scale = sc)
     }
 
     /** Ink at [p] = 0, all colours at 1. */
