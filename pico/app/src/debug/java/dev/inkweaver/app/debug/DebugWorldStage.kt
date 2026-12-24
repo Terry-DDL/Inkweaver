@@ -300,6 +300,7 @@ fun DebugWorldStage() {
         }
         controller.applyState(bloomProgress = if (inkOnly) 0f else 1f, worldOpacity = 1f, swellScaleZ = 1f)
         controller.setOrbitView(orbitDeg, lookAway)
+        controller.setDebugWalkPhase(DebugWorldActivity.walkPhase)
         if (pitchDeg != 0f) {
             // Tips the world toward a standing viewer, around the eyes.
             val a = -pitchDeg * PI.toFloat() / 180f

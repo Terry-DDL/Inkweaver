@@ -48,7 +48,7 @@ object LegGuard {
         if (total > 4 && mirrored.isNotEmpty()) {
             val idx = mirrored[0]
             val limb = out[idx] as Limb
-            out[idx] = Limb(limb.nodes, limb.blend, mirror = false)
+            out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move)
         }
         return out
     }
@@ -61,7 +61,7 @@ object LegGuard {
             copy[i] = abs(copy[i]) * sideSign
             i += 4
         }
-        return Limb(copy, limb.blend, mirror = false)
+        return Limb(copy, limb.blend, mirror = false, move = limb.move)
     }
 
     /** Total leg count of [parts] counting mirrored legs as two. */
@@ -71,7 +71,7 @@ object LegGuard {
         return c
     }
 
-    private fun isLeg(part: Part): Boolean {
+    internal fun isLeg(part: Part): Boolean {
         if (part !is Limb) return false
         val n = part.nodes.size / 4
         if (n < 2) return false

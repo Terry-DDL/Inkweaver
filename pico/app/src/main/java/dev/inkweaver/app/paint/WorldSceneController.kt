@@ -70,6 +70,9 @@ class WorldSceneController {
         return standing?.triggerLifeFx(action, timeSec) == true
     }
 
+    /** Debug only: freezes the standing world's [PartRig] at walk/motion [phase] in `[0, 1)`. */
+    fun setDebugWalkPhase(phase: Float?) { standing?.setDebugWalkPhase(phase) }
+
     /** True when the standing world's subject moves under [CreatureLife] (so voice owns its touch call). */
     val creatureMoves: Boolean get() = standing?.creatureMoves == true
 

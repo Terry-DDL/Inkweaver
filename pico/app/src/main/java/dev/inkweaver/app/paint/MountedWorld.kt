@@ -87,6 +87,11 @@ internal class MountedWorld(
     }
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
     private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
+    /** Procedural leg/wing/tail rig bound to dynamic sculpture batches (IW-35). Active only while moving. */
+    private val partRig: PreparedPartRig? = prepared.partRig
+    private var boundRigMeshes: List<Triple<PartRig.SkinBinding, MeshResource, MeshResource>> = emptyList()
+    private var rigWasActive = false
+    private var debugWalkPhase: Float? = null
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
     private var lastFollowZ = 0f
@@ -176,6 +181,17 @@ internal class MountedWorld(
             }
             targetMovers = byTarget
             if (touchTargets.isNotEmpty()) touchColliders = TouchColliders.mount(group.rootEntity, touchTargets)
+            partRig?.let { pr ->
+                val list = ArrayList<Triple<PartRig.SkinBinding, MeshResource, MeshResource>>(pr.bindingsByBatchIndex.size)
+                for ((bIdx, bind) in pr.bindingsByBatchIndex) {
+                    val label = "b_${bIdx}_Ink"
+                    val mb = group.batches.firstOrNull { it.inkEntity.getName() == label } ?: continue
+                    val inkMesh = mb.inkEntity.components[ModelComponent::class.java]?.mesh ?: continue
+                    val colMesh = mb.colorEntity.components[ModelComponent::class.java]?.mesh ?: continue
+                    list += Triple(bind, inkMesh, colMesh)
+                }
+                boundRigMeshes = list
+            }
         }
     }
 
@@ -326,12 +342,16 @@ internal class MountedWorld(
         lifeFx.accumulateDrawn(addIfVisible)
     }
 
+    /** Debug only: freezes the creature's [PartRig] at a specific walk/motion phase in `[0, 1)`. */
+    fun setDebugWalkPhase(phase: Float?) { debugWalkPhase = phase }
+
     /** Enables colliders only while the world stands, and stops any active bubble burst/reaction cleanly when it leaves. */
     fun setTouchActive(standsStill: Boolean) {
         touchColliders?.setEnabled(standsStill)
         if (!standsStill) {
             touchBubbles?.stop()
             lifeFx.clear()
+            restoreRestRig()
             lastSeabedTouch = null
             cachedDart = null
             // Return, Reset and the AI's handover bring the living subject and its shadow home at once (IW-30).
@@ -379,6 +399,7 @@ internal class MountedWorld(
             }
             placeSculpture()
         }
+        updatePartRig()
         lifeFx.animate(timeSec)
         val target = if (!creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
@@ -463,10 +484,46 @@ internal class MountedWorld(
         }
     }
 
+    private fun updatePartRig() {
+        val pr = partRig ?: return
+        if (boundRigMeshes.isEmpty()) return
+        val phaseOverride = debugWalkPhase
+        val active = phaseOverride != null || (life != null && life.isMoving)
+        if (!active) {
+            if (rigWasActive) restoreRestRig()
+            return
+        }
+        val phase = phaseOverride ?: life!!.stridePhase
+        pr.rig.poseAt(phase, active = true)
+        val dq = pr.rig.boneDq
+        for ((bind, inkMesh, colMesh) in boundRigMeshes) {
+            bind.deform(dq)
+            val pos = bind.outPos
+            inkMesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(pos); true }
+            colMesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(pos); true }
+        }
+        rigWasActive = true
+    }
+
+    private fun restoreRestRig() {
+        val pr = partRig ?: return
+        if (!rigWasActive || boundRigMeshes.isEmpty()) return
+        pr.rig.poseAt(0f, active = false)
+        for ((bind, inkMesh, colMesh) in boundRigMeshes) {
+            bind.copyRestToOut()
+            val pos = bind.outPos
+            inkMesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(pos); true }
+            colMesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(pos); true }
+        }
+        rigWasActive = false
+    }
+
     fun release() {
         letPetalsFall(false)
         petals = null
         lifeFx.release()
+        boundRigMeshes = emptyList()
+        rigWasActive = false
         reflection = null
         currents.clear()
         lines.clear()

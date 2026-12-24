@@ -44,6 +44,8 @@ class PreparedBatchModels(
     val batch: PaintedBatch,
     val bounds: BoundingBox,
     val order: Int,
+    /** True when vertex buffer slot 0 (`POSITION`) must stay mutable for runtime [PartRig] skinning (IW-35). */
+    val isDynamic: Boolean = false,
 ) {
     private val inkMeshRef = java.util.concurrent.atomic.AtomicReference<MeshResource?>(null)
     private val colorMeshRef = java.util.concurrent.atomic.AtomicReference<MeshResource?>(null)
@@ -289,7 +291,7 @@ object PaintedBatchRenderer {
                 .vertexCount(vc)
                 .indexCount(ic)
                 .indexType(if (useShort) MeshIndexSizeType.UNSIGNED_SHORT else MeshIndexSizeType.UNSIGNED_INT)
-                .isDynamic(false)
+                .isDynamic(prepared.isDynamic)
                 .boundingBox(prepared.bounds)
                 .addSubMesh(0, ic, 0, "main", PrimitiveType.TRIANGLES)
                 .build()

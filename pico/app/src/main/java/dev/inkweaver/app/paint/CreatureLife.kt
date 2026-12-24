@@ -43,6 +43,10 @@ internal class CreatureLife(
     var rollDeg = 0f; private set
     var scaleMul = 1f; private set
     var worldFx: LifeAction? = null; private set
+    /** True while the subject is translating across the ground/air/water this frame (drives [PartRig], IW-35). */
+    var isMoving = false; private set
+    /** Continuous walk/motion cycle phase in `[0, 1)`, advancing proportionally to distance moved (IW-35). */
+    var stridePhase = 0f; private set
 
     /** Direct trigger (primarily for tests). */
     fun touch(@Suppress("UNUSED_PARAMETER") nowSec: Float, headX: Float, headZ: Float) = player.triggerTouch(headX, headZ)
@@ -58,6 +62,7 @@ internal class CreatureLife(
         offsetX = 0f; offsetY = 0f; offsetZ = 0f
         yaw = 0f; pitchDeg = 0f; rollDeg = 0f; scaleMul = 1f
         worldFx = null; lastSec = Float.NaN
+        isMoving = false; stridePhase = 0f
     }
 
     /** True while the subject's position is at home (within [CreatureNumbers.REACH_EPS]). */
@@ -73,7 +78,15 @@ internal class CreatureLife(
         val headX = head?.getOrNull(0) ?: FAR
         val headZ = head?.getOrNull(2) ?: 0f
 
+        val prevX = player.posX; val prevZ = player.posZ
         player.advance(dt, headX, headZ)
+        val moved = hypot(player.posX - prevX, player.posZ - prevZ)
+        isMoving = moved > 1e-4f || (gait != Gait.WALK && gait != Gait.NONE && !player.atHome)
+        if (moved > 1e-4f) {
+            stridePhase = (stridePhase + moved * STRIDE_CYCLES_PER_M) % 1f
+        } else if (gait == Gait.FLY || gait == Gait.SWIM) {
+            stridePhase = (stridePhase + dt * AIR_WATER_CYCLES_PER_S) % 1f
+        }
         offsetX = player.posX
         offsetZ = player.posZ
         offsetY = (if (gait == Gait.FLY) FLY_RISE else 0f) + player.offsetY
@@ -88,6 +101,8 @@ internal class CreatureLife(
     private companion object {
         const val FAR = 7f
         const val FLY_RISE = 1.2f
+        const val STRIDE_CYCLES_PER_M = 0.85f
+        const val AIR_WATER_CYCLES_PER_S = 0.9f
         const val RAD_TO_DEG = 180f / PI.toFloat()
 
         fun wrapAngle(a: Float): Float {
