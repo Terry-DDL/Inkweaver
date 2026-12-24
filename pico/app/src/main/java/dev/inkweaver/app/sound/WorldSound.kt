@@ -49,6 +49,13 @@ class WorldSound internal constructor(
         var remainingSec: Float,
     )
 
+    private class ActiveMotion(
+        val label: String,
+        val entity: SoundEntityHandle,
+        val controller: SoundControllerHandle,
+        var remainingSec: Float,
+    )
+
     private val ambientResources = HashMap<AmbientLoop, SoundAssetHandle>()
     private val pointResources = HashMap<PointFile, SoundAssetHandle>()
     private val eventResources = HashMap<SoundEvent, SoundAssetHandle>()
@@ -58,6 +65,7 @@ class WorldSound internal constructor(
     private var eventEntity: SoundEntityHandle? = null
     private val pointEntities = HashMap<PointFile, SoundEntityHandle>()
     private val eventControllers = HashMap<SoundEvent, SoundControllerHandle>()
+    private val activeMotions = ArrayList<ActiveMotion>() // FIFO: index 0 is oldest.
 
     private var activeAmbient: ActiveLoop<AmbientLoop>? = null
     private val activePoints = HashMap<PointFile, ActiveLoop<PointFile>>()
@@ -73,8 +81,15 @@ class WorldSound internal constructor(
 
     /** Diagnostic counts for lifecycle tests and emulator logs. */
     val openResourceCount: Int get() = ownedResources.size
+    val openMotionCount: Int get() = activeMotions.size
     val openControllerCount: Int
-        get() = (if (activeAmbient != null) 1 else 0) + activePoints.size + fadingOut.size + eventControllers.size
+        get() = (if (activeAmbient != null) 1 else 0) + activePoints.size + fadingOut.size + eventControllers.size + activeMotions.size
+    /** Number of currently playing controllers across ambient, points, events, and motion foley (capped at [SoundTuning.MAX_ACTIVE_PLAYERS]). */
+    val activePlayerCount: Int
+        get() = (if (activeAmbient != null) 1 else 0) +
+            activePoints.size +
+            eventControllers.values.count { it.isPlaying } +
+            activeMotions.size
     val isLoaded: Boolean get() = loaded
     val activeAmbientLoop: AmbientLoop? get() = activeAmbient?.key
     val activePointFiles: Set<PointFile> get() = activePoints.keys.toSet()
@@ -279,6 +294,8 @@ class WorldSound internal constructor(
                 durationMs = SoundTuning.POINT_FADE_OUT_MS,
             )
         }
+        stopAllMotions()
+        stopAllEvents()
         play(SoundEvent.RETURN)
     }
 
@@ -286,6 +303,7 @@ class WorldSound internal constructor(
     fun play(event: SoundEvent) {
         if (released || !foreground || !loaded) return
         val asset = eventResources[event] ?: return
+        evictOldestIfFull()
         val entity = eventEntity ?: backend.createEventEntity("InkweaverSoundEvents").also {
             eventEntity = it
             backend.attachToStage(it)
@@ -296,26 +314,56 @@ class WorldSound internal constructor(
             backend.logWarn("sound_prepare_failed label=ev_${event.name.lowercase()}")
             return
         }
-        // Stop any prior playback so the same event (including BRUSH) never plays twice at once.
         if (controller.isPlaying) controller.stop()
         controller.setLoop(false)
+        controller.setPlaybackSpeed(1f)
         controller.setVolume(SoundTuning.eventVolume(event).coerceIn(0f, 1f))
         controller.play()
         backend.logInfo("sound_start label=ev_${event.name.lowercase()} ${counts()}")
     }
 
     /**
-     * Plays a living subject's voice (IW-30). [place] is where it is, in world-local metres, so a later positional source
-     * can sound from there; for now it plays the one-shot event of the voice through the shared event channel. A silent
-     * voice makes no sound (the generic chime still plays on a plain touch elsewhere).
+     * Plays a shaped spatial one-shot [cue] from [place] (world-local metres, converted to stage coordinates).
+     * Enforces [SoundTuning.MAX_ACTIVE_PLAYERS] by retiring the oldest active motion player when full.
      */
+    fun playMotionSound(cue: SoundCue, place: Vec3) {
+        if (released || !foreground || !loaded) return
+        val asset = eventResources[cue.event] ?: return
+        evictOldestIfFull()
+        val stagePos = Vec3(
+            x = place.x + worldOriginOffset.x,
+            y = place.y + worldOriginOffset.y,
+            z = place.z + worldOriginOffset.z,
+        )
+        val label = "mot_${cue.event.name.lowercase()}"
+        val entity = backend.createPointEntity("InkweaverMotion_${cue.event.name}", stagePos, cue.volume.coerceIn(0f, 1f))
+        backend.attachToWorld(entity)
+        val ctrl = entity.prepare(asset) ?: run {
+            entity.destroy()
+            backend.logWarn("sound_prepare_failed label=$label")
+            return
+        }
+        ctrl.setLoop(false)
+        ctrl.setPlaybackSpeed(cue.speed.coerceIn(SoundTuning.PITCH_MIN, SoundTuning.PITCH_MAX))
+        ctrl.setVolume(cue.volume.coerceIn(0f, 1f))
+        ctrl.play()
+        activeMotions += ActiveMotion(label, entity, ctrl, remainingSec = 1.2f)
+        backend.logInfo("sound_motion label=$label spd=${"%.2f".format(cue.speed)} vol=${"%.2f".format(cue.volume)} ${counts()}")
+    }
+
+    /** Plays any subject's [LifeVoice] (including non-living bell/wood/string/water/wind) from [place]. */
+    fun playSubjectVoice(voice: dev.inkweaver.app.form.LifeVoice, size: Float, gainScale: Float, place: Vec3) {
+        VoiceSounds.callCue(voice, size, gainScale)?.let { playMotionSound(it, place) }
+    }
+
+    /** Legacy helper kept for existing callers. */
     fun playCreatureVoice(voice: dev.inkweaver.app.form.Voice, place: Vec3) {
         VoiceSounds.eventFor(voice)?.let { play(it) }
     }
 
-    /** Advances cleanup timers for controllers fading out after a cross-fade or Return. */
+    /** Advances cleanup timers for fading loops and finished motion one-shots. */
     fun tick(dtSec: Float) {
-        if (released || fadingOut.isEmpty()) return
+        if (released) return
         val dt = dtSec.coerceAtLeast(0f)
         var i = fadingOut.size - 1
         while (i >= 0) {
@@ -327,6 +375,17 @@ class WorldSound internal constructor(
             }
             i--
         }
+        var m = activeMotions.size - 1
+        while (m >= 0) {
+            val am = activeMotions[m]
+            am.remainingSec -= dt
+            if (am.remainingSec <= 0f || !am.controller.isPlaying) {
+                activeMotions.removeAt(m)
+                stopAndClose(am.label, am.controller)
+                am.entity.destroy()
+            }
+            m--
+        }
     }
 
     /** Keeps the app silent while in the background and restores active world loops on resume. */
@@ -337,6 +396,7 @@ class WorldSound internal constructor(
             activeAmbient?.controller?.pause()
             for (p in activePoints.values) p.controller.pause()
             stopFadingOut()
+            stopAllMotions()
             stopAllEvents()
             backend.logInfo("sound_pause ${counts()}")
         } else {
@@ -350,11 +410,12 @@ class WorldSound internal constructor(
         }
     }
 
-    /** Immediately stops and closes all active and fading world loop controllers. */
+    /** Immediately stops and closes all active/fading world loop and motion controllers. */
     fun silenceWorld() {
         pendingPlan = null
         activePlan = null
         retireWorldLoops()
+        stopAllMotions()
     }
 
     /** Releases every controller, resource, and sound entity exactly once. Idempotent. */
@@ -480,6 +541,28 @@ class WorldSound internal constructor(
         fadingOut.clear()
         for (f in pending) {
             stopAndClose(f.label, f.controller)
+        }
+    }
+
+    private fun evictOldestIfFull() {
+        while (activePlayerCount >= SoundTuning.MAX_ACTIVE_PLAYERS) {
+            if (activeMotions.isNotEmpty()) {
+                val oldest = activeMotions.removeAt(0)
+                stopAndClose(oldest.label, oldest.controller)
+                oldest.entity.destroy()
+            } else {
+                val playingEv = eventControllers.entries.firstOrNull { it.value.isPlaying } ?: break
+                playingEv.value.stop()
+            }
+        }
+    }
+
+    private fun stopAllMotions() {
+        val list = activeMotions.toList()
+        activeMotions.clear()
+        for (am in list) {
+            stopAndClose(am.label, am.controller)
+            am.entity.destroy()
         }
     }
 

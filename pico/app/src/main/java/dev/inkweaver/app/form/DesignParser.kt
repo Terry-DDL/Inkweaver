@@ -95,6 +95,8 @@ object DesignParser {
         val story = text(o["story"], MAX_STORY)
         val kind = choice(o["kind"], DesignKind.ABSTRACT)
         val rawParts = entries(o["parts"], MAX_PARTS, ::part)
+        val declaredLegs = finite(o["legs"])?.roundToInt()?.coerceIn(0, LegGuard.MAX_LEGS)
+        val normalizedParts = LegGuard.normalize(declaredLegs, rawParts)
         val parsedNature = nature(o["nature"], kind, setting)
         return FormDesign(
             name = name,
@@ -107,7 +109,7 @@ object DesignParser {
                 accent = color(skin["accent"], DEFAULT_PIGMENT),
                 dark = num(skin["dark"], -0.2f, 0.4f, 0f),
             ),
-            parts = LegGuard.normalize(kind, setting, name, story, rawParts),
+            parts = normalizedParts,
             details = entries(o["details"], MAX_DETAILS, ::detail),
             world = WorldPlan(
                 mood = choice(world["mood"], Mood.DAWN),
@@ -119,7 +121,8 @@ object DesignParser {
                 setting = setting,
             ),
             nature = parsedNature,
-            life = LifeParser.parse(o["life"], kind, parsedNature),
+            life = LifeParser.parse(o["life"], kind, parsedNature, setting, normalizedParts),
+            declaredLegs = declaredLegs,
         )
     }
 

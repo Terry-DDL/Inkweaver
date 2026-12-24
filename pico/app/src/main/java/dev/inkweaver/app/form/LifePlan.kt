@@ -1,5 +1,7 @@
 package dev.inkweaver.app.form
 
+import kotlin.math.abs
+
 /** Every building-block action the AI may put inside a `life` step list (IW-33). */
 enum class LifeAction {
     // Place
@@ -18,8 +20,178 @@ enum class VoiceFamily {
     BELL, WOOD, STRING, WATER, WIND, NONE,
 }
 
-/** Optional movement hint on a `limb` or `fan`, read and kept for the legs work (IW-33). */
+/** Material timbre for motion and contact sounds (IW-40). */
+enum class SubjectMaterial {
+    SOFT, WOOD, METAL, STONE, PAPER, SHELL, WATER, AIR;
+
+    companion object {
+        fun defaultFor(kind: DesignKind, skin: SkinPattern, setting: Setting?): SubjectMaterial = when {
+            setting == Setting.UNDERWATER -> WATER
+            skin == SkinPattern.PLANKS -> WOOD
+            skin == SkinPattern.SCALES -> SHELL
+            skin == SkinPattern.FEATHERS || skin == SkinPattern.CLOUDS -> AIR
+            kind == DesignKind.ABSTRACT -> PAPER
+            kind == DesignKind.OBJECT -> WOOD
+            kind == DesignKind.LANDSCAPE -> STONE
+            else -> SOFT
+        }
+    }
+}
+
+/** Optional movement hint on a `limb` or `fan`, read by the procedural rig (IW-33). */
 enum class PartMove { STEP, FLAP, WAG, SWAY, WAVE }
+
+/** What bears the subject as it travels (IW-39). */
+enum class MotionCarry { GROUND, FLOAT, ROLL }
+
+/** Axis along which the body spine wave bends (IW-39). */
+enum class WaveAxis { SIDE, UP }
+
+/** How ground-reaching legs take turns around a cycle (IW-39). */
+enum class LegOrder { ALTERNATE, RIPPLE, TOGETHER, PAIRS }
+
+/**
+ * Single parametric locomotion description for any drawn subject (IW-39).
+ * All fields are clamped on construction and defaulted from geometry when omitted.
+ */
+data class MotionParams(
+    val carry: MotionCarry = MotionCarry.GROUND,
+    val wave: Float = 0f,
+    val waveAxis: WaveAxis = WaveAxis.SIDE,
+    val waveLen: Float = 1.0f,
+    val spring: Float = 0.08f,
+    val stride: Float = 0.45f,
+    val tempo: Float = 1.0f,
+    val lift: Float = 0.14f,
+    val order: LegOrder = LegOrder.ALTERNATE,
+    val lean: Float = 0.35f,
+    val squash: Float = 0.25f,
+    val headingDeg: Float = 0f,
+) {
+    /** Returns a copy with every number guaranteed finite and inside safe limits. */
+    fun clamped(): MotionParams = MotionParams(
+        carry = carry,
+        wave = finite(wave, 0f).coerceIn(0f, 1f),
+        waveAxis = waveAxis,
+        waveLen = finite(waveLen, 1.0f).coerceIn(0.25f, 4.0f),
+        spring = finite(spring, 0.08f).coerceIn(0f, 1f),
+        stride = finite(stride, 0.45f).coerceIn(0.05f, 2.5f),
+        tempo = finite(tempo, 1.0f).coerceIn(0.2f, 3.0f),
+        lift = finite(lift, 0.14f).coerceIn(0f, 1.5f),
+        order = order,
+        lean = finite(lean, 0.35f).coerceIn(0f, 1f),
+        squash = finite(squash, 0.25f).coerceIn(0f, 1f),
+        headingDeg = finite(headingDeg, 0f).coerceIn(-180f, 180f),
+    )
+
+    companion object {
+        private fun finite(v: Float, fallback: Float): Float = if (v.isFinite()) v else fallback
+
+        /**
+         * Derives sensible default motion numbers purely from geometry and setting, with no subject names.
+         */
+        fun deriveFromShape(
+            parts: List<Part> = emptyList(),
+            setting: Setting? = null,
+            legacyGait: Gait = Gait.NONE,
+            groundY: Float = 0f,
+        ): MotionParams {
+            val anyExplicitMove = parts.any { it is Limb && it.move != null }
+            val stepLimbs = parts.filterIsInstance<Limb>().filter { limb ->
+                limb.move == PartMove.STEP || (!anyExplicitMove && LegGuard.isLeg(limb))
+            }
+            var legCount = 0
+            var avgLegHeight = 0f
+            for (l in stepLimbs) {
+                val n = l.nodes.size / 4
+                if (n < 2) continue
+                val h = (l.nodes[1] - l.nodes[(n - 1) * 4 + 1]).coerceAtLeast(0.12f)
+                val mult = if (l.mirror) 2 else 1
+                legCount += mult
+                avgLegHeight += h * mult
+            }
+            if (legCount > 0) avgLegHeight /= legCount else avgLegHeight = 0.7f
+
+            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+            for (p in parts) {
+                when (p) {
+                    is Limb -> {
+                        var i = 0
+                        while (i + 2 < p.nodes.size) {
+                            val x = p.nodes[i]; val y = p.nodes[i + 1]; val z = p.nodes[i + 2]
+                            if (x < minX) minX = x; if (x > maxX) maxX = x
+                            if (y < minY) minY = y; if (y > maxY) maxY = y
+                            if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
+                            i += 4
+                        }
+                    }
+                    is Ball -> if (!p.cut) {
+                        minX = minOf(minX, p.center.x - p.radii.x); maxX = maxOf(maxX, p.center.x + p.radii.x)
+                        minY = minOf(minY, p.center.y - p.radii.y); maxY = maxOf(maxY, p.center.y + p.radii.y)
+                        minZ = minOf(minZ, p.center.z - p.radii.z); maxZ = maxOf(maxZ, p.center.z + p.radii.z)
+                    }
+                    is Box -> {
+                        minX = minOf(minX, p.center.x - p.half.x); maxX = maxOf(maxX, p.center.x + p.half.x)
+                        minY = minOf(minY, p.center.y - p.half.y); maxY = maxOf(maxY, p.center.y + p.half.y)
+                        minZ = minOf(minZ, p.center.z - p.half.z); maxZ = maxOf(maxZ, p.center.z + p.half.z)
+                    }
+                }
+            }
+            val spanX = if (minX <= maxX) (maxX - minX) else 1.0f
+            val spanY = if (minY <= maxY) (maxY - minY) else 1.0f
+            val clearance = if (minY <= maxY) (minY - groundY) else 0f
+            val elongated = spanX > spanY * 1.45f
+
+            val carry = when {
+                setting == Setting.UNDERWATER || setting == Setting.AIR -> MotionCarry.FLOAT
+                legacyGait == Gait.SWIM || legacyGait == Gait.FLY -> MotionCarry.FLOAT
+                legacyGait != Gait.NONE && clearance > 0.35f && legCount == 0 -> MotionCarry.FLOAT
+                else -> MotionCarry.GROUND
+            }
+            val wave = when {
+                legacyGait == Gait.NONE && carry == MotionCarry.GROUND -> 0f
+                carry == MotionCarry.FLOAT && legCount == 0 -> 0.65f
+                legCount == 0 && elongated -> 0.55f
+                legCount >= 8 -> 0.45f
+                else -> 0.08f
+            }
+            val waveAxis = if (carry == MotionCarry.GROUND && legCount == 0 && elongated) WaveAxis.UP else WaveAxis.SIDE
+            val spring = when {
+                legacyGait == Gait.HOP -> 0.85f
+                carry == MotionCarry.FLOAT -> 0.18f
+                legCount == 0 -> 0.25f
+                else -> 0.10f
+            }
+            val order = when {
+                legacyGait == Gait.HOP -> LegOrder.TOGETHER
+                legCount >= 8 -> LegOrder.RIPPLE
+                else -> LegOrder.ALTERNATE
+            }
+            val stride = if (legCount > 0) (avgLegHeight * 0.60f).coerceIn(0.16f, 0.90f) else (spanX * 0.45f).coerceIn(0.20f, 0.90f)
+            val lift = if (legCount > 0) (avgLegHeight * 0.22f).coerceIn(0.04f, 0.28f) else 0.0f
+            val squash = if (spring > 0.4f) 0.55f else 0.22f
+            val lean = if (carry == MotionCarry.FLOAT) 0.55f else 0.35f
+            val waveLen = if (elongated && abs(spanX) > 1.5f) 1.35f else 0.95f
+
+            return MotionParams(
+                carry = carry,
+                wave = wave,
+                waveAxis = waveAxis,
+                waveLen = waveLen,
+                spring = spring,
+                stride = stride,
+                tempo = if (legCount >= 8) 1.25f else 1.0f,
+                lift = lift,
+                order = order,
+                lean = lean,
+                squash = squash,
+                headingDeg = 0f,
+            ).clamped()
+        }
+    }
+}
 
 /** One step inside `life.idle`, `life.near`, or one of `life.touch`'s answer lists. */
 data class LifeStep(
@@ -38,8 +210,8 @@ data class LifeVoice(
 )
 
 /**
- * The AI-authored life plan for any drawn thing (IW-33). Clamped and sanitised by `LifeParser`; when absent or unusable,
- * [LifeDefaults] supplies a gentle default from `kind` and `nature.temper`.
+ * The AI-authored life plan for any drawn thing (IW-33/IW-39). Clamped and sanitised by `LifeParser`; when absent or
+ * unusable, [LifeDefaults] supplies a gentle default from `kind` and `nature.temper`.
  */
 class LifePlan(
     val mood: String = "",
@@ -48,12 +220,30 @@ class LifePlan(
     val near: List<LifeStep> = emptyList(),
     val touch: List<List<LifeStep>> = emptyList(),
     val voice: LifeVoice = LifeVoice(),
+    val motion: MotionParams? = null,
+    val material: SubjectMaterial? = null,
 ) {
-    /** True when any step moves the subject across the ground. */
+    /** True when any step translates the subject across the world. */
     val moves: Boolean by lazy {
         val all = idle + near + touch.flatten()
         all.any { it.action in PLACE_MOVES }
     }
+
+    /** Returns explicit [material] when provided, otherwise derives a default from kind, skin, and setting. */
+    fun effectiveMaterial(design: FormDesign? = null): SubjectMaterial =
+        material ?: if (design != null) {
+            SubjectMaterial.defaultFor(design.kind, design.skin.pattern, design.world.setting)
+        } else {
+            SubjectMaterial.SOFT
+        }
+
+    /** Returns explicit [motion] when provided, otherwise derives defaults from [design] shape and legacy nature. */
+    fun effectiveMotion(design: FormDesign? = null): MotionParams =
+        motion?.clamped() ?: if (design != null) {
+            MotionParams.deriveFromShape(design.parts, design.world.setting, design.nature.gait)
+        } else {
+            MotionParams()
+        }
 
     companion object {
         val PLACE_MOVES = setOf(
@@ -63,7 +253,7 @@ class LifePlan(
     }
 }
 
-/** The four former fixed tempers, kept as reusable default step lists and tests (IW-33). */
+/** The four former fixed tempers, kept only as reusable default step lists and tests (IW-33/IW-39). */
 object LifeDefaults {
 
     fun voiceFrom(v: Voice): VoiceFamily = when (v) {
@@ -148,8 +338,34 @@ object LifeDefaults {
             voice = LifeVoice(VoiceFamily.WIND),
         )
         DesignKind.ABSTRACT -> LifePlan(
-            mood = "drifting ink", size = 0.4f,
-            touch = listOf(listOf(LifeStep(LifeAction.SWAY, strength = 0.5f, secs = 1.1f), LifeStep(LifeAction.CALL))),
+            mood = "curious ink spirit", size = 0.4f,
+            motion = MotionParams(
+                carry = MotionCarry.FLOAT,
+                wave = 0.25f,
+                waveAxis = WaveAxis.SIDE,
+                waveLen = 0.9f,
+                spring = 0.16f,
+                stride = 0.4f,
+                tempo = 0.9f,
+                lift = 0.08f,
+                order = LegOrder.ALTERNATE,
+                lean = 0.45f,
+                squash = 0.2f,
+            ),
+            idle = listOf(
+                LifeStep(LifeAction.SWELL, strength = 0.4f, secs = 1.4f),
+                LifeStep(LifeAction.SWAY, strength = 0.4f, secs = 1.6f),
+            ),
+            touch = listOf(
+                listOf(
+                    LifeStep(LifeAction.CALL),
+                    LifeStep(LifeAction.INK_RIPPLE),
+                    LifeStep(LifeAction.COME, far = 2.6f, speed = 1.0f, secs = 1.5f),
+                    LifeStep(LifeAction.SWELL, strength = 0.55f, secs = 0.9f),
+                    LifeStep(LifeAction.LEAVE, far = 2.4f, speed = 1.1f, secs = 1.6f),
+                    LifeStep(LifeAction.HOME, speed = 0.9f, secs = 1.8f),
+                ),
+            ),
             voice = LifeVoice(VoiceFamily.BELL),
         )
     }

@@ -54,6 +54,11 @@ test above still passes.
 | `audio/voice_bird.wav` | bird chirps short.mp3 | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | cut, mono 48 kHz, faded, level changed (lifted) |
 | `audio/voice_horse.wav` | Horse neighing #5 | Joseph SARDIN | [bigsoundbank.com/s1542](https://bigsoundbank.com/horse-neighing-5-s1542.html) | CC0 1.0 | 2026-12-23 (uploaded 2019-08-10) | cut, mono 48 kHz, faded, level changed |
 | `audio/voice_cow.wav` | Moo 3 - Moo Moo the Cow | manofham | [freesound.org/s/700380](https://freesound.org/people/manofham/sounds/700380/) | CC0 1.0 | 2026-12-23 (uploaded 2023-08-25) | cut, mono 48 kHz, faded, level changed |
+| `audio/fx_soft.wav` | Neutral cushioned step/land thump (IW-40) | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-24 | generated |
+| `audio/fx_wood.wav` | Neutral warm hollow wooden tap (IW-40) | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-24 | generated |
+| `audio/fx_stone.wav` | Neutral dry pebble crunch (IW-40) | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-24 | generated |
+| `audio/fx_metal.wav` | Neutral muted bronze tap (IW-40) | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-24 | generated |
+| `audio/fx_whoosh.wav` | Neutral silk-air stroke/wind sweep (IW-40) | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-24 | generated |
 
 ## CC BY 4.0 attribution
 These files are used under the Creative Commons Attribution 4.0 International

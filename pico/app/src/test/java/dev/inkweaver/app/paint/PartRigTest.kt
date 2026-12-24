@@ -5,9 +5,10 @@ import dev.inkweaver.app.form.Fan
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Gait
 import dev.inkweaver.app.form.Ground
-import dev.inkweaver.app.form.LegGuard
 import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.MotionCarry
+import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.Nature
 import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.form.PartMove
@@ -18,6 +19,7 @@ import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.Temper
 import dev.inkweaver.app.form.Voice
+import dev.inkweaver.app.form.WaveAxis
 import dev.inkweaver.app.form.WorldPlan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -44,23 +46,28 @@ class PartRigTest {
     )
 
     @Test
-    fun fallsBackToLegGuardWhenNoExplicitMoveGiven() {
+    fun fallsBackToGeometricLegsWhenNoExplicitMoveGiven() {
         val rig = PartRig.create(design(listOf(bodyLimb(), legLimb(-0.4f), legLimb(0.4f))), groundY = 0f)
         assertNotNull(rig)
         assertEquals(4, rig!!.legCount)
         assertTrue(rig.hasLegs)
+        assertTrue(rig.spineBoneCount in 5..7)
     }
 
     @Test
-    fun supportsZeroTwoFourAndSixLegsAndNonLegPartMoves() {
-        val noMove = PartRig.create(design(listOf(bodyLimb())), groundY = 0f)
-        assertNull("Still body with no movable parts should yield null rig", noMove)
+    fun supportsZeroTwoFourSixAndFortyLegsAndNonLegPartMoves() {
+        val noMove = PartRig.create(design(listOf(bodyLimb()), gait = Gait.NONE), groundY = 0f)
+        assertNull("Still body with no movable parts or wave should yield null rig", noMove)
 
         val biped = PartRig.create(design(listOf(bodyLimb(), legLimb(0f, PartMove.STEP, mirror = true))), groundY = 0f)!!
         assertEquals(2, biped.legCount)
 
         val hexapod = PartRig.create(design(listOf(bodyLimb(), legLimb(-0.4f, PartMove.STEP), legLimb(0f, PartMove.STEP), legLimb(0.4f, PartMove.STEP))), groundY = 0f)!!
         assertEquals(6, hexapod.legCount)
+
+        val twentyPairs = listOf(bodyLimb()) + List(20) { i -> legLimb(-1.9f + i * 0.2f, PartMove.STEP, mirror = true) }
+        val many = PartRig.create(design(twentyPairs), groundY = 0f)!!
+        assertEquals(40, many.legCount)
 
         val winged = PartRig.create(
             design(
@@ -84,6 +91,18 @@ class PartRigTest {
     }
 
     @Test
+    fun spineWaveGrowsFromFrontToBackAndRespectsAxis() {
+        val m = MotionParams(carry = MotionCarry.FLOAT, wave = 0.7f, waveAxis = WaveAxis.SIDE, waveLen = 1.1f)
+        var maxFront = 0f; var maxBack = 0f
+        for (i in 0 until 40) {
+            val p = i / 40f
+            maxFront = maxOf(maxFront, abs(PartRig.spineWaveAngle(0f, p, m)))
+            maxBack = maxOf(maxBack, abs(PartRig.spineWaveAngle(1f, p, m)))
+        }
+        assertTrue("Wave must be small at front ($maxFront) and large at back ($maxBack)", maxBack > maxFront * 4f)
+    }
+
+    @Test
     fun dualQuaternionRestPoseMatchesBaseAndActiveDeformsSmoothly() {
         val rig = PartRig.create(design(listOf(bodyLimb(), legLimb(-0.4f, PartMove.STEP), legLimb(0.4f, PartMove.STEP))), groundY = 0f)!!
         val pts = floatArrayOf(-0.4f, 0.05f, 0.2f, 0.4f, 0.05f, -0.2f, 0f, 1.0f, 0f)
@@ -95,8 +114,7 @@ class PartRigTest {
         rig.poseAt(0.35f, active = true)
         bind.deform(rig.boneDq)
         val moved = hypot(bind.outPos[0] - pts[0], bind.outPos[1] - pts[1])
-        assertTrue("Expected lower leg vertex to move while walking, moved=$moved", moved > 0.05f)
-        // Unit quaternion check on every bone.
+        assertTrue("Expected lower leg vertex to move while stepping, moved=$moved", moved > 0.05f)
         for (b in rig.bones.indices) {
             val q = b * 8
             val len = hypot(hypot(rig.boneDq[q], rig.boneDq[q + 1]), hypot(rig.boneDq[q + 2], rig.boneDq[q + 3]))
@@ -107,7 +125,6 @@ class PartRigTest {
     @Test
     fun detailConnectedComponentMovesRigidlyTogether() {
         val rig = PartRig.create(design(listOf(bodyLimb(), legLimb(-0.4f, PartMove.STEP))), groundY = 0f)!!
-        // One triangle (a curl/swirl) hanging near the hip at z = +0.25.
         val detPos = floatArrayOf(-0.40f, 0.45f, 0.25f, -0.32f, 0.45f, 0.25f, -0.36f, 0.53f, 0.25f)
         val detIdx = intArrayOf(0, 1, 2)
         val bind = rig.bindDetailsByComponent(detPos, detIdx)
@@ -116,16 +133,6 @@ class PartRigTest {
         bind.deform(rig.boneDq)
         val poseLen = hypot(bind.outPos[3] - bind.outPos[0], bind.outPos[4] - bind.outPos[1])
         assertTrue("Connected detail component must stay rigid (no stretch/tear)", abs(poseLen - restLen) < 1e-3f)
-    }
-
-    @Test
-    fun legGuardPreservesMoveHintWhenSplittingCollapsedPairs() {
-        val f = legLimb(-0.4f, move = PartMove.STEP, mirror = true)
-        val b = legLimb(0.4f, move = PartMove.STEP, mirror = true)
-        val c = legLimb(-0.38f, move = PartMove.STEP, mirror = true)
-        val out = LegGuard.normalize(DesignKind.CREATURE, Setting.LAND, "tiger", "big tiger", listOf(bodyLimb(), f, b, c))
-        val stepCount = out.count { it is Limb && it.move == PartMove.STEP }
-        assertEquals("LegGuard must preserve PartMove.STEP on un-mirrored legs", 3, stepCount)
     }
 
     @Test

@@ -19,10 +19,10 @@ The viewer starts at (0, 1.6, 7) and walks around at a radius of 5.5 to 8.5 m. A
 
 ## Answer
 
-{"name":"2 to 4 English words","story":"one vivid English sentence, under 110 characters, on what their drawing became","kind":"creature|object|landscape|abstract","dist":7,
+{"name":"2 to 4 English words","story":"one vivid English sentence, under 110 characters, on what their drawing became","kind":"creature|object|landscape|abstract","dist":7,"legs":4,
 "skin":{"pattern":"none|leiwen|scales|clouds|stripes|feathers|planks","tint":"#rrggbb body pigment","accent":"#rrggbb pattern colour","dark":0.0},
 "parts":[...],"details":[...],
-"life":{"mood":"short log sentence","size":0.4,"idle":[...],"near":[...],"touch":[[...]],"voice":{"family":"meow|bark|chirp|neigh|moo|roar|growl|hiss|squeak|bell|wood|string|water|wind|none","pitch":0}},
+"life":{"mood":"short log sentence","size":0.4,"material":"soft|wood|metal|stone|paper|shell|water|air","motion":{"carry":"ground|float|roll","wave":0.0,"wave_axis":"side|up","wave_len":1.0,"spring":0.1,"stride":0.45,"tempo":1.0,"lift":0.14,"order":"alternate|ripple|together|pairs","lean":0.35,"squash":0.25,"heading":0},"idle":[...],"near":[...],"touch":[[...]],"voice":{"family":"meow|bark|chirp|neigh|moo|roar|growl|hiss|squeak|bell|wood|string|water|wind|none","pitch":0}},
 "world":{"setting":"land|water|underwater|air","mood":"dawn|noon|dusk|night|storm|snow","ground":"water|grass|sand|snow|cloud","ridge":"peaks|hills|dunes|karst","light":"sun|moon|none","scatter":[{"k":kind,"n":count}],"place":[{"k":kind,"x":x,"z":z,"s":scale}]}}
 
 `parts` are solid clay, fused smoothly. `b` is the blend radius, 0.03 to 0.4.
@@ -49,7 +49,14 @@ At s = 1 trees are 4 to 6 m tall, a pavilion 3.8, a house 3.3, a pagoda 7.5. A m
 
 - Give `life` by thinking about THIS drawing, never from a fixed list: What is it? Is it wild, tame, proud, timid, heavy, playful, or not alive at all? What would it do if a stranger reached out? A tiger does not rub itself against a stranger; two drawings of the same kind may behave differently if drawn differently.
   - Steps (at most 6 per list; `touch` holds 1 to 3 answers taken in turn): `{"do":word}` with optional `far`, `speed`, `strength`, `times`, `secs`.
-  - Place (walking creatures only): `look`, `turn_away`, `come`, `pass_by`, `leave`, `circle`, `hide`, `home`. Body: `crouch`, `stretch`, `hop`, `shake`, `nod`, `sway`, `spin`, `swell`, `shrink`, `lie_down`, `rise`. World: `glow`, `petals`, `ink_ripple`, `water_ring`, `mist`, `bubbles`, `sparks`. Other: `call`, `wait`.
+  - Describe how THIS thing moves with `life.motion` (works for ANY `kind`, no gait names; missing values derive from shape):
+    - `carry`: `ground`, `float`, or `roll`; `heading`: travel angle offset in degrees (0 forward, 90 sideways).
+    - `wave` (0..1), `wave_axis` (`side`|`up`), `wave_len` (waves along body) drive a head-to-tail spine wave.
+    - `spring` (0..1) scales from flat gliding to leaping with air time; speed raises `spring` and `tempo` smoothly.
+    - `stride`, `tempo`, `lift`, `order` (`alternate`|`ripple`|`together`|`pairs`), `lean`, `squash`; optional `"legs": N` (`0..40`) and `"material"` (`soft|wood|metal|stone|paper|shell|water|air`).
+    - Examples: fox `{"carry":"ground","wave":0.25,"wave_axis":"up","spring":0.45,"stride":0.6,"order":"pairs","lean":0.5,"squash":0.35}`; manta ray `{"carry":"float","wave":0.65,"wave_axis":"up","wave_len":1.2,"spring":0.15,"lean":0.6}`.
+  - Place steps: `look`, `turn_away`, `come`, `pass_by`, `leave`, `circle`, `hide`, `home`. Body: `crouch`, `stretch`, `hop`, `shake`, `nod`, `sway`, `spin`, `swell`, `shrink`, `lie_down`, `rise`. World: `glow`, `petals`, `ink_ripple`, `water_ring`, `mist`, `bubbles`, `sparks`. Other: `call`, `wait`.
+  - Unreadable drawing (`abstract`): never force it into an animal; name the character of its lines (nervous, round and calm, sharp, dancing) and give it a living `life` with at least one place step.
   - Optional `"move":"step|flap|wag|sway|wave"` on movable `limb` or `fan` parts (legs, wings, tails, branches). Keep `life` compact (~250 tokens).
   - Example only (tiger): `{"mood":"wary predator","size":0.8,"idle":[{"do":"look","secs":1.2}],"touch":[[{"do":"crouch","strength":0.8,"secs":0.8},{"do":"call"},{"do":"come","far":3.2,"speed":0.5,"secs":1.8},{"do":"circle","far":1.6,"secs":2.5},{"do":"home"}]],"voice":{"family":"roar","pitch":-0.3}}`
   - Example only (non-animal lantern house): `{"mood":"warm quiet home","size":0.85,"touch":[[{"do":"glow","strength":0.9,"secs":2.0},{"do":"mist","secs":1.5},{"do":"call"}]],"voice":{"family":"bell","pitch":0.1}}`

@@ -1,82 +1,133 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.FormDesign
-import dev.inkweaver.app.form.Gait
+import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
+import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.LifeVoice
+import dev.inkweaver.app.form.MotionCarry
+import dev.inkweaver.app.form.MotionParams
+import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.SubjectMaterial
+import dev.inkweaver.app.form.VoiceFamily
+import dev.inkweaver.app.sound.SoundTuning
 import dev.inkweaver.app.touch.CreatureNumbers
 import dev.inkweaver.app.touch.LifePlayer
+import dev.inkweaver.app.touch.MotionSoundEmitter
+import dev.inkweaver.app.touch.MotionSoundEvent
 import dev.inkweaver.app.touch.Obstacle
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
- * Drives any living or answering subject across the standing world (IW-30/IW-33): delegates to [LifePlayer], keeping
- * all safety invariants (head distance, 12 s cap, home return, instant reset). Exposes root offsets, rotations, scale,
- * voice calls, and world FX cues for [MountedWorld].
+ * Drives any living or answering subject across the standing world (IW-30/IW-33/IW-39/IW-40): delegates to the single
+ * parametric [LifePlayer] motor and emits motor sound events plus prompt touch / soft near / rare idle calls.
  */
 internal class CreatureLife(
-    design: FormDesign,
+    private val plan: LifePlan,
+    val motion: MotionParams,
     private val radius: Float,
     private val obstacles: List<Obstacle>,
     @Suppress("UNUSED_PARAMETER") seed: Long,
-    /** +1 or -1: the world-x side the sculpture's nose points at rest, so the body turns nose-first (IW-30 R1). */
+    /** +1 or -1: the world-x side the sculpture's nose points at rest, so the body turns nose-first. */
     frontX: Float = 1f,
+    val material: SubjectMaterial = SubjectMaterial.SOFT,
+    val ground: Ground = Ground.GRASS,
+    val setting: Setting? = Setting.LAND,
+    legCount: Int = 0,
 ) {
-    private val gait = design.nature.gait
-    private val plan: LifePlan = design.effectiveLife()
-    /** Rest front angle so world heading turns into right-handed +Y transform yaw (`frontAngle - worldHeading`). */
+    constructor(
+        design: FormDesign,
+        radius: Float,
+        obstacles: List<Obstacle>,
+        seed: Long,
+        frontX: Float = 1f,
+        legCount: Int = 0,
+    ) : this(
+        plan = design.effectiveLife(),
+        motion = design.effectiveLife().effectiveMotion(design),
+        radius = radius,
+        obstacles = obstacles,
+        seed = seed,
+        frontX = frontX,
+        material = design.effectiveLife().effectiveMaterial(design),
+        ground = design.world.ground,
+        setting = design.world.setting,
+        legCount = legCount,
+    )
+
     private val frontAngle = atan2(0f, if (frontX >= 0f) 1f else -1f)
-    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle)
+    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion)
+    private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
+    private var idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+    private var wasNear = false
+    private var touchCallPending = false
+    private var lastTouchEvent: Any? = null
 
-    /** For logging only (`life.mood`). */
     val mood: String get() = plan.mood
+    val voice: LifeVoice get() = plan.voice
+    val size: Float get() = plan.size
+    val canMove: Boolean get() = plan.moves || plan.motion != null
 
-    /** The subject's current offset from home, rotations, scale, and one-shot FX cue, filled each [advance]. */
     var offsetX = 0f; private set
     var offsetY = 0f; private set
     var offsetZ = 0f; private set
     var yaw = 0f; private set
     var pitchDeg = 0f; private set
     var rollDeg = 0f; private set
+    var rollSpinDeg = 0f; private set
     var scaleMul = 1f; private set
+    var squashY = 1f; private set
+    var speedNow = 0f; private set
     var worldFx: LifeAction? = null; private set
-    /** True while the subject is translating across the ground/air/water this frame (drives [PartRig], IW-35). */
-    var isMoving = false; private set
-    /** Continuous walk/motion cycle phase in `[0, 1)`, advancing proportionally to distance moved (IW-35). */
-    var stridePhase = 0f; private set
-    /** True when the subject is a swimming creature (tail/fins gently scull even while floating at rest, IW-36). */
-    val isSwimmer: Boolean get() = gait == Gait.SWIM
-    /** True when wing flapping is permitted (airborne flyers only; birds on the ground do not flap, IW-36). */
-    val isAirborne: Boolean get() = gait == Gait.FLY && offsetY > 0.12f
+    var isActive = false; private set
+    val cyclePhase: Float get() = player.cyclePhase
+    val effSpring: Float get() = player.effSpring
+    val effTempo: Float get() = player.effTempo
+    val duty: Float get() = player.duty
+    val effStride: Float get() = player.effStride
+    val keepsAliveAtRest: Boolean get() = motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f
+    val isAirborne: Boolean get() = player.isAirborne
+    /** Gain multiplier for the call returned by [advance] (`1.0` touch, `0.62` near, `0.50` idle). */
+    var lastCallGainScale = 1f; private set
 
-    /** Direct trigger (primarily for tests). */
-    fun touch(@Suppress("UNUSED_PARAMETER") nowSec: Float, headX: Float, headZ: Float) = player.triggerTouch(headX, headZ)
+    fun touch(@Suppress("UNUSED_PARAMETER") nowSec: Float, headX: Float, headZ: Float) {
+        touchCallPending = true
+        player.triggerTouch(headX, headZ)
+    }
 
-    /** Forwards each distinct touch [event] once using [FAR] when [head] is unknown. */
     fun forwardTouch(event: Any?, @Suppress("UNUSED_PARAMETER") atSec: Float, head: FloatArray?) {
+        if (event != null && event !== lastTouchEvent) {
+            lastTouchEvent = event
+            touchCallPending = true
+        }
         player.forwardTouch(event, head?.getOrNull(0) ?: FAR, head?.getOrNull(2) ?: 0f)
     }
 
-    /** Return, Reset and the AI's handover end everything at once and bring the subject home. */
     fun reset() {
         player.reset()
+        soundEmitter.reset()
         offsetX = 0f; offsetY = 0f; offsetZ = 0f
-        yaw = 0f; pitchDeg = 0f; rollDeg = 0f; scaleMul = 1f
+        yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f
         worldFx = null; lastSec = Float.NaN
-        isMoving = false; stridePhase = 0f
+        isActive = false
+        idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+        wasNear = false
+        touchCallPending = false
+        lastTouchEvent = null
+        lastCallGainScale = 1f
     }
 
-    /** True while the subject's position is at home (within [CreatureNumbers.REACH_EPS]). */
     fun atHome(): Boolean = hypot(player.posX, player.posZ) < CreatureNumbers.REACH_EPS
 
-    /**
-     * Advances one frame with the person's head in world-local metres (or null when unknown). Returns true when a call
-     * should sound this frame.
-     */
-    fun advance(timeSec: Float, head: FloatArray?): Boolean {
+    fun advance(
+        timeSec: Float,
+        head: FloatArray?,
+        onMotionSound: ((MotionSoundEvent) -> Unit)? = null,
+    ): Boolean {
         val dt = if (lastSec.isNaN()) 0f else (timeSec - lastSec).coerceIn(0f, 0.05f)
         lastSec = timeSec
         val headX = head?.getOrNull(0) ?: FAR
@@ -85,32 +136,73 @@ internal class CreatureLife(
         val prevX = player.posX; val prevZ = player.posZ
         player.advance(dt, headX, headZ)
         val moved = hypot(player.posX - prevX, player.posZ - prevZ)
-        isMoving = moved > 1e-4f || (gait != Gait.WALK && gait != Gait.NONE && !player.atHome)
-        if (moved > 1e-4f) {
-            stridePhase = (stridePhase + moved * STRIDE_CYCLES_PER_M) % 1f
-        } else if (gait == Gait.SWIM) {
-            stridePhase = (stridePhase + dt * SWIM_IDLE_CYCLES_PER_S) % 1f
-        } else if (gait == Gait.FLY) {
-            stridePhase = (stridePhase + dt * AIR_WATER_CYCLES_PER_S) % 1f
-        }
+        speedNow = player.speedNow
+        isActive = moved > 1e-4f || (keepsAliveAtRest && canMove)
         offsetX = player.posX
         offsetZ = player.posZ
-        offsetY = (if (gait == Gait.FLY) FLY_RISE else 0f) + player.offsetY
+        offsetY = player.offsetY
         yaw = wrapAngle(frontAngle - player.heading)
         pitchDeg = player.pitchRad * RAD_TO_DEG
         rollDeg = player.rollRad * RAD_TO_DEG
+        rollSpinDeg = player.rollSpinRad * RAD_TO_DEG
         scaleMul = player.scaleMul
+        squashY = player.squashY
         worldFx = player.worldFx
-        return player.callNow
+
+        if (onMotionSound != null) {
+            soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
+        }
+
+        // Calls: touch ALWAYS (prompt within 0.15s), near softly, idle rarely.
+        val hasVoice = plan.voice.family != VoiceFamily.NONE
+        if (touchCallPending || player.callNow) {
+            touchCallPending = false
+            idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+            lastCallGainScale = 1f
+            return true
+        }
+        val distToHead = hypot(headX - player.posX, headZ - player.posZ)
+        val isNear = distToHead < 2.8f
+        if (isNear && !wasNear && hasVoice) {
+            wasNear = true
+            lastCallGainScale = SoundTuning.NEAR_CALL_GAIN
+            return true
+        }
+        if (!isNear) wasNear = false
+        if (hasVoice && player.atHome) {
+            idleCallTimer -= dt
+            if (idleCallTimer <= 0f) {
+                idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+                lastCallGainScale = SoundTuning.IDLE_CALL_GAIN
+                return true
+            }
+        }
+        return false
     }
 
-    private companion object {
+    companion object {
         const val FAR = 7f
-        const val FLY_RISE = 1.2f
-        const val STRIDE_CYCLES_PER_M = 0.85f
-        const val SWIM_IDLE_CYCLES_PER_S = 0.42f
-        const val AIR_WATER_CYCLES_PER_S = 0.9f
         const val RAD_TO_DEG = 180f / PI.toFloat()
+
+        fun forRawDrawing(radius: Float): CreatureLife = CreatureLife(
+            plan = LifePlan(
+                mood = "raw drawing", size = 0.4f,
+                idle = listOf(LifeStep(LifeAction.SWELL, strength = 0.25f, secs = 1.8f)),
+                touch = listOf(listOf(
+                    LifeStep(LifeAction.CALL),
+                    LifeStep(LifeAction.INK_RIPPLE),
+                    LifeStep(LifeAction.SWAY, strength = 0.55f, secs = 1.2f),
+                    LifeStep(LifeAction.SWELL, strength = 0.45f, secs = 0.9f),
+                )),
+                voice = LifeVoice(VoiceFamily.BELL, 0.1f),
+                material = SubjectMaterial.PAPER,
+            ),
+            motion = MotionParams(carry = MotionCarry.GROUND, wave = 0.1f, spring = 0.0f),
+            radius = radius,
+            obstacles = emptyList(),
+            seed = 0L,
+            material = SubjectMaterial.PAPER,
+        )
 
         fun wrapAngle(a: Float): Float {
             val twoPi = (2.0 * PI).toFloat()

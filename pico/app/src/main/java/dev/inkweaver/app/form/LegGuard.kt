@@ -3,54 +3,67 @@ package dev.inkweaver.app.form
 import kotlin.math.abs
 
 /**
- * Prevents the AI from turning a side-view four-legged animal into six or eight legs by mirroring every drawn leg (IW-32C).
- * On land (not underwater), when a creature has no hint of an insect/many-legged animal and its drawn + mirrored legs exceed
- * four, pairs mirrored legs that stand beside each other in x: one keeps +|z| and the other flips to -|z|, both un-mirrored,
- * so every pair keeps one leg on each side (front and back).
+ * Keeps leg counts honest without relying on any subject-name list (IW-39).
+ *
+ * When [declaredLegs] is provided (`0..40`), ensures drawn + mirrored legs do not exceed it by un-mirroring the closest
+ * doubled mirrored pairs onto `+z` and `-z`. When [declaredLegs] is omitted, keeps the drawn count except when more than
+ * two mirrored pairs stand doubled at the same place (adjacent in x within [DOUBLE_PAIR_DX]), which are split symmetrically.
  */
 object LegGuard {
-    private val MANY_LEGGED = Regex(
-        "\\b(insect|bug|spider|tarantula|ant|bee|beetle|crab|lobster|shrimp|octopus|squid|scorpion|centipede|millipede|mantis|grasshopper|butterfly|moth|wasp|cricket|dragonfly|caterpillar|ladybug|roach|cockroach|aphid|flea|tick|mite|arthropod)\\b",
-        RegexOption.IGNORE_CASE,
-    )
+    const val MAX_LEGS = 40
+    private const val DOUBLE_PAIR_DX = 0.35f
 
-    fun normalize(kind: DesignKind, setting: Setting?, name: String, story: String, parts: List<Part>): List<Part> {
-        if (kind != DesignKind.CREATURE || setting == Setting.UNDERWATER) return parts
-        if (MANY_LEGGED.containsMatchIn(name) || MANY_LEGGED.containsMatchIn(story)) return parts
-
+    fun normalize(declaredLegs: Int?, parts: List<Part>): List<Part> {
         val legIndices = parts.indices.filter { isLeg(parts[it]) }
         var total = 0
         for (idx in legIndices) total += if ((parts[idx] as Limb).mirror) 2 else 1
-        if (total <= 4) return parts
 
         val out = parts.toMutableList()
-        val mirrored = legIndices.filter { (parts[it] as Limb).mirror }.toMutableList()
-        while (total > 4 && mirrored.size >= 2) {
-            // Find the two mirrored legs closest in x (one front or back pair drawn on the same side).
-            var bestA = mirrored[0]
-            var bestB = mirrored[1]
-            var bestDx = Float.MAX_VALUE
-            for (i in mirrored.indices) for (j in i + 1 until mirrored.size) {
-                val a = mirrored[i]; val b = mirrored[j]
-                val dx = abs((out[a] as Limb).nodes[0] - (out[b] as Limb).nodes[0])
-                if (dx < bestDx) { bestDx = dx; bestA = a; bestB = b }
+        val mirrored = legIndices.filter { (out[it] as Limb).mirror }.toMutableList()
+
+        if (declaredLegs != null) {
+            val cap = declaredLegs.coerceIn(0, MAX_LEGS)
+            while (total > cap && mirrored.size >= 2) {
+                val (bestA, bestB) = closestPair(out, mirrored)
+                out[bestA] = withSide(out[bestA] as Limb, +1f)
+                out[bestB] = withSide(out[bestB] as Limb, -1f)
+                mirrored.remove(bestA)
+                mirrored.remove(bestB)
+                total -= 2
             }
-            val la = out[bestA] as Limb
-            val lb = out[bestB] as Limb
-            // Put one leg on +|z| and the other on -|z| at the same distance so both sides stay symmetric.
-            out[bestA] = withSide(la, +1f)
-            out[bestB] = withSide(lb, -1f)
+            if (total > cap && mirrored.isNotEmpty()) {
+                val idx = mirrored[0]
+                val limb = out[idx] as Limb
+                out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move)
+            }
+            return out
+        }
+
+        // No explicit leg count: keep drawn number unless mirrored pairs stand doubled at the same x place.
+        if (total <= 4) return parts
+        while (total > 4 && mirrored.size >= 2) {
+            val (bestA, bestB) = closestPair(out, mirrored)
+            val dx = abs((out[bestA] as Limb).nodes[0] - (out[bestB] as Limb).nodes[0])
+            if (dx > DOUBLE_PAIR_DX) break
+            out[bestA] = withSide(out[bestA] as Limb, +1f)
+            out[bestB] = withSide(out[bestB] as Limb, -1f)
             mirrored.remove(bestA)
             mirrored.remove(bestB)
             total -= 2
         }
-        // Edge case: odd single mirrored leg still pushes total > 4 (e.g. 3 unmirrored + 1 mirrored = 5).
-        if (total > 4 && mirrored.isNotEmpty()) {
-            val idx = mirrored[0]
-            val limb = out[idx] as Limb
-            out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move)
-        }
         return out
+    }
+
+    private fun closestPair(parts: List<Part>, indices: List<Int>): Pair<Int, Int> {
+        var bestA = indices[0]
+        var bestB = indices[1]
+        var bestDx = Float.MAX_VALUE
+        for (i in indices.indices) for (j in i + 1 until indices.size) {
+            val a = indices[i]; val b = indices[j]
+            val dx = abs((parts[a] as Limb).nodes[0] - (parts[b] as Limb).nodes[0])
+            if (dx < bestDx) { bestDx = dx; bestA = a; bestB = b }
+        }
+        return bestA to bestB
     }
 
     /** Returns a copy of [limb] placed on side [sideSign] (`+1` for `+z`, `-1` for `-z`) with `mirror = false`. */
