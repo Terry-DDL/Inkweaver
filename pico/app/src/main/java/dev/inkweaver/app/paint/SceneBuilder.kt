@@ -52,6 +52,12 @@ class PreparedKitScene(
     val design: FormDesign?,
     /** The touchable things of this world, in pure data (IW-16A). */
     val touchTargets: List<TouchTarget>,
+    /** Round footprints of the placed items and filling, so a living subject keeps clear of them (IW-30). */
+    val obstacles: List<dev.inkweaver.app.touch.Obstacle>,
+    /** The living subject's own footprint half-width, or 0 when it does not move (IW-30). */
+    val subjectRadius: Float,
+    /** The drawing seed, so the creature's behaviour is the same each time this world is entered (IW-30). */
+    val seed: Long,
     /** What is heard in this world, computed in the background alongside the geometry. */
     val soundPlan: SoundPlan,
     val totalTris: Int,
@@ -263,6 +269,9 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             sea = sea,
             design = source as? FormDesign,
             touchTargets = TouchWorld.targetsOf(world, source as? FormDesign),
+            obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, it.core) },
+            subjectRadius = world.sculptureReach,
+            seed = seed,
             soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,

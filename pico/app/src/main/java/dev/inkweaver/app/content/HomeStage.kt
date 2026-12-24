@@ -204,8 +204,10 @@ fun HomeStage(
     }
 
     DisposableEffect(Unit) {
-        // A reported touch plays its one sound at once; a reaction that lasts no time would otherwise be missed.
-        worldController.onTouch { worldSound.play(SoundEvent.CHIME) }
+        // A reported touch plays the sound of its kind at once; a reaction that lasts no time would otherwise be missed.
+        worldController.onTouch { ev -> worldSound.play(dev.inkweaver.app.touch.TouchSound.soundFor(ev.target.kind)) }
+        // A living subject calls as it moves (IW-30); the voice of its design plays from where it is.
+        worldController.onCreatureVoice { place, voice -> worldSound.playCreatureVoice(voice, place) }
         onDispose {
             sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldSound.release(); worldController.release()
         }

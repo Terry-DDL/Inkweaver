@@ -72,6 +72,23 @@ internal class MountedWorld(
     private var moverIds: Map<MountedMover, Array<String>> = emptyMap()
     private var lastAnimateSec: Float = Float.NaN
 
+    /** A living subject that walks, hops, flies or swims across the world (IW-30). Null when the design does not move. */
+    private val life: CreatureLife? = prepared.design?.takeIf { it.nature.moves }?.let {
+        CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed)
+    }
+    /** The subject target, so a touch on the creature feeds its behaviour as well as the turn. */
+    private val subjectTarget: TouchTarget? = touchTargets.firstOrNull { it.kind == TouchKind.CREATURE }
+    /** Called from where the creature is when it should call out (IW-30). Set by the controller; the stage plays the voice. */
+    private var onVoice: (() -> Unit)? = null
+    /** This subject's voice, so the stage plays the right recording from where it is (IW-30). */
+    val creatureVoice: dev.inkweaver.app.form.Voice? = prepared.design?.takeIf { it.nature.moves }?.nature?.voice
+
+    /** Attaches the one-shot voice sink for this world's living subject. */
+    fun onCreatureVoice(listener: () -> Unit) { onVoice = listener }
+
+    /** The living subject's current place in world-local metres, so the voice sounds from where it is. Null when still. */
+    fun creaturePlace(): Vector3? = life?.let { Vector3(it.offsetX, it.offsetY, it.offsetZ) }
+
     /** Where the sculpture is: pushed back while it dissolves, a little up or down while it floats, and turned on a touch. */
     private var behind = 0f
     private var lift = 0f
@@ -176,9 +193,13 @@ internal class MountedWorld(
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        // The sculpture is painted facing forward (rest yaw 0); a touch adds the creature's turn.
-        val yawDeg = subjectTurn * 180f / PI.toFloat()
-        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, lift, -behind), eulerDeg = EulerAngles(0f, yawDeg, 0f), scale = scale)
+        // The sculpture is painted facing forward (rest yaw 0). A walking creature faces its way; otherwise a touch turn.
+        val yawDeg = (if (life != null && !life.atHome()) life.yaw else subjectTurn) * 180f / PI.toFloat()
+        // A living subject carries the whole body, eyes and details on one root, so they move together (IW-30).
+        val ox = life?.offsetX ?: 0f
+        val oy = life?.offsetY ?: 0f
+        val oz = life?.offsetZ ?: 0f
+        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(ox, lift + oy, oz - behind), eulerDeg = EulerAngles(0f, yawDeg, 0f), scale = scale)
     }
 
     /** Ink at [p] = 0, all colours at 1. */
@@ -275,6 +296,9 @@ internal class MountedWorld(
             touchBubbles?.stop()
             lastSeabedTouch = null
             cachedDart = null
+            // Return, Reset and the AI's handover bring the living subject home at once (IW-30).
+            life?.reset()
+            placeSculpture()
         }
     }
 
@@ -288,7 +312,16 @@ internal class MountedWorld(
         // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
         // push-back all pass through placeSculpture, so there is one place that sets where the subject is.
         val creatureTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE }
-        val target = if (creatureTouch != null && head != null) {
+        if (life != null) {
+            // A living subject walks, hops, flies or swims. The state machine, not the turn, decides where it goes.
+            if (creatureTouch != null) life.touch(creatureTouch.atSec, head?.getOrNull(0) ?: 0f, head?.getOrNull(2) ?: 0f)
+            val call = life.advance(timeSec, head)
+            if (call) onVoice?.invoke()
+            // Keep the collider over the moving body, so a second touch still lands.
+            subjectTarget?.let { touchColliders?.follow(it, life.offsetX, it.y + life.offsetY, life.offsetZ) }
+            placeSculpture()
+        }
+        val target = if (life == null && creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
         // Frame-rate independent exponential smoothing toward the target turn (no snap on Return).

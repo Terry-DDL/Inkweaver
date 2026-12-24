@@ -43,11 +43,25 @@ class WorldSceneController {
     private var touchListener: (TouchEvent) -> Unit = {}
     private val touch = TouchState { touchListener(it) }
 
+    /** Told where and with which voice a living subject calls out (IW-30), in world-local metres. */
+    private var voiceListener: (Vec3, dev.inkweaver.app.form.Voice) -> Unit = { _, _ -> }
+
     /** The collider-entity name prefix the stage's tap gesture targets (IW-16A). */
     val touchColliderPrefix: String get() = TouchColliders.NAME
 
     /** Sets the one listener for reported touches (IW-16A). IW-16B and the sound attach here. */
     fun onTouch(listener: (TouchEvent) -> Unit) { touchListener = listener }
+
+    /** Sets the one listener for a living subject's call (IW-30), carrying where it is and which voice to play. */
+    fun onCreatureVoice(listener: (Vec3, dev.inkweaver.app.form.Voice) -> Unit) { voiceListener = listener }
+
+    private fun wireCreatureVoice(world: MountedWorld) {
+        val voice = world.creatureVoice ?: return
+        world.onCreatureVoice {
+            val p = world.creaturePlace()
+            voiceListener(if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z), voice)
+        }
+    }
 
     /**
      * Converts a point in stage metres into the standing world's own metres (origin at the sculpture), for touch (IW-16A).
@@ -93,6 +107,7 @@ class WorldSceneController {
         val world = MountedWorld(environment, drawOrderGroup, kitOriginOffset, prepared)
         rootEntity.addChild(world.root)
         standing = world
+        wireCreatureVoice(world)
         val queue = queueFor(prepared)
         environment.enqueuePictures(queue, prepared)
         queue += UploadTask("tex_env_pair") { environment.settle() }
@@ -133,6 +148,7 @@ class WorldSceneController {
         environment.nearGround.take(world.nearGround)
         val old = standing
         standing = world
+        wireCreatureVoice(world)
         next = null
         world.standAlone()
         redraw()
