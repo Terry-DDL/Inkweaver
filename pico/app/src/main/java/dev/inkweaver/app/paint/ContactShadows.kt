@@ -21,11 +21,24 @@ internal object ContactShadows {
     private const val SPREAD = 3
     private const val FAINT = 0.12f
 
-    fun of(foot: Footprint, items: List<WorldItem>, ground: Ground, palette: MoodPalette): PaintedBatch? {
-        val out = Stains(ground, palette)
-        for (i in items) if (hypot(i.x, i.z) < FARTHEST) spot(out, i)
-        body(out, foot)
-        return out.buffer.build()
+    /** The world's contact shadows, split so a living subject's own shadow can follow it (IW-30C). */
+    class Result(val items: PaintedBatch?, val subject: PaintedBatch?)
+
+    /**
+     * The item shadows and, separately, the subject's own foot shadow. The subject shadow is built around the sculpture's
+     * origin, so a root transformed by the creature's offset and turn carries it along; at rest it sits where it did. When
+     * [splitSubject] is false both go into one batch as before, so nothing changes for a still subject.
+     */
+    fun of(foot: Footprint, items: List<WorldItem>, ground: Ground, palette: MoodPalette, splitSubject: Boolean = false): Result {
+        val itemStains = Stains(ground, palette)
+        for (i in items) if (hypot(i.x, i.z) < FARTHEST) spot(itemStains, i)
+        if (!splitSubject) {
+            body(itemStains, foot)
+            return Result(itemStains.buffer.build(), null)
+        }
+        val bodyStains = Stains(ground, palette)
+        body(bodyStains, foot)
+        return Result(itemStains.buffer.build(), bodyStains.buffer.build())
     }
 
     /** The batch and its one deep, cool colour. Only alpha varies. */

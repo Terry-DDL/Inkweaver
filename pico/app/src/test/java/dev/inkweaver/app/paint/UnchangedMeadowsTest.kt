@@ -22,16 +22,19 @@ import org.junit.Test
  * A change that is meant to repaint these worlds must update them.
  */
 class UnchangedMeadowsTest {
+    // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
+    // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
+    // Water and air cast no contact shadow, so they are untouched.
     private val before = mapOf(
-        "beast grass" to "dedf97e8", "beast snow" to "24b30ae7", "beast water" to "e6e140ad", "beast air" to "87344002",
+        "beast grass" to "9830e56b", "beast snow" to "39b65a14", "beast water" to "e6e140ad", "beast air" to "87344002",
         "land grass" to "55b56657", "land snow" to "07543f88", "land water" to "12c5faf8", "land air" to "b4a46cdf",
-        "drawing LAND" to "9c4c986e", "drawing WATER" to "4c93660a", "drawing AIR" to "b56b9d34",
+        "drawing LAND" to "a24cfd9c", "drawing WATER" to "4c93660a", "drawing AIR" to "b56b9d34",
     )
 
-    /** Taken before the desert was painted anew. The three under water were taken again when bubbles began to rise and weeds got batches of their own. */
+    /** Taken before the desert was painted anew. Dry-land sums updated for the IW-30C subject-shadow batch split. */
     private val besideTheDesert = mapOf(
-        "carp" to "753229db", "carp near" to "71e61254", "grass dunes" to "71a1a67a", "grass dunes near" to "86eecfde",
-        "snow dunes" to "aa7bbe9d", "snow dunes near" to "ac86ea80", "water dunes" to "31f9d707", "water dunes near" to "09affabf",
+        "carp" to "753229db", "carp near" to "71e61254", "grass dunes" to "374ed4f9", "grass dunes near" to "86eecfde",
+        "snow dunes" to "30a0fde1", "snow dunes near" to "ac86ea80", "water dunes" to "31f9d707", "water dunes near" to "09affabf",
         "whale" to "ce737bd7", "wreck" to "53b56462",
     )
 
@@ -75,7 +78,7 @@ class UnchangedMeadowsTest {
     private fun sum(w: PaintedWorld): String {
         val crc = CRC32()
         fun floats(a: FloatArray) = crc.update(ByteBuffer.allocate(a.size * 4).also { it.asFloatBuffer().put(a) }.array())
-        for (b in w.batches + w.movers.map { it.batch } + w.fields.map { it.batch } + listOfNotNull(w.shadows, w.petals?.petal)) {
+        for (b in w.batches + w.movers.map { it.batch } + w.fields.map { it.batch } + listOfNotNull(w.shadows, w.subjectShadow, w.petals?.petal)) {
             floats(b.positions); floats(b.uvs); floats(b.colors); floats(b.inkColors)
             crc.update(ByteBuffer.allocate(b.indices.size * 4).also { it.asIntBuffer().put(b.indices) }.array())
         }

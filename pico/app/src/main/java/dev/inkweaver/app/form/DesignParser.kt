@@ -95,6 +95,7 @@ object DesignParser {
         val story = text(o["story"], MAX_STORY)
         val kind = choice(o["kind"], DesignKind.ABSTRACT)
         val rawParts = entries(o["parts"], MAX_PARTS, ::part)
+        val parsedNature = nature(o["nature"], kind, setting)
         return FormDesign(
             name = name,
             story = story,
@@ -117,6 +118,28 @@ object DesignParser {
                 place = entries(world["place"], MAX_PLACE) { o -> placement(o)?.takeIf { known(it.kind) } },
                 setting = setting,
             ),
+            nature = parsedNature,
+            life = LifeParser.parse(o["life"], kind, parsedNature),
+        )
+    }
+
+    /**
+     * Reads the optional `nature` object (IW-30). Unknown or missing words fall back by [DesignKind] and [Setting]: a
+     * creature is `calm`, has no voice and moves (swim under water, walk otherwise); anything else keeps gait `none` and
+     * stays put. The object is untrusted, so each field is a lenient [choice] over a kind-and-setting default.
+     */
+    private fun nature(v: Any?, kind: DesignKind, setting: Setting?): Nature {
+        val isCreature = kind == DesignKind.CREATURE
+        val defaultGait = when {
+            !isCreature -> Gait.NONE
+            setting == Setting.UNDERWATER -> Gait.SWIM
+            else -> Gait.WALK
+        }
+        val o = v as? Map<*, *> ?: return Nature(Temper.CALM, Voice.NONE, defaultGait)
+        return Nature(
+            temper = choice(o["temper"], Temper.CALM),
+            voice = choice(o["voice"], Voice.NONE),
+            gait = choice(o["gait"], defaultGait),
         )
     }
 
@@ -129,7 +152,7 @@ object DesignParser {
                     point(raw)?.let { floatArrayOf(it.x, it.y, it.z, num((raw as List<*>).getOrNull(3), 0.015f, 5f, 0.1f)) }
                 }.take(MAX_LIMB_NODES).toList()
                 if (nodes.isEmpty()) return null
-                Limb(FloatArray(nodes.size * 4) { nodes[it / 4][it % 4] }, blend, mirror)
+                Limb(FloatArray(nodes.size * 4) { nodes[it / 4][it % 4] }, blend, mirror, LifeParser.parseMove(o["move"]))
             }
             "ball", "cut" -> Ball(point(o["c"]) ?: return null, extents(o["s"]), o["k"] == "cut", blend, mirror)
             "box" -> Box(
@@ -159,7 +182,7 @@ object DesignParser {
             "fan" -> {
                 val root = point(o["o"]) ?: return null
                 val tips = points(o["tips"], MAX_FAN_TIPS)
-                if (tips.isEmpty()) null else Fan(root, tips, num(o["w"], 0.03f, 2f, 0.2f), color, mirror)
+                if (tips.isEmpty()) null else Fan(root, tips, num(o["w"], 0.03f, 2f, 0.2f), color, mirror, LifeParser.parseMove(o["move"]))
             }
             "curl" -> Curl(
                 point(o["c"]) ?: return null, num(o["r"], 0.04f, 2f, 0.2f),

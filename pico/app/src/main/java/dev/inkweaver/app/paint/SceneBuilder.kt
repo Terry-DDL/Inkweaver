@@ -39,6 +39,8 @@ class PreparedKitScene(
     val fields: List<PreparedFieldModels>,
     val movers: List<PreparedMoverModels>,
     val shadows: PreparedBatchModels?,
+    /** The subject's own contact shadow (IW-30C), mounted on a root that follows a living subject. */
+    val subjectShadow: PreparedBatchModels?,
     val petals: PreparedPetalEmitter?,
     skinBitmap: Bitmap?,
     skyBitmaps: WorldTextures.SkyBitmaps?,
@@ -52,6 +54,12 @@ class PreparedKitScene(
     val design: FormDesign?,
     /** The touchable things of this world, in pure data (IW-16A). */
     val touchTargets: List<TouchTarget>,
+    /** Round footprints of the placed items and filling, so a living subject keeps clear of them (IW-30). */
+    val obstacles: List<dev.inkweaver.app.touch.Obstacle>,
+    /** The living subject's own footprint half-width, or 0 when it does not move (IW-30). */
+    val subjectRadius: Float,
+    /** The drawing seed, so the creature's behaviour is the same each time this world is entered (IW-30). */
+    val seed: Long,
     /** What is heard in this world, computed in the background alongside the geometry. */
     val soundPlan: SoundPlan,
     val totalTris: Int,
@@ -82,6 +90,7 @@ class PreparedKitScene(
         for ((idx, pf) in fields.withIndex()) pf.models.preupload("fld_$idx") { cancel.check() }
         for ((idx, mv) in movers.withIndex()) mv.models.preupload("mv_$idx") { cancel.check() }
         shadows?.preupload("shd") { cancel.check() }
+        subjectShadow?.preupload("shd_subject") { cancel.check() }
         sea?.pearl?.preupload("touch_bubbles") { cancel.check() }
         skinBitmap?.let { bmp ->
             cancel.check()
@@ -122,6 +131,7 @@ class PreparedKitScene(
         for (f in fields) f.models.closeMeshes()
         for (m in movers) m.models.closeMeshes()
         shadows?.closeMeshes()
+        subjectShadow?.closeMeshes()
         skinTexRef.getAndSet(null)?.close()
         skyTexRef.getAndSet(null)?.close()
         groundTexRef.getAndSet(null)?.close()
@@ -140,6 +150,11 @@ class PreparedKitScene(
 
 /** Builds whole worlds in the background. It leaves out the sky and ground pictures that [environment] already shows. */
 internal class SceneBuilder(private val environment: SharedEnvironment) {
+    private val SOLID_STRUCTURES = setOf(
+        WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA,
+        WorldKind.BRIDGE, WorldKind.ROCK, WorldKind.BOAT, WorldKind.MOUNTAIN,
+    )
+
     suspend fun drawing(
         strokes: List<InkStroke>,
         cancel: CancelCheck = CancelCheck.NEVER,
@@ -222,6 +237,10 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             cancel.check()
             PaintedBatchRenderer.prepareModels(world.shadows, plan.shadowOrder)
         } else null
+        val preparedSubjectShadow = if (world.subjectShadow != null && plan.shadowOrder != null) {
+            cancel.check()
+            PaintedBatchRenderer.prepareModels(world.subjectShadow, plan.shadowOrder)
+        } else null
         val skinBmp = if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
@@ -254,6 +273,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             fields = preparedFields,
             movers = preparedMovers,
             shadows = preparedShadows,
+            subjectShadow = preparedSubjectShadow,
             petals = world.petals?.let { PetalEmitter.prepare(it) },
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,
@@ -264,6 +284,9 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             sea = sea,
             design = source as? FormDesign,
             touchTargets = TouchWorld.targetsOf(world, source as? FormDesign),
+            obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core) },
+            subjectRadius = world.sculptureReach,
+            seed = seed,
             soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,

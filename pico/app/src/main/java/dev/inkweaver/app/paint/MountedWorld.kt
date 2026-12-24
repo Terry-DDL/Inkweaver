@@ -50,6 +50,8 @@ internal class MountedWorld(
     private val sceneryRoots = PaintLayer.entries.filter { it != PaintLayer.SCULPTURE }.associateWith { layer ->
         Entity().apply { setName("Scenery_$layer") }.also { group.rootEntity.addChild(it) }
     }
+    /** The subject's own contact shadow stays flat on the ground but follows the creature's place and turn (IW-30C). */
+    private val subjectShadowRoot = Entity().apply { setName("SubjectShadowRoot") }.also { group.rootEntity.addChild(it) }
     private val lines = ArrayList<FadingInk>()
     private var moverScale = 1f
     private var skin: TextureResource? = null
@@ -71,6 +73,28 @@ internal class MountedWorld(
     private var targetMovers: Map<TouchTarget, MountedMover> = emptyMap()
     private var moverIds: Map<MountedMover, Array<String>> = emptyMap()
     private var lastAnimateSec: Float = Float.NaN
+
+    /** The subject target, so a touch on the creature feeds its behaviour as well as the turn. */
+    private val subjectTarget: TouchTarget? = touchTargets.firstOrNull { it.kind == TouchKind.CREATURE }
+    /** A living subject that walks, hops, flies or swims across the world (IW-30). Null when the design does not move. */
+    private val life: CreatureLife? = prepared.design?.takeIf { it.nature.moves }?.let {
+        CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f)
+    }
+    /** True when the mounted subject moves under [CreatureLife] (so voice owns its touch call). */
+    val creatureMoves: Boolean get() = life != null
+    private var lastFollowX = 0f
+    private var lastFollowY = Float.NaN
+    private var lastFollowZ = 0f
+    /** Called from where the creature is when it should call out (IW-30). Set by the controller; the stage plays the voice. */
+    private var onVoice: (() -> Unit)? = null
+    /** This subject's voice, so the stage plays the right recording from where it is (IW-30). */
+    val creatureVoice: dev.inkweaver.app.form.Voice? = prepared.design?.takeIf { it.nature.moves }?.nature?.voice
+
+    /** Attaches the one-shot voice sink for this world's living subject. */
+    fun onCreatureVoice(listener: () -> Unit) { onVoice = listener }
+
+    /** The living subject's current place in world-local metres, so the voice sounds from where it is. Null when still. */
+    fun creaturePlace(): Vector3? = life?.let { Vector3(it.offsetX, it.offsetY, it.offsetZ) }
 
     /** Where the sculpture is: pushed back while it dissolves, a little up or down while it floats, and turned on a touch. */
     private var behind = 0f
@@ -95,6 +119,10 @@ internal class MountedWorld(
         val mounts = ArrayList<Pair<PaintLayer, () -> Unit>>()
         prepared.shadows?.let { shd ->
             mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd", root, texture, sampler) }
+        }
+        prepared.subjectShadow?.let { shd ->
+            // On its own root so it slides and turns with a living subject; still at rest, where it was before (IW-30C).
+            mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd_subject", subjectShadowRoot, texture, sampler) }
         }
         mounts += PaintLayer.SCULPTURE to nearGround
         for ((idx, fld) in prepared.fields.withIndex()) {
@@ -176,9 +204,18 @@ internal class MountedWorld(
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        // The sculpture is painted facing forward (rest yaw 0); a touch adds the creature's turn.
-        val yawDeg = subjectTurn * 180f / PI.toFloat()
-        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(0f, lift, -behind), eulerDeg = EulerAngles(0f, yawDeg, 0f), scale = scale)
+        // A living subject's yaw is driven by its behaviour every frame (walk, glance, turn, rest); a still subject uses
+        // the IW-16A touch turn. life.yaw already carries the glance and calm turn, so never clear it at home.
+        val yawDeg = (if (life != null) life.yaw else subjectTurn) * 180f / PI.toFloat()
+        // A living subject carries the whole body, eyes and details on one root, so they move together (IW-30).
+        val ox = life?.offsetX ?: 0f
+        val oy = life?.offsetY ?: 0f
+        val oz = life?.offsetZ ?: 0f
+        val pitch = life?.pitchDeg ?: 0f
+        val roll = life?.rollDeg ?: 0f
+        val sm = life?.scaleMul ?: 1f
+        val sc = if (sm == 1f) scale else Vector3(scale.x * sm, scale.y * sm, scale.z * sm)
+        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(ox, lift + oy, oz - behind), eulerDeg = EulerAngles(pitch, yawDeg, roll), scale = sc)
     }
 
     /** Ink at [p] = 0, all colours at 1. */
@@ -275,6 +312,11 @@ internal class MountedWorld(
             touchBubbles?.stop()
             lastSeabedTouch = null
             cachedDart = null
+            // Return, Reset and the AI's handover bring the living subject and its shadow home at once (IW-30).
+            life?.reset()
+            lastFollowY = Float.NaN
+            PaintedBatchRenderer.setTransform(subjectShadowRoot, pos = Vector3.ZERO, eulerDeg = EulerAngles(0f, 0f, 0f), scale = Vector3.ONE)
+            placeSculpture()
         }
     }
 
@@ -288,7 +330,30 @@ internal class MountedWorld(
         // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
         // push-back all pass through placeSculpture, so there is one place that sets where the subject is.
         val creatureTouch = touch?.takeIf { it.target.kind == TouchKind.CREATURE }
-        val target = if (creatureTouch != null && head != null) {
+        if (life != null) {
+            // A living subject walks, hops, flies or swims. Forward each touch event once (never re-triggering while held).
+            life.forwardTouch(creatureTouch, creatureTouch?.atSec ?: 0f, head)
+            val call = life.advance(timeSec, head)
+            if (call) onVoice?.invoke()
+            // Keep the collider over the moving body only when its position actually changed.
+            subjectTarget?.let {
+                val fy = it.y + life.offsetY
+                if (life.offsetX != lastFollowX || fy != lastFollowY || life.offsetZ != lastFollowZ) {
+                    lastFollowX = life.offsetX; lastFollowY = fy; lastFollowZ = life.offsetZ
+                    touchColliders?.follow(it, life.offsetX, fy, life.offsetZ)
+                }
+            }
+            // The shadow stays flat on the ground under the body; in the air it draws in and pales via a smaller scale.
+            val airShrink = (1f - (life.offsetY / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
+            PaintedBatchRenderer.setTransform(
+                subjectShadowRoot,
+                pos = Vector3(life.offsetX, 0f, life.offsetZ),
+                eulerDeg = EulerAngles(0f, life.yaw * 180f / PI.toFloat(), 0f),
+                scale = Vector3(airShrink, 1f, airShrink),
+            )
+            placeSculpture()
+        }
+        val target = if (life == null && creatureTouch != null && head != null) {
             TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
         // Frame-rate independent exponential smoothing toward the target turn (no snap on Return).
@@ -399,5 +464,9 @@ internal class MountedWorld(
         /** A floating subject rises and sinks by this many metres, once in about 14 seconds. */
         private const val FLOAT = 0.04f
         private const val FLOAT_PACE = 0.45f
+
+        /** Height over which a flyer's shadow shrinks to its smallest, and that smallest scale (IW-30C). */
+        private const val SHADOW_AIR_FADE = 2.4f
+        private const val SHADOW_MIN_SCALE = 0.45f
     }
 }

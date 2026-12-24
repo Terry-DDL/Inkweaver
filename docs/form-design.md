@@ -18,6 +18,7 @@ is skipped.
 | `skin` | `pattern` (`none`, `leiwen`, `scales`, `clouds`, `stripes`, `feathers`, `planks`), `tint`, `accent`, `dark` (-0.2 to 0.4) |
 | `parts` | Up to 90 solid parts, fused smoothly |
 | `details` | Up to 170 crisp separate pieces |
+| `nature` | Optional. How a living thing moves and answers a touch. See below. |
 | `world` | `setting`, `mood`, `ground`, `ridge`, `light`, `scatter`, `place` |
 
 Colours are `#rrggbb` or `ink`, `ivory`, `gold`, `red`, `blue`, `green`, `white`. Setting `"m": 1` on any part
@@ -38,6 +39,13 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
 - `fan`: root `o`, up to 26 `tips`, blade width `w`
 - `curl`: centre `c`, radius `r`, `yaw`, `roll`
 - `orb`: centre `c`, radius `r`
+
+**Nature.** Optional, for a living thing (IW-30). Unknown or missing words fall back.
+
+- `temper`: `shy` (flees and calls), `friendly` (comes near), `calm` (only turns), `fierce` (lowers, roars, takes two slow steps never nearer than 3 m, patrols, returns). Default `calm`.
+- `voice`: `cat`, `dog`, `bird`, `horse`, `cow`, `roar`, `none`. Default `none`.
+- `gait`: `walk`, `hop`, `fly`, `swim`, `none`. A `creature` with no `nature` swims under water and walks
+  otherwise; everything else gets `none` and stays where it was placed, as before IW-30.
 
 **World.**
 

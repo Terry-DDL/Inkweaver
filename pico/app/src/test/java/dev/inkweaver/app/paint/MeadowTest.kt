@@ -49,6 +49,17 @@ class MeadowTest {
         assertNull(w.shadows); assertNull(w.patches); assertNull(w.petals)
     }
 
+    /** IW-30C: on dry land the subject's own shadow is split into its own batch, the item shadows stay, none on water. */
+    @Test
+    fun theSubjectShadowIsItsOwnBatchOnLand() {
+        val land = paint(on("beast", Ground.GRASS))
+        assertNotNull("item shadows stay", land.shadows)
+        assertNotNull("the subject shadow is split out", land.subjectShadow)
+        assertTrue("the subject shadow has triangles", land.subjectShadow!!.triangles > 0)
+        val sea = PaintedWorld.of(FormEngine.inflate(strokes("fish"))!!, 7, setting = Setting.UNDERWATER)
+        assertNull("no contact shadow on water", sea.subjectShadow)
+    }
+
     @Test
     fun nothingTallerThanTheAnkleGrowsInTheRing() {
         for (ground in Ground.entries) for (name in listOf("beast", "land")) {

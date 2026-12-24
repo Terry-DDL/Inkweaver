@@ -20,6 +20,12 @@ Five short event sounds are still our own synthesis (`enter`, `return`,
 the Python standard library and released under **CC0 1.0**. They will be
 replaced with recordings later.
 
+**Creature voices (IW-30/IW-31).** A drawn creature's `nature.voice` is wired
+through one table, `VoiceSounds.eventFor`, and the call sounds from where the
+animal is through `onCreatureVoice`. Cat, dog, bird, horse and cow use short
+natural **CC0 1.0** recordings listed below (`voice_*.wav`). `roar` still shares
+the synthesised CC0 `creature.wav` until a clean roar is sourced.
+
 Anyone may replace a file with a better recording, as long as it is CC0 or
 CC BY 4.0 with the licence stated on its own page, it is listed here, and the
 test above still passes.
@@ -43,6 +49,11 @@ test above still passes.
 | `audio/bubble.wav` | A soft bubble | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-22 | generated |
 | `audio/chime.wav` | A light chime | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-22 | generated |
 | `audio/creature.wav` | One friendly creature call | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-22 | generated |
+| `audio/voice_cat.wav` | Little meow of a cat #11 | Joseph SARDIN | [bigsoundbank.com/s1481](https://bigsoundbank.com/little-meow-of-a-cat-11-s1481.html) | CC0 1.0 | 2026-12-23 (uploaded 2019-07-30) | cut, mono 48 kHz, faded, level changed |
+| `audio/voice_dog.wav` | single bark - small to medium dog | haulaway | [freesound.org/s/630648](https://freesound.org/people/haulaway/sounds/630648/) | CC0 1.0 | 2026-12-23 (uploaded 2022-04-27) | cut, mono 48 kHz, faded, level changed (lifted) |
+| `audio/voice_bird.wav` | bird chirps short.mp3 | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | cut, mono 48 kHz, faded, level changed (lifted) |
+| `audio/voice_horse.wav` | Horse neighing #5 | Joseph SARDIN | [bigsoundbank.com/s1542](https://bigsoundbank.com/horse-neighing-5-s1542.html) | CC0 1.0 | 2026-12-23 (uploaded 2019-08-10) | cut, mono 48 kHz, faded, level changed |
+| `audio/voice_cow.wav` | Moo 3 - Moo Moo the Cow | manofham | [freesound.org/s/700380](https://freesound.org/people/manofham/sounds/700380/) | CC0 1.0 | 2026-12-23 (uploaded 2023-08-25) | cut, mono 48 kHz, faded, level changed |
 
 ## CC BY 4.0 attribution
 These files are used under the Creative Commons Attribution 4.0 International

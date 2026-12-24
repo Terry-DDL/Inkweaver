@@ -304,6 +304,15 @@ class WorldSound internal constructor(
         backend.logInfo("sound_start label=ev_${event.name.lowercase()} ${counts()}")
     }
 
+    /**
+     * Plays a living subject's voice (IW-30). [place] is where it is, in world-local metres, so a later positional source
+     * can sound from there; for now it plays the one-shot event of the voice through the shared event channel. A silent
+     * voice makes no sound (the generic chime still plays on a plain touch elsewhere).
+     */
+    fun playCreatureVoice(voice: dev.inkweaver.app.form.Voice, place: Vec3) {
+        VoiceSounds.eventFor(voice)?.let { play(it) }
+    }
+
     /** Advances cleanup timers for controllers fading out after a cross-fade or Return. */
     fun tick(dtSec: Float) {
         if (released || fadingOut.isEmpty()) return
