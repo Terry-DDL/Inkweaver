@@ -105,6 +105,21 @@ class LifeWorldFx {
 
     companion object {
         const val MAX_PETAL_BURSTS = 2
+        const val MAX_PETALS = 72
+
+        /** How large a creature looks, in metres: its reach from the middle, or half of a tall one's height and more. */
+        fun sizeOf(reach: Float, height: Float): Float = maxOf(reach, height * 0.6f).coerceIn(0.4f, 4.0f)
+
+        /** Larger creatures shed more petals, and larger ones, so that they read from the viewer's ring. */
+        fun petalCount(size: Float): Int = (20 + size * 20).toInt().coerceAtMost(MAX_PETALS)
+        fun petalScale(size: Float): Float = 1.4f + size * 0.55f
+
+        /** Outer radius of a ground ring: it starts outside the body and stops short of the viewer at 5.5 m. */
+        fun ringRadius(size: Float, progress: Float): Float {
+            val from = size * 0.9f + 0.2f
+            val to = minOf(from + 1.2f + size * 0.9f, 5.2f)
+            return from + (maxOf(to, from) - from) * progress
+        }
         const val PETAL_EMIT_FRACTION = 0.34f
 
         /** Duration in seconds for each of the seven world effects, or null for non-FX actions. */

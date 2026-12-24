@@ -67,6 +67,9 @@ internal class LifeFxLayer(
     private val waterRings = ArrayList<Entity>(WATER_RING_COUNT)
     private val waterRingMats = ArrayList<UnlitMaterial>(WATER_RING_COUNT)
 
+    private var size = subjectRadius.coerceIn(0.4f, 4.0f)
+    private var top = size
+
     private var quadTris = 0
     private var ringTris = 0
     private var speckTris = 0
@@ -82,6 +85,16 @@ internal class LifeFxLayer(
             glowRadius = glowSel.radius
         } else {
             glowRadius = subjectRadius.coerceIn(0.6f, 3.0f)
+        }
+
+        var low = Float.MAX_VALUE
+        var high = -Float.MAX_VALUE
+        for (b in sculptureBatches) for (i in 1 until b.batch.positions.size step 3) {
+            low = minOf(low, b.batch.positions[i]); high = maxOf(high, b.batch.positions[i])
+        }
+        if (low <= high) {
+            size = LifeWorldFx.sizeOf(subjectRadius, high - low)
+            top = high
         }
 
         queue += UploadTask("fx_glow") {
@@ -143,7 +156,7 @@ internal class LifeFxLayer(
         queue += UploadTask("fx_rings") {
             val irMat = makeFxMat(null, null, depthWrite = false).also { inkRingMat = it }
             val irMesh = uploadBrushRing(INK_RING_LINEAR, innerR = 0.72f, outerR = 1.0f, wobble = 0.055f, name = "inkweaver_fx_inkring")
-            val wrMesh = uploadBrushRing(WATER_RING_LINEAR, innerR = 0.945f, outerR = 1.0f, wobble = 0.032f, name = "inkweaver_fx_waterring")
+            val wrMesh = uploadBrushRing(WATER_RING_LINEAR, innerR = 0.9f, outerR = 1.0f, wobble = 0.032f, name = "inkweaver_fx_waterring")
             ringTris = RING_SEGMENTS * 2
             repeat(2) { i ->
                 inkRings += addModel("FxInkRing_$i", irMesh, irMat, EnvironmentOrder.LIGHT_SHAFTS - 5, parent = fxRoot)
@@ -157,7 +170,11 @@ internal class LifeFxLayer(
 
     /** Triggers [action] at subject position ([x], [y], [z]). Returns true if started. */
     fun trigger(action: LifeAction, x: Float, y: Float, z: Float, nowSec: Float): Boolean =
-        state.trigger(action, x, y, z, subjectRadius, nowSec)
+        state.trigger(
+            action, x, y, z,
+            if (action == LifeAction.PETALS || action == LifeAction.INK_RIPPLE || action == LifeAction.WATER_RING) size else subjectRadius,
+            nowSec,
+        )
 
     fun animate(nowSec: Float) {
         if (!state.anyActive()) return
@@ -194,18 +211,22 @@ internal class LifeFxLayer(
         if (pet != null) {
             val p = pet.progress
             petalMat?.setOpacity(pet.strength * 0.96f)
+            val shown = LifeWorldFx.petalCount(pet.radius)
             petals.forEachIndexed { i, ent ->
-                setEntVisible(ent, pet.strength > 0.01f)
-                val ang = (i.toFloat() / PETAL_COUNT) * 2f * PI.toFloat() + i * 0.37f
+                setEntVisible(ent, i < shown && pet.strength > 0.01f)
+                if (i >= shown) return@forEachIndexed
+                // The golden angle spreads any number of petals evenly round the creature.
+                val ang = i * 2.39996f
                 val startDelay = (i % 6) * 0.04f
                 val lp = ((p - startDelay) / (1f - startDelay)).coerceIn(0f, 1f)
-                val spread = (0.18f + lp * (0.68f + (i % 4) * 0.16f)) * pet.radius
+                val spread = (0.35f + (i % 5) * 0.17f + lp * 0.35f) * (pet.radius + 0.3f)
                 val sway = sin(lp * PI.toFloat() * 3f + i * 1.1f) * 0.11f
-                val y = (glowCenter.y + pet.radius * 0.72f + (i % 4) * 0.18f) - lp * (1.45f + (i % 3) * 0.22f)
-                val sc = (1.05f + (i % 3) * 0.24f) * (1f - 0.16f * lp)
+                val from = pet.y + top + 0.2f + (i % 4) * 0.2f
+                val y = from - lp * from * (0.65f + (i % 3) * 0.17f)
+                val sc = LifeWorldFx.petalScale(pet.radius) * (0.8f + (i % 3) * 0.2f) * (1f - 0.16f * lp)
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(pet.x + cos(ang) * spread + sway, y.coerceAtLeast(0.08f), pet.z + sin(ang) * spread * 0.65f + 0.18f),
+                    pos = Vector3(pet.x + cos(ang) * spread + sway, y.coerceAtLeast(0.08f), pet.z + sin(ang) * spread * 0.8f),
                     eulerDeg = EulerAngles(lp * 210f + i * 23f, lp * 150f + i * 37f, sin(lp * 9f + i) * 50f),
                     scale = Vector3(sc, sc, sc),
                 )
@@ -285,7 +306,7 @@ internal class LifeFxLayer(
         }
 
         // 6. INK_RIPPLE: sumi-e ink rings clearly above ground meadow texture (depth-tested against sculpture legs).
-        animateRings(state.activeOf(LifeAction.INK_RIPPLE), inkRings, inkRingMat, y = 0.06f, baseAlpha = 0.90f, maxMul = 2.45f)
+        animateRings(state.activeOf(LifeAction.INK_RIPPLE), inkRings, inkRingMat, y = 0.06f, baseAlpha = 0.90f)
 
         // 7. WATER_RING: three thin concentric brush rings that run outward and fade like painted lake ripples.
         val wr = state.activeOf(LifeAction.WATER_RING)
@@ -299,8 +320,8 @@ internal class LifeFxLayer(
                 val vis = p > 0.005f && p < 0.995f
                 setEntVisible(ent, vis)
                 val fade = (1f - p) * (1f - p * 0.3f) * kotlin.math.min(1f, p * 6f)
-                waterRingMats.getOrNull(i)?.setOpacity(fade * 0.58f)
-                val scale = wr.radius * (0.55f + p * 2.85f)
+                waterRingMats.getOrNull(i)?.setOpacity(fade * 0.85f)
+                val scale = LifeWorldFx.ringRadius(wr.radius, p)
                 PaintedBatchRenderer.setTransform(
                     ent,
                     pos = Vector3(wr.x, 0.048f, wr.z),
@@ -317,7 +338,6 @@ internal class LifeFxLayer(
         mat: UnlitMaterial?,
         y: Float,
         baseAlpha: Float,
-        maxMul: Float,
     ) {
         if (fx == null) {
             mat?.setOpacity(0f)
@@ -329,7 +349,7 @@ internal class LifeFxLayer(
             val p = ((fx.progress - i * 0.20f) / (1f - i * 0.20f)).coerceIn(0f, 1f)
             val vis = fx.strength > 0.01f && p > 0.005f
             setEntVisible(ent, vis)
-            val scale = fx.radius * (0.60f + p * maxMul)
+            val scale = LifeWorldFx.ringRadius(fx.radius, p)
             PaintedBatchRenderer.setTransform(
                 ent,
                 pos = Vector3(fx.x, y, fx.z),
@@ -468,7 +488,7 @@ internal class LifeFxLayer(
     }
 
     private companion object {
-        const val PETAL_COUNT = 36
+        const val PETAL_COUNT = LifeWorldFx.MAX_PETALS
         const val MIST_COUNT = 5
         const val WATER_RING_COUNT = 3
         const val SPARK_COUNT = 16

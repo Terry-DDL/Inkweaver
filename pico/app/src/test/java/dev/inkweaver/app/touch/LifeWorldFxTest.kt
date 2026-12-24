@@ -94,4 +94,21 @@ class LifeWorldFxTest {
         assertNull(LifeWorldFx.soundFor(LifeAction.INK_RIPPLE))
         assertNotNull(LifeWorldFx.soundFor(LifeAction.SPARKS))
     }
+
+    @Test
+    fun worldEffectsGrowWithTheCreature() {
+        val small = LifeWorldFx.sizeOf(0.4f, 0.6f)
+        val tall = LifeWorldFx.sizeOf(0.6f, 3.5f)
+        val wide = LifeWorldFx.sizeOf(2.6f, 1.5f)
+        assertTrue(small < tall && tall < wide)
+        assertTrue(LifeWorldFx.petalCount(small) < LifeWorldFx.petalCount(wide))
+        assertTrue(LifeWorldFx.petalCount(4f) <= LifeWorldFx.MAX_PETALS)
+        assertTrue(LifeWorldFx.petalScale(small) < LifeWorldFx.petalScale(wide))
+        for (size in listOf(small, tall, wide, 4f)) {
+            // Rings show outside the body, spread, and never pass the viewer.
+            assertTrue(LifeWorldFx.ringRadius(size, 0f) > size * 0.9f)
+            assertTrue(LifeWorldFx.ringRadius(size, 1f) >= LifeWorldFx.ringRadius(size, 0f))
+            assertTrue(LifeWorldFx.ringRadius(size, 1f) <= 5.5f)
+        }
+    }
 }
