@@ -35,6 +35,28 @@ object SoundTuning {
     /** Directivity sharpness (0 = widest radiation). */
     const val POINT_DIRECTIVITY_SHARPNESS = 0f
 
+    /** Maximum simultaneous active audio controllers across ambient, points, calls, and motion foley (IW-40). */
+    const val MAX_ACTIVE_PLAYERS = 6
+
+    /** Motion foley base level — kept subtle under ambient music and never cartoonish (IW-40). */
+    const val MOTION_MASTER_GAIN = 0.28f
+
+    /** Maximum allowed volume for any single motion foley event. */
+    const val MOTION_MAX_VOLUME = 0.42f
+
+    /** Playback speed / pitch mapping from subject `size` (0 = small/high, 1 = large/low). */
+    const val PITCH_SMALL = 1.38f
+    const val PITCH_LARGE = 0.68f
+    const val PITCH_MIN = 0.55f
+    const val PITCH_MAX = 1.65f
+    const val PITCH_JITTER = 0.08f
+
+    /** Call tuning: rare idle, soft near, full prompt touch (IW-40). */
+    const val IDLE_CALL_GAP_SEC = 14.0f
+    const val IDLE_CALL_GAIN = 0.50f
+    const val NEAR_CALL_GAIN = 0.62f
+    const val VOICE_PITCH_RANGE = 0.28f
+
     /** One-shot volume for each [SoundEvent] played through `ChannelAudioComponent`. */
     val EVENT_VOLUMES: Map<SoundEvent, Float> = mapOf(
         SoundEvent.BRUSH to 0.35f,
@@ -51,6 +73,11 @@ object SoundTuning {
         SoundEvent.VOICE_BIRD to 0.45f,
         SoundEvent.VOICE_HORSE to 0.45f,
         SoundEvent.VOICE_COW to 0.45f,
+        SoundEvent.FX_SOFT to 0.30f,
+        SoundEvent.FX_WOOD to 0.32f,
+        SoundEvent.FX_STONE to 0.28f,
+        SoundEvent.FX_METAL to 0.26f,
+        SoundEvent.FX_WHOOSH to 0.26f,
     )
 
     fun eventVolume(event: SoundEvent): Float = EVENT_VOLUMES[event] ?: 0.5f

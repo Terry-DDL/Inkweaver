@@ -33,6 +33,7 @@ internal interface SoundControllerHandle {
     val volume: Float
     fun setLoop(loop: Boolean)
     fun setVolume(volume: Float)
+    fun setPlaybackSpeed(speed: Float) {}
     fun fade(targetVolume: Float, durationMs: Long)
     fun play()
     fun pause()
@@ -150,6 +151,9 @@ private class PicoControllerHandle(private val ctrl: AudioPlayerController) : So
     override val volume: Float get() = ctrl.getVolume()
     override fun setLoop(loop: Boolean) { ctrl.setLoop(loop) }
     override fun setVolume(volume: Float) { ctrl.setVolume(volume.coerceIn(0f, 1f)) }
+    override fun setPlaybackSpeed(speed: Float) {
+        runCatching { ctrl.setPlaybackSpeed(speed.coerceIn(SoundTuning.PITCH_MIN, SoundTuning.PITCH_MAX)) }
+    }
     override fun fade(targetVolume: Float, durationMs: Long) {
         ctrl.fade(targetVolume.coerceIn(0f, 1f), durationMs, AudioInterpolatorType.CUBIC)
     }

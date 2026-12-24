@@ -79,16 +79,16 @@ internal class MountedWorld(
 
     /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
     private val subjectTarget: TouchTarget? = touchTargets.firstOrNull { it.kind == TouchKind.CREATURE || it.kind == TouchKind.SUBJECT }
-    /** Drives both moving and still subjects, plus the person's own drawing before AI answers (IW-34/IW-39). */
+    /** Procedural leg/wing/tail rig bound to dynamic sculpture batches (IW-35). Active only while moving. */
+    private val partRig: PreparedPartRig? = prepared.partRig
+    /** Drives both moving and still subjects, plus the person's own drawing before AI answers (IW-34/IW-39/IW-40). */
     private val life: CreatureLife? = prepared.design?.let {
-        CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f)
+        CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f, legCount = partRig?.rig?.legCount ?: 0)
     } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
     /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
     val creatureMoves: Boolean = life?.canMove == true
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
     private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
-    /** Procedural leg/wing/tail rig bound to dynamic sculpture batches (IW-35). Active only while moving. */
-    private val partRig: PreparedPartRig? = prepared.partRig
     private var boundRigMeshes: List<Triple<PartRig.SkinBinding, MeshResource, MeshResource>> = emptyList()
     private var rigWasActive = false
     private var rigWeight = 0f
@@ -96,8 +96,11 @@ internal class MountedWorld(
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
     private var lastFollowZ = 0f
-    /** Called from where the creature is when it should call out (IW-30). Set by the controller; the stage plays the voice. */
+    /** Called from where the creature is when it should call out (IW-30/IW-40). */
     private var onVoice: (() -> Unit)? = null
+    private var onSubjectVoice: ((dev.inkweaver.app.form.LifeVoice, Float, Float) -> Unit)? = null
+    private var onMotionCue: ((dev.inkweaver.app.sound.SoundCue) -> Unit)? = null
+    private var motionJitterSeed = prepared.seed.toInt()
     /** Called when a world FX cue wants a gentle one-shot sound (IW-34). */
     private var onFxSound: ((SoundEvent) -> Unit)? = null
     /** This subject's voice, so the stage plays the right recording from where it is (IW-30). */
@@ -105,6 +108,12 @@ internal class MountedWorld(
 
     /** Attaches the one-shot voice sink for this world's living subject. */
     fun onCreatureVoice(listener: () -> Unit) { onVoice = listener }
+
+    /** Attaches the shaped `LifeVoice` call sink (IW-40). */
+    fun onSubjectVoice(listener: (dev.inkweaver.app.form.LifeVoice, Float, Float) -> Unit) { onSubjectVoice = listener }
+
+    /** Attaches the shaped motor foley sink (IW-40). */
+    fun onMotionSound(listener: (dev.inkweaver.app.sound.SoundCue) -> Unit) { onMotionCue = listener }
 
     /** Attaches the one-shot sound sink for this world's painted life effects (IW-34). */
     fun onLifeFxSound(listener: (SoundEvent) -> Unit) { onFxSound = listener }
@@ -379,8 +388,19 @@ internal class MountedWorld(
         if (life != null) {
             // Forward each distinct touch event once (never re-triggering while held).
             life.forwardTouch(subjectTouch, subjectTouch?.atSec ?: 0f, head)
-            val call = life.advance(timeSec, head)
-            if (call && creatureMoves) onVoice?.invoke()
+            val call = life.advance(timeSec, head) { ev ->
+                val listener = onMotionCue ?: return@advance
+                motionJitterSeed = motionJitterSeed * 1103515245 + 12345
+                val jitter = (((motionJitterSeed ushr 16) and 0x7fff) / 16383.5f) - 1f
+                listener(dev.inkweaver.app.sound.MotionSoundMap.resolve(ev, life.material, life.ground, life.setting, jitter))
+            }
+            if (call) {
+                if (life.voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) {
+                    onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale)
+                } else if (creatureMoves) {
+                    onVoice?.invoke()
+                }
+            }
             life.worldFx?.let { triggerLifeFx(it, timeSec) }
             if (creatureMoves) {
                 // Keep the collider over the moving body only when its position actually changed.

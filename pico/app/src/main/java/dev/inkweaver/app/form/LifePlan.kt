@@ -20,6 +20,24 @@ enum class VoiceFamily {
     BELL, WOOD, STRING, WATER, WIND, NONE,
 }
 
+/** Material timbre for motion and contact sounds (IW-40). */
+enum class SubjectMaterial {
+    SOFT, WOOD, METAL, STONE, PAPER, SHELL, WATER, AIR;
+
+    companion object {
+        fun defaultFor(kind: DesignKind, skin: SkinPattern, setting: Setting?): SubjectMaterial = when {
+            setting == Setting.UNDERWATER -> WATER
+            skin == SkinPattern.PLANKS -> WOOD
+            skin == SkinPattern.SCALES -> SHELL
+            skin == SkinPattern.FEATHERS || skin == SkinPattern.CLOUDS -> AIR
+            kind == DesignKind.ABSTRACT -> PAPER
+            kind == DesignKind.OBJECT -> WOOD
+            kind == DesignKind.LANDSCAPE -> STONE
+            else -> SOFT
+        }
+    }
+}
+
 /** Optional movement hint on a `limb` or `fan`, read by the procedural rig (IW-33). */
 enum class PartMove { STEP, FLAP, WAG, SWAY, WAVE }
 
@@ -203,12 +221,21 @@ class LifePlan(
     val touch: List<List<LifeStep>> = emptyList(),
     val voice: LifeVoice = LifeVoice(),
     val motion: MotionParams? = null,
+    val material: SubjectMaterial? = null,
 ) {
     /** True when any step translates the subject across the world. */
     val moves: Boolean by lazy {
         val all = idle + near + touch.flatten()
         all.any { it.action in PLACE_MOVES }
     }
+
+    /** Returns explicit [material] when provided, otherwise derives a default from kind, skin, and setting. */
+    fun effectiveMaterial(design: FormDesign? = null): SubjectMaterial =
+        material ?: if (design != null) {
+            SubjectMaterial.defaultFor(design.kind, design.skin.pattern, design.world.setting)
+        } else {
+            SubjectMaterial.SOFT
+        }
 
     /** Returns explicit [motion] when provided, otherwise derives defaults from [design] shape and legacy nature. */
     fun effectiveMotion(design: FormDesign? = null): MotionParams =

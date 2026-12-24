@@ -48,6 +48,12 @@ class WorldSceneController {
     /** Told where and with which voice a living subject calls out (IW-30), in world-local metres. */
     private var voiceListener: (Vec3, dev.inkweaver.app.form.Voice) -> Unit = { _, _ -> }
 
+    /** Told when any subject emits a shaped `LifeVoice` call (IW-40). */
+    private var subjectVoiceListener: (Vec3, dev.inkweaver.app.form.LifeVoice, Float, Float) -> Unit = { _, _, _, _ -> }
+
+    /** Told when any subject emits a shaped motor foley cue (IW-40). */
+    private var motionSoundListener: (Vec3, dev.inkweaver.app.sound.SoundCue) -> Unit = { _, _ -> }
+
     /** Told when a painted life effect plays an optional one-shot sound (IW-34). */
     private var lifeFxSoundListener: (SoundEvent) -> Unit = {}
 
@@ -59,6 +65,12 @@ class WorldSceneController {
 
     /** Sets the one listener for a living subject's call (IW-30), carrying where it is and which voice to play. */
     fun onCreatureVoice(listener: (Vec3, dev.inkweaver.app.form.Voice) -> Unit) { voiceListener = listener }
+
+    /** Sets the listener for any subject's shaped `LifeVoice` call (IW-40). */
+    fun onSubjectVoice(listener: (Vec3, dev.inkweaver.app.form.LifeVoice, Float, Float) -> Unit) { subjectVoiceListener = listener }
+
+    /** Sets the listener for shaped motor sound cues positioned at the subject (IW-40). */
+    fun onMotionSound(listener: (Vec3, dev.inkweaver.app.sound.SoundCue) -> Unit) { motionSoundListener = listener }
 
     /** Sets the one listener for painted life-FX sounds (IW-34). */
     fun onLifeFxSound(listener: (SoundEvent) -> Unit) { lifeFxSoundListener = listener }
@@ -78,6 +90,14 @@ class WorldSceneController {
 
     private fun wireCreatureVoice(world: MountedWorld) {
         world.onLifeFxSound { lifeFxSoundListener(it) }
+        world.onSubjectVoice { lv, size, gainScale ->
+            val p = world.creaturePlace()
+            subjectVoiceListener(if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z), lv, size, gainScale)
+        }
+        world.onMotionSound { cue ->
+            val p = world.creaturePlace()
+            motionSoundListener(if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z), cue)
+        }
         val voice = world.creatureVoice ?: return
         world.onCreatureVoice {
             val p = world.creaturePlace()

@@ -37,6 +37,7 @@ object LifeParser {
                 list.ifEmpty { null }
             }
         val voice = parseVoice(o["voice"])
+        val material = parseMaterial(o["material"])
         if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null) {
             return LifeDefaults.forKind(kind, nature)
         }
@@ -48,7 +49,14 @@ object LifeParser {
             touch = touch,
             voice = voice,
             motion = parsedMotion,
+            material = material,
         )
+    }
+
+    /** Parses optional `life.material`, returning null for missing or unknown words. */
+    fun parseMaterial(raw: Any?): SubjectMaterial? {
+        val s = (raw as? String)?.lowercase(Locale.ROOT)?.trim() ?: return null
+        return SubjectMaterial.entries.find { it.name.lowercase(Locale.ROOT) == s }
     }
 
     /** Parses optional `life.motion` numbers, filling missing fields from shape defaults. */

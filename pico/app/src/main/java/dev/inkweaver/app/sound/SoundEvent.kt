@@ -38,7 +38,14 @@ enum class SoundEvent(vararg val files: String) {
     VOICE_DOG("audio/voice_dog.wav"),
     VOICE_BIRD("audio/voice_bird.wav"),
     VOICE_HORSE("audio/voice_horse.wav"),
-    VOICE_COW("audio/voice_cow.wav");
+    VOICE_COW("audio/voice_cow.wav"),
+
+    /** Neutral CC0 foley sounds shaped by size pitch, loudness, and material/ground (IW-40). */
+    FX_SOFT("audio/fx_soft.wav"),
+    FX_WOOD("audio/fx_wood.wav"),
+    FX_STONE("audio/fx_stone.wav"),
+    FX_METAL("audio/fx_metal.wav"),
+    FX_WHOOSH("audio/fx_whoosh.wav");
 
     /** The file when there is exactly one; brush callers read [files]. */
     val file: String get() = files.single()

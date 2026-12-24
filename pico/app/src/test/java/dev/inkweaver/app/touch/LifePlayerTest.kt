@@ -159,7 +159,7 @@ class LifePlayerTest {
     fun voiceFamiliesMapToNearestExistingSound() {
         for (f in VoiceFamily.entries) {
             val ev = VoiceSounds.eventFor(f)
-            if (f == VoiceFamily.NONE || f == VoiceFamily.WIND) assertNull("$f", ev)
+            if (f == VoiceFamily.NONE) assertNull("$f", ev)
             else assertNotNull("$f", ev)
         }
     }

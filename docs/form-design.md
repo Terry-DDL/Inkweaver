@@ -123,6 +123,8 @@ Optional `life.motion` drives one parametric motor for every `kind` (`creature`,
 - `order`: `alternate`, `ripple`, `together`, or `pairs`
 - `lean` (`0..1`), `squash` (`0..1`), `heading` (`-180..180` degrees)
 
+Optional `life.material` (`soft`, `wood`, `metal`, `stone`, `paper`, `shell`, `water`, `air`) shapes motion and contact sounds through the neutral foley table (`MotionSoundMap`, IW-40). Defaults derive from `kind`, `skin.pattern`, and `world.setting`.
+
 Unreadable `abstract` drawings default to an ink spirit that hovers (`float`), breathes, comes closer, shies back, calls, and ripples ink.
 
 Under water, plants, corals and rocks grow in nine clumps around the ring with open water between them, and low
