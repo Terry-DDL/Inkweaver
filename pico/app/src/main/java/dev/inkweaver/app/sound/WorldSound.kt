@@ -476,7 +476,8 @@ class WorldSound internal constructor(
         }
         middleDueSec?.let {
             middleDueSec = it - dt
-            if (it - dt <= 0f && foreground) {
+            // It waits for a free player, so the change never sounds more than the cap at once.
+            if (it - dt <= 0f && foreground && activePlayerCount < SoundTuning.MAX_ACTIVE_PLAYERS) {
                 middleDueSec = null
                 activePlan?.let { plan -> startMiddle(plan.middle, SoundTuning.MIDDLE_FADE_IN_MS) }
             }
