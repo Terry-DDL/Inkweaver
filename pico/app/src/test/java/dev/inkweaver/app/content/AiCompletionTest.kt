@@ -92,6 +92,20 @@ class AiCompletionTest {
     }
 
     @Test
+    fun everyKindOfNoAnswerBringsTheBeingOfTheDevice() {
+        for (reason in AiResult.Reason.entries) runBlocking {
+            val stage = Stage().also { it.gate.complete(Unit) }
+            val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+            val ai = AiCompletion(timeline, stage, { AiResult.Unavailable(reason) }, { it.removeFirst().run() }, {}, { cat })
+            ai.ask()
+            timeline.onWorldUploaded(timeline.generation)
+            repeat(400) { timeline.tick(0.05f); ai.frame() }
+            assertSame("$reason", cat, ai.shown)
+            assertEquals("$reason", Phase.STEADY, timeline.phase)
+        }
+    }
+
+    @Test
     fun everyKindOfNoAnswerKeepsTheOwnWorldAndSaysWhyOnce() {
         for (reason in AiResult.Reason.entries) run { _ ->
             standing()

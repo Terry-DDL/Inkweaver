@@ -4,13 +4,16 @@ import dev.inkweaver.app.ai.AiDesigner
 import dev.inkweaver.app.ai.AiResult
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.LocalDesign
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
 import dev.inkweaver.app.paint.deliverOrRecycle
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.sound.SoundPlan
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 /** Builds the worlds that a drawing leads to: the person's own, and the one the AI makes of it. Both use the seed of the drawing. */
 internal class EntryScenes(
@@ -27,6 +30,13 @@ internal class EntryScenes(
     suspend fun own(strokes: List<InkStroke>): PreparedKitScene? = worlds.prepareDrawingScene(strokes, cancel())
 
     suspend fun answer(strokes: List<InkStroke>): AiResult = designer.design(StrokeToFormAdapter.toFormStrokes(strokes))
+
+    /** The being that the device makes from the strokes alone, for every day on which the AI gives none. */
+    suspend fun local(strokes: List<InkStroke>): FormDesign? = cancel().let { check ->
+        withContext(Dispatchers.Default) {
+            LocalDesign.of(StrokeToFormAdapter.toFormStrokes(strokes), StrokeToFormAdapter.computeDrawingSeed(strokes), check)?.design
+        }
+    }
 
     /** The second world of one entry. */
     fun second(strokes: List<InkStroke>) = object : SecondWorld<PreparedKitScene> {

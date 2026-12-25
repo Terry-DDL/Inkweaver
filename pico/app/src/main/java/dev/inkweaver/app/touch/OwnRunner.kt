@@ -33,7 +33,14 @@ class OwnRunner(
     private val wet: Boolean,
     private val meadow: Boolean,
     private val seed: Long,
+    /** How near to a person who stands still it keeps, in metres; 0 for one that does not seek company. */
+    private val company: Float = 0f,
 ) {
+    private var stoodX = 0f
+    private var stoodZ = 0f
+    private var stoodSec = 0f
+    /** The person has stood so long that it stays by them. */
+    private val keeping get() = company > 0f && stoodSec > COMPANY_AFTER
     var active = false; private set
     var walking = false; private set
     /** On the way to the place, before the first word there. */
@@ -84,6 +91,7 @@ class OwnRunner(
         hunger = 0.25f + 0.3f * temper.play
         mood = OwnMood.AT_EASE; clock = 0f; count = 0; done.fill(0)
         interrupt(); pause = 0.5f
+        stoodSec = 0f
     }
 
     /** Someone came, or an answer runs: whatever it was doing is dropped at once. */
@@ -103,13 +111,27 @@ class OwnRunner(
     }
 
     /** Time passes also while it is busy with someone. */
-    fun rest(dt: Float) = feel(dt, null)
+    fun rest(dt: Float, headX: Float, headZ: Float) {
+        stand(dt, headX, headZ)
+        feel(dt, null)
+    }
+
+    private fun stand(dt: Float, headX: Float, headZ: Float) {
+        if (hypot(headX - stoodX, headZ - stoodZ) > STOOD_WITHIN) {
+            stoodX = headX; stoodZ = headZ; stoodSec = 0f
+        } else stoodSec += dt
+    }
 
     fun advance(dt: Float, x: Float, z: Float, footprint: Float, headX: Float, headZ: Float, keep: Float) {
         active = true
         ripple = false
         pose.clear()
+        stand(dt, headX, headZ)
         feel(dt, word)
+        // It has strayed too far from someone who waits: what it was at is left, and the next thing is near them.
+        if (keeping && hypot((if (going) goalX else x) - headX, (if (going) goalZ else z) - headZ) > company + 0.3f) {
+            going = false; word = null; flyer = null; index = words.size; pause = 0f; faceTo = Float.NaN
+        }
         pace = when (mood) { OwnMood.PLAYFUL -> 1.15f; OwnMood.TIRED -> 0.6f; OwnMood.AT_EASE -> 0.85f }
         backIn -= dt
         if (backIn < -LOOK_BACK_SEC) backIn = 5f + rng.nextFloat() * 6f
@@ -163,6 +185,16 @@ class OwnRunner(
         var bestScore = -Float.MAX_VALUE
         var bestSpot: FloatArray? = null
         var bestFlyer: Obstacle? = null
+        // It comes back to them in between.
+        if (keeping && place != OwnPlace.PERSON && rng.nextFloat() < 0.5f) {
+            find(OwnPlace.PERSON, x, z, footprint, headX, headZ, keep)?.let { spot ->
+                place = OwnPlace.PERSON
+                words = listOf(OwnWord.LOOK_UP, OwnWord.SIT)
+                index = 0
+                aim(spot, null)
+                return
+            }
+        }
         for (i in entries.indices) {
             val entry = entries[i]
             val spot = find(entry.at, x, z, footprint, headX, headZ, keep) ?: continue
@@ -186,10 +218,13 @@ class OwnRunner(
             OwnMood.AT_EASE -> entry.does
         }
         index = 0
+        aim(bestSpot!!, bestFlyer)
+    }
+
+    private fun aim(spot: FloatArray, met: Obstacle?) {
         side = if (rng.nextBoolean()) 1f else -1f
-        val spot = bestSpot!!
         goalX = spot[0]; goalZ = spot[1]; thingX = spot[2]; thingZ = spot[3]; thingRadius = spot[4]
-        flyer = bestFlyer
+        flyer = met
         going = true; walkSec = 0f; stuckSec = 0f; bestLeft = Float.MAX_VALUE
     }
 
@@ -210,6 +245,8 @@ class OwnRunner(
                 if (d <= 1e-3f) gz -= keep
             }
             k = hypot(gx, gz)
+            // A place far from someone who waits is not taken.
+            if (keeping && hypot(gx - headX, gz - headZ) > company + 0.05f) return null
             return if (k > OWN_RANGE + 0.5f) null else floatArrayOf(gx, gz, tx, tz, r)
         }
         /**
@@ -261,7 +298,7 @@ class OwnRunner(
             }
             OwnPlace.PERSON -> {
                 val d = hypot(headX, headZ)
-                val go = (d - keep - 1.5f).coerceIn(0f, 3f)
+                val go = if (keeping) (d - maxOf(keep, company * 0.8f)).coerceAtLeast(0f) else (d - keep - 1.5f).coerceIn(0f, 3f)
                 if (d < 1e-3f) null else spot(headX / d * go, headZ / d * go, headX, headZ)
             }
         }
@@ -397,6 +434,9 @@ class OwnRunner(
         /** How far from home a thing may stand and still be the place meant: it goes as near as it may. */
         val SIDES = floatArrayOf(0f, 1.2f, -1.2f, 2.4f, -2.4f, 3.14f)
         const val FAR = 30f
+        const val COMPANY_AFTER = 20f
+        /** A person who moves no more than this is standing still. */
+        const val STOOD_WITHIN = 0.3f
         const val EASE = 0.4f
         const val LOOK_BACK_SEC = 1.3f
         const val WALK_MOST = 16f

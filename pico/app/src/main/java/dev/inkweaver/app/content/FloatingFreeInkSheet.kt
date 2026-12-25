@@ -1,6 +1,12 @@
 package dev.inkweaver.app.content
 
 import android.util.Log
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +35,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -46,6 +55,8 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.ToggleButton
 import com.pico.spatial.ui.design.ToggleButtonDefaults
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
 private const val TAG = "InkweaverFreeInk"
 
@@ -101,13 +112,13 @@ internal fun FloatingFreeInkSheet(
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             SheetHeader(inkState = inkState, mode = mode)
+            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             FreeInkCanvas(
                 inkState = inkState,
                 sumiBrush = brushes.sumiBrush,
                 onStrokeStart = onStrokeStart,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .fillMaxSize()
                     .padding(vertical = 8.dp)
                     .onGloballyPositioned { coords ->
                         val p = coords.positionInRoot()
@@ -124,7 +135,37 @@ internal fun FloatingFreeInkSheet(
                         }
                     },
             )
+                // Gone with the first stroke. It takes no input, so the pen goes through it.
+                if (mode == InkToolMode.DRAW && inkState.strokes.isEmpty() && inkState.activeStroke == null) Invitation()
+            }
             SheetFooter(inkState = inkState, hasStrokes = hasStrokes, onEnter = onEnter)
+        }
+    }
+}
+
+/** One sentence, and under it a brush line that draws itself again and again. */
+@Composable
+private fun Invitation() {
+    val turn by rememberInfiniteTransition(label = "invite").animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(3200, easing = LinearEasing)),
+        label = "stroke",
+    )
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(text = UiText.INVITE, color = PaperSheetStyle.InkPrimary, fontSize = 24.sp, fontWeight = FontWeight.Medium)
+        Canvas(modifier = Modifier.size(width = 180.dp, height = 46.dp)) {
+            val drawn = (turn / 0.7f).coerceAtMost(1f)
+            val fade = 1f - ((turn - 0.8f) / 0.2f).coerceIn(0f, 1f)
+            var last = Offset(0f, size.height / 2)
+            var tip = last
+            for (i in 1..(48 * drawn).toInt()) {
+                val t = i / 48f
+                tip = Offset(size.width * t, size.height * (0.5f - 0.34f * sin(t * 2f * PI.toFloat()) * (1f - 0.4f * t)))
+                drawLine(PaperSheetStyle.InkPrimary.copy(alpha = 0.55f * fade), last, tip, strokeWidth = (6f - 4f * t).dp.toPx(), cap = StrokeCap.Round)
+                last = tip
+            }
+            drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = fade), radius = 5.dp.toPx(), center = tip)
         }
     }
 }
@@ -137,12 +178,8 @@ private fun SheetHeader(inkState: FreeInkState, mode: InkToolMode) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(text = "Inkweaver", color = PaperSheetStyle.InkPrimary, fontSize = 26.sp, fontWeight = FontWeight.Medium)
-            Text(
-                text = if (mode == InkToolMode.DRAW) "Draw on paper" else "Drag any stroke to move",
-                color = PaperSheetStyle.InkMuted,
-                fontSize = 16.sp,
-            )
+            Text(text = UiText.TITLE, color = PaperSheetStyle.InkPrimary, fontSize = 26.sp, fontWeight = FontWeight.Medium)
+            if (mode == InkToolMode.EDIT) Text(text = UiText.EDIT_HINT, color = PaperSheetStyle.InkMuted, fontSize = 16.sp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             ToggleButton(
@@ -155,7 +192,7 @@ private fun SheetHeader(inkState: FreeInkState, mode: InkToolMode) {
                     uncheckedContainerColor = PaperSheetStyle.PaperStone,
                     uncheckedContentColor = PaperSheetStyle.PaperStoneText,
                 ),
-            ) { Text(text = "Draw", fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+            ) { Text(text = UiText.DRAW, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
             ToggleButton(
                 checked = mode == InkToolMode.EDIT,
                 onCheckedChange = { inkState.setMode(InkToolMode.EDIT); Log.i(TAG, "Mode switched to EDIT") },
@@ -166,7 +203,7 @@ private fun SheetHeader(inkState: FreeInkState, mode: InkToolMode) {
                     uncheckedContainerColor = PaperSheetStyle.PaperStone,
                     uncheckedContentColor = PaperSheetStyle.PaperStoneText,
                 ),
-            ) { Text(text = "Edit", fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+            ) { Text(text = UiText.EDIT, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
         }
     }
 }
@@ -190,7 +227,7 @@ private fun SheetFooter(inkState: FreeInkState, hasStrokes: Boolean, onEnter: ()
                     containerColor = PaperSheetStyle.PaperStone,
                     contentColor = PaperSheetStyle.PaperStoneText,
                 ),
-            ) { Text(text = "Undo", fontSize = 19.sp, fontWeight = FontWeight.Medium) }
+            ) { Text(text = UiText.UNDO, fontSize = 19.sp, fontWeight = FontWeight.Medium) }
             Button(
                 onClick = { inkState.reset(); Log.i(TAG, "Reset cleared canvas to blank paper") },
                 enabled = hasStrokes,
@@ -199,9 +236,20 @@ private fun SheetFooter(inkState: FreeInkState, hasStrokes: Boolean, onEnter: ()
                     containerColor = PaperSheetStyle.PaperStone,
                     contentColor = PaperSheetStyle.PaperStoneText,
                 ),
-            ) { Text(text = "Reset", fontSize = 19.sp, fontWeight = FontWeight.Medium) }
+            ) { Text(text = UiText.CLEAR, fontSize = 19.sp, fontWeight = FontWeight.Medium) }
         }
+        // Once something is drawn, the way in breathes a little.
+        val breath by rememberInfiniteTransition(label = "enter").animateFloat(
+            initialValue = 1f,
+            targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse),
+            label = "breath",
+        )
         Button(
+            modifier = Modifier.graphicsLayer {
+                val k = if (hasStrokes) breath else 1f
+                scaleX = k; scaleY = k
+            },
             onClick = onEnter,
             enabled = hasStrokes,
             size = ButtonDefaults.buttonSize(width = 168.dp, height = 54.dp),
@@ -209,7 +257,7 @@ private fun SheetFooter(inkState: FreeInkState, hasStrokes: Boolean, onEnter: ()
                 containerColor = if (hasStrokes) PaperSheetStyle.SealVermilion else PaperSheetStyle.PaperStone,
                 contentColor = if (hasStrokes) PaperSheetStyle.PaperWarmFallback else PaperSheetStyle.InkMuted.copy(alpha = 0.65f),
             ),
-        ) { Text(text = "Enter", fontSize = 19.sp, fontWeight = FontWeight.Medium) }
+        ) { Text(text = UiText.ENTER, fontSize = 19.sp, fontWeight = FontWeight.Medium) }
     }
 }
 

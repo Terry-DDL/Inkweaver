@@ -86,7 +86,8 @@ fun HomeStage(
 
     val paperBrushes = rememberInkPaperBrushes()
     val onEnterDrawing: () -> Unit = {
-        if (canEnterWorld(inkState.strokes)) {
+        // A second press must not start a second entry.
+        if (!isEntered && canEnterWorld(inkState.strokes)) {
             val captured = inkState.captureEntrySnapshot()
             entrySnapshot = captured; isEntered = true
             Log.i(TAG, "Enter spatial artwork: rev=${captured.sourceRevision} strokes=${captured.strokes.size}")
@@ -117,6 +118,8 @@ fun HomeStage(
         sharedReady = true
         Log.i(TAG, "Shared world assets ready (max_main_block_ms=$maxMs slowest=$slowest)")
         worldSound.preload()
+        // One soft note as the sheet waits for the first line.
+        if (!isEntered && inkState.strokes.isEmpty()) worldSound.play(SoundEvent.CHIME)
     }
 
     val currentRev = inkState.revision

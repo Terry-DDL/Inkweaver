@@ -74,6 +74,7 @@ class AiDesignerTest {
             Triple(200, "{\"error\":\"no picture\"}", AiResult.Reason.UNUSABLE),
             Triple(200, "I cannot help with this drawing.", AiResult.Reason.REFUSED),
             Triple(200, "", AiResult.Reason.REFUSED),
+            Triple(200, """{"name":"x","world":{"setting":"land","scatter":[{"k":"rock","n":5}]}}""", AiResult.Reason.UNUSABLE),
             Triple(422, "{}", AiResult.Reason.REFUSED),
             Triple(504, "{}", AiResult.Reason.TOO_SLOW),
             Triple(502, "{}", AiResult.Reason.OFFLINE),

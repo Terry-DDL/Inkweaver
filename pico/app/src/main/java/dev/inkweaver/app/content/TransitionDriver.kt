@@ -139,9 +139,11 @@ internal class TransitionDriver(
                 nearPainting = launch { worldController.prepareNearGroundSafely(scene) }
                 if (scene.design != null) return
                 val second = UploadMeter()
-                val ai = AiCompletion(timeline, scenes.second(snap.strokes), { scenes.answer(snap.strokes) }, second::drain) {
-                    Log.i(TRANSITION_TAG, "$it since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs} $second")
-                }
+                val ai = AiCompletion(
+                    timeline, scenes.second(snap.strokes), { scenes.answer(snap.strokes) }, second::drain,
+                    log = { Log.i(TRANSITION_TAG, "$it since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs} $second") },
+                    fallback = { scenes.local(snap.strokes) },
+                )
                 completion = ai
                 launch { ai.ask() }
             }
