@@ -18,7 +18,7 @@ class GroundLight internal constructor(ground: Ground, palette: MoodPalette, see
     private val bright = when (ground) {
         Ground.SNOW -> floatArrayOf(1.03f, 1.01f, 0.98f)
         Ground.SAND -> floatArrayOf(1.10f, 1.08f, 1.04f)
-        else -> floatArrayOf(1.12f, 1.09f, 0.94f)
+        else -> floatArrayOf(1.08f, 1.06f, 1.00f)
     }
     private val shift = Dice(seed * 13 + 5).range(0f, 400f)
 

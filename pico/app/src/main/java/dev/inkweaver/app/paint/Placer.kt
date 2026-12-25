@@ -48,7 +48,7 @@ internal class Batches {
 
 private val SAND_PEAK = Pigment.Gradient(0xe8cf9c, 0xb07f68, 0.6f)
 private val SAND_LINE = Pigment.Flat(0x8a5f48)
-private val GRASS_FOOT = Painter.rgb(0x76985e)
+private val GRASS_FOOT = Painter.rgb(0xabae90)
 private val SNOW_FOOT = Painter.rgb(0xeef4fa)
 
 /** Factors in linear light for something dark and near; blue stays longest, as under water. */

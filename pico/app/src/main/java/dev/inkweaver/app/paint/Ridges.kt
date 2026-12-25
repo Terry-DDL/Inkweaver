@@ -25,9 +25,9 @@ internal object Ridges {
     private class Look(val height: Float, val spread: Float, val crowd: Float, val ochre: Float, val fold: Float)
 
     private val RANGES = listOf(
-        Range(150f, 50f, 0.56f, 10, 12),
-        Range(106f, 29f, 0.76f, 11, 16),
-        Range(68f, 14f, 0.97f, 11, 18),
+        Range(150f, 50f, 0.34f, 10, 12),
+        Range(106f, 29f, 0.56f, 11, 16),
+        Range(68f, 14f, 0.84f, 11, 18),
     )
 
     private fun look(style: Ridge) = when (style) {
@@ -290,7 +290,7 @@ internal object Ridges {
 
         /** Clear above, gone at the foot with a generous feathered mist edge so hills melt into the ground (IW-64 PM #4). */
         fun mist(m: Mountain, u: Float, y: Float): Float {
-            val depth = 0.18f * full + 0.42f * m.height
+            val depth = 0.24f * full + 0.56f * m.height
             val wisp = Noise.cloud(u * 2.3f + 5, y / full * 2, m.seed * 0.17f) - 0.5f
             return Painter.step(0f, 1f, y / depth + wisp * 0.55f * min(1f, y / depth))
         }

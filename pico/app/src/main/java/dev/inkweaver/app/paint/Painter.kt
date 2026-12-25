@@ -222,11 +222,13 @@ class Painter(
     private val warm = if (sea) floatArrayOf(0.01f, 0.035f, 0.03f) else WARM
     private val crest = if (sea) floatArrayOf(0.82f, 0.94f, 0.74f) else GOLD
 
-    /** How much of a thing is lost at a distance in metres. Water swallows it much sooner than air. */
-    private fun mist(distance: Float) = when {
+    /**
+     * How much of a thing is lost at a [distance] in metres and a height [y]. Water swallows it much sooner than air.
+     * On land the mist lies low: feet dissolve into the silk while crowns and summits still stand clear above it.
+     */
+    private fun mist(distance: Float, y: Float) = when {
         sea -> step(5f, if (deep) 38f else 46f, distance) * 0.93f
-        deep -> step(9f, 70f, distance) * 0.9f
-        else -> step(14f, 105f, distance) * 0.88f
+        else -> step(AIR_NEAR, if (deep) AIR_FAR_DEEP else AIR_FAR, distance) * 0.94f * mix(1f, 0.52f, step(1.5f, 12f, y))
     }
 
     /**
@@ -264,7 +266,7 @@ class Painter(
             // Alignment of the view ray (viewer -> vertex) with the sun direction: bright warm air toward the sun, cool away.
             val sunAlign = (-dx * aim[0] - dy * aim[1] - dz * aim[2]) * invDist
             val sunGlow = step(0.10f, 0.96f, sunAlign)
-            val mist = mist(distance)
+            val mist = mist(distance, positions[o + 1])
             // Things fade into the water behind them, which is lighter above and darker below.
             palette.water?.at(-dy * invDist, paper)
             palette.inkWater?.at(-dy * invDist, inkPaper)
@@ -407,7 +409,7 @@ class Painter(
 
     /** How much air lies between the [viewer] and a vertex of [positions]. */
     internal fun air(positions: FloatArray, viewer: FloatArray): (Int) -> Float = { i ->
-        mist(length(viewer[0] - positions[i * 3], viewer[1] - positions[i * 3 + 1], viewer[2] - positions[i * 3 + 2]))
+        mist(length(viewer[0] - positions[i * 3], viewer[1] - positions[i * 3 + 1], viewer[2] - positions[i * 3 + 2]), positions[i * 3 + 1])
     }
 
     /** One plain colour, faded with distance. Used for contours. */
@@ -418,7 +420,7 @@ class Painter(
         for (i in 0 until count) {
             val dx = viewer[0] - positions[i * 3]; val dy = viewer[1] - positions[i * 3 + 1]; val dz = viewer[2] - positions[i * 3 + 2]
             val distance = sqrt(dx * dx + dy * dy + dz * dz)
-            val mist = mist(distance)
+            val mist = mist(distance, positions[i * 3 + 1])
             palette.water?.at(-dy / max(distance, 1e-6f), paper)
             palette.inkWater?.at(-dy / max(distance, 1e-6f), inkPaper)
             for (k in 0..2) {
@@ -451,6 +453,10 @@ class Painter(
             val l = sqrt(x * x + y * y + z * z)
             floatArrayOf(x / l, y / l, z / l)
         }
+        /** Metres at which the air on land begins to take things away, and where little is left near the ground. */
+        internal const val AIR_NEAR = 8f
+        internal const val AIR_FAR = 62f
+        private const val AIR_FAR_DEEP = 52f
         /** The painted ground in ink is this much darker than the paper of the sky. */
         private const val PAPER = 0.97f
         /** The colour far things turn to away from the sun (blue-green shan shui air) and toward the sun (warm pale gold). */

@@ -578,6 +578,9 @@ object WorldTextures {
         )
     }
 
+    /** The ground is lost in the same air as the things that stand on it. */
+    private fun landAir(r: Float) = smoothstep(Painter.AIR_NEAR, Painter.AIR_FAR, r) * 0.94f
+
     /** Ground disc bitmaps porting all 5 grounds (`WATER`, `GRASS`, `SAND`, `SNOW`, `CLOUD`). */
     fun buildGroundBitmaps(
         ground: Ground,
@@ -678,13 +681,14 @@ object WorldTextures {
                     Ground.GRASS -> {
                         val blade = smoothstep(0.58f, 0.84f, n2(dx * 6.5f, dz * 1.9f, 2)) * 0.32f * (1f - smoothstep(4f, 26f, r))
                         val ton = (smoothstep(0.40f, 0.80f, b) * 0.28f + blade) * fadeDist
-                        val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
+                        // The same silk and malachite as the near ground, whose strokes darken it a little.
+                        val ct = 0.16f + smoothstep(0.40f, 0.80f, b) * 0.62f + blade * 0.4f
                         dryGroundSample(
-                            0.50f + (0.24f - 0.50f) * ct,
-                            0.62f + (0.42f - 0.62f) * ct,
-                            0.40f + (0.30f - 0.40f) * ct,
+                            0.795f + (0.353f - 0.795f) * ct,
+                            0.76f + (0.53f - 0.76f) * ct,
+                            0.635f + (0.44f - 0.635f) * ct,
                             (ton * 0.68f).coerceIn(0f, 0.78f),
-                            smoothstep(15f, 95f, r) * 0.70f,
+                            landAir(r),
                             dx, dz,
                         )
                     }
@@ -697,7 +701,7 @@ object WorldTextures {
                             0.79f + (0.66f - 0.79f) * ct,
                             0.53f + (0.44f - 0.53f) * ct,
                             (ton * 0.40f).coerceIn(0f, 0.45f),
-                            smoothstep(20f, 95f, r) * 0.60f,
+                            landAir(r) * 0.86f,
                             dx, dz,
                         )
                     }
@@ -710,7 +714,7 @@ object WorldTextures {
                             0.97f + (0.84f - 0.97f) * ct,
                             0.99f + (0.94f - 0.99f) * ct,
                             (ton * 0.55f).coerceIn(0f, 0.50f),
-                            0.22f,
+                            0.12f + landAir(r) * 0.8f,
                             dx, dz,
                         )
                     }

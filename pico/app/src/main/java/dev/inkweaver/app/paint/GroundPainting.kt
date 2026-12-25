@@ -61,10 +61,15 @@ internal class GroundPainting(
 
         /** Writes the sRGB colour at a place and returns how dark its wash is. */
         fun at(x: Float, z: Float, shift: Float, out: FloatArray): Float {
-            val slow = Noise.cloud(x * 0.22f + shift, 1f, z * 0.22f * stretch); val fine = Noise.value(x * 1.6f, 4f + shift, z * 1.6f * stretch)
+            val fine = Noise.value(x * 1.6f, 4f + shift, z * 1.6f * stretch)
+            // The water carried the pigment unevenly, so the edge of a wash is frayed.
+            val slow = Noise.cloud(x * 0.22f + shift, 1f, z * 0.22f * stretch) + (fine - 0.5f) * 0.05f + (Noise.value(x * 4.3f + shift, 2.2f, z * 4.3f) - 0.5f) * 0.035f
             val k = (Painter.step(0.4f, 0.8f, slow) * 0.75f + (fine - 0.3f).coerceAtLeast(0f) * 0.35f) * deep
-            for (i in 0..2) out[i] = Painter.mix(ground[i], wash[i], k)
-            return k
+            // Pigment gathers where a wash stopped, so its edge is darker than its middle.
+            val edge = Painter.step(0.44f, 0.51f, slow) * Painter.step(0.62f, 0.52f, slow) * 0.34f * deep
+            val full = (k + edge).coerceAtMost(1f)
+            for (i in 0..2) out[i] = Painter.mix(ground[i], wash[i], full)
+            return full
         }
     }
 
@@ -421,7 +426,7 @@ internal class GroundPainting(
         /** How far the edge wanders in and out. */
         private const val WAVER = 1.2f
 
-        private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
+        private val GRASS = Base(0xcbc2a2, 0x5a8770, 1.6f, 0.95f)
         private val SAND = Base(0xf0d2a2, 0xe2c290, 1.25f, 0.14f)
         private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
         internal val SEABED = Base(0xd2c9a6, 0xb8af8e, 1.15f, 0.22f)

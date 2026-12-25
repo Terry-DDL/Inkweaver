@@ -43,10 +43,10 @@ class LightingTest {
     fun airTowardTheSunIsBrighterAndWarmerThanOpposite() {
         val painter = Painter(MoodPalette.DAWN, deep = true)
         val s = Painter.LIGHT
-        // Two distant vertices at equal distance (80 m) from viewer: one directly toward the sun, one opposite.
+        // Two distant vertices at equal distance (80 m) and height, because mist lies low: one toward the sun, one opposite.
         val d = 80f
-        val toward = floatArrayOf(viewer[0] + s[0] * d, viewer[1] + s[1] * d, viewer[2] + s[2] * d)
-        val away = floatArrayOf(viewer[0] - s[0] * d, viewer[1] - s[1] * d, viewer[2] - s[2] * d)
+        val toward = floatArrayOf(viewer[0] + s[0] * d, viewer[1], viewer[2] + s[2] * d)
+        val away = floatArrayOf(viewer[0] - s[0] * d, viewer[1], viewer[2] - s[2] * d)
         val pos = toward + away
         val up = floatArrayOf(0f, 1f, 0f, 0f, 1f, 0f)
         val c = painter.paint(pos, up, Pigment.Flat(0x707070), viewer).color

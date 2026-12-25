@@ -334,8 +334,21 @@ fun DebugWorldStage() {
         var lastNanos = 0L
         var touchFired = false
         var fxFired = false
+        val views = DebugWorldActivity.views
+        var shown = -1
+        val viewsFrom = SystemClock.elapsedRealtime()
         while (true) {
             val now = withFrameNanos { it }
+            val due = ((SystemClock.elapsedRealtime() - viewsFrom) / VIEW_MS).toInt()
+            if (due != shown && due < views.size) {
+                shown = due
+                val (orbit, pitch) = views[due]
+                controller.setOrbitView(orbit, false)
+                // Only a tilt replaces the turn that the orbit has just given.
+                val a = -pitch * PI.toFloat() / 180f
+                if (pitch != 0f) PaintedBatchRenderer.setTransform(controller.rootEntity, Vector3(0f, EYE * (1f - cos(a)), -EYE * sin(a)), EulerAngles(-pitch, 0f, 0f))
+                Log.i(TAG, "debug_view $due")
+            }
             if (lastNanos != 0L) {
                 moverTime += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             }
@@ -391,6 +404,9 @@ fun DebugWorldStage() {
         },
     )
 }
+
+/** How long each of the `views` stays, enough for one screenshot. */
+private const val VIEW_MS = 6000L
 
 /**
  * A person for runs without head tracking, in the subject's own metres (`walk_script`): stands 7 m away until 8 s,

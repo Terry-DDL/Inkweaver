@@ -36,6 +36,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var settingOverride: String? = null
         @Volatile var pitchDeg: Float = 0f
         @Volatile var orbitDeg: Float = 0f
+        @Volatile var views: List<FloatArray> = emptyList()
         @Volatile var sideMetres: Float = 0f
         @Volatile var lookAway: Boolean = false
         @Volatile var inkOnly: Boolean = false
@@ -72,6 +73,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         settingOverride = intent?.getStringExtra("setting")?.lowercase()
         pitchDeg = intent?.getStringExtra("pitch_deg")?.toFloatOrNull() ?: 0f
         orbitDeg = intent?.getStringExtra("orbit_deg")?.toFloatOrNull() ?: 0f
+        // "views": orbit,pitch pairs such as "0,0;75,0;0,-48", shown one after another in the same world.
+        views = intent?.getStringExtra("views")?.split(";")?.map { v -> v.split(",").mapNotNull { it.trim().toFloatOrNull() } }?.filter { it.size == 2 }?.map { it.toFloatArray() } ?: emptyList()
         // "side": metres the person stands to the right of the start, negative for the left (IW-53).
         sideMetres = intent?.getStringExtra("side")?.toFloatOrNull() ?: 0f
         lookAway = intent?.getStringExtra("look_away")?.toBooleanStrictOrNull() ?: false
