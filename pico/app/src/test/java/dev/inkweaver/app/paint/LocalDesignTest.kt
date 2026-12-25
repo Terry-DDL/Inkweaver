@@ -16,7 +16,7 @@ import org.junit.Test
 
 /**
  * IW-75: the being made on the device, from drawings of very different kinds. Every one builds into a world.
- * Pictures of each drawing beside its being are written when `/tmp/iw75_preview` exists.
+ * Pictures of each drawing beside its being are written when `/tmp/iw79_preview` exists.
  */
 class LocalDesignTest {
     private val preview = CreaturePreviewTest()
@@ -66,6 +66,8 @@ class LocalDesignTest {
         "crown" to listOf(line(250, 400, 250, 150, 380, 300, 500, 120, 620, 300, 750, 150, 750, 400, 250, 400)),
         "loops" to listOf(ring(330, 260, 110), ring(560, 260, 110), ring(760, 260, 70), line(330, 370, 330, 470)),
         "spokes" to List(9) { val a = it * 2 * PI / 9; line(500, 260, (500 + 220 * cos(a)).toInt(), (260 + 220 * sin(a)).toInt()) },
+        "bird" to listOf(ring(500, 220, 130, 90), ring(660, 130, 55), line(460, 310, 450, 440), line(540, 310, 550, 440), line(375, 210, 260, 150)),
+        "apart" to listOf(ring(500, 180, 110), ring(500, 400, 60), line(700, 120, 820, 200)),
         "dot" to listOf(line(500, 260)),
         "scribble" to scribble,
     )
@@ -88,7 +90,7 @@ class LocalDesignTest {
 
     @Test
     fun everyDrawingBecomesABeingThatBuilds() {
-        val out = File("/tmp/iw75_preview").takeIf { it.isDirectory }
+        val out = File("/tmp/iw79_preview").takeIf { it.isDirectory }
         val tile = if (out != null) 320 else 64
         val rows = ArrayList<ByteArray>()
         for ((name, strokes) in drawings) {

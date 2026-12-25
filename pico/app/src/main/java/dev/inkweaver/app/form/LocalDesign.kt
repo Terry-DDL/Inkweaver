@@ -7,6 +7,7 @@ import kotlin.math.acos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.math.sqrt
 
 /**
@@ -23,6 +24,9 @@ object LocalDesign {
     private const val CELL = 0.07f
     private const val MAX_BALLS = 30
     private const val MAX_LIMBS = 48
+    private const val MAX_INK = 90
+    /** A closed round line is a ball: as deep as it is wide, up to this. */
+    private const val DEEPEST = 1.8f
     private const val NODES = 14
     private val COARSE = FormLimits(inflatedTriangles = 1000, inflateStep = 0.2f)
 
@@ -97,11 +101,29 @@ object LocalDesign {
         val parts = ArrayList<String>()
         for (d in discs) parts += """{"k":"ball","b":0.22,"c":[${n(d.x)},${n(d.y)},0],"s":[${n(d.r)},${n(d.r)},${n(d.rz)}]}"""
         val details = ArrayList<String>()
-        var legs = 0
+        /** The solid parts as balls x, y, z, radius, to find what hangs in the air. */
+        val solids = discs.mapTo(ArrayList()) { listOf(floatArrayOf(it.x, it.y, 0f, it.r)) }
         var limbs = 0
-        fun limb(points: FloatArray, from: Float, to: Float, move: String?) {
+        /** The person's own line, drawn on the skin on both sides. [under] is how far the body under it reaches without a disc. */
+        fun ink(points: FloatArray, under: Float, only: Float? = null) {
+            val p = resample(simplify(points), 0.1f)
+            val count = p.size / 2
+            fun z(x: Float, y: Float) = n(only ?: (max(depth(x, y), under) + 0.025f))
+            val both = if (only == null) "\"m\":1," else ""
+            var start = 0
+            while (details.size < MAX_INK) {
+                val end = min(count, start + 19)
+                val pts = (start until end).joinToString(",") { "[${n(p[it * 2])},${n(p[it * 2 + 1])},${z(p[it * 2], p[it * 2 + 1])}]" }
+                val single = if (count == 1) ",[${n(p[0] + 0.04f)},${n(p[1])},${z(p[0], p[1])}]" else ""
+                details += """{"k":"line",$both"r":0.028,"color":"ink","p":[$pts$single]}"""
+                if (end >= count) break
+                start = end - 1
+            }
+        }
+        fun limb(points: FloatArray, from: Float, to: Float, move: String?, z: Float = 0f) {
             if (limbs >= MAX_LIMBS) return
-            var p = simplify(points)
+            // Points close together keep the smooth curve of a chain from swinging out beside a sharp corner.
+            var p = resample(simplify(points), 0.35f)
             val count = p.size / 2
             // Only a leg runs downward. Every other chain starts at its lower end, so that none is taken for one.
             var a = from; var b = to
@@ -114,34 +136,37 @@ object LocalDesign {
                 val end = min(count, start + NODES)
                 val nodes = (start until end).joinToString(",") { i ->
                     val r = a + (b - a) * (i / max(1f, count - 1f))
-                    "[${n(p[i * 2])},${n(p[i * 2 + 1])},0,${n(r)}]"
+                    "[${n(p[i * 2])},${n(p[i * 2 + 1])},${n(z)},${n(r)}]"
                 }
                 val moves = if (move != null) ""","move":"$move"""" else ""
                 parts += """{"k":"limb","b":0.12$moves,"p":[$nodes]}"""
+                solids += (start until end - 1).flatMap { i ->
+                    val r0 = a + (b - a) * (i / max(1f, count - 1f)); val r1 = a + (b - a) * ((i + 1) / max(1f, count - 1f))
+                    val steps = max(1, (hypot(p[i * 2 + 2] - p[i * 2], p[i * 2 + 3] - p[i * 2 + 1]) / 0.08f).toInt())
+                    (0..steps).map { k ->
+                        val t = k / steps.toFloat()
+                        floatArrayOf(p[i * 2] + (p[i * 2 + 2] - p[i * 2]) * t, p[i * 2 + 1] + (p[i * 2 + 3] - p[i * 2 + 1]) * t, z, r0 + (r1 - r0) * t)
+                    }
+                }
                 limbs++
                 start = end - 1
             } while (end < count && limbs < MAX_LIMBS)
         }
-        for (o in outlines) limb(fromLowest(o.ring), 0.1f, 0.1f, null)
-        for (o in outlines) for (tail in o.tails) if (lengthOf(tail) > 0.15f) limb(tail, 0.1f, 0.05f, "sway")
+        for (o in outlines) { limb(fromLowest(o.ring), 0.1f, 0.1f, null); ink(fromLowest(o.ring), 0.11f) }
+        for (o in outlines) for (tail in o.tails) if (lengthOf(tail) > 0.15f) { limb(tail, 0.1f, 0.05f, "sway"); ink(tail, 0.1f) }
+        val legStrokes = ArrayList<FloatArray>()
         val bodyY = if (discs.isNotEmpty()) discs.first().y else lines.map { it.midY }.average().toFloat()
         val ground = lines.minOf { it.y0 }
         for (i in lines.indices.sortedByDescending { lines[it].length }) {
             val s = lines[i]
             if (i in eyes || i in inOutline) continue
             when {
-                onSkin(i) || (i in small && small.size > 5) -> {
-                    var p = simplify(s.line)
-                    if (p.size == 2) p = floatArrayOf(p[0], p[1], p[0] + 0.04f, p[1])
-                    val count = p.size / 2
-                    val step = max(1, (count + 18) / 19)
-                    val at = (0 until count step step) + (count - 1)
-                    val pts = at.distinct().joinToString(",") { "[${n(p[it * 2])},${n(p[it * 2 + 1])},${n(depth(p[it * 2], p[it * 2 + 1]) + 0.02f)}]" }
-                    if (details.size < 60) details += """{"k":"line","r":0.04,"color":"ink","p":[$pts]}"""
+                onSkin(i) || (i in small && small.size > 5) -> ink(s.line, 0.11f)
+                s.line.size == 2 || s.length < 0.12f -> {
+                    parts += """{"k":"ball","b":0.15,"c":[${n(s.midX)},${n(s.midY)},0],"s":[0.22,0.22,0.22]}"""
+                    solids += listOf(floatArrayOf(s.midX, s.midY, 0f, 0.22f))
                 }
-                s.line.size == 2 || s.length < 0.12f ->
-                    parts += """{"k":"ball","b":0.15,"c":[${n(s.midX)},${n(s.midY)},0],"s":[0.22,0.22,0.2]}"""
-                s.closed -> limb(fromLowest(s.line), 0.1f, 0.1f, null)
+                s.closed -> { limb(fromLowest(s.line), 0.1f, 0.1f, null); ink(fromLowest(s.line), 0.11f) }
                 else -> {
                     val p = s.line
                     val last = p.size - 2
@@ -149,18 +174,39 @@ object LocalDesign {
                     val foot = last - top
                     val drop = p[top + 1] - p[foot + 1]
                     val leg = drop > 0.35f && p[top + 1] > 0.45f && p[foot + 1] < ground + 0.3f && p[foot + 1] < 0.45f &&
-                        abs(p[top] - p[foot]) < drop && p[top + 1] <= bodyY + 0.4f && legs < 8 &&
+                        abs(p[top] - p[foot]) < drop && p[top + 1] <= bodyY + 0.4f && legStrokes.size < 8 &&
                         lines.indices.any { it != i && touches(lines[it].line, p[top], p[top + 1]) }
                     if (leg) {
-                        legs++
-                        val down = if (top == 0) p else FloatArray(p.size) { p[(p.size / 2 - 1 - it / 2) * 2 + it % 2] }
-                        limb(down, 0.17f, 0.11f, "step")
+                        legStrokes += if (top == 0) p else FloatArray(p.size) { p[(p.size / 2 - 1 - it / 2) * 2 + it % 2] }
                     } else {
                         val thick = if (lines.size < 4 && discs.isEmpty()) 0.24f else 0.15f
                         limb(p, thick, thick * 0.45f, if (discs.isEmpty()) "wave" else "sway")
+                        ink(p, thick)
                     }
                 }
             }
+        }
+        // Seen from the side, legs stand in pairs: by turns on the near and the far side of the body.
+        val legs = legStrokes.size
+        val front = facesFront(measure(lines, rings.map { it.second }, 0f, width, height, legs, eyes.size))
+        for ((k, drawn) in legStrokes.sortedBy { it[0] }.withIndex()) {
+            val x = drawn[0]; val y = drawn[1]
+            val z = if (front || legs < 2) 0f else (if (k % 2 == 0) 1f else -1f) * (depth(x, y) * 0.8f).coerceIn(0.18f, 0.4f)
+            // It starts inside the body, so that it is joined to it.
+            val joint = discs.minByOrNull { hypot(it.x - x, it.y - y) - it.r }
+            val leg = if (joint == null) drawn else {
+                val far = hypot(joint.x - x, joint.y - y)
+                val t = ((far - joint.r * 0.5f) / max(far, 1e-3f)).coerceIn(0f, 1f)
+                floatArrayOf(x + (joint.x - x) * t, y + (joint.y - y) * t) + drawn
+            }
+            limb(leg, 0.17f, 0.11f, "step", z)
+            // On a leg that stands to one side the line is on its outer side only.
+            ink(drawn, 0.14f, if (z == 0f) null else z + sign(z) * 0.14f)
+        }
+        // Nothing hangs in the air: what touches nothing gets a neck to the nearest thing that holds.
+        for ((from, to) in bridges(solids, cancel)) {
+            val (lo, hi) = if (from[1] <= to[1]) from to to else to to from
+            parts += """{"k":"limb","b":0.15,"p":[[${n(lo[0])},${n(lo[1])},${n(lo[2])},0.09],[${n(hi[0])},${n(hi[1])},${n(hi[2])},0.09]]}"""
         }
         for (i in eyes) {
             val s = lines[i]
@@ -208,6 +254,50 @@ object LocalDesign {
         )
     }
 
+    /** Drawn from the front it looks at the person; a side view keeps its profile. */
+    private fun facesFront(m: Measure) = m.long < 0.25f && (m.eyes == 2 || m.eyes == 0 && m.legs < 3)
+
+    /** The shortest ways, from ball to ball, that join all [solids] to the first and largest. */
+    private fun bridges(solids: List<List<FloatArray>>, cancel: CancelCheck): List<Pair<FloatArray, FloatArray>> {
+        if (solids.size < 2) return emptyList()
+        fun between(a: FloatArray, b: FloatArray) = sqrt((a[0] - b[0]).let { it * it } + (a[1] - b[1]).let { it * it } + (a[2] - b[2]).let { it * it }) - a[3] - b[3]
+        val first = solids.indices.maxBy { i -> solids[i].sumOf { (it[3] * it[3]).toDouble() } }
+        class Way(var gap: Float, var from: FloatArray, var to: FloatArray)
+        val open = solids.indices.filter { it != first }.associateWithTo(LinkedHashMap()) { Way(Float.MAX_VALUE, solids[it][0], solids[first][0]) }
+        fun reach(added: List<FloatArray>) {
+            for ((i, way) in open) {
+                cancel.check()
+                for (a in solids[i]) for (b in added) {
+                    val d = between(a, b)
+                    if (d < way.gap) { way.gap = d; way.from = a; way.to = b }
+                }
+            }
+        }
+        val found = ArrayList<Pair<FloatArray, FloatArray>>()
+        reach(solids[first])
+        while (open.isNotEmpty()) {
+            val next = open.minBy { it.value.gap }
+            open.remove(next.key)
+            if (next.value.gap > 0.02f) found += next.value.from to next.value.to
+            reach(solids[next.key])
+        }
+        return found
+    }
+
+    /** Points no farther apart than [step], so that a line on the skin follows its curve. */
+    private fun resample(line: FloatArray, step: Float): FloatArray {
+        val out = ArrayList<Float>()
+        out += line[0]; out += line[1]
+        for (i in 2 until line.size step 2) {
+            val count = max(1, (hypot(line[i] - line[i - 2], line[i + 1] - line[i - 1]) / step).toInt())
+            for (k in 1..count) {
+                out += line[i - 2] + (line[i] - line[i - 2]) * k / count
+                out += line[i - 1] + (line[i + 1] - line[i - 1]) * k / count
+            }
+        }
+        return out.toFloatArray()
+    }
+
     /** The size it stands at, in metres: a small drawing is a small being. */
     fun stature(paper: Float): Float = 0.5f + 2.6f * paper.coerceIn(0f, 1f)
 
@@ -247,8 +337,7 @@ object LocalDesign {
             m.legs > 0 -> "stripes"
             else -> "feathers"
         }
-        // Drawn from the front it looks at the person; a side view keeps its profile.
-        val front = m.long < 0.25f && (m.eyes == 2 || m.eyes == 0 && m.legs < 3)
+        val front = facesFront(m)
         val idle = if (m.round > 0.5f) "swell" else "sway"
         val touch = if (m.sharp > 0.45f) """{"do":"shrink"},{"do":"hop"}""" else """{"do":"swell"},{"do":"spin"}"""
         // Short enough to stand whole in the inscription.
@@ -273,9 +362,9 @@ object LocalDesign {
             """"world":${WORLDS[(pick / SKINS.size) % WORLDS.size]}}"""
     }
 
-    /** Tint and accent. */
+    /** Tint and accent: the mineral pigments, each with a light or warm partner that stays clear over it. */
     private val SKINS = listOf(
-        "#c8452e" to "#f0b64a", "#2f7f63" to "#e9dfc6", "#2b5f8c" to "#f0b64a", "#b98a35" to "#7a2f22", "#7b4a86" to "#f2d7b0",
+        "#d9482f" to "#f4c04e", "#2e9c7c" to "#f1ead2", "#2f74bd" to "#cfe8e4", "#eaa92e" to "#d0432c", "#d9607a" to "#f7dcc0",
     )
 
     private val WORLDS = listOf(
@@ -320,7 +409,7 @@ object LocalDesign {
             if (found.size >= MAX_BALLS) break
             if (covered[i]) continue
             val cx = x0 + (i % nx) * CELL; val cy = y0 + (i / nx) * CELL; val r = d[i]
-            found += Disc(cx, cy, r, min(r * 0.75f, 0.85f))
+            found += Disc(cx, cy, r, min(r, DEEPEST))
             val reach = r * 0.85f
             for (y in max(0, ((cy - reach - y0) / CELL).toInt())..min(ny - 1, ((cy + reach - y0) / CELL).toInt())) {
                 for (x in max(0, ((cx - reach - x0) / CELL).toInt())..min(nx - 1, ((cx + reach - x0) / CELL).toInt())) {
