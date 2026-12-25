@@ -78,6 +78,16 @@ internal class CreatureLife(
     )
 
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long)
+    init {
+        // Until the meshes are measured, the footprint stands for the surface.
+        if (alive) player.span = radius
+    }
+    /** How far the drawn surface reaches from the middle (IW-62). */
+    var span: Float
+        get() = player.span
+        set(value) { if (alive) player.span = value }
+    val rise: Float get() = player.rise
+    val curl: Float get() = player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadX = FAR
