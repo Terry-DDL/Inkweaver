@@ -4,7 +4,7 @@ import com.pico.spatial.core.ecs.resource.MeshResource
 import dev.inkweaver.app.form.Land
 
 /** The ground of a world with hills as data: the disc, the five rings of the bloom and the finely painted middle (IW-53). */
-internal class LandData(val disc: PreparedMeshData, val rings: List<PreparedMeshData>, val near: List<PreparedMeshData>) {
+class LandData(val disc: PreparedMeshData, val rings: List<PreparedMeshData>, val near: List<PreparedMeshData>) {
     companion object {
         fun of(land: Land) = LandData(
             WorldSkyGround.buildGroundDisc(land = land), WorldSkyGround.buildBloomRings(land), NearGround.prepareMeshes(land),
