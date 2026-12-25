@@ -211,17 +211,28 @@ internal class OrganicContext(
                     val emx = (e1[0] + e2[0]) * 0.5f; val emy = (e1[1] + e2[1]) * 0.5f; val emz = (e1[2] + e2[2]) * 0.5f
                     var bestBall: Ball? = null
                     var bestDist = Float.MAX_VALUE
+                    var bestEllip = Float.MAX_VALUE
+                    fun ballEllip(b: Ball, px: Float, py: Float, pz: Float): Float {
+                        val ex = (px - b.center.x) / b.radii.x.coerceAtLeast(1e-3f)
+                        val ey = (py - b.center.y) / b.radii.y.coerceAtLeast(1e-3f)
+                        val ez = (pz - b.center.z) / b.radii.z.coerceAtLeast(1e-3f)
+                        return sqrt(ex * ex + ey * ey + ez * ez)
+                    }
                     for (p in parts) {
                         if (p !is Ball || p.cut || p.mirror) continue
                         val d = sqrt((p.center.x - emx) * (p.center.x - emx) + (p.center.y - emy) * (p.center.y - emy) + (p.center.z - emz) * (p.center.z - emz))
-                        if (d < bestDist) { bestDist = d; bestBall = p }
+                        val el = max(ballEllip(p, e1[0], e1[1], e1[2]), ballEllip(p, e2[0], e2[1], e2[2]))
+                        if (el < bestEllip - 0.05f || (abs(el - bestEllip) <= 0.05f && d < bestDist)) {
+                            bestEllip = el; bestDist = d; bestBall = p
+                        }
                     }
                     if (bestBall != null) {
                         val avgR = (bestBall.radii.x + bestBall.radii.y + bestBall.radii.z) / 3f
+                        val minR = min(bestBall.radii.x, min(bestBall.radii.y, bestBall.radii.z))
                         val maxR = max(bestBall.radii.x, max(bestBall.radii.y, bestBall.radii.z))
                         // Any cranial head ball holding a pair of eyes (front-eyed or side-eyed, with or without snout, IW-86).
                         val maxBodyRatio = if (sideEyed) 0.42f else 0.30f
-                        if (bestDist < maxR * 1.65f && avgR < bodyHeight * maxBodyRatio) {
+                        if (bestDist < maxR * 1.65f && avgR < bodyHeight * maxBodyRatio && minR >= maxR * 0.48f) {
                             var fwx = e1[3] + e2[3]; var fwy = e1[4] + e2[4]; var fwz = e1[5] + e2[5]
                             if (sideEyed) {
                                 // Side-set eyes have opposing lateral look components; anchor face forward cleanly along body front.
@@ -231,6 +242,63 @@ internal class OrganicContext(
                             }
                             val fwl = sqrt(fwx * fwx + fwy * fwy + fwz * fwz)
                             if (fwl > 1e-4f) { fwx /= fwl; fwy /= fwl; fwz /= fwl } else { fwx = fx; fwy = 0f; fwz = fz }
+                            var rx = e2[0] - e1[0]; var ry = e2[1] - e1[1]; var rz = e2[2] - e1[2]
+                            val rProj = rx * fwx + ry * fwy + rz * fwz
+                            rx -= rProj * fwx; ry -= rProj * fwy; rz -= rProj * fwz
+                            val rl = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
+                            rx /= rl; ry /= rl; rz /= rl
+                            var ux = ry * fwz - rz * fwy
+                            var uy = rz * fwx - rx * fwz
+                            var uz = rx * fwy - ry * fwx
+                            if (uy < 0f) { ux = -ux; uy = -uy; uz = -uz }
+
+                            // Relief only where there is a genuine plump rounded head — skip kite-flat, box-like, or wide slab bodies (IW-90).
+                            val headFwdR = abs(fwx) * bestBall.radii.x + abs(fwy) * bestBall.radii.y + abs(fwz) * bestBall.radii.z
+                            val headLatR = abs(rx) * bestBall.radii.x + abs(ry) * bestBall.radii.y + abs(rz) * bestBall.radii.z
+                            val notFlatHead = headFwdR >= max(headLatR, bestBall.radii.y) * 0.48f
+                            fun ellipDist(px: Float, py: Float, pz: Float): Float {
+                                val ex = (px - bestBall.center.x) / bestBall.radii.x.coerceAtLeast(1e-3f)
+                                val ey = (py - bestBall.center.y) / bestBall.radii.y.coerceAtLeast(1e-3f)
+                                val ez = (pz - bestBall.center.z) / bestBall.radii.z.coerceAtLeast(1e-3f)
+                                return sqrt(ex * ex + ey * ey + ez * ez)
+                            }
+                            val eyesOnHead = ellipDist(e1[0], e1[1], e1[2]) <= 1.38f && ellipDist(e2[0], e2[1], e2[2]) <= 1.38f
+                            var nearBox = false
+                            var coplanarNeighbors = 0
+                            var slabMinL = -headLatR
+                            var slabMaxL = headLatR
+                            for (p in parts) {
+                                if (p === bestBall) continue
+                                when (p) {
+                                    is Box -> {
+                                        if (abs(p.center.x - emx) <= p.half.x + maxR * 0.55f &&
+                                            abs(p.center.y - emy) <= p.half.y + maxR * 0.55f &&
+                                            abs(p.center.z - emz) <= p.half.z + maxR * 0.55f
+                                        ) nearBox = true
+                                    }
+                                    is Ball -> if (!p.cut && !p.mirror) {
+                                        val pAvgR = (p.radii.x + p.radii.y + p.radii.z) / 3f
+                                        val pMaxR = max(p.radii.x, max(p.radii.y, p.radii.z))
+                                        val ddx = p.center.x - bestBall.center.x
+                                        val ddy = p.center.y - bestBall.center.y
+                                        val ddz = p.center.z - bestBall.center.z
+                                        val dFwd = abs(ddx * fwx + ddy * fwy + ddz * fwz)
+                                        val dLat = ddx * rx + ddy * ry + ddz * rz
+                                        val dUp = abs(ddx * ux + ddy * uy + ddz * uz)
+                                        if (pAvgR >= avgR * 0.52f && dFwd < minR * 0.35f && abs(dLat) >= avgR * 0.30f && dUp < maxR * 0.75f &&
+                                            sqrt(ddx * ddx + ddy * ddy + ddz * ddz) < maxR + pMaxR
+                                        ) {
+                                            coplanarNeighbors++
+                                            val pLatR = abs(rx) * p.radii.x + abs(ry) * p.radii.y + abs(rz) * p.radii.z
+                                            slabMinL = min(slabMinL, dLat - pLatR)
+                                            slabMaxL = max(slabMaxL, dLat + pLatR)
+                                        }
+                                    }
+                                    is Limb -> Unit
+                                }
+                            }
+                            val wideSlab = coplanarNeighbors >= 2 || (slabMaxL - slabMinL) > headFwdR * 2.75f
+                            if (notFlatHead && eyesOnHead && !nearBox && !wideSlab) {
                             var hasSnout = false
                             for (p in parts) {
                                 if (p === bestBall) continue
@@ -259,15 +327,6 @@ internal class OrganicContext(
                                     is Box -> continue
                                 }
                             }
-                            var rx = e2[0] - e1[0]; var ry = e2[1] - e1[1]; var rz = e2[2] - e1[2]
-                            val rProj = rx * fwx + ry * fwy + rz * fwz
-                            rx -= rProj * fwx; ry -= rProj * fwy; rz -= rProj * fwz
-                            val rl = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
-                            rx /= rl; ry /= rl; rz /= rl
-                            var ux = ry * fwz - rz * fwy
-                            var uy = rz * fwx - rx * fwz
-                            var uz = rx * fwy - ry * fwx
-                            if (uy < 0f) { ux = -ux; uy = -uy; uz = -uz }
                             val tAng = lifeTemper?.anger ?: 0.2f
                             val tFear = lifeTemper?.fear ?: 0.3f
                             val tPlay = lifeTemper?.play ?: 0.3f
@@ -297,6 +356,7 @@ internal class OrganicContext(
                                 mouthPts = mouthLine?.points.orEmpty(),
                                 mouthR = mouthLine?.radius ?: 0f,
                             )
+                            }
                         }
                     }
                 }

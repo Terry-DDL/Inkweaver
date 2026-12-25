@@ -688,4 +688,58 @@ class FrontFacesTest {
         assertTrue("checked >= 100 eyes (got $checkedEyes across ${cases.size} designs)", checkedEyes >= 100)
         assertTrue("Iris visibility failures (${failures.size}/${cases.size}):\n${failures.joinToString("\n")}", failures.isEmpty())
     }
+
+    @Test
+    fun skullReliefOnlyOnGenuineRoundedHeadsNotFlatOrBoxBodies() {
+        fun hasRelief(d: FormDesign): Boolean {
+            val fa = BodyFront.angle(d)
+            val ctx = dev.inkweaver.app.form.OrganicContext.of(
+                d.parts, cos(fa), sin(fa), d.details.filterIsInstance<Eye>(),
+                d.effectiveLife().effectiveTemper(), d.details,
+            )
+            return ctx.faceRelief != null
+        }
+        // Lantern bell (wide trapezoid slab), kite-flat body, and box-like body must NOT get skull planes or drop nose.
+        val lantern = LocalDesign.of(unseenLocalDrawings().first { it.first == "lantern_bell" }.second, 3L)!!.design
+        assertTrue("lantern_bell slab gets no skull relief", !hasRelief(lantern))
+
+        val kiteFlat = FormDesign(
+            "Kite Creature", "", DesignKind.CREATURE, 6f,
+            Skin(SkinPattern.NONE, 0x5588aa, 0xeeddbb, 0f),
+            listOf(
+                Ball(P3(0f, 1.4f, 0f), P3(0.55f, 0.58f, 0.16f), false, 0.10f, false),
+                Limb(floatArrayOf(0f, 0.85f, 0f, 0.08f, 0f, 0.10f, 0f, 0.06f), 0.08f, false),
+            ),
+            listOf(
+                Eye(P3(-0.18f, 1.52f, 0.15f), 0.06f, P3(-0.08f, 0f, 1f), 0xd89030, false),
+                Eye(P3(0.18f, 1.52f, 0.15f), 0.06f, P3(0.08f, 0f, 1f), 0xd89030, false),
+            ),
+            WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+            life = LifePlan(front = true, material = SubjectMaterial.PAPER, stature = 1.4f),
+        )
+        assertTrue("kite-flat body gets no skull relief", !hasRelief(kiteFlat))
+
+        val boxBody = FormDesign(
+            "Box Creature", "", DesignKind.CREATURE, 6f,
+            Skin(SkinPattern.NONE, 0x667788, 0xeeddbb, 0f),
+            listOf(
+                dev.inkweaver.app.form.Box(P3(0f, 1.4f, 0f), P3(0.45f, 0.45f, 0.35f), 0.06f, 0f, 0.08f, false),
+                Ball(P3(0f, 1.4f, 0.10f), P3(0.32f, 0.32f, 0.30f), false, 0.08f, false),
+                Limb(floatArrayOf(0f, 0.90f, 0f, 0.10f, 0f, 0.10f, 0f, 0.08f), 0.08f, false),
+            ),
+            listOf(
+                Eye(P3(-0.16f, 1.50f, 0.36f), 0.06f, P3(-0.08f, 0f, 1f), 0xd89030, false),
+                Eye(P3(0.16f, 1.50f, 0.36f), 0.06f, P3(0.08f, 0f, 1f), 0xd89030, false),
+            ),
+            WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+            life = LifePlan(front = true, material = SubjectMaterial.STONE, stature = 1.4f),
+        )
+        assertTrue("box-like body gets no skull relief", !hasRelief(boxBody))
+
+        // Genuine rounded heads (person, bird, fish, elephant, stag) still get skull relief.
+        for (path in listOf("src/test/resources/anything/a09.json", "src/test/resources/ai/answer-bird.json", "src/test/resources/ai/answer-fish.json", "src/test/resources/anything/a04.json")) {
+            assertTrue("$path rounded head keeps skull relief", hasRelief(renderer.loadDesign(path)))
+        }
+        assertTrue("River Stag rounded head keeps skull relief", hasRelief(unseenSideEyedDesign()))
+    }
 }

@@ -205,16 +205,26 @@ internal class Ellipsoid(
                     val cheekD = sqrt(chx * chx + chy * chy + chz * chz) - ckR
                     d = smoothMin(d, cheekD, er * 0.36f)
                 }
-                // 4. Sculpted nose bridge and tip along the midline between and below the eyes.
-                val nAx = mx + f.ux * er * 0.22f - f.fx * er * 0.15f
-                val nAy = my + f.uy * er * 0.22f - f.fy * er * 0.15f
-                val nAz = mz + f.uz * er * 0.22f - f.fz * er * 0.15f
-                val nLen = f.eyeSpread * 0.44f
-                val nBx = mx - f.ux * nLen + f.fx * er * 0.56f
-                val nBy = my - f.uy * nLen + f.fy * er * 0.56f
-                val nBz = mz - f.uz * nLen + f.fz * er * 0.56f
-                val noseD = capsule(x, y, z, nAx, nAy, nAz, nBx, nBy, nBz, er * 0.26f, er * 0.34f)
-                d = smoothMin(d, noseD, er * 0.28f)
+                // 4. Sculpted nose bridge and tip along the midline between and below the eyes — compact and bound to the head (IW-90).
+                val relR = min(er, headMinR * 0.24f)
+                val headFwdR = abs(f.fx) * rx + abs(f.fy) * ry + abs(f.fz) * rz
+                val roomBelow = my - (c.y - ry)
+                if (roomBelow > relR * 2.8f && headFwdR >= headMinR * 0.58f) {
+                    val nAx = mx + f.ux * relR * 0.18f - f.fx * relR * 0.16f
+                    val nAy = my + f.uy * relR * 0.18f - f.fy * relR * 0.16f
+                    val nAz = mz + f.uz * relR * 0.18f - f.fz * relR * 0.16f
+                    var nLen = min(f.eyeSpread * 0.28f, min(ry * 0.26f, relR * 1.45f))
+                    if (f.mouthPts.isNotEmpty()) {
+                        val mMidY = f.mouthPts[f.mouthPts.size / 2].y
+                        nLen = min(nLen, (my - mMidY - relR * 1.25f).coerceAtLeast(relR * 0.45f))
+                    }
+                    val nFwd = min(relR * 0.28f, headFwdR * 0.11f)
+                    val nBx = mx - f.ux * nLen + f.fx * nFwd
+                    val nBy = my - f.uy * nLen + f.fy * nFwd
+                    val nBz = mz - f.uz * nLen + f.fz * nFwd
+                    val noseD = capsule(x, y, z, nAx, nAy, nAz, nBx, nBy, nBz, relR * 0.19f, relR * 0.20f)
+                    d = smoothMin(d, noseD, relR * 0.24f)
+                }
             }
             // 5. Subtle sculpted lips & soft chin contour so the mouth belongs to the skull without harsh ledges (IW-81).
             if (f.mouthPts.size >= 2) {
