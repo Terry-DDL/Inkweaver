@@ -256,6 +256,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
 
     /** So much higher than its own numbers say the body is to be placed, so that no part of it goes into the ground. */
     var groundLift = 0f; private set
+    private var liftRate = 0f
 
     /**
      * A body is posed, pressed flat and tipped about a point on the ground, so its far end can go under. Whatever
@@ -281,10 +282,14 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
                     if (y < low) low = y
                 }
             }
-            want = maxOf(0f, -(low + maxOf(0f, life.offsetY)))
+            // A toe or a belly may dip a little: lifting for that would drag the planted feet along.
+            want = maxOf(0f, -(low + maxOf(0f, life.offsetY)) - MAY_DIP)
         }
-        // Eased, so that it is never a jerk of its own.
-        groundLift += (want - groundLift).coerceIn(-LIFT_FALL * dt.coerceIn(0f, 0.05f), LIFT_RISE * dt.coerceIn(0f, 0.05f))
+        // Its speed is eased too, so that setting off and arriving are never a jerk of their own.
+        val step = dt.coerceIn(0f, 0.05f)
+        val speed = ((want - groundLift) * LIFT_PULL).coerceIn(-LIFT_FALL, LIFT_RISE)
+        liftRate += (speed - liftRate).coerceIn(-LIFT_PUSH * step, LIFT_PUSH * step)
+        groundLift = maxOf(0f, groundLift + liftRate * step)
     }
 
     /**
@@ -309,6 +314,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     fun rest(): Boolean {
         flapWeight = 0f
         groundLift = 0f
+        liftRate = 0f
         lagYaw = Float.NaN; turnSpeed = 0f; liftSpeed = 0f; swingSide = 0f; swingUp = 0f
         smoothBodyLiftY = 0f
         hasRigPhase = false
@@ -473,8 +479,11 @@ private const val EASE_SEC = 0.30f
 private const val FLAP_EASE_SEC = 0.30f
 private const val MAX_CYCLES_PER_SEC = 1.0f
 private const val BRAKE_PER_SEC = 0.6f
+private const val MAY_DIP = 0.05f
 private const val LIFT_RISE = 2f
 private const val LIFT_FALL = 0.6f
+private const val LIFT_PULL = 12f
+private const val LIFT_PUSH = 18f
 private const val RADIANS = kotlin.math.PI.toFloat() / 180f
 private const val SWING = 11f
 private const val SWING_DAMP = 0.35f
