@@ -89,13 +89,14 @@ internal object SeaPlants {
         }
     }
 
-    /** Anemones open like chrysanthemums, low enough for the viewer's ring. */
+    /** Lush 3D anemone colonies with double waving tentacle rings, staying under ANKLE inside the walking ring. */
     fun anemones() = make(277) { d ->
-        for (i in 0 until 3) {
-            val a = i * 2.2f + 0.5f; val x = cos(a) * 0.12f; val z = sin(a) * 0.12f; val r = d.range(0.062f, 0.085f)
-            val heart = rgb(if (i == 1) 0xb8741e else 0x9c2f4c); val rim = rgb(if (i == 1) 0xffeab4 else 0xffc9c8)
-            bloom(x, 0.018f, z, 0.1f, 1f, 0.1f, r, a, 11, heart, rim, 0.85f, 0.12f, 0.62f, 0.45f)
-            bloom(x, 0.028f, z, 0.1f, 1f, 0.1f, r * 0.6f, a + 0.3f, 7, heart, blend(rim, heart, 0.2f), 0.9f, 0.3f, 0.6f, 1.1f)
+        for (i in 0 until 4) {
+            val a = i * 1.75f + 0.4f; val rad = if (i == 0) 0.04f else 0.135f
+            val x = cos(a) * rad; val z = sin(a) * rad
+            val r = d.range(0.068f, 0.095f)
+            val tall = d.range(0.056f, 0.072f)
+            Underwater.addAnemoneCrown(this, d, x, 0.008f, z, r = r, tall = tall, paletteIdx = i, tentacles = 11)
         }
     }
 

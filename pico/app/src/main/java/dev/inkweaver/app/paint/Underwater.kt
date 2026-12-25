@@ -7,85 +7,210 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
- * Plants, corals and swimmers in the colours of a "fish and waterweeds" scroll: malachite and olive weeds, cinnabar,
- * rose and ochre corals. Weeds lean toward +x, and the layout keeps their yaw small, so one current bends them all.
+ * Plants, coral gardens and swimmers in the colours of a "fish and waterweeds" scroll (IW-67):
+ * overlapping kelp forests, multi-species coral gardens (fans, brain domes, tubes, tables, anemones),
+ * and glowing marine life.
  */
 internal object Underwater {
-    // --- weeds ---
+    private const val TURN = 2f * PI.toFloat()
 
-    fun kelp(b: ItemBuilder, variant: Int) = when (variant) {
-        0 -> ribbons(b)
-        1 -> tape(b)
-        else -> leafy(b)
+    // --- kelp forest whose blades overlap ---
+
+    fun kelp(b: ItemBuilder, variant: Int, seed: Long = 2029L + variant * 197L) = when (variant % 3) {
+        0 -> overlappingRibbons(b, seed)
+        1 -> canopyStalks(b, seed)
+        else -> layeredCurtain(b, seed)
     }
 
-    /** Broad ribbons that rise in long S curves, with a wavy edge. */
-    private fun ribbons(b: ItemBuilder) = with(b) {
-        val d = Dice(2029)
-        val low = intArrayOf(0x1d5a55, 0x2a6a4e, 0x3c6b3a, 0x1f6268, 0x55692f, 0x2f7050)
-        val high = intArrayOf(0x5cc09a, 0x9ccb70, 0xcfc862, 0x6cc4b0, 0xd9a850, 0xa8d08a)
-        solid(line = pick(0.6f, 0.5f, 0f, 0f)) {
-            for (i in 0 until pick(6, 5, 4, 3)) {
-                val a = i * 2.4f + 0.5f
-                val x = cos(a) * 0.24f; val z = sin(a) * 0.24f
-                val h = 4.8f * (1 - i * 0.11f) + d.range(-0.2f, 0.2f)
-                val sway = d.range(0.28f, 0.44f)
-                val phase = d.range(-0.5f, 0.5f)
-                val path = curve(pick(15, 9, 5, 2)) { t ->
-                    val bend = sin(t * 5.2f + phase) * sway * t.pow(0.7f) + t * t * 0.75f
-                    floatArrayOf(x * (1 + t) + bend, h * t - 0.1f, z * (1 + 1.4f * t) + cos(t * 4.1f + phase) * 0.16f * t)
-                }
-                blade(path, a * 0.5f + 0.3f, 1.3f, low[i], high[i]) { t -> 0.2f * (0.35f + 0.65f * Painter.step(0f, 0.25f, t)) * (1 - t.pow(3.2f)) * (1 + 0.16f * sin(t * 26 + i)) }
+    /** Dense overlapping S-curved giant kelp blades rising from a dark rocky holdfast. */
+    private fun overlappingRibbons(b: ItemBuilder, seed: Long) = with(b) {
+        val d = Dice(abs((seed * 48271L + 2029L) % 2_000_000_000L) + 13L)
+        val low = intArrayOf(0x134442, 0x1e5a46, 0x2e5e32, 0x164e58, 0x3f5a28, 0x226048)
+        val high = intArrayOf(0x5ec69c, 0x9cd072, 0xd8ca64, 0x6ac4b2, 0xe0b254, 0xa8d488)
+        solid(line = pick(0.55f, 0.45f, 0f, 0f)) {
+            // Anchoring dark reef holdfast mound.
+            ball(0f, 0.05f, 0f, 0.42f, 0.16f, 0.36f, pick(4, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
+                mixed(0x132b34, 0x265456, 0.25f + 0.55f * up.coerceAtLeast(0f))
             }
-        }
-    }
-
-    /** Many narrow blades that part like a fountain and trail over at the top. */
-    private fun tape(b: ItemBuilder) = with(b) {
-        val d = Dice(2203)
-        solid(line = pick(0.45f, 0.4f, 0f, 0f)) {
-            for (i in 0 until pick(8, 7, 5, 3)) {
-                val a = i * 2.4f
-                val h = d.range(1.9f, 3.3f)
-                val out = d.range(0.25f, 0.7f)
-                val phase = d.range(0f, 2f)
-                val path = curve(pick(9, 6, 4, 2)) { t ->
-                    val open = out * t.pow(1.6f)
+            val count = pick(9, 7, 5, 3)
+            for (i in 0 until count) {
+                val a = i * 2.399f + d.range(-0.3f, 0.3f)
+                val rad = 0.08f + 0.36f * sqrt((i + 0.4f) / count)
+                val x = cos(a) * rad; val z = sin(a) * rad
+                val h = d.range(2.6f, 4.9f) * (1.08f - 0.04f * i)
+                val sway = d.range(0.28f, 0.48f)
+                val phase = d.range(0f, TURN)
+                val drift = d.range(0.55f, 0.95f)
+                val path = curve(pick(13, 9, 5, 2)) { t ->
+                    val bend = sin(t * 5.4f + phase) * sway * t.pow(0.75f) + t * t * drift
                     floatArrayOf(
-                        cos(a) * (0.12f + open) + 0.55f * t.pow(2.4f) + sin(t * 4 + phase) * 0.1f * t,
-                        h * sin(t * 1.75f) / 0.99f - 0.08f,
-                        sin(a) * (0.12f + open) + cos(t * 3.4f + phase) * 0.08f * t,
+                        x * (1f + 0.8f * t) + bend,
+                        h * t - 0.08f,
+                        z * (1f + 1.1f * t) + cos(t * 4.2f + phase) * 0.22f * t,
                     )
                 }
-                blade(path, a + 1.2f, 0.5f, if (i % 3 == 0) 0x2b5f3c else 0x1f5f56, if (i % 3 == 1) 0xaebf62 else 0x72b87e) { t -> 0.062f * (1 - t.pow(2.6f)) }
+                val wScale = d.range(0.19f, 0.29f)
+                blade(path, a * 0.45f + 0.25f, d.range(1.1f, 2.0f), low[i % low.size], high[i % high.size]) { t ->
+                    wScale * (0.38f + 0.62f * Painter.step(0f, 0.20f, t)) * (1f - t.pow(3.0f)) * (1f + 0.22f * sin(t * 28f + i))
+                }
             }
+        }
+        // Additional broad overlapping ruffled foliage ribbons layered across front and back for dense forest feel.
+        if (level < 3) {
+            val fol = FoliageBuilder()
+            val extra = pick(9, 6, 3, 0)
+            for (i in 0 until extra) {
+                val a = i * 2.1f + d.range(-0.4f, 0.4f)
+                val rad = d.range(0.14f, 0.54f)
+                val x0 = cos(a) * rad; val z0 = sin(a) * rad
+                val h = d.range(1.9f, 4.2f)
+                val phase = d.range(0f, TURN)
+                val drift = d.range(0.45f, 0.85f)
+                val cLow = Painter.rgb(low[(i + 2) % low.size])
+                val cHigh = Painter.rgb(high[(i + 2) % high.size])
+                addRuffledKelpRibbon(fol, x0, z0, h, drift, phase, a + 0.9f, d.range(0.20f, 0.30f), cLow, cHigh, pick(10, 7, 4, 0))
+            }
+            foliage(fol)
         }
     }
 
-    /** Stems with leaves on both sides, all combed by the current. */
-    private fun leafy(b: ItemBuilder) = with(b) {
-        val d = Dice(2411)
+    /** Curving bull-kelp stalks carrying cascading overlapping curtains of broad lance fronds. */
+    private fun canopyStalks(b: ItemBuilder, seed: Long) = with(b) {
+        val d = Dice(abs((seed * 48271L + 2203L) % 2_000_000_000L) + 17L)
         solid(line = pick(0.5f, 0.4f, 0f, 0f)) {
-            for (i in 0..1) {
-                val h = if (i == 0) 4.1f else 2.9f
-                val z = if (i == 0) -0.12f else 0.22f
-                val x = if (i == 0) 0f else -0.22f
-                fun stem(t: Float) = floatArrayOf(x + sin(t * 4.2f + i * 1.3f) * 0.26f * t + 0.45f * t * t, h * t - 0.1f, z + sin(t * 3f + i) * 0.14f * t)
-                color(0x4a5a2c)
-                tube(floats(4) { stem(it / 4f) }, pick(8, 5, 3, 2), 3) { 0.028f * (1 - 0.7f * it) }
-                val leaves = pick(8, 7, 6, 4)
-                for (n in 0 until leaves) {
-                    val t = 0.2f + 0.78f * n / (leaves - 1)
+            ball(0f, 0.05f, 0f, 0.38f, 0.14f, 0.34f, pick(4, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
+                mixed(0x142d36, 0x2a5c54, 0.25f + 0.55f * up.coerceAtLeast(0f))
+            }
+            val stalks = pick(4, 3, 3, 2)
+            for (i in 0 until stalks) {
+                val a = i * 2.3f + d.range(-0.3f, 0.3f)
+                val x = cos(a) * (0.14f + 0.10f * i); val z = sin(a) * (0.14f + 0.10f * i)
+                val h = d.range(3.0f, 4.7f)
+                val ph = d.range(0f, TURN)
+                fun stem(t: Float) = floatArrayOf(
+                    x + sin(t * 4.5f + ph) * 0.28f * t + 0.58f * t * t,
+                    h * t - 0.08f,
+                    z + cos(t * 3.6f + ph) * 0.18f * t,
+                )
+                color(0x3a522a)
+                tube(floats(4) { stem(it / 4f) }, pick(8, 6, 4, 2), pick(4, 4, 3, 3)) { 0.030f * (1f - 0.62f * it) }
+                // Buoyant float bulb near upper third.
+                if (level < 2) {
+                    val top = stem(0.84f)
+                    color(0x889e48)
+                    ball(top[0], top[1], top[2], 0.06f, 0.08f, 0.06f, 3, 5)
+                }
+                val fronds = pick(7, 6, 4, 3)
+                for (n in 0 until fronds) {
+                    val t = 0.22f + 0.76f * n / max(1, fronds - 1)
                     val from = stem(t)
                     val side = if (n % 2 == 0) 1f else -1f
-                    val long = d.range(0.62f, 0.86f) * (1.15f - 0.55f * t)
-                    val path = curve(pick(3, 3, 2, 2)) { u ->
-                        floatArrayOf(from[0] + long * u * (0.35f + 0.5f * u) + 0.06f * u, from[1] + long * 0.75f * u - 0.22f * u * u, from[2] + side * long * 0.72f * u.pow(0.8f))
+                    val long = d.range(0.75f, 1.15f) * (1.18f - 0.45f * t)
+                    val path = curve(pick(4, 3, 2, 2)) { u ->
+                        floatArrayOf(
+                            from[0] + long * u * (0.42f + 0.55f * u) + 0.06f * u,
+                            from[1] + long * 0.65f * u - 0.34f * u * u,
+                            from[2] + side * long * 0.68f * u.pow(0.82f),
+                        )
                     }
-                    blade(path, 0.2f, 0.4f, 0x3f6f3a, if (n % 3 == 0) 0xc9ab52 else 0x8fb35c) { u -> 0.115f * sin((0.12f + 0.88f * u) * PI.toFloat()).coerceAtLeast(0f).pow(0.7f) }
+                    blade(path, 0.25f + side * 0.25f, 0.6f, 0x265c3e, if (n % 3 == 0) 0xd6b456 else 0x8cc064) { u ->
+                        0.15f * sin((0.10f + 0.90f * u) * PI.toFloat()).coerceAtLeast(0f).pow(0.68f)
+                    }
                 }
+            }
+        }
+        if (level < 3) {
+            val fol = FoliageBuilder()
+            for (i in 0 until pick(6, 4, 2, 0)) {
+                val a = i * 1.9f + d.range(-0.3f, 0.3f)
+                addRuffledKelpRibbon(
+                    fol, cos(a) * 0.42f, sin(a) * 0.42f, d.range(1.6f, 3.1f),
+                    d.range(0.45f, 0.75f), d.range(0f, TURN), a + 1.1f, d.range(0.16f, 0.24f),
+                    Painter.rgb(0x18524a), Painter.rgb(0x88c87a), pick(8, 6, 4, 0),
+                )
+            }
+            foliage(fol)
+        }
+    }
+
+    /** Multi-depth layered curtain of broad malachite rear blades and sunlit olive-gold front blades. */
+    private fun layeredCurtain(b: ItemBuilder, seed: Long) = with(b) {
+        val d = Dice(abs((seed * 48271L + 2411L) % 2_000_000_000L) + 19L)
+        solid(line = pick(0.5f, 0.4f, 0f, 0f)) {
+            ball(0f, 0.05f, 0f, 0.44f, 0.14f, 0.34f, pick(4, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
+                mixed(0x122a33, 0x245254, 0.25f + 0.55f * up.coerceAtLeast(0f))
+            }
+            val count = pick(8, 6, 5, 3)
+            for (i in 0 until count) {
+                val frac = i.toFloat() / max(1, count - 1) - 0.5f
+                val x = frac * 0.72f + d.range(-0.08f, 0.08f)
+                val z = (if (i % 2 == 0) -0.28f else 0.28f) + d.range(-0.14f, 0.14f)
+                val h = d.range(2.4f, 4.4f)
+                val ph = d.range(0f, TURN)
+                val path = curve(pick(10, 7, 5, 2)) { t ->
+                    floatArrayOf(
+                        x + 0.65f * t.pow(1.8f) + sin(t * 4.8f + ph) * 0.24f * t,
+                        h * sin(t * 1.62f) / 0.99f - 0.08f,
+                        z + cos(t * 3.8f + ph) * 0.18f * t,
+                    )
+                }
+                val dark = i % 2 == 0
+                blade(path, 1.35f + d.range(-0.4f, 0.4f), 0.9f, if (dark) 0x144b48 else 0x2e6438, if (dark) 0x62b890 else 0xc8cc66) { t ->
+                    0.18f * (0.4f + 0.6f * Painter.step(0f, 0.18f, t)) * (1f - t.pow(2.5f)) * (1f + 0.18f * sin(t * 22f + i))
+                }
+            }
+        }
+        if (level < 3) {
+            val fol = FoliageBuilder()
+            for (i in 0 until pick(10, 6, 3, 0)) {
+                val frac = (i % 5) / 4f - 0.5f
+                val z = if (i < 5) -0.34f else 0.34f
+                addRuffledKelpRibbon(
+                    fol, frac * 0.85f + d.range(-0.1f, 0.1f), z + d.range(-0.14f, 0.14f),
+                    d.range(1.8f, 3.8f), d.range(0.5f, 0.9f), d.range(0f, TURN),
+                    1.2f + d.range(-0.5f, 0.5f), d.range(0.18f, 0.27f),
+                    Painter.rgb(if (i % 2 == 0) 0x164f4c else 0x356436),
+                    Painter.rgb(if (i % 2 == 0) 0x6ec6a0 else 0xd8c868),
+                    pick(9, 6, 4, 0),
+                )
+            }
+            foliage(fol)
+        }
+    }
+
+    private fun addRuffledKelpRibbon(
+        fol: FoliageBuilder, x0: Float, z0: Float, h: Float, drift: Float, phase: Float,
+        face: Float, halfW: Float, low: FloatArray, high: FloatArray, steps: Int,
+    ) {
+        if (steps < 2) return
+        val ribColor = FoliageBuilder.blend(low, Painter.rgb(0x0f2d30), 0.45f)
+        var pL = -1; var pC = -1; var pR = -1
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val cx = x0 + sin(t * 5.2f + phase) * 0.30f * t + drift * t * t
+            val cy = h * t - 0.05f
+            val cz = z0 + cos(t * 4.0f + phase) * 0.20f * t
+            val ang = face + t * 1.15f
+            val sx = cos(ang); val sz = sin(ang)
+            val w = halfW * (0.35f + 0.65f * Painter.step(0f, 0.18f, t)) * (1f - t.pow(2.8f)) * (1f + 0.24f * sin(t * 26f + phase))
+            val ruffle = 0.05f * sin(t * 22f + phase) * (1f - t * 0.5f)
+            val col = FoliageBuilder.blend(low, high, t.pow(0.85f))
+            val ink = 0.85f - 0.45f * t
+            if (i == steps) {
+                val tip = fol.vertex(cx, cy, cz, high, 0.35f)
+                fol.triangle(pL, pC, tip); fol.triangle(pC, pR, tip)
+            } else {
+                val l = fol.vertex(cx - sx * w, cy + ruffle, cz - sz * w, col, ink)
+                val c = fol.vertex(cx, cy, cz, FoliageBuilder.blend(ribColor, col, t * 0.65f), ink + 0.1f)
+                val r = fol.vertex(cx + sx * w, cy - ruffle, cz + sz * w, col, ink)
+                if (i > 0) {
+                    fol.triangle(pL, pC, c); fol.triangle(pL, c, l)
+                    fol.triangle(pC, pR, r); fol.triangle(pC, r, c)
+                }
+                pL = l; pC = c; pR = r
             }
         }
     }
@@ -109,46 +234,267 @@ internal object Underwater {
         }
     }
 
-    // --- corals ---
+    // --- coral gardens (fans, brain domes, tubes, tables, anemones; 0.3 to 2 m tall) ---
 
-    /** A bush of round branches, like the red coral of a scholar's desk. */
-    fun coral(b: ItemBuilder, variant: Int) = with(b) {
-        val d = Dice(3001L + variant * 53)
-        val root = intArrayOf(0xc23a26, 0xd87a88, 0xc98a3a)[variant]
-        val tip = intArrayOf(0xff9a68, 0xffe0d4, 0xffe6a0)[variant]
-        val depth = pick(3, 3, 2, 2)
-        fun MeshBuffer.grow(x: Float, y: Float, z: Float, turn: Float, up: Float, long: Float, thick: Float, level: Int) {
-            val out = cos(up) * long
-            val ex = x + cos(turn) * out; val ey = y + sin(up) * long; val ez = z + sin(turn) * out
-            val path = floatArrayOf(x, y, z, (x + ex) / 2 + cos(turn) * out * 0.16f, (y + ey) / 2 - long * 0.05f, (z + ez) / 2 + sin(turn) * out * 0.16f, ex, ey, ez)
-            val share = 1f - level / 3f
-            tubeTinted(path, pick(2, 2, 1, 1), pick(5, 4, 3, 3), { thick * (1 - 0.38f * it) }) { t -> mixed(root, tip, ((3 - level) + t) / 4f + 0.02f * share) }
-            if (level == 3 - depth) return
-            val twigs = if (level == 3) 4 else 2
-            val first = d.range(0f, 6.28f)
-            for (n in 0 until twigs) {
-                val aim = if (level == 3) first + n * 1.57f + d.range(-0.3f, 0.3f) else turn + (n - 0.5f) * d.range(1.1f, 1.9f)
-                val rise = (up + d.range(-0.32f, 0.2f) - if (level == 3) 0.45f else 0f).coerceIn(0.45f, 1.45f)
-                grow(ex, ey - thick * 0.3f, ez, aim, rise, long * d.range(0.72f, 0.92f), thick * 0.68f, level - 1)
+    /**
+     * A seeded miniature coral garden group on a dark reef base, combining branching/fan corals,
+     * meandering brain-coral domes, fluted tubes, ruffled table shelves, and waving anemones from 0.3 m to ~1.7 m.
+     */
+    fun coral(b: ItemBuilder, variant: Int, seed: Long = 3001L + variant * 173L) = with(b) {
+        val d = Dice(abs((seed * 6364136223L + variant * 3001L + 19L) % 2_000_000_000L) + 7L)
+        val root = intArrayOf(0xb83324, 0xc4486c, 0xc67c2e)[variant % 3]
+        val tip = intArrayOf(0xff9b68, 0xffd8d6, 0xffe8a0)[variant % 3]
+        val rot = d.range(0f, TURN)
+        val cr = cos(rot); val sr = sin(rot)
+        fun rx(x: Float, z: Float) = x * cr + z * sr
+        fun rz(x: Float, z: Float) = -x * sr + z * cr
+
+        // 1. Dark reef base + sculpted brain coral dome(s) + fluted tube cluster + terraced table shelves.
+        solid(dark = -0.10f, shade = 0.78f, line = pick(0.45f, 0.40f, 0f, 0f)) {
+            // Craggy dark seabed rock plinth.
+            val baseStart = vertexCount
+            ball(0f, 0.08f, 0f, 0.68f, 0.20f, 0.62f, pick(3, 3, 2, 2), pick(9, 7, 6, 5)) { up ->
+                mixed(0x132c38, 0x2a5660, 0.25f + 0.55f * up.coerceAtLeast(0f))
             }
+            roughen(baseStart, 3.8f, 0.09f)
+
+            // Brain coral dome (meandering labyrinthine ridges and ink grooves, 0.32..0.55 m tall).
+            val bx = rx(-0.34f, 0.24f); val bz = rz(-0.34f, 0.24f)
+            val bRad = d.range(0.24f, 0.34f)
+            val bRidge = if (variant % 2 == 0) 0xe6c87a else 0x72be9c
+            val bGroove = if (variant % 2 == 0) 0x7d4c22 else 0x1b5248
+            addBrainDome(bx, 0.10f, bz, bRad, bRad * d.range(0.85f, 1.15f), pick(5, 4, 3, 2), pick(12, 9, 7, 5), bGroove, bRidge, seed)
+
+            // Fluted coral tube cluster (height 0.55..1.15 m).
+            val tx = rx(0.32f, 0.26f); val tz = rz(0.32f, 0.26f)
+            val tubeDeep = intArrayOf(0x54368c, 0xb05828, 0xa43a5c)[(variant + 1) % 3]
+            val tubePale = intArrayOf(0xd4bcf4, 0xffe098, 0xffccd0)[(variant + 1) % 3]
+            val tubeCount = pick(4, 3, 2, 2)
+            for (i in 0 until tubeCount) {
+                val a = i * 2.4f + rot
+                val off = if (i == 0) 0f else d.range(0.10f, 0.19f)
+                val th = (if (i == 0) d.range(0.82f, 1.12f) else d.range(0.45f, 0.78f))
+                val tw = d.range(0.052f, 0.075f)
+                val tRing = floatArrayOf(0f, 0.55f, 0.80f, 1.10f, 0.92f, 0.78f, 0f)
+                val tAt = floatArrayOf(0.70f, 0.76f, 0.99f, 1f, 0.84f, 0f, -0.05f)
+                val tSides = pick(7, 6, 5, 4)
+                lathe(tRing.size, tSides, { n, _ ->
+                    if (n < 2) color(0x1a1226)
+                    else mixed(tubeDeep, tubePale, floatArrayOf(0f, 0f, 0.75f, 1f, 0.55f, 0.08f, 0f)[n])
+                }) { n, q ->
+                    val lean = 0.14f * th * tAt[n]
+                    floatArrayOf(
+                        tx + cos(a) * (off + lean) + cos(q) * tw * tRing[n],
+                        0.12f + tAt[n] * th,
+                        tz + sin(a) * (off + lean) - sin(q) * tw * tRing[n],
+                    )
+                }
+            }
+
+            // Tiered ruffled table coral shelves (0.42..0.96 m).
+            val sx = rx(0.18f, -0.34f); val sz = rz(0.18f, -0.34f)
+            val shelfCount = pick(3, 2, 2, 1)
+            val shelfDeep = intArrayOf(0x1c6272, 0x267456, 0x864056)[variant % 3]
+            val shelfMid = intArrayOf(0x5eb4b2, 0x94c686, 0xe09692)[variant % 3]
+            val shelfRim = intArrayOf(0xeef4de, 0xf6f0c8, 0xfae6d6)[variant % 3]
+            val sSides = pick(10, 8, 6, 5)
+            for (i in 0 until shelfCount) {
+                val sy = 0.34f + i * 0.24f
+                val size = (0.46f - i * 0.08f) * d.range(0.9f, 1.12f)
+                val wave = d.range(0f, TURN)
+                val ox = sx + cos(rot + i * 2.1f) * 0.14f
+                val oz = sz + sin(rot + i * 2.1f) * 0.14f
+                val ring = floatArrayOf(0f, 0.55f, 1f, 0.90f, 0.35f, 0f)
+                val rise = floatArrayOf(0.02f, 0.05f, 0.15f, 0.08f, -0.04f, -0.08f)
+                lathe(ring.size, sSides, { n, s ->
+                    when (n) {
+                        0 -> mixed(shelfDeep, shelfMid, 0.3f)
+                        1 -> if (s % 2 == 0) mixed(shelfMid, shelfDeep, 0.3f) else color(shelfMid)
+                        2 -> color(shelfRim)
+                        else -> color(shelfDeep, 0.72f)
+                    }
+                }) { n, a ->
+                    val lobes = 1f + (0.13f * sin(a * 5f + wave) + 0.07f * sin(a * 3f + wave * 2f)) * ring[n]
+                    val r = size * ring[n] * lobes
+                    floatArrayOf(ox + cos(a) * r, sy + rise[n] * size * 1.4f + 0.04f * sin(a * 5f + wave) * ring[n] * size, oz - sin(a) * r)
+                }
+            }
+
+            // Tall branching staghorn centerpiece (reaching 1.30..1.75 m!).
+            val depth = pick(3, 2, 2, 1)
+            fun grow(x: Float, y: Float, z: Float, turn: Float, up: Float, long: Float, thick: Float, lvl: Int) {
+                val out = cos(up) * long
+                val ex = x + cos(turn) * out; val ey = y + sin(up) * long; val ez = z + sin(turn) * out
+                val path = floatArrayOf(
+                    x, y, z,
+                    (x + ex) * 0.5f + cos(turn) * out * 0.15f, (y + ey) * 0.5f - long * 0.04f, (z + ez) * 0.5f + sin(turn) * out * 0.15f,
+                    ex, ey, ez,
+                )
+                tubeTinted(path, pick(2, 1, 1, 1), pick(4, 3, 3, 3), { thick * (1f - 0.35f * it) }) { t ->
+                    mixed(root, tip, ((3 - lvl) + t) / 4f)
+                }
+                if (lvl == 3 - depth) return
+                val twigs = if (lvl == 3) 4 else 2
+                val first = d.range(0f, TURN)
+                for (n in 0 until twigs) {
+                    val aim = if (lvl == 3) first + n * 1.57f + d.range(-0.3f, 0.3f) else turn + (n - 0.5f) * d.range(1.05f, 1.75f)
+                    val rise = (up + d.range(-0.28f, 0.22f) - if (lvl == 3) 0.36f else 0f).coerceIn(0.50f, 1.48f)
+                    grow(ex, ey - thick * 0.25f, ez, aim, rise, long * d.range(0.74f, 0.90f), thick * 0.68f, lvl - 1)
+                }
+            }
+            val cx = rx(-0.08f, -0.06f); val cz = rz(-0.08f, -0.06f)
+            grow(cx, 0.08f, cz, rot + 0.4f, 1.42f, d.range(0.48f, 0.60f), 0.092f, 3)
         }
-        solid(dark = -0.2f, shade = 0.72f, line = pick(0.65f, 0.6f, 0f, 0f)) {
-            val height = floatArrayOf(0.42f, 0.35f, 0.47f)[variant]
-            grow(0f, -0.2f, 0f, 0.4f, 1.45f, height, 0.1f, 3)
+
+        // 2. Delicate sea-fan lace backdrop + lush waving sea anemones nestled around the garden foot.
+        if (level < 3) {
+            val fol = FoliageBuilder()
+            val fx = rx(-0.34f, -0.22f); val fz = rz(-0.34f, -0.22f)
+            addFanLace(fol, d, fx, 0.16f, fz, rot + 0.6f, height = d.range(0.85f, 1.25f), rootHex = intArrayOf(0x9a3a64, 0xc27e2c, 0xc23e2c)[(variant + 2) % 3], tipHex = intArrayOf(0xf4acc4, 0xffe49c, 0xffb28a)[(variant + 2) % 3], depth = pick(4, 3, 2, 0))
+            val anemCount = pick(3, 2, 1, 0)
+            for (k in 0 until anemCount) {
+                val a = rot + k * 2.1f + 0.8f
+                val r = d.range(0.32f, 0.52f)
+                addAnemoneCrown(fol, d, cos(a) * r, 0.15f, sin(a) * r, r = d.range(0.14f, 0.22f), tall = d.range(0.11f, 0.17f), paletteIdx = variant + k, tentacles = pick(14, 10, 7, 0))
+            }
+            foliage(fol)
         }
     }
 
-    /** A flat lace of fine branches that stands across the current. */
-    fun seaFan(b: ItemBuilder, variant: Int) = with(b) {
-        val d = Dice(3301L + variant * 47)
-        val root = intArrayOf(0xa0486c, 0xc08a34, 0xc64a34)[variant]
-        val tip = intArrayOf(0xf0a8c0, 0xffe39a, 0xffb088)[variant]
-        val wide = floatArrayOf(1f, 1.15f, 0.8f)[variant]
+    /** Meandering brain-coral dome with deeply sculpted ridges and ink-tinted labyrinthine furrows. */
+    private fun MeshBuffer.addBrainDome(
+        cx: Float, cy: Float, cz: Float, rad: Float, height: Float,
+        rings: Int, sides: Int, grooveHex: Int, ridgeHex: Int, seed: Long,
+    ) {
+        val sOff = (seed % 773L).toFloat() * 0.19f
+        fun meander(ux: Float, uy: Float, uz: Float): Float {
+            val warp = Noise.value(ux * 3.8f + sOff, uy * 3.8f, uz * 3.8f) * 2.6f
+            val wave = sin((ux * 9.5f + uz * 8.2f + warp) * 1.4f) * cos((uy * 8.5f - uz * 6.5f + warp * 0.8f) * 1.2f)
+            return wave
+        }
+        lathe(rings + 2, sides, { n, s ->
+            val t = n.toFloat() / (rings + 1)
+            val polar = t * PI.toFloat() * 0.56f
+            val a = s * TURN / sides
+            val ux = sin(polar) * cos(a); val uy = cos(polar); val uz = -sin(polar) * sin(a)
+            val m = if (n == rings + 1) -0.5f else meander(ux, uy, uz)
+            mixed(grooveHex, ridgeHex, (0.50f + 0.50f * m).coerceIn(0f, 1f))
+        }) { n, a ->
+            if (n == rings + 1) {
+                floatArrayOf(cx, cy - 0.08f, cz)
+            } else {
+                val t = n.toFloat() / rings
+                val polar = t * PI.toFloat() * 0.56f
+                val ux = sin(polar) * cos(a); val uy = cos(polar); val uz = -sin(polar) * sin(a)
+                val m = meander(ux, uy, uz)
+                val disp = 1f + 0.095f * m * Painter.step(0f, 0.25f, t)
+                floatArrayOf(cx + ux * rad * disp, cy + uy * height * disp, cz + uz * rad * disp)
+            }
+        }
+    }
+
+    /** Flat laced coral fan built in a [FoliageBuilder] with forked curved ribs and delicate cross-webbing. */
+    private fun addFanLace(
+        fol: FoliageBuilder, d: Dice, ox: Float, oy: Float, oz: Float, yaw: Float,
+        height: Float, rootHex: Int, tipHex: Int, depth: Int,
+    ) {
+        if (depth <= 0) return
+        val cRoot = Painter.rgb(rootHex); val cTip = Painter.rgb(tipHex)
+        val cy = cos(yaw); val sy = sin(yaw)
+        fun world(lx: Float, ly: Float, lz: Float): FloatArray {
+            val dish = lx * lx * 0.22f + lz
+            return floatArrayOf(ox + lx * cy + dish * sy, oy + ly, oz - lx * sy + dish * cy)
+        }
+        fun seg(ax: Float, ay: Float, bx: Float, by: Float, w0: Float, w1: Float, t0: Float, t1: Float) {
+            val dx = bx - ax; val dy = by - ay
+            val len = max(sqrt(dx * dx + dy * dy), 1e-4f)
+            val px = -dy / len; val py = dx / len
+            val c0 = FoliageBuilder.blend(cRoot, cTip, t0.coerceIn(0f, 1f))
+            val c1 = FoliageBuilder.blend(cRoot, cTip, t1.coerceIn(0f, 1f))
+            val p0 = world(ax - px * w0, ay - py * w0, 0f)
+            val p1 = world(ax + px * w0, ay + py * w0, 0f)
+            val p2 = world(bx + px * w1, by + py * w1, 0f)
+            val p3 = world(bx - px * w1, by - py * w1, 0f)
+            val v0 = fol.vertex(p0[0], p0[1], p0[2], c0, 0.85f - 0.5f * t0)
+            val v1 = fol.vertex(p1[0], p1[1], p1[2], c0, 0.85f - 0.5f * t0)
+            val v2 = fol.vertex(p2[0], p2[1], p2[2], c1, 0.85f - 0.5f * t1)
+            val v3 = fol.vertex(p3[0], p3[1], p3[2], c1, 0.85f - 0.5f * t1)
+            fol.triangle(v0, v1, v2); fol.triangle(v0, v2, v3)
+        }
+        fun split(x: Float, y: Float, lean: Float, long: Float, w: Float, lvl: Int) {
+            val ex = x + sin(lean) * long
+            val ey = y + cos(lean) * long
+            val t0 = 1f - lvl.toFloat() / depth
+            val t1 = 1f - (lvl - 1).toFloat() / depth
+            seg(x, y, ex, ey, w, w * 0.72f, t0, t1)
+            if (lvl == 1) return
+            val open = 0.24f + 0.04f * (depth - lvl)
+            val lLean = lean - open * d.range(0.78f, 1.22f)
+            val rLean = lean + open * d.range(0.78f, 1.22f)
+            val lLen = long * d.range(0.78f, 0.92f)
+            val rLen = long * d.range(0.78f, 0.92f)
+            // Delicate cross-bridge lace connecting twin sub-twigs.
+            if (lvl <= depth - 1) {
+                val mx1 = ex + sin(lLean) * lLen * 0.55f; val my1 = ey + cos(lLean) * lLen * 0.55f
+                val mx2 = ex + sin(rLean) * rLen * 0.55f; val my2 = ey + cos(rLean) * rLen * 0.55f
+                seg(mx1, my1, mx2, my2, w * 0.42f, w * 0.42f, t1, t1)
+            }
+            split(ex, ey, lLean, lLen, max(w * 0.70f, 0.008f), lvl - 1)
+            split(ex, ey, rLean, rLen, max(w * 0.70f, 0.008f), lvl - 1)
+        }
+        val stems = 3
+        val baseLong = height * 0.35f
+        for (i in 0 until stems) {
+            val lean = ((i + 0.5f) / stems - 0.5f) * 1.45f
+            split(0f, 0f, lean, baseLong * (1f - 0.1f * abs(lean)), 0.026f, depth)
+        }
+    }
+
+    /** Sculptural 3D waving sea anemone crown with curved outer and inner tentacle rings. */
+    internal fun addAnemoneCrown(
+        fol: FoliageBuilder, d: Dice, cx: Float, cy: Float, cz: Float,
+        r: Float, tall: Float, paletteIdx: Int, tentacles: Int,
+    ) {
+        if (tentacles <= 0) return
+        val heart = Painter.rgb(intArrayOf(0x8e2444, 0xa85f18, 0x266a68, 0x6c347a)[paletteIdx % 4])
+        val mid = Painter.rgb(intArrayOf(0xdc5872, 0xe89e3c, 0x52b69a, 0xb868c0)[paletteIdx % 4])
+        val tip = Painter.rgb(intArrayOf(0xffd2cf, 0xfff0b8, 0xd8f8e6, 0xf6d4ff)[paletteIdx % 4])
+        // Two concentric rings of arching 3D tentacles curving outward like chrysanthemum petals.
+        for (ring in 0..1) {
+            val n = if (ring == 0) tentacles else max(5, tentacles * 2 / 3)
+            val rScale = if (ring == 0) 1f else 0.58f
+            val hScale = if (ring == 0) 0.78f else 1.15f
+            val baseR = r * (if (ring == 0) 0.28f else 0.14f)
+            for (i in 0 until n) {
+                val a = i * TURN / n + ring * 0.35f + d.range(-0.12f, 0.12f)
+                val reach = r * rScale * d.range(0.84f, 1.16f)
+                val th = tall * hScale * d.range(0.85f, 1.18f)
+                val sw = 0.022f * r / 0.14f
+                val dx = cos(a); val dz = sin(a)
+                val sx = -dz * sw; val sz = dx * sw
+                val x0 = cx + dx * baseR; val z0 = cz + dz * baseR
+                val xm = cx + dx * (baseR + reach * 0.55f); val ym = cy + th * 0.76f; val zm = cz + dz * (baseR + reach * 0.55f)
+                val xt = cx + dx * (baseR + reach) + 0.04f * r; val yt = cy + th * (if (ring == 0) 0.65f else 1.0f); val zt = cz + dz * (baseR + reach)
+                val v0 = fol.vertex(x0 - sx, cy, z0 - sz, heart, 0.88f)
+                val v1 = fol.vertex(x0 + sx, cy, z0 + sz, heart, 0.88f)
+                val v2 = fol.vertex(xm + sx * 0.65f, ym, zm + sz * 0.65f, mid, 0.52f)
+                val v3 = fol.vertex(xm - sx * 0.65f, ym, zm - sz * 0.65f, mid, 0.52f)
+                val vt = fol.vertex(xt, yt, zt, tip, 0.14f)
+                fol.triangle(v0, v1, v2); fol.triangle(v0, v2, v3); fol.triangle(v3, v2, vt)
+            }
+        }
+    }
+
+    /** A tall flat lace of fine branches on a dark rocky foot, standing across the current. */
+    fun seaFan(b: ItemBuilder, variant: Int, seed: Long = 3301L + variant * 149L) = with(b) {
+        val d = Dice(abs((seed * 48271L + variant * 47L + 3301L) % 2_000_000_000L) + 11L)
+        val root = intArrayOf(0x9a3c64, 0xc0822c, 0xc64430)[variant % 3]
+        val tip = intArrayOf(0xf4acc6, 0xffe69c, 0xffb28a)[variant % 3]
+        val wide = floatArrayOf(1.05f, 1.20f, 0.88f)[variant % 3]
         val levels = pick(4, 3, 3, 2)
         val stems = 4
         fun MeshBuffer.split(x: Float, y: Float, lean: Float, long: Float, thick: Float, level: Int) {
             val ex = x + sin(lean) * long * wide; val ey = y + cos(lean) * long
-            // Shallow dish instead of a plane, so that it also reads from the side.
             fun z(px: Float) = px * px * 0.22f
             val mx = (x + ex) / 2 + cos(lean) * long * 0.05f; val my = (y + ey) / 2
             val at = 1f - level.toFloat() / levels
@@ -157,50 +503,58 @@ internal object Underwater {
                 { thick * (1 - 0.3f * it) },
             ) { t -> mixed(root, tip, at + t / levels) }
             if (level == 1) return
-            val open = 0.2f + 0.03f * (levels - level)
+            val open = 0.20f + 0.03f * (levels - level)
             for (side in floatArrayOf(-1f, 1f)) {
                 split(ex, ey, lean + side * open * d.range(0.75f, 1.25f), long * d.range(0.78f, 0.95f), max(thick * 0.7f, 0.011f), level - 1)
             }
         }
-        solid(dark = -0.1f, shade = 0.75f, line = pick(0.4f, 0f, 0f, 0f)) {
-            // Several stems from one foot fill a half disc.
-            for (i in 0 until stems) {
-                val lean = ((i + 0.5f) / stems - 0.5f) * 2.1f
-                split(0f, -0.05f, lean, floatArrayOf(0f, 0f, 0.62f, 0.5f, 0.41f)[levels] * (1 - 0.12f * abs(lean)), 0.034f, levels)
+        solid(dark = -0.1f, shade = 0.75f, line = pick(0.45f, 0f, 0f, 0f)) {
+            ball(0f, 0.05f, 0f, 0.32f, 0.12f, 0.26f, pick(3, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
+                mixed(0x142c38, 0x2c5c62, 0.3f + 0.5f * up.coerceAtLeast(0f))
             }
+            for (i in 0 until stems) {
+                val lean = ((i + 0.5f) / stems - 0.5f) * 2.15f
+                split(0f, 0.02f, lean, floatArrayOf(0f, 0f, 0.68f, 0.56f, 0.46f)[levels] * (1 - 0.12f * abs(lean)), 0.036f, levels)
+            }
+        }
+        if (level < 2) {
+            val fol = FoliageBuilder()
+            addAnemoneCrown(fol, d, 0.24f, 0.10f, 0.16f, r = 0.14f, tall = 0.10f, paletteIdx = variant + 1, tentacles = pick(10, 7, 0, 0))
+            foliage(fol)
         }
     }
 
-    /** Shelves with a pale wavy rim, stacked like the lingzhi of a longevity picture. */
-    fun plateCoral(b: ItemBuilder, variant: Int) = with(b) {
-        val d = Dice(3607L + variant * 59)
-        val deep = intArrayOf(0x1f6a78, 0x2f7a5c, 0x8c4a5a)[variant]
-        val fresh = intArrayOf(0x5fb3b0, 0x9cc78a, 0xdf9c96)[variant]
-        val rim = intArrayOf(0xe6efd8, 0xf0ecc4, 0xf7e4d4)[variant]
-        val sides = pick(18, 12, 9, 6)
+    /** Multi-tiered ruffled table coral shelves with a pale painted rim and brain coral companion. */
+    fun plateCoral(b: ItemBuilder, variant: Int, seed: Long = 3607L + variant * 157L) = with(b) {
+        val d = Dice(abs((seed * 48271L + variant * 59L + 3607L) % 2_000_000_000L) + 13L)
+        val deep = intArrayOf(0x1b6476, 0x2a7658, 0x8a4258)[variant % 3]
+        val fresh = intArrayOf(0x5eb8b4, 0x98c988, 0xe29894)[variant % 3]
+        val rim = intArrayOf(0xecf2dc, 0xf4eec4, 0xfae6d6)[variant % 3]
+        val sides = pick(13, 10, 8, 6)
         val plates = pick(4, 4, 3, 3)
-        solid(dark = -0.12f, line = pick(0.7f, 0.6f, 0f, 0f)) {
-            color(deep, 0.7f)
-            tube(floatArrayOf(0f, -0.1f, 0f, 0.05f, 0.3f, 0.03f, 0f, 0.62f, 0f), pick(3, 2, 1, 1), pick(6, 5, 4, 3)) { 0.17f - 0.08f * it }
+        solid(dark = -0.12f, line = pick(0.55f, 0.45f, 0f, 0f)) {
+            color(deep, 0.68f)
+            tube(floatArrayOf(0f, -0.1f, 0f, 0.06f, 0.42f, 0.03f, 0f, 0.92f, 0f), pick(4, 3, 2, 1), pick(6, 5, 4, 3)) { 0.20f - 0.09f * it }
             for (i in 0 until plates) {
                 val turn = i * 2.2f + d.range(-0.3f, 0.3f)
-                val size = (0.66f - i * 0.1f) * d.range(0.9f, 1.1f)
-                val off = 0.3f - i * 0.05f
-                val y = 0.16f + i * 0.2f
-                val wave = d.range(0f, 6f)
-                // Top centre, inner ring, rim, and back along the underside.
+                val size = (0.72f - i * 0.09f) * d.range(0.9f, 1.12f)
+                val off = 0.28f - i * 0.04f
+                val y = 0.22f + i * 0.22f
+                val wave = d.range(0f, TURN)
                 val ring = floatArrayOf(0f, 0.55f, 1f, 0.92f, 0.4f, 0f)
                 val rise = floatArrayOf(0.02f, 0.05f, 0.17f, 0.10f, -0.03f, -0.07f)
                 val shades = arrayOf(deep to 0.25f, fresh to 0f, rim to 0f, deep to 0f, deep to 0f, deep to 0f)
                 lathe(ring.size, sides, { n, s ->
                     val (c, m) = shades[n]
-                    // Rays on the top, as fine as the mesh allows.
                     if (n == 1 && s % 2 == 0) mixed(fresh, deep, 0.35f) else if (n > 2) color(c, 0.72f) else mixed(c, fresh, m)
                 }) { n, a ->
-                    val lobes = 1 + (0.11f * sin(a * 5 + wave) + 0.07f * sin(a * 3 + wave * 2)) * ring[n]
+                    val lobes = 1 + (0.12f * sin(a * 5 + wave) + 0.07f * sin(a * 3 + wave * 2)) * ring[n]
                     val r = size * ring[n] * lobes
                     floatArrayOf(cos(turn) * off + cos(a) * r, y + rise[n] * size * 1.5f + 0.05f * sin(a * 5 + wave) * ring[n] * size, sin(turn) * off - sin(a) * r)
                 }
+            }
+            if (level < 2) {
+                addBrainDome(-0.34f, 0.06f, 0.30f, 0.22f, 0.20f, pick(5, 4, 3, 2), pick(12, 8, 6, 5), 0x744620, 0xe4c678, seed)
             }
         }
     }

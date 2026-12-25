@@ -359,23 +359,28 @@ class ThingsPreviewTest {
         }
         assertTrue("All 4 mountain seeds must differ", mPositions.size == 4)
 
-        // 2. Underwater: arch + pierced rock + coral garden + kelp
+        // 2. Underwater: dark rock arch + pierced rock + coral garden (<= 8k) + overlapping kelp + anemones
+        val seaSeeds = longArrayOf(501L, 602L, 703L, 804L)
         sheetFor("02_underwater_arch", MoodPalette.SEA_NOON, dist = 11f, eyeY = 1.6f, lookY = 2.6f) { i ->
-            val arch = placeAt(WorldKind.REEF_ARCH, 0, scale = 2.4f, palette = MoodPalette.SEA_NOON)
-            val rock = placeAt(WorldKind.ROCK, i % WorldKit.variants(WorldKind.ROCK), scale = 1.8f, palette = MoodPalette.SEA_NOON, x = 3.2f, z = 1.5f)
+            val s = seaSeeds[i]
+            val arch = placeAt(WorldKind.REEF_ARCH, 0, scale = 2.4f, palette = MoodPalette.SEA_NOON, seed = s)
+            val rock = placeAt(WorldKind.ROCK, i % WorldKit.variants(WorldKind.ROCK), scale = 1.8f, palette = MoodPalette.SEA_NOON, x = 3.2f, z = 1.5f, seed = s + 17L)
             arch + rock
         }
         sheetFor("03_underwater_coral_kelp", MoodPalette.SEA_NOON, dist = 6.5f, eyeY = 1.6f, lookY = 1.3f) { i ->
+            val s = seaSeeds[i]
             val vC = i % WorldKit.variants(WorldKind.CORAL)
             val vF = i % WorldKit.variants(WorldKind.SEA_FAN)
             val vP = i % WorldKit.variants(WorldKind.PLATE_CORAL)
             val vS = i % WorldKit.variants(WorldKind.TUBE_SPONGE)
             val vK = i % WorldKit.variants(WorldKind.KELP)
-            placeAt(WorldKind.CORAL, vC, 1.3f, MoodPalette.SEA_NOON, x = -0.8f, z = 0.2f) +
-                placeAt(WorldKind.SEA_FAN, vF, 1.2f, MoodPalette.SEA_NOON, x = 0.9f, z = -0.2f) +
-                placeAt(WorldKind.PLATE_CORAL, vP, 1.1f, MoodPalette.SEA_NOON, x = 0.0f, z = 0.8f) +
-                placeAt(WorldKind.TUBE_SPONGE, vS, 1.1f, MoodPalette.SEA_NOON, x = -1.6f, z = 0.8f) +
-                placeAt(WorldKind.KELP, vK, 1.0f, MoodPalette.SEA_NOON, x = 1.8f, z = -1.2f)
+            val garden = placeAt(WorldKind.CORAL, vC, 1.15f, MoodPalette.SEA_NOON, x = -0.8f, z = 0.2f, seed = s) +
+                placeAt(WorldKind.SEA_FAN, vF, 1.15f, MoodPalette.SEA_NOON, x = 0.9f, z = -0.2f, seed = s + 11L) +
+                placeAt(WorldKind.PLATE_CORAL, vP, 1.05f, MoodPalette.SEA_NOON, x = 0.0f, z = 0.8f, seed = s + 23L) +
+                placeAt(WorldKind.TUBE_SPONGE, vS, 1.05f, MoodPalette.SEA_NOON, x = -1.6f, z = 0.8f, seed = s + 37L)
+            val gardenTris = garden.sumOf { it.triangles }
+            assertTrue("Coral garden seed $s tris=$gardenTris > 8000", gardenTris <= 8000)
+            garden + placeAt(WorldKind.KELP, vK, 1.0f, MoodPalette.SEA_NOON, x = 1.8f, z = -1.2f, seed = s + 53L)
         }
 
         // 3. Desert: dunes & stratified rock formations
