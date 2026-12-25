@@ -414,7 +414,7 @@ def main():
         send_cmd(a.device, "step:reenter"); send_cmd(a.device, "enter:1"); wait_for_log(a.device, "enter_to_solid_ms", timeout=28); time.sleep(0.6)
         reached.add("reenter"); snap("12_reenter.png")
 
-        full_log = adb(a.device, "logcat", "-d", "-t", "2000", timeout=20).stdout
+        full_log = adb(a.device, "logcat", "-d", "-s", "InkweaverVisitor:I", "InkweaverFreeInk:I", "AndroidRuntime:E", "DEBUG:F", timeout=20).stdout
         passed, reasons, stats = evaluate_logs(full_log, reached, a.break_mode)
         elapsed = time.monotonic() - t_start
 
