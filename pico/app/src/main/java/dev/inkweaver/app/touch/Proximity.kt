@@ -36,11 +36,7 @@ class ProximityState(
     var zone = ProximityZone.FAR; private set
     var prevZone = ProximityZone.FAR; private set
 
-    /** True when the person just entered [ProximityZone.NEAR] or [ProximityZone.REACH] from further away. */
-    val enteredNear: Boolean get() = prevZone.ordinal < ProximityZone.NEAR.ordinal && zone.ordinal >= ProximityZone.NEAR.ordinal
 
-    /** True when the person just left [ProximityZone.NEAR]/[ProximityZone.REACH] back to [ProximityZone.NOTICED]/[ProximityZone.FAR]. */
-    val leftNear: Boolean get() = prevZone.ordinal >= ProximityZone.NEAR.ordinal && zone.ordinal < ProximityZone.NEAR.ordinal
 
     /** True when the person just stepped inside [ProximityZone.REACH]. */
     val enteredReach: Boolean get() = prevZone != ProximityZone.REACH && zone == ProximityZone.REACH

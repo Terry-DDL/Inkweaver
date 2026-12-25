@@ -2,7 +2,7 @@ package dev.inkweaver.app.touch
 
 /**
  * Every number that shapes how a living creature behaves (IW-30), in one place with a comment, so the feeling can be tuned
- * later without touching the logic in [CreatureBehaviour] or the way in [dev.inkweaver.app.touch.CreaturePath]. Durations
+ * later without touching the logic in the players or the way in [dev.inkweaver.app.touch.CreaturePath]. Durations
  * are seconds, distances metres, angles radians, speeds metres per second.
  */
 object CreatureNumbers {

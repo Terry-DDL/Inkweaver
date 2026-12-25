@@ -55,7 +55,6 @@ internal object PaperSheetStyle {
     const val SINGLE_POINT_BLEED_RADIUS_PX = 10.5f
     const val SINGLE_POINT_CORE_RADIUS_PX = 5.4f
 
-    const val SPREAD_WASH_RGB = 0x0024201C
 }
 
 /** Exact `FreeInkCanvas` bounds inside the `1080 × 680` panel for 1:1 proxy alignment. */

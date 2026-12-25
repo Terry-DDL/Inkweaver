@@ -6,6 +6,7 @@ import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.LifeParser
+import dev.inkweaver.app.form.OwnEntry
 import dev.inkweaver.app.form.OwnPlace
 import dev.inkweaver.app.form.OwnWord
 import dev.inkweaver.app.form.OwnLives
@@ -164,6 +165,29 @@ class OwnLifeTest {
                 if (t > 35f) far = maxOf(far, hypot(x - 4f, z - 3f))
             }
             assertTrue("it keeps $far m away", far < 4f)
+        }
+    }
+
+    @Test
+    fun hidingIsOnTheFarSideOfTheThing() {
+        val tree = Obstacle(4f, 2f, 0.5f, WorldKind.PINE)
+        val entries = listOf(OwnEntry(OwnPlace.TREE, listOf(OwnWord.HIDE_BEHIND)))
+        for (seed in 1L..20L) {
+            val own = dev.inkweaver.app.touch.OwnRunner(entries, LifeTemper(), listOf(tree), false, false, seed)
+            var x = 0f
+            var z = 0f
+            var fromX = 0f
+            var fromZ = 0f
+            var frames = 0
+            while (own.word != OwnWord.HIDE_BEHIND && frames++ < 2000) {
+                fromX = own.goalX
+                fromZ = own.goalZ
+                own.advance(0.05f, x, z, 0.5f, 40f, 40f, 1f)
+                x += (own.goalX - x) * 0.2f
+                z += (own.goalZ - z) * 0.2f
+            }
+            val dot = (own.goalX - tree.x) * (fromX - tree.x) + (own.goalZ - tree.z) * (fromZ - tree.z)
+            assertTrue("seed $seed: hides on the side it came from ($dot)", dot < 0f)
         }
     }
 

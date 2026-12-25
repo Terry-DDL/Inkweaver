@@ -53,8 +53,6 @@ object ContractToWorldTransform {
         z = REFERENCE_EYE_WORLD.z - WORLD_SCALE * z.toFloat(),
     )
 
-    fun inkToWorld(point: InkPoint): Vec3 = contractToWorld(point.x, point.y, point.z)
-
     fun paperToWorld(point: GeomPaperPoint): Vec3 =
         contractToWorld(point.x, point.y, StrokeGeometry.PAPER_Z)
 
@@ -76,14 +74,6 @@ object ContractToWorldTransform {
         )
     }
 
-    /** Normalized [0, 1] panel coordinates (u left->right, v top->bottom) for a world point on the paper panel. */
-    fun paperWorldToPanelNormalized(worldPoint: Vec3): Pair<Float, Float> {
-        val panelLeft = PAPER_PANEL_CENTER_WORLD.x - PAPER_PANEL_WIDTH_M * 0.5f
-        val panelTop = PAPER_PANEL_CENTER_WORLD.y + PAPER_PANEL_HEIGHT_M * 0.5f
-        val u = (worldPoint.x - panelLeft) / PAPER_PANEL_WIDTH_M
-        val v = (panelTop - worldPoint.y) / PAPER_PANEL_HEIGHT_M
-        return u to v
-    }
 }
 
 /** Single shared Hermite smoothstep in `[0, 1]`, supporting both rising and falling edges. */

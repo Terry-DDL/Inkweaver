@@ -125,7 +125,5 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         const val SIGHT = 0.25f
         /** Daisy, star and cup in the list of flowers. */
         private val LOW = intArrayOf(0, 3, 2)
-        /** The star, which grows among all the others. */
-        private const val SECOND = 3
     }
 }

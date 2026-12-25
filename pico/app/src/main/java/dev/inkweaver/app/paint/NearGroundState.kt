@@ -17,8 +17,6 @@ internal object EnvironmentOrder {
     const val FIRST_RING = 6
     const val GROUND_COLOR = 11
     const val NEAR_COLOR = 12
-    const val REFLECTION_INK = 13
-    const val REFLECTION_COLOR = 14
     const val RIPPLE_INK = 15
     const val RIPPLE_COLOR = 16
     const val CAUSTICS = 17

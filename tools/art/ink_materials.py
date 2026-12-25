@@ -8,7 +8,6 @@ no external image, photo or texture is read. Run:
 Outputs (see tools/art/README.md for UV, alpha and repeat behaviour):
     ink_material_xuan.png        512x512 RGB, opaque, tiles in U and V
     ink_material_sumi.png        512x512 RGB, opaque, tiles in U and V
-    ink_material_brush_edge.png  512x128 RGBA (straight alpha), tiles in U only
 
 Technique: noise is white noise blurred by repeated wrap-around box filters,
 so every field is periodic and free of lattice or sine patterns. Fibers and
@@ -239,49 +238,9 @@ def sumi(seed, n=512):
     return n, n, 2, rows
 
 
-def brush_edge(seed, w=512, h=128):
-    """Stroke band: U (x) runs along the stroke and repeats, V (y) runs across it."""
-    rng = Rng(seed * 15485863 + 3)
-    centre = (h - 1) / 2.0
-    top = [46 + 1.2 * a + 1.0 * b + 0.5 * c for a, b, c in
-           zip(noise1d(rng, w, 40), noise1d(rng, w, 8), noise1d(rng, w, 2))]
-    bottom = [47 + 1.1 * a + 0.9 * b + 0.5 * c for a, b, c in
-              zip(noise1d(rng, w, 40), noise1d(rng, w, 8), noise1d(rng, w, 2))]
-    dry_u = noise1d(rng, w, 40)
-    lanes = mix_fields((0.6, noise(rng, w, h, 60, 2)), (0.4, noise(rng, w, h, 24, 1)))
-    fray = mix_fields((0.6, noise(rng, w, h, 6, 0, passes=2)), (0.4, noise(rng, w, h, 2, 1, passes=2)))
-    tone = mix_fields((0.7, noise(rng, w, h, 40, 1)), (0.3, noise(rng, w, h, 8, 2)))
-
-    rows = []
-    for y in range(h):
-        out = bytearray()
-        dv = y - centre
-        side = 1.0 if dv < 0 else 0.35     # V < centre is the dry flank, V > centre the wet one
-        border = smoothstep(1.0, 5.0, min(y, h - 1 - y))
-        for x in range(w):
-            hw = top[x] if dv < 0 else bottom[x]
-            d = abs(dv) / hw
-            dry = clamp(side * smoothstep(0.3, 0.95, d) * (0.7 + 0.45 * dry_u[x])
-                        + 0.15 * smoothstep(0.5, 2.0, dry_u[x]))
-            thr = -1.2 + 2.4 * dry
-            keep = smoothstep(thr - 0.35, thr + 0.35, lanes[y][x])
-            inner = 1.0 + (0.1 + 0.9 * keep - 1.0) * min(1.0, dry * 1.3)
-            body = 1.0 - smoothstep(0.86, 1.0, d + 0.03 * fray[y][x])
-            tips = 0.7 * side * keep * (1.0 - smoothstep(0.92, 1.1, d + 0.02 * fray[y][x]))
-            bleed = 0.13 * (1.0 - smoothstep(0.97, 1.1, d + 0.015 * fray[y][x])) * (1.0 - dry)
-            a = max(body * inner, tips, bleed) * border
-            rim = math.exp(-((d - 0.88) / 0.08) ** 2) * (1.0 - dry)
-            v = clamp(0.1 + 0.045 * tone[y][x] + 0.07 * dry - 0.05 * rim, 0.02, 0.4)
-            c = lerp3(INK_DEEP, INK_PALE, v)
-            out += bytes((to_byte(c[0]), to_byte(c[1]), to_byte(c[2]), to_byte(clamp(a) * 255.0)))
-        rows.append(bytes(out))
-    return w, h, 6, rows
-
-
 MATERIALS = {
     "ink_material_xuan.png": xuan,
     "ink_material_sumi.png": sumi,
-    "ink_material_brush_edge.png": brush_edge,
 }
 
 
