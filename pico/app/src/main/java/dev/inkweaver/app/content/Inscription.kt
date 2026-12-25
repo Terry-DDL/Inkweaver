@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -100,14 +101,19 @@ internal fun rememberInscription(name: String?): Inscription {
         try {
             letters = name?.let(InscriptionText::letters).orEmpty()
             if (letters.isEmpty()) return@LaunchedEffect
-            amount.animateTo(1f, tween(900)) { runCatching { inscription.unroll(value) } }
+            amount.animateTo(1f, tween(900)) { unrollSafely(inscription, value) }
             delay(6_000)
-            amount.animateTo(0f, tween(700)) { runCatching { inscription.unroll(value) } }
+            amount.animateTo(0f, tween(700)) { unrollSafely(inscription, value) }
         } finally {
-            runCatching { inscription.unroll(0f) }
+            unrollSafely(inscription, 0f)
         }
     }
     return inscription
+}
+
+/** The name is an ornament: if the engine refuses it, the world goes on. */
+private fun unrollSafely(inscription: Inscription, amount: Float) {
+    runCatching { inscription.unroll(amount) }.onFailure { Log.w("InkweaverWorld", "inscription skipped", it) }
 }
 
 @Composable
