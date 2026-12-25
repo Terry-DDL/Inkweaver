@@ -508,7 +508,7 @@ class FrontFacesTest {
     }
 
     /** Measures `(visibleShare, skinCoveredShare)` of every eye in [d] against the actual 3D sculpture & eyelid meshes (IW-90). */
-    private fun measureIrisVisibility(d: FormDesign): List<Pair<Float, Float>> {
+    internal fun measureIrisVisibility(d: FormDesign): List<Pair<Float, Float>> {
         val built = FormEngine.build(d, 7L, PaintLimits.FORM)
         val scMesh = built.sculpture?.mesh ?: return emptyList()
         val scField = built.sculpture.field
