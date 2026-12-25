@@ -99,11 +99,11 @@ internal object Underwater {
                 high = if (i % 2 == 0) frondHighA else frondHighB,
                 steps = vineSteps,
             )
-            // Streaming daughter ribbons peeling off into the current along the upper curve.
+            // Streaming daughter ribbons peeling off into the current along the curve.
             if (streamerSteps >= 3) {
-                val branches = pick(3, 2, 1, 0)
+                val branches = pick(4, 2, 1, 0)
                 for (n in 0 until branches) {
-                    val u = 0.30f + 0.46f * n / max(1, branches - 1) + d.range(-0.04f, 0.04f)
+                    val u = 0.14f + 0.62f * n / max(1, branches - 1) + d.range(-0.04f, 0.04f)
                     val sx = x0 + sin(u * wFreq + ph) * wAmp * Painter.step(0.05f, 0.30f, u) + drift * u.pow(1.45f)
                     val sy = h * u - 0.05f
                     val sz = z0 + cos(u * wFreq * 0.78f + ph) * wAmp * 0.55f * u + dz * u.pow(1.45f)
@@ -380,10 +380,10 @@ internal object Underwater {
         // 1. Irregular stepped dark reef rock base (never a smooth round puck) + cohesive coral forms.
         solid(dark = -0.08f, shade = 0.80f, line = pick(0.32f, 0f, 0f, 0f)) {
             val baseStart = vertexCount
-            ball(rx(-0.08f, 0.04f), 0.07f, rz(-0.08f, 0.04f), 0.56f, 0.19f, 0.48f, pick(3, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
+            ball(rx(-0.08f, 0.04f), 0.07f, rz(-0.08f, 0.04f), 0.56f, 0.19f, 0.48f, pick(3, 3, 2, 2), pick(7, 6, 5, 4)) { up ->
                 mixed(0x112834, 0x28545c, 0.25f + 0.58f * up.coerceAtLeast(0f))
             }
-            ball(rx(0.24f, -0.14f), 0.05f, rz(0.24f, -0.14f), 0.36f, 0.15f, 0.34f, pick(3, 2, 2, 2), pick(7, 5, 4, 4)) { up ->
+            ball(rx(0.24f, -0.14f), 0.05f, rz(0.24f, -0.14f), 0.36f, 0.15f, 0.34f, pick(2, 2, 2, 2), pick(6, 5, 4, 4)) { up ->
                 mixed(0x132b36, 0x265258, 0.22f + 0.55f * up.coerceAtLeast(0f))
             }
             roughen(baseStart, 4.1f, 0.085f)
@@ -453,7 +453,7 @@ internal object Underwater {
                     ex, ey, ez,
                 )
                 val leafTip = lvl == 3 - depth
-                tubeTinted(path, pick(3, 2, 1, 1), pick(4, 4, 3, 3), { t ->
+                tubeTinted(path, pick(2, 1, 1, 1), pick(4, 3, 3, 3), { t ->
                     if (leafTip) thick * (1f - 0.72f * t) else thick * (1f - 0.34f * t)
                 }) { t ->
                     val frac = ((3 - lvl) + t) / (depth + 1f)

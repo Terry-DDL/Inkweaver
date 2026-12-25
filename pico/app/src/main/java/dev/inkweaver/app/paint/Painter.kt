@@ -445,11 +445,11 @@ class Painter(
             val l = sqrt(light[0] * light[0] + light[2] * light[2]).coerceAtLeast(1e-6f)
             return floatArrayOf(-light[0] / l, -light[2] / l)
         }
-        /** Snell's law refraction of [light] through the water surface (n = 1.333): steeper overhead, same azimuth. */
+        /** Refracted overhead surface light keeping PlacePlan's left/right sun side while softly filling viewer-facing fronts. */
         internal fun refractSeaLight(light: FloatArray): FloatArray {
-            val x = light[0] * 0.75f
-            val z = light[2] * 0.75f
-            val y = sqrt(max(1f - x * x - z * z, 0.25f))
+            val x = light[0] * 0.55f
+            val z = 0.18f
+            val y = sqrt(max(1f - x * x - z * z, 0.55f))
             val l = sqrt(x * x + y * y + z * z).coerceAtLeast(1e-6f)
             return floatArrayOf(x / l, y / l, z / l)
         }

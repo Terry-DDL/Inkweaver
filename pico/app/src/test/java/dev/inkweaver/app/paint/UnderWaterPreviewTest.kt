@@ -284,8 +284,9 @@ class UnderWaterPreviewTest {
 
     @Test
     fun renderUnderwaterSheetAndCheckBudgets() {
-        val tag = System.getProperty("iw93c.tag", "before")
-        val outDir = File(System.getProperty("iw93c.out", "build/paint-preview/iw93c"))
+        val outDir = File(System.getProperty("iw93c.out") ?: "build/paint-preview/iw93c")
+        val defaultTag = if (File(outDir, "before.png").exists()) "after" else "before"
+        val tag = System.getProperty("iw93c.tag") ?: defaultTag
         val palette = MoodPalette.SEA_NOON
         val plan = PlacePlan.of(2026L, Mood.NOON)
         val painter = Painter(palette, deep = true, ground = dev.inkweaver.app.form.Ground.SAND, light = plan.lightDir)
@@ -425,14 +426,56 @@ class UnderWaterPreviewTest {
         val outPng = File(outDir, "$tag.png")
         stitch(rows, outPng)
         println("Wrote underwater sheet: ${outPng.path}")
+        assertTrue(outPng.exists() && outPng.length() > 1000L)
+    }
 
-        // If before.png exists and tag == after, also stitch before beside after (2 columns x 12 rows or side-by-side sheets).
-        if (tag == "after") {
-            val beforeFile = File(outDir, "before.png")
-            if (beforeFile.exists()) {
-                println("before.png present at ${beforeFile.path}")
+    @Test
+    fun underwaterLightFollowsPlacePlanAcrossSeeds() {
+        val palette = MoodPalette.SEA_NOON
+        for (seed in listOf(11L, 42L, 107L, 313L, 887L, 1999L)) {
+            val plan = PlacePlan.of(seed, Mood.NOON)
+            val flipped = plan.copy(lightDir = floatArrayOf(-plan.lightDir[0], plan.lightDir[1], plan.lightDir[2]))
+            val p1 = Painter(palette, deep = true, ground = dev.inkweaver.app.form.Ground.SAND, light = plan.lightDir)
+            val p2 = Painter(palette, deep = true, ground = dev.inkweaver.app.form.Ground.SAND, light = flipped.lightDir)
+
+            // Check both kelp foliage and reef rock solids respond to PlacePlan's light side.
+            for (kind in listOf(WorldKind.KELP, WorldKind.CORAL, WorldKind.ROCK)) {
+                val item = WorldItem(kind, 0f, 0f, -6f, 0f, 1f)
+                val b1 = placeItems(p1, palette, listOf(Triple(item, (seed % 3).toInt(), 0)), seed)
+                val b2 = placeItems(p2, palette, listOf(Triple(item, (seed % 3).toInt(), 0)), seed)
+                fun sunSideLuma(batches: List<PaintedBatch>, lx: Float): Double {
+                    var sum = 0.0; var n = 0
+                    for (b in batches) if (b.texture == PaintTexture.GRAIN) {
+                        for (i in 0 until b.positions.size / 3) {
+                            if (b.positions[i * 3] * lx > 0.05f) {
+                                sum += b.colors[i * 4] + b.colors[i * 4 + 1] + b.colors[i * 4 + 2]
+                                n++
+                            }
+                        }
+                    }
+                    return if (n > 0) sum / n else 0.0
+                }
+                val lit = sunSideLuma(b1, plan.lightDir[0])
+                val dark = sunSideLuma(b2, plan.lightDir[0])
+                assertTrue("$kind seed=$seed lit=$lit should exceed flipped=$dark", lit > dark)
             }
         }
-        assertTrue(outPng.exists() && outPng.length() > 1000L)
+    }
+
+    @Test
+    fun underwaterKindsHoldInvariantsAcrossRandomSeeds() {
+        val kinds = listOf(WorldKind.KELP, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL, WorldKind.ROCK, WorldKind.REEF_ARCH, WorldKind.TUBE_SPONGE)
+        for (seed in listOf(17L, 83L, 251L, 719L, 1423L, 5003L)) {
+            for (k in kinds) {
+                val v = (seed % WorldKit.variants(k)).toInt()
+                var last = Int.MAX_VALUE
+                for (lvl in 0..WorldKit.COARSEST) {
+                    val m = WorldKit.build(k, v, lvl, seed, WorldHabitat.SEA)
+                    assertTrue("$k seed=$seed L$lvl tris=${m.triangles} > prev=$last", m.triangles <= last)
+                    last = m.triangles
+                }
+                assertTrue("$k seed=$seed L3=$last > 520", last <= 520)
+            }
+        }
     }
 }

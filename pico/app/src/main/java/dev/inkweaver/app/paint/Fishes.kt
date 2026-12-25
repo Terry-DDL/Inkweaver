@@ -131,18 +131,18 @@ internal object Fishes {
                 rootCol = 0xb52b18, midCol = 0xe86c3c, tipCol = 0xffcf8a,
                 detailed = level < 3,
             )
-            // Swept-back sickle dorsal crest following the spine S-curve (reads clearly at 10 m).
+            // Sleek swept-back sickle dorsal fin tapering cleanly from the shoulder back over the tail wrist.
             if (level == 0) {
                 ribbonFin(
                     0xb82e1a, 0xffbe78,
-                    floatArrayOf(0.018f, 0.066f, 0.10f, 0.008f, 0.056f, -0.01f, -0.010f, 0.026f, -0.09f),
-                    floatArrayOf(0.010f, 0.155f, 0.01f, -0.004f, 0.145f, -0.08f, -0.022f, 0.092f, -0.15f),
+                    floatArrayOf(0.018f, 0.066f, 0.11f, 0.012f, 0.062f, 0.02f, -0.010f, 0.026f, -0.09f),
+                    floatArrayOf(0.015f, 0.095f, 0.06f, 0.002f, 0.148f, -0.045f, -0.024f, 0.088f, -0.145f),
                 )
             } else {
                 ribbonFin(
                     0xb82e1a, 0xffbe78,
-                    floatArrayOf(0.018f, 0.066f, 0.10f, -0.010f, 0.026f, -0.09f),
-                    floatArrayOf(0.008f, 0.155f, -0.02f, -0.022f, 0.105f, -0.14f),
+                    floatArrayOf(0.018f, 0.066f, 0.11f, -0.010f, 0.026f, -0.09f),
+                    floatArrayOf(0.004f, 0.145f, -0.03f, -0.024f, 0.090f, -0.14f),
                 )
             }
             // Swept ventral/anal fin balancing the silhouette.
@@ -188,17 +188,17 @@ internal object Fishes {
                 rootCol = 0x1d448c, midCol = 0x4282c8, tipCol = 0xfae08c,
                 detailed = level < 3,
             )
-            // Iconic sweeping Moorish-idol / banner dorsal streamer arcing backward along the curve.
+            // Graceful sweeping Moorish-idol / banner dorsal streamer curving to a slender trailing pennant.
             ribbonFin(
                 0x224c98, 0xfae292,
                 floatArrayOf(-0.020f, 0.118f, 0.095f, -0.012f, 0.140f, 0.005f, 0.004f, 0.094f, -0.080f, 0.018f, 0.042f, -0.135f),
-                floatArrayOf(-0.012f, 0.255f, 0.015f, 0.006f, 0.295f, -0.105f, 0.034f, 0.270f, -0.235f, 0.056f, 0.205f, -0.295f),
+                floatArrayOf(-0.014f, 0.178f, 0.045f, 0.002f, 0.285f, -0.085f, 0.036f, 0.255f, -0.245f, 0.062f, 0.175f, -0.305f),
             )
-            // Matching sweeping curved anal streamer below.
+            // Matching sweeping sickle anal streamer tapering backward below.
             ribbonFin(
                 0x224c98, 0xfae08c,
                 floatArrayOf(-0.016f, -0.115f, 0.065f, -0.006f, -0.132f, -0.015f, 0.014f, -0.072f, -0.100f),
-                floatArrayOf(-0.006f, -0.225f, -0.015f, 0.018f, -0.245f, -0.135f, 0.044f, -0.185f, -0.235f),
+                floatArrayOf(-0.008f, -0.165f, 0.015f, 0.016f, -0.242f, -0.125f, 0.046f, -0.175f, -0.245f),
             )
             // Delicate side fins at finer levels.
             if (level < 2) for (side in floatArrayOf(-1f, 1f)) {
@@ -228,20 +228,28 @@ internal object Fishes {
                     else -> color(0xfcf0dc)
                 }
             }
-            // Flowing two-stage bending silk veil tail sweeping gracefully to -0.165 m in x.
+            // Flowing two-stage bending silk veil tail sweeping gracefully to -0.168 m in x.
             bendingTail(
                 z0 = -0.295f, zMid = -0.425f, zTip = -0.548f, zNotch = -0.468f,
                 yRoot = 0.034f, yMidTop = 0.125f, yMidBot = -0.118f, yTipTop = 0.195f, yTipBot = -0.185f,
                 x0 = -0.068f, xMid = -0.116f, xTip = -0.168f, xNotch = -0.132f,
-                rootCol = 0xe46e4e, midCol = 0xf8c6aa, tipCol = 0xfff5e6,
+                rootCol = 0xd6482c, midCol = 0xf4a07c, tipCol = 0xfff5e6,
                 detailed = level < 3,
             )
             // Long arched dorsal fin riding smoothly along the curved spine.
-            ribbonFin(
-                0xe67252, 0xfff2df,
-                floatArrayOf(0.036f, 0.104f, 0.175f, 0.022f, 0.110f, 0.035f, -0.010f, 0.088f, -0.095f, -0.038f, 0.052f, -0.195f),
-                floatArrayOf(0.028f, 0.205f, 0.085f, 0.008f, 0.210f, -0.045f, -0.026f, 0.175f, -0.165f, -0.056f, 0.125f, -0.255f),
-            )
+            if (level < 3) {
+                ribbonFin(
+                    0xdc583a, 0xfff2df,
+                    floatArrayOf(0.036f, 0.104f, 0.175f, 0.022f, 0.110f, 0.035f, -0.010f, 0.088f, -0.095f, -0.038f, 0.052f, -0.195f),
+                    floatArrayOf(0.030f, 0.150f, 0.115f, 0.010f, 0.205f, -0.035f, -0.026f, 0.172f, -0.165f, -0.056f, 0.115f, -0.255f),
+                )
+            } else {
+                ribbonFin(
+                    0xdc583a, 0xfff2df,
+                    floatArrayOf(0.036f, 0.104f, 0.175f, -0.010f, 0.088f, -0.095f, -0.038f, 0.052f, -0.195f),
+                    floatArrayOf(0.012f, 0.198f, -0.015f, -0.026f, 0.165f, -0.155f, -0.056f, 0.110f, -0.245f),
+                )
+            }
             // Broad curved silk pectoral fans & ventral fins.
             if (level < 3) for (side in floatArrayOf(-1f, 1f)) {
                 ribbonFin(

@@ -95,24 +95,25 @@ internal object Reef {
             sculptDarkSeaRock(first, seed, strataFreq = 4.6f, rough = 0.25f)
         }
 
-        // Sample actual points on the arch crown and buttress shoulders for grounded growth.
+        // Sample actual points on the arch crown and buttress shoulders (plus sun-facing front ledges) for visible lush growth.
         val archPts = Curve.sample(archCtrl, 16)
         val buttPts = Curve.sample(buttressCtrl, 8)
         val ledges = ArrayList<FloatArray>()
         if (archPts != null) {
             for (idx in intArrayOf(3, 5, 7, 8, 10, 12, 13)) {
                 val t = idx / 16f
-                val r = archRadius(t) * 0.80f
-                ledges.add(floatArrayOf(archPts[idx * 3], archPts[idx * 3 + 1] + r, archPts[idx * 3 + 2], r))
+                val r = archRadius(t) * 0.88f
+                val frontOut = if (idx in intArrayOf(3, 5, 10, 12)) r * 0.42f else 0.08f
+                ledges.add(floatArrayOf(archPts[idx * 3], archPts[idx * 3 + 1] + r, archPts[idx * 3 + 2] + frontOut, r))
             }
         }
         if (buttPts != null) {
-            for (idx in intArrayOf(4, 6)) {
-                val r = (0.34f - 0.11f * (idx / 8f)) * 0.80f
-                ledges.add(floatArrayOf(buttPts[idx * 3], buttPts[idx * 3 + 1] + r, buttPts[idx * 3 + 2], r))
+            for (idx in intArrayOf(3, 5)) {
+                val r = (0.34f - 0.11f * (idx / 8f)) * 0.90f
+                ledges.add(floatArrayOf(buttPts[idx * 3], buttPts[idx * 3 + 1] + r, buttPts[idx * 3 + 2] + 0.14f, r))
             }
         }
-        addRockGrowth(d, ledges, harmony, scale = 1.05f)
+        addRockGrowth(d, ledges, harmony, scale = 1.25f)
     }
 
     /**
@@ -158,9 +159,9 @@ internal object Reef {
             pt(-w * 0.22f, h * 1.06f, -0.04f),
         )
 
-        val steps = pick(14, 10, 7, 5)
-        val sides = pick(9, 7, 6, 4)
-        solid(dark = 0.22f, line = pick(0.55f, 0.45f, 0f, 0f)) {
+        val steps = pick(12, 9, 6, 4)
+        val sides = pick(8, 6, 5, 4)
+        solid(dark = 0.22f, line = pick(0.50f, 0.40f, 0f, 0f)) {
             val first = vertexCount
             tube(sLeft, steps, sides) { t ->
                 paintSeaRockRing(t, t * 7f + variant, seed)
@@ -170,12 +171,12 @@ internal object Reef {
                 paintSeaRockRing(t * 0.92f, t * 6.5f + 1.2f, seed + 13L)
                 (0.25f - 0.08f * t) * (0.82f + 0.24f * abs(sin(t * 7f + 1.2f)))
             }
-            tube(sSpur, pick(9, 6, 5, 4), pick(7, 6, 5, 4)) { t ->
+            tube(sSpur, pick(8, 6, 4, 3), pick(6, 5, 5, 4)) { t ->
                 paintSeaRockRing(t * 0.5f, t * 5f + 2.3f, seed + 29L)
                 0.17f * (0.82f + 0.25f * sin(t * 6f))
             }
             if (level < 3) {
-                tube(sCrown, pick(7, 5, 4, 3), pick(7, 5, 5, 4)) { t ->
+                tube(sCrown, pick(6, 5, 4, 3), pick(6, 5, 5, 4)) { t ->
                     paintSeaRockRing(0.6f + t * 0.4f, t * 4f + 3.1f, seed + 47L)
                     0.19f * (1f - 0.55f * t)
                 }
@@ -183,18 +184,18 @@ internal object Reef {
             sculptDarkSeaRock(first, seed, strataFreq = 5.4f, rough = 0.17f)
         }
 
-        // Sample actual rock curve ledges so every moss blade, coral shelf, and anemone grows out of solid stone.
+        // Sample actual rock curve ledges (top & front shoulders) so moss, coral shelves, and anemones stand out clearly.
         val ledges = ArrayList<FloatArray>()
         Curve.sample(sLeft, 10)?.let { p ->
-            for (idx in intArrayOf(5, 7, 9)) ledges.add(floatArrayOf(p[idx * 3], p[idx * 3 + 1] + 0.17f, p[idx * 3 + 2], 0.18f))
+            for (idx in intArrayOf(4, 7, 9)) ledges.add(floatArrayOf(p[idx * 3], p[idx * 3 + 1] + 0.20f, p[idx * 3 + 2] + 0.12f, 0.20f))
         }
         Curve.sample(sRight, 10)?.let { p ->
-            for (idx in intArrayOf(5, 8)) ledges.add(floatArrayOf(p[idx * 3], p[idx * 3 + 1] + 0.16f, p[idx * 3 + 2], 0.17f))
+            for (idx in intArrayOf(4, 8)) ledges.add(floatArrayOf(p[idx * 3], p[idx * 3 + 1] + 0.19f, p[idx * 3 + 2] + 0.12f, 0.18f))
         }
         Curve.sample(sSpur, 8)?.let { p ->
-            ledges.add(floatArrayOf(p[4 * 3], p[4 * 3 + 1] + 0.13f, p[4 * 3 + 2], 0.15f))
+            ledges.add(floatArrayOf(p[4 * 3], p[4 * 3 + 1] + 0.16f, p[4 * 3 + 2] + 0.14f, 0.16f))
         }
-        addRockGrowth(d, ledges, harmony, scale = 0.85f)
+        addRockGrowth(d, ledges, harmony, scale = 1.05f)
     }
 
     /**
@@ -208,29 +209,28 @@ internal object Reef {
         scale: Float,
     ) {
         if (ledges.isEmpty() || level >= 3) return
-        // 1. Encrusting ruffled coral shelves nested tight into sun-facing rock ledges.
-        val plateMax = pick(minOf(ledges.size, 5), minOf(ledges.size, 3), minOf(ledges.size, 2), 0)
+        // 1. Encrusting ruffled coral shelves nested onto sun-facing rock shoulders and crowns.
+        val plateMax = pick(minOf(ledges.size, 4), minOf(ledges.size, 3), minOf(ledges.size, 2), 0)
         if (plateMax > 0) {
             solid(dark = -0.08f, line = 0f) {
-                val pSides = pick(8, 6, 5, 4)
+                val pSides = pick(7, 6, 5, 4)
                 for (i in 0 until plateMax) {
                     val l = ledges[(i * 2) % ledges.size]
-                    val size = d.range(0.14f, 0.24f) * scale
-                    addCoralPlate(l[0], l[1] - 0.04f, l[2], size, d.range(0f, TURN), pSides, harmony)
+                    val size = d.range(0.22f, 0.34f) * scale
+                    addCoralPlate(l[0], l[1] - 0.01f, l[2], size, d.range(0f, TURN), pSides, harmony)
                     if (level == 0 && i % 2 == 0) {
-                        // Overlapping smaller daughter shelf stepping down beside the main plate.
                         val ang = d.range(0f, TURN)
                         addCoralPlate(
-                            l[0] + cos(ang) * size * 0.62f,
-                            l[1] - 0.09f,
-                            l[2] + sin(ang) * size * 0.62f,
-                            size * 0.65f, d.range(0f, TURN), pSides, harmony,
+                            l[0] + cos(ang) * size * 0.58f,
+                            l[1] - 0.07f,
+                            l[2] + sin(ang) * size * 0.58f,
+                            size * 0.68f, d.range(0f, TURN), pSides, harmony,
                         )
                     }
                 }
             }
         }
-        // 2. Draped waving sea-moss & algae ribbons streaming with the current + anchored anemones.
+        // 2. Draped waving sea-moss & algae ribbons streaming with the current + visible coral anemones.
         val fol = FoliageBuilder()
         val tuftSteps = pick(5, 4, 3, 0)
         val perLedge = pick(3, 2, 1, 0)
@@ -238,22 +238,22 @@ internal object Reef {
             val lx = l[0]; val ly = l[1]; val lz = l[2]; val lr = l[3]
             for (k in 0 until perLedge) {
                 val a = k * 2.2f + idx * 0.9f + d.range(-0.3f, 0.3f)
-                val ox = lx + cos(a) * lr * 0.45f
-                val oz = lz + sin(a) * lr * 0.45f
+                val ox = lx + cos(a) * lr * 0.42f
+                val oz = lz + sin(a) * lr * 0.42f
                 val warm = (idx + k) % 3 == 0
                 Underwater.addWavedRibbon(
                     fol = fol,
-                    x0 = ox, y0 = ly - 0.06f, z0 = oz,
-                    height = d.range(0.28f, 0.62f) * scale,
-                    driftX = d.range(0.18f, 0.40f) * scale,
-                    driftZ = d.range(-0.10f, 0.10f) * scale,
-                    waveAmp = d.range(0.04f, 0.09f) * scale,
+                    x0 = ox, y0 = ly - 0.05f, z0 = oz,
+                    height = d.range(0.36f, 0.78f) * scale,
+                    driftX = d.range(0.24f, 0.50f) * scale,
+                    driftZ = d.range(-0.12f, 0.12f) * scale,
+                    waveAmp = d.range(0.05f, 0.11f) * scale,
                     waveFreq = d.range(5.0f, 7.2f),
                     phase = d.range(0f, TURN),
                     face = a + 0.8f,
                     twist = d.range(0.8f, 1.8f),
-                    halfW = d.range(0.036f, 0.064f) * scale,
-                    ruffleAmp = 0.012f * scale,
+                    halfW = d.range(0.048f, 0.082f) * scale,
+                    ruffleAmp = 0.015f * scale,
                     low = if (warm) ALGAE_LOW else MOSS_LOW,
                     high = if (warm) ALGAE_HIGH else MOSS_HIGH,
                     steps = tuftSteps,
@@ -261,9 +261,9 @@ internal object Reef {
             }
             if (idx % 2 == 1 && idx / 2 < pick(3, 2, 1, 0)) {
                 Underwater.addAnemoneCrown(
-                    fol, d, lx, ly - 0.02f, lz,
-                    r = d.range(0.11f, 0.16f) * scale,
-                    tall = d.range(0.08f, 0.13f) * scale,
+                    fol, d, lx, ly + 0.01f, lz,
+                    r = d.range(0.16f, 0.23f) * scale,
+                    tall = d.range(0.11f, 0.17f) * scale,
                     harmony = harmony,
                     tentacles = pick(10, 7, 5, 0),
                 )
@@ -385,10 +385,10 @@ internal object Reef {
     fun column(b: ItemBuilder, variant: Int) = with(b) {
         val d = Dice(8609L + variant * 131L)
         val harmony = Underwater.coralHarmony(variant)
-        val sides = pick(20, 14, 10, 8)
+        val sides = pick(14, 10, 8, 6)
         val high = floatArrayOf(2.1f, 0.95f, 1.7f)[variant]
         fun flute(s: Int) = if (level < 2 && s % 2 == 1) 0.91f else 1f
-        solid(Pigment.Gradient(0x56847e, 0xd8d2b6, if (variant == 2) 0.7f else high), line = pick(0.65f, 0.50f, 0f, 0f)) {
+        solid(Pigment.Gradient(0x56847e, 0xd8d2b6, if (variant == 2) 0.7f else high), line = pick(0.55f, 0f, 0f, 0f)) {
             val r = floatArrayOf(0f, 0.2f, 0.24f, 0.27f, 0.36f, 0.38f, 0f); val y = floatArrayOf(1f, 1f, 0.93f, 0.16f / high, 0.13f / high, 0f, -0.05f)
             lathe(r.size, sides, { _, _ -> }) { n, a ->
                 val s = (a / TURN * sides + 0.5f).toInt()
@@ -401,13 +401,12 @@ internal object Reef {
         // Anchored ledges along the shaft and break for real coral shelf & sea-moss growth.
         val ledges = ArrayList<FloatArray>()
         if (variant < 2) {
-            ledges.add(floatArrayOf(0f, high - 0.04f, 0f, 0.16f))
-            ledges.add(floatArrayOf(0.22f, high * 0.56f, 0.08f, 0.10f))
-            ledges.add(floatArrayOf(-0.21f, high * 0.32f, 0.12f, 0.10f))
+            ledges.add(floatArrayOf(0f, high - 0.02f, 0.06f, 0.18f))
+            ledges.add(floatArrayOf(0.24f, high * 0.56f, 0.14f, 0.12f))
         } else {
-            ledges.add(floatArrayOf(-0.35f, 0.44f, 0.04f, 0.14f))
-            ledges.add(floatArrayOf(0.28f, 0.42f, -0.06f, 0.14f))
+            ledges.add(floatArrayOf(-0.32f, 0.44f, 0.08f, 0.15f))
+            ledges.add(floatArrayOf(0.28f, 0.42f, 0.06f, 0.15f))
         }
-        addRockGrowth(d, ledges, harmony, scale = 0.62f)
+        addRockGrowth(d, ledges, harmony, scale = 0.76f)
     }
 }
