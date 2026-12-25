@@ -15,11 +15,11 @@ import org.junit.Test
  * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
-    // Updated for IW-74 (origin/feat/next c918180: feat/things + feat/anything).
+    // Updated for IW-78 (origin/feat/next-2 9fe1d05: feat/pigments).
     private val before = mapOf(
-        "beast" to "bedd0130", "fish" to "bcff8930", "bird" to "c8d783aa", "lighthouse" to "d646f390", "land" to "c42a7fba",
+        "beast" to "482f4e19", "fish" to "1862f2b8", "bird" to "6b96b8b5", "lighthouse" to "64b0cfa5", "land" to "c42a7fba",
         "drawing-beast" to "22200638",
-        "body-beast" to "306ed26f", "body-fish" to "a46f3682", "body-bird" to "1d627f49", "body-lighthouse" to "0f0199a2",
+        "body-beast" to "92d0a248", "body-fish" to "a46f3682", "body-bird" to "02d306e0", "body-lighthouse" to "1e2627c2",
     )
 
     @Test
