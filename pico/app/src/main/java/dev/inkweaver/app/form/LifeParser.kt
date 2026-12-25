@@ -63,10 +63,11 @@ object LifeParser {
             )
         }
         val trick = parseSteps(o["trick"], canMove)
+        val heed = num(o["heed"], -1f, 1f, 0f)
         val own = if (canMove) OwnLives.parse(o["own"]) else emptyList()
         // A thing that cannot move has no bond.
         val bond = if (canMove) parseBond(o["bond"]) else null
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null && stature == null && own.isEmpty()) {
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null && stature == null && own.isEmpty() && heed == 0f) {
             return LifeDefaults.forKind(kind, nature)
         }
         return LifePlan(
@@ -84,6 +85,7 @@ object LifeParser {
             trick = trick,
             bond = bond,
             stature = stature,
+            heed = heed,
             own = own,
             front = o["front"] == true,
         )
