@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormMesh
 import dev.inkweaver.app.form.InflatedDrawing
 import kotlin.math.PI
@@ -107,6 +108,7 @@ internal object DrawingPainter {
         body: FormMesh,
         palette: MoodPalette,
         seed: Long,
+        cancel: CancelCheck = CancelCheck.NEVER,
     ): SkinPicture {
         val pos = body.positions
         val norm = body.normals
@@ -192,6 +194,7 @@ internal object DrawingPainter {
         val strokeHalfW = (max(spanX, spanY) * 0.013f).coerceIn(0.022f, 0.048f)
 
         for (py in 0 until ATLAS_SIZE) {
+            cancel.check()
             val vy = (py + 0.5f) / ATLAS_SIZE
             val wy = b.minY + ((vy - pad) / scaleU) * spanY
             val rowOff = py * ATLAS_SIZE

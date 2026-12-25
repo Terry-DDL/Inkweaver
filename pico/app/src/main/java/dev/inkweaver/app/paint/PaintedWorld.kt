@@ -320,7 +320,7 @@ class PaintedWorld private constructor(
                 val m = s.mesh
                 val target = out.of(s.texture, PaintLayer.SCULPTURE)
                 if (rawDrawing != null && m === rawDrawing.body && s.texture == PaintTexture.SKIN) {
-                    drawingPicture = DrawingPainter.paintBody(target, rawDrawing, m, palette, seed)
+                    drawingPicture = DrawingPainter.paintBody(target, rawDrawing, m, palette, seed, cancel)
                 } else if (rawDrawing != null && m === rawDrawing.marks) {
                     target.addMetric(m.positions, m.normals, m.indices, DrawingPainter.paintMarks(m, palette, seed))
                 } else {
