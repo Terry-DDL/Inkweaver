@@ -75,8 +75,8 @@ class WorldInMakingTest {
         assertEquals(Phase.WAITING_INK, tl.phase)
         advance(tl, 4.0f)
         assertEquals(Phase.BLOOMING, tl.phase)
-        assertTrue("expected colour blooming after timeout, got ${tl.bloomProgress}", tl.bloomProgress > 0.2f)
-        advance(tl, 3.0f)
+        assertTrue("expected colour blooming after timeout, got ${tl.bloomProgress}", tl.bloomProgress > 0.1f)
+        advance(tl, EnterWorldTimeline.BLOOM_SECONDS + 0.5f)
         assertEquals(Phase.STEADY, tl.phase)
         assertEquals(1f, tl.bloomProgress, 0f)
     }

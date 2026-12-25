@@ -159,6 +159,7 @@ class WorldSceneController {
     private var lastBloomProgress = -1f
     private var lastWorldOpacity = -1f
     private var lastHandover = 0f
+    private var lastGather = 0f
     private var colourChange = false
     private var lastHead: FloatArray? = null
     private var worldVisible = false
@@ -246,7 +247,7 @@ class WorldSceneController {
 
     /** The next [applyState] sets everything again. */
     private fun redraw() {
-        lastBloomProgress = -1f; lastWorldOpacity = -1f; lastHandover = 0f
+        lastBloomProgress = -1f; lastWorldOpacity = -1f; lastHandover = 0f; lastGather = 0f
     }
 
     /** Paints the near ground of [prepared] in the background, unless its picture is still on the GPU. */
@@ -281,20 +282,33 @@ class WorldSceneController {
         redraw()
     }
 
-    /** [handover] runs from 0 to 1 while the bloom is at 0 and the next world takes over. See [InkHandover]. */
-    fun applyState(bloomProgress: Float, worldOpacity: Float, swellScaleZ: Float, handover: Float = 0f, inColour: Boolean = false) {
+    /** [handover] runs from 0 to 1 while the next world takes over. [worldGather] pulls returning world toward the paper sheet (IW-82). */
+    fun applyState(
+        bloomProgress: Float,
+        worldOpacity: Float,
+        swellScaleZ: Float,
+        handover: Float = 0f,
+        inColour: Boolean = false,
+        worldGather: Float = 0f,
+    ) {
         if (!environment.isReady) return
         val w = worldOpacity.coerceIn(0f, 1f)
         val p = bloomProgress.coerceIn(0f, 1f)
+        val g = worldGather.coerceIn(0f, 1f)
         val h = if (next == null) 0f else handover.coerceIn(0f, 1f)
         val shouldShow = w > 0.005f
-        if (shouldShow != worldVisible) {
+        if (shouldShow != worldVisible || abs(g - lastGather) > 0.004f) {
             worldVisible = shouldShow
+            lastGather = g
+            val s = if (!shouldShow) 0.0001f else (1f - 0.84f * g).coerceAtLeast(0.08f)
+            val gx = walkOffset.x * (1f - g)
+            val gy = walkOffset.y * (1f - g) + 1.45f * g
+            val gz = walkOffset.z * (1f - g) + 4.4f * g
             PaintedBatchRenderer.setTransform(
                 rootEntity,
-                pos = walkOffset,
+                pos = Vector3(gx, gy, gz),
                 eulerDeg = EulerAngles(0f, -walkYawDeg, 0f),
-                scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f),
+                scale = Vector3(s),
             )
         }
         if (!shouldShow) {

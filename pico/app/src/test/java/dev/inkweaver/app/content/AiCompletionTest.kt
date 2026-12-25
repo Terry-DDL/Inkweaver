@@ -205,7 +205,7 @@ class AiCompletionTest {
 
     @Test
     fun aLateAnswerTakesThePlaceOfTheStandInInColour() = late {
-        due.complete(Unit); frames(200)
+        due.complete(Unit); frames(280)
         assertSame(cat, ai.shown); assertEquals(Phase.STEADY, timeline.phase)
         assertTrue("the request goes on", ai.isPainting)
         answer.complete(AiResult.Designed(dog))
@@ -219,14 +219,14 @@ class AiCompletionTest {
     fun aLateAnswerDuringTheFirstChangeFollowsIt() = late {
         frames(30); due.complete(Unit); frames(10)
         assertTrue(timeline.isChanging)
-        answer.complete(AiResult.Designed(dog)); frames(400)
+        answer.complete(AiResult.Designed(dog)); frames(520)
         assertSame(dog, ai.shown); assertEquals(0, stage.pictures); assertEquals(Phase.STEADY, timeline.phase)
     }
 
     @Test
     fun aLateAnswerBeforeTheStandInIsInViewReplacesIt() = late {
         due.complete(Unit); frames(1)
-        answer.complete(AiResult.Designed(dog)); frames(300)
+        answer.complete(AiResult.Designed(dog)); frames(320)
         assertSame(dog, ai.shown); assertEquals(0, stage.pictures)
         assertEquals(1, log.count { it == "ai_change_start" })
     }
@@ -234,16 +234,16 @@ class AiCompletionTest {
     @Test
     fun theChangeWaitsForAQuietMomentButNotForEver() {
         late {
-            due.complete(Unit); frames(200); playing = true
+            due.complete(Unit); frames(280); playing = true
             answer.complete(AiResult.Designed(dog)); frames(150)
             assertSame(cat, ai.shown); assertFalse(timeline.isChanging)
-            playing = false; frames(100)
+            playing = false; frames(160)
             assertSame(dog, ai.shown)
         }
         late {
-            due.complete(Unit); frames(200); playing = true
+            due.complete(Unit); frames(280); playing = true
             answer.complete(AiResult.Designed(dog)); frames(190)
-            assertSame(cat, ai.shown); frames(100)
+            assertSame(cat, ai.shown); frames(160)
             assertSame(dog, ai.shown)
         }
     }

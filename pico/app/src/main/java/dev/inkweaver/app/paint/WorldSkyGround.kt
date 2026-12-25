@@ -238,6 +238,31 @@ object WorldSkyGround {
         )
     }
 
+    /** Flat unit-radius horizontal quad used for the moving IW-82 wet-edge pigment wave ring. */
+    fun buildWetRingQuad(y: Float = 0.015f): PreparedMeshData {
+        val pos = listOf(Vector3(-1f, y, -1f), Vector3(1f, y, -1f), Vector3(1f, y, 1f), Vector3(-1f, y, 1f))
+        val uv = listOf(Vector2(0f, 0f), Vector2(1f, 0f), Vector2(1f, 1f), Vector2(0f, 1f))
+        val idx = listOf(0, 2, 1, 0, 3, 2)
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(1.1f, 0.05f, 1.1f)),
+        )
+    }
+
+    /** Small soft vertical glow quad centred at origin for the IW-82 heart/eye first-colour spark. */
+    fun buildHeartGlowQuad(radius: Float = 0.65f): PreparedMeshData {
+        val pos = listOf(
+            Vector3(-radius, -radius, 0f), Vector3(radius, -radius, 0f),
+            Vector3(radius, radius, 0f), Vector3(-radius, radius, 0f),
+        )
+        val uv = listOf(Vector2(0f, 0f), Vector2(1f, 0f), Vector2(1f, 1f), Vector2(0f, 1f))
+        val idx = listOf(0, 1, 2, 0, 2, 3)
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            bounds = BoundingBox(Vector3.ZERO, Vector3(radius, radius, 0.05f)),
+        )
+    }
+
     /**
      * Faint mirrored water reflection of the sculpture's main `PaintedBatch`, fading smoothly
      * with depth (`alpha = 0.18 * exp(-depth * 1.4)` -> invisible past `~1.8 m`).

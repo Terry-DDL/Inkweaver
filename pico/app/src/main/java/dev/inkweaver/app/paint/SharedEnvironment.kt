@@ -88,6 +88,8 @@ internal class SharedEnvironment(
     private var needlesTex: TextureResource? = null
     private var willowTex: TextureResource? = null
     private var mistTex: TextureResource? = null
+    private var wetRingTex: TextureResource? = null
+    var heartGlowTex: TextureResource? = null; private set
     private var rippleColorTex: TextureResource? = null
     private var rippleInkTex: TextureResource? = null
 
@@ -137,6 +139,8 @@ internal class SharedEnvironment(
     private var rippleColorEnt: Entity? = null
     private var rippleInkMat: UnlitMaterial? = null
     private var rippleColorMat: UnlitMaterial? = null
+    private var wetRingEnt: Entity? = null
+    private var wetRingMat: UnlitMaterial? = null
 
     private data class SoftRing(val entity: Entity, val mat: UnlitMaterial, var triangles: Int)
     private val groundRings = ArrayList<SoftRing>()
@@ -187,6 +191,8 @@ internal class SharedEnvironment(
         queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "inkweaver_needles", premultiplied = false)) }
         queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "inkweaver_willow", premultiplied = false)) }
         queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "inkweaver_mist", premultiplied = false)) }
+        queue += UploadTask("tex_wet_ring") { wetRingTex = trackTex(WorldTextures.uploadBitmap(shared.wetRing, "inkweaver_wet_ring", premultiplied = false)) }
+        queue += UploadTask("tex_heart_glow") { heartGlowTex = trackTex(WorldTextures.uploadBitmap(shared.heartGlow, "inkweaver_heart_glow", premultiplied = false)) }
         queue += UploadTask("tex_ripple_c") { rippleColorTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.color, "inkweaver_ripple_c", premultiplied = false)) }
         queue += UploadTask("tex_ripple_m") { rippleInkTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.ink, "inkweaver_ripple_m", premultiplied = false)) }
 
@@ -219,6 +225,9 @@ internal class SharedEnvironment(
             rippleColorMat = trackMat(PaintedBatchRenderer.makeMaterial(rippleColorTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
             rippleInkEnt = addEnt("RippleInk", mesh, rippleInkMat!!, EnvironmentOrder.RIPPLE_INK).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
             rippleColorEnt = addEnt("RippleCol", mesh, rippleColorMat!!, EnvironmentOrder.RIPPLE_COLOR).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+            val ringMesh = trackMesh(PaintedBatchRenderer.uploadMesh(WorldSkyGround.buildWetRingQuad(), "inkweaver_wet_ring_quad"))
+            wetRingMat = trackMat(PaintedBatchRenderer.makeMaterial(wetRingTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
+            wetRingEnt = addEnt("WetEdgeWaveRing", ringMesh, wetRingMat!!, EnvironmentOrder.SEA_SURFACE).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset, scale = Vector3(0.01f, 1f, 0.01f)) }
         }
         var ringTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
         for (i in 0 until 5) {
@@ -369,16 +378,30 @@ internal class SharedEnvironment(
      * and ground, and [next] is the ground of the next world.
      */
     fun apply(p: Float, w: Float, ground: Ground?, handover: Float = 0f, next: Ground? = null, inColour: Boolean = false) {
-        val k = smoothstep(0.15f, 0.85f, handover)
+        val k = smoothstep(0.0f, 1.0f, handover)
         if (handover > 0f) { sky.cover(inColour); groundDisc.cover(inColour) }
         // In colour the next pictures lie in the ink layers, and the old colours go off them.
         val skyOver = inColour && handover > 0f && sky.hasNext
         val groundOver = inColour && handover > 0f && groundDisc.hasNext
-        val skyK = if (handover > 0f) (if (sky.hasNext) k else 0f) else smoothstep(0.76f, 1.00f, p)
+        // Sky washes ahead of the sun; during colour-to-colour late handover both blend smoothly across the entire time.
+        val skyK = if (handover > 0f) {
+            if (sky.hasNext) (if (inColour) Metamorphosis.colourSkyBlend(handover) else k) else 0f
+        } else Metamorphosis.skyWash(p)
+        // The sun comes LAST during initial bloom (IW-82).
+        val sunK = if (inColour && handover > 0f) Metamorphosis.colourSkyBlend(handover) else if (handover > 0f) 0f else Metamorphosis.sunWarmth(p)
         setOpacity(skyInkEnt, skyInkMat, if (skyOver || skyK < 0.995f) w else 0f)
-        setOpacity(skyColorEnt, skyColorMat, if (skyOver) (1f - k) * w else if (skyK > 0.005f) skyK * w else 0f)
-        setOpacity(celestInkEnt, celestInkMat, if (!inColour && skyK < 0.995f) w else 0f)
-        setOpacity(celestColorEnt, celestColorMat, if (inColour) w else if (skyK > 0.005f) skyK * w else 0f)
+        setOpacity(skyColorEnt, skyColorMat, if (skyOver) (1f - skyK) * w else if (skyK > 0.005f) skyK * w else 0f)
+        setOpacity(celestInkEnt, celestInkMat, if (!inColour && sunK < 0.995f) w else 0f)
+        setOpacity(celestColorEnt, celestColorMat, if (inColour) w else if (sunK > 0.005f) sunK * w else 0f)
+
+        // Update moving wet-edge pigment wave ring across ground (O(1) scale + opacity).
+        val ringR = if (inColour && handover > 0f) Metamorphosis.colourWaveRadius(handover) else if (handover > 0f) 0.1f else Metamorphosis.waveRadius(p)
+        val ringAlpha = (if (inColour && handover > 0f) Metamorphosis.colourWetRingOpacity(handover) else if (handover > 0f) 0f else Metamorphosis.wetRingOpacity(p)) * w
+        val ringScale = (ringR / 0.80f).coerceAtLeast(0.05f)
+        wetRingEnt?.let { ent ->
+            setOpacity(ent, wetRingMat, ringAlpha)
+            if (ringAlpha > 0.005f) PaintedBatchRenderer.setTransform(ent, pos = kitOriginOffset, scale = Vector3(ringScale, 1f, ringScale))
+        }
 
         val gw = GroundBloomWeights.compute(p)
         setOpacity(groundInkEnt, groundInkMat, if (groundOver) w else gw.inkWeight * w)
@@ -410,6 +433,7 @@ internal class SharedEnvironment(
         nearGround.accumulateDrawn(addIfVisible)
         addIfVisible(rippleInkEnt, rippleTris)
         addIfVisible(rippleColorEnt, rippleTris)
+        addIfVisible(wetRingEnt, 2)
     }
 
     fun release() {

@@ -34,6 +34,10 @@ internal data class TransitionFrame(
     val waitingInk: Boolean = false,
     /** Seconds spent in pure ink waiting for the AI (drives world-in-the-making motion). */
     val makingElapsedSec: Float = 0f,
+    /** World gathering pull toward the floating sheet on Return (`0..1`, IW-82). */
+    val worldGather: Float = 0f,
+    /** Miniature painting resting on the Xuan sheet during Return (`0..1`, IW-82). */
+    val paintingHoldAlpha: Float = 0f,
     /** The name of the completed drawing, once its world stands in all its colours. */
     val title: String? = null,
 )
@@ -81,6 +85,8 @@ internal class TransitionDriver(
         moverDeltaSec = dt,
         handover = timeline.handover,
         inColour = timeline.inColour,
+        worldGather = timeline.worldGather,
+        paintingHoldAlpha = timeline.paintingHoldAlpha,
     )
 
     suspend fun CoroutineScope.runEnter(
@@ -155,7 +161,7 @@ internal class TransitionDriver(
 
             val uploadStartMs = SystemClock.elapsedRealtime()
             var lastNanos = 0L
-            var uploadedLogged = false; var completeLogged = false
+            var uploadedLogged = false; var completeLogged = false; var sunChimed = false
             while (isActive) {
                 val now = withFrameNanos { it }
                 if (nearPainting?.isCompleted == true) {
@@ -203,14 +209,22 @@ internal class TransitionDriver(
                             title = design?.name.takeIf { steady },
                         ),
                     )
+                    if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.SWELL_AND_HOLD) {
+                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.GUQIN_PLUCK)
+                    }
                     if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.BLOOMING) {
                         completeLogged = false
+                        sunChimed = false
                         if (
                             prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD ||
                             prevPhase == EnterWorldTimeline.Phase.WAITING_INK ||
                             prevPhase == EnterWorldTimeline.Phase.HANDING_OVER
                         ) worldSound.onBloom()
                         Log.i(TRANSITION_TAG, "bloom_spread_start mounted_s=${timeline.mountedElapsedSec}")
+                    }
+                    if (timeline.phase == EnterWorldTimeline.Phase.BLOOMING && !sunChimed && timeline.bloomProgress >= 0.82f) {
+                        sunChimed = true
+                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.CHIME)
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.STEADY && !completeLogged) {
                         completeLogged = true
