@@ -53,7 +53,7 @@ class Gait(legs: List<BodySpec.Leg>, pivotZ: Float, legLength: Float) {
             // Legs without a partner: one after another, neighbours far apart in time.
             val one = 1f - 0.95f / count.coerceAtLeast(1)
             duties = if (count == 1) floatArrayOf(0.6f, 0.55f, 0.5f, 0.45f)
-            else floatArrayOf(maxOf(one, 0.7f), maxOf(one, 0.6f), maxOf(0.8f * one, 0.52f), maxOf(0.7f * one, 0.42f))
+            else floatArrayOf(maxOf(one, 0.7f), maxOf(one, 0.6f), 0.55f, 0.45f)
             val apart = if (count >= 5) 2 else 1
             offsets = Array(3) { table { i -> fromBack.indexOf(i) * apart % count.toFloat() / count } }
         }

@@ -90,6 +90,9 @@ class Walker(val spec: BodySpec) {
         var fromX = 0f
         var fromZ = 0f
         var fromHeading = 0f
+        /** Where it will come down. */
+        var toX = 0f
+        var toZ = 0f
         /** How far the swing is, 0 to 1. */
         var s = 0f
         /** How long it has stood, in cycles. */
@@ -264,7 +267,10 @@ class Walker(val spec: BodySpec) {
         // Walk at v*v/gL = 0.13, trot at 0.7, run at 2; no foot steps more often than 3, 4 or 5 times a second.
         val froude = floatArrayOf(0.36f, 0.85f, 1.4f)[gear] * natural
         val often = min(floatArrayOf(3f, 4f, 5f)[gear], floatArrayOf(0.38f, 0.5f, 0.62f)[gear] * sqrt(G / leg))
-        return min(froude, often * 1.6f * stroke * size / gait.duty(gear.toFloat(), 1f))
+        val duty = gait.duty(gear.toFloat(), 1f)
+        // Nor does it swing quicker than a leg of its length falls forward, or than an eye can follow.
+        val beat = min(often, (1f - duty) / max(0.8f * sqrt(leg / G), 0.09f))
+        return min(froude, beat * 1.6f * stroke * size / duty)
     }
 
     /** The body goes toward the goal as fast as its legs allow, calmly, and turns by stepping round. */
@@ -399,7 +405,8 @@ class Walker(val spec: BodySpec) {
 
     private fun swing(f: Foot, dt: Float, leg: Float, duty: Float, stones: List<Obstacle>) {
         val beat = max(rate, 0.2f * sqrt(G / leg))
-        f.s = min(1f, f.s + beat * dt / (1f - duty))
+        val first = beat * dt / (1f - duty)
+        f.s = min(1f, f.s + first)
         // It comes down ahead of its hip, so that the body passes over it half way through its stand (Raibert);
         // before a goal no farther than the body will still go.
         val remain = (1f - f.s) * (1f - duty) / beat + 0.5f * duty / beat
@@ -412,15 +419,19 @@ class Walker(val spec: BodySpec) {
             val d = hypot(tx - o.x, tz - o.z)
             if (d < r && r < 2f * leg) { val out = r / d.coerceAtLeast(1e-3f); tx = o.x + (tx - o.x) * out; tz = o.z + (tz - o.z) * out }
         }
+        // A new goal turns a swinging foot aside; it does not throw it.
+        val follow = if (f.s <= first) 1f else min(1f, 6f * sqrt(G / leg) * dt)
+        f.toX += (tx - f.toX) * follow
+        f.toZ += (tz - f.toZ) * follow
         // Along the ground the way of least jerk (Flash and Hogan), up quickly and softly down.
         val p = f.s
         val e = p * p * p * (10f - 15f * p + 6f * p * p)
-        f.x = f.fromX + (tx - f.fromX) * e
-        f.z = f.fromZ + (tz - f.fromZ) * e
+        f.x = f.fromX + (f.toX - f.fromX) * e
+        f.z = f.fromZ + (f.toZ - f.fromZ) * e
         f.heading = wrap(f.fromHeading + wrap(atH - f.fromHeading) * e)
         val q = p.pow(0.8f)
         val arc = 16f * q * q * (1f - q) * (1f - q)
-        val far = (hypot(tx - f.fromX, tz - f.fromZ) / leg).coerceAtMost(1f)
+        val far = (hypot(f.toX - f.fromX, f.toZ - f.fromZ) / leg).coerceAtMost(1f)
         f.lift = (0.06f + 0.12f * far) * leg * arc
         // The toe leaves last and the heel lands first; it never points lower than the foot is high.
         f.pitch = -arc * (0.06f + 0.12f * far) * 3f * cos(PI.toFloat() * min(1f, 1.15f * p))
@@ -524,17 +535,25 @@ class Walker(val spec: BodySpec) {
     /** How far the trunk must come down for a standing leg; softly from [STRAIGHT] on, so that no knee snaps straight. */
     private fun tooHigh(f: Foot, ankle: FloatArray): Float {
         // It comes and goes with the weight of the leg: none in the middle of the swing.
-        val counts = if (f.swinging) smooth(abs(2f * f.s - 1f)) else 1f
+        val counts = counts(f)
         if (counts == 0f) return 0f
         val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
         val aside = hypot(ankle[0] - hip[0], ankle[2] - hip[2])
         val up = hip[1] - ankle[1]
         val d = hypot(aside, up)
-        val soft = STRAIGHT * f.length
-        if (d <= soft) return 0f
-        val left = (0.999f - STRAIGHT) * f.length
-        val long = soft + left * (1f - exp(-(d - soft) / left))
+        if (d <= STRAIGHT * f.length) return 0f
+        val long = soften(d, f.length)
         return counts * (up - sqrt(max(long * long - aside * aside, 0.1f * f.length * f.length))).coerceAtLeast(0f)
+    }
+
+    private fun counts(f: Foot) = if (f.swinging) smooth(abs(2f * f.s - 1f)) else 1f
+
+    /** The length a leg takes when [d] is asked: all of it up to [STRAIGHT], then ever less, never the whole leg. */
+    private fun soften(d: Float, length: Float): Float {
+        val soft = STRAIGHT * length
+        if (d <= soft) return d
+        val left = (0.999f - STRAIGHT) * length
+        return soft + left * (1f - exp(-(d - soft) / left))
     }
 
     /** The trunk joints: where they would be, then each piece at its own length from the one before. */
@@ -660,6 +679,7 @@ class Walker(val spec: BodySpec) {
         ux /= d; uy /= d; uz /= d
         val most = (l.upper + l.lower) * 0.9995f
         if (d > most * 1.002f && !f.swinging && !aloft && pose == Stand.UP) overReached++
+        if (f.swinging) d = Gait.mix(soften(d, f.length), d, counts(f))
         d = d.coerceIn(abs(l.upper - l.lower) + 1e-4f, most)
         val cosA = ((l.upper * l.upper + d * d - l.lower * l.lower) / (2f * l.upper * d)).coerceIn(-1f, 1f)
         val along = l.upper * cosA
