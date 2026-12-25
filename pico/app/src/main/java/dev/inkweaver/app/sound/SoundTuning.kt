@@ -8,23 +8,35 @@ object SoundTuning {
     /** Steady volume of the surrounding ambient loop (`AmbientAudioComponent`, `ORIENTATION_ONLY`). */
     const val AMBIENT_VOLUME = 0.28f
 
-    /** Fade-in time of the ambient loop as colours spread across the world (`BLOOM_SECONDS = 3.0s`). */
-    const val AMBIENT_FADE_IN_MS = 2600L
+    /** Fade-in time of the ambient loop as colours spread across the world (`BLOOM_SECONDS = 7.0s`). */
+    const val AMBIENT_FADE_IN_MS = 5500L
 
     /** Fade-out time of the ambient loop on Return (`RETURN_SECONDS = 1.6s`). */
-    const val AMBIENT_FADE_OUT_MS = 1400L
+    const val AMBIENT_FADE_OUT_MS = 1900L
 
     /** Cross-fade duration when the AI's world replaces the first world with a different loop. */
     const val CROSSFADE_MS = 1600L
+
+    /** The layer over the bed: quieter, a little later to come and quicker to go. */
+    const val MIDDLE_VOLUME = 0.20f
+    const val MIDDLE_DELAY_SEC = 1.6f
+    const val MIDDLE_FADE_IN_MS = 3500L
+    const val MIDDLE_FADE_OUT_MS = 900L
+
+    /** Single sounds of a place: the first after a while, then far apart. */
+    const val RARE_FIRST_SEC = 11.0f
+    const val RARE_GAP_SEC = 8.0f
+    const val RARE_SPREAD_SEC = 11.0f
+    const val RARE_LONGEST_SEC = 7.0f
 
     /** Master multiplier applied via controller volume on point sounds; never raises `PointSound.gain`. */
     const val POINT_MASTER_GAIN = 0.50f
 
     /** Fade-in time of point sounds as colours spread. */
-    const val POINT_FADE_IN_MS = 2200L
+    const val POINT_FADE_IN_MS = 4000L
 
     /** Fade-out time of point sounds on Return. */
-    const val POINT_FADE_OUT_MS = 1200L
+    const val POINT_FADE_OUT_MS = 1400L
 
     /** Reverb contribution for `ObjectAudioComponent` point sources (0..1). */
     const val POINT_REVERB_VOLUME = 0.35f
@@ -57,17 +69,26 @@ object SoundTuning {
     const val NEAR_CALL_GAIN = 0.62f
     const val VOICE_PITCH_RANGE = 0.28f
 
+    /** How far a sound without a note may wander in speed each time, so no two strokes are alike. */
+    const val EVENT_SPEED_WANDER = 0.05f
+
     /** One-shot volume for each [SoundEvent] played through `ChannelAudioComponent`. */
     val EVENT_VOLUMES: Map<SoundEvent, Float> = mapOf(
         SoundEvent.BRUSH to 0.35f,
         SoundEvent.ENTER to 0.55f,
         SoundEvent.BLOOM to 0.50f,
+        SoundEvent.SUN to 0.38f,
         SoundEvent.RETURN to 0.45f,
         SoundEvent.BUBBLE to 0.35f,
         SoundEvent.CHIME to 0.40f,
         SoundEvent.GUQIN_PLUCK to 0.60f,
         SoundEvent.GUQIN_PHRASE to 0.55f,
         SoundEvent.CREATURE to 0.45f,
+        SoundEvent.FAR_BIRD to 0.34f,
+        SoundEvent.DROP to 0.30f,
+        SoundEvent.GUST to 0.34f,
+        SoundEvent.FROG to 0.28f,
+        SoundEvent.THUNDER to 0.50f,
         SoundEvent.VOICE_CAT to 0.45f,
         SoundEvent.VOICE_DOG to 0.45f,
         SoundEvent.VOICE_BIRD to 0.45f,

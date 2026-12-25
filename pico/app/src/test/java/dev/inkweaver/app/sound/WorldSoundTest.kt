@@ -1,6 +1,10 @@
 package dev.inkweaver.app.sound
 
 import dev.inkweaver.app.content.Vec3
+import dev.inkweaver.app.form.LifeTemper
+import dev.inkweaver.app.form.LifeVoice
+import dev.inkweaver.app.form.SubjectMaterial
+import dev.inkweaver.app.form.VoiceFamily
 import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,7 +51,7 @@ class WorldSoundTest {
         sound.onBloom()
         assertEquals(AmbientLoop.MEADOW, sound.activeAmbientLoop)
         assertEquals(setOf(PointFile.WATER), sound.activePointFiles)
-        assertEquals(listOf("ev_enter", "ev_bloom"), fake.eventsPlayed)
+        assertEquals(listOf("ev_enter", "ev_guqin_pluck", "ev_bloom"), fake.eventsPlayed)
 
         val amb = fake.controllerFor("amb_meadow")
         assertTrue(amb.isLooping)
@@ -62,7 +66,7 @@ class WorldSoundTest {
 
         // Return fades world loops out and plays RETURN.
         sound.onReturn()
-        assertEquals(listOf("ev_enter", "ev_bloom", "ev_return"), fake.eventsPlayed)
+        assertEquals(listOf("ev_enter", "ev_guqin_pluck", "ev_bloom", "ev_return"), fake.eventsPlayed)
         assertEquals(0f, amb.fades.last().first, 1e-6f)
         assertEquals(0f, pt.fades.last().first, 1e-6f)
 
@@ -80,19 +84,103 @@ class WorldSoundTest {
     }
 
     @Test
+    fun theMiddleLayerFollowsAndSingleSoundsComeAndGo() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(3))
+        sound.preloadNow()
+        val plan = SoundPlan(
+            AmbientLoop.STORM, listOf(PointSound(PointFile.WATER, 1f, 0f, 4f, 0.4f)),
+            MiddleLoop.RAIN, listOf(SoundEvent.THUNDER, SoundEvent.GUST),
+        )
+        sound.onEnter()
+        sound.setPlan(plan)
+        sound.onBloom()
+        assertEquals(null, sound.activeMiddleLoop)
+        // The fake never finishes a sound by itself: end the one-shots of the change.
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+        var most = 0
+        var single = 0
+        repeat(1200) {
+            sound.tick(0.05f)
+            most = maxOf(most, sound.activePlayerCount)
+            single = maxOf(single, sound.openMotionCount)
+        }
+        assertEquals(MiddleLoop.RAIN, sound.activeMiddleLoop)
+        assertTrue("no single sound came", single > 0)
+        assertTrue("players $most", most <= SoundTuning.MAX_ACTIVE_PLAYERS)
+
+        sound.setForeground(false)
+        assertEquals(0, sound.openMotionCount)
+        sound.setForeground(true)
+        sound.onReturn()
+        sound.tick(5f)
+        assertEquals(null, sound.activeMiddleLoop)
+        repeat(1200) { sound.tick(0.05f) }
+        assertEquals(0, sound.openMotionCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun everyFamilyHasFourFeelingsAndAnyMaterial() {
+        for (family in VoiceFamily.entries) for (material in SubjectMaterial.entries + null) {
+            val calls = Feeling.entries.map { VoiceSounds.compose(LifeVoice(family, 0.3f), 0.6f, 1f, material, it) }
+            if (family == VoiceFamily.NONE) {
+                assertTrue(calls.all { it.isEmpty() })
+                continue
+            }
+            assertEquals("$family $material feelings sound alike", Feeling.entries.size, calls.toSet().size)
+            for (layer in calls.flatten()) {
+                assertTrue(layer.cue.speed in SoundTuning.PITCH_MIN..SoundTuning.PITCH_MAX)
+                assertTrue(layer.cue.volume in 0f..0.85f)
+            }
+        }
+        assertEquals(Feeling.CALM, VoiceSounds.feelingFor(LifeTemper(anger = 1f), SoundTuning.IDLE_CALL_GAIN))
+        assertEquals(Feeling.ANGRY, VoiceSounds.feelingFor(LifeTemper(anger = 0.8f), 1f))
+        assertEquals(Feeling.AFRAID, VoiceSounds.feelingFor(LifeTemper(fear = 0.9f, curiosity = 0.1f), 1f))
+        assertEquals(Feeling.CURIOUS, VoiceSounds.feelingFor(LifeTemper(), 1f))
+    }
+
+    @Test
+    fun aCallOfSeveralPartsStaysWithinThePlayersAndEndsOnReturn() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5))
+        sound.preloadNow()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList(), traits = VoiceTraits(SubjectMaterial.WOOD, LifeTemper(fear = 0.9f, curiosity = 0.1f))))
+        sound.onBloom()
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+
+        sound.playSubjectVoice(LifeVoice(VoiceFamily.SQUEAK), 0.2f, 1f, Vec3(0f, 0f, 0f))
+        assertEquals("voice and material", 2, sound.openMotionCount)
+        repeat(12) { sound.tick(0.05f) }
+        assertEquals("two more calls", 4, sound.openMotionCount)
+        assertTrue(sound.activePlayerCount <= SoundTuning.MAX_ACTIVE_PLAYERS)
+
+        sound.playSubjectVoice(LifeVoice(VoiceFamily.SQUEAK), 0.2f, 1f, Vec3(0f, 0f, 0f))
+        sound.onReturn()
+        repeat(40) { sound.tick(0.05f) }
+        assertEquals(0, sound.openMotionCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
     fun brushNeverOverlapsItself() {
         val fake = FakeSoundBackend()
         val sound = WorldSound(originOffset, fake)
         sound.preloadNow()
 
         sound.play(SoundEvent.BRUSH)
-        val ctrl = fake.controllerFor("grp_brush")
-        assertTrue(ctrl.isPlaying)
-        assertEquals(1, ctrl.playCount)
+        val first = fake.controllers.single()
+        assertTrue(first.isPlaying)
 
+        // The next stroke takes another variant and ends the first one.
         sound.play(SoundEvent.BRUSH)
-        assertEquals(1, ctrl.stopCount)
-        assertEquals(2, ctrl.playCount)
+        val second = fake.controllers.last()
+        assertFalse(first.isPlaying)
+        assertEquals(1, first.closeCount)
+        assertTrue(second.isPlaying)
+        assertTrue(first.label != second.label)
         assertEquals(1, sound.openControllerCount)
 
         sound.release()
@@ -274,7 +362,7 @@ class WorldSoundTest {
         assertEquals(AmbientLoop.LAKE, sound.activeAmbientLoop)
 
         sound.play(SoundEvent.BRUSH)
-        assertTrue(fake.eventsPlayed.contains("grp_brush"))
+        assertTrue(fake.eventsPlayed.contains("ev_brush"))
 
         sound.release()
         fake.assertEverythingClosedOnce()
@@ -430,7 +518,7 @@ class WorldSoundTest {
         val entities = ArrayList<FakeEntity>()
         val warnings = ArrayList<String>()
         val infos = ArrayList<String>()
-        val eventsPlayed get() = controllers.filter { it.label.startsWith("ev_") || it.label.startsWith("grp_") }.map { it.label }
+        val eventsPlayed get() = controllers.filter { it.label.startsWith("ev_") }.map { it.label.replace(Regex("_\\d+$"), "") }
 
         override fun loadAsset(name: String, assetPath: String): SoundAssetHandle {
             if (failingPaths.any { assetPath.endsWith(it) }) {
@@ -439,9 +527,6 @@ class WorldSoundTest {
             return FakeAsset(name).also { assets += it }
         }
 
-        override fun createGroup(name: String, members: List<SoundAssetHandle>): SoundAssetHandle {
-            return FakeAsset(name).also { assets += it }
-        }
 
         override fun createAmbientEntity(name: String): SoundEntityHandle =
             FakeEntity(name, onPrepare = { controllers += it }).also { entities += it }

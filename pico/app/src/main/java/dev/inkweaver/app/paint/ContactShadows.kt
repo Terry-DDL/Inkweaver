@@ -62,11 +62,11 @@ internal object ContactShadows {
     private class Stains(ground: Ground, palette: MoodPalette, private val land: Land) {
         val buffer = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, transparent = true, twoSided = true)
         private val dark = when (ground) {
-            Ground.SNOW -> 0x6b8fb5
-            Ground.SAND -> 0x7c5a38
-            Ground.WATER -> 0x1f525c
-            Ground.CLOUD -> 0x7b92b2
-            else -> 0x344a32
+            Ground.SNOW -> 0x4b6d96
+            Ground.SAND -> 0x5d4228
+            Ground.WATER -> 0x143840
+            Ground.CLOUD -> 0x5b7294
+            else -> 0x223824
         }.let { c -> Painter.rgb(c).let { base -> Painter.rgb(palette.tone).let { tone -> FloatArray(3) { Painter.linear(base[it] * tone[it]) } } } }
 
         /** [at] holds x and z per vertex. */
@@ -179,23 +179,26 @@ internal object ContactShadows {
             for (dz in -2..2) for (dx in -2..2) {
                 val nx = gx + dx; val nz = gz + dz
                 if (nx in 0 until w && nz in 0 until h) {
-                    val add = 0.72f * exp(-(dx * dx + dz * dz) / 3.0f) * fc.closeness
-                    soft[nz * w + nx] = max(soft[nz * w + nx], min(1.25f, soft[nz * w + nx] + add))
+                    val add = 0.94f * exp(-(dx * dx + dz * dz) / 1.8f) * fc.closeness
+                    soft[nz * w + nx] = max(soft[nz * w + nx], min(1.35f, soft[nz * w + nx] + add))
                 }
             }
         }
-        // Soften shadow cleanly with distance from the feet so it never reads as a harsh grey pillar or hard grid corner.
+        // Dark and narrow right under the feet, soft further out, fading to zero at the grid edge.
         val slot = IntArray(soft.size) { -1 }
         val at = ArrayList<Float>(); val alpha = ArrayList<Float>(); val indices = ArrayList<Int>()
         fun corner(v: Int): Int {
             if (slot[v] < 0) {
                 slot[v] = alpha.size
-                val px = minX + (v % w + 0.5f) * cell
-                val pz = minZ + (v / w + 0.5f) * cell
+                val gx = v % w; val gz = v / w
+                val px = minX + (gx + 0.5f) * cell
+                val pz = minZ + (gz + 0.5f) * cell
                 val dist = hypot(px - footCx, pz - footCz)
-                val distFade = exp(-dist * 0.34f).coerceIn(0.18f, 1.0f)
+                val distFade = exp(-dist * 0.42f).coerceIn(0.22f, 1.0f)
+                val edge = min(min(gx, w - 1 - gx), min(gz, h - 1 - gz))
+                val borderFade = (edge / 2f).coerceIn(0f, 1f)
                 at.add(px); at.add(pz)
-                alpha.add((soft[v] * 0.66f * distFade).coerceIn(0f, 0.72f))
+                alpha.add((soft[v] * 0.80f * distFade * borderFade).coerceIn(0f, 0.84f))
             }
             return slot[v]
         }

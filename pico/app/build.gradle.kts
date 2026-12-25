@@ -38,6 +38,8 @@ android {
     buildFeatures {
         compose = true
     }
+    // tools/gate.sh measures many bodies and their worlds in one test.
+    testOptions.unitTests.all { if (System.getenv("INKWEAVER_GATE") != null) it.maxHeapSize = "3g" }
 }
 
 dependencies {

@@ -376,7 +376,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             subjectRadius = world.sculptureReach,
             seed = seed,
             partRig = preparedPartRig,
-            soundPlan = SoundPlan.of(world),
+            soundPlan = SoundPlan.of(world, (source as? FormDesign)?.life),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
             land = if (world.land.flat) null else LandData.of(world.land, world.sunDir),

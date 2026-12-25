@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.touch.ThingAir
+import dev.inkweaver.app.form.DesignKind
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
@@ -79,9 +81,6 @@ internal class MountedWorld(
     private var skin: TextureResource? = null
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
-    private var fireflies: PetalEmitter? = null
-    private var snowFall: PetalEmitter? = null
-    private val rainFalls = ArrayList<PetalEmitter>(2)
     private var weatherCurtain: WeatherCurtain? = null
     private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
     private val isStorm = prepared.palette == MoodPalette.STORM || prepared.palette == MoodPalette.DESERT_STORM
@@ -179,6 +178,18 @@ internal class MountedWorld(
         subjectLightRgb = subjectGlowRgb,
         translucentSubject = subjectTranslucent,
     )
+    /** What is not alive still gives way to the person's air and heeds them (IW-95). */
+    private val thing: ThingAir? = prepared.design?.takeIf { it.kind == DesignKind.OBJECT && !CreatureLife.isAlive(it) }?.let { design ->
+        val drawn = prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 }.mapNotNull { ActBox.of(it.batch.positions) }
+        if (drawn.isEmpty()) return@let null
+        val bottom = drawn.minOf { it.minY }
+        ThingAir.of(
+            design.parts, design.effectiveLife().effectiveMaterial(design),
+            width = maxOf(drawn.maxOf { it.maxX } - drawn.minOf { it.minX }, drawn.maxOf { it.maxZ } - drawn.minOf { it.minZ }),
+            height = drawn.maxOf { it.maxY } - bottom, bottom = bottom, heed = design.effectiveLife().heed, seed = prepared.seed,
+        )
+    }
+    private var thingMoved = false
     private var debugWalkPhase: Float? = null
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
@@ -369,21 +380,18 @@ internal class MountedWorld(
         }
         if (isNight) {
             val ffQ = ArrayDeque<UploadTask>()
-            PetalEmitter.enqueueFireflies(ffQ, group) { fireflies = it }
             WeatherCurtain.enqueueFireflies(ffQ, group, drawOrderGroup) { weatherCurtain = it }
-            queue += optionalOrnament("fireflies", ffQ) { fireflies = null; weatherCurtain = null }
+            queue += optionalOrnament("fireflies", ffQ) { weatherCurtain = null }
         }
         if (isSnow) {
             val snQ = ArrayDeque<UploadTask>()
-            PetalEmitter.enqueueSnow(snQ, group) { snowFall = it }
             WeatherCurtain.enqueueSnow(snQ, group, drawOrderGroup) { weatherCurtain = it }
-            queue += optionalOrnament("snow", snQ) { snowFall = null; weatherCurtain = null }
+            queue += optionalOrnament("snow", snQ) { weatherCurtain = null }
         }
         if (isStorm) {
             val rnQ = ArrayDeque<UploadTask>()
-            PetalEmitter.enqueueRain(rnQ, group) { rainFalls += it }
             WeatherCurtain.enqueueRain(rnQ, group, drawOrderGroup) { weatherCurtain = it }
-            queue += optionalOrnament("rain", rnQ) { rainFalls.clear(); weatherCurtain = null }
+            queue += optionalOrnament("rain", rnQ) { weatherCurtain = null }
         }
         val fxQ = ArrayDeque<UploadTask>()
         lifeFx.enqueue(fxQ, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
@@ -498,19 +506,30 @@ internal class MountedWorld(
     fun swell(scaleZ: Float) = placeSculpture(Vector3(1f, 1f, scaleZ.coerceIn(FLAT, 1f)), behind = 0f)
 
     /** The one place that sets where the subject is: its swell scale, its float lift, its handover push-back and its touch turn. */
+    private fun moveThing(air: ThingAir, dt: Float, head: FloatArray?) {
+        if (!standing) return
+        air.update(dt, head?.getOrNull(0) ?: Float.NaN, head?.getOrNull(2) ?: Float.NaN)
+        if (air.pastime) acts.pastime()
+        val away = air.x != 0f || air.z != 0f
+        if (!away && !thingMoved) return
+        thingMoved = away
+        subjectTarget?.let { touchColliders?.follow(it, air.x, it.y + air.y, air.z, 1f) }
+        PaintedBatchRenderer.setTransform(subjectShadowRoot, pos = Vector3(air.x, 0f, air.z))
+    }
+
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        val yawDeg = (if (creatureMoves && life != null) life.yaw else subjectTurn) * 180f / PI.toFloat()
-        val ox = if (creatureMoves) life?.offsetX ?: 0f else 0f
-        val oy = if (creatureMoves) life?.offsetY ?: 0f else 0f
-        val oz = if (creatureMoves) life?.offsetZ ?: 0f else 0f
-        val pitch = life?.pitchDeg ?: 0f
+        val yawDeg = (if (creatureMoves && life != null) life.yaw else subjectTurn) * 180f / PI.toFloat() + (thing?.yawDeg ?: 0f)
+        val ox = (if (creatureMoves) life?.offsetX ?: 0f else 0f) + (thing?.x ?: 0f)
+        val oy = (if (creatureMoves) life?.offsetY ?: 0f else 0f) + (thing?.y ?: 0f)
+        val oz = (if (creatureMoves) life?.offsetZ ?: 0f else 0f) + (thing?.z ?: 0f)
+        val pitch = (life?.pitchDeg ?: 0f) + (thing?.pitchDeg ?: 0f)
         val spinPreview = if (debugWalkPhase != null && life?.motion?.carry == dev.inkweaver.app.form.MotionCarry.ROLL) {
             debugWalkPhase!! * 360f
         } else 0f
         val rollSpin = (life?.rollSpinDeg ?: 0f) + spinPreview
-        val roll = (life?.rollDeg ?: 0f) + rollSpin
+        val roll = (life?.rollDeg ?: 0f) + rollSpin + (thing?.rollDeg ?: 0f)
         val sm = life?.scaleMul ?: 1f
         val sq = (life?.squashY ?: 1f).coerceIn(0.6f, 1.45f)
         val xz = sm / kotlin.math.sqrt(sq)
@@ -674,9 +693,6 @@ internal class MountedWorld(
 
     fun letPetalsFall(fall: Boolean) {
         petals?.setEmitting(fall)
-        fireflies?.setEmitting(fall)
-        snowFall?.setEmitting(fall)
-        for (r in rainFalls) r.setEmitting(fall)
         weatherCurtain?.setVisible(fall, if (fall) 1f else 0f)
     }
 
@@ -715,6 +731,8 @@ internal class MountedWorld(
             lastSchoolTouch = null
             // Return, Reset and the AI's handover bring the living subject and its shadow home at once (IW-30).
             life?.reset()
+            thing?.reset()
+            thingMoved = false
             lastFollowY = Float.NaN
             PaintedBatchRenderer.setTransform(subjectShadowRoot, pos = Vector3.ZERO, eulerDeg = EulerAngles(0f, 0f, 0f), scale = Vector3.ONE)
             placeSculpture()
@@ -883,6 +901,7 @@ internal class MountedWorld(
                     scale = Vector3(airShrink * life.scale, 1f, airShrink * life.scale),
                 )
             }
+            thing?.let { moveThing(it, dt, head) }
             placeSculpture()
         }
         acts.clock = timeSec
@@ -989,6 +1008,15 @@ internal class MountedWorld(
                 steerFlock(mover, flock, live, timeSec, dt, head)
             }
             followEachSchool(mover, live)
+            if (mover.kind.schooling) {
+                for (idx in live.indices) {
+                    val p = live[idx]
+                    // Scroll bottom sits around y=2.72 m, x=1.7..4.0 m, z=+0.7 m local; keep fish cleanly below it.
+                    if (p.x > 1.2f && p.z > -0.8f && p.z < 2.2f && p.y > 2.25f) {
+                        live[idx] = p.copy(y = 2.25f)
+                    }
+                }
+            }
             val ids = moverIds[mover]
             for (idx in live.indices) {
                 val p = live[idx]
@@ -1051,9 +1079,6 @@ internal class MountedWorld(
     fun release() {
         letPetalsFall(false)
         petals = null
-        fireflies = null
-        snowFall = null
-        rainFalls.clear()
         weatherCurtain = null
         fieldMetas.clear()
         airField.clear()

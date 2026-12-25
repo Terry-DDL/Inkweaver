@@ -178,6 +178,11 @@ internal class ActStage(
         actor.player.touch("")
     }
 
+    /** Left alone, the subject now and then does one thing of its own (IW-95). */
+    fun pastime() {
+        player?.pastime()
+    }
+
     fun near(isNear: Boolean) {
         player?.near(isNear)
     }

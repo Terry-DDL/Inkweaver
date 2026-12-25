@@ -296,7 +296,8 @@ class EnterWorldTimeline {
                     dev.inkweaver.app.paint.Metamorphosis.returnPaintingAlpha(returnElapsedSec)
                 } else 0f
 
-                val backK = smoothstep(0.55f, 1.85f, returnElapsedSec)
+                // Fade the world out completely before the room & resting miniature card appear (zero lingering sea/streak bands).
+                val backK = smoothstep(0.30f, 1.15f, returnElapsedSec)
                 swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
                 worldOpacity = returnStartWorldOpacity * (1f - backK)
                 paperOpacity = 1f - worldOpacity
