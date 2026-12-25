@@ -4,11 +4,23 @@ Take the first way that can answer the question.
 
 | Question | Way | Time |
 |---|---|---|
+| Does a body still stand, walk, keep its form and show? | `tools/fast.sh walk\|life\|form\|look [seed]`, first of all | 10 to 15 s |
 | Does my change compile and keep its tests? | tests of the change only: `testDebugUnitTest --tests '*XTest'` | seconds to 1 min |
 | What does the being look like? Colours, shape, pose, motion | `pico/look.sh` | 3 s |
 | Before beside after | `look.sh keep old`, change, build, `look.sh ... --before old` | 6 s |
 | Sky, water, grass, fog, post effects, the app's own flow | `tools/shots.sh` inside one emulator turn | 8 min for 12 scenes |
 | Does everything still hold? | full suite and release build, in the cloud | the reviewer runs it |
+
+## fast lanes
+
+Lane first, Gradle once at the end. `tools/fast.sh form` compiles what needs no Android (only changed files after the
+first run, which takes about a minute) and checks 40 made-up beings from a new seed; give the seed to see them again.
+`walk` and `form` write a picture sheet (`pico/build/fast/`), a red bar marks a broken law. Some laws are over their
+limit on today's code: they are counted as open. Run `<lane> <seed> --keep` before your change and `<lane> <seed>`
+after it: red means a being got worse. `--break` puts a known fault in and must end in FAIL. `--full` compiles all
+again. `tools/fast.sh look answer.json out.png` is `look.sh` without the Gradle run. Two cores, low priority.
+Not covered: the stage and other classes that need Android or PICO, a second being with a skin pattern, eyes seen
+from the front (the gate has that), and the world around the being.
 
 ## look
 
