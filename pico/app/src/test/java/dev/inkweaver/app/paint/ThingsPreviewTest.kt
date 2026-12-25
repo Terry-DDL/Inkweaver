@@ -374,10 +374,10 @@ class ThingsPreviewTest {
             val vP = i % WorldKit.variants(WorldKind.PLATE_CORAL)
             val vS = i % WorldKit.variants(WorldKind.TUBE_SPONGE)
             val vK = i % WorldKit.variants(WorldKind.KELP)
-            val garden = placeAt(WorldKind.CORAL, vC, 1.15f, MoodPalette.SEA_NOON, x = -0.8f, z = 0.2f, seed = s) +
-                placeAt(WorldKind.SEA_FAN, vF, 1.15f, MoodPalette.SEA_NOON, x = 0.9f, z = -0.2f, seed = s + 11L) +
-                placeAt(WorldKind.PLATE_CORAL, vP, 1.05f, MoodPalette.SEA_NOON, x = 0.0f, z = 0.8f, seed = s + 23L) +
-                placeAt(WorldKind.TUBE_SPONGE, vS, 1.05f, MoodPalette.SEA_NOON, x = -1.6f, z = 0.8f, seed = s + 37L)
+            val garden = placeAt(WorldKind.CORAL, vC, 1.18f, MoodPalette.SEA_NOON, x = -0.35f, z = 0.05f, seed = s) +
+                placeAt(WorldKind.SEA_FAN, vF, 0.92f, MoodPalette.SEA_NOON, x = 0.42f, z = -0.35f, seed = s + 11L) +
+                placeAt(WorldKind.PLATE_CORAL, vP, 0.86f, MoodPalette.SEA_NOON, x = 0.18f, z = 0.52f, seed = s + 23L) +
+                placeAt(WorldKind.TUBE_SPONGE, vS, 0.82f, MoodPalette.SEA_NOON, x = -0.92f, z = 0.42f, seed = s + 37L)
             val gardenTris = garden.sumOf { it.triangles }
             assertTrue("Coral garden seed $s tris=$gardenTris > 8000", gardenTris <= 8000)
             garden + placeAt(WorldKind.KELP, vK, 1.0f, MoodPalette.SEA_NOON, x = 1.8f, z = -1.2f, seed = s + 53L)
