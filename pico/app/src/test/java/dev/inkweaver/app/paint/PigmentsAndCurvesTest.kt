@@ -112,12 +112,12 @@ class PigmentsAndCurvesTest {
         val pos = floatArrayOf(0f, 1.6f, 0f)
 
         // 1. Direct detail pigment: cinnabar in shade stays red, not brown.
-        val redShade = painter.paint(pos, nShade, Pigment.Flat(0xd03824), viewer).color
+        val redShade = painter.paint(pos, nShade, Pigment.Flat(0xd03824), viewer, brush = Brush(subject = true)).color
         val sr = redShade[0].pow(1f / 2.2f); val sg = redShade[1].pow(1f / 2.2f); val sb = redShade[2].pow(1f / 2.2f)
         assertTrue("cinnabar detail in shade stays red (sRGB=$sr,$sg,$sb)", sr > 0.50f && sr > sg * 2.5f && sr > sb * 2.8f)
 
         // 2. Dark indigo pigment in shade stays clear blue, never black mud.
-        val darkShade = painter.paint(pos, nShade, Pigment.Flat(0x1e2c48), viewer).color
+        val darkShade = painter.paint(pos, nShade, Pigment.Flat(0x1e2c48), viewer, brush = Brush(subject = true)).color
         val dr = darkShade[0].pow(1f / 2.2f); val dg = darkShade[1].pow(1f / 2.2f); val db = darkShade[2].pow(1f / 2.2f)
         assertTrue("dark indigo in shade stays clear blue (sRGB=$dr,$dg,$db)", db > 0.18f && db > dr * 1.35f)
 

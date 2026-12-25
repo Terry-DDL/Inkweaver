@@ -107,6 +107,8 @@ class Brush(
     val shade: Float = 1f,
     /** 1 for scenery, which takes the tone of the mood, 0 for the sculpture. */
     val scenery: Float = 0f,
+    /** True for painted AI subject solids/details that preserve chroma (cinnabar red, dark ink) in shade (IW-72). */
+    val subject: Boolean = false,
 )
 
 /**
@@ -202,7 +204,7 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
             } else {
                 val keepChroma: Float
                 val darkLift: Float
-                if (brush.scenery < 0.5f && !sea) {
+                if (brush.subject && !sea) {
                     val hi = max(b[0], max(b[1], b[2]))
                     val lo = min(b[0], min(b[1], b[2]))
                     val sat = if (hi > 1e-4f) (hi - lo) / hi else 0f

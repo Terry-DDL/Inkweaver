@@ -62,7 +62,11 @@ object Sculptor {
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
-        val joined = if (sharp || (!organic && parts.any { it is Box })) closeSmallGaps(parts) else parts
+        val joined = when {
+            sharp -> closeSmallGaps(parts, MAX_JOIN_GAP)
+            !organic && parts.any { it is Box } -> closeSmallGaps(parts, 0.08f)
+            else -> parts
+        }
         val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ, eyes) else null
         var step = startStep(joined, limits, ctx)
 
@@ -90,7 +94,7 @@ object Sculptor {
      * it meets its neighbour cleanly (IW-48). Grounded parts stay on the ground. Runs only for designs with tapered boxes
      * so older answers remain unchanged.
      */
-    internal fun closeSmallGaps(parts: List<Part>): List<Part> {
+    internal fun closeSmallGaps(parts: List<Part>, maxGap: Float = MAX_JOIN_GAP): List<Part> {
         val out = ArrayList<Part>(parts)
         class Bounds(val minX: Float, val minY: Float, val minZ: Float, val maxX: Float, val maxY: Float, val maxZ: Float) {
             val volume: Float get() = max(0f, maxX - minX) * max(0f, maxY - minY) * max(0f, maxZ - minZ)
@@ -126,7 +130,7 @@ object Sculptor {
             for (i in out.indices) {
                 val a = boxes[i] ?: continue
                 if (a.minY <= 0.15f) continue // Keep ground-resting parts anchored.
-                var bestGap = MAX_JOIN_GAP + 1e-4f
+                var bestGap = maxGap + 1e-4f
                 var moveX = 0f; var moveY = 0f; var moveZ = 0f
                 for (j in out.indices) {
                     if (i == j) continue
@@ -138,7 +142,7 @@ object Sculptor {
                     // Vertical seating: upper part drops onto lower overlapping support.
                     if (ox > 0.04f && oz > 0.04f) {
                         val gap = a.minY - b.maxY
-                        if (gap in MIN_JOIN_GAP..MAX_JOIN_GAP && gap < bestGap) {
+                        if (gap in MIN_JOIN_GAP..maxGap && gap < bestGap) {
                             bestGap = gap; moveX = 0f; moveY = -(gap + JOIN_OVERLAP); moveZ = 0f
                         }
                     }
@@ -146,23 +150,23 @@ object Sculptor {
                     if (a.volume < b.volume && oy > 0.04f && oz > 0.04f) {
                         val gapR = b.minX - a.maxX
                         val gapL = a.minX - b.maxX
-                        if (gapR in MIN_JOIN_GAP..MAX_JOIN_GAP && gapR < bestGap) {
+                        if (gapR in MIN_JOIN_GAP..maxGap && gapR < bestGap) {
                             bestGap = gapR; moveX = gapR + JOIN_OVERLAP; moveY = 0f; moveZ = 0f
-                        } else if (gapL in MIN_JOIN_GAP..MAX_JOIN_GAP && gapL < bestGap) {
+                        } else if (gapL in MIN_JOIN_GAP..maxGap && gapL < bestGap) {
                             bestGap = gapL; moveX = -(gapL + JOIN_OVERLAP); moveY = 0f; moveZ = 0f
                         }
                     }
                     if (a.volume < b.volume && ox > 0.04f && oy > 0.04f) {
                         val gapF = b.minZ - a.maxZ
                         val gapB = a.minZ - b.maxZ
-                        if (gapF in MIN_JOIN_GAP..MAX_JOIN_GAP && gapF < bestGap) {
+                        if (gapF in MIN_JOIN_GAP..maxGap && gapF < bestGap) {
                             bestGap = gapF; moveX = 0f; moveY = 0f; moveZ = gapF + JOIN_OVERLAP
-                        } else if (gapB in MIN_JOIN_GAP..MAX_JOIN_GAP && gapB < bestGap) {
+                        } else if (gapB in MIN_JOIN_GAP..maxGap && gapB < bestGap) {
                             bestGap = gapB; moveX = 0f; moveY = 0f; moveZ = -(gapB + JOIN_OVERLAP)
                         }
                     }
                 }
-                if (bestGap <= MAX_JOIN_GAP) {
+                if (bestGap <= maxGap) {
                     out[i] = out[i].moved(moveX, moveY, moveZ)
                     boxes[i] = boundsOf(out[i])
                 }

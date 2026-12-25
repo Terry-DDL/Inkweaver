@@ -262,14 +262,21 @@ object DetailBuilder {
                     return
                 }
             }
-            // 2. Extend near-miss ends cleanly into a surrounding closed loop (e.g. spokes -> rim),
-            //    into the sculpture body, or up to a webbed canopy (e.g. umbrella struts -> canopy).
+            // 2. For structural non-creature lines (spokes, struts, bars), anchor ends cleanly and keep even thickness;
+            //    creature 2-point whiskers/hairs keep their natural taper without shifting roots across bend seams.
             val dir = unit(P3(b.x - a.x, b.y - a.y, b.z - a.z))
-            a = anchorLineEnd(a, P3(-dir.x, -dir.y, -dir.z), d, sculpture, side, closedLoops, webbedFans)
-            b = anchorLineEnd(b, dir, d, sculpture, side, closedLoops, webbedFans)
+            if (!isCreature) {
+                a = anchorLineEnd(a, P3(-dir.x, -dir.y, -dir.z), d, sculpture, side, closedLoops, webbedFans)
+                b = anchorLineEnd(b, dir, d, sculpture, side, closedLoops, webbedFans)
+                val adj = floatArrayOf(a.x, a.y, a.z, b.x, b.y, b.z)
+                Curve.sample(adj, steps)?.let { path ->
+                    Curve.tube(out, path, q.tubeSides) { d.radius }
+                }
+                return
+            }
             val adj = floatArrayOf(a.x, a.y, a.z, b.x, b.y, b.z)
             Curve.sample(adj, steps)?.let { path ->
-                Curve.tube(out, path, q.tubeSides) { d.radius }
+                Curve.tube(out, path, q.tubeSides) { u -> d.radius * (1 - 0.72f * u) }
             }
             return
         }

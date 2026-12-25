@@ -148,23 +148,23 @@ class PaintedWorld private constructor(
                     if (s.design.parts.isNotEmpty()) Pigment.Each(SkinPainter.paintVertexColors(s.design, mesh, s.sculpture?.field))
                     else if (skinned.pattern == SkinPattern.NONE) Pigment.Flat(skinned.tint)
                     else Pigment.Each(WorldTextures.skinColors(skinned, mesh.positions, mesh.normals))
-                s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark), 1f)) }
+                s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark, subject = true), 1f)) }
                 for (d in s.details) {
                     val pigment = if (d.skinned) skinOf(d.mesh) else Pigment.Each(d.mesh.colors)
-                    own.add(Solid(d.mesh, PaintTexture.GRAIN, pigment, Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
+                    own.add(Solid(d.mesh, PaintTexture.GRAIN, pigment, Brush(shade = if (d.eyes) 0.25f else 1f, subject = true), 0.8f))
                 }
                 s to own
             }
-            built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f)) }
+            built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, subject = true), 1f)) }
             for (d in built.details) {
                 if (d.skinned) {
-                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f, detail = true))
+                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, subject = true), 1f, detail = true))
                 } else {
                     // Eyes have built-in dark eyelid rims and animate live (gaze & blink), so they skip static contour shells.
                     solids.add(
                         Solid(
                             d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors),
-                            Brush(shade = if (d.eyes) 0.25f else 1f),
+                            Brush(shade = if (d.eyes) 0.25f else 1f, subject = true),
                             line = if (d.eyes) 0f else 0.8f,
                             detail = true, eyes = d.eyes, eyeParts = d.eyeParts,
                         ),
