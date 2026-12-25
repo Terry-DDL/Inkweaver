@@ -18,9 +18,11 @@ import kotlin.math.sin
 internal object ContactShadows {
     /** Above the painted ground, which lies at -0.02. */
     private const val LIFT = 0.012f
-    private const val FARTHEST = 26f
+    private const val FARTHEST = 34f
     private const val SPREAD = 3
-    private const val FAINT = 0.12f
+    private const val FAINT = 0.10f
+    private const val CAST_STEPS = 7
+    private const val CAST_STEP_CELLS = 1.6f
 
     /** The world's contact shadows, split so a living subject's own shadow can follow it (IW-30C). */
     class Result(val items: PaintedBatch?, val subject: PaintedBatch?)
@@ -52,9 +54,9 @@ internal object ContactShadows {
     private class Stains(ground: Ground, palette: MoodPalette, private val land: Land) {
         val buffer = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, transparent = true)
         private val dark = when (ground) {
-            Ground.SNOW -> 0x5778a3
-            Ground.SAND -> 0x6b4d45
-            else -> 0x123b3b
+            Ground.SNOW -> 0x456b9c
+            Ground.SAND -> 0x564d59
+            else -> 0x0e3440
         }.let { c -> Painter.rgb(c).let { base -> Painter.rgb(palette.tone).let { tone -> FloatArray(3) { Painter.linear(base[it] * tone[it]) } } } }
 
         /** [at] holds x and z per vertex. */
@@ -65,15 +67,39 @@ internal object ContactShadows {
         }
     }
 
-    /** Darkest at the feet, thin under the belly. */
+    /** Darkest at the feet, with a long soft projected shadow cast away from [Painter.LIGHT]. */
     private fun body(out: Stains, foot: Footprint) {
         if (foot.cells.isEmpty()) return
-        val left = foot.cells.minOf { it.column } - SPREAD - 1; val near = foot.cells.minOf { it.row } - SPREAD - 1
-        val wide = foot.cells.maxOf { it.column } + SPREAD + 3 - left; val deep = foot.cells.maxOf { it.row } + SPREAD + 3 - near
+        val sx = Painter.SHADOW_DIR[0]
+        val sz = Painter.SHADOW_DIR[1]
+        val castPad = (CAST_STEPS * CAST_STEP_CELLS).toInt() + 2
+        val left = foot.cells.minOf { it.column } - SPREAD - castPad
+        val near = foot.cells.minOf { it.row } - SPREAD - castPad
+        val wide = foot.cells.maxOf { it.column } + SPREAD + castPad + 2 - left
+        val deep = foot.cells.maxOf { it.row } + SPREAD + castPad + 2 - near
         val soft = FloatArray(wide * deep)
-        for (c in foot.cells) for (i in -SPREAD..SPREAD) for (j in -SPREAD..SPREAD) {
-            // One cell away from the light, which comes from the left and the front.
-            soft[(c.row + j - 1 - near).coerceAtLeast(0) * wide + c.column + i + 1 - left] += exp(-(i * i + j * j) / 5f) * c.closeness
+        for (c in foot.cells) {
+            // Grounded contact pool right under the feet.
+            for (i in -SPREAD..SPREAD) for (j in -SPREAD..SPREAD) {
+                val col = c.column + i - left
+                val row = c.row + j - near
+                if (col in 0 until wide && row in 0 until deep) {
+                    soft[row * wide + col] += exp(-(i * i + j * j) / 5.5f) * c.closeness
+                }
+            }
+            // Long soft cast shadow sweeping away from the sun (toward the viewer's left).
+            for (step in 1..CAST_STEPS) {
+                val offC = (sx * step * CAST_STEP_CELLS).toInt()
+                val offR = (sz * step * CAST_STEP_CELLS).toInt()
+                val fall = 0.56f * exp(-step * 0.34f) * c.closeness
+                for (i in -1..1) for (j in -1..1) {
+                    val col = c.column + offC + i - left
+                    val row = c.row + offR + j - near
+                    if (col in 0 until wide && row in 0 until deep) {
+                        soft[row * wide + col] += exp(-(i * i + j * j) / 3.2f) * fall
+                    }
+                }
+            }
         }
         val slot = IntArray(soft.size) { -1 }
         val at = ArrayList<Float>(); val alpha = ArrayList<Float>(); val indices = ArrayList<Int>()
@@ -81,7 +107,7 @@ internal object ContactShadows {
             if (slot[v] < 0) {
                 slot[v] = alpha.size
                 at.add((v % wide + left + 0.5f) * Footprint.SIZE); at.add((v / wide + near + 0.5f) * Footprint.SIZE)
-                alpha.add(0.62f * (1 - exp(-max(soft[v] - FAINT, 0f) * 0.42f)))
+                alpha.add(0.64f * (1 - exp(-max(soft[v] - FAINT, 0f) * 0.44f)))
             }
             return slot[v]
         }
@@ -114,16 +140,32 @@ internal object ContactShadows {
     private fun spot(out: Stains, item: WorldItem) {
         val r = radius(item.kind) * item.scale
         if (r == 0f) return
-        val (x, z) = OldTree.foot(item).let { (x, z) -> x + r * 0.16f to z - r * 0.16f }
+        val sx = Painter.SHADOW_DIR[0]
+        val sz = Painter.SHADOW_DIR[1]
+        val tall = when (item.kind) {
+            WorldKind.OLD_TREE, WorldKind.PINE, WorldKind.WILLOW, WorldKind.PLUM, WorldKind.POPLAR,
+            WorldKind.BAMBOO, WorldKind.PAGODA, WorldKind.BEACON, WorldKind.SCHOLAR_ROCK -> 2.35f
+            WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.GROTTO, WorldKind.HUT, WorldKind.CAMEL -> 1.95f
+            else -> 1.55f
+        }
+        val acrossX = -sz
+        val acrossZ = sx
+        val (bx, bz) = OldTree.foot(item)
+        // Offset the pool slightly away from the sun so the base stays anchored and the tail sweeps forward-left.
+        val cx = bx + sx * r * (tall - 1f) * 0.45f
+        val cz = bz + sz * r * (tall - 1f) * 0.45f
         val at = FloatArray((1 + SIDES * RINGS.size) * 2)
-        val alpha = FloatArray(at.size / 2) { if (it == 0) 0.55f else FADE[(it - 1) / SIDES] }
+        val alpha = FloatArray(at.size / 2) { if (it == 0) 0.58f else FADE[(it - 1) / SIDES] }
         val indices = ArrayList<Int>()
-        at[0] = x; at[1] = z
+        at[0] = cx; at[1] = cz
         for (ring in RINGS.indices) for (s in 0 until SIDES) {
             val a = 2 * PI.toFloat() * s / SIDES
-            val q = r * RINGS[ring] * (1 + 0.1f * sin(a * 3 + item.yaw))
+            val wobble = 1f + 0.08f * sin(a * 3 + item.yaw)
+            val along = cos(a) * r * RINGS[ring] * tall * wobble
+            val wide = sin(a) * r * RINGS[ring] * 0.85f * wobble
             val v = 1 + ring * SIDES + s
-            at[v * 2] = x + cos(a) * q; at[v * 2 + 1] = z - sin(a) * q
+            at[v * 2] = cx + sx * along + acrossX * wide
+            at[v * 2 + 1] = cz + sz * along + acrossZ * wide
             val t = (s + 1) % SIDES
             if (ring == 0) indices.addAll(listOf(0, 1 + s, 1 + t))
             else (v - s).let { o -> val i = o - SIDES; indices.addAll(listOf(i + s, o + s, o + t, i + s, o + t, i + t)) }

@@ -115,12 +115,12 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
     private val tone = rgb(palette.tone)
     private val sea = palette.water != null
 
-    // Under water the light falls from the surface, cool and green, and nothing is gilded by the sun.
+    // Under water the light falls from the sunlit surface toward the far side; on land it matches SkyCelestial's sun.
     private val aim = if (sea) DOWN else LIGHT
     private val shadow = if (sea) floatArrayOf(0.38f, 0.52f, 0.62f) else SHADOW
     private val bright = if (sea) floatArrayOf(1.08f, 1.12f, 1.02f) else LIT
     private val warm = if (sea) floatArrayOf(0.01f, 0.035f, 0.03f) else WARM
-    private val crest = if (sea) floatArrayOf(0.80f, 0.92f, 0.70f) else GOLD
+    private val crest = if (sea) floatArrayOf(0.82f, 0.94f, 0.74f) else GOLD
     private val full = bright.max()
 
     /** How much of a thing is lost at a distance in metres. Water swallows it much sooner than air. */
@@ -160,11 +160,16 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
             val facing = nx * aim[0] + ny * aim[1] + nz * aim[2]
             val dx = viewer[0] - positions[o]; val dy = viewer[1] - positions[o + 1]; val dz = viewer[2] - positions[o + 2]
             val distance = sqrt(dx * dx + dy * dy + dz * dz)
+            val invDist = 1f / max(distance, 1e-6f)
+            val front = abs(nx * dx + ny * dy + nz * dz) * invDist
+            // Alignment of the view ray (viewer -> vertex) with the sun direction: bright warm air toward the sun, cool away.
+            val sunAlign = (-dx * aim[0] - dy * aim[1] - dz * aim[2]) * invDist
+            val sunGlow = step(0.10f, 0.96f, sunAlign)
             val mist = mist(distance)
             // Things fade into the water behind them, which is lighter above and darker below.
-            palette.water?.at(-dy / max(distance, 1e-6f), paper)
-            palette.inkWater?.at(-dy / max(distance, 1e-6f), inkPaper)
-            val depth = if (sea) mix(0.80f, 1.08f, step(-0.5f, 5f, positions[o + 1])) else 1f
+            palette.water?.at(-dy * invDist, paper)
+            palette.inkWater?.at(-dy * invDist, inkPaper)
+            val depth = if (sea) mix(0.78f, 1.08f, step(-0.5f, 5f, positions[o + 1])) else 1f
 
             // Pigment.
             if (pigment is Pigment.Each) for (k in 0..2) b[k] = pigment.colors[o + k]
@@ -173,35 +178,43 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
                 for (k in 0..2) b[k] = if (low != null) mix(low[k], high[k], t) else high[k]
             }
 
-            // Colour: a wash in soft steps from cool shadow to warm light.
-            val q = facing + (g - 0.5f) * 0.55f
-            var s = step(-0.45f, 0.75f, q)
+            // Colour: one clear key light from cool blue-green shade to warm sunlight, with gentle upward sky bounce.
+            val skyBounce = if (sea) 0f else max(ny, 0f) * 0.14f
+            val q = facing + skyBounce + (g - 0.5f) * if (sea) 0.55f else 0.42f
+            var s = if (sea) step(-0.45f, 0.75f, q) else step(-0.36f, 0.68f, q)
             s = mix(s, floor(s * 4 + 0.5f) / 4, 0.35f)
+            // Rim light on glancing edges turned toward the sun.
+            val edge = (1f - front).coerceIn(0f, 1f)
+            val rim = edge * edge * step(-0.10f, 0.72f, facing) * if (sea) 0.18f else 0.34f
             if (pigment === Pigment.Light) {
-                for (k in 0..2) c[k] = mix(shadow[k], bright[k], s) / full * min(depth, 1f)
+                for (k in 0..2) c[k] = min(mix(shadow[k], bright[k], s) / full + rim * RIM_TINT[k], 1f) * min(depth, 1f)
             } else {
                 for (k in 0..2) {
                     b[k] *= mix(1f, tone[k], brush.scenery * brush.shade)
                     val lit = b[k] * bright[k] + warm[k]
-                    c[k] = mix(mix(b[k] * shadow[k], lit, s), paper[k], 0.10f * s) * depth
+                    c[k] = mix(mix(b[k] * shadow[k], lit, s), paper[k], (if (sea) 0.10f else 0.08f) * s) * depth
+                    c[k] = mix(c[k], min(c[k] + RIM_TINT[k] * (0.28f + 0.72f * b[k]), 1f), rim)
                     c[k] = mix(b[k], c[k], brush.shade)
                 }
                 if (grade > 0f) {
                     val f = 0.55f / max(grade, 0.3f)
                     val stroke = step(0.60f, 0.80f, Noise.value((x * 9 + y * 5) * f, y * 3.2f * f, z * 9 * f))
-                    val gold = step(0.72f, 0.95f, q) * 0.12f
+                    val gold = step(0.64f, 0.94f, q) * 0.16f
                     for (k in 0..2) {
-                        c[k] = mix(c[k], b[k] * 0.42f, stroke * 0.42f * (1 - s * 0.55f))
+                        c[k] = mix(c[k], b[k] * 0.40f, stroke * 0.44f * (1 - s * 0.55f))
                         c[k] = mix(c[k], crest[k], gold)
                     }
                 }
-                for (k in 0..2) c[k] = mix(c[k], if (deep && !sea) paper[k] * BLUE_AIR[k] else paper[k], mist)
+                val airScale = if (deep && !sea) BLUE_AIR else COOL_AIR
+                for (k in 0..2) {
+                    val air = if (sea) paper[k] else mix(paper[k] * airScale[k], min(paper[k] * SUN_AIR[k], 1f), sunGlow)
+                    c[k] = mix(c[k], air, mist)
+                }
             }
             for (k in 0..2) color[i * 4 + k] = linear(c[k])
             color[i * 4 + 3] = 1f
 
             // Ink: tone only, darker where the surface turns from the light and from the viewer.
-            val front = abs(nx * dx + ny * dy + nz * dz) / max(distance, 1e-6f)
             val light = mix(facing * 0.5f + 0.5f, front, 0.34f)
             var tone = step(0.98f, 0.3f, light + (g - 0.5f) * 0.4f) * 0.74f
             tone = mix(tone, floor(tone * 5 + 0.5f) / 5, 0.35f) + (1 - front) * (1 - front) * (0.3f + 0.3f * g)
@@ -263,18 +276,34 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
     }
 
     companion object {
-        /** Toward the key light: high, from the left, a little in front. */
-        internal val LIGHT = floatArrayOf(-0.4151f, 0.7841f, 0.4612f)
-        private val DOWN = floatArrayOf(-0.2f, 0.95f, 0.24f)
+        /** One sun/moon direction per world, matching SkyCelestial.SUN_DIR (right, low, behind the subject). */
+        internal val LIGHT: FloatArray = run {
+            val x = 0.44f; val y = 0.31f; val z = -0.84f
+            val l = sqrt(x * x + y * y + z * z)
+            floatArrayOf(x / l, y / l, z / l)
+        }
+        /** Horizontal direction shadows fall away from [LIGHT] (toward the viewer's left). */
+        internal val SHADOW_DIR: FloatArray = run {
+            val l = sqrt(LIGHT[0] * LIGHT[0] + LIGHT[2] * LIGHT[2]).coerceAtLeast(1e-6f)
+            floatArrayOf(-LIGHT[0] / l, -LIGHT[2] / l)
+        }
+        private val DOWN: FloatArray = run {
+            val x = 0.28f; val y = 0.92f; val z = 0.22f
+            val l = sqrt(x * x + y * y + z * z)
+            floatArrayOf(x / l, y / l, z / l)
+        }
         /** The painted ground in ink is this much darker than the paper of the sky. */
         private const val PAPER = 0.97f
-        /** The colour far things turn to, as a share of the sky's paper. */
-        private val BLUE_AIR = floatArrayOf(0.86f, 0.94f, 1.02f)
+        /** The colour far things turn to away from the sun (blue-green shan shui air) and toward the sun (warm pale gold). */
+        private val BLUE_AIR = floatArrayOf(0.88f, 0.95f, 1.03f)
+        private val COOL_AIR = floatArrayOf(0.95f, 0.98f, 1.02f)
+        private val SUN_AIR = floatArrayOf(1.08f, 1.04f, 1.00f)
         internal val INK = floatArrayOf(0.085f, 0.075f, 0.07f)
-        private val SHADOW = floatArrayOf(0.46f, 0.50f, 0.60f)
-        private val LIT = floatArrayOf(1.12f, 1.08f, 0.98f)
-        private val WARM = floatArrayOf(0.05f, 0.035f, 0f)
-        private val GOLD = floatArrayOf(0.80f, 0.63f, 0.32f)
+        private val SHADOW = floatArrayOf(0.36f, 0.46f, 0.59f)
+        private val LIT = floatArrayOf(1.18f, 1.10f, 0.92f)
+        private val WARM = floatArrayOf(0.07f, 0.04f, -0.01f)
+        private val GOLD = floatArrayOf(0.88f, 0.69f, 0.36f)
+        private val RIM_TINT = floatArrayOf(0.96f, 0.80f, 0.48f)
 
         internal fun rgb(hex: Int) =
             floatArrayOf((hex shr 16 and 255) / 255f, (hex shr 8 and 255) / 255f, (hex and 255) / 255f)

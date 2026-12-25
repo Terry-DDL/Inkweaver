@@ -164,18 +164,17 @@ object WorldSkyGround {
     }
 
     /**
-     * The ground picture has no light of its own on a slope, so slopes that turn from the sun (left and front) or toward
-     * the person are a little darker. Level ground stays white.
+     * The ground picture has no light of its own on a slope, so slopes facing [Painter.LIGHT] brighten slightly and
+     * slopes turning away fall into shade. Level ground stays white.
      */
     private fun shade(land: Land, x: Float, z: Float): Float {
         if (land.flat) return 1f
         val dx = land.height(x + 0.5f, z) - land.height(x - 0.5f, z)
         val dz = land.height(x, z + 0.5f) - land.height(x, z - 0.5f)
-        val r = hypot(x, z).coerceAtLeast(1f)
-        val toward = -(dx * x + dz * z) / r
-        val away = 0.5f * dz - 0.7f * dx
-        val dark = (-away).coerceAtLeast(0f) * 0.55f + (-toward).coerceAtLeast(0f) * 0.5f
-        return 1f - dark.coerceAtMost(0.24f)
+        // Normal of heightfield is (-dx, 1, -dz); dot with Painter.LIGHT horizontal gives sun-facing slope.
+        val facing = -(dx * Painter.LIGHT[0] + dz * Painter.LIGHT[2])
+        val shade = 1f + (facing * 0.42f).coerceIn(-0.30f, 0.08f)
+        return shade.coerceIn(0.68f, 1.06f)
     }
 
     /** Dedicated thin ripple overlay disc centered around the sculpture (`radius = 12 m`). */

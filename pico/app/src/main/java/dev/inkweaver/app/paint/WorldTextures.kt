@@ -375,7 +375,7 @@ object WorldTextures {
     ): SkyBitmaps {
         val pxC = IntArray(w * h)
         val pxM = IntArray(w * h)
-        val sunDir = normalize(floatArrayOf(0.44f, 0.31f, -0.84f))
+        val sunDir = Painter.LIGHT
 
         val cPap = rgb(palette.paper)
         val cTop = rgb(palette.top)
@@ -431,14 +431,21 @@ object WorldTextures {
 
                 if (showLight) {
                     val dot = (dx * sunDir[0] + dy * sunDir[1] + dz * sunDir[2]).coerceIn(-1f, 1f)
-                    if (dot > 0.78f) {
+                    if (dot > 0.25f) {
                         val r = acos(dot)
-                        // Soft wide sky aura stays in the sky bitmap; the crisp round disc is its own mesh (SkyCelestial, IW-32D).
-                        val halo = exp(-r * 4.5f).toFloat() * if (moon) 0.75f else 0.30f
-                        cr += (cHalo[0] - cr) * halo; cg += (cHalo[1] - cg) * halo; cb += (cHalo[2] - cb) * halo
-                        mr += (mHalo[0] - mr) * (halo * 0.65f)
-                        mg += (mHalo[1] - mg) * (halo * 0.65f)
-                        mb += (mHalo[2] - mb) * (halo * 0.65f)
+                        // Wide warm golden sky scatter around the sun; cooler blue-green away from it (IW-64 Step 1).
+                        val halo = exp(-r * 2.6f).toFloat() * if (moon) 0.58f else 0.46f
+                        val horizonLift = (1f - smoothstep(0.0f, 0.75f, dy)) * 0.5f + 0.5f
+                        val h = halo * horizonLift
+                        cr += (cHalo[0] - cr) * h; cg += (cHalo[1] - cg) * h; cb += (cHalo[2] - cb) * h
+                        mr += (mHalo[0] - mr) * (h * 0.6f)
+                        mg += (mHalo[1] - mg) * (h * 0.6f)
+                        mb += (mHalo[2] - mb) * (h * 0.6f)
+                    } else if (!moon) {
+                        val cool = smoothstep(0.25f, -0.75f, dot) * 0.14f
+                        cr *= 1f - cool * 0.65f
+                        cg *= 1f - cool * 0.15f
+                        cb = (cb + cool * 0.08f).coerceAtMost(1f)
                     }
                 }
 

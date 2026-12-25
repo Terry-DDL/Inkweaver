@@ -15,11 +15,11 @@ import org.junit.Test
  * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
-    // Updated for IW-53/IW-54/IW-61 composed worlds; uncomposed `land` stays bit-for-bit identical.
+    // Updated for IW-64 Step 1 unified directional lighting, rim highlight, sunward air, and long cast shadows.
     private val before = mapOf(
-        "beast" to "b27ca7f9", "fish" to "bd4614ac", "bird" to "f2e015c5", "lighthouse" to "e9f903b9", "land" to "5b2b7848",
-        "drawing-beast" to "01d8c17f",
-        "body-beast" to "8342a3dd", "body-fish" to "cfc7c498", "body-bird" to "4b5d0984", "body-lighthouse" to "a9054f2d",
+        "beast" to "c3200e48", "fish" to "03801f81", "bird" to "a04f8929", "lighthouse" to "4968523f", "land" to "2c231da8",
+        "drawing-beast" to "52e78647",
+        "body-beast" to "bc0148fa", "body-fish" to "46f6ef29", "body-bird" to "c045201e", "body-lighthouse" to "1f36e287",
     )
 
     @Test

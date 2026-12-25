@@ -21,8 +21,8 @@ object SkyCelestial {
     const val DISC_ANGLE_RAD = 0.102f
     const val SEGMENTS = 96
 
-    /** Exact same normalized sun/moon direction used by [WorldTextures.buildSkyBitmaps]. */
-    val SUN_DIR: FloatArray = normalize(0.44f, 0.31f, -0.84f)
+    /** Exact same normalized sun/moon direction used by [Painter.LIGHT] and [WorldTextures.buildSkyBitmaps]. */
+    val SUN_DIR: FloatArray get() = Painter.LIGHT
     private val MOON = floatArrayOf(0.965f, 0.960f, 0.915f)
 
     /** Builds the crisp round celestial disc and faint radial glow facing the origin. Null when [light] is NONE. */
