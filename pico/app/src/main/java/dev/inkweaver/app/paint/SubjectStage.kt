@@ -184,11 +184,13 @@ internal class SubjectStage(
         place()
         if (rig.update(dt, life)) rigChanged = true
         acts.clock = timeSec
-        if (own != null && standing) {
-            val edge = prepared.reach + 2.2f + if (wasNear) 0.5f else 0f
-            val ox = lastHeadX - life.offsetX; val oz = lastHeadZ - life.offsetZ
-            wasNear = ox * ox + oz * oz < edge * edge
-            acts.near(wasNear)
+        if (standing) {
+            val localHead = own?.let { h ->
+                val c = cos(-life.yaw); val s = sin(-life.yaw)
+                val dx = h[0] - life.offsetX; val dz = h[2] - life.offsetZ
+                floatArrayOf(prepared.midX + dx * c + dz * s, h[1] - life.offsetY, prepared.midZ + dz * c - dx * s)
+            }
+            acts.updateSubjectProximity(dt, localHead, prepared.reach)
         }
         acts.advance(if (standing) dt else 0f, rigChanged)
         rigChanged = false

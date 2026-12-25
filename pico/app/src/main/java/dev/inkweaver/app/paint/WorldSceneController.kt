@@ -115,7 +115,8 @@ class WorldSceneController {
      * The sculpture sits at the origin of the mounted world's root, which is offset from [rootEntity] by [kitOriginOffset];
      * both the head and the touched place go through here, so they share one frame. Null when no world stands.
      */
-    fun stageToSubjectLocal(point: Vector3): Vector3? = standing?.root?.convertPositionFrom(point, null)
+    fun stageToSubjectLocal(point: Vector3): Vector3? =
+        if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 
     /**
      * Debug only: reports a touch on the standing world's first target of [kindName] (the enum name), at [x]/[y]/[z]
@@ -267,6 +268,8 @@ class WorldSceneController {
         standing = null
         drops.clear()
         activeSteadyTris = 0; activeDrawCalls = 0
+        walkOffset = Vector3.ZERO
+        walkYawDeg = 0f
         redraw()
     }
 
@@ -279,7 +282,12 @@ class WorldSceneController {
         val shouldShow = w > 0.005f
         if (shouldShow != worldVisible) {
             worldVisible = shouldShow
-            PaintedBatchRenderer.setTransform(rootEntity, scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f))
+            PaintedBatchRenderer.setTransform(
+                rootEntity,
+                pos = walkOffset,
+                eulerDeg = EulerAngles(0f, -walkYawDeg, 0f),
+                scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f),
+            )
         }
         if (!shouldShow) {
             standing?.letPetalsFall(false)
@@ -314,6 +322,35 @@ class WorldSceneController {
         standing?.accumulateDrawn(addIfVisible)
         if (lastHandover > 0f) next?.accumulateDrawn(addIfVisible)
         return tris to calls
+    }
+
+    /** Debug walk offset and view yaw applied to [rootEntity] so picture and head override move together (IW-47/IW-51). */
+    private var walkOffset = Vector3.ZERO
+    private var walkYawDeg = 0f
+
+    /** Sets the world-root translation that mimics the person walking in debug builds (unused in release). */
+    fun setWalkOffset(x: Float, y: Float, z: Float) = setWalkView(x, y, z, 0f)
+
+    /** Sets the world-root translation and yaw so the viewer stands at `(x, y, z)` looking along `yawDeg` (IW-51). */
+    fun setWalkView(x: Float, y: Float, z: Float, yawDeg: Float) {
+        walkYawDeg = yawDeg
+        val rad = (-yawDeg) * (PI.toFloat() / 180f)
+        val c = cos(rad); val s = sin(rad)
+        val rx = x * c + z * s
+        val rz = -x * s + z * c
+        walkOffset = Vector3(rx, y, rz)
+        PaintedBatchRenderer.setTransform(
+            rootEntity,
+            pos = walkOffset,
+            eulerDeg = EulerAngles(0f, -yawDeg, 0f),
+            scale = if (worldVisible) Vector3.ONE else Vector3(0.0001f),
+        )
+    }
+
+    /** Current subject position in this world's local metres (origin when still). */
+    fun subjectPlace(): Vec3 {
+        val p = standing?.creaturePlace()
+        return if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
     }
 
     /**
@@ -355,16 +392,16 @@ class WorldSceneController {
 
     fun setOrbitView(orbitDeg: Float, lookAway: Boolean) {
         if (lookAway) {
-            PaintedBatchRenderer.setTransform(rootEntity, Vector3.ZERO, EulerAngles(0f, 180f, 0f), Vector3.ONE)
+            PaintedBatchRenderer.setTransform(rootEntity, walkOffset, EulerAngles(0f, 180f, 0f), Vector3.ONE)
             return
         }
         if (orbitDeg == 0f) {
-            PaintedBatchRenderer.setTransform(rootEntity, Vector3.ZERO, EulerAngles(0f, 0f, 0f), Vector3.ONE)
+            PaintedBatchRenderer.setTransform(rootEntity, walkOffset, EulerAngles(0f, 0f, 0f), Vector3.ONE)
             return
         }
         val rad = orbitDeg * (PI.toFloat() / 180f)
         val qz = kitOriginOffset.z
-        PaintedBatchRenderer.setTransform(rootEntity, Vector3(-qz * sin(rad), 0f, qz * (1f - cos(rad))), EulerAngles(0f, orbitDeg, 0f), Vector3.ONE)
+        PaintedBatchRenderer.setTransform(rootEntity, Vector3(walkOffset.x - qz * sin(rad), walkOffset.y, walkOffset.z + qz * (1f - cos(rad))), EulerAngles(0f, orbitDeg, 0f), Vector3.ONE)
     }
 
     fun release() {

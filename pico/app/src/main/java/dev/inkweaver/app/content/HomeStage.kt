@@ -95,6 +95,8 @@ fun HomeStage(
         worldSound = worldSound,
         worldController = worldController,
         isAiReady = { timeline.phase == EnterWorldTimeline.Phase.STEADY && !frame.painting && frame.title != null },
+        rawHmdHead = { headInSubjectLocal(hmdTracking, worldController) },
+        hmdStatus = { "state=${hmdTracking.state} support=${hmdTracking.supportState}" },
         onEnter = onEnterDrawing,
         onReturn = { isEntered = false },
     )

@@ -515,14 +515,17 @@ internal class MountedWorld(
         }
         acts.clock = timeSec
         if (rig.update(dt, life, debugWalkPhase)) rigChanged = true
-        if (head != null && standing) {
-            val dx = head[0] - (life?.offsetX ?: 0f); val dz = head[2] - (life?.offsetZ ?: 0f)
-            // A little wider to leave than to enter, so that standing on the edge does not flicker.
-            val edge = maxOf(NEAR_EDGE, subjectRadius + 1.8f) + if (wasNear) 0.5f else 0f
-            wasNear = dx * dx + dz * dz < edge * edge
-            acts.near(wasNear)
+        if (standing) {
+            val localHead = head?.let { h ->
+                val ox = life?.offsetX ?: 0f; val oy = life?.offsetY ?: 0f; val oz = life?.offsetZ ?: 0f
+                val turn = -(life?.yaw ?: 0f)
+                val c = kotlin.math.cos(turn); val s = kotlin.math.sin(turn)
+                val dx = h[0] - ox; val dz = h[2] - oz
+                floatArrayOf(dx * c + dz * s, h[1] - oy, dz * c - dx * s)
+            }
+            acts.updateSubjectProximity(dt, localHead, subjectRadius)
         }
-        acts.advance(if (standing) dt else 0f, rigChanged)
+        acts.advance(if (standing) dt else 0f, rigChanged, if (standing) head else null)
         rigChanged = false
         animateOthers(timeSec, dt, head)
         for (other in others) {
