@@ -1,10 +1,13 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.BodyFront
+import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.Sculptor
 import dev.inkweaver.app.gate.GateBodies
 import dev.inkweaver.app.touch.BodySpec
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,7 +21,12 @@ class SkeletonTest {
         var knees = 0
         val off = ArrayList<String>()
         for ((name, design) in GateBodies.all(seed).filter { it.first.startsWith("made/") }) {
-            val sculpt = Sculptor.build(design.parts, 0xffffff) ?: continue
+            val angle = BodyFront.angle(design)
+            val sculpt = Sculptor.build(
+                design.parts, design.skin.tint, organic = true, frontX = cos(angle), frontZ = sin(angle),
+                eyes = design.details.filterIsInstance<Eye>(), details = design.details,
+                material = design.effectiveLife().effectiveMaterial(design), declaredLegs = design.declaredLegs,
+            ) ?: continue
             val rig = PartRig.create(design, groundY = 0f, frontAngle = BodyFront.angle(design)) ?: continue
             val skeleton = rig.skeleton ?: continue
             val skin = rig.bindSmooth(sculpt.mesh.positions, indices = sculpt.mesh.indices).basePos

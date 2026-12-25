@@ -1,5 +1,8 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.StandingLeg
+import dev.inkweaver.app.form.OrganicContext
+import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.Box
 import dev.inkweaver.app.form.Fan
@@ -1462,8 +1465,9 @@ internal class PartRig private constructor(
             val skeleton = if (!walks) null else {
                 val hanging = design.parts.filterIsInstance<Limb>()
                     .filter { resolveRole(it, anyExplicitLimbMove, groundY).let { r -> r != Role.BODY && r != Role.STEP } }
-                    .flatMap { limb -> (if (limb.mirror) listOf(1f, -1f) else listOf(1f)).map { canonNodes(limb, it, frame) } }
-                Skeleton.of(design, frame, legLimbs.take(MAX_LEGS).map { legJoints(it.first, it.second, frame) }, hanging) {
+                    .flatMap { limb -> (if (limb.mirror) listOf(1f, -1f) else listOf(1f)).map { canonNodes(limb.nodes, it, frame) } }
+                val context = sculptContext(design, frontAngle)
+                Skeleton.of(design, frame, legLimbs.take(MAX_LEGS).map { legJoints(it.first, it.second, frame, context) }, hanging) {
                     resolveRole(it, anyExplicitLimbMove, groundY) == Role.BODY
                 }
             }
@@ -1474,14 +1478,24 @@ internal class PartRig private constructor(
          * The joints of one standing leg from hip to toe, x, y, z, radius each, in the body's own space. The one place
          * where the bones learn where a leg bends: it must be where the sculpted skin bends.
          */
-        internal fun legJoints(limb: Limb, side: Float, frame: dev.inkweaver.app.form.BodyFrame) = canonNodes(limb, side, frame)
+        internal fun legJoints(limb: Limb, side: Float, frame: dev.inkweaver.app.form.BodyFrame, context: OrganicContext): LegJoints {
+            val leg = StandingLeg.of(limb, limb.nodes, context, 0f)
+            val chain = leg.chain ?: return LegJoints(canonNodes(limb.nodes, side, frame), leg.bend, false)
+            return LegJoints(canonNodes(chain, side, frame), leg.bend, true)
+        }
 
-        private fun canonNodes(limb: Limb, side: Float, frame: dev.inkweaver.app.form.BodyFrame) = FloatArray(limb.nodes.size) { i ->
+        /** What the sculptor reads from the whole design to shape a leg. */
+        internal fun sculptContext(design: FormDesign, frontAngle: Float) = OrganicContext.of(
+            design.parts, cos(frontAngle), sin(frontAngle), design.details.filterIsInstance<Eye>(),
+            details = design.details, material = design.effectiveLife().effectiveMaterial(design), declaredLegs = design.declaredLegs,
+        )
+
+        private fun canonNodes(nodes: FloatArray, side: Float, frame: dev.inkweaver.app.form.BodyFrame) = FloatArray(nodes.size) { i ->
             val n = i - i % 4
             when (i % 4) {
-                0 -> frame.toCanonX(limb.nodes[n], limb.nodes[n + 2] * side)
-                2 -> frame.toCanonZ(limb.nodes[n], limb.nodes[n + 2] * side)
-                else -> limb.nodes[i]
+                0 -> frame.toCanonX(nodes[n], nodes[n + 2] * side)
+                2 -> frame.toCanonZ(nodes[n], nodes[n + 2] * side)
+                else -> nodes[i]
             }
         }
 

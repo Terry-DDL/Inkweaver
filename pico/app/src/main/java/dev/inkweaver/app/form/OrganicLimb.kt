@@ -134,31 +134,12 @@ internal class OrganicLimb(
         val isStandingLeg = !isTrunk && ctx.isStandingLeg(p)
         val isMultiOrShellLeg = isStandingLeg && (ctx.effectiveLegCount >= 6 || (ctx.material == SubjectMaterial.SHELL && tipR < 0.11f))
 
-        // Forward direction along the body (kept in the mirror plane z=0 for mirrored limbs so L/R never splay).
-        val legFwdX: Float; val legFwdZ: Float
-        if (p.mirror) {
-            legFwdX = if (abs(ctx.bodyFwdX) > 0.15f) (if (ctx.bodyFwdX >= 0f) 1f else -1f) else (if (ctx.frontX >= 0f) 1f else -1f)
-            legFwdZ = 0f
-        } else {
-            val fl = sqrt(ctx.bodyFwdX * ctx.bodyFwdX + ctx.bodyFwdZ * ctx.bodyFwdZ).coerceAtLeast(1e-5f)
-            legFwdX = ctx.bodyFwdX / fl; legFwdZ = ctx.bodyFwdZ / fl
-        }
-
-        val hasExplicitFoot = isStandingLeg && ctx.hasExplicitToesNear(p, lastX0, lastY0, lastZ0, tipR)
-        val hasExplicitUpper = isStandingLeg && ctx.hasSeparateUpperLegAbove(p, firstX, firstY, firstZ, hipR)
-
-        val legH = (firstY - lastY0).coerceAtLeast(0.25f)
-        // Continuous slenderness factor purely from thickness-to-length ratio (0 = heavy pillar, 1 = slender/supple).
-        val thickRatio = (tipR * 0.65f + hipR * 0.35f) / legH
-        val slender = 1f - smoothStep(0.115f, 0.185f, thickRatio)
-        val firmMat = if (ctx.material == SubjectMaterial.STONE || ctx.material == SubjectMaterial.WOOD || ctx.material == SubjectMaterial.METAL) 0.55f else 1.0f
-        val anat = slender * firmMat
-
-        val hipAlong = (firstX - ctx.coreX) * ctx.bodyFwdX + ((if (p.mirror) 0f else firstZ) - ctx.coreZ) * ctx.bodyFwdZ
-        val isFrontLeg = isStandingLeg && !isMultiOrShellLeg && ctx.hasFrontAndHindRows && hipAlong >= ctx.legMidAlong
-        val isHindLeg = isStandingLeg && !isMultiOrShellLeg && ctx.hasFrontAndHindRows && hipAlong < ctx.legMidAlong
-        val isUprightLeg = isStandingLeg && !isMultiOrShellLeg && !ctx.hasFrontAndHindRows && ctx.isUpright
-        val isHorizBipedLeg = isStandingLeg && !isMultiOrShellLeg && !ctx.hasFrontAndHindRows && !ctx.isUpright
+        val leg = StandingLeg.of(p, raw0, ctx, minRadius)
+        val legFwdX = leg.fwdX; val legFwdZ = leg.fwdZ
+        val legH = leg.height; val slender = leg.slender
+        val hasExplicitFoot = leg.hasExplicitFoot
+        val isFrontLeg = !isTrunk && leg.kind == StandingLeg.Kind.FRONT
+        val isHindLeg = !isTrunk && leg.kind == StandingLeg.Kind.HIND
 
         // Build refined node chain: anatomical standing legs, clean multi/shell legs, or wave-subdivided trunks.
         var workingNodes = raw0
@@ -172,126 +153,36 @@ internal class OrganicLimb(
         var thX = 0f; var thY = 0f; var thZ = 0f; var thR = 0f
         var shapedStandingChain = false
 
-        if (isStandingLeg && !isMultiOrShellLeg && !hasExplicitUpper) {
-            // Detect and strip backwards or raw foot-hook terminal node so no backward stub ever remains.
-            var colEndX = lastX0; var colEndZ = lastZ0
-            if (rawCount >= 3) {
-                val pi = (rawCount - 2) * 4
-                val pY = raw0[pi + 1]
-                val sdx = lastX0 - raw0[pi]; val sdz = lastZ0 - raw0[pi + 2]
-                val sDy = pY - lastY0
-                val sFwd = sdx * legFwdX + sdz * legFwdZ
-                val sHoriz = sqrt(sdx * sdx + sdz * sdz)
-                val isHook = (sDy <= legH * 0.28f) && (sFwd < -0.01f || (!hasExplicitFoot && sHoriz > max(sDy * 0.45f, tipR * 0.35f)))
-                if (isHook) {
-                    colEndX = raw0[pi]
-                    colEndZ = raw0[pi + 2]
-                }
-            }
-            // If the whole leg column leans sharply backward, pull its ground column forward under the hip/shoulder.
-            val colDx = colEndX - firstX; val colDz = colEndZ - firstZ
-            val colFwd = colDx * legFwdX + colDz * legFwdZ
-            val maxBack = if (isFrontLeg) -legH * 0.06f else -legH * 0.16f
-            if (colFwd < maxBack) {
-                val shift = maxBack - colFwd
-                colEndX += legFwdX * shift
-                colEndZ += legFwdZ * shift
-            }
-            // For a front leg, keep the standing line straight under the shoulder (do not drift far backward or forward).
-            val colEndFwd = (colEndX - firstX) * legFwdX + (colEndZ - firstZ) * legFwdZ
-            if (isFrontLeg && abs(colEndFwd) > legH * 0.10f) {
-                val targetFwd = colEndFwd.coerceIn(-legH * 0.04f, legH * 0.08f)
-                val delta = targetFwd - colEndFwd
-                colEndX += legFwdX * delta
-                colEndZ += legFwdZ * delta
-            }
+        val chain = if (isTrunk) null else leg.chain
+        if (chain != null) {
+            if (isFrontLeg) {
+                // Shoulder blade mass growing smoothly out of the chest/ribcage.
+                builtGirdle = true
+                val sideShift = if (p.mirror) -firstZ * 0.22f else 0f
+                tgAx = firstX - legFwdX * hipR * 0.28f; tgAy = firstY + hipR * 0.54f; tgAz = firstZ + sideShift - legFwdZ * hipR * 0.28f
+                tgBx = firstX + legFwdX * hipR * 0.14f; tgBy = firstY - hipR * 0.14f; tgBz = firstZ + legFwdZ * hipR * 0.14f
+                tgAr = hipR * (0.98f + 0.08f * (1f - slender))
+                tgBr = hipR * (0.86f + 0.08f * (1f - slender))
+                tgLat = 0.74f + 0.10f * (1f - slender)
+                tgBlend = hipR * 0.42f
+            } else if (isHindLeg) {
+                // Generous muscular haunch growing out of the pelvis/flank down toward the stifle.
+                builtGirdle = true
+                val sideShift = if (p.mirror) -firstZ * 0.18f else 0f
+                tgAx = firstX - legFwdX * hipR * 0.22f; tgAy = firstY + hipR * 0.46f; tgAz = firstZ + sideShift - legFwdZ * hipR * 0.22f
+                tgBx = chain[4] - legFwdX * hipR * 0.08f; tgBy = chain[5] + legH * 0.06f; tgBz = chain[6] - legFwdZ * hipR * 0.08f
+                tgAr = hipR * (1.16f + 0.06f * (1f - slender))
+                tgBr = hipR * (0.84f + 0.08f * (1f - slender))
+                tgLat = 0.78f + 0.08f * (1f - slender)
+                tgBlend = hipR * 0.44f
 
-            fun colX(u: Float) = firstX + (colEndX - firstX) * u
-            fun colZ(u: Float) = firstZ + (colEndZ - firstZ) * u
-            val footEntryY = if (hasExplicitFoot) lastY0 else (lastY0 + tipR * 0.22f)
-
-            val chain = FloatArray(5 * 4)
-            fun setNode(idx: Int, x: Float, y: Float, z: Float, r: Float) {
-                val o = idx * 4
-                chain[o] = x; chain[o + 1] = y; chain[o + 2] = z; chain[o + 3] = max(r, minRadius)
-            }
-
-            when {
-                isFrontLeg -> {
-                    // Front leg: shoulder -> upper arm back to elbow -> straight vertical line under shoulder -> slim lower leg -> foot.
-                    val elbowBack = legH * (0.045f + 0.085f * anat)
-                    val foreR = max(tipR * 0.90f, hipR * (0.52f + 0.10f * (1f - slender)))
-                    val wristR = tipR * (0.72f + 0.14f * (1f - slender))
-                    setNode(0, firstX + legFwdX * hipR * 0.08f, firstY + hipR * 0.10f, firstZ + legFwdZ * hipR * 0.08f, hipR * 1.06f)
-                    setNode(1, colX(0.40f) - legFwdX * elbowBack, lastY0 + legH * 0.56f, colZ(0.40f) - legFwdZ * elbowBack, hipR * (0.64f + 0.10f * (1f - slender)))
-                    setNode(2, colX(0.62f) + legFwdX * legH * 0.01f, lastY0 + legH * 0.36f, colZ(0.62f) + legFwdZ * legH * 0.01f, foreR)
-                    setNode(3, colX(0.86f) + legFwdX * legH * 0.01f, lastY0 + legH * 0.15f, colZ(0.86f) + legFwdZ * legH * 0.01f, wristR)
-                    setNode(4, colEndX + legFwdX * legH * 0.015f, footEntryY, colEndZ + legFwdZ * legH * 0.015f, tipR * 0.80f)
-
-                    // Shoulder blade mass growing smoothly out of the chest/ribcage.
-                    builtGirdle = true
-                    val sideShift = if (p.mirror) -firstZ * 0.22f else 0f
-                    tgAx = firstX - legFwdX * hipR * 0.28f; tgAy = firstY + hipR * 0.54f; tgAz = firstZ + sideShift - legFwdZ * hipR * 0.28f
-                    tgBx = firstX + legFwdX * hipR * 0.14f; tgBy = firstY - hipR * 0.14f; tgBz = firstZ + legFwdZ * hipR * 0.14f
-                    tgAr = hipR * (0.98f + 0.08f * (1f - slender))
-                    tgBr = hipR * (0.86f + 0.08f * (1f - slender))
-                    tgLat = 0.74f + 0.10f * (1f - slender)
-                    tgBlend = hipR * 0.42f
-                }
-                isHindLeg -> {
-                    // Hind leg: haunch growing out of rear trunk -> stifle forward -> hock behind -> slim lower shin -> foot.
-                    val stifleFwd = legH * (0.040f + 0.105f * anat)
-                    val hockBack = legH * (0.040f + 0.120f * anat)
-                    val shinBack = legH * (0.008f + 0.038f * anat)
-                    val hockR0 = max(tipR * 0.88f, hipR * (0.48f + 0.10f * (1f - slender)))
-                    val shinR = tipR * (0.70f + 0.15f * (1f - slender))
-                    val stX = colX(0.35f) + legFwdX * stifleFwd; val stY = lastY0 + legH * 0.60f; val stZ = colZ(0.35f) + legFwdZ * stifleFwd
-                    val hkX = colX(0.68f) - legFwdX * hockBack; val hkY = lastY0 + legH * 0.31f; val hkZ = colZ(0.68f) - legFwdZ * hockBack
-                    setNode(0, firstX, firstY + hipR * 0.12f, firstZ, hipR * 1.12f)
-                    setNode(1, stX, stY, stZ, hipR * (0.72f + 0.08f * (1f - slender)))
-                    setNode(2, hkX, hkY, hkZ, hockR0)
-                    setNode(3, colX(0.87f) - legFwdX * shinBack, lastY0 + legH * 0.14f, colZ(0.87f) - legFwdZ * shinBack, shinR)
-                    setNode(4, colEndX, footEntryY, colEndZ, tipR * 0.80f)
-
-                    // Generous muscular haunch growing out of the pelvis/flank down toward the stifle.
-                    builtGirdle = true
-                    val sideShift = if (p.mirror) -firstZ * 0.18f else 0f
-                    tgAx = firstX - legFwdX * hipR * 0.22f; tgAy = firstY + hipR * 0.46f; tgAz = firstZ + sideShift - legFwdZ * hipR * 0.22f
-                    tgBx = stX - legFwdX * hipR * 0.08f; tgBy = stY + legH * 0.06f; tgBz = stZ - legFwdZ * hipR * 0.08f
-                    tgAr = hipR * (1.16f + 0.06f * (1f - slender))
-                    tgBr = hipR * (0.84f + 0.08f * (1f - slender))
-                    tgLat = 0.78f + 0.08f * (1f - slender)
-                    tgBlend = hipR * 0.44f
-
-                    // Subtle, warm rear hock point (calcaneus) on slender/medium hind legs so profile reads cleanly.
-                    if (anat >= 0.28f) {
-                        builtHock = true
-                        thX = hkX - legFwdX * hockR0 * 0.38f
-                        thY = hkY + hockR0 * 0.14f
-                        thZ = hkZ - legFwdZ * hockR0 * 0.38f
-                        thR = max(hockR0 * 0.54f, minRadius * 1.15f)
-                    }
-                }
-                isUprightLeg -> {
-                    // Upright standing leg: hip/thigh -> knee gently forward (never backwards!) -> calf -> slim ankle -> foot.
-                    val kneeFwd = legH * (0.025f + 0.035f * anat)
-                    val calfBack = legH * (0.020f * anat)
-                    val ankR0 = tipR * (0.76f + 0.10f * (1f - slender))
-                    setNode(0, firstX, firstY + hipR * 0.06f, firstZ, hipR * 1.04f)
-                    setNode(1, colX(0.48f) + legFwdX * kneeFwd, lastY0 + legH * 0.50f, colZ(0.48f) + legFwdZ * kneeFwd, hipR * 0.68f)
-                    setNode(2, colX(0.68f) - legFwdX * calfBack, lastY0 + legH * 0.32f, colZ(0.68f) - legFwdZ * calfBack, max(tipR * 0.94f, hipR * 0.62f))
-                    setNode(3, colX(0.88f), lastY0 + legH * 0.13f, colZ(0.88f), ankR0)
-                    setNode(4, colEndX, footEntryY, colEndZ, tipR * 0.84f)
-                }
-                else -> {
-                    // Horizontal 2-legged (e.g. bird-like): plush upper thigh -> intertarsal bend back -> slim lower tarsus.
-                    val thighFwd = legH * (0.055f * anat)
-                    val hockBack = legH * (0.075f * anat)
-                    setNode(0, firstX + legFwdX * legH * 0.02f, firstY + hipR * 0.16f, firstZ + legFwdZ * legH * 0.02f, hipR * 1.32f)
-                    setNode(1, colX(0.32f) + legFwdX * thighFwd, lastY0 + legH * 0.64f, colZ(0.32f) + legFwdZ * thighFwd, hipR * 0.96f)
-                    setNode(2, colX(0.54f) - legFwdX * hockBack, lastY0 + legH * 0.44f, colZ(0.54f) - legFwdZ * hockBack, max(tipR * 0.84f, minRadius * 1.05f))
-                    setNode(3, colX(0.84f) - legFwdX * legH * 0.02f * anat, lastY0 + legH * 0.16f, colZ(0.84f) - legFwdZ * legH * 0.02f * anat, max(tipR * 0.74f, minRadius))
-                    setNode(4, colEndX, lastY0, colEndZ, max(tipR * 0.88f, minRadius))
+                // Subtle, warm rear hock point (calcaneus) on slender/medium hind legs so profile reads cleanly.
+                if (leg.anat >= 0.28f) {
+                    builtHock = true
+                    thX = chain[8] - legFwdX * leg.hockR * 0.38f
+                    thY = chain[9] + leg.hockR * 0.14f
+                    thZ = chain[10] - legFwdZ * leg.hockR * 0.38f
+                    thR = max(leg.hockR * 0.54f, minRadius * 1.15f)
                 }
             }
             workingNodes = chain

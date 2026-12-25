@@ -14,6 +14,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+/** The joints of one leg in the body's own space, and which way it bends; see [dev.inkweaver.app.form.StandingLeg]. */
+internal class LegJoints(val nodes: FloatArray, val bend: Float, val shaped: Boolean)
+
 /**
  * The bones of a design that stands on legs and how its skin hangs on them (IW-106), read from its parts alone. Skin
  * follows one bone; only where two joined bones meet does it follow both.
@@ -198,9 +201,10 @@ internal class Skeleton private constructor(
          * [limbs] are the design's legs, [hanging] its other moving chains, both as joints x, y, z, radius in the
          * body's own space. Null when no leg has a length.
          */
-        fun of(design: FormDesign, frame: BodyFrame, limbs: List<FloatArray>, hanging: List<FloatArray>, isBody: (Limb) -> Boolean): Skeleton? {
-            val legs = limbs.filter { it.size >= 8 }
-            if (legs.isEmpty()) return null
+        fun of(design: FormDesign, frame: BodyFrame, limbs: List<LegJoints>, hanging: List<FloatArray>, isBody: (Limb) -> Boolean): Skeleton? {
+            val joints = limbs.filter { it.nodes.size >= 8 }
+            if (joints.isEmpty()) return null
+            val legs = joints.map { it.nodes }
             class Solid(val c: FloatArray, val r: FloatArray)
             val solids = ArrayList<Solid>()
             val spines = ArrayList<FloatArray>()
@@ -287,7 +291,8 @@ internal class Skeleton private constructor(
             val pieces = max(rows - 1, if (length > 1.6f * legLength) 3 else 2).coerceIn(2, 8)
             val trunk = FloatArray((pieces + 1) * 3) { i -> rear[i % 3] + (front[i % 3] - rear[i % 3]) * (i / 3) / pieces }
 
-            val specLegs = legs.map { l ->
+            val specLegs = joints.map { joint ->
+                val l = joint.nodes
                 val n = l.size / 4
                 val hip = floatArrayOf(l[0], l[1], l[2])
                 val ankle = floatArrayOf(l[(n - 1) * 4], l[(n - 1) * 4 + 1], l[(n - 1) * 4 + 2])
@@ -296,18 +301,20 @@ internal class Skeleton private constructor(
                 var knee = floatArrayOf((hip[0] + ankle[0]) * 0.5f, (hip[1] + ankle[1]) * 0.5f, (hip[2] + ankle[2]) * 0.5f)
                 var bend = 0f
                 val pole = floatArrayOf(0f, 0f, 0f)
-                // The knee is the drawn joint that stands out most.
+                // The knee is the joint that stands out most; of a sculpted leg, most to the side its trunk bends it.
+                var most = 0f
                 for (i in 1 until n - 1) {
                     val p = floatArrayOf(l[i * 4], l[i * 4 + 1], l[i * 4 + 2])
                     val t = (p[0] - hip[0]) * u[0] + (p[1] - hip[1]) * u[1] + (p[2] - hip[2]) * u[2]
                     val off = FloatArray(3) { p[it] - hip[it] - t * u[it] }
                     val far = sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2])
                     val middle = t > 0.2f * line && t < 0.8f * line
-                    if (middle && (far > bend || bend == 0f)) { bend = far; knee = p; off.copyInto(pole) }
+                    val rank = if (joint.shaped) off[0] * joint.bend else far
+                    if (middle && (rank > most || bend == 0f)) { most = rank; bend = far; knee = p; off.copyInto(pole) }
                 }
-                if (bend < 0.05f * line) {
-                    // Drawn straight: the elbow of a front leg bends back, every other knee forward.
-                    val ahead = if (!upright && hip[0] > (rearX + frontX) * 0.5f) -1f else 1f
+                if (bend < 0.05f * line || (joint.shaped && pole[0] * joint.bend <= 0f)) {
+                    // Straight: an upright trunk bends the knee forward, a level one bends the joint back.
+                    val ahead = if (joint.bend != 0f) joint.bend else if (upright) 1f else -1f
                     val flat = abs(u[1]) < 0.7f
                     pole[0] = if (flat) 0f else ahead; pole[1] = if (flat) 1f else 0f; pole[2] = 0f
                 }

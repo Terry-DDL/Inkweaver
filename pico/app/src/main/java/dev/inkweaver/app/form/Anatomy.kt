@@ -344,7 +344,9 @@ object Anatomy {
         }
         if (legs.isEmpty()) return parts to details
         val count = legs.sumOf { (if (parts[it].mirror) 2 else 1).toInt() }
-        val wings = parts.any { it is Limb && it.move == PartMove.FLAP } || details.any { it is Fan && it.move == PartMove.FLAP }
+        // The trunk's carriage is read the same way as for the sculpted leg.
+        val context = OrganicContext.of(parts, front, 0f, details.filterIsInstance<Eye>(), details = details)
+        val upright = StandingLeg.uprightTrunk(context)
 
         class Bend(val leg: Int, val node: Int, val off: Float, val strong: Boolean)
         val bends = ArrayList<Bend>()
@@ -363,7 +365,9 @@ object Anatomy {
 
             // The knees: only where the number of legs tells how a standing animal bends them.
             val ankle = if (toe) n.size - 2 else n.size - 1
-            if ((count == 2 || count == 4) && ankle >= 2) {
+            // Two limbs of a level body that do not carry it, as the sculptor sees it, have no knee to turn.
+            val carries = count != 2 || upright || context.isStandingLeg(parts[i] as Limb)
+            if ((count == 2 || count == 4) && ankle >= 2 && carries) {
                 val top = n[0]; val low = n[ankle]
                 val height = (top[1] - low[1]).coerceAtLeast(0.05f)
                 val hind = count == 4 && (top[0] - head.bodyX) * front < 0f
@@ -372,7 +376,7 @@ object Anatomy {
                     val off = n[k][0] - (top[0] + (low[0] - top[0]) * t)
                     if (abs(off) < 0.06f * length) continue
                     val want = when {
-                        count == 2 -> if (wings) -1f else 1f
+                        count == 2 -> if (upright || (ankle >= 3 && k == 1)) 1f else -1f
                         !hind -> -1f
                         ankle >= 3 -> if (k == 1) 1f else -1f
                         else -> if (t < 0.5f) 1f else -1f
