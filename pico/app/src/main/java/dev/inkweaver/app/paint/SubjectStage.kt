@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.Ground
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.math.EulerAngles
@@ -36,7 +38,7 @@ class PreparedSubject(
 }
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
-internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 0f, pivotZ: Float = 0f) {
+internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
     /** The posed places of each skinned batch. */
     val pose: Map<Int, FloatArray> =
         prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
@@ -247,8 +249,42 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             for (bind in all) if (!life.long || bind.skin == null) stance.apply(bind.outPos)
             for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
         }
+        if (life != null) standOnGround(dt, life)
         posed = true
         return true
+    }
+
+    /** So much higher than its own numbers say the body is to be placed, so that no part of it goes into the ground. */
+    var groundLift = 0f; private set
+
+    /**
+     * A body is posed, pressed flat and tipped about a point on the ground, so its far end can go under. Whatever
+     * the pose, the lowest point of it is brought up to the ground; what dives on purpose still dives by as much.
+     */
+    private fun standOnGround(dt: Float, life: CreatureLife) {
+        // Water is there to dip into, and a rolling body is already placed about its axle.
+        val dry = life.ground != Ground.WATER && life.setting != Setting.WATER
+        var want = 0f
+        if (dry && life.stands && life.rollSpinDeg == 0f) {
+            val squash = life.squashY.coerceIn(0.6f, 1.45f)
+            val wide = life.scaleMul / kotlin.math.sqrt(squash)
+            val tall = life.scaleMul * squash
+            val pitch = life.pitchDeg * RADIANS
+            val roll = life.rollDeg * RADIANS
+            val sp = sin(pitch); val cp = cos(pitch); val sr = sin(roll); val cr = cos(roll)
+            var low = 0f
+            for (bind in prepared!!.bindingsByBatchIndex.values) {
+                val p = bind.outPos
+                // Every third point is near enough, and this runs every frame.
+                for (i in p.indices step 9) {
+                    val y = ((p[i] - pivotX) * wide * sr + p[i + 1] * tall * cr) * cp - (p[i + 2] - pivotZ) * wide * sp
+                    if (y < low) low = y
+                }
+            }
+            want = maxOf(0f, -(low + maxOf(0f, life.offsetY)))
+        }
+        // Eased, so that it is never a jerk of its own.
+        groundLift += (want - groundLift).coerceIn(-LIFT_FALL * dt.coerceIn(0f, 0.05f), LIFT_RISE * dt.coerceIn(0f, 0.05f))
     }
 
     /**
@@ -272,6 +308,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
     /** Back to the drawn pose and forgets where it has been. True when [pose] changed. */
     fun rest(): Boolean {
         flapWeight = 0f
+        groundLift = 0f
         lagYaw = Float.NaN; turnSpeed = 0f; liftSpeed = 0f; swingSide = 0f; swingUp = 0f
         smoothBodyLiftY = 0f
         hasRigPhase = false
@@ -418,7 +455,7 @@ internal class SubjectStage(
         val yaw = life.yaw * DEGREES
         PaintedBatchRenderer.setTransform(
             outer,
-            pos = Vector3(x, life.offsetY, z),
+            pos = Vector3(x, life.offsetY + rig.groundLift, z),
             eulerDeg = EulerAngles(life.pitchDeg, yaw, life.rollDeg + life.rollSpinDeg),
             scale = Vector3(wide, life.scaleMul * squash, wide),
         )
@@ -436,6 +473,9 @@ private const val EASE_SEC = 0.30f
 private const val FLAP_EASE_SEC = 0.30f
 private const val MAX_CYCLES_PER_SEC = 1.0f
 private const val BRAKE_PER_SEC = 0.6f
+private const val LIFT_RISE = 2f
+private const val LIFT_FALL = 0.6f
+private const val RADIANS = kotlin.math.PI.toFloat() / 180f
 private const val SWING = 11f
 private const val SWING_DAMP = 0.35f
 private const val MOST_SWING = 0.25f

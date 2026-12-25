@@ -517,7 +517,7 @@ internal class MountedWorld(
         val bz = if (isRawDrawing) drawingBreathZ else 1f
         val sc = if (sm == 1f && sq == 1f && bz == 1f) scale else Vector3(scale.x * xz, scale.y * sm * sq, scale.z * xz * bz)
         // Compensate pivot offset when rolling so the body spins around its axle height (0, rollAxleY, 0) instead of y=0.
-        var px = ox; var py = lift + oy; var pz = oz - behind
+        var px = ox; var py = lift + oy + (if (creatureMoves) rig.groundLift else 0f); var pz = oz - behind
         if (kotlin.math.abs(rollSpin) > 0.01f) {
             val ar = rollSpin * PI.toFloat() / 180f
             val ay = yawDeg * PI.toFloat() / 180f

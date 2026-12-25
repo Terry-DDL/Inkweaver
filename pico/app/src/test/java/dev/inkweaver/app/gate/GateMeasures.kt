@@ -267,7 +267,7 @@ internal object GateMeasures {
                 val rx = px * cos(roll) - py * sin(roll); val ry = px * sin(roll) + py * cos(roll)
                 val qy = ry * cos(pitch) - pz * sin(pitch); val qz = ry * sin(pitch) + pz * cos(pitch)
                 now[n * 3] = shiftX + midX + life.offsetX + rx * cy + qz * sy
-                now[n * 3 + 1] = shiftY + life.offsetY + qy
+                now[n * 3 + 1] = shiftY + life.offsetY + drive.groundLift + qy
                 now[n * 3 + 2] = shiftZ + midZ + life.offsetZ + qz * cy - rx * sy
                 if (!(now[n * 3] + now[n * 3 + 1] + now[n * 3 + 2]).isFinite()) nan++
                 low = min(low, now[n * 3 + 1])
