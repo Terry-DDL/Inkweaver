@@ -100,6 +100,7 @@ object FormEngine {
                     frontX = fx, frontZ = fz,
                     isCreature = d.kind == DesignKind.CREATURE,
                     lifeTemper = lifeTemper,
+                    person = Face.person(d),
                 ),
             )
         }

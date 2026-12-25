@@ -186,7 +186,7 @@ class AnatomyTest {
     @Test
     fun oddBeingsAreSafe() {
         for (b in beings()) {
-            val before = read(b.text, false); val after = read(b.text)
+            val before = read(b.text, false); val after = Anatomy.standAll(before)
             if (b.facing || b.heads == 0) assertSame(b.name, before, Anatomy.stand(before))
             assertEquals(b.name, before.parts.size, after.parts.size)
             assertEquals(b.name, before.details.size, after.details.size)
@@ -239,7 +239,7 @@ class AnatomyTest {
     @Test
     fun nothingIsLostAndTheEarsArePairs() {
         for ((name, text) in stored() + madeUp()) {
-            val before = read(text, false); val after = read(text)
+            val before = read(text, false); val after = Anatomy.standAll(before)
             assertEquals(name, before.parts.size, after.parts.size)
             assertEquals(name, before.details.size, after.details.size)
         }

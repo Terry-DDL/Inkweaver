@@ -270,7 +270,8 @@ object LocalDesign {
         val d = result.design
         val withLines = FormDesign(
             d.name, d.story, d.kind, d.viewDistance, d.skin,
-            d.parts, d.details, d.world, d.nature, d.life, d.declaredLegs, d.others, d.atX, d.atZ,
+            // A stand-in carries the person's own lines on its skin, so no mouth is added as a tube (IW-107).
+            d.parts, d.details.filterNot { it is Line }, d.world, d.nature, d.life, d.declaredLegs, d.others, d.atX, d.atZ,
             drawnLines = drawnLines,
         )
         return Made(withLines, measure)
