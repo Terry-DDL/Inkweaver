@@ -73,6 +73,9 @@ enum class MoodPalette(
     /** The painted desert. */
     internal val sand get() = name.startsWith("DESERT")
 
+    /** The mood this palette was made [of]. */
+    internal val mood: Mood get() = Mood.entries[ordinal % Mood.entries.size]
+
     constructor(water: WaterColors, ink: WaterColors, tone: Int = 0xffffff) :
         this(water.level, water.above, water.above, ink.level, tone, water, ink)
 
@@ -216,7 +219,6 @@ class Painter(
     private val bright = if (sea) floatArrayOf(1.08f, 1.12f, 1.02f) else LIT
     private val warm = if (sea) floatArrayOf(0.01f, 0.035f, 0.03f) else WARM
     private val crest = if (sea) floatArrayOf(0.82f, 0.94f, 0.74f) else GOLD
-    private val full = bright.max()
 
     /** How much of a thing is lost at a distance in metres. Water swallows it much sooner than air. */
     private fun mist(distance: Float) = when {
@@ -291,8 +293,7 @@ class Painter(
                     (1f - step(0.45f, 1.08f, df)) * step(-0.25f, 0.30f, fwd)
                 } else 0f
                 val sh = if (sea) WorldLight.SEA_SKIN_SHADOW else WorldLight.SKIN_SHADOW
-                val lt = if (sea) WorldLight.SKIN_LIT else WorldLight.SKIN_LIT
-                val litRamp = if (sea) WorldLight.SEA_SKIN_LIT else lt
+                val litRamp = if (sea) WorldLight.SEA_SKIN_LIT else WorldLight.SKIN_LIT
                 // Face always stays the clearest place even when back-lit or at night.
                 val sEff = max(s, faceW * if (night) 0.80f else 0.70f)
                 // Soft reflected bounce from ground (meadow green, gold sand, blue water) on undersides, kept off the face.

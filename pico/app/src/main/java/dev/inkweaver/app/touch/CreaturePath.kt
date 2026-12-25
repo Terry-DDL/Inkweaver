@@ -1,12 +1,28 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.paint.MoverAnimator
+import dev.inkweaver.app.paint.MoverRef
 import kotlin.math.hypot
 
 /** A round thing the creature must keep clear of: an item's footprint, in the world's local metres. */
-class Obstacle(val x: Float, val z: Float, val radius: Float, /** What stands there; null for another subject. */ val kind: WorldKind? = null) {
+class Obstacle(
+    val x: Float, val z: Float, val radius: Float,
+    /** What stands there; null for another subject. */
+    val kind: WorldKind? = null,
+    /** How the world moves it; null for what stays where it is. */
+    private val mover: MoverRef? = null,
+    /** The origin [x] and [z] are seen from, in the world. */
+    private val originX: Float = 0f, private val originZ: Float = 0f,
+) {
     /** The same thing seen from another origin. */
-    fun from(dx: Float, dz: Float) = Obstacle(x - dx, z - dz, radius, kind)
+    fun from(dx: Float, dz: Float) = Obstacle(x - dx, z - dz, radius, kind, mover, originX + dx, originZ + dz)
+    /** Where it is at the world's [timeSec], as x and z. */
+    fun at(timeSec: Float): Pair<Float, Float> {
+        val m = mover ?: return x to z
+        val p = MoverAnimator.computePose(kind!!, m.base, m.index, timeSec, m.turn)
+        return p.x - originX to p.z - originZ
+    }
     /** Whether it stands in the way of who walks. */
     val solid: Boolean get() = kind?.airborne != true
 }

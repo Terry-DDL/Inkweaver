@@ -8,6 +8,9 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
+/** What [MoverAnimator.computePose] needs to place one moving copy. */
+class MoverRef(val base: InstancePose, val index: Int, val turn: Float = 0f)
+
 /** Pure-Kotlin motion calculator for animated `PaintedMover` copies (JVM-testable). */
 object MoverAnimator {
     fun computePose(

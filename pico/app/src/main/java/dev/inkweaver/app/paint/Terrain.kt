@@ -14,7 +14,6 @@ import kotlin.math.sqrt
 /** Rocks, mountains and clouds. */
 internal object Terrain {
     private val ROCK = Pigment.Gradient(0xcfa56a, 0x3a8a86, 0.62f)
-    private val MOUNTAIN = Pigment.Gradient(0x6fab7e, 0x1c6a98, 0.64f)
     private const val STROKE = 0x173f4c
 
     /** A boulder cut by a few planes, so that it has faces and ledges instead of being a ball. */

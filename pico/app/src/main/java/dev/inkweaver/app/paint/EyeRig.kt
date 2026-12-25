@@ -60,8 +60,6 @@ internal class EyeRig private constructor(
     /** Current gaze pitch of eye [i] in radians, exposed for JVM testing. */
     fun gazePitch(i: Int): Float = curPitch[i]
 
-    val eyeCount: Int get() = eyes.size
-
     fun reset(bindings: Map<Int, PartRig.SkinBinding>) {
         blinkClock = 0f
         curBlink = 0f

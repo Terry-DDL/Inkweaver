@@ -521,8 +521,6 @@ internal class LifeFxLayer(
         const val RING_SEGMENTS = 64
 
         // Linear-space Chinese painted pigments.
-        val WARM_GLOW_LINEAR = floatArrayOf(1.00f, 0.80f, 0.34f)
-        val WARM_HALO_LINEAR = floatArrayOf(1.00f, 0.84f, 0.42f)
         val PETAL_PALE_LINEAR = floatArrayOf(0.95f, 0.78f, 0.82f)
         val PETAL_PINK_LINEAR = floatArrayOf(0.90f, 0.48f, 0.60f)
         val PETAL_DEEP_LINEAR = floatArrayOf(0.76f, 0.28f, 0.42f)
