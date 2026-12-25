@@ -24,18 +24,18 @@ import org.junit.Test
 class UnchangedMeadowsTest {
     // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Updated for IW-81 (declaration-order cuts, resting expressive eyelids & gaze, directional surface coats).
+    // Updated for IW-87 (seed-driven composition, sunlit ridges, round lotus pads, feathered flower drifts, curved sand ripples, ground-tinted shadow).
     private val before = mapOf(
-        "beast grass" to "91cb7cdb", "beast snow" to "bb5adf07", "beast water" to "985581d5", "beast air" to "2a2f3b6c",
-        "land grass" to "570a4b79", "land snow" to "01ed6f50", "land water" to "3f15bf6c", "land air" to "d276e772",
-        "drawing LAND" to "e255cccd", "drawing WATER" to "55bc2199", "drawing AIR" to "47e492e1",
+        "beast grass" to "75deadcf", "beast snow" to "cae01897", "beast water" to "a06f39e2", "beast air" to "dcd9e2ab",
+        "land grass" to "763c1d13", "land snow" to "5d5fb579", "land water" to "24c92c73", "land air" to "f1e533ec",
+        "drawing LAND" to "080108b1", "drawing WATER" to "2ea4e93c", "drawing AIR" to "ba5a3f16",
     )
 
-    /** Updated for IW-81 (declaration-order cuts, resting expressive eyelids & gaze, directional surface coats). */
+    /** Updated for IW-87. */
     private val besideTheDesert = mapOf(
-        "carp" to "f534ab0c", "carp near" to "adfd695d", "grass dunes" to "1ffa40c0", "grass dunes near" to "14675f37",
-        "snow dunes" to "6773370f", "snow dunes near" to "d2536ac9", "water dunes" to "c0c8f0d8", "water dunes near" to "487f4571",
-        "whale" to "3a00da98", "wreck" to "f100701c",
+        "carp" to "bac6484f", "carp near" to "14d9d433", "grass dunes" to "88c8d653", "grass dunes near" to "cd3f0cb3",
+        "snow dunes" to "4e7f7f38", "snow dunes near" to "51248d55", "water dunes" to "0fe3773d", "water dunes near" to "487f4571",
+        "whale" to "8ebc7dc3", "wreck" to "5c3a5b6d",
     )
 
     @Test

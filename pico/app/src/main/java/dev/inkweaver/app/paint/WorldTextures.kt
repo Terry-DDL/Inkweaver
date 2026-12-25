@@ -500,11 +500,34 @@ object WorldTextures {
                 val washBreak = (warp - 0.5f) * 0.14f
                 val wc = (gC + washBreak * gC).coerceIn(0f, 1f)
                 cr += (cTop[0] - cr) * wc; cg += (cTop[1] - cg) * wc; cb += (cTop[2] - cb) * wc
-                // Clean warm ivory cloud wash — or deep brooding slate cloud banks during storms (IW-78 3c).
+                // Two depths of brush-stroke clouds with sunlit warm rims facing sunDir (IW-87).
+                val highWarp = fb2(dx * 2.8f - dz * 1.9f + 2.4f, dy * 7.2f + 1.1f, 2, 41)
+                val highBand = exp(-((dy - 0.44f) * 5.2f) * ((dy - 0.44f) * 5.2f)).toFloat()
+                val highCloud = smoothstep(0.50f, 0.78f, highWarp) * highBand * (if (isStorm) 0.48f else 0.34f)
                 val bankR = if (isStorm) 0.22f else cIvory[0]
                 val bankG = if (isStorm) 0.26f else cIvory[1]
                 val bankB = if (isStorm) 0.31f else cIvory[2]
-                cr += (bankR - cr) * cmC; cg += (bankG - cg) * cmC; cb += (bankB - cb) * cmC
+                val rimGlow = smoothstep(-0.05f, 0.65f, sunDot) * (if (isStorm) 0.14f else if (isNight) 0.24f else 0.36f)
+                val rimR = if (isNight) 0.88f else cGold[0]
+                val rimG = if (isNight) 0.92f else cGold[1]
+                val rimB = if (isNight) 0.98f else cGold[2]
+                val litBankR = bankR + (rimR - bankR) * rimGlow
+                val litBankG = bankG + (rimG - bankG) * rimGlow
+                val litBankB = bankB + (rimB - bankB) * rimGlow
+                cr += (litBankR - cr) * cmC; cg += (litBankG - cg) * cmC; cb += (litBankB - cb) * cmC
+                cr += (litBankR - cr) * highCloud; cg += (litBankG - cg) * highCloud; cb += (litBankB - cb) * highCloud
+
+                // Delicate twinkling stars across the upper night sky away from the moon halo (IW-87).
+                if (isNight && dy > 0.10f) {
+                    val starGrid = hash2(x / 3, y / 3, 97)
+                    val localX = (x % 3) - 1; val localY = (y % 3) - 1
+                    if (starGrid > 0.9965f && localX == 0 && localY == 0 && sunDot < 0.96f) {
+                        val twinkle = (0.55f + 0.45f * hash2(x, y, 131)) * smoothstep(0.10f, 0.30f, dy)
+                        cr += (0.94f - cr) * twinkle
+                        cg += (0.96f - cg) * twinkle
+                        cb += (1.00f - cb) * twinkle
+                    }
+                }
 
                 var mr = (mPap[0] * 1.03f).coerceAtMost(1f)
                 var mg = (mPap[1] * 1.03f).coerceAtMost(1f)
@@ -621,7 +644,7 @@ object WorldTextures {
                         // Broken horizontal sun-reflection shimmer strokes stretching toward Painter.LIGHT (IW-69 Point 5).
                         val invR = 1f / maxOf(r, 1f)
                         val sunAlign = (dx * Painter.LIGHT[0] + dz * Painter.LIGHT[2]) * invR
-                        val sunCol = rgb(palette.sun)
+                        val sunCol = if (palette == MoodPalette.NIGHT || palette == MoodPalette.SEA_NIGHT) MOON else rgb(palette.sun)
                         val glintBand = smoothstep(0.76f, 0.99f, sunAlign) * smoothstep(3.5f, 11f, r) * (1f - smoothstep(45f, 88f, r))
                         val glintStroke = smoothstep(0.54f, 0.76f, fb2(dx * 0.42f + 1.7f, dz * 4.6f - 0.9f, 2, 71))
                         val glint = glintBand * glintStroke * 0.58f

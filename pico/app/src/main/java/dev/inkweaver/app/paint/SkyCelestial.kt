@@ -83,10 +83,10 @@ object SkyCelestial {
         val up = cross(dir, right)
 
         val baseDiscR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
-        val discR = if (moon) baseDiscR * 0.82f else baseDiscR
-        val glowR = discR * if (moon) 1.55f else 3.4f
-        val coreAlpha = if (inkOnly) 0.86f else if (moon) 0.96f else 0.96f
-        val glowAlpha = if (moon) 0.08f else 0.30f
+        val discR = if (moon) baseDiscR * 0.82f else baseDiscR * 0.88f
+        val glowR = discR * if (moon) 1.55f else 1.95f
+        val coreAlpha = if (inkOnly) 0.86f else if (moon) 0.96f else 0.98f
+        val glowAlpha = if (moon) 0.08f else 0.16f
 
         val positions = ArrayList<Vector3>(1 + segments * 4)
         val colors = ArrayList<Color4>(1 + segments * 4)
@@ -111,13 +111,13 @@ object SkyCelestial {
             val a = i.toFloat() / segments * (2f * PI.toFloat())
             val ca = cos(a); val sa = sin(a)
             val j = brushJitter(a)
-            val r0 = discR * (if (moon) 0.84f else 0.68f) * j
-            val r1 = discR * (if (moon) 1.00f else 0.98f) * j
-            val r2 = discR * (if (moon) 1.14f else 1.28f) * j
+            val r0 = discR * (if (moon) 0.84f else 0.82f) * j
+            val r1 = discR * (if (moon) 1.00f else 1.00f) * j
+            val r2 = discR * (if (moon) 1.14f else 1.18f) * j
             val r3 = glowR
 
-            positions += pt(ca * r0, sa * r0); colors += Color4(midRgb[0], midRgb[1], midRgb[2], coreAlpha * (if (moon) 0.98f else 0.94f))
-            positions += pt(ca * r1, sa * r1); colors += Color4(base[0], base[1], base[2], coreAlpha * (if (moon) 0.82f else 0.66f))
+            positions += pt(ca * r0, sa * r0); colors += Color4(midRgb[0], midRgb[1], midRgb[2], coreAlpha * (if (moon) 0.98f else 0.96f))
+            positions += pt(ca * r1, sa * r1); colors += Color4(base[0], base[1], base[2], coreAlpha * (if (moon) 0.82f else 0.86f))
             positions += pt(ca * r2, sa * r2); colors += Color4(glowRgb[0], glowRgb[1], glowRgb[2], glowAlpha)
             positions += pt(ca * r3, sa * r3); colors += Color4(glowRgb[0], glowRgb[1], glowRgb[2], 0f)
         }

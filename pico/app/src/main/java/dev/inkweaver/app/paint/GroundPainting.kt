@@ -186,7 +186,11 @@ internal class GroundPainting(
                 val (x, z) = Wind.place(along, row, shift); val long = dice.range(0.7f, 1.9f)
                 val calm = Noise.value(x * 0.33f + shift, 3.1f, z * 0.33f)
                 if (near(x, z) && calm > 0.55f) {
-                    val a = Wind.angle(x, z, shift); val bend = dice.range(-0.05f, 0.05f); val strong = Painter.step(0.55f, 0.8f, calm)
+                    val a = Wind.angle(x, z, shift)
+                    // Graceful sinuous ripple curves across sand instead of straight dashes (IW-87).
+                    val waveSide = if (sin(row * 0.85f + along * 0.32f + shift) >= 0f) 1f else -1f
+                    val bend = dice.range(0.14f, 0.34f) * waveSide
+                    val strong = Painter.step(0.55f, 0.8f, calm)
                     canvas.stroke(x, z, a, long, dice.range(0.030f, 0.052f), lit(line, x, z), 0.24f * strong, 0.22f * strong, bend)
                     canvas.stroke(x + sin(a) * 0.036f, z - cos(a) * 0.036f, a, long, 0.044f, lit(pale, x, z), 0f, 0.24f * strong, bend)
                 }

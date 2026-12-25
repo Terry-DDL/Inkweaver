@@ -54,49 +54,57 @@ internal class Composer(
     val paths = ArrayList<WorldPath>()
     private val random = b.random
     private val sea = world.setting == Setting.UNDERWATER
+    /** Mirrors the whole composition left/right based on seed so no two places share one silhouette (IW-87). */
+    private val sideBias: Float = if (random.next() < 0.5f) -1f else 1f
+    private val mainTreePick: Int = (random.next() * 3f).toInt().coerceIn(0, 2)
+    private val focalPick: Int = (random.next() * 3f).toInt().coerceIn(0, 2)
 
     private fun range(from: Float, to: Float) = from + (to - from) * random.next()
 
     fun fill() {
         cancel.check()
+        val s = sideBias
+        val jit = range(-6f, 6f)
         when (way) {
             Composition.TALL_PEAK -> {
                 landmark(1f)
-                companions(-31f to 30f, -6f to 42f, share = 0.55f)
-                near(-1f, scaleMul = 1.25f)
-                story(20f, 22f)
-                way(floatArrayOf(5f, 7f, -4f, 14f, -10f, 22f, -16f, 28f))
-                groups(-34f to 17f, 30f to 24f, 120f to 16f)
+                companions(s * (29f + jit * 0.5f) to 30f, -s * 8f to 42f, share = 0.55f)
+                near(s, scaleMul = range(1.1f, 1.38f))
+                story(-s * (19f + abs(jit * 0.6f)), range(20f, 25f))
+                way(floatArrayOf(-s * 5f, 7f, s * 4f, 14f, s * 10f, 22f, s * 16f, 28f))
+                groups(s * 34f to 17f, -s * 30f to 24f, 120f to 16f)
             }
             Composition.DEEP_VALLEY -> {
                 // Place the near framing tree before the valley walls so narrow storm valleys never squeeze it out (IW-69 Point 5).
-                near(-1f, scaleMul = 1.2f)
+                near(s, scaleMul = range(1.08f, 1.32f))
                 // Under water the valley is a gorge: something dark stands on either hand.
-                if (sea) near(1f, scaleMul = 1.1f)
+                if (sea) near(-s, scaleMul = 1.1f)
                 // Sides that step inward, each pair farther and larger than the one before.
-                slope(-44f, 18f, 0.32f)
-                slope(38f, 19f, 0.42f)
-                slope(-26f, 28f, 0.52f)
-                slope(23f, 35f, 0.62f)
+                slope(s * 44f, 18f, 0.32f)
+                slope(-s * 38f, 19f, 0.42f)
+                slope(s * 26f, 28f, 0.52f)
+                slope(-s * 23f, 35f, 0.62f)
                 landmark(1.2f)
-                story(16f, 21f)
-                way(floatArrayOf(-6f, 7f, 8f, 13f, -7f, 21f, 5f, 29f, 4f, 38f))
-                groups(-46f to 20f, 44f to 22f)
+                story(-s * (16f + abs(jit * 0.5f)), range(20f, 25f))
+                way(floatArrayOf(s * 6f, 7f, -s * 8f, 13f, s * 7f, 21f, -s * 5f, 29f, -s * 4f, 38f))
+                groups(s * 46f to 20f, -s * 44f to 22f)
             }
             Composition.OPEN_SHORE -> {
                 landmark(0.85f)
-                companions(38f to 35f, 15f to 42f, share = 0.45f)
-                near(-1f, scaleMul = 1.2f)
-                if (sea) near(1f, scaleMul = 1.05f)
-                story(-22f, 22f)
-                way(floatArrayOf(-8f, 7f, -2f, 14f, 12f, 19f, 22f, 24f))
-                groups(-40f to 19f, -55f to 24f)
+                companions(-s * 38f to 35f, -s * 15f to 42f, share = 0.45f)
+                near(s, scaleMul = range(1.08f, 1.32f))
+                if (sea) near(-s, scaleMul = 1.05f)
+                story(-s * (22f + jit * 0.4f), range(21f, 26f))
+                way(floatArrayOf(s * 8f, 7f, s * 2f, 14f, -s * 12f, 19f, -s * 22f, 24f))
+                groups(s * 40f to 19f, s * 55f to 24f)
             }
         }
         if (sea) gardens()
         calmBehind()
         animals()
     }
+
+    private fun abs(v: Float) = if (v < 0f) -v else v
 
     private fun x(bearing: Float, far: Float) = sin(bearing * RAD) * far
     private fun z(bearing: Float, far: Float) = VIEWER_Z - cos(bearing * RAD) * far
@@ -152,8 +160,8 @@ internal class Composer(
             sea && way == Composition.OPEN_SHORE -> 22f
             else -> way.far
         }
-        val lx = x(way.bearing, far)
-        val lz = z(way.bearing, far)
+        val lx = x(-sideBias * way.bearing, far)
+        val lz = z(-sideBias * way.bearing, far)
         val scale = size(kind) * if (sea && way == Composition.OPEN_SHORE) 1.25f else big
         if (kind == WorldKind.BOAT) put(kind, lx, lz, scale, 1.1f) else put(kind, lx, lz, scale)
     }
@@ -181,7 +189,15 @@ internal class Composer(
      * silently rejected by [RING_INNER]), with a stone and tuft at its foot (IW-64 Step 2).
      */
     private fun near(side: Float, scaleMul: Float = 1f) {
-        val tall = if (sea) WorldKind.KELP else if (world.ground == Ground.SAND) WorldKind.POPLAR else WorldKind.PINE
+        val tall = when {
+            sea -> WorldKind.KELP
+            world.ground == Ground.SAND -> if (mainTreePick == 0) WorldKind.POPLAR else WorldKind.TAMARISK
+            else -> when (mainTreePick) {
+                0 -> WorldKind.PINE
+                1 -> WorldKind.WILLOW
+                else -> WorldKind.PLUM
+            }
+        }
         val size = (if (sea) 1.35f else 1.2f) * scaleMul
         // In DEEP_VALLEY (incl. storm), bring the framing pine slightly inward so it stays visible beside the narrow valley walls (IW-69 Point 5).
         val bearing = when {
@@ -226,8 +242,19 @@ internal class Composer(
         // On land, skip adding another building if the design already placed one nearby.
         val hasBuilding = b.items.any { it.kind in BUILDINGS && hypot(it.x - sx, it.z - sz) < 10f }
         if (!hasBuilding) {
-            val focal = if (world.ground == Ground.SAND) WorldKind.SPRING else WorldKind.PAVILION
-            put(focal, sx, sz, if (focal == WorldKind.SPRING) 1.35f else 0.78f, atan2(-sx, -sz) * 0.4f)
+            val focal = when {
+                world.ground == Ground.SAND -> if (focalPick == 0) WorldKind.SPRING else WorldKind.BEACON
+                focalPick == 0 -> WorldKind.PAVILION
+                focalPick == 1 -> WorldKind.PAGODA
+                else -> WorldKind.HOUSE
+            }
+            val fScale = when (focal) {
+                WorldKind.SPRING -> 1.35f
+                WorldKind.BEACON -> 1.0f
+                WorldKind.PAGODA -> 0.85f
+                else -> 0.78f
+            }
+            put(focal, sx, sz, fScale, atan2(-sx, -sz) * 0.4f)
         }
         val tree = if (world.ground == Ground.SAND) WorldKind.POPLAR else WorldKind.PINE
         put(tree, sx + (if (bearing > 0) 2.6f else -2.6f), sz - 1.2f, 0.95f, range(0f, TURN))
