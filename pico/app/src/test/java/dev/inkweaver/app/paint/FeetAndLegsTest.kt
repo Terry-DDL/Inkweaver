@@ -256,6 +256,9 @@ class FeetAndLegsTest {
         worldScale: Float,
         forFront: Boolean,
     ): FloatArray {
+        val fx = cos(frontAngle); val fz = sin(frontAngle)
+        // Side view uses yaw = frontAngle + 90 deg, so camera sits along (+sx, +sz) = (-sin(fa), cos(fa)).
+        val sx = -fz; val sz = fx
         var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
         var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
         var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
@@ -270,14 +273,26 @@ class FeetAndLegsTest {
         }
         val cx = (minX + maxX) * 0.5f
         val cz = (minZ + maxZ) * 0.5f
+        var maxMeshAlong = -Float.MAX_VALUE
+        var maxMeshNearLat = -Float.MAX_VALUE
+        for (b in batches) {
+            val p = b.positions
+            for (i in p.indices step 3) {
+                val dx = p[i] - cx; val dz = p[i + 2] - cz
+                val a = dx * fx + dz * fz
+                val l = dx * sx + dz * sz
+                if (a > maxMeshAlong) maxMeshAlong = a
+                if (l > maxMeshNearLat) maxMeshNearLat = l
+            }
+        }
         val h = (maxY - minY).coerceAtLeast(0.2f)
         val rad = sqrt((maxX - minX) * (maxX - minX) + h * h + (maxZ - minZ) * (maxZ - minZ)) * 0.5f
         val distDesign = (0.7f / worldScale.coerceAtLeast(0.05f)).coerceIn(rad * 0.42f, rad * 4.5f)
         val halfVis = distDesign * 0.384f
-        val focusY = minY + minOf(h * 0.20f, halfVis * 0.62f)
-        val fx = cos(frontAngle); val fz = sin(frontAngle)
+        val focusY = minY + minOf(h * 0.22f, halfVis * 0.65f)
         var bestAlong = if (forFront) -Float.MAX_VALUE else Float.MAX_VALUE
         var minAlong = Float.MAX_VALUE; var maxAlong = -Float.MAX_VALUE
+        var nearLegLat = 0f
         var found = false
         for (p in d.parts) {
             if (p !is Limb || p.nodes.size < 8) continue
@@ -285,24 +300,36 @@ class FeetAndLegsTest {
             val lo = p.nodes.size - 4
             val fy = p.nodes[1]; val ly = p.nodes[lo + 1]
             if (ly > minY + 0.30f || fy - ly < 0.28f) continue
-            val tx = p.nodes[lo]; val tz = if (p.mirror) 0f else p.nodes[lo + 2]
-            val along = (tx - cx) * fx + (tz - cz) * fz
-            if (along < minAlong) minAlong = along
-            if (along > maxAlong) maxAlong = along
-            if ((forFront && along > bestAlong) || (!forFront && along < bestAlong)) {
-                bestAlong = along; found = true
+            val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+            for (ms in sides) {
+                val tx = p.nodes[lo]; val tz = p.nodes[lo + 2] * ms
+                val along = (tx - cx) * fx + (tz - cz) * fz
+                val lat = (tx - cx) * sx + (tz - cz) * sz
+                if (along < minAlong) minAlong = along
+                if (along > maxAlong) maxAlong = along
+                if (lat > nearLegLat) nearLegLat = lat
+                if ((forFront && along > bestAlong) || (!forFront && along < bestAlong)) {
+                    bestAlong = along; found = true
+                }
             }
         }
         if (found) {
-            val along = if (!forFront && (maxAlong - minAlong) <= halfVis * 1.35f) {
+            val along = if (forFront) {
+                // Keep camera cleanly outside any protruding nose/trunk while focusing on the front legs.
+                maxOf(bestAlong, maxMeshAlong - distDesign * 0.55f)
+            } else if ((maxAlong - minAlong) <= halfVis * 1.35f) {
                 (minAlong + maxAlong) * 0.5f
             } else {
                 bestAlong
             }
-            // Keep camera focus on the body's midline so side 0.7 m views never place the camera inside a lateral leg.
-            return floatArrayOf(cx + fx * along, focusY, cz + fz * along)
+            // Place side focus at the near-side leg plane so the 0.7 m camera never clips inside wide bodies or splayed legs.
+            val lat = if (forFront) 0f else nearLegLat.coerceAtLeast(0f)
+            return floatArrayOf(cx + fx * along + sx * lat, focusY, cz + fz * along + sz * lat)
         }
-        return floatArrayOf(cx + fx * (if (forFront) (maxX - minX) * 0.15f else 0f), focusY, cz + fz * (if (forFront) (maxZ - minZ) * 0.15f else 0f))
+        // Lying or legless subject: focus on the near outer surface so the 0.7 m camera never enters the mesh.
+        val along = if (forFront) maxMeshAlong * 0.85f else 0f
+        val lat = if (forFront) 0f else maxMeshNearLat * 0.85f
+        return floatArrayOf(cx + fx * along + sx * lat, focusY, cz + fz * along + sz * lat)
     }
 
     private fun snapFourViews(d: FormDesign, tile: Int): Pair<List<ByteArray>, Int> {
@@ -324,9 +351,9 @@ class FeetAndLegsTest {
 
     @Test
     fun renderBeforeOrAfterSheets() {
-        val beforeDir = File("/tmp/iw99a_before").takeIf { it.isDirectory }
-        val afterDir = File("/tmp/iw99a_after").takeIf { it.isDirectory }
-        val outDir = File("/tmp/iw99a_out").takeIf { it.isDirectory }
+        val beforeDir = File(System.getProperty("iw99a.before") ?: "/tmp/iw99a_before_v2").takeIf { it.isDirectory }
+        val afterDir = File(System.getProperty("iw99a.after") ?: "/tmp/iw99a_after_v2").takeIf { it.isDirectory }
+        val outDir = File(System.getProperty("iw99a.out") ?: "/tmp/iw99a_out_v2").takeIf { it.isDirectory }
         if (beforeDir == null && afterDir == null) return
 
         val tile = 210
@@ -390,6 +417,48 @@ class FeetAndLegsTest {
             val mesh = built.sculpture!!.mesh
             assertTrue("seed $seed within budget (${mesh.triangleCount})", mesh.triangleCount <= PaintLimits.FORM.sculptureTriangles)
             assertTrue("seed $seed grounded (minY=${mesh.bounds.minY})", mesh.bounds.minY in 0.0f..0.22f)
+            // Foot must be wider on the ground than the slim lower leg above it (measured per standing leg).
+            val sx = -fz; val sz = fx
+            val pos = mesh.positions
+            val hasExplicitBallFoot = d.parts.any { it is Ball && it.center.y < 0.35f }
+            if (!hasExplicitBallFoot) {
+                for (p in d.parts) {
+                    if (p !is Limb || p.move != PartMove.STEP || p.nodes.size < 8) continue
+                    val lo = p.nodes.size - 4
+                    val legH = p.nodes[1] - p.nodes[lo + 1]
+                    if (legH < 0.40f) continue
+                    val hipA = p.nodes[0] * fx + p.nodes[2] * fz
+                    val hipL = p.nodes[0] * sx + p.nodes[2] * sz
+                    val tipR = p.nodes[lo + 3]
+                    var soleMinL = Float.MAX_VALUE; var soleMaxL = -Float.MAX_VALUE
+                    var shinMinL = Float.MAX_VALUE; var shinMaxL = -Float.MAX_VALUE
+                    val aTol = maxOf(tipR * 3.0f, 0.28f)
+                    val lTol = maxOf(tipR * 2.5f, 0.24f)
+                    val soleTop = mesh.bounds.minY + minOf(0.08f, legH * 0.10f)
+                    val shinLo = mesh.bounds.minY + legH * 0.17f
+                    val shinHi = mesh.bounds.minY + legH * 0.27f
+                    for (i in pos.indices step 3) {
+                        val x = pos[i]; val y = pos[i + 1]; val z = pos[i + 2]
+                        if (y > shinHi) continue
+                        val a = x * fx + z * fz
+                        val l = x * sx + z * sz
+                        if (kotlin.math.abs(a - hipA) > aTol || kotlin.math.abs(l - hipL) > lTol) continue
+                        if (y <= soleTop) {
+                            if (l < soleMinL) soleMinL = l
+                            if (l > soleMaxL) soleMaxL = l
+                        } else if (y >= shinLo) {
+                            if (l < shinMinL) shinMinL = l
+                            if (l > shinMaxL) shinMaxL = l
+                        }
+                    }
+                    if (soleMaxL > soleMinL && shinMaxL > shinMinL) {
+                        assertTrue(
+                            "seed $seed foot wider on ground (${soleMaxL - soleMinL}) than slim lower leg above (${shinMaxL - shinMinL})",
+                            (soleMaxL - soleMinL) > (shinMaxL - shinMinL) + 0.008f,
+                        )
+                    }
+                }
+            }
             // Verify PartRig binds and steps cleanly without edge tearing.
             val rig = PartRig.create(d, mesh.bounds.minY, fx, fa)
             if (rig != null) {

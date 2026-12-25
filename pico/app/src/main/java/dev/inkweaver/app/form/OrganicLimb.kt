@@ -524,7 +524,7 @@ internal class OrganicLimb(
                 footWidth >= max(0.20f, minRadius * 8.5f) -> 3
                 else -> 2
             }
-            val pawReach = tipR * 1.90f
+            val pawReach = tipR * 2.35f
             loX = min(loX, pawCx - pawReach); hiX = max(hiX, pawCx + pawReach)
             loY = min(loY, soleY - tipR * 0.35f); hiY = max(hiY, pawCy + tipR * 1.15f)
             loZ = min(loZ, pawCz - pawReach); hiZ = max(hiZ, pawCz + pawReach)
@@ -653,7 +653,7 @@ internal class OrganicLimb(
         if (hasPaw) {
             val r = pawR
             val padH = r * (0.58f + 0.10f * (1f - pawSlender))
-            val padFwdCenter = r * (0.44f - 0.12f * (1f - pawSlender))
+            val padFwdCenter = r * (0.40f - 0.10f * (1f - pawSlender))
             val pcx = pawCx + pawFx * padFwdCenter
             val pcy = soleY + padH * 0.52f
             val pcz = pawCz + pawFz * padFwdCenter
@@ -667,15 +667,15 @@ internal class OrganicLimb(
             val bridgeD = sqrt(bqx * bqx + bqy * bqy + bqz * bqz) - bridgeR
             d = smoothMin(d, bridgeD, r * 0.22f)
 
-            // Foot pad: wider on the ground than above (trapezoidal flare toward soleY).
+            // Foot pad: wider on the ground than above (trapezoidal flare toward soleY), compact in front so toes read clearly.
             val rx = x - pcx; val ry = y - pcy; val rz = z - pcz
             val pf = rx * pawFx + rz * pawFz
             val ps = rx * pawSx + rz * pawSz
             val hAboveSole = ((y - soleY) / max(padH, 1e-4f)).coerceIn(0f, 1f)
-            val groundFlare = 1.12f - 0.34f * hAboveSole
-            val padRx = r * (1.06f - 0.10f * (1f - pawSlender)) * (0.94f + 0.12f * (1f - hAboveSole))
+            val groundFlare = 1.16f - 0.38f * hAboveSole
+            val padRx = r * (0.86f - 0.08f * (1f - pawSlender)) * (0.94f + 0.12f * (1f - hAboveSole))
             val padRy = padH * 0.85f
-            val padRz = r * (1.02f + 0.10f * (1f - pawSlender)) * groundFlare
+            val padRz = r * (0.98f + 0.10f * (1f - pawSlender)) * groundFlare
             val pfN = pf / padRx; val pyN = ry / padRy; val psN = ps / padRz
             val k = sqrt(pfN * pfN + pyN * pyN + psN * psN)
             val gx = pfN / padRx; val gy = pyN / padRy; val gz = psN / padRz
@@ -683,27 +683,28 @@ internal class OrganicLimb(
             val padD = if (g < 1e-6f) -padRy else k * (k - 1f) / g
             d = smoothMin(d, padD, r * 0.20f)
 
-            // Front split into 2, 3, or 5 rounded toes as width allows (never spidery needle spikes).
+            // Front split into 2, 3, or 5 cleanly separated rounded toes as width allows (never overlapping into one blob).
             val maxAng = when (toeCount) {
-                2 -> 0.28f
-                3 -> 0.44f
-                else -> 0.64f
+                2 -> 0.36f
+                3 -> 0.54f
+                else -> 0.86f
             }
             val toeR0 = when (toeCount) {
-                2 -> r * 0.42f
-                3 -> r * 0.33f
-                else -> r * 0.26f
+                2 -> r * 0.35f
+                3 -> r * 0.30f
+                else -> r * 0.23f
             }
             val toeR1 = when (toeCount) {
-                2 -> r * 0.31f
-                3 -> r * 0.24f
-                else -> r * 0.20f
+                2 -> r * 0.27f
+                3 -> r * 0.22f
+                else -> r * 0.18f
             }
             val reachScale = when (toeCount) {
-                5 -> 1.12f
-                else -> 1.28f
+                2 -> 1.32f
+                3 -> 1.38f
+                else -> 1.24f
             }
-            val toeBlend = r * (if (toeCount == 5) 0.048f else 0.056f)
+            val toeBlend = r * (if (toeCount == 5) 0.036f else 0.044f)
             val toeBaseY = soleY + toeR0 * 0.78f
             val toeTipY = soleY + toeR1 * 0.72f
             val halfSpan = max(1f, (toeCount - 1) * 0.5f)
@@ -713,8 +714,8 @@ internal class OrganicLimb(
                 val ca = cos(ang); val sa = sin(ang)
                 val dfx = pawFx * ca + pawSx * sa
                 val dfz = pawFz * ca + pawSz * sa
-                val archFwd = 1f - 0.14f * u * u
-                val bDist = r * 0.46f
+                val archFwd = 1f - 0.12f * u * u
+                val bDist = r * (if (toeCount == 5) 0.50f else 0.42f)
                 val eDist = r * reachScale * archFwd
                 val bX = pcx + dfx * bDist; val bZ = pcz + dfz * bDist
                 val eX = pcx + dfx * eDist; val eZ = pcz + dfz * eDist
