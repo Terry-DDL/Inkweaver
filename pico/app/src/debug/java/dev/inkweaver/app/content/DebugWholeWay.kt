@@ -289,9 +289,9 @@ internal fun rememberDebugWholeWay(
                 cmd == "aim" || cmd == "aim:down" -> {
                     val sp = worldController.subjectPlace()
                     val dx = sp.x - DebugWholeWay.walkX; val dz = sp.z - DebugWholeWay.walkZ
-                    val at = if (cmd == "aim") 0.6f else 0f
+                    val at = if (cmd == "aim") 0.3f else 0f
                     val down = kotlin.math.atan2(DebugWholeWay.walkY - at, kotlin.math.hypot(dx, dz)) * (180f / Math.PI.toFloat())
-                    DebugWholeWay.downDeg = if (cmd == "aim") (down - 8f).coerceAtLeast(0f) else down + 8f
+                    DebugWholeWay.downDeg = if (cmd == "aim") (down - 4f).coerceAtLeast(0f) else down + 10f
                     DebugWholeWay.targetYawDeg = kotlin.math.atan2(-dx, -dz) * (180f / Math.PI.toFloat())
                     DebugWholeWay.walkYawDeg = DebugWholeWay.targetYawDeg
                     DebugWholeWay.gliding = true
