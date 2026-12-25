@@ -335,6 +335,8 @@ class Walker(val spec: BodySpec) {
                 val away = (off(f, x + velX * dt, z + velZ * dt, heading + turn * dt) - now) / dt
                 if (away > 0f) share = min(share, max(REACHED * f.free - now, 0f) / (ease * away))
             }
+            // Even then it is braked, not nailed: the knee has a little left.
+            share = max(share, 1f - 10f * quick * dt)
             velX *= share; velZ *= share; turn *= share
         }
         val won = (velX - wasX) * cos(heading) + (velZ - wasZ) * sin(heading)
@@ -483,15 +485,14 @@ class Walker(val spec: BodySpec) {
     private fun carry(dt: Float, quick: Float, leg: Float, ankles: Array<FloatArray>, aloft: Boolean) {
         val rows = gait.row.maxOrNull() ?: 0
         val moving = stepping.at
-        val soft = Gait.mix(0.6f, -0.4f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
+        val soft = Gait.mix(0.9f, -0.6f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
         var balance = 0f
         var all = 0f
         val low = floatArrayOf(0f, 0f)
         for (end in 0..1) {
-            var weight = 0.05f
+            var weight = 0.25f
             var up = 0f
             var side = 0f
-            var most = Float.MAX_VALUE
             var ahead = 0f
             var sinks = 0f
             var ups = 0f
@@ -509,9 +510,6 @@ class Walker(val spec: BodySpec) {
                 val aside = hypot(a[0] - f.hipX, a[2] - f.hipZ)
                 val rise = a[1] - f.lift / size - f.leg.ankle[1]
                 ups += rise
-                if (f.swinging) continue
-                val high = sqrt(max((STRAIGHT * f.length).pow(2) - aside * aside, 0.1f * f.length * f.length))
-                most = min(most, a[1] + high - hip[1])
                 val home = hypot(f.homeX - hip[0], f.homeZ - hip[2])
                 val middle = f.leg.hip[1] - f.leg.ankle[1] - f.sink
                 val strut = middle * middle + home * home
@@ -522,7 +520,7 @@ class Walker(val spec: BodySpec) {
                 weight += f.load
             }
             if (aloft || count == 0) { low[end] = 0f; continue }
-            low[end] = min(ups / count - sinks * moving + moving * up / weight, most)
+            low[end] = ups / count - sinks * moving + moving * up / weight
             // The quicker the steps, the less time to lean over each of them.
             val shift = (moving * side / weight * (1f - 0.4f * pace)).coerceIn(-0.1f * leg, 0.1f * leg)
             val yaw = (0.25f * moving * ahead / count / leg).coerceIn(-0.12f, 0.12f)
@@ -551,8 +549,8 @@ class Walker(val spec: BodySpec) {
             val end = if (f.leg.hip[0] <= 0.5f * (t[0] + t[t.size - 3])) 0 else 1
             low[end] = max(low[end], min(least, 0f))
         }
-        dyRear.to(low[0], 5f * quick, dt)
-        dyFront.to(low[1], 5f * quick, dt)
+        dyRear.to(low[0], 9f * quick, dt)
+        dyFront.to(low[1], 9f * quick, dt)
     }
 
     /** Trunk, neck, head, legs and what hangs, from the feet. */
@@ -592,14 +590,19 @@ class Walker(val spec: BodySpec) {
      * How far the trunk must come down for a standing leg; softly from [STRAIGHT] on, so that no knee snaps straight.
      * [soon] is how many seconds it looks ahead.
      */
-    private fun tooHigh(f: Foot, ankle: FloatArray, soon: Float): Float {
+    private fun tooHigh(f: Foot, now: FloatArray, soon: Float): Float {
         // It comes and goes with the weight of the leg: none in the middle of the swing.
-        val counts = counts(f)
+        val landing = soon > 0f && f.swinging && f.s > 0.5f
+        val counts = if (landing) smooth(4f * f.s - 2f) else counts(f)
         if (counts == 0f) return 0f
         val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
         // Where the foot will be under the body then: the body goes on and turns, the foot stays.
         val c = cos(heading)
         val s = sin(heading)
+        // Of a foot that comes down it asks where it will stand.
+        val dx = (f.toX - x) / size
+        val dz = (f.toZ - z) / size
+        val ankle = if (landing) floatArrayOf(dx * c + dz * s + spec.pivotX, now[1] - f.lift / size, -dx * s + dz * c + spec.pivotZ) else now
         val backX = turn * (ankle[2] - spec.pivotZ) - (velX * c + velZ * s) / size
         val backZ = -turn * (ankle[0] - spec.pivotX) - (velZ * c - velX * s) / size
         val aside = hypot(ankle[0] + backX * soon - hip[0], ankle[2] + backZ * soon - hip[2])
@@ -810,7 +813,7 @@ class Walker(val spec: BodySpec) {
         fun turnedFor(high: Float) = if (py >= high) 0f else
             (atan2(qy, py).let { if (it < 0f) it + TURN else it } - acos((high / slant).coerceIn(-1f, 1f))) * smooth(slant / UPRIGHT)
         // It begins to turn before it touches the ground, so that it does not flip.
-        val a = max(turnedFor(need), f.knee.to(turnedFor(need + 0.2f * slant), 8f * quick, dt))
+        val a = max(turnedFor(need), f.knee.to(turnedFor(need + 0.35f * slant), 8f * quick, dt))
         val kx = hip[0] + ux * along + (px * cos(a) + qx * sin(a)) * out
         val ky = hip[1] + uy * along + (py * cos(a) + qy * sin(a)) * out
         val kz = hip[2] + uz * along + (pz * cos(a) + qz * sin(a)) * out
