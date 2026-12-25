@@ -16,26 +16,32 @@ import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.sin
 
 /**
- * Lightweight procedural weather curtains (rain streaks, drifting snow, night fireflies) animated directly by
- * transform offsets in [MountedWorld.animate]. Renders reliably on both headsets and emulators where
- * `ParticleComponent` mesh particles may stay invisible or sub-pixel.
+ * Single weather renderer (rain streaks, drifting snow, night fireflies) animated directly by
+ * transform offsets in [MountedWorld.animate].
+ *
+ * Rain and snow use a seamless 3-copy conveyor spanning exactly `(driftX, -fallY)` per cycle so
+ * wrapping from `u -> 1^-` to `u = 0` swaps tiles invisibly at identical world positions (no jump).
+ * Fireflies use continuous `sin`/`cos` drift with zero wrapping.
  */
 internal class WeatherCurtain private constructor(
     private val layers: List<Layer>,
 ) {
     private class Layer(
-        val entity: Entity,
+        val entities: List<Entity>,
         val material: UnlitMaterial,
         val cycleSec: Float,
         val fallY: Float,
         val driftX: Float,
         val swayX: Float,
+        val swayY: Float,
         val swayFreq: Float,
         val baseOpacity: Float,
         val phase: Float,
+        val bobOnly: Boolean,
     )
 
     private var visible = false
@@ -43,7 +49,7 @@ internal class WeatherCurtain private constructor(
     fun setVisible(show: Boolean, opacity: Float = 1f) {
         visible = show && opacity > 0.01f
         for (l in layers) {
-            l.entity.components[ModelComponent::class.java]?.isVisible = visible
+            for (e in l.entities) e.components[ModelComponent::class.java]?.isVisible = visible
             if (visible) l.material.setOpacity((l.baseOpacity * opacity).coerceIn(0f, 1f))
         }
     }
@@ -51,22 +57,57 @@ internal class WeatherCurtain private constructor(
     fun animate(timeSec: Float) {
         if (!visible) return
         for (l in layers) {
-            val u = ((timeSec / l.cycleSec) + l.phase) % 1f
-            val y = (0.5f - u) * l.fallY
-            val x = (u - 0.5f) * l.driftX + if (l.swayX > 0f) sin(timeSec * l.swayFreq + l.phase * 6.28f) * l.swayX else 0f
-            PaintedBatchRenderer.setTransform(l.entity, pos = Vector3(x, y, 0f))
+            if (l.bobOnly) {
+                val x = sin(timeSec * l.swayFreq + l.phase * 6.283185f) * l.swayX
+                val y = cos(timeSec * l.swayFreq * 0.71f + l.phase * 4.1f) * l.swayY
+                PaintedBatchRenderer.setTransform(l.entities[0], pos = Vector3(x, y, 0f))
+            } else {
+                val raw = timeSec / l.cycleSec + l.phase
+                val u = raw - floor(raw)
+                val sway = if (l.swayX > 0f) sin(timeSec * l.swayFreq + l.phase * 6.283185f) * l.swayX else 0f
+                val offsets = cycleOffsets(u, l.fallY, l.driftX)
+                for (i in l.entities.indices) {
+                    val o = offsets[i]
+                    PaintedBatchRenderer.setTransform(l.entities[i], pos = Vector3(o[0] + sway, o[1], 0f))
+                }
+            }
         }
     }
 
     companion object {
+        /**
+         * Returns 3 tile `(x, y)` offsets spaced by exactly `(driftX, -fallY)`.
+         * As `u` wraps from `1 - eps` to `0`, tiles `(0, 1)` move onto the exact spots `(1, 2)` just left,
+         * and the entering tile `(0)` spawns strictly above the top of the frame (`y = +fallY`).
+         */
+        internal fun cycleOffsets(u: Float, fallY: Float, driftX: Float): Array<FloatArray> {
+            val f = u - floor(u)
+            return arrayOf(
+                floatArrayOf((f - 1f) * driftX, (1f - f) * fallY),
+                floatArrayOf(f * driftX, -f * fallY),
+                floatArrayOf((f + 1f) * driftX, (-f - 1f) * fallY),
+            )
+        }
+
         fun enqueueRain(queue: MutableList<UploadTask>, group: BatchGroup, drawOrderGroup: DrawOrderGroup, onReady: (WeatherCurtain) -> Unit) {
             queue += UploadTask("weather_rain_curtain") {
-                val nearMesh = PaintedBatchRenderer.uploadMesh(buildRainMesh(count = 135, seed = 701L, zMin = 2.4f, zMax = 5.6f, xSpan = 8.8f, ySpan = 7.4f, width = 0.0042f, lenMin = 0.38f, lenMax = 0.72f, slant = 0.16f, tipAlpha = 0.38f), "inkweaver_rain_curtain_near").also { group.meshes += it }
-                val farMesh = PaintedBatchRenderer.uploadMesh(buildRainMesh(count = 160, seed = 809L, zMin = -5.5f, zMax = 2.2f, xSpan = 16.0f, ySpan = 9.0f, width = 0.0062f, lenMin = 0.52f, lenMax = 0.92f, slant = 0.22f, tipAlpha = 0.24f), "inkweaver_rain_curtain_far").also { group.meshes += it }
+                val nearMesh = PaintedBatchRenderer.uploadMesh(
+                    buildRainMesh(
+                        count = 140, seed = 701L, zMin = 2.4f, zMax = 5.6f, xSpan = 9.2f, bandHeight = 8.0f,
+                        width = 0.0042f, lenMin = 0.38f, lenMax = 0.72f, slant = 0.16f, tipAlpha = 0.40f,
+                    ),
+                    "inkweaver_rain_curtain_near",
+                ).also { group.meshes += it }
+                val farMesh = PaintedBatchRenderer.uploadMesh(
+                    buildRainMesh(
+                        count = 165, seed = 809L, zMin = -5.5f, zMax = 2.2f, xSpan = 16.0f, bandHeight = 9.2f,
+                        width = 0.0062f, lenMin = 0.52f, lenMax = 0.92f, slant = 0.22f, tipAlpha = 0.25f,
+                    ),
+                    "inkweaver_rain_curtain_far",
+                ).also { group.meshes += it }
                 val layers = listOf(
-                    makeLayer(group, drawOrderGroup, "RainCurtainNearA", nearMesh, cycleSec = 0.62f, fallY = 4.2f, driftX = 0.92f, swayX = 0f, swayFreq = 0f, baseOpacity = 0.90f, phase = 0.0f),
-                    makeLayer(group, drawOrderGroup, "RainCurtainNearB", nearMesh, cycleSec = 0.62f, fallY = 4.2f, driftX = 0.92f, swayX = 0f, swayFreq = 0f, baseOpacity = 0.82f, phase = 0.5f),
-                    makeLayer(group, drawOrderGroup, "RainCurtainFar", farMesh, cycleSec = 0.92f, fallY = 5.2f, driftX = 1.15f, swayX = 0f, swayFreq = 0f, baseOpacity = 0.80f, phase = 0.25f),
+                    makeConveyorLayer(group, drawOrderGroup, "RainNear", nearMesh, cycleSec = 0.88f, fallY = 8.0f, driftX = 1.28f, swayX = 0f, swayFreq = 0f, baseOpacity = 0.90f, phase = 0.0f),
+                    makeConveyorLayer(group, drawOrderGroup, "RainFar", farMesh, cycleSec = 1.28f, fallY = 9.2f, driftX = 2.02f, swayX = 0f, swayFreq = 0f, baseOpacity = 0.80f, phase = 0.37f),
                 )
                 onReady(WeatherCurtain(layers))
             }
@@ -74,11 +115,23 @@ internal class WeatherCurtain private constructor(
 
         fun enqueueSnow(queue: MutableList<UploadTask>, group: BatchGroup, drawOrderGroup: DrawOrderGroup, onReady: (WeatherCurtain) -> Unit) {
             queue += UploadTask("weather_snow_curtain") {
-                val nearMesh = PaintedBatchRenderer.uploadMesh(buildFlakeMesh(count = 75, seed = 911L, zMin = 1.2f, zMax = 5.4f, xSpan = 8.5f, ySpan = 6.2f, rMin = 0.024f, rMax = 0.044f, color = 0xfafcff, alpha = 0.88f), "inkweaver_snow_curtain_near").also { group.meshes += it }
-                val farMesh = PaintedBatchRenderer.uploadMesh(buildFlakeMesh(count = 95, seed = 977L, zMin = -5.5f, zMax = 1.4f, xSpan = 15.0f, ySpan = 7.6f, rMin = 0.032f, rMax = 0.056f, color = 0xe8f0f9, alpha = 0.62f), "inkweaver_snow_curtain_far").also { group.meshes += it }
+                val nearMesh = PaintedBatchRenderer.uploadMesh(
+                    buildFlakeMesh(
+                        count = 80, seed = 911L, zMin = 1.6f, zMax = 5.4f, xSpan = 9.0f, bandHeight = 6.8f,
+                        rMin = 0.024f, rMax = 0.044f, color = 0xfafcff, alpha = 0.88f, yBase = 0.0f,
+                    ),
+                    "inkweaver_snow_curtain_near",
+                ).also { group.meshes += it }
+                val farMesh = PaintedBatchRenderer.uploadMesh(
+                    buildFlakeMesh(
+                        count = 100, seed = 977L, zMin = -5.5f, zMax = 1.5f, xSpan = 15.0f, bandHeight = 8.0f,
+                        rMin = 0.032f, rMax = 0.056f, color = 0xe8f0f9, alpha = 0.64f, yBase = 0.0f,
+                    ),
+                    "inkweaver_snow_curtain_far",
+                ).also { group.meshes += it }
                 val layers = listOf(
-                    makeLayer(group, drawOrderGroup, "SnowCurtainNear", nearMesh, cycleSec = 6.8f, fallY = 3.2f, driftX = 0.6f, swayX = 0.35f, swayFreq = 0.9f, baseOpacity = 0.95f, phase = 0.0f),
-                    makeLayer(group, drawOrderGroup, "SnowCurtainFar", farMesh, cycleSec = 9.4f, fallY = 3.8f, driftX = -0.4f, swayX = 0.45f, swayFreq = 0.65f, baseOpacity = 0.82f, phase = 0.45f),
+                    makeConveyorLayer(group, drawOrderGroup, "SnowNear", nearMesh, cycleSec = 13.5f, fallY = 6.8f, driftX = 0.85f, swayX = 0.38f, swayFreq = 0.82f, baseOpacity = 0.95f, phase = 0.0f),
+                    makeConveyorLayer(group, drawOrderGroup, "SnowFar", farMesh, cycleSec = 19.0f, fallY = 8.0f, driftX = -0.60f, swayX = 0.45f, swayFreq = 0.58f, baseOpacity = 0.82f, phase = 0.45f),
                 )
                 onReady(WeatherCurtain(layers))
             }
@@ -86,17 +139,23 @@ internal class WeatherCurtain private constructor(
 
         fun enqueueFireflies(queue: MutableList<UploadTask>, group: BatchGroup, drawOrderGroup: DrawOrderGroup, onReady: (WeatherCurtain) -> Unit) {
             queue += UploadTask("weather_firefly_curtain") {
-                val meshA = PaintedBatchRenderer.uploadMesh(buildFlakeMesh(count = 26, seed = 613L, zMin = 0.4f, zMax = 4.9f, xSpan = 7.2f, ySpan = 2.6f, rMin = 0.022f, rMax = 0.036f, color = 0xfff08a, alpha = 0.92f, yBase = 0.5f), "inkweaver_fireflies_a").also { group.meshes += it }
-                val meshB = PaintedBatchRenderer.uploadMesh(buildFlakeMesh(count = 22, seed = 647L, zMin = -2.2f, zMax = 4.2f, xSpan = 9.0f, ySpan = 3.0f, rMin = 0.018f, rMax = 0.032f, color = 0xffcf54, alpha = 0.80f, yBase = 0.7f), "inkweaver_fireflies_b").also { group.meshes += it }
+                val meshA = PaintedBatchRenderer.uploadMesh(
+                    buildFlakeMesh(count = 26, seed = 613L, zMin = 0.4f, zMax = 4.9f, xSpan = 7.2f, bandHeight = 2.6f, rMin = 0.022f, rMax = 0.036f, color = 0xfff08a, alpha = 0.92f, yBase = 0.5f),
+                    "inkweaver_fireflies_a",
+                ).also { group.meshes += it }
+                val meshB = PaintedBatchRenderer.uploadMesh(
+                    buildFlakeMesh(count = 22, seed = 647L, zMin = -2.2f, zMax = 4.2f, xSpan = 9.0f, bandHeight = 3.0f, rMin = 0.018f, rMax = 0.032f, color = 0xffcf54, alpha = 0.80f, yBase = 0.7f),
+                    "inkweaver_fireflies_b",
+                ).also { group.meshes += it }
                 val layers = listOf(
-                    makeLayer(group, drawOrderGroup, "FirefliesA", meshA, cycleSec = 14f, fallY = 0.25f, driftX = 0.0f, swayX = 0.35f, swayFreq = 0.85f, baseOpacity = 0.95f, phase = 0.1f),
-                    makeLayer(group, drawOrderGroup, "FirefliesB", meshB, cycleSec = 18f, fallY = -0.22f, driftX = 0.0f, swayX = 0.42f, swayFreq = 0.62f, baseOpacity = 0.88f, phase = 0.6f),
+                    makeBobLayer(group, drawOrderGroup, "FirefliesA", meshA, swayX = 0.36f, swayY = 0.16f, swayFreq = 0.72f, baseOpacity = 0.95f, phase = 0.1f),
+                    makeBobLayer(group, drawOrderGroup, "FirefliesB", meshB, swayX = 0.44f, swayY = 0.19f, swayFreq = 0.51f, baseOpacity = 0.88f, phase = 0.6f),
                 )
                 onReady(WeatherCurtain(layers))
             }
         }
 
-        private fun makeLayer(
+        private fun makeConveyorLayer(
             group: BatchGroup,
             drawOrderGroup: DrawOrderGroup,
             name: String,
@@ -109,23 +168,45 @@ internal class WeatherCurtain private constructor(
             baseOpacity: Float,
             phase: Float,
         ): Layer {
-            val mat = PaintedBatchRenderer.makeMaterial(
-                tex = null,
-                sampler = null,
-                blending = BlendingMode.TRANSPARENT,
-                culling = MaterialCullingMode.NONE,
-                depthWrite = false,
-                opacity = 0f,
-            ).also { group.materials += it }
-            val ent = ModelEntity(mesh, mat).apply {
+            val mat = makeMat(group)
+            val entities = List(3) { i -> makeEntity(group, drawOrderGroup, "${name}_$i", mesh, mat) }
+            return Layer(entities, mat, cycleSec, fallY, driftX, swayX, 0f, swayFreq, baseOpacity, phase, bobOnly = false)
+        }
+
+        private fun makeBobLayer(
+            group: BatchGroup,
+            drawOrderGroup: DrawOrderGroup,
+            name: String,
+            mesh: MeshResource,
+            swayX: Float,
+            swayY: Float,
+            swayFreq: Float,
+            baseOpacity: Float,
+            phase: Float,
+        ): Layer {
+            val mat = makeMat(group)
+            val ent = makeEntity(group, drawOrderGroup, name, mesh, mat)
+            return Layer(listOf(ent), mat, 1f, 0f, 0f, swayX, swayY, swayFreq, baseOpacity, phase, bobOnly = true)
+        }
+
+        private fun makeMat(group: BatchGroup): UnlitMaterial = PaintedBatchRenderer.makeMaterial(
+            tex = null,
+            sampler = null,
+            blending = BlendingMode.TRANSPARENT,
+            culling = MaterialCullingMode.NONE,
+            depthWrite = false,
+            opacity = 0f,
+        ).also { group.materials += it }
+
+        private fun makeEntity(group: BatchGroup, drawOrderGroup: DrawOrderGroup, name: String, mesh: MeshResource, mat: UnlitMaterial): Entity =
+            ModelEntity(mesh, mat).apply {
                 setName(name)
                 components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, EnvironmentOrder.WORLD + 120)
                 components[ModelComponent::class.java]?.isVisible = false
+            }.also {
+                group.rootEntity.addChild(it)
+                group.entities += it
             }
-            group.rootEntity.addChild(ent)
-            group.entities += ent
-            return Layer(ent, mat, cycleSec, fallY, driftX, swayX, swayFreq, baseOpacity, phase)
-        }
 
         internal fun buildRainMesh(
             count: Int,
@@ -133,7 +214,7 @@ internal class WeatherCurtain private constructor(
             zMin: Float,
             zMax: Float,
             xSpan: Float,
-            ySpan: Float,
+            bandHeight: Float,
             width: Float,
             lenMin: Float,
             lenMax: Float,
@@ -147,9 +228,10 @@ internal class WeatherCurtain private constructor(
             val idx = ArrayList<Int>(count * 6)
             for (i in 0 until count) {
                 val x = d.range(-xSpan * 0.5f, xSpan * 0.5f)
-                val y = d.range(0.1f, ySpan)
-                val z = d.range(zMin, zMax)
                 val len = d.range(lenMin, lenMax)
+                // Keep every streak strictly inside [0, bandHeight] so tiled copies align cleanly without edge clipping.
+                val y = d.range(len, bandHeight)
+                val z = d.range(zMin, zMax)
                 val dx = slant * len
                 val hw = width * d.range(0.8f, 1.25f)
                 val base = pos.size
@@ -166,7 +248,7 @@ internal class WeatherCurtain private constructor(
             }
             return PreparedMeshData(
                 model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
-                bounds = BoundingBox(Vector3(0f, ySpan * 0.5f, (zMin + zMax) * 0.5f), Vector3(xSpan, ySpan, (zMax - zMin) + 2f)),
+                bounds = BoundingBox(Vector3(0f, bandHeight * 0.5f, (zMin + zMax) * 0.5f), Vector3(xSpan + 2f, bandHeight, (zMax - zMin) + 2f)),
             )
         }
 
@@ -176,12 +258,12 @@ internal class WeatherCurtain private constructor(
             zMin: Float,
             zMax: Float,
             xSpan: Float,
-            ySpan: Float,
+            bandHeight: Float,
             rMin: Float,
             rMax: Float,
             color: Int,
             alpha: Float,
-            yBase: Float = 0.4f,
+            yBase: Float = 0.0f,
         ): PreparedMeshData {
             val d = Dice(seed)
             val segments = 8
@@ -193,10 +275,10 @@ internal class WeatherCurtain private constructor(
             val uv = ArrayList<Vector2>(count * (segments + 1))
             val idx = ArrayList<Int>(count * segments * 3)
             for (i in 0 until count) {
-                val x = d.range(-xSpan * 0.5f, xSpan * 0.5f)
-                val y = d.range(yBase, yBase + ySpan)
-                val z = d.range(zMin, zMax)
                 val r = d.range(rMin, rMax)
+                val x = d.range(-xSpan * 0.5f, xSpan * 0.5f)
+                val y = d.range(yBase + r, yBase + (bandHeight - r).coerceAtLeast(r + 0.05f))
+                val z = d.range(zMin, zMax)
                 val c = pos.size
                 val a = alpha * d.range(0.65f, 1.0f)
                 pos += Vector3(x, y, z)
@@ -215,7 +297,7 @@ internal class WeatherCurtain private constructor(
             }
             return PreparedMeshData(
                 model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
-                bounds = BoundingBox(Vector3(0f, yBase + ySpan * 0.5f, (zMin + zMax) * 0.5f), Vector3(xSpan, ySpan, (zMax - zMin) + 2f)),
+                bounds = BoundingBox(Vector3(0f, yBase + bandHeight * 0.5f, (zMin + zMax) * 0.5f), Vector3(xSpan + 2f, bandHeight, (zMax - zMin) + 2f)),
             )
         }
     }

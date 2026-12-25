@@ -212,12 +212,12 @@ internal object Metamorphosis {
         PaintLayer.RIDGES -> smoothstep(0.48f, 1.00f, k.coerceIn(0f, 1f))
     }
 
-    /** Overlapping body crossfade keeps max(old, new) >= 0.72 so the subject never disappears. */
-    fun oldBodyOpacity(k: Float): Float = 1f - smoothstep(0.30f, 0.80f, k.coerceIn(0f, 1f))
-    fun newBodyOpacity(k: Float): Float = smoothstep(0.18f, 0.70f, k.coerceIn(0f, 1f))
+    /** Overlapping body dissolve clears the old subject before mid-swap so no ghost lingers behind the new form. */
+    fun oldBodyOpacity(k: Float): Float = 1f - smoothstep(0.24f, 0.56f, k.coerceIn(0f, 1f))
+    fun newBodyOpacity(k: Float): Float = smoothstep(0.18f, 0.52f, k.coerceIn(0f, 1f))
 
-    fun colourOldBodyOpacity(k: Float): Float = 1f - smoothstep(0.24f, 0.74f, k.coerceIn(0f, 1f))
-    fun colourNewBodyOpacity(k: Float): Float = smoothstep(0.14f, 0.64f, k.coerceIn(0f, 1f))
+    fun colourOldBodyOpacity(k: Float): Float = 1f - smoothstep(0.18f, 0.48f, k.coerceIn(0f, 1f))
+    fun colourNewBodyOpacity(k: Float): Float = smoothstep(0.14f, 0.52f, k.coerceIn(0f, 1f))
 
     /** Gentle ink drift like pigment loosening in water (`1.00 -> 1.06`, never shrinks or jumps). */
     fun loosened(k: Float): Float = 1f + 0.06f * smoothstep(0.14f, 0.76f, k.coerceIn(0f, 1f))
