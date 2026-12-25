@@ -257,7 +257,12 @@ internal class CreatureLife(
     private fun walk(walker: Walker, dt: Float) {
         val aloft = player.altitude > 0.05f || player.hop > 0.12f
         val word = player.relation.word
+        // Somebody it could not get away from in time: it ducks.
+        val pressed = player.givingWay && hypot(lastHeadX - walker.x, lastHeadZ - walker.z) < span + DUCK_ROOM
         val stand = when {
+            pressed -> Stand.CROUCH
+            // On its way out it stays on its feet, whatever it was about to act.
+            player.givingWay -> Stand.UP
             word == BondWord.SIT || word == BondWord.GROOM || word == BondWord.SCRATCH -> Stand.SIT
             word == BondWord.LIE || word == BondWord.SLEEP -> Stand.LIE
             word == BondWord.STALK || word == BondWord.POUNCE -> Stand.CROUCH
@@ -274,7 +279,7 @@ internal class CreatureLife(
         val behind = wrapAngle(player.heading - walker.heading).coerceIn(-1f, 1f)
         walker.step(
             dt, offsetX, offsetZ, player.heading, scale, urgent, stand, headYaw - behind, aloft,
-            stones = world,
+            stones = world, retreat = player.givingWay,
         )
         offsetX = walker.x
         offsetZ = walker.z
@@ -305,6 +310,7 @@ internal class CreatureLife(
             for (o in world) obstacles.add(o.from(homeX, homeZ))
         }
         player.own?.worldSec = timeSec
+        walker?.let { player.headStartSec = it.startAndStopSec(BRISK) }
         player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow
@@ -356,6 +362,9 @@ internal class CreatureLife(
     }
 
     companion object {
+        /** A person's easy walk, m/s, and how close to the outline they are before a body that cannot leave ducks. */
+        private const val BRISK = 1.2f
+        private const val DUCK_ROOM = 0.6f
         const val FAR = 7f
         const val WALK_SEC = 3f
         private const val HOME_NEAR = 1.6f

@@ -230,6 +230,9 @@ class LifePlayer(
     /** How far the farthest point of the drawn surface is from the middle, seen from above; 0 while nobody measured it. */
     var span = 0f
 
+    /** How early it starts out of the person's way, in seconds of their walk; its legs tell. */
+    var headStartSec = GIVE_EARLY
+
     /**
      * The nearest its middle comes to the person: the surface stays [CLEAR] m off whichever way it stands, and the whole
      * outline fits into about 60 degrees of view (IW-62). Large creatures (`size > 0.7f`) keep at least 3.0 m.
@@ -983,7 +986,7 @@ class LifePlayer(
         val dx = posX - headX; val dz = posZ - headZ
         val d = hypot(dx, dz)
         val keep = if (alive) relation.floor else minHeadDist
-        val short = keep + (if (relation.contact) 0f else GIVE_EARLY * approach.coerceIn(0f, 1f)) - d
+        val short = keep + (if (relation.contact) 0f else headStartSec * approach.coerceIn(0f, 1.5f)) - d
         // Its wishes end at the floor and at the edge of its ground.
         if (d > 1e-3f) {
             val inward = -(wantVx * dx + wantVz * dz) / d

@@ -242,6 +242,8 @@ class Walker(val spec: BodySpec) {
         dt: Float, goalX: Float, goalZ: Float, goalHeading: Float, k: Float, urgent: Int = 0,
         stand: Stand = Stand.UP, headYaw: Float = 0f, aloft: Boolean = false,
         ground: (Float, Float) -> Float = FLAT, stones: List<Obstacle> = emptyList(),
+        /** It is getting out of somebody's way and keeps its face to them. */
+        retreat: Boolean = false,
     ) {
         // Farther than any walk: it was put somewhere else.
         if (!started || hypot(goalX - x, goalZ - z) > max(6f, 60f * spec.legLength * k)) {
@@ -261,7 +263,7 @@ class Walker(val spec: BodySpec) {
         // A long frame is walked in short ones, so that a dropped picture changes nothing.
         val parts = ceil(h / 0.012f).toInt().coerceAtLeast(1)
         repeat(parts) {
-            follow(h / parts, goalX, goalZ, goalHeading, leg, urgent, stand, aloft)
+            follow(h / parts, goalX, goalZ, goalHeading, leg, urgent, stand, aloft, retreat)
             steps(h / parts, leg, aloft, stones)
         }
 
@@ -277,6 +279,12 @@ class Walker(val spec: BodySpec) {
     /** The shortest swing: no quicker than a leg of its length falls forward, or than an eye can follow. */
     private fun shortest(leg: Float) = max(0.8f * sqrt(leg / G), 0.09f)
 
+    /** How long it takes to begin a step aside and to stop again at a brisk walk of [pace] m/s. */
+    fun startAndStopSec(pace: Float): Float {
+        val leg = spec.legLength * size
+        return 2f * shortest(leg) + min(pace, BACK[1] * sqrt(G * leg)) / (G * 0.25f)
+    }
+
     /** The speed for a way of [d]: calm for a short one, by the Froude number and by how fast these feet can step. */
     private fun cruise(d: Float, leg: Float, urgent: Int): Float {
         val natural = sqrt(G * leg)
@@ -290,21 +298,21 @@ class Walker(val spec: BodySpec) {
     }
 
     /** The body goes toward the goal as fast as its legs allow, calmly, and turns by stepping round. */
-    private fun follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: Float, leg: Float, urgent: Int, stand: Stand, aloft: Boolean) {
+    private fun follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: Float, leg: Float, urgent: Int, stand: Stand, aloft: Boolean, retreat: Boolean) {
         if (dt <= 0f) return
         val dx = goalX - x
         val dz = goalZ - z
         val d = hypot(dx, dz)
         val natural = sqrt(G * leg)
-        if (d > (if (stand == Stand.UP) 0.6f else 2f) * leg) going = true
+        if (d > (if (stand == Stand.UP || retreat) 0.6f else 2f) * leg) going = true
         if (d < 0.05f * leg) going = false
         val way = atan2(dz, dx)
         val length = max(abs(spec.trunk[spec.trunk.size - 3] - spec.trunk[0]), spec.legLength) * size
         // Near behind it, it steps backward rather than turning round.
         val behind = abs(wrap(way - goalHeading))
-        backing = going && d < 1.5f * length && behind > (if (backing) 1.7f else 2.1f)
+        backing = going && (retreat || d < 1.5f * length) && behind > (if (backing) 1.7f else 2.1f)
         // Far from the goal it walks the way its nose points and curves in; near it, straight there.
-        val byNose = if (going && !backing) ((d / leg - 0.8f) / 0.8f).coerceIn(0f, 1f) else 0f
+        val byNose = if (going && !backing && !retreat) ((d / leg - 0.8f) / 0.8f).coerceIn(0f, 1f) else 0f
         val face = if (byNose > 0f) goalHeading + wrap(way - goalHeading) * byNose else goalHeading
         var err = wrap(face - heading)
         // Right behind there is no better side: it goes on round the way it turns.
@@ -318,7 +326,8 @@ class Walker(val spec: BodySpec) {
         // Speed is won and lost by the push of the legs, a share of the weight, whatever the size.
         val push = G * floatArrayOf(0.12f, 0.25f, 0.4f)[urgent.coerceIn(0, 2)]
         var wanted = if (going) min(cruise, sqrt(2f * 0.5f * push * d)) else 0f
-        if (backing) wanted = min(wanted, 0.2f * natural)
+        // Backing is slow, unless it has to get out of somebody's way.
+        if (backing) wanted = min(wanted, BACK[urgent.coerceIn(0, 2)] * natural)
         wanted *= Gait.mix(1f, cos(min(abs(err), HALF)).let { it * it }, byNose)
         val dir = way + wrap(heading - way) * byNose
         val ax = (wanted * cos(dir) - velX) * 3f * quick
@@ -906,6 +915,8 @@ class Walker(val spec: BodySpec) {
 
     private companion object {
         const val G = 9.81f
+        /** Speeds backward as shares of sqrt(g leg): at ease, giving way, fleeing. */
+        private val BACK = floatArrayOf(0.2f, 0.5f, 0.6f)
         const val HALF = (PI / 2).toFloat()
         const val TURN = (2 * PI).toFloat()
         /** A living leg that carries never locks: it is straight at this share of its length. */
