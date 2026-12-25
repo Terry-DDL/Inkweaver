@@ -15,11 +15,11 @@ import org.junit.Test
  * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
-    // Updated for IW-78 Step 3 (refined NIGHT moonlight and STORM cloud/rain palettes).
+    // Updated for IW-80 (origin/feat/next-2 7aa3354: feat/eye-to-eye).
     private val before = mapOf(
-        "beast" to "482f4e19", "fish" to "612e946b", "bird" to "6b96b8b5", "lighthouse" to "8aec32b2", "land" to "c42a7fba",
+        "beast" to "b4f752cb", "fish" to "f649d530", "bird" to "7b097ace", "lighthouse" to "ce83dc15", "land" to "c42a7fba",
         "drawing-beast" to "22200638",
-        "body-beast" to "92d0a248", "body-fish" to "a46f3682", "body-bird" to "02d306e0", "body-lighthouse" to "1e2627c2",
+        "body-beast" to "72c6da39", "body-fish" to "a46f3682", "body-bird" to "02d306e0", "body-lighthouse" to "1e2627c2",
     )
 
     @Test

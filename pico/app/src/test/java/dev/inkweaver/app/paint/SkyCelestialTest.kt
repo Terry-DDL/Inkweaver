@@ -37,7 +37,8 @@ class SkyCelestialTest {
             val c = data.bounds.center
             val len = sqrt(c.x * c.x + c.y * c.y + c.z * c.z)
             assertTrue("distance matches CELESTIAL_DIST", abs(len - SkyCelestial.CELESTIAL_DIST) < 0.01f)
-            assertTrue("aligns with SUN_DIR", abs(c.x / len - SkyCelestial.SUN_DIR[0]) < 1e-3f)
+            val dir = SkyCelestial.sunDirFor(mood)
+            assertTrue("aligns with sunDirFor($mood)", abs(c.x / len - dir[0]) < 1e-3f && abs(c.y / len - dir[1]) < 1e-3f)
         }
     }
 }

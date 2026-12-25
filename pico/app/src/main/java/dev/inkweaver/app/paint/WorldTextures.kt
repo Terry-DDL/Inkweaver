@@ -258,9 +258,18 @@ object WorldTextures {
         }
     }
 
-    /** Wraps a baked [SkinPicture] atlas into an Android [Bitmap] for GPU upload (IW-65). */
+    /** Flips ARGB rows vertically so top-down pixel arrays match bottom-up `TextureResource` UVs (IW-80). */
+    internal fun flipRows(pixels: IntArray, width: Int, height: Int): IntArray {
+        val out = IntArray(pixels.size)
+        for (y in 0 until height) {
+            System.arraycopy(pixels, (height - 1 - y) * width, out, y * width, width)
+        }
+        return out
+    }
+
+    /** Wraps a baked [SkinPicture] atlas into a bottom-up Android [Bitmap] for GPU upload (IW-65 / IW-80). */
     fun bitmapFromPicture(pic: SkinPicture): Bitmap =
-        Bitmap.createBitmap(pic.pixels, pic.width, pic.height, Bitmap.Config.ARGB_8888)
+        Bitmap.createBitmap(flipRows(pic.pixels, pic.width, pic.height), pic.width, pic.height, Bitmap.Config.ARGB_8888)
 
     /**
      * White with the alpha of [wisp] in straight alpha. A bitmap made from colours holds them premultiplied, and
