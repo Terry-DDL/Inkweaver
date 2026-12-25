@@ -73,7 +73,7 @@ internal class MountedWorld(
     private var petals: PetalEmitter? = null
     private var fireflies: PetalEmitter? = null
     private var snowFall: PetalEmitter? = null
-    private var rainFall: PetalEmitter? = null
+    private val rainFalls = ArrayList<PetalEmitter>(2)
     private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
     private val isStorm = prepared.palette == MoodPalette.STORM || prepared.palette == MoodPalette.DESERT_STORM
     private val isSnow = prepared.palette == MoodPalette.SNOW || prepared.palette == MoodPalette.DESERT_SNOW || prepared.ground == Ground.SNOW
@@ -306,8 +306,8 @@ internal class MountedWorld(
         }
         if (isStorm) {
             val rnQ = ArrayDeque<UploadTask>()
-            PetalEmitter.enqueueRain(rnQ, group) { rainFall = it }
-            queue += optionalOrnament("rain", rnQ) { rainFall = null }
+            PetalEmitter.enqueueRain(rnQ, group) { rainFalls += it }
+            queue += optionalOrnament("rain", rnQ) { rainFalls.clear() }
         }
         val fxQ = ArrayDeque<UploadTask>()
         lifeFx.enqueue(fxQ, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
@@ -559,7 +559,7 @@ internal class MountedWorld(
         petals?.setEmitting(fall)
         fireflies?.setEmitting(fall)
         snowFall?.setEmitting(fall)
-        rainFall?.setEmitting(fall)
+        for (r in rainFalls) r.setEmitting(fall)
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
@@ -903,7 +903,7 @@ internal class MountedWorld(
         petals = null
         fireflies = null
         snowFall = null
-        rainFall = null
+        rainFalls.clear()
         mistBatches.clear()
         lastMistUpdateSec = -1f
         lastCurrentUpdateSec = -1f

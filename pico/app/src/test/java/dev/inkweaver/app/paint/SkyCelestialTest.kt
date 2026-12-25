@@ -41,4 +41,21 @@ class SkyCelestialTest {
             assertTrue("aligns with sunDirFor($mood)", abs(c.x / len - dir[0]) < 1e-3f && abs(c.y / len - dir[1]) < 1e-3f)
         }
     }
+
+    @Test
+    fun nightMoonIsCoolSilverWithTightHalo() {
+        val data = SkyCelestial.buildDisc(Mood.NIGHT, SkyLight.MOON, MoodPalette.NIGHT, inkOnly = false)!!
+        val core = data.model.colors!![0]
+        assertTrue("moon should be cool silver-white, not yellow ($core)", core.blue >= core.red && core.blue >= core.green)
+        val glow = data.model.colors!![1 + 2]
+        assertTrue("moon halo should stay faint (alpha=${glow.alpha})", glow.alpha <= 0.12f)
+        val moonOuter = data.model.positions[1 + 3]
+        val mc = data.bounds.center
+        val moonHalf = sqrt((moonOuter.x - mc.x) * (moonOuter.x - mc.x) + (moonOuter.y - mc.y) * (moonOuter.y - mc.y) + (moonOuter.z - mc.z) * (moonOuter.z - mc.z))
+        val sunData = SkyCelestial.buildDisc(Mood.NOON, SkyLight.SUN, MoodPalette.NOON, inkOnly = false)!!
+        val sunOuter = sunData.model.positions[1 + 3]
+        val sc = sunData.bounds.center
+        val sunHalf = sqrt((sunOuter.x - sc.x) * (sunOuter.x - sc.x) + (sunOuter.y - sc.y) * (sunOuter.y - sc.y) + (sunOuter.z - sc.z) * (sunOuter.z - sc.z))
+        assertTrue("moon halo ($moonHalf) should be tighter than sun halo ($sunHalf)", moonHalf < sunHalf * 0.5f)
+    }
 }

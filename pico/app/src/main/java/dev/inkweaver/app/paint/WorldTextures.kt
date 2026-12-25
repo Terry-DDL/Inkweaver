@@ -40,8 +40,8 @@ import kotlin.math.sqrt
 object WorldTextures {
     private const val LIT_GAIN = 1.12f
 
-    /** Pale ivory with a breath of blue. */
-    private val MOON = floatArrayOf(0.965f, 0.960f, 0.915f)
+    /** Cool pale silver-white moonlight (IW-80). */
+    private val MOON = floatArrayOf(0.90f, 0.94f, 0.99f)
 
     class SharedBitmaps(
         val grain: Bitmap,
@@ -412,9 +412,9 @@ object WorldTextures {
         val mSunRaw = if (moon) MOON else rgb(inkSunColor(mood))
         val mSunL = (mSunRaw[0] * 0.30f + mSunRaw[1] * 0.59f + mSunRaw[2] * 0.11f).coerceIn(0.55f, 0.98f)
         val mSun = floatArrayOf(mSunL, mSunL, mSunL)
-        // A painted moon is bare silk in a darker wash. The sun glows instead.
-        val cHalo = if (moon) FloatArray(3) { cTop[it] * 0.84f } else FloatArray(3) { cSun[it] * 0.42f + cGold[it] * 0.58f }
-        val mHalo = if (moon) FloatArray(3) { mTop[it] * 0.84f } else mSun
+        // A painted moon is bare silk with only a faint silver halo. The sun glows warmly instead.
+        val cHalo = if (moon) floatArrayOf(0.74f, 0.82f, 0.94f) else FloatArray(3) { cSun[it] * 0.42f + cGold[it] * 0.58f }
+        val mHalo = if (moon) FloatArray(3) { mTop[it] * 0.86f } else mSun
         val hasXuan = xuanPx.isNotEmpty() && xuanW > 0 && xuanH > 0
         val showLight = light != SkyLight.NONE
 
@@ -476,7 +476,7 @@ object WorldTextures {
                         val r = acos(sunDot)
                         // Wide warm golden atmospheric wash + luminous inner corona around the sun (IW-64 Step 6).
                         val horizonLift = (1f - smoothstep(0.0f, 0.78f, dy)) * 0.45f + 0.55f
-                        val wide = exp(-r * 2.0f).toFloat() * (if (moon) 0.42f else 0.54f) * horizonLift
+                        val wide = if (moon) exp(-r * 6.0f).toFloat() * 0.16f else exp(-r * 2.0f).toFloat() * 0.54f * horizonLift
                         cr += (cHalo[0] - cr) * wide; cg += (cHalo[1] - cg) * wide; cb += (cHalo[2] - cb) * wide
                         if (!moon) {
                             val corona = exp(-r * 5.2f).toFloat() * 0.48f
@@ -640,27 +640,35 @@ object WorldTextures {
                         )
                     }
                     Ground.CLOUD -> {
-                        // Sea of clouds: billowing sunlit tops, cool slate-blue undersides, and misty gaps revealing deep peaks far below (IW-78 3a).
-                        val puff = fb2(dx * 0.09f + 2f, dz * 0.09f + 4f, 4, 7)
-                        val billow = fb2(dx * 0.22f + puff * 1.4f, dz * 0.22f - puff * 1.1f, 3, 23)
-                        val cloud = smoothstep(0.28f, 0.68f, puff * 0.65f + billow * 0.35f)
-                        val shade = smoothstep(0.36f, 0.76f, billow)
-                        val gap = smoothstep(0.34f, 0.14f, puff * 0.72f + billow * 0.28f) * smoothstep(3.5f, 10f, r)
-                        val peak = smoothstep(0.42f, 0.78f, fb2(dx * 0.14f + 9f, dz * 0.14f - 3f, 2, 41))
-                        // Base cloud dome: warm sunlit crest blending into cool slate belly.
-                        var lr = 0.70f + (0.98f - 0.70f) * shade
-                        var lg = 0.77f + (0.97f - 0.77f) * shade
-                        var lb = 0.87f + (0.94f - 0.87f) * shade
-                        // Deep misty mountain peaks seen far below through open cloud gaps.
-                        val vr = 0.28f + (0.42f - 0.28f) * peak
-                        val vg = 0.41f + (0.54f - 0.41f) * peak
-                        val vb = 0.54f + (0.64f - 0.54f) * peak
-                        lr += (vr - lr) * gap * 0.85f
-                        lg += (vg - lg) * gap * 0.85f
-                        lb += (vb - lb) * gap * 0.85f
-                        val distFade = smoothstep(26f, 108f, r) * 0.55f
+                        // Sea of clouds: distinct billowing sunlit banks, cool slate undersides, and open deep gaps (IW-80).
+                        val puff = fb2(dx * 0.10f + 2f, dz * 0.10f + 4f, 4, 7)
+                        val billow = fb2(dx * 0.24f + puff * 1.3f, dz * 0.24f - puff * 1.1f, 3, 23)
+                        val puffLit = fb2((dx + 1.2f) * 0.10f + 2f, (dz - 1.2f) * 0.10f + 4f, 3, 7)
+                        val density = puff * 0.62f + billow * 0.38f
+                        val bank = smoothstep(0.41f, 0.59f, density)
+                        val rim = smoothstep(0.38f, 0.52f, density) * (1f - smoothstep(0.56f, 0.72f, density))
+                        val slope = ((puffLit - puff) * 3.8f + 0.5f).coerceIn(0f, 1f)
+                        val peak = smoothstep(0.42f, 0.76f, fb2(dx * 0.15f + 9f, dz * 0.15f - 3f, 2, 41))
+                        // Cloud bank body: cool slate-blue shadowed edge rising into luminous warm-ivory sunlit crests.
+                        val shade = (smoothstep(0.35f, 0.75f, billow) * 0.65f + slope * 0.35f).coerceIn(0f, 1f)
+                        var br = 0.66f + (0.99f - 0.66f) * shade
+                        var bg = 0.74f + (0.98f - 0.74f) * shade
+                        var bb = 0.85f + (0.95f - 0.85f) * shade
+                        // Bright crisp rim where cloud billow catches the sun along a gap edge.
+                        br += (1.0f - br) * rim * slope * 0.55f
+                        bg += (0.99f - bg) * rim * slope * 0.55f
+                        bb += (0.96f - bb) * rim * slope * 0.55f
+                        // Deep misty blue-slate peaks far below in the open gaps.
+                        val vr = 0.25f + (0.44f - 0.25f) * peak
+                        val vg = 0.37f + (0.55f - 0.37f) * peak
+                        val vb = 0.51f + (0.66f - 0.51f) * peak
+                        val gapBlend = (1f - bank) * smoothstep(2.5f, 7.5f, r)
+                        var lr = br + (vr - br) * gapBlend * 0.90f
+                        var lg = bg + (vg - bg) * gapBlend * 0.90f
+                        var lb = bb + (vb - bb) * gapBlend * 0.90f
+                        val distFade = smoothstep(38f, 118f, r) * 0.52f
                         lr += (pap[0] - lr) * distFade; lg += (pap[1] - lg) * distFade; lb += (pap[2] - lb) * distFade
-                        val mt = ((1f - cloud) * 0.42f + gap * 0.32f).coerceIn(0f, 0.70f)
+                        val mt = ((1f - bank) * 0.56f + rim * 0.16f).coerceIn(0f, 0.74f)
                         floatArrayOf(
                             lr, lg, lb,
                             mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
@@ -742,7 +750,7 @@ object WorldTextures {
         Mood.DAWN -> 0xB2331F
         Mood.NOON -> 0xD0953A
         Mood.DUSK -> 0xB5301C
-        Mood.NIGHT -> 0xF3ECD2
+        Mood.NIGHT -> 0xE8EEF6
         Mood.STORM -> 0x8D8D86
         Mood.SNOW -> 0xB9574A
     }

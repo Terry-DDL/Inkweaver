@@ -8,24 +8,24 @@ import kotlin.math.sin
 
 /** Snow that lies on the ground and on things. */
 internal object Snow {
-    /** A low, silky-smooth snow drift with 24 segments and feathered rings (IW-69 Point 5). */
+    /** A low, organic wind-blown snow drift blending softly into the snowfield with no saucer rim (IW-80). */
     fun hummock() = make(113) { d ->
         val sides = 24
-        val top = vertex(0f, 0.14f, 0f, LIT, 0f)
-        // Smooth cosine-dome profile dissolving cleanly into the snowfield with zero polygonal rim.
+        val top = vertex(0.10f, 0.072f, -0.04f, LIT, 0f)
         val spec = listOf(
-            Triple(0.24f, 0.122f, 0.16f),
-            Triple(0.50f, 0.082f, 0.44f),
-            Triple(0.76f, 0.032f, 0.78f),
-            Triple(1.00f, -0.022f, 1.00f),
+            Triple(0.28f, 0.060f, 0.25f),
+            Triple(0.55f, 0.036f, 0.60f),
+            Triple(0.80f, 0.012f, 0.88f),
+            Triple(1.00f, -0.020f, 1.00f),
         )
         val rings = spec.map { (q, y, k) ->
             IntArray(sides) { n ->
                 val a = 6.2832f * n / sides
-                val r = 0.66f * q * (1 + 0.10f * sin(a * 2 + 0.7f) + 0.04f * sin(a * 3 - 1.1f) + d.range(-0.015f, 0.015f))
-                // Cool slate-blue shade away from the light.
-                val dim = (0.5f - 0.5f * (cos(a) * Painter.LIGHT[0] + sin(a) * Painter.LIGHT[2]) * 1.4f).coerceIn(0f, 1f) * (1 - k)
-                vertex(cos(a) * r, y, sin(a) * r, FoliageBuilder.blend(FoliageBuilder.blend(LIT, FIELD, k), DIM, dim), 0.08f + dim * 0.24f)
+                val wobble = 1f + 0.16f * sin(a * 2 + 0.9f) + 0.09f * sin(a * 3 - 0.8f) + d.range(-0.02f, 0.02f)
+                val rx = 0.92f * q * wobble
+                val rz = 0.42f * q * wobble
+                val dim = (0.45f - 0.45f * (cos(a) * Painter.LIGHT[0] + sin(a) * Painter.LIGHT[2])).coerceIn(0f, 1f) * (1 - k)
+                vertex(cos(a) * rx, y, sin(a) * rz, FoliageBuilder.blend(FoliageBuilder.blend(LIT, FIELD, k), DIM, dim * 0.55f), 0f)
             }
         }
         for (n in 0 until sides) {
@@ -38,9 +38,9 @@ internal object Snow {
         }
     }
 
-    private val LIT = Painter.rgb(0xfcfdfe)
-    private val FIELD = Painter.rgb(0xebf1f7)
-    private val DIM = Painter.rgb(0xd4e1f0)
+    private val LIT = Painter.rgb(0xfafcfe)
+    private val FIELD = Painter.rgb(0xf0f5fa)
+    private val DIM = Painter.rgb(0xdbe6f2)
 
     private val CARRIERS = setOf(WorldKind.ROCK, WorldKind.OLD_TREE, WorldKind.PLUM, WorldKind.HOUSE, WorldKind.PAVILION, WorldKind.PAGODA,
         WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN, WorldKind.WOODPILE, WorldKind.SCHOLAR_ROCK)
