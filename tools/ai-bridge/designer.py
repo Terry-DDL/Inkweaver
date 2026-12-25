@@ -52,6 +52,9 @@ class FakeDesigner:
             time.sleep(0.05)
         return self.text, {}
 
+    def refine(self, drawing_png, first_json, preview_png, gone):
+        return self.design(drawing_png, gone)
+
 
 class CliDesigner:
     """One headless run of the signed-in Antigravity CLI for each picture, in an empty folder of its own."""

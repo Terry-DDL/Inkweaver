@@ -30,8 +30,15 @@ internal object SkinUv {
     /** One concrete mirrored shape owned by a single projection function. */
     sealed class Shape {
         abstract val tiles: Int
+        abstract val centerX: Float
+        abstract val centerY: Float
+        abstract val centerZ: Float
+        abstract val partRadius: Float
+        abstract val isAppendage: Boolean
         abstract fun distance(px: Float, py: Float, pz: Float): Float
         abstract fun project(px: Float, py: Float, pz: Float, out: FloatArray)
+        /** 0 at proximal root, 1 at distal tip for appendages; 0 for body/torso shapes. */
+        open fun distalFraction(px: Float, py: Float, pz: Float, coreX: Float, coreY: Float, coreZ: Float): Float = 0f
         /** True when [u] wraps periodically over [tiles] (all cylindrical/spherical shapes). */
         open val wrapsU: Boolean get() = true
         /** True near a spherical pole or thin limb axis where triangle edges naturally wrap wide angles. */
@@ -45,7 +52,32 @@ internal object SkinUv {
         val nx: FloatArray, val ny: FloatArray, val nz: FloatArray,
         val bx: FloatArray, val by: FloatArray, val bz: FloatArray,
         override val tiles: Int,
+        override val isAppendage: Boolean = true,
     ) : Shape() {
+        override val centerX: Float = ax.average().toFloat()
+        override val centerY: Float = ay.average().toFloat()
+        override val centerZ: Float = az.average().toFloat()
+        override val partRadius: Float = ar.average().toFloat()
+
+        override fun distalFraction(px: Float, py: Float, pz: Float, coreX: Float, coreY: Float, coreZ: Float): Float {
+            if (!isAppendage) return 0f
+            val totalLen = cumS.last()
+            if (totalLen < 1e-4f) return 0f
+            var bestSeg = 0; var bestT = 0f; var bestD2 = Float.MAX_VALUE
+            for (i in 0 until ax.size - 1) {
+                val dx = ax[i + 1] - ax[i]; val dy = ay[i + 1] - ay[i]; val dz = az[i + 1] - az[i]
+                val l2 = dx * dx + dy * dy + dz * dz
+                val t = if (l2 < 1e-8f) 0f else (((px - ax[i]) * dx + (py - ay[i]) * dy + (pz - az[i]) * dz) / l2).coerceIn(0f, 1f)
+                val qx = px - (ax[i] + dx * t); val qy = py - (ay[i] + dy * t); val qz = pz - (az[i] + dz * t)
+                val d2 = qx * qx + qy * qy + qz * qz
+                if (d2 < bestD2) { bestD2 = d2; bestSeg = i; bestT = t }
+            }
+            val s = (cumS[bestSeg] + (cumS[bestSeg + 1] - cumS[bestSeg]) * bestT) / totalLen
+            val dStart = (ax[0] - coreX) * (ax[0] - coreX) + (ay[0] - coreY) * (ay[0] - coreY) + (az[0] - coreZ) * (az[0] - coreZ)
+            val last = ax.size - 1
+            val dEnd = (ax[last] - coreX) * (ax[last] - coreX) + (ay[last] - coreY) * (ay[last] - coreY) + (az[last] - coreZ) * (az[last] - coreZ)
+            return if (dEnd >= dStart) s else (1f - s)
+        }
         override fun distance(px: Float, py: Float, pz: Float): Float {
             var best = Float.MAX_VALUE
             for (i in 0 until ax.size - 1) {
@@ -94,6 +126,11 @@ internal object SkinUv {
         override val tiles: Int,
         val isBox: Boolean = false,
     ) : Shape() {
+        override val centerX: Float get() = cx
+        override val centerY: Float get() = cy
+        override val centerZ: Float get() = cz
+        override val partRadius: Float get() = (rx + ry + rz) / 3f
+        override val isAppendage: Boolean get() = false
         override fun distance(px: Float, py: Float, pz: Float): Float {
             val dx = px - cx; val dy = py - cy; val dz = pz - cz
             if (isBox) {
@@ -129,6 +166,11 @@ internal object SkinUv {
         val vx: Float, val vy: Float, val vz: Float,
     ) : Shape() {
         override val tiles: Int = 1
+        override val centerX: Float get() = ox
+        override val centerY: Float get() = oy
+        override val centerZ: Float get() = oz
+        override val partRadius: Float get() = 0.25f
+        override val isAppendage: Boolean get() = false
         override val wrapsU: Boolean = false
         override fun distance(px: Float, py: Float, pz: Float): Float = 0f
         override fun project(px: Float, py: Float, pz: Float, out: FloatArray) {
@@ -232,7 +274,9 @@ internal object SkinUv {
                             out += BallShape(cx, cy, cz, rx, ry, rz, fx, fz, sx, sz, max(ry, horizR), tiles)
                         } else {
                             val tiles = max(1, (TAU * meanR + 0.5f).toInt())
-                            out += LimbShape(ax, ay, az, ar, cumS, tx, ty, tz, nx, ny, nz, bx, by, bz, tiles)
+                            // A mirrored limb or thin elongated limb is an appendage; a thick central spine is torso/body.
+                            val appendage = p.mirror || p.move != null || maxR < 0.28f
+                            out += LimbShape(ax, ay, az, ar, cumS, tx, ty, tz, nx, ny, nz, bx, by, bz, tiles, isAppendage = appendage)
                         }
                     }
                 }

@@ -17,6 +17,7 @@ from designer import PROMPT, Cancelled, DesignError
 
 API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 ASK = "This is the drawing. Answer with the JSON object."
+REFINE_PROMPT = Path(__file__).with_name("refine_prompt.md")
 MOST_TOKENS = 10_000
 # Minimum seconds remaining in the request budget to try a fallback model after a fast 429/503.
 MIN_FALLBACK_SECONDS = 1.0
@@ -164,9 +165,24 @@ class ApiDesigner:
         self._key, self._url = key, urllib.parse.urlsplit(url)
 
     def design(self, png, gone):
+        encoded_png = base64.b64encode(png).decode()
+        return self._ask([
+            {"type": "text", "text": ASK},
+            {"type": "image", "data": encoded_png, "mime_type": "image/png"},
+        ], gone)
+
+    def refine(self, drawing_png, first_json, preview_png, gone):
+        """One-pass visual self-critique: sends original drawing, 3-view render, and first JSON once (IW-65)."""
+        critique = REFINE_PROMPT.read_text(encoding="utf-8")
+        return self._ask([
+            {"type": "text", "text": critique + "\n\nFirst answer JSON:\n" + first_json},
+            {"type": "image", "data": base64.b64encode(drawing_png).decode(), "mime_type": "image/png"},
+            {"type": "image", "data": base64.b64encode(preview_png).decode(), "mime_type": "image/png"},
+        ], gone)
+
+    def _ask(self, input_parts, gone):
         deadline = time.monotonic() + self.limit
         system_prompt = PROMPT.read_text(encoding="utf-8")
-        encoded_png = base64.b64encode(png).decode()
         last_status = 502
         for index, spec in enumerate(self.models):
             model, price_in, price_cached, price_out = spec
@@ -176,7 +192,7 @@ class ApiDesigner:
             body = json.dumps({
                 "model": model,
                 "system_instruction": system_prompt,
-                "input": [{"type": "text", "text": ASK}, {"type": "image", "data": encoded_png, "mime_type": "image/png"}],
+                "input": input_parts,
                 "generation_config": {"thinking_level": _effective_level(model, self.level), "max_output_tokens": MOST_TOKENS},
                 "response_format": {"type": "text", "mime_type": "application/json"},
                 "store": False,
