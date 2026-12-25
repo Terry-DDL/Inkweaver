@@ -18,6 +18,7 @@ import kotlin.math.hypot
 import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.random.Random
 
 /**
  * Pure-Kotlin single-motor player for any [LifePlan] and [MotionParams] (IW-33/IW-39/IW-45).
@@ -26,9 +27,10 @@ import kotlin.math.sqrt
  * `heading` offset of [motion]), so it turns in curves. Eyes and head turn first ([lookYaw]); the body follows only past
  * a dead zone. Left alone it rests. A [Mind] takes it through the stages of the person's coming and going (IW-57):
  * noticed, its character once when near, its strongest answer within reach, and letting go. These steps keep the front on
- * the person, forward, back or sideways. What is not [alive] never turns as a whole unless a step names it.
+ * the person, forward, back or sideways. While they stay far off it now and then walks to another spot and rests there. What is not [alive] never turns as a whole unless a step names it.
  * - Its own steps never bring the body surface nearer to the head than 0.8 m (3.0 m centre when `size > 0.7f`).
  * - Every step list finishes within 12.0 s; with the person gone it goes home.
+ * - A stroll never leads so near the person that it would be noticed by the stroll itself.
  * - A touch shows within 0.15 s, every time.
  */
 class LifePlayer(
@@ -59,6 +61,11 @@ class LifePlayer(
     private var shuffle = 0f
     private var shuffleSpeed = 0f
     private var nodSec = 0f
+    private val rng = Random(seed)
+    /** Where it rests while nobody is near: home, or where its last stroll led. */
+    private var spotX = 0f
+    private var spotZ = 0f
+    private var strollIn = nextStroll()
 
     /** Current position, heading, body pose offsets, and one-shot cues (updated in-place each [advance]). */
     var posX = 0f; private set
@@ -142,8 +149,8 @@ class LifePlayer(
     private val spotTurnMax = 1.9f - 0.6f * bulk
     private val turnAccel = 4.5f - 2.5f * bulk
 
-    /** True while at home with no active step list. */
-    val atHome: Boolean get() = activeSteps.isEmpty() && hypot(posX, posZ) < CreatureNumbers.REACH_EPS
+    /** True while at its resting place with no active step list. */
+    val atHome: Boolean get() = activeSteps.isEmpty() && hypot(posX - spotX, posZ - spotZ) < CreatureNumbers.REACH_EPS
 
     /** True when the body is visibly away from the ground via floating or spring arc. */
     val isAirborne: Boolean get() = motion.carry == MotionCarry.FLOAT || offsetY > 0.12f
@@ -199,6 +206,7 @@ class LifePlayer(
         joltSec = 0f; noticeSec = 0f; poseScale = 1f; poseY = 0f
         posture = Posture.DRAWN; postureAmount = 0f; altitude = 0f
         flightSec = -1f; trickRest = 0f; formHeld = 0f; shuffle = 0f; nodSec = 0f
+        spotX = 0f; spotZ = 0f; strollIn = nextStroll()
         mind.reset()
     }
 
@@ -230,7 +238,7 @@ class LifePlayer(
         } else {
             baseCrouchY = 0f
             targetY = 0f
-            if (alive && mind.stage != Stage.ALONE) live(headX, headZ, toward) else goHome(engaged)
+            if (alive && mind.stage != Stage.ALONE) live(headX, headZ, toward) else rest(dt, headX, headZ, engaged)
         }
 
         fly(dt, headX, headZ, engaged)
@@ -519,11 +527,37 @@ class LifePlayer(
         postureAmount = a.coerceIn(0f, 1f)
     }
 
-    private fun goHome(engaged: Boolean) {
+    /** Nobody about: it stands at its spot. Someone far off sees it stroll to a new one now and then. */
+    private fun rest(dt: Float, headX: Float, headZ: Float, engaged: Boolean) {
         if (!alive) return
-        if (hypot(posX, posZ) >= CreatureNumbers.REACH_EPS) goTo(0f, 0f, CreatureNumbers.SPEED * sizeSpeedScale * 0.6f)
+        if (!engaged) { spotX = 0f; spotZ = 0f }
+        val there = hypot(posX - spotX, posZ - spotZ) < CreatureNumbers.REACH_EPS
+        if (engaged && there && mind.stage == Stage.ALONE) {
+            strollIn -= dt
+            if (strollIn <= 0f) stroll(headX, headZ)
+        }
+        if (hypot(posX - spotX, posZ - spotZ) >= CreatureNumbers.REACH_EPS) goTo(spotX, spotZ, CreatureNumbers.SPEED * sizeSpeedScale * 0.6f)
         else if (!engaged) { faceOn = true; faceTo = initialHeading }
     }
+
+    /** Picks another place to stand, clear of things and well outside where the person would be noticed. */
+    private fun stroll(headX: Float, headZ: Float) {
+        strollIn = nextStroll()
+        repeat(STROLL_TRIES) {
+            val a = rng.nextFloat() * 2f * PI.toFloat()
+            val r = STROLL_MIN + rng.nextFloat() * STROLL_MORE
+            val x = cos(a) * r
+            val z = sin(a) * r
+            if (hypot(x - posX, z - posZ) >= STROLL_MIN && hypot(x - headX, z - headZ) > noticeEdge + 1f &&
+                obstacles.none { hypot(x - it.x, z - it.z) < it.radius + radius }
+            ) {
+                spotX = x; spotZ = z
+                return
+            }
+        }
+    }
+
+    private fun nextStroll(): Float = STROLL_GAP + rng.nextFloat() * STROLL_GAP
 
     private fun goTo(x: Float, z: Float, speedAt: Float) {
         val r = hypot(x, z)
@@ -755,6 +789,11 @@ class LifePlayer(
         private const val CALM_AFTER = 5f
         private const val CALM_OVER = 3f
         private const val NOD_SEC = 1.2f
+        /** A stroll begins between this many seconds and twice as many after the last. */
+        private const val STROLL_GAP = 15f
+        private const val STROLL_MIN = 1f
+        private const val STROLL_MORE = 1.2f
+        private const val STROLL_TRIES = 6
         private const val BREATH = 0.015f
         private const val REACH_EDGE = 2.8f
         private const val IDLE_WAVE_RATE = 0.42f

@@ -170,4 +170,57 @@ class CalmTest {
         }
         assertTrue("still ${gap(0)} m", gap(0) < 0.1f)
     }
+
+    @Test
+    fun aSchoolOpensBeforeSomeoneWhoWalksInByTheMetre() {
+        for (seed in 0 until 40) {
+            val rng = Random(seed)
+            val n = 6 + rng.nextInt(20)
+            val places = Array(n) { floatArrayOf(rng.nextFloat() - 0.5f, 1.2f + rng.nextFloat() * 0.8f, rng.nextFloat() - 0.5f) }
+            val flock = Flock(n)
+            var x = 6f
+            fun run(secs: Float, pace: Float, check: () -> Unit = {}) = repeat((secs / dt).toInt()) {
+                x -= pace * dt
+                flock.person(dt, x, 1.6f, 0f)
+                for (i in 0 until n) flock.step(i, dt, places[i][0], places[i][1], places[i][2])
+                check()
+            }
+            fun moved(i: Int) = hypot(flock.offset[i * 3], flock.offset[i * 3 + 2])
+            run(2f, 0f)
+            assertTrue("seed $seed stirs at 6 m", (0 until n).none { flock.disturbed(it) })
+            var headFirst = false
+            val look = { if ((0 until n).any { flock.lead[it] > 0.5f && moved(it) < 0.05f }) headFirst = true }
+            // One key press: a metre at 1.2 m/s, then a stop.
+            repeat(2) { run(1f / 1.2f, 1.2f, look); run(1.5f, 0f, look) }
+            assertTrue("seed $seed: no head turned first by 4 m", headFirst)
+            repeat(2) { run(1f / 1.2f, 1.2f); run(1.5f, 0f) }
+            run(3f, 0f) {
+                for (i in 0 until n) {
+                    val dx = places[i][0] + flock.offset[i * 3] - x
+                    val dy = places[i][1] + flock.offset[i * 3 + 1] - 1.6f
+                    val dz = places[i][2] + flock.offset[i * 3 + 2]
+                    val d = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                    assertTrue("seed $seed: fish $i is $d m from the person", d >= 1.2f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aPersonFarOffSeesItStrollAndStay() {
+        for (being in stored() + random().take(40)) {
+            val p = being.make()
+            var walked = 0f
+            var rest = 0
+            var x = p.posX; var z = p.posZ
+            repeat(60 * 90) {
+                p.advance(dt, 0f, 10f)
+                walked += hypot(p.posX - x, p.posZ - z); x = p.posX; z = p.posZ
+                if (p.speedNow < 0.05f) rest++
+                assertTrue("${being.name} strolled into the person's notice", p.mind.stage == Stage.ALONE)
+            }
+            assertTrue("${being.name} walked only $walked m", walked >= 1f)
+            assertTrue("${being.name} rested only $rest frames", rest > 60 * 45)
+        }
+    }
 }
