@@ -108,7 +108,7 @@ class Walker(val spec: BodySpec) {
         // A walking leg needs room to reach fore and aft, so the body stands a little lower over it than drawn.
         val length = leg.upper + leg.lower
         private val high = (leg.hip[1] - leg.ankle[1]).coerceAtLeast(0f)
-        private val room = min(high, 0.92f * length)
+        private val room = min(high, 0.885f * length)
         val sink = high - room
         /** How far over the ground it can be from under its hip at that height. */
         val reach = sqrt(max(STRAIGHT * STRAIGHT * length * length - room * room, 0.04f * length * length))
@@ -308,12 +308,14 @@ class Walker(val spec: BodySpec) {
         val ax = (wanted * cos(dir) - velX) * 3f * quick
         val az = (wanted * sin(dir) - velZ) * 3f * quick
         val cap = min(1f, push / hypot(ax, az).coerceAtLeast(1e-6f))
+        val wasX = velX
+        val wasZ = velZ
         velX += ax * cap * dt
         velZ += az * cap * dt
         // The body does not run away from a foot that still stands: it slows as the leg comes to its end.
         if (!aloft) {
             var share = 1f
-            val ease = 0.4f / quick
+            val ease = 0.15f / quick
             for (f in feet) if (!f.swinging) {
                 val now = off(f, x, z, heading)
                 val away = (off(f, x + velX * dt, z + velZ * dt, heading + turn * dt) - now) / dt
@@ -321,6 +323,8 @@ class Walker(val spec: BodySpec) {
             }
             velX *= share; velZ *= share; turn *= share
         }
+        val won = (velX - wasX) * cos(heading) + (velZ - wasZ) * sin(heading)
+        lean.to((won / dt / G).coerceIn(-0.3f, 0.3f), quick, dt)
         x += velX * dt
         z += velZ * dt
         heading = wrap(heading + turn * dt)
@@ -328,7 +332,6 @@ class Walker(val spec: BodySpec) {
         toGo = d
         toTurn = abs(err)
         aimX.to(velX, 3f * quick, dt); aimZ.to(velZ, 3f * quick, dt); aimTurn.to(turn, 3f * quick, dt)
-        lean.to((ax * cap * cos(heading) + az * cap * sin(heading)) / G, quick, dt)
     }
 
     /** Lifts, swings and sets down the feet. */
@@ -793,7 +796,7 @@ class Walker(val spec: BodySpec) {
         const val HALF = (PI / 2).toFloat()
         const val TURN = (2 * PI).toFloat()
         /** A living leg that carries never locks: it is straight at this share of its length. */
-        const val STRAIGHT = 0.975f
+        const val STRAIGHT = 0.96f
         /** The share of its reach at which a standing foot holds the body back. */
         const val REACHED = 0.94f
         /** A foot this near to its place, in leg lengths, stands well. */
