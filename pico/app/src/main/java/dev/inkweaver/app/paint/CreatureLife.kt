@@ -26,6 +26,8 @@ import dev.inkweaver.app.touch.MotionSoundEvent
 import dev.inkweaver.app.touch.Obstacle
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.hypot
 
 /**
@@ -78,6 +80,27 @@ internal class CreatureLife(
     )
 
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long)
+    init {
+        // Until the meshes are measured, the footprint stands for the surface.
+        if (alive) player.span = radius
+    }
+    /** How far the drawn surface reaches from the middle (IW-62). */
+    var span: Float
+        get() = player.span
+        set(value) { if (alive) player.span = value }
+    /** The farthest of the drawn surface forward, to the side and up (IW-63). */
+    fun measured(front: Float, across: Float, top: Float) {
+        player.frame.front = front; player.frame.across = across; player.frame.top = top
+    }
+    /** True while it is close up against the person on purpose. */
+    val hop: Float get() = player.hop
+    val performing: Boolean get() = player.performing
+    val contact: Boolean get() = player.relation.contact
+    val trust: Float get() = player.relation.trust
+    val word get() = player.relation.word
+    val situation get() = player.relation.situation
+    val rise: Float get() = player.rise
+    val curl: Float get() = player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadX = FAR
@@ -181,8 +204,9 @@ internal class CreatureLife(
         offsetZ = player.posZ
         offsetY = player.offsetY
         yaw = wrapAngle(frontAngle - player.heading)
-        pitchDeg = player.pitchRad * RAD_TO_DEG
-        rollDeg = player.rollRad * RAD_TO_DEG
+        // A flank leans about the way the body faces, whichever way it was drawn.
+        pitchDeg = (player.pitchRad + player.flankRad * cos(frontAngle)) * RAD_TO_DEG
+        rollDeg = (player.rollRad + player.flankRad * sin(frontAngle)) * RAD_TO_DEG
         rollSpinDeg = player.rollSpinRad * RAD_TO_DEG
         scaleMul = player.scaleMul
         squashY = player.squashY

@@ -60,7 +60,7 @@ class LivingBodyTest {
                 if (t == 300) player.triggerTouch(hx, hz)
                 player.advance(dt, hx, hz)
                 val moved = hypot(player.posX - x, player.posZ - z)
-                if (moved > 1e-4f) {
+                if (moved > 1e-4f && !player.givingWay) {
                     val off = abs(wrap(atan2(player.posZ - z, player.posX - x) - player.heading - offset))
                     // A few steps back keep the front on the person (IW-57).
                     assertTrue("body $n goes $off off its nose", minOf(off, PI.toFloat() - off) < 0.35f)

@@ -157,7 +157,7 @@ class SkinHoldsTest {
                 rigPh = ((rigPh + dp.coerceIn(-dt, dt)) % 1f + 1f) % 1f
                 rigPh
             }
-            val wantLift = if (life.motion.carry == dev.inkweaver.app.form.MotionCarry.GROUND && life.altitude <= 0f) life.offsetY else 0f
+            val wantLift = if (life.motion.carry == dev.inkweaver.app.form.MotionCarry.GROUND && life.altitude <= 0f) life.offsetY - life.hop else 0f
             smoothLift += (wantLift - smoothLift).coerceIn(-1.2f * dt, 1.2f * dt)
             rig.poseAt(
                 sp, active = true, allowFlap = flapW > 1e-3f, blend = weight, motion = life.motion,
@@ -383,6 +383,7 @@ class SkinHoldsTest {
                 "rand_$idx", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x8090a0, 0xd0a040, 0f),
                 parts, details,
                 WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+                life = dev.inkweaver.app.form.LifePlan(size = 0.4f, bond = dev.inkweaver.app.form.randomBond(java.util.Random(idx.toLong()))),
             )
             val res = replayRawRig("rand_$idx", d, limits = coarse, seed = idx + 1L, walkMode = idx % 4)
             worstBody = max(worstBody, res.rawBodyJump)

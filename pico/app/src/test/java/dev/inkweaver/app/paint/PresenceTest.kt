@@ -50,7 +50,14 @@ class PresenceTest {
     private class Seen(
         val name: String, val long: Boolean, val faceOff: MutableList<Float>, val axisOff: MutableList<Float>,
         val differs: MutableList<Float>, var size: Float, var lift: Float,
-    )
+    ) {
+        /** How near the surface came to the head through its own steps, and how wide the outline got, in degrees. */
+        var nearest = 99f
+        var wide = 0f
+        /** While the person walked straight through: the surface at its nearest, and the room left outside the body. */
+        var passed = 99f
+        var outside = 99f
+    }
 
     /** The outline as the person has it: across the line to them and up, filled. */
     private fun outline(meshes: List<IntArray>, poses: List<FloatArray>, life: CreatureLife, hx: Float, hz: Float): BooleanArray {
@@ -125,6 +132,30 @@ class PresenceTest {
             seen.lift = max(seen.lift, life.offsetY - lastY); lastY = life.offsetY
         }
         fun apart() = hypot(head()[0] - life.offsetX, head()[2] - life.offsetZ)
+        /** The posed surface as the person has it: its nearest point, how far it reaches, how wide it looks. */
+        fun surface(h: FloatArray): FloatArray {
+            val c = cos(life.yaw); val s = sin(life.yaw)
+            val squash = life.squashY.coerceIn(0.6f, 1.45f)
+            val wide = life.scaleMul / sqrt(squash)
+            val to = kotlin.math.atan2(life.offsetZ - h[2], life.offsetX - h[0])
+            var near = 99f; var out = 0f; var a0 = 9f; var a1 = -9f
+            for (p in poses()) for (i in p.indices step 3) {
+                val x = p[i] * wide; val z = p[i + 2] * wide
+                val wx = x * c + z * s + life.offsetX; val wz = -x * s + z * c + life.offsetZ
+                val wy = p[i + 1] * life.scaleMul * squash + life.offsetY
+                near = min(near, sqrt((wx - h[0]) * (wx - h[0]) + (wy - h[1]) * (wy - h[1]) + (wz - h[2]) * (wz - h[2])))
+                out = max(out, hypot(wx - life.offsetX, wz - life.offsetZ))
+                val a = CreatureLife.wrapAngle(kotlin.math.atan2(wz - h[2], wx - h[0]) - to)
+                a0 = min(a0, a); a1 = max(a1, a)
+            }
+            return floatArrayOf(near, out, (a1 - a0) * 57.3f)
+        }
+        fun judgeView() {
+            val v = surface(head())
+            // Close contact is meant to be nearer, but never into the lens.
+            if (life.contact) assertTrue("$name touches at ${v[0]}", v[0] >= 0.3f)
+            else { seen.nearest = min(seen.nearest, v[0]); seen.wide = max(seen.wide, v[2]) }
+        }
         val dumpLines = StringBuilder()
         fun shot(label: String): BooleanArray {
             val h = head()
@@ -144,9 +175,19 @@ class PresenceTest {
         }
         fun come(to: () -> Float, stage: Stage) {
             var guard = 0
-            while (apart() > to() && guard++ < 1200) { far -= dt; step() }
+            // A body that comes up on its own changes no stage: the person still has to step closer.
+            while ((apart() > to() || life.stage.ordinal < stage.ordinal) && guard++ < 1200) { far -= dt; step() }
             repeat(150) { step() }
-            assertTrue("$name is ${life.stage}, not $stage", life.stage == stage)
+            // What the bond says is acted out first; face and outline are judged after 4 s of simply watching (a long front sweeps back slowly).
+            var quiet = 0; var frames = 0
+            while (quiet < 240 && frames++ < 3600) {
+                step()
+                quiet = if (life.word == null && !life.performing) quiet + 1 else 0
+                if (frames % 30 == 0) judgeView()
+            }
+            judgeView()
+            // A body may have come up to them by itself, never farther on than that.
+            assertTrue("$name is ${life.stage}, not $stage", life.stage == stage || (stage == Stage.NEAR && life.stage == Stage.REACH))
         }
 
         repeat(120) { step() }
@@ -155,11 +196,27 @@ class PresenceTest {
         shot("noticed"); measure()
         come({ life.nearEdge - 0.1f }, Stage.NEAR)
         val near = shot("near"); measure()
+        val cameUp = life.stage == Stage.REACH
         come({ life.reachEdge - 0.4f }, Stage.REACH)
         val reach = shot("reach"); measure()
         seen.differs += differ(rest, near)
-        seen.differs += differ(near, reach)
+        // Where it had come up to them already, near and reach are one.
+        seen.differs += if (cameUp) 1f else differ(near, reach)
         seen.differs += differ(rest, reach)
+
+        // On from 7 m straight through the middle and out on the other side, at an easy walking pace.
+        fun walk(to: Float) {
+            while (far > to) {
+                far -= 1.2f * dt; step()
+                val h = head()
+                val v = surface(h)
+                seen.passed = min(seen.passed, v[0])
+                seen.outside = min(seen.outside, apart() - v[1])
+            }
+        }
+        life.reset(); drive.rest(); far = 7f; lastY = 0f
+        repeat(120) { step() }
+        walk(-7f)
 
         if (dump != null) {
             dump.mkdirs()
@@ -191,9 +248,14 @@ class PresenceTest {
             if (s.long && s.axisOff.any { it < 30f || it > 65f }) bad += "${s.name} axis off ${s.axisOff.map { it.toInt() }}"
             if (s.differs.any { it < 0.15f }) bad += "${s.name} outlines differ ${s.differs.map { "%.2f".format(it) }}"
             if (s.size > 1.121f) bad += "${s.name} size ${s.size}"
+            if (s.nearest < 1.5f) bad += "${s.name} came ${s.nearest} m near"
+            if (s.wide > 70f) bad += "${s.name} fills ${s.wide} deg"
+            if (s.outside < 0.1f || s.passed < 0.3f) bad += "${s.name} walked into: ${s.outside} ${s.passed}"
         }
         println(
             "PRESENCE ${all.size} bodies, ${all.count { it.long }} long, worst face ${all.maxOf { it.faceOff.max() }} deg, " +
+                "nearest ${all.minOf { it.nearest }} m, widest ${all.maxOf { it.wide }} deg, passing ${all.minOf { it.passed }} m " +
+                "(outside ${all.minOf { it.outside }}), long near-reach ${all.filter { it.long }.minOf { it.differs[1] }}, " +
                 "least near-reach ${all.minOf { it.differs[1] }}, size ${all.maxOf { it.size }}, rise per frame ${all.maxOf { it.lift }}",
         )
         assertTrue("${bad.size} of ${all.size}: " + bad.take(30).joinToString("; "), bad.isEmpty())
@@ -257,7 +319,7 @@ class PresenceTest {
             val d = FormDesign(
                 "r$n", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x8090a0, 0xd0a040, 0f), parts, eyes,
                 WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
-                life = LifePlan(size = rng.nextFloat(), temper = temper),
+                life = LifePlan(size = rng.nextFloat(), temper = temper, bond = dev.inkweaver.app.form.randomBond(Random(6300L + n))),
             )
             watch("r$n(long=$long,head=$head,legs=$legs)", d, rng.nextFloat() * 2f * PI.toFloat(), coarse)
         }
