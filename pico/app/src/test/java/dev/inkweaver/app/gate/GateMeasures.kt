@@ -134,7 +134,12 @@ internal object GateMeasures {
             val (lo, hi) = heightOf(item.kind)
             if (hi < lo) continue
             val ground = w.land.height(item.x, item.z)
-            if (item.y + hi * item.scale < ground + 0.02f && hi > 0.05f) buried++
+            val top = item.y + hi * item.scale
+            // More hidden than shown, over the middle of its footprint and a ring around it: a slope may hide one side.
+            val shows = (top >= ground + 0.02f).compareTo(false) + (0 until 8).count {
+                top >= w.land.height(item.x + cos(it * PI.toFloat() / 4) * item.core, item.z + sin(it * PI.toFloat() / 4) * item.core) + 0.02f
+            }
+            if (hi > 0.05f && shows < 3) buried++
             // Members of a set piece may stand on each other.
             if (item.piece == 0 && item.kind !in floats && item.y + lo * item.scale > ground + 0.2f) air++
         }
