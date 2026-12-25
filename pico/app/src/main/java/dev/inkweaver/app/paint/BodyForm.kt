@@ -24,10 +24,18 @@ internal class BodyForm private constructor(
     private val front: Float,
     /** How long the body is for its height, 0 to 1. */
     private val long: Float,
+    /** How far the masses of the body reach from the axis, up or down, and to a side. */
+    high: Float,
+    wide: Float,
 ) {
     class Binding(val segment: IntArray, val along: FloatArray)
 
     private val piece = (maxX - minX) / PIECES
+    /** A thick body bends less from piece to piece, so that its skin neither tears outside nor folds inside. */
+    private val mostSlopeStep = FOLD * piece / high.coerceAtLeast(0.05f)
+    private val mostHeadingStep = FOLD * piece / wide.coerceAtLeast(0.05f)
+    private val up = FloatArray(PIECES)
+    private val side = FloatArray(PIECES)
     /** Joint 0 is the tail end. */
     private val rest = FloatArray(JOINTS) { if (front > 0f) minX + it * piece else maxX - it * piece }
     val joints = FloatArray(JOINTS * 3)
@@ -138,10 +146,15 @@ internal class BodyForm private constructor(
         // How far an end may sink before it meets the ground.
         val room = asin(((axisY - groundY) * 0.7f / ((maxX - minX) * 0.5f).coerceAtLeast(0.05f)).coerceIn(0f, 0.9f))
         for (i in 0 until PIECES) {
-            val up = if (i >= ANCHOR) slope[i].coerceIn(-room, MAX_SLOPE) else slope[i].coerceIn(-MAX_SLOPE, room)
+            up[i] = if (i >= ANCHOR) slope[i].coerceIn(-room, MAX_SLOPE) else slope[i].coerceIn(-MAX_SLOPE, room)
+            side[i] = heading[i]
+        }
+        ease(up, mostSlopeStep)
+        ease(side, mostHeadingStep)
+        for (i in 0 until PIECES) {
             // Turn about the body's side by the slope, then about the upright by the heading.
-            val cz = cos(front * up * 0.5f); val sz = sin(front * up * 0.5f)
-            val cy = cos(heading[i] * 0.5f); val sy = sin(heading[i] * 0.5f)
+            val cz = cos(front * up[i] * 0.5f); val sz = sin(front * up[i] * 0.5f)
+            val cy = cos(side[i] * 0.5f); val sy = sin(side[i] * 0.5f)
             val o = i * 4
             segTurn[o] = cy * cz; segTurn[o + 1] = sy * sz; segTurn[o + 2] = sy * cz; segTurn[o + 3] = cy * sz
         }
@@ -157,6 +170,12 @@ internal class BodyForm private constructor(
             w /= n; x /= n; y /= n; z /= n
             turns[j * 4] = w; turns[j * 4 + 1] = x; turns[j * 4 + 2] = y; turns[j * 4 + 3] = z
         }
+    }
+
+    /** Keeps each piece within [most] of its neighbour, going out from the anchor to both ends. */
+    private fun ease(angles: FloatArray, most: Float) {
+        for (i in ANCHOR + 1 until PIECES) angles[i] = angles[i].coerceIn(angles[i - 1] - most, angles[i - 1] + most)
+        for (i in ANCHOR - 1 downTo 0) angles[i] = angles[i].coerceIn(angles[i + 1] - most, angles[i + 1] + most)
     }
 
     private fun put(seg: Int, from: Int, to: Int, dir: Float) {
@@ -215,6 +234,8 @@ internal class BodyForm private constructor(
         private const val MAX_SLOPE = 1.2f
         private const val SETTLED = 0.004f
         private const val PEER = 0.7f
+        /** The skin farthest from the axis stretches by about this share at most: the 1.6 times it may be drawn out. */
+        private const val FOLD = 0.6f
 
         private fun smooth(v: Float): Float {
             val t = v.coerceIn(0f, 1f)
@@ -228,6 +249,12 @@ internal class BodyForm private constructor(
         fun createCanonical(design: FormDesign, frame: dev.inkweaver.app.form.BodyFrame, groundY: Float, long: Boolean): BodyForm? {
             var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
             var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            // Only the masses make a body thick: a leg or a feeler may reach far and still bend with it.
+            var massLow = Float.MAX_VALUE; var massHigh = -Float.MAX_VALUE
+            var wide = 0f; var limbRadius = 0f
+            fun mass(y0: Float, y1: Float, side: Float) {
+                massLow = minOf(massLow, y0); massHigh = maxOf(massHigh, y1); wide = maxOf(wide, side)
+            }
             fun take(x0: Float, x1: Float, y0: Float, y1: Float) {
                 minX = minOf(minX, x0); maxX = maxOf(maxX, x1); minY = minOf(minY, y0); maxY = maxOf(maxY, y1)
             }
@@ -238,23 +265,28 @@ internal class BodyForm private constructor(
                         val r = p.nodes[i + 3]
                         val cx = frame.toCanonX(p.nodes[i], p.nodes[i + 2] * sz)
                         take(cx - r, cx + r, p.nodes[i + 1] - r, p.nodes[i + 1] + r)
+                        limbRadius = maxOf(limbRadius, r)
                     }
                     is Ball -> if (!p.cut) for (sz in sides) {
                         val r = maxOf(p.radii.x, p.radii.z)
                         val cx = frame.toCanonX(p.center.x, p.center.z * sz)
                         take(cx - r, cx + r, p.center.y - p.radii.y, p.center.y + p.radii.y)
+                        mass(p.center.y - p.radii.y, p.center.y + p.radii.y, abs(frame.toCanonZ(p.center.x, p.center.z * sz)) + r)
                     }
                     is Box -> for (sz in sides) {
                         val r = maxOf(p.half.x, p.half.z)
                         val cx = frame.toCanonX(p.center.x, p.center.z * sz)
                         take(cx - r, cx + r, p.center.y - p.half.y, p.center.y + p.half.y)
+                        mass(p.center.y - p.half.y, p.center.y + p.half.y, abs(frame.toCanonZ(p.center.x, p.center.z * sz)) + r)
                     }
                 }
             }
             if (maxX - minX < 0.05f) return null
             val ratio = (maxX - minX) / (maxY - minY).coerceAtLeast(0.05f)
             val length = if (long) 1f else ((ratio - 1.5f) / 2f).coerceIn(0f, 1f)
-            return BodyForm(minX, maxX, (minY + maxY) * 0.5f, minOf(groundY, minY), 1f, length)
+            val axis = (minY + maxY) * 0.5f
+            val high = maxOf(limbRadius, massHigh - axis, axis - massLow)
+            return BodyForm(minX, maxX, axis, minOf(groundY, minY), 1f, length, high, maxOf(limbRadius, wide))
         }
     }
 }
