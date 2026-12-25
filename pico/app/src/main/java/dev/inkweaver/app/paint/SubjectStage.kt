@@ -59,6 +59,18 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         most
     } ?: 0f
 
+    /** The farthest forward, to either side and up, for acting close to the person (IW-63). */
+    private val extent = prepared?.let { pr ->
+        val cx = pr.rig.frame.toCanonX(pivotX, pivotZ); val cz = pr.rig.frame.toCanonZ(pivotX, pivotZ)
+        val most = floatArrayOf(0f, 0f, 0f)
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices step 3) {
+            most[0] = maxOf(most[0], kotlin.math.abs(b.basePos[i] - cx))
+            most[1] = maxOf(most[1], kotlin.math.abs(b.basePos[i + 2] - cz))
+            most[2] = maxOf(most[2], b.basePos[i + 1])
+        }
+        most
+    } ?: FloatArray(3)
+
     /** How far the front of a long body is turned by now, in radians of `atan2(z, x)`. */
     val stanceTurn: Float get() = stance?.turn ?: 0f
 
@@ -73,6 +85,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         val pr = prepared ?: return false
         if (pose.isEmpty()) return false
         life?.span = span
+        life?.measured(extent[0], extent[1], extent[2])
         val target = when {
             phaseOverride != null -> 1f
             life != null && life.isActive -> 1f
@@ -116,7 +129,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
         } else if (life != null) {
-            val wantLift = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) life.offsetY else 0f
+            val wantLift = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) life.offsetY - life.hop else 0f
             val liftStep = 1.2f * dt.coerceIn(0f, 0.05f)
             smoothBodyLiftY += (wantLift - smoothBodyLiftY).coerceIn(-liftStep, liftStep)
             pr.rig.poseAt(

@@ -287,6 +287,8 @@ class LifePlan(
     val can: LifeCan? = null,
     /** One moment of surprise invented for this drawing, shown rarely (IW-50). */
     val trick: List<LifeStep> = emptyList(),
+    /** Its relationship with the person (IW-63), or null when the answer does not say. */
+    val bond: Bond? = null,
 ) {
     fun effectiveTemper(): LifeTemper = temper ?: LifeTemper.derive(mood, size, near + touch.flatten())
 

@@ -152,7 +152,9 @@ class PresenceTest {
         }
         fun judgeView() {
             val v = surface(head())
-            seen.nearest = min(seen.nearest, v[0]); seen.wide = max(seen.wide, v[2])
+            // Close contact is meant to be nearer, but never into the lens.
+            if (life.contact) assertTrue("$name touches at ${v[0]}", v[0] >= 0.3f)
+            else { seen.nearest = min(seen.nearest, v[0]); seen.wide = max(seen.wide, v[2]) }
         }
         val dumpLines = StringBuilder()
         fun shot(label: String): BooleanArray {
@@ -173,10 +175,19 @@ class PresenceTest {
         }
         fun come(to: () -> Float, stage: Stage) {
             var guard = 0
-            while (apart() > to() && guard++ < 1200) { far -= dt; step() }
+            // A body that comes up on its own changes no stage: the person still has to step closer.
+            while ((apart() > to() || life.stage.ordinal < stage.ordinal) && guard++ < 1200) { far -= dt; step() }
             repeat(150) { step() }
+            // What the bond says is acted out first; face and outline are judged after 4 s of simply watching (a long front sweeps back slowly).
+            var quiet = 0; var frames = 0
+            while (quiet < 240 && frames++ < 3600) {
+                step()
+                quiet = if (life.word == null && !life.performing) quiet + 1 else 0
+                if (frames % 30 == 0) judgeView()
+            }
             judgeView()
-            assertTrue("$name is ${life.stage}, not $stage", life.stage == stage)
+            // A body may have come up to them by itself, never farther on than that.
+            assertTrue("$name is ${life.stage}, not $stage", life.stage == stage || (stage == Stage.NEAR && life.stage == Stage.REACH))
         }
 
         repeat(120) { step() }
@@ -185,10 +196,12 @@ class PresenceTest {
         shot("noticed"); measure()
         come({ life.nearEdge - 0.1f }, Stage.NEAR)
         val near = shot("near"); measure()
+        val cameUp = life.stage == Stage.REACH
         come({ life.reachEdge - 0.4f }, Stage.REACH)
         val reach = shot("reach"); measure()
         seen.differs += differ(rest, near)
-        seen.differs += differ(near, reach)
+        // Where it had come up to them already, near and reach are one.
+        seen.differs += if (cameUp) 1f else differ(near, reach)
         seen.differs += differ(rest, reach)
 
         // On from 7 m straight through the middle and out on the other side, at an easy walking pace.
@@ -306,7 +319,7 @@ class PresenceTest {
             val d = FormDesign(
                 "r$n", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x8090a0, 0xd0a040, 0f), parts, eyes,
                 WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
-                life = LifePlan(size = rng.nextFloat(), temper = temper),
+                life = LifePlan(size = rng.nextFloat(), temper = temper, bond = dev.inkweaver.app.form.randomBond(Random(6300L + n))),
             )
             watch("r$n(long=$long,head=$head,legs=$legs)", d, rng.nextFloat() * 2f * PI.toFloat(), coarse)
         }

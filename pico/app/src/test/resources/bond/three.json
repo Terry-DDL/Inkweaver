@@ -1,0 +1,7 @@
+{"space":{"keep":2.6,"give":0.8,"follow":0.8,"side":0.9,"dare":1.6},"when":[
+{"on":"sees","do":[{"do":"bow","secs":2}]},
+{"on":"comes","do":[{"do":"dance","secs":4,"strength":1}]},
+{"on":"reach","do":[{"do":"pounce","secs":1.5},{"do":"roll_over","secs":2}]},
+{"on":"stays","do":[{"do":"dance","secs":4,"strength":1},{"do":"bow","secs":2}]},
+{"on":"leaves","do":[{"do":"dance","secs":3}]},
+{"on":"returns","do":[{"do":"pounce","secs":1.5},{"do":"dance","secs":3}]}]}
