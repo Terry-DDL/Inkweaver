@@ -24,11 +24,11 @@ import org.junit.Test
 class UnchangedMeadowsTest {
     // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Updated for IW-92 (stronger tight contact shadow under feet, soft fade to zero at grid edge).
+    // Updated for IW-92 (stronger tight contact shadow under feet including Ground.WATER, soft fade to zero at grid edge).
     private val before = mapOf(
-        "beast grass" to "636471d9", "beast snow" to "3b57f511", "beast water" to "fc1a802e", "beast air" to "cb328d00",
+        "beast grass" to "636471d9", "beast snow" to "3b57f511", "beast water" to "e6f09c61", "beast air" to "cb328d00",
         "land grass" to "ba18876b", "land snow" to "c1ea0c7d", "land water" to "9de981ed", "land air" to "070e08d4",
-        "drawing LAND" to "a78874c2", "drawing WATER" to "58f32891", "drawing AIR" to "96b1b908",
+        "drawing LAND" to "a78874c2", "drawing WATER" to "322546a2", "drawing AIR" to "96b1b908",
     )
 
     /** Updated for IW-92 (stronger contact shadow + merged IW-89 near ground). */
