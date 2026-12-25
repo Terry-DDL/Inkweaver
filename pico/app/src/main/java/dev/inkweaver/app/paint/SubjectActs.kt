@@ -275,7 +275,12 @@ class SubjectActPlan private constructor(
             if (v == 0f) continue
             val w = weights[i][mesh]
             val motion = motions[i]
-            for (p in 0 until points.size / 3) motion.apply(points, p * 3, v, w[from?.get(p) ?: p])
+            // A part that goes round goes as one piece: a share of a full turn would wind the seam into a spiral.
+            val whole = ActPlayer.isSpin(rules[i])
+            for (p in 0 until points.size / 3) {
+                val share = w[from?.get(p) ?: p]
+                motion.apply(points, p * 3, v, if (!whole) share else if (share > 0.5f) 1f else 0f)
+            }
         }
     }
 

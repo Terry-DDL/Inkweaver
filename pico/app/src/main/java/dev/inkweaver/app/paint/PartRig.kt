@@ -388,8 +388,36 @@ internal class PartRig private constructor(
         val hasSkin = skinBind != null && skinBind.vertexCount > 0
         val skinStride = if (hasSkin) maxOf(1, skinBind!!.vertexCount / 4000) else 1
         val pieceOf = IntArray(vc)
+        val span = if (hasSkin) diagonal(skinBind!!.basePos, IntArray(skinBind.vertexCount) { it }) else 0f
         for (verts in members.values) {
-            if (hasSkin) {
+            // A long stripe, ridge or ribbon lying on the body bends with it, point by point; carried as one piece from
+            // one place it would stand off in the air as soon as the body moves (IW-70).
+            val along = if (hasSkin && diagonal(canon, verts.toIntArray()) > LONG_PIECE * span) {
+                nearestOnSkin(canon, verts, skinBind!!, skinStride, maxOf(LYING_NEAR, LYING_SHARE * span))
+            } else null
+            if (along != null) {
+                val sb = skinBind!!
+                for ((n, dv) in verts.withIndex()) {
+                    val sv = along[n]
+                    for (k in 0 until 4) { joints[dv * 4 + k] = sb.joints[sv * 4 + k]; weights[dv * 4 + k] = sb.weights[sv * 4 + k] }
+                    val sBend = sb.bend
+                    if (ownBend != null && sBend != null) {
+                        ownBend.head[dv] = sBend.head[sv]
+                        val pieces = sBend.share.size / sb.vertexCount
+                        if (pieces > 0) System.arraycopy(sBend.share, sv * pieces, ownBend.share, dv * pieces, pieces)
+                    }
+                    val sForm = sb.form
+                    if (ownForm != null && sForm != null) {
+                        ownForm.segment[dv] = sForm.segment[sv]
+                        ownForm.along[dv] = sForm.along[sv]
+                    }
+                    val dx = canon[dv * 3] - sb.basePos[sv * 3]
+                    val dy = canon[dv * 3 + 1] - sb.basePos[sv * 3 + 1]
+                    val dz = canon[dv * 3 + 2] - sb.basePos[sv * 3 + 2]
+                    pieceOf[dv] = anchors.size
+                    anchors += DetailAnchor(dv, sv, sqrt(dx * dx + dy * dy + dz * dz))
+                }
+            } else if (hasSkin) {
                 val sb = skinBind!!
                 // For every connected piece (including large fans/feathers), anchor at the vertex closest to the skin.
                 val vStep = maxOf(1, verts.size / 120)
@@ -450,6 +478,39 @@ internal class PartRig private constructor(
         binding.detailAnchors = anchors
         if (hasSkin) { binding.skin = skinBind; binding.pieceOf = pieceOf }
         return binding
+    }
+
+    private fun diagonal(points: FloatArray, verts: IntArray): Float {
+        var x0 = Float.MAX_VALUE; var y0 = Float.MAX_VALUE; var z0 = Float.MAX_VALUE
+        var x1 = -Float.MAX_VALUE; var y1 = -Float.MAX_VALUE; var z1 = -Float.MAX_VALUE
+        for (v in verts) {
+            x0 = minOf(x0, points[v * 3]); x1 = maxOf(x1, points[v * 3])
+            y0 = minOf(y0, points[v * 3 + 1]); y1 = maxOf(y1, points[v * 3 + 1])
+            z0 = minOf(z0, points[v * 3 + 2]); z1 = maxOf(z1, points[v * 3 + 2])
+        }
+        if (x1 < x0) return 0f
+        return sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0))
+    }
+
+    /** The nearest skin vertex of each of [verts], or null when any of them stands farther off than [most]. */
+    private fun nearestOnSkin(canon: FloatArray, verts: List<Int>, skin: SkinBinding, stride: Int, most: Float): IntArray? {
+        val out = IntArray(verts.size)
+        for ((n, v) in verts.withIndex()) {
+            var best = most * most
+            var found = -1
+            var s = 0
+            while (s < skin.vertexCount) {
+                val dx = canon[v * 3] - skin.basePos[s * 3]
+                val dy = canon[v * 3 + 1] - skin.basePos[s * 3 + 1]
+                val dz = canon[v * 3 + 2] - skin.basePos[s * 3 + 2]
+                val d = dx * dx + dy * dy + dz * dz
+                if (d <= best) { best = d; found = s }
+                s += stride
+            }
+            if (found < 0) return null
+            out[n] = found
+        }
+        return out
     }
 
     private fun computeWeightsInto(px: Float, py: Float, pz: Float, blendRadius: Float, outJ: IntArray, outW: FloatArray, outOff: Int) {
@@ -937,6 +998,10 @@ internal class PartRig private constructor(
 
     companion object {
         const val DEFAULT_BLEND_RADIUS = 0.30f
+        /** A piece longer than this share of the body lies on it, if it stays this near all the way. */
+        private const val LONG_PIECE = 0.3f
+        private const val LYING_NEAR = 0.14f
+        private const val LYING_SHARE = 0.035f
         const val MIN_SPINE_COUNT = 5
         const val MAX_SPINE_COUNT = 7
         const val MAX_LEGS = LegGuard.MAX_LEGS

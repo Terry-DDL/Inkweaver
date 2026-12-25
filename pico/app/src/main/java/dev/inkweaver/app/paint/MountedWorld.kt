@@ -630,7 +630,7 @@ internal class MountedWorld(
         }
         if (rig.update(dt, life, debugWalkPhase, localHead)) rigChanged = true
         if (standing) {
-            acts.updateSubjectProximity(dt, localHead, subjectRadius)
+            acts.updateSubjectProximity(dt, localHead, subjectRadius, life?.scale ?: 1f)
         }
         acts.advance(if (standing) dt else 0f, rigChanged, if (standing) head else null)
         rigChanged = false

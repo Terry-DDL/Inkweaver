@@ -61,7 +61,7 @@ class CreaturePreviewTest {
     private fun srgbToLinear(c: Float): Float = c.coerceIn(0f, 1f).pow(2.2f)
     private fun linearToSrgbByte(c: Float): Int = (c.coerceIn(0f, 1f).pow(1f / 2.2f) * 255f + 0.5f).toInt().coerceIn(0, 255)
 
-    private fun skinPictureTexture(pic: SkinPicture): TextureRgb {
+    internal fun skinPictureTexture(pic: SkinPicture): TextureRgb {
         val lin = FloatArray(pic.width * pic.height * 3)
         val px = pic.pixels
         for (i in px.indices) {
@@ -74,7 +74,7 @@ class CreaturePreviewTest {
         return TextureRgb(pic.width, pic.height, lin, clamp = true)
     }
 
-    private fun legacySkinTexture(skin: Skin, w: Int = 256, h: Int = 256): TextureRgb {
+    internal fun legacySkinTexture(skin: Skin, w: Int = 256, h: Int = 256): TextureRgb {
         val lin = FloatArray(w * h * 3)
         val br = (((skin.tint shr 16) and 0xFF) / 255f * 1.12f).coerceIn(0f, 1f)
         val bg = (((skin.tint shr 8) and 0xFF) / 255f * 1.12f).coerceIn(0f, 1f)
@@ -142,7 +142,7 @@ class CreaturePreviewTest {
         }
     }
 
-    private fun renderView(
+    internal fun renderView(
         batches: List<PaintedBatch>,
         skinTex: TextureRgb?,
         frontAngle: Float,
@@ -151,6 +151,10 @@ class CreaturePreviewTest {
         w: Int,
         h: Int,
         silhouette: Boolean = false,
+        /** A person's eye and what it looks at, in place of the view that frames the whole form. */
+        eye: FloatArray? = null,
+        target: FloatArray? = null,
+        zoom: Float = 1.25f,
     ): ByteArray {
         val rgb = ByteArray(w * h * 3)
         // Warm Xuan paper background
@@ -171,17 +175,17 @@ class CreaturePreviewTest {
             }
         }
         if (minX > maxX) return rgb
-        val cx = (minX + maxX) * 0.5f
-        val cy = (minY + maxY) * 0.5f
-        val cz = (minZ + maxZ) * 0.5f
+        val cx = target?.get(0) ?: ((minX + maxX) * 0.5f)
+        val cy = target?.get(1) ?: ((minY + maxY) * 0.5f)
+        val cz = target?.get(2) ?: ((minZ + maxZ) * 0.5f)
         val radius = max(0.3f, sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY) + (maxZ - minZ) * (maxZ - minZ)) * 0.5f)
 
         val camAngle = frontAngle + yawOffsetDeg * PI.toFloat() / 180f
         val elev = pitchDeg * PI.toFloat() / 180f
         val dist = radius * 2.85f
-        val camX = cx + cos(camAngle) * cos(elev) * dist
-        val camY = cy + sin(elev) * dist
-        val camZ = cz + sin(camAngle) * cos(elev) * dist
+        val camX = eye?.get(0) ?: (cx + cos(camAngle) * cos(elev) * dist)
+        val camY = eye?.get(1) ?: (cy + sin(elev) * dist)
+        val camZ = eye?.get(2) ?: (cz + sin(camAngle) * cos(elev) * dist)
 
         // Camera basis: forward = target - cam
         var fx = cx - camX; var fy = cy - camY; var fz = cz - camZ
@@ -196,7 +200,7 @@ class CreaturePreviewTest {
         val uy = rz * fx - rx * fz
         val uz = rx * fy - ry * fx
 
-        val focal = w * 1.25f
+        val focal = w * zoom
         val halfW = w * 0.5f
         val halfH = h * 0.5f
         val texSample = FloatArray(3)
@@ -294,7 +298,7 @@ class CreaturePreviewTest {
         return out
     }
 
-    private fun writePng(file: File, w: Int, h: Int, rgb: ByteArray) {
+    internal fun writePng(file: File, w: Int, h: Int, rgb: ByteArray) {
         file.parentFile?.mkdirs()
         val raw = ByteArray(h * (1 + w * 3))
         for (y in 0 until h) {

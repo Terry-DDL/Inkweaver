@@ -366,7 +366,7 @@ internal class SubjectStage(
                 val k = life.scale
                 floatArrayOf(prepared.midX + (dx * c + dz * s) / k, (h[1] - life.offsetY) / k, prepared.midZ + (dz * c - dx * s) / k)
             }
-            acts.updateSubjectProximity(dt, localHead, prepared.reach)
+            acts.updateSubjectProximity(dt, localHead, prepared.reach, life.scale)
         }
         acts.advance(if (standing) dt else 0f, rigChanged)
         rigChanged = false
