@@ -24,31 +24,42 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         val tuft = pair("tuft", Grasses::tuft)
         val tall = pair("tall", Grasses::tall)
         val distant = bed("distant grass", Grasses.distant(Grasses.DISTANT), 0.1f, thinFirst = true)
-        scatter(1500, { if (dice.next() < 0.6f) dice.range(4.8f, 9.2f) else near(12f) }) { x, z -> if (bare(x, z) > 0.27f) put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
-        scatter(760, { near(17f) }) { x, z -> if (bare(x, z) > 0.36f) put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
-        scatter(1100, { near(16f) }) { x, z -> if (patch(x, z) > 0.6f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
+        // IW-64 Step 3: nature grows in drifts anchored to trees/rocks/buildings; leave at least a third of the meadow quiet.
+        val anchors = items.filter { !it.kind.airborne && !it.kind.schooling && it.kind != WorldKind.MOUNTAIN && hypot(it.x, it.z) < 26f }
+        for (a in anchors.take(18)) {
+            val wide = maxOf(1.2f, a.core * 1.45f)
+            drift(a.x, a.z, wide, 22) { x, z -> put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
+            drift(a.x, a.z, wide * 0.9f, 12) { x, z -> put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
+            drift(a.x, a.z, wide * 0.85f, 8) { x, z -> put(lit(tall, x, z), x, z, dice.range(0.7f, 1.25f)) }
+        }
+        scatter(820, { if (dice.next() < 0.6f) dice.range(4.8f, 9.2f) else near(12f) }) { x, z -> if (bare(x, z) > 0.48f) put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
+        scatter(420, { near(17f) }) { x, z -> if (bare(x, z) > 0.56f) put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
+        scatter(520, { near(16f) }) { x, z -> if (patch(x, z) > 0.68f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
         // Fewer and larger toward the hills, where the painted ground takes over.
-        scatter(560, { between(13f, 46f) }) { x, z -> if (bare(x, z) > 0.3f) put(distant, x, z, dice.range(0.8f, 1.2f) * (1 + hypot(x, z) * 0.012f)) }
+        scatter(400, { between(13f, 46f) }) { x, z -> if (bare(x, z) > 0.44f) put(distant, x, z, dice.range(0.8f, 1.2f) * (1 + hypot(x, z) * 0.012f)) }
     }
 
     private fun Sowing.flowers() {
-        val kinds = listOf(bed("daisy", Flowers.daisy()), bed("spike", Flowers.spike()), bed("cup", Flowers.cup()), bed("star", Flowers.star()), bed("ear", Flowers.ear()))
-        val centres = listOf(4.6f, 10.3f, 12.5f, 10f, 3.8f, 14.5f)
-        var inner = 0
-        for (n in 0 until 22) {
-            // One species rules a drift and a second one is mixed in.
-            val a = shift + n * 2.4f; val r = centres[n % centres.size] + dice.range(-0.5f, 0.9f)
-            val wide = 0.6f + r * 0.09f
-            // Between the viewer and the subject only small kinds, never the tall spikes.
-            val main = if (r < WorldLayout.RING_INNER) LOW[inner++ % LOW.size] else n % kinds.size
-            drift(cos(a) * r, sin(a) * r, wide, 26) { x, z -> put(kinds[if (dice.next() < 0.15f) SECOND else main], x, z, dice.range(0.9f, 1.5f)) }
+        // IW-64 Step 3: at most two flower colours/species per world (cohesive shan shui pair), clustered near trees/stones rather than confetti.
+        val pairPick = when ((shift.toInt() and 0x7fffffff) % 3) {
+            0 -> listOf(bed("daisy", Flowers.daisy()), bed("star", Flowers.star()))
+            1 -> listOf(bed("spike", Flowers.spike()), bed("star", Flowers.star()))
+            else -> listOf(bed("daisy", Flowers.daisy()), bed("cup", Flowers.cup()))
         }
-        // Blue stars are low enough for the viewer's ring.
-        for (n in 0 until 7) (shift + 1 + n * 0.9f).let { a -> drift(cos(a) * 7f, sin(a) * 7f, 0.9f, 8) { x, z -> put(kinds[3], x, z, 0.9f) } }
+        val main = pairPick[0]
+        val accent = pairPick[1]
+        val anchors = items.filter { !it.kind.airborne && !it.kind.schooling && it.kind != WorldKind.MOUNTAIN && hypot(it.x, it.z) < 22f }
+        for ((n, a) in anchors.take(8).withIndex()) {
+            val wide = maxOf(1.0f, a.core * 1.1f)
+            val chosen = if (n % 3 == 0) accent else main
+            drift(a.x, a.z, wide, 20) { x, z -> put(chosen, x, z, dice.range(0.9f, 1.45f)) }
+        }
+        // Only a few quiet ring-side drifts of the secondary species (low enough for the walking circle).
+        for (n in 0 until 4) (shift + 0.9f + n * 1.55f).let { a -> drift(cos(a) * 7f, sin(a) * 7f, 0.85f, 7) { x, z -> put(accent, x, z, 0.9f) } }
         val far = bed("distant flowers", Flowers.distant(), 0.12f)
-        for (n in 0 until 14) (shift + n * 2.4f).let { a -> val r = 17f + n * 1.3f; drift(cos(a) * r, sin(a) * r, 2.6f, 9) { x, z -> put(far, x, z, dice.range(0.9f, 1.5f)) } }
+        for (n in 0 until 7) (shift + n * 2.4f).let { a -> val r = 18f + n * 1.5f; drift(cos(a) * r, sin(a) * r, 2.4f, 8) { x, z -> put(far, x, z, dice.range(0.9f, 1.4f)) } }
         val seeds = bed("seed head", Flowers.seedHead())
-        scatter(70, { near(14f) }) { x, z -> put(seeds, x, z, dice.range(0.8f, 1.2f)) }
+        scatter(40, { near(14f) }) { x, z -> if (patch(x, z) > 0.62f) put(seeds, x, z, dice.range(0.8f, 1.2f)) }
         petals(110)
     }
 

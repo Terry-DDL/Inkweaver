@@ -58,7 +58,7 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
     // Mist wisps are flat, so they face the middle of the ring.
     private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
     private val sways = WorldKit.sways(p.item.kind)
-    private val sandy = p.item.kind == WorldKind.MOUNTAIN && palette.sand && composed
+    private val sandy = (p.item.kind == WorldKind.MOUNTAIN || p.item.kind == WorldKind.ROCK) && palette.sand && composed
     private val c = cos(yaw)
     private val s = sin(yaw)
 

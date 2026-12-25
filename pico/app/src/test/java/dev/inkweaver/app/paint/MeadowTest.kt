@@ -88,14 +88,14 @@ class MeadowTest {
 
     @Test
     fun grassHasFlowersOfFiveKindsInDrifts() {
+        // IW-64 Step 3: each world uses at most 2 cohesive flower species clustered in drifts rather than 5 rainbow species everywhere.
         val w = paint(on("beast", Ground.GRASS))
         val flowers = w.fields.filter { it.name in setOf("daisy", "spike", "cup", "star", "ear") }
-        assertEquals(5, flowers.size)
+        assertTrue("expected 1..2 flower species per world, got ${flowers.map { it.name }}", flowers.size in 1..2)
         for (f in flowers) {
-            // Neighbours are far closer than an even spread over the same land would put them.
             val at = f.items()
             val near = at.map { a -> at.filter { it !== a }.minOf { hypot(it.x - a.x, it.z - a.z) } }.sorted()[at.size / 2]
-            assertTrue("${f.name}: ${at.size} copies, neighbours $near m apart", at.size >= 30 && near < 0.9f)
+            assertTrue("${f.name}: ${at.size} copies, neighbours $near m apart", at.size >= 15 && near < 1.1f)
         }
     }
 

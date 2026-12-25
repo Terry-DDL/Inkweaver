@@ -17,9 +17,9 @@ enum class Composition(
     /** High distance: one tall landmark off the middle, two small companions, everything else air. */
     TALL_PEAK(-17f, 33f),
     /** Deep distance: sides that step inward, and a way between them to a far landmark. */
-    DEEP_VALLEY(3f, 48f),
+    DEEP_VALLEY(4f, 44f),
     /** Level distance: a wide open flat, one lone landmark far to the side. */
-    OPEN_SHORE(27f, 29f),
+    OPEN_SHORE(24f, 27f),
     ;
 
     val landmarkX get() = sin(bearing * (PI / 180).toFloat()) * far
@@ -62,32 +62,37 @@ internal class Composer(
         when (way) {
             Composition.TALL_PEAK -> {
                 landmark(1f)
-                companions(-31f to 30f, -6f to 40f, share = 0.5f)
-                near(1f)
+                companions(-31f to 30f, -6f to 42f, share = 0.55f)
+                near(-1f, scaleMul = 1.25f)
+                story(20f, 22f)
                 way(floatArrayOf(5f, 7f, -4f, 14f, -10f, 22f, -16f, 28f))
                 groups(-34f to 17f, 30f to 24f, 120f to 16f)
             }
             Composition.DEEP_VALLEY -> {
                 // Sides that step inward, each pair farther and larger than the one before.
-                slope(-38f, 13f, 0.3f)
-                slope(36f, 18f, 0.38f)
-                slope(-24f, 25f, 0.5f)
-                slope(22f, 34f, 0.6f)
-                landmark(1.15f)
-                near(-1f)
+                slope(-40f, 15f, 0.34f)
+                slope(38f, 19f, 0.42f)
+                slope(-25f, 26f, 0.52f)
+                slope(23f, 35f, 0.62f)
+                landmark(1.2f)
+                near(-1f, scaleMul = 1.2f)
                 // Under water the valley is a gorge: something dark stands on either hand.
-                if (sea) near(1f)
-                way(floatArrayOf(-6f, 7f, 8f, 13f, -7f, 21f, 5f, 30f, 3f, 40f))
+                if (sea) near(1f, scaleMul = 1.1f)
+                story(16f, 21f)
+                way(floatArrayOf(-6f, 7f, 8f, 13f, -7f, 21f, 5f, 29f, 4f, 38f))
                 groups(-46f to 20f, 44f to 22f)
             }
             Composition.OPEN_SHORE -> {
-                landmark(0.75f)
-                companions(36f to 33f, 18f to 38f, share = 0.4f)
-                near(-1f)
-                way(floatArrayOf(-8f, 7f, -2f, 14f, 12f, 19f, 24f, 25f))
+                landmark(0.85f)
+                companions(38f to 35f, 15f to 42f, share = 0.45f)
+                near(-1f, scaleMul = 1.2f)
+                if (sea) near(1f, scaleMul = 1.05f)
+                story(-22f, 22f)
+                way(floatArrayOf(-8f, 7f, -2f, 14f, 12f, 19f, 22f, 24f))
                 groups(-40f to 19f, -55f to 24f)
             }
         }
+        if (sea) gardens()
         calmBehind()
         animals()
     }
@@ -140,9 +145,16 @@ internal class Composer(
 
     private fun landmark(big: Float) {
         val kind = landmarkKind()
-        // The boat lies across the view; size() already says how large it is seen.
-        val scale = size(kind) * if (sea && way == Composition.OPEN_SHORE) 1f else big
-        if (kind == WorldKind.BOAT) put(kind, way.landmarkX, way.landmarkZ, scale, 1.2f) else put(kind, way.landmarkX, way.landmarkZ, scale)
+        // Keep underwater arch/boat landmarks closer so they stay vivid through the water mist instead of disappearing.
+        val far = when {
+            sea && way == Composition.DEEP_VALLEY -> 27f
+            sea && way == Composition.OPEN_SHORE -> 22f
+            else -> way.far
+        }
+        val lx = x(way.bearing, far)
+        val lz = z(way.bearing, far)
+        val scale = size(kind) * if (sea && way == Composition.OPEN_SHORE) 1.25f else big
+        if (kind == WorldKind.BOAT) put(kind, lx, lz, scale, 1.1f) else put(kind, lx, lz, scale)
     }
 
     private fun companions(one: Pair<Float, Float>, two: Pair<Float, Float>, share: Float) {
@@ -164,21 +176,75 @@ internal class Composer(
     }
 
     /**
-     * Something tall and close that stands just inside the edge of the first view, on the [side] given (-1 left, 1 right),
-     * with a stone and a tuft at its foot. Where the subject is so wide that there is no room beside it, it is left out.
+     * Something large and dark near the edge of the view, standing cleanly OUTSIDE the walking ring (so it is never
+     * silently rejected by [RING_INNER]), with a stone and tuft at its foot (IW-64 Step 2).
      */
-    private fun near(side: Float) {
+    private fun near(side: Float, scaleMul: Float = 1f) {
         val tall = if (sea) WorldKind.KELP else if (world.ground == Ground.SAND) WorldKind.POPLAR else WorldKind.PINE
-        val size = if (sea) 1.2f else 0.8f
-        val beside = atan2(b.shadow.reach, VIEWER_Z) + atan2(tall.reach * size, NEAR)
-        val bearing = maxOf(EDGE, beside / RAD + 3f)
-        if (bearing > VIEW) return
-        val x = x(side * bearing, NEAR); val z = z(side * bearing, NEAR)
-        // All of it or none: a stone alone at the edge frames nothing.
-        if (hypot(x, z) - tall.reach * size < b.shadow.reach) return
-        if (!put(tall, x, z, size, range(-0.4f, 0.4f), dark = sea)) return
-        put(WorldKind.ROCK, x + side * 0.5f, z + 0.2f, 0.55f, range(0f, TURN), dark = sea)
-        put(if (sea) WorldKind.SEAWEED else WorldKind.SILVER_GRASS, x + side * 0.25f, z + 0.6f, 0.8f, range(0f, TURN), dark = sea)
+        val size = (if (sea) 1.35f else 1.2f) * scaleMul
+        val bearing = if (sea) 33f else 35f
+        // Place just outside RING_OUTER along the sightline edge so it frames the shot without blocking the subject.
+        val minR = WorldLayout.RING_OUTER + tall.reach * size * 0.55f + 0.5f
+        var far = 13.5f
+        while (far < 24f && hypot(x(side * bearing, far), z(side * bearing, far)) - tall.core * size < WorldLayout.RING_OUTER + 0.4f) {
+            far += 1f
+        }
+        if (hypot(x(side * bearing, far), z(side * bearing, far)) < minR) far += 1.5f
+        val nx = x(side * bearing, far)
+        val nz = z(side * bearing, far)
+        if (!put(tall, nx, nz, size, range(-0.4f, 0.4f), dark = true)) {
+            // Try a touch farther outward so a wide companion never leaves the edge completely bare.
+            val fx = x(side * (bearing + 4f), far + 2.5f)
+            val fz = z(side * (bearing + 4f), far + 2.5f)
+            if (!put(tall, fx, fz, size * 0.9f, range(-0.4f, 0.4f), dark = true)) return
+            put(WorldKind.ROCK, fx + side * 1.1f, fz + 0.4f, 0.85f, range(0f, TURN), dark = true)
+            put(if (sea) WorldKind.SEAWEED else WorldKind.SILVER_GRASS, fx - side * 0.6f, fz + 0.9f, 1.0f, range(0f, TURN), dark = sea)
+            return
+        }
+        put(WorldKind.ROCK, nx + side * 1.1f, nz + 0.4f, 0.85f, range(0f, TURN), dark = true)
+        put(if (sea) WorldKind.SEAWEED else WorldKind.SILVER_GRASS, nx - side * 0.6f, nz + 0.9f, 1.0f, range(0f, TURN), dark = sea)
+    }
+
+    /** A quiet small vignette in the middle distance between the subject and the mountains (IW-64 Step 2). */
+    private fun story(bearing: Float, far: Float) {
+        val sx = x(bearing, far)
+        val sz = z(bearing, far)
+        if (sea) {
+            // A small sea-arch or scholar rock paired with coral at the edge of the open sand stage.
+            val feat = if (way == Composition.DEEP_VALLEY) WorldKind.SCHOLAR_ROCK else WorldKind.REEF_ARCH
+            put(feat, sx, sz, if (feat == WorldKind.REEF_ARCH) 2.2f else 2.4f, range(-0.5f, 0.5f))
+            put(WorldKind.CORAL, sx + 1.4f, sz + 0.8f, 1.25f, range(0f, TURN))
+            put(WorldKind.SEA_FAN, sx - 1.3f, sz + 0.7f, 1.15f, range(0f, TURN))
+            return
+        }
+        // On land, skip adding another building if the design already placed one nearby.
+        val hasBuilding = b.items.any { it.kind in BUILDINGS && hypot(it.x - sx, it.z - sz) < 10f }
+        if (!hasBuilding) {
+            val focal = if (world.ground == Ground.SAND) WorldKind.SPRING else WorldKind.PAVILION
+            put(focal, sx, sz, if (focal == WorldKind.SPRING) 1.35f else 0.78f, atan2(-sx, -sz) * 0.4f)
+        }
+        val tree = if (world.ground == Ground.SAND) WorldKind.POPLAR else WorldKind.PINE
+        put(tree, sx + (if (bearing > 0) 2.6f else -2.6f), sz - 1.2f, 0.95f, range(0f, TURN))
+        put(if (world.ground == Ground.SAND) WorldKind.TAMARISK else WorldKind.PLUM, sx + (if (bearing > 0) -2.4f else 2.4f), sz + 0.9f, 0.85f, range(0f, TURN))
+        put(WorldKind.ROCK, sx + (if (bearing > 0) 1.6f else -1.6f), sz + 1.6f, 0.8f, range(0f, TURN))
+    }
+
+    /** Clumped coral gardens on the sides of the open sand stage so underwater feels alive without filling the middle. */
+    private fun gardens() {
+        val spots = listOf(-26f to 15f, 24f to 18f, -15f to 23f)
+        val palette = listOf(WorldKind.CORAL, WorldKind.PLATE_CORAL, WorldKind.SEA_FAN, WorldKind.STARFISH)
+        for ((idx, spot) in spots.withIndex()) {
+            cancel.check()
+            val cx = x(spot.first, spot.second)
+            val cz = z(spot.first, spot.second)
+            put(WorldKind.ROCK, cx, cz, range(0.9f, 1.4f), range(0f, TURN))
+            for (i in 0 until 6) {
+                val a = i * 1.15f + idx
+                val d = 1.0f + (i % 3) * 0.85f
+                val k = palette[(i + idx) % palette.size]
+                put(k, cx + cos(a) * d, cz + sin(a) * d, range(0.85f, 1.4f), range(0f, TURN))
+            }
+        }
     }
 
     /** A path for the eye, bending past the subject to the landmark, with a few low stones beside it. */
