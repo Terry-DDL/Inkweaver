@@ -134,8 +134,16 @@ internal class PaperProxyOverlay {
         val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "inkweaver_paper_spread", premultiplied = false)
         waitTex = newSpreadTex
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
+    }
 
-        val paintBmp = renderReturnPaintingBitmap(brushes, strokes, bounds)
+    /** Paints the returning miniature from the actual world palette, sky light, and subject pigments (IW-85). */
+    fun uploadReturnPainting(
+        spec: dev.inkweaver.app.paint.ReturnPaintingSpec,
+        brushes: InkPaperBrushes,
+        strokes: List<InkStroke>,
+        bounds: CanvasPanelBounds,
+    ) {
+        val paintBmp = renderReturnPaintingBitmap(spec, brushes, strokes, bounds)
         paintingTex?.close()
         val newPaintTex = WorldTextures.uploadBitmap(paintBmp, "inkweaver_return_painting")
         paintingTex = newPaintTex
@@ -237,8 +245,9 @@ internal class PaperProxyOverlay {
         return imageBitmap.asAndroidBitmap()
     }
 
-    /** Renders a soft miniature coloured painting of what was, resting on the Xuan sheet during Return (IW-82). */
+    /** Renders a soft miniature coloured painting of what really was, from [spec] (IW-85: zero hardcoded green/red). */
     private fun renderReturnPaintingBitmap(
+        spec: dev.inkweaver.app.paint.ReturnPaintingSpec,
         brushes: InkPaperBrushes,
         strokes: List<InkStroke>,
         bounds: CanvasPanelBounds,
@@ -249,6 +258,7 @@ internal class PaperProxyOverlay {
         val sx = w.toFloat() / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP
         val sy = h.toFloat() / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
         val metrics = FreeInkCanvasMetrics(bounds.width * sx, bounds.height * sy)
+        fun argb(hex: Int, alpha: Float) = Color(((hex shr 16) and 0xFF) / 255f, ((hex shr 8) and 0xFF) / 255f, (hex and 0xFF) / 255f, alpha)
         CanvasDrawScope().draw(
             density = Density(1f),
             layoutDirection = LayoutDirection.Ltr,
@@ -256,22 +266,49 @@ internal class PaperProxyOverlay {
             size = Size(w.toFloat(), h.toFloat()),
         ) {
             drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)
-            // Soft mineral sky & horizon wash inside the paper frame.
+            val horizonY = if (spec.isUnderwater) h * 0.62f else h * 0.54f
+            // Real sky (or underwater upper water column) wash.
             drawRect(
                 brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    colors = listOf(Color(0x529AB8BD), Color(0x48F3DFC0), Color(0x5A7E9E66)),
+                    colors = listOf(argb(spec.skyTop, 0.56f), argb(spec.skyHorizon, 0.42f)),
+                    startY = 0f,
+                    endY = horizonY,
                 ),
+                size = Size(w.toFloat(), horizonY),
             )
-            // Distant sun chop in warm cinnabar.
-            drawCircle(color = Color(0x6ACF4A2C), radius = 26f, center = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.28f))
+            // Real ground (or seabed depth) wash.
+            drawRect(
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(argb(spec.groundBase, 0.52f), argb(spec.groundShade, 0.58f)),
+                    startY = horizonY,
+                    endY = h.toFloat(),
+                ),
+                topLeft = androidx.compose.ui.geometry.Offset(0f, horizonY),
+                size = Size(w.toFloat(), h - horizonY),
+            )
+            // Real sun or silver moon disc ONLY when the world had one (NONE omits it).
+            if (spec.light != dev.inkweaver.app.form.SkyLight.NONE) {
+                val r = if (spec.light == dev.inkweaver.app.form.SkyLight.MOON) 20f else 26f
+                drawCircle(
+                    color = argb(spec.sunColor, if (spec.light == dev.inkweaver.app.form.SkyLight.MOON) 0.78f else 0.62f),
+                    radius = r,
+                    center = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.27f),
+                )
+            }
             translate(left = bounds.left * sx, top = bounds.top * sy) {
                 drawMarginAndSeal(metrics)
                 for (stroke in strokes) {
                     if (stroke.points.size < 2) continue
+                    val path = buildSmoothStrokePath(stroke.points, metrics)
                     drawPath(
-                        path = buildSmoothStrokePath(stroke.points, metrics),
-                        color = Color(0x442E6E78),
-                        style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        path = path,
+                        color = argb(spec.bodyTint, 0.46f),
+                        style = Stroke(width = 20f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                    drawPath(
+                        path = path,
+                        color = argb(spec.bodyAccent, 0.26f),
+                        style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
                     drawInkStroke(stroke = stroke, metrics = metrics, sumiBrush = brushes.sumiBrush)
                 }

@@ -67,6 +67,47 @@ internal object Metamorphosis {
         return WORLD_MAX_R * t.pow(1.42f)
     }
 
+    /** Approximate bloom window `[start, end]` when the wet-edge wave reaches distance [r] metres (IW-85). */
+    fun waveWindowForRadius(r: Float): Pair<Float, Float> {
+        val q = (r.coerceIn(0f, WORLD_MAX_R) / WORLD_MAX_R).pow(1f / 1.42f)
+        val center = 0.06f + q * 0.72f
+        val start = (center - 0.08f).coerceIn(0.06f, 0.78f)
+        val end = (center + 0.10f).coerceIn(start + 0.10f, 0.90f)
+        return start to end
+    }
+
+    /**
+     * Pure-Kotlin material blending state for solid and transparent passes (IW-85):
+     * PICO 6.3 SDK ignores `setOpacity` on `BlendingMode.OPAQUE`, so fading solids MUST switch to
+     * `TRANSPARENT` with `depthWrite` kept on while dominant (`opacity >= 0.35f`) to prevent
+     * inside-out see-through artifacts while letting arriving geometry emerge cleanly.
+     */
+    data class FadeMaterialPlan(
+        val inkUseOpaque: Boolean,
+        val inkDepthWrite: Boolean,
+        val colorUseOpaqueEntity: Boolean,
+        val colorDepthWrite: Boolean,
+    )
+
+    fun fadePlan(transparent: Boolean, colorK: Float, worldOpacity: Float): FadeMaterialPlan {
+        if (transparent) {
+            return FadeMaterialPlan(
+                inkUseOpaque = false,
+                inkDepthWrite = false,
+                colorUseOpaqueEntity = false,
+                colorDepthWrite = false,
+            )
+        }
+        val steadyOpaque = worldOpacity >= 0.995f
+        val colSolid = colorK >= 0.995f
+        return FadeMaterialPlan(
+            inkUseOpaque = steadyOpaque,
+            inkDepthWrite = steadyOpaque || worldOpacity >= 0.35f,
+            colorUseOpaqueEntity = steadyOpaque && colSolid,
+            colorDepthWrite = colSolid && worldOpacity >= 0.35f,
+        )
+    }
+
     /** Radius (metres) of the moving pigment wave during a colour-to-colour late handover `k in [0, 1]`. */
     fun colourWaveRadius(k: Float): Float {
         val t = smoothstep(0.04f, 0.92f, k.coerceIn(0f, 1f))
