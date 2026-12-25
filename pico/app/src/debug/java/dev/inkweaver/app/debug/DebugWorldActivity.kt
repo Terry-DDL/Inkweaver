@@ -1,5 +1,7 @@
 package dev.inkweaver.app.debug
 
+import dev.inkweaver.app.form.Composition
+import dev.inkweaver.app.form.WorldLayout
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -73,6 +75,9 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         touchKind = intent?.getStringExtra("touch")?.uppercase()
         touchPos = intent?.getStringExtra("touch_pos")?.split(",")?.mapNotNull { it.trim().toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
         temperOverride = intent?.getStringExtra("temper")?.lowercase()
+        // "compose": tall_peak, deep_valley or open_shore; anything else is the world as before (IW-46).
+        val compose = intent?.getStringExtra("compose")
+        WorldLayout.composition = Composition.entries.firstOrNull { it.name.equals(compose, ignoreCase = true) }
         lifeFxName = intent?.getStringExtra("life_fx")?.lowercase()
         walkScript = intent?.getStringExtra("walk_script")?.toBooleanStrictOrNull() ?: false
         walkPhase = intent?.getStringExtra("walk_phase")?.toFloatOrNull()
