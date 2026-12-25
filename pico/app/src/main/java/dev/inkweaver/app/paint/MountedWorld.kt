@@ -19,6 +19,7 @@ import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.touch.Flock
+import dev.inkweaver.app.touch.LifePlayer
 import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.TouchKind
@@ -673,9 +674,13 @@ internal class MountedWorld(
             val vz = flock.velocity[o + 2] + (path.z - before.z) / PATH_DT
             val flat = kotlin.math.hypot(vx, vz)
             val moving = flat * flat + vy * vy > 0.0025f
+            fun yawAlong(x: Float, z: Float) = if (noseZ) kotlin.math.atan2(x, z) else kotlin.math.atan2(-z, x)
+            val going = if (moving) yawAlong(vx, vz) else path.yawRad
+            // The head leads: the nose is away from the person before the body follows.
+            val yaw = going + LifePlayer.wrapAngle(yawAlong(flock.leadX[i], flock.leadZ[i]) - going) * flock.lead[i]
             live[i] = InstancePose(
                 path.x + flock.offset[o], path.y + flock.offset[o + 1], path.z + flock.offset[o + 2],
-                if (!moving) path.yawRad else if (noseZ) kotlin.math.atan2(vx, vz) else kotlin.math.atan2(-vz, vx),
+                yaw,
                 path.scale,
                 if (moving) kotlin.math.atan2(vy, flat) else 0f,
                 noseZ,
