@@ -1460,22 +1460,29 @@ internal class PartRig private constructor(
             if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly && bend == null && form == null) return null
             val walks = alive && motion.carry == dev.inkweaver.app.form.MotionCarry.GROUND && legLimbs.isNotEmpty()
             val skeleton = if (!walks) null else {
-                fun canon(limb: Limb, side: Float) = FloatArray(limb.nodes.size) { i ->
-                    val n = i - i % 4
-                    when (i % 4) {
-                        0 -> frame.toCanonX(limb.nodes[n], limb.nodes[n + 2] * side)
-                        2 -> frame.toCanonZ(limb.nodes[n], limb.nodes[n + 2] * side)
-                        else -> limb.nodes[i]
-                    }
-                }
                 val hanging = design.parts.filterIsInstance<Limb>()
                     .filter { resolveRole(it, anyExplicitLimbMove, groundY).let { r -> r != Role.BODY && r != Role.STEP } }
-                    .flatMap { limb -> (if (limb.mirror) listOf(1f, -1f) else listOf(1f)).map { canon(limb, it) } }
-                Skeleton.of(design, frame, legLimbs.take(MAX_LEGS).map { canon(it.first, it.second) }, hanging) {
+                    .flatMap { limb -> (if (limb.mirror) listOf(1f, -1f) else listOf(1f)).map { canonNodes(limb, it, frame) } }
+                Skeleton.of(design, frame, legLimbs.take(MAX_LEGS).map { legJoints(it.first, it.second, frame) }, hanging) {
                     resolveRole(it, anyExplicitLimbMove, groundY) == Role.BODY
                 }
             }
             return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, 1f, motion, bend, form, frame, skeleton)
+        }
+
+        /**
+         * The joints of one standing leg from hip to toe, x, y, z, radius each, in the body's own space. The one place
+         * where the bones learn where a leg bends: it must be where the sculpted skin bends.
+         */
+        internal fun legJoints(limb: Limb, side: Float, frame: dev.inkweaver.app.form.BodyFrame) = canonNodes(limb, side, frame)
+
+        private fun canonNodes(limb: Limb, side: Float, frame: dev.inkweaver.app.form.BodyFrame) = FloatArray(limb.nodes.size) { i ->
+            val n = i - i % 4
+            when (i % 4) {
+                0 -> frame.toCanonX(limb.nodes[n], limb.nodes[n + 2] * side)
+                2 -> frame.toCanonZ(limb.nodes[n], limb.nodes[n + 2] * side)
+                else -> limb.nodes[i]
+            }
         }
 
         /**

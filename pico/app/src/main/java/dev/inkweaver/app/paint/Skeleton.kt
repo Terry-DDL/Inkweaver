@@ -53,6 +53,13 @@ internal class Skeleton private constructor(
     /** The bones for a body that turns about ([pivotX], [pivotZ]) in its own space. */
     fun spec(pivotX: Float, pivotZ: Float) = BodySpec(trunk, head, legs, chains, pivotX, pivotZ)
 
+    /** The radius of the skin that was claimed at the knee of a leg. */
+    fun kneeRadius(leg: Int): Float {
+        val knee = legs[leg].knee
+        val upper = trunkPieces + 2 + 3 * leg
+        return shapes.filter { it.owner == upper || it.owner == upper + 1 }.maxOf { -it.distance(knee[0], knee[1], knee[2]) }.coerceAtLeast(0.02f)
+    }
+
     /** How long its legs are, in drawn units. */
     val legLength get() = pivotFree.legLength
 
