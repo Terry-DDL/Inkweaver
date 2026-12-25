@@ -34,15 +34,23 @@ import kotlin.math.sqrt
 /** Every number is "more is worse" and zero is good. */
 internal typealias Numbers = LinkedHashMap<String, Float>
 
-internal class GateBuild(val design: FormDesign, val built: BuiltForm, val world: PaintedWorld, val bodyMs: Float, val worldMs: Float)
+/** The world is painted only when a measure asks for it: the fast lanes measure bodies without one. */
+internal class GateBuild(val design: FormDesign, val built: BuiltForm, painted: Lazy<PaintedWorld>, val bodyMs: Float, val worldMs: Float) {
+    val world by painted
+}
 
 internal object GateMeasures {
+        /** So much on top of 10 % is noise, or too small to be seen. */
+        val SLACK = mapOf("jerkCm" to 0.5f, "stepCm" to 0.5f, "brakePct" to 0.5f, "trembleHz" to 0.2f, "footSlide" to 0.05f,
+            "floatPct" to 1f, "sunkCm" to 1f, "inLensCm" to 2f, "tooCloseCm" to 5f, "wanderM" to 0.5f, "sizeOffPct" to 1f,
+            "bodyMs" to 100f, "worldMs" to 150f)
+
     fun build(d: FormDesign): GateBuild {
         val start = System.nanoTime()
         val built = FormEngine.build(d, 7L, PaintLimits.FORM)
         val middle = System.nanoTime()
         val world = PaintedWorld.of(built, d.skin, 7L)
-        return GateBuild(d, built, world, (middle - start) / 1e6f, (System.nanoTime() - middle) / 1e6f)
+        return GateBuild(d, built, lazyOf(world), (middle - start) / 1e6f, (System.nanoTime() - middle) / 1e6f)
     }
 
     private fun meshesOf(b: GateBuild): List<FormMesh> = listOfNotNull(b.built.sculpture?.mesh) + b.built.details.map { it.mesh }
@@ -58,7 +66,7 @@ internal object GateMeasures {
         val longest get() = max(0.1f, maxOf(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
     }
 
-    fun body(b: GateBuild, out: Numbers) {
+    fun body(b: GateBuild, out: Numbers, eyes: Boolean = true) {
         val meshes = meshesOf(b)
         val bounds = Bounds(meshes)
         out["nan"] = meshes.sumOf { m -> m.positions.count { !it.isFinite() } + m.normals.count { !it.isFinite() } }.toFloat()
@@ -67,7 +75,7 @@ internal object GateMeasures {
         out["skinTriangles"] = skin.triangleCount.toFloat()
         out["holes"] = openEdges(skin).toFloat()
         out["loose"] = loose(skin, b, bounds.longest * 0.03f).toFloat()
-        if (b.design.details.any { it is Eye }) {
+        if (eyes && b.design.details.any { it is Eye }) {
             val seen = FrontFacesTest().measureIrisVisibility(b.design)
             // The rule of FrontFacesTest: each iris 70 % visible, skin over at most 12 %, the pair within 10 %.
             out["eyesHidden"] = seen.count { it.first < 0.70f || it.second > 0.12f }.toFloat() +
@@ -171,10 +179,17 @@ internal object GateMeasures {
     private const val DT = 1f / 30f
 
     /** A person comes, goes round, stands, rushes, stands and leaves; then it has 60 s alone. */
-    fun motion(b: GateBuild, out: Numbers) {
+    fun motion(b: GateBuild, out: Numbers) { motion(b, out, ALONE_FROM, 60f) { _, _, _, _ -> } }
+
+    /**
+     * The same, as long as asked; returns how far it walked on the ground, in metres. [seen] gets every frame: the
+     * followed points in the world (which it may spoil, to show that a law can fail), which of them are feet, and
+     * the poses of the meshes.
+     */
+    fun motion(b: GateBuild, out: Numbers, aloneFrom: Float, aloneSecs: Float, seen: (Int, FloatArray, BooleanArray, (Int) -> FloatArray?) -> Unit): Float {
         val d = b.design
         val meshes = meshesOf(b)
-        val skin = b.built.sculpture?.mesh ?: return
+        val skin = b.built.sculpture?.mesh ?: return 0f
         val bounds = Bounds(meshes)
         val front = BodyFront.angle(d)
         val life0 = d.effectiveLife()
@@ -219,11 +234,11 @@ internal object GateMeasures {
             hx += gx * s; hz += gz * s
         }
 
-        while (frame < (ALONE_FROM + 60) * 30) {
+        while (frame < (aloneFrom + aloneSecs) * 30) {
             frame++
             val t = frame * DT
             val size = reach * life.scale
-            val alone = t >= ALONE_FROM
+            val alone = t >= aloneFrom
             when {
                 alone -> towards(30f, 2f)
                 t < 4f -> Unit
@@ -274,6 +289,7 @@ internal object GateMeasures {
                 // Only what is at a person's height can be in their face.
                 if (now[n * 3 + 1] < 2f) gap = min(gap, hypot(now[n * 3] - hx, now[n * 3 + 2] - hz))
             }
+            seen(frame, now, foot) { drive.pose[it] }
             val cx = midX + life.offsetX; val cz = midZ + life.offsetZ
             val travel = hypot(cx - bodyX, cz - bodyZ)
             bodyX = cx; bodyZ = cz
@@ -328,6 +344,7 @@ internal object GateMeasures {
         out["wanderM"] = wander
         val stature = life0.stature
         if (stature != null) out["sizeOffPct"] = abs(bounds.longest * life.scale - stature) / stature * 100f
+        return travelled
     }
 
     private fun floatsByNature(b: GateBuild): Boolean {

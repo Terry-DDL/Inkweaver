@@ -1,0 +1,299 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.touch.Walker
+import dev.inkweaver.app.form.MotionCarry
+
+private const val EASE_SEC = 0.30f
+private const val FLAP_EASE_SEC = 0.30f
+private const val MAX_CYCLES_PER_SEC = 1.0f
+private const val BRAKE_PER_SEC = 0.6f
+private const val SWING = 11f
+private const val SWING_DAMP = 0.35f
+private const val MOST_SWING = 0.25f
+private const val SWING_RATE = 0.6f
+
+/** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
+internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
+    /** The posed places of each skinned batch. */
+    val pose: Map<Int, FloatArray> =
+        prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
+    private var weight = 0f
+    private var hold = 0f
+    private var flapWeight = 0f
+    private var smoothBodyLiftY = 0f
+    private var lagYaw = Float.NaN
+    private var lagLift = 0f
+    private var turnSpeed = 0f
+    private var liftSpeed = 0f
+    private var swingSide = 0f
+    private var swingUp = 0f
+    private var rigPhase = 0f
+    private var hasRigPhase = false
+    private var posed = false
+    private val localHeadCanon = FloatArray(3)
+    private val stance = prepared?.let { Stance.of(it.bindingsByBatchIndex.values.map { b -> b.basePos }, it.rig.groundY) }
+
+    /** The farthest point of the skin and its details from the middle it turns about, seen from above. */
+    private val span = prepared?.let { pr ->
+        val cx = pr.rig.frame.toCanonX(pivotX, pivotZ); val cz = pr.rig.frame.toCanonZ(pivotX, pivotZ)
+        var most = 0f
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices step 3) {
+            most = maxOf(most, kotlin.math.hypot(b.basePos[i] - cx, b.basePos[i + 2] - cz))
+        }
+        most
+    } ?: 0f
+
+    /** The farthest forward, to either side and up, for acting close to the person (IW-63). */
+    private val extent = prepared?.let { pr ->
+        val cx = pr.rig.frame.toCanonX(pivotX, pivotZ); val cz = pr.rig.frame.toCanonZ(pivotX, pivotZ)
+        val most = floatArrayOf(0f, 0f, 0f)
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices step 3) {
+            most[0] = maxOf(most[0], kotlin.math.abs(b.basePos[i] - cx))
+            most[1] = maxOf(most[1], kotlin.math.abs(b.basePos[i + 2] - cz))
+            most[2] = maxOf(most[2], b.basePos[i + 1])
+        }
+        most
+    } ?: FloatArray(3)
+
+    /** For a body that walks on legs: its walker and how each mesh hangs on the bones. */
+    private val walker = prepared?.rig?.skeleton?.let { s ->
+        val frame = prepared.rig.frame
+        Walker(s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ), prepared.rearSlope))
+    }
+    /** The bones the walker posed, over every mesh. Nothing is scaled, bent or braked. */
+    private fun walk(pr: PreparedPartRig, walker: Walker): Boolean {
+        val skeleton = pr.rig.skeleton!!
+        val floor = minOf(0f, pr.rig.groundY)
+        for (bind in pr.bindingsByBatchIndex.values) {
+            skeleton.skin(walker, pr.hung.getValue(bind), bind.basePos, bind.outPos, floor)
+            pr.rig.frame.toDesignInPlace(bind.outPos)
+        }
+        posed = true
+        return true
+    }
+
+    /** How far the front of a long body is turned by now, in radians of `atan2(z, x)`. */
+    val stanceTurn: Float get() = stance?.turn ?: 0f
+
+    /** Diagnostics for IW-58: single whole-subject emergency brake, never below [PartRig.EMERGENCY_FLOOR]. */
+    var lastBrakeScale = 1f; private set
+    var brakeUsedThisFrame = false; private set
+    var brakeFrames = 0; private set
+    var minBrakeScale = 1f; private set
+
+    /** The longest measure of the skin as drawn: along, across or up. */
+    private val longest = prepared?.let { pr ->
+        val lo = floatArrayOf(1e9f, 1e9f, 1e9f); val hi = floatArrayOf(-1e9f, -1e9f, -1e9f)
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices) {
+            lo[i % 3] = minOf(lo[i % 3], b.basePos[i]); hi[i % 3] = maxOf(hi[i % 3], b.basePos[i])
+        }
+        maxOf(0f, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
+    } ?: 0f
+
+    /** Where it has been, counted in its own lengths, so that a changing size makes no jump. */
+    private var trackX = 0f
+    private var trackZ = 0f
+    private var atX = 0f
+    private var atZ = 0f
+    private var lastContourScale = 1f
+
+    /** Updates any distance-adaptive subject contour's rest positions in canonical rig space when viewer distance changes (IW-77). */
+    fun updateContourDistance(distMeters: Float, batches: List<PreparedBatchModels>): Boolean {
+        val pr = prepared ?: return false
+        var changed = false
+        var applied = lastContourScale
+        for ((idx, bind) in pr.bindingsByBatchIndex) {
+            val b = batches.getOrNull(idx)?.batch ?: continue
+            val base = b.contourBase ?: continue
+            val ext = b.contourExtrude ?: continue
+            if (b.contourRefDist <= 0.05f || base.size != bind.basePos.size) continue
+            val s = Contours.distanceScale(distMeters, b.contourRefDist, b.contourTrueSize)
+            if (kotlin.math.abs(s - lastContourScale) < 0.04f) continue
+            applied = s
+            val dst = bind.basePos
+            val frame = pr.rig.frame
+            for (i in base.indices step 3) {
+                val x = base[i] + ext[i] * s
+                val y = base[i + 1] + ext[i + 1] * s
+                val z = base[i + 2] + ext[i + 2] * s
+                dst[i] = frame.toCanonX(x, z)
+                dst[i + 1] = y
+                dst[i + 2] = frame.toCanonZ(x, z)
+            }
+            changed = true
+        }
+        // Only now: every line batch of the subject is compared with the same last size.
+        lastContourScale = applied
+        return changed
+    }
+
+    /** True when [pose] was rewritten in this call. */
+    fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null, localHead: FloatArray? = null): Boolean {
+        val pr = prepared ?: return false
+        if (pose.isEmpty()) return false
+        life?.span = span
+        life?.measured(extent[0], extent[1], extent[2], longest)
+        val k = life?.scale ?: 1f
+        if (life != null) {
+            trackX += (life.offsetX - atX) / k; trackZ += (life.offsetZ - atZ) / k
+            atX = life.offsetX; atZ = life.offsetZ
+        }
+        val headCanon = if (localHead != null && localHead.size >= 3) {
+            localHeadCanon[0] = localHead[0]; localHeadCanon[1] = localHead[1]; localHeadCanon[2] = localHead[2]
+            pr.rig.frame.toCanonInPlace(localHeadCanon)
+            localHeadCanon
+        } else null
+        val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
+        if (walker != null && life != null && phaseOverride == null) {
+            life.walker = walker
+            return walk(pr, walker)
+        }
+        val target = when {
+            phaseOverride != null -> 1f
+            life != null && life.isActive -> 1f
+            life?.keepsAliveAtRest == true -> 0.55f
+            else -> 0f
+        }
+        val step = if (phaseOverride != null) 1f else (dt / EASE_SEC).coerceIn(0f, 1f)
+        weight = if (weight < target) minOf(target, weight + step) else maxOf(target, weight - step)
+        val flapTarget = if (phaseOverride != null || life?.isAirborne == true) 1f else 0f
+        val flapStep = if (phaseOverride != null) 1f else (dt / FLAP_EASE_SEC).coerceIn(0f, 1f)
+        flapWeight = if (flapWeight < flapTarget) minOf(flapTarget, flapWeight + flapStep) else maxOf(flapTarget, flapWeight - flapStep)
+        val form = pr.rig.form?.takeIf { life != null }
+        form?.update(dt, life!!.posture, life.postureAmount, life.altitude, life.peer)
+        val bend = pr.rig.bend?.takeIf { life != null }
+        // A curled body keeps its head and spine where the curl put them (no double bend).
+        val uncurled = 1f - (form?.curled ?: 0f)
+        bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
+        val shaped = form?.active == true
+        hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
+        if (life != null) {
+            val turn = if (life.long) -life.headYaw * uncurled else 0f
+            val spread = life.spread * (1f - 0.35f * flapWeight)
+            stance?.update(dt, life.tip, life.lean, spread, turn, life.rise * uncurled, life.curl * uncurled)
+        }
+        // Limbs may be posed while the walking pose itself is at rest.
+        val blend = maxOf(weight, hold)
+        if (!eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
+        val rawPhase = phaseOverride ?: life?.cyclePhase ?: 0f
+        val phase = if (phaseOverride != null || !hasRigPhase) {
+            rigPhase = rawPhase
+            hasRigPhase = true
+            rawPhase
+        } else {
+            var delta = (rawPhase - rigPhase) % 1f
+            if (delta > 0.5f) delta -= 1f
+            if (delta < -0.5f) delta += 1f
+            // Small legs go quicker.
+            val maxStepPhase = MAX_CYCLES_PER_SEC * (1f / kotlin.math.sqrt(k)).coerceIn(1f, 2.5f) * dt.coerceIn(0f, 0.05f)
+            rigPhase = ((rigPhase + delta.coerceIn(-maxStepPhase, maxStepPhase)) % 1f + 1f) % 1f
+            rigPhase
+        }
+        if (life != null) swingLoose(dt, life)
+        val allowFlap = flapWeight > 1e-3f
+        if (blend <= 1e-3f) {
+            pr.rig.poseAt(0f, active = false)
+        } else if (life != null) {
+            val wantLift = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) (life.offsetY - life.hop) / k else 0f
+            val liftStep = 1.2f * dt.coerceIn(0f, 0.05f)
+            smoothBodyLiftY += (wantLift - smoothBodyLiftY).coerceIn(-liftStep, liftStep)
+            pr.rig.poseAt(
+                phase, active = true, allowFlap = allowFlap, blend = blend, motion = life.motion,
+                effSpring = life.effSpring, duty = life.duty, stride = life.effStride,
+                // Aloft the feet go with the body instead of staying on the ground.
+                bodyLiftY = smoothBodyLiftY,
+                gait = weight / blend,
+                open = form?.open ?: 0f, tuck = form?.tuck ?: 0f, splay = form?.splay ?: 0f,
+                flapWeight = flapWeight,
+                travel = life.travel,
+                swingSide = swingSide, swingUp = swingUp,
+            )
+        } else {
+            pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight, flapWeight = flapWeight)
+        }
+        // Layer-by-layer raw deform across ALL batches first, before computing the one shared emergency brake.
+        // The brake judges the skin in the frame it is drawn in, before the stance: that is one smooth field over the
+        // whole body and cannot tear, and braking it would only pull the body back and forth.
+        var subjectScale = 1f
+        for (bind in pr.bindingsByBatchIndex.values) {
+            if (blend <= 1e-3f) bind.copyCanonRestToOut() else bind.deform(pr.rig.boneDq)
+            val shape = bind.form
+            if (form?.active == true && shape != null) form.apply(shape, bind.outPos)
+            val own = bind.bend
+            if (bend?.active == true && own != null) bend.apply(own, bind.outPos)
+            pr.rig.frame.toDesignInPlace(bind.outPos)
+            val s = bind.neededEmergencyScale()
+            if (s < subjectScale) subjectScale = s
+        }
+        // The brake comes and goes over a moment: switched on in one frame it would be a jerk of its own (IW-68).
+        val ease = BRAKE_PER_SEC * dt.coerceIn(0f, 0.05f)
+        lastBrakeScale += (subjectScale - lastBrakeScale).coerceIn(-ease, ease)
+        brakeUsedThisFrame = subjectScale < 0.999f
+        if (brakeUsedThisFrame) brakeFrames++
+        if (lastBrakeScale < 0.999f) {
+            if (lastBrakeScale < minBrakeScale) minBrakeScale = lastBrakeScale
+            for (bind in pr.bindingsByBatchIndex.values) bind.applyEmergencyScale(lastBrakeScale)
+        }
+        if (life != null && stance?.active == true) {
+            val all = pr.bindingsByBatchIndex.values
+            for (bind in all) pr.rig.frame.toCanonInPlace(bind.outPos)
+            // A long body bends far: each detail rides on its patch of skin in one piece. Details first, while the skin is unbent.
+            for (bind in all) {
+                val skin = bind.skin
+                if (life.long && skin != null) stance.carry(bind.outPos, skin.outPos, bind.pieceOf!!, bind.detailAnchors)
+            }
+            for (bind in all) if (!life.long || bind.skin == null) stance.apply(bind.outPos)
+            for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
+        }
+        posed = true
+        return true
+    }
+
+    /**
+     * Follow-through (IW-68): tails, ears, feelers, fins and crests that move of themselves arrive late where the body
+     * turns or rises, and swing out past it. One underdamped spring; it knows nothing of what hangs on it.
+     */
+    private fun swingLoose(dt: Float, life: CreatureLife) {
+        val step = dt.coerceIn(0f, 0.05f)
+        val lift = life.offsetY / life.scale
+        if (lagYaw.isNaN()) { lagYaw = life.yaw; lagLift = lift }
+        turnSpeed += (SWING * SWING * CreatureLife.wrapAngle(life.yaw - lagYaw) - 2f * SWING_DAMP * SWING * turnSpeed) * step
+        lagYaw = CreatureLife.wrapAngle(lagYaw + turnSpeed * step)
+        liftSpeed += (SWING * SWING * (lift - lagLift) - 2f * SWING_DAMP * SWING * liftSpeed) * step
+        lagLift += liftSpeed * step
+        // A long claw or wing is a long lever: never faster than this.
+        val most = SWING_RATE * step
+        swingSide += (CreatureLife.wrapAngle(lagYaw - life.yaw).coerceIn(-MOST_SWING, MOST_SWING) - swingSide).coerceIn(-most, most)
+        swingUp += ((lagLift - lift).coerceIn(-MOST_SWING, MOST_SWING) - swingUp).coerceIn(-most, most)
+    }
+
+    /** Back to the drawn pose and forgets where it has been. True when [pose] changed. */
+    fun rest(): Boolean {
+        flapWeight = 0f
+        lagYaw = Float.NaN; turnSpeed = 0f; liftSpeed = 0f; swingSide = 0f; swingUp = 0f
+        smoothBodyLiftY = 0f
+        hasRigPhase = false
+        trackX = 0f; trackZ = 0f; atX = 0f; atZ = 0f
+        lastBrakeScale = 1f
+        brakeUsedThisFrame = false
+        prepared?.rig?.bend?.reset()
+        prepared?.rig?.form?.reset()
+        stance?.reset()
+        prepared?.let { it.eyeRig?.reset(it.bindingsByBatchIndex) }
+        prepared?.rig?.resetPose()
+        return still()
+    }
+
+    private fun still(): Boolean {
+        weight = 0f
+        hold = 0f
+        lastBrakeScale = 1f
+        brakeUsedThisFrame = false
+        val pr = prepared ?: return false
+        if (!posed) return false
+        posed = false
+        pr.rig.poseAt(0f, active = false)
+        for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
+        return true
+    }
+}
