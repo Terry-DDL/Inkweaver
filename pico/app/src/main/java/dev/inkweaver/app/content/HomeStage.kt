@@ -79,6 +79,7 @@ fun HomeStage(
     val viewContent = remember { mutableStateOf<SpatialViewContent?>(null) }
     val sceneCache = remember { PreparedSceneCache<PreparedKitScene>() }
     val paperProxy = remember { PaperProxyOverlay() }
+    val paperDeskProp = remember { PaperDeskProp() }
     val scenes = remember { EntryScenes(worldController, AiDesigner.of(context), worldSound::onWorldCommitted) }
     val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes, worldSound) }
     val inscription = rememberInscription(frame.title)
@@ -238,7 +239,7 @@ fun HomeStage(
         // Painted world FX cues play gentle paired one-shots (IW-34).
         worldController.onLifeFxSound { ev -> worldSound.play(ev) }
         onDispose {
-            sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); worldSound.release(); worldController.release()
+            sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); worldSound.release(); worldController.release()
         }
     }
 
@@ -261,6 +262,7 @@ fun HomeStage(
             content.addEntity(worldController.rootEntity)
             worldSound.attachTo(content::addEntity, worldController.rootEntity::addChild)
             paperProxy.attachTo { content.addEntity(it) }
+            paperDeskProp.attachTo { content.addEntity(it) }
             content.addEntity(paperEntity)
             content.addEntity(enteredControlsEntity)
             content.addEntity(inscription.entity)
@@ -275,6 +277,7 @@ fun HomeStage(
                 else { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
             }
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.paintingHoldAlpha)
+            paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f))
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))

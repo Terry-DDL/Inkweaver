@@ -38,6 +38,12 @@ enum class InkToolMode {
 data class InkStroke(
     val id: Long,
     val points: List<PaperPoint>,
+    /** Normalized drawing speed per point (`0` = slow heavy ink, `1` = fast thin dry brush). */
+    val speeds: List<Float> = emptyList(),
+    /** Normalized hand/stylus pressure per point (`0..1`). */
+    val pressures: List<Float> = emptyList(),
+    /** Monotonic release timestamp in nanos (`0L` while active or for synthetic strokes). */
+    val releasedAtNanos: Long = 0L,
 )
 
 /** Closest hit result returned when selecting a stroke in [InkToolMode.EDIT]. */
@@ -189,6 +195,8 @@ class FreeInkState {
     private var editTotalArcLength: Float = 0f
     private var editAccumulatedDx: Float = 0f
     private var editAccumulatedDy: Float = 0f
+    private var lastSampleNanos: Long = 0L
+    private var smoothedSpeed: Float = 0.25f
     private var editMinDx: Float = 0f
     private var editMaxDx: Float = 0f
     private var editMinDy: Float = 0f
@@ -244,11 +252,14 @@ class FreeInkState {
 
     // --- F1: Free Drawing ---
 
-    fun beginStroke(startPoint: PaperPoint): Boolean {
+    fun beginStroke(startPoint: PaperPoint, pressure: Float = 0.65f, timeNanos: Long = 0L): Boolean {
         if (!isFinite(startPoint)) return false
         finishAnyActiveInteraction(cancelled = true)
         val clamped = clampToPaper(startPoint)
-        activeStroke = InkStroke(id = nextStrokeId++, points = listOf(clamped))
+        val p = pressure.coerceIn(0.15f, 1.0f)
+        lastSampleNanos = timeNanos
+        smoothedSpeed = 0.12f
+        activeStroke = InkStroke(id = nextStrokeId++, points = listOf(clamped), speeds = listOf(0.12f), pressures = listOf(p))
         selectedStrokeId = null
         selectedPointIndex = null
         isInteracting = true
@@ -257,7 +268,7 @@ class FreeInkState {
         return true
     }
 
-    fun appendStrokePoint(point: PaperPoint) {
+    fun appendStrokePoint(point: PaperPoint, pressure: Float = 0.65f, timeNanos: Long = 0L) {
         val current = activeStroke ?: return
         if (!isFinite(point)) return
 
@@ -268,8 +279,19 @@ class FreeInkState {
         val dist = hypot(dx, dy)
         if (dist < MIN_SAMPLE_SPACING) return
 
+        // Map paper metres/sec into normalized speed [0..1] (0 = slow heavy pool, 1 = fast dry stroke).
+        val instSpeed = if (timeNanos > 0L && lastSampleNanos > 0L && timeNanos > lastSampleNanos) {
+            val dtSec = ((timeNanos - lastSampleNanos) / 1e9f).coerceAtLeast(1e-3f)
+            ((dist / dtSec) / 1.45f).coerceIn(0f, 1f)
+        } else 0.35f
+        smoothedSpeed = smoothedSpeed * 0.62f + instSpeed * 0.38f
+        if (timeNanos > 0L) lastSampleNanos = timeNanos
+        val clampedP = pressure.coerceIn(0.15f, 1.0f)
+
         val updated = ArrayList<PaperPoint>(current.points.size + 4)
         updated.addAll(current.points)
+        val updatedSpeeds = ArrayList<Float>(current.speeds.size + 4).also { it.addAll(current.speeds) }
+        val updatedPressures = ArrayList<Float>(current.pressures.size + 4).also { it.addAll(current.pressures) }
 
         if (dist > MAX_SEGMENT_LENGTH) {
             val steps = ceil(dist / MAX_SEGMENT_LENGTH).toInt().coerceAtLeast(1)
@@ -283,17 +305,28 @@ class FreeInkState {
                         )
                     )
                 )
+                updatedSpeeds.add(smoothedSpeed)
+                updatedPressures.add(clampedP)
             }
         } else {
             updated.add(clamped)
+            updatedSpeeds.add(smoothedSpeed)
+            updatedPressures.add(clampedP)
         }
 
-        val bounded = if (updated.size > MAX_POINTS_PER_STROKE) {
-            compactStrokePoints(updated, COMPACT_TARGET_POINTS)
+        val bounded: List<PaperPoint>
+        val finalSpeeds: List<Float>
+        val finalPressures: List<Float>
+        if (updated.size > MAX_POINTS_PER_STROKE) {
+            bounded = compactStrokePoints(updated, COMPACT_TARGET_POINTS)
+            finalSpeeds = emptyList()
+            finalPressures = emptyList()
         } else {
-            updated
+            bounded = updated
+            finalSpeeds = updatedSpeeds
+            finalPressures = updatedPressures
         }
-        activeStroke = current.copy(points = bounded)
+        activeStroke = current.copy(points = bounded, speeds = finalSpeeds, pressures = finalPressures)
         revision++
     }
 
@@ -301,7 +334,7 @@ class FreeInkState {
      * Finishes the current stroke and commits it to [strokes].
      * Single-point dots and very short marks commit safely; a cancelled single-point tap is discarded.
      */
-    fun endStroke(cancelled: Boolean = false): InkStroke? {
+    fun endStroke(cancelled: Boolean = false, timeNanos: Long = 0L): InkStroke? {
         val current = activeStroke
         if (current == null) {
             if (isInteracting) {
@@ -320,11 +353,12 @@ class FreeInkState {
             return null
         }
 
+        val committed = if (timeNanos > 0L) current.copy(releasedAtNanos = timeNanos) else current
         pushUndoState(strokes)
-        strokes = strokes + current
+        strokes = strokes + committed
         statusNote = if (cancelled) "Cancelled" else "Drawn"
         revision++
-        return current
+        return committed
     }
 
     // --- F2: Direct Local 2D Editing ---

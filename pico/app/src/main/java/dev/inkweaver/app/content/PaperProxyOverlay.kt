@@ -164,10 +164,12 @@ internal class PaperProxyOverlay {
             ent.components[ModelComponent::class.java]?.isVisible = showProxy
             proxyMat?.setOpacity(if (showProxy) paperOpacity else 0f)
             if (showProxy) {
+                // Continuous forward lift as the ink detaches from the paper into the waiting world (never jumps back).
+                val lift = (1f - paperOpacity) * 0.28f + worldOpacity * 0.14f
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(c.x, c.y, c.z - worldOpacity * 0.45f),
-                    scale = Vector3(1f - 0.14f * worldOpacity),
+                    pos = Vector3(c.x, c.y + lift * 0.30f, c.z + lift),
+                    scale = Vector3(1f + 0.12f * lift),
                 )
             }
         }
@@ -183,10 +185,11 @@ internal class PaperProxyOverlay {
             ent.components[ModelComponent::class.java]?.isVisible = wa > 0.01f
             waitMat?.setOpacity(wa)
             if (wa > 0.01f) {
+                val lift = inkWaitProgress.coerceIn(0f, 1f) * 0.22f
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(c.x, c.y, c.z + 0.004f),
-                    scale = Vector3.ONE,
+                    pos = Vector3(c.x, c.y + lift * 0.36f, c.z + 0.010f + lift),
+                    scale = Vector3(1f + 0.14f * lift),
                 )
             }
         }

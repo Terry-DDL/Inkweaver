@@ -66,7 +66,7 @@ internal object ContactShadows {
             Ground.SAND -> 0x5d4228
             Ground.WATER -> 0x143840
             Ground.CLOUD -> 0x5b7294
-            else -> 0x223824
+            else -> 0x162818
         }.let { c -> Painter.rgb(c).let { base -> Painter.rgb(palette.tone).let { tone -> FloatArray(3) { Painter.linear(base[it] * tone[it]) } } } }
 
         /** [at] holds x and z per vertex. */
@@ -179,8 +179,8 @@ internal object ContactShadows {
             for (dz in -2..2) for (dx in -2..2) {
                 val nx = gx + dx; val nz = gz + dz
                 if (nx in 0 until w && nz in 0 until h) {
-                    val add = 0.94f * exp(-(dx * dx + dz * dz) / 1.8f) * fc.closeness
-                    soft[nz * w + nx] = max(soft[nz * w + nx], min(1.35f, soft[nz * w + nx] + add))
+                    val add = 1.00f * exp(-(dx * dx + dz * dz) / 1.85f) * fc.closeness
+                    soft[nz * w + nx] = max(soft[nz * w + nx], min(1.42f, soft[nz * w + nx] + add))
                 }
             }
         }
@@ -198,7 +198,7 @@ internal object ContactShadows {
                 val edge = min(min(gx, w - 1 - gx), min(gz, h - 1 - gz))
                 val borderFade = (edge / 2f).coerceIn(0f, 1f)
                 at.add(px); at.add(pz)
-                alpha.add((soft[v] * 0.80f * distFade * borderFade).coerceIn(0f, 0.84f))
+                alpha.add((soft[v] * 0.88f * distFade * borderFade).coerceIn(0f, 0.90f))
             }
             return slot[v]
         }
