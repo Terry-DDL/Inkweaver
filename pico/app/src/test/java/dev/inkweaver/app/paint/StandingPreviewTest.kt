@@ -1,7 +1,9 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Composition
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldItem
@@ -532,6 +534,33 @@ class StandingPreviewTest {
         if (mode.isNotEmpty()) {
             outDir.mkdirs()
             File(outDir, "budgets-$mode.txt").writeText(budgets.joinToString("\n") + "\n" + kindTris + "\n")
+        }
+    }
+
+    @Test
+    fun buildingsStandOnSlopingGroundWithoutSinkingOrFloating() {
+        val land = Land(Composition.TALL_PEAK, Land.LEVEL, false, 7L)
+        val palette = MoodPalette.DAWN
+        val painter = Painter(palette, deep = true, light = PlacePlan.of(7L, Mood.DAWN).lightDir)
+        // Find a hillside spot with a clear slope around r ~ 20 m where Composed places buildings.
+        val x = -14f; val z = -15f
+        val hCenter = land.height(x, z)
+        for (kind in listOf(WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA, WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN)) {
+            val scale = 0.85f
+            val low = land.lowest(x, z, kind.reach * scale)
+            val item = WorldItem(kind, x, low, z, 0.3f, scale)
+            val out = Batches()
+            Placer(Placed(item, 0, 0f, 7L), painter, palette, out, composed = true, land = land).add(WorldKit.build(kind, 0, 0, 7L))
+            val solid = out.build().first { it.texture == PaintTexture.GRAIN }
+            var minY = Float.POSITIVE_INFINITY
+            var maxY = Float.NEGATIVE_INFINITY
+            for (i in solid.positions.indices step 3) {
+                val py = solid.positions[i + 1]
+                if (py < minY) minY = py
+                if (py > maxY) maxY = py
+            }
+            assertTrue("$kind foundation floats ($minY > $low)", minY <= low + 0.01f)
+            assertTrue("$kind superstructure sunk ($maxY < ${hCenter + kind.height * scale * 0.85f})", maxY >= hCenter + kind.height * scale * 0.85f)
         }
     }
 }

@@ -184,8 +184,9 @@ internal fun MeshBuffer.dot(x: Float, y: Float, z: Float, r: Float, round: Boole
     if (round) ball(x, y, z, r, r * 0.85f, r, 3, 6) else ball(x, y, z, r, r * 0.85f, r, 2, 5)
 
 /**
- * Curved roof over a polygon with [corners] corners that sweep up at the ends. Tiles are stripes of two colours
- * that run down from the top, with a pale edge at the eaves and a dark red underside.
+ * Curved Song-style roof over a polygon with [corners] sweeping upturned corners.
+ * Each tile flute reads as a crisp calligraphic brush line (deep ink furrow beside mineral azurite rib)
+ * with course rhythm, sunlit upturned tips, warm eave trim, and deep shaded soffit beneath the eaves.
  */
 internal fun MeshBuffer.roof(
     y: Float, r: Float, h: Float, corners: Int, stripes: Int, rows: Int,
@@ -194,38 +195,73 @@ internal fun MeshBuffer.roof(
     val sector = 2 * PI.toFloat() / corners
     val flat = cos(sector / 2)
     val count = corners * stripes
+    fun cornerWeight(step: Int): Float {
+        val a = step * 2 * PI.toFloat() / count
+        val within = a - sector * (step / stripes) - sector / 2
+        val k = flat / cos(within)
+        return ((k - flat) / (1 - flat)).coerceIn(0f, 1f).pow(2.8f)
+    }
     fun point(step: Int, u: Float, drop: Float): Int {
         val a = step * 2 * PI.toFloat() / count
         val within = a - sector * (step / stripes) - sector / 2
         val k = flat / cos(within)
-        val corner = ((k - flat) / (1 - flat)).coerceIn(0f, 1f).pow(3)
-        val q = max(0.02f, u.pow(1.2f))
+        val corner = ((k - flat) / (1 - flat)).coerceIn(0f, 1f).pow(2.8f)
+        val q = max(0.02f, u.pow(1.18f))
         val b = a + turn
         val px = cos(b) * r * q * k * wide
         val pz = -sin(b) * r * q * k * deep
-        // A ridge line stretches the summit sideways, which makes a house roof out of a tent.
+        // Concave sweeping roof curve with gentle mid-eave dip and outer-third upturned flying corners.
         val x = px + sign(cos(b)) * ridge * (1 - u)
-        return vertex(x, y + h * (1 - u.pow(0.62f)) + corner * u.pow(3) * h * lift - drop, pz)
+        val sag = 0.042f * (1f - corner) * u * u * h
+        return vertex(x, y + h * (1 - u.pow(0.58f)) + corner * u.pow(2.85f) * h * lift - sag - drop, pz)
+    }
+    fun setRgbMix(aHex: Int, bHex: Int, t: Float) {
+        val k = t.coerceIn(0f, 1f)
+        color(
+            Painter.mix(((aHex shr 16) and 255) / 255f, ((bHex shr 16) and 255) / 255f, k),
+            Painter.mix(((aHex shr 8) and 255) / 255f, ((bHex shr 8) and 255) / 255f, k),
+            Painter.mix((aHex and 255) / 255f, (bHex and 255) / 255f, k),
+        )
+    }
+    fun tileBrushColor(strip: Int, step: Int, u: Float, rowIdx: Int, inkEdge: Boolean) {
+        val cw = cornerWeight(step)
+        val brush = (Noise.value(strip * 2.1f, u * 6.2f, corners.toFloat()) - 0.5f) * 0.24f
+        val courseRipple = if (rows >= 2 && rowIdx % 2 == 1) -0.10f else 0.06f
+        val eaveInk = Painter.step(0.78f, 1f, u) * 0.22f
+        if (inkEdge) {
+            // Crisp dark ink brush-line furrow running from ridge down to eave.
+            val t = (0.14f + cw * 0.28f + brush * 0.65f + courseRipple * 0.6f - eaveInk * 0.7f).coerceIn(0f, 1f)
+            setRgbMix(TILE_INK, TILE, t)
+        } else {
+            // Sunlit mineral azurite rib beside the ink line, lifting warmly on the flying eaves.
+            val stripVar = if (strip % 2 == 0) 0.08f else -0.06f
+            val t = (0.42f + cw * 0.44f + stripVar + brush + courseRipple - eaveInk - 0.10f * u).coerceIn(0f, 1f)
+            setRgbMix(TILE_LIGHT, TILE_SUN, t)
+        }
     }
     for (s in 0 until count) {
         val n = s + 1
-        val shade = if (s % 2 == 0) TILE else TILE_LIGHT
-        color(shade)
-        var a = point(s, 0f, 0f); var b = point(n, 0f, 0f)
+        // Sawtooth brush-line flutes: every tile strip carries a dark ink furrow on one edge and a lit azurite crest on the other.
+        tileBrushColor(s, s, 0f, 0, inkEdge = true); var a = point(s, 0f, 0f)
+        tileBrushColor(s, n, 0f, 0, inkEdge = false); var b = point(n, 0f, 0f)
         for (i in 1..rows) {
             val u = i.toFloat() / rows
-            val c = point(s, u, 0f); val d = point(n, u, 0f)
+            tileBrushColor(s, s, u, i, inkEdge = true); val c = point(s, u, 0f)
+            tileBrushColor(s, n, u, i, inkEdge = false); val d = point(n, u, 0f)
             triangle(a, c, d); triangle(a, d, b)
             a = c; b = d
         }
-        val edge = h * 0.05f + 0.025f
+        val edge = h * 0.055f + 0.028f
         color(EAVE)
         val c = point(s, 1f, 0f); val d = point(n, 1f, 0f)
+        color(EAVE_SHADE)
         val e = point(s, 1f, edge); val f = point(n, 1f, edge)
         triangle(c, e, f); triangle(c, f, d)
+        // Deep shaded soffit underneath the overhanging eaves.
         color(SOFFIT)
         val g = point(s, 1f, edge); val i = point(n, 1f, edge)
-        triangle(g, vertex(0f, y + h * 0.12f, 0f), i)
+        color(SOFFIT_DEEP)
+        triangle(g, vertex(0f, y + h * 0.10f, 0f), i)
     }
 }
 
@@ -261,10 +297,14 @@ internal fun MeshBuffer.roughen(first: Int, fine: Float, deep: Float) {
 
 private fun sign(v: Float) = if (v > 1e-4f) 1f else if (v < -1e-4f) -1f else 0f
 
-internal const val TILE = 0x2c4f6e
-internal const val TILE_LIGHT = 0x41718c
-internal const val EAVE = 0xd2b06a
-internal const val SOFFIT = 0x7d3526
+internal const val TILE_INK = 0x152a3d
+internal const val TILE = 0x2c5270
+internal const val TILE_LIGHT = 0x5288a2
+internal const val TILE_SUN = 0x7cb0c2
+internal const val EAVE = 0xdcc07c
+internal const val EAVE_SHADE = 0x6b522c
+internal const val SOFFIT = 0x3b1c17
+internal const val SOFFIT_DEEP = 0x1a0d0e
 internal const val TIMBER = 0xc4472e
 internal const val PLASTER = 0xeaddc4
 internal const val STONE = 0xd2c5aa

@@ -414,4 +414,146 @@ internal object StandingBrush {
         val bl = Painter.mix((a and 255) / 255f, (b and 255) / 255f, k)
         color(r, g, bl)
     }
+
+    // Shared architectural pigment family (varied lacquered/aged wood, eave-shaded plaster, grounded stone).
+    const val WOOD_LACQUER = 0xb0432b
+    const val WOOD_ROSEWOOD = 0x7d3a2c
+    const val WOOD_EAVE_SHADE = 0x3c1714
+    const val WOOD_CEDAR = 0x94613d
+    const val WOOD_WALNUT = 0x4e3020
+    const val WOOD_OCHRE = 0xc9924c
+    const val PLASTER_LIT = 0xf2e7cf
+    const val PLASTER_EAVE = 0x625a52
+    const val PLASTER_FOOT = 0xd2c6ac
+    const val STONE_BASE = 0x6b6457
+    const val STONE_TOP = 0xd8ccb3
+
+    /**
+     * Box with a vertical colour gradient from [bottomHex] to [topHex], giving clean eave shadow at the top
+     * or grounded dampness at the foot with the exact same triangle count as [box].
+     */
+    fun MeshBuffer.shadedBox(
+        x: Float, y: Float, z: Float, hx: Float, hy: Float, hz: Float,
+        bottomHex: Int, topHex: Int, yaw: Float = 0f, roll: Float = 0f,
+    ) {
+        val cy = cos(yaw); val sy = sin(yaw); val cr = cos(roll); val sr = sin(roll)
+        fun corner(a: Int, b: Int, c: Int): Int {
+            color(if (b > 0) topHex else bottomHex)
+            val px = a * hx; val py = b * hy; val pz = c * hz
+            val rx = px * cr - py * sr; val ry = px * sr + py * cr
+            return vertex(x + rx * cy + pz * sy, y + ry, z - rx * sy + pz * cy)
+        }
+        fun face(a: IntArray, b: IntArray, c: IntArray, d: IntArray) {
+            val i = corner(a[0], a[1], a[2]); val j = corner(b[0], b[1], b[2])
+            val k = corner(c[0], c[1], c[2]); val l = corner(d[0], d[1], d[2])
+            triangle(i, j, k); triangle(i, k, l)
+        }
+        fun p(a: Int, b: Int, c: Int) = intArrayOf(a, b, c)
+        face(p(-1, -1, 1), p(1, -1, 1), p(1, 1, 1), p(-1, 1, 1))
+        face(p(1, -1, -1), p(-1, -1, -1), p(-1, 1, -1), p(1, 1, -1))
+        face(p(1, -1, 1), p(1, -1, -1), p(1, 1, -1), p(1, 1, 1))
+        face(p(-1, -1, -1), p(-1, -1, 1), p(-1, 1, 1), p(-1, 1, -1))
+        face(p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), p(-1, 1, -1))
+        face(p(-1, -1, -1), p(1, -1, -1), p(1, -1, 1), p(-1, -1, 1))
+    }
+
+    /**
+     * Two-band upright box that stays cleanly lit across its lower [shadowStart] share and drops into
+     * a crisp architectural shadow band right beneath overhanging eaves.
+     */
+    fun MeshBuffer.eaveShadedBox(
+        x: Float, y0: Float, y1: Float, z: Float, hx: Float, hz: Float,
+        litHex: Int, eaveHex: Int, shadowStart: Float = 0.64f, footHex: Int = litHex, yaw: Float = 0f,
+    ) {
+        val cy = cos(yaw); val sy = sin(yaw)
+        val yMid = y0 + (y1 - y0) * shadowStart
+        fun pt(a: Int, py: Float, c: Int, hex: Int): Int {
+            color(hex)
+            val px = a * hx; val pz = c * hz
+            return vertex(x + px * cy + pz * sy, py, z - px * sy + pz * cy)
+        }
+        fun sideQuad(a0: Int, c0: Int, a1: Int, c1: Int) {
+            val b0 = pt(a0, y0, c0, footHex); val b1 = pt(a1, y0, c1, footHex)
+            val m1 = pt(a1, yMid, c1, litHex); val m0 = pt(a0, yMid, c0, litHex)
+            val t1 = pt(a1, y1, c1, eaveHex); val t0 = pt(a0, y1, c0, eaveHex)
+            triangle(b0, b1, m1); triangle(b0, m1, m0)
+            triangle(m0, m1, t1); triangle(m0, t1, t0)
+        }
+        sideQuad(-1, 1, 1, 1)
+        sideQuad(1, -1, -1, -1)
+        sideQuad(1, 1, 1, -1)
+        sideQuad(-1, -1, -1, 1)
+        val t0 = pt(-1, y1, 1, eaveHex); val t1 = pt(1, y1, 1, eaveHex)
+        val t2 = pt(1, y1, -1, eaveHex); val t3 = pt(-1, y1, -1, eaveHex)
+        triangle(t0, t1, t2); triangle(t0, t2, t3)
+        val f0 = pt(-1, y0, -1, footHex); val f1 = pt(1, y0, -1, footHex)
+        val f2 = pt(1, y0, 1, footHex); val f3 = pt(-1, y0, 1, footHex)
+        triangle(f0, f1, f2); triangle(f0, f2, f3)
+    }
+
+    /**
+     * Upright column with a vertical gradient from [bottomHex] to [topHex], matching [column]'s exact triangle count.
+     */
+    fun MeshBuffer.shadedColumn(
+        x: Float, y0: Float, y1: Float, z: Float, r0: Float, r1: Float, sides: Int,
+        bottomHex: Int, topHex: Int, turn: Float = 0f,
+    ) {
+        fun ring(y: Float, r: Float, hex: Int): Int {
+            color(hex)
+            val first = vertexCount
+            for (s in 0 until sides) {
+                val a = turn + TURN * s / sides
+                vertex(x + cos(a) * r, y, z - sin(a) * r)
+            }
+            return first
+        }
+        val low = ring(y0, r0, bottomHex); val high = ring(y1, r1, topHex)
+        val floor = ring(y0, r0, bottomHex); val roof = ring(y1, r1, topHex)
+        for (s in 0 until sides) {
+            val t = (s + 1) % sides
+            triangle(low + s, low + t, high + t)
+            triangle(low + s, high + t, high + s)
+            if (s in 1 until sides - 1) {
+                triangle(roof, roof + s, roof + t)
+                triangle(floor, floor + t, floor + s)
+            }
+        }
+    }
+
+    /**
+     * Three-ring upright column that keeps its lower [shadowStart] cleanly lit and drops into crisp
+     * eave shadow right beneath overhanging roofs.
+     */
+    fun MeshBuffer.eaveShadedColumn(
+        x: Float, y0: Float, y1: Float, z: Float, r0: Float, r1: Float, sides: Int,
+        litHex: Int, eaveHex: Int, shadowStart: Float = 0.68f, footHex: Int = litHex, turn: Float = 0f,
+    ) {
+        val yMid = y0 + (y1 - y0) * shadowStart
+        val rMid = r0 + (r1 - r0) * shadowStart
+        fun ring(y: Float, r: Float, hex: Int): Int {
+            color(hex)
+            val first = vertexCount
+            for (s in 0 until sides) {
+                val a = turn + TURN * s / sides
+                vertex(x + cos(a) * r, y, z - sin(a) * r)
+            }
+            return first
+        }
+        val low = ring(y0, r0, footHex)
+        val mid = ring(yMid, rMid, litHex)
+        val high = ring(y1, r1, eaveHex)
+        val floor = ring(y0, r0, footHex)
+        val roof = ring(y1, r1, eaveHex)
+        for (s in 0 until sides) {
+            val t = (s + 1) % sides
+            triangle(low + s, low + t, mid + t)
+            triangle(low + s, mid + t, mid + s)
+            triangle(mid + s, mid + t, high + t)
+            triangle(mid + s, high + t, high + s)
+            if (s in 1 until sides - 1) {
+                triangle(roof, roof + s, roof + t)
+                triangle(floor, floor + t, floor + s)
+            }
+        }
+    }
 }
