@@ -31,7 +31,32 @@ class PreparedPartRig internal constructor(
     internal val rig: PartRig,
     internal val bindingsByBatchIndex: Map<Int, PartRig.SkinBinding>,
     internal val eyeRig: EyeRig? = null,
-)
+) {
+    /** For a walker: how each mesh hangs on the bones. Made here, while the scene is prepared, not at its first step. */
+    internal val hung: Map<PartRig.SkinBinding, Skeleton.Weights> = HashMap<PartRig.SkinBinding, Skeleton.Weights>().also { made ->
+        val skeleton = rig.skeleton ?: return@also
+        fun of(bind: PartRig.SkinBinding): Skeleton.Weights = made[bind] ?: run {
+            val skin = bind.skin
+            val piece = bind.pieceOf
+            if (skin == null || piece == null) skeleton.bind(bind.basePos) else {
+                // A detail goes in one piece with the patch of skin it sits on.
+                val from = of(skin)
+                val bone = IntArray(piece.size * Skeleton.SLOTS)
+                val share = FloatArray(piece.size * Skeleton.SLOTS)
+                for (v in piece.indices) {
+                    val at = bind.detailAnchors[piece[v]].skinVertex * Skeleton.SLOTS
+                    from.bone.copyInto(bone, v * Skeleton.SLOTS, at, at + Skeleton.SLOTS)
+                    from.share.copyInto(share, v * Skeleton.SLOTS, at, at + Skeleton.SLOTS)
+                }
+                Skeleton.Weights(bone, share)
+            }
+        }.also { made[bind] = it }
+        bindingsByBatchIndex.values.forEach { of(it) }
+    }
+
+    /** See [dev.inkweaver.app.touch.BodySpec.rearSlope]. */
+    internal val rearSlope = rig.skeleton?.rearSlope(bindingsByBatchIndex.values.map { it.basePos }) ?: Float.MAX_VALUE
+}
 
 /**
  * Single parametric procedural skeleton + dual-quaternion skinning (DQS) for any design (IW-35/IW-39).

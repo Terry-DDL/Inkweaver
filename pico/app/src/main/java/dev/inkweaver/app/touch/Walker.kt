@@ -32,6 +32,8 @@ class BodySpec(
     /** The point of the body that stands over its place in the world. */
     val pivotX: Float,
     val pivotZ: Float,
+    /** How steeply the trunk may rise toward its front before what trails behind goes into the ground. */
+    val rearSlope: Float = Float.MAX_VALUE,
 ) {
     /** [trunkPiece] carries the hip. [pole] is the way the knee bends. */
     class Leg(val trunkPiece: Int, val hip: FloatArray, val knee: FloatArray, val ankle: FloatArray, val pole: FloatArray) {
@@ -537,10 +539,10 @@ class Walker(val spec: BodySpec) {
         val long = abs(t[t.size - 3] - t[0])
         val amount = smooth(poseAmount)
         when (pose) {
-            Stand.SIT -> low[0] -= 0.65f * height * amount
+            Stand.SIT -> low[0] -= min(0.65f * height, spec.rearSlope * long) * amount
             Stand.LIE -> for (e in 0..1) low[e] -= 0.7f * height * amount
             Stand.CROUCH -> for (e in 0..1) low[e] -= 0.35f * height * amount
-            Stand.REAR -> low[1] += 0.55f * max(long, height) * amount
+            Stand.REAR -> low[1] += min(0.55f * max(long, height), spec.rearSlope * long) * amount
             Stand.UP -> {}
         }
         // A leg folds only so far: the posture ends there.

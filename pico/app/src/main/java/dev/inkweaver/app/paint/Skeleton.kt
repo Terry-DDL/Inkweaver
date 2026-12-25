@@ -54,7 +54,19 @@ internal class Skeleton private constructor(
     private val pivotFree = BodySpec(trunk, head, legs, chains, 0f, 0f)
 
     /** The bones for a body that turns about ([pivotX], [pivotZ]) in its own space. */
-    fun spec(pivotX: Float, pivotZ: Float) = BodySpec(trunk, head, legs, chains, pivotX, pivotZ)
+    fun spec(pivotX: Float, pivotZ: Float, rearSlope: Float = Float.MAX_VALUE) = BodySpec(trunk, head, legs, chains, pivotX, pivotZ, rearSlope)
+
+    /** [BodySpec.rearSlope] of a body whose meshes, in its own space, are [meshes]. */
+    fun rearSlope(meshes: List<FloatArray>): Float {
+        var floor = 0f
+        for (m in meshes) for (i in 1 until m.size step 3) floor = min(floor, m[i])
+        var slope = Float.MAX_VALUE
+        for (m in meshes) for (i in m.indices step 3) {
+            val behind = trunk[0] - m[i]
+            if (behind > TRAILS * legLength) slope = min(slope, (m[i + 1] - floor + GIVES * legLength) / behind)
+        }
+        return slope
+    }
 
     /** The radius of the skin that was claimed at the knee of a leg. */
     fun kneeRadius(leg: Int): Float {
@@ -196,6 +208,9 @@ internal class Skeleton private constructor(
         private const val TRUNK = -1
         private const val BAND = 0.9f
         private const val JOINT = 0.15f
+        /** Shares of a leg's length: how far behind the trunk something trails, and how far it may press down. */
+        private const val TRAILS = 0.25f
+        private const val GIVES = 0.1f
 
         /**
          * [limbs] are the design's legs, [hanging] its other moving chains, both as joints x, y, z, radius in the
