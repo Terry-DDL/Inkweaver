@@ -123,6 +123,15 @@ internal class SharedEnvironment(
     private var nextCelest: Disc? = null
     private var celestKey: SkyKey? = null
     private var nextCelestKey: SkyKey? = null
+    private var cloudHighEnt: Entity? = null
+    private var cloudLowEnt: Entity? = null
+    private var cloudHighMat: UnlitMaterial? = null
+    private var cloudLowMat: UnlitMaterial? = null
+    private var cloudHighTris = 0
+    private var cloudLowTris = 0
+    private var cloudBaseHigh = 0f
+    private var cloudBaseLow = 0f
+    private var cloudsAllowed = true
 
     private var groundInkEnt: Entity? = null
     private var groundColorEnt: Entity? = null
@@ -162,10 +171,18 @@ internal class SharedEnvironment(
         val skyDome = WorldSkyGround.buildSkyDome()
         val discMesh = WorldSkyGround.buildGroundDisc()
         val rings = WorldSkyGround.buildBloomRings()
+        val cloudHigh = WorldSkyGround.buildCloudLayer(
+            radius = 122f, minY = 26f, maxY = 56f, count = 20, seed = 313L,
+            minWidth = 46f, maxWidth = 76f, minHeight = 14f, maxHeight = 22f,
+        )
+        val cloudLow = WorldSkyGround.buildCloudLayer(
+            radius = 96f, minY = 14f, maxY = 34f, count = 24, seed = 419L,
+            minWidth = 34f, maxWidth = 58f, minHeight = 10f, maxHeight = 16f,
+        )
         val defaultPalette = MoodPalette.of(Mood.DAWN)
         SharedAssets(
             bitmaps = shared,
-            meshes = listOf(skyDome, discMesh) + rings,
+            meshes = listOf(skyDome, discMesh) + rings + listOf(cloudHigh, cloudLow),
             rippleDiscMesh = WorldSkyGround.buildNearRippleDisc(),
             defaultSky = WorldTextures.buildSkyBitmaps(Mood.DAWN, SkyLight.SUN, defaultPalette, shared.xuanPixels, shared.xuanW, shared.xuanH),
             defaultGround = WorldTextures.buildGroundBitmaps(Ground.WATER, defaultPalette),
@@ -199,6 +216,18 @@ internal class SharedEnvironment(
             skyColorMat = trackMat(PaintedBatchRenderer.makeMaterial(null, repeatUClampVSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
             skyInkEnt = addEnt("SkyInk", mesh, skyInkMat!!, EnvironmentOrder.SKY_INK)
             skyColorEnt = addEnt("SkyCol", mesh, skyColorMat!!, EnvironmentOrder.SKY_COLOR)
+        }
+        queue += UploadTask("mesh_clouds") {
+            if (meshes.size >= 9) {
+                cloudHighTris = meshes[7].model.triangleIndices.size / 3
+                cloudLowTris = meshes[8].model.triangleIndices.size / 3
+                val highMesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[7], "inkweaver_clouds_high"))
+                val lowMesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[8], "inkweaver_clouds_low"))
+                cloudHighMat = trackMat(PaintedBatchRenderer.makeMaterial(mistTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
+                cloudLowMat = trackMat(PaintedBatchRenderer.makeMaterial(mistTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
+                cloudHighEnt = addEnt("CloudsHigh", highMesh, cloudHighMat!!, EnvironmentOrder.SKY_COLOR + 2)
+                cloudLowEnt = addEnt("CloudsLow", lowMesh, cloudLowMat!!, EnvironmentOrder.SKY_COLOR + 2)
+            }
         }
         enqueueSky(queue, defaultSkyKey(), assets.defaultSky)
         queue += UploadTask("tex_sky_pair") { sky.settle(); updateCelestial(defaultSkyKey()) }
@@ -433,6 +462,18 @@ internal class SharedEnvironment(
             setOpacity(it.ink, it.inkMat, if (!inColour) sunIn else 0f)
             setOpacity(it.color, it.colorMat, if (inColour) sunIn else 0f)
         }
+        // Two slow drifting cloud depths behind mountains (hidden underwater where palette.water != null).
+        val pal = sky.key?.palette
+        cloudsAllowed = pal?.water == null
+        val cloudTint = when (pal?.mood) {
+            Mood.STORM -> 0.50f
+            Mood.NIGHT -> 0.34f
+            else -> 1f
+        }
+        cloudBaseHigh = if (cloudsAllowed) (0.42f * cloudTint * (0.45f + 0.55f * skyK) * w) else 0f
+        cloudBaseLow = if (cloudsAllowed) (0.56f * cloudTint * (0.45f + 0.55f * skyK) * w) else 0f
+        setOpacity(cloudHighEnt, cloudHighMat, cloudBaseHigh)
+        setOpacity(cloudLowEnt, cloudLowMat, cloudBaseLow)
 
         // Update moving wet-edge pigment wave ring across ground (O(1) scale + opacity).
         val ringR = if (inColour && handover > 0f) Metamorphosis.colourWaveRadius(handover) else if (handover > 0f) 0.1f else Metamorphosis.waveRadius(p)
@@ -461,6 +502,13 @@ internal class SharedEnvironment(
         setOpacity(rippleColorEnt, rippleColorMat, if (ripK > 0.005f) water * ripK * w else 0f)
     }
 
+    /** Rotates the two sky cloud layers slowly at distinct speeds so depth reads clearly over time. */
+    fun advanceClouds(timeSec: Float) {
+        if (!cloudsAllowed) return
+        cloudHighEnt?.let { PaintedBatchRenderer.setTransform(it, eulerDeg = com.pico.spatial.core.math.EulerAngles(0f, (timeSec * HIGH_CLOUD_DEG_PER_SEC) % 360f, 0f)) }
+        cloudLowEnt?.let { PaintedBatchRenderer.setTransform(it, eulerDeg = com.pico.spatial.core.math.EulerAngles(0f, (timeSec * LOW_CLOUD_DEG_PER_SEC) % 360f, 0f)) }
+    }
+
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
         addIfVisible(skyInkEnt, skyTris)
         addIfVisible(skyColorEnt, skyTris)
@@ -468,6 +516,8 @@ internal class SharedEnvironment(
             addIfVisible(disc.ink, disc.triangles)
             addIfVisible(disc.color, disc.triangles)
         }
+        addIfVisible(cloudHighEnt, cloudHighTris)
+        addIfVisible(cloudLowEnt, cloudLowTris)
         addIfVisible(groundInkEnt, groundDiscTris)
         addIfVisible(groundColorEnt, groundDiscTris)
         addIfVisible(groundColorOpaqueEnt, groundDiscTris)
@@ -520,4 +570,9 @@ internal class SharedEnvironment(
     private fun trackMesh(m: MeshResource): MeshResource = m.also { sharedMeshes += it }
     private fun trackTex(t: TextureResource): TextureResource = t.also { sharedTextures += it }
     private fun trackMat(m: UnlitMaterial): UnlitMaterial = m.also { sharedMaterials += it }
+
+    companion object {
+        const val HIGH_CLOUD_DEG_PER_SEC = 0.55f
+        const val LOW_CLOUD_DEG_PER_SEC = 1.45f
+    }
 }

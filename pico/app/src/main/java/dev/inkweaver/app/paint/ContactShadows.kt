@@ -161,7 +161,7 @@ internal object ContactShadows {
                 soft[row + x] = tmp[up + x] * 0.25f + tmp[row + x] * 0.50f + tmp[dn + x] * 0.25f
             }
         }
-        // Anchor a strong contact pool directly under each foot and compute footprint centre for distance softening (IW-87).
+        // Anchor a strong contact pool directly under each foot and compute footprint centre for distance softening.
         var footCx = 0f; var footCz = 0f
         if (foot.cells.isNotEmpty()) {
             for (fc in foot.cells) {
@@ -184,7 +184,7 @@ internal object ContactShadows {
                 }
             }
         }
-        // Soften shadow cleanly with distance from the feet so it never reads as a harsh grey pillar (IW-87).
+        // Soften shadow cleanly with distance from the feet so it never reads as a harsh grey pillar or hard grid corner.
         val slot = IntArray(soft.size) { -1 }
         val at = ArrayList<Float>(); val alpha = ArrayList<Float>(); val indices = ArrayList<Int>()
         fun corner(v: Int): Int {

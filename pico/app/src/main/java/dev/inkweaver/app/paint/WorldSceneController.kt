@@ -413,6 +413,7 @@ class WorldSceneController {
     ) {
         lastHead = head
         environment.nearGround.advance(timeSec)
+        environment.advanceClouds(timeSec)
         if (lastWorldOpacity <= 0.01f) return
         drops.advance(timeSec, painting)
         val inHandover = lastHandover > 0f
