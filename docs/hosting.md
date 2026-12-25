@@ -58,7 +58,7 @@ From `BridgeClient.kt` and `AiDesigner.kt`:
 
 ## Maximum cost
 
-- Each request reserves its worst-case price before sending (`EST_MAX_INPUT_TOKENS=6000` + `MOST_TOKENS=10000`, about **$0.084** on `gemini-helium`), and replaces it with the measured price when the answer arrives.
+- Each request reserves its worst-case price before sending (`EST_MAX_INPUT_TOKENS=6000` + `MOST_TOKENS=20000`, about **$0.159** on `gemini-helium`), and replaces it with the measured price when the answer arrives.
 - Only HTTP `429` and `503` refund the request count and reserved price. Timeouts, cancellations, crashes, and broken responses keep their reserved worst-case price so the balance cannot be drained below `TOTAL_USD_LIMIT`.
 - At measured `medium` thinking (~$0.035 and ~14 s average per answer, slowest 17 s): `$10` buys about **285 answers** (~119 worst case at ~$0.084); `$20` buys about **570 answers** (~238 worst case).
 

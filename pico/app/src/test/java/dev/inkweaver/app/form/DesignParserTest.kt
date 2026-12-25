@@ -73,13 +73,28 @@ class DesignParserTest {
         assertEquals(Reason.MALFORMED, reason("""{"parts":[01]}"""))
         assertEquals(Reason.TOO_DEEP, reason("{\"parts\":" + "[".repeat(200_000)))
         assertEquals(Reason.TOO_LARGE, reason("{\"name\":\"" + "a".repeat(5_000_000) + "\"}"))
-        assertEquals(Reason.TRUNCATED, reason(json.dropLast(2)))
     }
 
     @Test
-    fun everyTruncationFailsCleanly() {
+    fun aCutAnswerKeepsEveryWholePartAndDerivesTheRest() {
+        val ball = """{"k":"ball","c":[0,1,0],"s":[0.5,0.5,0.5]}"""
+        val cut = """{"name":"Cut Off","kind":"creature","parts":[$ball,{"k":"limb","p":[[0,1,0,0.2],[1,1,0,0.2]"""
+        val made = (DesignParser.parse(cut) as DesignResult.Success).design
+        assertEquals("Cut Off", made.name)
+        assertEquals("no half limb", 1, made.parts.size)
+        assertNull("the motor derives the life from the shape", made.life)
+        val inDetails = """{"parts":[$ball],"details":[{"k":"orb","c":[0,2,0],"r":0.1},{"k":"line","p":[[0,0,0],"""
+        assertEquals(1, (DesignParser.parse(inDetails) as DesignResult.Success).design.details.size)
+    }
+
+    @Test
+    fun everyTruncationEndsInWholePartsOrFailsCleanly() {
         val json = resource("design-fish.json").trimEnd()
-        for (n in 1 until json.length) assertEquals("cut at $n", Reason.TRUNCATED, reason(json.take(n)))
+        val whole = (DesignParser.parse(json) as DesignResult.Success).design
+        for (n in 1 until json.length) when (val cut = DesignParser.parse(json.take(n))) {
+            is DesignResult.Success -> assertTrue("cut at $n", cut.design.parts.size <= whole.parts.size && cut.design.details.size <= whole.details.size)
+            is DesignResult.Failure -> assertTrue("cut at $n ${cut.reason}", cut.reason == Reason.TRUNCATED)
+        }
     }
 
     @Test

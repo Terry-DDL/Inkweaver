@@ -79,7 +79,9 @@ object DesignParser {
                 from = reader.position
             } catch (e: JsonError) {
                 when (e.problem) {
-                    JsonError.Problem.TRUNCATED -> return DesignResult.Failure(DesignResult.Reason.TRUNCATED)
+                    // An answer that was cut off keeps every whole part, detail and section before the cut.
+                    JsonError.Problem.TRUNCATED -> return closedBeforeCut(reply, start)?.let { parse(it) as? DesignResult.Success }
+                        ?: DesignResult.Failure(DesignResult.Reason.TRUNCATED)
                     JsonError.Problem.TOO_DEEP -> return DesignResult.Failure(DesignResult.Reason.TOO_DEEP)
                     JsonError.Problem.SYNTAX -> failure = DesignResult.Reason.MALFORMED
                 }
@@ -87,6 +89,36 @@ object DesignParser {
             }
         }
         return DesignResult.Failure(failure)
+    }
+
+    /**
+     * The object from [start], ended after its last whole element: a whole entry of a list, or a whole section. Null when
+     * nothing was finished. Nothing is kept of an element that has a list of its own open, so that no part is half there.
+     */
+    private fun closedBeforeCut(text: String, start: Int): String? {
+        val open = StringBuilder()
+        var quoted = false
+        var skip = false
+        var end = 0
+        var closers = ""
+        for (i in start until text.length) {
+            val c = text[i]
+            when {
+                skip -> skip = false
+                quoted -> if (c == '\\') skip = true else if (c == '"') quoted = false
+                c == '"' -> quoted = true
+                c == '{' || c == '[' -> open.append(c)
+                c == '}' || c == ']' -> {
+                    if (open.isNotEmpty()) open.setLength(open.length - 1)
+                    val lists = open.count { it == '[' }
+                    if (open.isNotEmpty() && (lists == 0 || (lists == 1 && open.last() == '['))) {
+                        end = i + 1
+                        closers = open.reversed().map { if (it == '{') '}' else ']' }.joinToString("")
+                    }
+                }
+            }
+        }
+        return if (end == 0) null else text.substring(start, end) + closers
     }
 
     /** A further subject, or null where it has nothing solid to show. It shares the world and, unless it says, the skin. */
