@@ -21,6 +21,14 @@ object SkyCelestial {
     const val DISC_ANGLE_RAD = 0.080f
     const val SEGMENTS = 96
 
+    /** Mood-specific sun/moon elevation so dawn, noon, and dusk feel unmistakably distinct (IW-78 3d). */
+    fun sunDirFor(mood: Mood): FloatArray = when (mood) {
+        Mood.DAWN -> normalize(0.62f, 0.24f, -0.74f)
+        Mood.NOON -> normalize(0.36f, 0.62f, -0.69f)
+        Mood.DUSK -> normalize(0.66f, 0.16f, -0.73f)
+        else -> Painter.LIGHT
+    }
+
     /** Exact same normalized sun/moon direction used by [Painter.LIGHT] and [WorldTextures.buildSkyBitmaps]. */
     val SUN_DIR: FloatArray get() = Painter.LIGHT
     private val MOON = floatArrayOf(0.965f, 0.960f, 0.915f)
@@ -63,13 +71,14 @@ object SkyCelestial {
             )
         }
 
-        val cx = SUN_DIR[0] * CELESTIAL_DIST
-        val cy = SUN_DIR[1] * CELESTIAL_DIST
-        val cz = SUN_DIR[2] * CELESTIAL_DIST
+        val dir = sunDirFor(mood)
+        val cx = dir[0] * CELESTIAL_DIST
+        val cy = dir[1] * CELESTIAL_DIST
+        val cz = dir[2] * CELESTIAL_DIST
 
-        // Orthonormal tangent basis perpendicular to SUN_DIR, facing back toward origin.
-        val right = normalize(SUN_DIR[2], 0f, -SUN_DIR[0])
-        val up = cross(SUN_DIR, right)
+        // Orthonormal tangent basis perpendicular to dir, facing back toward origin.
+        val right = normalize(dir[2], 0f, -dir[0])
+        val up = cross(dir, right)
 
         val discR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
         val glowR = discR * if (moon) 2.6f else 3.4f

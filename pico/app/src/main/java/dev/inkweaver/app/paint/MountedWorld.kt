@@ -47,6 +47,9 @@ internal class MountedWorld(
     private class FadingInk(val of: MountedBatch, val entity: Entity, val material: UnlitMaterial)
     private class Reflection(val ink: Entity, val inkMat: UnlitMaterial, val color: Entity, val colorMat: UnlitMaterial, val triangles: Int)
 
+    private val contourBatches = prepared.batches
+    private val isRawDrawing = prepared.design == null
+    private var drawingBreathZ = 1f
     private val group = BatchGroup("KitWorld").also { PaintedBatchRenderer.setTransform(it.rootEntity, pos = origin) }
     private val swellRoot = Entity().apply {
         setName("SculptureSwellRoot")
@@ -69,7 +72,11 @@ internal class MountedWorld(
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
     private var fireflies: PetalEmitter? = null
+    private var snowFall: PetalEmitter? = null
+    private var rainFall: PetalEmitter? = null
     private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
+    private val isStorm = prepared.palette == MoodPalette.STORM || prepared.palette == MoodPalette.DESERT_STORM
+    private val isSnow = prepared.palette == MoodPalette.SNOW || prepared.palette == MoodPalette.DESERT_SNOW || prepared.ground == Ground.SNOW
     private var seaLight: SeaLight? = null
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
@@ -292,6 +299,16 @@ internal class MountedWorld(
             PetalEmitter.enqueueFireflies(ffQ, group) { fireflies = it }
             queue += optionalOrnament("fireflies", ffQ) { fireflies = null }
         }
+        if (isSnow) {
+            val snQ = ArrayDeque<UploadTask>()
+            PetalEmitter.enqueueSnow(snQ, group) { snowFall = it }
+            queue += optionalOrnament("snow", snQ) { snowFall = null }
+        }
+        if (isStorm) {
+            val rnQ = ArrayDeque<UploadTask>()
+            PetalEmitter.enqueueRain(rnQ, group) { rainFall = it }
+            queue += optionalOrnament("rain", rnQ) { rainFall = null }
+        }
         val fxQ = ArrayDeque<UploadTask>()
         lifeFx.enqueue(fxQ, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
         queue += optionalOrnament("life_fx", fxQ)
@@ -421,7 +438,8 @@ internal class MountedWorld(
         val sm = life?.scaleMul ?: 1f
         val sq = (life?.squashY ?: 1f).coerceIn(0.6f, 1.45f)
         val xz = sm / kotlin.math.sqrt(sq)
-        val sc = if (sm == 1f && sq == 1f) scale else Vector3(scale.x * xz, scale.y * sm * sq, scale.z * xz)
+        val bz = if (isRawDrawing) drawingBreathZ else 1f
+        val sc = if (sm == 1f && sq == 1f && bz == 1f) scale else Vector3(scale.x * xz, scale.y * sm * sq, scale.z * xz * bz)
         // Compensate pivot offset when rolling so the body spins around its axle height (0, rollAxleY, 0) instead of y=0.
         var px = ox; var py = lift + oy; var pz = oz - behind
         if (kotlin.math.abs(rollSpin) > 0.01f) {
@@ -540,6 +558,8 @@ internal class MountedWorld(
     fun letPetalsFall(fall: Boolean) {
         petals?.setEmitting(fall)
         fireflies?.setEmitting(fall)
+        snowFall?.setEmitting(fall)
+        rainFall?.setEmitting(fall)
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
@@ -589,6 +609,7 @@ internal class MountedWorld(
         if (w <= 1e-4f) {
             if (!makingActive) return
             makingActive = false
+            if (isRawDrawing) { drawingBreathZ = 1f; placeSculpture() }
             if (!inHandover) for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
             for (b in group.batches) {
                 PaintedBatchRenderer.setTransform(b.inkEntity)
@@ -603,6 +624,11 @@ internal class MountedWorld(
             return
         }
         makingActive = true
+        if (isRawDrawing) {
+            // Subtle breathing thickness on the waiting ink drawing (IW-77).
+            drawingBreathZ = 1f + sin(elapsedSec * 1.45f) * 0.16f * w
+            placeSculpture()
+        }
         if (!inHandover) {
             for ((layer, entity) in sceneryRoots) {
                 val oy = WorldInMaking.layerOffsetY(layer, elapsedSec) * w
@@ -658,7 +684,7 @@ internal class MountedWorld(
         }
         if (timeSec - lastCurrentUpdateSec >= 0.05f || timeSec < lastCurrentUpdateSec) {
             lastCurrentUpdateSec = timeSec
-            for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f)
+            for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm)
         }
         if (!makingActive && mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
             lastMistUpdateSec = timeSec
@@ -729,6 +755,15 @@ internal class MountedWorld(
             val rigDt = if (lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec) dt else (timeSec - lastRigUpdateSec).coerceIn(0f, 0.05f)
             lastRigUpdateSec = timeSec
             lastRigTouchRef = touch
+            if (head != null) {
+                val ox = life?.offsetX ?: 0f; val oy = life?.offsetY ?: 0f; val oz = life?.offsetZ ?: 0f
+                val distM = kotlin.math.sqrt(
+                    (head[0] - ox) * (head[0] - ox) +
+                        (head[1] - oy - 0.5f) * (head[1] - oy - 0.5f) +
+                        (head[2] - oz) * (head[2] - oz),
+                )
+                if (rig.updateContourDistance(distM, contourBatches)) rigChanged = true
+            }
             if (rig.update(rigDt, life, debugWalkPhase, localHead)) rigChanged = true
             if (standing) {
                 acts.updateSubjectProximity(rigDt, localHead, subjectRadius, life?.scale ?: 1f)
@@ -749,8 +784,12 @@ internal class MountedWorld(
         val alpha = if (dt <= 0f) 0f else 1f - exp(-TouchNumbers.CREATURE_TURN_RATE * dt)
         subjectTurn += (target - subjectTurn) * alpha
         if (kotlin.math.abs(subjectTurn) < 1e-4f) subjectTurn = 0f
+        if (isRawDrawing && !makingActive) {
+            // Gentle breathing thickness when the drawing stands on its own with no AI answer (IW-77).
+            drawingBreathZ = 1f + sin(timeSec * 1.35f) * 0.12f
+        }
         if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
-        if (floats || subjectTurn != 0f || target != 0f) placeSculpture()
+        if (floats || isRawDrawing || subjectTurn != 0f || target != 0f) placeSculpture()
 
         val schoolTouch = touch?.takeIf { it.target.kind == TouchKind.SCHOOL }
         if (!shortOfRoom || lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec || (timeSec - lastSchoolUpdateSec) >= SCHOOL_STEP_SEC || schoolTouch !== lastSchoolTouchRef) {
@@ -863,6 +902,8 @@ internal class MountedWorld(
         letPetalsFall(false)
         petals = null
         fireflies = null
+        snowFall = null
+        rainFall = null
         mistBatches.clear()
         lastMistUpdateSec = -1f
         lastCurrentUpdateSec = -1f

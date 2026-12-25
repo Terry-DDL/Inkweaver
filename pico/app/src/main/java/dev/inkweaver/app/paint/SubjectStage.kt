@@ -101,6 +101,34 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
     private var trackZ = 0f
     private var atX = 0f
     private var atZ = 0f
+    private var lastContourScale = 1f
+
+    /** Updates any distance-adaptive subject contour's rest positions in canonical rig space when viewer distance changes (IW-77). */
+    fun updateContourDistance(distMeters: Float, batches: List<PreparedBatchModels>): Boolean {
+        val pr = prepared ?: return false
+        var changed = false
+        for ((idx, bind) in pr.bindingsByBatchIndex) {
+            val b = batches.getOrNull(idx)?.batch ?: continue
+            val base = b.contourBase ?: continue
+            val ext = b.contourExtrude ?: continue
+            if (b.contourRefDist <= 0.05f || base.size != bind.basePos.size) continue
+            val s = Contours.distanceScale(distMeters, b.contourRefDist, b.contourTrueSize)
+            if (kotlin.math.abs(s - lastContourScale) < 0.04f) continue
+            lastContourScale = s
+            val dst = bind.basePos
+            val frame = pr.rig.frame
+            for (i in base.indices step 3) {
+                val x = base[i] + ext[i] * s
+                val y = base[i + 1] + ext[i + 1] * s
+                val z = base[i + 2] + ext[i + 2] * s
+                dst[i] = frame.toCanonX(x, z)
+                dst[i + 1] = y
+                dst[i + 2] = frame.toCanonZ(x, z)
+            }
+            changed = true
+        }
+        return changed
+    }
 
     /** True when [pose] was rewritten in this call. */
     fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null, localHead: FloatArray? = null): Boolean {

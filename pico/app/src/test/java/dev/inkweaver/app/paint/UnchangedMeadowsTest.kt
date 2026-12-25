@@ -24,18 +24,18 @@ import org.junit.Test
 class UnchangedMeadowsTest {
     // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Updated for IW-78 (origin/feat/next-2 9fe1d05: feat/pigments).
+    // Updated for IW-80 (origin/feat/next-2 7aa3354: feat/eye-to-eye).
     private val before = mapOf(
-        "beast grass" to "49f30dfe", "beast snow" to "bfbdfcf8", "beast water" to "d9556514", "beast air" to "72ef29ec",
+        "beast grass" to "89fe9e40", "beast snow" to "bf887db0", "beast water" to "a8c6647c", "beast air" to "bac440f5",
         "land grass" to "22ff3441", "land snow" to "ab3fd646", "land water" to "7b08495a", "land air" to "94855f84",
         "drawing LAND" to "5623317c", "drawing WATER" to "a164dd0d", "drawing AIR" to "7f32a913",
     )
 
-    /** Updated for IW-78 (origin/feat/next-2 9fe1d05: feat/pigments). */
+    /** Updated for IW-80 (origin/feat/next-2 7aa3354: feat/eye-to-eye). */
     private val besideTheDesert = mapOf(
-        "carp" to "afef6f30", "carp near" to "adfd695d", "grass dunes" to "93a80387", "grass dunes near" to "82688168",
-        "snow dunes" to "5385a2f0", "snow dunes near" to "bb42a6ce", "water dunes" to "de38a6f5", "water dunes near" to "09affabf",
-        "whale" to "efca7df8", "wreck" to "c46cb72c",
+        "carp" to "9def5ee3", "carp near" to "adfd695d", "grass dunes" to "9fefa034", "grass dunes near" to "82688168",
+        "snow dunes" to "a7389e72", "snow dunes near" to "ff30472b", "water dunes" to "2bc3e8f9", "water dunes near" to "487f4571",
+        "whale" to "ea2a5b8b", "wreck" to "883e33be",
     )
 
     @Test

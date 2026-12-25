@@ -32,7 +32,7 @@ internal object SkinPainter {
     private const val ATLAS_SIZE = 640
     private const val CHART_PAD = 3
     private const val MIN_CHART_PX = 14
-    private const val LIT_GAIN = 1.12f
+    private const val LIT_GAIN = 1.04f
 
     private class PartPigment(
         val hex: Int,
@@ -68,6 +68,12 @@ internal object SkinPainter {
         val detailColorHex: Int = -1,
         val detailRootX: Float = 0f, val detailRootY: Float = 0f, val detailRootZ: Float = 0f,
         val detailMaxDist: Float = 1f,
+        /** Atlas texel-density multiplier: head/face and ears get extra room in the 640 atlas (IW-77). */
+        val priority: Float = 1f,
+        /** True when this chart sits as a paired ear flap/cone above or beside the head (IW-77). */
+        val isEar: Boolean = false,
+        val earCenterX: Float = 0f, val earCenterY: Float = 0f, val earCenterZ: Float = 0f,
+        val earRadius: Float = 0.1f,
     ) {
         var rectX = 0; var rectY = 0; var rectW = MIN_CHART_PX; var rectH = MIN_CHART_PX
     }
@@ -86,6 +92,13 @@ internal object SkinPainter {
         val isArchitectural: Boolean,
         val isCreature: Boolean,
         val faceColorHex: Int,
+        val eyeMidX: Float, val eyeMidY: Float, val eyeMidZ: Float,
+        val eyeRightX: Float, val eyeRightZ: Float,
+        val eyeSpread: Float,
+        val hasNose: Boolean,
+        val noseX: Float, val noseY: Float, val noseZ: Float,
+        val noseProj: Float,
+        val pawTips: List<FloatArray>,
     ) {
         val height: Float = (maxY - minY).coerceAtLeast(0.1f)
         val diag: Float = sqrt(
@@ -110,17 +123,17 @@ internal object SkinPainter {
         val warmBelly = makeBellyPigment(tint, hsv, warmRed)
         val cleanFace = makeFacePigment(tint, hsv)
         // Chroma-preserving deepening: cinnabar deepens into luminous crimson rather than muddy brown;
-        // dark pigments stay clear and readable instead of collapsing to black mud (IW-72).
-        val deepH = if (warmRed > 0.25f) shiftHueToward(h, 354f, 7f * warmRed) else shiftHueToward(h, 224f, 6f)
-        val deepS = (s * (1.12f + 0.10f * warmRed)).coerceIn(0f, 0.96f)
-        val deepV = max(v * (0.76f + 0.11f * isDark), min(v, 0.16f))
+        // dark pigments stay clear and readable instead of collapsing to black mud (IW-72 / IW-77).
+        val deepH = if (warmRed > 0.25f) shiftHueToward(h, 354f, 6f * warmRed) else shiftHueToward(h, 224f, 4f)
+        val deepS = (s * (1.08f + 0.08f * warmRed)).coerceIn(0f, 0.96f)
+        val deepV = max(v * (0.82f + 0.10f * isDark), min(v, 0.18f))
         val deepBack = hsvToRgb(deepH, deepS, deepV)
-        val foldH = if (warmRed > 0.25f) shiftHueToward(h, 350f, 10f * warmRed) else shiftHueToward(h, 226f, 12f)
-        val foldS = (s * (1.10f + 0.12f * warmRed)).coerceIn(0f, 0.95f)
-        val foldV = max(v * (0.50f + 0.16f * isDark), 0.14f)
+        val foldH = if (warmRed > 0.25f) shiftHueToward(h, 350f, 8f * warmRed) else shiftHueToward(h, 226f, 8f)
+        val foldS = (s * (1.08f + 0.10f * warmRed)).coerceIn(0f, 0.95f)
+        val foldV = max(v * (0.58f + 0.16f * isDark), 0.16f)
         val foldInk = hsvToRgb(foldH, foldS, foldV)
-        val inkS = (s * (0.82f + 0.12f * warmRed)).coerceIn(0f, 0.88f)
-        val inkV = max(v * (0.38f + 0.14f * isDark), 0.11f)
+        val inkS = (s * (0.86f + 0.10f * warmRed)).coerceIn(0f, 0.88f)
+        val inkV = max(v * (0.44f + 0.14f * isDark), 0.13f)
         val inkTint = hsvToRgb(foldH, inkS, inkV)
         return PartPigment(hex, tint, warmBelly, cleanFace, deepBack, inkTint, foldInk, warmRed, v)
     }
@@ -265,6 +278,7 @@ internal object SkinPainter {
                 shadeMultiPart(
                     px, py, pz, nx, ny, nz, u, vv, 1f, 1f,
                     vf.ao[v], vf.face[v], vf.limbTip[v],
+                    false, 0f, 0f, 0f, 0.1f,
                     metrics, shapes, materials, accent, rgb, rgbAlt,
                 )
             } else {
@@ -272,6 +286,7 @@ internal object SkinPainter {
                 shadeSurface(
                     px, py, pz, nx, ny, nz, u, vv, 1f, 1f,
                     vf.ao[v], vf.face[v], vf.limbTip[v], false,
+                    false, 0f, 0f, 0f, 0.1f,
                     metrics, mat, accent, rgb,
                 )
             }
@@ -364,7 +379,85 @@ internal object SkinPainter {
         }
         val arch = design.kind == DesignKind.OBJECT && design.skin.pattern == SkinPattern.PLANKS
         val isCreature = design.kind == DesignKind.CREATURE
-        return BodyMetrics(minX, maxX, minY, maxY, minZ, maxZ, cx, cy, cz, maxR, fx, fz, eyes, maxEyeR, faceX, faceY, faceZ, faceR, arch, isCreature, faceColorHex)
+
+        // Geometric eye frame, nose tip, and grounded paw tips for close-up facial/claw painting (IW-77).
+        var eyeMidX = faceX; var eyeMidY = faceY; var eyeMidZ = faceZ
+        var eyeRightX = -fz; var eyeRightZ = fx
+        var eyeSpread = maxEyeR * 2.5f
+        var hasNose = false
+        var noseX = faceX; var noseY = faceY; var noseZ = faceZ; var noseProj = 0f
+        if (isCreature && eyes.size >= 2) {
+            eyeMidX = 0f; eyeMidY = 0f; eyeMidZ = 0f
+            for (e in eyes) { eyeMidX += e[0]; eyeMidY += e[1]; eyeMidZ += e[2] }
+            eyeMidX /= eyes.size; eyeMidY /= eyes.size; eyeMidZ /= eyes.size
+            val e0 = eyes[0]; val e1 = eyes[1]
+            var rx = e1[0] - e0[0]; var rz = e1[2] - e0[2]
+            val sp = sqrt(rx * rx + (e1[1] - e0[1]) * (e1[1] - e0[1]) + rz * rz)
+            if (sp > 0.04f) {
+                eyeSpread = sp
+                val rProj = rx * fx + rz * fz
+                rx -= rProj * fx; rz -= rProj * fz
+                val rl = sqrt(rx * rx + rz * rz)
+                if (rl > 1e-4f) { eyeRightX = rx / rl; eyeRightZ = rz / rl }
+            }
+            // Find the frontmost midline surface vertex just below the eye line -> nose / muzzle tip.
+            val eyeFwd = eyeMidX * fx + eyeMidZ * fz
+            val maxLat = max(eyeSpread * 0.34f, maxEyeR * 1.1f)
+            val minDy = -max(eyeSpread * 0.95f, faceR * 0.72f)
+            val maxDy = maxEyeR * 0.35f
+            var bestFwd = -Float.MAX_VALUE
+            for (m in meshes) {
+                val p = m.positions
+                val n = m.normals
+                for (i in p.indices step 3) {
+                    val px = p[i]; val py = p[i + 1]; val pz = p[i + 2]
+                    val dy = py - eyeMidY
+                    if (dy < minDy || dy > maxDy) continue
+                    val lat = abs((px - eyeMidX) * eyeRightX + (pz - eyeMidZ) * eyeRightZ)
+                    if (lat > maxLat) continue
+                    val fwd = px * fx + pz * fz - eyeFwd
+                    val nFwd = n[i] * fx + n[i + 2] * fz
+                    if (nFwd > 0.25f && fwd > -faceR * 0.35f && fwd < faceR * 1.8f) {
+                        val score = fwd - lat * 0.65f - abs(dy + eyeSpread * 0.35f) * 0.12f
+                        if (score > bestFwd) {
+                            bestFwd = score; noseX = px; noseY = py; noseZ = pz; noseProj = fwd; hasNose = true
+                        }
+                    }
+                }
+            }
+        }
+        // Detect grounded paw/foot tips from limb appendages reaching near minY.
+        val pawTips = ArrayList<FloatArray>()
+        if (isCreature) {
+            val groundBand = minY + (maxY - minY).coerceAtLeast(0.2f) * 0.14f
+            for (s in shapes) {
+                if (!s.isAppendage) continue
+                // Find the lowest frontmost point belonging to this appendage across meshes.
+                var bestScore = Float.MAX_VALUE
+                var bx = 0f; var by = 0f; var bz = 0f; var found = false
+                for (m in meshes) {
+                    val p = m.positions
+                    for (i in p.indices step 3) {
+                        val py = p[i + 1]
+                        if (py > groundBand) continue
+                        val d = s.distance(p[i], py, p[i + 2])
+                        if (d < 0.08f) {
+                            val score = py - (p[i] * fx + p[i + 2] * fz) * 0.25f
+                            if (score < bestScore) {
+                                bestScore = score; bx = p[i]; by = py; bz = p[i + 2]; found = true
+                            }
+                        }
+                    }
+                }
+                if (found) pawTips += floatArrayOf(bx, by, bz, s.partRadius.coerceIn(0.05f, 0.28f))
+            }
+        }
+        return BodyMetrics(
+            minX, maxX, minY, maxY, minZ, maxZ, cx, cy, cz, maxR, fx, fz, eyes, maxEyeR,
+            faceX, faceY, faceZ, faceR, arch, isCreature, faceColorHex,
+            eyeMidX, eyeMidY, eyeMidZ, eyeRightX, eyeRightZ, eyeSpread,
+            hasNose, noseX, noseY, noseZ, noseProj, pawTips,
+        )
     }
 
     private fun buildBodyCharts(mesh: FormMesh, shapes: List<SkinUv.Shape>, metrics: BodyMetrics): List<MeshChart> {
@@ -431,14 +524,53 @@ internal object SkinPainter {
             val uScale = if (shape.wrapsU && tiles > 0) {
                 max(1, (tiles * rawScale + 0.5f).toInt()).toFloat() / tiles.toFloat()
             } else rawScale
+            val earInfo = classifyHeadOrEar(
+                shape.centerX, shape.centerY, shape.centerZ, shape.partRadius,
+                isDetail = false, metrics = metrics,
+            )
             out += MeshChart(
                 mesh = mesh, triIndices = tIdx, triU = tU, triV = tV,
                 uMin = uMin, uMax = uMax, vMin = vMin, vMax = vMax,
                 area3d = area3d.coerceAtLeast(1e-4f), shape = shape, shapeIdx = pid,
                 uScale = uScale, vScale = rawScale, isDetail = false,
+                priority = earInfo.first, isEar = earInfo.second,
+                earCenterX = shape.centerX, earCenterY = shape.centerY, earCenterZ = shape.centerZ,
+                earRadius = shape.partRadius.coerceAtLeast(0.06f),
             )
         }
         return out
+    }
+
+    /**
+     * Classifies a chart as head/face (high atlas density) or paired ear (warm inner ear + higher density)
+     * purely from 3D proximity to the eyes and face frame (IW-77).
+     */
+    private fun classifyHeadOrEar(
+        cx: Float, cy: Float, cz: Float, partRadius: Float, isDetail: Boolean, metrics: BodyMetrics,
+    ): Pair<Float, Boolean> {
+        if (!metrics.isCreature || metrics.eyes.isEmpty() || metrics.faceR <= 0.05f) return 1f to false
+        val dx = cx - metrics.eyeMidX
+        val dy = cy - metrics.eyeMidY
+        val dz = cz - metrics.eyeMidZ
+        val dEyes = sqrt(dx * dx + dy * dy + dz * dz)
+        val lat = abs(dx * metrics.eyeRightX + dz * metrics.eyeRightZ)
+        val fwd = dx * metrics.frontX + dz * metrics.frontZ
+        // Head / face chart: overlaps or closely surrounds the eyes.
+        var minEyeDist = Float.MAX_VALUE
+        for (e in metrics.eyes) {
+            val ed = sqrt((cx - e[0]) * (cx - e[0]) + (cy - e[1]) * (cy - e[1]) + (cz - e[2]) * (cz - e[2]))
+            if (ed < minEyeDist) minEyeDist = ed
+        }
+        val isEar = lat > metrics.eyeSpread * 0.44f &&
+            dEyes < metrics.faceR * 2.55f &&
+            dy > -metrics.faceR * 0.42f &&
+            fwd < metrics.faceR * 0.45f &&
+            (isDetail || partRadius < metrics.faceR * 0.92f)
+        if (isEar) return 1.85f to true
+        if (!isDetail && (minEyeDist < partRadius + metrics.maxEyeR * 2.6f || dEyes < metrics.faceR * 1.15f)) {
+            return 3.2f to false
+        }
+        return 1f to false
     }
 
     private fun buildDetailCharts(mesh: FormMesh, metrics: BodyMetrics): List<MeshChart> {
@@ -527,19 +659,30 @@ internal object SkinPainter {
                 val db = (mesh.colors[vi0 + 2].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
                 detailHex = (dr shl 16) or (dg shl 8) or db
             }
+            var cxSum = 0f; var cySum = 0f; var czSum = 0f; var vTotal = 0
+            for (t in tris) for (c in 0..2) {
+                val vi = idx[t * 3 + c] * 3
+                cxSum += pos[vi]; cySum += pos[vi + 1]; czSum += pos[vi + 2]; vTotal++
+            }
+            val dcx = if (vTotal > 0) cxSum / vTotal else rootX
+            val dcy = if (vTotal > 0) cySum / vTotal else rootY
+            val dcz = if (vTotal > 0) czSum / vTotal else rootZ
+            val earInfo = classifyHeadOrEar(dcx, dcy, dcz, maxRootDist * 0.5f, isDetail = true, metrics = metrics)
             out += MeshChart(
                 mesh = mesh, triIndices = tIdx, triU = tU, triV = tV,
                 uMin = uMin, uMax = uMax, vMin = vMin, vMax = vMax,
                 area3d = area3d.coerceAtLeast(1e-4f), shape = null, shapeIdx = -1,
                 uScale = 1.25f, vScale = 1.25f, isDetail = true, detailColorHex = detailHex,
                 detailRootX = rootX, detailRootY = rootY, detailRootZ = rootZ, detailMaxDist = maxRootDist,
+                priority = earInfo.first, isEar = earInfo.second,
+                earCenterX = dcx, earCenterY = dcy, earCenterZ = dcz, earRadius = maxRootDist.coerceAtLeast(0.10f),
             )
         }
         return out
     }
 
     private fun packCharts(charts: List<MeshChart>, atlasW: Int, atlasH: Int) {
-        val totalArea = charts.sumOf { it.area3d.toDouble() }.toFloat().coerceAtLeast(1e-4f)
+        val totalArea = charts.sumOf { (it.area3d * it.priority).toDouble() }.toFloat().coerceAtLeast(1e-4f)
         val baseW = FloatArray(charts.size)
         val baseH = FloatArray(charts.size)
         for (i in charts.indices) {
@@ -547,7 +690,8 @@ internal object SkinPainter {
             val uSpan = (ch.uMax - ch.uMin).coerceAtLeast(0.05f)
             val vSpan = (ch.vMax - ch.vMin).coerceAtLeast(0.05f)
             val aspect = (uSpan / vSpan).coerceIn(0.32f, 3.2f)
-            val weight = max(ch.area3d, totalArea * 0.012f)
+            val floorShare = if (ch.priority > 2f) 0.08f else 0.012f
+            val weight = max(ch.area3d * ch.priority, totalArea * floorShare)
             baseW[i] = sqrt(weight * aspect)
             baseH[i] = sqrt(weight / aspect)
         }
@@ -822,13 +966,13 @@ internal object SkinPainter {
                     if (checkSeam) {
                         shadeMultiPart(
                             wx, wy, wz, nx, ny, nz, pu, pv, ch.uScale, ch.vScale,
-                            aoVal, faceVal, tipVal,
+                            aoVal, faceVal, tipVal, ch.isEar, ch.earCenterX, ch.earCenterY, ch.earCenterZ, ch.earRadius,
                             metrics, shapes, materials, accent, rgb, rgbAlt,
                         )
                     } else {
                         shadeSurface(
                             wx, wy, wz, nx, ny, nz, pu, pv, ch.uScale, ch.vScale,
-                            aoVal, faceVal, tipVal, ch.isDetail,
+                            aoVal, faceVal, tipVal, ch.isDetail, ch.isEar, ch.earCenterX, ch.earCenterY, ch.earCenterZ, ch.earRadius,
                             metrics, chartMat, accent, rgb,
                         )
                     }
@@ -854,6 +998,8 @@ internal object SkinPainter {
         pu: Float, pv: Float,
         uScale: Float, vScale: Float,
         ao: Float, faceMask: Float, limbTip: Float,
+        isEar: Boolean = false,
+        earCx: Float = 0f, earCy: Float = 0f, earCz: Float = 0f, earR: Float = 0.1f,
         metrics: BodyMetrics,
         shapes: List<SkinUv.Shape>,
         materials: Array<PartMaterial>,
@@ -877,7 +1023,7 @@ internal object SkinPainter {
             if (d < best2) { best2 = d; id2 = i }
         }
         if (id2 < 0) {
-            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, m1, accent, out)
+            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, isEar, earCx, earCy, earCz, earR, metrics, m1, accent, out)
             return
         }
         val s1 = shapes[id1]
@@ -888,7 +1034,7 @@ internal object SkinPainter {
             val w = 0.015f
             val delta = (best2 - best1).coerceAtLeast(0f)
             if (delta >= w) {
-                shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, m1, accent, out)
+                shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, isEar, earCx, earCy, earCz, earR, metrics, m1, accent, out)
                 return
             }
             t2 = 0.5f * (1f - smoothstep(0f, w, delta))
@@ -899,15 +1045,15 @@ internal object SkinPainter {
             t2 = 1f - smoothstep(-w, w, signedD)
         }
         if (t2 <= 0.002f) {
-            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, m1, accent, out)
+            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, isEar, earCx, earCy, earCz, earR, metrics, m1, accent, out)
             return
         }
         if (t2 >= 0.998f) {
-            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, materials[id2], accent, out)
+            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, isEar, earCx, earCy, earCz, earR, metrics, materials[id2], accent, out)
             return
         }
-        shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, m1, accent, out)
-        shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, materials[id2], accent, alt)
+        shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, isEar, earCx, earCy, earCz, earR, metrics, m1, accent, out)
+        shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, isEar, earCx, earCy, earCz, earR, metrics, materials[id2], accent, alt)
         out[0] = mix(out[0], alt[0], t2)
         out[1] = mix(out[1], alt[1], t2)
         out[2] = mix(out[2], alt[2], t2)
@@ -920,6 +1066,8 @@ internal object SkinPainter {
         uScale: Float, vScale: Float,
         ao: Float, rawFaceMask: Float, rawLimbTip: Float,
         isDetail: Boolean,
+        isEar: Boolean = false,
+        earCx: Float = 0f, earCy: Float = 0f, earCz: Float = 0f, earR: Float = 0.1f,
         metrics: BodyMetrics,
         material: PartMaterial,
         accent: FloatArray,
@@ -942,15 +1090,15 @@ internal object SkinPainter {
         val washLow = Noise.cloud(x * 1.9f + 2.3f, y * 1.9f - 1.1f, z * 1.9f + 4.7f)
         val washMid = Noise.value(x * 4.4f + 7.1f, y * 4.4f + 1.3f, z * 4.4f - 3.5f)
         val washFine = Noise.cloud(x * 4.8f - 3.1f, y * 2.4f + 5.7f, z * 4.8f + 1.9f)
-        val grain = 0.95f + 0.09f * Noise.value(x * 15f + 1.7f, y * 15f + 8.3f, z * 15f - 2.1f)
+        val grain = 0.975f + 0.055f * Noise.value(x * 15f + 1.7f, y * 15f + 8.3f, z * 15f - 2.1f)
 
-        // 1. Painted body: dark back, uneven warm pigment belly wash, luminous clean face.
+        // 1. Painted body: rich dorsal pigment, bright warm belly wash, luminous clean face.
         val dorsal = if (metrics.isArchitectural || (isDetail && !metrics.isCreature)) {
-            smoothstep(0.55f, 0.95f, hNorm) * 0.28f
+            smoothstep(0.55f, 0.95f, hNorm) * 0.24f
         } else {
-            val topBack = smoothstep(0.08f, 0.72f, ny) * smoothstep(0.26f, 0.76f, hNorm)
-            val rearBack = smoothstep(0.18f, 0.78f, -frontDot) * smoothstep(0.32f, 0.78f, hNorm) * 0.62f
-            max(topBack, rearBack) * if (crisp) 0.55f else 1f
+            val topBack = smoothstep(0.14f, 0.76f, ny) * smoothstep(0.32f, 0.80f, hNorm)
+            val rearBack = smoothstep(0.22f, 0.80f, -frontDot) * smoothstep(0.38f, 0.82f, hNorm) * 0.48f
+            max(topBack, rearBack) * if (crisp) 0.48f else 1f
         }
         val belly = if (metrics.isArchitectural || (isDetail && !metrics.isCreature) || crisp) {
             0f
@@ -961,29 +1109,29 @@ internal object SkinPainter {
             max(under, chest)
         }
         // Keep dorsal darkening off the face so the head is never dark or muddy.
-        val dorsalAmt = smoothstep(0.14f, 0.84f, dorsal + (washLow - 0.5f) * 0.24f) * (1f - faceMask * 0.92f)
+        val dorsalAmt = smoothstep(0.16f, 0.86f, dorsal + (washLow - 0.5f) * 0.22f) * (1f - faceMask * 0.96f)
         // Uneven paper-wash belly boundary: ragged feathered fingers instead of a flat foggy gradient.
         val bellyEdge = belly + (washLow - 0.5f) * 0.48f + (washMid - 0.5f) * 0.26f + (washFine - 0.5f) * 0.16f
         val bellyAmt = smoothstep(0.34f, 0.62f, bellyEdge) * (1f - dorsalAmt * 0.68f) * (1f - faceMask * 0.76f)
 
         var r = tint[0]; var g = tint[1]; var b = tint[2]
-        // Darken back with richer pigment.
-        r = mix(r, deepBack[0], dorsalAmt * 0.74f)
-        g = mix(g, deepBack[1], dorsalAmt * 0.74f)
-        b = mix(b, deepBack[2], dorsalAmt * 0.74f)
-        // Lighten belly toward a warm, hue-faithful tint of the body's own pigment with a faint wash bloom rim.
-        val washRim = bellyAmt * (1f - bellyAmt) * 4f * 0.08f
-        r = mix(r, warmBelly[0], bellyAmt * 0.80f) * (1f - washRim)
-        g = mix(g, warmBelly[1], bellyAmt * 0.80f) * (1f - washRim)
-        b = mix(b, warmBelly[2], bellyAmt * 0.80f) * (1f - washRim)
+        // Deepen back gently without turning mid-blues into heavy dark blocks.
+        r = mix(r, deepBack[0], dorsalAmt * 0.52f)
+        g = mix(g, deepBack[1], dorsalAmt * 0.52f)
+        b = mix(b, deepBack[2], dorsalAmt * 0.52f)
+        // Lighten belly toward a bright, hue-faithful warm tint (white bellies stay clean warm white, never grey).
+        val washRim = bellyAmt * (1f - bellyAmt) * 4f * 0.055f
+        r = mix(r, warmBelly[0], bellyAmt * 0.84f) * (1f - washRim)
+        g = mix(g, warmBelly[1], bellyAmt * 0.84f) * (1f - washRim)
+        b = mix(b, warmBelly[2], bellyAmt * 0.84f) * (1f - washRim)
 
         // Subtle pigment mottling so large painted areas read like mineral wash on paper.
-        val mottle = 0.94f + 0.12f * (washLow * 0.65f + washMid * 0.35f)
+        val mottle = 0.965f + 0.075f * (washLow * 0.65f + washMid * 0.35f)
         r *= mottle; g *= mottle; b *= mottle
 
         // Clean, luminous painted face: lightest, clearest part of the body, with soft rouge blush round eye & mouth.
         if (faceMask > 0.005f && !metrics.isArchitectural) {
-            val faceLift = faceMask * 0.72f
+            val faceLift = faceMask * 0.78f
             r = mix(r, cleanFace[0], faceLift)
             g = mix(g, cleanFace[1], faceLift)
             b = mix(b, cleanFace[2], faceLift)
@@ -1005,42 +1153,29 @@ internal object SkinPainter {
             val mDz = z - (metrics.faceZ + metrics.frontZ * metrics.faceR * 0.20f)
             val mDist = sqrt(mDx * mDx + mDy * mDy + mDz * mDz) / metrics.faceR.coerceAtLeast(0.15f)
             val mouthBlush = (1f - smoothstep(0.12f, 0.66f, mDist)) * smoothstep(-0.10f, 0.35f, frontDot) * 0.75f
-            val blushAmt = (max(eyeBlush, mouthBlush) * faceMask * (0.78f + 0.28f * washMid) * 0.26f).coerceIn(0f, 0.28f)
+            val blushAmt = (max(eyeBlush, mouthBlush) * faceMask * (0.78f + 0.28f * washMid) * 0.22f).coerceIn(0f, 0.24f)
             if (blushAmt > 0.002f) {
-                val br = mix(cleanFace[0], 0.96f, 0.75f)
-                val bg = mix(cleanFace[1], 0.56f, 0.75f)
-                val bb = mix(cleanFace[2], 0.48f, 0.75f)
+                val br = mix(cleanFace[0], 0.96f, 0.72f)
+                val bg = mix(cleanFace[1], 0.58f, 0.72f)
+                val bb = mix(cleanFace[2], 0.50f, 0.72f)
                 r = mix(r, br, blushAmt)
                 g = mix(g, bg, blushAmt)
                 b = mix(b, bb, blushAmt)
             }
         }
 
-        // 2. Warm/cool temperature shift across lit vs shaded slopes, preserving cinnabar red and dark clarity (IW-72).
-        val lightDot = nx * Painter.LIGHT[0] + ny * Painter.LIGHT[1] + nz * Painter.LIGHT[2]
-        val warmAmt = (smoothstep(-0.10f, 0.75f, lightDot) * 0.65f + faceMask * 0.35f) * (0.75f + 0.5f * washMid)
-        val coolAmt = smoothstep(0.25f, -0.65f, lightDot) * (1f - faceMask * 0.75f) * (0.75f + 0.5f * (1f - washMid))
+        // 2. Intrinsic painter warmth (NO directional Painter.LIGHT darkening here — Painter owns world light so
+        //    atlas and vertex shading never double-darken the viewer-facing shaded side, IW-77).
+        val topWarm = (smoothstep(-0.05f, 0.80f, ny) * 0.45f + faceMask * 0.35f) * (0.80f + 0.40f * washMid)
         val darkScale = smoothstep(0.14f, 0.48f, pigment.value)
-        // On lit slopes: gently lift brightness with a light warm glint proportional to pigment value.
-        val litBoost = 1f + 0.065f * warmAmt
-        r = (r * litBoost + 0.022f * warmAmt * darkScale).coerceIn(0f, 1f)
-        g = (g * litBoost + 0.010f * warmAmt * darkScale).coerceIn(0f, 1f)
-        b = (b * litBoost - 0.012f * warmAmt * darkScale).coerceIn(0f, 1f)
-        // On shaded slopes: deepen toward the chroma-faithful deepBack, adding cool shift only off warm reds.
-        if (coolAmt > 0.001f) {
-            val shadeMix = coolAmt * (0.28f + 0.10f * pigment.warmRed)
-            r = mix(r, deepBack[0], shadeMix)
-            g = mix(g, deepBack[1], shadeMix)
-            b = mix(b, deepBack[2], shadeMix)
-            val coolTint = coolAmt * (1f - pigment.warmRed * 0.92f) * darkScale
-            r = (r - 0.018f * coolTint).coerceIn(0f, 1f)
-            g = (g + 0.005f * coolTint).coerceIn(0f, 1f)
-            b = (b + 0.026f * coolTint).coerceIn(0f, 1f)
-        }
+        val lift = 1f + 0.045f * topWarm
+        r = (r * lift + 0.014f * topWarm * darkScale).coerceIn(0f, 1f)
+        g = (g * lift + 0.007f * topWarm * darkScale).coerceIn(0f, 1f)
+        b = (b * lift - 0.004f * topWarm * darkScale).coerceIn(0f, 1f)
 
         // 3. Deeper tone in folds, creases, and between limbs — strictly suppressed on the clean face.
         if (ao > 0.001f) {
-            val foldAmt = (ao * (0.52f - 0.10f * pigment.warmRed) * (1f - faceMask * 0.96f)).coerceIn(0f, 0.56f)
+            val foldAmt = (ao * (0.40f - 0.08f * pigment.warmRed) * (1f - faceMask * 0.96f)).coerceIn(0f, 0.44f)
             r = mix(r, foldInk[0], foldAmt)
             g = mix(g, foldInk[1], foldAmt)
             b = mix(b, foldInk[2], foldAmt)
@@ -1090,28 +1225,42 @@ internal object SkinPainter {
                 mask = smoothstep(0.42f, 0.54f, cov + (dryStreak - 0.50f) * 0.58f)
             }
 
-            // Crisp vivid accent colour (chroma-preserved in folds and shade so red/gold accents never muddy).
-            val aoAcc = ao * 0.14f * (1f - faceMask)
-            val ar = (accent[0] * (1f - aoAcc * 0.35f + 0.045f * warmAmt - 0.04f * coolAmt)).coerceIn(0f, 1f)
-            val ag = (accent[1] * (1f - aoAcc * 0.42f + 0.030f * warmAmt - 0.05f * coolAmt)).coerceIn(0f, 1f)
-            val ab = (accent[2] * (1f - aoAcc * 0.42f + 0.015f * warmAmt - 0.03f * coolAmt)).coerceIn(0f, 1f)
+            // Crisp vivid accent colour (chroma-preserved in folds so red/gold accents never muddy).
+            val aoAcc = ao * 0.12f * (1f - faceMask)
+            val ar = (accent[0] * (1f - aoAcc * 0.30f + 0.035f * topWarm)).coerceIn(0f, 1f)
+            val ag = (accent[1] * (1f - aoAcc * 0.36f + 0.024f * topWarm)).coerceIn(0f, 1f)
+            val ab = (accent[2] * (1f - aoAcc * 0.36f + 0.010f * topWarm)).coerceIn(0f, 1f)
 
             if (mask > 0.01f) {
                 // Larger motifs on the back (0.76x frequency), finer toward the flanks and edges (1.42x frequency).
                 val vMod = 0.76f + 0.66f * edgeFactor
                 val wobbleU = (washMid - 0.5f) * 0.028f
                 val wobbleV = (washLow - 0.5f) * 0.034f
-                val pat = evaluatePattern(
+                val patOut = evaluatePatternRelief(
                     pattern,
                     pu * uScale + wobbleU,
                     pv * vScale * vMod + wobbleV,
                     x, y, z, vScale * vMod,
                 )
-                val bristle = 0.80f + 0.20f * smoothstep(0.18f, 0.68f, Noise.value(pu * 16f + x * 4f, pv * 9f + y * 4f, z * 5f + 1.9f))
+                val pat = patOut[0]
+                val relief = patOut[1] * mask
+                val bristle = 0.82f + 0.18f * smoothstep(0.18f, 0.68f, Noise.value(pu * 16f + x * 4f, pv * 9f + y * 4f, z * 5f + 1.9f))
                 val strength = (pat * mask * bristle).coerceIn(0f, 0.96f)
                 r = mix(r, ar, strength)
                 g = mix(g, ag, strength)
                 b = mix(b, ab, strength)
+                // Painted relief depth: shaded under-lip and raised crown highlight so scales/feathers/fur read close up (IW-77).
+                if (relief < -0.01f) {
+                    val dep = (-relief * 0.28f).coerceIn(0f, 0.34f)
+                    r = mix(r, foldInk[0], dep)
+                    g = mix(g, foldInk[1], dep)
+                    b = mix(b, foldInk[2], dep)
+                } else if (relief > 0.01f) {
+                    val hi = (relief * 0.11f).coerceIn(0f, 0.14f)
+                    r = (r * (1f + hi) + hi * 0.28f).coerceIn(0f, 1f)
+                    g = (g * (1f + hi) + hi * 0.25f).coerceIn(0f, 1f)
+                    b = (b * (1f + hi) + hi * 0.18f).coerceIn(0f, 1f)
+                }
             }
 
             // A few delicate fine accent strokes curving from temple/brow toward each eye (IW-65 review).
@@ -1143,37 +1292,177 @@ internal object SkinPainter {
             }
         }
 
+        // 6. Close-up tactile brush-fur / coat micro-strokes on organic creatures (non-scale/feather/plank parts, IW-77).
+        if (metrics.isCreature && !metrics.isArchitectural && !crisp && !isEar &&
+            pattern != SkinPattern.SCALES && pattern != SkinPattern.FEATHERS && pattern != SkinPattern.PLANKS
+        ) {
+            val fU = pu * uScale * 18f + (washLow - 0.5f) * 1.4f
+            val fV = pv * vScale * 5.5f + (washMid - 0.5f) * 0.6f
+            val strand = Noise.value(fU, fV, x * 2.5f + z * 2.5f)
+            val strandHi = Noise.value(fU, fV + 0.18f, x * 2.5f + z * 2.5f)
+            val furRelief = ((strand - strandHi) * 2.4f + (strand - 0.5f) * 0.65f).coerceIn(-1f, 1f)
+            val furWeight = (1f - faceMask * 0.62f) * 0.55f
+            if (furRelief < -0.04f) {
+                val dep = (-furRelief * furWeight * 0.16f).coerceIn(0f, 0.15f)
+                r = mix(r, foldInk[0], dep); g = mix(g, foldInk[1], dep); b = mix(b, foldInk[2], dep)
+            } else if (furRelief > 0.04f) {
+                val hi = (furRelief * furWeight * 0.08f).coerceIn(0f, 0.09f)
+                r = (r * (1f + hi) + hi * 0.18f).coerceIn(0f, 1f)
+                g = (g * (1f + hi) + hi * 0.16f).coerceIn(0f, 1f)
+                b = (b * (1f + hi) + hi * 0.12f).coerceIn(0f, 1f)
+            }
+        }
+
+        // 7. Close-up inner ear hollow on paired ear charts above/beside the head (IW-77).
+        if (isEar && metrics.isCreature && frontDot > 0.14f) {
+            val ex = x - earCx; val ey = y - earCy; val ez = z - earCz
+            val eDist = sqrt(ex * ex + ey * ey + ez * ez) / earR.coerceAtLeast(0.08f)
+            val inset = (1f - smoothstep(0.42f, 0.88f, eDist)) * smoothstep(0.14f, 0.52f, frontDot)
+            if (inset > 0.01f) {
+                val innerR = mix(warmBelly[0], 0.94f, 0.42f)
+                val innerG = mix(warmBelly[1], 0.68f, 0.42f)
+                val innerB = mix(warmBelly[2], 0.64f, 0.42f)
+                // Deepen gently toward the ear canal base closer to the head midline.
+                val toHead = sqrt(
+                    (x - metrics.eyeMidX) * (x - metrics.eyeMidX) +
+                        (y - metrics.eyeMidY) * (y - metrics.eyeMidY) +
+                        (z - metrics.eyeMidZ) * (z - metrics.eyeMidZ),
+                ) / (metrics.faceR * 1.6f).coerceAtLeast(0.15f)
+                val canal = (1f - smoothstep(0.25f, 0.85f, toHead)) * 0.34f
+                val er = mix(innerR, foldInk[0], canal)
+                val eg = mix(innerG, foldInk[1], canal)
+                val eb = mix(innerB, foldInk[2], canal)
+                val w = (inset * 0.78f).coerceIn(0f, 0.80f)
+                r = mix(r, er, w); g = mix(g, eg, w); b = mix(b, eb, w)
+            }
+        }
+
+        // 8. Close-up painted nose, nostrils, and subtle bridge/philtrum below eyes (IW-77).
+        if (metrics.hasNose && !isDetail && !isEar && faceMask > 0.14f && frontDot > 0.12f) {
+            val noseR = max(metrics.eyeSpread * 0.18f, metrics.maxEyeR * 0.62f).coerceIn(0.032f, 0.14f)
+            val ndx = x - metrics.noseX; val ndy = y - metrics.noseY; val ndz = z - metrics.noseZ
+            val nLat = (ndx * metrics.eyeRightX + ndz * metrics.eyeRightZ) / noseR
+            val nUp = ndy / noseR
+            val nFwd = (ndx * metrics.frontX + ndz * metrics.frontZ) / noseR
+            val nRad = sqrt(nLat * nLat * 0.85f + nUp * nUp * 1.15f + nFwd * nFwd * 0.45f)
+            if (nRad < 2.2f) {
+                val snouted = metrics.noseProj > max(metrics.eyeSpread * 0.85f, metrics.maxEyeR * 2.2f)
+                if (snouted) {
+                    // Delicate velvety nose pad at a protruding muzzle tip with moist top highlight and two nostrils.
+                    val padShape = sqrt((nLat * 1.05f) * (nLat * 1.05f) + ((nUp - 0.10f) * 1.28f) * ((nUp - 0.10f) * 1.28f))
+                    val pad = (1f - smoothstep(0.42f, 0.72f, padShape)) * smoothstep(0.14f, 0.45f, frontDot)
+                    if (pad > 0.01f) {
+                        val pr = mix(inkTint[0], 0.50f, 0.36f)
+                        val pg = mix(inkTint[1], 0.30f, 0.36f)
+                        val pb = mix(inkTint[2], 0.30f, 0.36f)
+                        val moist = (1f - smoothstep(0.0f, 0.40f, sqrt(nLat * nLat + (nUp - 0.34f) * (nUp - 0.34f)))) * 0.32f
+                        r = mix(r, (pr + moist).coerceIn(0f, 1f), pad * 0.76f)
+                        g = mix(g, (pg + moist * 0.94f).coerceIn(0f, 1f), pad * 0.76f)
+                        b = mix(b, (pb + moist * 0.90f).coerceIn(0f, 1f), pad * 0.76f)
+                    }
+                    val nosD = min(
+                        sqrt((nLat - 0.30f) * (nLat - 0.30f) + (nUp + 0.02f) * (nUp + 0.02f)),
+                        sqrt((nLat + 0.30f) * (nLat + 0.30f) + (nUp + 0.02f) * (nUp + 0.02f)),
+                    )
+                    val nostril = (1f - smoothstep(0.09f, 0.21f, nosD)) * 0.78f
+                    val philtrum = (1f - smoothstep(0.05f, 0.13f, abs(nLat))) *
+                        smoothstep(-0.26f, -0.50f, nUp) * (1f - smoothstep(-0.95f, -1.28f, nUp)) * 0.45f
+                    val darkMark = max(nostril, philtrum)
+                    if (darkMark > 0.01f) {
+                        r = mix(r, 0.10f, darkMark); g = mix(g, 0.09f, darkMark); b = mix(b, 0.10f, darkMark)
+                    }
+                } else {
+                    // Broad or gentle face: soft nose-bridge glint + two tiny subtle nostril dots (no heavy dark pad).
+                    val bridge = (1f - smoothstep(0.12f, 0.42f, abs(nLat))) *
+                        smoothstep(-0.10f, 0.25f, nUp) * (1f - smoothstep(0.55f, 1.15f, nUp)) * 0.12f
+                    if (bridge > 0.005f) {
+                        r = (r + bridge * 0.55f).coerceIn(0f, 1f)
+                        g = (g + bridge * 0.50f).coerceIn(0f, 1f)
+                        b = (b + bridge * 0.42f).coerceIn(0f, 1f)
+                    }
+                    val nosD = min(
+                        sqrt((nLat - 0.34f) * (nLat - 0.34f) + (nUp + 0.18f) * (nUp + 0.18f)),
+                        sqrt((nLat + 0.34f) * (nLat + 0.34f) + (nUp + 0.18f) * (nUp + 0.18f)),
+                    )
+                    val nostril = (1f - smoothstep(0.08f, 0.20f, nosD)) * 0.42f
+                    if (nostril > 0.01f) {
+                        r = mix(r, foldInk[0] * 0.68f, nostril)
+                        g = mix(g, foldInk[1] * 0.68f, nostril)
+                        b = mix(b, foldInk[2] * 0.68f, nostril)
+                    }
+                }
+            }
+        }
+
+        // 9. Close-up claws / toenails along the front rim of grounded paws (IW-77).
+        if (metrics.pawTips.isNotEmpty() && !isDetail && !isEar && hNorm < 0.15f && frontDot > 0.14f) {
+            var clawAmt = 0f
+            var nailBed = 0f
+            for (pt in metrics.pawTips) {
+                val pr = pt[3]
+                val px = x - pt[0]; val py = y - pt[1]; val pz = z - pt[2]
+                val d2 = px * px + py * py + pz * pz
+                val reach = pr * 1.95f
+                if (d2 > reach * reach) continue
+                val pf = (px * metrics.frontX + pz * metrics.frontZ) / pr
+                val ps = (px * metrics.eyeRightX + pz * metrics.eyeRightZ) / pr
+                val puY = py / pr
+                // Three crisp claw/nail tips across the front of the paw (-0.52, 0, +0.52 lateral).
+                if (pf > 0.10f && pf < 1.55f && puY > -0.65f && puY < 0.55f) {
+                    var bestToe = 9f
+                    for (ti in -1..1) {
+                        val tLat = ps - ti * 0.46f
+                        val td = sqrt(tLat * tLat * 3.8f + (pf - 0.85f) * (pf - 0.85f) * 1.1f + (puY + 0.12f) * (puY + 0.12f) * 2.2f)
+                        if (td < bestToe) bestToe = td
+                    }
+                    val c = (1f - smoothstep(0.22f, 0.44f, bestToe)) * smoothstep(0.14f, 0.45f, frontDot)
+                    val bed = smoothstep(0.32f, 0.46f, bestToe) * (1f - smoothstep(0.46f, 0.64f, bestToe)) * 0.55f
+                    if (c > clawAmt) clawAmt = c
+                    if (bed > nailBed) nailBed = bed
+                }
+            }
+            if (nailBed > 0.01f) {
+                r = mix(r, inkTint[0], nailBed); g = mix(g, inkTint[1], nailBed); b = mix(b, inkTint[2], nailBed)
+            }
+            if (clawAmt > 0.01f) {
+                // Warm pale horn/ivory claw tip so claws stand out cleanly even on dark paws.
+                r = mix(r, 0.94f, clawAmt * 0.85f)
+                g = mix(g, 0.90f, clawAmt * 0.85f)
+                b = mix(b, 0.80f, clawAmt * 0.85f)
+            }
+        }
+
         out[0] = (r * grain).coerceIn(0f, 1f)
         out[1] = (g * grain).coerceIn(0f, 1f)
         out[2] = (b * grain).coerceIn(0f, 1f)
     }
 
-    /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey and reds stay clean. */
+    /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey and white bellies stay bright. */
     private fun makeBellyPigment(tint: FloatArray, hsv: FloatArray, warmRed: Float): FloatArray {
         val targetH = if (warmRed > 0.25f) 24f else 42f
         val maxShift = if (warmRed > 0.25f) 10f else 14f
         val h = shiftHueToward(hsv[0], targetH, maxShift)
-        val s = (hsv[1] * (0.46f + 0.14f * warmRed)).coerceIn(0.12f, 0.62f)
+        val s = (hsv[1] * (0.42f + 0.26f * warmRed)).coerceIn(0.08f, 0.72f)
         val darkScale = smoothstep(0.14f, 0.36f, hsv[2])
-        val v = mix(max(hsv[2] + 0.14f, 0.26f), max(hsv[2] + 0.34f, 0.87f), darkScale).coerceAtMost(0.96f)
+        val v = mix(max(hsv[2] + 0.18f, 0.30f), max(hsv[2] + 0.38f, 0.93f), darkScale).coerceAtMost(0.98f)
         val rgb = hsvToRgb(h, s, v)
         return floatArrayOf(
-            (rgb[0] + 0.028f * darkScale).coerceIn(0f, 1f),
-            (rgb[1] + 0.016f * darkScale).coerceIn(0f, 1f),
-            (rgb[2] - 0.008f * darkScale).coerceIn(0f, 1f),
+            (rgb[0] + 0.022f * darkScale).coerceIn(0f, 1f),
+            (rgb[1] + 0.014f * darkScale).coerceIn(0f, 1f),
+            (rgb[2] - 0.004f * darkScale).coerceIn(0f, 1f),
         )
     }
 
     /** Clean luminous face pigment lifted from the body's own hue without mud or grey. */
     private fun makeFacePigment(tint: FloatArray, hsv: FloatArray): FloatArray {
-        val h = shiftHueToward(hsv[0], 40f, 7f)
-        val s = (hsv[1] * 0.78f).coerceIn(0.16f, 0.78f)
+        val h = shiftHueToward(hsv[0], 40f, 6f)
+        val s = (hsv[1] * 0.86f).coerceIn(0.14f, 0.84f)
         val darkScale = smoothstep(0.14f, 0.36f, hsv[2])
-        val v = mix(max(hsv[2] + 0.12f, 0.28f), max(hsv[2] + 0.24f, 0.74f), darkScale).coerceAtMost(0.95f)
+        val v = mix(max(hsv[2] + 0.16f, 0.32f), max(hsv[2] + 0.28f, 0.82f), darkScale).coerceAtMost(0.97f)
         val rgb = hsvToRgb(h, s, v)
         return floatArrayOf(
-            (rgb[0] + 0.020f * darkScale).coerceIn(0f, 1f),
-            (rgb[1] + 0.010f * darkScale).coerceIn(0f, 1f),
+            (rgb[0] + 0.016f * darkScale).coerceIn(0f, 1f),
+            (rgb[1] + 0.008f * darkScale).coerceIn(0f, 1f),
             rgb[2].coerceIn(0f, 1f),
         )
     }
@@ -1213,26 +1502,29 @@ internal object SkinPainter {
         return floatArrayOf((rp + m).coerceIn(0f, 1f), (gp + m).coerceIn(0f, 1f), (bp + m).coerceIn(0f, 1f))
     }
 
-    private fun evaluatePattern(
+    /** Returns `(patternStrength, paintedRelief)` where relief in `-1..+1` adds shadow-lip & crown depth close up (IW-77). */
+    private fun evaluatePatternRelief(
         pattern: SkinPattern,
         uIn: Float, vIn: Float,
         x: Float, y: Float, z: Float,
         scale3d: Float,
-    ): Float {
+    ): FloatArray {
         val u = uIn - floor(uIn)
         val v = vIn - floor(vIn)
         return when (pattern) {
-            SkinPattern.NONE -> 0f
+            SkinPattern.NONE -> floatArrayOf(0f, 0f)
             SkinPattern.LEIWEN -> {
-                // Hand-brushed meander: slightly softer edges and varied stroke thickness instead of rigid grid.
                 val gu = abs(((u * 5f) % 1f) - 0.5f)
                 val gv = abs(((v * 5f) % 1f) - 0.5f)
                 val m = max(gu, gv)
                 val outer = smoothstep(0.34f, 0.385f, m) * (1f - smoothstep(0.425f, 0.47f, m))
                 val inner = smoothstep(0.15f, 0.195f, m) * (1f - smoothstep(0.23f, 0.275f, m))
-                // Irregular break in one corner so each cell reads like a spiral hook rather than a closed stamp.
                 val gap = 1f - smoothstep(0.32f, 0.54f, Noise.value(uIn * 5f + 3.1f, vIn * 5f - 1.7f, 2.3f)) * 0.36f
-                ((outer + inner * 0.88f) * gap).coerceIn(0f, 1f) * 0.95f
+                val strength = ((outer + inner * 0.88f) * gap).coerceIn(0f, 1f) * 0.95f
+                // Embossed lacquer relief: subtle incised groove next to raised gold ridge.
+                val mShifted = max(abs((((u + 0.012f) * 5f) % 1f) - 0.5f), abs((((v + 0.012f) * 5f) % 1f) - 0.5f))
+                val groove = (smoothstep(0.34f, 0.385f, mShifted) * (1f - smoothstep(0.425f, 0.47f, mShifted)) - outer) * 0.85f
+                floatArrayOf(strength, (strength * 0.55f - groove * 0.95f).coerceIn(-1f, 1f))
             }
             SkinPattern.SCALES -> {
                 val row = floor(v * 4.5f).toInt()
@@ -1241,19 +1533,31 @@ internal object SkinPainter {
                 val d = hypot(su * 1.12f, sv)
                 val rim = smoothstep(0.38f, 0.47f, d) * (1f - smoothstep(0.56f, 0.67f, d))
                 val core = (1f - smoothstep(0.10f, 0.44f, d)) * 0.28f
-                (rim * 1.05f + core).coerceIn(0f, 1f)
+                val strength = (rim * 1.05f + core).coerceIn(0f, 1f)
+                // Shadow recess immediately outside each overlapping scale lip + raised crown highlight + fine radial ridge.
+                val underLip = smoothstep(0.54f, 0.64f, d) * (1f - smoothstep(0.66f, 0.78f, d))
+                val crownHi = smoothstep(0.18f, 0.40f, d) * (1f - smoothstep(0.44f, 0.56f, d)) * smoothstep(-0.35f, 0.30f, -sv)
+                val stria = (sin(su * 26f) * 0.25f) * (1f - smoothstep(0.45f, 0.58f, d))
+                floatArrayOf(strength, (crownHi * 0.85f + stria - underLip * 0.95f).coerceIn(-1f, 1f))
             }
             SkinPattern.CLOUDS -> {
                 val s = scale3d * 1.35f
                 val n = Noise.cloud(x * s + 2f, y * s + 5f, z * s + 1.3f)
                 val sw = Noise.cloud(x * s * 2.1f - n * 1.1f, y * s * 2.1f + 1f, z * s * 2.1f - 0.7f)
-                smoothstep(0.46f, 0.67f, n * 0.62f + sw * 0.38f) * 0.92f
+                val f = n * 0.62f + sw * 0.38f
+                val strength = smoothstep(0.46f, 0.67f, f) * 0.92f
+                val edgePool = smoothstep(0.42f, 0.50f, f) * (1f - smoothstep(0.50f, 0.58f, f))
+                val crown = smoothstep(0.58f, 0.76f, f)
+                floatArrayOf(strength, (crown * 0.55f - edgePool * 0.75f).coerceIn(-1f, 1f))
             }
             SkinPattern.STRIPES -> {
                 val s = scale3d * 1.2f
                 val warp = Noise.cloud(x * s * 1.8f, y * s * 1.8f, z * s * 1.8f)
-                val wave = sin(((x * 2.6f + y * 1.4f + z * 0.8f) * s + warp * 1.1f) * PI.toFloat() * 2f)
-                smoothstep(0.24f, 0.68f, wave * 0.5f + 0.5f) * 0.92f
+                val furFine = Noise.value(uIn * 22f + x * 4f, vIn * 6f + y * 4f, z * 4f + 1.1f)
+                val wave = sin(((x * 2.6f + y * 1.4f + z * 0.8f) * s + warp * 1.1f + (furFine - 0.5f) * 0.14f) * PI.toFloat() * 2f)
+                val strength = smoothstep(0.24f, 0.68f, wave * 0.5f + 0.5f) * 0.92f
+                val tuftRelief = (furFine - 0.5f) * 1.35f * (0.45f + 0.55f * strength)
+                floatArrayOf(strength, tuftRelief.coerceIn(-1f, 1f))
             }
             SkinPattern.FEATHERS -> {
                 val row = floor(v * 4.5f).toInt()
@@ -1262,13 +1566,18 @@ internal object SkinPainter {
                 val d = hypot(su * 1.42f, sv * 0.84f)
                 val arc = smoothstep(0.32f, 0.42f, d) * (1f - smoothstep(0.50f, 0.62f, d))
                 val quill = (1f - smoothstep(0.02f, 0.10f, abs(su))) * smoothstep(0.0f, 0.35f, sv + 0.25f) * 0.52f
-                (arc * 1.08f + quill).coerceIn(0f, 1f)
+                val strength = (arc * 1.08f + quill).coerceIn(0f, 1f)
+                // Barbule brush strokes fanning from central quill + recessed overlap shadow beneath each vane tip.
+                val barb = sin((abs(su) * 16f - sv * 10f) * PI.toFloat()) * (1f - smoothstep(0.44f, 0.58f, d)) * 0.45f
+                val overlapShade = smoothstep(0.48f, 0.58f, d) * (1f - smoothstep(0.60f, 0.72f, d))
+                floatArrayOf(strength, (quill * 0.75f + barb - overlapShade * 0.90f).coerceIn(-1f, 1f))
             }
             SkinPattern.PLANKS -> {
                 val plank = (v * 8f) % 1f
                 val seam = smoothstep(0.0f, 0.055f, plank) * smoothstep(0.0f, 0.055f, 1f - plank)
                 val woodGrain = smoothstep(0.45f, 0.78f, Noise.value(u * 12f, v * 48f, 3.7f)) * 0.22f
-                ((1f - seam) * 0.78f + woodGrain).coerceIn(0f, 1f)
+                val strength = ((1f - seam) * 0.78f + woodGrain).coerceIn(0f, 1f)
+                floatArrayOf(strength, (woodGrain * 0.8f - (1f - seam) * 0.85f).coerceIn(-1f, 1f))
             }
         }
     }

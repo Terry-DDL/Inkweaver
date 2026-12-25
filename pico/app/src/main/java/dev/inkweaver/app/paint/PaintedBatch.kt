@@ -42,8 +42,16 @@ class PaintedBatch(
     val sways: Boolean = false,
     /** 0 for the first subject and everything else; 1 upwards for a further subject, whose places are its own (IW-43). */
     val subject: Int = 0,
+    /** Reference viewing distance (m) and true body size (m) when this batch is a distance-adaptive subject contour (IW-77). */
+    val contourRefDist: Float = 0f,
+    val contourTrueSize: Float = 0f,
+    val contourBase: FloatArray? = null,
+    val contourExtrude: FloatArray? = null,
 ) {
     val triangles: Int get() = indices.size / 3
 
-    fun ownedBy(subject: Int) = PaintedBatch(texture, layer, positions, uvs, colors, inkColors, indices, transparent, twoSided, sways, subject)
+    fun ownedBy(subject: Int) = PaintedBatch(
+        texture, layer, positions, uvs, colors, inkColors, indices, transparent, twoSided, sways, subject,
+        contourRefDist, contourTrueSize, contourBase, contourExtrude,
+    )
 }

@@ -49,8 +49,8 @@ enum class MoodPalette(
     DAWN(0xf3dfc0, 0xa9c4bd, 0xcf4a2c, 0xe9e2d2),
     NOON(0xefe6cb, 0x8dbcc0, 0xd9793a, 0xece7da),
     DUSK(0xf4c795, 0xa07f92, 0xcc3f26, 0xecd3b8),
-    NIGHT(0x5a7393, 0x17284a, 0xf6eccb, 0x8c98ab, 0x8c9cc4),
-    STORM(0xbfc2b6, 0x5f7276, 0xd9d9d0, 0xbfc0bb, 0xd2d8d8),
+    NIGHT(0x5a7393, 0x17284a, 0xf6eccb, 0x8c98ab, 0x566c96),
+    STORM(0x9ca4a8, 0x3b4852, 0xd0d4d4, 0xb0b4b6, 0x9aa6b0),
     SNOW(0xefeee6, 0xa9c4d2, 0xcf5a48, 0xeef0ef),
 
     // Under water, in the order of the moods above: deeper serene mineral blue-teal distance (IW-64 Step 8).
@@ -65,8 +65,8 @@ enum class MoodPalette(
     DESERT_DAWN(0xa9cac6, 0x6fa9b4, 0xcf4a2c, 0xe9e2d2),
     DESERT_NOON(0x9ccbd0, 0x3f8fae, 0xe08a3c, 0xece7da),
     DESERT_DUSK(0xcb9d9b, 0x5f6c98, 0xcc3f26, 0xecd3b8, 0xfaf0ee),
-    DESERT_NIGHT(0x3f5c86, 0x14264a, 0xf6eccb, 0x8c98ab, 0x94a4cc),
-    DESERT_STORM(0x9f927c, 0x7d7a72, 0xe6d9b4, 0xbfc0bb, 0xdcd8d0),
+    DESERT_NIGHT(0x3f5c86, 0x14264a, 0xf6eccb, 0x8c98ab, 0x6a7ea8),
+    DESERT_STORM(0x8a8278, 0x53565c, 0xd9d4c4, 0xb0b0ad, 0xc0c4c8),
     DESERT_SNOW(0xa8c4d2, 0x8fb4c8, 0xcf5a48, 0xeef0ef),
     ;
 
@@ -111,17 +111,104 @@ class Brush(
     val subject: Boolean = false,
 )
 
+/** Face position and forward direction for keeping a subject's face clear and readable in all moods (IW-77). */
+class SubjectFace(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val radius: Float,
+    val frontX: Float,
+    val frontZ: Float,
+)
+
+/**
+ * Single source of truth for world subject lighting constants and IEC sRGB <-> linear transfer (IW-77).
+ * Shared by [Painter] and offline preview renderers so paper previews and the 3D world always agree.
+ */
+object WorldLight {
+    /** Mean sRGB reflectance of `WorldTextures.buildNeutralGrain`, applied to `PaintTexture.GRAIN` meshes. */
+    const val GRAIN_MEAN_SRGB = 0.965f
+
+    /** Luminous, hue-pure shadow floor for painted subjects (>= 70% linear / ~84% sRGB brightness). */
+    val SKIN_SHADOW = floatArrayOf(0.84f, 0.84f, 0.85f)
+    val SKIN_LIT = floatArrayOf(1.00f, 0.99f, 0.96f)
+    val SEA_SKIN_SHADOW = floatArrayOf(0.80f, 0.85f, 0.89f)
+    val SEA_SKIN_LIT = floatArrayOf(0.98f, 1.00f, 0.96f)
+
+    /** Warm sunward edge rim by mood. */
+    val RIM_SUN = floatArrayOf(1.00f, 0.90f, 0.60f)
+    val RIM_DUSK = floatArrayOf(1.00f, 0.78f, 0.46f)
+    val RIM_MOON = floatArrayOf(0.76f, 0.88f, 1.00f)
+    val RIM_SEA = floatArrayOf(0.76f, 0.96f, 0.98f)
+
+    /** Soft reflected ground bounce tints (green meadow, gold sand, blue water, snow/cloud). */
+    val BOUNCE_GRASS = floatArrayOf(0.66f, 0.94f, 0.62f)
+    val BOUNCE_SAND = floatArrayOf(1.00f, 0.88f, 0.58f)
+    val BOUNCE_WATER = floatArrayOf(0.62f, 0.86f, 1.00f)
+    val BOUNCE_SNOW = floatArrayOf(0.90f, 0.95f, 1.00f)
+
+    private val MOOD_DAY = floatArrayOf(1.00f, 0.99f, 0.98f)
+    private val MOOD_DUSK = floatArrayOf(1.00f, 0.94f, 0.86f)
+    private val MOOD_STORM = floatArrayOf(0.90f, 0.92f, 0.95f)
+    private val MOOD_NIGHT = floatArrayOf(0.60f, 0.68f, 0.84f)
+
+    fun isNight(palette: MoodPalette): Boolean =
+        palette == MoodPalette.NIGHT || palette == MoodPalette.DESERT_NIGHT || palette == MoodPalette.SEA_NIGHT
+
+    fun isDusk(palette: MoodPalette): Boolean =
+        palette == MoodPalette.DUSK || palette == MoodPalette.DESERT_DUSK || palette == MoodPalette.SEA_DUSK
+
+    fun isStorm(palette: MoodPalette): Boolean =
+        palette == MoodPalette.STORM || palette == MoodPalette.DESERT_STORM || palette == MoodPalette.SEA_STORM
+
+    fun moodScale(palette: MoodPalette): FloatArray = when {
+        isNight(palette) -> MOOD_NIGHT
+        isDusk(palette) -> MOOD_DUSK
+        isStorm(palette) -> MOOD_STORM
+        else -> MOOD_DAY
+    }
+
+    fun rimTint(palette: MoodPalette): FloatArray = when {
+        isNight(palette) -> RIM_MOON
+        palette.water != null -> RIM_SEA
+        isDusk(palette) -> RIM_DUSK
+        else -> RIM_SUN
+    }
+
+    fun groundBounce(palette: MoodPalette, ground: Ground): FloatArray = when {
+        palette.water != null || ground == Ground.WATER -> BOUNCE_WATER
+        palette.sand || ground == Ground.SAND -> BOUNCE_SAND
+        ground == Ground.SNOW || ground == Ground.CLOUD -> BOUNCE_SNOW
+        else -> BOUNCE_GRASS
+    }
+
+    fun srgbToLinear(v: Float): Float = Painter.linear(v)
+
+    fun linearToSrgb(v: Float): Float {
+        val c = v.coerceIn(0f, 1f)
+        return if (c <= 0.0031308f) c * 12.92f else 1.055f * c.pow(1f / 2.4f) - 0.055f
+    }
+}
+
 /**
  * Bakes the blue-green painting into vertices: an uneven stepped wash, cool shadows, brush strokes, gold on lit
  * crests, and warm mist with distance. The maths follows the prototype's shader, which works on
  * sRGB values; results are converted to linear at the end.
  */
-class Painter(private val palette: MoodPalette, private val deep: Boolean = false) {
+class Painter(
+    private val palette: MoodPalette,
+    private val deep: Boolean = false,
+    private val ground: Ground = Ground.GRASS,
+) {
     private val paper = rgb(palette.paper)
     private val inkPaper = rgb(palette.inkPaper)
     private val tone = rgb(palette.tone)
     private val sea = palette.water != null
+    private val night = WorldLight.isNight(palette)
     private val moonRim = if (palette == MoodPalette.NIGHT || palette == MoodPalette.DESERT_NIGHT) MOON_RIM else RIM_TINT
+    private val subjectRim = WorldLight.rimTint(palette)
+    private val subjectMood = WorldLight.moodScale(palette)
+    private val subjectBounce = WorldLight.groundBounce(palette, ground)
 
     // Under water the light falls from the sunlit surface toward the far side; on land it matches SkyCelestial's sun.
     private val aim = if (sea) DOWN else LIGHT
@@ -144,7 +231,7 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
      */
     fun paint(
         positions: FloatArray, normals: FloatArray, pigment: Pigment, viewer: FloatArray,
-        local: FloatArray = positions, brush: Brush = Brush(),
+        local: FloatArray = positions, brush: Brush = Brush(), face: SubjectFace? = null,
     ): Paint {
         require(positions.size == normals.size && positions.size == local.size && positions.size % 3 == 0)
         val count = positions.size / 3
@@ -196,36 +283,67 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
             val edge = (1f - front).coerceIn(0f, 1f)
             val rimCurve = edge * sqrt(edge)
             val rim = rimCurve * step(-0.20f, 0.45f, facing) * if (sea) 0.34f else 0.78f
-            if (pigment === Pigment.Light) {
-                // Keep baked-atlas lighting near-neutral in hue so cinnabar reds and dark pigments never turn muddy brown in shade (IW-72).
-                val sh = if (sea) SEA_SKIN_SHADOW else SKIN_SHADOW
-                val lt = if (sea) SEA_SKIN_LIT else SKIN_LIT
-                for (k in 0..2) c[k] = min(mix(sh[k], lt[k], s) + rim * moonRim[k] * 0.72f, 1f) * min(depth, 1f)
-            } else {
-                val keepChroma: Float
-                val darkLift: Float
-                if (brush.subject && !sea) {
-                    val hi = max(b[0], max(b[1], b[2]))
-                    val lo = min(b[0], min(b[1], b[2]))
-                    val sat = if (hi > 1e-4f) (hi - lo) / hi else 0f
-                    val warmRed = ((b[0] - max(b[1], b[2])) / max(hi, 1e-4f)).coerceIn(0f, 1f)
-                    keepChroma = max(sat * 0.65f, warmRed * 0.95f).coerceIn(0f, 1f)
-                    darkLift = step(0.42f, 0.14f, hi)
-                } else {
-                    keepChroma = 0f
-                    darkLift = 0f
+            if (pigment === Pigment.Light || brush.subject) {
+                val faceW = if (face != null && face.radius > 0f) {
+                    val dfx = x - face.x; val dfy = y - face.y; val dfz = z - face.z
+                    val df = sqrt(dfx * dfx + dfy * dfy + dfz * dfz) / face.radius
+                    val fwd = nx * face.frontX + nz * face.frontZ
+                    (1f - step(0.45f, 1.08f, df)) * step(-0.25f, 0.30f, fwd)
+                } else 0f
+                val sh = if (sea) WorldLight.SEA_SKIN_SHADOW else WorldLight.SKIN_SHADOW
+                val lt = if (sea) WorldLight.SKIN_LIT else WorldLight.SKIN_LIT
+                val litRamp = if (sea) WorldLight.SEA_SKIN_LIT else lt
+                // Face always stays the clearest place even when back-lit or at night.
+                val sEff = max(s, faceW * if (night) 0.80f else 0.70f)
+                // Soft reflected bounce from ground (meadow green, gold sand, blue water) on undersides, kept off the face.
+                val downFacing = step(0.32f, -0.58f, ny)
+                val bounceW = downFacing * (1f - sEff * 0.55f) * (1f - faceW * 0.85f) * if (night) 0.12f else 0.24f
+                // Warm light rim on the sun's side (cool moonlight rim at night, aqua caustic rim underwater).
+                val subRim = rimCurve * step(-0.24f, 0.42f, facing) * when {
+                    sea -> 0.32f
+                    night -> 0.40f
+                    else -> 0.52f
                 }
+                if (pigment === Pigment.Light) {
+                    for (k in 0..2) {
+                        var v = mix(sh[k], litRamp[k], sEff)
+                        // Multiplicative bounce tints pale bellies softly without muddying pure saturated pigments.
+                        val bounced = v * (0.86f + 0.34f * subjectBounce[k])
+                        v = mix(v, bounced, bounceW)
+                        // Screen-like warm rim glow along sun-facing contour without washing out core pigment.
+                        v = min(v + subRim * subjectRim[k] * 0.32f, 1.06f)
+                        val moodK = if (night) mix(subjectMood[k], min(subjectMood[k] + 0.24f, 0.94f), faceW) else subjectMood[k]
+                        c[k] = (v * moodK * min(depth, 1f)).coerceIn(0f, 1f)
+                    }
+                } else {
+                    // Subject non-atlas details (eyes, horns, clothes, secondary subjects): same luminous world light.
+                    val isCatchlight = brush.shade <= 0.30f && luma(b) > 0.93f
+                    if (isCatchlight) {
+                        for (k in 0..2) c[k] = b[k].coerceIn(0f, 1f)
+                    } else {
+                        val isEye = brush.shade <= 0.30f
+                        for (k in 0..2) {
+                            var lightK = mix(sh[k], litRamp[k], sEff)
+                            val bounced = lightK * (0.86f + 0.34f * subjectBounce[k])
+                            lightK = mix(lightK, bounced, bounceW)
+                            var shaded = b[k] * lightK
+                            shaded = mix(shaded, min(shaded * 0.65f + subjectRim[k] * (0.40f + 0.35f * b[k]), 1f), subRim * 0.72f)
+                            val moodBase = if (night) {
+                                if (isEye) mix(1f, min(subjectMood[k] + 0.26f, 0.95f), 0.55f)
+                                else mix(subjectMood[k], min(subjectMood[k] + 0.24f, 0.94f), faceW)
+                            } else subjectMood[k]
+                            val litOut = (shaded * moodBase * min(depth, 1f)).coerceIn(0f, 1f)
+                            val unlitOut = (b[k] * if (isEye) moodBase else 1f).coerceIn(0f, 1f)
+                            c[k] = mix(unlitOut, litOut, brush.shade)
+                        }
+                    }
+                }
+            } else {
                 for (k in 0..2) {
                     b[k] *= mix(1f, tone[k], brush.scenery * brush.shade)
-                    val lit = b[k] * bright[k] + warm[k] * (1f - darkLift * 0.65f)
+                    val lit = b[k] * bright[k] + warm[k]
                     val coolShade = b[k] * shadow[k]
-                    val shaded = if (keepChroma > 1e-4f || darkLift > 1e-4f) {
-                        val floorShade = b[k] * (0.68f + 0.16f * darkLift)
-                        val beerShade = b[k].coerceAtLeast(1e-4f).pow(1.38f) * 0.92f
-                        val pureShade = max(floorShade, beerShade)
-                        mix(coolShade, pureShade, max(keepChroma, darkLift * 0.75f))
-                    } else coolShade
-                    c[k] = mix(mix(shaded, lit, s), paper[k], (if (sea) 0.10f else 0.06f) * s) * depth
+                    c[k] = mix(mix(coolShade, lit, s), paper[k], (if (sea) 0.10f else 0.06f) * s) * depth
                     c[k] = mix(c[k], min(c[k] * 0.45f + moonRim[k] * (0.55f + 0.45f * b[k]), 1f), rim)
                     c[k] = mix(b[k], c[k], brush.shade)
                 }
@@ -335,10 +453,6 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
         internal val INK = floatArrayOf(0.085f, 0.075f, 0.07f)
         private val SHADOW = floatArrayOf(0.64f, 0.76f, 0.90f)
         private val LIT = floatArrayOf(1.22f, 1.14f, 0.95f)
-        private val SKIN_SHADOW = floatArrayOf(0.75f, 0.77f, 0.82f)
-        private val SKIN_LIT = floatArrayOf(1.00f, 0.99f, 0.96f)
-        private val SEA_SKIN_SHADOW = floatArrayOf(0.62f, 0.73f, 0.82f)
-        private val SEA_SKIN_LIT = floatArrayOf(0.96f, 1.00f, 0.93f)
         private val WARM = floatArrayOf(0.06f, 0.035f, -0.01f)
         private val GOLD = floatArrayOf(0.92f, 0.74f, 0.40f)
         private val RIM_TINT = floatArrayOf(1.00f, 0.88f, 0.56f)

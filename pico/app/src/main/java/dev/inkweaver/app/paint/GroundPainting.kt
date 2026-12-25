@@ -251,7 +251,7 @@ internal class GroundPainting(
             for (white in listOf(true, false)) for (k in 0 until CURL) {
                 val t = k / (CURL - 1f); val q = size * (0.14f + t * t * 1.25f); val b = start + side * t * 6.6f
                 val thick = (0.03f + 0.07f * size * sin(t * PI.toFloat())) * if (white) 1.9f else 0.8f; val out = if (white) 0.03f else 0f
-                canvas.dab(x + cos(b) * (q + out), z + sin(b) * (q + out), b + PI.toFloat() / 2, thick * 1.3f + 0.05f, thick, if (white) pale else line, if (white) 0f else 0.3f, if (white) 0.35f else 0.5f, 0.5f)
+                canvas.dab(x + cos(b) * (q + out), z + sin(b) * (q + out), b + PI.toFloat() / 2, thick * 1.3f + 0.05f, thick, if (white) pale else line, if (white) 0f else 0.14f, if (white) 0.22f else 0.24f, 0.5f)
             }
         }
     }
