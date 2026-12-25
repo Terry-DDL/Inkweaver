@@ -11,13 +11,13 @@ class GroundLight internal constructor(ground: Ground, palette: MoodPalette, see
     private val tone = Painter.rgb(palette.tone)
     private val shade = when (ground) {
         Ground.SNOW -> floatArrayOf(0.86f, 0.92f, 0.98f)
-        // The picture of the sand is orange. These turn it into warm white and pale ochre.
-        Ground.SAND -> floatArrayOf(0.92f, 0.99f, 1.29f)
+        // Pale ochre Silk Road desert sunlight and shade — halfway between chalk white and strong yellow (IW-76 PM).
+        Ground.SAND -> floatArrayOf(0.98f, 0.97f, 1.00f)
         else -> floatArrayOf(0.66f, 0.80f, 0.84f)
     }
     private val bright = when (ground) {
         Ground.SNOW -> floatArrayOf(1.03f, 1.01f, 0.98f)
-        Ground.SAND -> floatArrayOf(1.04f, 1.17f, 1.46f)
+        Ground.SAND -> floatArrayOf(1.10f, 1.08f, 1.04f)
         else -> floatArrayOf(1.2f, 1.14f, 0.88f)
     }
     private val shift = Dice(seed * 13 + 5).range(0f, 400f)

@@ -185,9 +185,42 @@ internal class PartRig private constructor(
 
         fun deform(boneDq: FloatArray) {
             val n = vertexCount
-            var p = 0
-            var wOff = 0
-            while (p < n * 3) {
+            if (n >= SkinWorkers.PARALLEL_MIN_VERTS) {
+                SkinWorkers.run(n) { start, end -> deformRange(boneDq, start, end) }
+            } else {
+                deformRange(boneDq, 0, n)
+            }
+        }
+
+        private fun deformRange(boneDq: FloatArray, start: Int, end: Int) {
+            var p = start * 3
+            var wOff = start * 4
+            val endP = end * 3
+            while (p < endP) {
+                val x = basePos[p]; val y = basePos[p + 1]; val z = basePos[p + 2]
+                val w0 = weights[wOff]
+                val w1 = weights[wOff + 1]
+                // Single-bone rigid fast path (no loop, antipodality check, or sqrt normalization) — bit-identical (IW-76 4).
+                if (w1 <= 0f && weights[wOff + 2] <= 0f && weights[wOff + 3] <= 0f) {
+                    if (w0 <= 0f) {
+                        outPos[p] = x; outPos[p + 1] = y; outPos[p + 2] = z
+                    } else {
+                        val o = joints[wOff] * 8
+                        val rw = boneDq[o]; val rx = boneDq[o + 1]; val ry = boneDq[o + 2]; val rz = boneDq[o + 3]
+                        val dw = boneDq[o + 4]; val dx = boneDq[o + 5]; val dy = boneDq[o + 6]; val dz = boneDq[o + 7]
+                        val tx = 2f * (-dw * rx + dx * rw - dy * rz + dz * ry)
+                        val ty = 2f * (-dw * ry + dx * rz + dy * rw - dz * rx)
+                        val tz = 2f * (-dw * rz - dx * ry + dy * rx + dz * rw)
+                        val cx = ry * z - rz * y + rw * x
+                        val cy = rz * x - rx * z + rw * y
+                        val cz = rx * y - ry * x + rw * z
+                        outPos[p]     = x + 2f * (ry * cz - rz * cy) + tx
+                        outPos[p + 1] = y + 2f * (rz * cx - rx * cz) + ty
+                        outPos[p + 2] = z + 2f * (rx * cy - ry * cx) + tz
+                    }
+                    p += 3; wOff += 4
+                    continue
+                }
                 var brW = 0f; var brX = 0f; var brY = 0f; var brZ = 0f
                 var bdW = 0f; var bdX = 0f; var bdY = 0f; var bdZ = 0f
                 var refW = 0f; var refX = 0f; var refY = 0f; var refZ = 0f
@@ -207,7 +240,6 @@ internal class PartRig private constructor(
                     brW += w * rw; brX += w * rx; brY += w * ry; brZ += w * rz
                     bdW += w * dw; bdX += w * dx; bdY += w * dy; bdZ += w * dz
                 }
-                val x = basePos[p]; val y = basePos[p + 1]; val z = basePos[p + 2]
                 val len2 = brW * brW + brX * brX + brY * brY + brZ * brZ
                 if (len2 <= 1e-10f) {
                     outPos[p] = x; outPos[p + 1] = y; outPos[p + 2] = z
@@ -227,6 +259,31 @@ internal class PartRig private constructor(
                 }
                 p += 3; wOff += 4
             }
+        }
+    }
+
+    /** Lightweight daemon pool splitting large DQS skinning passes across disjoint vertex ranges (IW-76 4). */
+    private object SkinWorkers {
+        const val PARALLEL_MIN_VERTS = 4096
+        private val workers = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3)
+        private val pool = java.util.concurrent.Executors.newFixedThreadPool(workers) { r ->
+            Thread(r, "inkweaver-skin").apply { isDaemon = true }
+        }
+
+        fun run(vertexCount: Int, task: (start: Int, end: Int) -> Unit) {
+            val slices = workers + 1
+            val step = (vertexCount + slices - 1) / slices
+            val latch = java.util.concurrent.CountDownLatch(workers)
+            for (s in 1 until slices) {
+                val from = s * step
+                val to = minOf(vertexCount, from + step)
+                if (from >= to) { latch.countDown(); continue }
+                pool.execute {
+                    try { task(from, to) } finally { latch.countDown() }
+                }
+            }
+            task(0, minOf(vertexCount, step))
+            latch.await()
         }
     }
 

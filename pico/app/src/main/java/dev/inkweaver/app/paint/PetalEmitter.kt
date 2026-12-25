@@ -107,12 +107,14 @@ internal class PetalEmitter(
             onReady: (PetalEmitter) -> Unit,
         ) {
             queue += UploadTask("fireflies_mount") {
+                try {
                 val r = 0.055f
                 val pos = listOf(Vector3(0f, r, 0f), Vector3(r, 0f, 0f), Vector3(0f, -r, 0f), Vector3(-r, 0f, 0f), Vector3(0f, 0f, r))
                 val col = List(5) { Color4(1f, 0.90f, 0.48f, if (it == 0 || it == 4) 0.98f else 0.70f) }
                 val idx = listOf(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4)
+                val uv = List(5) { com.pico.spatial.core.math.Vector2(0.5f, 0.5f) }
                 val data = PreparedMeshData(
-                    model = com.pico.spatial.core.ecs.resource.MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = null, colors = col),
+                    model = com.pico.spatial.core.ecs.resource.MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
                     bounds = com.pico.spatial.core.ecs.BoundingBox(Vector3.ZERO, Vector3(r, r, r)),
                 )
                 val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_firefly").also { group.meshes += it }
@@ -140,7 +142,7 @@ internal class PetalEmitter(
                     mainSimulation.startSpeed = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 0.05f, 0.14f)
                     mainSimulation.lifetime = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 5.5f, 9.0f)
                     mainSimulation.acceleration = Vector3(0.02f, 0.03f, -0.02f)
-                    mainSimulation.emitSpreadingAngle = 180f
+                    mainSimulation.emitSpreadingAngle = 85f
                 }
                 val ent = Entity().apply {
                     setName("NightFirefliesEmitter")
@@ -150,6 +152,9 @@ internal class PetalEmitter(
                 group.rootEntity.addChild(ent)
                 group.entities += ent
                 onReady(PetalEmitter(ent, particle))
+                } catch (t: Throwable) {
+                    android.util.Log.w("InkweaverWorld", "fireflies_mount skipped: ${t.javaClass.simpleName}: ${t.message}")
+                }
             }
         }
 

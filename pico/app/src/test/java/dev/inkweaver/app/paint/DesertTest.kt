@@ -68,10 +68,10 @@ class DesertTest {
         }
     }
 
-    /** The ripples are what this ground is about, so a crowded design must not push them out of the triangle limit. */
+    /** Sand ripples are now painted smoothly in GroundPainting.wind() without 3D plank strips (IW-76 PM). */
     @Test
     fun ripplesStayInEveryWorld() {
-        for (seed in SEEDS) assertTrue("$seed", paint(beastOn(Ground.SAND), seed).fields.filter { "ripples" in it.name }.sumOf { it.items().size } > 200)
+        for (seed in SEEDS) assertTrue("$seed", paint(beastOn(Ground.SAND), seed).fields.none { "ripples" in it.name })
     }
 
     @Test

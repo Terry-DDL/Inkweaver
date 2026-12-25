@@ -47,7 +47,7 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
     fun enqueueMeshes(queue: ArrayDeque<UploadTask>, prepared: List<PreparedMeshData>) {
         queue += UploadTask("mesh_near_ground") {
             parts = prepared.mapIndexed { i, data ->
-                val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_near_ground_$i").also { meshes += it }
+                val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_near_ground_$i").also { it.toGlobal(); meshes += it }
                 val isOpaque = i == INNER_OPAQUE
                 val material = PaintedBatchRenderer.makeMaterial(
                     null, sampler,

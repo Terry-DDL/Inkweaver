@@ -32,9 +32,9 @@ class SandAndSeabedTest {
         for (mood in Mood.entries) for ((label, d) in listOf("sand" to beastOn(Ground.SAND, mood), "sea" to sea("carp", mood))) {
             val w = paint(d)
             checkWorld("$label $mood", w)
-            // The seabed is dense. The desert stays calm, see DesertTest.
-            assertTrue("$label $mood: ${w.fields.sumOf { it.triangles }} triangles", w.fields.sumOf { it.triangles } > if (label == "sea") 40_000 else 20_000)
-            assertTrue("$label $mood: ${w.fields.size} fields", w.fields.size >= if (label == "sea") 12 else 8)
+            // The seabed is dense. The desert stays calm without 3D plank ripple strips (IW-76 PM).
+            assertTrue("$label $mood: ${w.fields.sumOf { it.triangles }} triangles", w.fields.sumOf { it.triangles } > if (label == "sea") 40_000 else 15_000)
+            assertTrue("$label $mood: ${w.fields.size} fields", w.fields.size >= if (label == "sea") 12 else 6)
         }
         for ((name, d) in scenes) for (seed in 0L..4L) checkWorld("$name $seed", paint(d, seed))
         checkWorld("drawing", PaintedWorld.of(FormEngine.inflate(strokes("fish"))!!, 7, setting = Setting.UNDERWATER))

@@ -100,11 +100,11 @@ internal fun rememberInscription(name: String?): Inscription {
         try {
             letters = name?.let(InscriptionText::letters).orEmpty()
             if (letters.isEmpty()) return@LaunchedEffect
-            amount.animateTo(1f, tween(900)) { inscription.unroll(value) }
+            amount.animateTo(1f, tween(900)) { runCatching { inscription.unroll(value) } }
             delay(6_000)
-            amount.animateTo(0f, tween(700)) { inscription.unroll(value) }
+            amount.animateTo(0f, tween(700)) { runCatching { inscription.unroll(value) } }
         } finally {
-            inscription.unroll(0f)
+            runCatching { inscription.unroll(0f) }
         }
     }
     return inscription

@@ -202,7 +202,7 @@ internal class SharedEnvironment(
         queue += UploadTask("tex_sky_pair") { sky.settle(); updateCelestial(MoodPalette.of(Mood.DAWN), SkyLight.SUN) }
         queue += UploadTask("mesh_ground") {
             groundDiscTris = meshes[1].model.triangleIndices.size / 3
-            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "inkweaver_ground"))
+            val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "inkweaver_ground").also { it.toGlobal() })
             levelDisc = mesh
             levelDiscTris = groundDiscTris
             groundInkMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
@@ -226,7 +226,7 @@ internal class SharedEnvironment(
             val rTris = data.model.triangleIndices.size / 3
             ringTris += rTris
             queue += UploadTask("mesh_gring_$i") {
-                val rMesh = trackMesh(PaintedBatchRenderer.uploadMesh(data, "inkweaver_gring_$i"))
+                val rMesh = trackMesh(PaintedBatchRenderer.uploadMesh(data, "inkweaver_gring_$i").also { it.toGlobal() })
                 val rMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
                 val rEnt = addEnt("GroundRing_$i", rMesh, rMat, EnvironmentOrder.FIRST_RING + i)
                 PaintedBatchRenderer.setTransform(rEnt, pos = kitOriginOffset)

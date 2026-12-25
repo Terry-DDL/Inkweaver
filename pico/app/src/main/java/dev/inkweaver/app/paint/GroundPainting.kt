@@ -345,7 +345,7 @@ internal class GroundPainting(
         private const val WAVER = 1.2f
 
         private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
-        private val SAND = Base(0xefd09a, 0xe4c28e, 1.25f, 0.14f)
+        private val SAND = Base(0xf0d2a2, 0xe2c290, 1.25f, 0.14f)
         private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
         internal val SEABED = Base(0xd2c9a6, 0xb8af8e, 1.15f, 0.22f)
 

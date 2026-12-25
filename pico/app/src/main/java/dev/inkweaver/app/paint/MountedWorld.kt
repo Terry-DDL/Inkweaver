@@ -98,6 +98,7 @@ internal class MountedWorld(
     private var lastSchoolUpdateSec: Float = -1f
     private var lastRigTouchRef: TouchEvent? = null
     private var lastSchoolTouchRef: TouchEvent? = null
+    private var avgFrameMs: Float = 16.6f
 
     /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
     private val otherTargets = prepared.others.map { it.target }
@@ -221,14 +222,26 @@ internal class MountedWorld(
         val sampler: (PaintTexture) -> MaterialTextureSampler? = environment::resolveSampler
         val mounts = ArrayList<Pair<PaintLayer, () -> Unit>>()
         prepared.shadows?.let { shd ->
-            mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd", root, texture, sampler) }
+            mounts += PaintLayer.SCULPTURE to {
+                val sub = ArrayDeque<UploadTask>()
+                PaintedBatchRenderer.enqueueBatch(sub, group, drawOrderGroup, shd, "shd", root, texture, sampler)
+                queue += optionalOrnament("shd", sub)
+            }
         }
         prepared.subjectShadow?.let { shd ->
             // On its own root so it slides and turns with a living subject; still at rest, where it was before (IW-30C).
-            mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd_subject", subjectShadowRoot, texture, sampler) }
+            mounts += PaintLayer.SCULPTURE to {
+                val sub = ArrayDeque<UploadTask>()
+                PaintedBatchRenderer.enqueueBatch(sub, group, drawOrderGroup, shd, "shd_subject", subjectShadowRoot, texture, sampler)
+                queue += optionalOrnament("shd_subject", sub)
+            }
         }
         for ((n, other) in others.withIndex()) other.prepared.shadow?.let { shd ->
-            mounts += PaintLayer.SCULPTURE to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, shd, "shd_other_$n", other.shadowInner, texture, sampler) }
+            mounts += PaintLayer.SCULPTURE to {
+                val sub = ArrayDeque<UploadTask>()
+                PaintedBatchRenderer.enqueueBatch(sub, group, drawOrderGroup, shd, "shd_other_$n", other.shadowInner, texture, sampler)
+                queue += optionalOrnament("shd_other_$n", sub)
+            }
         }
         mounts += PaintLayer.SCULPTURE to nearGround
         for ((idx, fld) in prepared.fields.withIndex()) {
@@ -239,27 +252,57 @@ internal class MountedWorld(
             val parent = own?.inner ?: if (pm.batch.sways) inCurrent(pm.batch.layer) else parentOf(pm.batch.layer)
             if (own != null) ownRoots["b_${idx}_Ink"] = own.inner
             mounts += pm.batch.layer to {
-                PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler)
                 if (pm.batch.texture == PaintTexture.MIST) {
-                    queue += UploadTask("mist_track_$idx") {
+                    val sub = ArrayDeque<UploadTask>()
+                    PaintedBatchRenderer.enqueueBatch(sub, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler)
+                    sub += UploadTask("mist_track_$idx") {
                         group.batches.lastOrNull()?.let { mistBatches += idx to it }
                     }
+                    queue += optionalOrnament("mist_$idx", sub)
+                } else {
+                    PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler)
                 }
             }
         }
         for ((idx, mv) in prepared.movers.withIndex()) {
-            mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
+            mounts += mv.models.batch.layer to {
+                val sub = ArrayDeque<UploadTask>()
+                PaintedBatchRenderer.enqueueMover(sub, group, drawOrderGroup, mv, "mv_$idx", texture, sampler)
+                queue += optionalOrnament("mv_$idx", sub)
+            }
         }
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
         prepared.sea?.let { sea ->
-            seaLight = SeaLight.enqueue(queue, group, drawOrderGroup, sea.light, environment.resolveSampler(PaintTexture.GRAIN)!!, prepared.takeSeaNetTexture())
-            sea.pearl?.let { TouchBubbles.enqueue(queue, group, drawOrderGroup, it, texture, sampler) { touchBubbles = it } }
+            val seaQ = ArrayDeque<UploadTask>()
+            seaLight = SeaLight.enqueue(seaQ, group, drawOrderGroup, sea.light, environment.resolveSampler(PaintTexture.GRAIN)!!, prepared.takeSeaNetTexture())
+            queue += optionalOrnament("sea_light", seaQ) { seaLight = null }
+            sea.pearl?.let {
+                val bubQ = ArrayDeque<UploadTask>()
+                TouchBubbles.enqueue(bubQ, group, drawOrderGroup, it, texture, sampler) { touchBubbles = it }
+                queue += optionalOrnament("touch_bubbles", bubQ) { touchBubbles = null }
+            }
         }
-        prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
-        if (isNight) PetalEmitter.enqueueFireflies(queue, group) { fireflies = it }
-        lifeFx.enqueue(queue, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
-        if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
-        acts.enqueue(queue)
+        prepared.petals?.let { pet ->
+            val petQ = ArrayDeque<UploadTask>()
+            PetalEmitter.enqueue(petQ, group, pet) { petals = it }
+            queue += optionalOrnament("petals", petQ) { petals = null }
+        }
+        if (isNight) {
+            val ffQ = ArrayDeque<UploadTask>()
+            PetalEmitter.enqueueFireflies(ffQ, group) { fireflies = it }
+            queue += optionalOrnament("fireflies", ffQ) { fireflies = null }
+        }
+        val fxQ = ArrayDeque<UploadTask>()
+        lifeFx.enqueue(fxQ, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
+        queue += optionalOrnament("life_fx", fxQ)
+        if (prepared.reflColorData != null && prepared.reflInkData != null) {
+            val reflQ = ArrayDeque<UploadTask>()
+            enqueueReflection(reflQ, prepared.reflInkData, prepared.reflColorData)
+            queue += optionalOrnament("reflection", reflQ) { reflection = null }
+        }
+        val actsQ = ArrayDeque<UploadTask>()
+        acts.enqueue(actsQ)
+        queue += optionalOrnament("acts", actsQ)
         for (other in others) other.enqueue(queue)
         queue += UploadTask("touch_colliders") {
             acts.bind()
@@ -340,6 +383,15 @@ internal class MountedWorld(
     }
 
     private fun parentOf(layer: PaintLayer): Entity = sceneryRoots[layer] ?: swellRoot
+
+    /** Wraps an optional ornament's upload tasks so any failure logs and leaves it out without stopping the world (IW-76 PM #1). */
+    private fun optionalOrnament(name: String, tasks: ArrayDeque<UploadTask>, onSkip: () -> Unit = {}): List<UploadTask> =
+        optionalTasks(
+            "ornament_$name",
+            tasks.toList(),
+            { msg -> android.util.Log.w("InkweaverWorld", "ornament_skipped $msg") },
+            onSkip,
+        )
 
     /** Contours and leaves of a layer hang together, so they share one current. */
     private fun inCurrent(layer: PaintLayer): Entity = currents.getOrPut(layer) { Current(parentOf(layer), phase = layer.ordinal * 1.7f) }.inner
@@ -564,6 +616,7 @@ internal class MountedWorld(
     fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null, suppressReactions: Boolean = false) {
         val dt = if (lastAnimateSec.isNaN()) 0f else (timeSec - lastAnimateSec).coerceIn(0f, 0.05f)
         if (!suppressReactions && !lastAnimateSec.isNaN() && timeSec == lastAnimateSec && touch === lastRigTouchRef) return
+        if (dt > 0f) avgFrameMs += (dt * 1000f - avgFrameMs) * 0.12f
         lastAnimateSec = timeSec
         seaLight?.animate(timeSec)
         val nearLean = run {
@@ -640,8 +693,11 @@ internal class MountedWorld(
             val k = life?.scale ?: 1f
             floatArrayOf((dx * c + dz * s) / k, (h[1] - oy) / k, (dz * c - dx * s) / k)
         }
-        // Step heavy DQS skinning and dual vertex buffer uploads at a steady ~28 Hz cadence (or immediately on touch/debug pose).
-        val rigDue = lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec ||
+        // Run skinning/uploads every frame on capable headsets (avgFrameMs < 24 ms) and always while the body walks;
+        // only fall back to ~28 Hz when idle and frame time is short of room (IW-76 3b).
+        val shortOfRoom = avgFrameMs >= PACE_TRIGGER_MS
+        val bodyWalking = (life?.speedNow ?: 0f) > 0.02f
+        val rigDue = !shortOfRoom || bodyWalking || lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec ||
             (timeSec - lastRigUpdateSec) >= RIG_STEP_SEC ||
             touch !== lastRigTouchRef || debugWalkPhase != null
         if (rigDue) {
@@ -672,7 +728,7 @@ internal class MountedWorld(
         if (floats || subjectTurn != 0f || target != 0f) placeSculpture()
 
         val schoolTouch = touch?.takeIf { it.target.kind == TouchKind.SCHOOL }
-        if (lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec || (timeSec - lastSchoolUpdateSec) >= SCHOOL_STEP_SEC || schoolTouch !== lastSchoolTouchRef) {
+        if (!shortOfRoom || lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec || (timeSec - lastSchoolUpdateSec) >= SCHOOL_STEP_SEC || schoolTouch !== lastSchoolTouchRef) {
             val schDt = if (lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec) dt else (timeSec - lastSchoolUpdateSec).coerceIn(0f, 0.05f)
             lastSchoolUpdateSec = timeSec
             lastSchoolTouchRef = schoolTouch
@@ -802,6 +858,7 @@ internal class MountedWorld(
         lastSchoolUpdateSec = -1f
         lastRigTouchRef = null
         lastSchoolTouchRef = null
+        avgFrameMs = 16.6f
         group.release()
         seaLight?.release()
         seaLight = null
@@ -827,7 +884,8 @@ internal class MountedWorld(
         private const val SHADOW_AIR_FADE = 4.2f
         private const val SHADOW_MIN_SCALE = 0.72f
 
-        /** Steady update intervals for CPU-heavy DQS skinning/uploads and schooling fish (IW-74 Step 4). */
+        /** Only pace idle pose/school updates when smoothed frame time exceeds this threshold (never while walking). */
+        private const val PACE_TRIGGER_MS = 24f
         private const val RIG_STEP_SEC = 0.036f
         private const val SCHOOL_STEP_SEC = 0.033f
     }

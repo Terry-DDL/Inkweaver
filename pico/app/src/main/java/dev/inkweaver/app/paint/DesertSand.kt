@@ -13,26 +13,8 @@ import kotlin.math.sin
 internal class DesertSand(private val light: GroundLight, private val sow: Sowing) {
     fun plant() = with(sow) {
         pave(bed("flat stones", Stones.slab(Stones.CHALK, Stones.OCHRE)))
-        ripples()
         groups()
         distance()
-    }
-
-    private fun Sowing.ripples() {
-        val waves = bed("ripples, sun", Stones.ripple(Stones.WARM)) to bed("ripples, shade", Stones.ripple(Stones.COOL))
-        // Rows across the wind. They come and go, and bend a little together.
-        var row = -REACH
-        while (row < REACH) {
-            cancel.check()
-            var along = -REACH + dice.range(0f, 1.5f)
-            while (along < REACH) {
-                val s = dice.range(0.75f, 1.05f)
-                val (x, z) = Wind.place(along, row, shift)
-                if (hypot(x, z).let { it > 2.5f && it < REACH } && patch(x, z, 20f) > 0.64f) put(light.pick(waves, x, z, dice), x, z, s, Wind.heading(x, z, shift))
-                along += 1.9f * s
-            }
-            row += 0.36f + 0.022f * abs(row)
-        }
     }
 
     /** Small things that lean on larger ones. */

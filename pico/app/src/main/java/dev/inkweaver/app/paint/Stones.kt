@@ -109,22 +109,22 @@ internal object Stones {
     /** Colours of a ripple: the sand itself, its lit side and the brush line in its shadow. The sand must match [GroundLight]. */
     class Sand(val ground: FloatArray, val crest: FloatArray, val line: FloatArray)
 
-    val WARM = Sand(rgb(0xf5e4b9), rgb(0xfbefcf), rgb(0xdfc399))
-    val COOL = Sand(rgb(0xdac2a4), rgb(0xe3ceb0), rgb(0xc2a487))
+    val WARM = Sand(rgb(0xf4d494), rgb(0xf8deaa), rgb(0xf0cb86))
+    val COOL = Sand(rgb(0xf0ce8a), rgb(0xf4d69c), rgb(0xe8c47e))
 
-    /** One long low wave along x, a soft brush line that swells and thins. */
+    /** One whisper-soft sand wave along x, narrow and warm-matched so it never reads as a brown plank (IW-76 3c). */
     fun ripple(s: Sand) = make(229) { d ->
         val steps = 6
         var last = IntArray(0)
         for (n in 0..steps) {
             val t = n.toFloat() / steps
             val swell = sin(t * PI.toFloat()).coerceAtLeast(0f)
-            val wide = 0.035f + 0.055f * swell; val stray = 0.022f * sin(t * 5.5f) + d.range(-0.006f, 0.006f)
-            val endDip = if (n == 0 || n == steps) -0.026f else 0f
+            val wide = 0.006f + 0.008f * swell; val stray = 0.012f * sin(t * 5.5f) + d.range(-0.003f, 0.003f)
+            val endDip = if (n == 0 || n == steps) -0.020f else 0f
             fun at(off: Float, y: Float, c: FloatArray, ink: Float) = vertex((t - 0.5f) * WAVE, y + endDip, off * wide + stray, c, ink)
             val now = intArrayOf(
-                at(-1f, -0.022f, s.ground, 0.02f), at(-0.15f, 0.001f + 0.003f * swell, blend(s.ground, s.crest, 0.28f * swell), 0.02f),
-                at(0.3f, 0.001f + 0.002f * swell, blend(s.ground, s.line, 0.20f * swell), 0.02f + 0.06f * swell), at(1f, -0.022f, s.ground, 0.02f),
+                at(-1f, -0.018f, s.ground, 0f), at(-0.15f, 0.0004f + 0.0012f * swell, blend(s.ground, s.crest, 0.10f * swell), 0f),
+                at(0.3f, 0.0004f + 0.0008f * swell, blend(s.ground, s.line, 0.08f * swell), 0f), at(1f, -0.018f, s.ground, 0f),
             )
             if (n > 0) for (k in 0..2) { triangle(last[k], now[k], now[k + 1]); triangle(last[k], now[k + 1], last[k + 1]) }
             last = now
