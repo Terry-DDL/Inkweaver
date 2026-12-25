@@ -114,7 +114,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         if (life != null) {
             val turn = if (life.long) -life.headYaw * uncurled else 0f
-            stance?.update(dt, life.tip, life.lean, life.spread, turn, life.rise * uncurled, life.curl * uncurled)
+            val spread = life.spread * (1f - 0.35f * flapWeight)
+            stance?.update(dt, life.tip, life.lean, spread, turn, life.rise * uncurled, life.curl * uncurled)
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
