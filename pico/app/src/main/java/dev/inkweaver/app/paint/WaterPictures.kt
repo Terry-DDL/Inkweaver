@@ -70,15 +70,15 @@ internal object WaterPictures {
         return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply { isPremultiplied = false; setPixels(px, 0, size, 0, 0, size, size) }
     }
 
-    /** Lines where the two nearest of a set of scattered points are equally far away, as in the net-like waves of old scrolls. */
+    /** Lines where the two nearest of a set of scattered points are equally far away, dappled only in sunlit patches (IW-64 Step 8). */
     internal fun netAlpha(size: Int): FloatArray {
         val dice = Dice(611)
         val points = FloatArray(CELLS * CELLS * 2) { dice.range(0.12f, 0.88f) }
         val turn = 2 * PI.toFloat()
         return FloatArray(size * size) { n ->
             val u = (n % size) / size.toFloat(); val v = (n / size) / size.toFloat()
-            val x = (u + 0.018f * sin(turn * (2 * v + 0.1f)) + 0.010f * sin(turn * (3 * u + 4 * v))) * CELLS
-            val y = (v + 0.018f * sin(turn * (2 * u + 0.4f)) + 0.010f * sin(turn * (4 * u - 3 * v))) * CELLS
+            val x = (u + 0.022f * sin(turn * (2 * v + 0.1f)) + 0.014f * sin(turn * (3 * u + 4 * v))) * CELLS
+            val y = (v + 0.022f * sin(turn * (2 * u + 0.4f)) + 0.014f * sin(turn * (4 * u - 3 * v))) * CELLS
             val cx = floor(x).toInt(); val cy = floor(y).toInt()
             var near = 9f; var next = 9f
             for (gy in cy - 1..cy + 1) for (gx in cx - 1..cx + 1) {
@@ -87,16 +87,19 @@ internal object WaterPictures {
                 if (d < near) { next = near; near = d } else if (d < next) next = d
             }
             val gap = sqrt(next) - sqrt(near)
-            // How hard the brush presses: a line swells, thins out and breaks off.
+            // How hard the brush presses: delicate ripples that swell, thin out, and break apart.
             val press = (0.5f + 0.25f * sin(turn * (u + 2 * v) + 1f) + 0.25f * sin(turn * (3 * u - 2 * v) + 2f) + 0.18f * sin(turn * (5 * u + 4 * v) + 0.5f)).coerceIn(0f, 1f)
-            val wide = 0.03f + 0.15f * press
-            val line = (1 - Painter.step(wide * 0.3f, wide, gap)) * Painter.step(0.22f, 0.6f, press)
-            val glow = (1 - Painter.step(0f, 0.6f, gap)) * Painter.step(0.1f, 0.8f, press)
-            (line * 0.7f + glow * 0.25f).coerceAtMost(1f)
+            // Broad sunlit patches so the net dapples naturally instead of blanketing the whole frame.
+            val sunPatch = (0.5f + 0.28f * sin(turn * (2 * u + v) + 0.6f) + 0.24f * sin(turn * (u - 2 * v) + 2.1f) + 0.18f * cos(turn * (3 * u + 2 * v) - 0.8f)).coerceIn(0f, 1f)
+            val dapple = 0.24f + 0.76f * Painter.step(0.28f, 0.74f, sunPatch)
+            val wide = 0.022f + 0.078f * press
+            val line = (1 - Painter.step(wide * 0.24f, wide, gap)) * Painter.step(0.24f, 0.66f, press)
+            val glow = (1 - Painter.step(0f, 0.38f, gap)) * Painter.step(0.16f, 0.80f, press)
+            ((line * 0.52f + glow * 0.24f) * dapple).coerceAtMost(1f)
         }
     }
 
-    private const val CELLS = 6
+    private const val CELLS = 14
 
     private fun metres(pixel: Int, size: Int) = (pixel.toFloat() / (size - 1) - 0.5f) * 2 * WorldSkyGround.GROUND_RADIUS
 

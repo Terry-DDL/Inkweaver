@@ -148,8 +148,8 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
                 List(3) { Beam(at + (it - 1) * 0.09f, far - 2f + it, 3.6f - it * 0.5f, 20f * it + 7f) }
             }
             return listOf(
-                tinted(WorldSkyGround.buildSoftGroundRing(0f, 16f, 0f, 11f, 0f, segU = 48, segR = 6, y = -0.008f, uvRadius = 1.15f, land = land), warm, stretch = 1.3f),
-                tinted(WorldSkyGround.buildSoftGroundRing(0f, 42f, 0f, 30f, 0f, segU = 48, segR = 8, y = TOP, uvRadius = 7f), glow, stretch = 2.2f),
+                tinted(WorldSkyGround.buildSoftGroundRing(0f, 16f, 0f, 11f, 0f, segU = 48, segR = 6, y = -0.008f, uvRadius = 1.35f, land = land), warm, stretch = 1.3f),
+                tinted(WorldSkyGround.buildSoftGroundRing(0f, 42f, 0f, 30f, 0f, segU = 48, segR = 8, y = TOP, uvRadius = 5.5f), glow, stretch = 2.2f),
             ) + beams.withIndex().groupBy({ it.index % 2 }, { it.value }).values.mapIndexed { n, group -> shafts(if (n == 0 && over != null) group + over else group, glow) }
         }
 
@@ -161,8 +161,8 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
             } else {
                 queue += UploadTask("tex_sea_net") { light.net = WorldTextures.uploadBitmap(prepared.net, "inkweaver_sea_net", premultiplied = false) }
             }
-            queue += UploadTask("sea_caustics") { light.caustics = light.mount(prepared.causticsMesh, prepared.caustics, "sea_caustics", EnvironmentOrder.CAUSTICS, 0.36f, sampler) }
-            queue += UploadTask("sea_surface") { light.surface = light.mount(prepared.surfaceMesh, prepared.surface, "sea_surface", EnvironmentOrder.SEA_SURFACE, 0.75f, sampler) }
+            queue += UploadTask("sea_caustics") { light.caustics = light.mount(prepared.causticsMesh, prepared.caustics, "sea_caustics", EnvironmentOrder.CAUSTICS, 0.24f, sampler) }
+            queue += UploadTask("sea_surface") { light.surface = light.mount(prepared.surfaceMesh, prepared.surface, "sea_surface", EnvironmentOrder.SEA_SURFACE, 0.38f, sampler) }
             val shaftMeshes = prepared.shaftMeshes
             for ((n, s) in prepared.shafts.withIndex()) queue += UploadTask("sea_shafts_$n") { light.shafts += light.mount(shaftMeshes[n], s, "sea_shafts_$n", EnvironmentOrder.LIGHT_SHAFTS + n, 1f, null) }
             return light
@@ -189,7 +189,7 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
                     val edge = (1 - s * s).let { it * it }
                     val streak = 0.45f + 0.75f * Noise.value(s * 3.1f + b.streaks, 0.5f, 0.5f)
                     val length = Painter.step(0f, 0.35f, t) * (1 - Painter.step(0.45f, 1f, t))
-                    col += Color4(glow.red, glow.green, glow.blue, 0.42f * edge * streak * length)
+                    col += Color4(glow.red, glow.green, glow.blue, 0.36f * edge * streak * length)
                 }
                 for (j in 0 until down) for (i in 0 until across) {
                     val a = first + j * (across + 1) + i; val c = a + across + 1

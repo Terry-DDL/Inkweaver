@@ -385,12 +385,18 @@ object WorldTextures {
         val cTop = rgb(palette.top)
         val moon = light == SkyLight.MOON
         val cSun = if (moon) MOON else rgb(palette.sun)
+        val cGold = if (moon) MOON else floatArrayOf(1.00f, 0.93f, 0.74f)
+        val cIvory = floatArrayOf(
+            (cPap[0] * 0.35f + 0.65f).coerceAtMost(1f),
+            (cPap[1] * 0.35f + 0.635f).coerceAtMost(1f),
+            (cPap[2] * 0.35f + 0.60f).coerceAtMost(1f),
+        )
         val mPap = rgb(palette.inkPaper)
         val mTop = rgb(inkTopColor(mood))
         val mSun = if (moon) MOON else rgb(inkSunColor(mood))
         // A painted moon is bare silk in a darker wash. The sun glows instead.
-        val cHalo = if (moon) FloatArray(3) { cTop[it] * 0.82f } else cSun
-        val mHalo = if (moon) FloatArray(3) { mTop[it] * 0.80f } else mSun
+        val cHalo = if (moon) FloatArray(3) { cTop[it] * 0.84f } else FloatArray(3) { cSun[it] * 0.42f + cGold[it] * 0.58f }
+        val mHalo = if (moon) FloatArray(3) { mTop[it] * 0.82f } else mSun
         val hasXuan = xuanPx.isNotEmpty() && xuanW > 0 && xuanH > 0
         val showLight = light != SkyLight.NONE
 
@@ -402,54 +408,68 @@ object WorldTextures {
             val phi = (1f - tv) * PI.toFloat()
             val dy = cos(phi)
             val sp = sin(phi)
-            val gC = smoothstep(0.02f, 0.85f, dy) * 0.82f
-            val gM = smoothstep(0.04f, 0.85f, dy) * 0.90f
-            val cloudElevC = smoothstep(0.0f, 0.20f, dy) * (1f - smoothstep(0.55f, 0.92f, dy))
-            val cloudElevM = smoothstep(-0.04f, 0.35f, dy) * 0.68f
+            // Keep generous bare Xuan paper near the horizon; mineral wash settles higher in the sky (IW-64 Step 6).
+            val gC = smoothstep(0.10f, 0.90f, dy) * 0.78f
+            val gM = smoothstep(0.10f, 0.88f, dy) * 0.84f
+            // One serene horizontal band of silk cloud rather than muddy streaks across the whole dome.
+            val bandCenter = 0.24f
+            val bankElevC = exp(-((dy - bandCenter) * 4.8f) * ((dy - bandCenter) * 4.8f)).toFloat()
+            val cloudElevM = smoothstep(0.02f, 0.30f, dy) * (1f - smoothstep(0.45f, 0.80f, dy)) * 0.48f
             val rowOff = y * w
             val xuanRow = if (hasXuan) ((y * 2) % xuanH) * xuanW else 0
 
             for (x in 0 until w) {
                 val dx = sp * cosT[x]
                 val dz = sp * sinT[x]
-                val cc = fb2(dx * 2.6f + dz * 1.6f + 10f, dy * 10.5f + 5f, 3, 17)
-                val cmC = smoothstep(0.46f, 0.74f, cc) * cloudElevC * 0.62f
-                val cmM = smoothstep(0.50f, 0.78f, cc) * cloudElevM
+                val sunDot = (dx * sunDir[0] + dy * sunDir[1] + dz * sunDir[2]).coerceIn(-1f, 1f)
+                // Broad running silk wash bank concentrated away from the sun so the glowing side stays pure and open.
+                val bankAz = smoothstep(0.55f, -0.35f, sunDot)
+                val warp = fb2(dx * 1.4f + dz * 1.1f + 4.2f, dy * 3.8f + 2.1f, 3, 17)
+                val ribbon = fb2(dx * 2.1f - dz * 1.2f + warp * 0.45f + 10f, dy * 6.5f + warp * 0.3f, 2, 29)
+                val cmC = smoothstep(0.42f, 0.72f, ribbon) * bankElevC * (0.28f + 0.72f * bankAz) * 0.58f
+                val cmM = smoothstep(0.48f, 0.78f, ribbon) * cloudElevM * (0.35f + 0.65f * bankAz)
 
-                var cr = (cPap[0] * 1.02f).coerceAtMost(1f)
-                var cg = (cPap[1] * 1.02f).coerceAtMost(1f)
-                var cb = (cPap[2] * 1.02f).coerceAtMost(1f)
-                cr += (cTop[0] - cr) * gC; cg += (cTop[1] - cg) * gC; cb += (cTop[2] - cb) * gC
-                val cCloudR = cPap[0] * 0.4f + 0.6f
-                val cCloudG = cPap[1] * 0.4f + 0.588f
-                val cCloudB = cPap[2] * 0.4f + 0.558f
-                cr += (cCloudR - cr) * cmC; cg += (cCloudG - cg) * cmC; cb += (cCloudB - cb) * cmC
+                // Bare paper near the horizon warmed subtly by silk sheen.
+                var cr = (cPap[0] * 1.03f).coerceAtMost(1f)
+                var cg = (cPap[1] * 1.03f).coerceAtMost(1f)
+                var cb = (cPap[2] * 1.03f).coerceAtMost(1f)
+                // Running vertical wash breaks slightly with broad noise so edges breathe like water on Xuan paper.
+                val washBreak = (warp - 0.5f) * 0.14f
+                val wc = (gC + washBreak * gC).coerceIn(0f, 1f)
+                cr += (cTop[0] - cr) * wc; cg += (cTop[1] - cg) * wc; cb += (cTop[2] - cb) * wc
+                // Clean warm ivory cloud wash — never dirty grey.
+                cr += (cIvory[0] - cr) * cmC; cg += (cIvory[1] - cg) * cmC; cb += (cIvory[2] - cb) * cmC
 
                 var mr = (mPap[0] * 1.03f).coerceAtMost(1f)
                 var mg = (mPap[1] * 1.03f).coerceAtMost(1f)
                 var mb = (mPap[2] * 1.03f).coerceAtMost(1f)
-                mr += (mTop[0] - mr) * gM; mg += (mTop[1] - mg) * gM; mb += (mTop[2] - mb) * gM
-                mr += (mTop[0] * 0.78f - mr) * cmM
-                mg += (mTop[1] * 0.78f - mg) * cmM
-                mb += (mTop[2] * 0.78f - mb) * cmM
+                val wm = (gM + washBreak * gM).coerceIn(0f, 1f)
+                mr += (mTop[0] - mr) * wm; mg += (mTop[1] - mg) * wm; mb += (mTop[2] - mb) * wm
+                mr += (mPap[0] * 0.98f - mr) * cmM
+                mg += (mPap[1] * 0.98f - mg) * cmM
+                mb += (mPap[2] * 0.98f - mb) * cmM
 
                 if (showLight) {
-                    val dot = (dx * sunDir[0] + dy * sunDir[1] + dz * sunDir[2]).coerceIn(-1f, 1f)
-                    if (dot > 0.25f) {
-                        val r = acos(dot)
-                        // Wide warm golden sky scatter around the sun; cooler blue-green away from it (IW-64 Step 1).
-                        val halo = exp(-r * 2.6f).toFloat() * if (moon) 0.58f else 0.46f
-                        val horizonLift = (1f - smoothstep(0.0f, 0.75f, dy)) * 0.5f + 0.5f
-                        val h = halo * horizonLift
-                        cr += (cHalo[0] - cr) * h; cg += (cHalo[1] - cg) * h; cb += (cHalo[2] - cb) * h
-                        mr += (mHalo[0] - mr) * (h * 0.6f)
-                        mg += (mHalo[1] - mg) * (h * 0.6f)
-                        mb += (mHalo[2] - mb) * (h * 0.6f)
+                    if (sunDot > 0.05f) {
+                        val r = acos(sunDot)
+                        // Wide warm golden atmospheric wash + luminous inner corona around the sun (IW-64 Step 6).
+                        val horizonLift = (1f - smoothstep(0.0f, 0.78f, dy)) * 0.45f + 0.55f
+                        val wide = exp(-r * 2.0f).toFloat() * (if (moon) 0.42f else 0.54f) * horizonLift
+                        cr += (cHalo[0] - cr) * wide; cg += (cHalo[1] - cg) * wide; cb += (cHalo[2] - cb) * wide
+                        if (!moon) {
+                            val corona = exp(-r * 5.2f).toFloat() * 0.48f
+                            cr += (cGold[0] - cr) * corona
+                            cg += (cGold[1] - cg) * corona
+                            cb += (cGold[2] - cb) * corona
+                        }
+                        mr += (mHalo[0] - mr) * (wide * 0.55f)
+                        mg += (mHalo[1] - mg) * (wide * 0.55f)
+                        mb += (mHalo[2] - mb) * (wide * 0.55f)
                     } else if (!moon) {
-                        val cool = smoothstep(0.25f, -0.75f, dot) * 0.14f
+                        val cool = smoothstep(0.05f, -0.80f, sunDot) * 0.14f
                         cr *= 1f - cool * 0.65f
-                        cg *= 1f - cool * 0.15f
-                        cb = (cb + cool * 0.08f).coerceAtMost(1f)
+                        cg *= 1f - cool * 0.14f
+                        cb = (cb + cool * 0.09f).coerceAtMost(1f)
                     }
                 }
 

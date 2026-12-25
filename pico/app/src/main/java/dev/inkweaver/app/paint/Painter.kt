@@ -23,7 +23,12 @@ class WaterColors(val above: Int, val level: Int, val below: Int) {
      */
     fun at(up: Float, out: FloatArray = FloatArray(3)): FloatArray {
         val t = if (up >= 0) Painter.step(0f, 0.9f, up) else Painter.step(0f, 0.75f, -up)
-        for (k in 0..2) out[k] = Painter.mix(middle[k], if (up >= 0) high[k] else low[k], t)
+        val end = if (up >= 0) high else low
+        for (k in 0..2) out[k] = when (t) {
+            0f -> middle[k]
+            1f -> end[k]
+            else -> Painter.mix(middle[k], end[k], t)
+        }
         return out
     }
 }
@@ -48,13 +53,13 @@ enum class MoodPalette(
     STORM(0xbfc2b6, 0x5f7276, 0xd9d9d0, 0xbfc0bb, 0xd2d8d8),
     SNOW(0xefeee6, 0xa9c4d2, 0xcf5a48, 0xeef0ef),
 
-    // Under water, in the order of the moods above.
-    SEA_DAWN(WaterColors(0xf0e8c6, 0x86b9ab, 0x3f8080), WaterColors(0xf3eddf, 0xd9d6c8, 0x8f928c)),
-    SEA_NOON(WaterColors(0xe2f3d6, 0x6fbdb4, 0x2c7f8e), WaterColors(0xf6f2e6, 0xdadbd0, 0x8b9492)),
-    SEA_DUSK(WaterColors(0xf0c493, 0x7f98a0, 0x3d5578), WaterColors(0xf2ddc6, 0xd3c4b4, 0x857f82), 0xf0dcd4),
-    SEA_NIGHT(WaterColors(0x5f93bd, 0x223f70, 0x0e1c40), WaterColors(0xb9c4d2, 0x7f8ca2, 0x3a4560), 0x8ba4d0),
-    SEA_STORM(WaterColors(0xa9bfb2, 0x567a7e, 0x2a454f), WaterColors(0xd4d5cc, 0xa9aca8, 0x5c6467), 0xc4d2d0),
-    SEA_SNOW(WaterColors(0xf0f6f2, 0x9cc3cd, 0x55879c), WaterColors(0xf8f9f7, 0xdce1e1, 0x98a4a9)),
+    // Under water, in the order of the moods above: deeper serene mineral blue-teal distance (IW-64 Step 8).
+    SEA_DAWN(WaterColors(0xf0e8c6, 0x6ba6ab, 0x245a6b), WaterColors(0xf3eddf, 0xd9d6c8, 0x8f928c)),
+    SEA_NOON(WaterColors(0xdcf0eb, 0x4ca6ba, 0x1a5674), WaterColors(0xf6f2e6, 0xdadbd0, 0x8b9492)),
+    SEA_DUSK(WaterColors(0xeec090, 0x5c809a, 0x223860), WaterColors(0xf2ddc6, 0xd3c4b4, 0x857f82), 0xf0dcd4),
+    SEA_NIGHT(WaterColors(0x5288ba, 0x1b376a, 0x0a1636), WaterColors(0xb9c4d2, 0x7f8ca2, 0x3a4560), 0x8ba4d0),
+    SEA_STORM(WaterColors(0x9fb8b3, 0x466d7a, 0x1c3747), WaterColors(0xd4d5cc, 0xa9aca8, 0x5c6467), 0xc4d2d0),
+    SEA_SNOW(WaterColors(0xe8f3f5, 0x7cb0c2, 0x396884), WaterColors(0xf8f9f7, 0xdce1e1, 0x98a4a9)),
 
     // The painted desert, in the same order. The sky is cooler and darker than the sand, so that both read apart.
     DESERT_DAWN(0xa9cac6, 0x6fa9b4, 0xcf4a2c, 0xe9e2d2),

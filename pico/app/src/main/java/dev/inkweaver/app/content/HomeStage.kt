@@ -23,7 +23,9 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.container.SpatialViewContent
 import com.pico.spatial.core.ecs.ViewCoordinateSpace
+import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
+import kotlin.math.abs
 import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
@@ -43,9 +45,11 @@ import kotlinx.coroutines.isActive
 import java.util.Locale
 
 private const val TAG = "InkweaverFreeInk"
-private const val CONTROLS_PANEL_WIDTH_DP = 440f
-private const val CONTROLS_PANEL_HEIGHT_DP = 96f
-private const val CONTROLS_PANEL_WIDTH_M = 0.54f
+private const val CONTROLS_PANEL_WIDTH_DP = 360f
+private const val CONTROLS_PANEL_HEIGHT_DP = 76f
+private const val CONTROLS_PANEL_WIDTH_M = 0.34f
+private val CONTROLS_BAR_POS = Vector3(0f, 0.28f, -1.08f)
+private val CONTROLS_BAR_TILT = EulerAngles(-44f, 0f, 0f)
 
 /**
  * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [EnteredControlsBar],
@@ -64,6 +68,7 @@ fun HomeStage(
     var proxyActive by remember { mutableStateOf(false) }
     var isReturning by remember { mutableStateOf(false) }
     var canvasBounds by remember { mutableStateOf(CanvasPanelBounds()) }
+    var controlsStrength by remember { mutableFloatStateOf(0.32f) }
 
     val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
@@ -186,6 +191,7 @@ fun HomeStage(
         EnteredControlsBar(
             onReturn = { isEntered = false; Log.i(TAG, "Return to paper: rev=${inkState.revision} strokes=${inkState.strokes.size}") },
             onReset = { inkState.reset(); entrySnapshot = null; isEntered = false; Log.i(TAG, "Reset from entered view to blank paper") },
+            strength = controlsStrength,
         )
     }
 
@@ -272,9 +278,19 @@ fun HomeStage(
                 worldController.animate(moverTimeSec, frame.painting, head, frame.waitingInk, frame.makingElapsedSec)
             }
             val showControls = isEntered && w >= 0.99f
+            if (showControls) {
+                val targetStrength = headLookDownStrength(hmdTracking)
+                if (abs(targetStrength - controlsStrength) > 0.02f) controlsStrength = targetStrength
+            }
             enteredControlsEntity.components[TransformComponent::class.java]?.apply {
-                if (showControls) { setPosition(Vector3(0f, 0.88f, -1.65f)); setScaleVector(Vector3(controlsBaseScale)) }
-                else { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
+                if (showControls) {
+                    setPosition(CONTROLS_BAR_POS)
+                    setEulerAngles(CONTROLS_BAR_TILT)
+                    setScaleVector(Vector3(controlsBaseScale))
+                } else {
+                    setPosition(Vector3(0f, -10f, 5f))
+                    setScaleVector(Vector3(0.001f))
+                }
             }
         },
     )
@@ -294,4 +310,12 @@ private fun headInSubjectLocal(provider: HMDTrackingProvider, controller: WorldS
     val pose = provider.latestData?.hmdPose ?: return null
     val local = controller.stageToSubjectLocal(pose.position) ?: return null
     return floatArrayOf(local.x, local.y, local.z)
+}
+
+/** Keeps the Return/Reset bar softly dimmed when looking ahead and brings it to full strength when looking down. */
+private fun headLookDownStrength(provider: HMDTrackingProvider): Float {
+    val q = provider.latestData?.hmdPose?.rotation ?: return 0.32f
+    val fy = -(2f * (q.y * q.z - q.w * q.x))
+    val down = (((-fy) - 0.15f) / 0.32f).coerceIn(0f, 1f)
+    return 0.32f + 0.68f * down
 }

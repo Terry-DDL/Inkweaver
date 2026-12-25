@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -18,29 +19,31 @@ import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
 
 /**
- * Opaque rectangular Return/Reset bar shown inside the entered spatial world.
- * Fills the full `AttachmentPanelComponent` corner-to-corner so room pixels never show through.
+ * Compact Return/Reset bar positioned low near the viewer's feet inside the entered spatial world.
+ * Stays quietly dimmed while looking ahead and comes to full strength when the viewer looks down (IW-64 Step 9).
  */
 @Composable
 internal fun EnteredControlsBar(
     onReturn: () -> Unit,
     onReset: () -> Unit,
+    strength: Float = 1f,
 ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .alpha(strength.coerceIn(0.25f, 1f))
             .background(PaperSheetStyle.PaperWarmFallback)
-            .border(1.5.dp, PaperSheetStyle.ControlsBorder)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
+            .border(1.2.dp, PaperSheetStyle.ControlsBorder)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Button(
                 onClick = onReturn,
-                size = ButtonDefaults.buttonSize(width = 200.dp, height = 58.dp),
+                size = ButtonDefaults.buttonSize(width = 156.dp, height = 46.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PaperSheetStyle.InkPrimary,
                     contentColor = PaperSheetStyle.PaperWarmFallback,
@@ -48,13 +51,13 @@ internal fun EnteredControlsBar(
             ) {
                 Text(
                     text = "Return",
-                    fontSize = 20.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }
             Button(
                 onClick = onReset,
-                size = ButtonDefaults.buttonSize(width = 148.dp, height = 58.dp),
+                size = ButtonDefaults.buttonSize(width = 116.dp, height = 46.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PaperSheetStyle.PaperStone,
                     contentColor = PaperSheetStyle.PaperStoneText,
@@ -62,7 +65,7 @@ internal fun EnteredControlsBar(
             ) {
                 Text(
                     text = "Reset",
-                    fontSize = 20.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }

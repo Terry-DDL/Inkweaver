@@ -31,11 +31,11 @@ class UnchangedMeadowsTest {
         "drawing LAND" to "d1967806", "drawing WATER" to "8ff4273c", "drawing AIR" to "a4679f65",
     )
 
-    /** Updated for IW-65 (origin/main merge) + IW-64 Step 2+3 near framing, middle story, coral gardens, and calm drifts. */
+    /** Updated for IW-65 (origin/main merge) + IW-64 Step 2+3 framing/drifts + Step 8 deeper sea palettes. */
     private val besideTheDesert = mapOf(
-        "carp" to "9c11c605", "carp near" to "63435a80", "grass dunes" to "cda11ea5", "grass dunes near" to "527802e4",
+        "carp" to "f87941cf", "carp near" to "0477e396", "grass dunes" to "cda11ea5", "grass dunes near" to "527802e4",
         "snow dunes" to "920a6ea0", "snow dunes near" to "00fe0752", "water dunes" to "e902902b", "water dunes near" to "09affabf",
-        "whale" to "fda6359d", "wreck" to "d900692a",
+        "whale" to "16b567f1", "wreck" to "6d37f2c4",
     )
 
     @Test

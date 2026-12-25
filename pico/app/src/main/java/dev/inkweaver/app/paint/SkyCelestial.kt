@@ -18,14 +18,16 @@ import kotlin.math.sqrt
  */
 object SkyCelestial {
     const val CELESTIAL_DIST = 132f
-    const val DISC_ANGLE_RAD = 0.102f
+    const val DISC_ANGLE_RAD = 0.068f
     const val SEGMENTS = 96
 
     /** Exact same normalized sun/moon direction used by [Painter.LIGHT] and [WorldTextures.buildSkyBitmaps]. */
     val SUN_DIR: FloatArray get() = Painter.LIGHT
     private val MOON = floatArrayOf(0.965f, 0.960f, 0.915f)
+    private val SUN_CORE = floatArrayOf(srgbToLinear(1.00f), srgbToLinear(0.94f), srgbToLinear(0.76f))
+    private val SUN_GLOW = floatArrayOf(srgbToLinear(1.00f), srgbToLinear(0.84f), srgbToLinear(0.54f))
 
-    /** Builds the crisp round celestial disc and faint radial glow facing the origin. Null when [light] is NONE. */
+    /** Builds the soft glowing celestial disc and wide atmospheric halo facing the origin. Null when [light] is NONE. */
     fun buildDisc(
         mood: Mood,
         light: SkyLight,
@@ -40,10 +42,31 @@ object SkyCelestial {
             inkOnly -> rgb(inkSunColor(mood))
             else -> rgb(palette.sun)
         }
+        val coreRgb = when {
+            moon || inkOnly -> base
+            else -> floatArrayOf(
+                base[0] * 0.42f + SUN_CORE[0] * 0.58f,
+                base[1] * 0.42f + SUN_CORE[1] * 0.58f,
+                base[2] * 0.42f + SUN_CORE[2] * 0.58f,
+            )
+        }
+        val midRgb = when {
+            moon || inkOnly -> base
+            else -> floatArrayOf(
+                base[0] * 0.72f + SUN_CORE[0] * 0.28f,
+                base[1] * 0.72f + SUN_CORE[1] * 0.28f,
+                base[2] * 0.72f + SUN_CORE[2] * 0.28f,
+            )
+        }
         val glowRgb = when {
             moon && inkOnly -> rgb(inkTopColor(mood)).let { floatArrayOf(it[0] * 0.80f, it[1] * 0.80f, it[2] * 0.80f) }
             moon -> rgb(palette.top).let { floatArrayOf(it[0] * 0.82f, it[1] * 0.82f, it[2] * 0.82f) }
-            else -> base
+            inkOnly -> base
+            else -> floatArrayOf(
+                base[0] * 0.30f + SUN_GLOW[0] * 0.70f,
+                base[1] * 0.30f + SUN_GLOW[1] * 0.70f,
+                base[2] * 0.30f + SUN_GLOW[2] * 0.70f,
+            )
         }
 
         val cx = SUN_DIR[0] * CELESTIAL_DIST
@@ -55,9 +78,9 @@ object SkyCelestial {
         val up = cross(SUN_DIR, right)
 
         val discR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
-        val glowR = discR * 1.85f
-        val coreAlpha = if (inkOnly) 0.86f else 0.95f
-        val glowAlpha = if (moon) 0.20f else 0.24f
+        val glowR = discR * if (moon) 2.6f else 3.6f
+        val coreAlpha = if (inkOnly) 0.84f else if (moon) 0.92f else 0.92f
+        val glowAlpha = if (moon) 0.18f else 0.28f
 
         val positions = ArrayList<Vector3>(1 + segments * 4)
         val colors = ArrayList<Color4>(1 + segments * 4)
@@ -70,25 +93,25 @@ object SkyCelestial {
         )
 
         fun brushJitter(a: Float): Float =
-            1f + 0.014f * sin(a * 5f + 0.7f) + 0.008f * cos(a * 11f - 1.2f) + 0.005f * sin(a * 19f + 2.1f)
+            1f + 0.010f * sin(a * 5f + 0.7f) + 0.006f * cos(a * 11f - 1.2f) + 0.004f * sin(a * 19f + 2.1f)
 
-        // Vertex 0: centre.
+        // Vertex 0: luminous centre.
         positions += pt(0f, 0f)
-        colors += Color4(base[0], base[1], base[2], coreAlpha)
+        colors += Color4(coreRgb[0], coreRgb[1], coreRgb[2], coreAlpha)
 
-        // Rings: 0 = inner solid (0.90 R), 1 = brushed edge (1.00 R), 2 = soft feather (1.04 R), 3 = outer glow (1.85 R).
+        // Rings: 0 = warm core (0.58 R), 1 = soft brushed edge (0.98 R), 2 = atmospheric mist halo (1.38 R), 3 = wide glow (3.6 R).
         val ringStart = 1
         for (i in 0 until segments) {
             val a = i.toFloat() / segments * (2f * PI.toFloat())
             val ca = cos(a); val sa = sin(a)
             val j = brushJitter(a)
-            val r0 = discR * 0.90f * j
-            val r1 = discR * 1.00f * j
-            val r2 = discR * 1.045f * j
+            val r0 = discR * 0.58f * j
+            val r1 = discR * 0.98f * j
+            val r2 = discR * 1.38f * j
             val r3 = glowR
 
-            positions += pt(ca * r0, sa * r0); colors += Color4(base[0], base[1], base[2], coreAlpha)
-            positions += pt(ca * r1, sa * r1); colors += Color4(base[0], base[1], base[2], coreAlpha * 0.65f)
+            positions += pt(ca * r0, sa * r0); colors += Color4(midRgb[0], midRgb[1], midRgb[2], coreAlpha * 0.88f)
+            positions += pt(ca * r1, sa * r1); colors += Color4(base[0], base[1], base[2], coreAlpha * 0.52f)
             positions += pt(ca * r2, sa * r2); colors += Color4(glowRgb[0], glowRgb[1], glowRgb[2], glowAlpha)
             positions += pt(ca * r3, sa * r3); colors += Color4(glowRgb[0], glowRgb[1], glowRgb[2], 0f)
         }
