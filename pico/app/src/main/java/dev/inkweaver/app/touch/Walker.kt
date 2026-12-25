@@ -335,6 +335,8 @@ class Walker(val spec: BodySpec) {
                 val away = (off(f, x + velX * dt, z + velZ * dt, heading + turn * dt) - now) / dt
                 if (away > 0f) share = min(share, max(REACHED * f.free - now, 0f) / (ease * away))
             }
+            // Even then it is braked, not nailed: the knee has a little left.
+            share = max(share, 1f - 10f * quick * dt)
             velX *= share; velZ *= share; turn *= share
         }
         val won = (velX - wasX) * cos(heading) + (velZ - wasZ) * sin(heading)
@@ -491,7 +493,6 @@ class Walker(val spec: BodySpec) {
             var weight = 0.05f
             var up = 0f
             var side = 0f
-            var most = Float.MAX_VALUE
             var ahead = 0f
             var sinks = 0f
             var ups = 0f
@@ -510,8 +511,6 @@ class Walker(val spec: BodySpec) {
                 val rise = a[1] - f.lift / size - f.leg.ankle[1]
                 ups += rise
                 if (f.swinging) continue
-                val high = sqrt(max((STRAIGHT * f.length).pow(2) - aside * aside, 0.1f * f.length * f.length))
-                most = min(most, a[1] + high - hip[1])
                 val home = hypot(f.homeX - hip[0], f.homeZ - hip[2])
                 val middle = f.leg.hip[1] - f.leg.ankle[1] - f.sink
                 val strut = middle * middle + home * home
@@ -522,7 +521,7 @@ class Walker(val spec: BodySpec) {
                 weight += f.load
             }
             if (aloft || count == 0) { low[end] = 0f; continue }
-            low[end] = min(ups / count - sinks * moving + moving * up / weight, most)
+            low[end] = ups / count - sinks * moving + moving * up / weight
             // The quicker the steps, the less time to lean over each of them.
             val shift = (moving * side / weight * (1f - 0.4f * pace)).coerceIn(-0.1f * leg, 0.1f * leg)
             val yaw = (0.25f * moving * ahead / count / leg).coerceIn(-0.12f, 0.12f)
