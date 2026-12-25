@@ -483,7 +483,7 @@ class Walker(val spec: BodySpec) {
     private fun carry(dt: Float, quick: Float, leg: Float, ankles: Array<FloatArray>, aloft: Boolean) {
         val rows = gait.row.maxOrNull() ?: 0
         val moving = stepping.at
-        val soft = Gait.mix(0.6f, -0.4f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
+        val soft = Gait.mix(0.75f, -0.5f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
         var balance = 0f
         var all = 0f
         val low = floatArrayOf(0f, 0f)
@@ -551,8 +551,8 @@ class Walker(val spec: BodySpec) {
             val end = if (f.leg.hip[0] <= 0.5f * (t[0] + t[t.size - 3])) 0 else 1
             low[end] = max(low[end], min(least, 0f))
         }
-        dyRear.to(low[0], 5f * quick, dt)
-        dyFront.to(low[1], 5f * quick, dt)
+        dyRear.to(low[0], 9f * quick, dt)
+        dyFront.to(low[1], 9f * quick, dt)
     }
 
     /** Trunk, neck, head, legs and what hangs, from the feet. */
