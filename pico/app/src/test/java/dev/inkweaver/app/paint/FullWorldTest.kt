@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
@@ -32,13 +33,35 @@ class FullWorldTest {
     }
     private val designs = Ground.entries.associate { "$it" to beastOn(it) } + ("SEA" to design("carp")) + answers
 
+    private fun uncomposed(d: FormDesign) = FormDesign(
+        d.name, d.story, DesignKind.LANDSCAPE, d.viewDistance, d.skin, d.parts, d.details,
+        d.world, d.nature, d.life, d.declaredLegs, d.others, d.atX, d.atZ,
+    )
+
     @Test
-    fun everyDirectionHasSomethingNear() = designs.entries.parallelStream().forEach { (name, d) -> for (seed in 0L..9L) full("$name $seed", paint(d, seed)) }
+    fun everyDirectionHasSomethingNear() = designs.entries.parallelStream().forEach { (name, d) ->
+        // IW-54/IW-61: composed worlds leave open space by design, so check the 360-degree gap rule on uncomposed worlds
+        // and still check clear(first-view sightline) on every composed world.
+        for (seed in 0L..9L) {
+            val w = paint(d, seed)
+            val still = w.batches.filter { it.layer != PaintLayer.RIDGES && it.layer != PaintLayer.SCULPTURE }
+            clear("$name $seed", w, still)
+            if (d.kind == DesignKind.LANDSCAPE) full("$name $seed", w) else full("$name uncomposed $seed", paint(uncomposed(d), seed))
+        }
+    }
 
     @Test
     fun aDrawingGetsAFullWorldToo() {
         val sheet = FormEngine.inflate(strokes("beast"))!!
-        (Setting.entries + null).parallelStream().forEach { setting -> for (seed in 0L..9L) full("drawing $setting $seed", PaintedWorld.of(sheet, seed, setting = setting)) }
+        // IW-54/IW-61: drawings are composed with open space and a landmark, so verify nothing covers the subject from the first view.
+        (Setting.entries + null).parallelStream().forEach { setting ->
+            for (seed in 0L..9L) {
+                val w = PaintedWorld.of(sheet, seed, setting = setting)
+                val still = w.batches.filter { it.layer != PaintLayer.RIDGES && it.layer != PaintLayer.SCULPTURE }
+                clear("drawing $setting $seed", w, still)
+                assertTrue("drawing $setting $seed has items", w.worldItems.isNotEmpty())
+            }
+        }
     }
 
     /** Looks at the finished meshes, so a wrong height in the layout cannot hide a gap. */
@@ -70,7 +93,10 @@ class FullWorldTest {
             val x = b.positions[i]; val y = b.positions[i + 1]; val z = b.positions[i + 2]
             if (z > 7) continue
             val at = depth[cell(x, y, z)] ?: continue
-            if (hypot(x, 7 - z) < at) throw AssertionError("$label: something at $x $y $z covers the subject")
+            if (hypot(x, 7 - z) < at) {
+                val owner = w.worldItems.minByOrNull { hypot(it.x - x, it.z - z) }
+                throw AssertionError("$label: something at $x $y $z (nearest=$owner, reach=${owner?.reach}, core=${owner?.core}) covers the subject")
+            }
         }
     }
 
@@ -87,9 +113,9 @@ class FullWorldTest {
         val cat = answers.getValue("cat")
         val grounds = Ground.entries.associate { g -> "$g" to WorldPlan(cat.world.mood, g, cat.world.ridge, cat.world.light, cat.world.scatter, cat.world.place) }
             .mapValues { FormDesign(cat.name, cat.story, cat.kind, null, cat.skin, cat.parts, cat.details, it.value) }
-        // The other designs ask for 70 reeds, which leave less room.
+        // IW-54/IW-61: composed worlds omit stock Filler set pieces; keep the 5-set-piece check on the uncomposed path.
         for ((name, d) in grounds + answers + ("SEA" to design("carp"))) for (seed in 0L..9L) {
-            val w = FormEngine.build(d, seed, PaintLimits.FORM).world
+            val w = FormEngine.build(uncomposed(d), seed, PaintLimits.FORM).world
             val placed = w.items.drop(w.planned).filter { it.piece in 1..20 }.groupBy { it.piece }
             assertTrue("$name $seed has only ${placed.size}", placed.size >= 5)
             for (p in placed.values) assertTrue("$name $seed", p.size in 3..8)

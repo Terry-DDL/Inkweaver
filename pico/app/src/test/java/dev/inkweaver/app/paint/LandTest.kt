@@ -9,24 +9,28 @@ import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldLayout
+import dev.inkweaver.app.form.WorldPlan
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** IW-53: ground that rises away from a level middle, with everything standing on it. */
 class LandTest {
-    @After fun off() { WorldLayout.composition = null }
-
     private val names = listOf("design-beast", "design-carp", "design-bird", "design-wreck")
 
     private fun design(name: String): FormDesign =
         (DesignParser.parse(File("src/test/resources/form/$name.json").readText()) as DesignResult.Success).design
+
+    private fun FormDesign.withSpace(way: Composition): FormDesign = FormDesign(
+        name, story, kind, viewDistance, skin, parts, details,
+        world.let { w -> WorldPlan(w.mood, w.ground, w.ridge, w.light, w.scatter, w.place, w.setting, way, w.landmark) },
+        nature, life, declaredLegs, others, atX, atZ,
+    )
 
     @Test
     fun theMiddleIsLevelAndTheEdgeHasNoStep() {
@@ -59,8 +63,7 @@ class LandTest {
     @Test
     fun itemsStandOnTheGroundAndNothingFloats() {
         for (name in names) for (way in Composition.entries) {
-            WorldLayout.composition = way
-            val layout = WorldLayout.of(design(name), 7L)
+            val layout = WorldLayout.of(design(name).withSpace(way), 7L)
             val dry = layout.setting == Setting.UNDERWATER || layout.ground == Ground.GRASS || layout.ground == Ground.SAND || layout.ground == Ground.SNOW
             assertEquals("$name $way", !dry, layout.land.flat)
             for (item in layout.items) if (!item.kind.airborne) {
@@ -72,8 +75,7 @@ class LandTest {
     @Test
     fun plantsStandOnTheGround() {
         for (name in names) for (way in Composition.entries) {
-            WorldLayout.composition = way
-            val design = design(name)
+            val design = design(name).withSpace(way)
             val world = PaintedWorld.of(FormEngine.build(design, 7, PaintLimits.FORM), design.skin, 7)
             var hills = 0
             for (field in world.fields) for (i in field.copies.indices step PaintedField.STRIDE) {

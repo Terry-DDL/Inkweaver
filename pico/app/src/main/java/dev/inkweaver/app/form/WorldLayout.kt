@@ -90,8 +90,9 @@ class WorldLayout private constructor(
             val world = design.world
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
-                // The design's own placements stay; the rest is composed, without stock furniture.
+                // The design's own placements and flyers stay; the rest is composed, without stock furniture.
                 for (p in world.place) b.place(p)
+                for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(s.count) { b.flyer(s.kind) }
                 val planned = b.items.size
                 val composer = Composer(b, world, way, cancel)
                 composer.fill()

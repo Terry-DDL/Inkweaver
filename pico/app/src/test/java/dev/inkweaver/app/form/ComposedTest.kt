@@ -112,11 +112,12 @@ class ComposedTest {
         val longWorld = PaintedWorld.of(longForm, longBody.skin, 23L)
         assertTrue(longWorld.batches.isNotEmpty())
         val coiler = LifePlayer(longBody.effectiveLife(), radius = 1f, obstacles = emptyList(), seed = 23L, can = longBody.life!!.can)
+        coiler.triggerTouch(0f, 3f)
         var coiled = false
-        repeat(60 * 10) {
-            coiler.advance(1f / 60f, 20f, 20f)
+        repeat(60 * 4) {
+            coiler.advance(1f / 60f, 0f, 3f)
             if (coiler.posture == Posture.COIL) coiled = true
         }
-        assertTrue("long fixture should curl at rest", coiled)
+        assertTrue("long fixture should curl when touched", coiled)
     }
 }

@@ -27,9 +27,14 @@ class WorldLayoutTest {
             for (seed in longArrayOf(0, 7, -5, Long.MAX_VALUE)) {
                 val built = FormEngine.build(d, seed, FormLimits(sculptureTriangles = 4000))
                 check("$name $seed", built.world, built.details.map { it.mesh } + listOfNotNull(built.sculpture?.mesh))
-                val asked = d.world.place.size + d.world.scatter.sumOf { it.count }
+                // IW-54/IW-61: composed layouts intentionally sample scatter kinds into groups rather than placing every count.
+                val asked = if (built.world.composition == null) {
+                    d.world.place.size + d.world.scatter.sumOf { it.count }
+                } else {
+                    d.world.place.size + d.world.scatter.filter { it.kind == WorldKind.CRANE || it.kind == WorldKind.BUTTERFLY }.sumOf { it.count }
+                }
                 assertEquals("$name $seed", asked, built.world.items.take(built.world.planned).count { it.kind != WorldKind.OLD_TREE } + built.world.dropped)
-                assertTrue("$name $seed dropped ${built.world.dropped} of $asked", built.world.dropped <= asked / 10)
+                if (asked > 0) assertTrue("$name $seed dropped ${built.world.dropped} of $asked", built.world.dropped <= asked / 10)
             }
         }
     }
@@ -115,15 +120,19 @@ class WorldLayoutTest {
 
     @Test
     fun oneOldTreeStandsBesideTheFirstViewOnGrassAndSnowOnly() {
+        // IW-54/IW-61: composed worlds use the composer's near framing instead of the old ring's OLD_TREE.
+        // Verify OLD_TREE remains exact on the uncomposed path (DesignKind.LANDSCAPE) and absent on composed worlds.
         for (ground in Ground.entries) for (seed in 0L..6L) {
-            val d = parsed("""{"world":{"ground":"${ground.name.lowercase()}","scatter":[{"k":"pine","n":12},{"k":"rock","n":12}],"place":[{"k":"pavilion","x":-9,"z":-8}]}}""")
-            val trees = FormEngine.build(d, seed).world.items.filter { it.kind == WorldKind.OLD_TREE }
+            val uncomposed = parsed("""{"kind":"landscape","world":{"ground":"${ground.name.lowercase()}","scatter":[{"k":"pine","n":12},{"k":"rock","n":12}],"place":[{"k":"pavilion","x":-9,"z":-8}]}}""")
+            val trees = FormEngine.build(uncomposed, seed).world.items.filter { it.kind == WorldKind.OLD_TREE }
             assertEquals("$ground $seed", if (ground == Ground.GRASS || ground == Ground.SNOW) 1 else 0, trees.size)
             for (t in trees) {
                 assertTrue("the crown stays outside the ring", hypot(t.x, t.z) - t.reach >= WorldLayout.RING_OUTER)
                 // More than 25 degrees off the first line of sight, so it frames the subject.
                 assertTrue("$t", kotlin.math.abs(kotlin.math.atan2(t.x, 7f - t.z)) > 0.43f)
             }
+            val composed = parsed("""{"world":{"ground":"${ground.name.lowercase()}","scatter":[{"k":"pine","n":12},{"k":"rock","n":12}],"place":[{"k":"pavilion","x":-9,"z":-8}]}}""")
+            assertTrue("$ground $seed composed omits OLD_TREE", FormEngine.build(composed, seed).world.items.none { it.kind == WorldKind.OLD_TREE })
         }
     }
 

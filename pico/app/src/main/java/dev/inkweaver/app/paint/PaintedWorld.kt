@@ -271,7 +271,7 @@ class PaintedWorld private constructor(
                 cancel.check()
                 val near = p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
-                Placer(p, painter, palette, out).add(plan.mesh(p))
+                Placer(p, painter, palette, out, composed = world.composition != null).add(plan.mesh(p))
                 if (before != null) for ((buffer, now) in out.counts()) {
                     val was = before[buffer] ?: 0
                     if (now > was) added += Triple(p.item, buffer, was until now)

@@ -95,13 +95,25 @@ internal class Composer(
     private fun x(bearing: Float, far: Float) = sin(bearing * RAD) * far
     private fun z(bearing: Float, far: Float) = VIEWER_Z - cos(bearing * RAD) * far
 
-    private fun put(kind: WorldKind, x: Float, z: Float, scale: Float, yaw: Float = atan2(-x, -z), dark: Boolean = false) {
-        if (b.items.size >= b.limit) return
-        val y = if (kind == WorldKind.ROCK) -0.1f * scale else 0f
-        val item = WorldItem(kind, x, y, z, yaw, scale, dark = dark)
-        // Nothing into the subject.
-        if (hypot(x, z) - item.core < b.shadow.reach) return
+    private fun put(kind: WorldKind, x: Float, z: Float, scale: Float, yaw: Float = atan2(-x, -z), dark: Boolean = false): Boolean {
+        if (b.items.size >= b.limit) return false
+        var s = scale
+        if (kind == WorldKind.MOUNTAIN) {
+            val maxR = (hypot(x, z) - WorldLayout.RING_OUTER) / kind.reach
+            if (maxR < 0.25f) return false
+            if (s > maxR) s = maxR
+        }
+        val y = if (kind == WorldKind.ROCK) -0.1f * s else 0f
+        val item = WorldItem(kind, x, y, z, yaw, s, dark = dark)
+        val r = hypot(x, z)
+        // Keep the subject and the viewer's walking ring completely clear.
+        if (r - item.core < b.shadow.reach) return false
+        val clearance = if (kind == WorldKind.MOUNTAIN) item.reach else item.core
+        if (!kind.airborne && r + clearance > WorldLayout.RING_INNER && r - clearance < WorldLayout.RING_OUTER) return false
+        // Never drop a composed piece on top of an existing item (especially the design's own placements).
+        if (!b.fits(item)) return false
         b.items.add(item)
+        return true
     }
 
     /**
@@ -158,15 +170,15 @@ internal class Composer(
     private fun near(side: Float) {
         val tall = if (sea) WorldKind.KELP else if (world.ground == Ground.SAND) WorldKind.POPLAR else WorldKind.PINE
         val size = if (sea) 1.2f else 0.8f
-        val beside = atan2(b.shadow.reach, VIEWER_Z) + atan2(tall.core * size, NEAR)
+        val beside = atan2(b.shadow.reach, VIEWER_Z) + atan2(tall.reach * size, NEAR)
         val bearing = maxOf(EDGE, beside / RAD + 3f)
         if (bearing > VIEW) return
         val x = x(side * bearing, NEAR); val z = z(side * bearing, NEAR)
         // All of it or none: a stone alone at the edge frames nothing.
-        if (hypot(x, z) - tall.core * size < b.shadow.reach) return
-        put(tall, x, z, size, range(-0.4f, 0.4f), dark = sea)
+        if (hypot(x, z) - tall.reach * size < b.shadow.reach) return
+        if (!put(tall, x, z, size, range(-0.4f, 0.4f), dark = sea)) return
         put(WorldKind.ROCK, x + side * 0.5f, z + 0.2f, 0.55f, range(0f, TURN), dark = sea)
-        put(if (sea) WorldKind.SEAWEED else WorldKind.SILVER_GRASS, x - side * 0.3f, z + 0.6f, 0.8f, range(0f, TURN), dark = sea)
+        put(if (sea) WorldKind.SEAWEED else WorldKind.SILVER_GRASS, x + side * 0.25f, z + 0.6f, 0.8f, range(0f, TURN), dark = sea)
     }
 
     /** A path for the eye, bending past the subject to the landmark, with a few low stones beside it. */
@@ -213,6 +225,7 @@ internal class Composer(
                     val r = kind.core * (0.9f * i.coerceAtMost(6) + attempt * 0.5f) * range(0.7f, 1.1f)
                     val a = i * 2.4f + attempt
                     val item = WorldItem(kind, cx + cos(a) * r, 0f, cz + sin(a) * r, range(0f, TURN), scale)
+                    if (hypot(item.x, item.z) - item.reach < WorldLayout.RING_OUTER) continue
                     if (b.fits(item)) { b.items.add(item); break }
                 }
             }
@@ -231,12 +244,11 @@ internal class Composer(
     }
 
     private fun animals() {
-        if (sea) {
-            b.school(WorldKind.STRIPED_FISH, 7, 1)
-            b.school(WorldKind.KOI, 4, 3)
-            return
-        }
-        for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(minOf(s.count, 6)) { b.flyer(s.kind) }
+        if (!sea) return
+        b.school(WorldKind.SMALL_FISH, 7, 1)
+        b.school(WorldKind.SMALL_FISH, 7, 2)
+        b.school(WorldKind.STRIPED_FISH, 7, 3)
+        b.school(WorldKind.KOI, 4, 4)
     }
 
     private companion object {
@@ -244,7 +256,7 @@ internal class Composer(
         /** The thing in front: metres from the person, the degrees it likes and the most that are still in view. */
         const val NEAR = 6f
         const val EDGE = 25f
-        const val VIEW = 29f
+        const val VIEW = 38f
         const val STEP = 0.5f
         const val TURN = (2 * PI).toFloat()
         const val RAD = (PI / 180).toFloat()

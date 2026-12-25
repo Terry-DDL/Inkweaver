@@ -52,12 +52,12 @@ private val SAND_LINE = Pigment.Flat(0x8a5f48)
 private val DEEP = floatArrayOf(0.16f, 0.24f, 0.32f)
 
 /** Moves one item to its place, paints it and adds it to the batches of its layer. */
-internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPalette, val out: Batches) {
+internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPalette, val out: Batches, composed: Boolean = false) {
     private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
     // Mist wisps are flat, so they face the middle of the ring.
     private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
     private val sways = WorldKit.sways(p.item.kind)
-    private val sandy = p.item.kind == WorldKind.MOUNTAIN && palette.sand && WorldLayout.composition != null
+    private val sandy = p.item.kind == WorldKind.MOUNTAIN && palette.sand && composed
     private val c = cos(yaw)
     private val s = sin(yaw)
 

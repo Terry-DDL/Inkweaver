@@ -159,12 +159,14 @@ class MeadowTest {
 
     @Test
     fun petalsFallBesideTheRingWhereTheTreeStands() {
+        // IW-54/IW-61: petals fall under OLD_TREE, which only stands in uncomposed worlds; composed worlds use near framing.
         for (ground in Ground.entries) {
-            val p = paint(parsed("""{"world":{"ground":"${ground.name.lowercase()}","scatter":[{"k":"pine","n":3}]}}""")).petals
+            val p = paint(parsed("""{"kind":"landscape","world":{"ground":"${ground.name.lowercase()}","scatter":[{"k":"pine","n":3}]}}""")).petals
             if (ground != Ground.GRASS && ground != Ground.SNOW) { assertNull("$ground", p); continue }
             assertNotNull("$ground", p)
             assertTrue(hypot(p!!.x, p.z) - hypot(p.width, p.depth) / 2 >= WorldLayout.RING_OUTER)
             assertTrue(p.y - p.height / 2 >= -0.01f && p.colors.isNotEmpty())
+            assertNull("$ground composed omits OLD_TREE petals", paint(parsed("""{"world":{"ground":"${ground.name.lowercase()}","scatter":[{"k":"pine","n":3}]}}""")).petals)
         }
     }
 }

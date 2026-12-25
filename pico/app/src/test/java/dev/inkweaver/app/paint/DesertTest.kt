@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.DesignKind
+import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
@@ -23,15 +25,18 @@ class DesertTest {
         val kinds = pieces.flatMap { p -> p.props.map { it.kind } }
         for (k in listOf(WorldKind.POPLAR, WorldKind.BEACON, WorldKind.CAMEL, WorldKind.GROTTO, WorldKind.CART, WorldKind.BANNER)) assertTrue("$k", k in kinds)
         for (k in listOf(WorldKind.STONE_LANTERN, WorldKind.BOAT, WorldKind.POND)) assertFalse("$k", k in kinds)
-        val with = SEEDS.count { seed -> layout(seed).items.any { it.kind == WorldKind.SPRING } }
+        // IW-54/IW-61: composed worlds omit stock Filler set pieces; keep the full spring check on the uncomposed path.
+        val with = SEEDS.count { seed -> layout(seed, composed = false).items.any { it.kind == WorldKind.SPRING } }
         assertTrue("$with of ${SEEDS.count()}", with >= SEEDS.count() - 1)
     }
 
     /** Low dunes behind the ring, tall ones farther away, and none that buries a set piece. */
     @Test
     fun dunesStandBehindTheSetPiecesAllTheWayRound() {
+        // IW-54/IW-61: composed deserts frame open sand with FarDunes and a landmark instead of a 360-degree ring of DUNE items.
+        // Keep the full 360-degree dune ring check on the uncomposed path (DesignKind.LANDSCAPE).
         for (seed in SEEDS) {
-            val dunes = layout(seed).items.filter { it.kind == WorldKind.DUNE && it.scale > 2 }
+            val dunes = layout(seed, composed = false).items.filter { it.kind == WorldKind.DUNE && it.scale > 2 }
             assertTrue("$seed: ${dunes.size}", dunes.size >= 12)
             for (d in dunes) assertTrue("$seed", hypot(d.x, d.z) - d.reach > WorldLayout.RING_OUTER + 5)
             for (quarter in 0..3) assertTrue("$seed $quarter", dunes.any { (it.x > 0) == (quarter % 2 == 0) && (it.z > 0) == (quarter < 2) })
@@ -78,7 +83,10 @@ class DesertTest {
         }
     }
 
-    private fun layout(seed: Long) = FormEngine.build(beastOn(Ground.SAND), seed, PaintLimits.FORM).world
+    private fun layout(seed: Long, composed: Boolean = true) = beastOn(Ground.SAND).let { d ->
+        val target = if (composed) d else FormDesign(d.name, d.story, DesignKind.LANDSCAPE, d.viewDistance, d.skin, d.parts, d.details, d.world, d.nature, d.life, d.declaredLegs, d.others, d.atX, d.atZ)
+        FormEngine.build(target, seed, PaintLimits.FORM).world
+    }
     private fun light(r: Float, g: Float, b: Float) = 0.299f * r + 0.587f * g + 0.114f * b
     private fun light(c: Int) = light((c shr 16 and 255) / 255f, (c shr 8 and 255) / 255f, (c and 255) / 255f).toDouble()
     private fun srgb(v: Float) = if (v <= 0.0031308f) v * 12.92f else 1.055f * v.pow(1 / 2.4f) - 0.055f

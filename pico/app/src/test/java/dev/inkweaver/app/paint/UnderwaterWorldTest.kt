@@ -97,14 +97,18 @@ class UnderwaterWorldTest {
     @Test
     fun theFullestReefKeepsEveryItemAndTheBudget() {
         val all = WorldKind.entries.filter { it.marine || it == WorldKind.ROCK }.joinToString(",") { """{"k":"${it.name.lowercase()}","n":99}""" }
-        val body = """{"kind":"creature","parts":[{"k":"ball","c":[0,2,0],"s":[2,1,1]}],"world":{"setting":"underwater","scatter":[$all]}}"""
-        val form = FormEngine.build(parsed(body), 7, PaintLimits.FORM)
-        val w = PaintedWorld.of(form, parsed(body).skin, 7)
-        check("fullest", w)
-        assertTrue("${form.world.items.size} items, ${form.world.dropped} dropped", form.world.items.size > 220)
-        for (item in form.world.items) if (!WorldKit.moves(item.kind)) assertTrue("${item.kind} is missing", w.batches.any { b ->
-            (b.layer == PaintLayer.NEAR || b.layer == PaintLayer.MIDDLE) && (b.positions.indices step 3).any { hypot(b.positions[it] - item.x, b.positions[it + 2] - item.z) < item.reach }
-        })
+        // IW-54/IW-61: composed reefs intentionally place landmarks and calm groups (~70 items), while uncomposed reefs pack > 220.
+        for ((label, kind, minItems) in listOf(Triple("fullest", "creature", 40), Triple("fullest uncomposed", "landscape", 220))) {
+            val body = """{"kind":"$kind","parts":[{"k":"ball","c":[0,2,0],"s":[2,1,1]}],"world":{"setting":"underwater","scatter":[$all]}}"""
+            val d = parsed(body)
+            val form = FormEngine.build(d, 7, PaintLimits.FORM)
+            val w = PaintedWorld.of(form, d.skin, 7)
+            check(label, w)
+            assertTrue("$label: ${form.world.items.size} items, ${form.world.dropped} dropped", form.world.items.size > minItems)
+            for (item in form.world.items) if (!WorldKit.moves(item.kind)) assertTrue("$label ${item.kind} is missing", w.batches.any { b ->
+                (b.layer == PaintLayer.NEAR || b.layer == PaintLayer.MIDDLE) && (b.positions.indices step 3).any { hypot(b.positions[it] - item.x, b.positions[it + 2] - item.z) < item.reach }
+            })
+        }
     }
 
     @Test

@@ -126,8 +126,15 @@ class SettingsTest {
 
     @Test
     fun aReefHasClumpsAndOpenWaterAllRound() {
+        // IW-54/IW-61: composed reefs replace the 360-degree reef ring with a landmark, slopes/companions, and open water.
+        // Keep the full 360-degree clump check on the uncomposed reef path (DesignKind.LANDSCAPE).
         for (name in SEA) for (seed in 1L..12L) {
-            val items = WorldLayout.of(design(name), seed).let { it.items.take(it.planned) }.filter { hypot(it.x, it.z) > WorldLayout.RING_OUTER }
+            val base = design(name)
+            val uncomposed = FormDesign(
+                base.name, base.story, DesignKind.LANDSCAPE, base.viewDistance, base.skin,
+                base.parts, base.details, base.world, base.nature, base.life, base.declaredLegs, base.others, base.atX, base.atZ,
+            )
+            val items = WorldLayout.of(uncomposed, seed).let { it.items.take(it.planned) }.filter { hypot(it.x, it.z) > WorldLayout.RING_OUTER }
             val plants = items.filter { it.kind.marine && !it.kind.airborne }
             // Fewer than half of the even share in a sector is open water, more than twice as much is a clump.
             val sectors = IntArray(36)
@@ -136,6 +143,8 @@ class SettingsTest {
             assertTrue("$name $seed open ${sectors.toList()}", sectors.count { it < even / 2 } >= 6)
             assertTrue("$name $seed clumps ${sectors.toList()}", sectors.count { it > even * 1.5f } >= 5)
             for (q in 0..3) assertTrue("$name $seed quarter $q ${sectors.toList()}", sectors.slice(q * 9 until q * 9 + 9).sum() >= 3)
+            val composed = WorldLayout.of(base, seed)
+            assertTrue("$name $seed composed has sea items", composed.items.any { it.kind.marine })
         }
     }
 

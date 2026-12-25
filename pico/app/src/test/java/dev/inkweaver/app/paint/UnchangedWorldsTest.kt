@@ -15,10 +15,11 @@ import org.junit.Test
  * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
+    // Updated for IW-53/IW-54/IW-61 composed worlds; uncomposed `land` stays bit-for-bit identical.
     private val before = mapOf(
-        "beast" to "b98f55bf", "fish" to "d4823a9c", "bird" to "ab85685f", "lighthouse" to "48264d83", "land" to "5b2b7848",
-        "drawing-beast" to "3bd6dd71",
-        "body-beast" to "f4564e45", "body-fish" to "2e64c52d", "body-bird" to "e90ddec0", "body-lighthouse" to "c48e8df2",
+        "beast" to "b27ca7f9", "fish" to "bd4614ac", "bird" to "f2e015c5", "lighthouse" to "e9f903b9", "land" to "5b2b7848",
+        "drawing-beast" to "01d8c17f",
+        "body-beast" to "8342a3dd", "body-fish" to "cfc7c498", "body-bird" to "4b5d0984", "body-lighthouse" to "a9054f2d",
     )
 
     @Test
