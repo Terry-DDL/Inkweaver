@@ -110,8 +110,9 @@ internal class ActStage(
     private val work = HashMap<Int, FloatArray>()
     private val dirty = HashSet<Int>()
     private val actors = LinkedHashMap<Any, Actor>()
+    private val retiring = LinkedHashMap<Any, Actor>()
     private val subjectProx = ProximityState()
-    private val candidates = ArrayList<Triple<Float, Any, () -> Actor?>>(32)
+    private val candidates = ArrayList<Triple<Float, Any, () -> Actor?>>(64)
     private var scanTimer = 0f
     private var subjectShown = false
 
@@ -119,7 +120,7 @@ internal class ActStage(
     private val player = plan?.let { p -> ActPlayer(p.rules) { rule -> fireSubject(rule) } }
 
     /** True while the subject or the scenery differs from rest. */
-    val busy: Boolean get() = player?.busy == true || actors.values.any { it.player.busy || it.wake.visible }
+    val busy: Boolean get() = player?.busy == true || actors.values.any { it.player.busy || it.wake.visible } || retiring.values.any { it.player.busy || it.wake.visible }
 
     fun enqueue(queue: ArrayDeque<UploadTask>) {
         val p = plan ?: return
@@ -215,6 +216,14 @@ internal class ActStage(
             }
         }
         for (key in toDrop) actors.remove(key)
+        val retDrop = ArrayList<Any>()
+        for ((key, actor) in retiring) {
+            actor.wake.advance(dt, head = null)
+            actor.player.advance(dt)
+            drawActor(key, actor)
+            if (!actor.player.busy && !actor.wake.visible) retDrop += key
+        }
+        for (key in retDrop) { retiring.remove(key)?.let { rest(key, it) } }
         flush()
     }
 
@@ -239,16 +248,23 @@ internal class ActStage(
             }
         }
         if (candidates.isEmpty()) return
-        candidates.sortBy { it.first }
-        for (i in 0 until minOf(candidates.size, MAX_ACTORS)) {
-            val (_, key, factory) = candidates[i]
-            if (key in actors) continue
-            if (actors.size >= MAX_ACTORS) {
-                // Evict only an actor that has returned to rest or is furthest away and inactive.
-                val drop = actors.entries.firstOrNull { !it.value.player.busy && !it.value.wake.visible }?.key ?: break
-                actors.remove(drop)?.let { rest(drop, it) }
-            }
-            factory()?.let { actors[key] = it }
+        val factoryByKey = HashMap<Any, () -> Actor?>(candidates.size)
+        val candPairs = candidates.map { (d2, key, fac) ->
+            factoryByKey[key] = fac
+            d2 to key
+        }
+        val activeDist = actors.mapValues { (_, a) ->
+            val dx = a.x - hx; val dz = a.z - hz
+            dx * dx + dz * dz
+        }
+        val (evict, add) = Proximity.reconcileNearest(activeDist, candPairs, MAX_ACTORS)
+        for (key in evict) {
+            actors.remove(key)?.let { retiring[key] = it }
+        }
+        for (key in add) {
+            val reused = retiring.remove(key)
+            val actor = reused ?: factoryByKey[key]?.invoke() ?: continue
+            actors[key] = actor
         }
     }
 
@@ -258,7 +274,9 @@ internal class ActStage(
         subjectProx.reset()
         drawSubject(rigChanged)
         for ((key, actor) in actors) rest(key, actor)
+        for ((key, actor) in retiring) rest(key, actor)
         actors.clear()
+        retiring.clear()
         scanTimer = 0f
         flush()
     }

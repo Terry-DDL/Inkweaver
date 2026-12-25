@@ -68,10 +68,10 @@ class ProximityState(
         }
         var bestDist = Float.MAX_VALUE
         var bx = x; var bz = z + 1f
-        fun consider(p: FloatArray) {
-            val dx = p[0] - x
-            val dy = p[1] - y
-            val dz = p[2] - z
+        fun consider(px: Float, py: Float, pz: Float) {
+            val dx = px - x
+            val dy = py - y
+            val dz = pz - z
             val center = hypot(hypot(dx, dz), dy)
             val surf = max(0f, center - radius)
             if (surf < bestDist) {
@@ -79,8 +79,9 @@ class ProximityState(
                 bx = dx; bz = dz
             }
         }
-        if (head != null) consider(head)
-        for (h in hands) consider(h)
+        // The person is an upright body from ground (0) to head height, not just a point at eye level (IW-51).
+        if (head != null) consider(head[0], y.coerceIn(0f, head[1].coerceAtLeast(0f)), head[2])
+        for (h in hands) consider(h[0], h[1], h[2])
 
         val flat = hypot(bx, bz)
         if (flat > 1e-4f) {
@@ -170,6 +171,44 @@ object Proximity {
         val nx = value + nv * dt
         return if (kotlin.math.abs(nx - target) < 1e-4f && kotlin.math.abs(nv) < 1e-3f) target to 0f else nx to nv
     }
+
+    /**
+     * Picks up to [limit] nearest keys from [candidates] (list of `(distSq, key)`), keeping existing [active] keys
+     * unless a candidate is clearly nearer (by at least [EVICT_GAP] m). Returns keys to evict (for smooth release)
+     * and keys to add (IW-51).
+     */
+    fun <K> reconcileNearest(
+        active: Map<K, Float>,
+        candidates: List<Pair<Float, K>>,
+        limit: Int = MAX_ACTIVE,
+    ): Pair<List<K>, List<K>> {
+        val sorted = candidates.sortedBy { it.first }
+        val kept = HashMap<K, Float>(active)
+        val evict = ArrayList<K>()
+        val add = ArrayList<K>()
+        for ((d2, key) in sorted) {
+            if (key in kept) continue
+            if (kept.size < limit) {
+                kept[key] = d2
+                add += key
+            } else {
+                val far = kept.maxByOrNull { it.value } ?: break
+                val farD = kotlin.math.sqrt(far.value.coerceAtLeast(0f))
+                val candD = kotlin.math.sqrt(d2.coerceAtLeast(0f))
+                if (candD + EVICT_GAP < farD) {
+                    kept.remove(far.key)
+                    evict += far.key
+                    kept[key] = d2
+                    add += key
+                } else {
+                    break
+                }
+            }
+        }
+        return evict to add
+    }
+
+    private const val EVICT_GAP = 0.25f
 }
 
 /**

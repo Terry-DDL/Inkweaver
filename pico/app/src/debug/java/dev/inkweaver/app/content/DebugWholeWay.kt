@@ -15,13 +15,20 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 private const val WW_TAG = "InkweaverFreeInk"
 private const val HEAD_TAG = "InkweaverHead"
 
-/** Debug-only command bus and state for whole-way emulator verification (IW-41 R1, IW-47 point 0). */
+/** Debug-only command bus and state for whole-way emulator verification (IW-41 R1, IW-47, IW-51). */
 object DebugWholeWay {
     val commands = MutableSharedFlow<String>(extraBufferCapacity = 8)
     @Volatile var headOverride: FloatArray? = null
     @Volatile var walkX = 0f
     @Volatile var walkY = 1.65f
     @Volatile var walkZ = 7f
+    @Volatile var targetX = 0f
+    @Volatile var targetY = 1.65f
+    @Volatile var targetZ = 7f
+    @Volatile var walkSpeed = 1.2f
+    @Volatile var walkYawDeg = 0f
+    @Volatile var targetYawDeg = 0f
+    @Volatile var gliding = false
 }
 
 @Composable
@@ -62,7 +69,33 @@ internal fun rememberDebugWholeWay(
                     frames.add(fms)
                 }
             }
+            val frameDt = if (prevN != 0L) ((n - prevN) / 1e9f).coerceIn(0f, 0.05f) else 0.016f
             prevN = n
+            if (DebugWholeWay.gliding) {
+                val d = frameDt
+                val dx = DebugWholeWay.targetX - DebugWholeWay.walkX
+                val dy = DebugWholeWay.targetY - DebugWholeWay.walkY
+                val dz = DebugWholeWay.targetZ - DebugWholeWay.walkZ
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                val maxMove = DebugWholeWay.walkSpeed * d
+                val movedPos = dist > 1e-3f
+                if (movedPos) {
+                    val k = if (dist <= maxMove) 1f else maxMove / dist
+                    DebugWholeWay.walkX += dx * k
+                    DebugWholeWay.walkY += dy * k
+                    DebugWholeWay.walkZ += dz * k
+                }
+                val dyaw = DebugWholeWay.targetYawDeg - DebugWholeWay.walkYawDeg
+                val maxTurn = 90f * d
+                val movedYaw = abs(dyaw) > 0.05f
+                if (movedYaw) {
+                    DebugWholeWay.walkYawDeg += dyaw.coerceIn(-maxTurn, maxTurn)
+                }
+                val wx = DebugWholeWay.walkX; val wy = DebugWholeWay.walkY; val wz = DebugWholeWay.walkZ
+                DebugWholeWay.headOverride = floatArrayOf(wx, wy, wz)
+                worldController.setWalkView(-wx, 1.65f - wy, 7f - wz, DebugWholeWay.walkYawDeg)
+                if (!movedPos && !movedYaw) DebugWholeWay.gliding = false
+            }
             peakPlayers = maxOf(peakPlayers, worldSound.activePlayerCount)
             if (!aiReadyLogged && isAiReady()) {
                 aiReadyLogged = true
@@ -195,48 +228,68 @@ internal fun rememberDebugWholeWay(
                 }
                 cmd == "far" -> {
                     DebugWholeWay.headOverride = null
+                    DebugWholeWay.gliding = false
                     DebugWholeWay.walkX = 0f; DebugWholeWay.walkY = 1.65f; DebugWholeWay.walkZ = 7f
-                    worldController.setWalkOffset(0f, 0f, 0f)
+                    DebugWholeWay.targetX = 0f; DebugWholeWay.targetY = 1.65f; DebugWholeWay.targetZ = 7f
+                    DebugWholeWay.walkYawDeg = 0f; DebugWholeWay.targetYawDeg = 0f
+                    worldController.setWalkView(0f, 0f, 0f, 0f)
                     Log.i(WW_TAG, "ww_far")
                 }
-                cmd.startsWith("walk:") -> {
-                    val arg = cmd.substringAfter("walk:")
+                cmd.startsWith("walk:") || cmd.startsWith("run:") -> {
+                    val isRun = cmd.startsWith("run:")
+                    val arg = cmd.substringAfter(":")
+                    val step = if (isRun) 2.5f else 1.0f
+                    val yawRad = DebugWholeWay.targetYawDeg * (Math.PI.toFloat() / 180f)
+                    val fx = -kotlin.math.sin(yawRad); val fz = -kotlin.math.cos(yawRad)
+                    val rx = kotlin.math.cos(yawRad); val rz = -kotlin.math.sin(yawRad)
+                    DebugWholeWay.walkSpeed = if (isRun) 3.0f else 1.2f
                     when {
                         arg == "reset" -> {
+                            DebugWholeWay.gliding = false
                             DebugWholeWay.headOverride = null
                             DebugWholeWay.walkX = 0f; DebugWholeWay.walkY = 1.65f; DebugWholeWay.walkZ = 7f
-                            worldController.setWalkOffset(0f, 0f, 0f)
+                            DebugWholeWay.targetX = 0f; DebugWholeWay.targetY = 1.65f; DebugWholeWay.targetZ = 7f
+                            DebugWholeWay.walkYawDeg = 0f; DebugWholeWay.targetYawDeg = 0f
+                            worldController.setWalkView(0f, 0f, 0f, 0f)
                         }
-                        arg == "f" -> { DebugWholeWay.walkZ -= 1.0f }
-                        arg == "b" -> { DebugWholeWay.walkZ += 1.0f }
-                        arg == "l" -> { DebugWholeWay.walkX -= 1.0f }
-                        arg == "r" -> { DebugWholeWay.walkX += 1.0f }
+                        arg == "w" || arg == "f" -> { DebugWholeWay.targetX += fx * step; DebugWholeWay.targetZ += fz * step }
+                        arg == "s" || arg == "b" -> { DebugWholeWay.targetX -= fx * step; DebugWholeWay.targetZ -= fz * step }
+                        arg == "a" || arg == "l" -> { DebugWholeWay.targetX -= rx * step; DebugWholeWay.targetZ -= rz * step }
+                        arg == "d" || arg == "r" -> { DebugWholeWay.targetX += rx * step; DebugWholeWay.targetZ += rz * step }
                         arg == "round" -> {
-                            val r = kotlin.math.hypot(DebugWholeWay.walkX, DebugWholeWay.walkZ).coerceAtLeast(2.0f)
-                            val a = kotlin.math.atan2(DebugWholeWay.walkX, DebugWholeWay.walkZ) + (Math.PI.toFloat() / 6f)
-                            DebugWholeWay.walkX = r * kotlin.math.sin(a)
-                            DebugWholeWay.walkZ = r * kotlin.math.cos(a)
+                            val r = kotlin.math.hypot(DebugWholeWay.targetX, DebugWholeWay.targetZ).coerceAtLeast(2.2f)
+                            val a = kotlin.math.atan2(DebugWholeWay.targetX, DebugWholeWay.targetZ) + (Math.PI.toFloat() / 6f)
+                            DebugWholeWay.targetX = r * kotlin.math.sin(a)
+                            DebugWholeWay.targetZ = r * kotlin.math.cos(a)
                         }
                         arg.startsWith("goto:") -> {
                             val parts = arg.substringAfter("goto:").split(",")
                             if (parts.size >= 3) {
-                                DebugWholeWay.walkX = parts[0].toFloat()
-                                DebugWholeWay.walkY = parts[1].toFloat()
-                                DebugWholeWay.walkZ = parts[2].toFloat()
+                                DebugWholeWay.targetX = parts[0].toFloat()
+                                DebugWholeWay.targetY = parts[1].toFloat()
+                                DebugWholeWay.targetZ = parts[2].toFloat()
                             }
                         }
                     }
                     if (arg != "reset") {
-                        val wx = DebugWholeWay.walkX; val wy = DebugWholeWay.walkY; val wz = DebugWholeWay.walkZ
-                        DebugWholeWay.headOverride = floatArrayOf(wx, wy, wz)
-                        worldController.setWalkOffset(-wx, 1.65f - wy, 7f - wz)
+                        DebugWholeWay.gliding = true
+                        DebugWholeWay.headOverride = floatArrayOf(DebugWholeWay.walkX, DebugWholeWay.walkY, DebugWholeWay.walkZ)
                     }
-                    Log.i(HEAD_TAG, "walk cmd=$arg at=%.2f,%.2f,%.2f".format(DebugWholeWay.walkX, DebugWholeWay.walkY, DebugWholeWay.walkZ))
+                    Log.i(HEAD_TAG, "walk cmd=$cmd speed=${DebugWholeWay.walkSpeed} target=%.2f,%.2f,%.2f yaw=%.0f".format(DebugWholeWay.targetX, DebugWholeWay.targetY, DebugWholeWay.targetZ, DebugWholeWay.targetYawDeg))
+                }
+                cmd == "look:l" || cmd == "look:r" -> {
+                    DebugWholeWay.targetYawDeg += if (cmd == "look:l") 25f else -25f
+                    DebugWholeWay.gliding = true
+                    DebugWholeWay.headOverride = floatArrayOf(DebugWholeWay.walkX, DebugWholeWay.walkY, DebugWholeWay.walkZ)
+                    Log.i(HEAD_TAG, "look cmd=$cmd yaw=%.0f".format(DebugWholeWay.targetYawDeg))
                 }
                 cmd == "return" -> {
                     DebugWholeWay.headOverride = null
+                    DebugWholeWay.gliding = false
                     DebugWholeWay.walkX = 0f; DebugWholeWay.walkY = 1.65f; DebugWholeWay.walkZ = 7f
-                    worldController.setWalkOffset(0f, 0f, 0f)
+                    DebugWholeWay.targetX = 0f; DebugWholeWay.targetY = 1.65f; DebugWholeWay.targetZ = 7f
+                    DebugWholeWay.walkYawDeg = 0f; DebugWholeWay.targetYawDeg = 0f
+                    worldController.setWalkView(0f, 0f, 0f, 0f)
                     latestOnReturn()
                     Log.i(WW_TAG, "ww_return players=${worldSound.activePlayerCount} open_ctrl=${worldSound.openControllerCount}")
                 }

@@ -269,6 +269,7 @@ class WorldSceneController {
         drops.clear()
         activeSteadyTris = 0; activeDrawCalls = 0
         walkOffset = Vector3.ZERO
+        walkYawDeg = 0f
         redraw()
     }
 
@@ -281,7 +282,12 @@ class WorldSceneController {
         val shouldShow = w > 0.005f
         if (shouldShow != worldVisible) {
             worldVisible = shouldShow
-            PaintedBatchRenderer.setTransform(rootEntity, pos = walkOffset, scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f))
+            PaintedBatchRenderer.setTransform(
+                rootEntity,
+                pos = walkOffset,
+                eulerDeg = EulerAngles(0f, -walkYawDeg, 0f),
+                scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f),
+            )
         }
         if (!shouldShow) {
             standing?.letPetalsFall(false)
@@ -318,15 +324,25 @@ class WorldSceneController {
         return tris to calls
     }
 
-    /** Debug walk offset applied to [rootEntity] so picture and head override move together (IW-47 point 0). */
+    /** Debug walk offset and view yaw applied to [rootEntity] so picture and head override move together (IW-47/IW-51). */
     private var walkOffset = Vector3.ZERO
+    private var walkYawDeg = 0f
 
     /** Sets the world-root translation that mimics the person walking in debug builds (unused in release). */
-    fun setWalkOffset(x: Float, y: Float, z: Float) {
-        walkOffset = Vector3(x, y, z)
+    fun setWalkOffset(x: Float, y: Float, z: Float) = setWalkView(x, y, z, 0f)
+
+    /** Sets the world-root translation and yaw so the viewer stands at `(x, y, z)` looking along `yawDeg` (IW-51). */
+    fun setWalkView(x: Float, y: Float, z: Float, yawDeg: Float) {
+        walkYawDeg = yawDeg
+        val rad = (-yawDeg) * (PI.toFloat() / 180f)
+        val c = cos(rad); val s = sin(rad)
+        val rx = x * c + z * s
+        val rz = -x * s + z * c
+        walkOffset = Vector3(rx, y, rz)
         PaintedBatchRenderer.setTransform(
             rootEntity,
             pos = walkOffset,
+            eulerDeg = EulerAngles(0f, -yawDeg, 0f),
             scale = if (worldVisible) Vector3.ONE else Vector3(0.0001f),
         )
     }

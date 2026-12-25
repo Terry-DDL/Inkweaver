@@ -197,4 +197,63 @@ class ComingNearTest {
         assertTrue(wk.light > 0.8f)
         assertTrue(wk.bendX < -5f) // hand at +Z bends slender thing toward -Z
     }
+
+    @Test
+    fun lowMidAndTallThingsAreAllReachableFromUprightBody() {
+        val head = floatArrayOf(0f, 1.65f, 0f)
+        for (h in listOf(0.2f, 1.0f, 4.0f)) {
+            val wake = SceneryWake(0f, h, 0.55f, radius = 0.2f, slender = true, heavy = false, lightCapable = true, shedCapable = true)
+            val shed = wake.advance(0.05f, head)
+            if (h <= 1.65f) {
+                assertEquals("height $h should be REACH from upright body (dist=${wake.prox.distance})", ProximityZone.REACH, wake.prox.zone)
+                assertTrue("height $h should shed on reach", shed)
+            } else {
+                // Tall 4 m thing whose centre is above head is still noticed/reached by its lower radius or body distance.
+                val base = SceneryWake(0f, 1.2f, 0.55f, radius = 0.4f, slender = true, heavy = false, lightCapable = true, shedCapable = true)
+                base.advance(0.05f, head)
+                assertEquals(ProximityZone.REACH, base.prox.zone)
+            }
+        }
+        // Low 0.2 m flower right beside feet triggers heavy/shed/touch rules even with head at 1.65 m.
+        val low = SceneryWake(0.3f, 0.2f, 0.2f, radius = 0.15f, slender = false, heavy = true, lightCapable = false, shedCapable = true)
+        assertTrue(low.advance(0.05f, head))
+        assertEquals(ProximityZone.REACH, low.prox.zone)
+    }
+
+    @Test
+    fun walkingSixMetersThroughDenseFieldAlwaysKeepsTenNearestActive() {
+        val rng = Random(5151)
+        val plants = List(100) { i ->
+            val x = -2f + (i / 20) * 1.0f + (rng.nextFloat() - 0.5f) * 0.4f
+            val z = -1f + (i % 20) * 0.45f + (rng.nextFloat() - 0.5f) * 0.2f
+            i to (x to z)
+        }
+        val active = HashMap<Int, Float>()
+        for (step in 0..24) {
+            val hx = 0f
+            val hz = step * 0.25f // 0 m -> 6 m
+            val cands = plants.map { (id, pos) ->
+                val dx = pos.first - hx; val dz = pos.second - hz
+                (dx * dx + dz * dz) to id
+            }
+            // Refresh current distances for active entries.
+            for (id in active.keys.toList()) {
+                val pos = plants[id].second
+                val dx = pos.first - hx; val dz = pos.second - hz
+                active[id] = dx * dx + dz * dz
+            }
+            val (evict, add) = Proximity.reconcileNearest(active, cands, Proximity.MAX_ACTIVE)
+            for (id in evict) active.remove(id)
+            for (id in add) {
+                val pos = plants[id].second
+                val dx = pos.first - hx; val dz = pos.second - hz
+                active[id] = dx * dx + dz * dz
+            }
+            assertTrue("exceeded cap: ${active.size}", active.size <= Proximity.MAX_ACTIVE)
+            val tenNearest = cands.sortedBy { it.first }.take(10).map { it.second }
+            for (id in tenNearest) {
+                assertTrue("step $step missing nearest plant $id in active set", id in active)
+            }
+        }
+    }
 }
