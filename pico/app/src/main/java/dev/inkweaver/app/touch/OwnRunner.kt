@@ -340,9 +340,10 @@ class OwnRunner(
         }) * (0.8f + 0.4f * rng.nextFloat()) * if (mood == OwnMood.TIRED) 1.3f else 1f
         if (next == OwnWord.HIDE_BEHIND && thingRadius > 0f) {
             // Round to the far side of the thing, seen from whoever is about.
-            val d = hypot(goalX - thingX, goalZ - thingZ)
-            goalX = thingX - (goalX - thingX) * 0.3f + (goalZ - thingZ) / d.coerceAtLeast(1e-3f) * side * d
-            goalZ = thingZ - (goalZ - thingZ) * 0.3f - (goalX - thingX) / d.coerceAtLeast(1e-3f) * side * d * 0.5f
+            val dx = goalX - thingX
+            val dz = goalZ - thingZ
+            goalX = thingX - dx * 0.3f + dz * side
+            goalZ = thingZ - dz * 0.3f - dx * side * 0.5f
         }
     }
 
