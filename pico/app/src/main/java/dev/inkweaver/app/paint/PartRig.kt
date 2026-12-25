@@ -282,8 +282,8 @@ internal class PartRig private constructor(
                     try { task(from, to) } finally { latch.countDown() }
                 }
             }
-            task(0, minOf(vertexCount, step))
-            latch.await()
+            // Also when this thread's share fails, nobody may go on writing the vertices after this returns.
+            try { task(0, minOf(vertexCount, step)) } finally { latch.await() }
         }
     }
 
