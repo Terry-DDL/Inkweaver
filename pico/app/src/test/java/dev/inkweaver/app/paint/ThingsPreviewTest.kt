@@ -401,18 +401,28 @@ class ThingsPreviewTest {
             batches
         }
 
-        // 4. Rocks and trees near the person: scholar rock, pine, willow, plum
+        // 4. Rocks and trees near the person: scholar rock, pine, willow, plum (4 distinct seeds each, trees <= 5k tris)
+        val nearSeeds = longArrayOf(1301L, 1402L, 1503L, 1604L)
         sheetFor("05_near_scholar_rock", MoodPalette.DAWN, dist = 5.5f, eyeY = 1.6f, lookY = 1.2f) { i ->
-            placeAt(WorldKind.SCHOLAR_ROCK, i % WorldKit.variants(WorldKind.SCHOLAR_ROCK), 1.0f, MoodPalette.DAWN)
+            placeAt(WorldKind.SCHOLAR_ROCK, i % WorldKit.variants(WorldKind.SCHOLAR_ROCK), 1.0f, MoodPalette.DAWN, seed = nearSeeds[i])
         }
         sheetFor("06_near_pine", MoodPalette.DAWN, dist = 11.5f, eyeY = 1.6f, lookY = 2.7f) { i ->
-            placeAt(WorldKind.PINE, i % WorldKit.variants(WorldKind.PINE), 1.0f, MoodPalette.DAWN)
+            val batches = placeAt(WorldKind.PINE, i % WorldKit.variants(WorldKind.PINE), 1.0f, MoodPalette.DAWN, seed = nearSeeds[i])
+            val tris = batches.sumOf { it.triangles }
+            assertTrue("Pine seed ${nearSeeds[i]} tris=$tris > 5000", tris <= 5000)
+            batches
         }
         sheetFor("07_near_willow", MoodPalette.DAWN, dist = 10.5f, eyeY = 1.6f, lookY = 2.2f) { i ->
-            placeAt(WorldKind.WILLOW, i % WorldKit.variants(WorldKind.WILLOW), 1.0f, MoodPalette.DAWN)
+            val batches = placeAt(WorldKind.WILLOW, i % WorldKit.variants(WorldKind.WILLOW), 1.0f, MoodPalette.DAWN, seed = nearSeeds[i])
+            val tris = batches.sumOf { it.triangles }
+            assertTrue("Willow seed ${nearSeeds[i]} tris=$tris > 5000", tris <= 5000)
+            batches
         }
         sheetFor("08_near_plum", MoodPalette.DAWN, dist = 9.0f, eyeY = 1.6f, lookY = 2.0f) { i ->
-            placeAt(WorldKind.PLUM, i % WorldKit.variants(WorldKind.PLUM), 1.0f, MoodPalette.DAWN)
+            val batches = placeAt(WorldKind.PLUM, i % WorldKit.variants(WorldKind.PLUM), 1.0f, MoodPalette.DAWN, seed = nearSeeds[i])
+            val tris = batches.sumOf { it.triangles }
+            assertTrue("Plum seed ${nearSeeds[i]} tris=$tris > 5000", tris <= 5000)
+            batches
         }
     }
 }
