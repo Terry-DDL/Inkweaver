@@ -61,7 +61,9 @@ object LifeParser {
             )
         }
         val trick = parseSteps(o["trick"], canMove)
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty()) {
+        // A thing that cannot move has no bond.
+        val bond = if (canMove) parseBond(o["bond"]) else null
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null) {
             return LifeDefaults.forKind(kind, nature)
         }
         return LifePlan(
@@ -77,7 +79,41 @@ object LifeParser {
             temper = temper,
             can = can,
             trick = trick,
+            bond = bond,
         )
+    }
+
+    const val MAX_ENTRIES = 8
+    private const val MAX_MOVES = 4
+
+    /** `{"space":{..},"when":[{"on":situation,"do":[{"do":word,..}]}]}`; two entries of one situation take turns. */
+    fun parseBond(raw: Any?): Bond? {
+        val o = raw as? Map<*, *> ?: return null
+        val s = o["space"] as? Map<*, *>
+        val base = BondSpace()
+        val space = BondSpace(
+            num(s?.get("keep"), 1.5f, 5f, base.keep), num(s?.get("give"), 0f, 1f, base.give),
+            num(s?.get("follow"), 0f, 1f, base.follow), num(s?.get("side"), 0f, 1f, base.side),
+            num(s?.get("dare"), 1.5f, 3f, base.dare),
+        ).clamped()
+        val answers = LinkedHashMap<Situation, ArrayList<List<BondMove>>>()
+        var entries = 0
+        for (item in (o["when"] as? List<*>).orEmpty()) {
+            if (entries >= MAX_ENTRIES) break
+            val m = item as? Map<*, *> ?: continue
+            val on = Situation.entries.find { it.name.equals((m["on"] as? String)?.trim(), ignoreCase = true) } ?: continue
+            val moves = (m["do"] as? List<*>).orEmpty().mapNotNull { entry ->
+                val e = entry as? Map<*, *> ?: return@mapNotNull null
+                val word = BondWord.entries.find { it.name.equals((e["do"] as? String)?.trim(), ignoreCase = true) } ?: return@mapNotNull null
+                BondMove(word, num(e["strength"], 0f, 1f, 0.7f), num(e["secs"], 0.5f, 8f, 2f))
+            }.take(MAX_MOVES)
+            val lists = answers.getOrPut(on) { ArrayList() }
+            if (moves.isEmpty() || lists.size >= 2) continue
+            lists += moves
+            entries++
+        }
+        answers.values.removeAll { it.isEmpty() }
+        return if (s == null && answers.isEmpty()) null else Bond(space, answers)
     }
 
     /** Parses optional `life.material`, returning null for missing or unknown words. */

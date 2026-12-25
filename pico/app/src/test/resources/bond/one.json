@@ -1,0 +1,5 @@
+{"space":{"keep":1.8,"give":0.1,"follow":0.9,"side":0.2,"dare":1.5},"when":[
+{"on":"comes","do":[{"do":"sniff","secs":1.5}]},
+{"on":"reach","do":[{"do":"nuzzle","secs":3},{"do":"rub","secs":7,"strength":1}]},
+{"on":"stays","do":[{"do":"rub","secs":7,"strength":1},{"do":"sit","secs":3}]},
+{"on":"leaves","do":[{"do":"sniff","secs":1}]}]}
