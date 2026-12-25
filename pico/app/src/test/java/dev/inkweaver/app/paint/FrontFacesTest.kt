@@ -283,4 +283,43 @@ class FrontFacesTest {
         val comps = (0 until vc).map { find(it) }.toSet().size
         assertTrue("bird sculpture stays 1 connected mesh (no detached beak tip), got $comps", comps == 1)
     }
+
+    @Test
+    fun materialCoatsMatchMaterialAndGateScales() {
+        // 1. Teapot / kettle (`SHELL` without `SCALES` pattern) gets GLAZE, never SCALES (IW-86 point 2).
+        val kettle = renderer.loadDesign("src/test/resources/anything/a06.json")
+        assertTrue("kettle uses GLAZE not SCALES, got ${SkinPainter.primaryCoatName(kettle)}", SkinPainter.primaryCoatName(kettle) == "GLAZE")
+        // 2. Scales belong ONLY where the design explicitly asks for `SkinPattern.SCALES`.
+        val fish = renderer.loadDesign("src/test/resources/ai/answer-fish.json")
+        assertTrue("fish with SCALES pattern gets SCALES", SkinPainter.primaryCoatName(fish) == "SCALES")
+        val snake = renderer.loadDesign("src/test/resources/anything/a02.json")
+        assertTrue("snake with SCALES pattern gets SCALES", SkinPainter.primaryCoatName(snake) == "SCALES")
+        // 3. Glazed, metal, glass, stone, and paper each resolve to their own coat and produce distinct surface brushwork.
+        val cases = listOf(
+            "GLAZE" to unseenMaterialDesign("Glazed Vase", SubjectMaterial.SHELL, 0x3b8678, 0xf0e4c8),
+            "METAL" to unseenMaterialDesign("Bronze Bell", SubjectMaterial.METAL, 0xb88b3a, 0xf2df9e),
+            "GLASS" to unseenMaterialDesign("Glass Drop", SubjectMaterial.WATER, 0x6ba6c8, 0xe8f6ff),
+            "STONE" to unseenMaterialDesign("Stone Vessel", SubjectMaterial.STONE, 0x7d847e, 0xd8d2c2),
+            "PAPER" to unseenMaterialDesign("Paper Lantern", SubjectMaterial.PAPER, 0x3a6494, 0xf2e4c4),
+        )
+        fun atlasDetailMetric(d: FormDesign): Double {
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            val world = PaintedWorld.of(built, d.skin, 7L)
+            val pic = world.skinPicture!!
+            var sum = 0.0; var n = 0
+            fun lum(c: Int) = (((c shr 16) and 0xFF) * 0.299 + ((c shr 8) and 0xFF) * 0.587 + (c and 0xFF) * 0.114) / 255.0
+            for (y in 2 until pic.height - 2 step 2) for (x in 2 until pic.width - 2 step 2) {
+                val c = lum(pic.pixels[y * pic.width + x])
+                val dx = kotlin.math.abs(lum(pic.pixels[y * pic.width + x + 1]) - c)
+                val dy = kotlin.math.abs(lum(pic.pixels[(y + 1) * pic.width + x]) - c)
+                if (dx + dy > 0.001 && dx < 0.3 && dy < 0.3) { sum += dx + dy; n++ }
+            }
+            return sum / kotlin.math.max(1, n)
+        }
+        for ((expectedCoat, d) in cases) {
+            assertTrue("${d.name} resolves to $expectedCoat", SkinPainter.primaryCoatName(d) == expectedCoat)
+            val grad = atlasDetailMetric(d)
+            assertTrue("${d.name} ($expectedCoat) has visible tactile coat strokes (grad=$grad)", grad > 0.005)
+        }
+    }
 }
