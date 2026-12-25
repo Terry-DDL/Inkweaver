@@ -742,4 +742,53 @@ class FrontFacesTest {
         }
         assertTrue("River Stag rounded head keeps skull relief", hasRelief(unseenSideEyedDesign()))
     }
+
+    @Test
+    fun fishFrontHasMidlineMouthAndSmoothBellyBackBorder() {
+        val fish = renderer.loadDesign("src/test/resources/ai/answer-fish.json")
+        val built = FormEngine.build(fish, 7L, PaintLimits.FORM)
+        val world = PaintedWorld.of(built, fish.skin, 7L)
+        val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+        val skinTex = renderer.skinTexLinear(world.skinPicture!!)
+        val fa = BodyFront.angle(fish)
+        val sc = renderer.worldScaleOf(fish, batches)
+        val head = renderer.headCenterOf(fish)!!
+        val w = 140
+        // Focus on the fish's front face + snout from straight ahead so both mouth and snout-belly border are in view.
+        val mouthFocus = floatArrayOf(head[0], head[1] - 0.18f, head[2])
+        val img = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 0f, 4f, 1.3f, mouthFocus, w, w)
+        fun lum(x: Int, y: Int): Double {
+            val o = (y * w + x) * 3
+            return ((img[o].toInt() and 0xFF) * 0.299 + (img[o + 1].toInt() and 0xFF) * 0.587 + (img[o + 2].toInt() and 0xFF) * 0.114) / 255.0
+        }
+        // Central lower front snout must show a crisp dark horizontal mouth line noticeably darker than skin above it.
+        var minRowLum = 1.0
+        var minRow = -1
+        for (y in 55 until 125) {
+            var s = 0.0
+            for (x in 58 until 82) s += lum(x, y)
+            val m = s / 24.0
+            if (m < minRowLum) { minRowLum = m; minRow = y }
+        }
+        var aboveLum = 0.0
+        for (y in (minRow - 14).coerceAtLeast(30) until (minRow - 6).coerceAtLeast(31)) {
+            for (x in 58 until 82) aboveLum += lum(x, y)
+        }
+        aboveLum /= (8 * 24).toDouble()
+        assertTrue(
+            "fish front shows clear midline mouth line (minRow=$minRow lum=${"%.3f".format(minRowLum)} vs above=${"%.3f".format(aboveLum)})",
+            aboveLum - minRowLum > 0.06,
+        )
+        // Smooth belly/back colour transition across the snout above the mouth (no sharp jagged sawtooth spikes).
+        val close = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 0f, 4f, 0.7f, head, w, w)
+        var maxJump = 0.0
+        for (y in 40 until 78) for (x in 44 until 96) {
+            val o1 = (y * w + x) * 3; val o2 = (y * w + x + 1) * 3
+            val l1 = ((close[o1].toInt() and 0xFF) * 0.299 + (close[o1 + 1].toInt() and 0xFF) * 0.587 + (close[o1 + 2].toInt() and 0xFF) * 0.114) / 255.0
+            val l2 = ((close[o2].toInt() and 0xFF) * 0.299 + (close[o2 + 1].toInt() and 0xFF) * 0.587 + (close[o2 + 2].toInt() and 0xFF) * 0.114) / 255.0
+            val jump = kotlin.math.abs(l2 - l1)
+            if (jump > maxJump) maxJump = jump
+        }
+        assertTrue("fish snout has no jagged colour cliff (maxJump=${"%.3f".format(maxJump)})", maxJump < 0.08)
+    }
 }

@@ -1,11 +1,13 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormMesh
+import dev.inkweaver.app.form.Line
 import dev.inkweaver.app.form.SculptField
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
@@ -119,6 +121,10 @@ internal object SkinPainter {
         val isDressed: Boolean = false,
         /** 0 for forward-facing eyes (human/cat/octopus), up to 1 for wide side-set eyes (bird/fish/elephant, IW-86). */
         val sideEyedAmt: Float = 0f,
+        /** Painted front midline mouth line for creatures with a mouth cut or snoutless/blunt front and no explicit Line mouth (IW-90). */
+        val hasMouthLine: Boolean = false,
+        val mouthX: Float = 0f, val mouthY: Float = 0f, val mouthZ: Float = 0f,
+        val mouthHalfW: Float = 0.14f,
     ) {
         val height: Float = (maxY - minY).coerceAtLeast(0.1f)
         val diag: Float = sqrt(
@@ -532,6 +538,83 @@ internal object SkinPainter {
                 if (found) pawTips += floatArrayOf(bx, by, bz, s.partRadius.coerceIn(0.05f, 0.28f))
             }
         }
+        // Detect a painted front mouth line anchor when a creature has a horizontal mouth cut (e.g. fish)
+        // or a blunt snoutless face without an explicit Line mouth detail (IW-90).
+        var hasMouthLine = false
+        var mouthX = noseX; var mouthY = noseY; var mouthZ = noseZ
+        var mouthHalfW = 0.14f
+        if (isCreature && eyes.size >= 2) {
+            val hasExplicitMouthLine = design.details.filterIsInstance<Line>().any { ln ->
+                if (ln.mirror || ln.points.size !in 2..7) return@any false
+                val p0 = ln.points.first(); val p1 = ln.points.last()
+                val closed = sqrt((p0.x - p1.x) * (p0.x - p1.x) + (p0.y - p1.y) * (p0.y - p1.y) + (p0.z - p1.z) * (p0.z - p1.z)) < 0.04f
+                if (closed) return@any false
+                val mid = ln.points[ln.points.size / 2]
+                val dy = mid.y - eyeMidY
+                val lat = abs((mid.x - eyeMidX) * eyeRightX + (mid.z - eyeMidZ) * eyeRightZ)
+                dy < -maxEyeR * 0.45f && dy > -faceR * 1.6f && lat < max(eyeSpread * 0.65f, maxEyeR * 2.2f)
+            }
+            if (!hasExplicitMouthLine) {
+                val mouthCut = design.parts.filterIsInstance<Ball>().firstOrNull { b ->
+                    b.cut && !b.mirror && b.radii.y < max(b.radii.x, b.radii.z) * 0.55f &&
+                        b.center.y < eyeMidY &&
+                        abs((b.center.x - eyeMidX) * eyeRightX + (b.center.z - eyeMidZ) * eyeRightZ) < max(eyeSpread * 0.60f, maxEyeR * 2.5f)
+                }
+                if (mouthCut != null) {
+                    // Anchor onto the frontmost midline surface vertex at the mouth cut's height so the painted mouth
+                    // sits right on the visible front lip & groove (IW-90).
+                    var bestScore = -Float.MAX_VALUE
+                    var bx = mouthCut.center.x; var by = mouthCut.center.y; var bz = mouthCut.center.z
+                    val cutLatR = abs(eyeRightX) * mouthCut.radii.x + abs(eyeRightZ) * mouthCut.radii.z
+                    val maxLatM = max(cutLatR * 0.45f, 0.14f)
+                    for (m in meshes) {
+                        val p = m.positions; val n = m.normals
+                        for (i in p.indices step 3) {
+                            val nFwd = n[i] * fx + n[i + 2] * fz
+                            if (nFwd < 0.25f) continue
+                            val px = p[i]; val py = p[i + 1]; val pz = p[i + 2]
+                            val dy = abs(py - mouthCut.center.y)
+                            if (dy > max(mouthCut.radii.y * 2.8f, 0.18f)) continue
+                            val lat = abs((px - eyeMidX) * eyeRightX + (pz - eyeMidZ) * eyeRightZ)
+                            if (lat > maxLatM) continue
+                            val fwd = (px - eyeMidX) * fx + (pz - eyeMidZ) * fz
+                            val score = fwd - dy * 1.4f - lat * 1.2f
+                            if (score > bestScore) { bestScore = score; bx = px; by = py; bz = pz }
+                        }
+                    }
+                    hasMouthLine = true
+                    mouthX = bx; mouthY = by; mouthZ = bz
+                    mouthHalfW = max(cutLatR * 0.92f, maxEyeR * 1.65f).coerceIn(0.09f, eyeSpread * 0.65f)
+                } else if (hasNose && noseProj < max(eyeSpread * 1.05f, faceR * 1.1f)) {
+                    // Snoutless / blunt-muzzle creature without an explicit mouth line or long protruding beak/trunk.
+                    val targetY = eyeMidY - max(eyeSpread * 0.52f, maxEyeR * 2.0f)
+                    var bestScore = Float.MAX_VALUE
+                    var bx = noseX; var by = targetY; var bz = noseZ
+                    var found = false
+                    for (m in meshes) {
+                        val p = m.positions; val n = m.normals
+                        for (i in p.indices step 3) {
+                            val nFwd = n[i] * fx + n[i + 2] * fz
+                            if (nFwd < 0.35f) continue
+                            val px = p[i]; val py = p[i + 1]; val pz = p[i + 2]
+                            val dy = py - targetY
+                            if (abs(dy) > max(eyeSpread * 0.45f, 0.25f)) continue
+                            val lat = abs((px - eyeMidX) * eyeRightX + (pz - eyeMidZ) * eyeRightZ)
+                            if (lat > max(eyeSpread * 0.32f, maxEyeR * 1.1f)) continue
+                            val fwd = (px - eyeMidX) * fx + (pz - eyeMidZ) * fz
+                            if (fwd < -faceR * 0.2f || fwd > faceR * 1.6f) continue
+                            val score = dy * dy * 2.5f + lat * lat * 3f - fwd * 0.35f
+                            if (score < bestScore) { bestScore = score; bx = px; by = py; bz = pz; found = true }
+                        }
+                    }
+                    if (found) {
+                        hasMouthLine = true
+                        mouthX = bx; mouthY = by; mouthZ = bz
+                        mouthHalfW = max(eyeSpread * 0.26f, maxEyeR * 1.25f).coerceIn(0.07f, 0.22f)
+                    }
+                }
+            }
+        }
         val lt = design.effectiveLife().effectiveTemper()
         val subjectMaterial = design.effectiveLife().effectiveMaterial(design)
         val isTranslucent = PaintedWorld.isTranslucentSubject(design)
@@ -544,6 +627,7 @@ internal object SkinPainter {
             temperPlay = lt.play, temperFear = lt.fear, temperAnger = lt.anger,
             subjectMaterial = subjectMaterial, isTranslucent = isTranslucent, isDressed = isDressed,
             sideEyedAmt = sideEyedAmt,
+            hasMouthLine = hasMouthLine, mouthX = mouthX, mouthY = mouthY, mouthZ = mouthZ, mouthHalfW = mouthHalfW,
         )
     }
 
@@ -1209,22 +1293,20 @@ internal object SkinPainter {
                 smoothstep(0.30f, -0.15f, ny) * (1f - faceMask * 0.85f) * 0.65f
             max(under, chest)
         }
-        // Keep dorsal darkening off the central face while letting the upper crown frame the brow cleanly.
-        val dorsalAmt = smoothstep(0.16f, 0.86f, dorsal + (washLow - 0.5f) * 0.22f) * (1f - faceMask * 0.72f)
-        // Uneven paper-wash belly boundary: ragged feathered fingers instead of a flat foggy gradient.
-        val bellyEdge = belly + (washLow - 0.5f) * 0.48f + (washMid - 0.5f) * 0.26f + (washFine - 0.5f) * 0.16f
-        val bellyAmt = smoothstep(0.34f, 0.62f, bellyEdge) * (1f - dorsalAmt * 0.68f) * (1f - faceMask * 0.76f)
+        // Keep dorsal darkening off the central face while blending smoothly into belly colour with zero jagged border (IW-90).
+        val dorsalAmt = smoothstep(0.10f, 0.90f, dorsal + (washLow - 0.5f) * 0.09f) * (1f - faceMask * 0.72f)
+        val bellyEdge = belly + (washLow - 0.5f) * 0.10f
+        val bellyAmt = smoothstep(0.12f, 0.88f, bellyEdge) * (1f - dorsalAmt * 0.68f) * (1f - faceMask * 0.78f)
 
         var r = tint[0]; var g = tint[1]; var b = tint[2]
         // Deepen back gently without turning mid-blues into heavy dark blocks.
         r = mix(r, deepBack[0], dorsalAmt * 0.52f)
         g = mix(g, deepBack[1], dorsalAmt * 0.52f)
         b = mix(b, deepBack[2], dorsalAmt * 0.52f)
-        // Lighten belly toward a bright, hue-faithful warm tint (white bellies stay clean warm white, never grey).
-        val washRim = bellyAmt * (1f - bellyAmt) * 4f * 0.055f
-        r = mix(r, warmBelly[0], bellyAmt * 0.84f) * (1f - washRim)
-        g = mix(g, warmBelly[1], bellyAmt * 0.84f) * (1f - washRim)
-        b = mix(b, warmBelly[2], bellyAmt * 0.84f) * (1f - washRim)
+        // Smooth, hue-faithful warm belly wash with no dark ragged rim (IW-90).
+        r = mix(r, warmBelly[0], bellyAmt * 0.84f)
+        g = mix(g, warmBelly[1], bellyAmt * 0.84f)
+        b = mix(b, warmBelly[2], bellyAmt * 0.84f)
 
         // Subtle pigment mottling so large painted areas read like mineral wash on paper.
         val mottle = 0.965f + 0.075f * (washLow * 0.65f + washMid * 0.35f)
@@ -1385,10 +1467,9 @@ internal object SkinPainter {
                 val bareNoise = smoothstep(0.24f, 0.56f, Noise.cloud(x * 1.45f + 11.2f, y * 1.45f - 5.1f, z * 1.45f + 3.4f))
                 val bareWeight = (1f - dorsalCore * 0.80f).coerceIn(0.15f, 1f)
                 cov *= (1f - bareWeight * 0.62f * (1f - bareNoise))
-                // Crisp dry-brush breakoff: full pigment where the brush hits, skipping dry strokes at the edge.
-                val dryStreak = Noise.value(pu * 4.6f + x * 3.0f, pv * 15.5f + y * 2.4f, z * 3.1f + 4.3f) * 0.64f +
-                    Noise.cloud(x * 3.4f - 1.7f, y * 3.4f + 2.9f, z * 3.4f + 0.8f) * 0.36f
-                mask = smoothstep(0.42f, 0.54f, cov + (dryStreak - 0.50f) * 0.58f)
+                // Soft continuous 3D wash transition without UV-seam jumps or jagged sawtooth borders on forehead/flanks (IW-90).
+                val dryStreak = Noise.cloud(x * 2.4f - 1.7f, y * 2.4f + 2.9f, z * 2.4f + 0.8f)
+                mask = smoothstep(0.28f, 0.72f, cov + (dryStreak - 0.50f) * 0.22f)
             }
 
             // Crisp vivid accent colour (chroma-preserved in folds so red/gold accents never muddy).
@@ -1615,6 +1696,38 @@ internal object SkinPainter {
                         g = mix(g, foldInk[1] * 0.68f, nostril)
                         b = mix(b, foldInk[2] * 0.68f, nostril)
                     }
+                }
+            }
+        }
+
+        // 8b. Crisp painted midline mouth line for creatures with a mouth cut or snoutless/blunt front (IW-90).
+        if (metrics.hasMouthLine && !isDetail && !isEar && frontDot > 0.12f) {
+            val mdx = x - metrics.mouthX; val mdy = y - metrics.mouthY; val mdz = z - metrics.mouthZ
+            val hw = metrics.mouthHalfW.coerceAtLeast(0.06f)
+            val mLat = (mdx * metrics.eyeRightX + mdz * metrics.eyeRightZ) / hw
+            val mFwd = abs(mdx * metrics.frontX + mdz * metrics.frontZ)
+            if (abs(mLat) < 1.15f && mFwd < hw * 2.20f && abs(mdy) < hw * 0.90f) {
+                val u2 = (mLat * mLat).coerceAtMost(1.3f)
+                val curveY = hw * (0.09f * u2 - 0.03f)
+                val relY = mdy - curveY
+                val absY = abs(relY)
+                val lineW = hw * (0.052f + 0.055f * (1f - u2).coerceAtLeast(0f))
+                val endFade = 1f - smoothstep(0.76f, 1.04f, abs(mLat))
+                val fwdFade = smoothstep(0.14f, 0.42f, frontDot) * (1f - smoothstep(hw * 1.35f, hw * 2.15f, mFwd))
+                val stroke = (1f - smoothstep(lineW * 0.48f, lineW * 1.35f, absY)) * endFade * fwdFade
+                val upperHi = if (relY > 0f) (1f - smoothstep(lineW * 0.8f, lineW * 2.8f, relY)) * endFade * fwdFade * 0.12f else 0f
+                val lowerSh = if (relY < 0f) (1f - smoothstep(lineW * 0.8f, lineW * 3.0f, -relY)) * endFade * fwdFade * 0.16f else 0f
+                if (upperHi > 0.005f) {
+                    r = mix(r, 0.96f, upperHi); g = mix(g, 0.94f, upperHi); b = mix(b, 0.90f, upperHi)
+                }
+                if (lowerSh > 0.005f) {
+                    r = mix(r, foldInk[0], lowerSh); g = mix(g, foldInk[1], lowerSh); b = mix(b, foldInk[2], lowerSh)
+                }
+                if (stroke > 0.005f) {
+                    val mAmt = (stroke * 0.86f).coerceIn(0f, 0.88f)
+                    r = mix(r, foldInk[0] * 0.30f, mAmt)
+                    g = mix(g, foldInk[1] * 0.30f, mAmt)
+                    b = mix(b, foldInk[2] * 0.30f, mAmt)
                 }
             }
         }
