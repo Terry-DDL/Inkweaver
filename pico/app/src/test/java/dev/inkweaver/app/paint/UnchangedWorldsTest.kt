@@ -15,11 +15,11 @@ import org.junit.Test
  * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
-    // Updated for IW-64 Step 1 unified directional lighting, rim highlight, sunward air, and long cast shadows.
+    // Updated for IW-64 Step 1d luminous cool blue-green shade, side sun, golden rim, and fixed contact shadows.
     private val before = mapOf(
-        "beast" to "c3200e48", "fish" to "03801f81", "bird" to "a04f8929", "lighthouse" to "4968523f", "land" to "2c231da8",
-        "drawing-beast" to "52e78647",
-        "body-beast" to "bc0148fa", "body-fish" to "46f6ef29", "body-bird" to "c045201e", "body-lighthouse" to "1f36e287",
+        "beast" to "5a8fda4a", "fish" to "7d98da76", "bird" to "6774abda", "lighthouse" to "6b5bf874", "land" to "13e17f65",
+        "drawing-beast" to "3f421b8b",
+        "body-beast" to "ab2bf93c", "body-fish" to "628d0422", "body-bird" to "6454cedd", "body-lighthouse" to "fe17b7c9",
     )
 
     @Test

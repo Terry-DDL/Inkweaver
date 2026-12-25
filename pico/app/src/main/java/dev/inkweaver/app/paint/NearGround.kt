@@ -40,6 +40,7 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
     private var bloom = 0f
     private var opacity = 0f
     private var handover = 0f
+    private var solidGround = false
 
     fun holds(key: NearGroundKey) = pictures.key == key
 
@@ -47,7 +48,14 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
         queue += UploadTask("mesh_near_ground") {
             parts = prepared.mapIndexed { i, data ->
                 val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_near_ground_$i").also { meshes += it }
-                val material = PaintedBatchRenderer.makeMaterial(null, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
+                val isOpaque = i == INNER_OPAQUE
+                val material = PaintedBatchRenderer.makeMaterial(
+                    null, sampler,
+                    if (isOpaque) BlendingMode.OPAQUE else BlendingMode.TRANSPARENT,
+                    MaterialCullingMode.NONE,
+                    depthWrite = isOpaque,
+                    opacity = if (isOpaque) 1f else 0f,
+                )
                 val entity = ModelEntity(mesh, material).apply {
                     setName("NearGround_$i")
                     components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, if (i == INK) EnvironmentOrder.NEAR_INK else EnvironmentOrder.NEAR_COLOR)
@@ -130,10 +138,11 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
     fun dropNext() = pictures.dropNext()
 
     /** [handover] goes from 0 to 1 while all is ink and the next world takes over. */
-    fun apply(bloomProgress: Float, worldOpacity: Float, handover: Float) {
+    fun apply(bloomProgress: Float, worldOpacity: Float, handover: Float, solidGround: Boolean = false) {
         bloom = bloomProgress
         opacity = worldOpacity
         this.handover = handover
+        this.solidGround = solidGround
         if (handover > 0f) pictures.cover()
         show()
     }
@@ -151,17 +160,20 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
         val shown = if (wanted != null && pictures.key == wanted) opacity * reveal.amount else 0f
         val weights = nearGroundWeights(bloom)
         val changing = handover > 0f
+        val useSplitOpaque = solidGround && !changing && parts.size >= 6 && weights[WHOLE] * shown >= 0.995f
         for ((i, p) in parts.withIndex()) {
             // The old ink stays under the next one, or goes when there is none.
             val weight = when {
+                i == INNER_OPAQUE || i == OUTER_FEATHER -> if (useSplitOpaque) 1f else 0f
+                i == WHOLE && useSplitOpaque -> 0f
                 !changing -> weights[i] * shown
                 i == INK -> shown * if (pictures.hasNext) 1f else 1f - handover
-                i == parts.lastIndex && pictures.hasNext -> handover * opacity
+                i == WHOLE && pictures.hasNext -> handover * opacity
                 else -> 0f
             }
             val o = weight.coerceIn(0f, 1f)
             p.entity.components[ModelComponent::class.java]?.isVisible = o > 0.005f
-            p.material.setOpacity(o)
+            if (i != INNER_OPAQUE) p.material.setOpacity(o)
         }
     }
 
@@ -178,14 +190,24 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
 
     companion object {
         private const val INK = 0
+        private const val WHOLE = 3
+        private const val INNER_OPAQUE = 4
+        private const val OUTER_FEATHER = 5
 
-        /** In the order of [nearGroundWeights]: ink, two soft rings that carry the colour outward, the whole disc. */
+        /** In the order of [nearGroundWeights]: ink, two soft rings that carry the colour outward, whole disc, then steady-state opaque core + feathered rim. */
         fun prepareMeshes(land: Land = Land.FLAT): List<PreparedMeshData> {
             val r = GroundPainting.WIDTH / 2
             fun ring(from: Float, to: Float, featherIn: Float, featherOut: Float, wobble: Float) =
                 WorldSkyGround.buildSoftGroundRing(from, to, featherIn, featherOut, wobble, segU = 96, segR = 6, y = HEIGHT, uvRadius = r, land = land)
-            // The picture fades out before its edge, so only the inner ring needs a soft one.
-            return listOf(ring(0f, r, 0f, 0f, 0f), ring(0f, 6.5f, 0f, 3.2f, 0.8f), ring(3.5f, r, 2.8f, 0f, 0f), ring(0f, r, 0f, 0f, 0f))
+            // Inside 10.8 m the near-ground bitmap has alpha 1.0 everywhere, so drawing it opaque lets transparent shadows land on top (IW-64).
+            return listOf(
+                ring(0f, r, 0f, 0f, 0f),
+                ring(0f, 6.5f, 0f, 3.2f, 0.8f),
+                ring(3.5f, r, 2.8f, 0f, 0f),
+                ring(0f, r, 0f, 0f, 0f),
+                ring(0f, 10.8f, 0f, 0f, 0f),
+                ring(10.6f, r, 0f, 0f, 0f),
+            )
         }
 
         /** Above the large ground and its rings, below the ripples and everything that stands on y = 0. */

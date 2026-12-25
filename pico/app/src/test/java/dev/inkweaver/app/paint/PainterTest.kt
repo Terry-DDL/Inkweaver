@@ -30,8 +30,9 @@ class PainterTest {
     fun lightFallsFromTheLeftInColourAndInInk() {
         for (pigment in listOf(Pigment.Light, Pigment.Flat(0x2f7f73), Pigment.Gradient(0xcfa56a, 0x3a8a86, 2f))) {
             val p = painter.paint(sphere.positions, sphere.normals, pigment, home)
-            assertTrue(mean(p.color, true) > mean(p.color, false) * 2)
-            assertTrue(mean(p.ink, true) > mean(p.ink, false) * 1.5f)
+            // IW-64: shade stays luminous cool blue-green (>= 70% pigment brightness), never black silhouette.
+            assertTrue("color lit=${mean(p.color, true)} shade=${mean(p.color, false)}", mean(p.color, true) > mean(p.color, false) * 1.30f)
+            assertTrue("ink lit=${mean(p.ink, true)} shade=${mean(p.ink, false)}", mean(p.ink, true) > mean(p.ink, false) * 1.5f)
         }
     }
 

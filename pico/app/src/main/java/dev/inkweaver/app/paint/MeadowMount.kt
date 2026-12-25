@@ -67,7 +67,7 @@ object MeadowMount {
             moversOut += m to order
             order += step
         }
-        val shadowOrder = if (hasShadows) order else null
+        val shadowOrder = if (hasShadows) EnvironmentOrder.LIGHT_SHAFTS - 2 else null
         return OrderedWorldPlan(opaqueOut, fieldsOut, transparentOut, moversOut, shadowOrder)
     }
 

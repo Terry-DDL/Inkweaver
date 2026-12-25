@@ -106,8 +106,8 @@ internal class SharedEnvironment(
     )
     private val groundDisc = SurfacePictures<GroundTextureKey, TextureResource>(
         showInk = { bind(groundInkMat, it, clampSampler) },
-        showColor = { bind(groundColorMat, it, clampSampler); for (ring in groundRings) bind(ring.mat, it, clampSampler) },
-        showCover = { bind(groundColorMat, it, clampSampler) },
+        showColor = { bind(groundColorMat, it, clampSampler); bind(groundColorOpaqueMat, it, clampSampler); for (ring in groundRings) bind(ring.mat, it, clampSampler) },
+        showCover = { bind(groundColorMat, it, clampSampler); bind(groundColorOpaqueMat, it, clampSampler) },
         close = { it.close() },
     )
     val skyKey: Pair<MoodPalette, SkyLight>? get() = sky.key
@@ -128,8 +128,10 @@ internal class SharedEnvironment(
 
     private var groundInkEnt: Entity? = null
     private var groundColorEnt: Entity? = null
+    private var groundColorOpaqueEnt: Entity? = null
     private var groundInkMat: UnlitMaterial? = null
     private var groundColorMat: UnlitMaterial? = null
+    private var groundColorOpaqueMat: UnlitMaterial? = null
 
     private var rippleInkEnt: Entity? = null
     private var rippleColorEnt: Entity? = null
@@ -205,8 +207,10 @@ internal class SharedEnvironment(
             levelDiscTris = groundDiscTris
             groundInkMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
             groundColorMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
+            groundColorOpaqueMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.OPAQUE, MaterialCullingMode.NONE, true, 1f))
             groundInkEnt = addEnt("GroundInk", mesh, groundInkMat!!, EnvironmentOrder.GROUND_INK).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
             groundColorEnt = addEnt("GroundCol", mesh, groundColorMat!!, EnvironmentOrder.GROUND_COLOR).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
+            groundColorOpaqueEnt = addEnt("GroundColOpaque", mesh, groundColorOpaqueMat!!, EnvironmentOrder.GROUND_COLOR).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
         }
         queue += UploadTask("mesh_ripples") {
             rippleTris = assets.rippleDiscMesh.model.triangleIndices.size / 3
@@ -294,7 +298,8 @@ internal class SharedEnvironment(
     private fun show(next: LandMeshes?) {
         if (next === land) return
         val disc = next?.disc ?: levelDisc ?: return
-        for (e in listOfNotNull(groundInkEnt, groundColorEnt)) e.components[ModelComponent::class.java]?.mesh = disc
+        for (e in listOfNotNull(groundInkEnt, groundColorEnt, groundColorOpaqueEnt)) e.components[ModelComponent::class.java]?.mesh = disc
+        // Keep ground discs writing depth when hills exist so ridges occlude items behind them (IW-53).
         groundInkMat?.setDepthWrite(next != null)
         groundColorMat?.setDepthWrite(next != null)
         groundDiscTris = next?.discTriangles ?: levelDiscTris
@@ -374,12 +379,16 @@ internal class SharedEnvironment(
 
         val gw = GroundBloomWeights.compute(p)
         setOpacity(groundInkEnt, groundInkMat, gw.inkWeight * w)
-        setOpacity(groundColorEnt, groundColorMat, (if (handover > 0f) (if (groundDisc.hasNext) k else 0f) else gw.colorWeight) * w)
+        val discOpacity = (if (handover > 0f) (if (groundDisc.hasNext) k else 0f) else gw.colorWeight) * w
+        val useOpaqueGround = discOpacity >= 0.995f && (ground == Ground.GRASS || ground == Ground.SAND || ground == Ground.SNOW)
+        setOpacity(groundColorEnt, groundColorMat, if (useOpaqueGround) 0f else discOpacity)
+        groundColorOpaqueEnt?.components?.get(ModelComponent::class.java)?.isVisible = useOpaqueGround
         groundRings.forEachIndexed { idx, ring ->
             setOpacity(ring.entity, ring.mat, gw.ringWeights.getOrElse(idx) { 0f } * w)
         }
 
-        nearGround.apply(p, w, k)
+        val solidDry = ground == Ground.GRASS || ground == Ground.SAND || ground == Ground.SNOW
+        nearGround.apply(p, w, k, solidDry)
         val water = (if (ground == Ground.WATER) 1f - k else 0f) + (if (next == Ground.WATER) k else 0f)
         val ripK = smoothstep(0.06f, 0.36f, p)
         setOpacity(rippleInkEnt, rippleInkMat, if (ripK < 0.995f) water * w else 0f)
@@ -393,6 +402,7 @@ internal class SharedEnvironment(
         addIfVisible(celestColorEnt, celestTris)
         addIfVisible(groundInkEnt, groundDiscTris)
         addIfVisible(groundColorEnt, groundDiscTris)
+        addIfVisible(groundColorOpaqueEnt, groundDiscTris)
         for (r in groundRings) addIfVisible(r.entity, r.triangles)
         nearGround.accumulateDrawn(addIfVisible)
         addIfVisible(rippleInkEnt, rippleTris)

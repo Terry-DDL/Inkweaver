@@ -16,13 +16,13 @@ import kotlin.math.sin
  * nothing else depends on them, so they can be left out if the SDK's GroundShadowComponent proves to work.
  */
 internal object ContactShadows {
-    /** Above the painted ground, which lies at -0.02. */
-    private const val LIFT = 0.012f
+    /** Above the painted ground, which lies at -0.02 (and near-ground at -0.015). */
+    private const val LIFT = 0.025f
     private const val FARTHEST = 34f
     private const val SPREAD = 3
-    private const val FAINT = 0.10f
-    private const val CAST_STEPS = 7
-    private const val CAST_STEP_CELLS = 1.6f
+    private const val FAINT = 0.06f
+    private const val CAST_STEPS = 8
+    private const val CAST_STEP_CELLS = 1.7f
 
     /** The world's contact shadows, split so a living subject's own shadow can follow it (IW-30C). */
     class Result(val items: PaintedBatch?, val subject: PaintedBatch?)
@@ -52,11 +52,11 @@ internal object ContactShadows {
 
     /** The batch and its one deep, cool colour. Only alpha varies. */
     private class Stains(ground: Ground, palette: MoodPalette, private val land: Land) {
-        val buffer = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, transparent = true)
+        val buffer = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, transparent = true, twoSided = true)
         private val dark = when (ground) {
-            Ground.SNOW -> 0x456b9c
-            Ground.SAND -> 0x564d59
-            else -> 0x0e3440
+            Ground.SNOW -> 0x5478a3
+            Ground.SAND -> 0x5b6078
+            else -> 0x2f5a6c
         }.let { c -> Painter.rgb(c).let { base -> Painter.rgb(palette.tone).let { tone -> FloatArray(3) { Painter.linear(base[it] * tone[it]) } } } }
 
         /** [at] holds x and z per vertex. */
@@ -91,12 +91,12 @@ internal object ContactShadows {
             for (step in 1..CAST_STEPS) {
                 val offC = (sx * step * CAST_STEP_CELLS).toInt()
                 val offR = (sz * step * CAST_STEP_CELLS).toInt()
-                val fall = 0.56f * exp(-step * 0.34f) * c.closeness
-                for (i in -1..1) for (j in -1..1) {
+                val fall = 0.85f * exp(-step * 0.24f) * c.closeness
+                for (i in -2..2) for (j in -2..2) {
                     val col = c.column + offC + i - left
                     val row = c.row + offR + j - near
                     if (col in 0 until wide && row in 0 until deep) {
-                        soft[row * wide + col] += exp(-(i * i + j * j) / 3.2f) * fall
+                        soft[row * wide + col] += exp(-(i * i + j * j) / 4.2f) * fall
                     }
                 }
             }
@@ -107,7 +107,7 @@ internal object ContactShadows {
             if (slot[v] < 0) {
                 slot[v] = alpha.size
                 at.add((v % wide + left + 0.5f) * Footprint.SIZE); at.add((v / wide + near + 0.5f) * Footprint.SIZE)
-                alpha.add(0.64f * (1 - exp(-max(soft[v] - FAINT, 0f) * 0.44f)))
+                alpha.add(0.68f * (1 - exp(-max(soft[v] - FAINT, 0f) * 0.95f)))
             }
             return slot[v]
         }
@@ -120,8 +120,8 @@ internal object ContactShadows {
     }
 
     private const val SIDES = 12
-    private val RINGS = floatArrayOf(0.38f, 0.7f, 1f)
-    private val FADE = floatArrayOf(0.46f, 0.17f, 0f)
+    private val RINGS = floatArrayOf(0.38f, 0.72f, 1f)
+    private val FADE = floatArrayOf(0.50f, 0.22f, 0f)
 
     /** How far the stain of a kind reaches at scale 1, or 0 for things that cast none. */
     private fun radius(kind: WorldKind) = when (kind) {
@@ -155,7 +155,7 @@ internal object ContactShadows {
         val cx = bx + sx * r * (tall - 1f) * 0.45f
         val cz = bz + sz * r * (tall - 1f) * 0.45f
         val at = FloatArray((1 + SIDES * RINGS.size) * 2)
-        val alpha = FloatArray(at.size / 2) { if (it == 0) 0.58f else FADE[(it - 1) / SIDES] }
+        val alpha = FloatArray(at.size / 2) { if (it == 0) 0.62f else FADE[(it - 1) / SIDES] }
         val indices = ArrayList<Int>()
         at[0] = cx; at[1] = cz
         for (ring in RINGS.indices) for (s in 0 until SIDES) {
@@ -167,8 +167,8 @@ internal object ContactShadows {
             at[v * 2] = cx + sx * along + acrossX * wide
             at[v * 2 + 1] = cz + sz * along + acrossZ * wide
             val t = (s + 1) % SIDES
-            if (ring == 0) indices.addAll(listOf(0, 1 + s, 1 + t))
-            else (v - s).let { o -> val i = o - SIDES; indices.addAll(listOf(i + s, o + s, o + t, i + s, o + t, i + t)) }
+            if (ring == 0) indices.addAll(listOf(0, 1 + t, 1 + s))
+            else (v - s).let { o -> val i = o - SIDES; indices.addAll(listOf(i + s, o + t, o + s, i + s, i + t, o + t)) }
         }
         out.add(at, alpha, indices.toIntArray())
     }
