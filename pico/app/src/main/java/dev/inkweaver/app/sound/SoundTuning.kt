@@ -12,7 +12,7 @@ object SoundTuning {
     const val AMBIENT_FADE_IN_MS = 5500L
 
     /** Fade-out time of the ambient loop on Return (`RETURN_SECONDS = 1.6s`). */
-    const val AMBIENT_FADE_OUT_MS = 1400L
+    const val AMBIENT_FADE_OUT_MS = 1900L
 
     /** Cross-fade duration when the AI's world replaces the first world with a different loop. */
     const val CROSSFADE_MS = 1600L
@@ -36,7 +36,7 @@ object SoundTuning {
     const val POINT_FADE_IN_MS = 4000L
 
     /** Fade-out time of point sounds on Return. */
-    const val POINT_FADE_OUT_MS = 1200L
+    const val POINT_FADE_OUT_MS = 1400L
 
     /** Reverb contribution for `ObjectAudioComponent` point sources (0..1). */
     const val POINT_REVERB_VOLUME = 0.35f
@@ -77,6 +77,7 @@ object SoundTuning {
         SoundEvent.BRUSH to 0.35f,
         SoundEvent.ENTER to 0.55f,
         SoundEvent.BLOOM to 0.50f,
+        SoundEvent.SUN to 0.38f,
         SoundEvent.RETURN to 0.45f,
         SoundEvent.BUBBLE to 0.35f,
         SoundEvent.CHIME to 0.40f,

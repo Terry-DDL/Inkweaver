@@ -215,6 +215,8 @@ class WorldSound internal constructor(
         // The bed and the things come first; the middle layer a little after, as the colours reach the near ground.
         startMissingWorldLoops(plan, middleAfterSec = SoundTuning.MIDDLE_DELAY_SEC)
         rareDueSec = SoundTuning.RARE_FIRST_SEC + random.nextFloat() * SoundTuning.RARE_SPREAD_SEC
+        // One string at the first colour, then the wave.
+        play(SoundEvent.GUQIN_PLUCK)
         play(SoundEvent.BLOOM)
     }
 

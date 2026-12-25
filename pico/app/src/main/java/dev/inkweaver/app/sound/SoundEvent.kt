@@ -12,10 +12,13 @@ enum class SoundEvent(vararg val files: String) {
     /** Entering a drawing: ink spreading, a low swell. */
     ENTER("audio/enter_1.wav", "audio/enter_2.wav", "audio/enter_3.wav"),
 
-    /** The world blooms: a rising guqin phrase that ends when the colours stand. */
+    /** The world blooms: the wet edge as a wave going outward, a guqin phrase rising inside it. */
     BLOOM("audio/bloom.wav"),
 
-    /** Leaving a world. */
+    /** The sun, last of all: one low warm tone. */
+    SUN("audio/sun_1.wav"),
+
+    /** Leaving a world: the change mirrored and shorter. */
     RETURN("audio/return_1.wav", "audio/return_2.wav", "audio/return_3.wav"),
 
     /** A soft bubble. */

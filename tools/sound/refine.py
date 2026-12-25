@@ -11,7 +11,8 @@ Running it again on the same source gives the same files. Never point it at its 
 import os
 import sys
 
-from dsp import best_seam, denoise, fade, high, level, low, read_wav, resample, write_wav
+from dsp import best_seam, denoise, fade, high, level, low, read_wav, resample, rng_for, write_wav
+from synth import sun, wet_edge
 
 LOOP_DB = -24.0
 EVENT_DB = -20.0
@@ -83,6 +84,37 @@ def far_birds(src, dst):
         write_wav(os.path.join(dst, f'far_bird_{i + 1}.wav'), out, 24000)
 
 
+def change(src, dst):
+    """The change to colour and the way back, its shorter mirror.
+
+    Outward: the wet edge as a wave of sound with a rising guqin phrase coming up inside it. Back: the warm tone goes
+    first, the wave runs inward, and one string is left.
+    """
+    rate = 24000
+    phrase = clean(src, 'bloom', 60, 7000, 1.5)
+    wave = level(wet_edge(rng_for('bloom'), 7.4), EVENT_DB - 1, rate, window=0.4)
+    out = list(wave)
+    for i, s in enumerate(fade(phrase, 0.3, 1.5, rate)):
+        at = int(1.1 * rate) + i
+        if at < len(out):
+            out[at] += 0.6 * s
+    write_wav(os.path.join(dst, 'bloom.wav'), level(fade(out, 0.05, 1.2, rate), EVENT_DB, rate, window=0.4), rate)
+
+    pluck = clean(src, 'guqin_pluck', 60, 6000, 1.5)
+    warm = level(sun(rng_for('sun_back'), 0), EVENT_DB - 6, rate, window=0.3)
+    for v, step in enumerate((3 / 4, 2 / 3, 9 / 16)):
+        inward = list(reversed(wet_edge(rng_for(f'return_{v + 1}'), 2.8)))
+        out = level(inward, EVENT_DB - 2, rate, window=0.4) + [0.0] * int(1.0 * rate)
+        for i, s in enumerate(warm[int(1.3 * rate):int(2.9 * rate)]):
+            out[i] += s * (1 - i / (1.6 * rate))
+        note = level(resample(pluck, rate, int(round(rate / step))), EVENT_DB - 3, rate, window=0.3)
+        start = int(1.9 * rate)
+        for i, s in enumerate(note[:len(out) - start]):
+            out[start + i] += s
+        out = level(fade(out, 0.15, 0.6, rate), EVENT_DB - 1, rate, window=0.4)
+        write_wav(os.path.join(dst, f'return_{v + 1}.wav'), out, rate)
+
+
 def loop(src, dst, name):
     out_rate, hp, lp = LOOPS[name]
     rate, buf = read_wav(os.path.join(src, name + '.wav'))
@@ -114,3 +146,4 @@ if __name__ == '__main__':
         cut(source, target, n)
     guqin(source, target)
     far_birds(source, target)
+    change(source, target)

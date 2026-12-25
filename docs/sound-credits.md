@@ -41,7 +41,7 @@ test above still passes.
 | `audio/guqin_2.wav` | Short guqin phrase with pauses, from "Meihua san nong" | RafaelCaro | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, rearranged, re-pitched, denoised, level changed |
 | `audio/guqin_3.wav` | Short guqin phrase with pauses, from "Meihua san nong" | RafaelCaro | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, rearranged, re-pitched, denoised, level changed |
 | `audio/guqin_4.wav` | Short guqin phrase with pauses, from "Meihua san nong" | RafaelCaro | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, rearranged, re-pitched, denoised, level changed |
-| `audio/bloom.wav` | Rising guqin phrase for the bloom | RafaelCaro | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, rising envelope, level changed |
+| `audio/bloom.wav` | The change to colour: a synthesised wet-edge wave with a rising guqin phrase | RafaelCaro (phrase), Inkweaver (wave) | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, denoised, mixed with our wave (refine.py) |
 | `audio/guqin_pluck_1.wav` | Single guqin pluck, one of three strings | RafaelCaro | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, re-pitched, denoised, level changed |
 | `audio/guqin_pluck_2.wav` | Single guqin pluck, one of three strings | RafaelCaro | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, re-pitched, denoised, level changed |
 | `audio/guqin_pluck_3.wav` | Single guqin pluck, one of three strings | RafaelCaro | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, re-pitched, denoised, level changed |
@@ -51,9 +51,9 @@ test above still passes.
 | `audio/enter_1.wav` | Enter: ink spreading over two low strings | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/enter_2.wav` | Enter: ink spreading over two low strings | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/enter_3.wav` | Enter: ink spreading over two low strings | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/return_1.wav` | Return: the same breath drawn back | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/return_2.wav` | Return: the same breath drawn back | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
-| `audio/return_3.wav` | Return: the same breath drawn back | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/return_1.wav` | The way back: the wave inward and one guqin string | RafaelCaro (string), Inkweaver (wave) | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, re-pitched, mixed with our wave (refine.py) |
+| `audio/return_2.wav` | The way back: the wave inward and one guqin string | RafaelCaro (string), Inkweaver (wave) | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, re-pitched, mixed with our wave (refine.py) |
+| `audio/return_3.wav` | The way back: the wave inward and one guqin string | RafaelCaro (string), Inkweaver (wave) | [freesound.org/s/176265](https://freesound.org/s/176265/) | CC BY 4.0 | 2026-12-22 | cut, re-pitched, mixed with our wave (refine.py) |
 | `audio/bubble_1.wav` | Small soft bubbles | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/bubble_2.wav` | Small soft bubbles | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/bubble_3.wav` | Small soft bubbles | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
@@ -70,6 +70,7 @@ test above still passes.
 | `audio/voice_horse.wav` | Horse neighing #5 | Joseph SARDIN | [bigsoundbank.com/s1542](https://bigsoundbank.com/horse-neighing-5-s1542.html) | CC0 1.0 | 2026-12-23 (uploaded 2019-08-10) | cut, mono 48 kHz, faded, level changed, rumble and hiss removed, ends softened (refine.py) |
 | `audio/voice_cow.wav` | Moo 3 - Moo Moo the Cow | manofham | [freesound.org/s/700380](https://freesound.org/people/manofham/sounds/700380/) | CC0 1.0 | 2026-12-23 (uploaded 2023-08-25) | cut, mono 48 kHz, faded, level changed, rumble and hiss removed, ends softened (refine.py) |
 | `audio/chimes.wav` | Far lantern bells, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/sun_1.wav` | The sun: one low warm tone | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/sea.wav` | Open water, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/waves.wav` | Far waves, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/storm.wav` | Heavy wind, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |

@@ -47,7 +47,7 @@ class WorldSoundTest {
         sound.onBloom()
         assertEquals(AmbientLoop.MEADOW, sound.activeAmbientLoop)
         assertEquals(setOf(PointFile.WATER), sound.activePointFiles)
-        assertEquals(listOf("ev_enter", "ev_bloom"), fake.eventsPlayed)
+        assertEquals(listOf("ev_enter", "ev_guqin_pluck", "ev_bloom"), fake.eventsPlayed)
 
         val amb = fake.controllerFor("amb_meadow")
         assertTrue(amb.isLooping)
@@ -62,7 +62,7 @@ class WorldSoundTest {
 
         // Return fades world loops out and plays RETURN.
         sound.onReturn()
-        assertEquals(listOf("ev_enter", "ev_bloom", "ev_return"), fake.eventsPlayed)
+        assertEquals(listOf("ev_enter", "ev_guqin_pluck", "ev_bloom", "ev_return"), fake.eventsPlayed)
         assertEquals(0f, amb.fades.last().first, 1e-6f)
         assertEquals(0f, pt.fades.last().first, 1e-6f)
 
@@ -92,6 +92,8 @@ class WorldSoundTest {
         sound.setPlan(plan)
         sound.onBloom()
         assertEquals(null, sound.activeMiddleLoop)
+        // The fake never finishes a sound by itself: end the one-shots of the change.
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
         var most = 0
         var single = 0
         repeat(1200) {

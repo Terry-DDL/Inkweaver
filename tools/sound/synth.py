@@ -61,10 +61,29 @@ def enter(rng, v):
     return fade(out, 0.25, 0.7)
 
 
-def leave(rng, v):
-    """Leaving: the same breath drawn back in."""
-    s = list(reversed(enter(rng, v)))[int(0.2 * RATE):]
-    return fade(s, 0.4, 0.3)
+def sun(rng, v):
+    """The sun comes last: one low warm tone that swells and stays a moment."""
+    out = silence(4.0)
+    for f, gain in ((146.8, 0.6), (220.0, 0.35), (293.7, 0.22), (440.0, 0.06)):
+        for detune in (0.998, 1.002):
+            for i in range(len(out)):
+                out[i] += gain * math.sin(TAU * f * detune * i / RATE)
+    n = len(out)
+    out = [s * min(1.0, i / (1.3 * RATE)) ** 2 * math.exp(-0.9 * max(0.0, i / RATE - 1.5)) for i, s in enumerate(out[:n])]
+    return fade(out, 0.3, 1.2)
+
+
+def wet_edge(rng, seconds):
+    """The wet edge running outward over paper: it swells, opens, then thins away into the distance."""
+    n = int(seconds * RATE)
+
+    def cutoff(t):
+        return 220 + 2600 * math.sin(math.pi * min(1.0, t * 1.15)) ** 2 * (1 - 0.6 * t)
+
+    air = high(sweep_low(noise(n, rng), cutoff), 110)
+    out = [s * math.sin(math.pi * min(1.0, (i / n) ** 0.7)) ** 1.5 for i, s in enumerate(air)]
+    specks(out, rng, 30, 0.014, 900, 3200, 0.03)
+    return fade(out, 0.5, seconds * 0.3)
 
 
 def bubble(rng, v):
@@ -376,7 +395,7 @@ PLACED = {
 # name -> (maker, how many variants, loudness)
 SHORT = {
     'enter': (enter, 3, EVENT_DB - 2),
-    'return': (leave, 3, EVENT_DB - 2),
+    'sun': (sun, 1, EVENT_DB - 1),
     'bubble': (bubble, 4, EVENT_DB),
     'chime': (chime, 3, EVENT_DB),
     'creature': (creature, 3, EVENT_DB),
