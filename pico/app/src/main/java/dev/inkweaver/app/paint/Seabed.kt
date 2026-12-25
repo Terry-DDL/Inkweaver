@@ -35,6 +35,14 @@ internal class Seabed(private val sow: Sowing) {
             if (hypot(g.x, g.z) < MIDDLE) drift(g.x, g.z, wide * 1.1f, 3) { x, z -> put(if (n % 2 == 0) rose else gold, x, z, dice.range(0.8f, 1.5f)) }
             drift(g.x, g.z, wide * 1.2f, 2) { x, z -> put(pebbles, x, z, dice.range(0.9f, 1.7f)) }
         }
+        // IW-64 PM #2: a rich near coral garden on the lower-left foreground (strictly inside RING_INNER), right stays open sand.
+        for ((idx, spot) in listOf(-2.25f to 3.95f, -1.85f to 3.1f, -2.55f to 3.25f).withIndex()) {
+            val (fx, fz) = spot
+            drift(fx, fz, 0.8f, 8) { x, z -> if (hypot(x, z) < 5.15f) put(if (idx % 2 == 0) rose else gold, x, z, dice.range(0.95f, 1.6f)) }
+            drift(fx, fz, 0.75f, 10) { x, z -> if (hypot(x, z) < 5.15f) put(anemones, x, z, dice.range(0.95f, 1.45f)) }
+            drift(fx, fz, 0.9f, 12) { x, z -> if (hypot(x, z) < 5.15f) weed(if (idx == 1) azure else red.near, x, z, 0.85f, 1.4f) }
+            drift(fx, fz, 0.85f, 6) { x, z -> if (hypot(x, z) < 5.15f) put(if (idx == 0) shells else pebbles, x, z, dice.range(1.0f, 1.7f)) }
+        }
         // Drifts of their own, each ruled by one kind.
         for (n in 0 until 30) {
             val a = shift + n * 2.4f; val r = RINGS[n % RINGS.size] + dice.range(-0.5f, 0.8f); val x = cos(a) * r; val z = sin(a) * r; val wide = 0.55f + r * 0.05f

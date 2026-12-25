@@ -55,6 +55,14 @@ internal class DesertSand(private val light: GroundLight, private val sow: Sowin
             drift(i.x, i.z, wide * 1.2f, 2) { x, z -> put(thorn, x, z, dice.range(0.8f, 1.3f)) }
             drift(i.x, i.z, wide * 1.2f, 2) { x, z -> put(dry, x, z, dice.range(0.7f, 1.2f)) }
         }
+        // IW-64 PM #2: one sweeping desert drift near the lower-left foreground leading toward the subject; right stays calm sand.
+        for ((idx, spot) in listOf(-2.25f to 3.95f, -1.8f to 3.1f, -1.5f to 2.4f).withIndex()) {
+            val (fx, fz) = spot
+            drift(fx, fz, 0.85f, 9) { x, z -> if (hypot(x, z) < 5.15f) put(gravel, x, z, dice.range(0.75f, 1.45f)) }
+            drift(fx, fz, 0.9f, 16) { x, z -> if (hypot(x, z) < 5.15f) put(straw, x, z, dice.range(0.85f, 1.45f)) }
+            drift(fx, fz, 0.8f, 6) { x, z -> if (hypot(x, z) < 5.15f) put(if (idx == 0) thorn else dry, x, z, dice.range(0.85f, 1.35f)) }
+            drift(fx, fz, 0.75f, 8) { x, z -> if (hypot(x, z) < 5.15f) put(if (idx == 1) gold else vine, x, z, dice.range(0.9f, 1.35f)) }
+        }
         // A few groups on their own inside the ring and on it.
         for (n in 0 until ISLANDS) {
             val a = shift + n * 2.4f; val r = 3.2f + (n * 5 % ISLANDS) * 0.55f; val x = cos(a) * r; val z = sin(a) * r

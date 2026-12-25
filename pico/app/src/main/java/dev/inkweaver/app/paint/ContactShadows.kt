@@ -1,52 +1,59 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.FormMesh
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Soft stains just above the ground under the sculpture, trees, rocks and houses. They are one batch of their own and
- * nothing else depends on them, so they can be left out if the SDK's GroundShadowComponent proves to work.
+ * Soft stains just above the ground under trees, rocks and houses, and a crisp softly-feathered projected
+ * silhouette shadow of the subject (legs, torso, head, tail, antlers) cast away from [Painter.LIGHT] (IW-64 PM #3).
  */
 internal object ContactShadows {
     /** Above the painted ground, which lies at -0.02 (and near-ground at -0.015). */
     private const val LIFT = 0.025f
     private const val FARTHEST = 34f
     private const val SPREAD = 3
-    private const val FAINT = 0.06f
+    private const val FAINT = 0.04f
     private const val CAST_STEPS = 8
     private const val CAST_STEP_CELLS = 1.7f
+    private const val PROJ_CELL = 0.07f
+    private const val MAX_GRID = 128
 
     /** The world's contact shadows, split so a living subject's own shadow can follow it (IW-30C). */
     class Result(val items: PaintedBatch?, val subject: PaintedBatch?)
 
     /**
-     * The item shadows and, separately, the subject's own foot shadow. The subject shadow is built around the sculpture's
-     * origin, so a root transformed by the creature's offset and turn carries it along; at rest it sits where it did. When
-     * [splitSubject] is false both go into one batch as before, so nothing changes for a still subject.
+     * The item shadows and, separately, the subject's own shadow. When [meshes] is supplied, the subject shadow
+     * is rasterized from the sculpture's actual projected outline along [Painter.LIGHT] (zero overlap darkening)
+     * with a soft painterly ink-wash edge.
      */
     fun of(
         foot: Footprint, items: List<WorldItem>, ground: Ground, palette: MoodPalette, splitSubject: Boolean = false,
         /** Further subjects that never leave their place (IW-43). */
         still: Footprint? = null,
         land: Land = Land.FLAT,
+        meshes: List<FormMesh> = emptyList(),
     ): Result {
         val itemStains = Stains(ground, palette, land)
         for (i in items) if (hypot(i.x, i.z) < FARTHEST) spot(itemStains, i)
         still?.let { body(itemStains, it) }
         if (!splitSubject) {
-            body(itemStains, foot)
+            if (meshes.isNotEmpty()) projectedBody(itemStains, foot, meshes) else body(itemStains, foot)
             return Result(itemStains.buffer.build(), null)
         }
         val bodyStains = Stains(ground, palette, land)
-        body(bodyStains, foot)
+        if (meshes.isNotEmpty()) projectedBody(bodyStains, foot, meshes) else body(bodyStains, foot)
         return Result(itemStains.buffer.build(), bodyStains.buffer.build())
     }
 
@@ -65,6 +72,125 @@ internal object ContactShadows {
             val ink = FloatArray(alpha.size * 4) { if (it % 4 == 3) alpha[it / 4] * 0.6f else Painter.linear(Painter.INK[it % 4]) }
             buffer.addPlain(FloatArray(alpha.size * 3) { if (it % 3 == 1) LIFT + land.height(at[it / 3 * 2], at[it / 3 * 2 + 1]) else at[it / 3 * 2 + it % 3 / 2] }, at, indices, Paint(color, ink))
         }
+    }
+
+    /** Projects every triangle of [meshes] along [Painter.LIGHT] onto a binary silhouette grid, blurs softly, and adds foot AO. */
+    private fun projectedBody(out: Stains, foot: Footprint, meshes: List<FormMesh>) {
+        // Use a graceful mid-morning projection slope so cast limbs stay readable on screen instead of stretching too far.
+        val l = Painter.LIGHT
+        val sy = max(l[1], 0.56f)
+        val kx = -l[0] / sy
+        val kz = -l[2] / sy
+
+        var minX = Float.POSITIVE_INFINITY; var maxX = Float.NEGATIVE_INFINITY
+        var minZ = Float.POSITIVE_INFINITY; var maxZ = Float.NEGATIVE_INFINITY
+        for (m in meshes) {
+            val p = m.positions
+            for (i in p.indices step 3) {
+                val y = max(p[i + 1], 0f)
+                val px = p[i] + kx * y
+                val pz = p[i + 2] + kz * y
+                if (px < minX) minX = px; if (px > maxX) maxX = px
+                if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz
+            }
+        }
+        if (!minX.isFinite() || maxX <= minX || maxZ <= minZ) { body(out, foot); return }
+        val pad = 0.28f
+        minX -= pad; minZ -= pad; maxX += pad; maxZ += pad
+        val span = max(maxX - minX, maxZ - minZ)
+        val cell = max(PROJ_CELL, span / (MAX_GRID - 2))
+        val w = ceil((maxX - minX) / cell).toInt().coerceIn(4, MAX_GRID)
+        val h = ceil((maxZ - minZ) / cell).toInt().coerceIn(4, MAX_GRID)
+        val mask = FloatArray(w * h)
+
+        fun triFill(x0: Float, z0: Float, x1: Float, z1: Float, x2: Float, z2: Float) {
+            val denom = (z1 - z2) * (x0 - x2) + (x2 - x1) * (z0 - z2)
+            if (kotlin.math.abs(denom) < 1e-6f) return
+            val inv = 1f / denom
+            val gx0 = floor((min(x0, min(x1, x2)) - minX) / cell).toInt().coerceIn(0, w - 1)
+            val gx1 = ceil((max(x0, max(x1, x2)) - minX) / cell).toInt().coerceIn(0, w - 1)
+            val gz0 = floor((min(z0, min(z1, z2)) - minZ) / cell).toInt().coerceIn(0, h - 1)
+            val gz1 = ceil((max(z0, max(z1, z2)) - minZ) / cell).toInt().coerceIn(0, h - 1)
+            for (gz in gz0..gz1) {
+                val cz = minZ + (gz + 0.5f) * cell
+                val row = gz * w
+                for (gx in gx0..gx1) {
+                    if (mask[row + gx] >= 1f) continue
+                    val cx = minX + (gx + 0.5f) * cell
+                    val a = ((z1 - z2) * (cx - x2) + (x2 - x1) * (cz - z2)) * inv
+                    val b = ((z2 - z0) * (cx - x2) + (x0 - x2) * (cz - z2)) * inv
+                    val c = 1f - a - b
+                    if (a >= -0.02f && b >= -0.02f && c >= -0.02f) mask[row + gx] = 1f
+                }
+            }
+        }
+
+        for (m in meshes) {
+            val p = m.positions; val idx = m.indices
+            for (t in idx.indices step 3) {
+                val i0 = idx[t] * 3; val i1 = idx[t + 1] * 3; val i2 = idx[t + 2] * 3
+                val y0 = max(p[i0 + 1], 0f); val y1 = max(p[i1 + 1], 0f); val y2 = max(p[i2 + 1], 0f)
+                triFill(
+                    p[i0] + kx * y0, p[i0 + 2] + kz * y0,
+                    p[i1] + kx * y1, p[i1 + 2] + kz * y1,
+                    p[i2] + kx * y2, p[i2 + 2] + kz * y2,
+                )
+            }
+        }
+        // Soft painterly separable blur (1 pass horizontal + 1 pass vertical) keeps silhouette sharp yet brushed.
+        val tmp = FloatArray(w * h)
+        val soft = FloatArray(w * h)
+        for (z in 0 until h) {
+            val row = z * w
+            for (x in 0 until w) {
+                val l0 = mask[row + max(x - 1, 0)]
+                val c0 = mask[row + x]
+                val r0 = mask[row + min(x + 1, w - 1)]
+                tmp[row + x] = l0 * 0.25f + c0 * 0.50f + r0 * 0.25f
+            }
+        }
+        for (z in 0 until h) {
+            val row = z * w
+            val up = max(z - 1, 0) * w
+            val dn = min(z + 1, h - 1) * w
+            for (x in 0 until w) {
+                soft[row + x] = tmp[up + x] * 0.25f + tmp[row + x] * 0.50f + tmp[dn + x] * 0.25f
+            }
+        }
+        // Anchor a subtle extra contact pool directly under each foot so hooves stay firmly grounded.
+        for (fc in foot.cells) {
+            val fx = (fc.column + 0.5f) * Footprint.SIZE
+            val fz = (fc.row + 0.5f) * Footprint.SIZE
+            val gx = floor((fx - minX) / cell).toInt()
+            val gz = floor((fz - minZ) / cell).toInt()
+            for (dz in -2..2) for (dx in -2..2) {
+                val nx = gx + dx; val nz = gz + dz
+                if (nx in 0 until w && nz in 0 until h) {
+                    val add = 0.55f * exp(-(dx * dx + dz * dz) / 3.2f) * fc.closeness
+                    soft[nz * w + nx] = max(soft[nz * w + nx], min(1.15f, soft[nz * w + nx] + add))
+                }
+            }
+        }
+        // Fade shadow gracefully slightly with distance from the feet so distant antler tips feel aerial.
+        val slot = IntArray(soft.size) { -1 }
+        val at = ArrayList<Float>(); val alpha = ArrayList<Float>(); val indices = ArrayList<Int>()
+        fun corner(v: Int): Int {
+            if (slot[v] < 0) {
+                slot[v] = alpha.size
+                val px = minX + (v % w + 0.5f) * cell
+                val pz = minZ + (v / w + 0.5f) * cell
+                at.add(px); at.add(pz)
+                alpha.add((soft[v] * 0.56f).coerceIn(0f, 0.66f))
+            }
+            return slot[v]
+        }
+        for (r in 0 until h - 1) for (c in 0 until w - 1) {
+            val a = r * w + c; val b = a + 1; val e = a + w; val f = e + 1
+            if (max(max(soft[a], soft[b]), max(soft[e], soft[f])) < FAINT) continue
+            for (v in intArrayOf(a, e, b, b, e, f)) indices.add(corner(v))
+        }
+        if (indices.isEmpty()) { body(out, foot); return }
+        out.add(at.toFloatArray(), alpha.toFloatArray(), indices.toIntArray())
     }
 
     /** Darkest at the feet, with a long soft projected shadow cast away from [Painter.LIGHT]. */

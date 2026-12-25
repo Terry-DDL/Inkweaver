@@ -280,9 +280,9 @@ object Ridges {
             return add(m, radius, u, y, hue, Painter.mix(shade, 0.95f, ink * sparkle) * strength, mist(m, u, y))
         }
 
-        /** Clear above, gone at the foot, with an uneven edge. */
+        /** Clear above, gone at the foot with a generous feathered mist edge so hills melt into the ground (IW-64 PM #4). */
         fun mist(m: Mountain, u: Float, y: Float): Float {
-            val depth = 0.10f * full + 0.30f * m.height
+            val depth = 0.18f * full + 0.42f * m.height
             val wisp = Noise.cloud(u * 2.3f + 5, y / full * 2, m.seed * 0.17f) - 0.5f
             return Painter.step(0f, 1f, y / depth + wisp * 0.55f * min(1f, y / depth))
         }

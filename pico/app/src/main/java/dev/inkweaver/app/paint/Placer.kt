@@ -48,6 +48,8 @@ internal class Batches {
 
 private val SAND_PEAK = Pigment.Gradient(0xe8cf9c, 0xb07f68, 0.6f)
 private val SAND_LINE = Pigment.Flat(0x8a5f48)
+private val GRASS_FOOT = Painter.rgb(0x76985e)
+private val SNOW_FOOT = Painter.rgb(0xeef4fa)
 
 /** Factors in linear light for something dark and near; blue stays longest, as under water. */
 private val DEEP = floatArrayOf(0.16f, 0.24f, 0.32f)
@@ -59,6 +61,8 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
     private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
     private val sways = WorldKit.sways(p.item.kind)
     private val sandy = (p.item.kind == WorldKind.MOUNTAIN || p.item.kind == WorldKind.ROCK) && palette.sand && composed
+    private val grassMountainFoot = p.item.kind == WorldKind.MOUNTAIN && !palette.sand && palette.water == null && palette != MoodPalette.SNOW
+    private val snowMountainFoot = p.item.kind == WorldKind.MOUNTAIN && palette == MoodPalette.SNOW
     private val c = cos(yaw)
     private val s = sin(yaw)
 
@@ -74,8 +78,25 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             }
             // Shifted sideways, so that two copies of one variant are not washed alike.
             val local = FloatArray(positions.size) { m.positions[it] + if (it % 3 == 1) 0f else p.offset }
-            // In a composed desert the mountains are of its sand, not blue and green (IW-53).
-            val pigment = if (sandy) (if (piece.pigment is Pigment.Gradient) SAND_PEAK else SAND_LINE) else piece.pigment
+            // In a composed desert the mountains are of its sand; on green meadows let the ground colour run into their foot (IW-64 PM #5).
+            val pigment = when {
+                sandy -> if (piece.pigment is Pigment.Gradient || piece.pigment is Pigment.Each) SAND_PEAK else SAND_LINE
+                (grassMountainFoot || snowMountainFoot) && piece.pigment is Pigment.Each -> {
+                    val footRgb = if (snowMountainFoot) SNOW_FOOT else GRASS_FOOT
+                    val src = piece.pigment.colors
+                    val blended = FloatArray(src.size)
+                    for (i in src.indices step 3) {
+                        val h = m.positions[i + 1]
+                        val t = Painter.step(0.02f, 0.28f, h)
+                        val k = 1f - t
+                        blended[i] = Painter.mix(src[i], footRgb[0], k * 0.85f)
+                        blended[i + 1] = Painter.mix(src[i + 1], footRgb[1], k * 0.85f)
+                        blended[i + 2] = Painter.mix(src[i + 2], footRgb[2], k * 0.85f)
+                    }
+                    Pigment.Each(blended)
+                }
+                else -> piece.pigment
+            }
             val paint = painter.paint(positions, normals, pigment, CENTER, local, piece.brush)
             if (p.item.dark) deepen(paint)
             if (piece.clear) rim(positions, normals, paint, CENTER)

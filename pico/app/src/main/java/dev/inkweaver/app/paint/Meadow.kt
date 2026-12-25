@@ -32,6 +32,13 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
             drift(a.x, a.z, wide * 0.9f, 12) { x, z -> put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
             drift(a.x, a.z, wide * 0.85f, 8) { x, z -> put(lit(tall, x, z), x, z, dice.range(0.7f, 1.25f)) }
         }
+        // IW-64 PM #2: one generous foreground drift on the lower-left leading the eye to the subject (right stays quiet).
+        val fgSpots = listOf(Triple(-2.3f, 4.0f, 0.95f), Triple(-1.85f, 3.15f, 0.9f), Triple(-1.55f, 2.4f, 0.8f))
+        for ((fx, fz, fw) in fgSpots) {
+            drift(fx, fz, fw, 26) { x, z -> if (hypot(x, z) < 5.15f) put(lit(sward, x, z), x, z, dice.range(0.95f, 1.45f)) }
+            drift(fx, fz, fw * 0.95f, 18) { x, z -> if (hypot(x, z) < 5.15f) put(lit(tall, x, z), x, z, dice.range(0.85f, 1.35f)) }
+            drift(fx, fz, fw * 0.9f, 12) { x, z -> if (hypot(x, z) < 5.15f) put(lit(tuft, x, z), x, z, dice.range(0.9f, 1.4f)) }
+        }
         scatter(820, { if (dice.next() < 0.6f) dice.range(4.8f, 9.2f) else near(12f) }) { x, z -> if (bare(x, z) > 0.48f) put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
         scatter(420, { near(17f) }) { x, z -> if (bare(x, z) > 0.56f) put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
         scatter(520, { near(16f) }) { x, z -> if (patch(x, z) > 0.68f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
@@ -53,6 +60,12 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
             val wide = maxOf(1.0f, a.core * 1.1f)
             val chosen = if (n % 3 == 0) accent else main
             drift(a.x, a.z, wide, 20) { x, z -> put(chosen, x, z, dice.range(0.9f, 1.45f)) }
+        }
+        // IW-64 PM #2: generous flower drift tucked inside the lower-left foreground grass (other side stays quiet).
+        for ((idx, spot) in listOf(-2.25f to 3.9f, -1.75f to 3.05f, -1.5f to 2.35f).withIndex()) {
+            val (fx, fz) = spot
+            val bloom = if (idx == 1) accent else main
+            drift(fx, fz, 0.9f, 28) { x, z -> if (hypot(x, z) < 5.15f) put(bloom, x, z, dice.range(0.95f, 1.5f)) }
         }
         // Only a few quiet ring-side drifts of the secondary species (low enough for the walking circle).
         for (n in 0 until 4) (shift + 0.9f + n * 1.55f).let { a -> drift(cos(a) * 7f, sin(a) * 7f, 0.85f, 7) { x, z -> put(accent, x, z, 0.9f) } }

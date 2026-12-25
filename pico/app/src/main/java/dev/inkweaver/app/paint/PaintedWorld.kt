@@ -130,9 +130,9 @@ class PaintedWorld private constructor(
         private val DRY = setOf(Ground.GRASS, Ground.SNOW, Ground.SAND)
 
         /** Metres from the middle: between the two nearer ranges of hills, and in front of the nearest. */
-        private const val MIST_FAR = 86f
-        private const val MIST_NEAR = 58f
-        private const val MIST_STAGE = 36f
+        private const val MIST_FAR = 88f
+        private const val MIST_NEAR = 56f
+        private const val MIST_STAGE = 33f
 
         /** The same input always gives the same picture. */
         fun of(
@@ -254,6 +254,7 @@ class PaintedWorld private constructor(
                 foot, world.items, world.ground, palette, splitSubject = true,
                 still = if (standing.isEmpty()) null else Footprint(standing),
                 land = world.land,
+                meshes = solids.map { it.mesh },
             ) else ContactShadows.Result(null, null)
             val shadows = shadowResult.items
             val subjectShadow = shadowResult.subject
