@@ -29,6 +29,7 @@ import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.WorldSkyGround
 import dev.inkweaver.app.paint.WorldTextures
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -157,6 +158,7 @@ internal class PaperProxyOverlay {
         phase: EnterWorldTimeline.Phase,
         inkWaitProgress: Float,
         paintingHoldAlpha: Float = 0f,
+        waitElapsedSec: Float = 0f,
     ) {
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         val showProxy = proxyActive && paperOpacity > 0.005f
@@ -175,21 +177,22 @@ internal class PaperProxyOverlay {
             }
         }
 
-        // Ink wash begins immediately on press, swells during ENTERING_BUILD, and fades cleanly with paperOpacity during FADING_IN (never snaps off).
+        // Ink wash begins immediately on press, breathes gently throughout even slow builds (never freezes at t=2.2s), and fades cleanly with paperOpacity during FADING_IN.
         val waitActive = showProxy &&
             (phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN) &&
-            inkWaitProgress > 0.005f
+            (inkWaitProgress > 0.005f || waitElapsedSec > 0.005f)
         waitEntity?.let { ent ->
-            val swell = (0.35f + 0.65f * sin(inkWaitProgress.coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f))
+            val pulse = 0.5f - 0.5f * cos((waitElapsedSec.coerceAtLeast(inkWaitProgress * 2.2f)) * 2.6f)
+            val swell = (0.36f + 0.58f * pulse)
             val wa = if (waitActive) (swell * paperOpacity).coerceIn(0f, 0.92f) else 0f
             ent.components[ModelComponent::class.java]?.isVisible = wa > 0.01f
             waitMat?.setOpacity(wa)
             if (wa > 0.01f) {
-                val washLift = inkWaitProgress.coerceIn(0f, 1f) * 0.12f
+                val washLift = (0.04f + 0.10f * pulse)
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(c.x, c.y + lift * 0.16f + washLift * 0.18f, proxyZ + 0.012f - washLift * 0.35f),
-                    scale = Vector3(1f + 0.08f * lift + 0.10f * inkWaitProgress.coerceIn(0f, 1f)),
+                    pos = Vector3(c.x, c.y + lift * 0.16f + washLift * 0.22f, proxyZ + 0.012f - washLift * 0.35f),
+                    scale = Vector3(1f + 0.08f * lift + 0.11f * pulse),
                 )
             }
         }

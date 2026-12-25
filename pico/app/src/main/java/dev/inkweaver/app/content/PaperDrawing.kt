@@ -280,10 +280,10 @@ internal fun DrawScope.drawInkStroke(
         drawPath(ribbonPath, brush = sumiBrush, alpha = 0.72f)
         // Rich inner core pools along the brush spine without flattening crossing contrast.
         drawPath(path, PaperSheetStyle.InkPrimary.copy(alpha = 0.48f), style = Stroke(4.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        // Full loaded ink beginning pool.
-        val headR = strokeHeadRadius(stroke.speeds, stroke.pressures)
-        drawCircle(brush = sumiBrush, radius = headR, center = canvasPts.first(), alpha = 0.82f)
-        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.42f), headR * 0.55f, canvasPts.first())
+        // Soft rounded loaded start cap matches the ribbon edge cleanly (no square corner notch).
+        val headR = strokeHeadRadius(stroke.speeds, stroke.pressures) * 0.96f
+        drawCircle(brush = sumiBrush, radius = headR, center = canvasPts.first(), alpha = 0.78f)
+        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.42f), headR * 0.52f, canvasPts.first())
     } else {
         drawPath(path, brush = sumiBrush, style = Stroke(12.0f, cap = StrokeCap.Round, join = StrokeJoin.Round), alpha = 0.80f)
     }

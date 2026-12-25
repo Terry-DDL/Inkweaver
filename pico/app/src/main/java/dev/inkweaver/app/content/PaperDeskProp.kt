@@ -73,28 +73,28 @@ internal class PaperDeskProp {
         val stoneZ = 0.074f
         val stoneHalfH = 0.010f
         val stoneY = shelfTopY + stoneHalfH
-        addShadow("InkstoneShadow", 0.076f, 0.056f, Vector3(stoneX + 0.004f, shadowY, stoneZ + 0.003f), alpha = 0.58f)
+        addShadow("InkstoneShadow", 0.088f, 0.064f, Vector3(stoneX + 0.005f, shadowY, stoneZ + 0.004f), alpha = 0.66f)
         addPart("SlateInkstone", buildBox(0.068f, stoneHalfH, 0.048f, 0x1a1816, 0x2c2926), Vector3(stoneX, stoneY, stoneZ))
         // Raised outer stone rim and round recessed wet ink hollow (`yan chi`).
         val hollowY = shelfTopY + stoneHalfH * 2f + 0.0015f
         addPart("InkstoneHollowRim", buildDiscY(0.036f, 0.0032f, 0x100f0e, 0x23201e, segs = 20), Vector3(stoneX - 0.008f, hollowY, stoneZ))
         addPart("InkstoneWetPool", buildDiscY(0.029f, 0.0018f, 0x050505, 0x0c0b0a, segs = 20), Vector3(stoneX - 0.008f, hollowY + 0.0022f, stoneZ))
-        addPart("InkstoneWetSheen", buildDiscY(0.011f, 0.0008f, 0x3b3835, 0x5c5752, segs = 14), Vector3(stoneX - 0.016f, hollowY + 0.0032f, stoneZ - 0.008f))
+        addPart("InkstoneWetSheen", buildDiscY(0.0068f, 0.0008f, 0x22201e, 0x3b3733, segs = 14), Vector3(stoneX - 0.017f, hollowY + 0.0032f, stoneZ - 0.009f))
 
-        // Carved dark-wood brush rest (`bi ge`) sitting flat on the shelf cleanly left of the inkstone.
-        val restX = w * 0.08f
-        val restZ = 0.074f
-        val restHalfH = 0.009f
-        addShadow("BrushRestShadow", 0.028f, 0.020f, Vector3(restX + 0.002f, shadowY, restZ + 0.002f), alpha = 0.52f)
+        // Carved dark-wood brush rest (`bi ge`) cradling the brush cleanly left of the inkstone.
+        val restX = w * 0.05f
+        val restZ = 0.076f
+        val restHalfH = 0.007f
+        addShadow("BrushRestShadow", 0.036f, 0.024f, Vector3(restX + 0.003f, shadowY, restZ + 0.003f), alpha = 0.62f)
         addPart("BrushRestBase", buildBox(0.024f, restHalfH, 0.013f, 0x20150e, 0x382518), Vector3(restX, shelfTopY + restHalfH, restZ))
-        addPart("BrushRestPeakL", buildBox(0.007f, 0.007f, 0.012f, 0x1f140d, 0x3e291b), Vector3(restX - 0.014f, shelfTopY + restHalfH * 2f + 0.005f, restZ))
-        addPart("BrushRestPeakR", buildBox(0.007f, 0.007f, 0.012f, 0x1f140d, 0x3e291b), Vector3(restX + 0.014f, shelfTopY + restHalfH * 2f + 0.005f, restZ))
+        addPart("BrushRestPeakL", buildBox(0.007f, 0.0036f, 0.011f, 0x1f140d, 0x3c2719), Vector3(restX - 0.014f, shelfTopY + restHalfH * 2f + 0.0032f, restZ))
+        addPart("BrushRestPeakR", buildBox(0.007f, 0.0036f, 0.011f, 0x1f140d, 0x3c2719), Vector3(restX + 0.014f, shelfTopY + restHalfH * 2f + 0.0032f, restZ))
 
-        // Bamboo calligraphy brush resting flat in the saddle of the brush rest, clear of the inkstone.
-        val brushY = shelfTopY + restHalfH * 2f + 0.0058f
+        // Bamboo calligraphy brush resting cleanly on top of the brush rest, clear of the inkstone.
+        val brushY = shelfTopY + restHalfH * 2f + 0.0102f
         val brushCenterX = restX + 0.012f
         val brushZ = restZ
-        addShadow("BrushShadow", 0.132f, 0.011f, Vector3(brushCenterX + 0.010f, shadowY, brushZ + 0.004f), alpha = 0.44f)
+        addShadow("BrushShadow", 0.145f, 0.015f, Vector3(brushCenterX + 0.012f, shadowY, brushZ + 0.005f), alpha = 0.54f)
         addPart("RestingBrushShaft", buildCylinderX(0.110f, 0.0056f, 0x6c4c26, 0xb68b4e, segs = 16), Vector3(brushCenterX, brushY, brushZ))
         addPart("RestingBrushFerrule", buildCylinderX(0.012f, 0.0063f, 0x191614, 0x352f2a, segs = 16), Vector3(brushCenterX + 0.112f, brushY, brushZ))
         addPart("RestingBrushTip", buildConeX(0.028f, 0.0064f, 0x0d0b0a, 0x26211d, segs = 14, pointRight = true), Vector3(brushCenterX + 0.124f, brushY, brushZ))

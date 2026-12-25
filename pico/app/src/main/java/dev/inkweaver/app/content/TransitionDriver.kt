@@ -42,6 +42,8 @@ internal data class TransitionFrame(
     val paintingHoldAlpha: Float = 0f,
     /** The name of the completed drawing, once its world stands in all its colours. */
     val title: String? = null,
+    /** Total seconds spent waiting in `ENTERING_BUILD` (keeps the ink wash gently breathing on slow builds). */
+    val waitElapsedSec: Float = 0f,
 )
 
 /** Drains uploads a little in each frame and remembers the longest step. */
@@ -82,6 +84,7 @@ internal class TransitionDriver(
         worldOpacity = timeline.worldOpacity,
         paperOpacity = timeline.paperOpacity,
         inkWaitProgress = timeline.inkWaitProgress,
+        waitElapsedSec = timeline.waitElapsedSec,
         bloomProgress = timeline.bloomProgress,
         swellScaleZ = timeline.swellScaleZ,
         moverDeltaSec = dt,
