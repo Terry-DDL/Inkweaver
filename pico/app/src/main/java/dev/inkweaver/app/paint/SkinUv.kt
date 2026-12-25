@@ -3,7 +3,10 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.Box
+import dev.inkweaver.app.form.Curve
+import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.LegGuard
 import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.Part
 import dev.inkweaver.app.form.SkinPattern
@@ -194,7 +197,7 @@ internal object SkinUv {
     }
 
     /** Builds concrete projection shapes for [parts], oriented so seams sit on the belly or back relative to [frontAngle]. */
-    fun shapes(parts: List<Part>, frontAngle: Float): List<Shape> {
+    fun shapes(parts: List<Part>, frontAngle: Float, organic: Boolean = true): List<Shape> {
         val fx = cos(frontAngle); val fz = sin(frontAngle)
         val sx = -fz; val sz = fx
         val out = ArrayList<Shape>()
@@ -202,13 +205,14 @@ internal object SkinUv {
             val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
             when (p) {
                 is Limb -> {
-                    val count = p.nodes.size / 4
+                    val nodes = Curve.resampleLimb(p.nodes, p.move, isLeg = LegGuard.isLeg(p), organic = organic)
+                    val count = nodes.size / 4
                     if (count < 2) continue
                     for (side in sides) {
-                        val ax = FloatArray(count) { p.nodes[it * 4] }
-                        val ay = FloatArray(count) { p.nodes[it * 4 + 1] }
-                        val az = FloatArray(count) { p.nodes[it * 4 + 2] * side }
-                        val ar = FloatArray(count) { p.nodes[it * 4 + 3].coerceAtLeast(0.02f) }
+                        val ax = FloatArray(count) { nodes[it * 4] }
+                        val ay = FloatArray(count) { nodes[it * 4 + 1] }
+                        val az = FloatArray(count) { nodes[it * 4 + 2] * side }
+                        val ar = FloatArray(count) { nodes[it * 4 + 3].coerceAtLeast(0.02f) }
                         val segs = count - 1
                         val cumS = FloatArray(count)
                         val tx = FloatArray(segs); val ty = FloatArray(segs); val tz = FloatArray(segs)
@@ -447,5 +451,5 @@ internal object SkinUv {
     }
 
     /** Convenience for [PaintedWorld] using a [FormDesign]'s parts and body-front angle. */
-    fun shapesFor(design: FormDesign): List<Shape> = shapes(design.parts, BodyFront.angle(design))
+    fun shapesFor(design: FormDesign): List<Shape> = shapes(design.parts, BodyFront.angle(design), organic = design.kind == DesignKind.CREATURE)
 }

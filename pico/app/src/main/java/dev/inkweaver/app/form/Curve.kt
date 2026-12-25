@@ -3,11 +3,153 @@ package dev.inkweaver.app.form
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Centripetal Catmull-Rom curves and tapered tubes, the shapes the prototype took from three.js. */
 internal object Curve {
+    private const val MAX_LIMB_SUBSEGS = 32
+
+    /**
+     * Resamples a [Limb] node chain (`[x, y, z, r, ...]`) along a smooth centripetal Catmull-Rom spline with
+     * monotone cubic Hermite radius interpolation (IW-72). Short articulated legs/arms (`<= 4` nodes, non-wave/wag)
+     * keep sharp bends firm (knees, elbows) so joints and 2-bone IK stay crisp.
+     */
+    fun resampleLimb(nodes: FloatArray, move: PartMove?, isLeg: Boolean, organic: Boolean): FloatArray {
+        val rawCount = nodes.size / 4
+        if (rawCount < 3) return nodes
+        val px = FloatArray(rawCount); val py = FloatArray(rawCount); val pz = FloatArray(rawCount); val pr = FloatArray(rawCount)
+        var n = 0
+        for (i in 0 until rawCount) {
+            val x = nodes[i * 4]; val y = nodes[i * 4 + 1]; val z = nodes[i * 4 + 2]; val r = nodes[i * 4 + 3]
+            if (n > 0) {
+                val dx = x - px[n - 1]; val dy = y - py[n - 1]; val dz = z - pz[n - 1]
+                if (dx * dx + dy * dy + dz * dz < 1e-8f) {
+                    if (r > pr[n - 1]) pr[n - 1] = r
+                    continue
+                }
+            }
+            px[n] = x; py[n] = y; pz[n] = z; pr[n] = r
+            n++
+        }
+        if (n < 3) return nodes
+
+        val spans = n - 1
+        val segLen = FloatArray(spans)
+        val dx = FloatArray(spans); val dy = FloatArray(spans); val dz = FloatArray(spans)
+        for (s in 0 until spans) {
+            val ux = px[s + 1] - px[s]; val uy = py[s + 1] - py[s]; val uz = pz[s + 1] - pz[s]
+            val l = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-5f)
+            segLen[s] = l; dx[s] = ux / l; dy[s] = uy / l; dz[s] = uz / l
+        }
+        val cosTurn = FloatArray(n) { 1f }
+        for (i in 1 until n - 1) {
+            cosTurn[i] = (dx[i - 1] * dx[i] + dy[i - 1] * dy[i] + dz[i - 1] * dz[i]).coerceIn(-1f, 1f)
+        }
+        val firm = BooleanArray(n)
+        val canBeFirm = organic && n <= 4 && move != PartMove.WAVE && move != PartMove.WAG
+        if (canBeFirm) {
+            for (i in 1 until n - 1) {
+                if ((isLeg && cosTurn[i] < 0.88f) || cosTurn[i] < 0.72f) firm[i] = true
+            }
+        }
+        val sub = IntArray(spans)
+        var totalSegs = 0
+        for (s in 0 until spans) {
+            val aFirm = (s > 0 && firm[s])
+            val bFirm = (s + 1 < n - 1 && firm[s + 1])
+            val straightToFirm = (aFirm && bFirm) || (s == 0 && bFirm) || (s == spans - 1 && aFirm)
+            if (straightToFirm) {
+                sub[s] = 1
+            } else {
+                val turn = max(if (s > 0 && !firm[s]) 1f - cosTurn[s] else 0f, if (s + 1 < n - 1 && !firm[s + 1]) 1f - cosTurn[s + 1] else 0f)
+                sub[s] = when {
+                    turn < 0.015f -> 1
+                    turn < 0.14f -> 3
+                    turn < 0.50f -> 4
+                    else -> 5
+                }
+            }
+            totalSegs += sub[s]
+        }
+        if (totalSegs == spans) return nodes
+        if (totalSegs > MAX_LIMB_SUBSEGS) {
+            val scale = MAX_LIMB_SUBSEGS.toFloat() / totalSegs
+            totalSegs = 0
+            for (s in 0 until spans) {
+                if (sub[s] > 1) sub[s] = max(2, (sub[s] * scale).toInt())
+                totalSegs += sub[s]
+            }
+        }
+
+        // Fritsch-Carlson monotone cubic Hermite slopes for radius (C1 smooth, zero overshoot/undershoot).
+        val sec = FloatArray(spans) { s -> (pr[s + 1] - pr[s]) / segLen[s] }
+        val mr = FloatArray(n)
+        mr[0] = sec[0]
+        mr[n - 1] = sec[spans - 1]
+        for (i in 1 until n - 1) {
+            if (sec[i - 1] * sec[i] <= 0f || firm[i]) {
+                mr[i] = 0f
+            } else {
+                val w1 = 2f * segLen[i] + segLen[i - 1]
+                val w2 = segLen[i] + 2f * segLen[i - 1]
+                val m = (w1 + w2) / (w1 / sec[i - 1] + w2 / sec[i])
+                val cap = 3f * min(abs(sec[i - 1]), abs(sec[i]))
+                mr[i] = m.coerceIn(-cap, cap)
+            }
+        }
+
+        val out = FloatArray((totalSegs + 1) * 4)
+        var wi = 0
+        for (s in 0 until spans) {
+            val steps = sub[s]
+            val r1 = pr[s]; val r2 = pr[s + 1]
+            val rLo = min(r1, r2); val rHi = max(r1, r2)
+            val m1r = mr[s] * segLen[s]; val m2r = mr[s + 1] * segLen[s]
+            val d1 = sqrt(segLen[s])
+            val d0 = if (s > 0 && !firm[s]) sqrt(segLen[s - 1]) else d1
+            val d2 = if (s + 1 < spans && !firm[s + 1]) sqrt(segLen[s + 1]) else d1
+            val useStartChord = firm[s]
+            val useEndChord = firm[s + 1]
+            for (k in 0 until steps) {
+                val t = k.toFloat() / steps
+                val o = wi * 4
+                if (k == 0) {
+                    out[o] = px[s]; out[o + 1] = py[s]; out[o + 2] = pz[s]; out[o + 3] = r1
+                } else {
+                    val t2 = t * t; val t3 = t2 * t
+                    for (axis in 0..2) {
+                        val arr = when (axis) { 0 -> px; 1 -> py; else -> pz }
+                        val x1 = arr[s]; val x2 = arr[s + 1]
+                        val m1 = if (useStartChord) {
+                            (x2 - x1) * 0.45f
+                        } else {
+                            val x0 = if (s > 0) arr[s - 1] else 2f * x1 - x2
+                            ((x1 - x0) / d0 - (x2 - x0) / (d0 + d1) + (x2 - x1) / d1) * d1
+                        }
+                        val m2 = if (useEndChord) {
+                            (x2 - x1) * 0.45f
+                        } else {
+                            val x3 = if (s + 2 < n) arr[s + 2] else 2f * x2 - x1
+                            ((x2 - x1) / d1 - (x3 - x1) / (d1 + d2) + (x3 - x2) / d2) * d1
+                        }
+                        val a = 2f * x1 - 2f * x2 + m1 + m2
+                        val b = -3f * x1 + 3f * x2 - 2f * m1 - m2
+                        out[o + axis] = ((a * t + b) * t + m1) * t + x1
+                    }
+                    val ar = 2f * r1 - 2f * r2 + m1r + m2r
+                    val br = -3f * r1 + 3f * r2 - 2f * m1r - m2r
+                    out[o + 3] = (((ar * t3 + br * t2) + m1r * t) + r1).coerceIn(rLo, rHi)
+                }
+                wi++
+            }
+        }
+        val lastO = wi * 4
+        out[lastO] = px[n - 1]; out[lastO + 1] = py[n - 1]; out[lastO + 2] = pz[n - 1]; out[lastO + 3] = pr[n - 1]
+        return out
+    }
     /**
      * Samples the curve through [control] (x, y, z triples) at [segments] + 1 points spaced evenly by length.
      * @return null when fewer than two distinct points remain.

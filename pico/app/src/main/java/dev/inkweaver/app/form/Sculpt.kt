@@ -272,18 +272,20 @@ object Sculptor {
         minRadius: Float,
         ctx: OrganicContext,
     ) : Shape(cappedLimbBlend(p, minRadius), p.mirror) {
-        private val count = p.nodes.size / 4
-        private val segCount = max(1, count - 1)
-        private val ax = FloatArray(segCount); private val ay = FloatArray(segCount); private val az = FloatArray(segCount)
-        private val ar = FloatArray(segCount); private val br = FloatArray(segCount)
-        private val dx = FloatArray(segCount); private val dy = FloatArray(segCount); private val dz = FloatArray(segCount)
-        private val segLen = FloatArray(segCount); private val invLen2 = FloatArray(segCount)
-        private val cumLen = FloatArray(segCount)
+        private val rawCount = p.nodes.size / 4
+        private val count: Int
+        private val segCount: Int
+        private val smoothedCurve: Boolean
+        private val ax: FloatArray; private val ay: FloatArray; private val az: FloatArray
+        private val ar: FloatArray; private val br: FloatArray
+        private val dx: FloatArray; private val dy: FloatArray; private val dz: FloatArray
+        private val segLen: FloatArray; private val invLen2: FloatArray
+        private val cumLen: FloatArray
         // Orthonormal cross-section axes perpendicular to each segment's tangent: u (dorsal/flexion), v (lateral).
-        private val tx = FloatArray(segCount); private val ty = FloatArray(segCount); private val tz = FloatArray(segCount)
-        private val ux = FloatArray(segCount); private val uy = FloatArray(segCount); private val uz = FloatArray(segCount)
-        private val vx = FloatArray(segCount); private val vy = FloatArray(segCount); private val vz = FloatArray(segCount)
-        private val jointK = FloatArray(segCount)
+        private val tx: FloatArray; private val ty: FloatArray; private val tz: FloatArray
+        private val ux: FloatArray; private val uy: FloatArray; private val uz: FloatArray
+        private val vx: FloatArray; private val vy: FloatArray; private val vz: FloatArray
+        private val jointK: FloatArray
         private val isTrunk: Boolean
         private val headAtStart: Boolean
         private val totalLen: Float
@@ -298,36 +300,51 @@ object Sculptor {
         private val soleY: Float
 
         init {
-            val n = p.nodes.copyOf()
+            val raw = p.nodes.copyOf()
             var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
             var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
             var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
             var hiR = minRadius
-            for (i in 0 until count) {
-                val r = max(n[i * 4 + 3], minRadius)
-                n[i * 4 + 3] = r
+            for (i in 0 until rawCount) {
+                val r = max(raw[i * 4 + 3], minRadius)
+                raw[i * 4 + 3] = r
                 if (r > hiR) hiR = r
-                minX = min(minX, n[i * 4]); maxX = max(maxX, n[i * 4])
-                minY = min(minY, n[i * 4 + 1]); maxY = max(maxY, n[i * 4 + 1])
-                minZ = min(minZ, n[i * 4 + 2]); maxZ = max(maxZ, n[i * 4 + 2])
+                minX = min(minX, raw[i * 4]); maxX = max(maxX, raw[i * 4])
+                minY = min(minY, raw[i * 4 + 1]); maxY = max(maxY, raw[i * 4 + 1])
+                minZ = min(minZ, raw[i * 4 + 2]); maxZ = max(maxZ, raw[i * 4 + 2])
             }
             maxR = hiR
             val horizSpan = sqrt((maxX - minX) * (maxX - minX) + (maxZ - minZ) * (maxZ - minZ))
             val vertSpan = maxY - minY
-            isTrunk = count >= 3 && maxR >= 0.28f && !p.mirror && horizSpan > vertSpan * 0.75f
+            isTrunk = rawCount >= 3 && maxR >= 0.28f && !p.mirror && horizSpan > vertSpan * 0.75f
 
-            val lastIdx = (count - 1) * 4
-            val firstY = n[1]; val lastY = n[lastIdx + 1]; val tipR = n[lastIdx + 3]
-            val isGroundedLeg = count >= 2 && !isTrunk && lastY <= 0.18f && firstY - lastY > 0.28f
+            val rawLastIdx = (rawCount - 1) * 4
+            val firstY = raw[1]; val lastY = raw[rawLastIdx + 1]; val tipR = raw[rawLastIdx + 3]
+            val isGroundedLeg = rawCount >= 2 && !isTrunk && lastY <= 0.18f && firstY - lastY > 0.28f
 
             // Refine uniform sausage legs with a cleaner wrist/ankle taper above the foot.
-            if (isGroundedLeg && count >= 3) {
-                val ankleIdx = (count - 2) * 4 + 3
-                if (n[ankleIdx] > n[3] * 0.52f) {
-                    n[ankleIdx] = max(minRadius, n[ankleIdx] * 0.76f)
+            if (isGroundedLeg && rawCount >= 3) {
+                val ankleIdx = (rawCount - 2) * 4 + 3
+                if (raw[ankleIdx] > raw[3] * 0.52f) {
+                    raw[ankleIdx] = max(minRadius, raw[ankleIdx] * 0.76f)
                 }
             }
 
+            val n = Curve.resampleLimb(raw, p.move, isLeg = isGroundedLeg || LegGuard.isLeg(p), organic = true)
+            count = n.size / 4
+            segCount = max(1, count - 1)
+            smoothedCurve = count > rawCount
+            ax = FloatArray(segCount); ay = FloatArray(segCount); az = FloatArray(segCount)
+            ar = FloatArray(segCount); br = FloatArray(segCount)
+            dx = FloatArray(segCount); dy = FloatArray(segCount); dz = FloatArray(segCount)
+            segLen = FloatArray(segCount); invLen2 = FloatArray(segCount)
+            cumLen = FloatArray(segCount)
+            tx = FloatArray(segCount); ty = FloatArray(segCount); tz = FloatArray(segCount)
+            ux = FloatArray(segCount); uy = FloatArray(segCount); uz = FloatArray(segCount)
+            vx = FloatArray(segCount); vy = FloatArray(segCount); vz = FloatArray(segCount)
+            jointK = FloatArray(segCount)
+
+            val lastIdx = (count - 1) * 4
             // Determine whether node 0 is closer to the head end of a trunk.
             val startDot = (n[0] - n[lastIdx]) * ctx.bodyFwdX + (n[2] - n[lastIdx + 2]) * ctx.bodyFwdZ
             headAtStart = startDot >= 0f
@@ -340,8 +357,8 @@ object Sculptor {
             for (s in 0 until segCount) {
                 val ia = s * 4
                 val ib = if (count == 1) 0 else (s + 1) * 4
-                ax[s] = n[ia]; ay[s] = n[ia + 1]; az[s] = n[ia + 2]; ar[s] = n[ia + 3]
-                br[s] = n[ib + 3]
+                ax[s] = n[ia]; ay[s] = n[ia + 1]; az[s] = n[ia + 2]; ar[s] = max(n[ia + 3], minRadius)
+                br[s] = max(n[ib + 3], minRadius)
                 dx[s] = n[ib] - ax[s]; dy[s] = n[ib + 1] - ay[s]; dz[s] = n[ib + 2] - az[s]
                 val l2 = dx[s] * dx[s] + dy[s] * dy[s] + dz[s] * dz[s]
                 val l = sqrt(l2)
@@ -376,7 +393,7 @@ object Sculptor {
                 vz[s] = itx * iuy - ity * iux
 
                 val minSegR = min(ar[s], br[s])
-                jointK[s] = min(p.blend * 0.22f, minSegR * 0.26f).coerceAtLeast(0.012f)
+                jointK[s] = if (smoothedCurve) 0f else min(p.blend * 0.22f, minSegR * 0.26f).coerceAtLeast(0.012f)
 
                 val padR = max(ar[s], br[s]) * 1.18f
                 loX = min(loX, min(n[ia], n[ib]) - padR); hiX = max(hiX, max(n[ia], n[ib]) + padR)
@@ -440,25 +457,29 @@ object Sculptor {
                     scaleU = bellyFactor
                     scaleV = (0.91f - 0.10f * waist + 0.02f * rib) * spineTrim
                 } else {
-                    // Elongated limb segment: proximal muscle belly tapering to a slimmer distal tendon.
+                    // Elongated articulated limb segment: proximal muscle belly tapering to a slimmer distal tendon.
+                    // Skip on Catmull-Rom subdivided smooth curves (snakes, tentacles, tails) so they never bead.
                     val l = segLen[s]
-                    if (l > max(ar[s], br[s]) * 1.15f) {
+                    if (!smoothedCurve && l > max(ar[s], br[s]) * 1.15f) {
                         val muscle = 0.075f * sin(h * PI.toFloat()) * (1f - h) * 1.55f
                         val tendon = 0.105f * smoothStep(0.52f, 0.82f, h) * (1f - smoothStep(0.84f, 1.0f, h))
                         r *= (1f + muscle - tendon)
                     }
-                    if (abs(ty[s]) > 0.45f) {
+                    if (!smoothedCurve && abs(ty[s]) > 0.45f) {
                         scaleU = 1.04f
                         scaleV = 0.88f
-                    } else {
+                    } else if (!smoothedCurve) {
                         scaleU = 1.0f
                         scaleV = 0.94f
+                    } else {
+                        scaleU = 1.0f
+                        scaleV = 1.0f
                     }
                 }
                 val eu = qu / scaleU
                 val ev = qv / scaleV
                 val segD = (sqrt(eu * eu + ev * ev + qt * qt) - r) * min(scaleU, scaleV)
-                d = if (s == 0) segD else smoothMin(d, segD, jointK[s])
+                d = if (s == 0) segD else if (jointK[s] > 0f) smoothMin(d, segD, jointK[s]) else min(d, segD)
             }
 
             if (hasPaw) {
@@ -521,6 +542,45 @@ object Sculptor {
                 if (lo == Float.MAX_VALUE) lo = minRadius
                 return min(p.blend, max(lo * 0.52f, 0.03f))
             }
+        }
+    }
+
+    /** Smooth Catmull-Rom capsule chain for non-organic curved limbs (e.g. hooks, ribbons, abstract coils, IW-72). */
+    private class CurvedLimb(n: FloatArray, minRadius: Float, blend: Float, mirror: Boolean) : Shape(blend, mirror) {
+        private val segCount = max(1, n.size / 4 - 1)
+        private val ax = FloatArray(segCount); private val ay = FloatArray(segCount); private val az = FloatArray(segCount)
+        private val ar = FloatArray(segCount); private val br = FloatArray(segCount)
+        private val dx = FloatArray(segCount); private val dy = FloatArray(segCount); private val dz = FloatArray(segCount)
+        private val inv = FloatArray(segCount)
+
+        init {
+            var loX = Float.MAX_VALUE; var hiX = -Float.MAX_VALUE
+            var loY = Float.MAX_VALUE; var hiY = -Float.MAX_VALUE
+            var loZ = Float.MAX_VALUE; var hiZ = -Float.MAX_VALUE
+            for (s in 0 until segCount) {
+                val a = s * 4; val b = (s + 1) * 4
+                ax[s] = n[a]; ay[s] = n[a + 1]; az[s] = n[a + 2]
+                ar[s] = max(n[a + 3], minRadius); br[s] = max(n[b + 3], minRadius)
+                dx[s] = n[b] - ax[s]; dy[s] = n[b + 1] - ay[s]; dz[s] = n[b + 2] - az[s]
+                inv[s] = 1f / max(dx[s] * dx[s] + dy[s] * dy[s] + dz[s] * dz[s], 1e-6f)
+                val r = max(ar[s], br[s])
+                loX = min(loX, min(n[a], n[b]) - r); hiX = max(hiX, max(n[a], n[b]) + r)
+                loY = min(loY, min(n[a + 1], n[b + 1]) - r); hiY = max(hiY, max(n[a + 1], n[b + 1]) + r)
+                loZ = min(loZ, min(n[a + 2], n[b + 2]) - r); hiZ = max(hiZ, max(n[a + 2], n[b + 2]) + r)
+            }
+            span(0, loX, hiX); span(1, loY, hiY); span(2, loZ, hiZ)
+        }
+
+        override fun distance(x: Float, y: Float, z: Float): Float {
+            var best = Float.MAX_VALUE
+            for (s in 0 until segCount) {
+                val px = x - ax[s]; val py = y - ay[s]; val pz = z - az[s]
+                val h = ((px * dx[s] + py * dy[s] + pz * dz[s]) * inv[s]).coerceIn(0f, 1f)
+                val qx = px - dx[s] * h; val qy = py - dy[s] * h; val qz = pz - dz[s] * h
+                val d = sqrt(qx * qx + qy * qy + qz * qz) - (ar[s] + (br[s] - ar[s]) * h)
+                if (d < best) best = d
+            }
+            return best
         }
     }
 
@@ -676,6 +736,9 @@ object Sculptor {
             is Limb -> {
                 if (ctx != null && p.nodes.size >= 4) {
                     solids.add(OrganicLimb(p, thin, ctx))
+                } else if (p.nodes.size >= 12) {
+                    val curved = Curve.resampleLimb(p.nodes, p.move, isLeg = false, organic = false)
+                    solids.add(CurvedLimb(curved, thin, p.blend, p.mirror))
                 } else {
                     val last = p.nodes.size / 4 - 1
                     if (last == 0) solids.add(Segment(p.nodes, 0, 0, thin, p.blend, p.mirror))
