@@ -116,7 +116,8 @@ object DesignParser {
         val rawParts = entries(o["parts"], MAX_PARTS, ::part)
         val declaredLegs = finite(o["legs"])?.roundToInt()?.coerceIn(0, LegGuard.MAX_LEGS)
         val normalizedParts = LegGuard.normalize(declaredLegs, rawParts)
-        val parsedNature = nature(o["nature"], kind, setting)
+        val legged = normalizedParts.any { it is Limb && (it.move == PartMove.STEP || (it.move == null && LegGuard.isLeg(it))) }
+        val parsedNature = nature(o["nature"], kind, setting, legged)
         val details = entries(o["details"], MAX_DETAILS, ::detail)
         val tags = (normalizedParts.map { it.tag } + details.map { it.tag }).filterTo(HashSet()) { it.isNotEmpty() }
         return FormDesign(
@@ -153,11 +154,11 @@ object DesignParser {
      * creature is `calm`, has no voice and moves (swim under water, walk otherwise); anything else keeps gait `none` and
      * stays put. The object is untrusted, so each field is a lenient [choice] over a kind-and-setting default.
      */
-    private fun nature(v: Any?, kind: DesignKind, setting: Setting?): Nature {
+    private fun nature(v: Any?, kind: DesignKind, setting: Setting?, legged: Boolean): Nature {
         val isCreature = kind == DesignKind.CREATURE
         val defaultGait = when {
             !isCreature -> Gait.NONE
-            setting == Setting.UNDERWATER -> Gait.SWIM
+            setting == Setting.UNDERWATER && !legged -> Gait.SWIM
             else -> Gait.WALK
         }
         val o = v as? Map<*, *> ?: return Nature(Temper.CALM, Voice.NONE, defaultGait)

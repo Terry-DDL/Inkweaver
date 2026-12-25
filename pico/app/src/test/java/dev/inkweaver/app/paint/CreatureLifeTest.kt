@@ -39,6 +39,8 @@ class CreatureLifeTest {
         var maxAway = 0f
         repeat(60 * 14) { t -> life.advance(t * dt, head); maxAway = maxOf(maxAway, hypot(life.offsetX, life.offsetZ)) }
         assertTrue("it left home", maxAway > 1f)
+        val gone = floatArrayOf(30f, 1.6f, 30f)
+        repeat(60 * 25) { t -> life.advance((60 * 14 + t) * dt, gone) }
         assertTrue("it came home", hypot(life.offsetX, life.offsetZ) < 0.3f)
     }
 
@@ -70,8 +72,9 @@ class CreatureLifeTest {
         val sameEvent = Any()
         var maxMoved = 0f
         repeat(60 * 6) { t ->
-            life.forwardTouch(sameEvent, atSec = 0f, head = head)
-            life.advance(t * dt, head)
+            val gone = floatArrayOf(30f, 1.6f, 30f)
+            life.forwardTouch(sameEvent, atSec = 0f, head = gone)
+            life.advance(t * dt, gone)
             maxMoved = maxOf(maxMoved, hypot(life.offsetX, life.offsetZ))
         }
         assertTrue("calm creature must stay home on one held touch, moved=$maxMoved", maxMoved < 0.05f)
@@ -82,9 +85,10 @@ class CreatureLifeTest {
         // Point 2: CALM stays atHome(), yet yaw must rotate smoothly toward the person.
         val life = CreatureLife(design(Temper.CALM, Gait.WALK), radius = 0.4f, obstacles = emptyList(), seed = 7L, frontX = -1f)
         life.forwardTouch(Any(), atSec = 0f, head = floatArrayOf(0f, 1.6f, 7f))
-        repeat(45) { t -> life.advance(t * dt, floatArrayOf(0f, 1.6f, 7f)) }
+        repeat(90) { t -> life.advance(t * dt, floatArrayOf(0f, 1.6f, 7f)) }
         assertTrue("calm creature stays home", life.atHome())
-        assertTrue("yaw turns toward +z (expected ~+pi/2 for frontX=-1), got ${life.yaw}", life.yaw > 1.0f)
+        val facing = life.yaw + life.headYaw
+        assertTrue("head turns toward +z (expected ~+pi/2 for frontX=-1), got $facing", facing > 1.0f)
     }
 
     @Test
@@ -111,7 +115,7 @@ class CreatureLifeTest {
         life.advance(0f, floatArrayOf(0f, 1.6f, 7f))
         assertTrue("rest yaw starts at 0 for frontX=-1, got ${life.yaw}", kotlin.math.abs(life.yaw) < 1e-3f)
         life.forwardTouch(Any(), atSec = 0f, head = floatArrayOf(0f, 1.6f, 7f))
-        repeat(45) { t -> life.advance((t + 1) * dt, floatArrayOf(0f, 1.6f, 7f)) }
+        repeat(150) { t -> life.advance((t + 1) * dt, floatArrayOf(0f, 1.6f, 7f)) }
         assertTrue("yaw turns positively around +Y for frontX=-1 moving +z, got ${life.yaw}", life.yaw > 0.7f)
     }
 }

@@ -16,10 +16,18 @@ data class InstancePose(
     val z: Float,
     val yawRad: Float,
     val scale: Float,
+    /** Nose up or down, in radians. */
+    val pitchRad: Float = 0f,
+    /** The mesh looks along +z, not +x. */
+    val noseZ: Boolean = false,
 ) {
     fun toTransform(): Transform = Transform(
         Vector3(x, y, z),
-        EulerAngles(0f, yawRad * 180f / PI.toFloat(), 0f),
+        EulerAngles(
+            if (noseZ) -pitchRad * 180f / PI.toFloat() else 0f,
+            yawRad * 180f / PI.toFloat(),
+            if (noseZ) 0f else pitchRad * 180f / PI.toFloat(),
+        ),
         Vector3(scale, scale, scale),
     )
 

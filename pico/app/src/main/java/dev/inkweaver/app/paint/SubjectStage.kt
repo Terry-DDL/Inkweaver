@@ -55,10 +55,14 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         }
         val step = if (phaseOverride != null) 1f else (dt / EASE_SEC).coerceIn(0f, 1f)
         weight = if (weight < target) minOf(target, weight + step) else maxOf(target, weight - step)
-        if (weight <= 1e-3f) return rest()
+        val bend = pr.rig.bend?.takeIf { life != null }
+        bend?.update(dt, life!!.offsetX, life.offsetZ, life.yaw, life.speedNow, life.headYaw)
+        if (weight <= 1e-3f && bend?.active != true) return still()
         val phase = phaseOverride ?: life?.cyclePhase ?: 0f
         val allowFlap = phaseOverride != null || life?.isAirborne == true
-        if (life != null) {
+        if (weight <= 1e-3f) {
+            pr.rig.poseAt(0f, active = false)
+        } else if (life != null) {
             pr.rig.poseAt(
                 phase, active = true, allowFlap = allowFlap, blend = weight, motion = life.motion,
                 effSpring = life.effSpring, duty = life.duty, stride = life.effStride,
@@ -67,13 +71,22 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         } else {
             pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight)
         }
-        for (bind in pr.bindingsByBatchIndex.values) bind.deform(pr.rig.boneDq)
+        for (bind in pr.bindingsByBatchIndex.values) {
+            if (weight <= 1e-3f) bind.copyRestToOut() else bind.deform(pr.rig.boneDq)
+            val own = bind.bend
+            if (bend?.active == true && own != null) bend.apply(own, bind.outPos)
+        }
         posed = true
         return true
     }
 
-    /** Back to the drawn pose. True when [pose] changed. */
+    /** Back to the drawn pose and forgets where it has been. True when [pose] changed. */
     fun rest(): Boolean {
+        prepared?.rig?.bend?.reset()
+        return still()
+    }
+
+    private fun still(): Boolean {
         weight = 0f
         val pr = prepared ?: return false
         if (!posed) return false

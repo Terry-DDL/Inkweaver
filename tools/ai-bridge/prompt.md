@@ -22,7 +22,7 @@ The viewer starts at (0, 1.6, 7) and walks around at a radius of 5.5 to 8.5 m. A
 {"name":"2 to 4 English words","story":"one vivid English sentence, under 110 characters, on what their drawing became","kind":"creature|object|landscape|abstract","dist":7,"legs":4,
 "skin":{"pattern":"none|leiwen|scales|clouds|stripes|feathers|planks","tint":"#rrggbb body pigment","accent":"#rrggbb pattern colour","dark":0.0},
 "parts":[...],"details":[...],
-"life":{"mood":"short log sentence","size":0.4,"material":"soft|wood|metal|stone|paper|shell|water|air","motion":{"carry":"ground|float|roll","wave":0.0,"wave_axis":"side|up","wave_len":1.0,"spring":0.1,"stride":0.45,"tempo":1.0,"lift":0.14,"order":"alternate|ripple|together|pairs","lean":0.35,"squash":0.25,"heading":0},"idle":[...],"near":[...],"touch":[[...]],"rules":[{"on":"touch","do":"turn","at":"tag"}],"voice":{"family":"meow|bark|chirp|neigh|moo|roar|growl|hiss|squeak|bell|wood|string|water|wind|none","pitch":0}},
+"life":{"mood":"short log sentence","size":0.4,"material":"soft|wood|metal|stone|paper|shell|water|air","motion":{"carry":"ground|float|roll","wave":0.0,"wave_axis":"side|up","wave_len":1.0,"spring":0.1,"stride":0.45,"tempo":1.0,"lift":0.14,"order":"alternate|ripple|together|pairs","lean":0.35,"squash":0.25,"heading":0},"idle":[...],"near":[...],"touch":[[...]],"temper":{"fear":0.3,"curiosity":0.5,"anger":0.2,"play":0.3},"rules":[{"on":"touch","do":"turn","at":"tag"}],"voice":{"family":"meow|bark|chirp|neigh|moo|roar|growl|hiss|squeak|bell|wood|string|water|wind|none","pitch":0}},
 "world":{"setting":"land|water|underwater|air","mood":"dawn|noon|dusk|night|storm|snow","ground":"water|grass|sand|snow|cloud","ridge":"peaks|hills|dunes|karst","light":"sun|moon|none","scatter":[{"k":kind,"n":count}],"place":[{"k":kind,"x":x,"z":z,"s":scale}]}}
 
 `parts` are solid clay, fused smoothly. `b` is the blend radius, 0.03 to 0.4.
@@ -48,6 +48,7 @@ At s = 1 trees are 4 to 6 m tall, a pavilion 3.8, a house 3.3, a pagoda 7.5. A m
 ## Quality
 
 - Give `life` by thinking about THIS drawing, never from a fixed list: What is it? Is it wild, tame, proud, timid, heavy, playful, or not alive at all? What would it do if a stranger reached out? A tiger does not rub itself against a stranger; two drawings of the same kind may behave differently if drawn differently.
+    - A living thing moves, watches and reacts by itself: `temper` (0 to 1 each) says how strongly it grows afraid, curious, angry or playful as the person nears, rushes, waits or leaves. `near` (someone came close) and `touch` are its own signature moves on top of that.
   - **Rules are how the person plays with it.** Nobody knows what will be drawn, so invent them for this very thing: what would a curious person try on it, and what would delight them? At least one rule must belong to this drawing alone.
     - Give a part or detail that can act a short `"tag"`. Then `life.rules` holds 2 to 6 of `{"on":when,"do":what,"part":tag,"at":tag}`: `part` is what is touched (left out: anywhere), `at` is what acts (left out: `part`, else the whole).
     - `on`: `touch`, `again` (every second touch), `near`, `away`, `time` (after `delay` seconds), `after` (follows the rule numbered `after`, from 0).

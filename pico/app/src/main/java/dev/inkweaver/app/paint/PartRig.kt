@@ -47,6 +47,8 @@ internal class PartRig private constructor(
     val groundY: Float,
     val frontSign: Float,
     val defaultMotion: MotionParams,
+    /** The turn of the head and the track of a long body, or null when the drawing has neither. */
+    val bend: BodyBend?,
 ) {
     enum class Role { BODY, STEP, FLAP, WAG, SWAY, WAVE }
 
@@ -71,6 +73,7 @@ internal class PartRig private constructor(
         val vertexCount: Int,
     ) {
         val outPos = FloatArray(basePos.size)
+        var bend: BodyBend.Binding? = null
 
         fun copyRestToOut() {
             System.arraycopy(basePos, 0, outPos, 0, basePos.size)
@@ -189,7 +192,7 @@ internal class PartRig private constructor(
         for (v in 0 until vc) {
             computeWeightsInto(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2], blendRadius, joints, weights, v * 4)
         }
-        return SkinBinding(positions.copyOf(), joints, weights, vc)
+        return SkinBinding(positions.copyOf(), joints, weights, vc).also { it.bend = bend?.bind(positions) }
     }
 
     fun bindDetailsByComponent(positions: FloatArray, indices: IntArray, blendRadius: Float = DEFAULT_BLEND_RADIUS): SkinBinding {
@@ -248,7 +251,7 @@ internal class PartRig private constructor(
                 for (k in 0 until 4) { joints[o + k] = j[k]; weights[o + k] = w[k] }
             }
         }
-        return SkinBinding(positions.copyOf(), joints, weights, vc)
+        return SkinBinding(positions.copyOf(), joints, weights, vc).also { it.bend = bend?.bind(positions) }
     }
 
     private fun computeWeightsInto(px: Float, py: Float, pz: Float, blendRadius: Float, outJ: IntArray, outW: FloatArray, outOff: Int) {
@@ -907,9 +910,10 @@ internal class PartRig private constructor(
             }
 
             val needsSpineOnly = motion.wave > 0.05f || motion.carry == MotionCarry.FLOAT
-            if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly) return null
             val fSign = if (frontX >= 0f) 1f else -1f
-            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, fSign, motion)
+            val bend = if (CreatureLife.isAlive(design)) BodyBend.create(design, fSign) else null
+            if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly && bend == null) return null
+            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, fSign, motion, bend)
         }
 
         /**

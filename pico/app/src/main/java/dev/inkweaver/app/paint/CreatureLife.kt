@@ -1,6 +1,8 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.Gait
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
@@ -30,13 +32,15 @@ internal class CreatureLife(
     val motion: MotionParams,
     private val radius: Float,
     private val obstacles: List<Obstacle>,
-    @Suppress("UNUSED_PARAMETER") seed: Long,
+    seed: Long,
     /** +1 or -1: the world-x side the sculpture's nose points at rest, so the body turns nose-first. */
     frontX: Float = 1f,
     val material: SubjectMaterial = SubjectMaterial.SOFT,
     val ground: Ground = Ground.GRASS,
     val setting: Setting? = Setting.LAND,
     legCount: Int = 0,
+    /** Whether it may move and turn of itself; a house does not. */
+    val alive: Boolean = true,
 ) {
     constructor(
         design: FormDesign,
@@ -56,10 +60,11 @@ internal class CreatureLife(
         ground = design.world.ground,
         setting = design.world.setting,
         legCount = legCount,
+        alive = isAlive(design),
     )
 
     private val frontAngle = atan2(0f, if (frontX >= 0f) 1f else -1f)
-    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion)
+    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed)
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadX = FAR
@@ -83,6 +88,8 @@ internal class CreatureLife(
     var rollSpinDeg = 0f; private set
     var scaleMul = 1f; private set
     var squashY = 1f; private set
+    /** How far head and eyes are turned, in radians about the up axis. */
+    var headYaw = 0f; private set
     var speedNow = 0f; private set
     var worldFx: LifeAction? = null; private set
     var isActive = false; private set
@@ -116,7 +123,7 @@ internal class CreatureLife(
         player.reset()
         soundEmitter.reset()
         offsetX = 0f; offsetY = 0f; offsetZ = 0f
-        yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f
+        yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f; headYaw = 0f
         worldFx = null; lastSec = Float.NaN
         isActive = false
         idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -143,7 +150,9 @@ internal class CreatureLife(
         player.advance(dt, headX, headZ)
         val moved = hypot(player.posX - prevX, player.posZ - prevZ)
         speedNow = player.speedNow
-        isActive = moved > 1e-4f || (keepsAliveAtRest && canMove)
+        isActive = moved > 1e-4f || player.isMoving || (keepsAliveAtRest && canMove)
+        // Turning the head by d in heading is turning it by -d about the up axis.
+        headYaw = -player.lookYaw
         offsetX = player.posX
         offsetZ = player.posZ
         offsetY = player.offsetY
@@ -208,7 +217,15 @@ internal class CreatureLife(
             obstacles = emptyList(),
             seed = 0L,
             material = SubjectMaterial.PAPER,
+            alive = false,
         )
+
+        /** A creature or ink spirit, or anything the answer says walks, swims, flies or rolls. */
+        fun isAlive(design: FormDesign): Boolean =
+            design.kind == DesignKind.CREATURE || design.kind == DesignKind.ABSTRACT ||
+                design.nature.gait != Gait.NONE || design.effectiveLife().effectiveMotion(design).carry == MotionCarry.ROLL ||
+                // The answer gave it both a way of travelling and steps that travel.
+                (design.effectiveLife().motion != null && design.effectiveLife().moves)
 
         fun wrapAngle(a: Float): Float {
             val twoPi = (2.0 * PI).toFloat()
