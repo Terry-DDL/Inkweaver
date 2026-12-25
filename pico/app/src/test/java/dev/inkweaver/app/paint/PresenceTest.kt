@@ -272,7 +272,8 @@ class PresenceTest {
         val bad = ArrayList<String>()
         for (s in all) {
             if (s.faceOff.any { it > 15f }) bad += "${s.name} face off ${s.faceOff.map { it.toInt() }}"
-            if (s.long && s.axisOff.any { it < 30f || it > 65f }) bad += "${s.name} axis off ${s.axisOff.map { it.toInt() }}"
+            // It comes with its front, not aslant (IW-105).
+            if (s.long && s.axisOff.any { it > 30f }) bad += "${s.name} axis off ${s.axisOff.map { it.toInt() }}"
             if (s.differs.any { it < 0.15f }) bad += "${s.name} outlines differ ${s.differs.map { "%.2f".format(it) }}"
             if (s.size > 1.121f) bad += "${s.name} size ${s.size}"
             if (s.nearest < if (s.real) 0.45f else 1.5f) bad += "${s.name} came ${s.nearest} m near"

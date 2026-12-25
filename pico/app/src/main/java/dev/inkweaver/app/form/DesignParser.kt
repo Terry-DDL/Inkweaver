@@ -58,7 +58,10 @@ object DesignParser {
         "blue" to 0x2b5f8c, "green" to 0x2f7f63, "white" to 0xf2eee2,
     )
 
-    fun parse(reply: String): DesignResult {
+    fun parse(reply: String): DesignResult = parse(reply, stand = true)
+
+    /** [stand] false leaves the answer as it came, without [Anatomy], so that a test can compare the two. */
+    internal fun parse(reply: String, stand: Boolean): DesignResult {
         if (reply.length > MAX_CHARS) return DesignResult.Failure(DesignResult.Reason.TOO_LARGE)
         // Prose around the object may itself contain braces, so try a few starting points.
         var failure = DesignResult.Reason.NO_JSON
@@ -70,7 +73,8 @@ object DesignParser {
             try {
                 val root = reader.read() as Map<*, *>
                 if (root["parts"] is List<*> || root["details"] is List<*> || root["world"] is Map<*, *>) {
-                    val design = Settings.enforce(design(root), rest(root["rest"]))
+                    val read = Settings.enforce(design(root), rest(root["rest"]))
+                    val design = if (stand) Anatomy.standAll(read) else read
                     val empty = design.parts.all { it is Ball && it.cut } && design.details.isEmpty() && design.others.isEmpty() &&
                         design.world.scatter.isEmpty() && design.world.place.isEmpty()
                     return if (empty) DesignResult.Failure(DesignResult.Reason.EMPTY) else DesignResult.Success(design)

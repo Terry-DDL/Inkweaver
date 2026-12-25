@@ -148,7 +148,6 @@ class LifePlayer(
     private var targetTip = 0f
     private var targetLean = 0f
     private var targetSpread = 0f
-    private var watchSide = 0f
     /** How far the front third of a long body rises and its rest curls toward the person, 0..1 (IW-62). */
     var rise = 0f; private set
     /** How far a towering body lowers its front to the person, 0..1 (IW-68). */
@@ -319,7 +318,7 @@ class LifePlayer(
         posture = Posture.DRAWN; postureAmount = 0f; altitude = 0f
         flightSec = -1f; trickRest = 0f; formHeld = 0f; shuffle = 0f; nodSec = 0f
         spotX = 0f; spotZ = 0f; strollIn = nextStroll()
-        tip = 0f; lean = 0f; spread = 0f; watchSide = 0f; gazeMoving = false
+        tip = 0f; lean = 0f; spread = 0f; gazeMoving = false
         rise = 0f; peer = 0f; offSec = 0f; curl = 0f; travel = 0f; carryX = 0f; carryZ = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
         own?.reset(); pulsed = 0f
         mind.reset(); relation.reset(); flankRad = 0f; glance = 0f; glanceIn = 6f; paced = 0f; hop = 0f
@@ -646,7 +645,7 @@ class LifePlayer(
                     // Rises with the front.
                     Character.BOLD -> stance(1.18f, 0.06f, 0.015f, 0.03f, much)
                     // Leans forward.
-                    Character.CURIOUS -> { stance(0.86f, 0.03f, 0.05f, 0.0f, much); targetRoll = 0.1f * much }
+                    Character.CURIOUS -> { stance(0.86f, 0.03f, 0.05f, 0.0f, much); if (mind.age < TILT_SEC) targetRoll = 0.1f * much }
                     // Bows and bounces.
                     Character.PLAYFUL -> {
                         stance(0.84f, -0.07f, 0.015f, 0.04f, much)
@@ -893,17 +892,6 @@ class LifePlayer(
         }
     }
 
-    /** Where the body's front stands against the line to them while it watches: the face looks at them from there. */
-    private fun standOff(rel: Float): Float {
-        if (!long) return faceOff
-        if (mind.stage == Stage.ALONE) watchSide = 0f
-        // The side it already has: no turning round for it.
-        if (watchSide == 0f) watchSide = if (abs(faceOff) > 0.2f) sign(faceOff) else if (rel < 0f) -1f else 1f
-        val off = abs(faceOff)
-        return watchSide * if (off <= PI.toFloat() / 2f) off.coerceIn(ACROSS_MIN, ACROSS_MAX)
-        else off.coerceIn(PI.toFloat() - ACROSS_MAX, PI.toFloat() - ACROSS_MIN)
-    }
-
     /** Head and eyes first; the body follows only as far as they cannot, and stops once it is well inside that. */
     private fun look(dt: Float, engaged: Boolean, toward: Float) {
         // Busy with its own life, it looks at what it does, and back at them only now and then.
@@ -917,7 +905,8 @@ class LifePlayer(
         val step = (target.coerceIn(-near, near) - lookYaw) * (1f - exp(-8f * dt))
         lookYaw += step.coerceIn(-HEAD_RATE * dt, HEAD_RATE * dt)
         gazeMoving = abs(target - lookYaw) > 0.02f
-        val off = standOff(rel)
+        // It comes to them with its front, not aslant; the face says where the front of the look is.
+        val off = faceOff
         val error = wrapAngle(rel - off)
         // The whole front turns to them once and stays; only when they have gone well round it turns again.
         // A long body has less room: a little too far and it would stand end-on or flat.
@@ -1162,13 +1151,13 @@ class LifePlayer(
         const val SMALL_STATURE = 1.5f
         /** It never goes farther from home than this. */
         const val LEASH = 5f
-        private const val HEAD_REACH = 1.25f
+        /** The neck turns 60 degrees at most; past that the body has to. */
+        private const val HEAD_REACH = 1.047f
         private const val HEAD_RATE = 3.5f
+        /** A head cocked aside comes back after this long; it is never held so. */
+        private const val TILT_SEC = 1f
         /** A long body bends its front this far to look. */
-        private const val FRONT_REACH = 1.3f
-        /** A long body stands this far across, 38 to 57 degrees. */
-        private const val ACROSS_MIN = 0.7f
-        private const val ACROSS_MAX = 1f
+        private const val FRONT_REACH = 1.047f
         private const val WATCH_TURN = 2.5f
         private const val WATCH_ACCEL = 5f
         private const val STANCE_RATE = 4f
