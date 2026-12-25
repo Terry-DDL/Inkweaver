@@ -21,7 +21,12 @@ internal class Foliage(val positions: FloatArray, val colors: FloatArray, val in
     /** The shape on its own around its origin, for instanced copies. [haze] mixes in the colour of the air. */
     fun batch(painter: Painter, haze: Float, toned: Boolean = true): PaintedBatch {
         val out = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, twoSided = true)
-        out.addPlain(positions, uvs(), indices, painter.plain(colors, inks, toned) { haze })
+        val (litColors, litInks) = if (toned) {
+            StandingBrush.shadeFoliageByLight(colors, inks, positions, 0f, 0f, 0f, painter.light, sea = false)
+        } else {
+            colors to inks
+        }
+        out.addPlain(positions, uvs(), indices, painter.plain(litColors, litInks, toned) { haze })
         return checkNotNull(out.build())
     }
 }

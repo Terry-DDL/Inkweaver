@@ -490,7 +490,7 @@ internal object Trees {
 
     fun lotus(b: ItemBuilder, variant: Int) = with(b) {
         val d = Dice(577L + variant * 23)
-        val sides = pick(20, 16, 12, 10)
+        val sides = pick(16, 14, 12, 10)
         solid(line = 0f) {
             for (i in 0 until pick(4, 3, 3, 2)) {
                 val a = i * 2.2f + d.range(-0.3f, 0.3f)
@@ -517,36 +517,49 @@ internal object Trees {
             }
         }
         if (variant == 2) return@with
-        val h = if (variant == 0) 0.62f else 0.42f
+        val h = if (variant == 0) 0.62f else 0.44f
         solid(line = 0f) {
-            color(0x5c8a4a)
+            color(0x4c7c40)
             tube(floatArrayOf(0f, -0.1f, 0f, 0.03f, h * 0.5f, 0.02f, 0f, h, 0f), pick(3, 2, 1, 1), 3) { 0.014f }
+            if (level < 2) {
+                // Companion bud stem rising beside the main flower.
+                val bh = h * 0.72f
+                tube(floatArrayOf(0.18f, -0.1f, 0.14f, 0.21f, bh * 0.5f, 0.16f, 0.24f, bh, 0.18f), 2, 3) { 0.011f }
+            }
         }
-        solid(dark = -0.15f, shade = 0.55f, line = 0f) {
+        solid(dark = -0.12f, shade = 0.55f, line = 0f) {
             for (layer in 0 until pick(2, 2, 1, 1)) {
-                val count = pick(8, 6, 6, 4)
+                val count = pick(7, 6, 5, 4)
                 for (i in 0 until count) {
                     val a = 2 * PI.toFloat() * (i + layer * 0.5f) / count
-                    petal(a, h, if (layer == 0) 0.21f else 0.13f, if (layer == 0) 0.13f else 0.22f)
+                    petal(a, h, if (layer == 0) 0.21f else 0.13f, if (layer == 0) 0.15f else 0.22f)
                 }
             }
-            if (level < 2) { color(GOLD); dot(0f, h + 0.06f, 0f, 0.035f) }
+            if (level < 2) {
+                color(0x7c1d34); dot(0f, h + 0.035f, 0f, 0.042f)
+                color(GOLD); dot(0f, h + 0.068f, 0f, 0.030f)
+                // Plump closed lotus bud beside the open blossom.
+                val bh = h * 0.72f
+                ball(0.24f, bh + 0.06f, 0.18f, 0.038f, 0.072f, 0.038f, 3, 5) { up ->
+                    color(if (up < -0.2f) 0x4c7c40 else if (up < 0.35f) 0xd9526a else 0xfdeae2)
+                }
+            }
         }
     }
 
-    /** Cupped petal with an inner and an outer face: pale at the root and deep pink at the tip. */
+    /** Cupped arching lotus petal: dark crimson-rose throat, broad cupped belly, gently out-curving pearl-rose tip. */
     private fun dev.inkweaver.app.form.MeshBuffer.petal(a: Float, y: Float, out: Float, up: Float) {
-        val sx = -sin(a) * 0.062f; val sz = cos(a) * 0.062f
+        val sx = -sin(a) * 0.068f; val sz = cos(a) * 0.068f
         val cx = cos(a); val cz = sin(a)
+        val m = max(out * 0.62f, 0.02f)
         for (face in 0..1) {
-            color(0xf7d9d2)
+            color(if (face == 0) 0x861e36 else 0xd9647a)
             val root = vertex(0f, y, 0f)
-            color(0xf0a3a4)
-            val m = max(out * 0.72f, 0.02f)
-            val left = vertex(cx * m + sx, y + up * 0.5f, cz * m + sz)
-            val right = vertex(cx * m - sx, y + up * 0.5f, cz * m - sz)
-            color(0xd9526a)
-            val tip = vertex(cx * out, y + up, cz * out)
+            color(if (face == 0) 0xf2a2a8 else 0xe27284)
+            val left = vertex(cx * m + sx, y + up * 0.62f, cz * m + sz)
+            val right = vertex(cx * m - sx, y + up * 0.62f, cz * m - sz)
+            color(if (face == 0) 0xfff0e8 else 0xd8526a)
+            val tip = vertex(cx * out, y + up * 0.94f, cz * out)
             if (face == 0) { triangle(root, left, right); triangle(left, tip, right) }
             else { triangle(root, right, left); triangle(left, right, tip) }
         }
