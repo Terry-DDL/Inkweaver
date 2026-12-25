@@ -129,7 +129,7 @@ object MoverAnimator {
 
     /** Near school loop in front of and beside the person (IW-37). */
     private const val NEAR_OMEGA = 0.24f
-    private const val NEAR_START_PHASE = 0.08f
+    private const val NEAR_START_PHASE = 0.62f
     private const val NEAR_AMP_X = 1.75f
     private const val NEAR_AMP_Z = 0.40f
 }

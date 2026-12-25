@@ -141,12 +141,12 @@ class PaintedWorld private constructor(
             built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f)) }
             for (d in built.details) {
                 if (d.skinned) {
-                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f))
+                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f, detail = true))
                 } else {
-                    solids.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f))
+                    solids.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f, detail = true))
                 }
             }
-            return assemble(solids, built.world, seed, limits, cancel, others)
+            return assemble(solids, built.world, seed, limits, cancel, others, skinShapes = built.design?.let { SkinUv.shapesFor(it) })
         }
 
         /**
@@ -204,6 +204,7 @@ class PaintedWorld private constructor(
         private fun assemble(
             solids: List<Solid>, world: WorldLayout, seed: Long, limits: PaintLimits, cancel: CancelCheck,
             others: List<Pair<BuiltSubject, List<Solid>>> = emptyList(),
+            skinShapes: List<SkinUv.Shape>? = null,
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
@@ -250,7 +251,13 @@ class PaintedWorld private constructor(
                 cancel.check()
                 val m = s.mesh
                 val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush)
-                out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, paint)
+                val target = out.of(s.texture, PaintLayer.SCULPTURE)
+                if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty()) {
+                    if (s.detail) SkinUv.addDetailTo(target, m.positions, m.normals, m.indices, paint)
+                    else SkinUv.addTo(target, m.positions, m.indices, paint, skinShapes)
+                } else {
+                    target.addMetric(m.positions, m.normals, m.indices, paint)
+                }
                 if (s.line > 0 && plan.contours(s)) {
                     contour(painter, out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line)
                 }

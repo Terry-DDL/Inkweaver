@@ -26,16 +26,16 @@ class UnchangedMeadowsTest {
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
     // Water and air cast no contact shadow, so they are untouched.
     private val before = mapOf(
-        "beast grass" to "6ecb2799", "beast snow" to "66c30bc7", "beast water" to "dee41e86", "beast air" to "2f90b556",
+        "beast grass" to "5efef446", "beast snow" to "f49ccd77", "beast water" to "d345e983", "beast air" to "65c0065d",
         "land grass" to "55b56657", "land snow" to "07543f88", "land water" to "12c5faf8", "land air" to "b4a46cdf",
         "drawing LAND" to "a24cfd9c", "drawing WATER" to "4c93660a", "drawing AIR" to "b56b9d34",
     )
 
-    /** Taken before the desert was painted anew. Dry-land sums updated for IW-30C; sea sums updated for IW-37 near school; beast sums updated for IW-41 R1 LegGuard. */
+    /** Taken before the desert was painted anew. Dry-land sums updated for IW-30C; sea sums updated for IW-37 near school; beast sums updated for IW-41 R1 LegGuard; SKIN subjects updated for IW-60 SkinUv. */
     private val besideTheDesert = mapOf(
-        "carp" to "4ebe9eed", "carp near" to "355a331d", "grass dunes" to "d192424c", "grass dunes near" to "86eecfde",
-        "snow dunes" to "67c08102", "snow dunes near" to "ac86ea80", "water dunes" to "31f9d707", "water dunes near" to "09affabf",
-        "whale" to "2d76f78e", "wreck" to "5a9ff7ac",
+        "carp" to "73bb9d8a", "carp near" to "355a331d", "grass dunes" to "52ba03ff", "grass dunes near" to "86eecfde",
+        "snow dunes" to "c62616d1", "snow dunes near" to "ac86ea80", "water dunes" to "31f9d707", "water dunes near" to "09affabf",
+        "whale" to "3be6b46d", "wreck" to "26c98cb4",
     )
 
     @Test
