@@ -11,6 +11,7 @@ import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.touch.MotionSoundEvent
 import dev.inkweaver.app.touch.Obstacle
 import dev.inkweaver.app.touch.TouchTarget
+import dev.inkweaver.app.touch.Walker
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -36,7 +37,7 @@ class PreparedSubject(
 }
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
-internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 0f, pivotZ: Float = 0f) {
+internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
     /** The posed places of each skinned batch. */
     val pose: Map<Int, FloatArray> =
         prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
@@ -77,6 +78,42 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         }
         most
     } ?: FloatArray(3)
+
+    /** For a body that walks on legs: its walker and how each mesh hangs on the bones. */
+    private val walker = prepared?.rig?.skeleton?.let { s ->
+        val frame = prepared.rig.frame
+        Walker(s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ)))
+    }
+    private val hung = HashMap<PartRig.SkinBinding, Skeleton.Weights>()
+
+    private fun weightsOf(skeleton: Skeleton, bind: PartRig.SkinBinding): Skeleton.Weights = hung.getOrPut(bind) {
+        val skin = bind.skin
+        val piece = bind.pieceOf
+        if (skin == null || piece == null) skeleton.bind(bind.basePos) else {
+            // A detail goes in one piece with the patch of skin it sits on.
+            val of = weightsOf(skeleton, skin)
+            val bone = IntArray(piece.size * Skeleton.SLOTS)
+            val share = FloatArray(piece.size * Skeleton.SLOTS)
+            for (v in piece.indices) {
+                val from = bind.detailAnchors[piece[v]].skinVertex * Skeleton.SLOTS
+                of.bone.copyInto(bone, v * Skeleton.SLOTS, from, from + Skeleton.SLOTS)
+                of.share.copyInto(share, v * Skeleton.SLOTS, from, from + Skeleton.SLOTS)
+            }
+            Skeleton.Weights(bone, share)
+        }
+    }
+
+    /** The bones the walker posed, over every mesh. Nothing is scaled, bent or braked. */
+    private fun walk(pr: PreparedPartRig, walker: Walker): Boolean {
+        val skeleton = pr.rig.skeleton!!
+        val floor = minOf(0f, pr.rig.groundY)
+        for (bind in pr.bindingsByBatchIndex.values) {
+            skeleton.skin(walker, weightsOf(skeleton, bind), bind.basePos, bind.outPos, floor)
+            pr.rig.frame.toDesignInPlace(bind.outPos)
+        }
+        posed = true
+        return true
+    }
 
     /** How far the front of a long body is turned by now, in radians of `atan2(z, x)`. */
     val stanceTurn: Float get() = stance?.turn ?: 0f
@@ -150,6 +187,10 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             localHeadCanon
         } else null
         val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
+        if (walker != null && life != null && phaseOverride == null) {
+            life.walker = walker
+            return walk(pr, walker)
+        }
         val target = when {
             phaseOverride != null -> 1f
             life != null && life.isActive -> 1f
