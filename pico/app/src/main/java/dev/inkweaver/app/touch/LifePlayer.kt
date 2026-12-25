@@ -993,8 +993,10 @@ class LifePlayer(
         var wantVx = relation.velX; var wantVz = relation.velZ
         val dx = posX - headX; val dz = posZ - headZ
         val d = hypot(dx, dz)
+        // How much faster than a walk they come at it.
+        val rush = (approach - WALK).coerceIn(0f, 2f)
         val keep = if (alive) relation.floor else minHeadDist
-        val short = keep + (if (relation.contact) 0f else GIVE_EARLY * approach.coerceIn(0f, 1f)) - d
+        val short = keep + (if (relation.contact) 0f else GIVE_EARLY * approach.coerceIn(0f, 1f) + RUSH_EARLY * rush) - d
         // Its wishes end at the floor and at the edge of its ground.
         if (d > 1e-3f) {
             val inward = -(wantVx * dx + wantVz * dz) / d
@@ -1029,7 +1031,7 @@ class LifePlayer(
             }
             val way = hypot(bestX, bestZ)
             if (way > 1e-3f) {
-                val pace = (approach.coerceAtLeast(0f) + GIVE_URGE * short).coerceAtMost(GIVE_SPEED)
+                val pace = (approach.coerceAtLeast(0f) + GIVE_URGE * short).coerceAtMost(maxOf(GIVE_SPEED, approach + RUSH_LEAD * rush))
                 wantVx = bestX / way * pace; wantVz = bestZ / way * pace
                 if (bestSide != 0f) giveSide = bestSide
             }
@@ -1204,6 +1206,9 @@ class LifePlayer(
         private const val ARM_LENGTH = 0.9f
         private const val GIVE_EARLY = 0.5f
         private const val GIVE_SPEED = 2.6f
+        private const val WALK = 1.5f
+        private const val RUSH_EARLY = 0.8f
+        private const val RUSH_LEAD = 0.3f
         private const val GIVE_URGE = 3f
         private const val GIVE_ACCEL = 8f
         private const val GIVE_PROBE = 1.2f
