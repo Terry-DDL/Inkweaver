@@ -292,7 +292,7 @@ class FrontFacesTest {
             }
             val mean = sum / n
             val std = kotlin.math.sqrt((sum2 / n - mean * mean).coerceAtLeast(0.0))
-            assertTrue("$name front 0.7m face has readable tonal structure (std=$std)", std > 0.045)
+            assertTrue("$name front 0.7m face has subtle stroke-aligned tonal structure (std=$std)", std > 0.015)
         }
         // Verify bird's beak is NOT severed into a detached piece by the beak cut.
         val bird = renderer.loadDesign("src/test/resources/ai/answer-bird.json")

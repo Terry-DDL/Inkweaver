@@ -1358,56 +1358,44 @@ internal object SkinPainter {
                 val depth = (browShade * (0.10f + 0.14f * metrics.temperAnger) * faceMask).coerceIn(0f, 0.22f)
                 r = mix(r, foldInk[0], depth); g = mix(g, foldInk[1], depth); b = mix(b, foldInk[2], depth)
             }
-            // Front-face tonal planes (IW-86): illuminated brow-to-muzzle bridge framed by shaded lore/temple
-            // flanks, brow arches, and midline mouth/beak-root contrast; strong on side-eyed heads, subtle on front-eyed faces.
+            // Front-face tonal planes (IW-86 / IW-90): subtle, stroke-aligned bridge highlight and lore/brow/crown
+            // shading at half strength along the coat brush direction so planes read as brushwork, never smudges.
             if (metrics.eyes.size >= 2 && frontDot > 0.02f) {
                 val planeWeight = 0.18f + 0.82f * metrics.sideEyedAmt
                 val halfSp = max(metrics.eyeSpread * 0.5f, eyeR * 1.4f)
                 val fLat = ((x - metrics.eyeMidX) * metrics.eyeRightX + (z - metrics.eyeMidZ) * metrics.eyeRightZ) / halfSp
                 val fUp = (y - metrics.eyeMidY) / halfSp
+                val fFwd = ((x - metrics.eyeMidX) * metrics.frontX + (z - metrics.eyeMidZ) * metrics.frontZ) / halfSp
                 val absLat = abs(fLat)
                 val fwdVis = smoothstep(0.02f, 0.42f, frontDot)
-                // 1. Illuminated central bridge plane running from glabella down the midline to muzzle/beak/mouth.
-                val bridgeBand = (1f - smoothstep(0.16f, 0.52f, absLat)) *
-                    smoothstep(-1.45f, -0.75f, fUp) * (1f - smoothstep(0.38f, 0.88f, fUp)) * fwdVis
+                val strokeAlong = fUp * 0.72f - fFwd * 0.68f
+                val strokeNoise = Noise.value(fLat * 18f + (washLow - 0.5f) * 1.4f, strokeAlong * 3.6f, y * 2.2f + 3.1f)
+                val strokeMod = 0.35f + 0.65f * smoothstep(0.20f, 0.80f, strokeNoise)
+                // 1. Soft illuminated central bridge plane feathered along the strokes.
+                val bridgeBand = (1f - smoothstep(0.16f, 0.56f, absLat)) *
+                    smoothstep(-1.35f, -0.65f, fUp) * (1f - smoothstep(0.36f, 0.88f, fUp)) * fwdVis
                 if (bridgeBand > 0.01f) {
-                    val hi = (bridgeBand * faceMask * (0.34f + 0.08f * washMid) * planeWeight).coerceIn(0f, 0.40f)
-                    val lr = mix(cleanFace[0], 0.98f, 0.46f)
-                    val lg = mix(cleanFace[1], 0.97f, 0.46f)
-                    val lb = mix(cleanFace[2], 0.93f, 0.46f)
+                    val hi = (bridgeBand * faceMask * (0.16f + 0.04f * washMid) * planeWeight * strokeMod).coerceIn(0f, 0.19f)
+                    val lr = mix(cleanFace[0], 0.98f, 0.42f)
+                    val lg = mix(cleanFace[1], 0.97f, 0.42f)
+                    val lb = mix(cleanFace[2], 0.93f, 0.42f)
                     r = mix(r, lr, hi)
                     g = mix(g, lg, hi)
                     b = mix(b, lb, hi)
                 }
-                // 2. Painterly shaded lore, brow-arch, and temple-flank planes leading the eye down to the midline.
-                val loreFlank = smoothstep(0.28f, 0.60f, absLat) * (1f - smoothstep(0.92f, 1.35f, absLat)) *
-                    smoothstep(-0.98f, -0.28f, fUp) * (1f - smoothstep(0.32f, 0.82f, fUp)) * fwdVis
+                // 2. Subtle stroke-feathered lore, brow-arch, and temple-flank shading at half strength.
+                val loreFlank = smoothstep(0.28f, 0.62f, absLat) * (1f - smoothstep(0.92f, 1.38f, absLat)) *
+                    smoothstep(-0.95f, -0.25f, fUp) * (1f - smoothstep(0.32f, 0.82f, fUp)) * fwdVis
                 val browArcY = 0.34f + 0.16f * (1f - smoothstep(0.0f, 0.85f, absLat))
-                val browArc = (1f - smoothstep(0.08f, 0.28f, abs(fUp - browArcY))) *
-                    (1f - smoothstep(0.75f, 1.25f, absLat)) * fwdVis * 0.85f
+                val browArc = (1f - smoothstep(0.08f, 0.30f, abs(fUp - browArcY))) *
+                    (1f - smoothstep(0.75f, 1.25f, absLat)) * fwdVis * 0.80f
                 val crownFrame = smoothstep(0.52f, 0.98f, fUp) * (1f - smoothstep(1.25f, 1.85f, fUp)) *
-                    (0.50f + 0.50f * smoothstep(0.20f, 0.82f, absLat)) * fwdVis * 0.78f
-                val planeShade = (max(loreFlank, max(browArc, crownFrame)) * faceMask * (0.40f + 0.08f * washLow) * planeWeight).coerceIn(0f, 0.46f)
+                    (0.50f + 0.50f * smoothstep(0.20f, 0.82f, absLat)) * fwdVis * 0.72f
+                val planeShade = (max(loreFlank, max(browArc, crownFrame)) * faceMask * (0.19f + 0.04f * washLow) * planeWeight * strokeMod).coerceIn(0f, 0.22f)
                 if (planeShade > 0.005f) {
                     r = mix(r, inkTint[0], planeShade)
                     g = mix(g, inkTint[1], planeShade)
                     b = mix(b, inkTint[2], planeShade)
-                }
-                // 3. Midline mouth / beak-base focal contrast on side-eyed heads so the lower face anchors head-on views.
-                if (metrics.sideEyedAmt > 0.15f) {
-                    val midFocal = (1f - smoothstep(0.14f, 0.60f, absLat)) * fwdVis
-                    val upperLipHi = (1f - smoothstep(0.04f, 0.18f, abs(fUp + 0.64f))) * midFocal * faceMask * 0.24f * metrics.sideEyedAmt
-                    if (upperLipHi > 0.005f) {
-                        r = mix(r, 0.98f, upperLipHi); g = mix(g, 0.96f, upperLipHi); b = mix(b, 0.92f, upperLipHi)
-                    }
-                    val lipCrease = (1f - smoothstep(0.04f, 0.20f, abs(fUp + 0.84f))) * (1f - smoothstep(0.16f, 0.52f, absLat)) * fwdVis
-                    val underMouth = smoothstep(-0.78f, -1.08f, fUp) * (1f - smoothstep(-1.24f, -1.62f, fUp)) * midFocal
-                    val mouthShade = (max(underMouth * 0.65f, lipCrease * 0.92f) * faceMask * 0.46f * metrics.sideEyedAmt).coerceIn(0f, 0.44f)
-                    if (mouthShade > 0.005f) {
-                        r = mix(r, inkTint[0], mouthShade)
-                        g = mix(g, inkTint[1], mouthShade)
-                        b = mix(b, inkTint[2], mouthShade)
-                    }
                 }
             }
         }
