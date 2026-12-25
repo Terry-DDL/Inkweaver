@@ -19,7 +19,7 @@ EVENT_DB = -20.0
 # name -> (rate out, high pass Hz, low pass Hz). The loops keep their seam: every filter runs round the loop.
 LOOPS = {
     'meadow': (24000, 90, 9000),
-    'lake': (24000, 70, 8000),
+    'lake': (16000, 70, 7000),
     'snow': (16000, 70, 5000),
     'sand': (16000, 70, 5500),
     'deep_water': (16000, 45, 2500),
@@ -70,6 +70,19 @@ def guqin(src, dst):
         save(f'guqin_{n}', out, 0.006, 1.2)
 
 
+def far_birds(src, dst):
+    """The one bird call heard from across the water: slower or faster, muffled, with a faint answer from the far side."""
+    bird = clean(src, 'voice_bird', 400, 6000, 1.6)
+    for i, (speed, top) in enumerate(((0.92, 4500), (1.08, 5000), (0.8, 3500))):
+        call = low(resample(bird, 24000, int(round(24000 / speed))), top, 24000)
+        out = call + [0.0] * int(0.6 * 24000)
+        for gap, share in ((0.17, 0.22), (0.41, 0.09)):
+            for j, s in enumerate(call):
+                out[j + int(gap * 24000)] += share * s
+        out = level(fade(out, 0.06, 0.4, 24000), EVENT_DB - 4, 24000, window=0.2)
+        write_wav(os.path.join(dst, f'far_bird_{i + 1}.wav'), out, 24000)
+
+
 def loop(src, dst, name):
     out_rate, hp, lp = LOOPS[name]
     rate, buf = read_wav(os.path.join(src, name + '.wav'))
@@ -100,3 +113,4 @@ if __name__ == '__main__':
     for n in CUTS:
         cut(source, target, n)
     guqin(source, target)
+    far_birds(source, target)

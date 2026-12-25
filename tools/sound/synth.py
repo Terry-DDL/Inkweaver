@@ -11,7 +11,7 @@ import math
 import os
 import sys
 
-from dsp import (RATE, band, fade, high, level, loopify, low, mix, noise, resample, resonate, rng_for, silence,
+from dsp import (RATE, band, best_seam, fade, high, level, loopify, low, mix, noise, resample, resonate, rng_for, silence,
                  sweep_low, write_wav)
 
 TAU = 2 * math.pi
@@ -179,9 +179,197 @@ def chimes(rng, seconds):
     return out
 
 
-# name -> (maker, seconds, rate, loudness). A maker of noise cross-fades its own seam.
+def waver(seconds, rng, cycles=(1, 2, 3, 5)):
+    """A slow swell between 0 and 1 that comes back to where it began at the end of the loop."""
+    parts = [(c, rng.uniform(0, TAU), rng.uniform(0.5, 1.0) / c ** 0.5) for c in cycles]
+    total = sum(g for _, _, g in parts)
+    n = int(seconds * RATE)
+    return [0.5 + 0.5 * sum(g * math.sin(TAU * c * i / n + ph) for c, ph, g in parts) / total for i in range(n)]
+
+
+def airy(seconds, rng, lo, hi, depth, cycles=(1, 2, 3, 5), overlap=1.5):
+    """Filtered noise that swells and sinks: wind, far water."""
+    base = loopify(band(noise(int((seconds + overlap) * RATE), rng), lo, hi), overlap)
+    return [s * (1 - depth + depth * w * w * 2) for s, w in zip(base, waver(len(base) / RATE, rng, cycles))]
+
+
+def specks(out, rng, per_second, length, lo, hi, gain):
+    """Many tiny resonant ticks scattered round the loop: drops, flakes, leaf touching leaf."""
+    for _ in range(int(per_second * len(out) / RATE)):
+        f = math.exp(rng.uniform(math.log(lo), math.log(hi)))
+        n = max(8, int(rng.uniform(0.4, 1.0) * length * RATE))
+        g = gain * rng.random() ** 2
+        tick = [g * math.sin(TAU * f * i / RATE) * math.sin(math.pi * min(1.0, 4 * i / n) / 2)
+                * math.exp(-5.0 * i / n) * (1 - i / n) for i in range(n)]
+        mix(out, rng.randrange(len(out)), tick, wrap=True)
+    return out
+
+
+def sea(rng, seconds):
+    """Open water: a broad low breathing with a little wind over it."""
+    deep = airy(seconds, rng, 70, 420, 0.7, (2, 3))
+    air = airy(seconds, rng, 300, 1600, 0.6, (1, 4, 5))
+    return [a + 0.35 * b for a, b in zip(deep, air)]
+
+
+def waves(rng, seconds):
+    """Far waves: each one rises slowly, spills, and draws back."""
+    out = [0.15 * s for s in airy(seconds, rng, 120, 700, 0.3)]
+    at = 0.5
+    while at < seconds - 3.0:
+        length = rng.uniform(4.0, 6.0)
+        n = int(length * RATE)
+        surf = sweep_low(noise(n, rng), lambda t: 250 + 1700 * math.sin(math.pi * min(1.0, t * 1.25)) ** 3)
+        surf = [s * math.sin(math.pi * (i / n) ** 0.75) ** 2 for i, s in enumerate(high(surf, 90))]
+        mix(out, int(at * RATE), surf, rng.uniform(0.5, 1.0), wrap=True)
+        at += rng.uniform(3.6, 5.4)
+    return out
+
+
+def storm(rng, seconds):
+    """Heavy wind with gusts and a thin whistle in them."""
+    body = airy(seconds, rng, 80, 700, 0.8, (2, 3, 5, 7))
+    hiss = airy(seconds, rng, 500, 2200, 0.9, (3, 5, 7))
+    whistle = resonate(loopify(noise(int((seconds + 1) * RATE), rng), 1.0), 760, 14)
+    swell = waver(seconds, rng, (2, 3))
+    return [a + 0.3 * b + 0.5 * c * w ** 3 for a, b, c, w in zip(body, hiss, whistle, swell)]
+
+
+def rain(rng, seconds):
+    """Rain on leaves and water: a soft wash and very many small drops."""
+    out = [0.16 * s for s in airy(seconds, rng, 700, 5200, 0.25)]
+    specks(out, rng, 190, 0.012, 1300, 6000, 0.16)
+    return specks(out, rng, 9, 0.05, 500, 1500, 0.3)
+
+
+def night(rng, seconds):
+    """Crickets, some near and some far, each with its own pace."""
+    out = [0.02 * s for s in airy(seconds, rng, 150, 900, 0.4)]
+    for f, chirps, gain in ((4200, 17, 0.20), (3720, 13, 0.10), (4650, 22, 0.05), (3300, 9, 0.05)):
+        gap = len(out) / chirps
+        offset = rng.random() * gap
+        for k in range(chirps):
+            if rng.random() < 0.18:
+                continue  # it rests now and then
+            syl = tone(0.022, lambda t: f)
+            syl = fade(syl, 0.006, 0.01)
+            start = int(offset + k * gap + rng.uniform(-0.04, 0.04) * RATE)
+            for p in range(rng.randrange(3, 5)):
+                mix(out, start + int(p * 0.036 * RATE), syl, gain, wrap=True)
+    return low(out, 6500, wrap=True)
+
+
+def night_air(rng, seconds):
+    """The still air of a night: hardly anything."""
+    return airy(seconds, rng, 70, 380, 0.5, (1, 2, 3))
+
+
+def snowfall(rng, seconds):
+    """The hush of falling snow: muffled air and now and then a flake touching."""
+    out = airy(seconds, rng, 90, 520, 0.35, (1, 2))
+    return specks(out, rng, 5, 0.02, 2200, 4200, 0.05)
+
+
+def leaves(rng, seconds):
+    """Leaves and grass stirring."""
+    swell = waver(seconds, rng, (2, 3, 5))
+    out = [0.18 * s * w for s, w in zip(airy(seconds, rng, 1400, 5000, 0.3), swell)]
+    for _ in range(int(seconds * 42)):
+        at = rng.randrange(len(out))
+        if rng.random() > swell[at] ** 2 * 1.6:
+            continue  # they stir together, when the air moves
+        n = int(rng.uniform(0.008, 0.05) * RATE)
+        brush = high(low(noise(n, rng), 5200), 1800)
+        mix(out, at, [s * math.sin(math.pi * i / n) ** 2 for i, s in enumerate(brush)], rng.uniform(0.1, 0.45), wrap=True)
+    return out
+
+
+def reeds(rng, seconds):
+    """Water lapping among stems."""
+    out = [0.05 * s for s in airy(seconds, rng, 200, 1100, 0.6)]
+    at = 0.2
+    while at < seconds:
+        n = int(rng.uniform(0.25, 0.6) * RATE)
+        top = rng.uniform(600, 1300)
+        lap = sweep_low(noise(n, rng), lambda t: 200 + top * math.sin(math.pi * t))
+        mix(out, int(at * RATE), [s * math.sin(math.pi * i / n) ** 2 for i, s in enumerate(lap)],
+            rng.uniform(0.2, 0.7), wrap=True)
+        if rng.random() < 0.5:
+            mix(out, int((at + 0.15) * RATE), drop(rng, 0), rng.uniform(0.05, 0.2), wrap=True)
+        at += rng.uniform(0.5, 1.5)
+    return out
+
+
+# --- single sounds from a place ------------------------------------------------
+
+def drop(rng, v):
+    """One drop into still water."""
+    out = silence(0.7)
+    f0 = rng.uniform(650, 1100)
+    for at, share in ((0.02, 1.0), (rng.uniform(0.13, 0.22), 0.25)):
+        ring = tone(0.14, lambda t: f0 * (1 + 0.9 * min(1.0, t / 0.05)))
+        ring = [s * math.exp(-34.0 * i / RATE) for i, s in enumerate(ring)]
+        mix(out, int(at * RATE), fade(ring, 0.004, 0.02), share)
+    return fade(out, 0.005, 0.2)
+
+
+def gust(rng, v):
+    """One gust passing."""
+    n = int((3.4 + 0.5 * v) * RATE)
+    top = (900, 650, 1300)[v]
+    air = high(sweep_low(noise(n, rng), lambda t: 180 + top * math.sin(math.pi * t) ** 2), 100)
+    return fade([s * math.sin(math.pi * i / n) ** 2 for i, s in enumerate(air)], 0.3, 0.6)
+
+
+def frog(rng, v):
+    """A frog: two or three rattling calls."""
+    out = silence(1.3)
+    base = (150.0, 190.0, 125.0)[v]
+    body = (850, 1150, 700)[v]
+    at = 0.03
+    for _ in range(2 + v % 2):
+        length = rng.uniform(0.16, 0.24)
+        call = voiced(length, rng, lambda t: base * (1 + 0.25 * t / length), [(body, 6, 1.0), (body * 2.1, 8, 0.3)],
+                      rough=0.95, rough_hz=rng.uniform(32, 44))
+        mix(out, int(at * RATE), fade(call, 0.03, 0.08), 1.0)
+        at += length + rng.uniform(0.14, 0.26)
+    return fade(out, 0.01, 0.1)
+
+
+def thunder(rng, v):
+    """Thunder a long way off: no crack, only the rolling."""
+    n = int((5.0 + v) * RATE)
+    roll = sweep_low(noise(n, rng), lambda t: 340 - 240 * t)
+    bumps = [rng.uniform(0.05, 0.55) for _ in range(5)]
+    out = []
+    for i, s in enumerate(high(roll, 45)):
+        t = i / n
+        env = sum(math.exp(-((t - b) / 0.07) ** 2) * (1 - b) for b in bumps) + 0.25 * math.sin(math.pi * t)
+        out.append(s * env * math.exp(-1.6 * t))
+    return fade(out, 0.4, 1.8)
+
+
+# name -> (maker, seconds, rate, loudness). A maker of noise cross-fades its own seam. Lengths differ on purpose, so
+# that two layers never come round together.
 LOOPS = {
     'chimes': (chimes, 14.0, 24000, LOOP_DB),
+    'sea': (sea, 21.0, 16000, LOOP_DB),
+    'waves': (waves, 19.0, 16000, LOOP_DB),
+    'storm': (storm, 17.0, 16000, LOOP_DB + 2),
+    'rain': (rain, 11.0, 24000, LOOP_DB),
+    'night': (night, 13.0, 24000, LOOP_DB - 4),
+    'night_air': (night_air, 15.0, 16000, LOOP_DB - 6),
+    'snowfall': (snowfall, 15.0, 16000, LOOP_DB - 8),
+    'leaves': (leaves, 12.0, 24000, LOOP_DB - 2),
+    'reeds': (reeds, 16.0, 24000, LOOP_DB - 2),
+}
+
+# name -> (maker, how many variants, loudness, rate)
+PLACED = {
+    'drop': (drop, 3, EVENT_DB - 2, 24000),
+    'gust': (gust, 3, EVENT_DB - 4, 16000),
+    'frog': (frog, 3, EVENT_DB - 2, 24000),
+    'thunder': (thunder, 2, EVENT_DB, 16000),
 }
 
 
@@ -207,8 +395,13 @@ def build(out_dir):
             label = f'{name}_{v + 1}'
             buf = maker(rng_for(label), v)
             write_wav(os.path.join(out_dir, label + '.wav'), level(buf, db, window=0.1))
+    for name, (maker, count, db, rate) in PLACED.items():
+        for v in range(count):
+            label = f'{name}_{v + 1}'
+            buf = resample(maker(rng_for(label), v), RATE, rate)
+            write_wav(os.path.join(out_dir, label + '.wav'), level(buf, db, rate, window=0.3), rate)
     for name, (maker, seconds, rate, db) in LOOPS.items():
-        buf = resample(maker(rng_for(name), seconds), RATE, rate, wrap=True)
+        buf = best_seam(resample(maker(rng_for(name), seconds), RATE, rate, wrap=True), rate)
         write_wav(os.path.join(out_dir, name + '.wav'), level(buf, db, rate), rate)
 
 

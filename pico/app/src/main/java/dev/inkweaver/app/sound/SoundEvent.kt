@@ -30,6 +30,13 @@ enum class SoundEvent(vararg val files: String) {
     /** A short guqin phrase, for when the person plays the instrument. */
     GUQIN_PHRASE("audio/guqin_1.wav", "audio/guqin_2.wav", "audio/guqin_3.wav", "audio/guqin_4.wav"),
 
+    /** Single sounds that come now and then from somewhere in a world. */
+    FAR_BIRD("audio/far_bird_1.wav", "audio/far_bird_2.wav", "audio/far_bird_3.wav"),
+    DROP("audio/drop_1.wav", "audio/drop_2.wav", "audio/drop_3.wav"),
+    GUST("audio/gust_1.wav", "audio/gust_2.wav", "audio/gust_3.wav"),
+    FROG("audio/frog_1.wav", "audio/frog_2.wav", "audio/frog_3.wav"),
+    THUNDER("audio/thunder_1.wav", "audio/thunder_2.wav"),
+
     /** One friendly creature sound, for a later touch. */
     CREATURE("audio/creature_1.wav", "audio/creature_2.wav", "audio/creature_3.wav"),
 
@@ -48,7 +55,7 @@ enum class SoundEvent(vararg val files: String) {
     FX_WHOOSH("audio/fx_whoosh_1.wav", "audio/fx_whoosh_2.wav", "audio/fx_whoosh_3.wav");
 
     /** Sounds with a note in them keep their speed; the others may wander a little. */
-    val pitched: Boolean get() = this != BRUSH && this != BUBBLE && this != CREATURE && !name.startsWith("FX_")
+    val pitched: Boolean get() = this != BRUSH && this != BUBBLE && this != CREATURE && this != DROP && this != GUST && this != FROG && this != THUNDER && !name.startsWith("FX_")
 
     companion object {
         /** Every file any event may play, with no repeats. Tests check each one exists. */

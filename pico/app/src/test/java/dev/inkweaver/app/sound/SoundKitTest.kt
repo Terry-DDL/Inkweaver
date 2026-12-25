@@ -1,6 +1,8 @@
 package dev.inkweaver.app.sound
 
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.design
 import dev.inkweaver.app.form.strokes
@@ -23,14 +25,16 @@ class SoundKitTest {
     private val assets = File("src/main/assets/audio")
     private val credits = File("../../docs/sound-credits.md")
 
-    private val loops = setOf("meadow.wav", "lake.wav", "snow.wav", "sand.wav", "deep_water.wav", "chimes.wav")
+    private val loops = setOf("meadow.wav", "lake.wav", "snow.wav", "sand.wav", "deep_water.wav", "chimes.wav", "sea.wav", "waves.wav",
+        "storm.wav", "rain.wav", "night.wav", "night_air.wav", "snowfall.wav", "leaves.wav", "reeds.wav")
 
     /** Every file the code names, as bare names under audio/. */
     private fun named(): Set<String> {
         val fromEvents = SoundEvent.allFiles()
         val fromAmbient = AmbientLoop.entries.map { it.file }.filter { it.isNotEmpty() }
         val fromPoints = PointFile.entries.map { it.file }
-        return (fromEvents + fromAmbient + fromPoints).map { it.removePrefix("audio/") }.toSet()
+        val fromMiddle = MiddleLoop.entries.map { it.file }.filter { it.isNotEmpty() }
+        return (fromEvents + fromAmbient + fromMiddle + fromPoints).map { it.removePrefix("audio/") }.toSet()
     }
 
     @Test
@@ -90,6 +94,18 @@ class SoundKitTest {
                 assertTrue("$label point in the ring", hypot(p.x, p.z) >= 0f)
             }
         }
+    }
+
+    @Test
+    fun everyKindOfPlaceHasItsLayers() {
+        val scapes = buildList {
+            for (s in Setting.entries + null) for (g in Ground.entries) for (m in Mood.entries) for (sea in listOf(false, true)) {
+                add(Scape.of(s, g, m, sea))
+            }
+        }
+        for (s in scapes) assertTrue("too many single sounds", s.rare.size <= 3)
+        assertEquals(AmbientLoop.entries.toSet(), scapes.map { it.ambient }.toSet())
+        assertEquals(MiddleLoop.entries.toSet(), scapes.map { it.middle }.toSet())
     }
 
     @Test

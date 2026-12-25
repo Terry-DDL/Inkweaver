@@ -70,6 +70,29 @@ test above still passes.
 | `audio/voice_horse.wav` | Horse neighing #5 | Joseph SARDIN | [bigsoundbank.com/s1542](https://bigsoundbank.com/horse-neighing-5-s1542.html) | CC0 1.0 | 2026-12-23 (uploaded 2019-08-10) | cut, mono 48 kHz, faded, level changed, rumble and hiss removed, ends softened (refine.py) |
 | `audio/voice_cow.wav` | Moo 3 - Moo Moo the Cow | manofham | [freesound.org/s/700380](https://freesound.org/people/manofham/sounds/700380/) | CC0 1.0 | 2026-12-23 (uploaded 2023-08-25) | cut, mono 48 kHz, faded, level changed, rumble and hiss removed, ends softened (refine.py) |
 | `audio/chimes.wav` | Far lantern bells, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/sea.wav` | Open water, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/waves.wav` | Far waves, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/storm.wav` | Heavy wind, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/rain.wav` | Rain on leaves and water, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/night.wav` | Crickets, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/night_air.wav` | Still night air, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/snowfall.wav` | The hush of falling snow, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/leaves.wav` | Leaves and grass stirring, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/reeds.wav` | Water lapping among stems, a loop | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/drop_1.wav` | A drop into water | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/drop_2.wav` | A drop into water | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/drop_3.wav` | A drop into water | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/gust_1.wav` | A gust passing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/gust_2.wav` | A gust passing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/gust_3.wav` | A gust passing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/frog_1.wav` | A frog calling | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/frog_2.wav` | A frog calling | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/frog_3.wav` | A frog calling | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/thunder_1.wav` | Far thunder | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/thunder_2.wav` | Far thunder | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/far_bird_1.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
+| `audio/far_bird_2.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
+| `audio/far_bird_3.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
 | `audio/fx_soft_1.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_soft_2.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_soft_3.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |

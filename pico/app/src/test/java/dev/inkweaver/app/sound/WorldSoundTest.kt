@@ -80,6 +80,42 @@ class WorldSoundTest {
     }
 
     @Test
+    fun theMiddleLayerFollowsAndSingleSoundsComeAndGo() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(3))
+        sound.preloadNow()
+        val plan = SoundPlan(
+            AmbientLoop.STORM, listOf(PointSound(PointFile.WATER, 1f, 0f, 4f, 0.4f)),
+            MiddleLoop.RAIN, listOf(SoundEvent.THUNDER, SoundEvent.GUST),
+        )
+        sound.onEnter()
+        sound.setPlan(plan)
+        sound.onBloom()
+        assertEquals(null, sound.activeMiddleLoop)
+        var most = 0
+        var single = 0
+        repeat(1200) {
+            sound.tick(0.05f)
+            most = maxOf(most, sound.activePlayerCount)
+            single = maxOf(single, sound.openMotionCount)
+        }
+        assertEquals(MiddleLoop.RAIN, sound.activeMiddleLoop)
+        assertTrue("no single sound came", single > 0)
+        assertTrue("players $most", most <= SoundTuning.MAX_ACTIVE_PLAYERS)
+
+        sound.setForeground(false)
+        assertEquals(0, sound.openMotionCount)
+        sound.setForeground(true)
+        sound.onReturn()
+        sound.tick(5f)
+        assertEquals(null, sound.activeMiddleLoop)
+        repeat(1200) { sound.tick(0.05f) }
+        assertEquals(0, sound.openMotionCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
     fun brushNeverOverlapsItself() {
         val fake = FakeSoundBackend()
         val sound = WorldSound(originOffset, fake)

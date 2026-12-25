@@ -15,7 +15,8 @@ import sys
 import wave
 
 LOOPS = {'meadow.wav', 'lake.wav', 'snow.wav', 'sand.wav', 'deep_water.wav',
-         'chimes.wav'}
+         'chimes.wav', 'sea.wav', 'waves.wav', 'storm.wav', 'rain.wav', 'night.wav', 'night_air.wav', 'snowfall.wav',
+         'leaves.wav', 'reeds.wav'}
 
 
 def read(path):

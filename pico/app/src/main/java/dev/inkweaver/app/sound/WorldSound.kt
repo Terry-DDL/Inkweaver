@@ -2,6 +2,9 @@ package dev.inkweaver.app.sound
 
 import com.pico.spatial.core.ecs.Entity
 import dev.inkweaver.app.content.Vec3
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,6 +36,7 @@ class WorldSound internal constructor(
 
     private class LoadedAssets(
         val ambient: Map<AmbientLoop, SoundAssetHandle>,
+        val middles: Map<MiddleLoop, SoundAssetHandle>,
         val points: Map<PointFile, SoundAssetHandle>,
         val events: Map<SoundEvent, List<SoundAssetHandle>>,
         val allResources: List<SoundAssetHandle>,
@@ -59,6 +63,7 @@ class WorldSound internal constructor(
     )
 
     private val ambientResources = HashMap<AmbientLoop, SoundAssetHandle>()
+    private val middleResources = HashMap<MiddleLoop, SoundAssetHandle>()
     private val pointResources = HashMap<PointFile, SoundAssetHandle>()
     private val eventResources = HashMap<SoundEvent, List<SoundAssetHandle>>()
     private val lastVariant = HashMap<SoundEvent, Int>()
@@ -67,6 +72,11 @@ class WorldSound internal constructor(
 
     private var ambientEntity: SoundEntityHandle? = null
     private var eventEntity: SoundEntityHandle? = null
+    private var middleEntity: SoundEntityHandle? = null
+    private var activeMiddle: ActiveLoop<MiddleLoop>? = null
+    /** Seconds until the middle layer comes in, and until the next single sound; null while neither is due. */
+    private var middleDueSec: Float? = null
+    private var rareDueSec: Float? = null
     private val pointEntities = HashMap<PointFile, SoundEntityHandle>()
     private val eventControllers = HashMap<SoundEvent, SoundControllerHandle>()
     private val activeMotions = ArrayList<ActiveMotion>() // FIFO: index 0 is oldest.
@@ -87,14 +97,16 @@ class WorldSound internal constructor(
     val openResourceCount: Int get() = ownedResources.size
     val openMotionCount: Int get() = activeMotions.size
     val openControllerCount: Int
-        get() = (if (activeAmbient != null) 1 else 0) + activePoints.size + fadingOut.size + eventControllers.size + activeMotions.size
+        get() = loopCount + fadingOut.size + eventControllers.size + activeMotions.size
     /** Number of currently playing controllers across ambient, points, events, and motion foley (capped at [SoundTuning.MAX_ACTIVE_PLAYERS]). */
     val activePlayerCount: Int
-        get() = (if (activeAmbient != null) 1 else 0) +
-            activePoints.size +
+        get() = loopCount +
             eventControllers.values.count { it.isPlaying } +
             activeMotions.size
+    private val loopCount: Int
+        get() = (if (activeAmbient != null) 1 else 0) + (if (activeMiddle != null) 1 else 0) + activePoints.size
     val isLoaded: Boolean get() = loaded
+    val activeMiddleLoop: MiddleLoop? get() = activeMiddle?.key
     val activeAmbientLoop: AmbientLoop? get() = activeAmbient?.key
     val activePointFiles: Set<PointFile> get() = activePoints.keys.toSet()
 
@@ -102,6 +114,7 @@ class WorldSound internal constructor(
     fun attachTo(addStageChild: (Entity) -> Unit, addWorldChild: (Entity) -> Unit) {
         backend.setAttachCallbacks(addStageChild, addWorldChild)
         ambientEntity?.let(backend::attachToStage)
+        middleEntity?.let(backend::attachToStage)
         eventEntity?.let(backend::attachToStage)
         for (p in activePoints.values) backend.attachToWorld(p.entity)
     }
@@ -137,6 +150,14 @@ class WorldSound internal constructor(
                 all += it
             }
         }
+        val middles = HashMap<MiddleLoop, SoundAssetHandle>()
+        for (loop in MiddleLoop.entries) {
+            if (loop.silent) continue
+            tryLoad("mid_${loop.name.lowercase()}", "asset://${loop.file}")?.let {
+                middles[loop] = it
+                all += it
+            }
+        }
         val points = HashMap<PointFile, SoundAssetHandle>()
         for (pf in PointFile.entries) {
             tryLoad("pt_${pf.name.lowercase()}", "asset://${pf.file}")?.let {
@@ -150,11 +171,12 @@ class WorldSound internal constructor(
             if (variants.isNotEmpty()) events[ev] = variants
             all += variants
         }
-        return LoadedAssets(ambient, points, events, all)
+        return LoadedAssets(ambient, middles, points, events, all)
     }
 
     private fun applyLoaded(built: LoadedAssets) {
         ambientResources.putAll(built.ambient)
+        middleResources.putAll(built.middles)
         pointResources.putAll(built.points)
         eventResources.putAll(built.events)
         ownedResources.addAll(built.allResources)
@@ -190,7 +212,9 @@ class WorldSound internal constructor(
         pendingPlan = null
         activePlan = plan
         if (!foreground) return
-        startMissingWorldLoops(plan)
+        // The bed and the things come first; the middle layer a little after, as the colours reach the near ground.
+        startMissingWorldLoops(plan, middleAfterSec = SoundTuning.MIDDLE_DELAY_SEC)
+        rareDueSec = SoundTuning.RARE_FIRST_SEC + random.nextFloat() * SoundTuning.RARE_SPREAD_SEC
         play(SoundEvent.BLOOM)
     }
 
@@ -228,6 +252,22 @@ class WorldSound internal constructor(
             backend.logInfo("sound_keep label=amb_${currentAmb.key.name.lowercase()} ${counts()}")
         }
 
+        val currentMid = activeMiddle
+        if (currentMid?.key != newPlan.middle) {
+            middleDueSec = null
+            if (currentMid != null) {
+                activeMiddle = null
+                fadeOutAndQueue(
+                    label = "mid_${currentMid.key.name.lowercase()}",
+                    key = currentMid.key,
+                    controller = currentMid.controller,
+                    durationMs = SoundTuning.CROSSFADE_MS,
+                )
+            }
+            startMiddle(newPlan.middle, SoundTuning.CROSSFADE_MS)
+        }
+        if (rareDueSec == null) rareDueSec = SoundTuning.RARE_FIRST_SEC
+
         // Point sounds: keep matching files alive at their new position and gain; cross-fade others.
         val nextByFile = newPlan.points.associateBy { it.file }
         val toRemove = activePoints.keys.filter { it !in nextByFile }
@@ -260,6 +300,12 @@ class WorldSound internal constructor(
         if (released) return
         pendingPlan = null
         activePlan = null
+        middleDueSec = null
+        rareDueSec = null
+        activeMiddle?.let {
+            activeMiddle = null
+            fadeOutAndQueue("mid_${it.key.name.lowercase()}", it.key, it.controller, SoundTuning.MIDDLE_FADE_OUT_MS)
+        }
         activeAmbient?.let {
             activeAmbient = null
             backend.logInfo("sound_vol label=amb_${it.key.name.lowercase()} vol=${it.controller.volume} target=${SoundTuning.AMBIENT_VOLUME}")
@@ -337,16 +383,20 @@ class WorldSound internal constructor(
      */
     fun playMotionSound(cue: SoundCue, place: Vec3) {
         if (released || !foreground || !loaded) return
+        evictOldestIfFull()
+        playPlaced(
+            "mot", cue,
+            Vec3(place.x + worldOriginOffset.x, place.y + worldOriginOffset.y, place.z + worldOriginOffset.z),
+            seconds = 1.2f,
+        )
+    }
+
+    /** One spatial one-shot at [stagePos], closed when it ends or after [seconds]. */
+    private fun playPlaced(kind: String, cue: SoundCue, stagePos: Vec3, seconds: Float) {
         val variant = nextVariant(cue.event) ?: return
         val asset = eventResources.getValue(cue.event)[variant]
-        evictOldestIfFull()
-        val stagePos = Vec3(
-            x = place.x + worldOriginOffset.x,
-            y = place.y + worldOriginOffset.y,
-            z = place.z + worldOriginOffset.z,
-        )
-        val label = "mot_${cue.event.name.lowercase()}"
-        val entity = backend.createPointEntity("InkweaverMotion_${cue.event.name}", stagePos, cue.volume.coerceIn(0f, 1f))
+        val label = "${kind}_${cue.event.name.lowercase()}"
+        val entity = backend.createPointEntity("InkweaverSound_$label", stagePos, cue.volume.coerceIn(0f, 1f))
         backend.attachToWorld(entity)
         val ctrl = entity.prepare(asset) ?: run {
             entity.destroy()
@@ -357,8 +407,22 @@ class WorldSound internal constructor(
         ctrl.setPlaybackSpeed(cue.speed.coerceIn(SoundTuning.PITCH_MIN, SoundTuning.PITCH_MAX))
         ctrl.setVolume(cue.volume.coerceIn(0f, 1f))
         ctrl.play()
-        activeMotions += ActiveMotion(label, entity, ctrl, remainingSec = 1.2f)
+        activeMotions += ActiveMotion(label, entity, ctrl, remainingSec = seconds)
         backend.logInfo("sound_motion label=$label spd=${"%.2f".format(cue.speed)} vol=${"%.2f".format(cue.volume)} ${counts()}")
+    }
+
+    /**
+     * A single sound of the place, from a random side, when one is due. It never pushes another sound out: when the
+     * players are busy it simply does not come this time.
+     */
+    private fun playRare(plan: SoundPlan) {
+        val event = plan.rare.randomOrNull(random) ?: return
+        if (activePlayerCount >= SoundTuning.MAX_ACTIVE_PLAYERS) return
+        val angle = random.nextFloat() * 2f * PI.toFloat()
+        val radius = 2f + 2.5f * random.nextFloat()
+        val place = Vec3(radius * cos(angle), random.nextFloat() * 2f, radius * sin(angle))
+        val wander = if (event.pitched) 0f else (random.nextFloat() * 2f - 1f) * SoundTuning.EVENT_SPEED_WANDER
+        playPlaced("rare", SoundCue(event, SoundTuning.eventVolume(event), 1f + wander), place, SoundTuning.RARE_LONGEST_SEC)
     }
 
     /** Plays any subject's [LifeVoice] (including non-living bell/wood/string/water/wind) from [place]. */
@@ -385,6 +449,23 @@ class WorldSound internal constructor(
             }
             i--
         }
+        middleDueSec?.let {
+            middleDueSec = it - dt
+            if (it - dt <= 0f && foreground) {
+                middleDueSec = null
+                activePlan?.let { plan -> startMiddle(plan.middle, SoundTuning.MIDDLE_FADE_IN_MS) }
+            }
+        }
+        rareDueSec?.let {
+            val plan = activePlan
+            if (plan != null && foreground && loaded) {
+                rareDueSec = it - dt
+                if (it - dt <= 0f) {
+                    rareDueSec = SoundTuning.RARE_GAP_SEC + random.nextFloat() * SoundTuning.RARE_SPREAD_SEC
+                    playRare(plan)
+                }
+            }
+        }
         var m = activeMotions.size - 1
         while (m >= 0) {
             val am = activeMotions[m]
@@ -404,6 +485,7 @@ class WorldSound internal constructor(
         foreground = isForeground
         if (!isForeground) {
             activeAmbient?.controller?.pause()
+            activeMiddle?.controller?.pause()
             for (p in activePoints.values) p.controller.pause()
             stopFadingOut()
             stopAllMotions()
@@ -413,6 +495,7 @@ class WorldSound internal constructor(
             val plan = activePlan
             if (plan != null) {
                 activeAmbient?.controller?.resume()
+                activeMiddle?.controller?.resume()
                 for (p in activePoints.values) p.controller.resume()
                 startMissingWorldLoops(plan)
             }
@@ -424,6 +507,8 @@ class WorldSound internal constructor(
     fun silenceWorld() {
         pendingPlan = null
         activePlan = null
+        middleDueSec = null
+        rareDueSec = null
         retireWorldLoops()
         stopAllMotions()
     }
@@ -441,12 +526,14 @@ class WorldSound internal constructor(
         val resources = ownedResources.toList()
         ownedResources.clear()
         ambientResources.clear()
+        middleResources.clear()
         pointResources.clear()
         eventResources.clear()
         for (res in resources.asReversed()) {
             closeSafely(res)
         }
         ambientEntity?.destroy(); ambientEntity = null
+        middleEntity?.destroy(); middleEntity = null
         eventEntity?.destroy(); eventEntity = null
         val pts = pointEntities.values.toList()
         pointEntities.clear()
@@ -454,14 +541,25 @@ class WorldSound internal constructor(
         backend.logInfo("sound_release ${counts()}")
     }
 
-    private fun startMissingWorldLoops(plan: SoundPlan) {
+    private fun startMissingWorldLoops(plan: SoundPlan, middleAfterSec: Float = 0f) {
         if (activeAmbient == null) startAmbient(plan.ambient, SoundTuning.AMBIENT_FADE_IN_MS)
+        if (activeMiddle == null) {
+            if (middleAfterSec > 0f) {
+                middleDueSec = middleAfterSec
+            } else if (middleDueSec == null) {
+                startMiddle(plan.middle, SoundTuning.MIDDLE_FADE_IN_MS)
+            }
+        }
         for (p in plan.points) {
             if (p.file !in activePoints) startPoint(p, SoundTuning.POINT_FADE_IN_MS)
         }
     }
 
     private fun retireWorldLoops() {
+        activeMiddle?.let {
+            activeMiddle = null
+            stopAndClose("mid_${it.key.name.lowercase()}", it.controller)
+        }
         activeAmbient?.let {
             activeAmbient = null
             stopAndClose("amb_${it.key.name.lowercase()}", it.controller)
@@ -492,6 +590,26 @@ class WorldSound internal constructor(
         ctrl.fade(SoundTuning.AMBIENT_VOLUME.coerceIn(0f, 1f), fadeInMs)
         activeAmbient = ActiveLoop(loop, entity, ctrl)
         backend.logInfo("sound_start label=amb_${loop.name.lowercase()} fade_ms=$fadeInMs ${counts()}")
+    }
+
+    private fun startMiddle(loop: MiddleLoop, fadeInMs: Long) {
+        if (loop.silent) return
+        cancelFadingFor(loop)
+        val asset = middleResources[loop] ?: return
+        val entity = middleEntity ?: backend.createAmbientEntity("InkweaverSoundMiddle").also {
+            middleEntity = it
+            backend.attachToStage(it)
+        }
+        val ctrl = entity.prepare(asset) ?: run {
+            backend.logWarn("sound_prepare_failed label=mid_${loop.name.lowercase()}")
+            return
+        }
+        ctrl.setLoop(true)
+        ctrl.setVolume(0f)
+        ctrl.play()
+        ctrl.fade(SoundTuning.MIDDLE_VOLUME.coerceIn(0f, 1f), fadeInMs)
+        activeMiddle = ActiveLoop(loop, entity, ctrl)
+        backend.logInfo("sound_start label=mid_${loop.name.lowercase()} fade_ms=$fadeInMs ${counts()}")
     }
 
     private fun startPoint(point: PointSound, fadeInMs: Long) {
