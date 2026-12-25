@@ -471,29 +471,54 @@ internal class MountedWorld(
         }
     }
 
-    /** Applies slow, comfort-safe breathing and outline tremble while the world waits in ink (IW-49). */
+    /** Applies dramatic, comfort-safe build-in-progress waves by layer and group while waiting in ink (IW-49/IW-51). */
     fun applyMaking(elapsedSec: Float, weight: Float, inHandover: Boolean = false) {
         val w = weight.coerceIn(0f, 1f)
         if (w <= 1e-4f) {
             if (!makingActive) return
             makingActive = false
             if (!inHandover) for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
-            for (b in group.batches) PaintedBatchRenderer.setTransform(b.inkEntity)
+            for (b in group.batches) {
+                PaintedBatchRenderer.setTransform(b.inkEntity)
+                PaintedBatchRenderer.setTransform(b.colorEntity)
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it) }
+            }
+            for (b in group.instancedBatches) {
+                PaintedBatchRenderer.setTransform(b.inkEntity)
+                PaintedBatchRenderer.setTransform(b.colorEntity)
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it) }
+            }
             return
         }
         makingActive = true
         if (!inHandover) {
             for ((layer, entity) in sceneryRoots) {
-                val sy = WorldInMaking.blendedScaleY(layer, elapsedSec, w)
                 val oy = WorldInMaking.layerOffsetY(layer, elapsedSec) * w
-                PaintedBatchRenderer.setTransform(entity, pos = Vector3(0f, oy, 0f), scale = Vector3(1f, sy, 1f))
+                PaintedBatchRenderer.setTransform(entity, pos = Vector3(0f, oy, 0f), scale = Vector3.ONE)
             }
         }
-        for (b in group.batches) {
-            val phase = if (b.layer == PaintLayer.SCULPTURE) 0.4f else b.layer.ordinal * 1.1f
-            val amp = if (b.layer == PaintLayer.SCULPTURE) 0.6f else 1f
+        for ((idx, b) in group.batches.withIndex()) {
+            val phase = if (b.layer == PaintLayer.SCULPTURE) 0.4f else idx * 1.15f
+            val amp = if (b.layer == PaintLayer.SCULPTURE) 0.55f else 1f
             val ts = 1f + (WorldInMaking.inkTrembleScale(elapsedSec, phase) - 1f) * w * amp
-            PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(ts, ts, ts))
+            if (b.layer != PaintLayer.SCULPTURE && !inHandover) {
+                val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = idx * 1.37f)
+                PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(ts, gy * ts, ts))
+                PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
+            } else {
+                PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(ts, ts, ts))
+            }
+        }
+        if (!inHandover) {
+            for ((idx, b) in group.instancedBatches.withIndex()) {
+                if (b.layer == PaintLayer.SCULPTURE) continue
+                val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = (idx + 3) * 1.73f)
+                val ts = 1f + (WorldInMaking.inkTrembleScale(elapsedSec, idx * 0.9f) - 1f) * w
+                PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(ts, gy * ts, ts))
+                PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
+            }
         }
     }
 

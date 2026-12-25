@@ -130,12 +130,20 @@ class WorldInMakingTest {
             maxNearDev = maxOf(maxNearDev, abs(WorldInMaking.layerScaleY(PaintLayer.NEAR, t) - 1f))
             assertEquals(0f, WorldInMaking.layerOffsetY(PaintLayer.SCULPTURE, t), 0f)
             val tr = WorldInMaking.inkTrembleScale(t)
-            assertTrue(tr in 1.0f..1.02f)
+            assertTrue(tr in 1.0f..1.03f)
             assertTrue("tremble flickers too fast", abs(tr - prevTremble) < 0.005f)
             prevTremble = tr
             t += 0.05f
         }
         assertTrue("middle must stay calm compared to near ($maxSculptureDev vs $maxNearDev)", maxSculptureDev * 5f < maxNearDev)
+        // Parts must rise and sink dramatically so two frames 2 s apart clearly differ.
+        var maxTwoSecDiff = 0f
+        for (sec in 0..20) {
+            val a = WorldInMaking.layerScaleY(PaintLayer.RIDGES, sec.toFloat())
+            val b = WorldInMaking.layerScaleY(PaintLayer.RIDGES, sec + 2f)
+            maxTwoSecDiff = maxOf(maxTwoSecDiff, abs(b - a))
+        }
+        assertTrue("expected clear build motion over 2 s, got $maxTwoSecDiff", maxTwoSecDiff > 0.35f)
         assertEquals(1f, WorldInMaking.gather(0f), 1e-4f)
         assertEquals(0f, WorldInMaking.gather(0.5f), 1e-4f)
     }

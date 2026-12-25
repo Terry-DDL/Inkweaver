@@ -19,36 +19,56 @@ internal object WorldInMaking {
         return 0.38f + 0.62f * exp(-t / 22f)
     }
 
-    /** Vertical breathing scale of a layer (`>= 0.25f`). Calm in the middle, stronger further out. */
-    fun layerScaleY(layer: PaintLayer, elapsedSec: Float): Float {
-        val e = energy(elapsedSec)
-        val wave = when (layer) {
-            PaintLayer.RIDGES -> sin(elapsedSec * 0.42f) * (0.20f * e)
-            PaintLayer.MIDDLE -> sin(elapsedSec * 0.68f - 1.1f) * (0.24f * e)
-            PaintLayer.NEAR -> sin(elapsedSec * 0.92f - 2.0f) * (0.28f * e)
-            PaintLayer.SCULPTURE -> sin(elapsedSec * 0.50f) * (0.015f * e)
+    /**
+     * Vertical build-in-progress scale for a layer (`0.004..1.20`): ridges, trees and plants are absent at first,
+     * rise out of the ground, sink back and come again more certain over time. The middle sculpture stays calm.
+     */
+    fun layerScaleY(layer: PaintLayer, elapsedSec: Float): Float = groupScaleY(layer, elapsedSec, phaseOffset = 0f)
+
+    /**
+     * Per-group vertical build scale so different batches/fields rise and sink independently in slow waves.
+     * In any two moments 2 s apart the difference is unmistakable at a glance.
+     */
+    fun groupScaleY(layer: PaintLayer, elapsedSec: Float, phaseOffset: Float): Float {
+        if (layer == PaintLayer.SCULPTURE) {
+            return 1f + sin(elapsedSec * 0.55f + phaseOffset) * (0.02f * energy(elapsedSec))
         }
-        return (1f + wave).coerceIn(0.25f, 1.35f)
+        val t = elapsedSec.coerceAtLeast(0f)
+        // Gradually more of the world stays visible, while still surging cleanly down and back up.
+        val settle = (t / SETTLE_SECONDS).coerceIn(0f, 1f)
+        val (speed, basePhase) = when (layer) {
+            PaintLayer.RIDGES -> 0.58f to -0.9f
+            PaintLayer.MIDDLE -> 0.78f to -2.2f
+            PaintLayer.NEAR -> 0.96f to -3.4f
+            PaintLayer.SCULPTURE -> 0.55f to 0f
+        }
+        val raw = sin(t * speed + basePhase + phaseOffset)
+        val floor = 0.004f + 0.16f * settle
+        val crest = 1.05f + 0.10f * (1f - settle)
+        // Ease wave so parts linger briefly while absent and briefly while full.
+        val shaped = ((raw + 0.15f) / 1.15f).coerceIn(0f, 1f)
+        val smooth = shaped * shaped * (3f - 2f * shaped)
+        return (floor + (crest - floor) * smooth).coerceIn(GONE, 1.25f)
     }
 
-    /** Gentle vertical lift/sink in metres (zero for ridges so the horizon never jumps, calm for sculpture). */
+    /** Gentle vertical lift/sink in metres (ridges draw cleanly up from ground level, sculpture stays planted). */
     fun layerOffsetY(layer: PaintLayer, elapsedSec: Float): Float {
         val e = energy(elapsedSec)
         return when (layer) {
-            PaintLayer.RIDGES -> sin(elapsedSec * 0.35f) * (0.18f * e)
-            PaintLayer.MIDDLE -> sin(elapsedSec * 0.58f - 0.8f) * (0.10f * e)
-            PaintLayer.NEAR -> sin(elapsedSec * 0.80f - 1.6f) * (0.06f * e)
+            PaintLayer.RIDGES -> sin(elapsedSec * 0.42f) * (0.35f * e)
+            PaintLayer.MIDDLE -> sin(elapsedSec * 0.62f - 0.8f) * (0.18f * e)
+            PaintLayer.NEAR -> sin(elapsedSec * 0.82f - 1.6f) * (0.10f * e)
             PaintLayer.SCULPTURE -> 0f
         }
     }
 
     /**
-     * Soft outline tremble scale (`1.0 .. 1.018`), oscillating slowly (~1.9 Hz) as if redrawn by hand without flickering.
+     * Soft outline tremble scale (`1.0 .. 1.028`), oscillating slowly (~1.9 Hz) as if redrawn by hand without flickering.
      */
     fun inkTrembleScale(elapsedSec: Float, phase: Float = 0f): Float {
         val e = energy(elapsedSec)
         val wobble = 0.5f + 0.5f * sin(elapsedSec * 1.9f + phase)
-        return 1f + 0.016f * e * wobble
+        return 1f + 0.026f * e * wobble
     }
 
     /** Multiplier (0..1) that pulls the waiting surge smoothly down to rest as the new world arrives. */
@@ -57,11 +77,13 @@ internal object WorldInMaking {
     /** True if the horizon rotation would be safe (always 0: the horizon never sways). */
     fun horizonSwayDeg(@Suppress("UNUSED_PARAMETER") elapsedSec: Float): Float = 0f
 
-    /** Combines [layerScaleY] with [InkHandover] so there is no jump when the answer arrives. */
-    fun blendedScaleY(layer: PaintLayer, elapsedSec: Float, weight: Float): Float {
+    /** Combines [groupScaleY] with [InkHandover] so there is no jump when the answer arrives. */
+    fun blendedScaleY(layer: PaintLayer, elapsedSec: Float, weight: Float, phaseOffset: Float = 0f): Float {
         val w = weight.coerceIn(0f, 1f)
         if (w <= 1e-4f) return 1f
-        val s = 1f + (layerScaleY(layer, elapsedSec) - 1f) * w
+        val s = 1f + (groupScaleY(layer, elapsedSec, phaseOffset) - 1f) * w
         return if (abs(s - 1f) < 1e-4f) 1f else s
     }
+
+    const val GONE = 0.004f
 }

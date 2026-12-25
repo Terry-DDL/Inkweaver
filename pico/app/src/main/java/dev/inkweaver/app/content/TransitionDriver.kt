@@ -199,7 +199,11 @@ internal class TransitionDriver(
                     )
                     if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.BLOOMING) {
                         completeLogged = false
-                        if (prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD) worldSound.onBloom()
+                        if (
+                            prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD ||
+                            prevPhase == EnterWorldTimeline.Phase.WAITING_INK ||
+                            prevPhase == EnterWorldTimeline.Phase.HANDING_OVER
+                        ) worldSound.onBloom()
                         Log.i(TRANSITION_TAG, "bloom_spread_start mounted_s=${timeline.mountedElapsedSec}")
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.STEADY && !completeLogged) {
