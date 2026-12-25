@@ -56,6 +56,8 @@ internal class PartRig private constructor(
     val form: BodyForm?,
     /** Maps design-space coordinates into canonical `+x`-front space and back (IW-56). */
     val frame: dev.inkweaver.app.form.BodyFrame = dev.inkweaver.app.form.BodyFrame.IDENTITY,
+    /** The rigid bones of a living body that walks on legs (IW-106); it then takes the place of the layers above. */
+    val skeleton: Skeleton? = null,
 ) {
     enum class Role { BODY, STEP, FLAP, WAG, SWAY, WAVE }
 
@@ -1456,7 +1458,24 @@ internal class PartRig private constructor(
             val bend = if (alive) BodyBend.createCanonical(design, frame) else null
             val form = if (alive) BodyForm.createCanonical(design, frame, groundY, long = (bend?.joints ?: 0) > 0) else null
             if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly && bend == null && form == null) return null
-            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, 1f, motion, bend, form, frame)
+            val walks = alive && motion.carry == dev.inkweaver.app.form.MotionCarry.GROUND && legLimbs.isNotEmpty()
+            val skeleton = if (!walks) null else {
+                fun canon(limb: Limb, side: Float) = FloatArray(limb.nodes.size) { i ->
+                    val n = i - i % 4
+                    when (i % 4) {
+                        0 -> frame.toCanonX(limb.nodes[n], limb.nodes[n + 2] * side)
+                        2 -> frame.toCanonZ(limb.nodes[n], limb.nodes[n + 2] * side)
+                        else -> limb.nodes[i]
+                    }
+                }
+                val hanging = design.parts.filterIsInstance<Limb>()
+                    .filter { resolveRole(it, anyExplicitLimbMove, groundY).let { r -> r != Role.BODY && r != Role.STEP } }
+                    .flatMap { limb -> (if (limb.mirror) listOf(1f, -1f) else listOf(1f)).map { canon(limb, it) } }
+                Skeleton.of(design, frame, legLimbs.take(MAX_LEGS).map { canon(it.first, it.second) }, hanging) {
+                    resolveRole(it, anyExplicitLimbMove, groundY) == Role.BODY
+                }
+            }
+            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, 1f, motion, bend, form, frame, skeleton)
         }
 
         /**
