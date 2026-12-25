@@ -42,6 +42,10 @@ class LifePlayer(
     private val alive: Boolean = true,
     seed: Long = 1L,
     can: LifeCan? = null,
+    /** Where the face points, from the front of the body, in radians of heading (IW-59). */
+    private val faceOff: Float = 0f,
+    /** True for a body clearly longer than wide: it watches standing across, its front turned to them. */
+    val long: Boolean = false,
 ) {
     val motion: MotionParams = motion.clamped()
     val mind = Mind(plan.effectiveTemper())
@@ -72,7 +76,16 @@ class LifePlayer(
     var posZ = 0f; private set
     var offsetY = 0f; private set
     var heading = initialHeading; private set
-    /** How far head and eyes are turned from the nose, in radians of heading. */
+    /** How the front stands against the back (+ up in front), leans forward (+) and how wide it makes itself (IW-59). */
+    var tip = 0f; private set
+    var lean = 0f; private set
+    var spread = 0f; private set
+    private var targetTip = 0f
+    private var targetLean = 0f
+    private var targetSpread = 0f
+    private var watchSide = 0f
+    private var gazeMoving = false
+    /** How far head and eyes are turned from their drawn place, in radians of heading. */
     var lookYaw = 0f; private set
     var pitchRad = 0f; private set
     var rollRad = 0f; private set
@@ -128,6 +141,7 @@ class LifePlayer(
     private var wantSpeed = 0f
     private var faceOn = false
     private var faceTo = 0f
+    private var watching = false
     private var spin = 0f
 
     /** Large creatures (`size > 0.7f`) keep at least 3.0 m from the person; others keep 0.8 m + surface radius. */
@@ -157,7 +171,7 @@ class LifePlayer(
 
     /** True while anything of the body moves. */
     val isMoving: Boolean
-        get() = abs(speed) > 0.02f || abs(turnRate) > 0.05f || joltSec > 0f || abs(lookYaw) > 0.02f || altitude > 0.01f || activeSteps.isNotEmpty()
+        get() = abs(speed) > 0.02f || abs(turnRate) > 0.05f || joltSec > 0f || gazeMoving || altitude > 0.01f || activeSteps.isNotEmpty()
 
     /** Forwards each distinct touch event once, cycling through `plan.touch` answers in turn. */
     fun forwardTouch(event: Any?, headX: Float, headZ: Float) {
@@ -207,6 +221,7 @@ class LifePlayer(
         posture = Posture.DRAWN; postureAmount = 0f; altitude = 0f
         flightSec = -1f; trickRest = 0f; formHeld = 0f; shuffle = 0f; nodSec = 0f
         spotX = 0f; spotZ = 0f; strollIn = nextStroll()
+        tip = 0f; lean = 0f; spread = 0f; watchSide = 0f; gazeMoving = false
         mind.reset()
     }
 
@@ -227,9 +242,10 @@ class LifePlayer(
             if (answerSec >= MAX_ANSWER_SEC) { activeSteps = emptyList(); stepIdx = -1 }
         }
 
-        goalOn = false; faceOn = false; spin = 0f
+        goalOn = false; faceOn = false; watching = false; spin = 0f
         wantSpeed = CreatureNumbers.SPEED * sizeSpeedScale
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = baseCrouchY
+        targetTip = 0f; targetLean = 0f; targetSpread = 0f
         val engaged = dist < ATTENTION
         val toward = atan2(headZ - posZ, headX - posX)
 
@@ -335,12 +351,17 @@ class LifePlayer(
         poseScale += (targetScale - poseScale) * poseAlpha
         poseY += ((targetY + bob) - poseY) * poseAlpha
 
+        val stanceAlpha = 1f - exp(-STANCE_RATE * dt)
+        tip += (targetTip - tip) * stanceAlpha
+        lean += (targetLean - lean) * stanceAlpha
+        spread += (targetSpread - spread) * stanceAlpha
+
         // The jolt of a touch and the smaller start on noticing lie on top, so no other pose can hide them.
         val j = if (joltSec > 0f) 1f - joltSec / JOLT_SEC else 0f
-        val jolt = if (joltSec > 0f) sin(PI.toFloat() * sqrt(j)) else 0f
+        val jolt = if (joltSec > 0f) sin(PI.toFloat() * j).let { it * it } else 0f
         val notice = if (noticeSec > 0f) sin(PI.toFloat() * (1f - noticeSec / NOTICE_SEC)) else 0f
-        scaleMul = poseScale + 0.2f * jolt + 0.12f * notice
-        offsetY = poseY + altitude + if (alive) 0.22f * jolt * (1f - 0.5f * bulk) else 0f
+        scaleMul = minOf(MAX_SIZE, poseScale + 0.12f * jolt + 0.1f * notice)
+        offsetY = poseY + altitude + if (alive) 0.18f * jolt * (1f - 0.5f * bulk) else 0f
         shape(dt)
         // It draws itself up and lifts its front: feet stay where they are.
         if (alive) pitchRad -= 0.16f * notice * dt * POSE_RATE
@@ -410,26 +431,34 @@ class LifePlayer(
         val fresh = 1f - ((stillSec - CALM_AFTER) / CALM_OVER).coerceIn(0f, 1f) * 0.75f
         when (mind.stage) {
             Stage.ALONE -> Unit
-            Stage.NOTICED -> { targetPitch = -0.13f * fresh; targetY = 0.07f * fresh }
+            Stage.NOTICED -> {
+                // Head up, toward them.
+                targetPitch = -0.13f * fresh; targetY = 0.07f * fresh
+                targetSquashY = 1f + 0.07f * fresh; targetTip = 0.07f * fresh
+            }
             Stage.NEAR -> {
-                val much = if (mind.age < CHARACTER_SEC) 1f else 0.5f * fresh
+                val much = if (mind.age < CHARACTER_SEC) 1f else 0.85f
                 when (mind.character) {
-                    Character.SHY -> { targetY = -0.12f * much; targetScale = 1f - 0.08f * much; targetPitch = 0.1f * much }
-                    Character.BOLD -> { targetY = 0.12f * much; targetScale = 1f + 0.12f * much; targetPitch = -0.2f * much }
-                    Character.CURIOUS -> { targetPitch = 0.15f * much; targetRoll = 0.14f * much }
+                    // Draws back, the front low.
+                    Character.SHY -> stance(0.82f, -0.05f, -0.03f, 0.0f, much)
+                    // Rises with the front.
+                    Character.BOLD -> stance(1.18f, 0.06f, 0.015f, 0.03f, much)
+                    // Leans forward.
+                    Character.CURIOUS -> { stance(0.86f, 0.03f, 0.05f, 0.0f, much); targetRoll = 0.1f * much }
+                    // Bows and bounces.
                     Character.PLAYFUL -> {
-                        targetPitch = -0.1f * much
+                        stance(0.84f, -0.07f, 0.015f, 0.04f, much)
                         if (mind.age < 2f) targetY = abs(sin(mind.age * PI.toFloat())) * (0.2f + 0.2f * can.leap) * (1f - 0.6f * bulk)
                     }
                 }
             }
             Stage.REACH -> {
                 when (mind.character) {
-                    Character.SHY -> { targetY = -0.22f; targetScale = 0.84f; targetPitch = 0.16f }
-                    Character.BOLD -> { targetY = 0.18f; targetScale = 1.2f; targetPitch = -0.28f }
-                    Character.CURIOUS -> { targetPitch = 0.26f; targetScale = 1.08f; targetRoll = 0.12f * sin(mind.age * 3f) }
+                    Character.SHY -> stance(0.63f, -0.1f, -0.06f, 0.0f, 1f)
+                    Character.BOLD -> stance(1.38f, 0.1f, 0.025f, 0.08f, 1f)
+                    Character.CURIOUS -> { stance(0.68f, 0.06f, 0.1f, 0.03f, 1f); targetRoll = 0.12f * sin(mind.age * 3f) }
                     Character.PLAYFUL -> {
-                        targetScale = 1.08f
+                        stance(0.66f, -0.11f, 0.025f, 0.1f, 1f)
                         targetY = abs(sin(mind.age * 3.5f)) * 0.2f * (1f - 0.6f * bulk)
                         targetRoll = 0.14f * sin(mind.age * 3.5f)
                     }
@@ -448,6 +477,12 @@ class LifePlayer(
                 }
             }
         }
+    }
+
+    /** One form of the whole body, told by its outline and not by its size. */
+    private fun stance(height: Float, tipped: Float, leaning: Float, wide: Float, much: Float) {
+        targetSquashY = 1f + (height - 1f) * much
+        targetTip = tipped * much; targetLean = leaning * much; targetSpread = wide * much
     }
 
     private fun takeOff(headX: Float, headZ: Float) {
@@ -509,11 +544,12 @@ class LifePlayer(
                 }
                 else -> {
                     own = true
-                    if (mind.stage == Stage.NEAR || mind.stage == Stage.REACH) when (mind.character) {
-                        Character.SHY -> take(Posture.FLAT, maxOf(can.flat, 0.4f))
+                    val much = when (mind.stage) { Stage.NEAR -> 0.6f; Stage.REACH -> 1f; else -> 0f }
+                    if (much > 0f) when (mind.character) {
+                        Character.SHY -> take(Posture.FLAT, much * maxOf(can.flat, 0.4f))
                         Character.BOLD ->
-                            if (can.rear >= can.spread * 0.8f) take(Posture.REAR, can.rear) else take(Posture.SPREAD, can.spread)
-                        Character.PLAYFUL -> take(Posture.SPREAD, can.spread * 0.7f)
+                            if (can.rear >= can.spread * 0.8f) take(Posture.REAR, much * can.rear) else take(Posture.SPREAD, much * can.spread)
+                        Character.PLAYFUL -> take(Posture.SPREAD, much * can.spread)
                         Character.CURIOUS -> Unit
                     }
                 }
@@ -635,15 +671,33 @@ class LifePlayer(
         }
     }
 
-    /** Head and eyes first; the body follows only past a wide angle, and stops once it is well inside it. */
+    /** Where the body's front stands against the line to them while it watches: the face looks at them from there. */
+    private fun standOff(rel: Float): Float {
+        if (!long) return faceOff
+        if (mind.stage == Stage.ALONE) watchSide = 0f
+        // The side it already has: no turning round for it.
+        if (watchSide == 0f) watchSide = if (abs(faceOff) > 0.2f) sign(faceOff) else if (rel < 0f) -1f else 1f
+        val off = abs(faceOff)
+        return watchSide * if (off <= PI.toFloat() / 2f) off.coerceIn(ACROSS_MIN, ACROSS_MAX)
+        else off.coerceIn(PI.toFloat() - ACROSS_MAX, PI.toFloat() - ACROSS_MIN)
+    }
+
+    /** Head and eyes first; the body follows only as far as they cannot, and stops once it is well inside that. */
     private fun look(dt: Float, engaged: Boolean, toward: Float) {
         val rel = if (alive && engaged) wrapAngle(toward - heading) else 0f
-        val target = rel.coerceIn(-HEAD_REACH, HEAD_REACH)
+        val reach = if (long) FRONT_REACH else HEAD_REACH
+        val target = if (alive && engaged) wrapAngle(rel - faceOff).coerceIn(-reach, reach) else 0f
         val step = (target - lookYaw) * (1f - exp(-8f * dt))
         lookYaw += step.coerceIn(-HEAD_RATE * dt, HEAD_RATE * dt)
+        gazeMoving = abs(target - lookYaw) > 0.02f
+        val off = standOff(rel)
+        val error = wrapAngle(rel - off)
         // The whole front turns to them once and stays; only when they have gone well round it turns again.
-        if (abs(rel) > BODY_STARTS) bodyFollows = true else if (abs(rel) < BODY_STOPS) bodyFollows = false
-        if (bodyFollows && mind.stage != Stage.ALONE && !goalOn && !faceOn && spin == 0f) { faceOn = true; faceTo = toward }
+        // A long body has less room: a little too far and it would stand end-on or flat.
+        if (abs(error) > if (long) LONG_STARTS else BODY_STARTS) bodyFollows = true else if (abs(error) < BODY_STOPS) bodyFollows = false
+        if (alive && engaged && bodyFollows && mind.stage != Stage.ALONE && !goalOn && !faceOn && spin == 0f) {
+            faceOn = true; watching = true; faceTo = wrapAngle(toward - off)
+        }
     }
 
     /** The one motor: the turn rate and the speed change only gradually, and the body goes where its nose points. */
@@ -664,10 +718,11 @@ class LifePlayer(
                 speedWanted = sign(shuffle) * minOf(shuffleSpeed, sqrt(2f * accel * abs(shuffle)))
             }
         }
-        val limit = if (abs(speed) > 0.15f) turnMax else spotTurnMax
-        var turnWanted = sign(error) * minOf(limit, sqrt(1.6f * turnAccel * abs(error)), 4f * abs(error))
+        val limit = if (watching) maxOf(WATCH_TURN, turnMax) else if (abs(speed) > 0.15f) turnMax else spotTurnMax
+        val turnGain = if (watching) minOf(1.6f * turnAccel, WATCH_ACCEL) else turnAccel
+        var turnWanted = sign(error) * minOf(limit, sqrt(1.6f * turnGain * abs(error)), 4f * abs(error))
         if (spin != 0f) turnWanted = spin.coerceIn(-turnMax, turnMax)
-        turnRate += (turnWanted - turnRate).coerceIn(-turnAccel * dt, turnAccel * dt)
+        turnRate += (turnWanted - turnRate).coerceIn(-turnGain * dt, turnGain * dt)
         heading = wrapAngle(heading + turnRate * dt)
 
         val quicken = if (speed < 0f) 2f else 1f
@@ -813,8 +868,19 @@ class LifePlayer(
         const val LEASH = 5f
         private const val HEAD_REACH = 1.25f
         private const val HEAD_RATE = 3.5f
-        const val BODY_STARTS = 0.4f
+        /** A long body bends its front this far to look. */
+        private const val FRONT_REACH = 1.3f
+        /** A long body stands this far across, 38 to 57 degrees. */
+        private const val ACROSS_MIN = 0.7f
+        private const val ACROSS_MAX = 1f
+        private const val WATCH_TURN = 2.5f
+        private const val WATCH_ACCEL = 5f
+        private const val STANCE_RATE = 4f
+        /** Growing by more looks like a balloon. */
+        const val MAX_SIZE = 1.12f
+        const val BODY_STARTS = 0.22f
         const val BODY_STOPS = 0.08f
+        private const val LONG_STARTS = 0.12f
         private const val TOUCH_START_POSE_RATE = 18.0f
 
         /** Stance fraction smoothly decreases as spring increases, yielding aerial suspension at high spring. */

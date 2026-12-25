@@ -107,6 +107,28 @@ object BodyFront {
         return face ?: snapCardinal(atan2(axZ, axX))
     }
 
+    /** True when the trunk is clearly longer along [front] than it is wide (IW-59). */
+    fun long(design: FormDesign, front: Float): Boolean {
+        val c = cos(front); val s = sin(front)
+        var a0 = Float.MAX_VALUE; var a1 = -Float.MAX_VALUE; var w0 = Float.MAX_VALUE; var w1 = -Float.MAX_VALUE
+        fun take(x: Float, z: Float, rx: Float, rz: Float) {
+            val along = x * c + z * s; val across = -x * s + z * c
+            val ra = hypot(rx * c, rz * s); val rw = hypot(rx * s, rz * c)
+            a0 = minOf(a0, along - ra); a1 = maxOf(a1, along + ra)
+            w0 = minOf(w0, across - rw); w1 = maxOf(w1, across + rw)
+        }
+        for (p in design.parts) for (side in if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)) when (p) {
+            is Limb -> if (p.move != PartMove.STEP && p.move != PartMove.FLAP) for (i in p.nodes.indices step 4) {
+                take(p.nodes[i], p.nodes[i + 2] * side, p.nodes[i + 3], p.nodes[i + 3])
+            }
+            is Ball -> if (!p.cut) take(p.center.x, p.center.z * side, p.radii.x, p.radii.z)
+            is Box -> take(p.center.x, p.center.z * side, p.half.x, p.half.z)
+        }
+        return a1 > a0 && a1 - a0 >= LONG_ASPECT * (w1 - w0)
+    }
+
+    private const val LONG_ASPECT = 1.4f
+
     /** Returns where the face/eyes point horizontally (`atan2(z, x)`), or null when the design has no eyes. */
     fun faceAngle(design: FormDesign): Float? {
         val (cx, cz) = bodyAxis(design)

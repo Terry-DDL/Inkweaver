@@ -26,6 +26,7 @@ class FormLimits(
 class BuiltForm(
     val sculpture: Sculpture?, val details: List<DetailGroup>, val world: WorldLayout,
     val others: List<BuiltSubject> = emptyList(),
+    val design: FormDesign? = null,
 )
 
 /** A further subject: its meshes are about its own middle and stand at [FormDesign.atX], [FormDesign.atZ]. */
@@ -82,6 +83,6 @@ object FormEngine {
         val others = built.drop(1)
         val meshes = first.meshes + others.flatMap { s -> s.meshes.map { it.moved(s.design.atX, s.design.atZ) } }
         val layout = WorldLayout.of(design, seed, meshes, limits, cancel, others.map { it.circle() })
-        return BuiltForm(first.sculpture, first.details, layout, others)
+        return BuiltForm(first.sculpture, first.details, layout, others, design = design)
     }
 }

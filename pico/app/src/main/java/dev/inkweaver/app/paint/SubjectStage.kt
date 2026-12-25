@@ -47,6 +47,10 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
     private var rigPhase = 0f
     private var hasRigPhase = false
     private var posed = false
+    private val stance = prepared?.let { Stance.of(it.bindingsByBatchIndex.values.map { b -> b.basePos }, it.rig.groundY) }
+
+    /** How far the front of a long body is turned by now, in radians of `atan2(z, x)`. */
+    val stanceTurn: Float get() = stance?.turn ?: 0f
 
     /** Diagnostics for IW-58: single whole-subject emergency brake, never below [PartRig.EMERGENCY_FLOOR]. */
     var lastBrakeScale = 1f; private set
@@ -74,12 +78,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         val bend = pr.rig.bend?.takeIf { life != null }
         // A curled body keeps its head and spine where the curl put them (no double bend).
         val uncurled = 1f - (form?.curled ?: 0f)
-        bend?.update(dt, life!!.offsetX, life.offsetZ, life.yaw, life.speedNow, life.headYaw * uncurled, trackScale = uncurled)
+        bend?.update(dt, life!!.offsetX, life.offsetZ, life.yaw, life.speedNow, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
+        if (life != null) stance?.update(dt, life.tip, life.lean, life.spread, if (life.long) -life.headYaw * uncurled else 0f)
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f) return still()
+        if (blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
         val rawPhase = phaseOverride ?: life?.cyclePhase ?: 0f
         val phase = if (phaseOverride != null || !hasRigPhase) {
             rigPhase = rawPhase
@@ -113,6 +118,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
             pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight, flapWeight = flapWeight)
         }
         // Layer-by-layer raw deform across ALL batches first, before computing the one shared emergency brake.
+        // The brake judges the skin in the frame it is drawn in, before the stance: that is one smooth field over the
+        // whole body and cannot tear, and braking it would only pull the body back and forth.
         var subjectScale = 1f
         for (bind in pr.bindingsByBatchIndex.values) {
             if (blend <= 1e-3f) bind.copyCanonRestToOut() else bind.deform(pr.rig.boneDq)
@@ -131,6 +138,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
             if (subjectScale < minBrakeScale) minBrakeScale = subjectScale
             for (bind in pr.bindingsByBatchIndex.values) bind.applyEmergencyScale(subjectScale)
         }
+        if (life != null && stance?.active == true) {
+            for (bind in pr.bindingsByBatchIndex.values) {
+                pr.rig.frame.toCanonInPlace(bind.outPos)
+                stance.apply(bind.outPos)
+                pr.rig.frame.toDesignInPlace(bind.outPos)
+            }
+        }
         posed = true
         return true
     }
@@ -144,6 +158,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         brakeUsedThisFrame = false
         prepared?.rig?.bend?.reset()
         prepared?.rig?.form?.reset()
+        stance?.reset()
         prepared?.rig?.resetPose()
         return still()
     }
