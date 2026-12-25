@@ -53,13 +53,15 @@ class WorldKitTest {
     /** The layout trusts these numbers when it closes gaps, and sets things on top of each other. */
     @Test
     fun heightsInTheLayoutAreThoseOfTheMeshes() {
-        fun top(kind: WorldKind, variant: Int, near: Float = 9f) = PaintedWorld.item(kind, variant, 0).maxOf { b ->
-            (b.positions.indices step 3).filter { hypot(b.positions[it], b.positions[it + 2]) < near }.maxOfOrNull { b.positions[it + 1] } ?: 0f
-        }
+        fun top(kind: WorldKind, variant: Int, near: Float = 9f, includeContour: Boolean = true) =
+            PaintedWorld.item(kind, variant, 0).filter { includeContour || it.texture != PaintTexture.SOLID }.maxOf { b ->
+                (b.positions.indices step 3).filter { hypot(b.positions[it], b.positions[it + 2]) < near }.maxOfOrNull { b.positions[it + 1] } ?: 0f
+            }
         // A mesh of bubbles is only one pearl of the column.
         for (kind in WorldKind.entries - WorldKind.BUBBLES) for (v in 0 until WorldKit.variants(kind)) assertTrue("$kind $v is ${top(kind, v)} m high", top(kind, v) >= kind.height - 0.01f)
         assertEquals(Garden.TABLE, SetPieces.TABLE, 0f)
-        assertEquals(Garden.TABLE, top(WorldKind.LOW_TABLE, 0), 0.02f)
+        // Measure the solid table top excluding the outer ink contour shell (IW-65 contour padding is ~0.021 m).
+        assertEquals(Garden.TABLE, top(WorldKind.LOW_TABLE, 0, includeContour = false), 0.02f)
         assertEquals(Homestead.DECK, SetPieces.DECK, 0f)
         for ((kind, y) in Filler.PERCHES) assertEquals("a bird on $kind", top(kind, 0, 0.25f), y, 0.06f)
     }
