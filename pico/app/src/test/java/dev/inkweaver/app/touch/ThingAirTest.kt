@@ -3,6 +3,9 @@ package dev.inkweaver.app.touch
 import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.ActRule
 import dev.inkweaver.app.form.ActWhen
+import dev.inkweaver.app.form.DesignKind
+import dev.inkweaver.app.form.LifeParser
+import dev.inkweaver.app.form.Nature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -111,6 +114,14 @@ class ThingAirTest {
         val still = light()
         stand(still, 6f, 1.2f, 1.2f)
         assertEquals(0f, still.yawDeg, 0f)
+    }
+
+    @Test
+    fun `heed is read, kept within one and nothing when left out`() {
+        fun heed(life: Map<String, Any>) = LifeParser.parse(life, DesignKind.OBJECT, Nature.STILL)?.heed
+        assertEquals(1f, heed(mapOf("heed" to 3))!!, 0f)
+        assertEquals(-0.5f, heed(mapOf("heed" to -0.5))!!, 0f)
+        assertEquals(0f, heed(mapOf("mood" to "quiet", "size" to 0.2))?: 0f, 0f)
     }
 
     @Test
