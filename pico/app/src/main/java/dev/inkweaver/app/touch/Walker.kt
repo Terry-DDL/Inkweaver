@@ -171,6 +171,7 @@ class Walker(val spec: BodySpec) {
     private val headUp = Eased()
     /** How far the trunk comes down at once for a leg at its end. */
     private var give = 0f
+    private val giving = Eased()
     private var lagHeading = 0f
     private var lagRate = 0f
     private var lagUp = 0f
@@ -205,7 +206,7 @@ class Walker(val spec: BodySpec) {
     fun reset() {
         started = false; going = false; backing = false; speed = 0f; turn = 0f; velX = 0f; velZ = 0f; phase = 0f; rate = 0f
         gear = 0; pace = 0f; pose = Stand.UP; poseAmount = 0f; headTurn = 0f; overReached = 0
-        for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, headUp, aimX, aimZ, aimTurn)) e.set(0f)
+        for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, headUp, aimX, aimZ, aimTurn, giving)) e.set(0f)
         lagRate = 0f; lagUp = 0f; lagUpRate = 0f
         for (f in feet) { f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f }
     }
@@ -260,6 +261,9 @@ class Walker(val spec: BodySpec) {
         build(h, leg, ground, aloft)
     }
 
+    /** The shortest swing: no quicker than a leg of its length falls forward, or than an eye can follow. */
+    private fun shortest(leg: Float) = max(0.8f * sqrt(leg / G), 0.09f)
+
     /** The speed for a way of [d]: calm for a short one, by the Froude number and by how fast these feet can step. */
     private fun cruise(d: Float, leg: Float, urgent: Int): Float {
         val natural = sqrt(G * leg)
@@ -268,9 +272,8 @@ class Walker(val spec: BodySpec) {
         val froude = floatArrayOf(0.36f, 0.85f, 1.4f)[gear] * natural
         val often = min(floatArrayOf(3f, 4f, 5f)[gear], floatArrayOf(0.38f, 0.5f, 0.62f)[gear] * sqrt(G / leg))
         val duty = gait.duty(gear.toFloat(), 1f)
-        // Nor does it swing quicker than a leg of its length falls forward, or than an eye can follow.
-        val beat = min(often, (1f - duty) / max(0.8f * sqrt(leg / G), 0.09f))
-        return min(froude, beat * 1.6f * stroke * size / duty)
+        val beat = min(often, (1f - duty) / shortest(leg))
+        return min(froude, beat * 1.5f * stroke * size / duty)
     }
 
     /** The body goes toward the goal as fast as its legs allow, calmly, and turns by stepping round. */
@@ -315,7 +318,7 @@ class Walker(val spec: BodySpec) {
         // The body does not run away from a foot that still stands: it slows as the leg comes to its end.
         if (!aloft) {
             var share = 1f
-            val ease = 0.15f / quick
+            val ease = 0.22f / quick
             for (f in feet) if (!f.swinging) {
                 val now = off(f, x, z, heading)
                 val away = (off(f, x + velX * dt, z + velZ * dt, heading + turn * dt) - now) / dt
@@ -359,7 +362,7 @@ class Walker(val spec: BodySpec) {
         val duty = gait.duty(pace, relative / 0.36f)
         val swing = 1f - duty
         // Steps grow with speed as those of living beings do (Alexander: stride = 2.3 L Fr^0.3), as long as the leg allows.
-        val stride = min(2.3f * leg * (v * v / (G * leg)).pow(0.3f), 1.6f * stroke * size / duty).coerceAtLeast(0.2f * leg)
+        val stride = min(2.3f * leg * (v * v / (G * leg)).pow(0.3f), 1.5f * stroke * size / duty).coerceAtLeast(0.2f * leg)
         val moving = going || v > 0.02f * natural
         val astray = feet.any { !it.swinging && astray(it) > SETTLED * spec.legLength }
         val busy = moving || astray || feet.any { it.swinging }
@@ -408,11 +411,12 @@ class Walker(val spec: BodySpec) {
 
     private fun swing(f: Foot, dt: Float, leg: Float, duty: Float, stones: List<Obstacle>) {
         val beat = max(rate, 0.2f * sqrt(G / leg))
-        val first = beat * dt / (1f - duty)
+        val lasts = max((1f - duty) / beat, shortest(leg))
+        val first = dt / lasts
         f.s = min(1f, f.s + first)
         // It comes down ahead of its hip, so that the body passes over it half way through its stand (Raibert);
         // before a goal no farther than the body will still go.
-        val remain = (1f - f.s) * (1f - duty) / beat + 0.5f * duty / beat
+        val remain = (1f - f.s) * lasts + 0.5f * duty / beat
         val ahead = if (speed > 1e-4f) min(remain, toGo / max(speed, hypot(aimX.at, aimZ.at))) else 0f
         val atH = heading + (aimTurn.at * remain).coerceIn(-toTurn, toTurn)
         var tx = worldX(f.homeX, f.homeZ, x + aimX.at * ahead, atH)
@@ -527,7 +531,11 @@ class Walker(val spec: BodySpec) {
         give = 0f
         trunk()
         if (!aloft && pose == Stand.UP) {
-            give = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it]) } ?: 0f
+            // It begins to come down before a leg comes to its end, so that it never drops.
+            val soon = 0.4f / quick
+            val need = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it], 0f) } ?: 0f
+            val next = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it], soon) } ?: 0f
+            give = max(need, giving.to(next, 8f * quick, dt))
             if (give > 0f) trunk()
         }
         head(dt, quick)
@@ -535,13 +543,21 @@ class Walker(val spec: BodySpec) {
         hanging(dt)
     }
 
-    /** How far the trunk must come down for a standing leg; softly from [STRAIGHT] on, so that no knee snaps straight. */
-    private fun tooHigh(f: Foot, ankle: FloatArray): Float {
+    /**
+     * How far the trunk must come down for a standing leg; softly from [STRAIGHT] on, so that no knee snaps straight.
+     * [soon] is how many seconds it looks ahead.
+     */
+    private fun tooHigh(f: Foot, ankle: FloatArray, soon: Float): Float {
         // It comes and goes with the weight of the leg: none in the middle of the swing.
         val counts = counts(f)
         if (counts == 0f) return 0f
         val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
-        val aside = hypot(ankle[0] - hip[0], ankle[2] - hip[2])
+        // Where the foot will be under the body then: the body goes on and turns, the foot stays.
+        val c = cos(heading)
+        val s = sin(heading)
+        val backX = turn * (ankle[2] - spec.pivotZ) - (velX * c + velZ * s) / size
+        val backZ = -turn * (ankle[0] - spec.pivotX) - (velZ * c - velX * s) / size
+        val aside = hypot(ankle[0] + backX * soon - hip[0], ankle[2] + backZ * soon - hip[2])
         val up = hip[1] - ankle[1]
         val d = hypot(aside, up)
         if (d <= STRAIGHT * f.length) return 0f
