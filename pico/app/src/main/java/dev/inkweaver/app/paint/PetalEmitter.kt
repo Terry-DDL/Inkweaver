@@ -100,7 +100,7 @@ internal class PetalEmitter(
             }
         }
 
-        /** Subtle warm golden fireflies gently rising across the meadow/reeds on night worlds (IW-69 Point 5). */
+        /** Bright golden fireflies drifting in front of the viewer on night worlds (IW-69 / IW-78 3e). */
         fun enqueueFireflies(
             queue: MutableList<UploadTask>,
             group: BatchGroup,
@@ -108,9 +108,9 @@ internal class PetalEmitter(
         ) {
             queue += UploadTask("fireflies_mount") {
                 try {
-                val r = 0.055f
+                val r = 0.095f
                 val pos = listOf(Vector3(0f, r, 0f), Vector3(r, 0f, 0f), Vector3(0f, -r, 0f), Vector3(-r, 0f, 0f), Vector3(0f, 0f, r))
-                val col = List(5) { Color4(1f, 0.90f, 0.48f, if (it == 0 || it == 4) 0.98f else 0.70f) }
+                val col = List(5) { Color4(1f, 0.94f, 0.52f, if (it == 0 || it == 4) 1.0f else 0.78f) }
                 val idx = listOf(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4)
                 val uv = List(5) { com.pico.spatial.core.math.Vector2(0.5f, 0.5f) }
                 val data = PreparedMeshData(
@@ -121,39 +121,147 @@ internal class PetalEmitter(
                 val particle = ParticleComponent().apply {
                     isEmitting = false
                     isLoop = true
-                    birthRateFull = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 6.5f, 6.5f)
+                    birthRateFull = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 11.0f, 11.0f)
                     emitterShape = ParticleEmitterShape(
                         type = ParticleEmitterShapeType.BOX,
-                        size = Vector3(9.5f, 1.8f, 9.5f),
+                        size = Vector3(7.5f, 1.9f, 6.5f),
                         emissionLocation = ParticleEmissionLocation.VOLUME,
                         radialSpan = 0f,
                         torusInnerRadius = 0f,
                     )
-                    mainSimulation.maxParticleCount = 36
+                    mainSimulation.maxParticleCount = 56
                     mainSimulation.material.blendingMode = ParticleBlendingMode.ALPHA
                     mainSimulation.startColor = ParticleColorVaryingProperty(
                         ParticleVaryingPropertyType.RANDOM,
-                        colorFromRgb(0xfff0a6),
-                        colorFromRgb(0xffc04d),
+                        colorFromRgb(0xfff49c),
+                        colorFromRgb(0xffd24a),
                     )
                     mainSimulation.particleType = ParticleType.MESH
                     mainSimulation.mesh = mesh
-                    mainSimulation.startSize = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 1.0f, 1.85f)
-                    mainSimulation.startSpeed = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 0.05f, 0.14f)
-                    mainSimulation.lifetime = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 5.5f, 9.0f)
-                    mainSimulation.acceleration = Vector3(0.02f, 0.03f, -0.02f)
+                    mainSimulation.startSize = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 1.6f, 2.8f)
+                    mainSimulation.startSpeed = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 0.06f, 0.16f)
+                    mainSimulation.lifetime = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 5.0f, 8.5f)
+                    mainSimulation.acceleration = Vector3(0.03f, 0.04f, -0.02f)
                     mainSimulation.emitSpreadingAngle = 85f
                 }
                 val ent = Entity().apply {
                     setName("NightFirefliesEmitter")
                     components[ParticleComponent::class.java] = particle
                 }
-                PaintedBatchRenderer.setTransform(ent, pos = Vector3(0f, 1.25f, 1.2f))
+                PaintedBatchRenderer.setTransform(ent, pos = Vector3(0f, 1.25f, 2.5f))
                 group.rootEntity.addChild(ent)
                 group.entities += ent
                 onReady(PetalEmitter(ent, particle))
                 } catch (t: Throwable) {
                     android.util.Log.w("InkweaverWorld", "fireflies_mount skipped: ${t.javaClass.simpleName}: ${t.message}")
+                }
+            }
+        }
+
+        /** Soft drifting snowflakes falling across snow worlds (IW-78 3b). */
+        fun enqueueSnow(queue: MutableList<UploadTask>, group: BatchGroup, onReady: (PetalEmitter) -> Unit) {
+            queue += UploadTask("snow_mount") {
+                try {
+                    val r = 0.048f
+                    val pos = listOf(Vector3(0f, r, 0f), Vector3(r, 0f, 0f), Vector3(0f, -r, 0f), Vector3(-r, 0f, 0f), Vector3(0f, 0f, r))
+                    val col = List(5) { Color4(0.96f, 0.98f, 1f, 0.92f) }
+                    val idx = listOf(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4)
+                    val uv = List(5) { com.pico.spatial.core.math.Vector2(0.5f, 0.5f) }
+                    val data = PreparedMeshData(
+                        model = com.pico.spatial.core.ecs.resource.MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
+                        bounds = com.pico.spatial.core.ecs.BoundingBox(Vector3.ZERO, Vector3(r, r, r)),
+                    )
+                    val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_snowflake").also { group.meshes += it }
+                    val particle = ParticleComponent().apply {
+                        isEmitting = false
+                        isLoop = true
+                        birthRateFull = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 22.0f, 22.0f)
+                        emitterShape = ParticleEmitterShape(
+                            type = ParticleEmitterShapeType.BOX,
+                            size = Vector3(12f, 1.2f, 11f),
+                            emissionLocation = ParticleEmissionLocation.VOLUME,
+                            radialSpan = 0f,
+                            torusInnerRadius = 0f,
+                        )
+                        mainSimulation.maxParticleCount = 120
+                        mainSimulation.material.blendingMode = ParticleBlendingMode.ALPHA
+                        mainSimulation.startColor = ParticleColorVaryingProperty(
+                            ParticleVaryingPropertyType.RANDOM,
+                            colorFromRgb(0xf7fbff),
+                            colorFromRgb(0xdce8f5),
+                        )
+                        mainSimulation.particleType = ParticleType.MESH
+                        mainSimulation.mesh = mesh
+                        mainSimulation.startSize = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 0.9f, 1.8f)
+                        mainSimulation.startSpeed = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 0.25f, 0.55f)
+                        mainSimulation.lifetime = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 5.5f, 8.5f)
+                        mainSimulation.acceleration = Vector3(0.18f, -0.32f, 0.06f)
+                        mainSimulation.emitSpreadingAngle = 35f
+                    }
+                    val ent = Entity().apply { setName("SnowFallEmitter"); components[ParticleComponent::class.java] = particle }
+                    PaintedBatchRenderer.setTransform(ent, pos = Vector3(0f, 4.2f, 2.0f))
+                    group.rootEntity.addChild(ent)
+                    group.entities += ent
+                    onReady(PetalEmitter(ent, particle))
+                } catch (t: Throwable) {
+                    android.util.Log.w("InkweaverWorld", "snow_mount skipped: ${t.javaClass.simpleName}: ${t.message}")
+                }
+            }
+        }
+
+        /** Slanting silver-blue rain streaks falling across storm worlds (IW-78 3c). */
+        fun enqueueRain(queue: MutableList<UploadTask>, group: BatchGroup, onReady: (PetalEmitter) -> Unit) {
+            queue += UploadTask("rain_mount") {
+                try {
+                    val w = 0.008f; val h = 0.24f; val slant = 0.06f
+                    val pos = listOf(
+                        Vector3(-w, h, 0f), Vector3(w, h, 0f),
+                        Vector3(slant + w, -h, 0f), Vector3(slant - w, -h, 0f),
+                    )
+                    val col = listOf(
+                        Color4(0.82f, 0.88f, 0.94f, 0.18f), Color4(0.82f, 0.88f, 0.94f, 0.18f),
+                        Color4(0.76f, 0.84f, 0.92f, 0.72f), Color4(0.76f, 0.84f, 0.92f, 0.72f),
+                    )
+                    val idx = listOf(0, 2, 1, 0, 3, 2, 0, 1, 2, 0, 2, 3)
+                    val uv = List(4) { com.pico.spatial.core.math.Vector2(0.5f, 0.5f) }
+                    val data = PreparedMeshData(
+                        model = com.pico.spatial.core.ecs.resource.MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
+                        bounds = com.pico.spatial.core.ecs.BoundingBox(Vector3.ZERO, Vector3(slant + w, h, 0.05f)),
+                    )
+                    val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_raindrop").also { group.meshes += it }
+                    val particle = ParticleComponent().apply {
+                        isEmitting = false
+                        isLoop = true
+                        birthRateFull = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 48.0f, 48.0f)
+                        emitterShape = ParticleEmitterShape(
+                            type = ParticleEmitterShapeType.BOX,
+                            size = Vector3(12f, 0.8f, 10f),
+                            emissionLocation = ParticleEmissionLocation.VOLUME,
+                            radialSpan = 0f,
+                            torusInnerRadius = 0f,
+                        )
+                        mainSimulation.maxParticleCount = 160
+                        mainSimulation.material.blendingMode = ParticleBlendingMode.ALPHA
+                        mainSimulation.startColor = ParticleColorVaryingProperty(
+                            ParticleVaryingPropertyType.RANDOM,
+                            colorFromRgb(0xd0dce8),
+                            colorFromRgb(0x9fb0c4),
+                        )
+                        mainSimulation.particleType = ParticleType.MESH
+                        mainSimulation.mesh = mesh
+                        mainSimulation.startSize = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 1.0f, 1.5f)
+                        mainSimulation.startSpeed = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 2.2f, 3.6f)
+                        mainSimulation.lifetime = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 1.1f, 1.7f)
+                        mainSimulation.acceleration = Vector3(2.0f, -8.5f, 0.1f)
+                        mainSimulation.emitSpreadingAngle = 12f
+                    }
+                    val ent = Entity().apply { setName("StormRainEmitter"); components[ParticleComponent::class.java] = particle }
+                    PaintedBatchRenderer.setTransform(ent, pos = Vector3(-0.6f, 4.8f, 2.2f))
+                    group.rootEntity.addChild(ent)
+                    group.entities += ent
+                    onReady(PetalEmitter(ent, particle))
+                } catch (t: Throwable) {
+                    android.util.Log.w("InkweaverWorld", "rain_mount skipped: ${t.javaClass.simpleName}: ${t.message}")
                 }
             }
         }

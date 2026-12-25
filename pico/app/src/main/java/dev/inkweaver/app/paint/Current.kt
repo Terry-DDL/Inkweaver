@@ -31,12 +31,15 @@ internal class Current(parent: Entity, private val phase: Float) {
     val inner = Entity().apply { setName("CurrentInner") }.also { outer.addChild(it) }
 
     /**
-     * Calm travelling wind wave across layers, plus a gentle push away when [leanX] is non-zero as the person or
-     * moving creature passes close by (IW-69 Point 3).
+     * Calm travelling wind wave across layers, or stronger sweeping gusts during storms (IW-78 3c),
+     * plus a gentle push away when [leanX] is non-zero as the person or moving creature passes close by (IW-69 Point 3).
      */
-    fun animate(timeSec: Float, leanX: Float = 0f) {
-        val breeze = 0.72f * sin(timeSec * 0.58f - phase * 0.9f) + 0.28f * sin(timeSec * 1.07f - phase * 1.7f)
-        val share = (REACH * breeze + leanX.coerceIn(-0.045f, 0.045f)).coerceIn(-0.10f, 0.10f)
+    fun animate(timeSec: Float, leanX: Float = 0f, storm: Boolean = false) {
+        val speed = if (storm) 1.75f else 1.0f
+        val gain = if (storm) 2.3f else 1.0f
+        val breeze = 0.72f * sin(timeSec * 0.58f * speed - phase * 0.9f) + 0.28f * sin(timeSec * 1.07f * speed - phase * 1.7f)
+        val gust = if (storm) 0.35f * sin(timeSec * 0.29f + phase) else 0f
+        val share = (REACH * gain * (breeze + gust) + leanX.coerceIn(-0.045f, 0.045f)).coerceIn(-0.19f, 0.19f)
         val s = Slant.of(share)
         PaintedBatchRenderer.setTransform(outer, eulerDeg = EulerAngles(0f, 0f, degrees(s.outerTurn)), scale = Vector3(s.stretch, 1 / s.stretch, 1f))
         PaintedBatchRenderer.setTransform(inner, eulerDeg = EulerAngles(0f, 0f, degrees(s.innerTurn)))

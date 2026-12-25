@@ -379,7 +379,9 @@ object WorldTextures {
     ): SkyBitmaps {
         val pxC = IntArray(w * h)
         val pxM = IntArray(w * h)
-        val sunDir = Painter.LIGHT
+        val sunDir = SkyCelestial.sunDirFor(mood)
+        val isStorm = mood == Mood.STORM
+        val isNight = mood == Mood.NIGHT
 
         val cPap = rgb(palette.paper)
         val cTop = rgb(palette.top)
@@ -418,10 +420,11 @@ object WorldTextures {
             // Keep generous bare Xuan paper near the horizon; mineral wash settles higher in the sky (IW-64 Step 6).
             val gC = smoothstep(0.10f, 0.90f, dy) * 0.78f
             val gM = smoothstep(0.10f, 0.88f, dy) * 0.84f
-            // One serene horizontal band of silk cloud rather than muddy streaks across the whole dome.
-            val bandCenter = 0.24f
-            val bankElevC = exp(-((dy - bandCenter) * 4.8f) * ((dy - bandCenter) * 4.8f)).toFloat()
-            val cloudElevM = smoothstep(0.02f, 0.30f, dy) * (1f - smoothstep(0.45f, 0.80f, dy)) * 0.48f
+            // One serene horizontal band of silk cloud, or lower brooding banks in storm (IW-78 3c).
+            val bandCenter = if (isStorm) 0.34f else if (mood == Mood.DUSK) 0.18f else if (mood == Mood.DAWN) 0.22f else 0.24f
+            val bankWidth = if (isStorm) 2.5f else 4.8f
+            val bankElevC = exp(-((dy - bandCenter) * bankWidth) * ((dy - bandCenter) * bankWidth)).toFloat()
+            val cloudElevM = smoothstep(0.02f, 0.30f, dy) * (1f - smoothstep(0.45f, 0.80f, dy)) * (if (isStorm) 0.78f else 0.48f)
             val rowOff = y * w
             val xuanRow = if (hasXuan) ((y * 2) % xuanH) * xuanW else 0
 
@@ -430,22 +433,25 @@ object WorldTextures {
                 val dz = sp * sinT[x]
                 val sunDot = (dx * sunDir[0] + dy * sunDir[1] + dz * sunDir[2]).coerceIn(-1f, 1f)
                 // Broad running silk wash bank concentrated away from the sun so the glowing side stays pure and open.
-                val bankAz = smoothstep(0.55f, -0.35f, sunDot)
+                val bankAz = if (isStorm) 0.65f + 0.35f * smoothstep(0.6f, -0.4f, sunDot) else smoothstep(0.55f, -0.35f, sunDot)
                 val warp = fb2(dx * 1.4f + dz * 1.1f + 4.2f, dy * 3.8f + 2.1f, 3, 17)
                 val ribbon = fb2(dx * 2.1f - dz * 1.2f + warp * 0.45f + 10f, dy * 6.5f + warp * 0.3f, 2, 29)
-                val cmC = smoothstep(0.42f, 0.72f, ribbon) * bankElevC * (0.28f + 0.72f * bankAz) * 0.58f
+                val cmC = smoothstep(if (isStorm) 0.26f else 0.42f, 0.72f, ribbon) * bankElevC * (0.28f + 0.72f * bankAz) * (if (isStorm) 0.86f else 0.58f)
                 val cmM = smoothstep(0.48f, 0.78f, ribbon) * cloudElevM * (0.35f + 0.65f * bankAz)
 
                 // Bare paper near the horizon warmed subtly by silk sheen.
-                var cr = (cPap[0] * 1.03f).coerceAtMost(1f)
-                var cg = (cPap[1] * 1.03f).coerceAtMost(1f)
-                var cb = (cPap[2] * 1.03f).coerceAtMost(1f)
+                var cr = (cPap[0] * (if (isNight) 0.88f else 1.03f)).coerceAtMost(1f)
+                var cg = (cPap[1] * (if (isNight) 0.92f else 1.03f)).coerceAtMost(1f)
+                var cb = (cPap[2] * (if (isNight) 1.00f else 1.03f)).coerceAtMost(1f)
                 // Running vertical wash breaks slightly with broad noise so edges breathe like water on Xuan paper.
                 val washBreak = (warp - 0.5f) * 0.14f
                 val wc = (gC + washBreak * gC).coerceIn(0f, 1f)
                 cr += (cTop[0] - cr) * wc; cg += (cTop[1] - cg) * wc; cb += (cTop[2] - cb) * wc
-                // Clean warm ivory cloud wash — never dirty grey.
-                cr += (cIvory[0] - cr) * cmC; cg += (cIvory[1] - cg) * cmC; cb += (cIvory[2] - cb) * cmC
+                // Clean warm ivory cloud wash — or deep brooding slate cloud banks during storms (IW-78 3c).
+                val bankR = if (isStorm) 0.22f else cIvory[0]
+                val bankG = if (isStorm) 0.26f else cIvory[1]
+                val bankB = if (isStorm) 0.31f else cIvory[2]
+                cr += (bankR - cr) * cmC; cg += (bankG - cg) * cmC; cb += (bankB - cb) * cmC
 
                 var mr = (mPap[0] * 1.03f).coerceAtMost(1f)
                 var mg = (mPap[1] * 1.03f).coerceAtMost(1f)
@@ -612,27 +618,42 @@ object WorldTextures {
                         )
                     }
                     Ground.SNOW -> {
-                        val ton = smoothstep(0.55f, 0.85f, b) * 0.22f * fadeDist
-                        val ct = (ton * 0.85f).coerceIn(0f, 0.65f)
+                        val drift = fb2(dx * 0.08f + 3f, dz * 0.08f + 5f, 3, 19)
+                        val ton = smoothstep(0.32f, 0.78f, drift) * 0.18f * fadeDist
+                        val ct = (ton * 0.75f).coerceIn(0f, 0.52f)
                         dryGroundSample(
-                            0.95f + (0.55f - 0.95f) * ct,
-                            0.97f + (0.68f - 0.97f) * ct,
-                            1.00f + (0.85f - 1.00f) * ct,
-                            (ton * 0.75f).coerceIn(0f, 0.65f),
-                            0.20f,
+                            0.96f + (0.76f - 0.96f) * ct,
+                            0.97f + (0.84f - 0.97f) * ct,
+                            0.99f + (0.94f - 0.99f) * ct,
+                            (ton * 0.55f).coerceIn(0f, 0.50f),
+                            0.22f,
                             dx, dz,
                         )
                     }
                     Ground.CLOUD -> {
-                        val q = fb2(dx * 0.16f + 2f, dz * 0.16f + 4f, 3, 7)
-                        val ton = smoothstep(0.52f, 0.28f, q) * 0.30f * fadeDist
-                        val br = pap[0] + (1f - pap[0]) * 0.60f
-                        val bg = pap[1] + (1f - pap[1]) * 0.60f
-                        val bb = pap[2] + (1f - pap[2]) * 0.60f
-                        val ct = (ton * 0.82f).coerceIn(0f, 0.70f)
-                        val mt = (ton * 0.72f).coerceIn(0f, 0.70f)
+                        // Sea of clouds: billowing sunlit tops, cool slate-blue undersides, and misty gaps revealing deep peaks far below (IW-78 3a).
+                        val puff = fb2(dx * 0.09f + 2f, dz * 0.09f + 4f, 4, 7)
+                        val billow = fb2(dx * 0.22f + puff * 1.4f, dz * 0.22f - puff * 1.1f, 3, 23)
+                        val cloud = smoothstep(0.28f, 0.68f, puff * 0.65f + billow * 0.35f)
+                        val shade = smoothstep(0.36f, 0.76f, billow)
+                        val gap = smoothstep(0.34f, 0.14f, puff * 0.72f + billow * 0.28f) * smoothstep(3.5f, 10f, r)
+                        val peak = smoothstep(0.42f, 0.78f, fb2(dx * 0.14f + 9f, dz * 0.14f - 3f, 2, 41))
+                        // Base cloud dome: warm sunlit crest blending into cool slate belly.
+                        var lr = 0.70f + (0.98f - 0.70f) * shade
+                        var lg = 0.77f + (0.97f - 0.77f) * shade
+                        var lb = 0.87f + (0.94f - 0.87f) * shade
+                        // Deep misty mountain peaks seen far below through open cloud gaps.
+                        val vr = 0.28f + (0.42f - 0.28f) * peak
+                        val vg = 0.41f + (0.54f - 0.41f) * peak
+                        val vb = 0.54f + (0.64f - 0.54f) * peak
+                        lr += (vr - lr) * gap * 0.85f
+                        lg += (vg - lg) * gap * 0.85f
+                        lb += (vb - lb) * gap * 0.85f
+                        val distFade = smoothstep(26f, 108f, r) * 0.55f
+                        lr += (pap[0] - lr) * distFade; lg += (pap[1] - lg) * distFade; lb += (pap[2] - lb) * distFade
+                        val mt = ((1f - cloud) * 0.42f + gap * 0.32f).coerceIn(0f, 0.70f)
                         floatArrayOf(
-                            br + (pap[0] * 0.72f - br) * ct, bg + (pap[1] * 0.80f - bg) * ct, bb + (pap[2] * 0.95f - bb) * ct,
+                            lr, lg, lb,
                             mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
                             mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
                             mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,

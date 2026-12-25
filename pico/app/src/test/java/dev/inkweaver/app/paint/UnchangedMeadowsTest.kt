@@ -31,10 +31,10 @@ class UnchangedMeadowsTest {
         "drawing LAND" to "5623317c", "drawing WATER" to "a164dd0d", "drawing AIR" to "7f32a913",
     )
 
-    /** Updated for IW-78 (origin/feat/next-2 9fe1d05: feat/pigments). */
+    /** Updated for IW-78 Step 3 (refined NIGHT moonlight and STORM cloud/rain palettes). */
     private val besideTheDesert = mapOf(
         "carp" to "afef6f30", "carp near" to "adfd695d", "grass dunes" to "93a80387", "grass dunes near" to "82688168",
-        "snow dunes" to "5385a2f0", "snow dunes near" to "bb42a6ce", "water dunes" to "de38a6f5", "water dunes near" to "09affabf",
+        "snow dunes" to "d42eea9c", "snow dunes near" to "ff30472b", "water dunes" to "2bc3e8f9", "water dunes near" to "487f4571",
         "whale" to "efca7df8", "wreck" to "c46cb72c",
     )
 

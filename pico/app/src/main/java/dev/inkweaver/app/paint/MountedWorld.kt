@@ -69,7 +69,11 @@ internal class MountedWorld(
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
     private var fireflies: PetalEmitter? = null
+    private var snowFall: PetalEmitter? = null
+    private var rainFall: PetalEmitter? = null
     private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
+    private val isStorm = prepared.palette == MoodPalette.STORM || prepared.palette == MoodPalette.DESERT_STORM
+    private val isSnow = prepared.palette == MoodPalette.SNOW || prepared.palette == MoodPalette.DESERT_SNOW || prepared.ground == Ground.SNOW
     private var seaLight: SeaLight? = null
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
@@ -291,6 +295,16 @@ internal class MountedWorld(
             val ffQ = ArrayDeque<UploadTask>()
             PetalEmitter.enqueueFireflies(ffQ, group) { fireflies = it }
             queue += optionalOrnament("fireflies", ffQ) { fireflies = null }
+        }
+        if (isSnow) {
+            val snQ = ArrayDeque<UploadTask>()
+            PetalEmitter.enqueueSnow(snQ, group) { snowFall = it }
+            queue += optionalOrnament("snow", snQ) { snowFall = null }
+        }
+        if (isStorm) {
+            val rnQ = ArrayDeque<UploadTask>()
+            PetalEmitter.enqueueRain(rnQ, group) { rainFall = it }
+            queue += optionalOrnament("rain", rnQ) { rainFall = null }
         }
         val fxQ = ArrayDeque<UploadTask>()
         lifeFx.enqueue(fxQ, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
@@ -515,6 +529,8 @@ internal class MountedWorld(
     fun letPetalsFall(fall: Boolean) {
         petals?.setEmitting(fall)
         fireflies?.setEmitting(fall)
+        snowFall?.setEmitting(fall)
+        rainFall?.setEmitting(fall)
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
@@ -633,7 +649,7 @@ internal class MountedWorld(
         }
         if (timeSec - lastCurrentUpdateSec >= 0.05f || timeSec < lastCurrentUpdateSec) {
             lastCurrentUpdateSec = timeSec
-            for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f)
+            for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm)
         }
         if (!makingActive && mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
             lastMistUpdateSec = timeSec
@@ -838,6 +854,8 @@ internal class MountedWorld(
         letPetalsFall(false)
         petals = null
         fireflies = null
+        snowFall = null
+        rainFall = null
         mistBatches.clear()
         lastMistUpdateSec = -1f
         lastCurrentUpdateSec = -1f
