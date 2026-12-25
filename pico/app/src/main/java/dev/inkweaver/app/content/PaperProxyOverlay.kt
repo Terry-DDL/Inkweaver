@@ -160,36 +160,36 @@ internal class PaperProxyOverlay {
     ) {
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         val showProxy = proxyActive && paperOpacity > 0.005f
+        val lift = (1f - paperOpacity) * 0.36f + worldOpacity * 0.16f
+        val proxyZ = c.z - lift
         proxyEntity?.let { ent ->
             ent.components[ModelComponent::class.java]?.isVisible = showProxy
             proxyMat?.setOpacity(if (showProxy) paperOpacity else 0f)
             if (showProxy) {
-                // Continuous forward lift as the ink detaches from the paper into the waiting world (never jumps back).
-                val lift = (1f - paperOpacity) * 0.28f + worldOpacity * 0.14f
+                // Smooth continuous forward drift into the waiting world (-Z is forward in world space).
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(c.x, c.y + lift * 0.30f, c.z + lift),
-                    scale = Vector3(1f + 0.12f * lift),
+                    pos = Vector3(c.x, c.y + lift * 0.16f, proxyZ),
+                    scale = Vector3(1f + 0.08f * lift),
                 )
             }
         }
 
-        val waitVisible = showProxy &&
-            phase == EnterWorldTimeline.Phase.ENTERING_BUILD &&
-            inkWaitProgress > 0.01f &&
-            worldOpacity <= 0.01f
+        // Ink wash begins immediately on press, swells during ENTERING_BUILD, and fades cleanly with paperOpacity during FADING_IN (never snaps off).
+        val waitActive = showProxy &&
+            (phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN) &&
+            inkWaitProgress > 0.005f
         waitEntity?.let { ent ->
-            val wa = if (waitVisible) {
-                0.28f + 0.62f * sin(inkWaitProgress.coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f)
-            } else 0f
+            val swell = (0.35f + 0.65f * sin(inkWaitProgress.coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f))
+            val wa = if (waitActive) (swell * paperOpacity).coerceIn(0f, 0.92f) else 0f
             ent.components[ModelComponent::class.java]?.isVisible = wa > 0.01f
             waitMat?.setOpacity(wa)
             if (wa > 0.01f) {
-                val lift = inkWaitProgress.coerceIn(0f, 1f) * 0.22f
+                val washLift = inkWaitProgress.coerceIn(0f, 1f) * 0.12f
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(c.x, c.y + lift * 0.36f, c.z + 0.010f + lift),
-                    scale = Vector3(1f + 0.14f * lift),
+                    pos = Vector3(c.x, c.y + lift * 0.16f + washLift * 0.18f, proxyZ + 0.012f - washLift * 0.35f),
+                    scale = Vector3(1f + 0.08f * lift + 0.10f * inkWaitProgress.coerceIn(0f, 1f)),
                 )
             }
         }

@@ -56,11 +56,11 @@ internal object PaperSheetStyle {
 
     /** How long a released ink stroke softly bleeds into the paper fibres before standing dry. */
     const val WET_SPREAD_NANOS = 500_000_000L
-    const val WET_BLEED_BASE_WIDTH_PX = 11.5f
-    const val WET_BLEED_MAX_GROW_PX = 9.0f
-    const val WET_BLEED_ALPHA = 0.15f
-    const val SINGLE_POINT_BLEED_RADIUS_PX = 11.5f
-    const val SINGLE_POINT_CORE_RADIUS_PX = 6.2f
+    const val WET_BLEED_BASE_WIDTH_PX = 22.0f
+    const val WET_BLEED_MAX_GROW_PX = 16.0f
+    const val WET_BLEED_ALPHA = 0.16f
+    const val SINGLE_POINT_BLEED_RADIUS_PX = 25.0f
+    const val SINGLE_POINT_CORE_RADIUS_PX = 13.5f
 }
 
 /** Exact `FreeInkCanvas` bounds inside the `1080 × 680` panel for 1:1 proxy alignment. */
@@ -219,14 +219,14 @@ internal fun strokeHalfWidths(
     val hasPressure = pressures.size == pointCount
     for (i in 0 until pointCount) {
         val u = arcFracs[i]
-        val spd = if (hasSpeed) speeds[i].coerceIn(0f, 1f) else (0.28f + 0.35f * u)
-        val prs = if (hasPressure) pressures[i].coerceIn(0.15f, 1f) else 0.70f
-        // Full loaded ink start (0..0.15), expressive body, long tapered dry tip (0.62..1.0).
-        val headPool = if (u < 0.14f) 1.0f + 0.32f * (1f - u / 0.14f) else 1.0f
-        val tailTaper = if (u > 0.60f) (1f - ((u - 0.60f) / 0.40f).pow(1.35f) * 0.72f) else 1.0f
-        val speedScale = 1.24f - 0.68f * spd
-        val pressScale = 0.62f + 0.68f * prs
-        out[i] = (4.2f * headPool * tailTaper * speedScale * pressScale).coerceIn(1.1f, 8.2f)
+        val spd = if (hasSpeed) speeds[i].coerceIn(0f, 1f) else (0.25f + 0.38f * u)
+        val prs = if (hasPressure) pressures[i].coerceIn(0.15f, 1f) else 0.72f
+        // Full loaded ink start (0..0.16), generous calligraphic body, expressive tapered dry tip (0.56..1.0).
+        val headPool = if (u < 0.16f) 1.0f + 0.38f * (1f - u / 0.16f) else 1.0f
+        val tailTaper = if (u > 0.56f) (1f - ((u - 0.56f) / 0.44f).pow(1.22f) * 0.76f) else 1.0f
+        val speedScale = (1.42f - 0.90f * spd).coerceIn(0.46f, 1.46f)
+        val pressScale = (0.58f + 0.76f * prs).coerceIn(0.55f, 1.38f)
+        out[i] = (8.8f * headPool * tailTaper * speedScale * pressScale).coerceIn(2.0f, 18.5f)
     }
     return out
 }
@@ -256,17 +256,17 @@ internal fun DrawScope.drawInkStroke(
     val bleedAlpha = PaperSheetStyle.WET_BLEED_ALPHA * (0.78f + 0.32f * sin(spread * PI.toFloat()))
     if (pts.size == 1) {
         val center = metrics.paperToCanvas(pts[0])
-        if (highlightSelected) drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.28f else 0.18f), 18f, center)
-        drawCircle(PaperSheetStyle.InkWashOuter.copy(alpha = bleedAlpha), PaperSheetStyle.SINGLE_POINT_BLEED_RADIUS_PX + bleedGrow * 0.65f, center)
+        if (highlightSelected) drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.28f else 0.18f), 28f, center)
+        drawCircle(PaperSheetStyle.InkWashOuter.copy(alpha = bleedAlpha), PaperSheetStyle.SINGLE_POINT_BLEED_RADIUS_PX + bleedGrow * 0.7f, center)
         drawCircle(brush = sumiBrush, radius = PaperSheetStyle.SINGLE_POINT_CORE_RADIUS_PX, center = center, alpha = 0.88f)
-        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.55f), 3.4f, center)
-        if (highlightSelected) drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 14f else 12f, center, style = Stroke(2.8f))
+        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.60f), 7.6f, center)
+        if (highlightSelected) drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 20f else 17f, center, style = Stroke(2.8f))
         return
     }
     val canvasPts = pts.map { metrics.paperToCanvas(it) }
     val path = buildSmoothStrokePath(pts, metrics)
     if (highlightSelected) {
-        drawPath(path, PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.16f), style = Stroke(19f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.16f), style = Stroke(28f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
     // Soft capillary wet-edge wash spreading for 0.5 s into Xuan fibres, then resting dry.
     drawPath(
@@ -274,24 +274,35 @@ internal fun DrawScope.drawInkStroke(
         PaperSheetStyle.InkWashOuter.copy(alpha = bleedAlpha),
         style = Stroke(PaperSheetStyle.WET_BLEED_BASE_WIDTH_PX + bleedGrow, cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
-    // Variable-width ribbon drawn at slightly translucent alpha so crossings naturally darken to carbon sumi black.
+    // Variable-width ribbon at translucent alpha so intersecting strokes darken clearly to deep carbon sumi.
     val ribbonPath = buildCalligraphicRibbonPath(canvasPts, stroke.speeds, stroke.pressures)
     if (ribbonPath != null) {
-        drawPath(ribbonPath, brush = sumiBrush, alpha = 0.78f)
-        // Rich inner core strengthens pooling and makes intersecting strokes darken clearly.
-        drawPath(path, PaperSheetStyle.InkPrimary.copy(alpha = 0.58f), style = Stroke(2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(ribbonPath, brush = sumiBrush, alpha = 0.72f)
+        // Rich inner core pools along the brush spine without flattening crossing contrast.
+        drawPath(path, PaperSheetStyle.InkPrimary.copy(alpha = 0.48f), style = Stroke(4.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         // Full loaded ink beginning pool.
-        drawCircle(brush = sumiBrush, radius = 4.2f, center = canvasPts.first(), alpha = 0.84f)
-        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.42f), 2.3f, canvasPts.first())
+        val headR = strokeHeadRadius(stroke.speeds, stroke.pressures)
+        drawCircle(brush = sumiBrush, radius = headR, center = canvasPts.first(), alpha = 0.82f)
+        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.42f), headR * 0.55f, canvasPts.first())
     } else {
-        drawPath(path, brush = sumiBrush, style = Stroke(5.8f, cap = StrokeCap.Round, join = StrokeJoin.Round), alpha = 0.82f)
+        drawPath(path, brush = sumiBrush, style = Stroke(12.0f, cap = StrokeCap.Round, join = StrokeJoin.Round), alpha = 0.80f)
     }
-    // Dry feibai hair-bristle traces trailing cleanly off the lifted tail.
-    val tailStart = (canvasPts.size * 0.55f).toInt().coerceAtMost((canvasPts.lastIndex - 1).coerceAtLeast(0))
+    // Distinct dry feibai hair-bristle traces along the lifted tail and fast middle runs.
+    val avgSpeed = if (stroke.speeds.isNotEmpty()) stroke.speeds.average().toFloat() else 0.35f
+    val tailFrac = if (avgSpeed > 0.52f) 0.28f else 0.50f
+    val tailStart = (canvasPts.size * tailFrac).toInt().coerceAtMost((canvasPts.lastIndex - 1).coerceAtLeast(0))
     val tailPts = canvasPts.subList(tailStart, canvasPts.size)
     if (tailPts.size >= 2) {
-        for ((offsetPx, w, al) in listOf(Triple(2.4f, 1.3f, 0.30f), Triple(-2.1f, 1.1f, 0.24f), Triple(0.8f, 0.9f, 0.22f))) {
-            buildOffsetBristlePath(tailPts, offsetPx)?.let {
+        val bristles = listOf(
+            Triple(6.6f, 2.2f, 0.52f),
+            Triple(-6.0f, 2.0f, 0.46f),
+            Triple(3.4f, 1.8f, 0.48f),
+            Triple(-3.1f, 1.6f, 0.42f),
+            Triple(9.4f, 1.3f, 0.30f),
+        )
+        for ((idx, spec) in bristles.withIndex()) {
+            val (offsetPx, w, al) = spec
+            buildBrokenBristlePath(tailPts, offsetPx, skipSeed = idx)?.let {
                 drawPath(it, brush = sumiBrush, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round), alpha = al)
             }
         }
@@ -362,10 +373,17 @@ private fun buildCalligraphicRibbonPath(
     }
 }
 
-private fun buildOffsetBristlePath(points: List<Offset>, offsetPx: Float): Path? {
+private fun strokeHeadRadius(speeds: List<Float>, pressures: List<Float>): Float {
+    val s0 = speeds.firstOrNull()?.coerceIn(0f, 1f) ?: 0.2f
+    val p0 = pressures.firstOrNull()?.coerceIn(0.2f, 1f) ?: 0.75f
+    return (8.8f * (1.28f - 0.42f * s0) * (0.72f + 0.44f * p0)).coerceIn(6.0f, 15.5f)
+}
+
+private fun buildBrokenBristlePath(points: List<Offset>, offsetPx: Float, skipSeed: Int): Path? {
     if (points.size < 2) return null
     val path = Path()
     var lastNx = 0f; var lastNy = -1f
+    var penDown = false
     for (i in points.indices) {
         val prev = points[(i - 1).coerceAtLeast(0)]
         val curr = points[i]
@@ -374,8 +392,20 @@ private fun buildOffsetBristlePath(points: List<Offset>, offsetPx: Float): Path?
         val tLen = sqrt(tx * tx + ty * ty)
         val nx = if (tLen > 1e-4f) (-ty / tLen).also { lastNx = it } else lastNx
         val ny = if (tLen > 1e-4f) (tx / tLen).also { lastNy = it } else lastNy
-        val px = curr.x + nx * offsetPx; val py = curr.y + ny * offsetPx
-        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        val u = i.toFloat() / points.lastIndex.coerceAtLeast(1)
+        // Fan slightly wider near the lifted tail and leave crisp dry paper skips between bristle touches.
+        val fan = 0.65f + 0.75f * u
+        val px = curr.x + nx * (offsetPx * fan)
+        val py = curr.y + ny * (offsetPx * fan)
+        val drySkip = u > 0.35f && (((i + skipSeed * 3) % 7 == 0) || (u > 0.72f && (i + skipSeed * 2) % 4 == 0))
+        if (drySkip) {
+            penDown = false
+        } else if (!penDown) {
+            path.moveTo(px, py)
+            penDown = true
+        } else {
+            path.lineTo(px, py)
+        }
     }
     return path
 }
