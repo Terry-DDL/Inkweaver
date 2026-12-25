@@ -143,4 +143,40 @@ class TaperedShapesTest {
         assertNotNull("expected joined solid band between base and wedge", mid)
         assertTrue("expected non-zero width in joined band", abs(mid!!.second - mid.first) > 1.0f)
     }
+
+    @Test
+    fun partMovedAndSettingsLiftPreserveAllFieldsAcrossEveryPartKind() {
+        val limb = Limb(floatArrayOf(0f, 1f, 2f, 0.3f, 0.5f, 1.5f, 2.2f, 0.15f), blend = 0.22f, mirror = true, move = PartMove.WAG).also { it.tag = "tail" }
+        val ml = limb.moved(1f, 2f, -3f) as Limb
+        assertEquals(limb.blend, ml.blend, 0f)
+        assertEquals(limb.mirror, ml.mirror)
+        assertEquals(limb.move, ml.move)
+        assertEquals(limb.tag, ml.tag)
+        assertEquals(1f, ml.nodes[0], 1e-4f); assertEquals(3f, ml.nodes[1], 1e-4f); assertEquals(-1f, ml.nodes[2], 1e-4f); assertEquals(0.3f, ml.nodes[3], 0f)
+        assertEquals(1.5f, ml.nodes[4], 1e-4f); assertEquals(3.5f, ml.nodes[5], 1e-4f); assertEquals(-0.8f, ml.nodes[6], 1e-4f); assertEquals(0.15f, ml.nodes[7], 0f)
+
+        val ball = Ball(P3(1f, 2f, 3f), P3(0.4f, 0.5f, 0.6f), cut = true, blend = 0.11f, mirror = true).also { it.tag = "hollow" }
+        val mb = ball.moved(-0.5f, 1.5f, 0.25f) as Ball
+        assertEquals(0.5f, mb.center.x, 1e-4f); assertEquals(3.5f, mb.center.y, 1e-4f); assertEquals(3.25f, mb.center.z, 1e-4f)
+        assertEquals(ball.radii.x, mb.radii.x, 0f); assertEquals(ball.radii.y, mb.radii.y, 0f); assertEquals(ball.radii.z, mb.radii.z, 0f)
+        assertEquals(ball.cut, mb.cut); assertEquals(ball.blend, mb.blend, 0f); assertEquals(ball.mirror, mb.mirror); assertEquals(ball.tag, mb.tag)
+
+        val box = Box(P3(0f, 1f, 0f), P3(0.8f, 0.5f, 0.7f), round = 0.03f, yaw = 37f, blend = 0.04f, mirror = true, taperX = 0.4f, taperZ = 0.9f, shiftX = 0.3f, shiftZ = -0.2f).also { it.tag = "roof" }
+        val mx = box.moved(2f, -0.5f, 1f) as Box
+        assertEquals(2f, mx.center.x, 1e-4f); assertEquals(0.5f, mx.center.y, 1e-4f); assertEquals(1f, mx.center.z, 1e-4f)
+        assertEquals(box.half.x, mx.half.x, 0f); assertEquals(box.half.y, mx.half.y, 0f); assertEquals(box.half.z, mx.half.z, 0f)
+        assertEquals(box.round, mx.round, 0f); assertEquals(box.yaw, mx.yaw, 0f); assertEquals(box.blend, mx.blend, 0f); assertEquals(box.mirror, mx.mirror)
+        assertEquals(box.taperX, mx.taperX, 0f); assertEquals(box.taperZ, mx.taperZ, 0f); assertEquals(box.shiftX, mx.shiftX, 0f); assertEquals(box.shiftZ, mx.shiftZ, 0f)
+        assertEquals(box.tag, mx.tag)
+
+        // Settings.enforce must keep taper/shift when lifting a tapered box in air or underwater.
+        val d = parse("""{"kind":"object","parts":[{"k":"box","tag":"roof","c":[0,0.5,0],"s":[1,0.5,1],"tx":0.3,"tz":0.8,"sx":0.2,"sz":-0.1}],"world":{"setting":"air"}}""")
+        val lifted = d.parts.single() as Box
+        assertTrue("expected Settings.enforce to lift box in air", lifted.center.y > 1.0f)
+        assertEquals(0.3f, lifted.taperX, 1e-4f)
+        assertEquals(0.8f, lifted.taperZ, 1e-4f)
+        assertEquals(0.2f, lifted.shiftX, 1e-4f)
+        assertEquals(-0.1f, lifted.shiftZ, 1e-4f)
+        assertEquals("roof", lifted.tag)
+    }
 }

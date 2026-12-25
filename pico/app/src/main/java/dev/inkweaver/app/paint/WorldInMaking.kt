@@ -63,12 +63,12 @@ internal object WorldInMaking {
     }
 
     /**
-     * Soft outline tremble scale (`1.0 .. 1.028`), oscillating slowly (~1.9 Hz) as if redrawn by hand without flickering.
+     * Soft outline tremble shift in metres (`-0.012..0.012`), independent of distance from the world origin so distant
+     * trees and stones never get their black outline pushed in front of their body (IW-52).
      */
-    fun inkTrembleScale(elapsedSec: Float, phase: Float = 0f): Float {
+    fun inkTrembleShift(elapsedSec: Float, phase: Float = 0f): Float {
         val e = energy(elapsedSec)
-        val wobble = 0.5f + 0.5f * sin(elapsedSec * 1.9f + phase)
-        return 1f + 0.026f * e * wobble
+        return 0.011f * e * sin(elapsedSec * 1.9f + phase)
     }
 
     /** Multiplier (0..1) that pulls the waiting surge smoothly down to rest as the new world arrives. */

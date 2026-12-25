@@ -111,16 +111,6 @@ object Sculptor {
                 Bounds(rb.lo[0], rb.lo[1], rb.lo[2], rb.hi[0], rb.hi[1], rb.hi[2])
             }
         }
-        fun shift(p: Part, dx: Float, dy: Float, dz: Float): Part = when (p) {
-            is Limb -> Limb(FloatArray(p.nodes.size) { k ->
-                when (k % 4) { 0 -> p.nodes[k] + dx; 1 -> p.nodes[k] + dy; 2 -> p.nodes[k] + dz; else -> p.nodes[k] }
-            }, p.blend, p.mirror, p.move).also { it.tag = p.tag }
-            is Ball -> Ball(P3(p.center.x + dx, p.center.y + dy, p.center.z + dz), p.radii, p.cut, p.blend, p.mirror).also { it.tag = p.tag }
-            is Box -> Box(
-                P3(p.center.x + dx, p.center.y + dy, p.center.z + dz), p.half, p.round, p.yaw, p.blend, p.mirror,
-                p.taperX, p.taperZ, p.shiftX, p.shiftZ,
-            ).also { it.tag = p.tag }
-        }
         repeat(2) {
             val boxes = Array(out.size) { boundsOf(out[it]) }
             for (i in out.indices) {
@@ -163,7 +153,7 @@ object Sculptor {
                     }
                 }
                 if (bestGap <= MAX_JOIN_GAP) {
-                    out[i] = shift(out[i], moveX, moveY, moveZ)
+                    out[i] = out[i].moved(moveX, moveY, moveZ)
                     boxes[i] = boundsOf(out[i])
                 }
             }
