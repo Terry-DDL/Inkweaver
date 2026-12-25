@@ -336,17 +336,22 @@ class WorldSceneController {
     fun setWalkOffset(x: Float, y: Float, z: Float) = setWalkView(x, y, z, 0f)
 
     /** Sets the world-root translation and yaw so the viewer stands at `(x, y, z)` looking along `yawDeg` (IW-51). */
-    fun setWalkView(x: Float, y: Float, z: Float, yawDeg: Float) {
+    fun setWalkView(x: Float, y: Float, z: Float, yawDeg: Float, downDeg: Float = 0f) {
         walkYawDeg = yawDeg
         val rad = (-yawDeg) * (PI.toFloat() / 180f)
         val c = cos(rad); val s = sin(rad)
         val rx = x * c + z * s
         val rz = -x * s + z * c
-        walkOffset = Vector3(rx, y, rz)
+        // Looking down turns the world up about the eyes, which stay where the stage has them.
+        val d = downDeg * (PI.toFloat() / 180f)
+        // The stage has the eyes 1.65 m over its origin.
+        val dy = y - 1.65f
+        walkOffset = if (downDeg == 0f) Vector3(rx, y, rz)
+        else Vector3(rx, 1.65f + dy * cos(d) - rz * sin(d), dy * sin(d) + rz * cos(d))
         PaintedBatchRenderer.setTransform(
             rootEntity,
             pos = walkOffset,
-            eulerDeg = EulerAngles(0f, -yawDeg, 0f),
+            eulerDeg = EulerAngles(downDeg, -yawDeg, 0f),
             scale = if (worldVisible) Vector3.ONE else Vector3(0.0001f),
         )
     }

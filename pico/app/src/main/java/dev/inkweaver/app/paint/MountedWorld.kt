@@ -52,6 +52,11 @@ internal class MountedWorld(
         setName("SculptureSwellRoot")
         PaintedBatchRenderer.setTransform(this, scale = Vector3(1f, 1f, FLAT))
     }.also { group.rootEntity.addChild(it) }
+    /** The further subjects swell and dissolve with the first, but do not go where it goes (IW-66). */
+    private val othersRoot = Entity().apply {
+        setName("OtherSubjectsRoot")
+        PaintedBatchRenderer.setTransform(this, scale = Vector3(1f, 1f, FLAT))
+    }.also { group.rootEntity.addChild(it) }
     /** Each layer of the scenery stands on a root of its own, so that it can sink and rise. */
     private val sceneryRoots = PaintLayer.entries.filter { it != PaintLayer.SCULPTURE }.associateWith { layer ->
         Entity().apply { setName("Scenery_$layer") }.also { group.rootEntity.addChild(it) }
@@ -119,7 +124,7 @@ internal class MountedWorld(
     /** The further subjects of the drawing (IW-43). */
     private val others: List<SubjectStage> = prepared.others.mapIndexed { n, other ->
         SubjectStage(
-            group, swellRoot, drawOrderGroup, environment, other, prepared.batches, lifeFx, prepared.obstacles, prepared.seed + n + 1,
+            group, othersRoot, drawOrderGroup, environment, other, prepared.batches, lifeFx, prepared.obstacles, prepared.seed + n + 1,
             onCall = { voice, size, gain, at -> if (voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) onSubjectVoice?.invoke(voice, size, gain, at) },
             onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
         )
@@ -269,7 +274,8 @@ internal class MountedWorld(
                 val dx = x - (life?.offsetX ?: 0f); val dz = z - (life?.offsetZ ?: 0f)
                 val turn = -(life?.yaw ?: 0f)
                 val c = kotlin.math.cos(turn); val s = kotlin.math.sin(turn)
-                acts.touchSubject(dx * c + dz * s, y - (life?.offsetY ?: 0f), dz * c - dx * s, stepsAnswer)
+                val k = life?.scale ?: 1f
+                acts.touchSubject((dx * c + dz * s) / k, (y - (life?.offsetY ?: 0f)) / k, (dz * c - dx * s) / k, stepsAnswer)
             }
             TouchKind.ITEM, TouchKind.GROUND, TouchKind.SEABED -> acts.touchScenery(x, z)
             else -> Unit
@@ -358,6 +364,7 @@ internal class MountedWorld(
             pz -= lx * sin(ay)
         }
         PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(px, py, pz), eulerDeg = EulerAngles(pitch, yawDeg, roll), scale = sc)
+        PaintedBatchRenderer.setTransform(othersRoot, pos = Vector3(0f, lift, -behind), scale = scale)
     }
 
     /** Ink at [p] = 0, all colours at 1. */
@@ -548,6 +555,7 @@ internal class MountedWorld(
         val creatureTouch = subjectTouch?.takeIf { it.target.kind == TouchKind.CREATURE }
         if (life != null) {
             // Forward each distinct touch event once (never re-triggering while held).
+            life.stands = standing
             life.forwardTouch(subjectTouch, subjectTouch?.atSec ?: 0f, head)
             val call = life.advance(timeSec, head) { ev -> motionSound(ev, life) }
             if (call) {
@@ -561,10 +569,10 @@ internal class MountedWorld(
             if (creatureMoves) {
                 // Keep the collider over the moving body only when its position actually changed.
                 subjectTarget?.let {
-                    val fy = it.y + life.offsetY
+                    val fy = it.y * life.scale + life.offsetY
                     if (life.offsetX != lastFollowX || fy != lastFollowY || life.offsetZ != lastFollowZ) {
                         lastFollowX = life.offsetX; lastFollowY = fy; lastFollowZ = life.offsetZ
-                        touchColliders?.follow(it, life.offsetX, fy, life.offsetZ)
+                        touchColliders?.follow(it, life.offsetX, fy, life.offsetZ, life.scale)
                     }
                 }
                 // The shadow stays flat on the ground under the body; in the air it draws in and pales via a smaller scale.
@@ -573,7 +581,7 @@ internal class MountedWorld(
                     subjectShadowRoot,
                     pos = Vector3(life.offsetX, 0f, life.offsetZ),
                     eulerDeg = EulerAngles(0f, life.yaw * 180f / PI.toFloat(), 0f),
-                    scale = Vector3(airShrink, 1f, airShrink),
+                    scale = Vector3(airShrink * life.scale, 1f, airShrink * life.scale),
                 )
             }
             placeSculpture()
@@ -584,7 +592,8 @@ internal class MountedWorld(
             val turn = -(life?.yaw ?: 0f)
             val c = kotlin.math.cos(turn); val s = kotlin.math.sin(turn)
             val dx = h[0] - ox; val dz = h[2] - oz
-            floatArrayOf(dx * c + dz * s, h[1] - oy, dz * c - dx * s)
+            val k = life?.scale ?: 1f
+            floatArrayOf((dx * c + dz * s) / k, (h[1] - oy) / k, (dz * c - dx * s) / k)
         }
         if (rig.update(dt, life, debugWalkPhase, localHead)) rigChanged = true
         if (standing) {

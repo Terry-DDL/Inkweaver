@@ -38,7 +38,7 @@ import kotlin.random.Random
  */
 class LifePlayer(
     private val plan: LifePlan,
-    private val radius: Float,
+    radius: Float,
     private val obstacles: List<Obstacle>,
     private val initialHeading: Float = 0f,
     motion: MotionParams = plan.effectiveMotion(),
@@ -54,8 +54,43 @@ class LifePlayer(
     val mind = Mind(plan.effectiveTemper())
     /** What the body is, for acting with a person (IW-63). */
     val frame = Frame()
-    val bond: Bond = plan.bond ?: Bond.derive(plan.effectiveTemper(), plan.size)
-    val relation = Relationship(bond, frame, radius)
+    private val stature: Float? = if (alive) plan.stature else null
+    val bond: Bond = plan.bond ?: Bond.derive(plan.effectiveTemper(), plan.size, stature)
+    val relation = Relationship(bond, frame)
+    private val drawnRadius = radius
+    private var footprint = radius
+    /** How large it stands there against the drawing, 1 until it walks out of it (IW-66). */
+    private var scale = 1f
+    /** Heights of hops and hovering, and the pace, follow the size. */
+    private var heightScale = 1f
+    private var paceScale = 1f
+    /** The way it travels against its nose, within a quarter turn either way, for the feet to follow. */
+    var travel = 0f; private set
+
+    init {
+        frame.radius = drawnRadius
+        if (stature != null) {
+            frame.real = true
+            frame.gauge = (stature / 3f).coerceIn(SMALLEST_GAUGE, 1f)
+            frame.clear = minOf(1.5f, bond.space.dare)
+        }
+    }
+
+    /** The body now stands [k] times the drawing's size; [front], [across] and [top] of [Frame] are set with it. */
+    fun resize(k: Float) {
+        scale = k
+        footprint = drawnRadius * k
+        frame.radius = footprint
+        heightScale = sqrt(k).coerceIn(0.35f, 1.25f)
+        paceScale = sqrt(sqrt(k)).coerceIn(0.65f, 1.15f)
+        // A body that is both tall and near must not come into the lens.
+        if (frame.real) frame.clear = minOf(1.5f, if (frame.top > 1.2f) maxOf(0.6f, bond.space.dare) else bond.space.dare)
+    }
+
+    private var carryX = 0f
+    private var carryZ = 0f
+    /** Walking out of the drawing: this frame the ground under it has moved by so much, and its own motor rests. */
+    fun carry(dx: Float, dz: Float) { carryX = dx; carryZ = dz }
     /** How it carries itself near someone, from what its bond is made of. */
     private val carriage: Character = when {
         bond.has(BondWord.ROAR, BondWord.LUNGE, BondWord.STALK) -> Character.BOLD
@@ -189,16 +224,21 @@ class LifePlayer(
      * outline fits into about 60 degrees of view (IW-62). Large creatures (`size > 0.7f`) keep at least 3.0 m.
      */
     val minHeadDist: Float
-        get() = maxOf(
-            CreatureNumbers.HEAD_CLEARANCE + radius,
+        get() = if (frame.real) maxOf(
+            // The surface keeps its own clearance, the outline fits the view across and upward.
+            (if (span > 0f) span else footprint) * MAX_SIZE + frame.clear,
+            if (span > 0f) span * REAL_FILL else 0f,
+            (frame.top - EYE) * TALL_FILL,
+        ) else maxOf(
+            CreatureNumbers.HEAD_CLEARANCE + footprint,
             if (plan.size > LARGE_SIZE) CreatureNumbers.FIERCE_MIN_DIST else 0f,
             if (span > 0f) maxOf(span * MAX_SIZE + CLEAR, span * FILL) else 0f,
         )
 
     /** Where the three stages begin, as distances from the person to the body's middle. */
-    val reachEdge: Float get() = maxOf(REACH_EDGE, relation.usualDare(minHeadDist) + ARM_LENGTH)
-    val nearEdge: Float get() = maxOf(NEAR_EDGE, reachEdge + 1.2f)
-    val noticeEdge: Float get() = maxOf(NOTICE_EDGE, nearEdge + 2f)
+    val reachEdge: Float get() = maxOf(REACH_EDGE * frame.gauge, relation.usualDare(minHeadDist) + ARM_LENGTH)
+    val nearEdge: Float get() = maxOf(NEAR_EDGE * maxOf(frame.gauge, 0.55f), reachEdge + 1.2f * maxOf(frame.gauge, 0.5f))
+    val noticeEdge: Float get() = maxOf(NOTICE_EDGE * maxOf(frame.gauge, 0.7f), nearEdge + 2f)
 
     private val bulk = plan.size.coerceIn(0f, 1f)
 
@@ -268,7 +308,7 @@ class LifePlayer(
         flightSec = -1f; trickRest = 0f; formHeld = 0f; shuffle = 0f; nodSec = 0f
         spotX = 0f; spotZ = 0f; strollIn = nextStroll()
         tip = 0f; lean = 0f; spread = 0f; watchSide = 0f; gazeMoving = false
-        rise = 0f; curl = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
+        rise = 0f; curl = 0f; travel = 0f; carryX = 0f; carryZ = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
         mind.reset(); relation.reset(); flankRad = 0f; glance = 0f; glanceIn = 6f; paced = 0f; hop = 0f
     }
 
@@ -281,7 +321,8 @@ class LifePlayer(
         clockSec += dt
         val dist = hypot(headX - posX, headZ - posZ)
         sense(dt, dist, headX, headZ)
-        if (alive) {
+        val carried = carryX != 0f || carryZ != 0f
+        if (alive && !carried) {
             relation.advance(
                 dt, posX, posZ, heading, headX, headZ, approach, headSpeed, minHeadDist, span, noticeEdge,
                 busy = activeSteps.isNotEmpty() || flying,
@@ -298,10 +339,11 @@ class LifePlayer(
         }
 
         goalOn = false; faceOn = false; watching = false; spin = 0f
-        wantSpeed = CreatureNumbers.SPEED * sizeSpeedScale
+        wantSpeed = CreatureNumbers.SPEED * sizeSpeedScale * paceScale
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = baseCrouchY
         targetTip = 0f; targetLean = 0f; targetSpread = 0f; targetRise = 0f; targetCurl = 0f
-        val engaged = dist < ATTENTION
+        // A very large one notices from farther off than a small one.
+        val engaged = dist < if (frame.real) maxOf(ATTENTION, noticeEdge + 1f) else ATTENTION
         val toward = atan2(headZ - posZ, headX - posX)
 
         if (stepIdx in activeSteps.indices) {
@@ -316,17 +358,30 @@ class LifePlayer(
         fly(dt, headX, headZ, engaged)
         look(dt, engaged, toward)
         val prevX = posX; val prevZ = posZ
-        steer(dt, headX, headZ)
-        drift(dt, headX, headZ)
+        if (carried) {
+            val way = wrapAngle(atan2(carryZ, carryX) - headingOffsetRad)
+            val turn = turnMax * 2f * dt
+            heading = wrapAngle(heading + wrapAngle(way - heading).coerceIn(-turn, turn))
+        } else {
+            steer(dt, headX, headZ)
+            drift(dt, headX, headZ)
+        }
+        val movedX = if (carried) carryX else posX - prevX
+        val movedZ = if (carried) carryZ else posZ - prevZ
+        carryX = 0f; carryZ = 0f
         val nose = heading + headingOffsetRad
-        val gear = if ((posX - prevX) * cos(nose) + (posZ - prevZ) * sin(nose) < 0f) -1f else 1f
-        val distMoved = hypot(posX - prevX, posZ - prevZ)
+        val gear = if (movedX * cos(nose) + movedZ * sin(nose) < 0f) -1f else 1f
+        val distMoved = hypot(movedX, movedZ)
+        // Sideways and backward the feet step the way it goes.
+        var aside = if (distMoved > 1e-4f) wrapAngle(atan2(movedZ, movedX) - nose) else 0f
+        if (gear < 0f) aside = wrapAngle(aside - PI.toFloat())
+        travel += (aside - travel).coerceIn(-TRAVEL_TURNS * dt, TRAVEL_TURNS * dt)
         speedNow = distMoved / dt
         turnRateNow = turnRate
         // ONE continuous parametric law: speed raises spring and tempo smoothly, lowering duty automatically.
         // Stepping out of the way stays a quick walk, never a gallop.
         // The gait takes it up over a moment, so that no sudden drift jerks the legs.
-        val pace = (speedNow / BASE_SPEED).coerceIn(0f, if (givingWay) DRIFT_GAIT else 2.5f)
+        val pace = (speedNow / (BASE_SPEED * heightScale)).coerceIn(0f, if (givingWay) DRIFT_GAIT else 2.5f)
         paced += (pace - paced).coerceIn(-GAIT_TAKES_UP * dt, GAIT_TAKES_UP * dt)
         val speedNorm = paced
         effSpring = (motion.spring + (speedNorm - 0.85f).coerceAtLeast(0f) * SPEED_SPRING_GAIN).coerceIn(0f, 1f)
@@ -336,10 +391,10 @@ class LifePlayer(
 
         // Advance phase in exact lockstep with ground distance so carrying feet never slide (delta_p = delta_s * duty / stride).
         if (distMoved > 1e-4f) {
-            cyclePhase = (cyclePhase + gear * distMoved * duty / effStride + 1f) % 1f
+            cyclePhase = ((cyclePhase + gear * distMoved * duty / (effStride * scale)) % 1f + 1f) % 1f
         } else if (abs(turnRate) > 0.05f && motion.carry == MotionCarry.GROUND) {
             // Turning on the spot takes steps.
-            cyclePhase = (cyclePhase + abs(turnRate) * radius * dt * duty / effStride) % 1f
+            cyclePhase = (cyclePhase + abs(turnRate) * footprint * dt * duty / (effStride * scale)) % 1f
         } else if (altitude <= 0.05f && (motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f)) {
             cyclePhase = (cyclePhase + dt * IDLE_WAVE_RATE * effTempo) % 1f
         }
@@ -354,7 +409,7 @@ class LifePlayer(
         val bob: Float = when (motion.carry) {
             MotionCarry.ROLL -> {
                 if (distMoved > 1e-4f) {
-                    rollSpinRad = (rollSpinRad + distMoved / radius.coerceAtLeast(0.25f)) % (2f * PI.toFloat())
+                    rollSpinRad = (rollSpinRad + distMoved / footprint.coerceAtLeast(0.1f)) % (2f * PI.toFloat())
                 }
                 if (distMoved > 1e-4f && effSpring > 0.2f) {
                     0.05f * (effSpring - 0.2f) * abs(sin(PI.toFloat() * cyclePhase))
@@ -411,7 +466,7 @@ class LifePlayer(
         rollRad += (targetRoll - rollRad) * poseAlpha
         squashY += (targetSquashY - squashY) * poseAlpha
         poseScale += (targetScale - poseScale) * poseAlpha
-        poseY += ((targetY + bob) - poseY) * poseAlpha
+        poseY += ((targetY + bob) * heightScale - poseY) * poseAlpha
 
         val stanceAlpha = 1f - exp(-STANCE_RATE * dt)
         tip += (targetTip - tip) * stanceAlpha
@@ -431,7 +486,7 @@ class LifePlayer(
         val notice = if (noticeSec > 0f) sin(PI.toFloat() * (1f - noticeSec / NOTICE_SEC)) else 0f
         hop += (relation.lift - hop) * poseAlpha
         scaleMul = minOf(MAX_SIZE, poseScale + 0.12f * jolt + 0.1f * notice)
-        offsetY = poseY + hop + altitude + if (alive) 0.18f * jolt * (1f - 0.5f * bulk) else 0f
+        offsetY = poseY + hop + altitude + if (alive) 0.18f * jolt * (1f - 0.5f * bulk) * heightScale else 0f
         shape(dt)
         // It draws itself up and lifts its front: feet stay where they are.
         if (alive) pitchRad -= 0.16f * notice * dt * POSE_RATE
@@ -513,11 +568,13 @@ class LifePlayer(
             }
             Stage.REACH -> {
                 // A long body shows it with its shape: the front third up, the rest curled nearer.
-                if (long) { targetRise = if (carriage == Character.SHY) 0.75f else 1f; targetCurl = 1f }
+                if (long) { targetRise = if (relation.word == BondWord.ROAR) 0.45f else if (carriage == Character.SHY) 0.75f else 1f; targetCurl = 1f }
+                // A low body looks up at the face of who stands over it.
+                if (frame.real && frame.top < EYE * 0.6f) targetTip = 0.05f
                 when (carriage) {
                     Character.SHY -> stance(0.63f, -0.1f, -0.06f, 0.0f, 1f)
                     Character.BOLD -> stance(1.38f, 0.1f, 0.025f, 0.08f, 1f)
-                    Character.CURIOUS -> { stance(0.68f, 0.06f, 0.1f, 0.03f, 1f); targetRoll = 0.12f * sin(mind.age * 3f) }
+                    Character.CURIOUS -> { stance(0.68f, if (frame.real && frame.top < EYE * 0.6f) 0.1f else 0.06f, 0.1f, 0.03f, 1f); targetRoll = 0.12f * sin(mind.age * 3f) }
                     Character.PLAYFUL -> {
                         stance(0.66f, -0.11f, 0.025f, 0.1f, 1f)
                         targetY = abs(sin(mind.age * 3.5f)) * 0.2f * (1f - 0.6f * bulk)
@@ -626,7 +683,7 @@ class LifePlayer(
                         Character.SHY -> take(Posture.FLAT, much * maxOf(can.flat, 0.4f))
                         Character.BOLD ->
                             // All the way up only while it roars; otherwise the face stays where they can see it.
-                            if (can.rear >= can.spread * 0.8f) take(Posture.REAR, much * can.rear * if (relation.word == BondWord.ROAR) 1f else HELD_REAR) else take(Posture.SPREAD, much * can.spread)
+                            if (can.rear >= can.spread * 0.8f) take(Posture.REAR, much * can.rear * if (relation.word == BondWord.ROAR) ROAR_REAR else HELD_REAR) else take(Posture.SPREAD, much * can.spread)
                         Character.PLAYFUL -> take(Posture.SPREAD, much * can.spread)
                         Character.CURIOUS -> Unit
                     }
@@ -663,7 +720,7 @@ class LifePlayer(
             val x = cos(a) * r
             val z = sin(a) * r
             if (hypot(x - posX, z - posZ) >= STROLL_MIN && hypot(x - headX, z - headZ) > noticeEdge + 1f &&
-                obstacles.none { hypot(x - it.x, z - it.z) < it.radius + radius }
+                obstacles.none { hypot(x - it.x, z - it.z) < it.radius + footprint }
             ) {
                 spotX = x; spotZ = z
                 return
@@ -685,8 +742,8 @@ class LifePlayer(
         if (big != null) {
             val ax = big.x - headX; val az = big.z - headZ
             val al = hypot(ax, az).coerceAtLeast(1e-3f)
-            targetX = big.x + ax / al * (big.radius + radius + 0.3f)
-            targetZ = big.z + az / al * (big.radius + radius + 0.3f)
+            targetX = big.x + ax / al * (big.radius + footprint + 0.3f)
+            targetZ = big.z + az / al * (big.radius + footprint + 0.3f)
         } else {
             val off = atan2(-headZ, -headX)
             targetX = cos(off) * 2.5f; targetZ = sin(off) * 2.5f
@@ -822,7 +879,7 @@ class LifePlayer(
         if (head < minHeadDist && head < hypot(posX - headX, posZ - headZ)) return false
         for (o in obstacles) {
             val d = hypot(nx - o.x, nz - o.z)
-            if (d < o.radius + radius * 0.6f && d < hypot(posX - o.x, posZ - o.z)) return false
+            if (d < o.radius + footprint * 0.6f && d < hypot(posX - o.x, posZ - o.z)) return false
         }
         val out = hypot(nx, nz)
         return out <= LEASH + 0.5f || out < hypot(posX, posZ)
@@ -867,7 +924,7 @@ class LifePlayer(
                 val now = hypot(x - headX, z - headZ)
                 var score = hypot(x - headX - aheadX * t, z - headZ - aheadZ * t) + now
                 score -= 6f * (d - now).coerceAtLeast(0f)
-                for (o in obstacles) score -= 2f * (o.radius + radius * 0.6f - hypot(x - o.x, z - o.z)).coerceAtLeast(0f)
+                for (o in obstacles) score -= 2f * (o.radius + footprint * 0.6f - hypot(x - o.x, z - o.z)).coerceAtLeast(0f)
                 if (giveSide != 0f && sign(turn) == giveSide) score += GIVE_STAYS
                 if (score > best) { best = score; bestX = x - posX; bestZ = z - posZ; bestSide = sign(turn) }
             }
@@ -898,7 +955,7 @@ class LifePlayer(
             val half = if (d <= keep) 1.9f else asin((keep / d).coerceIn(0f, 1f))
             if (abs(off) < half) turn += if (off > 0f) off - half else off + half
         }
-        for (o in obstacles) around(o.x, o.z, o.radius + radius * 0.6f + 0.3f)
+        for (o in obstacles) around(o.x, o.z, o.radius + footprint * 0.6f + 0.3f)
         around(headX, headZ, minHeadDist)
         return turn.coerceIn(-1.8f, 1.8f)
     }
@@ -1015,12 +1072,19 @@ class LifePlayer(
         private const val CLEAR = 1.5f
         /** The middle keeps this many spans off, so the outline does not fill the view. */
         private const val FILL = 1.8f
+        private const val REAL_FILL = 2.35f
         private const val WEIGHT = 0.02f
         private const val GLANCE_SEC = 1.4f
         private const val GAIT_TAKES_UP = 4f
         private const val DRIFT_GAIT = 0.85f
         private const val LONG_STILL = 30f
         private const val HELD_REAR = 0.45f
+        private const val ROAR_REAR = 0.55f
+        private const val SMALLEST_GAUGE = 0.35f
+        /** The height of the person's eyes, and how far off a body must stand for each metre it rises above them. */
+        private const val EYE = 1.65f
+        private const val TALL_FILL = 1.7f
+        private const val TRAVEL_TURNS = 7f
         private const val CONTACT_LOOK = 0.35f
         /** Arm's length beyond the nearest it lets them: more than the room it starts giving way in. */
         private const val ARM_LENGTH = 0.9f

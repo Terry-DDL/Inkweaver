@@ -28,9 +28,9 @@ import org.junit.Test
 class BondTest {
     private val dt = 1f / 60f
 
-    private fun design(body: String, bond: String): FormDesign {
+    private fun design(body: String, bond: String, stature: Float? = null): FormDesign {
         val text = File("src/test/resources/ai/answer-$body.json").readText()
-        val block = "\"bond\":" + File("src/test/resources/bond/$bond.json").readText()
+        val block = (stature?.let { "\"stature\":$it," } ?: "") + "\"bond\":" + File("src/test/resources/bond/$bond.json").readText()
         // Into the answer's own life where it has one, else a life of nothing but the bond.
         val life = Regex("\"life\"\\s*:\\s*\\{")
         val with = if (life.containsMatchIn(text)) text.replaceFirst(life, "\"life\":{$block,") else "{\"life\":{$block}," + text.trim().removePrefix("{")
@@ -39,6 +39,8 @@ class BondTest {
 
     private class Visit(val words: MutableSet<BondWord>, val seen: MutableSet<Situation>, val gaps: MutableList<Float>) {
         var nearest = 99f
+        /** The same from the head itself, height and all. */
+        var lens = 99f
         var sideways = 0f
         var table = ""
     }
@@ -86,7 +88,9 @@ class BondTest {
                 val c = cos(life.yaw); val s = sin(life.yaw)
                 for (p in binds.keys.map { drive.pose[it]!! }) for (i in p.indices step 3) {
                     val x = p[i] * life.scaleMul; val z = p[i + 2] * life.scaleMul
-                    near = min(near, hypot(x * c + z * s + life.offsetX - head[0], -x * s + z * c + life.offsetZ - head[2]))
+                    val across = hypot(x * c + z * s + life.offsetX - head[0], -x * s + z * c + life.offsetZ - head[2])
+                    near = min(near, across)
+                    out.lens = min(out.lens, hypot(across, p[i + 1] * life.scaleMul * life.squashY + life.offsetY - head[1]))
                 }
                 out.nearest = min(out.nearest, near)
                 if (near < 0.3f) println("LENS $name $t $near ${life.word} gap=$gap")
@@ -127,6 +131,21 @@ class BondTest {
         assertTrue("three goes to and fro: ${three.sideways} against ${two.sideways}", three.sideways > 3f)
     }
 
+    /** IW-66: the same visit at real sizes. */
+    @Test
+    fun atTheirOwnSizesTheyComeNearButNeverIntoTheLens() {
+        val dump = System.getenv("STATURE_DUMP")?.let { File(it) }
+        val all = listOf(
+            "small" to design("cat", "one", 0.9f), "tall" to design("long", "two", 2.6f),
+            "tiny" to design("shelled", "three", 0.5f), "huge" to design("bird", "two", 7f),
+        ).map { (n, d) -> n to visit(n, d, dump) }
+        for ((n, v) in all) println("STATURE $n words=${v.words} nearest=${v.nearest} lens=${v.lens}\n${v.table}")
+        for ((n, v) in all) assertTrue("$n into the lens: ${v.lens}", v.lens >= 0.45f)
+        val near = all.associate { (n, v) -> n to v.nearest }
+        assertTrue("the small one comes to their legs: $near", near["small"]!! < 0.9f)
+        assertTrue("the large one stands farther off: $near", near["huge"]!! > near["small"]!! + 1f)
+    }
+
     @Test
     fun aBondIsReadSafely() {
         val d = design("cat", "one")
@@ -135,9 +154,9 @@ class BondTest {
         val odd = """{"life":{"bond":{"space":{"keep":999,"give":-4,"dare":0},"when":[{"on":"nonsense","do":[{"do":"rub"}]},7,{"on":"reach","do":[{"do":"fly_to_the_moon"},{"do":"SIT","secs":99}]}]}},""" +
             text.trim().removePrefix("{")
         val bond = (DesignParser.parse(odd) as DesignResult.Success).design.life!!.bond!!
-        assertEquals(5f, bond.space.keep)
+        assertEquals(8f, bond.space.keep)
         assertEquals(0f, bond.space.give)
-        assertEquals(1.5f, bond.space.dare)
+        assertEquals(0.35f, bond.space.dare)
         assertEquals(listOf(Situation.REACH), bond.answers.keys.toList())
         assertEquals(8f, bond.answers[Situation.REACH]!![0][0].secs)
         val without = (DesignParser.parse(text) as DesignResult.Success).design

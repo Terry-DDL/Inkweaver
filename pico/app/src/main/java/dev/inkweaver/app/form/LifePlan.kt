@@ -289,6 +289,8 @@ class LifePlan(
     val trick: List<LifeStep> = emptyList(),
     /** Its relationship with the person (IW-63), or null when the answer does not say. */
     val bond: Bond? = null,
+    /** The longest measure of this being as it stands there, in metres; null leaves it the size of the drawing (IW-66). */
+    val stature: Float? = null,
 ) {
     fun effectiveTemper(): LifeTemper = temper ?: LifeTemper.derive(mood, size, near + touch.flatten())
 
