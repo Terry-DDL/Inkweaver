@@ -327,7 +327,8 @@ object Sculptor {
                                 if (together) d = min(d, q.distance(x, y, -z))
                                 if (-d > f[at]) f[at] = -d
                             } else {
-                                val blend = max(q.blendAt(x, y, z), 1e-4f)
+                                val b0 = q.blendAt(x, y, z)
+                                val blend = max(if (together) max(b0, q.blendAt(x, y, -z)) else b0, 1e-4f)
                                 if (together) d = smoothMin(d, q.distance(x, y, -z), blend)
                                 f[at] = smoothMin(f[at], d, blend)
                             }
