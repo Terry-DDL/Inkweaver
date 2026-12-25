@@ -65,6 +65,7 @@ internal class MountedWorld(
     private var seaLight: SeaLight? = null
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
+    private var makingActive = false
 
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
     private val touchTargets: List<TouchTarget> = prepared.touchTargets
@@ -470,12 +471,39 @@ internal class MountedWorld(
         }
     }
 
+    /** Applies slow, comfort-safe breathing and outline tremble while the world waits in ink (IW-49). */
+    fun applyMaking(elapsedSec: Float, weight: Float, inHandover: Boolean = false) {
+        val w = weight.coerceIn(0f, 1f)
+        if (w <= 1e-4f) {
+            if (!makingActive) return
+            makingActive = false
+            if (!inHandover) for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
+            for (b in group.batches) PaintedBatchRenderer.setTransform(b.inkEntity)
+            return
+        }
+        makingActive = true
+        if (!inHandover) {
+            for ((layer, entity) in sceneryRoots) {
+                val sy = WorldInMaking.blendedScaleY(layer, elapsedSec, w)
+                val oy = WorldInMaking.layerOffsetY(layer, elapsedSec) * w
+                PaintedBatchRenderer.setTransform(entity, pos = Vector3(0f, oy, 0f), scale = Vector3(1f, sy, 1f))
+            }
+        }
+        for (b in group.batches) {
+            val phase = if (b.layer == PaintLayer.SCULPTURE) 0.4f else b.layer.ordinal * 1.1f
+            val amp = if (b.layer == PaintLayer.SCULPTURE) 0.6f else 1f
+            val ts = 1f + (WorldInMaking.inkTrembleScale(elapsedSec, phase) - 1f) * w * amp
+            PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(ts, ts, ts))
+        }
+    }
+
     /** [head] is the person's head in this world's local metres, or null when it is unknown. */
-    fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null) {
+    fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null, suppressReactions: Boolean = false) {
         val dt = if (lastAnimateSec.isNaN()) 0f else (timeSec - lastAnimateSec).coerceIn(0f, 0.05f)
         lastAnimateSec = timeSec
         seaLight?.animate(timeSec)
         for (c in currents.values) c.animate(timeSec)
+        if (suppressReactions) return
 
         // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
         // push-back all pass through placeSculpture, so there is one place that sets where the subject is.

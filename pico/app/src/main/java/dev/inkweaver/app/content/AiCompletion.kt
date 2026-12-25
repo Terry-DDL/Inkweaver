@@ -51,14 +51,20 @@ internal class AiCompletion<S : Any>(
             val answer = designer()
             if (step == Step.OVER) return
             when (answer) {
-                is AiResult.Unavailable -> end("ai_unavailable reason=${answer.reason}")
+                is AiResult.Unavailable -> {
+                    timeline.releaseWait(generation)
+                    end("ai_unavailable reason=${answer.reason}")
+                }
                 is AiResult.Designed -> {
                     log("ai_answered")
                     step = Step.PREPARING
                     design = answer.design
                     val made = second.prepare(answer.design)
                     when {
-                        made == null -> if (step != Step.OVER) end("ai_unavailable reason=NOT_BUILT")
+                        made == null -> if (step != Step.OVER) {
+                            timeline.releaseWait(generation)
+                            end("ai_unavailable reason=NOT_BUILT")
+                        }
                         // Too late: the stage was cancelled in the meantime.
                         step == Step.OVER -> second.free(made)
                         else -> { scene = made; step = Step.READY }
@@ -72,7 +78,7 @@ internal class AiCompletion<S : Any>(
     fun frame() {
         guarded("ai_change") {
             when (step) {
-                Step.READY -> if (timeline.phase == EnterWorldTimeline.Phase.STEADY) {
+                Step.READY -> if (timeline.phase == EnterWorldTimeline.Phase.WAITING_INK || timeline.phase == EnterWorldTimeline.Phase.STEADY) {
                     queue = second.mount(scene!!)
                     step = Step.MOUNTING
                 }
@@ -104,6 +110,7 @@ internal class AiCompletion<S : Any>(
         runWorldBuildSafely(stage, log, onFailure = {
             step = Step.OVER
             freeScene()
+            timeline.releaseWait(generation)
             timeline.abandonChange()
             // A fault in here must not reach the first world either.
             runWorldBuildSafely("ai_drop", log) { second.drop() }

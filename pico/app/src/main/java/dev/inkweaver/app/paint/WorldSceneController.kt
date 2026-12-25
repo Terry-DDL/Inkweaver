@@ -319,17 +319,31 @@ class WorldSceneController {
     /**
      * Everything that moves by itself while the world stands. [painting] shows the sign that something is being painted.
      * [head] gives the person's head in world-local metres, for the creature's turn.
+     * While [waitingInk] is true the own world breathes in pure ink with zero reactions to the person (IW-49).
      */
-    fun animate(timeSec: Float, painting: Boolean = false, head: FloatArray? = null) {
+    fun animate(
+        timeSec: Float,
+        painting: Boolean = false,
+        head: FloatArray? = null,
+        waitingInk: Boolean = false,
+        makingElapsedSec: Float = 0f,
+    ) {
         environment.nearGround.advance(timeSec)
         if (lastWorldOpacity <= 0.01f) return
         drops.advance(timeSec, painting)
-        val standsStill = worldStands()
+        val inHandover = lastHandover > 0f
+        if (waitingInk || inHandover) {
+            val weight = if (inHandover) WorldInMaking.gather(lastHandover) else 1f
+            standing?.applyMaking(makingElapsedSec, weight, inHandover)
+        } else {
+            standing?.applyMaking(0f, 0f)
+        }
+        val standsStill = worldStands() && !waitingInk
         touch.setStanding(standsStill)
         standing?.setTouchActive(standsStill)
         if (standsStill) touch.settle(timeSec)
-        standing?.animate(timeSec, touch.active.takeIf { standsStill }, head)
-        if (lastHandover > 0f) next?.animate(timeSec)
+        standing?.animate(timeSec, touch.active.takeIf { standsStill }, if (waitingInk) null else head, suppressReactions = waitingInk)
+        if (inHandover) next?.animate(timeSec, suppressReactions = true)
     }
 
     /** True only while one world stands whole and still: full bloom and opacity, no handover and no next world. */

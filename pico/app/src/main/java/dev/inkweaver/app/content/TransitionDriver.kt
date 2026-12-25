@@ -28,6 +28,10 @@ internal data class TransitionFrame(
     val handover: Float = 0f,
     /** The AI is still at work on the drawing. */
     val painting: Boolean = false,
+    /** True while the own world waits in pure ink for the AI (IW-49). */
+    val waitingInk: Boolean = false,
+    /** Seconds spent in pure ink waiting for the AI (drives world-in-the-making motion). */
+    val makingElapsedSec: Float = 0f,
     /** The name of the completed drawing, once its world stands in all its colours. */
     val title: String? = null,
 )
@@ -128,6 +132,7 @@ internal class TransitionDriver(
             var nearPainting: Job? = null
             val uploads = UploadMeter()
             fun mount(scene: PreparedKitScene) {
+                timeline.waitForAi = scene.design == null
                 worldSound.setPlan(scene.soundPlan)
                 uploadQueue = worldController.beginMountScene(scene)
                 // Painted ahead, the near ground is in the queue already. Otherwise the world shows first and the ground fades in.
@@ -183,7 +188,15 @@ internal class TransitionDriver(
                     completion?.frame()
                     val steady = timeline.phase == EnterWorldTimeline.Phase.STEADY
                     val design = ready.design ?: completion?.shown
-                    onFrame(snapshotFrame(dt).copy(painting = steady && completion?.isPainting == true, title = design?.name.takeIf { steady }))
+                    val waitingInk = timeline.isWaitingInk
+                    onFrame(
+                        snapshotFrame(dt).copy(
+                            painting = (waitingInk || steady) && completion?.isPainting == true,
+                            waitingInk = waitingInk,
+                            makingElapsedSec = timeline.makingElapsedSec,
+                            title = design?.name.takeIf { steady },
+                        ),
+                    )
                     if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.BLOOMING) {
                         completeLogged = false
                         if (prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD) worldSound.onBloom()
