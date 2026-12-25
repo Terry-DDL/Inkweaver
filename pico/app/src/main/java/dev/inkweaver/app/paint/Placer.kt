@@ -15,7 +15,10 @@ private val CENTER = floatArrayOf(0f, 1.6f, 0f)
 private const val NEAR = 17f
 
 /** Warm black, a little lighter than pure ink so that it sits in the picture. */
-private val LINE = floatArrayOf(0.10f, 0.10f, 0.11f)
+private val LINE = floatArrayOf(0.15f, 0.14f, 0.16f)
+
+/** One picture of strokes covers this share of the height of a mountain or stone, so that strokes keep their scale to it. */
+private const val STROKE_TILE = 0.7f
 
 internal fun contour(
     painter: Painter, out: BatchBuffer, positions: FloatArray, normals: FloatArray, indices: IntArray, viewer: FloatArray, width: Float,
@@ -48,7 +51,7 @@ internal class Batches {
 
 private val SAND_PEAK = Pigment.Gradient(0xe8cf9c, 0xb07f68, 0.6f)
 private val SAND_LINE = Pigment.Flat(0x8a5f48)
-private val GRASS_FOOT = Painter.rgb(0xabae90)
+private val GRASS_FOOT = Painter.rgb(0x76985e)
 private val SNOW_FOOT = Painter.rgb(0xeef4fa)
 
 /** Factors in linear light for something dark and near; blue stays longest, as under water. */
@@ -60,6 +63,7 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
     // Mist wisps are flat, so they face the middle of the ring.
     private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
     private val sways = WorldKit.sways(p.item.kind)
+    private val stony = p.item.kind == WorldKind.MOUNTAIN || p.item.kind == WorldKind.ROCK
     private val sandy = (p.item.kind == WorldKind.MOUNTAIN || p.item.kind == WorldKind.ROCK) && palette.sand && composed
     private val grassMountainFoot = p.item.kind == WorldKind.MOUNTAIN && !palette.sand && palette.water == null && palette != MoodPalette.SNOW
     private val snowMountainFoot = p.item.kind == WorldKind.MOUNTAIN && palette == MoodPalette.SNOW
@@ -100,7 +104,8 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             val paint = painter.paint(positions, normals, pigment, CENTER, local, piece.brush)
             if (p.item.dark) deepen(paint)
             if (piece.clear) rim(positions, normals, paint, CENTER)
-            out.of(PaintTexture.GRAIN, layer, piece.clear, sways = sways).addMetric(positions, normals, m.indices, paint)
+            if (stony && !piece.clear) out.of(PaintTexture.ROCK, layer, sways = sways).addMetric(positions, normals, m.indices, paint, tile = p.item.kind.height * p.item.scale * STROKE_TILE)
+            else out.of(PaintTexture.GRAIN, layer, piece.clear, sways = sways).addMetric(positions, normals, m.indices, paint)
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
         }
         for (leaf in mesh.foliage) {

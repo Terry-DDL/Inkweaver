@@ -25,14 +25,14 @@ internal object Ridges {
     private class Look(val height: Float, val spread: Float, val crowd: Float, val ochre: Float, val fold: Float)
 
     private val RANGES = listOf(
-        Range(150f, 50f, 0.34f, 10, 12),
-        Range(106f, 29f, 0.56f, 11, 16),
-        Range(68f, 14f, 0.84f, 11, 18),
+        Range(150f, 50f, 0.46f, 10, 12),
+        Range(106f, 29f, 0.68f, 11, 16),
+        Range(68f, 14f, 0.94f, 11, 18),
     )
 
     private fun look(style: Ridge) = when (style) {
         Ridge.PEAKS -> Look(1f, 1.95f, 1f, 0f, 0.75f)
-        Ridge.HILLS -> Look(0.68f, 3.3f, 0.9f, 0.05f, 0.35f)
+        Ridge.HILLS -> Look(0.86f, 2.5f, 1f, 0.05f, 0.85f)
         Ridge.DUNES -> Look(0.5f, 5f, 0.8f, 0.8f, 0.5f)
         Ridge.KARST -> Look(1.5f, 0.66f, 1.3f, 0f, 1f)
     }
@@ -48,7 +48,7 @@ internal object Ridges {
         cancel: CancelCheck = CancelCheck.NEVER,
         place: PlacePlan = PlacePlan.of(seed, palette.mood),
     ): List<PaintedBatch> = RANGES.mapIndexedNotNull { n, range ->
-        val out = BatchBuffer(PaintTexture.GRAIN, PaintLayer.RIDGES, transparent = true)
+        val out = BatchBuffer(PaintTexture.ROCK, PaintLayer.RIDGES, transparent = true)
         RangePainter(out, range, look(style), style, palette, seed, Dice(seed * 31 + n * 977 + 5), detail, cancel, place).run()
         out.build()
     }
@@ -141,7 +141,8 @@ internal object Ridges {
                 }
                 Ridge.HILLS -> listOf(
                     Top(side * dice.range(0f, 0.25f), 1f, 0.75f, 0.75f),
-                    Top(-side * dice.range(0.35f, 0.5f), dice.range(0.5f, 0.75f), 0.5f, 0.5f),
+                    Top(-side * dice.range(0.3f, 0.45f), dice.range(0.55f, 0.8f), 0.42f, 0.42f),
+                    Top(side * dice.range(0.42f, 0.6f), dice.range(0.35f, 0.6f), 0.34f, 0.34f),
                 )
                 // The wind side rises slowly and the lee side falls steeply.
                 Ridge.DUNES -> listOf(
@@ -173,7 +174,7 @@ internal object Ridges {
                 }
                 h = max(h, t.height * v)
             }
-            val rough = when (style) { Ridge.PEAKS -> 0.44f; Ridge.HILLS -> 0.12f; Ridge.DUNES -> 0.03f; Ridge.KARST -> 0.28f }
+            val rough = when (style) { Ridge.PEAKS -> 0.44f; Ridge.HILLS -> 0.32f; Ridge.DUNES -> 0.03f; Ridge.KARST -> 0.28f }
             val teeth = if (style == Ridge.PEAKS) 6.5f else 3.7f
             val n = Noise.ridged(u * teeth + 40, 0.5f, m.seed, 4)
             // Taper to nothing at both ends, so that a mountain has no cut side.
@@ -290,7 +291,7 @@ internal object Ridges {
 
         /** Clear above, gone at the foot with a generous feathered mist edge so hills melt into the ground (IW-64 PM #4). */
         fun mist(m: Mountain, u: Float, y: Float): Float {
-            val depth = 0.24f * full + 0.56f * m.height
+            val depth = 0.20f * full + 0.46f * m.height
             val wisp = Noise.cloud(u * 2.3f + 5, y / full * 2, m.seed * 0.17f) - 0.5f
             return Painter.step(0f, 1f, y / depth + wisp * 0.55f * min(1f, y / depth))
         }
@@ -301,7 +302,11 @@ internal object Ridges {
             val z = -cos(a) * radius
             val color = FloatArray(4) { if (it < 3) Painter.linear(c[it]) else alpha }
             val ink = FloatArray(4) { if (it < 3) Painter.linear(Painter.mix(inkPaper[it], Painter.INK[it], tone.coerceIn(0f, 1f))) else alpha }
-            return out.vertex(floatArrayOf(x, y, z), 0, a * radius, y, Paint(color, ink))
+            // The strokes fan out from the summit, as the folds do.
+            val top = m.tops[0].at
+            val fan = top + (u - top) / (0.45f + 0.75f * (1 - y / m.height).coerceIn(0f, 1f))
+            val tile = radius * STROKES
+            return out.vertex(floatArrayOf(x, y, z), 0, m.seed * 0.137f % 1f + fan * m.half / tile, y / tile, Paint(color, ink))
         }
 
         /** One long texture stroke, starting under the crest and following the slope down. */
@@ -350,6 +355,8 @@ internal object Ridges {
         }
     }
 
+    /** Width of one picture of strokes as a share of the distance, so that a stroke is equally wide in every range. */
+    private const val STROKES = 0.22f
     private const val FINE = 160
     private val ROWS = floatArrayOf(0f, 0f, 0.13f, 0.3f, 0.52f, 0.76f, 1f)
     private val ROWS_COARSE = floatArrayOf(0f, 0f, 0.25f, 0.6f, 1f)

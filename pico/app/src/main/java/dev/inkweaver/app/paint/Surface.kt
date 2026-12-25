@@ -47,9 +47,10 @@ internal class BatchBuffer(
 
     /**
      * Adds a mesh with UVs in metres. Each triangle is projected along its strongest axis, taken from the smooth
-     * normals so that neighbours agree, and vertices are split only where that axis changes.
+     * normals so that neighbours agree, and vertices are split only where that axis changes. [tile] is how many metres one
+     * repeat of the picture covers.
      */
-    fun addMetric(positions: FloatArray, normals: FloatArray, indices: IntArray, paint: Paint) {
+    fun addMetric(positions: FloatArray, normals: FloatArray, indices: IntArray, paint: Paint, tile: Float = 1f) {
         val slot = IntArray(positions.size) { -1 }
         for (t in indices.indices step 3) {
             var best = 0
@@ -63,7 +64,7 @@ internal class BatchBuffer(
             val corner = IntArray(3) { c ->
                 val i = indices[t + c]
                 val at = i * 3 + best
-                if (slot[at] < 0) slot[at] = vertex(positions, i, positions[i * 3 + u], positions[i * 3 + v], paint)
+                if (slot[at] < 0) slot[at] = vertex(positions, i, positions[i * 3 + u] / tile, positions[i * 3 + v] / tile, paint)
                 slot[at]
             }
             triangle(corner[0], corner[1], corner[2])

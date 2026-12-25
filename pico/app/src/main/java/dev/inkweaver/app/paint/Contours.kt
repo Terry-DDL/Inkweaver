@@ -147,7 +147,7 @@ object Contours {
             val litTop = smoothstep(0.14f, 0.72f, lightDot) * smoothstep(-0.08f, 0.48f, ny)
             val brush = Noise.value(x * 2.1f + 9f, y * 2.1f, z * 2.1f - 3f)
             val heavy = max(below, shade)
-            var press = (0.58f + 0.92f * heavy + (brush - 0.5f) * 0.42f) * (1f - litTop * 0.86f)
+            var press = (0.58f + 0.92f * heavy + (brush - 0.5f) * if (field == null) 0.9f else 0.42f) * (1f - litTop * 0.86f)
 
             // Never double at joints: suppress inside concave folds and where details enter the body.
             val meanConcave = if (concaveDeg[i] > 0) concaveSum[i] / concaveDeg[i] else 0f
@@ -172,7 +172,7 @@ object Contours {
             // For subjects (`field != null`), retract slightly inside the solid where the line breaks in light or at joints.
             val broken = field != null && (press < 0.16f || (litTop > 0.36f && brush < 0.62f))
             retracted[i] = broken
-            val w = if (broken) -0.0006f else baseW * press.coerceAtLeast(0.05f)
+            val w = if (broken) -0.0006f else baseW * press.coerceAtLeast(if (field == null) 0.02f else 0.05f)
             val ex = nx * w; val ey = ny * w; val ez = nz * w
             if (extrudeVecs != null) {
                 extrudeVecs[o] = ex; extrudeVecs[o + 1] = ey; extrudeVecs[o + 2] = ez

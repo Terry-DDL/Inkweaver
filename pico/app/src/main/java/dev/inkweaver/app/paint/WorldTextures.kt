@@ -48,6 +48,7 @@ object WorldTextures {
         val needles: Bitmap,
         val willow: Bitmap,
         val mist: Bitmap,
+        val rock: Bitmap,
         val wetRing: Bitmap,
         val heartGlow: Bitmap,
         val xuanPixels: IntArray,
@@ -103,6 +104,7 @@ object WorldTextures {
             needles = buildNeedleFanAlpha(256, 256),
             willow = buildWillowStrandsAlpha(256, 256),
             mist = straight(buildMistWispAlpha(256, 256)),
+            rock = buildRock(512),
             wetRing = buildWetRingAlpha(128, 128),
             heartGlow = buildHeartGlowAlpha(128, 128),
             xuanPixels = xuanPx,
@@ -175,12 +177,20 @@ object WorldTextures {
                 } else {
                     0.96f
                 }
-                val v = (0.94f + 0.045f * n + (xLum - 0.90f) * 0.22f).coerceIn(0.90f, 1.0f)
+                // Mineral pigment lies in grains and thin pools. Its mean stays, so that no colour shifts.
+                val fine = periodicNoise(x.toFloat() / w, y.toFloat() / h, 46f, 19)
+                val v = (0.9625f + 0.10f * (n - 0.5f) + 0.05f * (fine - 0.5f) + (xLum - 0.90f) * 0.22f).coerceIn(0.86f, 1.0f)
                 val vi = (v * 255f + 0.5f).toInt()
                 px[rowOff + x] = (0xFF shl 24) or (vi shl 16) or (vi shl 8) or vi
             }
         }
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun buildRock(size: Int): Bitmap {
+        val light = RockStrokes.paint(size)
+        // Rows run from the top of a slope to its foot; v grows upward.
+        return Bitmap.createBitmap(IntArray(light.size) { packArgb(light[it], light[it], light[it], 1f) }, size, size, Bitmap.Config.ARGB_8888)
     }
 
     /** Pure white pine-needle fan shape with alpha (`v = 0` base, `v = 1` tips). */
@@ -681,12 +691,11 @@ object WorldTextures {
                     Ground.GRASS -> {
                         val blade = smoothstep(0.58f, 0.84f, n2(dx * 6.5f, dz * 1.9f, 2)) * 0.32f * (1f - smoothstep(4f, 26f, r))
                         val ton = (smoothstep(0.40f, 0.80f, b) * 0.28f + blade) * fadeDist
-                        // The same silk and malachite as the near ground, whose strokes darken it a little.
-                        val ct = 0.16f + smoothstep(0.40f, 0.80f, b) * 0.62f + blade * 0.4f
+                        val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
                         dryGroundSample(
-                            0.795f + (0.353f - 0.795f) * ct,
-                            0.76f + (0.53f - 0.76f) * ct,
-                            0.635f + (0.44f - 0.635f) * ct,
+                            0.50f + (0.24f - 0.50f) * ct,
+                            0.62f + (0.42f - 0.62f) * ct,
+                            0.40f + (0.30f - 0.40f) * ct,
                             (ton * 0.68f).coerceIn(0f, 0.78f),
                             landAir(r),
                             dx, dz,

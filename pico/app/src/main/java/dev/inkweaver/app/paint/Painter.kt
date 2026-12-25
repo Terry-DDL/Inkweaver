@@ -46,7 +46,7 @@ enum class MoodPalette(
     /** The same water in the ink version: washes on paper. */
     val inkWater: WaterColors? = null,
 ) {
-    DAWN(0xf3dfc0, 0xa9c4bd, 0xcf4a2c, 0xe9e2d2),
+    DAWN(0xf3dfc0, 0x7fb6c4, 0xcf4a2c, 0xe9e2d2),
     NOON(0xefe6cb, 0x8dbcc0, 0xd9793a, 0xece7da),
     DUSK(0xf4c795, 0xa07f92, 0xcc3f26, 0xecd3b8),
     NIGHT(0x5a7393, 0x17284a, 0xeaf0f8, 0x8c98ab, 0x566c96),
@@ -454,9 +454,9 @@ class Painter(
             floatArrayOf(x / l, y / l, z / l)
         }
         /** Metres at which the air on land begins to take things away, and where little is left near the ground. */
-        internal const val AIR_NEAR = 8f
-        internal const val AIR_FAR = 62f
-        private const val AIR_FAR_DEEP = 52f
+        internal const val AIR_NEAR = 14f
+        internal const val AIR_FAR = 86f
+        private const val AIR_FAR_DEEP = 72f
         /** The painted ground in ink is this much darker than the paper of the sky. */
         private const val PAPER = 0.97f
         /** The colour far things turn to away from the sun (blue-green shan shui air) and toward the sun (warm pale gold). */

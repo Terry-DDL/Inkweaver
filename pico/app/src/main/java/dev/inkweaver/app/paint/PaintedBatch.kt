@@ -13,6 +13,9 @@ enum class PaintTexture {
     WILLOW,
     MIST,
 
+    /** Texture strokes of rock. UV in repeats of the picture, v up the slope. Colours carry the pigment. */
+    ROCK,
+
     /** No texture. Used for ink contours. */
     SOLID,
 }

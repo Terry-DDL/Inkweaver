@@ -11,9 +11,9 @@ internal object Grasses {
     /** Colours of a grass, foot to tip. */
     class Greens(val foot: FloatArray, val body: FloatArray, val tip: FloatArray, val line: FloatArray)
 
-    val SUNNY = Greens(Painter.rgb(0x4a7a5c), Painter.rgb(0x86a470), Painter.rgb(0xd9cb92), Painter.rgb(0x2b5c58))
+    val SUNNY = Greens(Painter.rgb(0x4f7f45), Painter.rgb(0x86ad50), Painter.rgb(0xe3d67c), Painter.rgb(0x2c6456))
     val SHADED = Greens(Painter.rgb(0x255a50), Painter.rgb(0x3f8262), Painter.rgb(0x86b483), Painter.rgb(0x1b4a5c))
-    val DISTANT = Greens(Painter.rgb(0x7d9a78), Painter.rgb(0x9cae86), Painter.rgb(0xc6c59a), Painter.rgb(0x3f7668))
+    val DISTANT = Greens(Painter.rgb(0x5f8c5a), Painter.rgb(0x86aa68), Painter.rgb(0xb8c587), Painter.rgb(0x3f7668))
     val DRY = Greens(Painter.rgb(0x7d6b4c), Painter.rgb(0xa98d5a), Painter.rgb(0xd9bd85), Painter.rgb(0x4d4238))
     val STRAW = Greens(Painter.rgb(0x8a7b45), Painter.rgb(0xb3a05a), Painter.rgb(0xe2cf8c), Painter.rgb(0x5d6a45))
     val WATERSIDE = Greens(Painter.rgb(0x2f6b56), Painter.rgb(0x5f9460), Painter.rgb(0xcfc37a), Painter.rgb(0x1f4f56))

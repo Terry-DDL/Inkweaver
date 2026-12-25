@@ -30,7 +30,7 @@ internal class GroundPainting(
     fun paint(): GroundPicture {
         when {
             sea -> { base(SEABED); ripples(4200, rgb(0x8d8a5c), rgb(0xf1e7b8)); roots(); stones(5200); shells(420) }
-            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); grass(30000); clover(2600); stones(900); petals(); closeUp(sand = false) }
+            layout.ground == Ground.GRASS -> { base(GRASS); pools(); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); grass(30000); clover(2600); stones(900); petals(); closeUp(sand = false) }
             layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals(); closeUp(sand = true) }
             layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
             layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
@@ -115,6 +115,13 @@ internal class GroundPainting(
             for (k in 0..2) (a + k * TURN / 3).let { b -> canvas.dab(x + cos(b) * s * 0.75f + 0.006f, z + sin(b) * s * 0.75f + 0.008f, b, s * 1.2f, s, under, 0.7f, 0.6f); canvas.dab(x + cos(b) * s * 0.7f, z + sin(b) * s * 0.7f, b, s * 1.1f, s * 0.9f, c, 0.25f, 0.95f) }
             if (dice.next() < 0.22f) { val f = lit(rgb(BLOOMS[(gather * 40).toInt() % BLOOMS.size]), x, z); for (k in 0..4) (a + k * TURN / 5).let { b -> canvas.dab(x + cos(b) * 0.02f, z + sin(b) * 0.02f, b, 0.03f, 0.02f, f, 0.1f, 1f) }; canvas.dab(x, z, 0f, 0.018f, 0.018f, lit(rgb(0xf2c23c), x, z), 0.5f, 1f) }
         }
+    }
+
+    /** Wide washes of sunny and of jade green, each let into the other while wet. */
+    private fun pools() = repeat(34) { n ->
+        val a = n * 2.4f + shift * 1.7f; val r = sqrt((n + 0.5f) / 34) * REACH; val x = cos(a) * r; val z = sin(a) * r
+        val c = lit(rgb(if (n % 2 == 0) 0xa9bd5a else 0x3c8d74), x, z)
+        canvas.dab(x, z, dice.range(0f, 3f), dice.range(3.4f, 6.2f), dice.range(1.8f, 3.4f), c, 0.12f, 0.34f, 1f)
     }
 
     /** Soft cushions of blue and yellow green with a speckled edge. */
@@ -426,7 +433,7 @@ internal class GroundPainting(
         /** How far the edge wanders in and out. */
         private const val WAVER = 1.2f
 
-        private val GRASS = Base(0xcbc2a2, 0x5a8770, 1.6f, 0.95f)
+        private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
         private val SAND = Base(0xf0d2a2, 0xe2c290, 1.25f, 0.14f)
         private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
         internal val SEABED = Base(0xd2c9a6, 0xb8af8e, 1.15f, 0.22f)

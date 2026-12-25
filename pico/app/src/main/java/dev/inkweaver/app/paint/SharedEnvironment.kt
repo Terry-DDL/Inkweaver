@@ -87,6 +87,7 @@ internal class SharedEnvironment(
     private var grainTex: TextureResource? = null
     private var needlesTex: TextureResource? = null
     private var willowTex: TextureResource? = null
+    private var rockTex: TextureResource? = null
     private var mistTex: TextureResource? = null
     private var wetRingTex: TextureResource? = null
     var heartGlowTex: TextureResource? = null; private set
@@ -203,6 +204,7 @@ internal class SharedEnvironment(
         queue += UploadTask("tex_grain") { grainTex = trackTex(WorldTextures.uploadBitmap(shared.grain, "inkweaver_grain")) }
         queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "inkweaver_needles", premultiplied = false)) }
         queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "inkweaver_willow", premultiplied = false)) }
+        queue += UploadTask("tex_rock") { rockTex = trackTex(WorldTextures.uploadBitmap(shared.rock, "inkweaver_rock")) }
         queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "inkweaver_mist", premultiplied = false)) }
         queue += UploadTask("tex_wet_ring") { wetRingTex = trackTex(WorldTextures.uploadBitmap(shared.wetRing, "inkweaver_wet_ring", premultiplied = false)) }
         queue += UploadTask("tex_heart_glow") { heartGlowTex = trackTex(WorldTextures.uploadBitmap(shared.heartGlow, "inkweaver_heart_glow", premultiplied = false)) }
@@ -423,11 +425,12 @@ internal class SharedEnvironment(
         PaintTexture.NEEDLES -> needlesTex
         PaintTexture.WILLOW -> willowTex
         PaintTexture.MIST -> mistTex
+        PaintTexture.ROCK -> rockTex
         PaintTexture.SOLID -> null
     }
 
     fun resolveSampler(pt: PaintTexture): MaterialTextureSampler? = when (pt) {
-        PaintTexture.GRAIN, PaintTexture.SKIN -> repeatSampler
+        PaintTexture.GRAIN, PaintTexture.SKIN, PaintTexture.ROCK -> repeatSampler
         PaintTexture.NEEDLES, PaintTexture.WILLOW, PaintTexture.MIST -> clampSampler
         PaintTexture.SOLID -> null
     }
