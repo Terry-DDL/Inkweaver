@@ -24,7 +24,7 @@ internal object FarDunes {
     private val RIPPLE = Painter.rgb(0xc89f6e)
 
     fun build(palette: MoodPalette, seed: Long, cancel: CancelCheck): List<PaintedBatch> = RANGES.mapIndexedNotNull { n, range ->
-        val out = BatchBuffer(PaintTexture.GRAIN, PaintLayer.RIDGES, transparent = true)
+        val out = BatchBuffer(PaintTexture.GRAIN, PaintLayer.RIDGES, transparent = true, twoSided = true)
         val dice = Dice(seed * 37 + n * 853 + 3); val sheet = Sheet(out, range, palette); val start = dice.range(0f, TURN)
         val dunes = List(range.count) { i ->
             // A high dune, then lower ones that leave the range behind in view.
@@ -37,11 +37,11 @@ internal object FarDunes {
 
     /** [left] and [right] are the widths of the two sides, as multiples of the height. */
     private class Dune(val at: Float, val height: Float, val left: Float, val right: Float, val phase: Float, val sway: Float) {
-        /** Outline at [t] from the summit (0) to the foot (1), in units of the height. The slopes are hollow. */
-        fun edge(t: Float, side: Float) = (if (side < 0) -left else right) * (1 - (1 - t).pow(0.62f)) * (1 + 0.05f * sin(t * 9 + phase))
+        /** Outline at [t] from the rounded summit (0) to the foot (1), in units of the height (soft rolling dunes, IW-74 PM #2). */
+        fun edge(t: Float, side: Float) = (if (side < 0) -left else right) * sin(t * PI.toFloat() * 0.5f).pow(0.85f) * (1 + 0.03f * sin(t * 5 + phase))
 
-        /** The crest that comes down toward the viewer. */
-        fun crest(t: Float): Float { val k = sway * sin(t * 5.2f + phase * 0.2f) * t.pow(0.35f); return if (k < 0) -k * edge(t, -1f) else k * edge(t, 1f) }
+        /** Gentle central ridge strictly inside the dune silhouette so crests never overhang like fins. */
+        fun crest(t: Float): Float { val k = sway * 0.30f * sin(t * 2.6f + phase * 0.2f) * t; return if (k < 0) -k * edge(t, -1f) else k * edge(t, 1f) }
     }
 
     private class Sheet(val out: BatchBuffer, val range: Range, palette: MoodPalette) {
@@ -66,21 +66,30 @@ internal object FarDunes {
                         val c = FoliageBuilder.blend(top, FOOT, low * (if (side < 0) 0.8f else 0.6f) + k * 0.1f)
                         vertex(d, x * d.height, y, c, if (side < 0) 0.03f else 0.34f * (1 - low * 0.6f), fade)
                     }
-                    if (r > 0) for (k in 1..2) { out.triangle(last[k - 1], last[k], now[k]); out.triangle(last[k - 1], now[k], now[k - 1]) }
-                    last = now
+                if (r > 0) for (k in 1..2) {
+                    if (side < 0) {
+                        out.triangle(last[k - 1], last[k], now[k])
+                        out.triangle(last[k - 1], now[k], now[k - 1])
+                    } else {
+                        // Keep right-side dune faces wound toward the viewer so back-face culling never slices the crest in half (IW-74 PM #2).
+                        out.triangle(last[k - 1], now[k], last[k])
+                        out.triangle(last[k - 1], now[k - 1], now[k])
+                    }
                 }
-                stroke(d, 0f, 0.8f, 0.0016f) { t -> d.edge(t, side) }
+                last = now
             }
-            stroke(d, 0f, 0.62f, 0.0012f, LINE, 0.8f, d::crest)
-            // Lines that the wind has drawn over the lit side.
-            repeat(range.lines) { val k = dice.range(0.2f, 0.85f); val from = dice.range(0.2f, 0.5f); stroke(d, from, from + dice.range(0.16f, 0.3f), 0.0009f, RIPPLE, 0.45f) { t -> Painter.mix(d.crest(t), d.edge(t, -1f), k + 0.2f * (t - from)) } }
         }
+        // Soft sunlit ridge suggestion instead of a hard dark outline (IW-74 PM #2).
+        stroke(d, 0.06f, 0.58f, 0.0010f, RIPPLE, 0.16f, d::crest)
+        // Lines that the wind has drawn over the lit side.
+        repeat(range.lines) { val k = dice.range(0.2f, 0.85f); val from = dice.range(0.22f, 0.5f); stroke(d, from, from + dice.range(0.14f, 0.26f), 0.0008f, RIPPLE, 0.22f) { t -> Painter.mix(d.crest(t), d.edge(t, -1f), k + 0.2f * (t - from)) } }
+    }
 
-        /** A line that swells and thins, [wide] as a fraction of the distance. */
-        private inline fun stroke(d: Dune, from: Float, to: Float, wide: Float, col: FloatArray = LINE, dark: Float = 0.8f, at: (Float) -> Float) {
-            var a = -1; var b = -1; val steps = 8
-            for (i in 0..steps) {
-                val s = i / steps.toFloat(); val t = Painter.mix(from, to, s); val x = at(t) * d.height; val y = d.height * (1 - t); val w = range.radius * wide * (0.25f + sin(s * PI.toFloat()).coerceAtLeast(0f)); val alpha = 0.7f * (1 - s * s)
+    /** A line that swells and thins, [wide] as a fraction of the distance. */
+    private inline fun stroke(d: Dune, from: Float, to: Float, wide: Float, col: FloatArray = LINE, dark: Float = 0.2f, at: (Float) -> Float) {
+        var a = -1; var b = -1; val steps = 8
+        for (i in 0..steps) {
+            val s = i / steps.toFloat(); val t = Painter.mix(from, to, s); val x = at(t) * d.height; val y = d.height * (1 - t); val w = range.radius * wide * (0.25f + sin(s * PI.toFloat()).coerceAtLeast(0f)); val alpha = 0.26f * (1 - s * s)
                 val p = vertex(d, x, y + w * 0.6f, col, dark, alpha); val q = vertex(d, x, y - w * 0.6f, col, dark, alpha)
                 if (i > 0) { out.triangle(a, b, q); out.triangle(a, q, p) }
                 a = p; b = q

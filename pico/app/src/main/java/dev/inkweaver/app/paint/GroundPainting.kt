@@ -187,8 +187,8 @@ internal class GroundPainting(
                 val calm = Noise.value(x * 0.33f + shift, 3.1f, z * 0.33f)
                 if (near(x, z) && calm > 0.55f) {
                     val a = Wind.angle(x, z, shift); val bend = dice.range(-0.05f, 0.05f); val strong = Painter.step(0.55f, 0.8f, calm)
-                    canvas.stroke(x, z, a, long, dice.range(0.018f, 0.034f), lit(line, x, z), 0.3f * strong, 0.42f * strong, bend)
-                    canvas.stroke(x + sin(a) * 0.028f, z - cos(a) * 0.028f, a, long, 0.03f, lit(pale, x, z), 0f, 0.42f * strong, bend)
+                    canvas.stroke(x, z, a, long, dice.range(0.030f, 0.052f), lit(line, x, z), 0.24f * strong, 0.22f * strong, bend)
+                    canvas.stroke(x + sin(a) * 0.036f, z - cos(a) * 0.036f, a, long, 0.044f, lit(pale, x, z), 0f, 0.24f * strong, bend)
                 }
                 along += long * dice.range(0.75f, 1.15f)
             }
@@ -345,9 +345,9 @@ internal class GroundPainting(
         private const val WAVER = 1.2f
 
         private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
-        private val SAND = Base(0xedc480, 0xd8a96e, 2.2f, 0.32f)
+        private val SAND = Base(0xefd09a, 0xe4c28e, 1.25f, 0.14f)
         private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
-        internal val SEABED = Base(0xc6ba8c, 0x7f8260, 1.8f, 0.8f)
+        internal val SEABED = Base(0xd2c9a6, 0xb8af8e, 1.15f, 0.22f)
 
         private val STONES = intArrayOf(0x6b8798, 0xe3d3b6, 0xa9775a, 0x8b9a94, 0xc9b596)
         private val DRY_STONES = intArrayOf(0xc9a67a, 0xe8dcc4, 0xb0a89c, 0xd2b68e)

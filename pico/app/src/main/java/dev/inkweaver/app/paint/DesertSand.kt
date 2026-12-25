@@ -69,6 +69,19 @@ internal class DesertSand(private val light: GroundLight, private val sow: Sowin
             drift(x, z, 0.45f, 5) { px, pz -> put(gravel, px, pz, dice.range(0.6f, 1.2f)) }
             drift(x, z, 0.4f, 5) { px, pz -> put(if (n % 3 == 0) vine else straw, px, pz, dice.range(0.7f, 1.1f)) }
         }
+        // Calm middle-distance clusters behind the person (+z) and to the left (-x) so 360-degree views hold depth (IW-74 PM #3).
+        val midSpots = listOf(
+            -11.5f to 3.2f, -14.2f to -2.5f, -12.8f to 9.0f, -9.2f to 13.5f,
+            -3.5f to 14.8f, 3.8f to 15.2f, 9.6f to 13.0f, -16.5f to 5.4f,
+            -10.5f to -8.5f, 1.2f to 18.0f, -6.5f to 17.5f,
+        )
+        for ((idx, spot) in midSpots.withIndex()) {
+            val (mx, mz) = spot
+            drift(mx, mz, 1.35f, 7) { px, pz -> put(gravel, px, pz, dice.range(0.9f, 1.65f)) }
+            drift(mx, mz, 1.55f, 12) { px, pz -> put(straw, px, pz, dice.range(0.9f, 1.5f)) }
+            drift(mx, mz, 1.25f, 4) { px, pz -> put(if (idx % 2 == 0) thorn else dry, px, pz, dice.range(0.95f, 1.55f)) }
+            if (idx % 3 == 0) drift(mx, mz, 0.9f, 4) { px, pz -> put(vine, px, pz, dice.range(0.9f, 1.35f)) }
+        }
     }
 
     private fun Sowing.distance() {

@@ -210,7 +210,7 @@ internal class LifeFxLayer(
                 val spread = (0.35f + lp * (1.15f + (i % 4) * 0.24f)) * pet.radius
                 val sway = sin(lp * PI.toFloat() * 3f + i * 1.1f) * 0.14f * sizeK
                 val y = ((if (pet.local) pet.y else glowCenter.y) + pet.radius * 0.95f + (i % 4) * 0.22f * sizeK) - lp * (1.65f + (i % 3) * 0.26f) * sizeK.coerceAtLeast(0.9f)
-                val sc = (1.65f + (i % 3) * 0.36f) * sizeK.coerceIn(0.75f, 2.2f) * (1f - 0.15f * lp)
+                val sc = (0.72f + (i % 3) * 0.18f) * sizeK.coerceIn(0.75f, 1.35f) * (1f - 0.22f * lp)
                 PaintedBatchRenderer.setTransform(
                     ent,
                     pos = Vector3(pet.x + cos(ang) * spread + sway, y.coerceAtLeast(0.10f), pet.z + sin(ang) * spread * 0.72f + 0.22f),

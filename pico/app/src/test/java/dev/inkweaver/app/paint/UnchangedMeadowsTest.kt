@@ -31,9 +31,9 @@ class UnchangedMeadowsTest {
         "drawing LAND" to "5623317c", "drawing WATER" to "a164dd0d", "drawing AIR" to "7f32a913",
     )
 
-    /** Updated for IW-74 (origin/feat/next c918180: feat/things + feat/anything). */
+    /** Updated for IW-74 (origin/feat/next c918180; carp near updated for PM #1 clean seabed wash). */
     private val besideTheDesert = mapOf(
-        "carp" to "ecadfe3a", "carp near" to "b0227347", "grass dunes" to "adeedc47", "grass dunes near" to "82688168",
+        "carp" to "ecadfe3a", "carp near" to "adfd695d", "grass dunes" to "adeedc47", "grass dunes near" to "82688168",
         "snow dunes" to "605add0e", "snow dunes near" to "bb42a6ce", "water dunes" to "de38a6f5", "water dunes near" to "09affabf",
         "whale" to "af87c71e", "wreck" to "f4713db3",
     )

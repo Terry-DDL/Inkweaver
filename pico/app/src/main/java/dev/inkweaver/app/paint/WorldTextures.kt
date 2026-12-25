@@ -599,14 +599,14 @@ object WorldTextures {
                         )
                     }
                     Ground.SAND -> {
-                        val dune = smoothstep(0.35f, 0.62f, abs(sin(dz * 0.42f + b * 6.5f))) * 0.16f + b * 0.18f
+                        val dune = smoothstep(0.32f, 0.68f, abs(sin(dz * 0.32f + b * 5.0f))) * 0.07f + b * 0.10f
                         val ton = dune * fadeDist
-                        val ct = (ton * 0.70f).coerceIn(0f, 0.75f)
+                        val ct = (ton * 0.55f).coerceIn(0f, 0.45f)
                         dryGroundSample(
-                            0.93f + (0.70f - 0.93f) * ct,
-                            0.77f + (0.44f - 0.77f) * ct,
-                            0.50f + (0.26f - 0.50f) * ct,
-                            (ton * 0.65f).coerceIn(0f, 0.75f),
+                            0.94f + (0.85f - 0.94f) * ct,
+                            0.79f + (0.66f - 0.79f) * ct,
+                            0.53f + (0.44f - 0.53f) * ct,
+                            (ton * 0.40f).coerceIn(0f, 0.45f),
                             smoothstep(20f, 95f, r) * 0.60f,
                             dx, dz,
                         )

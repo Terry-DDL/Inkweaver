@@ -119,17 +119,18 @@ internal object Stones {
         for (n in 0..steps) {
             val t = n.toFloat() / steps
             val swell = sin(t * PI.toFloat()).coerceAtLeast(0f)
-            val wide = 0.015f + 0.045f * swell; val stray = 0.05f * sin(t * 5.5f) + d.range(-0.01f, 0.01f)
-            fun at(off: Float, y: Float, c: FloatArray, ink: Float) = vertex((t - 0.5f) * WAVE, y, off * wide + stray, c, ink)
+            val wide = 0.035f + 0.055f * swell; val stray = 0.022f * sin(t * 5.5f) + d.range(-0.006f, 0.006f)
+            val endDip = if (n == 0 || n == steps) -0.026f else 0f
+            fun at(off: Float, y: Float, c: FloatArray, ink: Float) = vertex((t - 0.5f) * WAVE, y + endDip, off * wide + stray, c, ink)
             val now = intArrayOf(
-                at(-1f, 0.001f, s.ground, 0.1f), at(-0.15f, 0.002f + 0.018f * swell, blend(s.ground, s.crest, swell), 0.06f),
-                at(0.3f, 0.002f + 0.008f * swell, blend(s.ground, s.line, swell), 0.1f + 0.4f * swell), at(1f, 0.001f, s.ground, 0.1f),
+                at(-1f, -0.022f, s.ground, 0.02f), at(-0.15f, 0.001f + 0.003f * swell, blend(s.ground, s.crest, 0.28f * swell), 0.02f),
+                at(0.3f, 0.001f + 0.002f * swell, blend(s.ground, s.line, 0.20f * swell), 0.02f + 0.06f * swell), at(1f, -0.022f, s.ground, 0.02f),
             )
             if (n > 0) for (k in 0..2) { triangle(last[k], now[k], now[k + 1]); triangle(last[k], now[k + 1], last[k + 1]) }
             last = now
         }
     }
 
-    /** Length of a [ripple]. */
-    private const val WAVE = 2.2f
+    /** Length of a [ripple], kept short with dipped edges so dunes never leave floating ribbon ends (IW-74). */
+    private const val WAVE = 0.88f
 }

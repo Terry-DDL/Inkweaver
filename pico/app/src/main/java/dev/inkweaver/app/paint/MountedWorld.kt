@@ -94,6 +94,10 @@ internal class MountedWorld(
     private var targetMovers: Map<TouchTarget, MountedMover> = emptyMap()
     private var moverIds: Map<MountedMover, Array<String>> = emptyMap()
     private var lastAnimateSec: Float = Float.NaN
+    private var lastRigUpdateSec: Float = -1f
+    private var lastSchoolUpdateSec: Float = -1f
+    private var lastRigTouchRef: TouchEvent? = null
+    private var lastSchoolTouchRef: TouchEvent? = null
 
     /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
     private val otherTargets = prepared.others.map { it.target }
@@ -559,6 +563,7 @@ internal class MountedWorld(
     /** [head] is the person's head in this world's local metres, or null when it is unknown. */
     fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null, suppressReactions: Boolean = false) {
         val dt = if (lastAnimateSec.isNaN()) 0f else (timeSec - lastAnimateSec).coerceIn(0f, 0.05f)
+        if (!suppressReactions && !lastAnimateSec.isNaN() && timeSec == lastAnimateSec && touch === lastRigTouchRef) return
         lastAnimateSec = timeSec
         seaLight?.animate(timeSec)
         val nearLean = run {
@@ -614,13 +619,13 @@ internal class MountedWorld(
                         touchColliders?.follow(it, life.offsetX, fy, life.offsetZ, life.scale)
                     }
                 }
-                // The shadow stays flat on the ground directly under the body; small hop lift keeps full foot contact (IW-71 Step 2).
+                // Keep the baked sun-projected shadow oriented away from Painter.LIGHT (never rotating into the sun with life.yaw).
                 val airLift = (life.offsetY - 0.14f).coerceAtLeast(0f)
                 val airShrink = (1f - (airLift / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
                 PaintedBatchRenderer.setTransform(
                     subjectShadowRoot,
                     pos = Vector3(life.offsetX, 0f, life.offsetZ),
-                    eulerDeg = EulerAngles(0f, life.yaw * 180f / PI.toFloat(), 0f),
+                    eulerDeg = EulerAngles(0f, 0f, 0f),
                     scale = Vector3(airShrink * life.scale, 1f, airShrink * life.scale),
                 )
             }
@@ -635,12 +640,21 @@ internal class MountedWorld(
             val k = life?.scale ?: 1f
             floatArrayOf((dx * c + dz * s) / k, (h[1] - oy) / k, (dz * c - dx * s) / k)
         }
-        if (rig.update(dt, life, debugWalkPhase, localHead)) rigChanged = true
-        if (standing) {
-            acts.updateSubjectProximity(dt, localHead, subjectRadius, life?.scale ?: 1f)
+        // Step heavy DQS skinning and dual vertex buffer uploads at a steady ~28 Hz cadence (or immediately on touch/debug pose).
+        val rigDue = lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec ||
+            (timeSec - lastRigUpdateSec) >= RIG_STEP_SEC ||
+            touch !== lastRigTouchRef || debugWalkPhase != null
+        if (rigDue) {
+            val rigDt = if (lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec) dt else (timeSec - lastRigUpdateSec).coerceIn(0f, 0.05f)
+            lastRigUpdateSec = timeSec
+            lastRigTouchRef = touch
+            if (rig.update(rigDt, life, debugWalkPhase, localHead)) rigChanged = true
+            if (standing) {
+                acts.updateSubjectProximity(rigDt, localHead, subjectRadius, life?.scale ?: 1f)
+            }
+            acts.advance(if (standing) rigDt else 0f, rigChanged, if (standing) head else null)
+            rigChanged = false
         }
-        acts.advance(if (standing) dt else 0f, rigChanged, if (standing) head else null)
-        rigChanged = false
         animateOthers(timeSec, dt, head)
         for (other in others) {
             val t = other.prepared.target
@@ -657,7 +671,13 @@ internal class MountedWorld(
         if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
         if (floats || subjectTurn != 0f || target != 0f) placeSculpture()
 
-        animateSchools(timeSec, dt, head, touch?.takeIf { it.target.kind == TouchKind.SCHOOL })
+        val schoolTouch = touch?.takeIf { it.target.kind == TouchKind.SCHOOL }
+        if (lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec || (timeSec - lastSchoolUpdateSec) >= SCHOOL_STEP_SEC || schoolTouch !== lastSchoolTouchRef) {
+            val schDt = if (lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec) dt else (timeSec - lastSchoolUpdateSec).coerceIn(0f, 0.05f)
+            lastSchoolUpdateSec = timeSec
+            lastSchoolTouchRef = schoolTouch
+            animateSchools(timeSec, schDt, head, schoolTouch)
+        }
         animateTouchBubbles(timeSec, touch?.takeIf { it.target.kind == TouchKind.SEABED })
     }
 
@@ -778,6 +798,10 @@ internal class MountedWorld(
         targetMovers = emptyMap()
         moverIds = emptyMap()
         lastAnimateSec = Float.NaN
+        lastRigUpdateSec = -1f
+        lastSchoolUpdateSec = -1f
+        lastRigTouchRef = null
+        lastSchoolTouchRef = null
         group.release()
         seaLight?.release()
         seaLight = null
@@ -802,5 +826,9 @@ internal class MountedWorld(
         /** Height over which a flyer's shadow shrinks to its smallest, and that smallest scale (IW-30C / IW-71). */
         private const val SHADOW_AIR_FADE = 4.2f
         private const val SHADOW_MIN_SCALE = 0.72f
+
+        /** Steady update intervals for CPU-heavy DQS skinning/uploads and schooling fish (IW-74 Step 4). */
+        private const val RIG_STEP_SEC = 0.036f
+        private const val SCHOOL_STEP_SEC = 0.033f
     }
 }

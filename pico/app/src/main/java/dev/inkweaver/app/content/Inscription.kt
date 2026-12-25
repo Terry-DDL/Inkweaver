@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,10 +79,10 @@ internal class Inscription(val entity: Entity, private val scale: Float) {
     }
 
     companion object {
-        const val WIDTH_DP = 96f
+        const val WIDTH_DP = 172f
         const val HEIGHT_DP = 480f
-        const val HEIGHT_M = 1.9f
-        private const val TOP = 3.0f
+        const val HEIGHT_M = 2.0f
+        private const val TOP = 3.05f
     }
 }
 
@@ -117,11 +118,24 @@ private fun Scroll(letters: List<String>) {
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // A short name is written larger, as on a hanging scroll, leaving comfortable clearance above the red seal.
-        val size = (280f / letters.size.coerceAtLeast(1)).coerceIn(22f, 52f).sp
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            for (letter in letters) {
-                Text(letter, color = PaperSheetStyle.InkPrimary, fontSize = size, lineHeight = size * 0.96f, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium)
+        // Split longer two-word names (e.g. "Silk Octopus") into two bold vertical columns so they stay legible in VR (IW-74 PM #5).
+        val columns: List<List<String>> = if (letters.size > 6 && " " in letters) {
+            val splitAt = letters.indexOf(" ")
+            val first = letters.subList(0, splitAt)
+            val second = letters.subList(splitAt + 1, letters.size)
+            listOf(first, second).filter { it.isNotEmpty() }
+        } else {
+            listOf(letters)
+        }
+        val longest = columns.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+        val size = (300f / longest).coerceIn(30f, 54f).sp
+        Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.Top) {
+            for (col in columns) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    for (letter in col) {
+                        Text(letter, color = PaperSheetStyle.InkPrimary, fontSize = size, lineHeight = size * 0.96f, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
         }
         Seal()
