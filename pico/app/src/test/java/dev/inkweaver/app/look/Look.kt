@@ -143,16 +143,7 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
     val prox = ProximityState()
 
     val ground = if (being) null else ground(world)
-    val skin = world.skinPicture?.let { pic ->
-        val lin = FloatArray(pic.width * pic.height * 3)
-        for (k in pic.pixels.indices) for (c in 0..2) lin[k * 3 + c] = WorldLight.srgbToLinear((pic.pixels[k] shr (16 - c * 8) and 0xFF) / 255f)
-        val sample: (Float, Float, FloatArray) -> Unit = { u, v, out ->
-            val x = (u * pic.width).toInt().coerceIn(0, pic.width - 1); val y = (v * pic.height).toInt().coerceIn(0, pic.height - 1)
-            val k = (y * pic.width + x) * 3
-            out[0] = lin[k]; out[1] = lin[k + 1]; out[2] = lin[k + 2]; out[3] = 1f
-        }
-        sample
-    }
+    val skin = skinSampler(world)
     val around = if (being) emptyList() else surroundings(world)
 
     val times = (o["times"] ?: "0").split(",").map { it.toFloat() }.sorted()
@@ -221,6 +212,18 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
     val row = Picture(width * pictures.size + 8 * (pictures.size - 1), height)
     pictures.forEachIndexed { n, p -> row.put(p, n * (width + 8), 0) }
     return row
+}
+
+/** The being's own skin picture, as a texture of linear colours; null when it has none. */
+fun skinSampler(world: PaintedWorld): ((Float, Float, FloatArray) -> Unit)? = world.skinPicture?.let { pic ->
+    val lin = FloatArray(pic.width * pic.height * 3)
+    for (k in pic.pixels.indices) for (c in 0..2) lin[k * 3 + c] = WorldLight.srgbToLinear((pic.pixels[k] shr (16 - c * 8) and 0xFF) / 255f)
+    val sample: (Float, Float, FloatArray) -> Unit = { u, v, out ->
+        val x = (u * pic.width).toInt().coerceIn(0, pic.width - 1); val y = (v * pic.height).toInt().coerceIn(0, pic.height - 1)
+        val k = (y * pic.width + x) * 3
+        out[0] = lin[k]; out[1] = lin[k + 1]; out[2] = lin[k + 2]; out[3] = 1f
+    }
+    sample
 }
 
 /** The ground as a mesh that follows the land, with the app's own near ground painting on it. */
