@@ -30,6 +30,8 @@ internal class AiCompletion<S : Any>(
     private val designer: suspend () -> AiResult,
     private val drain: (ArrayDeque<UploadTask>) -> Unit,
     private val log: (String) -> Unit,
+    /** The being made on the device, for when the AI gives none. Null leaves the person's own world. */
+    private val fallback: suspend () -> FormDesign? = { null },
 ) {
     private enum class Step { ASKING, PREPARING, READY, MOUNTING, CHANGING, OVER }
 
@@ -52,26 +54,40 @@ internal class AiCompletion<S : Any>(
             if (step == Step.OVER) return
             when (answer) {
                 is AiResult.Unavailable -> {
-                    timeline.releaseWait(generation)
-                    end("ai_unavailable reason=${answer.reason}")
+                    log("ai_unavailable reason=${answer.reason}")
+                    if (!take(fallback())) giveUp()
                 }
                 is AiResult.Designed -> {
                     log("ai_answered")
-                    step = Step.PREPARING
-                    design = answer.design
-                    val made = second.prepare(answer.design)
-                    when {
-                        made == null -> if (step != Step.OVER) {
-                            timeline.releaseWait(generation)
-                            end("ai_unavailable reason=NOT_BUILT")
-                        }
-                        // Too late: the stage was cancelled in the meantime.
-                        step == Step.OVER -> second.free(made)
-                        else -> { scene = made; step = Step.READY }
+                    if (!take(answer.design)) {
+                        log("ai_unavailable reason=NOT_BUILT")
+                        if (!take(fallback())) giveUp()
                     }
                 }
             }
         }
+    }
+
+    /** Prepares the world of [made]. False means there is nothing to show and another may be tried. */
+    private suspend fun take(made: FormDesign?): Boolean {
+        if (step == Step.OVER) return true
+        if (made == null) return false
+        step = Step.PREPARING
+        design = made
+        val built = second.prepare(made)
+        when {
+            // Too late: the stage was cancelled in the meantime.
+            step == Step.OVER -> built?.let(second::free)
+            built == null -> return false
+            else -> { scene = built; step = Step.READY }
+        }
+        return true
+    }
+
+    private fun giveUp() {
+        if (step == Step.OVER) return
+        timeline.releaseWait(generation)
+        step = Step.OVER
     }
 
     /** Call it after the timeline has ticked and before the stage draws. */
@@ -115,11 +131,6 @@ internal class AiCompletion<S : Any>(
             // A fault in here must not reach the first world either.
             runWorldBuildSafely("ai_drop", log) { second.drop() }
         }, block)
-    }
-
-    private fun end(reason: String) {
-        log(reason)
-        step = Step.OVER
     }
 
     private fun freeScene() {

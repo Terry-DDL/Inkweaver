@@ -41,6 +41,19 @@ class AnythingTest {
     }
 
     @Test
+    fun everyBeingOfTheDeviceStandsUpAndAnswersAPerson() {
+        val out = File("/tmp/iw75_preview").takeIf { it.isDirectory }
+        val errs = ArrayList<String>()
+        for ((name, strokes) in LocalDesignTest().drawings) {
+            val seen = walk(name, dev.inkweaver.app.form.LocalDesign.of(strokes, 3L)!!.design, out)
+            println("LOCALWALK $name low=${"%.2f".format(seen.lowest)} high=${"%.2f".format(seen.highest)} moved=${"%.2f".format(seen.moved)} answered=${"%.2f".format(seen.answered)} words=${seen.words}")
+            if (seen.lowest < -0.6f) errs += "$name sinks to ${seen.lowest}"
+            if (seen.moved < 0.02f && seen.answered < 0.05f) errs += "$name is dead"
+        }
+        assertTrue(errs.joinToString(), errs.isEmpty())
+    }
+
+    @Test
     fun everyStoredAnswerStandsUpAndAnswersAPerson() {
         val files = File("src/test/resources/anything").listFiles { f -> f.extension == "json" }!!.sorted()
         val out = File("/tmp/iw70_preview").takeIf { it.isDirectory }

@@ -40,7 +40,7 @@ sealed class AiResult {
 class AiDesigner(
     private val client: BridgeClient,
     private val picture: (List<FloatArray>) -> ByteArray = DrawingPicture::png,
-    private val limitMs: Long = 60_000,
+    private val limitMs: Long = LIMIT_MS,
     private val retryDelayMs: Long = 1_000,
 ) {
     private val memory = DesignMemory()
@@ -91,6 +91,9 @@ class AiDesigner(
     private fun unavailable(reason: AiResult.Reason) = AiResult.Unavailable(reason)
 
     companion object {
+        /** A usual answer takes 8 to 30 seconds. After this the person gets the being made on the device. */
+        const val LIMIT_MS = 35_000L
+
         /** Uses the service address of this build. */
         fun of(context: Context) = AiDesigner(BridgeClient(context.getString(R.string.ai_bridge_url)))
     }
