@@ -5,11 +5,7 @@ import dev.inkweaver.app.form.WorldKind
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Offline before-beside-after preview renderer and geometry check for IW-67 world things.
- * Captures baseline tiles when `/tmp/iw67_before_capture` exists, and writes contact sheets
- * into `/tmp/iw67_preview` whenever that folder exists.
- */
+/** The geometry of the IW-67 world things. Pictures of them come from `pico/look.sh`. */
 class ThingsPreviewTest {
 
 

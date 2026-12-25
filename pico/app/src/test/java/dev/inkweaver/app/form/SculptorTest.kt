@@ -114,8 +114,8 @@ class SculptorTest {
                 return Sculptor.build(parsed("""{"parts":[$body,$leg]}""").parts, 0)!!
             }
             val step = leg(0.936f, 0.324f).field.step
-            for (i in 0..8) for (k in 0..8) {
-                val x = 0.936f + step * i / 8; val z = 0.324f + step * k / 8
+            (0..80).toList().parallelStream().forEach { n ->
+                val x = 0.936f + step * (n / 9) / 8; val z = 0.324f + step * (n % 9) / 8
                 val s = leg(x, z)
                 checkHolds("leg $radius at $x, $z", s, floatArrayOf(x, 1.6f, z, x, 0.1f, z))
             }

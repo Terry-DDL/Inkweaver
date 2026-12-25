@@ -21,7 +21,7 @@ import org.junit.Test
 
 /**
  * IW-73: every stored answer lives two minutes in its own real layout, with a person who stands for 60 s, comes, stands
- * and goes. Tracks seen from above are written when `/tmp/iw73_preview` exists.
+ * and goes.
  */
 class OwnLifeTest {
     private val dt = 1f / 30f
@@ -49,7 +49,6 @@ class OwnLifeTest {
         if (!life.alive) return false
         var t = 0f
         var hx = 0f; var hz = 7f
-        val track = ArrayList<FloatArray>()
         val done = ArrayList<String>()
         val atFirst = LinkedHashSet<String>(); val atLast = LinkedHashSet<String>()
         val moods = LinkedHashSet<String>()
@@ -100,13 +99,11 @@ class OwnLifeTest {
             if (t > 61f && t < 70f && own.active && moved > 0.5f && hypot(hx - x, hz - z) < life.noticeEdge + 1f) busyNear += dt
             lastHx = hx; lastHz = hz
             px = x; pz = z
-            if ((t * 30).toInt() % 6 == 0) track.add(floatArrayOf(x, z, hx, hz, if (own.active) 1f else 0f, t))
         }
         val places = done.map { it.substringAfter(' ').substringBefore(':') }.toSet()
         val words = done.map { it.substringAfter(':') }.toSet()
         println("OWN $name home-far=${"%.1f".format(far)} way=${"%.1f".format(travelled)}m top=${"%.1f".format(fastest)} head=${"%.1f".format(headNear)} " +
             "mine=${alone.toInt()}s walking=${walked.toInt()}s doing=${acting.toInt()}s moods=$moods places=${places.size} words=${words.size} | ${done.joinToString(", ")}")
-        out?.let { draw(File(it, "$name.png"), obstacles, life, track) }
         if (words.size < 3) errs += "$name does only $words"
         if (atLast.isEmpty()) errs += "$name has stopped living"
         if (busyNear > 0.2f) errs += "$name keeps to itself when they come"

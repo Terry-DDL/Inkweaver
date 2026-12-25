@@ -284,8 +284,8 @@ class SkinHoldsTest {
     @Test
     fun storedFixturesRawRigAndDetailsHoldWithoutLimiter() {
         val dump = (System.getProperty("skin.dump") ?: System.getenv("SKIN_DUMP"))?.let { File(it) }
-        val errs = ArrayList<String>(); val names = listOf("shelled", "cat", "bird", "fish", "winged", "long")
-        for (name in names) {
+        val errs = java.util.Collections.synchronizedList(ArrayList<String>()); val names = listOf("shelled", "cat", "bird", "fish", "winged", "long")
+        names.parallelStream().forEach { name ->
             val d = (DesignParser.parse(File("src/test/resources/ai/answer-$name.json").readText()) as DesignResult.Success).design
             val raw = replayRawRig(name, d)
             println(

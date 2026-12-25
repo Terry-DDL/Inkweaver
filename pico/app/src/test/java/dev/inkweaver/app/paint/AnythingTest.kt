@@ -19,7 +19,7 @@ import org.junit.Test
 
 /**
  * IW-70: stored answers to drawings of very different kinds, each walked up to as a person does it: come, stand, go,
- * come again, reach. Every answer in the folder is held to the same; pictures are written when `/tmp/iw70_preview` exists.
+ * come again, reach. Every answer in the folder is held to the same.
  */
 class AnythingTest {
     private val dt = 1f / 30f
@@ -69,6 +69,7 @@ class AnythingTest {
         val world = PaintedWorld.of(FormEngine.build(d, 7L, PaintLimits.FORM), d.skin, 7L)
         val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
         assertTrue("$name has no body", batches.isNotEmpty())
+        checkLasting(name, world)
         var x0 = 9f; var x1 = -9f; var z0 = 9f; var z1 = -9f; var y0 = 9f; var y1 = -9f
         for (b in batches) for (i in b.positions.indices step 3) {
             x0 = min(x0, b.positions[i]); x1 = max(x1, b.positions[i])
@@ -192,4 +193,13 @@ class AnythingTest {
         return seen
     }
 
+    /** Only what may never change with the picture: finite numbers, colours in range, triangles of existing points, the budget. */
+    private fun checkLasting(label: String, w: PaintedWorld) {
+        assertTrue("$label ${w.triangles} triangles", w.triangles <= w.limit)
+        for (b in w.batches + w.movers.map { it.batch } + w.fields.map { it.batch } + listOfNotNull(w.shadows, w.subjectShadow, w.petals?.petal)) {
+            assertTrue("$label NaN", b.positions.all { it.isFinite() } && b.uvs.all { it.isFinite() })
+            assertTrue("$label colour", b.colors.all { it in 0f..1f } && b.inkColors.all { it in 0f..1f })
+            assertTrue("$label index", b.indices.all { it in 0 until b.positions.size / 3 })
+        }
+    }
 }

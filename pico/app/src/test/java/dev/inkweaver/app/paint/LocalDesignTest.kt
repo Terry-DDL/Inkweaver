@@ -15,7 +15,6 @@ import org.junit.Test
 
 /**
  * IW-75: the being made on the device, from drawings of very different kinds. Every one builds into a world.
- * Pictures of each drawing beside its being are written when `/tmp/iw79_preview` exists.
  */
 class LocalDesignTest {
 
@@ -72,7 +71,7 @@ class LocalDesignTest {
 
     @Test
     fun everyDrawingBecomesABeingThatBuilds() {
-        for ((name, strokes) in drawings) {
+        drawings.toList().parallelStream().forEach { (name, strokes) ->
             val made = LocalDesign.of(strokes, name.hashCode().toLong() and 0xffffff)
             assertNotNull(name, made)
             val d = made!!.design

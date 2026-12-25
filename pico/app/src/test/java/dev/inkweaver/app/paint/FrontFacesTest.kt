@@ -28,11 +28,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * IW-86 verification and before-beside-after preview renderer (front & 3/4 view, full & 0.7 m).
- * Captures baseline RGB tiles into `/tmp/iw86_before` when that folder exists, and renders after tiles
- * + before-beside-after sheets into `/tmp/iw86_after` and `/tmp/iw86_out` when those exist.
- */
+/** IW-86: faces seen from the front and three quarters, close and far. Pictures come from `pico/look.sh`. */
 class FrontFacesTest {
 
     private val renderer = LivingThingsTest()

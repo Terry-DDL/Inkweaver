@@ -40,11 +40,7 @@ import kotlin.math.sqrt
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * IW-81 Living Things offline preview & verification for all 13 new subjects and the 6 old subjects.
- * Captures baseline RGB tiles into `/tmp/iw81_before` when that folder exists, and after tiles +
- * before-beside-after contact sheets into `/tmp/iw81_after` and `/tmp/iw81_out` when those exist.
- */
+/** IW-81: all new and old subjects are built and checked. Pictures of them come from `pico/look.sh`. */
 class LivingThingsTest {
 
     data class TextureRgb(val w: Int, val h: Int, val linearRgb: FloatArray, val clamp: Boolean = false) {
