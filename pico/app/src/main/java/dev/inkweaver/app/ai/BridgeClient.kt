@@ -23,7 +23,7 @@ sealed class BridgeReply {
 }
 
 /** One HTTP exchange with the design service. The contract is in docs/ai-designer.md. */
-class BridgeClient(private val url: String, private val readTimeoutMs: Int = 60_000) {
+class BridgeClient(private val url: String, private val readTimeoutMs: Int = 125_000) {
     /** False in a build without a service address, such as a release build today. */
     val configured: Boolean get() = url.isNotBlank()
 

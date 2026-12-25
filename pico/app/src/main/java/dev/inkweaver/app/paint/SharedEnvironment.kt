@@ -368,27 +368,30 @@ internal class SharedEnvironment(
      * Shows sky and ground at bloom [p] and opacity [w]. While the bloom is at 0, [handover] brings in the ink of the next sky
      * and ground, and [next] is the ground of the next world.
      */
-    fun apply(p: Float, w: Float, ground: Ground?, handover: Float = 0f, next: Ground? = null) {
+    fun apply(p: Float, w: Float, ground: Ground?, handover: Float = 0f, next: Ground? = null, inColour: Boolean = false) {
         val k = smoothstep(0.15f, 0.85f, handover)
-        if (handover > 0f) { sky.cover(); groundDisc.cover() }
+        if (handover > 0f) { sky.cover(inColour); groundDisc.cover(inColour) }
+        // In colour the next pictures lie in the ink layers, and the old colours go off them.
+        val skyOver = inColour && handover > 0f && sky.hasNext
+        val groundOver = inColour && handover > 0f && groundDisc.hasNext
         val skyK = if (handover > 0f) (if (sky.hasNext) k else 0f) else smoothstep(0.76f, 1.00f, p)
-        setOpacity(skyInkEnt, skyInkMat, if (skyK < 0.995f) w else 0f)
-        setOpacity(skyColorEnt, skyColorMat, if (skyK > 0.005f) skyK * w else 0f)
-        setOpacity(celestInkEnt, celestInkMat, if (skyK < 0.995f) w else 0f)
-        setOpacity(celestColorEnt, celestColorMat, if (skyK > 0.005f) skyK * w else 0f)
+        setOpacity(skyInkEnt, skyInkMat, if (skyOver || skyK < 0.995f) w else 0f)
+        setOpacity(skyColorEnt, skyColorMat, if (skyOver) (1f - k) * w else if (skyK > 0.005f) skyK * w else 0f)
+        setOpacity(celestInkEnt, celestInkMat, if (!inColour && skyK < 0.995f) w else 0f)
+        setOpacity(celestColorEnt, celestColorMat, if (inColour) w else if (skyK > 0.005f) skyK * w else 0f)
 
         val gw = GroundBloomWeights.compute(p)
-        setOpacity(groundInkEnt, groundInkMat, gw.inkWeight * w)
-        val discOpacity = (if (handover > 0f) (if (groundDisc.hasNext) k else 0f) else gw.colorWeight) * w
+        setOpacity(groundInkEnt, groundInkMat, if (groundOver) w else gw.inkWeight * w)
+        val discOpacity = (if (groundOver) 1f - k else if (handover > 0f) (if (groundDisc.hasNext) k else 0f) else gw.colorWeight) * w
         val useOpaqueGround = discOpacity >= 0.995f && (ground == Ground.GRASS || ground == Ground.SAND || ground == Ground.SNOW)
         setOpacity(groundColorEnt, groundColorMat, if (useOpaqueGround) 0f else discOpacity)
         groundColorOpaqueEnt?.components?.get(ModelComponent::class.java)?.isVisible = useOpaqueGround
         groundRings.forEachIndexed { idx, ring ->
-            setOpacity(ring.entity, ring.mat, gw.ringWeights.getOrElse(idx) { 0f } * w)
+            setOpacity(ring.entity, ring.mat, gw.ringWeights.getOrElse(idx) { 0f } * w * if (groundOver) 1f - k else 1f)
         }
 
         val solidDry = ground == Ground.GRASS || ground == Ground.SAND || ground == Ground.SNOW
-        nearGround.apply(p, w, k, solidDry)
+        nearGround.apply(p, w, k, solidDry, inColour && handover > 0f)
         val water = (if (ground == Ground.WATER) 1f - k else 0f) + (if (next == Ground.WATER) k else 0f)
         val ripK = smoothstep(0.06f, 0.36f, p)
         setOpacity(rippleInkEnt, rippleInkMat, if (ripK < 0.995f) water * w else 0f)

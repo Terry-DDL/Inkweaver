@@ -97,8 +97,8 @@ class AiDesigner(
     private fun unavailable(reason: AiResult.Reason) = AiResult.Unavailable(reason)
 
     companion object {
-        /** A usual answer takes 8 to 30 seconds. After this the person gets the being made on the device. */
-        const val LIMIT_MS = 35_000L
+        /** A rich answer may take over a minute. The being made on the device stands in long before this. */
+        const val LIMIT_MS = 120_000L
 
         /** Uses the service address of this build. */
         fun of(context: Context) = AiDesigner(BridgeClient(context.getString(R.string.ai_bridge_url)))

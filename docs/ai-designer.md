@@ -14,7 +14,7 @@ Enter shows the person's own drawing at once and asks at the same moment. When t
 |---|---|
 | `EntryScenes` | Keeps the one `AiDesigner` and builds both worlds from the seed of the drawing. A known answer is built directly, without the first world. |
 | `AiCompletion` | One answer on its way: asking, preparing, waiting, uploading, changing. Every fault ends there with one log line, and the person's own world stays. |
-| `EnterWorldTimeline` | The change: 1.3 s of draining, 1.6 s of handover in pure ink, 3 s of bloom. |
+| `EnterWorldTimeline` | The change: From ink, 1.6 s of handover and 3 s of bloom. A world in colour changes into another in 3 s and keeps its colours. |
 | `WorldSceneController` | Holds the standing `MountedWorld` and for a short time the next one. |
 | `InkHandover`, `SurfacePictures` | What each layer, the sky and the ground do during the handover. |
 | `InkDrops`, `Inscription` | The quiet sign while the AI works, and the name when the new world stands. |
@@ -23,7 +23,7 @@ The log tag `InkweaverFreeInk` shows `ai_answered`, `ai_change_start` and `bloom
 
 `AiDesigner` itself has two calls, `design(strokes)` and `remembered(strokes)`. The strokes are those given to `FormEngine.inflate`.
 
-- `design` suspends, does its work off the main thread and may be called from any thread. It returns within 35 seconds. When it gives no design, `LocalDesign` makes a being from the strokes on the device (also for a world with no body in it), and the change happens as for an answer.
+- `design` suspends, does its work off the main thread and may be called from any thread. It returns within 120 seconds. After 25 seconds of waiting the being of `LocalDesign` comes on stage meanwhile, and an answer that still arrives takes its place in colour, where it stands, at a quiet moment (at most 10 s later). When it gives no design, `LocalDesign` makes a being from the strokes on the device (also for a world with no body in it), and the change happens as for an answer.
 - It throws only `CancellationException`. Cancel it on Return, on Reset and when the drawing changes. That closes the connection, and the service stops the AI.
 - Use the same seed for the design as for the inflated drawing, so that the same drawing gives the same world.
 - Enter, Return, Enter with an unchanged drawing answers from memory. Failures are not remembered, so the next Enter tries again.
@@ -74,7 +74,7 @@ adb reverse tcp:8787 tcp:8787
 
 Repeat that after every restart of the device. Only debug builds have the address, the internet permission and the exception for plain text, and the exception covers only `127.0.0.1`. A release build has no address and always answers `OFFLINE`.
 
-- `--model` chooses another model of the CLI from `agy models`. `--limit` is the time limit in seconds and should stay below the 35 seconds that the app waits.
+- `--model` chooses another model of the CLI from `agy models`. `--limit` is the time limit in seconds and is 115 by default, just below the 120 seconds that the app waits.
 - `--keep FOLDER` is a debug switch that keeps every drawing and answer. Without it nothing is kept by the bridge. The Antigravity CLI has its own history on the computer.
 - The bridge listens on this computer only, refuses other host names and web forms, and works on one drawing at a time. It prints the result, the seconds and the token counts, never upstream text.
 - The CLI runs as a restricted agent in an empty temporary folder. Its only tool is reading files.

@@ -136,17 +136,17 @@ class EnterWorldTimelineTest {
     private fun steady() = EnterWorldTimeline().also { it.onEnter(); it.onWorldUploaded(it.generation); advance(it, 4.8f); assertEquals(EnterWorldTimeline.Phase.STEADY, it.phase) }
 
     @Test
-    fun aChangeDrainsHandsOverInPureInkAndBloomsAgain() {
+    fun aChangeOfAStandingWorldStaysInAllItsColours() {
         val tl = steady()
         assertTrue(tl.onChange(tl.generation))
-        var seconds = 0f; var last = 1f; var lastHandover = 0f
+        var seconds = 0f; var lastHandover = 0f
         while (tl.phase != EnterWorldTimeline.Phase.STEADY) {
             tl.tick(0.02f); seconds += 0.02f
             assertEquals("the world never leaves", 1f, tl.worldOpacity, 0f); assertEquals(1f, tl.swellScaleZ, 1e-3f); assertTrue(tl.isUploaded)
-            assertTrue("no hard cut", kotlin.math.abs(tl.bloomProgress - last) < 0.04f); last = tl.bloomProgress
-            if (tl.handover > 0f) { assertEquals(0f, tl.bloomProgress, 0f); assertTrue(tl.handover > lastHandover); lastHandover = tl.handover }
+            assertEquals("never back to ink", 1f, tl.bloomProgress, 0f)
+            if (tl.handover > 0f) { assertTrue(tl.inColour); assertTrue(tl.handover > lastHandover); lastHandover = tl.handover }
         }
-        assertTrue("took $seconds s", seconds in 4f..6f)
+        assertTrue("took $seconds s", seconds in 2.9f..3.2f)
         assertEquals(1f, tl.bloomProgress, 0f); assertEquals(0f, tl.handover, 0f)
     }
 

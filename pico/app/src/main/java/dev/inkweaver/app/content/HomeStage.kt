@@ -276,7 +276,7 @@ fun HomeStage(
             }
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress)
             if (sharedReady) {
-                worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover)
+                worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
                 worldController.animate(moverTimeSec, frame.painting, head, frame.waitingInk, frame.makingElapsedSec)
             }

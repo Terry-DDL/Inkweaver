@@ -221,6 +221,11 @@ internal class CreatureLife(
     /** One body step asked for by a rule (IW-43). */
     fun play(step: LifeStep) = player.play(listOf(step), lastHeadX, lastHeadZ)
 
+    /** Takes [x], [z] as the place where it is at home, before it is first seen. */
+    fun startAt(x: Float, z: Float) {
+        homeX = x; homeZ = z; offsetX = x; offsetZ = z
+    }
+
     fun reset() {
         player.reset()
         soundEmitter.reset()
