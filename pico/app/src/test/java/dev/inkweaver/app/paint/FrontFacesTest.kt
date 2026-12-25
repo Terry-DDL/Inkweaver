@@ -401,4 +401,55 @@ class FrontFacesTest {
         assertTrue("user stroke colour sets skin tint", colored.skin.tint == 0x3b8c6e)
         assertTrue("second user stroke colour sets skin accent", colored.skin.accent == 0xd46a40)
     }
+
+    @Test
+    fun softJointsAndContinuousBackLineStayWithinBudget() {
+        val subjects = listOf(
+            "cat" to renderer.loadDesign("src/test/resources/ai/answer-cat.json"),
+            "octopus" to renderer.loadDesign("src/test/resources/anything/a01.json"),
+            "person" to renderer.loadDesign("src/test/resources/anything/a09.json"),
+            "dog" to renderer.loadDesign("src/test/resources/anything/a03.json"),
+            "elephant" to renderer.loadDesign("src/test/resources/anything/a04.json"),
+            "stag_unseen" to unseenSideEyedDesign(),
+        )
+        for ((name, d) in subjects) {
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            val mesh = built.sculpture!!.mesh
+            val tris = mesh.indices.size / 3
+            assertTrue("$name stays within triangle budget ($tris <= ${PaintLimits.FORM.sculptureTriangles})", tris <= PaintLimits.FORM.sculptureTriangles)
+            assertTrue("$name has non-empty sculpted mesh", tris > 200)
+            // Single connected body (no severed joints or floating parts).
+            val vc = mesh.positions.size / 3
+            val parent = IntArray(vc) { it }
+            fun find(x0: Int): Int { var x = x0; while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
+            for (t in mesh.indices.indices step 3) {
+                val a = find(mesh.indices[t]); val b = find(mesh.indices[t + 1]); val c = find(mesh.indices[t + 2])
+                if (a != b) parent[b] = a; if (a != c) parent[c] = a
+            }
+            val comps = (0 until vc).map { find(it) }.toSet().size
+            assertTrue("$name forms 1 connected body, got $comps", comps == 1)
+        }
+        // Verify octopus arm root fillet is smooth and soft near the body while tips stay separate (in raw sculpt space).
+        val octo = renderer.loadDesign("src/test/resources/anything/a01.json")
+        val octoSculpt = dev.inkweaver.app.form.Sculptor.build(
+            octo.parts, 0, PaintLimits.FORM, organic = true,
+            frontX = cos(BodyFront.angle(octo)), frontZ = sin(BodyFront.angle(octo)),
+            eyes = octo.details.filterIsInstance<Eye>(),
+            lifeTemper = octo.effectiveLife().effectiveTemper(),
+            details = octo.details,
+        )!!
+        val field = octoSculpt.field
+        // Read the actual lower-head ball and first arm root (after Settings.enforce lift) and sample their midpoint.
+        val headBall = octo.parts.filterIsInstance<Ball>().filter { !it.cut }[1]
+        val armLimb = octo.parts.filterIsInstance<Limb>().first()
+        val mx = (headBall.center.x + armLimb.nodes[0]) * 0.5f
+        val my = (headBall.center.y + armLimb.nodes[1]) * 0.5f
+        val mz = (headBall.center.z + armLimb.nodes[2]) * 0.5f
+        val rootSample = field.sample(mx, my, mz)
+        assertTrue("octopus arm root junction fills smoothly (sdf=$rootSample)", rootSample < -0.04f)
+        // Midpoint in air between two front arm tips stays clearly outside the surface (tips not webbed).
+        val tipY = armLimb.nodes[armLimb.nodes.size - 3]
+        val betweenTips = field.sample(0f, tipY, armLimb.nodes[armLimb.nodes.size - 2])
+        assertTrue("octopus arm tips stay separate (sdf=$betweenTips)", betweenTips > 0.05f)
+    }
 }

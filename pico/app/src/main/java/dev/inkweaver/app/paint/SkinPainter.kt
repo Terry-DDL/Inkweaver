@@ -114,6 +114,8 @@ internal object SkinPainter {
         val subjectMaterial: SubjectMaterial = SubjectMaterial.SOFT,
         val isTranslucent: Boolean = false,
         val isDressed: Boolean = false,
+        /** 0 for forward-facing eyes (human/cat/octopus), up to 1 for wide side-set eyes (bird/fish/elephant, IW-86). */
+        val sideEyedAmt: Float = 0f,
     ) {
         val height: Float = (maxY - minY).coerceAtLeast(0.1f)
         val diag: Float = sqrt(
@@ -416,11 +418,18 @@ internal object SkinPainter {
         val fx = cos(frontAngle); val fz = sin(frontAngle)
         val eyes = ArrayList<FloatArray>()
         var maxEyeR = 0.05f
+        var lookFwdSum = 0f; var lookCount = 0
         for (d in design.details) if (d is Eye) {
             if (d.radius > maxEyeR) maxEyeR = d.radius
             eyes += floatArrayOf(d.center.x, d.center.y, d.center.z)
             if (d.mirror) eyes += floatArrayOf(d.center.x, d.center.y, -d.center.z)
+            val ll = sqrt(d.look.x * d.look.x + d.look.y * d.look.y + d.look.z * d.look.z).coerceAtLeast(1e-5f)
+            val lx = d.look.x / ll; val lz = d.look.z / ll
+            lookFwdSum += lx * fx + lz * fz; lookCount++
+            if (d.mirror) { lookFwdSum += lx * fx - lz * fz; lookCount++ }
         }
+        val avgEyeFwd = if (lookCount > 0) (lookFwdSum / lookCount).coerceIn(-1f, 1f) else 1f
+        val sideEyedAmt = smoothstep(0.82f, 0.42f, avgEyeFwd)
         var faceX = cx; var faceY = cy; var faceZ = cz; var faceR = 0f
         var faceColorHex = design.skin.tint
         if (eyes.isNotEmpty()) {
@@ -531,6 +540,7 @@ internal object SkinPainter {
             hasNose, noseX, noseY, noseZ, noseProj, pawTips,
             temperPlay = lt.play, temperFear = lt.fear, temperAnger = lt.anger,
             subjectMaterial = subjectMaterial, isTranslucent = isTranslucent, isDressed = isDressed,
+            sideEyedAmt = sideEyedAmt,
         )
     }
 
@@ -862,13 +872,13 @@ internal object SkinPainter {
                 occ = smoothstep(0.11f, 0.72f, rawOcc)
             }
             var best1 = Float.MAX_VALUE; var best2 = Float.MAX_VALUE
-            var bestIdx = -1
+            var bestIdx = -1; var best2Idx = -1
             var bestShape: SkinUv.Shape? = null
             for (si in shapes.indices) {
                 val s = shapes[si]
                 val d = s.distance(px, py, pz)
-                if (d < best1) { best2 = best1; best1 = d; bestShape = s; bestIdx = si }
-                else if (d < best2) { best2 = d }
+                if (d < best1) { best2 = best1; best2Idx = bestIdx; best1 = d; bestShape = s; bestIdx = si }
+                else if (d < best2) { best2 = d; best2Idx = si }
             }
             if (hasMultiPigment && !isDetail && bestIdx >= 0) {
                 val m1 = materials[bestIdx]
@@ -881,8 +891,13 @@ internal object SkinPainter {
                 }
                 if (otherD - best1 < 0.40f) nearColorSeam[v] = true
             }
-            if (shapes.size >= 2 && best2 < metrics.torsoRadius * 0.42f) {
-                val crease = (1f - smoothstep(0.01f, metrics.torsoRadius * 0.30f, best2 - best1)) * 0.80f
+            // Keep crisp fold darkening at colour/clothing seams or appendage junctions without painting fake dark rings
+            // across smoothly blended same-colour torso, waist, or neck joints (IW-86).
+            if (shapes.size >= 2 && bestIdx >= 0 && best2Idx >= 0 && best2 < metrics.torsoRadius * 0.42f) {
+                val sameTone = materials[bestIdx].pigment.hex == materials[best2Idx].pigment.hex
+                val bothBody = !shapes[bestIdx].isAppendage && !shapes[best2Idx].isAppendage
+                val creaseWeight = if (sameTone && bothBody) 0.24f else if (sameTone) 0.44f else 0.72f
+                val crease = (1f - smoothstep(0.01f, metrics.torsoRadius * 0.30f, best2 - best1)) * creaseWeight
                 if (crease > occ) occ = crease
             }
             ao[v] = occ.coerceIn(0f, 1f)
@@ -1255,8 +1270,9 @@ internal object SkinPainter {
                 r = mix(r, foldInk[0], depth); g = mix(g, foldInk[1], depth); b = mix(b, foldInk[2], depth)
             }
             // Front-face tonal planes (IW-86): illuminated brow-to-muzzle bridge framed by shaded lore/temple
-            // flanks, brow arches, and midline mouth/beak-root contrast so any eyed head reads clearly head-on.
+            // flanks, brow arches, and midline mouth/beak-root contrast; strong on side-eyed heads, subtle on front-eyed faces.
             if (metrics.eyes.size >= 2 && frontDot > 0.02f) {
+                val planeWeight = 0.18f + 0.82f * metrics.sideEyedAmt
                 val halfSp = max(metrics.eyeSpread * 0.5f, eyeR * 1.4f)
                 val fLat = ((x - metrics.eyeMidX) * metrics.eyeRightX + (z - metrics.eyeMidZ) * metrics.eyeRightZ) / halfSp
                 val fUp = (y - metrics.eyeMidY) / halfSp
@@ -1266,7 +1282,7 @@ internal object SkinPainter {
                 val bridgeBand = (1f - smoothstep(0.16f, 0.52f, absLat)) *
                     smoothstep(-1.45f, -0.75f, fUp) * (1f - smoothstep(0.38f, 0.88f, fUp)) * fwdVis
                 if (bridgeBand > 0.01f) {
-                    val hi = (bridgeBand * faceMask * (0.34f + 0.08f * washMid)).coerceIn(0f, 0.42f)
+                    val hi = (bridgeBand * faceMask * (0.34f + 0.08f * washMid) * planeWeight).coerceIn(0f, 0.40f)
                     val lr = mix(cleanFace[0], 0.98f, 0.46f)
                     val lg = mix(cleanFace[1], 0.97f, 0.46f)
                     val lb = mix(cleanFace[2], 0.93f, 0.46f)
@@ -1279,28 +1295,30 @@ internal object SkinPainter {
                     smoothstep(-0.98f, -0.28f, fUp) * (1f - smoothstep(0.32f, 0.82f, fUp)) * fwdVis
                 val browArcY = 0.34f + 0.16f * (1f - smoothstep(0.0f, 0.85f, absLat))
                 val browArc = (1f - smoothstep(0.08f, 0.28f, abs(fUp - browArcY))) *
-                    (1f - smoothstep(0.75f, 1.25f, absLat)) * fwdVis * 0.90f
-                val crownFrame = smoothstep(0.50f, 0.96f, fUp) * (1f - smoothstep(1.25f, 1.85f, fUp)) *
-                    (0.50f + 0.50f * smoothstep(0.20f, 0.82f, absLat)) * fwdVis * 0.82f
-                val planeShade = (max(loreFlank, max(browArc, crownFrame)) * faceMask * (0.42f + 0.10f * washLow)).coerceIn(0f, 0.48f)
+                    (1f - smoothstep(0.75f, 1.25f, absLat)) * fwdVis * 0.85f
+                val crownFrame = smoothstep(0.52f, 0.98f, fUp) * (1f - smoothstep(1.25f, 1.85f, fUp)) *
+                    (0.50f + 0.50f * smoothstep(0.20f, 0.82f, absLat)) * fwdVis * 0.78f
+                val planeShade = (max(loreFlank, max(browArc, crownFrame)) * faceMask * (0.40f + 0.08f * washLow) * planeWeight).coerceIn(0f, 0.46f)
                 if (planeShade > 0.005f) {
                     r = mix(r, inkTint[0], planeShade)
                     g = mix(g, inkTint[1], planeShade)
                     b = mix(b, inkTint[2], planeShade)
                 }
-                // 3. Midline mouth / beak-base focal contrast below the bridge so the lower face anchors head-on views.
-                val midFocal = (1f - smoothstep(0.14f, 0.60f, absLat)) * fwdVis
-                val upperLipHi = (1f - smoothstep(0.04f, 0.18f, abs(fUp + 0.64f))) * midFocal * faceMask * 0.24f
-                if (upperLipHi > 0.005f) {
-                    r = mix(r, 0.98f, upperLipHi); g = mix(g, 0.96f, upperLipHi); b = mix(b, 0.92f, upperLipHi)
-                }
-                val lipCrease = (1f - smoothstep(0.04f, 0.20f, abs(fUp + 0.84f))) * (1f - smoothstep(0.16f, 0.52f, absLat)) * fwdVis
-                val underMouth = smoothstep(-0.78f, -1.08f, fUp) * (1f - smoothstep(-1.24f, -1.62f, fUp)) * midFocal
-                val mouthShade = (max(underMouth * 0.65f, lipCrease * 0.95f) * faceMask * 0.48f).coerceIn(0f, 0.46f)
-                if (mouthShade > 0.005f) {
-                    r = mix(r, inkTint[0], mouthShade)
-                    g = mix(g, inkTint[1], mouthShade)
-                    b = mix(b, inkTint[2], mouthShade)
+                // 3. Midline mouth / beak-base focal contrast on side-eyed heads so the lower face anchors head-on views.
+                if (metrics.sideEyedAmt > 0.15f) {
+                    val midFocal = (1f - smoothstep(0.14f, 0.60f, absLat)) * fwdVis
+                    val upperLipHi = (1f - smoothstep(0.04f, 0.18f, abs(fUp + 0.64f))) * midFocal * faceMask * 0.24f * metrics.sideEyedAmt
+                    if (upperLipHi > 0.005f) {
+                        r = mix(r, 0.98f, upperLipHi); g = mix(g, 0.96f, upperLipHi); b = mix(b, 0.92f, upperLipHi)
+                    }
+                    val lipCrease = (1f - smoothstep(0.04f, 0.20f, abs(fUp + 0.84f))) * (1f - smoothstep(0.16f, 0.52f, absLat)) * fwdVis
+                    val underMouth = smoothstep(-0.78f, -1.08f, fUp) * (1f - smoothstep(-1.24f, -1.62f, fUp)) * midFocal
+                    val mouthShade = (max(underMouth * 0.65f, lipCrease * 0.92f) * faceMask * 0.46f * metrics.sideEyedAmt).coerceIn(0f, 0.44f)
+                    if (mouthShade > 0.005f) {
+                        r = mix(r, inkTint[0], mouthShade)
+                        g = mix(g, inkTint[1], mouthShade)
+                        b = mix(b, inkTint[2], mouthShade)
+                    }
                 }
             }
         }

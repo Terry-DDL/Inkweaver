@@ -36,6 +36,8 @@ internal class OrganicContext(
     val faceRelief: FaceRelief?,
     val mouthCurveCut: Pair<Ball, Line>? = null,
     val beakTipCuts: Set<Ball> = emptySet(),
+    /** Optional dorsal spine polyline (`x, y, z, r` tuples) unifying body/neck/back silhouette within existing bounds (IW-86). */
+    val backSpine: FloatArray? = null,
 ) {
     private val sideX: Float = -frontZ
     private val sideZ: Float = frontX
@@ -232,19 +234,29 @@ internal class OrganicContext(
                             var hasSnout = false
                             for (p in parts) {
                                 if (p === bestBall) continue
-                                val px: Float; val py: Float; val pz: Float
                                 when (p) {
-                                    is Ball -> if (p.cut) continue else { px = p.center.x; py = p.center.y; pz = p.center.z }
-                                    is Limb -> if (p.nodes.size >= 8) {
-                                        val lo = p.nodes.size - 4
-                                        px = p.nodes[lo]; py = p.nodes[lo + 1]; pz = p.nodes[lo + 2]
-                                    } else continue
+                                    is Ball -> if (!p.cut) {
+                                        val along = (p.center.x - bestBall.center.x) * fwx + (p.center.y - bestBall.center.y) * fwy + (p.center.z - bestBall.center.z) * fwz
+                                        if (along > avgR * 0.55f && abs(p.center.y - emy) < avgR * 1.0f) {
+                                            val off = sqrt((p.center.x - emx) * (p.center.x - emx) + (p.center.y - emy) * (p.center.y - emy) + (p.center.z - emz) * (p.center.z - emz))
+                                            if (off < avgR * 2.4f) { hasSnout = true; break }
+                                        }
+                                    }
+                                    is Limb -> {
+                                        // Check all nodes so long drooping snouts/trunks (e.g. elephant trunk) count at their root too (IW-86).
+                                        var ni = 0
+                                        while (ni + 3 < p.nodes.size) {
+                                            val px = p.nodes[ni]; val py = p.nodes[ni + 1]; val pz = p.nodes[ni + 2]
+                                            val along = (px - bestBall.center.x) * fwx + (py - bestBall.center.y) * fwy + (pz - bestBall.center.z) * fwz
+                                            if (along > avgR * 0.45f && abs(py - emy) < avgR * 1.05f) {
+                                                val off = sqrt((px - emx) * (px - emx) + (py - emy) * (py - emy) + (pz - emz) * (pz - emz))
+                                                if (off < avgR * 2.2f) { hasSnout = true; break }
+                                            }
+                                            ni += 4
+                                        }
+                                        if (hasSnout) break
+                                    }
                                     is Box -> continue
-                                }
-                                val along = (px - bestBall.center.x) * fwx + (py - bestBall.center.y) * fwy + (pz - bestBall.center.z) * fwz
-                                if (along > avgR * 0.55f && abs(py - emy) < avgR * 1.0f) {
-                                    val off = sqrt((px - emx) * (px - emx) + (py - emy) * (py - emy) + (pz - emz) * (pz - emz))
-                                    if (off < avgR * 2.4f) { hasSnout = true; break }
                                 }
                             }
                             var rx = e2[0] - e1[0]; var ry = e2[1] - e1[1]; var rz = e2[2] - e1[2]
@@ -332,7 +344,91 @@ internal class OrganicContext(
                     if (match != null) { mouthCurveCut = p to match; break }
                 }
             }
-            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, minY, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut, beakTipCuts)
+            // Build a lightweight continuous dorsal "line of the back" spline across aligned trunk/waist/neck parts (IW-86).
+            val backSpine = buildBackSpine(parts, cx, cy, cz, fx, fz, bfx, bfz, isUpright, faceTarget)
+            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, minY, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut, beakTipCuts, backSpine)
+        }
+
+        /**
+         * Connects the dorsal crowns of consecutive midline torso/waist/neck parts with one smooth tapered spline
+         * tucked strictly inside their existing envelope, removing snowman dips between balls and sticks at ~0 extra cost.
+         */
+        private fun buildBackSpine(
+            parts: List<Part>,
+            cx: Float, cy: Float, cz: Float,
+            fx: Float, fz: Float,
+            bfx: Float, bfz: Float,
+            isUpright: Boolean,
+            faceTarget: Ball?,
+        ): FloatArray? {
+            val sx = -bfz; val sz = bfx
+            class Station(val order: Float, val x: Float, val y: Float, val z: Float, val r: Float)
+            val stations = ArrayList<Station>()
+            for (p in parts) {
+                if (p.mirror) continue
+                when (p) {
+                    is Ball -> {
+                        if (p.cut || p === faceTarget) continue
+                        val minR = min(p.radii.x, min(p.radii.y, p.radii.z))
+                        val maxR = max(p.radii.x, max(p.radii.y, p.radii.z))
+                        // Skip tiny ornaments, flat lids/rims, or lateral off-axis parts (like shoulders).
+                        if (minR < 0.16f || minR < maxR * 0.42f) continue
+                        val lat = abs((p.center.x - cx) * sx + (p.center.z - cz) * sz)
+                        if (lat > maxR * 0.70f + 0.12f) continue
+                        // Upright torsos span waist-to-chest vertically along midline; horizontal bodies run back-to-front.
+                        val order = if (isUpright) p.center.y else ((p.center.x - cx) * bfx + (p.center.z - cz) * bfz)
+                        val dyOff = if (isUpright) 0f else p.radii.y * 0.28f
+                        val dzOffX = if (isUpright) -fx * p.radii.x * 0.14f else 0f
+                        val dzOffZ = if (isUpright) -fz * p.radii.z * 0.14f else 0f
+                        stations += Station(order, p.center.x + dzOffX, p.center.y + dyOff, p.center.z + dzOffZ, minR * 0.64f)
+                    }
+                    is Limb -> {
+                        if (p.nodes.size < 8 || p.move == PartMove.STEP || p.move == PartMove.FLAP || p.move == PartMove.WAG || p.move == PartMove.WAVE) continue
+                        val r0 = p.nodes[3]; val lo = p.nodes.size - 4; val r1 = p.nodes[lo + 3]
+                        if (max(r0, r1) < 0.18f) continue
+                        val lat0 = abs((p.nodes[0] - cx) * sx + (p.nodes[2] - cz) * sz)
+                        val lat1 = abs((p.nodes[lo] - cx) * sx + (p.nodes[lo + 2] - cz) * sz)
+                        if (max(lat0, lat1) > 0.35f) continue
+                        for (idx in listOf(0, lo)) {
+                            val px = p.nodes[idx]; val py = p.nodes[idx + 1]; val pz = p.nodes[idx + 2]; val pr = p.nodes[idx + 3]
+                            if (pr < 0.14f) continue
+                            // Keep neck anchor clear of faceTarget front face so we never distort facial relief.
+                            if (faceTarget != null) {
+                                val df = sqrt((px - faceTarget.center.x) * (px - faceTarget.center.x) + (py - faceTarget.center.y) * (py - faceTarget.center.y) + (pz - faceTarget.center.z) * (pz - faceTarget.center.z))
+                                if (df < faceTarget.radii.y * 0.72f) continue
+                            }
+                            val order = if (isUpright) py else ((px - cx) * bfx + (pz - cz) * bfz)
+                            val dyOff = if (isUpright) 0f else pr * 0.24f
+                            stations += Station(order, px, py + dyOff, pz, pr * 0.60f)
+                        }
+                    }
+                    is Box -> Unit
+                }
+            }
+            if (stations.size < 2) return null
+            stations.sortBy { it.order }
+            // Merge stations closer than 0.22m so the spline stays smooth without redundant clumps.
+            val kept = ArrayList<Station>()
+            for (st in stations) {
+                val prev = kept.lastOrNull()
+                if (prev == null) {
+                    kept += st
+                } else {
+                    val d = sqrt((st.x - prev.x) * (st.x - prev.x) + (st.y - prev.y) * (st.y - prev.y) + (st.z - prev.z) * (st.z - prev.z))
+                    if (d >= 0.22f && d <= 1.45f) kept += st
+                }
+            }
+            if (kept.size < 2) return null
+            val totalSpan = kept.last().order - kept.first().order
+            if (totalSpan < 0.30f) return null
+            val raw = FloatArray(kept.size * 4)
+            for (i in kept.indices) {
+                raw[i * 4] = kept[i].x
+                raw[i * 4 + 1] = kept[i].y
+                raw[i * 4 + 2] = kept[i].z
+                raw[i * 4 + 3] = kept[i].r.coerceIn(0.08f, 0.42f)
+            }
+            return if (kept.size >= 3) Curve.resampleLimb(raw, null, isLeg = false, organic = true) else raw
         }
     }
 }

@@ -236,9 +236,17 @@ object Sculptor {
                     }
                 } else if (ctx != null) {
                     val minR = max(min(p.radii.x, min(p.radii.y, p.radii.z)), thin)
-                    val capped = min(p.blend, max(minR * 0.46f, 0.03f))
+                    val maxR = max(p.radii.x, max(p.radii.y, p.radii.z))
+                    // Soften structural torso/waist/shoulder/head ball joints while keeping dressed heads & crisp accents clean (IW-86).
+                    val isStructural = minR >= 0.13f && minR >= maxR * 0.38f && !(p === ctx.faceTarget && p.color != null)
+                    val organicBlend = if (isStructural) {
+                        val floor = if (p === ctx.faceTarget) min(minR * 0.36f, 0.12f) else min(minR * 0.62f, 0.22f)
+                        max(p.blend, floor).coerceAtMost(min(minR * 0.72f, 0.26f))
+                    } else {
+                        min(p.blend, max(minR * 0.46f, 0.03f))
+                    }
                     val relief = if (p === ctx.faceTarget) ctx.faceRelief else null
-                    val sh = Ellipsoid(p.center, p.radii, thin, capped, p.mirror, sculpted = true, face = relief)
+                    val sh = Ellipsoid(p.center, p.radii, thin, organicBlend, p.mirror, sculpted = true, face = relief)
                     solids.add(sh); ordered.add(sh to false)
                 } else {
                     val sh = Ellipsoid(p.center, p.radii, thin, p.blend, p.mirror)
@@ -248,6 +256,12 @@ object Sculptor {
                 val sh = RoundBox(p, thin)
                 solids.add(sh); ordered.add(sh to false)
             }
+        }
+        // Continuous dorsal line of the back unifying torso/waist/neck within existing bounding envelope (IW-86).
+        val spine = ctx?.backSpine
+        if (spine != null) {
+            val sh = CurvedLimb(spine, thin, blend = 0.22f, mirror = false)
+            solids.add(sh); ordered.add(sh to false)
         }
         return Shapes(solids, cuts, ordered)
     }
@@ -296,7 +310,6 @@ object Sculptor {
             val i1 = min(nx - 1, floor((q.hi[0] + pad - ox) / step).toInt())
             val j0 = max(0, ceil((q.lo[1] - pad - oy) / step).toInt())
             val j1 = min(ny - 1, floor((q.hi[1] + pad - oy) / step).toInt())
-            val blend = max(q.blend, 1e-4f)
             for ((n, range) in ranges.withIndex()) {
                 val k0 = max(0, ceil((range.first - pad) / step).toInt() + zero)
                 val k1 = min(nz - 1, floor((range.second + pad) / step).toInt() + zero)
@@ -314,6 +327,7 @@ object Sculptor {
                                 if (together) d = min(d, q.distance(x, y, -z))
                                 if (-d > f[at]) f[at] = -d
                             } else {
+                                val blend = max(q.blendAt(x, y, z), 1e-4f)
                                 if (together) d = smoothMin(d, q.distance(x, y, -z), blend)
                                 f[at] = smoothMin(f[at], d, blend)
                             }
