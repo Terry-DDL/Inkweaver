@@ -103,9 +103,18 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             out.of(PaintTexture.GRAIN, layer, piece.clear, sways = sways).addMetric(positions, normals, m.indices, paint)
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
         }
+        val sea = palette.water != null
         for (leaf in mesh.foliage) {
             val positions = place(leaf.positions)
-            val paint = painter.plain(leaf.colors, leaf.inks, air = painter.air(positions, CENTER))
+            val (litColors, litInks) = if (p.item.kind == WorldKind.CAMPFIRE) {
+                leaf.colors to leaf.inks
+            } else {
+                StandingBrush.shadeFoliageByLight(
+                    leaf.colors, leaf.inks, positions,
+                    p.item.x, p.item.y, p.item.z, painter.light, sea,
+                )
+            }
+            val paint = painter.plain(litColors, litInks, air = painter.air(positions, CENTER))
             if (p.item.dark) deepen(paint)
             out.of(PaintTexture.GRAIN, layer, open = true, sways = sways).addPlain(positions, leaf.uvs(positions), leaf.indices, paint)
         }
@@ -116,12 +125,15 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             val paper = Painter.rgb(palette.paper)
             val tone = Painter.rgb(palette.tone)
             val blank = Painter.rgb(palette.inkPaper)
-            val color = FloatArray(sheet.colors.size)
-            val ink = FloatArray(sheet.colors.size)
+            val litSheet = if (mist) sheet.colors else StandingBrush.shadeSheetByLight(
+                sheet.colors, positions, p.item.x, p.item.y, p.item.z, painter.light, sea,
+            )
+            val color = FloatArray(litSheet.size)
+            val ink = FloatArray(litSheet.size)
             for (i in color.indices) {
                 val k = i % 4
-                if (k == 3) { color[i] = sheet.colors[i]; ink[i] = sheet.colors[i]; continue }
-                val base = if (mist) Painter.mix(paper[k], 1f, 0.6f) else sheet.colors[i] * tone[k]
+                if (k == 3) { color[i] = litSheet[i]; ink[i] = litSheet[i]; continue }
+                val base = if (mist) Painter.mix(paper[k], 1f, 0.6f) else litSheet[i] * tone[k]
                 color[i] = Painter.linear(Painter.mix(base, paper[k], fade))
                 ink[i] = Painter.linear(Painter.mix(if (mist) Painter.mix(blank[k], 1f, 0.35f) else Painter.INK[k], blank[k], fade))
             }

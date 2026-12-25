@@ -1,8 +1,10 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.Curve
-import dev.inkweaver.app.form.MeshBuffer
 import dev.inkweaver.app.paint.Blossoms.cushion
+import dev.inkweaver.app.paint.StandingBrush.curvedLeaf
+import dev.inkweaver.app.paint.StandingBrush.livingTube
+import dev.inkweaver.app.paint.StandingBrush.strokeCloud
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -15,27 +17,39 @@ import kotlin.math.sqrt
 /** Pine, plum, willow, bamboo, reed and lotus. Seeded generators keep silhouettes lively and within reach. */
 internal object Trees {
     private const val TURN = 2f * PI.toFloat()
-    private const val PINE_BARK = 0x4c352c
-    private const val WILLOW_BARK = 0x564536
-    private const val PLUM_BARK = 0x392a28
+
+    // Living bark pairs (crevice ink-umber -> warm weathered ridge + optional root moss).
+    private const val PINE_BARK_DARK = 0x3b2721
+    private const val PINE_BARK_WARM = 0x7c543e
+    private const val PINE_MOSS = 0x3a5d43
+
+    private const val PLUM_BARK_DARK = 0x322324
+    private const val PLUM_BARK_WARM = 0x6f5349
+    private const val PLUM_MOSS = 0x45634a
+
+    private const val WILLOW_BARK_DARK = 0x413227
+    private const val WILLOW_BARK_WARM = 0x826b51
+    private const val WILLOW_MOSS = 0x4b6a46
+
     private val BARK_INK = Painter.rgb(0x211718)
 
-    private val NEEDLE_DEEP = floatArrayOf(0.05f, 0.20f, 0.20f)
+    private val NEEDLE_DEEP = floatArrayOf(0.04f, 0.16f, 0.19f)
     private val NEEDLE_LOW = floatArrayOf(0.08f, 0.29f, 0.26f)
-    private val NEEDLE_MID = floatArrayOf(0.14f, 0.43f, 0.34f)
-    private val NEEDLE_HIGH = floatArrayOf(0.24f, 0.58f, 0.42f)
+    private val NEEDLE_MID = floatArrayOf(0.15f, 0.45f, 0.34f)
+    private val NEEDLE_HIGH = floatArrayOf(0.32f, 0.64f, 0.41f)
 
-    private val WILLOW_SHADE = floatArrayOf(0.15f, 0.34f, 0.21f)
-    private val WILLOW_LOW = floatArrayOf(0.25f, 0.50f, 0.24f)
-    private val WILLOW_HIGH = floatArrayOf(0.50f, 0.72f, 0.32f)
+    private val WILLOW_SHADE = floatArrayOf(0.12f, 0.30f, 0.21f)
+    private val WILLOW_LOW = floatArrayOf(0.24f, 0.50f, 0.25f)
+    private val WILLOW_HIGH = floatArrayOf(0.56f, 0.76f, 0.32f)
 
-    private val LEAF_LOW = floatArrayOf(0.10f, 0.33f, 0.20f)
-    private val LEAF_HIGH = floatArrayOf(0.30f, 0.56f, 0.31f)
+    private val LEAF_DEEP = floatArrayOf(0.07f, 0.25f, 0.18f)
+    private val LEAF_LOW = floatArrayOf(0.13f, 0.38f, 0.22f)
+    private val LEAF_HIGH = floatArrayOf(0.38f, 0.64f, 0.31f)
 
     private fun treeDice(seed: Long, variant: Int, salt: Long) =
         Dice(abs((seed * 6364136223846793005L + variant * 131L + salt) % 2_000_000_000L) + 19L)
 
-    /** A trunk that wanders between dramatic gnarled bends and returns smooth sample points along it. */
+    /** A trunk that wanders in a living S-bend and returns smooth sample points along it. */
     private class Trunk(val control: FloatArray, val radius: Float, val height: Float) {
         private val sampled = checkNotNull(Curve.sample(control, 36))
 
@@ -45,30 +59,7 @@ internal object Trees {
             return FloatArray(3) { Painter.mix(sampled[i * 3 + it], sampled[(i + 1) * 3 + it], k) }
         }
 
-        fun thickness(u: Float) = radius * (1f - 0.76f * u) + radius * 0.82f * exp(-u * 14f)
-    }
-
-    /** Fluted twisting bark tube, reusing the sculptural technique from [OldTree]. */
-    private fun MeshBuffer.gnarledTube(
-        control: FloatArray,
-        steps: Int,
-        sides: Int,
-        lobes: Float,
-        twist: Float,
-        radius: (Float) -> Float,
-    ): FloatArray {
-        val path = checkNotNull(Curve.sample(control, steps))
-        val first = vertexCount + 1
-        Curve.tube(this, path, sides, radius)
-        val p = positions.data
-        for (i in 0..steps) for (s in 0 until sides) {
-            val v = (first + i * sides + s) * 3
-            val a = TURN * s / sides + twist * i / steps
-            val swell = 1f + lobes * (0.58f * sin(a * 3f) + 0.42f * sin(a * 5f + i * 0.75f)) +
-                lobes * 0.75f * (Noise.value(p[v] * 4.5f, p[v + 1] * 3.2f, p[v + 2] * 4.5f) - 0.5f)
-            for (k in 0..2) p[v + k] = path[i * 3 + k] + (p[v + k] - path[i * 3 + k]) * swell
-        }
-        return path
+        fun thickness(u: Float) = radius * (1f - 0.78f * u) + radius * 0.85f * exp(-u * 13f)
     }
 
     private fun gnarledTrunk(d: Dice, height: Float, radius: Float, lean: Float, sCoil: Float, yaw: Float): Trunk {
@@ -77,9 +68,9 @@ internal object Trees {
         val cy = cos(yaw); val sy = sin(yaw)
         for (i in 0..6) {
             val u = i / 6f
-            // Dramatic S-coil crane-neck bend: starts anchored, sweeps out strongly, then recovers gracefully.
-            val sweep = lean * u.pow(0.85f) + sCoil * sin(u * 4.8f + phase * 0.35f) * sin(u * PI.toFloat()).coerceAtLeast(0f)
-            val cross = sCoil * 0.62f * cos(u * 3.9f + phase) * sin(u * PI.toFloat()).coerceAtLeast(0f)
+            // Living calligraphic S-bend: anchored root, sweeping crane-neck curve, graceful recovery.
+            val sweep = lean * u.pow(0.84f) + sCoil * sin(u * 4.9f + phase * 0.35f) * sin(u * PI.toFloat()).coerceAtLeast(0f)
+            val cross = sCoil * 0.65f * cos(u * 3.8f + phase) * sin(u * PI.toFloat()).coerceAtLeast(0f)
             val x = sweep * cy - cross * sy
             val z = sweep * sy + cross * cy
             val y = if (i == 0) -0.10f else height * u.pow(0.95f)
@@ -88,42 +79,45 @@ internal object Trees {
         return Trunk(control, radius, height)
     }
 
-    /** Renders a gnarled fluted trunk with grasping surface roots, crooked boughs, and ink bark strokes. */
-    private fun ItemBuilder.gnarledWood(
+    /**
+     * Renders a living gnarled trunk with painted bark variation, grasping surface roots,
+     * smoothly tapering branches, and subtle ink bark fissures.
+     * Thin twigs are placed without heavy contour shells so they never read as bloated black sticks.
+     */
+    private fun ItemBuilder.livingWood(
         t: Trunk,
-        branches: List<Pair<FloatArray, Float>>,
-        barkHex: Int,
+        majorBranches: List<Pair<FloatArray, Float>>,
+        twigs: List<Pair<FloatArray, Float>>,
+        darkHex: Int,
+        warmHex: Int,
+        mossHex: Int,
         d: Dice,
         lobes: Float = 0.22f,
-        twist: Float = 3.2f,
+        twist: Float = 3.0f,
         roots: Int = 5,
-        sharpBranches: Boolean = false,
     ) {
         val barkLines = FoliageBuilder()
-        solid(dark = 0.14f, line = pick(0.75f, 0.62f, 0.48f, 0f)) {
-            color(barkHex)
-            val steps = pick(18, 12, 7, 4)
-            val sides = pick(10, 7, 5, 4)
-            val path = gnarledTube(t.control, steps, sides, lobes, twist) { t.thickness(it) }
-            // Flared grasping surface roots gripping the ground.
+        solid(dark = 0.10f, line = pick(0.55f, 0.45f, 0.35f, 0f)) {
+            val steps = pick(15, 10, 6, 4)
+            val sides = pick(8, 6, 5, 4)
+            val path = livingTube(t.control, steps, sides, lobes, twist, darkHex, warmHex, mossHex) { t.thickness(it) }
             if (level < 3) {
                 val rootCount = pick(roots, (roots * 2 / 3).coerceAtLeast(3), 2, 0)
                 for (r in 0 until rootCount) {
                     val a = r * TURN / rootCount + d.range(-0.35f, 0.35f)
-                    val len = t.radius * d.range(2.6f, 4.1f)
+                    val len = t.radius * d.range(2.6f, 4.0f)
                     val bend = d.range(-0.35f, 0.35f)
                     val rc = floatArrayOf(
-                        cos(a) * t.radius * 0.35f, t.radius * 1.4f, sin(a) * t.radius * 0.35f,
-                        cos(a + bend * 0.4f) * len * 0.45f, t.radius * 0.55f, sin(a + bend * 0.4f) * len * 0.45f,
+                        cos(a) * t.radius * 0.32f, t.radius * 1.35f, sin(a) * t.radius * 0.32f,
+                        cos(a + bend * 0.4f) * len * 0.45f, t.radius * 0.52f, sin(a + bend * 0.4f) * len * 0.45f,
                         cos(a + bend) * len * 0.80f, 0.08f, sin(a + bend) * len * 0.80f,
                         cos(a + bend * 0.7f) * len, -0.05f, sin(a + bend * 0.7f) * len,
                     )
-                    gnarledTube(rc, pick(5, 4, 3), pick(5, 4, 3), 0.14f, 0.8f) { t.radius * 0.48f * (1f - 0.72f * it) }
+                    livingTube(rc, pick(4, 3, 2), pick(5, 4, 3), 0.14f, 0.8f, darkHex, warmHex, mossHex) { t.radius * 0.46f * (1f - 0.76f * it) }
                 }
             }
-            // Subtle grouped calligraphic bark fissures along the gnarled trunk.
             if (level < 2) {
-                val strokeCount = pick(18, 9, 0, 0)
+                val strokeCount = pick(16, 8, 0, 0)
                 for (k in 0 until strokeCount) {
                     val i0 = (d.range(0.06f, 0.74f) * steps).toInt().coerceIn(0, steps - 2)
                     val lenSteps = pick(3, 2, 1)
@@ -137,7 +131,7 @@ internal object Trees {
                         val px = path[idx * 3] + cos(ang) * r
                         val py = path[idx * 3 + 1]
                         val pz = path[idx * 3 + 2] + sin(ang) * r
-                        val w = t.radius * 0.075f * (0.25f + sin(s.toFloat() / lenSteps * PI.toFloat()).coerceAtLeast(0f))
+                        val w = t.radius * 0.072f * (0.25f + sin(s.toFloat() / lenSteps * PI.toFloat()).coerceAtLeast(0f))
                         val tx = -sin(ang) * w; val tz = cos(ang) * w
                         val l = barkLines.vertex(px - tx, py, pz - tz, BARK_INK, 0.88f)
                         val rV = barkLines.vertex(px + tx, py, pz + tz, BARK_INK, 0.88f)
@@ -147,24 +141,23 @@ internal object Trees {
                 }
             }
         }
-        val kept = if (level == 3) branches.take(4) else branches
-        solid(dark = 0.14f, line = if (level < 2) 0.62f else 0f) {
-            color(barkHex, 0.90f)
-            for ((path, r) in kept) {
-                if (sharpBranches && path.size >= 9) {
-                    // Preserve crisp elbow angles along multi-segment angular limbs (e.g. winter plum).
-                    val pts = path.size / 3
-                    for (seg in 0 until pts - 1) {
-                        val u0 = seg.toFloat() / (pts - 1); val u1 = (seg + 1f) / (pts - 1)
-                        val r0 = r * (1f - 0.68f * u0); val r1 = r * (1f - 0.68f * u1)
-                        val segCtrl = floatArrayOf(
-                            path[seg * 3], path[seg * 3 + 1], path[seg * 3 + 2],
-                            path[(seg + 1) * 3], path[(seg + 1) * 3 + 1], path[(seg + 1) * 3 + 2],
-                        )
-                        tube(segCtrl, pick(1, 1, 1, 1), pick(5, 4, 3, 3)) { Painter.mix(r0, r1, it) }
+        val keptMajor = if (level == 3) majorBranches.take(4) else majorBranches
+        if (keptMajor.isNotEmpty()) {
+            solid(dark = 0.08f, line = if (level < 2) 0.42f else 0f) {
+                for ((path, r) in keptMajor) {
+                    livingTube(path, pick(6, 4, 3, 2), pick(5, 4, 4, 3), 0.14f, 1.3f, darkHex, warmHex) {
+                        r * (1f - 0.76f * it).pow(1.08f)
                     }
-                } else {
-                    gnarledTube(path, pick(7, 5, 3, 2), pick(6, 5, 4, 3), 0.15f, 1.4f) { r * (1f - 0.66f * it) }
+                }
+            }
+        }
+        if (twigs.isNotEmpty() && level < 3) {
+            // Fine outer shoots have no dark contour shell so they taper gracefully into the blossoms/needles.
+            solid(dark = 0.06f, line = 0f) {
+                for ((path, r) in twigs) {
+                    livingTube(path, pick(4, 3, 2, 1), pick(4, 3, 3, 3), 0.08f, 0.6f, darkHex, warmHex) {
+                        r * (1f - 0.82f * it)
+                    }
                 }
             }
         }
@@ -172,64 +165,67 @@ internal object Trees {
     }
 
     /**
-     * Adds one sculpted Song-painting pine needle cloud pad (*songzhen yun*): a flat-bottomed,
-     * dome-topped cluster of overlapping tilted [PaintTexture.NEEDLES] fans with dark shaded underside
-     * and sunlit mineral malachite crown.
+     * Sculpted Song-painting pine needle cloud (*songzhen yun*) built as billowing groups of curved
+     * brush-stroke fans (never flat horizontal plates): deep shaded under-strokes below, stepped
+     * arched needle clusters around the body, and sunlit mineral malachite strokes crowning the top.
      */
-    private fun ItemBuilder.pineCloudPad(
+    private fun ItemBuilder.pineStrokeCloud(
         d: Dice, cx: Float, cy: Float, cz: Float, wide: Float, thick: Float,
     ) {
         val baseYaw = d.range(0f, TURN)
-        // 1. Wide flat-bottomed shaded under-skirt (tilted outward so the cloud pad has solid volume from all views).
-        val skirtCount = pick(5, 4, 2, 1)
-        for (i in 0 until skirtCount) {
-            val a = baseYaw + i * TURN / skirtCount + d.range(-0.22f, 0.22f)
+        // 1. Deep shaded under-strokes cupping the underside for rich depth in the shade.
+        val underCount = pick(4, 3, 2, 1)
+        for (i in 0 until underCount) {
+            val a = baseYaw + i * TURN / underCount + d.range(-0.26f, 0.26f)
             val ca = cos(a); val sa = sin(a)
-            val reach = wide * d.range(0.30f, 0.42f)
-            val w = wide * d.range(0.76f, 0.96f)
-            val sx = -sa; val sz = ca
-            val px = cx + ca * reach * 0.45f
-            val pz = cz + sa * reach * 0.45f
+            val rad = wide * d.range(0.24f, 0.38f)
+            val w = wide * d.range(0.64f, 0.84f)
+            val droop = thick * d.range(0.14f, 0.28f)
             sheet(
                 PaintTexture.NEEDLES,
                 floatArrayOf(
-                    px - ca * reach * 0.35f, cy - thick * 0.16f, pz - sa * reach * 0.35f,
-                    px + ca * reach * 0.55f, cy + thick * 0.42f, pz + sa * reach * 0.55f,
+                    cx + ca * rad * 0.15f, cy - droop, cz + sa * rad * 0.15f,
+                    cx + ca * rad * 0.78f, cy + thick * 0.14f, cz + sa * rad * 0.78f,
+                    cx + ca * rad * 1.12f, cy + thick * 0.34f, cz + sa * rad * 1.12f,
                 ),
-                sx, sz, w, NEEDLE_DEEP, NEEDLE_MID,
+                -sa, ca, w, NEEDLE_DEEP, NEEDLE_LOW,
             )
         }
-        // 2. Sculpted mid-to-upper sunlit dome crown (tiered overlapping needle fans).
-        val domeCount = pick(4, 3, 2, 1)
-        for (i in 0 until domeCount) {
-            val a = baseYaw + 0.55f + i * PI.toFloat() / domeCount + d.range(-0.20f, 0.20f)
+        // 2. Stepped asymmetric mid-and-upper billowing brush-stroke fans arching upward at varied tilts.
+        val crestCount = pick(5, 4, 2, 1)
+        for (i in 0 until crestCount) {
+            val a = baseYaw + 0.52f + i * TURN / crestCount + d.range(-0.28f, 0.28f)
             val ca = cos(a); val sa = sin(a)
-            val ox = cx + d.range(-wide * 0.14f, wide * 0.14f)
-            val oz = cz + d.range(-wide * 0.14f, wide * 0.14f)
-            val w = wide * d.range(0.68f, 0.88f)
-            val h = thick * d.range(0.72f, 0.98f)
+            val tier = if (i == 0) 0.16f else d.range(0.26f, 0.52f)
+            val ox = cx + ca * wide * tier * 0.55f + d.range(-wide * 0.10f, wide * 0.10f)
+            val oz = cz + sa * wide * tier * 0.55f + d.range(-wide * 0.10f, wide * 0.10f)
+            val yBase = cy + thick * (if (i == 0) 0.18f else d.range(0.02f, 0.24f))
+            val h = thick * (if (i == 0) d.range(0.95f, 1.18f) else d.range(0.68f, 0.98f))
+            val w = wide * d.range(0.58f, 0.82f)
+            val lean = wide * d.range(0.12f, 0.26f)
             sheet(
                 PaintTexture.NEEDLES,
                 floatArrayOf(
-                    ox, cy + thick * 0.04f, oz,
-                    ox + ca * wide * 0.10f, cy + h, oz + sa * wide * 0.10f,
+                    ox, yBase, oz,
+                    ox + ca * lean * 0.55f, yBase + h * 0.58f, oz + sa * lean * 0.55f,
+                    ox + ca * lean, yBase + h, oz + sa * lean,
                 ),
                 -sa, ca, w, NEEDLE_LOW, NEEDLE_HIGH,
             )
         }
     }
 
-    /** Huangshan / shan shui pine: gnarled twisting trunk, crooked welcoming boughs, cloud-like needle masses. */
+    /** Huangshan / shan shui pine: living bent trunk, tapering welcoming boughs, billowing brush-stroke needle clouds. */
     fun pine(b: ItemBuilder, variant: Int, seed: Long = 701L + variant * 37L) = with(b) {
         val d = treeDice(seed, variant, 701L)
         val yaw = d.range(-0.45f, 0.45f) + variant * 0.55f
-        val lean = floatArrayOf(0.85f, 1.35f, 0.50f)[variant % 3] * d.range(0.88f, 1.14f)
-        val coil = floatArrayOf(0.46f, 0.62f, 0.38f)[variant % 3] * d.range(0.88f, 1.14f)
+        val lean = floatArrayOf(0.88f, 1.38f, 0.54f)[variant % 3] * d.range(0.88f, 1.14f)
+        val coil = floatArrayOf(0.48f, 0.64f, 0.40f)[variant % 3] * d.range(0.88f, 1.14f)
         val height = d.range(4.65f, 5.45f)
         val t = gnarledTrunk(d, height, d.range(0.18f, 0.22f), lean, coil, yaw)
-        val branches = ArrayList<Pair<FloatArray, Float>>()
+        val major = ArrayList<Pair<FloatArray, Float>>()
+        val forks = ArrayList<Pair<FloatArray, Float>>()
 
-        // Dominant welcoming low bough sweeping asymmetrically out like Huangshan's Yingke Pine.
         val heroDir = yaw + (if (variant % 2 == 0) 0.25f else -0.35f) + d.range(-0.25f, 0.25f)
         val tierCount = 7
         for (i in 0 until tierCount) {
@@ -239,113 +235,122 @@ internal object Trees {
             val a = if (isHero) heroDir + i * 0.35f else heroDir + i * 2.25f + d.range(-0.35f, 0.35f)
             val long = (if (isHero) d.range(2.05f, 2.55f) else (2.05f - 1.15f * u) * d.range(0.82f, 1.16f) + 0.50f)
             val dip = d.range(0.18f, 0.36f)
-            val lift = d.range(0.06f, 0.26f)
+            val lift = d.range(0.10f, 0.30f)
             val ca = cos(a); val sa = sin(a)
             val mid1 = floatArrayOf(o[0] + ca * long * 0.38f, o[1] - dip, o[2] + sa * long * 0.38f)
-            val mid2 = floatArrayOf(o[0] + ca * long * 0.72f - sa * 0.14f, o[1] - dip * 0.25f + lift * 0.4f, o[2] + sa * long * 0.72f + ca * 0.14f)
+            val mid2 = floatArrayOf(o[0] + ca * long * 0.72f - sa * 0.14f, o[1] - dip * 0.22f + lift * 0.42f, o[2] + sa * long * 0.72f + ca * 0.14f)
             val tip = floatArrayOf(o[0] + ca * long, o[1] + lift, o[2] + sa * long)
-            val rBough = (0.072f - 0.028f * u) * (if (isHero) 1.25f else 1f)
-            branches.add(floatArrayOf(o[0], o[1], o[2], mid1[0], mid1[1], mid1[2], mid2[0], mid2[1], mid2[2], tip[0], tip[1], tip[2]) to rBough)
+            val rBough = (0.072f - 0.028f * u) * (if (isHero) 1.22f else 1f)
+            major.add(floatArrayOf(o[0], o[1], o[2], mid1[0], mid1[1], mid1[2], mid2[0], mid2[1], mid2[2], tip[0], tip[1], tip[2]) to rBough)
 
-            // Secondary angled fork near the outer half of major boughs.
             if (level < 2 && i < 5) {
                 val sideSign = if (i % 2 == 0) 1f else -1f
                 val fa = a + sideSign * d.range(0.55f, 0.90f)
                 val fLen = long * d.range(0.36f, 0.52f)
-                val fTip = floatArrayOf(mid2[0] + cos(fa) * fLen, mid2[1] + d.range(0.05f, 0.22f), mid2[2] + sin(fa) * fLen)
-                branches.add(floatArrayOf(mid2[0], mid2[1], mid2[2], (mid2[0] + fTip[0]) * 0.5f, mid2[1] - 0.06f, (mid2[2] + fTip[2]) * 0.5f, fTip[0], fTip[1], fTip[2]) to rBough * 0.58f)
-                pineCloudPad(d, fTip[0], fTip[1] + 0.08f, fTip[2], d.range(1.05f, 1.38f) * (1f - 0.16f * u), d.range(0.48f, 0.64f))
+                val fTip = floatArrayOf(mid2[0] + cos(fa) * fLen, mid2[1] + d.range(0.08f, 0.24f), mid2[2] + sin(fa) * fLen)
+                forks.add(floatArrayOf(mid2[0], mid2[1], mid2[2], (mid2[0] + fTip[0]) * 0.5f, mid2[1] - 0.05f, (mid2[2] + fTip[2]) * 0.5f, fTip[0], fTip[1], fTip[2]) to rBough * 0.52f)
+                pineStrokeCloud(d, fTip[0], fTip[1] + 0.08f, fTip[2], d.range(0.95f, 1.26f) * (1f - 0.14f * u), d.range(0.58f, 0.78f))
             }
 
-            // Layered horizontal pine-cloud pads carried on the middle and tip of each bough.
-            val padScale = (1.56f - 0.28f * u) * (if (isHero) 1.18f else 1f)
-            pineCloudPad(d, mid2[0], mid2[1] + 0.10f, mid2[2], padScale * d.range(0.98f, 1.22f), padScale * 0.46f)
-            pineCloudPad(d, tip[0], tip[1] + 0.08f, tip[2], padScale * d.range(1.06f, 1.32f), padScale * 0.48f)
+            val padScale = (1.44f - 0.26f * u) * (if (isHero) 1.16f else 1f)
+            pineStrokeCloud(d, mid2[0], mid2[1] + 0.12f, mid2[2], padScale * d.range(0.92f, 1.15f), padScale * 0.62f)
+            pineStrokeCloud(d, tip[0], tip[1] + 0.10f, tip[2], padScale * d.range(0.98f, 1.24f), padScale * 0.64f)
         }
-        // Broad sculptural crown cloud-pad capping the trunk summit.
         val crown = t.at(0.98f)
-        pineCloudPad(d, crown[0], crown[1] + 0.14f, crown[2], d.range(1.85f, 2.25f), d.range(0.76f, 0.94f))
-        gnarledWood(t, branches, PINE_BARK, d, lobes = 0.24f, twist = 3.6f, roots = 5)
+        pineStrokeCloud(d, crown[0], crown[1] + 0.16f, crown[2], d.range(1.75f, 2.15f), d.range(0.96f, 1.22f))
+        livingWood(t, major, forks, PINE_BARK_DARK, PINE_BARK_WARM, PINE_MOSS, d, lobes = 0.24f, twist = 3.5f, roots = 5)
     }
 
-    /** Winter ink plum (*Laomei*): dark gnarled trunk, sharply angular elbowed boughs, iron-wire shoots, blossom sprays. */
+    /**
+     * Winter ink plum (*Laomei*): living curved trunk, smoothly tapering crooked boughs and delicate whip shoots
+     * carrying lush asymmetric clouds of curved 5-petal blossoms and crimson buds.
+     */
     fun plum(b: ItemBuilder, variant: Int, seed: Long = 911L + variant * 53L) = with(b) {
         val d = treeDice(seed, variant, 911L)
         val yaw = d.range(-0.4f, 0.4f) + variant * 0.7f
-        val lean = floatArrayOf(0.88f, 0.52f, 1.12f)[variant % 3] * d.range(0.88f, 1.14f)
+        val lean = floatArrayOf(0.92f, 0.56f, 1.15f)[variant % 3] * d.range(0.88f, 1.14f)
         val height = d.range(3.05f, 3.55f)
-        val t = gnarledTrunk(d, height, d.range(0.16f, 0.20f), lean, 0.44f, yaw)
-        val branches = ArrayList<Pair<FloatArray, Float>>()
-        val sprays = ArrayList<Pair<FloatArray, Float>>() // point -> cluster size scale
+        val t = gnarledTrunk(d, height, d.range(0.16f, 0.20f), lean, 0.52f, yaw)
+        val major = ArrayList<Pair<FloatArray, Float>>()
+        val twigs = ArrayList<Pair<FloatArray, Float>>()
+        val sprays = ArrayList<Pair<FloatArray, Float>>()
 
         val boughCount = 5
         for (i in 0 until boughCount) {
             val u = 0.36f + 0.62f * i / (boughCount - 1)
             val o = t.at(u)
-            val a1 = yaw + i * 2.15f + d.range(-0.35f, 0.35f)
-            val l1 = d.range(0.62f, 0.96f) * (1.12f - 0.35f * u)
-            val r1 = d.range(0.10f, 0.38f)
-            // Elbow 1: thrust sharply outward.
+            val a1 = yaw + i * 2.15f + d.range(-0.32f, 0.32f)
+            val l1 = d.range(0.62f, 0.94f) * (1.12f - 0.34f * u)
+            val r1 = d.range(0.12f, 0.36f)
             val p1 = floatArrayOf(o[0] + cos(a1) * l1, o[1] + r1, o[2] + sin(a1) * l1)
-            // Elbow 2: sudden sharp 50–75 deg angular turn (*qu zhi*), then rise briskly!
-            val kink = (if (i % 2 == 0) 1f else -1f) * d.range(0.75f, 1.25f)
+
+            val kink = (if (i % 2 == 0) 1f else -1f) * d.range(0.68f, 1.10f)
             val a2 = a1 + kink
-            val l2 = d.range(0.56f, 0.92f) * (1.10f - 0.32f * u)
-            val r2 = d.range(0.38f, 0.78f)
+            val l2 = d.range(0.56f, 0.88f) * (1.08f - 0.30f * u)
+            val r2 = d.range(0.36f, 0.74f)
             val p2 = floatArrayOf(p1[0] + cos(a2) * l2, p1[1] + r2, p1[2] + sin(a2) * l2)
-            // Elbow 3: crisp terminal iron-wire whip shoot cutting diagonally upward or across.
-            val a3 = a2 - kink * d.range(0.45f, 0.85f)
-            val l3 = d.range(0.45f, 0.82f)
-            val r3 = d.range(0.32f, 0.68f)
+
+            val a3 = a2 - kink * d.range(0.42f, 0.78f)
+            val l3 = d.range(0.44f, 0.78f)
+            val r3 = d.range(0.28f, 0.62f)
             val p3 = floatArrayOf(p2[0] + cos(a3) * l3, p2[1] + r3, p2[2] + sin(a3) * l3)
 
-            branches.add(floatArrayOf(o[0], o[1], o[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2]) to (0.062f - 0.020f * u))
-            sprays.add(p2 to d.range(0.95f, 1.20f))
-            sprays.add(p3 to d.range(0.75f, 1.00f))
+            // Continuous living curve along the bough (tapering cleanly from shoulder to tip).
+            major.add(floatArrayOf(o[0], o[1], o[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2]) to (0.058f - 0.018f * u))
+            sprays.add(p2 to d.range(1.05f, 1.32f))
+            sprays.add(p3 to d.range(0.88f, 1.15f))
 
-            // Secondary straight diagonal "iron-wire" flowering twigs (*tiexian zhi*) springing off the elbows.
+            // Slender arching flowering whip shoots springing off the elbows (no black contour shell).
             val shootCount = if (level < 2) 2 else 1
             for (s in 0 until shootCount) {
                 val base = if (s == 0) p1 else p2
-                val sa = (if (s == 0) a1 else a2) + (if (s == 0) -kink else kink) * d.range(0.65f, 1.05f)
-                val sl = d.range(0.65f, 1.15f)
-                val sr = d.range(0.48f, 0.92f)
-                val tip = floatArrayOf(base[0] + cos(sa) * sl, base[1] + sr, base[2] + sin(sa) * sl)
-                branches.add(floatArrayOf(base[0], base[1], base[2], tip[0], tip[1], tip[2]) to 0.022f)
-                if (s == 0) sprays.add(floatArrayOf(Painter.mix(base[0], tip[0], 0.56f), Painter.mix(base[1], tip[1], 0.56f), Painter.mix(base[2], tip[2], 0.56f)) to d.range(0.78f, 1.02f))
-                sprays.add(tip to d.range(0.72f, 0.96f))
+                val sa = (if (s == 0) a1 else a2) + (if (s == 0) -kink else kink) * d.range(0.58f, 0.96f)
+                val sl = d.range(0.62f, 1.05f)
+                val sr = d.range(0.42f, 0.84f)
+                val mid = floatArrayOf(base[0] + cos(sa) * sl * 0.52f, base[1] + sr * 0.62f + 0.08f, base[2] + sin(sa) * sl * 0.52f)
+                val tip = floatArrayOf(base[0] + cos(sa + 0.14f) * sl, base[1] + sr, base[2] + sin(sa + 0.14f) * sl)
+                twigs.add(floatArrayOf(base[0], base[1], base[2], mid[0], mid[1], mid[2], tip[0], tip[1], tip[2]) to 0.022f)
+                if (s == 0) sprays.add(mid to d.range(0.86f, 1.12f))
+                sprays.add(tip to d.range(0.82f, 1.08f))
             }
         }
-        gnarledWood(t, branches, PLUM_BARK, d, lobes = 0.20f, twist = 2.6f, roots = 4, sharpBranches = true)
+        // Crown blossom cloud near the trunk apex.
+        val apex = t.at(0.95f)
+        sprays.add(floatArrayOf(apex[0], apex[1] + 0.22f, apex[2]) to 1.25f)
 
-        // Asymmetric sprays of 5-petal plum blossoms along the angular shoots, staying well under 5k tris.
+        livingWood(t, major, twigs, PLUM_BARK_DARK, PLUM_BARK_WARM, PLUM_MOSS, d, lobes = 0.22f, twist = 2.8f, roots = 4)
+
+        // Lush ink-wash blossom clouds (three sizes + dark throat + crimson buds), well under the baseline triangle budget.
         val bloom = FoliageBuilder()
-        for ((pt, sc) in sprays) {
+        for ((idx, pair) in sprays.withIndex()) {
+            val (pt, sc) = pair
+            if (level == 3 && idx % 2 == 1) continue
             with(bloom) {
                 cushion(
-                    d, pt[0], pt[1] + 0.03f, pt[2],
-                    d.range(0.24f, 0.36f) * sc,
-                    pick(4, 3, 2, 0),
-                    pick(1, 1, 1, 2),
-                    pick(0.078f, 0.092f, 0.115f) * (0.88f + 0.22f * sc),
+                    d, pt[0], pt[1] + 0.04f, pt[2],
+                    d.range(0.36f, 0.52f) * sc,
+                    flowers = pick(8, 6, 3, 0),
+                    dabs = pick(3, 3, 2, 2),
+                    size = pick(0.120f, 0.138f, 0.168f) * (0.88f + 0.18f * sc),
+                    full = if (level == 0) 0.42f else 0f,
+                    buds = pick(3, 2, 1, 0),
                 )
             }
         }
         foliage(bloom)
     }
 
-    /** Lakeside weeping willow (*Chui Liu*): leaning gnarled trunk, arching boughs, lush layered hanging curtain. */
+    /** Lakeside weeping willow (*Chui Liu*): leaning living trunk, arching tapering boughs, lush sunlit/shaded curtain. */
     fun willow(b: ItemBuilder, variant: Int, seed: Long = 407L + variant * 71L) = with(b) {
         val d = treeDice(seed, variant, 407L)
         val yaw = d.range(-0.45f, 0.45f) + variant * 0.65f
-        val lean = floatArrayOf(0.62f, 0.92f, 0.36f)[variant % 3] * d.range(0.88f, 1.14f)
+        val lean = floatArrayOf(0.72f, 1.02f, 0.44f)[variant % 3] * d.range(0.88f, 1.14f)
         val height = d.range(3.75f, 4.30f)
-        val t = gnarledTrunk(d, height * 0.72f, d.range(0.20f, 0.24f), lean, 0.32f, yaw)
-        val branches = ArrayList<Pair<FloatArray, Float>>()
-        // Coherent gentle lakeside breeze swaying the entire willow curtain.
+        val t = gnarledTrunk(d, height * 0.72f, d.range(0.20f, 0.24f), lean, 0.38f, yaw)
+        val major = ArrayList<Pair<FloatArray, Float>>()
         val windDir = yaw + d.range(0.5f, 1.3f)
-        val windX = cos(windDir) * 0.34f
-        val windZ = sin(windDir) * 0.34f
+        val windX = cos(windDir) * 0.38f
+        val windZ = sin(windDir) * 0.38f
 
         val crownBase = t.at(0.76f)
         val boughCount = 9
@@ -359,9 +364,8 @@ internal object Trees {
             val tipDrop = d.range(0.18f, 0.44f)
             val apex = floatArrayOf(o[0] + ca * long * 0.52f, o[1] + archUp, o[2] + sa * long * 0.52f)
             val end = floatArrayOf(o[0] + ca * long, o[1] + archUp - tipDrop, o[2] + sa * long)
-            branches.add(floatArrayOf(o[0], o[1], o[2], apex[0], apex[1], apex[2], end[0], end[1], end[2]) to 0.044f)
+            major.add(floatArrayOf(o[0], o[1], o[2], apex[0], apex[1], apex[2], end[0], end[1], end[2]) to 0.044f)
 
-            // Layered cascading willow curtain: inner shaded jade veil + outer sweeping celadon curtain!
             val tiers = pick(5, 4, 2, 2)
             for (l in 0 until tiers) {
                 val f = 0.24f + 0.76f * l / max(1, tiers - 1)
@@ -372,8 +376,7 @@ internal object Trees {
                 val topY = o[1] + archH + 0.34f
                 val hem = if (inner) d.range(0.75f, 1.35f) else d.range(0.24f, 0.85f)
                 val drop = (topY - hem).coerceIn(1.35f, 3.25f)
-                val outBow = if (inner) 0.14f else 0.30f
-                // Alternate facing angles so the curtain looks full and lush from both 0 deg and 45 deg.
+                val outBow = if (inner) 0.14f else 0.32f
                 val face = a + (if (l % 2 == 0) PI.toFloat() * 0.46f else -PI.toFloat() * 0.12f) + d.range(-0.35f, 0.35f)
                 val lowCol = if (inner) WILLOW_SHADE else WILLOW_LOW
                 val highCol = if (inner) WILLOW_LOW else WILLOW_HIGH
@@ -390,7 +393,6 @@ internal object Trees {
                 )
             }
         }
-        // Central dome curtain veiling the upper forks so the crown silhouette has zero bald gap at the top.
         for (c in 0 until pick(4, 3, 2, 1)) {
             val a = yaw + c * PI.toFloat() / pick(4, 3, 2, 1) + 0.3f
             val topY = crownBase[1] + d.range(1.15f, 1.55f)
@@ -405,7 +407,7 @@ internal object Trees {
                 cos(a), sin(a), d.range(1.45f, 1.95f), WILLOW_SHADE, WILLOW_HIGH,
             )
         }
-        gnarledWood(t, branches, WILLOW_BARK, d, lobes = 0.20f, twist = 2.4f, roots = 5)
+        livingWood(t, major, emptyList(), WILLOW_BARK_DARK, WILLOW_BARK_WARM, WILLOW_MOSS, d, lobes = 0.20f, twist = 2.4f, roots = 5)
     }
 
     fun bamboo(b: ItemBuilder, variant: Int) = with(b) {
@@ -413,23 +415,27 @@ internal object Trees {
         val sides = pick(6, 5, 4, 3)
         class Culm(val x: Float, val z: Float, val h: Float, val lx: Float, val lz: Float, val r: Float, val tone: Float)
         val culms = List(7) { i ->
-            val a = i * 2.4f + d.range(-0.4f, 0.4f)
-            val r = 0.95f * sqrt((i + 0.5f) / 7)
-            Culm(cos(a) * r, sin(a) * r, d.range(3.9f, 6.6f), d.range(-0.35f, 0.35f), d.range(-0.35f, 0.35f), d.range(0.045f, 0.065f), d.range(0.85f, 1.15f))
+            val a = i * 2.399f + d.range(-0.35f, 0.35f)
+            val r = 0.88f * sqrt((i + 0.5f) / 7f)
+            // Graceful outward lean with breeze bias so culms never read as rigid parallel pipes.
+            val arch = d.range(0.42f, 0.88f)
+            Culm(cos(a) * r, sin(a) * r, d.range(3.9f, 6.6f), cos(a) * arch + 0.25f, sin(a) * arch, d.range(0.044f, 0.064f), d.range(0.86f, 1.14f))
         }
-        solid(line = if (level < 2) 0.7f else 0f) {
+        solid(line = if (level < 2) 0.55f else 0f) {
             for (c in culms) {
                 val joints = pick(6, 5, 4, 1)
                 for (s in 0 until joints) {
-                    // Each length starts a little darker and leaves a thin gap, so the joints read as rings.
                     val u0 = s.toFloat() / joints; val u1 = (s + 0.965f) / joints
                     val low = vertexCount
                     for ((n, u) in floatArrayOf(u0, u1).withIndex()) {
-                        color(0x5f8f4a, c.tone * if (n == 0) 0.72f else 1.08f)
+                        // Subtle emerald-to-warm-olive climb along the culm with crisp dark node rings.
+                        val baseHex = if (u < 0.45f) 0x3f6e44 else 0x6a9a4e
+                        color(baseHex, c.tone * if (n == 0) 0.68f else 1.10f)
                         for (k in 0 until sides) {
-                            val a = 2 * PI.toFloat() * k / sides
-                            val r = c.r * (1 - 0.35f * u)
-                            vertex(c.x + c.lx * u * u + cos(a) * r, c.h * u - if (s == 0 && n == 0) 0.1f else 0f, c.z + c.lz * u * u - sin(a) * r)
+                            val a = TURN * k / sides
+                            val rad = c.r * (1f - 0.42f * u)
+                            val bend = u * u * (0.72f + 0.28f * u)
+                            vertex(c.x + c.lx * bend + cos(a) * rad, c.h * u - if (s == 0 && n == 0) 0.1f else 0f, c.z + c.lz * bend - sin(a) * rad)
                         }
                     }
                     for (k in 0 until sides) {
@@ -440,19 +446,21 @@ internal object Trees {
             }
         }
         for (c in culms) for (l in 0 until 5) {
-            val u = 0.5f + 0.12f * l
-            val a = d.range(0f, 6.28f)
-            val size = d.range(0.75f, 1.1f)
-            val tilt = d.range(0.2f, 0.5f)
+            val u = 0.48f + 0.125f * l
+            val a = d.range(0f, TURN)
+            val size = d.range(0.78f, 1.14f)
+            val tilt = d.range(0.24f, 0.54f)
             if (level == 3 && l % 2 == 1) continue
+            val bend = u * u * (0.72f + 0.28f * u)
+            val x = c.x + c.lx * bend; val y = c.h * u; val z = c.z + c.lz * bend
+            val lowCol = if (l < 2) LEAF_DEEP else LEAF_LOW
             for (cross in 0 until pick(2, 2, 1, 1)) {
-                val f = a + cross * 1.4f
-                val x = c.x + c.lx * u * u; val y = c.h * u; val z = c.z + c.lz * u * u
-                // The leaf fans point down and outward.
-                val ox = -sin(f) * tilt * size * 0.6f; val oz = cos(f) * tilt * size * 0.6f
+                val f = a + cross * 1.45f
+                val ox = -sin(f) * tilt * size * 0.62f; val oz = cos(f) * tilt * size * 0.62f
                 sheet(
-                    PaintTexture.NEEDLES, floatArrayOf(x - ox * 0.2f, y + size * 0.1f, z - oz * 0.2f, x + ox, y - size * 0.5f, z + oz),
-                    cos(f), sin(f), size, LEAF_LOW, LEAF_HIGH,
+                    PaintTexture.NEEDLES,
+                    floatArrayOf(x - ox * 0.2f, y + size * 0.12f, z - oz * 0.2f, x + ox, y - size * 0.52f, z + oz),
+                    cos(f), sin(f), size, lowCol, LEAF_HIGH,
                 )
             }
         }
@@ -495,7 +503,6 @@ internal object Trees {
                 val middle = vertex(cx, y - 0.012f, cz)
                 val rings = if (level < 2) floatArrayOf(0.62f, 1f) else floatArrayOf(1f)
                 for ((n, ring) in rings.withIndex()) for (s in 0..sides) {
-                    // A dark rim draws the edge, and veins alternate toward the middle.
                     color(if (n == rings.size - 1) 0x2c5f48 else if (s % 2 == 0) 0x5f9a63 else 0x4f8a5c)
                     val f = notch + 0.22f + (2 * PI.toFloat() - 0.44f) * s / sides
                     vertex(cx + cos(f) * r * ring, y + if (n == rings.size - 1) 0.02f else 0f, cz - sin(f) * r * ring)
