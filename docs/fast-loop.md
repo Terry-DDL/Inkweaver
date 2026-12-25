@@ -4,7 +4,7 @@ Take the first way that can answer the question.
 
 | Question | Way | Time |
 |---|---|---|
-| Does a body still stand, walk, keep its form and show? | `tools/fast.sh walk\|life\|form\|look [seed]`, first of all | 10 to 15 s |
+| Does a body still stand, walk, keep its form and show? | `tools/fast.sh walk\|life\|form\|look [seed]`, first of all | 10 to 30 s |
 | Does my change compile and keep its tests? | tests of the change only: `testDebugUnitTest --tests '*XTest'` | seconds to 1 min |
 | What does the being look like? Colours, shape, pose, motion | `pico/look.sh` | 3 s |
 | Before beside after | `look.sh keep old`, change, build, `look.sh ... --before old` | 6 s |
