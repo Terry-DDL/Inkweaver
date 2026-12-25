@@ -50,8 +50,15 @@ internal object WorldKit {
             WorldKind.BAMBOO -> Trees.bamboo(b, variant)
             WorldKind.REED -> Trees.reed(b, variant)
             WorldKind.LOTUS -> Trees.lotus(b, variant)
-            WorldKind.ROCK -> if (habitat == WorldHabitat.SEA) Reef.piercedRock(b, variant, seed) else Terrain.rock(b, variant)
-            WorldKind.MOUNTAIN -> Terrain.mountain(b, variant, seed)
+            WorldKind.ROCK -> when (habitat) {
+                WorldHabitat.SEA -> Reef.piercedRock(b, variant, seed)
+                WorldHabitat.DESERT -> DesertRock.rock(b, variant, seed)
+                WorldHabitat.LAND -> Terrain.rock(b, variant)
+            }
+            WorldKind.MOUNTAIN -> when (habitat) {
+                WorldHabitat.DESERT -> DesertRock.mountain(b, variant, seed)
+                else -> Terrain.mountain(b, variant, seed)
+            }
             WorldKind.CLOUD -> Terrain.cloud(b, variant)
             WorldKind.PAVILION -> Buildings.pavilion(b)
             WorldKind.HOUSE -> Buildings.house(b)
@@ -104,7 +111,7 @@ internal object WorldKit {
             WorldKind.FROZEN_POND -> Ponds.frozen(b)
             WorldKind.SONGBIRD -> Creatures.songbird(b)
             WorldKind.DRAGONFLY -> Creatures.dragonfly(b)
-            WorldKind.DUNE -> Desert.dune(b, variant)
+            WorldKind.DUNE -> Desert.dune(b, variant, seed)
             WorldKind.SPRING -> Desert.spring(b)
             WorldKind.BEACON -> Desert.beacon(b)
             WorldKind.GROTTO -> Desert.grotto(b)

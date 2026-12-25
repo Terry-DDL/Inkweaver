@@ -383,16 +383,22 @@ class ThingsPreviewTest {
             garden + placeAt(WorldKind.KELP, vK, 1.0f, MoodPalette.SEA_NOON, x = 1.8f, z = -1.2f, seed = s + 53L)
         }
 
-        // 3. Desert: dunes & stratified rock formations
+        // 3. Desert: S-crested dunes with wind ripples & stratified desert rock (arches, towers, mesas)
+        val desertSeeds = longArrayOf(901L, 1002L, 1103L, 1204L)
         sheetFor("04_desert_dunes_rocks", MoodPalette.DESERT_NOON, dist = 16f, eyeY = 1.6f, lookY = 2.4f) { i ->
+            val s = desertSeeds[i]
             val vD = i % WorldKit.variants(WorldKind.DUNE)
             val vR = i % WorldKit.variants(WorldKind.ROCK)
-            placeAt(WorldKind.DUNE, vD, 2.6f, MoodPalette.DESERT_NOON, x = -1.8f, z = -1.5f) +
-                placeAt(WorldKind.ROCK, vR, 2.2f, MoodPalette.DESERT_NOON, x = 2.6f, z = 0.5f)
+            placeAt(WorldKind.DUNE, vD, 2.6f, MoodPalette.DESERT_NOON, x = -2.1f, z = -1.2f, seed = s) +
+                placeAt(WorldKind.ROCK, vR, 2.2f, MoodPalette.DESERT_NOON, x = 2.6f, z = 0.5f, seed = s + 19L)
         }
         sheetFor("04b_desert_peaks", MoodPalette.DESERT_NOON, dist = 34f, eyeY = 1.6f, lookY = 6.2f) { i ->
+            val s = desertSeeds[i]
             val v = i % WorldKit.variants(WorldKind.MOUNTAIN)
-            placeAt(WorldKind.MOUNTAIN, v, scale = 14f, palette = MoodPalette.DESERT_NOON)
+            val batches = placeAt(WorldKind.MOUNTAIN, v, scale = 14f, palette = MoodPalette.DESERT_NOON, seed = s)
+            val tris = batches.sumOf { it.triangles }
+            assertTrue("Desert peak seed $s char $v tris=$tris > 6000", tris <= 6000)
+            batches
         }
 
         // 4. Rocks and trees near the person: scholar rock, pine, willow, plum
