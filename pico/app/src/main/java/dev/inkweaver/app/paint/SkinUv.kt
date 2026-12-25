@@ -126,7 +126,16 @@ internal object SkinUv {
             val cn = qx * nx[i] + qy * ny[i] + qz * nz[i]
             val cb = qx * bx[i] + qy * by[i] + qz * bz[i]
             val theta = atan2(cb, cn)
-            val s = cumS[i] + (cumS[i + 1] - cumS[i]) * bestT
+            // Extend axial coordinate smoothly onto rounded start/end caps so cap triangles keep non-zero UV area (IW-90).
+            var s = cumS[i] + (cumS[i + 1] - cumS[i]) * bestT
+            if (i == 0 && bestT <= 0f) {
+                val ex = px - ax[0]; val ey = py - ay[0]; val ez = pz - az[0]
+                s += ex * tx[0] + ey * ty[0] + ez * tz[0]
+            } else if (i == ax.size - 2 && bestT >= 1f) {
+                val last = ax.size - 1
+                val ex = px - ax[last]; val ey = py - ay[last]; val ez = pz - az[last]
+                s += ex * tx[i] + ey * ty[i] + ez * tz[i]
+            }
             out[0] = (theta / TAU) * tiles
             out[1] = s
         }

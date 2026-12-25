@@ -5,15 +5,19 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-/** Purely geometric facial relief parameters for a forward-facing cranial ball (IW-72 / IW-81). */
+/** Purely geometric facial relief parameters for a cranial ball (IW-72 / IW-81 / IW-86). */
 internal class FaceRelief(
     val e1x: Float, val e1y: Float, val e1z: Float,
     val e2x: Float, val e2y: Float, val e2z: Float,
+    val e1lx: Float, val e1ly: Float, val e1lz: Float,
+    val e2lx: Float, val e2ly: Float, val e2lz: Float,
     val eyeR: Float,
     val fx: Float, val fy: Float, val fz: Float,
     val rx: Float, val ry: Float, val rz: Float,
     val ux: Float, val uy: Float, val uz: Float,
     val eyeSpread: Float,
+    val sideEyed: Boolean = false,
+    val hasSnout: Boolean = false,
     val browTilt: Float = 0f,     // >0 proud/stern inner drop, <0 shy inner lift
     val cheekLift: Float = 0f,    // >0 merry cheek fullness
     val mouthPts: List<P3> = emptyList(),
@@ -31,6 +35,9 @@ internal class OrganicContext(
     val faceTarget: Ball?,
     val faceRelief: FaceRelief?,
     val mouthCurveCut: Pair<Ball, Line>? = null,
+    val beakTipCuts: Set<Ball> = emptySet(),
+    /** Optional dorsal spine polyline (`x, y, z, r` tuples) unifying body/neck/back silhouette within existing bounds (IW-86). */
+    val backSpine: FloatArray? = null,
 ) {
     private val sideX: Float = -frontZ
     private val sideZ: Float = frontX
@@ -194,85 +201,182 @@ internal class OrganicContext(
 
             var faceTarget: Ball? = null
             var faceRelief: FaceRelief? = null
-            if (flatEyes.size == 2) {
+            if (flatEyes.size >= 2) {
                 val e1 = flatEyes[0]; val e2 = flatEyes[1]
                 val lookDot = e1[3] * e2[3] + e1[4] * e2[4] + e1[5] * e2[5]
                 val spread = sqrt((e1[0] - e2[0]) * (e1[0] - e2[0]) + (e1[1] - e2[1]) * (e1[1] - e2[1]) + (e1[2] - e2[2]) * (e1[2] - e2[2]))
-                val eyeR = max(e1[6], e2[6]).coerceIn(0.035f, 0.12f)
-                if (lookDot > 0.45f && spread >= eyeR * 2.0f) {
+                val eyeR = max(e1[6], e2[6]).coerceIn(0.035f, 0.13f)
+                val sideEyed = lookDot <= 0.45f
+                if (spread >= eyeR * 1.8f) {
                     val emx = (e1[0] + e2[0]) * 0.5f; val emy = (e1[1] + e2[1]) * 0.5f; val emz = (e1[2] + e2[2]) * 0.5f
                     var bestBall: Ball? = null
                     var bestDist = Float.MAX_VALUE
+                    var bestEllip = Float.MAX_VALUE
+                    fun ballEllip(b: Ball, px: Float, py: Float, pz: Float): Float {
+                        val ex = (px - b.center.x) / b.radii.x.coerceAtLeast(1e-3f)
+                        val ey = (py - b.center.y) / b.radii.y.coerceAtLeast(1e-3f)
+                        val ez = (pz - b.center.z) / b.radii.z.coerceAtLeast(1e-3f)
+                        return sqrt(ex * ex + ey * ey + ez * ez)
+                    }
                     for (p in parts) {
                         if (p !is Ball || p.cut || p.mirror) continue
                         val d = sqrt((p.center.x - emx) * (p.center.x - emx) + (p.center.y - emy) * (p.center.y - emy) + (p.center.z - emz) * (p.center.z - emz))
-                        if (d < bestDist) { bestDist = d; bestBall = p }
+                        val el = max(ballEllip(p, e1[0], e1[1], e1[2]), ballEllip(p, e2[0], e2[1], e2[2]))
+                        if (el < bestEllip - 0.05f || (abs(el - bestEllip) <= 0.05f && d < bestDist)) {
+                            bestEllip = el; bestDist = d; bestBall = p
+                        }
                     }
                     if (bestBall != null) {
                         val avgR = (bestBall.radii.x + bestBall.radii.y + bestBall.radii.z) / 3f
+                        val minR = min(bestBall.radii.x, min(bestBall.radii.y, bestBall.radii.z))
                         val maxR = max(bestBall.radii.x, max(bestBall.radii.y, bestBall.radii.z))
-                        // Cranial head (not a giant pot/body) facing forward without an explicit protruding snout/beak.
-                        if (bestDist < maxR * 1.55f && avgR < bodyHeight * 0.25f) {
+                        // Any cranial head ball holding a pair of eyes (front-eyed or side-eyed, with or without snout, IW-86).
+                        val maxBodyRatio = if (sideEyed) 0.42f else 0.30f
+                        if (bestDist < maxR * 1.65f && avgR < bodyHeight * maxBodyRatio && minR >= maxR * 0.48f) {
                             var fwx = e1[3] + e2[3]; var fwy = e1[4] + e2[4]; var fwz = e1[5] + e2[5]
-                            val fwl = sqrt(fwx * fwx + fwy * fwy + fwz * fwz).coerceAtLeast(1e-5f)
-                            fwx /= fwl; fwy /= fwl; fwz /= fwl
+                            if (sideEyed) {
+                                // Side-set eyes have opposing lateral look components; anchor face forward cleanly along body front.
+                                fwx = fwx * 0.5f + fx * 1.2f
+                                fwy *= 0.25f
+                                fwz = fwz * 0.5f + fz * 1.2f
+                            }
+                            val fwl = sqrt(fwx * fwx + fwy * fwy + fwz * fwz)
+                            if (fwl > 1e-4f) { fwx /= fwl; fwy /= fwl; fwz /= fwl } else { fwx = fx; fwy = 0f; fwz = fz }
+                            var rx = e2[0] - e1[0]; var ry = e2[1] - e1[1]; var rz = e2[2] - e1[2]
+                            val rProj = rx * fwx + ry * fwy + rz * fwz
+                            rx -= rProj * fwx; ry -= rProj * fwy; rz -= rProj * fwz
+                            val rl = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
+                            rx /= rl; ry /= rl; rz /= rl
+                            var ux = ry * fwz - rz * fwy
+                            var uy = rz * fwx - rx * fwz
+                            var uz = rx * fwy - ry * fwx
+                            if (uy < 0f) { ux = -ux; uy = -uy; uz = -uz }
+
+                            // Relief only where there is a genuine plump rounded head — skip kite-flat, box-like, or wide slab bodies (IW-90).
+                            val headFwdR = abs(fwx) * bestBall.radii.x + abs(fwy) * bestBall.radii.y + abs(fwz) * bestBall.radii.z
+                            val headLatR = abs(rx) * bestBall.radii.x + abs(ry) * bestBall.radii.y + abs(rz) * bestBall.radii.z
+                            val notFlatHead = headFwdR >= max(headLatR, bestBall.radii.y) * 0.48f
+                            fun ellipDist(px: Float, py: Float, pz: Float): Float {
+                                val ex = (px - bestBall.center.x) / bestBall.radii.x.coerceAtLeast(1e-3f)
+                                val ey = (py - bestBall.center.y) / bestBall.radii.y.coerceAtLeast(1e-3f)
+                                val ez = (pz - bestBall.center.z) / bestBall.radii.z.coerceAtLeast(1e-3f)
+                                return sqrt(ex * ex + ey * ey + ez * ez)
+                            }
+                            val eyesOnHead = ellipDist(e1[0], e1[1], e1[2]) <= 1.38f && ellipDist(e2[0], e2[1], e2[2]) <= 1.38f
+                            var nearBox = false
+                            var coplanarNeighbors = 0
+                            var slabMinL = -headLatR
+                            var slabMaxL = headLatR
+                            for (p in parts) {
+                                if (p === bestBall) continue
+                                when (p) {
+                                    is Box -> {
+                                        if (abs(p.center.x - emx) <= p.half.x + maxR * 0.55f &&
+                                            abs(p.center.y - emy) <= p.half.y + maxR * 0.55f &&
+                                            abs(p.center.z - emz) <= p.half.z + maxR * 0.55f
+                                        ) nearBox = true
+                                    }
+                                    is Ball -> if (!p.cut && !p.mirror) {
+                                        val pAvgR = (p.radii.x + p.radii.y + p.radii.z) / 3f
+                                        val pMaxR = max(p.radii.x, max(p.radii.y, p.radii.z))
+                                        val ddx = p.center.x - bestBall.center.x
+                                        val ddy = p.center.y - bestBall.center.y
+                                        val ddz = p.center.z - bestBall.center.z
+                                        val dFwd = abs(ddx * fwx + ddy * fwy + ddz * fwz)
+                                        val dLat = ddx * rx + ddy * ry + ddz * rz
+                                        val dUp = abs(ddx * ux + ddy * uy + ddz * uz)
+                                        if (pAvgR >= avgR * 0.52f && dFwd < minR * 0.35f && abs(dLat) >= avgR * 0.30f && dUp < maxR * 0.75f &&
+                                            sqrt(ddx * ddx + ddy * ddy + ddz * ddz) < maxR + pMaxR
+                                        ) {
+                                            coplanarNeighbors++
+                                            val pLatR = abs(rx) * p.radii.x + abs(ry) * p.radii.y + abs(rz) * p.radii.z
+                                            slabMinL = min(slabMinL, dLat - pLatR)
+                                            slabMaxL = max(slabMaxL, dLat + pLatR)
+                                        }
+                                    }
+                                    is Limb -> Unit
+                                }
+                            }
+                            val wideSlab = coplanarNeighbors >= 2 || (slabMaxL - slabMinL) > headFwdR * 2.75f
+                            if (notFlatHead && eyesOnHead && !nearBox && !wideSlab) {
                             var hasSnout = false
                             for (p in parts) {
                                 if (p === bestBall) continue
-                                val px: Float; val py: Float; val pz: Float
                                 when (p) {
-                                    is Ball -> if (p.cut) continue else { px = p.center.x; py = p.center.y; pz = p.center.z }
-                                    is Limb -> if (p.nodes.size >= 8) {
-                                        val lo = p.nodes.size - 4
-                                        px = p.nodes[lo]; py = p.nodes[lo + 1]; pz = p.nodes[lo + 2]
-                                    } else continue
+                                    is Ball -> if (!p.cut) {
+                                        val along = (p.center.x - bestBall.center.x) * fwx + (p.center.y - bestBall.center.y) * fwy + (p.center.z - bestBall.center.z) * fwz
+                                        if (along > avgR * 0.55f && abs(p.center.y - emy) < avgR * 1.0f) {
+                                            val off = sqrt((p.center.x - emx) * (p.center.x - emx) + (p.center.y - emy) * (p.center.y - emy) + (p.center.z - emz) * (p.center.z - emz))
+                                            if (off < avgR * 2.4f) { hasSnout = true; break }
+                                        }
+                                    }
+                                    is Limb -> {
+                                        // Check all nodes so long drooping snouts/trunks (e.g. elephant trunk) count at their root too (IW-86).
+                                        var ni = 0
+                                        while (ni + 3 < p.nodes.size) {
+                                            val px = p.nodes[ni]; val py = p.nodes[ni + 1]; val pz = p.nodes[ni + 2]
+                                            val along = (px - bestBall.center.x) * fwx + (py - bestBall.center.y) * fwy + (pz - bestBall.center.z) * fwz
+                                            if (along > avgR * 0.45f && abs(py - emy) < avgR * 1.05f) {
+                                                val off = sqrt((px - emx) * (px - emx) + (py - emy) * (py - emy) + (pz - emz) * (pz - emz))
+                                                if (off < avgR * 2.2f) { hasSnout = true; break }
+                                            }
+                                            ni += 4
+                                        }
+                                        if (hasSnout) break
+                                    }
                                     is Box -> continue
                                 }
-                                val along = (px - bestBall.center.x) * fwx + (py - bestBall.center.y) * fwy + (pz - bestBall.center.z) * fwz
-                                if (along > avgR * 0.60f && abs(py - emy) < avgR * 0.9f) {
-                                    val off = sqrt((px - emx) * (px - emx) + (py - emy) * (py - emy) + (pz - emz) * (pz - emz))
-                                    if (off < avgR * 2.2f) { hasSnout = true; break }
-                                }
                             }
-                            if (!hasSnout) {
-                                var rx = e2[0] - e1[0]; var ry = e2[1] - e1[1]; var rz = e2[2] - e1[2]
-                                val rProj = rx * fwx + ry * fwy + rz * fwz
-                                rx -= rProj * fwx; ry -= rProj * fwy; rz -= rProj * fwz
-                                val rl = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
-                                rx /= rl; ry /= rl; rz /= rl
-                                var ux = ry * fwz - rz * fwy
-                                var uy = rz * fwx - rx * fwz
-                                var uz = rx * fwy - ry * fwx
-                                if (uy < 0f) { ux = -ux; uy = -uy; uz = -uz }
-                                val tAng = lifeTemper?.anger ?: 0.2f
-                                val tFear = lifeTemper?.fear ?: 0.3f
-                                val tPlay = lifeTemper?.play ?: 0.3f
-                                val browTilt = (tAng - tFear * 0.85f).coerceIn(-0.8f, 0.9f)
-                                val cheekLift = (tPlay - tAng * 0.5f).coerceIn(0f, 1f)
-                                // Detect an explicit facial mouth line on this cranial ball so the skull forms a gentle lip/crease around it.
-                                val mouthLine = details.filterIsInstance<Line>().firstOrNull { ln ->
-                                    if (ln.mirror || ln.points.size !in 2..7) return@firstOrNull false
-                                    val pFirst = ln.points.first(); val pLast = ln.points.last()
-                                    val isClosed = sqrt((pFirst.x - pLast.x) * (pFirst.x - pLast.x) + (pFirst.y - pLast.y) * (pFirst.y - pLast.y) + (pFirst.z - pLast.z) * (pFirst.z - pLast.z)) < 0.04f
-                                    if (isClosed) return@firstOrNull false
-                                    val mid = ln.points[ln.points.size / 2]
-                                    val dy = mid.y - emy
-                                    val lat = abs((mid.x - emx) * rx + (mid.y - emy) * ry + (mid.z - emz) * rz)
-                                    val distH = sqrt((mid.x - bestBall.center.x) * (mid.x - bestBall.center.x) + (mid.y - bestBall.center.y) * (mid.y - bestBall.center.y) + (mid.z - bestBall.center.z) * (mid.z - bestBall.center.z))
-                                    dy < -eyeR * 0.6f && dy > -maxR * 1.4f && lat < spread * 0.45f && distH < maxR * 1.65f
-                                }
-                                faceTarget = bestBall
-                                faceRelief = FaceRelief(
-                                    e1[0], e1[1], e1[2], e2[0], e2[1], e2[2], eyeR,
-                                    fwx, fwy, fwz, rx, ry, rz, ux, uy, uz, spread,
-                                    browTilt = browTilt, cheekLift = cheekLift,
-                                    mouthPts = mouthLine?.points.orEmpty(),
-                                    mouthR = mouthLine?.radius ?: 0f,
-                                )
+                            val tAng = lifeTemper?.anger ?: 0.2f
+                            val tFear = lifeTemper?.fear ?: 0.3f
+                            val tPlay = lifeTemper?.play ?: 0.3f
+                            val browTilt = (tAng - tFear * 0.85f).coerceIn(-0.8f, 0.9f)
+                            val cheekLift = (tPlay - tAng * 0.5f).coerceIn(0f, 1f)
+                            // Detect an explicit facial mouth line on this cranial ball so the skull forms a gentle lip/crease around it.
+                            val mouthLine = details.filterIsInstance<Line>().firstOrNull { ln ->
+                                if (ln.mirror || ln.points.size !in 2..7) return@firstOrNull false
+                                val pFirst = ln.points.first(); val pLast = ln.points.last()
+                                val isClosed = sqrt((pFirst.x - pLast.x) * (pFirst.x - pLast.x) + (pFirst.y - pLast.y) * (pFirst.y - pLast.y) + (pFirst.z - pLast.z) * (pFirst.z - pLast.z)) < 0.04f
+                                if (isClosed) return@firstOrNull false
+                                val mid = ln.points[ln.points.size / 2]
+                                val dy = mid.y - emy
+                                val lat = abs((mid.x - emx) * rx + (mid.y - emy) * ry + (mid.z - emz) * rz)
+                                val distH = sqrt((mid.x - bestBall.center.x) * (mid.x - bestBall.center.x) + (mid.y - bestBall.center.y) * (mid.y - bestBall.center.y) + (mid.z - bestBall.center.z) * (mid.z - bestBall.center.z))
+                                dy < -eyeR * 0.6f && dy > -maxR * 1.4f && lat < spread * 0.45f && distH < maxR * 1.65f
+                            }
+                            faceTarget = bestBall
+                            faceRelief = FaceRelief(
+                                e1[0], e1[1], e1[2], e2[0], e2[1], e2[2],
+                                e1[3], e1[4], e1[5], e2[3], e2[4], e2[5],
+                                eyeR,
+                                fwx, fwy, fwz, rx, ry, rz, ux, uy, uz, spread,
+                                sideEyed = sideEyed,
+                                hasSnout = hasSnout,
+                                browTilt = browTilt, cheekLift = cheekLift,
+                                mouthPts = mouthLine?.points.orEmpty(),
+                                mouthR = mouthLine?.radius ?: 0f,
+                            )
                             }
                         }
                     }
                 }
+            }
+            // Detect thin horizontal beak/snout parting cuts that would slice a slender beak tip into a detached nub (IW-86).
+            val beakTipCuts = HashSet<Ball>()
+            for (p in parts) {
+                if (p !is Ball || !p.cut || p.mirror) continue
+                if (p.radii.y > 0.04f || p.radii.y >= max(p.radii.x, p.radii.z) * 0.25f) continue
+                val hitsThinLimbTip = parts.any { other ->
+                    if (other !is Limb || other.mirror || other.nodes.size < 8) return@any false
+                    val lo = other.nodes.size - 4
+                    val tipR = other.nodes[lo + 3]
+                    if (tipR > 0.06f) return@any false
+                    val tx = other.nodes[lo]; val ty = other.nodes[lo + 1]; val tz = other.nodes[lo + 2]
+                    abs(tx - p.center.x) <= p.radii.x * 1.35f &&
+                        abs(ty - p.center.y) <= max(p.radii.y * 2.5f, tipR * 1.5f) &&
+                        abs(tz - p.center.z) <= p.radii.z * 1.35f
+                }
+                if (hitsThinLimbTip) beakTipCuts += p
             }
             // Detect when a straight mouth `cut` sits directly beside an explicit curved facial mouth `Line`
             // (e.g. a wide smiling creature) so the skull furrow follows the mouth curve cleanly without a double mouth (IW-81).
@@ -300,7 +404,91 @@ internal class OrganicContext(
                     if (match != null) { mouthCurveCut = p to match; break }
                 }
             }
-            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut)
+            // Build a lightweight continuous dorsal "line of the back" spline across aligned trunk/waist/neck parts (IW-86).
+            val backSpine = buildBackSpine(parts, cx, cy, cz, fx, fz, bfx, bfz, isUpright, faceTarget)
+            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut, beakTipCuts, backSpine)
+        }
+
+        /**
+         * Connects the dorsal crowns of consecutive midline torso/waist/neck parts with one smooth tapered spline
+         * tucked strictly inside their existing envelope, removing snowman dips between balls and sticks at ~0 extra cost.
+         */
+        private fun buildBackSpine(
+            parts: List<Part>,
+            cx: Float, cy: Float, cz: Float,
+            fx: Float, fz: Float,
+            bfx: Float, bfz: Float,
+            isUpright: Boolean,
+            faceTarget: Ball?,
+        ): FloatArray? {
+            val sx = -bfz; val sz = bfx
+            class Station(val order: Float, val x: Float, val y: Float, val z: Float, val r: Float)
+            val stations = ArrayList<Station>()
+            for (p in parts) {
+                if (p.mirror) continue
+                when (p) {
+                    is Ball -> {
+                        if (p.cut || p === faceTarget) continue
+                        val minR = min(p.radii.x, min(p.radii.y, p.radii.z))
+                        val maxR = max(p.radii.x, max(p.radii.y, p.radii.z))
+                        // Skip tiny ornaments, flat lids/rims, or lateral off-axis parts (like shoulders).
+                        if (minR < 0.16f || minR < maxR * 0.42f) continue
+                        val lat = abs((p.center.x - cx) * sx + (p.center.z - cz) * sz)
+                        if (lat > maxR * 0.70f + 0.12f) continue
+                        // Upright torsos span waist-to-chest vertically along midline; horizontal bodies run back-to-front.
+                        val order = if (isUpright) p.center.y else ((p.center.x - cx) * bfx + (p.center.z - cz) * bfz)
+                        val dyOff = if (isUpright) 0f else p.radii.y * 0.28f
+                        val dzOffX = if (isUpright) -fx * p.radii.x * 0.14f else 0f
+                        val dzOffZ = if (isUpright) -fz * p.radii.z * 0.14f else 0f
+                        stations += Station(order, p.center.x + dzOffX, p.center.y + dyOff, p.center.z + dzOffZ, minR * 0.64f)
+                    }
+                    is Limb -> {
+                        if (p.nodes.size < 8 || p.move == PartMove.STEP || p.move == PartMove.FLAP || p.move == PartMove.WAG || p.move == PartMove.WAVE) continue
+                        val r0 = p.nodes[3]; val lo = p.nodes.size - 4; val r1 = p.nodes[lo + 3]
+                        if (max(r0, r1) < 0.18f) continue
+                        val lat0 = abs((p.nodes[0] - cx) * sx + (p.nodes[2] - cz) * sz)
+                        val lat1 = abs((p.nodes[lo] - cx) * sx + (p.nodes[lo + 2] - cz) * sz)
+                        if (max(lat0, lat1) > 0.35f) continue
+                        for (idx in listOf(0, lo)) {
+                            val px = p.nodes[idx]; val py = p.nodes[idx + 1]; val pz = p.nodes[idx + 2]; val pr = p.nodes[idx + 3]
+                            if (pr < 0.14f) continue
+                            // Keep neck anchor clear of faceTarget front face so we never distort facial relief.
+                            if (faceTarget != null) {
+                                val df = sqrt((px - faceTarget.center.x) * (px - faceTarget.center.x) + (py - faceTarget.center.y) * (py - faceTarget.center.y) + (pz - faceTarget.center.z) * (pz - faceTarget.center.z))
+                                if (df < faceTarget.radii.y * 0.72f) continue
+                            }
+                            val order = if (isUpright) py else ((px - cx) * bfx + (pz - cz) * bfz)
+                            val dyOff = if (isUpright) 0f else pr * 0.24f
+                            stations += Station(order, px, py + dyOff, pz, pr * 0.60f)
+                        }
+                    }
+                    is Box -> Unit
+                }
+            }
+            if (stations.size < 2) return null
+            stations.sortBy { it.order }
+            // Merge stations closer than 0.22m so the spline stays smooth without redundant clumps.
+            val kept = ArrayList<Station>()
+            for (st in stations) {
+                val prev = kept.lastOrNull()
+                if (prev == null) {
+                    kept += st
+                } else {
+                    val d = sqrt((st.x - prev.x) * (st.x - prev.x) + (st.y - prev.y) * (st.y - prev.y) + (st.z - prev.z) * (st.z - prev.z))
+                    if (d >= 0.22f && d <= 1.45f) kept += st
+                }
+            }
+            if (kept.size < 2) return null
+            val totalSpan = kept.last().order - kept.first().order
+            if (totalSpan < 0.30f) return null
+            val raw = FloatArray(kept.size * 4)
+            for (i in kept.indices) {
+                raw[i * 4] = kept[i].x
+                raw[i * 4 + 1] = kept[i].y
+                raw[i * 4 + 2] = kept[i].z
+                raw[i * 4 + 3] = kept[i].r.coerceIn(0.08f, 0.42f)
+            }
+            return if (kept.size >= 3) Curve.resampleLimb(raw, null, isLeg = false, organic = true) else raw
         }
     }
 }

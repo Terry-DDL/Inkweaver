@@ -36,6 +36,31 @@ internal class OrganicLimb(
     private val headAtStart: Boolean
     private val totalLen: Float
     private val maxR: Float
+    private val rootR: Float
+    private val endR: Float
+    private val rootBlend: Float
+    private val endBlend: Float
+    private val endAttached: Boolean
+    private val endX: Float; private val endY: Float; private val endZ: Float
+
+    override val maxBlend: Float get() = max(blend, max(rootBlend, endBlend))
+
+    /** Soft root fillet where limb meets body, tapering back to crisp [blend] along distal tips (IW-86). */
+    override fun blendAt(x: Float, y: Float, z: Float): Float {
+        if (rootBlend <= blend + 1e-4f && endBlend <= blend + 1e-4f) return blend
+        val dx0 = x - ax[0]; val dy0 = y - ay[0]; val dz0 = z - az[0]
+        val dRoot = sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0)
+        val wRoot = 1f - smoothStep(rootR * 0.85f, rootR * 2.55f, dRoot)
+        var out = blend + (rootBlend - blend) * wRoot
+        if (endAttached && endBlend > blend + 1e-4f) {
+            val dx1 = x - endX; val dy1 = y - endY; val dz1 = z - endZ
+            val dEnd = sqrt(dx1 * dx1 + dy1 * dy1 + dz1 * dz1)
+            val wEnd = 1f - smoothStep(endR * 0.85f, endR * 2.40f, dEnd)
+            val endVal = blend + (endBlend - blend) * wEnd
+            if (endVal > out) out = endVal
+        }
+        return out
+    }
 
     // Optional planted paw + 3 sculpted toe capsules for blunt ground-resting limbs without explicit toes.
     private val hasPaw: Boolean
@@ -155,6 +180,20 @@ internal class OrganicLimb(
             loZ = min(loZ, min(n[ia + 2], n[ib + 2]) - padR); hiZ = max(hiZ, max(n[ia + 2], n[ib + 2]) + padR)
         }
         totalLen = acc.coerceAtLeast(1e-4f)
+        rootR = ar[0]
+        endR = br[segCount - 1]
+        endX = n[lastIdx]; endY = n[lastIdx + 1]; endZ = n[lastIdx + 2]
+        endAttached = !ctx.isFreeTip(p, endX, endY, endZ, endR)
+        val hasOwnPigment = p.color != null
+        val isSlenderNeck = rootR <= 0.13f && hasOwnPigment
+        val rootCap = if (isSlenderNeck) 0.06f else if (hasOwnPigment) 0.13f else 0.24f
+        val rootFactor = if (isSlenderNeck) 0.42f else if (hasOwnPigment) 0.50f else 0.72f
+        rootBlend = if (rootR >= 0.085f) {
+            max(blend, max(p.blend, min(rootR * rootFactor, rootCap))).coerceAtMost(0.26f)
+        } else blend
+        endBlend = if (endAttached && endR >= 0.085f && !isSlenderNeck) {
+            max(blend, max(p.blend, min(endR * rootFactor, rootCap))).coerceAtMost(0.24f)
+        } else blend
 
         val addPaw = isGroundedLeg && tipR >= 0.085f && !ctx.hasExplicitToesNear(p, n[lastIdx], lastY, n[lastIdx + 2], tipR)
         hasPaw = addPaw
