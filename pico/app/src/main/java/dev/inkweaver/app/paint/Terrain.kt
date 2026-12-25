@@ -62,71 +62,9 @@ internal object Terrain {
         }
     }
 
-    private class Summit(val x: Float, val z: Float, val h: Float, val wide: Float)
-
-    /** Height 1 at the summit and a flat skirt, so neighbours merge into a range. Scale is height in metres. */
-    fun mountain(b: ItemBuilder, variant: Int) = with(b) {
-        val d = Dice(97L + variant * 61)
-        val summits = when (variant) {
-            // A broad massif with shoulders, a group of steep towers, and a long jagged crest.
-            0 -> listOf(Summit(0f, 0f, 1f, 1.02f), Summit(0.42f, 0.2f, 0.56f, 0.72f), Summit(-0.45f, 0.12f, 0.44f, 0.7f), Summit(0.1f, -0.45f, 0.5f, 0.72f))
-            1 -> listOf(Summit(0f, 0f, 1f, 0.62f), Summit(0.36f, 0.14f, 0.7f, 0.46f), Summit(-0.34f, 0.2f, 0.52f, 0.46f), Summit(0.05f, -0.4f, 0.62f, 0.46f), Summit(0f, 0f, 0.3f, 1.2f))
-            else -> listOf(Summit(0.16f, 0f, 1f, 0.84f), Summit(-0.24f, 0.08f, 0.8f, 0.66f), Summit(0.56f, -0.08f, 0.52f, 0.58f), Summit(-0.6f, 0.12f, 0.42f, 0.56f), Summit(0f, 0f, 0.26f, 1.2f))
-        }
-        val k = variant * 31 + 11
-        val steep = if (variant == 1) 1.05f else 1.4f
-        fun raw(x: Float, z: Float): Float {
-            var h = 0f
-            for (s in summits) {
-                val r = hypot(x - s.x, z - s.z) / s.wide
-                val v = if (variant == 1 && s.wide < 1f) (1 - min(1f, r).pow(2.1f)).pow(1.5f) else max(0f, 1 - r).pow(steep)
-                h = max(h, s.h * v)
-            }
-            // Bent creases become spurs and gullies that run down the slopes.
-            val bend = Noise.value(x * 2.4f + k, z * 2.4f, 3f) * 0.55f
-            val crag = Noise.ridged(x * 2.7f + bend + k, z * 2.7f - bend, k, 4)
-            return h * (0.66f + 0.5f * crag) * Painter.step(1.24f, 0.8f, hypot(x, z))
-        }
-        val rings = pick(27, 19, 12, 7)
-        val sides = pick(66, 46, 30, 16)
-        val peak = (0..40).maxOf { i -> (0..40).maxOf { j -> raw(i / 20f - 1, j / 20f - 1) } }
-        fun point(x: Float, z: Float) = floatArrayOf(x, raw(x, z) / peak - 0.02f, z)
-        solid(MOUNTAIN, dark = -0.05f) {
-            val top = point(0f, 0f).let { vertex(it[0], it[1], it[2]) }
-            for (i in 1..rings) {
-                val r = 1.25f * (i.toFloat() / rings).pow(1.12f)
-                for (s in 0 until sides) {
-                    val a = 2 * PI.toFloat() * (s + (i % 2) * 0.5f) / sides
-                    point(cos(a) * r, -sin(a) * r).let { vertex(it[0], it[1], it[2]) }
-                }
-            }
-            for (s in 0 until sides) {
-                val t = (s + 1) % sides
-                triangle(top, top + 1 + s, top + 1 + t)
-                for (i in 1 until rings) {
-                    val up = top + 1 + (i - 1) * sides
-                    val low = up + sides
-                    if (i % 2 == 0) { triangle(up + s, low + s, low + t); triangle(up + s, low + t, up + t) }
-                    else { triangle(up + s, low + s, up + t); triangle(up + t, low + s, low + t) }
-                }
-            }
-        }
-        strokes(pick(170, 80, 30, 0)) {
-            val a = d.range(0f, 6.28f)
-            val r = 0.75f * sqrt(d.next()) + 0.05f
-            var x = cos(a) * r; var z = sin(a) * r
-            val step = d.range(0.03f, 0.075f)
-            val path = Array(4) {
-                val here = point(x, z)
-                // Strokes follow the water: straight down the slope.
-                val gx = raw(x + 0.02f, z) - raw(x - 0.02f, z); val gz = raw(x, z + 0.02f) - raw(x, z - 0.02f)
-                val g = max(hypot(gx, gz), 1e-5f)
-                x -= gx / g * step; z -= gz / g * step
-                here
-            }
-            Stroke(if (path[0][1] - path[3][1] > 0.05f) d.range(0.003f, 0.0065f) else 0f) { u -> path[(u * 3 + 0.5f).toInt()] }
-        }
-    }
+    /** Seeded blue-green shan shui mountain, height ~1 at the summit. Scale is height in metres. */
+    fun mountain(b: ItemBuilder, variant: Int, seed: Long = variant.toLong() * 9973L + 7L) =
+        Mountains.build(b, variant, seed)
 
     private class Stroke(val width: Float, val at: (Float) -> FloatArray)
 
