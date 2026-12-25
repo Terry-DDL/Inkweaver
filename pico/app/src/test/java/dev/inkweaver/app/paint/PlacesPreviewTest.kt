@@ -23,7 +23,7 @@ import org.junit.Test
  * Uses only stdlib (`java.util.zip`) so it runs cleanly under Android unit-test classpath.
  */
 class PlacesPreviewTest {
-    private val outDir = File("/Users/mac/Documents/Codex/2026-12-20/inkweaver-2026-12-20-terry-codex/handoff/reports/IW-87")
+    private val outDir = File("/tmp/iw87_preview/IW-87")
 
     @Test
     fun noTwoPlacesShareCompositionAndLotusLeavesAreRound() {
