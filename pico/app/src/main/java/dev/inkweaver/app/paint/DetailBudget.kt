@@ -13,7 +13,16 @@ import kotlin.math.sqrt
 private const val RING = 7f
 
 /** One mesh of the sculpture and how it is painted. */
-internal class Solid(val mesh: FormMesh, val texture: PaintTexture, val pigment: Pigment, val brush: Brush, val line: Float, val detail: Boolean = false)
+internal class Solid(
+    val mesh: FormMesh,
+    val texture: PaintTexture,
+    val pigment: Pigment,
+    val brush: Brush,
+    val line: Float,
+    val detail: Boolean = false,
+    val eyes: Boolean = false,
+    val eyeParts: List<dev.inkweaver.app.form.EyePart> = emptyList(),
+)
 
 internal class Placed(val item: WorldItem, val variant: Int, val offset: Float) {
     val distance = hypot(item.x, item.z)

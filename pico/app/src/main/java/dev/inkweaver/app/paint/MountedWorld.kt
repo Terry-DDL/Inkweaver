@@ -579,15 +579,15 @@ internal class MountedWorld(
             placeSculpture()
         }
         acts.clock = timeSec
-        if (rig.update(dt, life, debugWalkPhase)) rigChanged = true
+        val localHead = head?.let { h ->
+            val ox = life?.offsetX ?: 0f; val oy = life?.offsetY ?: 0f; val oz = life?.offsetZ ?: 0f
+            val turn = -(life?.yaw ?: 0f)
+            val c = kotlin.math.cos(turn); val s = kotlin.math.sin(turn)
+            val dx = h[0] - ox; val dz = h[2] - oz
+            floatArrayOf(dx * c + dz * s, h[1] - oy, dz * c - dx * s)
+        }
+        if (rig.update(dt, life, debugWalkPhase, localHead)) rigChanged = true
         if (standing) {
-            val localHead = head?.let { h ->
-                val ox = life?.offsetX ?: 0f; val oy = life?.offsetY ?: 0f; val oz = life?.offsetZ ?: 0f
-                val turn = -(life?.yaw ?: 0f)
-                val c = kotlin.math.cos(turn); val s = kotlin.math.sin(turn)
-                val dx = h[0] - ox; val dz = h[2] - oz
-                floatArrayOf(dx * c + dz * s, h[1] - oy, dz * c - dx * s)
-            }
             acts.updateSubjectProximity(dt, localHead, subjectRadius)
         }
         acts.advance(if (standing) dt else 0f, rigChanged, if (standing) head else null)

@@ -77,7 +77,7 @@ object FormEngine {
         val built = all.mapIndexed { i, d ->
             val own = share(i)
             val sculpture = Sculptor.build(d.parts, d.skin.tint, own, cancel)
-            BuiltSubject(d, sculpture, DetailBuilder.build(d.details, sculpture, own, cancel))
+            BuiltSubject(d, sculpture, DetailBuilder.build(d.details, sculpture, own, cancel, skinTint = d.skin.tint, temper = d.nature.temper))
         }
         val first = built.first()
         val others = built.drop(1)

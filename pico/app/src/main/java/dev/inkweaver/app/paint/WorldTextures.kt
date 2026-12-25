@@ -258,6 +258,10 @@ object WorldTextures {
         }
     }
 
+    /** Wraps a baked [SkinPicture] atlas into an Android [Bitmap] for GPU upload (IW-65). */
+    fun bitmapFromPicture(pic: SkinPicture): Bitmap =
+        Bitmap.createBitmap(pic.pixels, pic.width, pic.height, Bitmap.Config.ARGB_8888)
+
     /**
      * Full-colour tileable `SKIN` texture carrying the `1.12` lit gain expected by `Painter`
      * when vertex colours are `Pigment.Light` (divided by `1.12`).

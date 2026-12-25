@@ -14,6 +14,7 @@ import dev.inkweaver.app.form.InflatedDrawing
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.Scatter
+import dev.inkweaver.app.form.SculptField
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Settings
 import dev.inkweaver.app.form.Skin
@@ -73,6 +74,8 @@ class PaintedWorld private constructor(
     /** Petals falling from the old tree, or null where none stands. */
     val petals: PetalFall?,
     private val layout: WorldLayout, private val seed: Long,
+    /** Baked per-subject painted body and dry-brush pattern atlas, or null for drawings/landscapes (IW-65). */
+    val skinPicture: SkinPicture? = null,
 ) {
     /**
      * The ground within 16 m of the middle in fine strokes, to lay over the large ground picture just above its height. Takes
@@ -96,6 +99,10 @@ class PaintedWorld private constructor(
 
     /** The standing items the touch layer may make into targets, in layout order (IW-16A). */
     internal val worldItems: List<WorldItem> get() = layout.items
+
+    /** Eye mesh vertex ranges for runtime gaze tracking and blinking (IW-65). */
+    internal var eyeBindings: List<EyeBatchBinding> = emptyList()
+        private set
 
     /** Falling petals are particles and are not counted. */
     val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size } +
@@ -129,7 +136,8 @@ class PaintedWorld private constructor(
                 // The skin picture is the first subject's, so a further one carries its pattern on its own vertices.
                 val skinned = s.design.skin
                 fun skinOf(mesh: FormMesh) =
-                    if (skinned.pattern == SkinPattern.NONE) Pigment.Flat(skinned.tint)
+                    if (s.design.parts.isNotEmpty()) Pigment.Each(SkinPainter.paintVertexColors(s.design, mesh, s.sculpture?.field))
+                    else if (skinned.pattern == SkinPattern.NONE) Pigment.Flat(skinned.tint)
                     else Pigment.Each(WorldTextures.skinColors(skinned, mesh.positions, mesh.normals))
                 s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark), 1f)) }
                 for (d in s.details) {
@@ -143,10 +151,24 @@ class PaintedWorld private constructor(
                 if (d.skinned) {
                     solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark), 1f, detail = true))
                 } else {
-                    solids.add(Solid(d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors), Brush(shade = if (d.eyes) 0.25f else 1f), 0.8f, detail = true))
+                    // Eyes have built-in dark eyelid rims and animate live (gaze & blink), so they skip static contour shells.
+                    solids.add(
+                        Solid(
+                            d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors),
+                            Brush(shade = if (d.eyes) 0.25f else 1f),
+                            line = if (d.eyes) 0f else 0.8f,
+                            detail = true, eyes = d.eyes, eyeParts = d.eyeParts,
+                        ),
+                    )
                 }
             }
-            return assemble(solids, built.world, seed, limits, cancel, others, skinShapes = built.design?.let { SkinUv.shapesFor(it) })
+            return assemble(
+                solids, built.world, seed, limits, cancel, others,
+                skinShapes = built.design?.let { SkinUv.shapesFor(it) },
+                skinDesign = built.design,
+                skinField = built.sculpture?.field,
+                skinSpec = skin,
+            )
         }
 
         /**
@@ -205,6 +227,9 @@ class PaintedWorld private constructor(
             solids: List<Solid>, world: WorldLayout, seed: Long, limits: PaintLimits, cancel: CancelCheck,
             others: List<Pair<BuiltSubject, List<Solid>>> = emptyList(),
             skinShapes: List<SkinUv.Shape>? = null,
+            skinDesign: FormDesign? = null,
+            skinField: SculptField? = null,
+            skinSpec: Skin? = null,
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
@@ -247,14 +272,22 @@ class PaintedWorld private constructor(
             val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel)
             val out = Batches()
 
+            val pendingSkin = ArrayList<Pair<Solid, Paint>>()
+            val pendingEyes = ArrayList<Triple<BatchBuffer, Int, dev.inkweaver.app.form.EyePart>>()
             for (s in solids) {
                 cancel.check()
                 val m = s.mesh
                 val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush)
                 val target = out.of(s.texture, PaintLayer.SCULPTURE)
-                if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty()) {
+                if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty() && skinDesign != null && skinSpec != null) {
+                    pendingSkin += s to paint
+                } else if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty()) {
                     if (s.detail) SkinUv.addDetailTo(target, m.positions, m.normals, m.indices, paint)
                     else SkinUv.addTo(target, m.positions, m.indices, paint, skinShapes)
+                } else if (s.eyes && s.eyeParts.isNotEmpty()) {
+                    val baseVert = target.vertexCount
+                    target.addPlain(m.positions, null, m.indices, paint)
+                    for (ep in s.eyeParts) pendingEyes += Triple(target, baseVert, ep)
                 } else {
                     target.addMetric(m.positions, m.normals, m.indices, paint)
                 }
@@ -262,6 +295,10 @@ class PaintedWorld private constructor(
                     contour(painter, out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line)
                 }
             }
+            val skinPicture = if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
+                cancel.check()
+                SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE), pendingSkin, skinDesign, skinField, skinShapes, skinSpec)
+            } else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
                 cancel.check()
@@ -308,9 +345,11 @@ class PaintedWorld private constructor(
             }
             val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed)
+            val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
+            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture)
                 .also { w ->
                     w.itemRanges = ranges
+                    w.eyeBindings = eyeSpecs
                     w.others = extraSubjects.map { it.first }
                     w.subjectShadows = extraSubjects.mapNotNull { it.third }
                     if (others.isNotEmpty()) w.firstReach = solids.maxOfOrNull { s ->

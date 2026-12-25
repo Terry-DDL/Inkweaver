@@ -26,6 +26,7 @@ import kotlin.math.sqrt
 class PreparedPartRig internal constructor(
     internal val rig: PartRig,
     internal val bindingsByBatchIndex: Map<Int, PartRig.SkinBinding>,
+    internal val eyeRig: EyeRig? = null,
 )
 
 /**
