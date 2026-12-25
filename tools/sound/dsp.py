@@ -116,6 +116,20 @@ def loopify(buf, overlap, rate=RATE):
     return body
 
 
+def best_seam(buf, rate=RATE):
+    """Turn a loop round so that its wrap falls in an even, ordinary stretch. The loop itself is unchanged."""
+    w = int(0.05 * rate)
+    power = [sum(s * s for s in buf[i:i + w]) / w for i in range(0, len(buf) - w + 1, w)]
+    mean = sum(power) / len(power)
+
+    def unevenness(k):
+        before, after = power[k - 1] + 1e-12, power[k] + 1e-12
+        return abs(math.log(after / before)) + 0.3 * abs(math.log(after / mean))
+
+    at = min(range(1, len(power)), key=unevenness) * w
+    return buf[at:] + buf[:at]
+
+
 def resample(buf, src, dst, wrap=False):
     """Windowed-sinc resampling."""
     if src == dst:

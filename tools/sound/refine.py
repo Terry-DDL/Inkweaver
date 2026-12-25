@@ -11,7 +11,7 @@ Running it again on the same source gives the same files. Never point it at its 
 import os
 import sys
 
-from dsp import denoise, fade, high, level, loopify, low, read_wav, resample, write_wav
+from dsp import best_seam, denoise, fade, high, level, low, read_wav, resample, write_wav
 
 LOOP_DB = -24.0
 EVENT_DB = -20.0
@@ -78,8 +78,7 @@ def loop(src, dst, name):
     buf = high(high(buf, hp, rate, wrap=True), hp, rate, wrap=True)
     buf = low(buf, lp, rate, wrap=True)
     buf = resample(buf, rate, out_rate, wrap=True)
-    if name == 'deep_water':  # its swell differed across the seam
-        buf = loopify(buf, 4.0, out_rate)
+    buf = best_seam(buf, out_rate)
     write_wav(os.path.join(dst, name + '.wav'), level(buf, LOOP_DB, out_rate), out_rate)
 
 
