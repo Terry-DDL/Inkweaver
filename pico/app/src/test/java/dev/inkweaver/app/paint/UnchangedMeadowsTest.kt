@@ -24,11 +24,11 @@ import org.junit.Test
 class UnchangedMeadowsTest {
     // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Updated for IW-80 (origin/feat/next-2 7aa3354: feat/eye-to-eye).
+    // Updated for origin/feat/next-2 1bd08a1 (feat/eye-to-eye DrawingPainter + feat/late-answer LocalDesign).
     private val before = mapOf(
         "beast grass" to "89fe9e40", "beast snow" to "bf887db0", "beast water" to "a8c6647c", "beast air" to "bac440f5",
         "land grass" to "22ff3441", "land snow" to "ab3fd646", "land water" to "7b08495a", "land air" to "94855f84",
-        "drawing LAND" to "5623317c", "drawing WATER" to "a164dd0d", "drawing AIR" to "7f32a913",
+        "drawing LAND" to "7d7c359a", "drawing WATER" to "8c399b59", "drawing AIR" to "f1f061a0",
     )
 
     /** Updated for IW-80 (origin/feat/next-2 7aa3354: feat/eye-to-eye). */
