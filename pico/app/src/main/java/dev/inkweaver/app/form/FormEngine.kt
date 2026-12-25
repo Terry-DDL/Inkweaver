@@ -4,15 +4,15 @@ package dev.inkweaver.app.form
 class FormLimits(
     /** Body and marks of the inflated drawing together. */
     val inflatedTriangles: Int = 12_000,
-    val sculptureTriangles: Int = 30_000,
-    val detailTriangles: Int = 15_000,
+    val sculptureTriangles: Int = 36_000,
+    val detailTriangles: Int = 16_000,
     /** Finest grid steps, in metres. */
     val inflateStep: Float = 0.034f,
-    val sculptureStep: Float = 0.022f,
+    val sculptureStep: Float = 0.016f,
     /** Grid cells in the sculpture field, which bounds memory. */
-    val fieldCells: Int = 1_100_000,
+    val fieldCells: Int = 2_000_000,
     /** Distance evaluations while filling the field, which bounds time. */
-    val fieldSamples: Int = 40_000_000,
+    val fieldSamples: Int = 70_000_000,
     val worldItems: Int = 400,
 ) {
     init {
@@ -76,7 +76,13 @@ object FormEngine {
         }
         val built = all.mapIndexed { i, d ->
             val own = share(i)
-            val sculpture = Sculptor.build(d.parts, d.skin.tint, own, cancel)
+            val fa = BodyFront.angle(d)
+            val sculpture = Sculptor.build(
+                d.parts, d.skin.tint, own, cancel,
+                organic = d.kind == DesignKind.CREATURE,
+                frontX = kotlin.math.cos(fa),
+                frontZ = kotlin.math.sin(fa),
+            )
             BuiltSubject(d, sculpture, DetailBuilder.build(d.details, sculpture, own, cancel, skinTint = d.skin.tint, temper = d.nature.temper))
         }
         val first = built.first()

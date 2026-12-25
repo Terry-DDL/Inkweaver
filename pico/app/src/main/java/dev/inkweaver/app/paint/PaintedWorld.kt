@@ -30,21 +30,27 @@ class PaintLimits(
      * Whole picture among clouds, counting every copy of a moving item. Only a sculpture that nearly fills this
      * by itself can exceed it, so build the form with [FORM].
      */
-    val triangles: Int = 120_000,
+    val triangles: Int = 145_000,
     /** On dry land and under water, everything except the fields. */
-    val land: Int = 125_000,
+    val land: Int = 150_000,
     /** On dry land and under water, all copies of all fields, on top of [land]. */
     val fields: Int = 60_000,
     /** Whole picture on water. */
-    val water: Int = 185_000,
+    val water: Int = 210_000,
     /** Reeds and lotus on water, taken out of [water]. */
     val shore: Int = 35_000,
 ) {
     init { require(triangles >= 20_000 && land >= 20_000 && fields >= 0 && shore in 0..water / 2) }
 
     companion object {
-        /** Pass these to the form engine, so that sculpture, contour, details and ridges leave room for the world. */
-        val FORM = FormLimits(sculptureTriangles = 18_000, detailTriangles = 10_000)
+        /** Pass these to the form engine, so finer subject clay (IW-65) still leaves room for the world. */
+        val FORM = FormLimits(
+            sculptureTriangles = 34_000,
+            detailTriangles = 14_000,
+            sculptureStep = 0.016f,
+            fieldCells = 1_800_000,
+            fieldSamples = 65_000_000,
+        )
     }
 }
 

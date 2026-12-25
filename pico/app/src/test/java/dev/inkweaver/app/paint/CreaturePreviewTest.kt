@@ -150,6 +150,7 @@ class CreaturePreviewTest {
         pitchDeg: Float,
         w: Int,
         h: Int,
+        silhouette: Boolean = false,
     ): ByteArray {
         val rgb = ByteArray(w * h * 3)
         // Warm Xuan paper background
@@ -266,9 +267,13 @@ class CreaturePreviewTest {
                                     cr *= texSample[0]; cg *= texSample[1]; cb *= texSample[2]
                                 }
                                 val o = cell * 3
-                                rgb[o] = linearToSrgbByte(cr).toByte()
-                                rgb[o + 1] = linearToSrgbByte(cg).toByte()
-                                rgb[o + 2] = linearToSrgbByte(cb).toByte()
+                                if (silhouette) {
+                                    rgb[o] = 24.toByte(); rgb[o + 1] = 22.toByte(); rgb[o + 2] = 20.toByte()
+                                } else {
+                                    rgb[o] = linearToSrgbByte(cr).toByte()
+                                    rgb[o + 1] = linearToSrgbByte(cg).toByte()
+                                    rgb[o + 2] = linearToSrgbByte(cb).toByte()
+                                }
                             }
                         }
                     }
@@ -336,7 +341,12 @@ class CreaturePreviewTest {
 
     @Test
     fun renderFixturesFrontAndThreeQuarters() {
-        val outDir = System.getenv("IW65_PREVIEW_DIR")?.let { File(it) }
+        val defaultDir = File("/tmp/iw65_preview")
+        val outDir = when {
+            defaultDir.isDirectory -> defaultDir
+            else -> System.getenv("IW65_PREVIEW_DIR")?.let { File(it) }
+        }
+        val silDir = File("/tmp/iw65_silhouette").takeIf { it.isDirectory }
         val fixtures = listOf(
             "shelled" to "src/test/resources/ai/answer-shelled.json",
             "winged" to "src/test/resources/ai/answer-winged.json",
@@ -350,8 +360,9 @@ class CreaturePreviewTest {
             "carp" to "src/test/resources/form/design-carp.json",
             "whale" to "src/test/resources/form/design-whale.json",
         )
-        val targets = if (outDir != null) fixtures else fixtures.take(2)
-        val tileW = if (outDir != null) 420 else 160
+        val writeAny = outDir != null || silDir != null
+        val targets = if (writeAny) fixtures else fixtures.take(2)
+        val tileW = if (writeAny) 420 else 160
         for ((name, path) in targets) {
             val d = loadFixture(path)
             val built = FormEngine.build(d, 7L, PaintLimits.FORM)
@@ -361,12 +372,20 @@ class CreaturePreviewTest {
             val fa = BodyFront.angle(d)
             val skinTex = world.skinPicture?.let { skinPictureTexture(it) }
                 ?: if (d.skin.pattern != SkinPattern.NONE) legacySkinTexture(d.skin) else null
-            val front = renderView(batches, skinTex, fa, 0f, 8f, tileW, tileW)
-            val threeQ = renderView(batches, skinTex, fa, 40f, 14f, tileW, tileW)
-            assertTrue("$name rendered pixels", front.size == tileW * tileW * 3)
-            if (outDir != null) {
-                val combined = composeSideBySide(front, threeQ, tileW, tileW)
-                writePng(File(outDir, "$name.png"), tileW * 2 + 8, tileW, combined)
+            if (outDir != null || !writeAny) {
+                val front = renderView(batches, skinTex, fa, 0f, 8f, tileW, tileW)
+                val threeQ = renderView(batches, skinTex, fa, 40f, 14f, tileW, tileW)
+                assertTrue("$name rendered pixels", front.size == tileW * tileW * 3)
+                if (outDir != null) {
+                    val combined = composeSideBySide(front, threeQ, tileW, tileW)
+                    writePng(File(outDir, "$name.png"), tileW * 2 + 8, tileW, combined)
+                }
+            }
+            if (silDir != null) {
+                val sFront = renderView(batches, null, fa, 0f, 8f, tileW, tileW, silhouette = true)
+                val sThreeQ = renderView(batches, null, fa, 40f, 14f, tileW, tileW, silhouette = true)
+                val combined = composeSideBySide(sFront, sThreeQ, tileW, tileW)
+                writePng(File(silDir, "$name.png"), tileW * 2 + 8, tileW, combined)
             }
         }
     }
