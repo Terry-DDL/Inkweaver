@@ -83,7 +83,7 @@ class FullWorldTest {
     private fun degree(a: Float) = ((a / (2 * PI) + 1) * 360).toInt() % 360
 
     /** From the first viewpoint, nothing that stands on the ground covers a part of the subject. */
-    private fun clear(label: String, w: PaintedWorld, still: List<PaintedBatch>) {
+    internal fun clear(label: String, w: PaintedWorld, still: List<PaintedBatch>) {
         val depth = HashMap<Pair<Int, Int>, Float>()
         fun cell(x: Float, y: Float, z: Float): Pair<Int, Int> = (atan2(x, 7 - z) * 100).roundToInt() to (atan2(y - 1.6f, hypot(x, 7 - z)) * 100).roundToInt()
         for (b in w.batches) if (b.layer == PaintLayer.SCULPTURE) for (i in b.positions.indices step 3) {
