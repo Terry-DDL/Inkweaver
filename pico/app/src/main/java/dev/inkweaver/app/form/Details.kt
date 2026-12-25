@@ -2,6 +2,8 @@ package dev.inkweaver.app.form
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -88,7 +90,11 @@ object DetailBuilder {
         val closedLoops = kept.filterIsInstance<Line>().filter { line ->
             line.points.size >= 4 && distP3(line.points.first(), line.points.last()) < 0.04f
         }
-        val faceFrame = buildFaceFrame(kept, sculpture, frontX, frontZ)
+        val rawFaceFrame = buildFaceFrame(kept, sculpture, frontX, frontZ)
+        val eyeCenters = if (sculpture != null && frontX * frontX + frontZ * frontZ > 0.25f) {
+            resolveEyeCenters(kept, sculpture, frontX, frontZ, temper, lifeTemper, rawFaceFrame)
+        } else emptyMap()
+        val faceFrame = if (eyeCenters.isEmpty()) rawFaceFrame else buildFaceFrame(kept, sculpture, frontX, frontZ, eyeCenters)
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         var webBuffer: MeshBuffer? = null
@@ -101,7 +107,7 @@ object DetailBuilder {
                 // The second copy is an exact reflection, so mirrored pieces always match.
                 val v = out.vertexCount
                 val t = out.indices.size
-                val part = emit(out, d, quality, sculpture, side, skinTint, temper, lifeTemper, frontX, frontZ, isCreature, webbedFans, closedLoops, faceFrame)
+                val part = emit(out, d, quality, sculpture, side, skinTint, temper, lifeTemper, frontX, frontZ, isCreature, webbedFans, closedLoops, faceFrame, eyeCenters)
                 if (side < 0) out.reflectZ(v, t)
                 if (part != null) {
                     val recorded = if (side < 0) reflectEyePartZ(part) else part
@@ -198,14 +204,20 @@ object DetailBuilder {
         return sqrt(x * x + y * y + z * z)
     }
 
-    private fun buildFaceFrame(details: List<Detail>, sculpture: Sculpture?, frontX: Float, frontZ: Float): FaceFrame? {
+    private fun buildFaceFrame(
+        details: List<Detail>,
+        sculpture: Sculpture?,
+        frontX: Float,
+        frontZ: Float,
+        eyeCenters: Map<Pair<Eye, Float>, P3> = emptyMap(),
+    ): FaceFrame? {
         val centers = ArrayList<P3>()
         val radii = ArrayList<Float>()
         var lx = 0f; var ly = 0f; var lz = 0f
         for (d in details) if (d is Eye) {
             val l = unit(d.look)
             for (s in if (d.mirror) MIRRORED else SINGLE) {
-                val c = if (sculpture == null) d.center else settle(d, sculpture, s)
+                val c = eyeCenters[d to s] ?: if (sculpture == null) d.center else settle(d, sculpture, s)
                 centers += P3(c.x, c.y, c.z * s)
                 radii += d.radius
                 lx += l.x; ly += l.y; lz += l.z * s
@@ -248,10 +260,11 @@ object DetailBuilder {
         out: MeshBuffer, d: Detail, q: Quality, sculpture: Sculpture?, side: Float,
         skinTint: Int, temper: Temper, lifeTemper: LifeTemper, frontX: Float, frontZ: Float,
         isCreature: Boolean, webbedFans: List<Fan>, closedLoops: List<Line>, faceFrame: FaceFrame?,
+        eyeCenters: Map<Pair<Eye, Float>, P3> = emptyMap(),
     ): EyePart? {
         when (d) {
             is Eye -> {
-                val c = if (sculpture == null) d.center else settle(d, sculpture, side)
+                val c = eyeCenters[d to side] ?: if (sculpture == null) d.center else settle(d, sculpture, side)
                 return eye(out, d, c, q, skinTint, temper, lifeTemper, side, frontX, frontZ * side, faceFrame)
             }
             is Orb -> {
@@ -639,6 +652,262 @@ object DetailBuilder {
         return P3(p[best] - m[best] * depth, p[best + 1] - m[best + 1] * depth, (p[best + 2] - m[best + 2] * depth) * side)
     }
 
+    /** Forward-turned living gaze pole for an eye in the `+z` build frame (IW-86 / IW-90). */
+    private fun eyePole(look: P3, frontX: Float, frontZ: Float): P3 {
+        var pole = unit(look)
+        val hasFront = frontX * frontX + frontZ * frontZ > 0.25f
+        if (hasFront) {
+            val origFwdDot = pole.x * frontX + pole.z * frontZ
+            if (origFwdDot < 0.86f && origFwdDot > -0.25f) {
+                val sideAmt = (1f - origFwdDot.coerceIn(0f, 0.86f) / 0.86f)
+                val turn = 0.70f * sideAmt + 0.16f
+                pole = unit(P3(pole.x + frontX * turn, pole.y * (1f - sideAmt * 0.30f), pole.z + frontZ * turn))
+            } else if (origFwdDot >= 0.86f) {
+                pole = unit(P3(pole.x * 0.86f + frontX * 0.14f, pole.y, pole.z * 0.86f + frontZ * 0.14f))
+            }
+        }
+        return pole
+    }
+
+    /** Scaled eyeball visual radius shared between clearance settling and mesh emission (IW-90). */
+    private fun eyeVisualRadius(d: Eye, center: P3): Float {
+        val eyeScale = when {
+            d.radius <= 0.10f -> 1.40f
+            else -> (1.40f - (d.radius - 0.10f) * 6.5f).coerceAtLeast(1.12f)
+        }
+        val scaled = d.radius * eyeScale
+        return if (d.mirror && abs(center.z) > 0.02f) {
+            min(scaled, max(d.radius * 1.18f, abs(center.z) * 0.76f))
+        } else scaled
+    }
+
+    /** Temper-shaped resting lid arch angles (upper, lower) in degrees, always leaving >= 86% of the iris open (IW-90). */
+    private fun eyeLidArches(temper: Temper, lifeTemper: LifeTemper): Pair<Float, Float> {
+        val proud = max(lifeTemper.anger, if (temper == Temper.FIERCE) 0.85f else 0f).coerceIn(0f, 1f)
+        val shy = max(lifeTemper.fear, if (temper == Temper.SHY) 0.80f else 0f).coerceIn(0f, 1f)
+        val merry = max(lifeTemper.play, if (temper == Temper.FRIENDLY) 0.80f else 0f).coerceIn(0f, 1f)
+        val upper = (40.5f - 6.0f * proud + 3.0f * shy + 1.5f * merry).coerceIn(34f, 45f)
+        val lower = (60f - 7.5f * merry - 4.0f * proud + 2.5f * shy).coerceIn(50f, 65f)
+        return upper to lower
+    }
+
+    /**
+     * Ensures no head skin (brow, cheek, bridge, snout, or asymmetric neighbouring disc) ever covers an eye's iris
+     * at rest, and balances paired eyes so left and right show the same iris share from front / 45° side view (IW-90).
+     */
+    private fun resolveEyeCenters(
+        details: List<Detail>,
+        sculpture: Sculpture,
+        frontX: Float,
+        frontZ: Float,
+        temper: Temper,
+        lifeTemper: LifeTemper,
+        faceFrame: FaceFrame?,
+    ): Map<Pair<Eye, Float>, P3> {
+        val out = LinkedHashMap<Pair<Eye, Float>, P3>()
+        val fl = sqrt(frontX * frontX + frontZ * frontZ).coerceAtLeast(1e-5f)
+        val fxN = frontX / fl; val fzN = frontZ / fl
+        val (upperArch, lowerArch) = eyeLidArches(temper, lifeTemper)
+        val proud = max(lifeTemper.anger, if (temper == Temper.FIERCE) 0.85f else 0f).coerceIn(0f, 1f)
+        val shy = max(lifeTemper.fear, if (temper == Temper.SHY) 0.80f else 0f).coerceIn(0f, 1f)
+        val merry = max(lifeTemper.play, if (temper == Temper.FRIENDLY) 0.80f else 0f).coerceIn(0f, 1f)
+        val curious = lifeTemper.curiosity.coerceIn(0f, 1f)
+        val field = sculpture.field
+        val marchStep = max(field.step * 0.45f, 0.015f)
+        val skinMargin = max(field.step * 0.35f, 0.008f)
+
+        class EyeEval(
+            val key: Pair<Eye, Float>,
+            val d: Eye,
+            val side: Float,
+            val base: P3,
+            var center: P3,
+            val pole: P3,
+            val right: P3,
+            val up: P3,
+            val r: Float,
+            val gazeIn: Float,
+            val gazeUp: Float,
+            val view: P3,
+            val surfNormal: P3,
+            var totalVis: Float = 1f,
+            var unliddedClear: Float = 1f,
+            var minSdf: Float = 1f,
+        )
+
+        fun evalClearance(e: EyeEval, c: P3): FloatArray {
+            var total = 0; var unlidded = 0; var clear = 0
+            var minSdf = Float.MAX_VALUE
+            val reach = max(e.r * 6.5f, 0.65f)
+            var gi = -4
+            while (gi <= 4) {
+                var gj = -4
+                while (gj <= 4) {
+                    val gx = gi * 0.165f; val gy = gj * 0.165f
+                    if (gx * gx + gy * gy <= 0.67f * 0.67f) {
+                        val lx = gx + e.gazeIn; val ly = gy + e.gazeUp
+                        val l2 = lx * lx + ly * ly
+                        if (l2 < 0.94f) {
+                            total++
+                            val cosA = sqrt(1f - l2)
+                            val thetaDeg = (acos(cosA.coerceIn(-1f, 1f)) * 180.0 / PI).toFloat()
+                            var phiDeg = (atan2(ly, lx) * 180.0 / PI).toFloat()
+                            if (phiDeg < -6f) phiDeg += 360f
+                            val inLid = if (phiDeg in -6f..186f) {
+                                val uf = (phiDeg + 6f) / 192f
+                                val arch = sin(uf * PI).toFloat()
+                                val lidTheta = 64f + (upperArch - 64f) * arch
+                                thetaDeg >= lidTheta - 1.5f
+                            } else {
+                                val uf = ((phiDeg - 186f) / 168f).coerceIn(0f, 1f)
+                                val arch = sin(uf * PI).toFloat()
+                                val lidTheta = 66f + (lowerArch - 66f) * arch
+                                thetaDeg >= lidTheta - 1.5f
+                            }
+                            if (!inLid) {
+                                unlidded++
+                                val nx = e.pole.x * cosA + e.right.x * lx + e.up.x * ly
+                                val ny = e.pole.y * cosA + e.right.y * lx + e.up.y * ly
+                                val nz = e.pole.z * cosA + e.right.z * lx + e.up.z * ly
+                                val px = c.x + nx * e.r
+                                val py = c.y + ny * e.r
+                                val pz = c.z + nz * e.r
+                                val sdf = field.sample(px, py, pz * e.side)
+                                if (sdf < minSdf) minSdf = sdf
+                                var ok = sdf >= skinMargin && (nx * e.view.x + ny * e.view.y + nz * e.view.z) > 0.04f
+                                if (ok) {
+                                    var t = marchStep
+                                    while (t <= reach) {
+                                        if (field.sample(px + e.view.x * t, py + e.view.y * t, (pz + e.view.z * t) * e.side) < 0.004f) {
+                                            ok = false; break
+                                        }
+                                        t += marchStep
+                                    }
+                                }
+                                if (ok) clear++
+                            }
+                        }
+                    }
+                    gj++
+                }
+                gi++
+            }
+            val tVis = if (total > 0) clear.toFloat() / total else 1f
+            val uVis = if (unlidded > 0) clear.toFloat() / unlidded else 1f
+            return floatArrayOf(tVis, uVis, if (minSdf == Float.MAX_VALUE) 1f else minSdf)
+        }
+
+        fun surfaceNormalAt(c: P3, side: Float, fallback: P3): P3 {
+            val h = max(field.step * 0.5f, 0.015f)
+            val gx = field.sample(c.x + h, c.y, c.z * side) - field.sample(c.x - h, c.y, c.z * side)
+            val gy = field.sample(c.x, c.y + h, c.z * side) - field.sample(c.x, c.y - h, c.z * side)
+            val gz = (field.sample(c.x, c.y, (c.z + h) * side) - field.sample(c.x, c.y, (c.z - h) * side))
+            val gl = sqrt(gx * gx + gy * gy + gz * gz)
+            return if (gl > 1e-5f) P3(gx / gl, gy / gl, gz / gl) else fallback
+        }
+
+        val evals = ArrayList<EyeEval>()
+        for (d in details) if (d is Eye) {
+            for (side in if (d.mirror) MIRRORED else SINGLE) {
+                val base = settle(d, sculpture, side)
+                val fzS = fzN * side
+                val origLook = unit(d.look)
+                val origFwdDot = origLook.x * fxN + origLook.z * fzS
+                val pole = eyePole(d.look, fxN, fzS)
+                val a = unit(if (abs(pole.y) < 0.9f) cross(Y, pole) else cross(X, pole))
+                val b = cross(pole, a)
+                val innerSign = if (faceFrame != null && faceFrame.eyeCenters.size >= 2) {
+                    val tx = faceFrame.midX - base.x; val ty = faceFrame.midY - base.y; val tz = faceFrame.midZ * side - base.z
+                    if (tx * a.x + ty * a.y + tz * a.z >= 0f) 1f else -1f
+                } else {
+                    if (base.z * a.z <= 0f) 1f else -1f
+                }
+                val sideTurnBonus = (1f - origFwdDot.coerceIn(0f, 1f)) * 0.12f
+                val gazeIn = (0.045f + 0.035f * curious + sideTurnBonus) * innerSign
+                val gazeUp = (0.025f * proud - 0.045f * shy + 0.015f * merry)
+                val r = eyeVisualRadius(d, base)
+                val view = if (origFwdDot < 0.72f) {
+                    val c45 = 0.70710678f
+                    val vA = P3(fxN * c45 - fzS * c45, 0f, fxN * c45 + fzS * c45)
+                    val vB = P3(fxN * c45 + fzS * c45, 0f, -fxN * c45 + fzS * c45)
+                    if (vA.x * origLook.x + vA.z * origLook.z >= vB.x * origLook.x + vB.z * origLook.z) vA else vB
+                } else {
+                    P3(fxN, 0f, fzS)
+                }
+                val sn = surfaceNormalAt(base, side, pole)
+                val ev = EyeEval(d to side, d, side, base, base, pole, a, b, r, gazeIn, gazeUp, view, sn)
+                val init = evalClearance(ev, base)
+                ev.totalVis = init[0]; ev.unliddedClear = init[1]; ev.minSdf = init[2]
+
+                // If skin covers any part of the iris, shift gently outward while keeping the eyeball back seated in the head.
+                if (ev.unliddedClear < 0.96f || ev.minSdf < skinMargin || ev.totalVis < 0.80f) {
+                    val dirs = listOf(
+                        unit(P3(pole.x * 0.65f + sn.x * 0.35f, pole.y * 0.65f + sn.y * 0.35f, pole.z * 0.65f + sn.z * 0.35f)),
+                        unit(P3(view.x * 0.60f + pole.x * 0.40f, view.y * 0.60f + pole.y * 0.40f, view.z * 0.60f + pole.z * 0.40f)),
+                        view,
+                    )
+                    var bestC = base
+                    var bestScore = ev.unliddedClear * 2f + ev.totalVis
+                    var bestInit = init
+                    var done = false
+                    for (dir in dirs) {
+                        if (done) break
+                        var s = 0.008f
+                        val maxS = r * 1.05f
+                        while (s <= maxS) {
+                            val cand = P3(base.x + dir.x * s, base.y + dir.y * s, base.z + dir.z * s)
+                            // Keep eyeball back hemisphere anchored inside the head so the eye never floats.
+                            val backSdf = field.sample(cand.x - dir.x * r * 0.80f, cand.y - dir.y * r * 0.80f, (cand.z - dir.z * r * 0.80f) * side)
+                            if (s > r * 0.42f && backSdf > 0.02f) break
+                            val res = evalClearance(ev, cand)
+                            val score = res[1] * 2f + res[0]
+                            if (score > bestScore + 0.005f) {
+                                bestScore = score; bestC = cand; bestInit = res
+                            }
+                            if (res[1] >= 0.96f && res[2] >= skinMargin && res[0] >= 0.80f) {
+                                bestC = cand; bestInit = res; done = true; break
+                            }
+                            s += 0.008f
+                        }
+                    }
+                    ev.center = bestC
+                    ev.totalVis = bestInit[0]; ev.unliddedClear = bestInit[1]; ev.minSdf = bestInit[2]
+                }
+                evals += ev
+            }
+        }
+
+        // Balance paired eyes so both eyes of a pair show the same iris share (within 5%).
+        if (evals.size == 2 && max(evals[0].r, evals[1].r) <= min(evals[0].r, evals[1].r) * 1.5f) {
+            val a = evals[0]; val b = evals[1]
+            if (abs(a.totalVis - b.totalVis) > 0.04f) {
+                val lower = if (a.totalVis < b.totalVis) a else b
+                val targetVis = max(a.totalVis, b.totalVis) - 0.03f
+                val dirs = listOf(lower.view, lower.pole, lower.surfNormal)
+                var bestC = lower.center
+                var bestVis = lower.totalVis
+                for (dir in dirs) {
+                    var s = 0.008f
+                    while (s <= lower.r * 0.75f) {
+                        val cand = P3(lower.center.x + dir.x * s, lower.center.y + dir.y * s, lower.center.z + dir.z * s)
+                        val backSdf = field.sample(cand.x - dir.x * lower.r * 0.88f, cand.y - dir.y * lower.r * 0.88f, (cand.z - dir.z * lower.r * 0.88f) * lower.side)
+                        if (backSdf > 0.025f) break
+                        val res = evalClearance(lower, cand)
+                        if (res[0] > bestVis + 0.005f) { bestVis = res[0]; bestC = cand }
+                        if (res[0] >= targetVis) break
+                        s += 0.008f
+                    }
+                    if (bestVis >= targetVis) break
+                }
+                lower.center = bestC
+                lower.totalVis = bestVis
+            }
+        }
+
+        for (ev in evals) out[ev.key] = ev.center
+        return out
+    }
+
     /**
      * Expressive eye with resting-on-iris upper lid, focused gaze direction, and asymmetric brow/lid mood driven by
      * [lifeTemper] (shy, proud/stern, merry, calm/curious) so eyes never stare blankly (IW-65 / IW-81).
@@ -648,20 +917,10 @@ object DetailBuilder {
         out: MeshBuffer, d: Eye, center: P3, q: Quality, skinTint: Int, temper: Temper,
         lifeTemper: LifeTemper, side: Float, frontX: Float, frontZ: Float, faceFrame: FaceFrame?,
     ): EyePart {
-        var pole = unit(d.look)
-        // Gently turn side-set eyes a little forward within what the design says so a being approaching head-on
-        // shares a living forward gaze instead of leaving both pupils off to the sides (IW-86).
+        val origLook = unit(d.look)
         val hasFront = frontX * frontX + frontZ * frontZ > 0.25f
-        val origFwdDot = if (hasFront) pole.x * frontX + pole.z * frontZ else 1f
-        if (hasFront) {
-            if (origFwdDot < 0.86f && origFwdDot > -0.25f) {
-                val sideAmt = (1f - origFwdDot.coerceIn(0f, 0.86f) / 0.86f)
-                val turn = 0.70f * sideAmt + 0.16f
-                pole = unit(P3(pole.x + frontX * turn, pole.y * (1f - sideAmt * 0.30f), pole.z + frontZ * turn))
-            } else if (origFwdDot >= 0.86f) {
-                pole = unit(P3(pole.x * 0.86f + frontX * 0.14f, pole.y, pole.z * 0.86f + frontZ * 0.14f))
-            }
-        }
+        val origFwdDot = if (hasFront) origLook.x * frontX + origLook.z * frontZ else 1f
+        val pole = eyePole(d.look, frontX, frontZ)
         // Right-handed eye frame: a = right (horizontal across eye), b = up (vertical), pole = look.
         val a = unit(if (abs(pole.y) < 0.9f) cross(Y, pole) else cross(X, pole))
         val b = cross(pole, a)
@@ -686,15 +945,7 @@ object DetailBuilder {
         val gazeInward = (0.045f + 0.035f * curious + sideTurnBonus) * innerSign
         val gazeUp = (0.025f * proud - 0.045f * shy + 0.015f * merry)
 
-        // Scale eye ~1.40x for small eyes, gently tempered on already-large turret eyes while preserving test invariants.
-        val eyeScale = when {
-            d.radius <= 0.10f -> 1.40f
-            else -> (1.40f - (d.radius - 0.10f) * 6.5f).coerceAtLeast(1.12f)
-        }
-        val scaled = d.radius * eyeScale
-        val r = if (d.mirror && abs(center.z) > 0.02f) {
-            min(scaled, max(d.radius * 1.18f, abs(center.z) * 0.76f))
-        } else scaled
+        val r = eyeVisualRadius(d, center)
         val angles = q.eyeAngles
         val sides = q.eyeSides
 
@@ -811,11 +1062,11 @@ object DetailBuilder {
         }
         val ballEnd = out.vertexCount - 1
 
-        // 3. Thickened watertight upper eyelid hood resting ON the upper iris (~31..43 deg) with temper slant!
+        // 3. Thickened watertight upper eyelid hood resting ON the upper iris (~34..45 deg) with temper slant!
         val lidU = max(6, sides / 2)
-        val upperArchCenter = (39.5f - 8.0f * proud + 3.5f * shy + 1.5f * merry).coerceIn(29f, 44f)
+        val (upperArchCenter, lowerArchCenter) = eyeLidArches(temper, lifeTemper)
         // Positive innerTiltDeg lowers the inner (nose-side) lid for stern/proud; negative lifts inner lid for shy/tender.
-        val upperInnerDropDeg = (7.5f * proud - 6.0f * shy - 1.5f * merry)
+        val upperInnerDropDeg = (6.0f * proud - 5.5f * shy - 1.5f * merry)
         val upperStart = out.vertexCount
         lidShell(
             out = out, c = center, rIn = r * 1.016f, rOut = r * 1.105f,
@@ -829,7 +1080,6 @@ object DetailBuilder {
         val upperEnd = out.vertexCount - 1
 
         // 4. Thickened watertight lower eyelid cradle: rises gently in a warm smile for merry tempers, taut for proud!
-        val lowerArchCenter = (59f - 9.5f * merry - 5.0f * proud + 3.0f * shy).coerceIn(46f, 64f)
         val lowerStart = out.vertexCount
         lidShell(
             out = out, c = center, rIn = r * 1.014f, rOut = r * 1.088f,

@@ -452,4 +452,240 @@ class FrontFacesTest {
         val betweenTips = field.sample(0f, tipY, armLimb.nodes[armLimb.nodes.size - 2])
         assertTrue("octopus arm tips stay separate (sdf=$betweenTips)", betweenTips > 0.05f)
     }
+
+    /** Exact 3D Möller-Trumbore ray-triangle hit test (t > 1e-4f). */
+    private fun rayHitsMesh(
+        ox: Float, oy: Float, oz: Float,
+        dx: Float, dy: Float, dz: Float,
+        pos: FloatArray, idx: IntArray,
+        triSubset: IntArray,
+        maxT: Float = 4f,
+    ): Boolean {
+        for (ti in triSubset) {
+            val i0 = idx[ti * 3] * 3; val i1 = idx[ti * 3 + 1] * 3; val i2 = idx[ti * 3 + 2] * 3
+            val v0x = pos[i0]; val v0y = pos[i0 + 1]; val v0z = pos[i0 + 2]
+            val e1x = pos[i1] - v0x; val e1y = pos[i1 + 1] - v0y; val e1z = pos[i1 + 2] - v0z
+            val e2x = pos[i2] - v0x; val e2y = pos[i2 + 1] - v0y; val e2z = pos[i2 + 2] - v0z
+            val px = dy * e2z - dz * e2y
+            val py = dz * e2x - dx * e2z
+            val pz = dx * e2y - dy * e2x
+            val det = e1x * px + e1y * py + e1z * pz
+            if (kotlin.math.abs(det) < 1e-7f) continue
+            val invDet = 1f / det
+            val tx = ox - v0x; val ty = oy - v0y; val tz = oz - v0z
+            val u = (tx * px + ty * py + tz * pz) * invDet
+            if (u < 0f || u > 1f) continue
+            val qx = ty * e1z - tz * e1y
+            val qy = tz * e1x - tx * e1z
+            val qz = tx * e1y - ty * e1x
+            val v = (dx * qx + dy * qy + dz * qz) * invDet
+            if (v < 0f || u + v > 1f) continue
+            val t = (e2x * qx + e2y * qy + e2z * qz) * invDet
+            if (t > 1e-4f && t < maxT) return true
+        }
+        return false
+    }
+
+    /** Measures `(visibleShare, skinCoveredShare)` of every eye in [d] against the actual 3D sculpture & eyelid meshes (IW-90). */
+    private fun measureIrisVisibility(d: FormDesign): List<Pair<Float, Float>> {
+        val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+        val scMesh = built.sculpture?.mesh ?: return emptyList()
+        val scField = built.sculpture.field
+        val eyeGroup = built.details.firstOrNull { it.eyes } ?: return emptyList()
+        if (eyeGroup.eyeParts.isEmpty()) return emptyList()
+        val fa = BodyFront.angle(d)
+        val fx = cos(fa); val fz = sin(fa)
+        // Collect original un-turned look directions matching emitted EyeParts order.
+        val origLooks = ArrayList<P3>()
+        for (det in d.details) if (det is Eye) {
+            val l = kotlin.math.sqrt(det.look.x * det.look.x + det.look.y * det.look.y + det.look.z * det.look.z).coerceAtLeast(1e-5f)
+            val ux = det.look.x / l; val uy = det.look.y / l; val uz = det.look.z / l
+            origLooks += P3(ux, uy, uz)
+            if (det.mirror) origLooks += P3(ux, uy, -uz)
+        }
+        val scPos = scMesh.positions; val scIdx = scMesh.indices
+        val eyePos = eyeGroup.mesh.positions; val eyeIdx = eyeGroup.mesh.indices
+        val out = ArrayList<Pair<Float, Float>>()
+        for ((ei, ep) in eyeGroup.eyeParts.withIndex()) {
+            val ol = origLooks.getOrElse(ei) { ep.look }
+            val origFwdDot = ol.x * fx + ol.z * fz
+            val view = if (origFwdDot < 0.72f) {
+                val c45 = 0.70710678f
+                val vAx = fx * c45 - fz * c45; val vAz = fx * c45 + fz * c45
+                val vBx = fx * c45 + fz * c45; val vBz = -fx * c45 + fz * c45
+                if (vAx * ol.x + vAz * ol.z >= vBx * ol.x + vBz * ol.z) P3(vAx, 0f, vAz) else P3(vBx, 0f, vBz)
+            } else {
+                P3(fx, 0f, fz)
+            }
+            // Pre-filter sculpture triangles near the eye ray corridor for fast exact ray tests.
+            val pad = ep.radius * 2.2f + 0.08f
+            val nearSc = ArrayList<Int>()
+            for (ti in 0 until scIdx.size / 3) {
+                val a = scIdx[ti * 3] * 3; val b = scIdx[ti * 3 + 1] * 3; val c = scIdx[ti * 3 + 2] * 3
+                val tMinY = minOf(scPos[a + 1], scPos[b + 1], scPos[c + 1])
+                val tMaxY = maxOf(scPos[a + 1], scPos[b + 1], scPos[c + 1])
+                if (tMaxY < ep.center.y - pad || tMinY > ep.center.y + pad) continue
+                val tMinX = minOf(scPos[a], scPos[b], scPos[c])
+                val tMaxX = maxOf(scPos[a], scPos[b], scPos[c])
+                val tMinZ = minOf(scPos[a + 2], scPos[b + 2], scPos[c + 2])
+                val tMaxZ = maxOf(scPos[a + 2], scPos[b + 2], scPos[c + 2])
+                val cx = (tMinX + tMaxX) * 0.5f - ep.center.x
+                val cz = (tMinZ + tMaxZ) * 0.5f - ep.center.z
+                val along = cx * view.x + cz * view.z
+                val perp = kotlin.math.abs(cx * (-view.z) + cz * view.x)
+                val triRad = kotlin.math.hypot(tMaxX - tMinX, tMaxZ - tMinZ) * 0.6f
+                if (along + triRad >= -pad && perp - triRad <= pad) nearSc += ti
+            }
+            val scTris = nearSc.toIntArray()
+            val lidTris = ArrayList<Int>()
+            for (ti in 0 until eyeIdx.size / 3) {
+                val v0 = eyeIdx[ti * 3]; val v1 = eyeIdx[ti * 3 + 1]; val v2 = eyeIdx[ti * 3 + 2]
+                if (v0 in ep.upperLidRange || v0 in ep.lowerLidRange ||
+                    v1 in ep.upperLidRange || v1 in ep.lowerLidRange ||
+                    v2 in ep.upperLidRange || v2 in ep.lowerLidRange
+                ) lidTris += ti
+            }
+            val lidArr = lidTris.toIntArray()
+            var total = 0; var visible = 0; var skinHit = 0
+            for (gi in -5..5) for (gj in -5..5) {
+                val lx = gi * 0.125f; val ly = gj * 0.125f
+                val l2 = lx * lx + ly * ly
+                if (l2 > 0.65f * 0.65f) continue
+                total++
+                val cosA = kotlin.math.sqrt(1f - l2)
+                val nx = ep.look.x * cosA + ep.right.x * lx + ep.up.x * ly
+                val ny = ep.look.y * cosA + ep.right.y * lx + ep.up.y * ly
+                val nz = ep.look.z * cosA + ep.right.z * lx + ep.up.z * ly
+                val px = ep.center.x + nx * ep.radius
+                val py = ep.center.y + ny * ep.radius
+                val pz = ep.center.z + nz * ep.radius
+                val ox = px + nx * 0.0015f; val oy = py + ny * 0.0015f; val oz = pz + nz * 0.0015f
+                val inSkin = scField.sample(px, py, pz) <= -0.002f
+                val hitSkin = inSkin || rayHitsMesh(ox, oy, oz, view.x, view.y, view.z, scPos, scIdx, scTris)
+                if (hitSkin) {
+                    skinHit++
+                } else {
+                    val facing = nx * view.x + ny * view.y + nz * view.z > 0.03f
+                    val hitLid = rayHitsMesh(ox, oy, oz, view.x, view.y, view.z, eyePos, eyeIdx, lidArr, maxT = ep.radius * 2.5f)
+                    if (facing && !hitLid) visible++
+                }
+            }
+            out += (visible.toFloat() / total) to (skinHit.toFloat() / total)
+        }
+        return out
+    }
+
+    /** Forty procedurally varied made-up heads (round, narrow, wide, snouted, flat, boxy, asymmetric, all tempers, IW-90). */
+    private fun fortyMadeUpHeads(): List<Pair<String, FormDesign>> {
+        val rng = Random(9040)
+        val tempers = dev.inkweaver.app.form.Temper.entries
+        val out = ArrayList<Pair<String, FormDesign>>(40)
+        for (i in 0 until 40) {
+            val sideEyed = i % 2 == 1
+            val hasSnout = i % 3 == 0
+            val asymmetric = i in 24..31
+            val flatOrBox = i in 32..39
+            val rx = 0.28f + rng.nextFloat() * 0.34f
+            val ry = 0.26f + rng.nextFloat() * 0.32f
+            val rz = if (flatOrBox && i % 2 == 0) rx * 0.36f else 0.26f + rng.nextFloat() * 0.32f
+            val hy = 1.6f + rng.nextFloat() * 0.8f
+            val parts = ArrayList<dev.inkweaver.app.form.Part>()
+            // Torso below/behind the head so head-to-body ratios span the full range.
+            parts += Ball(P3(0f, hy - ry - 0.55f, if (sideEyed) 0f else -0.05f), P3(0.45f, 0.55f, 0.38f), false, 0.14f, false)
+            if (flatOrBox && i % 2 == 1) {
+                parts += dev.inkweaver.app.form.Box(P3(0f, hy, 0f), P3(rx, ry, rz), 0.08f, 0f, 0.10f, false)
+            } else {
+                parts += Ball(P3(0f, hy, 0f), P3(rx, ry, rz), false, 0.12f, false)
+            }
+            if (asymmetric) {
+                // Asymmetric neighbouring cheek/disc on one side (like hand-drawn multi-disc heads).
+                parts += Ball(P3(rx * 0.42f, hy - ry * 0.05f, rz * 0.18f), P3(rx * 0.62f, ry * 0.65f, rz * 0.72f), false, 0.16f, false)
+            }
+            if (hasSnout) {
+                if (sideEyed) {
+                    parts += Limb(floatArrayOf(-rx * 0.7f, hy - ry * 0.18f, 0f, ry * 0.38f, -rx * 1.45f, hy - ry * 0.28f, 0f, ry * 0.20f), 0.10f, false)
+                } else {
+                    parts += Ball(P3(0f, hy - ry * 0.22f, rz * 0.88f), P3(rx * 0.38f, ry * 0.30f, rz * 0.42f), false, 0.10f, false)
+                }
+            }
+            val eyeR = (minOf(rx, ry, rz) * (0.17f + rng.nextFloat() * 0.12f)).coerceIn(0.042f, 0.11f)
+            val details = ArrayList<dev.inkweaver.app.form.Detail>()
+            if (sideEyed) {
+                val ex = -rx * (0.28f + rng.nextFloat() * 0.32f)
+                val ey = hy + ry * (0.05f + rng.nextFloat() * 0.22f)
+                val ez = rz * (0.78f + rng.nextFloat() * 0.14f)
+                val lx = -(0.22f + rng.nextFloat() * 0.48f)
+                details += Eye(P3(ex, ey, ez), eyeR, P3(lx, 0.04f, 0.85f), 0xd89630, true)
+            } else {
+                val spreadX = rx * (0.28f + rng.nextFloat() * 0.24f)
+                val ey = hy + ry * (0.05f + rng.nextFloat() * 0.20f)
+                val ez = rz * 0.92f
+                val splay = 0.06f + rng.nextFloat() * 0.16f
+                details += Eye(P3(-spreadX, ey, ez), eyeR, P3(-splay, 0.02f, 1f), 0x3b8a6b, false)
+                details += Eye(P3(spreadX, ey, ez), eyeR, P3(splay, 0.02f, 1f), 0x3b8a6b, false)
+            }
+            val temper = tempers[i % tempers.size]
+            val d = FormDesign(
+                name = "Head_$i",
+                story = "procedural head $i",
+                kind = DesignKind.CREATURE,
+                viewDistance = 6f,
+                skin = Skin(SkinPattern.CLOUDS, tint = 0x5c7c98, accent = 0xe8d4a6, dark = 0f),
+                parts = parts,
+                details = details,
+                world = WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+                nature = dev.inkweaver.app.form.Nature(temper, dev.inkweaver.app.form.Voice.NONE, dev.inkweaver.app.form.Gait.NONE),
+                life = LifePlan(front = !sideEyed, material = SubjectMaterial.SOFT, stature = 1.4f),
+            )
+            out += "madeup_$i" to d
+        }
+        return out
+    }
+
+    @Test
+    fun everyEyeIrisVisibleAndBalancedAcrossStoredUnseenAndFortyHeads() {
+        val cases = ArrayList<Pair<String, FormDesign>>()
+        // 1. All stored JSON designs with eyes.
+        val resRoot = File("src/test/resources")
+        resRoot.walkTopDown().filter { it.isFile && it.extension == "json" }.sortedBy { it.path }.forEach { f ->
+            val parsed = dev.inkweaver.app.form.DesignParser.parse(f.readText())
+            if (parsed is dev.inkweaver.app.form.DesignResult.Success) {
+                val d = parsed.design
+                if (d.details.any { it is Eye } && d.parts.any { it !is Ball || !it.cut }) {
+                    cases += f.relativeTo(resRoot).path to d
+                }
+            }
+        }
+        // 2. Unseen designs (River Stag, lantern_bell, twin_crest, and eyed LocalDesign drawings).
+        cases += "unseen_river_stag" to unseenSideEyedDesign()
+        for ((name, strokes) in unseenLocalDrawings()) {
+            val d = LocalDesign.of(strokes, name.hashCode().toLong() and 0xffffff)!!.design
+            if (d.details.any { it is Eye }) cases += "unseen_local_$name" to d
+        }
+        for ((name, strokes) in LocalDesignTest().drawings) {
+            val d = LocalDesign.of(strokes, 3L)!!.design
+            if (d.details.any { it is Eye }) cases += "local_$name" to d
+        }
+        // 3. 40 made-up heads.
+        cases += fortyMadeUpHeads()
+
+        val failures = ArrayList<String>()
+        var checkedEyes = 0
+        for ((name, d) in cases) {
+            val res = measureIrisVisibility(d)
+            if (res.isEmpty()) continue
+            checkedEyes += res.size
+            for ((ei, pair) in res.withIndex()) {
+                val (vis, skinCov) = pair
+                if (vis < 0.70f) failures += "$name eye#$ei vis=${"%.2f".format(vis)} (<0.70) skinCov=${"%.2f".format(skinCov)}"
+                if (skinCov > 0.12f) failures += "$name eye#$ei skinCov=${"%.2f".format(skinCov)} (>0.12)"
+            }
+            if (res.size == 2) {
+                val diff = kotlin.math.abs(res[0].first - res[1].first)
+                if (diff > 0.10f) failures += "$name pair diff=${"%.2f".format(diff)} (>0.10) L=${"%.2f".format(res[0].first)} R=${"%.2f".format(res[1].first)}"
+            }
+        }
+        assertTrue("checked >= 100 eyes (got $checkedEyes across ${cases.size} designs)", checkedEyes >= 100)
+        assertTrue("Iris visibility failures (${failures.size}/${cases.size}):\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
 }
