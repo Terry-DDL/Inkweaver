@@ -1,0 +1,359 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.BodyFront
+import dev.inkweaver.app.form.DesignParser
+import dev.inkweaver.app.form.DesignResult
+import dev.inkweaver.app.form.Eye
+import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Setting
+import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * IW-81 Living Things offline preview & verification for all 13 new subjects and the 6 old subjects.
+ * Captures baseline RGB tiles into `/tmp/iw81_before` when that folder exists, and after tiles +
+ * before-beside-after contact sheets into `/tmp/iw81_after` and `/tmp/iw81_out` when those exist.
+ */
+class LivingThingsTest {
+
+    private fun loadDesign(path: String): FormDesign =
+        (DesignParser.parse(File(path).readText()) as DesignResult.Success).design
+
+    private fun linearToSrgbByte(v: Float): Int =
+        (WorldLight.linearToSrgb(v) * 255f + 0.5f).toInt().coerceIn(0, 255)
+
+    private fun skinTexLinear(pic: SkinPicture): CreaturePreviewTest.TextureRgb {
+        val lin = FloatArray(pic.width * pic.height * 3)
+        val px = pic.pixels
+        for (i in px.indices) {
+            val c = px[i]
+            val o = i * 3
+            lin[o] = WorldLight.srgbToLinear(((c shr 16) and 0xFF) / 255f)
+            lin[o + 1] = WorldLight.srgbToLinear(((c shr 8) and 0xFF) / 255f)
+            lin[o + 2] = WorldLight.srgbToLinear((c and 0xFF) / 255f)
+        }
+        return CreaturePreviewTest.TextureRgb(pic.width, pic.height, lin, clamp = true)
+    }
+
+    private fun headCenterOf(d: FormDesign): FloatArray? {
+        val eyes = d.details.filterIsInstance<Eye>()
+        if (eyes.isEmpty()) return null
+        var x = 0f; var y = 0f; var z = 0f; var n = 0
+        for (e in eyes) {
+            x += e.center.x; y += e.center.y; z += e.center.z; n++
+            if (e.mirror) { x += e.center.x; y += e.center.y; z -= e.center.z; n++ }
+        }
+        return floatArrayOf(x / n, y / n, z / n)
+    }
+
+    private fun worldScaleOf(d: FormDesign, batches: List<PaintedBatch>): Float {
+        val stature = d.effectiveLife().stature ?: return 1f
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+        for (b in batches) {
+            val p = b.positions
+            for (i in p.indices step 3) {
+                minX = min(minX, p[i]); maxX = max(maxX, p[i])
+                minY = min(minY, p[i + 1]); maxY = max(maxY, p[i + 1])
+                minZ = min(minZ, p[i + 2]); maxZ = max(maxZ, p[i + 2])
+            }
+        }
+        val longest = max(maxX - minX, max(maxY - minY, maxZ - minZ)).coerceAtLeast(0.1f)
+        return (stature / longest).coerceIn(0.05f, 3f)
+    }
+
+    /**
+     * Exact PICO UnlitMaterial software rasterizer supporting opaque and alpha-blended translucent batches
+     * (sorted back-to-front per triangle for transparent batches) at real world distance.
+     */
+    private fun renderSubject(
+        batches: List<PaintedBatch>,
+        skinTex: CreaturePreviewTest.TextureRgb?,
+        palette: MoodPalette,
+        ground: Ground,
+        frontAngle: Float,
+        worldScale: Float,
+        yawDegOffset: Float,
+        elevDeg: Float,
+        distMeters: Float?,
+        focusPoint: FloatArray?,
+        w: Int,
+        h: Int,
+        contourScale: Float = 1f,
+    ): ByteArray {
+        val linBuf = FloatArray(w * h * 3)
+        val skyTop = Painter.rgb(palette.top)
+        val horizon = Painter.rgb(palette.paper)
+        val groundHex = when {
+            palette.water != null -> palette.water!!.below
+            ground == Ground.SAND -> if (palette == MoodPalette.DESERT_NIGHT) 0x45536b else 0xdcc498
+            ground == Ground.WATER -> if (palette == MoodPalette.NIGHT) 0x263c5e else 0x7da7b2
+            palette == MoodPalette.NIGHT -> 0x27403a
+            else -> 0x7ea568
+        }
+        val gnd = Painter.rgb(groundHex)
+        val horizonRow = (h * 0.54f).toInt()
+        for (y in 0 until h) {
+            val br: Float; val bg: Float; val bb: Float
+            if (y < horizonRow) {
+                val t = y.toFloat() / max(1, horizonRow)
+                br = WorldLight.srgbToLinear(Painter.mix(skyTop[0], horizon[0], t))
+                bg = WorldLight.srgbToLinear(Painter.mix(skyTop[1], horizon[1], t))
+                bb = WorldLight.srgbToLinear(Painter.mix(skyTop[2], horizon[2], t))
+            } else {
+                val t = ((y - horizonRow).toFloat() / max(1, h - horizonRow)).coerceIn(0f, 1f)
+                br = WorldLight.srgbToLinear(Painter.mix(horizon[0], gnd[0], t * 0.85f))
+                bg = WorldLight.srgbToLinear(Painter.mix(horizon[1], gnd[1], t * 0.85f))
+                bb = WorldLight.srgbToLinear(Painter.mix(horizon[2], gnd[2], t * 0.85f))
+            }
+            val row = y * w * 3
+            for (x in 0 until w) {
+                val o = row + x * 3
+                linBuf[o] = br; linBuf[o + 1] = bg; linBuf[o + 2] = bb
+            }
+        }
+        val zbuf = FloatArray(w * h) { Float.POSITIVE_INFINITY }
+
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+        for (b in batches) {
+            val p = b.positions
+            for (i in p.indices step 3) {
+                minX = min(minX, p[i]); maxX = max(maxX, p[i])
+                minY = min(minY, p[i + 1]); maxY = max(maxY, p[i + 1])
+                minZ = min(minZ, p[i + 2]); maxZ = max(maxZ, p[i + 2])
+            }
+        }
+        val cx = (minX + maxX) * 0.5f; val cy = (minY + maxY) * 0.5f; val cz = (minZ + maxZ) * 0.5f
+        val rad = sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY) + (maxZ - minZ) * (maxZ - minZ)) * 0.5f
+        val tgtX = focusPoint?.get(0) ?: cx
+        val tgtY = focusPoint?.get(1) ?: cy
+        val tgtZ = focusPoint?.get(2) ?: cz
+        val fov = 42f
+        val f = (h * 0.5f) / kotlin.math.tan((fov * PI / 360.0).toFloat())
+        val distDesign = if (distMeters != null) {
+            (distMeters / worldScale.coerceAtLeast(0.05f)).coerceIn(rad * 0.42f, rad * 4.5f)
+        } else {
+            rad * 2.55f
+        }
+        val yaw = frontAngle + (yawDegOffset * PI / 180.0).toFloat()
+        val elev = (elevDeg * PI / 180.0).toFloat()
+        val ex = tgtX + cos(yaw) * cos(elev) * distDesign
+        val ey = tgtY + sin(elev) * distDesign
+        val ez = tgtZ + sin(yaw) * cos(elev) * distDesign
+
+        var fx = tgtX - ex; var fy = tgtY - ey; var fz = tgtZ - ez
+        val fl = sqrt(fx * fx + fy * fy + fz * fz).coerceAtLeast(1e-6f)
+        fx /= fl; fy /= fl; fz /= fl
+        var rx = -fz; var ry = 0f; var rz = fx
+        val rl = sqrt(rx * rx + rz * rz).coerceAtLeast(1e-6f)
+        rx /= rl; rz /= rl
+        val ux = ry * fz - rz * fy; val uy = rz * fx - rx * fz; val uz = rx * fy - ry * fx
+
+        val texSample = FloatArray(3)
+        val grainLinear = WorldLight.srgbToLinear(0.955f)
+        val ordered = batches.sortedBy { it.transparent }
+
+        for (b in ordered) {
+            val basePos = b.contourBase
+            val ext = b.contourExtrude
+            val pos = if (basePos != null && ext != null && b.contourRefDist > 0.05f && distMeters != null) {
+                val cs = Contours.distanceScale(distMeters, b.contourRefDist, b.contourTrueSize) * contourScale
+                FloatArray(basePos.size) { k -> basePos[k] + ext[k] * cs }
+            } else b.positions
+            val cols = b.colors
+            val uvs = b.uvs
+            val idx = b.indices
+            val vc = pos.size / 3
+            val sx = FloatArray(vc); val sy = FloatArray(vc); val sz = FloatArray(vc)
+            for (i in 0 until vc) {
+                val dx = pos[i * 3] - ex; val dy = pos[i * 3 + 1] - ey; val dz = pos[i * 3 + 2] - ez
+                val czv = dx * fx + dy * fy + dz * fz
+                sz[i] = czv
+                if (czv > 0.03f) {
+                    sx[i] = w * 0.5f + (dx * rx + dy * ry + dz * rz) / czv * f
+                    sy[i] = h * 0.5f - (dx * ux + dy * uy + dz * uz) / czv * f
+                }
+            }
+            val useSkin = b.texture == PaintTexture.SKIN && skinTex != null
+            val useGrain = b.texture == PaintTexture.GRAIN
+            val triCount = idx.size / 3
+            val triOrder = if (b.transparent) {
+                IntArray(triCount) { it }.sortedByDescending { t ->
+                    (sz[idx[t * 3]] + sz[idx[t * 3 + 1]] + sz[idx[t * 3 + 2]]) * 0.3333f
+                }.toIntArray()
+            } else null
+
+            for (ti in 0 until triCount) {
+                val t = (triOrder?.get(ti) ?: ti) * 3
+                val i0 = idx[t]; val i1 = idx[t + 1]; val i2 = idx[t + 2]
+                val z0 = sz[i0]; val z1 = sz[i1]; val z2 = sz[i2]
+                if (z0 <= 0.03f || z1 <= 0.03f || z2 <= 0.03f) continue
+                val x0 = sx[i0]; val y0 = sy[i0]
+                val x1 = sx[i1]; val y1 = sy[i1]
+                val x2 = sx[i2]; val y2 = sy[i2]
+                val area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+                if (!b.twoSided && area >= -1e-4f) continue
+                if (abs(area) < 1e-4f) continue
+                val invArea = 1f / area
+                val minPx = max(0, floor(min(x0, min(x1, x2))).toInt())
+                val maxPx = min(w - 1, ceil(max(x0, max(x1, x2))).toInt())
+                val minPy = max(0, floor(min(y0, min(y1, y2))).toInt())
+                val maxPy = min(h - 1, ceil(max(y0, max(y1, y2))).toInt())
+                val iz0 = 1f / z0; val iz1 = 1f / z1; val iz2 = 1f / z2
+                val u0 = uvs[i0 * 2] * iz0; val v0 = uvs[i0 * 2 + 1] * iz0
+                val u1 = uvs[i1 * 2] * iz1; val v1 = uvs[i1 * 2 + 1] * iz1
+                val u2 = uvs[i2 * 2] * iz2; val v2 = uvs[i2 * 2 + 1] * iz2
+                val r0 = cols[i0 * 4]; val g0 = cols[i0 * 4 + 1]; val b0 = cols[i0 * 4 + 2]; val a0 = cols[i0 * 4 + 3]
+                val r1 = cols[i1 * 4]; val g1 = cols[i1 * 4 + 1]; val b1 = cols[i1 * 4 + 2]; val a1 = cols[i1 * 4 + 3]
+                val r2 = cols[i2 * 4]; val g2 = cols[i2 * 4 + 1]; val b2 = cols[i2 * 4 + 2]; val a2 = cols[i2 * 4 + 3]
+                for (py in minPy..maxPy) {
+                    val qy = py + 0.5f
+                    val row = py * w
+                    for (px in minPx..maxPx) {
+                        val qx = px + 0.5f
+                        val w0 = ((x1 - qx) * (y2 - qy) - (y1 - qy) * (x2 - qx)) * invArea
+                        val w1 = ((x2 - qx) * (y0 - qy) - (y2 - qy) * (x0 - qx)) * invArea
+                        val w2 = 1f - w0 - w1
+                        if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue
+                        val z = 1f / (w0 * iz0 + w1 * iz1 + w2 * iz2)
+                        val cell = row + px
+                        if (z >= zbuf[cell]) continue
+                        var cr = w0 * r0 + w1 * r1 + w2 * r2
+                        var cg = w0 * g0 + w1 * g1 + w2 * g2
+                        var cb = w0 * b0 + w1 * b1 + w2 * b2
+                        if (useSkin) {
+                            val uu = (w0 * u0 + w1 * u1 + w2 * u2) * z
+                            val vv = (w0 * v0 + w1 * v1 + w2 * v2) * z
+                            skinTex!!.sample(uu, vv, texSample)
+                            cr *= texSample[0]; cg *= texSample[1]; cb *= texSample[2]
+                        } else if (useGrain) {
+                            cr *= grainLinear; cg *= grainLinear; cb *= grainLinear
+                        }
+                        val o = cell * 3
+                        if (!b.transparent) {
+                            zbuf[cell] = z
+                            linBuf[o] = cr; linBuf[o + 1] = cg; linBuf[o + 2] = cb
+                        } else {
+                            val a = (w0 * a0 + w1 * a1 + w2 * a2).coerceIn(0f, 1f)
+                            if (a > 0.01f) {
+                                linBuf[o] = linBuf[o] * (1f - a) + cr * a
+                                linBuf[o + 1] = linBuf[o + 1] * (1f - a) + cg * a
+                                linBuf[o + 2] = linBuf[o + 2] * (1f - a) + cb * a
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val rgb = ByteArray(w * h * 3)
+        for (i in linBuf.indices) rgb[i] = linearToSrgbByte(linBuf[i]).toByte()
+        return rgb
+    }
+
+    private fun stitchGrid(rows: List<List<ByteArray>>, tileW: Int, tileH: Int, out: File) {
+        val gap = 6
+        val cols = rows.first().size
+        val rCount = rows.size
+        val sw = cols * tileW + (cols - 1) * gap
+        val sh = rCount * tileH + (rCount - 1) * gap
+        val sheet = ByteArray(sw * sh * 3) { 0xD8.toByte() }
+        for (r in 0 until rCount) for (c in 0 until cols) {
+            val tile = rows[r][c]
+            val ox = c * (tileW + gap); val oy = r * (tileH + gap)
+            for (y in 0 until tileH) {
+                System.arraycopy(tile, y * tileW * 3, sheet, ((oy + y) * sw + ox) * 3, tileW * 3)
+            }
+        }
+        CreaturePreviewTest().writePng(out, sw, sh, sheet)
+    }
+
+    @Test
+    fun renderAll19BeforeOrAfterSnapshots() {
+        val beforeDir = File("/tmp/iw81_before").takeIf { it.isDirectory }
+        val afterDir = File("/tmp/iw81_after").takeIf { it.isDirectory }
+        val outDir = File("/tmp/iw81_out").takeIf { it.isDirectory }
+        if (beforeDir == null && afterDir == null) return
+
+        val all19 = listOf(
+            "a01_octopus" to "src/test/resources/anything/a01.json",
+            "a02_snake" to "src/test/resources/anything/a02.json",
+            "a03_dog" to "src/test/resources/anything/a03.json",
+            "a04_elephant" to "src/test/resources/anything/a04.json",
+            "a05_jellyfish" to "src/test/resources/anything/a05.json",
+            "a06_kettle" to "src/test/resources/anything/a06.json",
+            "a07_umbrella" to "src/test/resources/anything/a07.json",
+            "a08_bicycle" to "src/test/resources/anything/a08.json",
+            "a09_person" to "src/test/resources/anything/a09.json",
+            "a10_whirl" to "src/test/resources/anything/a10.json",
+            "a11_centipede" to "src/test/resources/anything/a11.json",
+            "a12_kite" to "src/test/resources/anything/a12.json",
+            "a13_frog" to "src/test/resources/anything/a13.json",
+            "old_cat" to "src/test/resources/ai/answer-cat.json",
+            "old_bird" to "src/test/resources/ai/answer-bird.json",
+            "old_fish" to "src/test/resources/ai/answer-fish.json",
+            "old_long" to "src/test/resources/ai/answer-long.json",
+            "old_shelled" to "src/test/resources/ai/answer-shelled.json",
+            "old_winged" to "src/test/resources/ai/answer-winged.json",
+        )
+
+        val tile = 240
+        val isAfter = afterDir != null
+        val modeDir = afterDir ?: beforeDir!!
+
+        for ((name, path) in all19) {
+            val d = loadDesign(path)
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            val world = PaintedWorld.of(built, d.skin, 7L)
+            val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+            val skinTex = world.skinPicture?.let { skinTexLinear(it) }
+            val fa = BodyFront.angle(d)
+            val scale = worldScaleOf(d, batches)
+            val head = headCenterOf(d)
+
+            // Full 3/4 view (natural framing) + 0.7 m close-up (head/face if eyed, else body center)
+            val fullImg = renderSubject(batches, skinTex, world.palette, world.ground, fa, scale, 22f, 10f, null, null, tile, tile)
+            val closeImg = renderSubject(batches, skinTex, world.palette, world.ground, fa, scale, 8f, 6f, 0.7f, head, tile, tile)
+            File(modeDir, "${name}_full.rgb").writeBytes(fullImg)
+            File(modeDir, "${name}_close.rgb").writeBytes(closeImg)
+            assertTrue(fullImg.size == tile * tile * 3)
+        }
+
+        if (isAfter && beforeDir != null && outDir != null) {
+            // Sheet 1: 13 new subjects — columns: [Before Full, After Full, Before 0.7m, After 0.7m] split into 2 readable sheets
+            fun writeSheet(fileName: String, subset: List<Pair<String, String>>) {
+                val rows = subset.map { (name, _) ->
+                    listOf(
+                        File(beforeDir, "${name}_full.rgb").readBytes(),
+                        File(afterDir, "${name}_full.rgb").readBytes(),
+                        File(beforeDir, "${name}_close.rgb").readBytes(),
+                        File(afterDir, "${name}_close.rgb").readBytes(),
+                    )
+                }
+                stitchGrid(rows, tile, tile, File(outDir, fileName))
+            }
+            writeSheet("01_new_a01_a07.png", all19.subList(0, 7))
+            writeSheet("02_new_a08_a13.png", all19.subList(7, 13))
+            writeSheet("03_old_six.png", all19.subList(13, 19))
+            // Also a dedicated highlight sheet: jellyfish, person, cat, frog, bird, fish, umbrella (full + 0.7m)
+            val highlights = listOf("a05_jellyfish", "a09_person", "old_cat", "a13_frog", "old_bird", "old_fish", "a07_umbrella")
+                .map { k -> all19.first { it.first == k } }
+            writeSheet("00_highlights.png", highlights)
+        }
+    }
+}
