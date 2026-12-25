@@ -2,7 +2,6 @@ package dev.inkweaver.app.form
 
 import dev.inkweaver.app.paint.BodyBend
 import dev.inkweaver.app.paint.CreatureLife
-import dev.inkweaver.app.paint.CreaturePreviewTest
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PaintedWorld
@@ -317,43 +316,5 @@ class AnatomyTest {
             }
         }
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
-    }
-
-    /** Before beside after, when IW105_PICTURES names a folder: from the person's place, from the front, at three quarters. */
-    @Test
-    fun pictures() {
-        val out = System.getenv("IW105_PICTURES")?.let(::File) ?: return
-        val r = CreaturePreviewTest()
-        val shown = listOf(
-            "cat" to File("src/test/resources/ai/answer-cat.json").readText(),
-            "bird" to File("src/test/resources/ai/answer-bird.json").readText(),
-            "elephant" to animal(-1f, 4, 1f, 1f, 0.55f, 0.5f, false),
-            "dog" to animal(1f, 4, -1f, 0.8f, 0.42f, 0.7f, false),
-            "snake" to animal(-1f, 0, 1f, 1.3f, 0.34f, 0.25f, false),
-            "person" to person(),
-            "crab" to crab(),
-            "unseen-six-legs" to animal(1f, 6, -1f, 1.1f, 0.4f, 0.4f, false),
-            "unseen-winged-two-legs" to animal(-1f, 2, 1f, 0.6f, 0.45f, 0.9f, true),
-        )
-        val w = 320
-        for ((name, text) in shown) {
-            val tiles = ArrayList<ByteArray>()
-            for (stand in listOf(false, true)) {
-                val d = read(text, stand)
-                val world = PaintedWorld.of(FormEngine.build(d, 7L, PaintLimits.FORM), d.skin, 7L)
-                val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-                val skin = world.skinPicture?.let { r.skinPictureTexture(it) }
-                // The viewer stands at +z; the two other views go by the front the body has afterwards.
-                val front = BodyFront.angle(read(text))
-                for ((a, yaw) in listOf((Math.PI / 2).toFloat() to 0f, front to 0f, front to 40f)) {
-                    tiles += r.renderView(batches, skin, a, yaw, 8f, w, w)
-                }
-            }
-            val sheet = ByteArray(w * 3 * w * 2 * 3)
-            tiles.forEachIndexed { i, t ->
-                for (row in 0 until w) t.copyInto(sheet, ((i / 3 * w + row) * w * 3 + (i % 3) * w) * 3, row * w * 3, (row + 1) * w * 3)
-            }
-            r.writePng(File(out, "$name.png"), w * 3, w * 2, sheet)
-        }
     }
 }

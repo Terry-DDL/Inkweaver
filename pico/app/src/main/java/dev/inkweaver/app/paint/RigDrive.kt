@@ -60,6 +60,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         val frame = prepared.rig.frame
         Walker(s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ), prepared.rearSlope))
     }
+    /** The walker of a body on legs, for measuring. */
+    val walking get() = walker
     /** The bones the walker posed, over every mesh. Nothing is scaled, bent or braked. */
     private fun walk(pr: PreparedPartRig, walker: Walker): Boolean {
         val skeleton = pr.rig.skeleton!!

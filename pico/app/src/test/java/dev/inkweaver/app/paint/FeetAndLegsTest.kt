@@ -32,7 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * IW-99a leg, foot, and trunk sculpting verification and before-beside-after sheet renderer.
+ * IW-99a leg, foot, and trunk sculpting verification and verification.
  * Half of the sheet (6 of 12) are made-up beings from random seeds (rule 19: 0..12 legs, thick/thin,
  * unequal, crooked, arbitrary facing, 0..2 heads, wings/tail, varied materials).
  */
@@ -330,79 +330,6 @@ class FeetAndLegsTest {
         val along = if (forFront) maxMeshAlong * 0.85f else 0f
         val lat = if (forFront) 0f else maxMeshNearLat * 0.85f
         return floatArrayOf(cx + fx * along + sx * lat, focusY, cz + fz * along + sz * lat)
-    }
-
-    private fun snapFourViews(d: FormDesign, tile: Int): Pair<List<ByteArray>, Int> {
-        val built = FormEngine.build(d, 7L, PaintLimits.FORM)
-        val world = PaintedWorld.of(built, d.skin, 7L)
-        val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-        val skinTex = world.skinPicture?.let { renderer.skinTexLinear(it) }
-        val fa = BodyFront.angle(d)
-        val sc = renderer.worldScaleOf(d, batches)
-        val sideFocus = lowerBodyFocus(d, batches, fa, sc, forFront = false)
-        val frontFocus = lowerBodyFocus(d, batches, fa, sc, forFront = true)
-        val sideFull = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 90f, 6f, null, null, tile, tile)
-        val frontFull = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 0f, 6f, null, null, tile, tile)
-        val sideClose = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 90f, 5f, 0.7f, sideFocus, tile, tile)
-        val frontClose = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 0f, 8f, 0.7f, frontFocus, tile, tile)
-        val tris = built.sculpture?.mesh?.triangleCount ?: 0
-        return listOf(sideFull, frontFull, sideClose, frontClose) to tris
-    }
-
-    @Test
-    fun renderBeforeOrAfterSheets() {
-        val beforeDir = File(System.getProperty("iw99a.before") ?: "/tmp/iw99a_before_v2").takeIf { it.isDirectory }
-        val afterDir = File(System.getProperty("iw99a.after") ?: "/tmp/iw99a_after_v2").takeIf { it.isDirectory }
-        val outDir = File(System.getProperty("iw99a.out") ?: "/tmp/iw99a_out_v2").takeIf { it.isDirectory }
-        if (beforeDir == null && afterDir == null) return
-
-        val tile = 210
-        val isAfter = afterDir != null
-        val modeDir = afterDir ?: beforeDir!!
-        val subjects = sheetSubjects()
-        val triLog = StringBuilder()
-
-        for ((name, d) in subjects) {
-            val (views, tris) = snapFourViews(d, tile)
-            val tags = listOf("sf", "ff", "sc", "fc")
-            for (k in views.indices) {
-                File(modeDir, "${name}_${tags[k]}.rgb").writeBytes(views[k])
-                assertTrue(views[k].size == tile * tile * 3)
-            }
-            triLog.append("$name (${d.name}): $tris\n")
-        }
-        File(modeDir, "tris.txt").writeText(triLog.toString())
-
-        if (!isAfter && beforeDir != null) {
-            val rows1 = subjects.take(6).map { (n, _) ->
-                listOf("sf", "ff", "sc", "fc").map { t -> File(beforeDir, "${n}_$t.rgb").readBytes() }
-            }
-            val rows2 = subjects.drop(6).map { (n, _) ->
-                listOf("sf", "ff", "sc", "fc").map { t -> File(beforeDir, "${n}_$t.rgb").readBytes() }
-            }
-            renderer.stitchGrid(rows1, tile, tile, File(beforeDir, "before_known.png"))
-            renderer.stitchGrid(rows2, tile, tile, File(beforeDir, "before_random.png"))
-        }
-
-        if (isAfter && beforeDir != null && outDir != null) {
-            fun writePairSheet(fileName: String, group: List<Pair<String, FormDesign>>) {
-                val rows = group.map { (n, _) ->
-                    listOf(
-                        File(beforeDir, "${n}_sf.rgb").readBytes(),
-                        File(afterDir, "${n}_sf.rgb").readBytes(),
-                        File(beforeDir, "${n}_ff.rgb").readBytes(),
-                        File(afterDir, "${n}_ff.rgb").readBytes(),
-                        File(beforeDir, "${n}_sc.rgb").readBytes(),
-                        File(afterDir, "${n}_sc.rgb").readBytes(),
-                        File(beforeDir, "${n}_fc.rgb").readBytes(),
-                        File(afterDir, "${n}_fc.rgb").readBytes(),
-                    )
-                }
-                renderer.stitchGrid(rows, tile, tile, File(outDir, fileName))
-            }
-            writePairSheet("sheet_1_known.png", subjects.take(6))
-            writePairSheet("sheet_2_random.png", subjects.drop(6))
-        }
     }
 
     @Test

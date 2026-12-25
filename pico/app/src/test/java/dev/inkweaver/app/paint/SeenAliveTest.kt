@@ -20,6 +20,8 @@ class SeenAliveTest {
 
     private class Being(val life: CreatureLife, val drive: RigDrive, val skin: PartRig.SkinBinding)
 
+    private val STILL = 0.12f
+
     private fun design(body: String, stature: Float, bond: String): FormDesign {
         val text = File("src/test/resources/ai/answer-$body.json").readText()
         val block = "\"stature\":$stature,\"bond\":" + File("src/test/resources/bond/$bond.json").readText()
@@ -45,11 +47,16 @@ class SeenAliveTest {
         return Being(life, RigDrive(PreparedPartRig(rig, binds)), skin)
     }
 
-    /** The farthest any place of the skin moves in one frame, in the body's own measure, while it walks out. */
+    /**
+     * The worst frame of a walk out, as the farthest any place of the skin moves over what it may. Standing feet hold
+     * it to [STILL]. A swinging foot goes a whole stride, at most 2.3 leg lengths (Alexander), along the way of least
+     * jerk (peak 1.875 times the mean) in the time a leg of its length in the world takes to swing, never under 0.09 s.
+     */
     private fun walkOutJump(b: Being): Float {
         val prev = b.skin.outPos.copyOf()
         var most = 0f
         var t = 0f
+        var swung = false
         while (t < CreatureLife.WALK_SEC + 0.5f) {
             t += dt
             b.life.advance(t, floatArrayOf(0f, 1.65f, 7f))
@@ -61,7 +68,16 @@ class SeenAliveTest {
                 step = max(step, sqrt(x * x + y * y + z * z))
             }
             p.copyInto(prev)
-            most = max(most, step)
+            val walker = b.drive.walking
+            val swinging = walker != null && walker.spec.legs.indices.any { !walker.planted(it) }
+            var may = STILL
+            if (walker != null && (swinging || swung)) {
+                val leg = walker.spec.legLength
+                val swing = max(0.8f * sqrt(leg * b.life.scale / 9.81f), 0.09f)
+                may = max(STILL, 1.875f * 2.3f * leg * dt / swing)
+            }
+            swung = swinging
+            most = max(most, step / may)
         }
         return most
     }
@@ -72,7 +88,7 @@ class SeenAliveTest {
         for (body in listOf("shelled", "cat", "bird", "long", "winged", "fish")) for (stature in floatArrayOf(0.25f, 0.6f, 2.6f, 7f)) {
             val jump = walkOutJump(being(design(body, stature, "two")))
             println("WALK $body $stature ${"%.3f".format(jump)}")
-            if (jump > 0.12f) errs += "$body@$stature=$jump"
+            if (jump > 1f) errs += "$body@$stature=$jump"
         }
         assertTrue(errs.joinToString(), errs.isEmpty())
     }

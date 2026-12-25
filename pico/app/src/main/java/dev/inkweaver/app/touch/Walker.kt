@@ -248,12 +248,19 @@ class Walker(val spec: BodySpec) {
         // Farther than any walk: it was put somewhere else.
         if (!started || hypot(goalX - x, goalZ - z) > max(6f, 60f * spec.legLength * k)) {
             started = true; x = goalX; z = goalZ; heading = goalHeading; size = k; lagHeading = heading; velX = 0f; velZ = 0f; turn = 0f
-            for (f in feet) { f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading); f.heading = heading; f.swinging = false; f.lift = 0f; f.pitch = 0f }
+            // It begins as it was drawn and steps from there to where it can walk from.
+            for (f in feet) {
+                f.x = worldX(f.leg.ankle[0], f.leg.ankle[2], x, heading); f.z = worldZ(f.leg.ankle[0], f.leg.ankle[2], z, heading)
+                f.heading = heading; f.swinging = false; f.lift = 0f; f.pitch = 0f
+            }
         }
         if (k != size) {
             // The size changes only with the change of worlds: everything keeps its place about the body.
             val s = k / size
-            for (f in feet) { f.x = x + (f.x - x) * s; f.z = z + (f.z - z) * s; f.fromX = x + (f.fromX - x) * s; f.fromZ = z + (f.fromZ - z) * s }
+            for (f in feet) {
+                f.x = x + (f.x - x) * s; f.z = z + (f.z - z) * s; f.fromX = x + (f.fromX - x) * s; f.fromZ = z + (f.fromZ - z) * s
+                f.toX = x + (f.toX - x) * s; f.toZ = z + (f.toZ - z) * s
+            }
             size = k
         }
         val h = dt.coerceIn(0f, 0.05f)
