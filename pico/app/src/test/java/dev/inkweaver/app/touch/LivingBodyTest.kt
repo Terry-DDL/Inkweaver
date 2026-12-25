@@ -172,4 +172,25 @@ class LivingBodyTest {
             assertEquals(MotionCarry.GROUND, design.effectiveLife().effectiveMotion(design).carry)
         }
     }
+
+    @Test
+    fun aPersonSevenMetresOffIsSeenWithoutATouch() {
+        val rng = Random(51)
+        var cameNearer = 0
+        for (n in 0 until 200) {
+            // The person stands still in front and a little aside, so that only the noticing and the wishes can answer.
+            val player = player(rng, plan(rng, false), true, n)
+            var swell = 1f
+            var closest = 7f
+            repeat(60 * 15) { t ->
+                player.advance(dt, 7f, 1f)
+                if (t < 60) swell = maxOf(swell, player.scaleMul)
+                closest = minOf(closest, hypot(7f - player.posX, 1f - player.posZ))
+            }
+            assertTrue("body $n only swells to $swell when it sees someone", swell > 1.07f)
+            if (closest < 6f) cameNearer++
+        }
+        println("came nearer: $cameNearer of 200")
+        assertTrue("only $cameNearer of 200 come nearer", cameNearer > 100)
+    }
 }
