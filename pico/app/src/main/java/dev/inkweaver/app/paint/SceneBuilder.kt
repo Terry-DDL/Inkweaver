@@ -359,7 +359,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 others.map { it.target } + PreparedActs.targets(acts, world.setting),
             others = others,
             acts = acts,
-            obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core) },
+            obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core, it.kind) },
             subjectRadius = world.sculptureReach,
             seed = seed,
             partRig = preparedPartRig,

@@ -63,9 +63,10 @@ object LifeParser {
             )
         }
         val trick = parseSteps(o["trick"], canMove)
+        val own = if (canMove) OwnLives.parse(o["own"]) else emptyList()
         // A thing that cannot move has no bond.
         val bond = if (canMove) parseBond(o["bond"]) else null
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null && stature == null) {
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null && stature == null && own.isEmpty()) {
             return LifeDefaults.forKind(kind, nature)
         }
         return LifePlan(
@@ -83,6 +84,7 @@ object LifeParser {
             trick = trick,
             bond = bond,
             stature = stature,
+            own = own,
         )
     }
 
@@ -144,9 +146,11 @@ object LifeParser {
         val carry = choice(m["carry"], base.carry)
         val waveAxis = choice(m["wave_axis"], base.waveAxis)
         val order = choice(m["order"], base.order)
+        val wave = num(m["wave"], 0f, 1f, base.wave)
+        val squash = num(m["squash"], 0f, 1f, base.squash)
         return MotionParams(
             carry = carry,
-            wave = num(m["wave"], 0f, 1f, base.wave),
+            wave = wave,
             waveAxis = waveAxis,
             waveLen = num(m["wave_len"], 0.25f, 4.0f, base.waveLen),
             spring = num(m["spring"], 0f, 1f, base.spring),
@@ -155,8 +159,9 @@ object LifeParser {
             lift = num(m["lift"], 0f, 1.5f, base.lift),
             order = order,
             lean = num(m["lean"], 0f, 1f, base.lean),
-            squash = num(m["squash"], 0f, 1f, base.squash),
+            squash = squash,
             headingDeg = num(m["heading"], -180f, 180f, base.headingDeg),
+            pulse = num(m["pulse"], 0f, 1f, MotionParams.hanging(carry, wave, order, squash)),
         ).clamped()
     }
 

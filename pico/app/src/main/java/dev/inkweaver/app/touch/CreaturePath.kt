@@ -1,9 +1,15 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.form.WorldKind
 import kotlin.math.hypot
 
 /** A round thing the creature must keep clear of: an item's footprint, in the world's local metres. */
-class Obstacle(val x: Float, val z: Float, val radius: Float)
+class Obstacle(val x: Float, val z: Float, val radius: Float, /** What stands there; null for another subject. */ val kind: WorldKind? = null) {
+    /** The same thing seen from another origin. */
+    fun from(dx: Float, dz: Float) = Obstacle(x - dx, z - dz, radius, kind)
+    /** Whether it stands in the way of who walks. */
+    val solid: Boolean get() = kind?.airborne != true
+}
 
 /**
  * The way (IW-30), as pure Kotlin so it tests on the JVM. Given where the creature is, where it wants to go, where the

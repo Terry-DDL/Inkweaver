@@ -17,6 +17,10 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
         var from = 0f
         var waiting = -1f
         var chained = false
+        /** Seconds until it happens again, and how strongly it does this time. */
+        var again = 0f
+        var much = 1f
+        var times = 0
     }
 
     private val runs = Array(rules.size) { Run() }
@@ -145,6 +149,7 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     private fun begin(i: Int) {
         val run = runs[i]
         run.waiting = -1f
+        if (run.again <= 0f) run.again = rules[i].every
         run.active = true
         run.returning = false
         run.chained = false
@@ -162,6 +167,17 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
             val r = rules[i]
             val run = runs[i]
             if (r.on == ActWhen.TIME && before <= r.delay && clock > r.delay) start(i)
+            if (r.every > 0f && wasNear) {
+                run.again -= dt
+                if (run.again <= 0f && !run.active && run.waiting < 0f) {
+                    // Never quite the same twice.
+                    run.times++
+                    val odd = (run.times * 0.618f + i * 0.37f) % 1f
+                    run.much = 0.65f + 0.35f * odd
+                    run.again = r.every * (0.8f + 0.4f * ((odd * 7f) % 1f))
+                    start(i)
+                }
+            }
             if (run.waiting >= 0f) {
                 run.waiting -= dt
                 if (run.waiting <= 0f) begin(i)
@@ -171,21 +187,25 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
             val rise = rise(r)
             val v: Float
             if (run.returning) {
-                v = run.from * (1f - ease(run.at / rise))
+                v = run.from / (if (r.stay) 1f else run.much) * (1f - ease(run.at / rise))
                 if (run.at >= rise) run.active = false
             } else if (isSpin(r)) {
                 // Full turns end where they began, so they run through once.
-                v = ease(run.at / (rise * abs(r.amount) / 180f))
-                if (run.at >= rise * abs(r.amount) / 180f) {
+                // One that repeats starts briskly and runs out slowly, sometimes longer and sometimes shorter.
+                val long = rise * abs(r.amount) / 180f * (if (r.every > 0f) 0.6f + run.much else 1f)
+                val x = (run.at / long).coerceIn(0f, 1f)
+                v = if (r.every > 0f) 1f - (1f - x) * (1f - x) else ease(x)
+                if (run.at >= long) {
                     run.active = false
                     chain(i)
                 }
             } else {
-                v = if (run.at < rise) run.from + (1f - run.from) * ease(run.at / rise) else 1f
+                val from = if (r.stay) run.from else run.from / run.much
+                v = if (run.at < rise) from + (1f - from) * ease(run.at / rise) else 1f
                 if (run.at >= rise) chain(i)
                 if (!r.stay && run.at >= rise + r.secs) sendBack(i)
             }
-            values[i] = if (!run.active) 0f else v
+            values[i] = if (!run.active) 0f else if (isSpin(r) || r.stay) v else v * run.much
         }
     }
 
@@ -198,7 +218,7 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
 
     fun reset() {
         for (run in runs) {
-            run.active = false; run.returning = false; run.waiting = -1f; run.at = 0f; run.from = 0f; run.chained = false
+            run.active = false; run.returning = false; run.waiting = -1f; run.at = 0f; run.from = 0f; run.chained = false; run.again = 0f; run.much = 1f; run.times = 0
         }
         values.fill(0f)
         touches.clear()
