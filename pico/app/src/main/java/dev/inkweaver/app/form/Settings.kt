@@ -33,6 +33,8 @@ object Settings {
                 .map { (kind, counts) -> Scatter(kind, min(counts.sum(), DesignParser.most(kind)), rulesOf(kind)) },
             w.place.mapNotNull { p -> swap(setting, p.kind)?.let { Placement(it, p.x, p.z, scale(p, it), p.rules) } },
             setting,
+            w.space,
+            w.landmark?.let { swap(setting, it) },
         )
         val lift = lift(design, setting, rest ?: (design.kind != DesignKind.CREATURE), stands(design))
         return FormDesign(

@@ -114,7 +114,8 @@ fun DebugWorldStage() {
                             Nature(temper, parsed.design.nature.voice, parsed.design.nature.gait),
                             parsed.design.life, parsed.design.declaredLegs,
                         )
-                        val overridden = if (hasEnvOverride) {
+                        val composeOv = DebugWorldActivity.composeOverride
+                        val overridden = if (hasEnvOverride || composeOv != null) {
                             val mood = Mood.entries.firstOrNull { it.name.equals(moodOv, ignoreCase = true) } ?: base.world.mood
                             val ground = Ground.entries.firstOrNull { it.name.equals(groundOv, ignoreCase = true) } ?: base.world.ground
                             val light = SkyLight.entries.firstOrNull { it.name.equals(lightOv, ignoreCase = true) } ?: base.world.light
@@ -127,6 +128,8 @@ fun DebugWorldStage() {
                                 scatter = base.world.scatter,
                                 place = base.world.place,
                                 setting = base.world.setting,
+                                space = composeOv ?: base.world.space,
+                                landmark = base.world.landmark,
                             )
                             FormDesign(
                                 name = base.name,
@@ -170,6 +173,7 @@ fun DebugWorldStage() {
                         light = light,
                         scatter = listOf(Scatter(WorldKind.PINE, 6), Scatter(WorldKind.ROCK, 6), Scatter(WorldKind.CRANE, 4)),
                         place = emptyList(),
+                        space = DebugWorldActivity.composeOverride,
                     ),
                 )
                 controller.prepareDesignScene(testDesign, seed = 42L)

@@ -293,6 +293,10 @@ class WorldPlan(
     val place: List<Placement>,
     /** Null when the design named none, which leaves the world exactly as it was asked for. */
     val setting: Setting? = null,
+    /** Optional spatial composition (`peak`, `valley`, `open`); null lets the layout pick from the seed (except landscapes). */
+    val space: Composition? = null,
+    /** Optional distant landmark kind for a composed place. */
+    val landmark: WorldKind? = null,
 ) {
     /** Ground where an old tree can stand, with grass or snow around it. */
     internal val hasMeadow: Boolean get() = setting != Setting.UNDERWATER && (ground == Ground.GRASS || ground == Ground.SNOW)

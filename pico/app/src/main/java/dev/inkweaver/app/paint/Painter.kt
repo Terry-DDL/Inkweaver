@@ -106,9 +106,7 @@ class Brush(
  * crests, and warm mist with distance. The maths follows the prototype's shader, which works on
  * sRGB values; results are converted to linear at the end.
  */
-class Painter(private val palette: MoodPalette) {
-    /** A composed place (IW-46) lets colour and outline go with distance much sooner, and turn blue on the way. */
-    private val deep = WorldLayout.composition != null
+class Painter(private val palette: MoodPalette, private val deep: Boolean = false) {
     private val paper = rgb(palette.paper)
     private val inkPaper = rgb(palette.inkPaper)
     private val tone = rgb(palette.tone)
