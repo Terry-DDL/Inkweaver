@@ -77,13 +77,22 @@ object FormEngine {
         val built = all.mapIndexed { i, d ->
             val own = share(i)
             val fa = BodyFront.angle(d)
+            val fx = kotlin.math.cos(fa)
+            val fz = kotlin.math.sin(fa)
             val sculpture = Sculptor.build(
                 d.parts, d.skin.tint, own, cancel,
                 organic = d.kind == DesignKind.CREATURE,
-                frontX = kotlin.math.cos(fa),
-                frontZ = kotlin.math.sin(fa),
+                frontX = fx,
+                frontZ = fz,
             )
-            BuiltSubject(d, sculpture, DetailBuilder.build(d.details, sculpture, own, cancel, skinTint = d.skin.tint, temper = d.nature.temper))
+            BuiltSubject(
+                d, sculpture,
+                DetailBuilder.build(
+                    d.details, sculpture, own, cancel,
+                    skinTint = d.skin.tint, temper = d.nature.temper,
+                    frontX = fx, frontZ = fz,
+                ),
+            )
         }
         val first = built.first()
         val others = built.drop(1)

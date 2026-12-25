@@ -135,6 +135,17 @@ class SkinAndEyesTest {
         val fCol = fierceGroup.mesh.colors
         for (i in 0 until min(col.size, fCol.size)) if (abs(col[i] - fCol[i]) > 0.05f) diffs++
         assertTrue("fierce temper changes eye pupil/lid shape ($diffs diffs)", diffs > 20)
+
+        // Review Point 2: eyes enlarge ~1.48x and shift clashing warm-on-warm iris to a vivid contrasting hue.
+        assertTrue("eye visual radius enlarged (~1.48x, got ${ep.radius})", ep.radius > calmEye.radius * 1.35f)
+        val sameColorEye = Eye(P3(0f, 1f, 0.35f), 0.1f, P3(1f, 0f, 0.3f), 0xe2a84a, true)
+        val warmBodyEyes = DetailBuilder.build(listOf(sameColorEye), null, skinTint = 0xe2a84a, temper = Temper.CALM).single { it.eyes }
+        var greenContrasting = 0
+        val wc = warmBodyEyes.mesh.colors
+        for (i in wc.indices step 3) {
+            if (wc[i + 1] > wc[i] + 0.25f && wc[i + 1] > 0.5f) greenContrasting++
+        }
+        assertTrue("warm gold eye on warm gold body shifts to contrasting jade iris ($greenContrasting verts)", greenContrasting >= 20)
     }
 
     @Test
