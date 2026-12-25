@@ -6,6 +6,7 @@ import dev.inkweaver.app.form.Box
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.Part
+import dev.inkweaver.app.form.SkinPattern
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -35,6 +36,10 @@ internal object SkinUv {
         abstract val centerZ: Float
         abstract val partRadius: Float
         abstract val isAppendage: Boolean
+        open val color: Int? get() = null
+        open val pattern: SkinPattern? get() = null
+        open val blend: Float get() = 0.12f
+        open val crispBoundary: Boolean get() = false
         abstract fun distance(px: Float, py: Float, pz: Float): Float
         abstract fun project(px: Float, py: Float, pz: Float, out: FloatArray)
         /** 0 at proximal root, 1 at distal tip for appendages; 0 for body/torso shapes. */
@@ -53,7 +58,11 @@ internal object SkinUv {
         val bx: FloatArray, val by: FloatArray, val bz: FloatArray,
         override val tiles: Int,
         override val isAppendage: Boolean = true,
+        override val color: Int? = null,
+        override val pattern: SkinPattern? = null,
+        override val blend: Float = 0.12f,
     ) : Shape() {
+        override val crispBoundary: Boolean get() = blend <= 0.075f
         override val centerX: Float = ax.average().toFloat()
         override val centerY: Float = ay.average().toFloat()
         override val centerZ: Float = az.average().toFloat()
@@ -125,7 +134,11 @@ internal object SkinUv {
         val arcR: Float,
         override val tiles: Int,
         val isBox: Boolean = false,
+        override val color: Int? = null,
+        override val pattern: SkinPattern? = null,
+        override val blend: Float = 0.12f,
     ) : Shape() {
+        override val crispBoundary: Boolean get() = isBox || blend <= 0.075f
         override val centerX: Float get() = cx
         override val centerY: Float get() = cy
         override val centerZ: Float get() = cz
@@ -271,12 +284,12 @@ internal object SkinUv {
                             val rz = ((maxZ - minZ) * 0.5f).coerceAtLeast(0.02f)
                             val horizR = sqrt((rx * rx + rz * rz) * 0.5f)
                             val tiles = max(1, (TAU * horizR + 0.5f).toInt())
-                            out += BallShape(cx, cy, cz, rx, ry, rz, fx, fz, sx, sz, max(ry, horizR), tiles)
+                            out += BallShape(cx, cy, cz, rx, ry, rz, fx, fz, sx, sz, max(ry, horizR), tiles, color = p.color, pattern = p.pattern, blend = p.blend)
                         } else {
                             val tiles = max(1, (TAU * meanR + 0.5f).toInt())
                             // A mirrored limb or thin elongated limb is an appendage; a thick central spine is torso/body.
                             val appendage = p.mirror || p.move != null || maxR < 0.28f
-                            out += LimbShape(ax, ay, az, ar, cumS, tx, ty, tz, nx, ny, nz, bx, by, bz, tiles, isAppendage = appendage)
+                            out += LimbShape(ax, ay, az, ar, cumS, tx, ty, tz, nx, ny, nz, bx, by, bz, tiles, isAppendage = appendage, color = p.color, pattern = p.pattern, blend = p.blend)
                         }
                     }
                 }
@@ -286,7 +299,7 @@ internal object SkinUv {
                     val rz = p.radii.z.coerceAtLeast(0.02f)
                     val horizR = sqrt((rx * rx + rz * rz) * 0.5f)
                     val tiles = max(1, (TAU * horizR + 0.5f).toInt())
-                    out += BallShape(p.center.x, p.center.y, p.center.z * side, rx, ry, rz, fx, fz, sx, sz, max(ry, horizR), tiles)
+                    out += BallShape(p.center.x, p.center.y, p.center.z * side, rx, ry, rz, fx, fz, sx, sz, max(ry, horizR), tiles, color = p.color, pattern = p.pattern, blend = p.blend)
                 }
                 is Box -> for (side in sides) {
                     val rx = p.half.x.coerceAtLeast(0.02f)
@@ -294,7 +307,7 @@ internal object SkinUv {
                     val rz = p.half.z.coerceAtLeast(0.02f)
                     val horizR = sqrt((rx * rx + rz * rz) * 0.5f)
                     val tiles = max(1, (TAU * horizR + 0.5f).toInt())
-                    out += BallShape(p.center.x, p.center.y, p.center.z * side, rx, ry, rz, fx, fz, sx, sz, max(ry, horizR), tiles, isBox = true)
+                    out += BallShape(p.center.x, p.center.y, p.center.z * side, rx, ry, rz, fx, fz, sx, sz, max(ry, horizR), tiles, isBox = true, color = p.color, pattern = p.pattern, blend = p.blend)
                 }
             }
         }

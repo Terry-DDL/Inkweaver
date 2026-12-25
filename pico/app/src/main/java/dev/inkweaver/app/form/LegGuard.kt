@@ -34,7 +34,7 @@ object LegGuard {
             if (total > cap && mirrored.isNotEmpty()) {
                 val idx = mirrored[0]
                 val limb = out[idx] as Limb
-                out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move).also { it.tag = limb.tag }
+                out[idx] = Limb(limb.nodes, limb.blend, mirror = false, move = limb.move, color = limb.color, pattern = limb.pattern).also { it.tag = limb.tag }
             }
             return spaceNarrowLegPairs(out)
         }
@@ -79,7 +79,7 @@ object LegGuard {
                 }
                 k += 4
             }
-            if (copy != null) out[i] = Limb(copy!!, l.blend, mirror = true, move = l.move)
+            if (copy != null) out[i] = Limb(copy!!, l.blend, mirror = true, move = l.move, color = l.color, pattern = l.pattern).also { it.tag = l.tag }
         }
         return out
     }
@@ -104,7 +104,7 @@ object LegGuard {
             copy[i] = abs(copy[i]) * sideSign
             i += 4
         }
-        return Limb(copy, limb.blend, mirror = false, move = limb.move)
+        return Limb(copy, limb.blend, mirror = false, move = limb.move, color = limb.color, pattern = limb.pattern).also { it.tag = limb.tag }
     }
 
     /** Total leg count of [parts] counting mirrored legs as two. */

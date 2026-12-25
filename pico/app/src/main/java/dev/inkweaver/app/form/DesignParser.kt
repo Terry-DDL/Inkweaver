@@ -174,15 +174,20 @@ object DesignParser {
     private fun part(o: Map<*, *>): Part? {
         val mirror = flag(o["m"])
         val blend = num(o["b"], 0f, 0.8f, 0.12f)
+        val partColor = optionalColor(o["color"])
+        val partPattern = optionalChoice<SkinPattern>(o["pattern"])
         val made: Part? = when (o["k"]) {
             "limb" -> {
                 val nodes = (o["p"] as? List<*>).orEmpty().asSequence().mapNotNull { raw ->
                     point(raw)?.let { floatArrayOf(it.x, it.y, it.z, num((raw as List<*>).getOrNull(3), 0.015f, 5f, 0.1f)) }
                 }.take(MAX_LIMB_NODES).toList()
                 if (nodes.isEmpty()) return null
-                Limb(FloatArray(nodes.size * 4) { nodes[it / 4][it % 4] }, blend, mirror, LifeParser.parseMove(o["move"]))
+                Limb(FloatArray(nodes.size * 4) { nodes[it / 4][it % 4] }, blend, mirror, LifeParser.parseMove(o["move"]), partColor, partPattern)
             }
-            "ball", "cut" -> Ball(point(o["c"]) ?: return null, extents(o["s"]), o["k"] == "cut", blend, mirror)
+            "ball", "cut" -> {
+                val isCut = o["k"] == "cut"
+                Ball(point(o["c"]) ?: return null, extents(o["s"]), isCut, blend, mirror, if (isCut) null else partColor, if (isCut) null else partPattern)
+            }
             "box" -> {
                 val tx = num(o["tx"], 0f, 1f, 0f)
                 val tz = num(o["tz"], 0f, 1f, 0f)
@@ -195,6 +200,7 @@ object DesignParser {
                     point(o["c"]) ?: return null, extents(o["s"]),
                     boxRound, num(o["yaw"], -360f, 360f, 0f), boxBlend, mirror,
                     taperX = tx, taperZ = tz, shiftX = sx, shiftZ = sz,
+                    color = partColor, pattern = partPattern,
                 )
             }
             else -> null
@@ -305,13 +311,18 @@ object DesignParser {
     /** Null for anything that is neither a flag nor a number, so that a stray word does not decide it. */
     private fun rest(v: Any?): Boolean? = v as? Boolean ?: finite(v)?.let { it != 0f }
 
-    private fun color(v: Any?, default: Int): Int {
-        val s = (v as? String)?.takeIf { it.length <= 16 }?.lowercase(Locale.ROOT) ?: return default
-        return PALETTE[s] ?: if (HEX.matches(s)) s.substring(1).toInt(16) else default
+    private fun color(v: Any?, default: Int): Int = optionalColor(v) ?: default
+
+    private fun optionalColor(v: Any?): Int? {
+        val s = (v as? String)?.takeIf { it.length <= 16 }?.lowercase(Locale.ROOT) ?: return null
+        return PALETTE[s] ?: if (HEX.matches(s)) s.substring(1).toInt(16) else null
     }
 
     private inline fun <reified E : Enum<E>> choice(v: Any?, default: E): E =
-        enumValues<E>().find { it.name.lowercase(Locale.ROOT) == v } ?: default
+        optionalChoice<E>(v) ?: default
+
+    private inline fun <reified E : Enum<E>> optionalChoice(v: Any?): E? =
+        enumValues<E>().find { it.name.lowercase(Locale.ROOT) == v }
 
     /** Single-line display text without control characters or a split surrogate pair. */
     private fun text(v: Any?, max: Int): String {
