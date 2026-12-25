@@ -32,13 +32,14 @@ class EnterWorldTimeline {
     companion object {
         const val ROOM_FADE_SECONDS = 0.55f
         const val SWELL_SECONDS = 0.55f
-        const val INK_HOLD_SECONDS = 1.00f
-        const val BLOOM_SECONDS = 3.00f
-        const val HANDOVER_SECONDS = 1.60f
-        /** The calm change of one being in all its colours into another. */
-        const val COLOUR_HANDOVER_SECONDS = 3.00f
-        const val RETURN_SECONDS = 1.60f
-        const val RETURN_DRAIN_SECONDS = 0.90f
+        /** Includes [SWELL_SECONDS] plus a calm held breath before the first colour ignites (IW-82). */
+        const val INK_HOLD_SECONDS = dev.inkweaver.app.paint.Metamorphosis.INK_HOLD_SECONDS
+        const val BLOOM_SECONDS = dev.inkweaver.app.paint.Metamorphosis.BLOOM_SECONDS
+        const val HANDOVER_SECONDS = dev.inkweaver.app.paint.Metamorphosis.HANDOVER_SECONDS
+        /** The calm sweeping pigment wave of one coloured world turning into another (IW-82). */
+        const val COLOUR_HANDOVER_SECONDS = dev.inkweaver.app.paint.Metamorphosis.COLOUR_HANDOVER_SECONDS
+        const val RETURN_SECONDS = dev.inkweaver.app.paint.Metamorphosis.RETURN_SECONDS
+        const val RETURN_DRAIN_SECONDS = dev.inkweaver.app.paint.Metamorphosis.RETURN_DRAIN_SECONDS
         const val MAX_RETURN_STEP_SECONDS = 1f / 60f
         /** After this many seconds without an AI answer, the own world blooms on its own (IW-49). */
         const val WAIT_TIMEOUT_SECONDS = 60f
@@ -77,6 +78,14 @@ class EnterWorldTimeline {
 
     /** Seconds elapsed since [Phase.SWELL_AND_HOLD] began (0 while still building or fading). */
     var mountedElapsedSec: Float = 0f
+        private set
+
+    /** How strongly the returning world draws together toward the paper sheet (`0..1`, IW-82). */
+    var worldGather: Float = 0f
+        private set
+
+    /** Resting miniature painting visibility on the Xuan paper during Return (`0..1`, IW-82). */
+    var paintingHoldAlpha: Float = 0f
         private set
 
     /** Seconds spent in pure ink waiting for the AI answer (drives [WorldInMaking] motion, IW-49). */
@@ -128,6 +137,8 @@ class EnterWorldTimeline {
         bloomProgress = 0f
         handover = 0f
         inColour = false
+        worldGather = 0f
+        paintingHoldAlpha = 0f
         swellScaleZ = 0.04f
         worldOpacity = 0f
         paperOpacity = 1f
@@ -280,7 +291,12 @@ class EnterWorldTimeline {
                 val drainK = smoothstep(0f, RETURN_DRAIN_SECONDS, returnElapsedSec)
                 bloomProgress = returnStartBloom * (1f - drainK)
 
-                val backK = smoothstep(0.35f, RETURN_SECONDS, returnElapsedSec)
+                worldGather = dev.inkweaver.app.paint.Metamorphosis.returnGather(returnElapsedSec)
+                paintingHoldAlpha = if (returnStartBloom > 0.1f) {
+                    dev.inkweaver.app.paint.Metamorphosis.returnPaintingAlpha(returnElapsedSec)
+                } else 0f
+
+                val backK = smoothstep(0.55f, 1.85f, returnElapsedSec)
                 swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
                 worldOpacity = returnStartWorldOpacity * (1f - backK)
                 paperOpacity = 1f - worldOpacity
@@ -297,6 +313,8 @@ class EnterWorldTimeline {
                     inkWaitProgress = 0f
                     handover = 0f
                     inColour = false
+                    worldGather = 0f
+                    paintingHoldAlpha = 0f
                 }
             }
         }

@@ -93,6 +93,7 @@ object MeadowMount {
         parent: Entity,
         resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
         resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
+        onMounted: ((MountedInstancedBatch) -> Unit)? = null,
     ) {
         PaintedBatchRenderer.enqueueInstancedBatch(
             queue = queue,
@@ -105,6 +106,7 @@ object MeadowMount {
             resolveSampler = resolveSampler,
             bloomWindow = bloomWindowFor(field.layer),
             parent = parent,
+            onMounted = onMounted,
         )
     }
 }

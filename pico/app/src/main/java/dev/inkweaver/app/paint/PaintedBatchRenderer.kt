@@ -128,6 +128,8 @@ class MountedBatch(
     val colorOpaqueMat: UnlitMaterial?,
     val transparent: Boolean,
     val triangles: Int,
+    /** Optional per-batch bloom window override (e.g. top-down azurite strata on ridges, IW-82). */
+    val bloomWindow: Pair<Float, Float>? = null,
 )
 
 /**
@@ -443,6 +445,7 @@ object PaintedBatchRenderer {
         parent: Entity = group.rootEntity,
         resolveTexture: (PaintTexture, Boolean) -> TextureResource?,
         resolveSampler: (PaintTexture) -> MaterialTextureSampler?,
+        bloomWindow: Pair<Float, Float>? = null,
     ) {
         val batch = prepared.batch
         enqueueTrio(queue, group, drawOrderGroup, prepared, label, parent, poses = null, resolveTexture, resolveSampler) { trio ->
@@ -457,8 +460,56 @@ object PaintedBatchRenderer {
                 colorOpaqueMat = trio.colorOpaqueMat,
                 transparent = batch.transparent,
                 triangles = batch.triangles,
+                bloomWindow = bloomWindow,
             )
         }
+    }
+
+    /**
+     * Partitions a [PaintLayer.RIDGES] batch into 3 vertical strata (`TOP`, `MID`, `FOOT`) by triangle height
+     * without duplicating vertices or changing any painted colours, so azurite washes down from the crest (IW-82).
+     */
+    fun splitRidgeStrata(batch: PaintedBatch): List<Pair<PaintedBatch, Pair<Float, Float>>> {
+        val pos = batch.positions
+        val idx = batch.indices
+        if (idx.size < 9) return listOf(batch to Metamorphosis.ridgeStratumWindow(Metamorphosis.RidgeStratum.MID))
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        for (i in 1 until pos.size step 3) {
+            val y = pos[i]
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+        }
+        val span = (maxY - minY).coerceAtLeast(0.1f)
+        val buckets = Array(Metamorphosis.RidgeStratum.entries.size) { ArrayList<Int>(idx.size / 3) }
+        var t = 0
+        while (t + 2 < idx.size) {
+            val a = idx[t]; val b = idx[t + 1]; val c = idx[t + 2]
+            val avgY = (pos[a * 3 + 1] + pos[b * 3 + 1] + pos[c * 3 + 1]) / 3f
+            val stratum = Metamorphosis.RidgeStratum.of((avgY - minY) / span)
+            val list = buckets[stratum.ordinal]
+            list += a; list += b; list += c
+            t += 3
+        }
+        val out = ArrayList<Pair<PaintedBatch, Pair<Float, Float>>>(3)
+        for (s in Metamorphosis.RidgeStratum.entries) {
+            val tris = buckets[s.ordinal]
+            if (tris.isEmpty()) continue
+            val sliced = PaintedBatch(
+                texture = batch.texture,
+                layer = batch.layer,
+                transparent = batch.transparent,
+                positions = batch.positions,
+                uvs = batch.uvs,
+                colors = batch.colors,
+                inkColors = batch.inkColors,
+                indices = tris.toIntArray(),
+                twoSided = batch.twoSided,
+                subject = batch.subject,
+                sways = batch.sways,
+            )
+            out += sliced to Metamorphosis.ridgeStratumWindow(s)
+        }
+        return if (out.isEmpty()) listOf(batch to Metamorphosis.ridgeStratumWindow(Metamorphosis.RidgeStratum.MID)) else out
     }
 
     /** Enqueues one animated `PaintedMover` backed by the generic [enqueueInstancedBatch] path. */

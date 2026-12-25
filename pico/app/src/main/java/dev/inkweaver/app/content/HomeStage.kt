@@ -274,9 +274,9 @@ fun HomeStage(
                 if (showRealPanel) { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
                 else { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
             }
-            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress)
+            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.paintingHoldAlpha)
             if (sharedReady) {
-                worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour)
+                worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
                 worldController.animate(moverTimeSec, frame.painting, head, frame.waitingInk, frame.makingElapsedSec)
             }

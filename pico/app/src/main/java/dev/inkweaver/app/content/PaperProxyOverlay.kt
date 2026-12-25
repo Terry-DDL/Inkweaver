@@ -47,8 +47,11 @@ internal class PaperProxyOverlay {
     private var waitMat: UnlitMaterial? = null
     private var proxyTex: TextureResource? = null
     private var waitTex: TextureResource? = null
+    private var paintingTex: TextureResource? = null
     private var proxyEntity: Entity? = null
     private var waitEntity: Entity? = null
+    private var paintingEntity: Entity? = null
+    private var paintingMat: UnlitMaterial? = null
 
     fun attachTo(addEntity: (Entity) -> Unit) {
         val quadData = WorldSkyGround.buildPaperProxyQuad(
@@ -91,14 +94,31 @@ internal class PaperProxyOverlay {
             components[ModelComponent::class.java]?.isVisible = false
         }
 
+        val paintMat = PaintedBatchRenderer.makeMaterial(
+            tex = blankTex,
+            sampler = sampler,
+            blending = BlendingMode.TRANSPARENT,
+            culling = MaterialCullingMode.NONE,
+            depthWrite = false,
+            opacity = 0f,
+        )
+        val paintEnt = ModelEntity(mesh, paintMat).apply {
+            setName("InkPaperReturnPainting")
+            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 102)
+            components[ModelComponent::class.java]?.isVisible = false
+        }
+
         quadMesh = mesh
         proxyMat = pMat
         waitMat = wMat
+        paintingMat = paintMat
         waitTex = blankTex
         proxyEntity = pEnt
         waitEntity = wEnt
+        paintingEntity = paintEnt
         addEntity(pEnt)
         addEntity(wEnt)
+        addEntity(paintEnt)
     }
 
     /** Renders the live Xuan paper snapshot and stroke-spread overlay via shared `DrawScope` helpers. */
@@ -114,6 +134,12 @@ internal class PaperProxyOverlay {
         val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "inkweaver_paper_spread", premultiplied = false)
         waitTex = newSpreadTex
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
+
+        val paintBmp = renderReturnPaintingBitmap(brushes, strokes, bounds)
+        paintingTex?.close()
+        val newPaintTex = WorldTextures.uploadBitmap(paintBmp, "inkweaver_return_painting")
+        paintingTex = newPaintTex
+        paintingMat?.setBaseColorTextureParameter(MaterialTextureParameter(newPaintTex, sampler))
     }
 
     fun update(
@@ -122,6 +148,7 @@ internal class PaperProxyOverlay {
         worldOpacity: Float,
         phase: EnterWorldTimeline.Phase,
         inkWaitProgress: Float,
+        paintingHoldAlpha: Float = 0f,
     ) {
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         val showProxy = proxyActive && paperOpacity > 0.005f
@@ -155,16 +182,33 @@ internal class PaperProxyOverlay {
                 )
             }
         }
+
+        val showPainting = proxyActive && paintingHoldAlpha > 0.01f
+        paintingEntity?.let { ent ->
+            val pa = if (showPainting) paintingHoldAlpha.coerceIn(0f, 1f) else 0f
+            ent.components[ModelComponent::class.java]?.isVisible = pa > 0.01f
+            paintingMat?.setOpacity(pa)
+            if (pa > 0.01f) {
+                PaintedBatchRenderer.setTransform(
+                    ent,
+                    pos = Vector3(c.x, c.y, c.z + 0.006f),
+                    scale = Vector3(0.94f + 0.06f * pa),
+                )
+            }
+        }
     }
 
     fun release() {
         proxyMat?.close(); proxyMat = null
         waitMat?.close(); waitMat = null
+        paintingMat?.close(); paintingMat = null
         quadMesh?.close(); quadMesh = null
         proxyTex?.close(); proxyTex = null
         waitTex?.close(); waitTex = null
+        paintingTex?.close(); paintingTex = null
         proxyEntity = null
         waitEntity = null
+        paintingEntity = null
     }
 
     private fun renderProxyBitmap(
@@ -186,6 +230,49 @@ internal class PaperProxyOverlay {
             translate(left = bounds.left, top = bounds.top) {
                 drawMarginAndSeal(metrics)
                 for (stroke in strokes) {
+                    drawInkStroke(stroke = stroke, metrics = metrics, sumiBrush = brushes.sumiBrush)
+                }
+            }
+        }
+        return imageBitmap.asAndroidBitmap()
+    }
+
+    /** Renders a soft miniature coloured painting of what was, resting on the Xuan sheet during Return (IW-82). */
+    private fun renderReturnPaintingBitmap(
+        brushes: InkPaperBrushes,
+        strokes: List<InkStroke>,
+        bounds: CanvasPanelBounds,
+        w: Int = 540,
+        h: Int = 340,
+    ): Bitmap {
+        val imageBitmap = ImageBitmap(w, h)
+        val sx = w.toFloat() / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP
+        val sy = h.toFloat() / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
+        val metrics = FreeInkCanvasMetrics(bounds.width * sx, bounds.height * sy)
+        CanvasDrawScope().draw(
+            density = Density(1f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = ComposeCanvas(imageBitmap),
+            size = Size(w.toFloat(), h.toFloat()),
+        ) {
+            drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)
+            // Soft mineral sky & horizon wash inside the paper frame.
+            drawRect(
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(Color(0x529AB8BD), Color(0x48F3DFC0), Color(0x5A7E9E66)),
+                ),
+            )
+            // Distant sun chop in warm cinnabar.
+            drawCircle(color = Color(0x6ACF4A2C), radius = 26f, center = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.28f))
+            translate(left = bounds.left * sx, top = bounds.top * sy) {
+                drawMarginAndSeal(metrics)
+                for (stroke in strokes) {
+                    if (stroke.points.size < 2) continue
+                    drawPath(
+                        path = buildSmoothStrokePath(stroke.points, metrics),
+                        color = Color(0x442E6E78),
+                        style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
                     drawInkStroke(stroke = stroke, metrics = metrics, sumiBrush = brushes.sumiBrush)
                 }
             }

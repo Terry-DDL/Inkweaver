@@ -48,6 +48,8 @@ object WorldTextures {
         val needles: Bitmap,
         val willow: Bitmap,
         val mist: Bitmap,
+        val wetRing: Bitmap,
+        val heartGlow: Bitmap,
         val xuanPixels: IntArray,
         val xuanW: Int,
         val xuanH: Int,
@@ -101,6 +103,8 @@ object WorldTextures {
             needles = buildNeedleFanAlpha(256, 256),
             willow = buildWillowStrandsAlpha(256, 256),
             mist = straight(buildMistWispAlpha(256, 256)),
+            wetRing = buildWetRingAlpha(128, 128),
+            heartGlow = buildHeartGlowAlpha(128, 128),
             xuanPixels = xuanPx,
             xuanW = xuanW,
             xuanH = xuanH,
@@ -256,6 +260,46 @@ object WorldTextures {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
             isPremultiplied = false
         }
+    }
+
+    /** Soft radial wet-edge watercolor ring texture used by the IW-82 pigment wave (unit radius = 1). */
+    fun buildWetRingAlpha(w: Int = 128, h: Int = 128): Bitmap {
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            val ny = (y.toFloat() / (h - 1)) * 2f - 1f
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val nx = (x.toFloat() / (w - 1)) * 2f - 1f
+                val r = hypot(nx, ny)
+                val ang = kotlin.math.atan2(ny, nx)
+                val wobble = 0.03f * sin(ang * 5f + 0.4f) + 0.02f * cos(ang * 9f - 1.1f)
+                val d = abs(r + wobble - 0.80f)
+                val core = smoothstep(0.18f, 0.02f, d)
+                val trail = smoothstep(0.56f, 0.78f, r + wobble) * smoothstep(0.95f, 0.79f, r + wobble) * 0.42f
+                val al = (core * 0.72f + trail).coerceIn(0f, 1f)
+                val ai = (al * 255f + 0.5f).toInt()
+                // Soft warm celadon-gold wet-edge pigment halo in straight alpha.
+                px[rowOff + x] = (ai shl 24) or 0x00E4F1EC
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply { isPremultiplied = false }
+    }
+
+    /** Soft luminous ivory-gold radial glow dot for the first colour spark at the subject's heart/eye (IW-82). */
+    fun buildHeartGlowAlpha(w: Int = 128, h: Int = 128): Bitmap {
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            val ny = (y.toFloat() / (h - 1)) * 2f - 1f
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val nx = (x.toFloat() / (w - 1)) * 2f - 1f
+                val r = hypot(nx, ny)
+                val al = (exp(-r * r * 5.2f).toFloat() * smoothstep(1f, 0.2f, r)).coerceIn(0f, 1f)
+                val ai = (al * 255f + 0.5f).toInt()
+                px[rowOff + x] = (ai shl 24) or 0x00FFF1CF
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply { isPremultiplied = false }
     }
 
     /** Flips ARGB rows vertically so top-down pixel arrays match bottom-up `TextureResource` UVs (IW-80). */

@@ -81,6 +81,12 @@ internal class MountedWorld(
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
     private val mistBatches = ArrayList<Pair<Int, MountedBatch>>()
+    private data class FieldMeta(val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean)
+    private val fieldMetas = HashMap<MountedInstancedBatch, FieldMeta>()
+    private var heartGlowEnt: Entity? = null
+    private var heartGlowMat: UnlitMaterial? = null
+    private var heartGlowY: Float = (prepared.subjectRadius * 0.72f).coerceIn(0.45f, 1.85f)
+    private var lastHandoverGlow: Float = 0f
     private var lastMistUpdateSec = -1f
     private var lastCurrentUpdateSec = -1f
     private var makingActive = false
@@ -252,14 +258,29 @@ internal class MountedWorld(
         }
         mounts += PaintLayer.SCULPTURE to nearGround
         for ((idx, fld) in prepared.fields.withIndex()) {
-            mounts += fld.layer to { MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", parentOf(fld.layer), texture, sampler) }
+            val meanR = if (fld.poses.isEmpty()) 6f else fld.poses.sumOf { kotlin.math.hypot(it.x.toDouble(), it.z.toDouble()) }.toFloat() / fld.poses.size
+            val seedFrac = (((idx * 37 + fld.name.hashCode()) and 0x7FFFFFFF) % 100) / 100f
+            val meta = FieldMeta(meanR, seedFrac, Metamorphosis.isFlowerField(fld.name))
+            mounts += fld.layer to {
+                MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", parentOf(fld.layer), texture, sampler) { mounted ->
+                    fieldMetas[mounted] = meta
+                }
+            }
         }
         for ((idx, pm) in prepared.batches.withIndex()) {
             val own = others.getOrNull(pm.batch.subject - 1)
             val parent = own?.inner ?: if (pm.batch.sways) inCurrent(pm.batch.layer) else parentOf(pm.batch.layer)
             if (own != null) ownRoots["b_${idx}_Ink"] = own.inner
             mounts += pm.batch.layer to {
-                if (pm.batch.texture == PaintTexture.MIST) {
+                if (pm.batch.layer == PaintLayer.RIDGES && pm.batch.indices.size >= 9) {
+                    val strata = PaintedBatchRenderer.splitRidgeStrata(pm.batch)
+                    queue += UploadTask("ridge_drop_pre_$idx") { pm.closeMeshes() }
+                    for ((si, pair) in strata.withIndex()) {
+                        val (sliced, window) = pair
+                        val subPm = PreparedBatchModels(sliced, pm.bounds, pm.order + si, isDynamic = false)
+                        PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, subPm, "b_${idx}_s$si", parent, texture, sampler, bloomWindow = window)
+                    }
+                } else if (pm.batch.texture == PaintTexture.MIST) {
                     val sub = ArrayDeque<UploadTask>()
                     PaintedBatchRenderer.enqueueBatch(sub, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler)
                     sub += UploadTask("mist_track_$idx") {
@@ -269,6 +290,24 @@ internal class MountedWorld(
                 } else {
                     PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler)
                 }
+            }
+        }
+        mounts += PaintLayer.SCULPTURE to {
+            queue += UploadTask("heart_glow_mount") {
+                val glowTex = environment.heartGlowTex ?: return@UploadTask
+                val r = (prepared.subjectRadius * 0.65f).coerceIn(0.35f, 1.15f)
+                val mesh = PaintedBatchRenderer.uploadMesh(WorldSkyGround.buildHeartGlowQuad(r), "inkweaver_heart_glow").also { group.meshes += it }
+                val mat = PaintedBatchRenderer.makeMaterial(glowTex, environment.resolveSampler(PaintTexture.MIST), BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f).also { group.materials += it }
+                val ent = ModelEntity(mesh, mat).apply {
+                    setName("HeartGlowSpark")
+                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, EnvironmentOrder.WORLD + 1)
+                    components[ModelComponent::class.java]?.isVisible = false
+                }
+                PaintedBatchRenderer.setTransform(ent, pos = Vector3(0f, heartGlowY, (prepared.subjectRadius * 0.35f).coerceAtMost(0.55f)))
+                swellRoot.addChild(ent)
+                group.entities += ent
+                heartGlowEnt = ent
+                heartGlowMat = mat
             }
         }
         for ((idx, mv) in prepared.movers.withIndex()) {
@@ -458,23 +497,33 @@ internal class MountedWorld(
     /** Ink at [p] = 0, all colours at 1. */
     fun apply(p: Float, w: Float) = show(p, w, height = { 1f }, lines = 1f)
 
-    /** One moment of the handover, in ink. [swell] is the depth that the sculpture has when it stands alone. */
-    fun leave(k: Float, w: Float, swell: Float) =
-        change(w, swell, { InkHandover.leaving(it, k) }, InkHandover.oldLines(k), InkHandover.loosened(k), behind = 0.03f * k)
+    /** One moment of the IW-82 handover in ink: strokes warm & loosen in water, new form gathers at full size (NO sinking/rising). */
+    fun leave(k: Float, w: Float, swell: Float) {
+        lastHandoverGlow = Metamorphosis.strokeGlow(k)
+        change(w, swell, { InkHandover.leaving(it, k) }, InkHandover.oldLines(k), InkHandover.loosened(k), behind = 0.02f * k)
+    }
 
-    fun arrive(k: Float, w: Float, swell: Float) = change(w, swell, { InkHandover.arriving(it, k) }, InkHandover.newLines(k), 1f, behind = 0f)
+    fun arrive(k: Float, w: Float, swell: Float) {
+        lastHandoverGlow = 0f
+        change(w, swell, { InkHandover.arriving(it, k) }, InkHandover.newLines(k), 1f, behind = 0f)
+    }
 
-    /** The same moments in colour, at bloom [p]: scenery sinks and rises, and the body keeps its depth and changes size. */
-    fun leaveInColour(k: Float, p: Float, w: Float) = changeInColour(p, w, InkHandover.leavingBody(k)) { InkHandover.leaving(it, k) }
+    /** Same sweeping metamorphosis in colour (late answer): NO sinking/rising scenery, NO shrinking/growing body! */
+    fun leaveInColour(k: Float, p: Float, w: Float) {
+        lastHandoverGlow = Metamorphosis.strokeGlow(k) * 0.55f
+        changeInColour(p, w, InkHandover.leavingBody(k)) { InkHandover.leaving(it, k) }
+    }
 
-    fun arriveInColour(k: Float, p: Float, w: Float) = changeInColour(p, w, InkHandover.arrivingBody(k)) { InkHandover.arriving(it, k) }
+    fun arriveInColour(k: Float, p: Float, w: Float) {
+        lastHandoverGlow = 0f
+        changeInColour(p, w, InkHandover.arrivingBody(k)) { InkHandover.arriving(it, k) }
+    }
 
-    private fun changeInColour(p: Float, w: Float, body: Float, height: (PaintLayer) -> Float) {
+    private fun changeInColour(p: Float, w: Float, bodyOpacity: Float, layerOpacity: (PaintLayer) -> Float) {
         root.enabled = true
-        val size = body.coerceAtLeast(InkHandover.GONE)
-        placeSculpture(Vector3(size, size, size), behind = 0f)
-        for ((layer, entity) in sceneryRoots) PaintedBatchRenderer.setTransform(entity, scale = Vector3(1f, height(layer).coerceAtLeast(InkHandover.GONE), 1f))
-        show(p, w, height, lines = 1f)
+        placeSculpture(Vector3.ONE, behind = 0f)
+        for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity, scale = Vector3.ONE)
+        show(p, w, layerOpacity, lines = bodyOpacity)
     }
 
     /** Takes over the place where [other] stands, so that the being does not jump. */
@@ -489,24 +538,30 @@ internal class MountedWorld(
         return kotlin.math.hypot(head[0] - (at?.x ?: 0f), head[2] - (at?.z ?: 0f)) < subjectRadius * (life?.scale ?: 1f) + ARMS_LENGTH
     }
 
-    private fun change(w: Float, swell: Float, height: (PaintLayer) -> Float, lines: Float, loose: Float, behind: Float) {
+    private fun change(w: Float, swell: Float, layerOpacity: (PaintLayer) -> Float, lines: Float, loose: Float, behind: Float) {
         root.enabled = true
-        val depth = (FLAT + (1f - FLAT) * height(PaintLayer.SCULPTURE)).coerceAtMost(swell.coerceAtLeast(FLAT))
+        val depth = swell.coerceIn(FLAT, 1f)
         placeSculpture(Vector3(loose, loose, depth), behind)
-        for ((layer, entity) in sceneryRoots) PaintedBatchRenderer.setTransform(entity, scale = Vector3(1f, height(layer).coerceAtLeast(InkHandover.GONE), 1f))
-        show(0f, w, height, lines)
+        for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity, scale = Vector3.ONE)
+        show(0f, w, layerOpacity, lines)
     }
 
     /** Back to the way it stands alone. */
     fun standAlone() {
         root.enabled = true
+        lastHandoverGlow = 0f
         for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
+        for (b in fieldMetas.keys) {
+            PaintedBatchRenderer.setTransform(b.inkEntity)
+            PaintedBatchRenderer.setTransform(b.colorEntity)
+            b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it) }
+        }
         moverScale = 1f
         lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
     }
 
     private fun show(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float) {
-        moverScale = height(PaintLayer.MIDDLE)
+        moverScale = 1f
         reflection?.let { r ->
             val k = smoothstep(0.02f, 0.28f, p)
             val o = w * lines
@@ -515,13 +570,33 @@ internal class MountedWorld(
             r.color.components[ModelComponent::class.java]?.isVisible = k > 0.005f && o > 0.005f
             r.colorMat.setOpacity(if (k > 0.005f) k * o else 0f)
         }
+        // Subtle warm spark at the heart/eye right as the first colour ignites (or as ink loosens during handover).
+        val glow = maxOf(Metamorphosis.heartGlow(p), lastHandoverGlow) * w
+        heartGlowEnt?.let { ent ->
+            ent.components[ModelComponent::class.java]?.isVisible = glow > 0.005f
+            heartGlowMat?.setOpacity((glow * 0.72f).coerceIn(0f, 1f))
+            if (glow > 0.005f) {
+                val gs = 0.75f + 0.55f * glow
+                PaintedBatchRenderer.setTransform(ent, pos = Vector3(0f, heartGlowY, 0.35f), scale = Vector3(gs))
+            }
+        }
         for (b in group.batches) {
-            val (a, z) = MeadowMount.bloomWindowFor(b.layer)
-            PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), if (b.layer == PaintLayer.SCULPTURE) w else opacity(height(b.layer), b.transparent, w))
+            val (a, z) = b.bloomWindow ?: MeadowMount.bloomWindowFor(b.layer)
+            val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer)
+            PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), op)
         }
         for (b in group.instancedBatches) {
             val (a, z) = b.bloomWindow
-            PaintedBatchRenderer.applyInstancedBloom(b, smoothstep(a, z, p), opacity(height(b.layer), b.transparent, w))
+            val meta = fieldMetas[b]
+            if (meta != null) {
+                val s = if (meta.isFlower) Metamorphosis.flowerOpen(meta.seedFrac, meta.meanRadius, p)
+                else Metamorphosis.grassRise(meta.meanRadius, p)
+                val sc = if (meta.isFlower) Vector3(s, s, s) else Vector3(1f, s, 1f)
+                PaintedBatchRenderer.setTransform(b.inkEntity, scale = sc)
+                PaintedBatchRenderer.setTransform(b.colorEntity, scale = sc)
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = sc) }
+            }
+            PaintedBatchRenderer.applyInstancedBloom(b, smoothstep(a, z, p), w * height(b.layer))
         }
         seaLight?.apply(p, w * height(PaintLayer.MIDDLE))
         if (lines < 1f) dissolve(lines * w) else this.lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
@@ -904,6 +979,9 @@ internal class MountedWorld(
         fireflies = null
         snowFall = null
         rainFalls.clear()
+        fieldMetas.clear()
+        heartGlowEnt = null
+        heartGlowMat = null
         mistBatches.clear()
         lastMistUpdateSec = -1f
         lastCurrentUpdateSec = -1f
