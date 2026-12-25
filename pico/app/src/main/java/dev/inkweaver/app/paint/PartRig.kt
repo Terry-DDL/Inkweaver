@@ -305,9 +305,43 @@ internal class PartRig private constructor(
         for (v in 0 until vc) {
             computeWeightsInto(canon[v * 3], canon[v * 3 + 1], canon[v * 3 + 2], blendRadius, joints, weights, v * 4)
         }
+        if (indices != null) smoothWeights(joints, weights, indices)
         return SkinBinding(canon, joints, weights, vc, restDesignPos = positions.copyOf(), edgeIndices = indices).also {
             it.bend = bend?.bind(canon)
             it.form = form?.bind(canon)
+        }
+    }
+
+    /**
+     * One pass of the usual skin weight smoothing: every vertex takes half of its own weights and half of the mean of
+     * its neighbours on the mesh, so two vertices of one triangle never follow very different bones.
+     */
+    private fun smoothWeights(joints: IntArray, weights: FloatArray, indices: IntArray) {
+        val vc = joints.size / 4
+        val degree = IntArray(vc)
+        for (i in indices) degree[i] += 2
+        val acc = FloatArray(vc * bones.size)
+        for (v in 0 until vc) for (k in 0 until 4) acc[v * bones.size + joints[v * 4 + k]] += 0.5f * weights[v * 4 + k]
+        fun give(from: Int, to: Int) {
+            val share = 0.5f / degree[to]
+            for (k in 0 until 4) acc[to * bones.size + joints[from * 4 + k]] += share * weights[from * 4 + k]
+        }
+        for (t in indices.indices step 3) for (e in 0 until 3) {
+            val u = indices[t + e]; val v = indices[t + (e + 1) % 3]
+            give(u, v); give(v, u)
+        }
+        for (v in 0 until vc) {
+            if (degree[v] == 0) continue
+            val row = v * bones.size
+            var sum = 0f
+            for (k in 0 until 4) {
+                var best = 0
+                for (b in 1 until bones.size) if (acc[row + b] > acc[row + best]) best = b
+                joints[v * 4 + k] = best; weights[v * 4 + k] = acc[row + best]
+                sum += acc[row + best]
+                acc[row + best] = 0f
+            }
+            for (k in 0 until 4) weights[v * 4 + k] /= sum
         }
     }
 
