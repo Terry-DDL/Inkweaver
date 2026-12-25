@@ -17,9 +17,9 @@ import org.junit.Test
 class UnchangedWorldsTest {
     // Updated for IW-90 (iris-clear eye settling, bounded head relief, smooth subject skin light, limb-cap UVs).
     private val before = mapOf(
-        "beast" to "1035dbe6", "fish" to "e6a35534", "bird" to "f88f8cfd", "lighthouse" to "965a2f7a", "land" to "0479295b",
-        "drawing-beast" to "23a63f57",
-        "body-beast" to "0b5144ac", "body-fish" to "ee964a16", "body-bird" to "0cc77a91", "body-lighthouse" to "54dfce86",
+        "beast" to "e95495ad", "fish" to "06fb63b8", "bird" to "b371d73d", "lighthouse" to "050edd54", "land" to "0906d98f",
+        "drawing-beast" to "2abc1f2f",
+        "body-beast" to "685d3f23", "body-fish" to "345de00a", "body-bird" to "b7791827", "body-lighthouse" to "3ebc1c21",
     )
 
     @Test
