@@ -94,7 +94,7 @@ class PaintedWorld private constructor(
     fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel).paint()
 
     /** Toward the sun or moon of this world. Everything that is lit takes it from here. */
-    internal val sunDir: FloatArray get() = Painter.LIGHT
+    internal val sunDir: FloatArray get() = layout.plan.lightDir
 
     /** How the ground of this world rises and falls (IW-53). */
     internal val land get() = layout.land
@@ -262,7 +262,7 @@ class PaintedWorld private constructor(
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
-            val sun = Painter.LIGHT
+            val sun = world.plan.lightDir
             val painter = Painter(palette, deep = world.composition != null, ground = world.ground, light = sun)
             val primaryFace = skinDesign?.let { subjectFaceOf(it) }
             val sea = world.setting == Setting.UNDERWATER
@@ -376,7 +376,7 @@ class PaintedWorld private constructor(
             }
             val desert = dry && world.ground == Ground.SAND
             // A desert ends in dunes, whatever hills the design names.
-            val ridges = if (desert) FarDunes.build(palette, seed, cancel) else Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel)
+            val ridges = if (desert) FarDunes.build(palette, world.plan, seed, cancel) else Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
             val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val pieces = plan.mesh(group.first()).pieces

@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.Mood
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -19,6 +20,9 @@ internal data class PlacePlan(
     /** Azimuth (radians) around the viewer where the far ridges part to frame the subject. */
     val openingAngle: Float,
 ) {
+    /** Azimuth of the sun or moon around the middle: 0 is straight ahead (-z), positive to the right. */
+    val sunAzimuth: Float get() = atan2(lightDir[0], -lightDir[2])
+
     companion object {
         fun of(seed: Long, mood: Mood): PlacePlan {
             val d = Dice(seed * 7919L + 31L)

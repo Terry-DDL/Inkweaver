@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.paint.PlacePlan
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -45,6 +46,8 @@ class WorldLayout private constructor(
     val composition: Composition? = null,
     /** How the ground rises and falls. Level unless the world is composed (IW-53). */
     val land: Land = Land.FLAT,
+    /** Where the weight and the light of this place are. Made once, here, for everything that needs it (IW-88). */
+    internal val plan: PlacePlan,
 ) {
     companion object {
         /** The viewer walks between these radii. No item reaches into the ring. */
@@ -88,20 +91,21 @@ class WorldLayout private constructor(
             val random = Random(seed)
             val b = Builder(shadow, random, limits.worldItems)
             val world = design.world
+            val plan = PlacePlan.of(seed, world.mood)
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
                 // The design's own placements and flyers stay; the rest is composed, without stock furniture.
                 for (p in world.place) b.place(p)
                 for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(s.count) { b.flyer(s.kind) }
                 val planned = b.items.size
-                val composer = Composer(b, world, way, cancel)
+                val composer = Composer(b, world, way, plan, cancel)
                 composer.fill()
                 val sea = world.setting == Setting.UNDERWATER
                 // Water and clouds stay level.
                 val land = if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
                     Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
                 } else Land.FLAT
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items.map { stand(it, land) }, b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land)
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items.map { stand(it, land) }, b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
             }
             for (p in world.place) {
                 cancel.check()
@@ -124,7 +128,7 @@ class WorldLayout private constructor(
             val planned = b.items.size
             val filler = Filler(b, world, cancel)
             filler.fill()
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned)
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan)
         }
 
         /** Sets an item on the ground. What flies or swims keeps its height above it. */

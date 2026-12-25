@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.paint.PlacePlan
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -49,13 +50,14 @@ internal class Composer(
     private val b: WorldLayout.Builder,
     private val world: WorldPlan,
     private val way: Composition,
+    private val plan: PlacePlan,
     private val cancel: CancelCheck,
 ) {
     val paths = ArrayList<WorldPath>()
     private val random = b.random
     private val sea = world.setting == Setting.UNDERWATER
-    /** Mirrors the whole composition left/right based on seed so no two places share one silhouette (IW-87). */
-    private val sideBias: Float = if (random.next() < 0.5f) -1f else 1f
+    /** Mirrors the whole composition left/right, so no two places share one silhouette (IW-87). The plan's side. */
+    private val sideBias: Float = plan.heavySide.also { random.next() } // One draw, so that the picks below stay what they were.
     private val mainTreePick: Int = (random.next() * 3f).toInt().coerceIn(0, 2)
     private val focalPick: Int = (random.next() * 3f).toInt().coerceIn(0, 2)
 
@@ -160,10 +162,14 @@ internal class Composer(
             sea && way == Composition.OPEN_SHORE -> 22f
             else -> way.far
         }
-        val lx = x(-sideBias * way.bearing, far)
-        val lz = z(-sideBias * way.bearing, far)
         val scale = size(kind) * if (sea && way == Composition.OPEN_SHORE) 1.25f else big
-        if (kind == WorldKind.BOAT) put(kind, lx, lz, scale, 1.1f) else put(kind, lx, lz, scale)
+        // Where the design already stands something there, the landmark steps back or aside rather than being left out.
+        for (back in floatArrayOf(0f, 4f, 8f)) for (aside in floatArrayOf(0f, 7f, -7f)) {
+            val bearing = -sideBias * (way.bearing + aside)
+            val lx = x(bearing, far + back)
+            val lz = z(bearing, far + back)
+            if (if (kind == WorldKind.BOAT) put(kind, lx, lz, scale, 1.1f) else put(kind, lx, lz, scale)) return
+        }
     }
 
     private fun companions(one: Pair<Float, Float>, two: Pair<Float, Float>, share: Float) {

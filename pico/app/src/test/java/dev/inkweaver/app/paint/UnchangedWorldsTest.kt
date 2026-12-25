@@ -16,10 +16,11 @@ import org.junit.Test
  */
 class UnchangedWorldsTest {
     // Updated for IW-87 (seed-driven composition, sunlit ridges, round lotus pads, feathered flower drifts, curved sand ripples, ground-tinted shadow).
+    // IW-88: one plan and one light for each world, so ridges, dunes, sky, shadows and composition changed.
     private val before = mapOf(
-        "beast" to "9852501b", "fish" to "1dd9dfe4", "bird" to "0a0a3cc8", "lighthouse" to "5332dbe9", "land" to "b7be0ca1",
-        "drawing-beast" to "826cbb40",
-        "body-beast" to "e5465421", "body-fish" to "e2f2fc31", "body-bird" to "237e7a69", "body-lighthouse" to "1c3c6a0e",
+        "beast" to "2aeff40d", "fish" to "8730cb53", "bird" to "88d0e410", "lighthouse" to "d4e66ac7", "land" to "0906d98f",
+        "drawing-beast" to "2abc1f2f",
+        "body-beast" to "68f78b0c", "body-fish" to "7fe3e760", "body-bird" to "65654c47", "body-lighthouse" to "3ebc1c21",
     )
 
     @Test
