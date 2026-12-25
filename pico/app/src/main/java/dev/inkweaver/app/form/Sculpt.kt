@@ -223,6 +223,13 @@ object Sculptor {
                         }
                         val sh = CurvedLimb(nodes, creaseR * 0.7f, 0f, p.mirror)
                         cuts.add(sh); ordered.add(sh to true)
+                    } else if (ctx != null && p in ctx.beakTipCuts) {
+                        // Trim horizontal beak-parting cut slightly back from the thin tip so the beak stays whole (IW-86).
+                        val trimR = P3(p.radii.x * 0.66f, p.radii.y * 0.72f, p.radii.z * 0.66f)
+                        val shift = max(p.radii.x, p.radii.z) * 0.24f
+                        val cShifted = P3(p.center.x - ctx.frontX * shift, p.center.y, p.center.z - ctx.frontZ * shift)
+                        val sh = Ellipsoid(cShifted, trimR, 0f, 0f, p.mirror)
+                        cuts.add(sh); ordered.add(sh to true)
                     } else {
                         val sh = Ellipsoid(p.center, p.radii, 0f, 0f, p.mirror)
                         cuts.add(sh); ordered.add(sh to true)

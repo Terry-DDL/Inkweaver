@@ -442,11 +442,11 @@ internal object SkinPainter {
                 val rl = sqrt(rx * rx + rz * rz)
                 if (rl > 1e-4f) { eyeRightX = rx / rl; eyeRightZ = rz / rl }
             }
-            // Find the frontmost midline surface vertex just below the eye line -> nose / muzzle tip.
+            // Find the frontmost midline surface vertex just below the eye line -> nose / beak / muzzle tip.
             val eyeFwd = eyeMidX * fx + eyeMidZ * fz
-            val maxLat = max(eyeSpread * 0.34f, maxEyeR * 1.1f)
-            val minDy = -max(eyeSpread * 0.95f, faceR * 0.72f)
-            val maxDy = maxEyeR * 0.35f
+            val maxLat = max(eyeSpread * 0.38f, maxEyeR * 1.15f)
+            val minDy = -max(eyeSpread * 1.15f, faceR * 0.85f)
+            val maxDy = maxEyeR * 0.55f
             var bestFwd = -Float.MAX_VALUE
             for (m in meshes) {
                 val p = m.positions
@@ -1161,8 +1161,8 @@ internal object SkinPainter {
                 smoothstep(0.30f, -0.15f, ny) * (1f - faceMask * 0.85f) * 0.65f
             max(under, chest)
         }
-        // Keep dorsal darkening off the face so the head is never dark or muddy.
-        val dorsalAmt = smoothstep(0.16f, 0.86f, dorsal + (washLow - 0.5f) * 0.22f) * (1f - faceMask * 0.96f)
+        // Keep dorsal darkening off the central face while letting the upper crown frame the brow cleanly.
+        val dorsalAmt = smoothstep(0.16f, 0.86f, dorsal + (washLow - 0.5f) * 0.22f) * (1f - faceMask * 0.72f)
         // Uneven paper-wash belly boundary: ragged feathered fingers instead of a flat foggy gradient.
         val bellyEdge = belly + (washLow - 0.5f) * 0.48f + (washMid - 0.5f) * 0.26f + (washFine - 0.5f) * 0.16f
         val bellyAmt = smoothstep(0.34f, 0.62f, bellyEdge) * (1f - dorsalAmt * 0.68f) * (1f - faceMask * 0.76f)
@@ -1228,6 +1228,55 @@ internal object SkinPainter {
                 val depth = (browShade * (0.10f + 0.14f * metrics.temperAnger) * faceMask).coerceIn(0f, 0.22f)
                 r = mix(r, foldInk[0], depth); g = mix(g, foldInk[1], depth); b = mix(b, foldInk[2], depth)
             }
+            // Front-face tonal planes (IW-86): illuminated brow-to-muzzle bridge framed by shaded lore/temple
+            // flanks, brow arches, and midline mouth/beak-root contrast so any eyed head reads clearly head-on.
+            if (metrics.eyes.size >= 2 && frontDot > 0.02f) {
+                val halfSp = max(metrics.eyeSpread * 0.5f, eyeR * 1.4f)
+                val fLat = ((x - metrics.eyeMidX) * metrics.eyeRightX + (z - metrics.eyeMidZ) * metrics.eyeRightZ) / halfSp
+                val fUp = (y - metrics.eyeMidY) / halfSp
+                val absLat = abs(fLat)
+                val fwdVis = smoothstep(0.02f, 0.42f, frontDot)
+                // 1. Illuminated central bridge plane running from glabella down the midline to muzzle/beak/mouth.
+                val bridgeBand = (1f - smoothstep(0.16f, 0.52f, absLat)) *
+                    smoothstep(-1.45f, -0.75f, fUp) * (1f - smoothstep(0.38f, 0.88f, fUp)) * fwdVis
+                if (bridgeBand > 0.01f) {
+                    val hi = (bridgeBand * faceMask * (0.34f + 0.08f * washMid)).coerceIn(0f, 0.42f)
+                    val lr = mix(cleanFace[0], 0.98f, 0.46f)
+                    val lg = mix(cleanFace[1], 0.97f, 0.46f)
+                    val lb = mix(cleanFace[2], 0.93f, 0.46f)
+                    r = mix(r, lr, hi)
+                    g = mix(g, lg, hi)
+                    b = mix(b, lb, hi)
+                }
+                // 2. Painterly shaded lore, brow-arch, and temple-flank planes leading the eye down to the midline.
+                val loreFlank = smoothstep(0.28f, 0.60f, absLat) * (1f - smoothstep(0.92f, 1.35f, absLat)) *
+                    smoothstep(-0.98f, -0.28f, fUp) * (1f - smoothstep(0.32f, 0.82f, fUp)) * fwdVis
+                val browArcY = 0.34f + 0.16f * (1f - smoothstep(0.0f, 0.85f, absLat))
+                val browArc = (1f - smoothstep(0.08f, 0.28f, abs(fUp - browArcY))) *
+                    (1f - smoothstep(0.75f, 1.25f, absLat)) * fwdVis * 0.90f
+                val crownFrame = smoothstep(0.50f, 0.96f, fUp) * (1f - smoothstep(1.25f, 1.85f, fUp)) *
+                    (0.50f + 0.50f * smoothstep(0.20f, 0.82f, absLat)) * fwdVis * 0.82f
+                val planeShade = (max(loreFlank, max(browArc, crownFrame)) * faceMask * (0.42f + 0.10f * washLow)).coerceIn(0f, 0.48f)
+                if (planeShade > 0.005f) {
+                    r = mix(r, inkTint[0], planeShade)
+                    g = mix(g, inkTint[1], planeShade)
+                    b = mix(b, inkTint[2], planeShade)
+                }
+                // 3. Midline mouth / beak-base focal contrast below the bridge so the lower face anchors head-on views.
+                val midFocal = (1f - smoothstep(0.14f, 0.60f, absLat)) * fwdVis
+                val upperLipHi = (1f - smoothstep(0.04f, 0.18f, abs(fUp + 0.64f))) * midFocal * faceMask * 0.24f
+                if (upperLipHi > 0.005f) {
+                    r = mix(r, 0.98f, upperLipHi); g = mix(g, 0.96f, upperLipHi); b = mix(b, 0.92f, upperLipHi)
+                }
+                val lipCrease = (1f - smoothstep(0.04f, 0.20f, abs(fUp + 0.84f))) * (1f - smoothstep(0.16f, 0.52f, absLat)) * fwdVis
+                val underMouth = smoothstep(-0.78f, -1.08f, fUp) * (1f - smoothstep(-1.24f, -1.62f, fUp)) * midFocal
+                val mouthShade = (max(underMouth * 0.65f, lipCrease * 0.95f) * faceMask * 0.48f).coerceIn(0f, 0.46f)
+                if (mouthShade > 0.005f) {
+                    r = mix(r, inkTint[0], mouthShade)
+                    g = mix(g, inkTint[1], mouthShade)
+                    b = mix(b, inkTint[2], mouthShade)
+                }
+            }
         }
 
         // 2. Intrinsic painter warmth (NO directional Painter.LIGHT darkening here — Painter owns world light so
@@ -1239,9 +1288,9 @@ internal object SkinPainter {
         g = (g * lift + 0.007f * topWarm * darkScale).coerceIn(0f, 1f)
         b = (b * lift - 0.004f * topWarm * darkScale).coerceIn(0f, 1f)
 
-        // 3. Deeper tone in folds, creases, and between limbs — strictly suppressed on the clean face.
+        // 3. Deeper tone in folds, creases, and between limbs — gently softened on the face so brow/socket/mouth relief still reads.
         if (ao > 0.001f) {
-            val foldAmt = (ao * (0.40f - 0.08f * pigment.warmRed) * (1f - faceMask * 0.96f)).coerceIn(0f, 0.44f)
+            val foldAmt = (ao * (0.40f - 0.08f * pigment.warmRed) * (1f - faceMask * 0.62f)).coerceIn(0f, 0.44f)
             r = mix(r, foldInk[0], foldAmt)
             g = mix(g, foldInk[1], foldAmt)
             b = mix(b, foldInk[2], foldAmt)

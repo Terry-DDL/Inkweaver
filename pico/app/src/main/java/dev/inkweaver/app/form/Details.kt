@@ -649,16 +649,16 @@ object DetailBuilder {
         lifeTemper: LifeTemper, frontX: Float = 0f, frontZ: Float = 0f, faceFrame: FaceFrame? = null,
     ): EyePart {
         var pole = unit(d.look)
-        // Gently converge paired eyes slightly toward the creature's front so both eyes share a living gaze direction
-        // instead of splaying outward or staring blankly.
+        // Gently turn side-set eyes a little forward within what the design says so a being approaching head-on
+        // shares a living forward gaze instead of leaving both pupils off to the sides (IW-86).
         val hasFront = frontX * frontX + frontZ * frontZ > 0.25f
+        val origFwdDot = if (hasFront) pole.x * frontX + pole.z * frontZ else 1f
         if (hasFront) {
-            val fwdDot = pole.x * frontX + pole.z * frontZ
-            if (fwdDot < 0.78f && fwdDot > -0.25f) {
-                val turn = 0.36f * (1f - fwdDot.coerceIn(0f, 0.78f) / 0.78f)
-                pole = unit(P3(pole.x + frontX * turn, pole.y * (1f - turn * 0.35f), pole.z + frontZ * turn))
-            } else if (fwdDot >= 0.78f) {
-                // Pull slightly splayed forward eyes gently inward toward a unified forward gaze.
+            if (origFwdDot < 0.86f && origFwdDot > -0.25f) {
+                val sideAmt = (1f - origFwdDot.coerceIn(0f, 0.86f) / 0.86f)
+                val turn = 0.70f * sideAmt + 0.16f
+                pole = unit(P3(pole.x + frontX * turn, pole.y * (1f - sideAmt * 0.30f), pole.z + frontZ * turn))
+            } else if (origFwdDot >= 0.86f) {
                 pole = unit(P3(pole.x * 0.86f + frontX * 0.14f, pole.y, pole.z * 0.86f + frontZ * 0.14f))
             }
         }
@@ -680,8 +680,9 @@ object DetailBuilder {
         val merry = max(lifeTemper.play, if (temper == Temper.FRIENDLY) 0.80f else 0f).coerceIn(0f, 1f)
         val curious = lifeTemper.curiosity.coerceIn(0f, 1f)
 
-        // Subtle resting gaze direction inside the socket (gives focus & life even in a still snapshot).
-        val gazeInward = (0.045f + 0.035f * curious) * innerSign
+        // Subtle resting gaze direction inside the socket (gives focus & forward contact even on side-set eyes, IW-86).
+        val sideTurnBonus = (1f - origFwdDot.coerceIn(0f, 1f)) * 0.12f
+        val gazeInward = (0.045f + 0.035f * curious + sideTurnBonus) * innerSign
         val gazeUp = (0.025f * proud - 0.045f * shy + 0.015f * merry)
 
         // Scale eye ~1.40x for small eyes, gently tempered on already-large turret eyes while preserving test invariants.

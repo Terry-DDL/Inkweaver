@@ -47,13 +47,13 @@ import org.junit.Test
  */
 class LivingThingsTest {
 
-    private fun loadDesign(path: String): FormDesign =
+    internal fun loadDesign(path: String): FormDesign =
         (DesignParser.parse(File(path).readText()) as DesignResult.Success).design
 
     private fun linearToSrgbByte(v: Float): Int =
         (WorldLight.linearToSrgb(v) * 255f + 0.5f).toInt().coerceIn(0, 255)
 
-    private fun skinTexLinear(pic: SkinPicture): CreaturePreviewTest.TextureRgb {
+    internal fun skinTexLinear(pic: SkinPicture): CreaturePreviewTest.TextureRgb {
         val lin = FloatArray(pic.width * pic.height * 3)
         val px = pic.pixels
         for (i in px.indices) {
@@ -66,7 +66,7 @@ class LivingThingsTest {
         return CreaturePreviewTest.TextureRgb(pic.width, pic.height, lin, clamp = true)
     }
 
-    private fun headCenterOf(d: FormDesign): FloatArray? {
+    internal fun headCenterOf(d: FormDesign): FloatArray? {
         val eyes = d.details.filterIsInstance<Eye>()
         if (eyes.isEmpty()) return null
         var x = 0f; var y = 0f; var z = 0f; var n = 0
@@ -77,7 +77,7 @@ class LivingThingsTest {
         return floatArrayOf(x / n, y / n, z / n)
     }
 
-    private fun worldScaleOf(d: FormDesign, batches: List<PaintedBatch>): Float {
+    internal fun worldScaleOf(d: FormDesign, batches: List<PaintedBatch>): Float {
         val stature = d.effectiveLife().stature ?: return 1f
         var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
         var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
@@ -98,7 +98,7 @@ class LivingThingsTest {
      * Exact PICO UnlitMaterial software rasterizer supporting opaque and alpha-blended translucent batches
      * (sorted back-to-front per triangle for transparent batches) at real world distance.
      */
-    private fun renderSubject(
+    internal fun renderSubject(
         batches: List<PaintedBatch>,
         skinTex: CreaturePreviewTest.TextureRgb?,
         palette: MoodPalette,
@@ -284,7 +284,7 @@ class LivingThingsTest {
         return rgb
     }
 
-    private fun stitchGrid(rows: List<List<ByteArray>>, tileW: Int, tileH: Int, out: File) {
+    internal fun stitchGrid(rows: List<List<ByteArray>>, tileW: Int, tileH: Int, out: File) {
         val gap = 6
         val cols = rows.first().size
         val rCount = rows.size

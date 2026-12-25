@@ -116,60 +116,119 @@ internal class Ellipsoid(
         val f = face
         if (f != null) {
             val er = f.eyeR
-            // 1. Subtle eye-socket recesses behind each eye so eyes sit snugly under the brow (smoothly blended so contours never speck).
+            val mx = (f.e1x + f.e2x) * 0.5f; val my = (f.e1y + f.e2y) * 0.5f; val mz = (f.e1z + f.e2z) * 0.5f
+            // 1. Subtle eye-socket recesses behind each eye along its actual look axis so eyes nestle under the brow.
+            val sockBack = if (f.sideEyed) er * 0.26f else er * 0.20f
+            val sockRad = if (f.sideEyed) er * 0.90f else er * 0.82f
             for (side in 0..1) {
                 val ex = if (side == 0) f.e1x else f.e2x
                 val ey = if (side == 0) f.e1y else f.e2y
                 val ez = if (side == 0) f.e1z else f.e2z
-                val sx = x - (ex - f.fx * er * 0.20f)
-                val sy = y - (ey - f.fy * er * 0.20f)
-                val sz = z - (ez - f.fz * er * 0.20f)
-                val sockD = sqrt(sx * sx + sy * sy + sz * sz) - er * 0.82f
+                val lx = if (side == 0) f.e1lx else f.e2lx
+                val ly = if (side == 0) f.e1ly else f.e2ly
+                val lz = if (side == 0) f.e1lz else f.e2lz
+                val sx = x - (ex - lx * sockBack)
+                val sy = y - (ey - ly * sockBack)
+                val sz = z - (ez - lz * sockBack)
+                val sockD = sqrt(sx * sx + sy * sy + sz * sz) - sockRad
                 d = smoothMax(d, -sockD, er * 0.55f)
             }
-            // 2. Arched brow ridges just above each eye, subtly tilted by temper (proud inner drop vs shy inner lift).
-            val browR = er * 0.30f
+            // 2. Arched brow ridges above each eye; on side-eyed heads they sweep forward to meet at the midline glabella (IW-86).
+            val browR = er * (if (f.sideEyed) 0.36f else 0.30f)
             val innerLift = -f.browTilt * er * 0.16f
             val outerLift = f.browTilt * er * 0.10f
+            val glabellaFwd = if (f.sideEyed) min(f.eyeSpread * 0.42f, rx * 0.62f) else er * 0.06f
             for (side in 0..1) {
                 val ex = if (side == 0) f.e1x else f.e2x
                 val ey = if (side == 0) f.e1y else f.e2y
                 val ez = if (side == 0) f.e1z else f.e2z
                 val sgn = if (side == 0) -1f else 1f
-                val ax = ex - f.rx * sgn * er * 0.85f + f.ux * (er * 1.15f + innerLift) + f.fx * er * 0.06f
-                val ay = ey - f.ry * sgn * er * 0.85f + f.uy * (er * 1.15f + innerLift) + f.fy * er * 0.06f
-                val az = ez - f.rz * sgn * er * 0.85f + f.uz * (er * 1.15f + innerLift) + f.fz * er * 0.06f
-                val bx = ex + f.rx * sgn * er * 1.05f + f.ux * (er * 1.06f + outerLift) - f.fx * er * 0.04f
-                val by = ey + f.ry * sgn * er * 1.05f + f.uy * (er * 1.06f + outerLift) - f.fy * er * 0.04f
-                val bz = ez + f.rz * sgn * er * 1.05f + f.uz * (er * 1.06f + outerLift) - f.fz * er * 0.04f
+                val ax: Float; val ay: Float; val az: Float
+                if (f.sideEyed) {
+                    ax = mx + f.fx * glabellaFwd + f.ux * (er * 0.92f + innerLift) + f.rx * sgn * er * 0.25f
+                    ay = my + f.fy * glabellaFwd + f.uy * (er * 0.92f + innerLift) + f.ry * sgn * er * 0.25f
+                    az = mz + f.fz * glabellaFwd + f.uz * (er * 0.92f + innerLift) + f.rz * sgn * er * 0.25f
+                } else {
+                    ax = ex - f.rx * sgn * er * 0.85f + f.ux * (er * 1.15f + innerLift) + f.fx * er * 0.06f
+                    ay = ey - f.ry * sgn * er * 0.85f + f.uy * (er * 1.15f + innerLift) + f.fy * er * 0.06f
+                    az = ez - f.rz * sgn * er * 0.85f + f.uz * (er * 1.15f + innerLift) + f.fz * er * 0.06f
+                }
+                val bx = ex + f.rx * sgn * er * (if (f.sideEyed) 0.35f else 1.05f) + f.ux * (er * 1.06f + outerLift) - f.fx * er * 0.04f
+                val by = ey + f.ry * sgn * er * (if (f.sideEyed) 0.35f else 1.05f) + f.uy * (er * 1.06f + outerLift) - f.fy * er * 0.04f
+                val bz = ez + f.rz * sgn * er * (if (f.sideEyed) 0.35f else 1.05f) + f.uz * (er * 1.06f + outerLift) - f.fz * er * 0.04f
                 val bd = capsule(x, y, z, ax, ay, az, bx, by, bz, browR, browR * 0.85f)
-                d = smoothMin(d, bd, er * 0.42f)
+                d = smoothMin(d, bd, er * 0.44f)
             }
-            // 3. Soft cheekbone fullness below and slightly outer to each eye, lifted gently for merry tempers.
-            val ckR = er * (0.90f + 0.14f * f.cheekLift)
-            val ckUp = -er * (1.14f - 0.18f * f.cheekLift)
-            for (side in 0..1) {
-                val ex = if (side == 0) f.e1x else f.e2x
-                val ey = if (side == 0) f.e1y else f.e2y
-                val ez = if (side == 0) f.e1z else f.e2z
-                val sgn = if (side == 0) -1f else 1f
-                val chx = x - (ex + f.rx * sgn * er * 0.55f + f.ux * ckUp - f.fx * er * 0.22f)
-                val chy = y - (ey + f.ry * sgn * er * 0.55f + f.uy * ckUp - f.fy * er * 0.22f)
-                val chz = z - (ez + f.rz * sgn * er * 0.55f + f.uz * ckUp - f.fz * er * 0.22f)
-                val cheekD = sqrt(chx * chx + chy * chy + chz * chz) - ckR
-                d = smoothMin(d, cheekD, er * 0.52f)
+            if (f.sideEyed) {
+                // 3b. Brow-to-muzzle architectural planes for side-eyed heads (bird, fish, elephant, stag, etc., IW-86):
+                // subtle lateral lore hollows below/ahead of each eye + clean central dorsal bridge leading to muzzle/beak.
+                val loreR = max(er * 0.88f, f.eyeSpread * 0.24f)
+                for (side in 0..1) {
+                    val ex = if (side == 0) f.e1x else f.e2x
+                    val ey = if (side == 0) f.e1y else f.e2y
+                    val ez = if (side == 0) f.e1z else f.e2z
+                    val sgn = if (side == 0) -1f else 1f
+                    val lcx = mx + f.rx * sgn * (f.eyeSpread * 0.36f) + f.fx * (glabellaFwd * 0.88f + loreR * 0.55f) - f.ux * (er * 0.32f)
+                    val lcy = my + f.ry * sgn * (f.eyeSpread * 0.36f) + f.fy * (glabellaFwd * 0.88f + loreR * 0.55f) - f.uy * (er * 0.32f)
+                    val lcz = mz + f.rz * sgn * (f.eyeSpread * 0.36f) + f.fz * (glabellaFwd * 0.88f + loreR * 0.55f) - f.uz * (er * 0.32f)
+                    val ld = sqrt((x - lcx) * (x - lcx) + (y - lcy) * (y - lcy) + (z - lcz) * (z - lcz)) - loreR
+                    d = smoothMax(d, -ld, er * 0.72f)
+                }
+                val bridgeDrop = min(f.eyeSpread * 0.62f, ry * 0.72f)
+                val bridgeFwdA = glabellaFwd * 0.92f
+                val bridgeFwdB = min(f.eyeSpread * 0.56f, max(rx, rz) * 0.88f)
+                val bAx = mx + f.fx * bridgeFwdA + f.ux * (er * 0.55f)
+                val bAy = my + f.fy * bridgeFwdA + f.uy * (er * 0.55f)
+                val bAz = mz + f.fz * bridgeFwdA + f.uz * (er * 0.55f)
+                val bBx = mx + f.fx * bridgeFwdB - f.ux * bridgeDrop
+                val bBy = my + f.fy * bridgeFwdB - f.uy * bridgeDrop
+                val bBz = mz + f.fz * bridgeFwdB - f.uz * bridgeDrop
+                val brR = max(er * 0.44f, f.eyeSpread * 0.16f)
+                val bridgeD = capsule(x, y, z, bAx, bAy, bAz, bBx, bBy, bBz, brR * 0.85f, brR * 1.15f)
+                d = smoothMin(d, bridgeD, er * 0.55f)
+                // On snoutless side-eyed heads (e.g. fish), form a subtle midline upper-lip shelf so front view has a focal muzzle.
+                if (!f.hasSnout) {
+                    val lipHalf = f.eyeSpread * 0.24f
+                    val lipY = -bridgeDrop * 1.02f
+                    val lipFwd = bridgeFwdB + brR * 0.35f
+                    val lipD = capsule(
+                        x, y, z,
+                        mx + f.fx * lipFwd - f.rx * lipHalf + f.ux * lipY,
+                        my + f.fy * lipFwd - f.ry * lipHalf + f.uy * lipY,
+                        mz + f.fz * lipFwd - f.rz * lipHalf + f.uz * lipY,
+                        mx + f.fx * lipFwd + f.rx * lipHalf + f.ux * lipY,
+                        my + f.fy * lipFwd + f.ry * lipHalf + f.uy * lipY,
+                        mz + f.fz * lipFwd + f.rz * lipHalf + f.uz * lipY,
+                        brR * 0.62f, brR * 0.62f,
+                    )
+                    d = smoothMin(d, lipD, er * 0.45f)
+                }
+            } else if (!f.hasSnout) {
+                // 3. Soft cheekbone fullness below and slightly outer to each eye, lifted gently for merry tempers.
+                val ckR = er * (0.90f + 0.14f * f.cheekLift)
+                val ckUp = -er * (1.14f - 0.18f * f.cheekLift)
+                for (side in 0..1) {
+                    val ex = if (side == 0) f.e1x else f.e2x
+                    val ey = if (side == 0) f.e1y else f.e2y
+                    val ez = if (side == 0) f.e1z else f.e2z
+                    val sgn = if (side == 0) -1f else 1f
+                    val chx = x - (ex + f.rx * sgn * er * 0.55f + f.ux * ckUp - f.fx * er * 0.22f)
+                    val chy = y - (ey + f.ry * sgn * er * 0.55f + f.uy * ckUp - f.fy * er * 0.22f)
+                    val chz = z - (ez + f.rz * sgn * er * 0.55f + f.uz * ckUp - f.fz * er * 0.22f)
+                    val cheekD = sqrt(chx * chx + chy * chy + chz * chz) - ckR
+                    d = smoothMin(d, cheekD, er * 0.52f)
+                }
+                // 4. Sculpted nose bridge and tip along the midline between and below the eyes.
+                val nAx = mx + f.ux * er * 0.22f - f.fx * er * 0.15f
+                val nAy = my + f.uy * er * 0.22f - f.fy * er * 0.15f
+                val nAz = mz + f.uz * er * 0.22f - f.fz * er * 0.15f
+                val nLen = f.eyeSpread * 0.44f
+                val nBx = mx - f.ux * nLen + f.fx * er * 0.56f
+                val nBy = my - f.uy * nLen + f.fy * er * 0.56f
+                val nBz = mz - f.uz * nLen + f.fz * er * 0.56f
+                val noseD = capsule(x, y, z, nAx, nAy, nAz, nBx, nBy, nBz, er * 0.26f, er * 0.34f)
+                d = smoothMin(d, noseD, er * 0.28f)
             }
-            // 4. Sculpted nose bridge and tip along the midline between and below the eyes.
-            val mx = (f.e1x + f.e2x) * 0.5f; val my = (f.e1y + f.e2y) * 0.5f; val mz = (f.e1z + f.e2z) * 0.5f
-            val nAx = mx + f.ux * er * 0.22f - f.fx * er * 0.15f
-            val nAy = my + f.uy * er * 0.22f - f.fy * er * 0.15f
-            val nAz = mz + f.uz * er * 0.22f - f.fz * er * 0.15f
-            val nLen = f.eyeSpread * 0.44f
-            val nBx = mx - f.ux * nLen + f.fx * er * 0.56f
-            val nBy = my - f.uy * nLen + f.fy * er * 0.56f
-            val nBz = mz - f.uz * nLen + f.fz * er * 0.56f
-            val noseD = capsule(x, y, z, nAx, nAy, nAz, nBx, nBy, nBz, er * 0.26f, er * 0.34f)
-            d = smoothMin(d, noseD, er * 0.28f)
             // 5. Subtle sculpted lips & soft chin contour so the mouth belongs to the skull without harsh ledges (IW-81).
             if (f.mouthPts.size >= 2) {
                 val mFirst = f.mouthPts.first(); val mLast = f.mouthPts.last()
