@@ -147,6 +147,13 @@ class SumiInkEngineTest {
         eng.rebuildCommitted(strokes, metrics)
         val inked = eng.committed.count { (it ushr 24) > 8 }
         assertTrue("Expected rich ink coverage across 40 strokes, got $inked px", inked > 1500)
+        // Measure incremental active stroke step latency on top of 40 committed strokes.
+        val liveStroke = InkStroke(id = 41L, points = listOf(PaperPoint(-0.1f, 0f), PaperPoint(-0.08f, 0.01f), PaperPoint(-0.06f, 0.015f)))
+        eng.updateActive(liveStroke, metrics)
+        val t0 = System.nanoTime()
+        eng.updateActive(liveStroke.copy(points = liveStroke.points + PaperPoint(-0.04f, 0.018f)), metrics)
+        val stepMs = (System.nanoTime() - t0) / 1_000_000f
+        assertTrue("Incremental stroke step ($stepMs ms) should stay fast even over 40 strokes", stepMs < 12f)
 
         // Prove AI / sculpt invariance: speed/pressure metadata does NOT change formStrokes or drawingSeed.
         val stripped = strokes.map { it.copy(speeds = emptyList(), pressures = emptyList(), releasedAtNanos = 0L) }

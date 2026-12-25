@@ -234,14 +234,22 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
                 arc[i] = totalArc
             }
         }
-        for (i in 0 until n) {
+        // Smooth speed lightly across neighbours so discrete input bursts never pinch the stroke.
+        val rawSpd = FloatArray(n) { i ->
             val u = if (totalArc > 1e-3f) arc[i] / totalArc else 0f
-            spd[i] = if (hasSpeed) {
+            if (hasSpeed) {
                 stroke.speeds[i].coerceIn(0f, 1f)
             } else {
                 // Natural inferred speed profile: loaded landing -> brisk middle -> tapered lift.
                 (0.14f + 0.34f * sin(u * PI_F).coerceAtLeast(0f) + 0.36f * u * u).coerceIn(0f, 1f)
             }
+        }
+        for (i in 0 until n) {
+            val prev = rawSpd[(i - 1).coerceAtLeast(0)]
+            val curr = rawSpd[i]
+            val next = rawSpd[(i + 1).coerceAtMost(n - 1)]
+            spd[i] = prev * 0.25f + curr * 0.50f + next * 0.25f
+            val u = if (totalArc > 1e-3f) arc[i] / totalArc else 0f
             prs[i] = if (hasPress) stroke.pressures[i].coerceIn(0.15f, 1f) else (0.78f - 0.22f * u)
         }
 
@@ -303,35 +311,27 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
                 val ux = if (tLen > 1e-4f) tx / tLen else 1f
                 val uy = if (tLen > 1e-4f) ty / tLen else 0f
 
-                // Brush radius from speed, pressure, curvature swell, pressed start, and tapered lift.
-                val startRound = if (uTotal < 0.12f) {
-                    val k = uTotal / 0.12f
-                    0.82f + 0.34f * sin(k * PI_F * 0.65f)
+                // Brush radius from causal physics (zero totalArc pinch!) — smooth live and identical after lifting.
+                val startRound = if (runningArc < 26f * scale) {
+                    val k = (runningArc / (26f * scale)).coerceIn(0f, 1f)
+                    0.86f + 0.24f * sin(k * PI_F * 0.65f)
                 } else 1.0f
-                val tailTaper = if (uTotal > 0.62f) {
-                    val k = (uTotal - 0.62f) / 0.38f
-                    1f - k.pow(1.22f) * 0.78f
-                } else 1.0f
-                val speedFactor = (1.36f - 0.82f * sp).coerceIn(0.46f, 1.38f)
-                val pressFactor = (0.56f + 0.74f * pr).coerceIn(0.55f, 1.32f)
-                val radius = (8.4f * scale * startRound * tailTaper * speedFactor * pressFactor * (1f + cg))
-                    .coerceIn(1.6f * scale, 17.5f * scale)
+                val speedFactor = (1.34f - 0.90f * sp).coerceIn(0.38f, 1.36f)
+                val pressFactor = (0.52f + 0.78f * pr).coerceIn(0.48f, 1.32f)
+                val radius = (8.4f * scale * startRound * speedFactor * pressFactor * (1f + cg))
+                    .coerceIn(1.5f * scale, 17.5f * scale)
 
                 // Narrow irregular fibrous capillary bleed: rich when resting/slow, nearly zero when flying fast.
-                val wetness = (1f - sp).coerceIn(0f, 1f) * (1f - 0.45f * uTotal * sp)
-                val bleed = (0.4f + 3.6f * wetness * wetness) * scale
+                val wetness = (1f - sp).coerceIn(0f, 1f)
+                val bleed = (0.35f + 3.2f * wetness * wetness) * scale
 
-                // Pigment tone: darker carbon sumi when slow, pooled at start/end/turns; lighter watery mid-belly.
-                val poolDark = when {
-                    uTotal < 0.14f -> (1f - uTotal / 0.14f) * 0.55f
-                    uTotal > 0.86f -> ((uTotal - 0.86f) / 0.14f) * 0.45f
-                    else -> 0f
-                }
+                // Pigment tone: darker carbon sumi when slow or at pooled start; slightly lighter watery mid-belly.
+                val poolDark = if (runningArc < 30f * scale) (1f - runningArc / (30f * scale)) * 0.55f else 0f
                 val centerWatery = (0.28f * (radius / (17.5f * scale)).coerceIn(0f, 1f) * (1f - poolDark))
 
-                // Dry streaks (`feibai`) ONLY appear in quick stretches or lifted fast tails.
-                val dryness = if (sp > 0.44f || (uTotal > 0.68f && sp > 0.28f)) {
-                    (((sp - 0.38f) / 0.62f) * 0.78f + (uTotal - 0.65f).coerceAtLeast(0f) * 0.65f).coerceIn(0f, 0.92f)
+                // Dry streaks (`feibai`) ONLY appear in quick stretches.
+                val dryness = if (sp > 0.42f) {
+                    (((sp - 0.36f) / 0.64f) * 0.94f).coerceIn(0f, 0.94f)
                 } else 0f
 
                 stampDab(
@@ -437,16 +437,16 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
                 if (d > reach) continue
 
                 val fibre = xuanFibre(x.toFloat(), y.toFloat(), seed)
-                // Irregular fibrous edge deformation (strongest when slow/wet, minimal when fast).
-                val warp = (fibre - 0.5f) * (0.6f + bleedPx * 0.85f)
+                // Gentle irregular fibrous feathering (never scalloped bumps along slow curves).
+                val warp = (fibre - 0.5f) * (0.4f + bleedPx * 0.52f)
                 val eff = d + warp
 
                 // Soft brush core (no hard vector cutoff).
-                val core = 1f - smoothstep(radius * 0.62f, radius * 1.02f, eff)
+                val core = 1f - smoothstep(radius * 0.66f, radius * 1.04f, eff)
                 // Narrow organic capillary bleed smoothly decaying to 0 — strictly NO constant ring!
                 val capDecay = if (bleedPx > 0.3f) {
-                    val bReach = radius + bleedPx * (0.35f + 0.85f * fibre)
-                    (1f - smoothstep(radius * 0.60f, bReach, eff)).pow(2.2f) * (0.28f * wetness + 0.14f * fibre)
+                    val bReach = radius + bleedPx * (0.38f + 0.72f * fibre)
+                    (1f - smoothstep(radius * 0.62f, bReach, eff)).pow(2.3f) * (0.24f * wetness + 0.12f * fibre)
                 } else 0f
                 var alpha = max(core * (0.86f + 0.11f * wetness), capDecay)
                 if (alpha <= 0.004f) continue
@@ -563,12 +563,12 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
             return t * t * (3f - 2f * t)
         }
 
-        /** Two-octave Xuan paper fibre grain (`[0..1]`), slightly anisotropic like laid paper fibres. */
+        /** Two-octave Xuan paper fibre grain (`[0..1]`), fine enough to feather softly without scallops. */
         private fun xuanFibre(x: Float, y: Float, seed: Int): Float {
-            val coarse = valueNoise2D(x * 0.16f, y * 0.24f, seed + 11)
-            val fine = valueNoise2D(x * 0.58f, y * 0.44f, seed + 47)
-            val streak = valueNoise2D(x * 0.09f + y * 0.04f, y * 0.36f, seed + 79)
-            return (coarse * 0.42f + fine * 0.33f + streak * 0.25f).coerceIn(0f, 1f)
+            val coarse = valueNoise2D(x * 0.24f, y * 0.32f, seed + 11)
+            val fine = valueNoise2D(x * 0.68f, y * 0.56f, seed + 47)
+            val streak = valueNoise2D(x * 0.14f + y * 0.06f, y * 0.42f, seed + 79)
+            return (coarse * 0.36f + fine * 0.42f + streak * 0.22f).coerceIn(0f, 1f)
         }
 
         private fun valueNoise1D(x: Float, seed: Int): Float {
