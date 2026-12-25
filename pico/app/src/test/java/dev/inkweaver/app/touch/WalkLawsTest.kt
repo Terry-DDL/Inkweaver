@@ -36,7 +36,7 @@ class WalkLawsTest {
         var x = 0f
         var z = 0f
         val rng = kotlin.random.Random(b.name.hashCode())
-        val end = 210f * natural + 10f
+        val end = 210f * natural + 30f
         val lines = ArrayList<String>()
         var t = 0f
         while (t < end) {
@@ -44,7 +44,7 @@ class WalkLawsTest {
             val dt = (1f / 72) * (0.8f + 0.4f * rng.nextFloat()) * if (rng.nextInt(90) == 0) 2f else 1f
             t += dt
             val g = path.goal(min(t / natural, 80f))
-            walker.step(dt, g[0] * leg, g[1] * leg, g[2], b.size, g[3].toInt())
+            walker.step(dt, g[0] * leg, g[1] * leg, g[2], b.size, g[3].toInt(), Stand.entries[g.getOrElse(4) { 0f }.toInt()])
             val c = cos(walker.heading)
             val s = sin(walker.heading)
             fun world(p: FloatArray, o: Int, to: FloatArray, at: Int) {

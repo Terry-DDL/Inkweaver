@@ -26,7 +26,7 @@ object MadeUpBeings {
         val splay = if (count > 4) f(0.1f, 0.6f) else f(0f, 0.2f)
         val single = if (count % 2 == 0) -1 else if (rng.nextBoolean()) 0 else rows - 1
         val straight = f(0.86f, 0.985f)
-        val upperShare = f(0.4f, 0.58f)
+        val upperShare = if (rng.nextInt(3) == 0) f(0.28f, 0.7f) else f(0.4f, 0.58f)
         val bend = if (rng.nextBoolean()) 1f else -1f
         val trunkHigh = f(0f, 0.15f) * leg
         val legs = ArrayList<BodySpec.Leg>()
@@ -81,7 +81,7 @@ object MadeUpBeings {
         return FloatArray(3) { hip[it] + u[it] * along + across[it] * out } to across
     }
 
-    /** Where to go at a time, in leg lengths and in the natural time of the leg: x, z, heading, urgency. */
+    /** Where to go at a time, in leg lengths and in the natural time of the leg: x, z, heading, urgency, and how to stand. */
     class Path(val name: String, val goal: (Float) -> FloatArray)
 
     val paths = listOf(
@@ -94,6 +94,10 @@ object MadeUpBeings {
             val s = (t / 20f).toInt()
             val rng = Random(s)
             floatArrayOf(6f * rng.nextFloat() - 3f, 6f * rng.nextFloat() - 3f, 2f * PI.toFloat() * rng.nextFloat() - PI.toFloat(), 0f)
+        },
+        Path("postures") { t ->
+            val s = (t / 16f).toInt()
+            floatArrayOf(3f * ((s + 1) / 2), 0f, 0f, 0f, if (s % 2 == 0) (1 + s / 2).toFloat() else 0f)
         },
     )
 

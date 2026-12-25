@@ -102,7 +102,7 @@ class Walker(val spec: BodySpec) {
         /** Where the hip is over the body as posed last. */
         var hipX = leg.hip[0]
         var hipZ = leg.hip[2]
-        /** How far over the ground the leg can be from under its hip at the height the hip has now. */
+        /** How far over the ground the leg can be from under its hip at the height the body walks at. */
         var free = 0f
 
         // A walking leg needs room to reach fore and aft, so the body stands a little lower over it than drawn.
@@ -191,11 +191,15 @@ class Walker(val spec: BodySpec) {
     /** The trunk joints as posed. */
     val spine = FloatArray(spec.trunk.size)
     /** True for every leg whose foot stands. */
-    fun planted(leg: Int) = !feet[leg].swinging
+    fun planted(leg: Int) = !feet[leg].swinging && !raised(feet[leg])
+    /** Whether a foot hangs from the body: in the air, or in front of one that rears. */
+    private fun raised(f: Foot) = hanging || (pose == Stand.REAR && poseAmount > 0f && f.leg.hip[0] > 0.5f * (spec.trunk[0] + spec.trunk[spec.trunk.size - 3]))
+    private var hanging = false
     fun footX(leg: Int) = feet[leg].x
     fun footZ(leg: Int) = feet[leg].z
     /** How many feet the gait of this moment asks to stand at least. */
-    var mustStand = 0; private set
+    val mustStand: Int get() = if (hanging || pose == Stand.REAR) 0 else owed
+    private var owed = 0
     /** Times a planted foot was farther from its hip than the leg is long. */
     var overReached = 0; private set
 
@@ -243,6 +247,7 @@ class Walker(val spec: BodySpec) {
             size = k
         }
         val h = dt.coerceIn(0f, 0.05f)
+        hanging = aloft
         clock += h
         val leg = spec.legLength * size
         // A long frame is walked in short ones, so that a dropped picture changes nothing.
@@ -375,7 +380,7 @@ class Walker(val spec: BodySpec) {
 
         // A foot that lifted in the gait before still swings by its rule.
         val rule = gait.mustStand(pace)
-        if (rule <= mustStand || feet.count { !it.swinging } >= rule) mustStand = rule
+        if (rule <= owed || feet.count { !it.swinging } >= rule) owed = rule
         for ((i, f) in feet.withIndex()) {
             val w = Gait.frac(phase - gait.offset(i, pace))
             if (!f.swinging) {
@@ -384,7 +389,7 @@ class Walker(val spec: BodySpec) {
                 f.stood += rate * dt
                 if (rate > 0f && wants && f.stood > 0.5f * duty && (w < 0.7f * swing || far) && mayLift(i)) {
                     f.swinging = true; f.s = 0f
-                    mustStand = min(mustStand, gait.mustStand(pace))
+                    owed = min(owed, gait.mustStand(pace))
                     f.fromX = f.x; f.fromZ = f.z; f.fromHeading = f.heading
                 }
             }
@@ -443,6 +448,12 @@ class Walker(val spec: BodySpec) {
             val d = hypot(tx - o.x, tz - o.z)
             if (d < r) { val out = r / d.coerceAtLeast(0.1f * r); tx = o.x + (tx - o.x) * out; tz = o.z + (tz - o.z) * out }
         }
+        // Whatever moved the place, the leg reaches it from where its hip will be.
+        val hipX = worldX(f.leg.hip[0], f.leg.hip[2], x + aimX.at * until, turned(until))
+        val hipZ = worldZ(f.leg.hip[0], f.leg.hip[2], z + aimZ.at * until, turned(until))
+        val inside = min(1f, REACHED * f.reach * size / hypot(tx - hipX, tz - hipZ).coerceAtLeast(1e-5f))
+        tx = hipX + (tx - hipX) * inside
+        tz = hipZ + (tz - hipZ) * inside
         // A new goal turns a swinging foot aside; it does not throw it.
         val follow = if (f.s <= first) 1f else min(1f, 6f * sqrt(G / leg) * dt)
         f.toX += (tx - f.toX) * follow
@@ -547,13 +558,15 @@ class Walker(val spec: BodySpec) {
         bend.to((turn / quick * 0.5f).coerceIn(-0.35f, 0.35f), 1.5f * quick, dt)
         give = 0f
         trunk()
-        if (!aloft && pose == Stand.UP) {
+        if (!aloft && pose != Stand.REAR) {
             // It begins to come down before a leg comes to its end, so that it never drops.
             val soon = 0.4f / quick
             val need = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it], 0f) } ?: 0f
             val next = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it], soon) } ?: 0f
-            give = max(need, giving.to(next, 8f * quick, dt))
-            if (give > 0f) trunk()
+            give = max(need, giving.to(next, 8f * quick, dt)).let { if (it < 1e-4f * spec.legLength) 0f else it }
+            // Nor does it sink so low that a leg cannot fold enough.
+            if (give == 0f) give = -(feet.indices.maxOfOrNull { tooLow(feet[it], ankles[it]) } ?: 0f)
+            if (give != 0f) trunk()
         }
         head(dt, quick)
         for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground)
@@ -580,6 +593,16 @@ class Walker(val spec: BodySpec) {
         if (d <= STRAIGHT * f.length) return 0f
         val long = soften(d, f.length)
         return counts * (up - sqrt(max(long * long - aside * aside, 0.1f * f.length * f.length))).coerceAtLeast(0f)
+    }
+
+    /** How far the trunk must come up for a leg whose bones are too unequal to fold that far. */
+    private fun tooLow(f: Foot, ankle: FloatArray): Float {
+        val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
+        val folded = 1.03f * abs(f.leg.upper - f.leg.lower)
+        val aside = hypot(ankle[0] - hip[0], ankle[2] - hip[2])
+        val up = hip[1] - ankle[1]
+        if (hypot(aside, up) >= folded) return 0f
+        return counts(f) * (sqrt(folded * folded - aside * aside) - up)
     }
 
     private fun counts(f: Foot) = if (f.swinging) smooth(abs(2f * f.s - 1f)) else 1f
@@ -701,9 +724,9 @@ class Walker(val spec: BodySpec) {
         val l = f.leg
         val hip = move(l.trunkPiece, l.hip[0], l.hip[1], l.hip[2])
         f.hipX = hip[0]; f.hipZ = hip[2]
-        f.free = sqrt(max((STRAIGHT * f.length).pow(2) - (hip[1] - ankle[1]).pow(2), 0f))
+        f.free = sqrt(max((STRAIGHT * f.length).pow(2) - (hip[1] + give - ankle[1]).pow(2), 0f))
         val target = ankle.copyOf()
-        if (aloft || (pose == Stand.REAR && l.hip[0] > 0.5f * (spec.trunk[0] + spec.trunk[spec.trunk.size - 3]))) {
+        if (raised(f)) {
             val w = if (aloft) 1f else poseAmount
             val hang = floatArrayOf(hip[0] + (l.ankle[0] - l.hip[0]), hip[1] + 0.75f * (l.ankle[1] - l.hip[1]), hip[2] + (l.ankle[2] - l.hip[2]))
             for (k in 0 until 3) target[k] += (hang[k] - target[k]) * w
@@ -714,7 +737,7 @@ class Walker(val spec: BodySpec) {
         var d = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-5f)
         ux /= d; uy /= d; uz /= d
         val most = (l.upper + l.lower) * 0.9995f
-        if (d > most * 1.002f && !f.swinging && !aloft && pose == Stand.UP) overReached++
+        if (d > most * 1.002f && !f.swinging && !raised(f)) overReached++
         if (f.swinging) d = Gait.mix(soften(d, f.length), d, counts(f))
         d = d.coerceIn(abs(l.upper - l.lower) + 1e-4f, most)
         val cosA = ((l.upper * l.upper + d * d - l.lower * l.lower) / (2f * l.upper * d)).coerceIn(-1f, 1f)
