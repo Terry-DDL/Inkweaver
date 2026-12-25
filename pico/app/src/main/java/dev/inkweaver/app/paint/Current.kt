@@ -30,8 +30,14 @@ internal class Current(parent: Entity, private val phase: Float) {
     private val outer = Entity().apply { setName("Current") }.also { parent.addChild(it) }
     val inner = Entity().apply { setName("CurrentInner") }.also { outer.addChild(it) }
 
-    fun animate(timeSec: Float) {
-        val s = Slant.of(REACH * (0.7f * sin(timeSec * 0.55f + phase) + 0.3f * sin(timeSec * 0.93f + phase * 2.3f)))
+    /**
+     * Calm travelling wind wave across layers, plus a gentle push away when [leanX] is non-zero as the person or
+     * moving creature passes close by (IW-69 Point 3).
+     */
+    fun animate(timeSec: Float, leanX: Float = 0f) {
+        val breeze = 0.72f * sin(timeSec * 0.58f - phase * 0.9f) + 0.28f * sin(timeSec * 1.07f - phase * 1.7f)
+        val share = (REACH * breeze + leanX.coerceIn(-0.045f, 0.045f)).coerceIn(-0.10f, 0.10f)
+        val s = Slant.of(share)
         PaintedBatchRenderer.setTransform(outer, eulerDeg = EulerAngles(0f, 0f, degrees(s.outerTurn)), scale = Vector3(s.stretch, 1 / s.stretch, 1f))
         PaintedBatchRenderer.setTransform(inner, eulerDeg = EulerAngles(0f, 0f, degrees(s.innerTurn)))
     }

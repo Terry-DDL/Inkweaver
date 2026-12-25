@@ -8,30 +8,39 @@ import kotlin.math.sin
 
 /** Snow that lies on the ground and on things. */
 internal object Snow {
-    /** A low, soft heap. */
+    /** A low, silky-smooth snow drift with 24 segments and feathered rings (IW-69 Point 5). */
     fun hummock() = make(113) { d ->
-        val sides = 12
-        val top = vertex(0f, 0.15f, 0f, LIT, 0f)
-        // The rim takes the colour of the snowfield, so that the heap grows out of it without an edge.
-        val rings = listOf(Triple(0.32f, 0.115f, 0.35f), Triple(0.68f, 0.035f, 0.8f), Triple(1f, -0.02f, 1f)).map { (q, y, k) ->
+        val sides = 24
+        val top = vertex(0f, 0.14f, 0f, LIT, 0f)
+        // Smooth cosine-dome profile dissolving cleanly into the snowfield with zero polygonal rim.
+        val spec = listOf(
+            Triple(0.24f, 0.122f, 0.16f),
+            Triple(0.50f, 0.082f, 0.44f),
+            Triple(0.76f, 0.032f, 0.78f),
+            Triple(1.00f, -0.022f, 1.00f),
+        )
+        val rings = spec.map { (q, y, k) ->
             IntArray(sides) { n ->
                 val a = 6.2832f * n / sides
-                val r = 0.62f * q * (1 + 0.13f * sin(a * 2 + 0.7f) + d.range(-0.03f, 0.03f))
-                // Blue on the side away from the light.
-                val dim = (0.5f - 0.5f * (cos(a) * Painter.LIGHT[0] + sin(a) * Painter.LIGHT[2]) * 1.6f).coerceIn(0f, 1f) * (1 - k)
-                vertex(cos(a) * r, y, sin(a) * r, FoliageBuilder.blend(FoliageBuilder.blend(LIT, FIELD, k), DIM, dim), 0.1f + dim * 0.3f)
+                val r = 0.66f * q * (1 + 0.10f * sin(a * 2 + 0.7f) + 0.04f * sin(a * 3 - 1.1f) + d.range(-0.015f, 0.015f))
+                // Cool slate-blue shade away from the light.
+                val dim = (0.5f - 0.5f * (cos(a) * Painter.LIGHT[0] + sin(a) * Painter.LIGHT[2]) * 1.4f).coerceIn(0f, 1f) * (1 - k)
+                vertex(cos(a) * r, y, sin(a) * r, FoliageBuilder.blend(FoliageBuilder.blend(LIT, FIELD, k), DIM, dim), 0.08f + dim * 0.24f)
             }
         }
         for (n in 0 until sides) {
             val m = (n + 1) % sides
             triangle(top, rings[0][m], rings[0][n])
-            for (k in 0..1) { triangle(rings[k][n], rings[k][m], rings[k + 1][m]); triangle(rings[k][n], rings[k + 1][m], rings[k + 1][n]) }
+            for (k in 0 until rings.size - 1) {
+                triangle(rings[k][n], rings[k][m], rings[k + 1][m])
+                triangle(rings[k][n], rings[k + 1][m], rings[k + 1][n])
+            }
         }
     }
 
-    private val LIT = Painter.rgb(0xfbfcfd)
-    private val FIELD = Painter.rgb(0xcfd9e5)
-    private val DIM = Painter.rgb(0xb4c8e0)
+    private val LIT = Painter.rgb(0xfcfdfe)
+    private val FIELD = Painter.rgb(0xebf1f7)
+    private val DIM = Painter.rgb(0xd4e1f0)
 
     private val CARRIERS = setOf(WorldKind.ROCK, WorldKind.OLD_TREE, WorldKind.PLUM, WorldKind.HOUSE, WorldKind.PAVILION, WorldKind.PAGODA,
         WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN, WorldKind.WOODPILE, WorldKind.SCHOLAR_ROCK)

@@ -119,6 +119,7 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
     private val inkPaper = rgb(palette.inkPaper)
     private val tone = rgb(palette.tone)
     private val sea = palette.water != null
+    private val moonRim = if (palette == MoodPalette.NIGHT || palette == MoodPalette.DESERT_NIGHT) MOON_RIM else RIM_TINT
 
     // Under water the light falls from the sunlit surface toward the far side; on land it matches SkyCelestial's sun.
     private val aim = if (sea) DOWN else LIGHT
@@ -194,13 +195,13 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
             val rimCurve = edge * sqrt(edge)
             val rim = rimCurve * step(-0.20f, 0.45f, facing) * if (sea) 0.34f else 0.78f
             if (pigment === Pigment.Light) {
-                for (k in 0..2) c[k] = min(mix(shadow[k], bright[k], s) / full + rim * RIM_TINT[k] * 0.88f, 1f) * min(depth, 1f)
+                for (k in 0..2) c[k] = min(mix(shadow[k], bright[k], s) / full + rim * moonRim[k] * 0.88f, 1f) * min(depth, 1f)
             } else {
                 for (k in 0..2) {
                     b[k] *= mix(1f, tone[k], brush.scenery * brush.shade)
                     val lit = b[k] * bright[k] + warm[k]
                     c[k] = mix(mix(b[k] * shadow[k], lit, s), paper[k], (if (sea) 0.10f else 0.06f) * s) * depth
-                    c[k] = mix(c[k], min(c[k] * 0.45f + RIM_TINT[k] * (0.55f + 0.45f * b[k]), 1f), rim)
+                    c[k] = mix(c[k], min(c[k] * 0.45f + moonRim[k] * (0.55f + 0.45f * b[k]), 1f), rim)
                     c[k] = mix(b[k], c[k], brush.shade)
                 }
                 if (grade > 0f) {
@@ -312,6 +313,7 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
         private val WARM = floatArrayOf(0.06f, 0.035f, -0.01f)
         private val GOLD = floatArrayOf(0.92f, 0.74f, 0.40f)
         private val RIM_TINT = floatArrayOf(1.00f, 0.88f, 0.56f)
+        private val MOON_RIM = floatArrayOf(0.76f, 0.88f, 1.00f)
 
         internal fun rgb(hex: Int) =
             floatArrayOf((hex shr 16 and 255) / 255f, (hex shr 8 and 255) / 255f, (hex and 255) / 255f)

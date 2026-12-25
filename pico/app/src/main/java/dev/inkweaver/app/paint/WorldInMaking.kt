@@ -26,49 +26,48 @@ internal object WorldInMaking {
     fun layerScaleY(layer: PaintLayer, elapsedSec: Float): Float = groupScaleY(layer, elapsedSec, phaseOffset = 0f)
 
     /**
-     * Per-group vertical build scale so different batches/fields rise and sink independently in slow waves.
-     * In any two moments 2 s apart the difference is unmistakable at a glance.
+     * Progressive stroke-by-stroke emergence per group (IW-69 Point 2): ridges draw up first out of bare paper,
+     * framing trees/buildings follow branch by branch, then near drifts settle in, all with a calm hand-drawn breath.
      */
     fun groupScaleY(layer: PaintLayer, elapsedSec: Float, phaseOffset: Float): Float {
         if (layer == PaintLayer.SCULPTURE) {
             return 1f + sin(elapsedSec * 0.55f + phaseOffset) * (0.02f * energy(elapsedSec))
         }
         val t = elapsedSec.coerceAtLeast(0f)
-        // Gradually more of the world stays visible, while still surging cleanly down and back up.
-        val settle = (t / SETTLE_SECONDS).coerceIn(0f, 1f)
-        val (speed, basePhase) = when (layer) {
-            PaintLayer.RIDGES -> 0.58f to -0.9f
-            PaintLayer.MIDDLE -> 0.78f to -2.2f
-            PaintLayer.NEAR -> 0.96f to -3.4f
-            PaintLayer.SCULPTURE -> 0.55f to 0f
+        val e = energy(t)
+        // Stagger arrival window: mountains draw in first, mid-ground trees/pavilion next, near foreground last.
+        val (delay, span) = when (layer) {
+            PaintLayer.RIDGES -> 0.4f to 5.2f
+            PaintLayer.MIDDLE -> 2.1f to 6.0f
+            PaintLayer.NEAR -> 3.8f to 6.4f
+            PaintLayer.SCULPTURE -> 0f to 1f
         }
-        val raw = sin(t * speed + basePhase + phaseOffset)
-        val floor = 0.004f + 0.16f * settle
-        val crest = 1.05f + 0.10f * (1f - settle)
-        // Ease wave so parts linger briefly while absent and briefly while full.
-        val shaped = ((raw + 0.15f) / 1.15f).coerceIn(0f, 1f)
-        val smooth = shaped * shaped * (3f - 2f * shaped)
-        return (floor + (crest - floor) * smooth).coerceIn(GONE, 1.25f)
+        val localDelay = (delay + (phaseOffset % 2.4f).coerceAtLeast(0f) * 0.55f).coerceAtMost(8.5f)
+        val riseRaw = ((t - localDelay) / span).coerceIn(0f, 1f)
+        val rise = riseRaw * riseRaw * (3f - 2f * riseRaw)
+        // Once drawn, keep breathing calmly (never collapsing back to blank paper).
+        val breath = sin(t * 0.65f + phaseOffset) * (0.08f * e * rise)
+        val surge = if (t < localDelay + span) 0f else sin(t * 0.42f + phaseOffset * 0.7f) * (0.06f * e)
+        return (GONE + (1f - GONE) * rise + breath + surge).coerceIn(GONE, 1.16f)
     }
 
     /** Gentle vertical lift/sink in metres (ridges draw cleanly up from ground level, sculpture stays planted). */
     fun layerOffsetY(layer: PaintLayer, elapsedSec: Float): Float {
         val e = energy(elapsedSec)
         return when (layer) {
-            PaintLayer.RIDGES -> sin(elapsedSec * 0.42f) * (0.35f * e)
-            PaintLayer.MIDDLE -> sin(elapsedSec * 0.62f - 0.8f) * (0.18f * e)
-            PaintLayer.NEAR -> sin(elapsedSec * 0.82f - 1.6f) * (0.10f * e)
+            PaintLayer.RIDGES -> sin(elapsedSec * 0.36f) * (0.28f * e)
+            PaintLayer.MIDDLE -> sin(elapsedSec * 0.52f - 0.8f) * (0.14f * e)
+            PaintLayer.NEAR -> sin(elapsedSec * 0.68f - 1.6f) * (0.08f * e)
             PaintLayer.SCULPTURE -> 0f
         }
     }
 
     /**
-     * Soft outline tremble shift in metres (`-0.012..0.012`), independent of distance from the world origin so distant
-     * trees and stones never get their black outline pushed in front of their body (IW-52).
+     * Soft hand-searching ink outline tremble shift in metres (`-0.012..0.012`), independent of distance from origin.
      */
     fun inkTrembleShift(elapsedSec: Float, phase: Float = 0f): Float {
         val e = energy(elapsedSec)
-        return 0.011f * e * sin(elapsedSec * 1.9f + phase)
+        return 0.0115f * e * (0.68f * sin(elapsedSec * 1.85f + phase) + 0.32f * sin(elapsedSec * 3.1f + phase * 1.9f))
     }
 
     /** Multiplier (0..1) that pulls the waiting surge smoothly down to rest as the new world arrives. */

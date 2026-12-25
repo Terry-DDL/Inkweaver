@@ -264,11 +264,13 @@ object WorldSkyGround {
             uv.add(Vector2(0.5f, 0.5f))
 
             val depth = abs(y).coerceAtLeast(0f)
-            val fade = (1f - (depth / 1.9f).coerceIn(0f, 1f)).let { it * it }
-            val alpha = (0.18f * exp(-depth * 1.25f).toFloat() * fade).coerceIn(0f, 0.18f)
-            val r = src[i * 4] * 0.55f + 0.08f
-            val g = src[i * 4 + 1] * 0.65f + 0.14f
-            val b = src[i * 4 + 2] * 0.72f + 0.16f
+            val fade = (1f - (depth / 2.2f).coerceIn(0f, 1f)).let { it * it }
+            // Broken horizontal wave-stroke bands so the subject reflects as painted ink ripples (IW-69 Point 5).
+            val waveBreak = (0.45f + 0.55f * sin(depth * 14f + x * 2.2f)).coerceIn(0.15f, 1f)
+            val alpha = (0.28f * exp(-depth * 1.05f).toFloat() * fade * waveBreak).coerceIn(0f, 0.28f)
+            val r = src[i * 4] * 0.62f + 0.10f
+            val g = src[i * 4 + 1] * 0.68f + 0.12f
+            val b = src[i * 4 + 2] * 0.72f + 0.14f
             col.add(Color4(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f), alpha))
         }
         // Flip winding because Y is mirrored

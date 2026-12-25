@@ -552,6 +552,13 @@ object WorldTextures {
                         val brush = smoothstep(0.64f, 0.84f, fb2(dx * 0.26f + 3.1f, dz * 2.9f - 1.2f, 2, 53)) *
                             smoothstep(2.5f, 10f, r) * (1f - smoothstep(26f, 62f, r))
                         val line = smoothstep(0.60f, 0.78f, fb2(dx * 0.40f, dz * 3.0f, 2, 23)) * smoothstep(2f, 9f, r)
+                        // Broken horizontal sun-reflection shimmer strokes stretching toward Painter.LIGHT (IW-69 Point 5).
+                        val invR = 1f / maxOf(r, 1f)
+                        val sunAlign = (dx * Painter.LIGHT[0] + dz * Painter.LIGHT[2]) * invR
+                        val sunCol = rgb(palette.sun)
+                        val glintBand = smoothstep(0.76f, 0.99f, sunAlign) * smoothstep(3.5f, 11f, r) * (1f - smoothstep(45f, 88f, r))
+                        val glintStroke = smoothstep(0.54f, 0.76f, fb2(dx * 0.42f + 1.7f, dz * 4.6f - 0.9f, 2, 71))
+                        val glint = glintBand * glintStroke * 0.58f
                         val ton = (smoothstep(0.42f, 0.80f, b) * 0.30f + ring * 0.36f + line * 0.18f) * fadeDist
                         val pf = smoothstep(4f, 62f, r) * 0.86f
                         val br = 0.30f + (pap[0] - 0.30f) * pf + 0.18f * brush
@@ -559,8 +566,13 @@ object WorldTextures {
                         val bb = 0.55f + (pap[2] - 0.55f) * pf + 0.14f * brush
                         val ct = (ton * 0.62f).coerceIn(0f, 0.78f)
                         val mt = (ton * 0.70f).coerceIn(0f, 0.82f)
+                        val wr = br + (0.06f - br) * ct
+                        val wg = bg + (0.28f - bg) * ct
+                        val wb = bb + (0.36f - bb) * ct
                         floatArrayOf(
-                            br + (0.06f - br) * ct, bg + (0.28f - bg) * ct, bb + (0.36f - bb) * ct,
+                            wr + ((sunCol[0] * 0.78f + 0.22f) - wr) * glint,
+                            wg + ((sunCol[1] * 0.78f + 0.22f) - wg) * glint,
+                            wb + ((sunCol[2] * 0.78f + 0.22f) - wb) * glint,
                             mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
                             mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
                             mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,

@@ -100,6 +100,59 @@ internal class PetalEmitter(
             }
         }
 
+        /** Subtle warm golden fireflies gently rising across the meadow/reeds on night worlds (IW-69 Point 5). */
+        fun enqueueFireflies(
+            queue: MutableList<UploadTask>,
+            group: BatchGroup,
+            onReady: (PetalEmitter) -> Unit,
+        ) {
+            queue += UploadTask("fireflies_mount") {
+                val r = 0.055f
+                val pos = listOf(Vector3(0f, r, 0f), Vector3(r, 0f, 0f), Vector3(0f, -r, 0f), Vector3(-r, 0f, 0f), Vector3(0f, 0f, r))
+                val col = List(5) { Color4(1f, 0.90f, 0.48f, if (it == 0 || it == 4) 0.98f else 0.70f) }
+                val idx = listOf(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4)
+                val data = PreparedMeshData(
+                    model = com.pico.spatial.core.ecs.resource.MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = null, colors = col),
+                    bounds = com.pico.spatial.core.ecs.BoundingBox(Vector3.ZERO, Vector3(r, r, r)),
+                )
+                val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_firefly").also { group.meshes += it }
+                val particle = ParticleComponent().apply {
+                    isEmitting = false
+                    isLoop = true
+                    birthRateFull = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.CONSTANT, 6.5f, 6.5f)
+                    emitterShape = ParticleEmitterShape(
+                        type = ParticleEmitterShapeType.BOX,
+                        size = Vector3(9.5f, 1.8f, 9.5f),
+                        emissionLocation = ParticleEmissionLocation.VOLUME,
+                        radialSpan = 0f,
+                        torusInnerRadius = 0f,
+                    )
+                    mainSimulation.maxParticleCount = 36
+                    mainSimulation.material.blendingMode = ParticleBlendingMode.ALPHA
+                    mainSimulation.startColor = ParticleColorVaryingProperty(
+                        ParticleVaryingPropertyType.RANDOM,
+                        colorFromRgb(0xfff0a6),
+                        colorFromRgb(0xffc04d),
+                    )
+                    mainSimulation.particleType = ParticleType.MESH
+                    mainSimulation.mesh = mesh
+                    mainSimulation.startSize = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 1.0f, 1.85f)
+                    mainSimulation.startSpeed = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 0.05f, 0.14f)
+                    mainSimulation.lifetime = ParticleFloatVaryingProperty(ParticleVaryingPropertyType.RANDOM, 5.5f, 9.0f)
+                    mainSimulation.acceleration = Vector3(0.02f, 0.03f, -0.02f)
+                    mainSimulation.emitSpreadingAngle = 180f
+                }
+                val ent = Entity().apply {
+                    setName("NightFirefliesEmitter")
+                    components[ParticleComponent::class.java] = particle
+                }
+                PaintedBatchRenderer.setTransform(ent, pos = Vector3(0f, 1.25f, 1.2f))
+                group.rootEntity.addChild(ent)
+                group.entities += ent
+                onReady(PetalEmitter(ent, particle))
+            }
+        }
+
         private fun colorFromRgb(hex: Int): Color4 = Color4(
             ((hex shr 16) and 0xFF) / 255f,
             ((hex shr 8) and 0xFF) / 255f,

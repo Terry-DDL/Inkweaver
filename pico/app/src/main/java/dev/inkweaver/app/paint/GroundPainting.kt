@@ -30,8 +30,8 @@ internal class GroundPainting(
     fun paint(): GroundPicture {
         when {
             sea -> { base(SEABED); ripples(4200, rgb(0x8d8a5c), rgb(0xf1e7b8)); roots(); stones(5200); shells(420) }
-            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); grass(30000); clover(2600); stones(900); petals() }
-            layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals() }
+            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); grass(30000); clover(2600); stones(900); petals(); closeUp(sand = false) }
+            layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals(); closeUp(sand = true) }
             layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
             layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
             else -> { curls(); petals() }
@@ -271,6 +271,59 @@ internal class GroundPainting(
     }
 
     private fun trodden(x: Float, z: Float, half: Float) = layout.paths.any { p -> (p.points.indices step 2).any { hypot(p.points[it] - x, p.points[it + 1] - z) < p.width * half } }
+
+    /**
+     * Close-up craft inside the first 3.6 m around the feet and approach (IW-69 Point 4):
+     * soft moss cushions, tiny pebbles, miniature blooms, and delicate paw prints leading toward the subject.
+     */
+    private fun closeUp(sand: Boolean) {
+        val mossOne = rgb(0x3f7f6c); val mossTwo = rgb(0x6b9a52)
+        val printTint = if (sand) rgb(0xa8825d) else rgb(0x3a5442)
+        val smallTints = if (sand) DRY_STONES else STONES
+        if (!sand) {
+            // Pressed calm clearing ring immediately around the origin so small beings read cleanly.
+            canvas.dab(0f, 0f, dice.range(0f, TURN), 1.05f, 0.92f, lit(rgb(0x88a46a), 0f, 0f), 0.14f, 0.22f, 0.8f)
+            // Soft velvet moss pockets tucked into the first 3.6 m around the subject.
+            repeat(18) { n ->
+                val a = n * 2.4f + shift * 0.5f; val r = 1.15f + sqrt((n + 0.5f) / 18f) * 2.45f
+                val x = cos(a) * r; val z = sin(a) * r
+                val c = lit(if (n % 2 == 0) mossOne else mossTwo, x, z)
+                canvas.dab(x, z, dice.range(0f, TURN), dice.range(0.26f, 0.58f), dice.range(0.18f, 0.42f), c, 0.22f, 0.42f, 0.78f)
+            }
+            // Tiny crisp blooms for close inspection when looking down at small creatures.
+            repeat(140) {
+                val a = dice.range(0f, TURN); val r = 1.0f + sqrt(dice.next()) * 3.1f
+                val x = cos(a) * r; val z = sin(a) * r
+                val f = lit(rgb(BLOOMS[it % BLOOMS.size]), x, z)
+                for (k in 0..4) (a + k * TURN / 5).let { b ->
+                    canvas.dab(x + cos(b) * 0.015f, z + sin(b) * 0.015f, b, 0.022f, 0.014f, f, 0.12f, 0.95f)
+                }
+                canvas.dab(x, z, 0f, 0.012f, 0.012f, lit(rgb(0xf2c23c), x, z), 0.42f, 1f)
+            }
+        }
+        // Fine micro-pebbles close to the feet (stand a 0.5 m look-down check).
+        repeat(420) {
+            val a = dice.range(0f, TURN); val r = 0.7f + sqrt(dice.next()) * 3.6f
+            val x = cos(a) * r; val z = sin(a) * r
+            val s = dice.range(0.012f, 0.036f); val c = rgb(smallTints[it % smallTints.size])
+            canvas.dab(x + 0.005f, z + 0.005f, a, s * 1.2f, s * 0.95f, lit(blend(c, rgb(0x2a3040), 0.58f), x, z), 0.7f, 0.65f)
+            canvas.dab(x, z, a, s, s * 0.78f, lit(c, x, z), 0.28f, 0.95f)
+        }
+        // Gentle wandering trail of small paw prints leading from the approach (0, 5.2) toward the subject clearing (0, 1.2).
+        for (k in 0 until 16) {
+            val t = k / 15f
+            val pz = 5.0f - t * 3.9f
+            val px = sin(t * 4.2f) * 0.24f + if (k % 2 == 0) -0.09f else 0.09f
+            val aim = -PI.toFloat() / 2f + cos(t * 4.2f) * 0.18f
+            val pad = lit(printTint, px, pz)
+            canvas.dab(px, pz, aim, 0.052f, 0.044f, pad, 0.55f, 0.36f, 0.7f)
+            for (toe in -1..1) {
+                val tx = px + cos(aim + toe * 0.55f) * 0.048f
+                val tz = pz + sin(aim + toe * 0.55f) * 0.048f
+                canvas.dab(tx, tz, aim, 0.020f, 0.016f, pad, 0.55f, 0.34f, 0.7f)
+            }
+        }
+    }
 
     companion object {
         /** Pixels, metres and metres per pixel: 1.6 cm. */

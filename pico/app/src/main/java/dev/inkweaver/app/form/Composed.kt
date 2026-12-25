@@ -69,15 +69,16 @@ internal class Composer(
                 groups(-34f to 17f, 30f to 24f, 120f to 16f)
             }
             Composition.DEEP_VALLEY -> {
-                // Sides that step inward, each pair farther and larger than the one before.
-                slope(-40f, 15f, 0.34f)
-                slope(38f, 19f, 0.42f)
-                slope(-25f, 26f, 0.52f)
-                slope(23f, 35f, 0.62f)
-                landmark(1.2f)
+                // Place the near framing tree before the valley walls so narrow storm valleys never squeeze it out (IW-69 Point 5).
                 near(-1f, scaleMul = 1.2f)
                 // Under water the valley is a gorge: something dark stands on either hand.
                 if (sea) near(1f, scaleMul = 1.1f)
+                // Sides that step inward, each pair farther and larger than the one before.
+                slope(-44f, 18f, 0.32f)
+                slope(38f, 19f, 0.42f)
+                slope(-26f, 28f, 0.52f)
+                slope(23f, 35f, 0.62f)
+                landmark(1.2f)
                 story(16f, 21f)
                 way(floatArrayOf(-6f, 7f, 8f, 13f, -7f, 21f, 5f, 29f, 4f, 38f))
                 groups(-46f to 20f, 44f to 22f)
@@ -182,7 +183,12 @@ internal class Composer(
     private fun near(side: Float, scaleMul: Float = 1f) {
         val tall = if (sea) WorldKind.KELP else if (world.ground == Ground.SAND) WorldKind.POPLAR else WorldKind.PINE
         val size = (if (sea) 1.35f else 1.2f) * scaleMul
-        val bearing = if (sea) 33f else 35f
+        // In DEEP_VALLEY (incl. storm), bring the framing pine slightly inward so it stays visible beside the narrow valley walls (IW-69 Point 5).
+        val bearing = when {
+            sea -> 33f
+            way == Composition.DEEP_VALLEY -> 26f
+            else -> 35f
+        }
         // Place just outside RING_OUTER along the sightline edge so it frames the shot without blocking the subject.
         val minR = WorldLayout.RING_OUTER + tall.reach * size * 0.55f + 0.5f
         var far = 13.5f

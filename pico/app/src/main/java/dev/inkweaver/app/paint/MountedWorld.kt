@@ -68,9 +68,12 @@ internal class MountedWorld(
     private var skin: TextureResource? = null
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
+    private var fireflies: PetalEmitter? = null
+    private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
     private var seaLight: SeaLight? = null
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
+    private val mistBatches = ArrayList<Pair<Int, MountedBatch>>()
     private var makingActive = false
 
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
@@ -229,7 +232,14 @@ internal class MountedWorld(
             val own = others.getOrNull(pm.batch.subject - 1)
             val parent = own?.inner ?: if (pm.batch.sways) inCurrent(pm.batch.layer) else parentOf(pm.batch.layer)
             if (own != null) ownRoots["b_${idx}_Ink"] = own.inner
-            mounts += pm.batch.layer to { PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler) }
+            mounts += pm.batch.layer to {
+                PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler)
+                if (pm.batch.texture == PaintTexture.MIST) {
+                    queue += UploadTask("mist_track_$idx") {
+                        group.batches.lastOrNull()?.let { mistBatches += idx to it }
+                    }
+                }
+            }
         }
         for ((idx, mv) in prepared.movers.withIndex()) {
             mounts += mv.models.batch.layer to { PaintedBatchRenderer.enqueueMover(queue, group, drawOrderGroup, mv, "mv_$idx", texture, sampler) }
@@ -240,6 +250,7 @@ internal class MountedWorld(
             sea.pearl?.let { TouchBubbles.enqueue(queue, group, drawOrderGroup, it, texture, sampler) { touchBubbles = it } }
         }
         prepared.petals?.let { pet -> PetalEmitter.enqueue(queue, group, pet) { petals = it } }
+        if (isNight) PetalEmitter.enqueueFireflies(queue, group) { fireflies = it }
         lifeFx.enqueue(queue, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
         if (prepared.reflColorData != null && prepared.reflInkData != null) enqueueReflection(queue, prepared.reflInkData, prepared.reflColorData)
         acts.enqueue(queue)
@@ -304,8 +315,9 @@ internal class MountedWorld(
         queue += UploadTask("refl_ink") { inkMesh = PaintedBatchRenderer.uploadMesh(inkData, "inkweaver_refl_i").also { group.meshes += it } }
         queue += UploadTask("refl_col") { colorMesh = PaintedBatchRenderer.uploadMesh(colorData, "inkweaver_refl_c").also { group.meshes += it } }
         queue += UploadTask("refl_mount") {
-            val (ink, inkMat) = mirrored(inkMesh ?: return@UploadTask, "ReflInk", EnvironmentOrder.REFLECTION_INK)
-            val (color, colorMat) = mirrored(colorMesh ?: return@UploadTask, "ReflCol", EnvironmentOrder.REFLECTION_COLOR)
+            // Order above transparent Ground.WATER (PICO 6.3 ordering) so broken-stroke reflections remain visible (IW-69 Point 5).
+            val (ink, inkMat) = mirrored(inkMesh ?: return@UploadTask, "ReflInk", EnvironmentOrder.LIGHT_SHAFTS - 3)
+            val (color, colorMat) = mirrored(colorMesh ?: return@UploadTask, "ReflCol", EnvironmentOrder.LIGHT_SHAFTS - 2)
             reflection = Reflection(ink, inkMat, color, colorMat, colorData.model.triangleIndices.size / 3)
         }
     }
@@ -444,6 +456,7 @@ internal class MountedWorld(
 
     fun letPetalsFall(fall: Boolean) {
         petals?.setEmitting(fall)
+        fireflies?.setEmitting(fall)
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
@@ -513,14 +526,14 @@ internal class MountedWorld(
                 PaintedBatchRenderer.setTransform(entity, pos = Vector3(0f, oy, 0f), scale = Vector3.ONE)
             }
         }
-        for (b in group.batches) {
+        for ((idx, b) in group.batches.withIndex()) {
             // Body and SOLID contour shell are separate batches in the same layer; keep them in lockstep (IW-52).
-            val phase = if (b.layer == PaintLayer.SCULPTURE) 0.4f else b.layer.ordinal * 1.15f
+            val phase = if (b.layer == PaintLayer.SCULPTURE) 0.4f else b.layer.ordinal * 1.15f + (idx % 5) * 0.42f
             val amp = if (b.layer == PaintLayer.SCULPTURE) 0.55f else 1f
             val tx = WorldInMaking.inkTrembleShift(elapsedSec, phase) * w * amp
             val tz = WorldInMaking.inkTrembleShift(elapsedSec, phase + 1.57f) * w * amp
             if (b.layer != PaintLayer.SCULPTURE && !inHandover) {
-                val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = b.layer.ordinal * 1.37f)
+                val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = b.layer.ordinal * 1.37f + (idx % 5) * 0.42f)
                 PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3(1f, gy, 1f))
                 PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
                 b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
@@ -546,7 +559,27 @@ internal class MountedWorld(
         val dt = if (lastAnimateSec.isNaN()) 0f else (timeSec - lastAnimateSec).coerceIn(0f, 0.05f)
         lastAnimateSec = timeSec
         seaLight?.animate(timeSec)
-        for (c in currents.values) c.animate(timeSec)
+        val nearLean = run {
+            var lean = 0f
+            head?.let { h ->
+                val d = kotlin.math.hypot(h[0], h[2])
+                if (d in 0.25f..3.8f) lean += (-h[0] / d) * (1f - d / 3.8f) * 0.032f
+            }
+            if (creatureMoves && life != null) {
+                val d = kotlin.math.hypot(life.offsetX, life.offsetZ)
+                if (d in 0.2f..3.5f) lean += (-life.offsetX / d) * (1f - d / 3.5f) * 0.025f
+            }
+            lean
+        }
+        for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f)
+        if (!makingActive && mistBatches.isNotEmpty()) {
+            for ((idx, mb) in mistBatches) {
+                val drift = sin(timeSec * 0.14f + idx * 0.9f) * 0.55f
+                PaintedBatchRenderer.setTransform(mb.inkEntity, pos = Vector3(drift, 0f, 0f))
+                PaintedBatchRenderer.setTransform(mb.colorEntity, pos = Vector3(drift, 0f, 0f))
+                mb.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, pos = Vector3(drift, 0f, 0f)) }
+            }
+        }
         if (suppressReactions) return
 
         // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
@@ -721,6 +754,8 @@ internal class MountedWorld(
     fun release() {
         letPetalsFall(false)
         petals = null
+        fireflies = null
+        mistBatches.clear()
         lifeFx.release()
         reflection = null
         currents.clear()
