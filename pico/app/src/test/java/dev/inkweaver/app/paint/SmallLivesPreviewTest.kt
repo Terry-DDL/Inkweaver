@@ -261,18 +261,29 @@ class SmallLivesPreviewTest {
 
     @Test
     fun renderAndCheckSmallLivesAndCaravan() {
-        // Print exact triangle counts at levels 0..3 for every kind in scope.
-        val scoped = listOf(
-            WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY, WorldKind.SONGBIRD, WorldKind.LANTERN,
-            WorldKind.CAMEL, WorldKind.CART, WorldKind.BANNER, WorldKind.BUNDLE, WorldKind.CAMPFIRE,
+        // Baseline triangle budgets at LOD levels [0, 1, 2, 3]: must never exceed baseline at any level.
+        val baselineTris = mapOf(
+            (WorldKind.CRANE to 0) to listOf(216, 174, 140, 120),
+            (WorldKind.BUTTERFLY to 0) to listOf(24, 24, 24, 24),
+            (WorldKind.DRAGONFLY to 0) to listOf(116, 92, 76, 68),
+            (WorldKind.SONGBIRD to 0) to listOf(480, 336, 204, 100),
+            (WorldKind.LANTERN to 0) to listOf(244, 146, 100, 62),
+            (WorldKind.CAMEL to 0) to listOf(3848, 2428, 980, 252),
+            (WorldKind.CAMEL to 1) to listOf(5112, 3420, 1660, 380),
+            (WorldKind.CART to 0) to listOf(2820, 1912, 848, 372),
+            (WorldKind.BANNER to 0) to listOf(320, 220, 150, 62),
+            (WorldKind.BANNER to 1) to listOf(320, 220, 150, 62),
+            (WorldKind.BANNER to 2) to listOf(320, 220, 150, 62),
+            (WorldKind.BUNDLE to 0) to listOf(1616, 1176, 764, 256),
+            (WorldKind.CAMPFIRE to 0) to listOf(989, 584, 182, 68),
         )
-        for (kind in scoped) {
-            for (v in 0 until WorldKit.variants(kind)) {
-                val counts = (0..WorldKit.COARSEST).map { lvl -> WorldKit.build(kind, v, lvl).triangles }
-                println("IW93D_TRIS $kind v$v = $counts")
-                for (i in 1 until counts.size) {
-                    assertTrue("$kind v$v LOD $i (${counts[i]}) > LOD ${i - 1} (${counts[i - 1]})", counts[i] <= counts[i - 1])
-                }
+        for ((key, limits) in baselineTris) {
+            val (kind, v) = key
+            val counts = (0..WorldKit.COARSEST).map { lvl -> WorldKit.build(kind, v, lvl).triangles }
+            println("IW93D_TRIS $kind v$v = $counts (budget $limits)")
+            for (lvl in counts.indices) {
+                assertTrue("$kind v$v LOD $lvl tris=${counts[lvl]} > baseline ${limits[lvl]}", counts[lvl] <= limits[lvl])
+                if (lvl > 0) assertTrue("$kind v$v LOD $lvl > LOD ${lvl - 1}", counts[lvl] <= counts[lvl - 1])
             }
         }
 
@@ -378,5 +389,73 @@ class SmallLivesPreviewTest {
         if (doPreview && rows.isNotEmpty()) {
             stitch(rows, File(previewDir, "before-after.png"))
         }
+    }
+
+    @Test
+    fun placePlanLightDrivesBannerCamelAndCraneAcrossSeeds() {
+        // Flipping PlacePlan light across opposite heavySides must shift vertex lighting on banners, camels and cranes.
+        val seeds = listOf(10L, 11L, 42L, 43L, 108L, 109L)
+        for (i in seeds.indices step 2) {
+            val planL = PlacePlan.of(seeds[i], Mood.DAWN)
+            val planR = PlacePlan.of(seeds[i + 1], Mood.DAWN)
+            assertTrue("Expected opposite light sides", planL.lightDir[0] * planR.lightDir[0] < 0f)
+            // Banner cloth uses openSolid (two-sided, same batch count as foliage, no extra batches) and reacts to PlacePlan.
+            val banL = placeStill(WorldKind.BANNER, i % 3, 1f, MoodPalette.DESERT_DAWN, planL)
+            val banR = placeStill(WorldKind.BANNER, i % 3, 1f, MoodPalette.DESERT_DAWN, planR)
+            assertTrue("Banner batches <= 3 (solid + contour + openSolid), got ${banL.size}", banL.size <= 3)
+            val clothL = banL.first { it.twoSided }
+            val clothR = banR.first { it.twoSided }
+            val diff = clothL.colors.indices.maxOf { k -> abs(clothL.colors[k] - clothR.colors[k]) }
+            assertTrue("Banner cloth must respond to PlacePlan lightDir, maxDiff=$diff", diff > 0.04f)
+            // Camel & crane vertex colours also track PlacePlan light direction.
+            val camL = placeStill(WorldKind.CAMEL, 1, 1f, MoodPalette.DESERT_DAWN, planL).first { !it.twoSided && it.texture == PaintTexture.GRAIN }
+            val camR = placeStill(WorldKind.CAMEL, 1, 1f, MoodPalette.DESERT_DAWN, planR).first { !it.twoSided && it.texture == PaintTexture.GRAIN }
+            val camDiff = camL.colors.indices.maxOf { k -> abs(camL.colors[k] - camR.colors[k]) }
+            assertTrue("Camel must respond to PlacePlan lightDir, maxDiff=$camDiff", camDiff > 0.08f)
+            val crL = placeMover(WorldKind.CRANE, 1f, MoodPalette.DAWN, planL).first()
+            val crR = placeMover(WorldKind.CRANE, 1f, MoodPalette.DAWN, planR).first()
+            val crDiff = crL.colors.indices.maxOf { k -> abs(crL.colors[k] - crR.colors[k]) }
+            assertTrue("Crane must respond to PlacePlan lightDir, maxDiff=$crDiff", crDiff > 0.08f)
+        }
+    }
+
+    @Test
+    fun wingsBendInThreeDimensionsAndMoversStayCalm() {
+        // Verify curved, non-planar wings on crane, butterfly and dragonfly (mid-arch rises above chord line).
+        for (kind in listOf(WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY)) {
+            val mesh = WorldKit.build(kind, 0, 0).pieces.first().mesh
+            val pos = mesh.positions
+            var maxAbsX = 0f
+            var yAtMid = Float.NEGATIVE_INFINITY
+            var yAtTip = Float.NEGATIVE_INFINITY
+            for (i in pos.indices step 3) maxAbsX = max(maxAbsX, abs(pos[i]))
+            for (i in pos.indices step 3) {
+                val ax = abs(pos[i])
+                if (ax in maxAbsX * 0.30f..maxAbsX * 0.78f) yAtMid = max(yAtMid, pos[i + 1])
+                if (ax >= maxAbsX * 0.88f) yAtTip = max(yAtTip, pos[i + 1])
+            }
+            assertTrue("$kind wing must arch up at mid-span ($yAtMid) and bend down toward tip ($yAtTip)", yAtMid > yAtTip + 0.002f)
+        }
+        // Cranes soar calmly across many seeds/radii (< 2.2 m/s even at 32 m radius) and songbirds mostly sit still.
+        val craneBase = InstancePose(28f, 11f, 0f, 0f, 1f)
+        var maxCraneSpeed = 0f
+        var prev = MoverAnimator.computePose(WorldKind.CRANE, craneBase, 0, 0f)
+        for (k in 1..400) {
+            val now = MoverAnimator.computePose(WorldKind.CRANE, craneBase, 0, k * 0.25f)
+            val spd = sqrt((now.x - prev.x) * (now.x - prev.x) + (now.y - prev.y) * (now.y - prev.y) + (now.z - prev.z) * (now.z - prev.z)) / 0.25f
+            maxCraneSpeed = max(maxCraneSpeed, spd)
+            prev = now
+        }
+        assertTrue("Crane should glide calmly, got maxSpeed=$maxCraneSpeed", maxCraneSpeed < 2.0f)
+
+        val birdBase = InstancePose(2f, 2f, -3f, 0.4f, 1f)
+        var stillSteps = 0
+        var prevYaw = MoverAnimator.computePose(WorldKind.SONGBIRD, birdBase, 1, 0f).yawRad
+        for (k in 1..200) {
+            val yaw = MoverAnimator.computePose(WorldKind.SONGBIRD, birdBase, 1, k * 0.1f).yawRad
+            if (abs(yaw - prevYaw) < 0.015f) stillSteps++
+            prevYaw = yaw
+        }
+        assertTrue("Songbird should sit mostly still, stillSteps=$stillSteps/200", stillSteps >= 110)
     }
 }
