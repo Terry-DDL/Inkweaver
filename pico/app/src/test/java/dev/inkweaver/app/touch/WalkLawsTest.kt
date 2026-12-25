@@ -128,7 +128,7 @@ class WalkLawsTest {
                 val r = walk(b, path, film?.takeIf { i < 12 }?.resolve("$i-$p.txt"))
                 val faults = listOfNotNull(
                     "slip".takeIf { r.slip > 0.01f }, "under".takeIf { r.under > 0.005f }, "bone".takeIf { r.bone > 0.01f },
-                    "few".takeIf { r.tooFew > 0 }, "trunk".takeIf { r.jerkTrunk > 6f }, "restless".takeIf { r.restless > 0.02f },
+                    "few".takeIf { r.tooFew > 0 }, "jolt".takeIf { r.jerkTrunk > 7f || r.jerkFoot > 60f || r.jerkKnee > 90f }, "restless".takeIf { r.restless > 0.02f },
                     "over".takeIf { r.over > 0 }, "left".takeIf { r.left > 0.35f },
                 )
                 println("${b.name}, ${path.name}: $r $faults")

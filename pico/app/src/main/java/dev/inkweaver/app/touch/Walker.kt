@@ -95,6 +95,8 @@ class Walker(val spec: BodySpec) {
         var toZ = 0f
         /** How far the swing is, 0 to 1. */
         var s = 0f
+        /** The way its knee turns out of the ground. */
+        var side = 1f
         /** How long it has stood, in cycles. */
         var stood = 1f
         /** How much of the body it carries, 0 to 1: it takes the weight after it lands and gives it away before it lifts. */
@@ -533,12 +535,19 @@ class Walker(val spec: BodySpec) {
         val t = spec.trunk
         val height = spec.legs.map { it.hip[1] - it.ankle[1] }.average().toFloat().coerceAtLeast(0.02f)
         val long = abs(t[t.size - 3] - t[0])
+        val amount = smooth(poseAmount)
         when (pose) {
-            Stand.SIT -> low[0] -= 0.65f * height * poseAmount
-            Stand.LIE -> for (e in 0..1) low[e] -= 0.7f * height * poseAmount
-            Stand.CROUCH -> for (e in 0..1) low[e] -= 0.35f * height * poseAmount
-            Stand.REAR -> low[1] += 0.55f * max(long, height) * poseAmount
+            Stand.SIT -> low[0] -= 0.65f * height * amount
+            Stand.LIE -> for (e in 0..1) low[e] -= 0.7f * height * amount
+            Stand.CROUCH -> for (e in 0..1) low[e] -= 0.35f * height * amount
+            Stand.REAR -> low[1] += 0.55f * max(long, height) * amount
             Stand.UP -> {}
+        }
+        // A leg folds only so far: the posture ends there.
+        for (f in feet) if (poseAmount > 0f && !raised(f)) {
+            val least = lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2])) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.03f * f.length
+            val end = if (f.leg.hip[0] <= 0.5f * (t[0] + t[t.size - 3])) 0 else 1
+            low[end] = max(low[end], min(least, 0f))
         }
         dyRear.to(low[0], 5f * quick, dt)
         dyFront.to(low[1], 5f * quick, dt)
@@ -618,23 +627,23 @@ class Walker(val spec: BodySpec) {
     private fun tooLow(f: Foot, ankle: FloatArray): Float {
         if (raised(f)) return 0f
         val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
-        val upper = f.leg.upper
-        val lower = f.leg.lower
         val aside = hypot(ankle[0] - hip[0], ankle[2] - hip[2])
-        val up = hip[1] - ankle[1]
-        val floor = kneeFloor(f.leg)
-        fun fits(high: Float): Boolean {
-            val d = hypot(aside, high)
-            if (d < 1.03f * abs(upper - lower)) return false
-            val along = (upper * upper + d * d - lower * lower) / (2f * d)
-            val out = sqrt(max(upper * upper - along * along, 0f))
-            return f.leg.ankle[1] + high - along * high / d + out * max(aside / d - UPRIGHT, 0f) >= floor
+        return counts(f) * max(lowest(f.leg, aside) - (hip[1] - ankle[1]), 0f)
+    }
+
+    /** The least height of a hip over its ankle, [aside] of it: the bones fold no more, or the knee is on the ground. */
+    private fun lowest(l: BodySpec.Leg, aside: Float): Float {
+        fun fits(up: Float): Boolean {
+            val d = hypot(aside, up)
+            if (d < 1.03f * abs(l.upper - l.lower) || d < 1e-4f) return false
+            val along = (l.upper * l.upper + d * d - l.lower * l.lower) / (2f * d)
+            val out = sqrt(max(l.upper * l.upper - along * along, 0f))
+            return l.ankle[1] + up - along * up / d + out * max(aside / d - UPRIGHT, 0f) >= kneeFloor(l)
         }
-        if (fits(up)) return 0f
-        var no = up
-        var yes = max(up, STRAIGHT * STRAIGHT * f.length)
+        var no = 0f
+        var yes = 0.9f * (l.upper + l.lower)
         repeat(12) { val mid = 0.5f * (no + yes); if (fits(mid)) yes = mid else no = mid }
-        return counts(f) * (yes - up)
+        return yes
     }
 
     private fun kneeFloor(l: BodySpec.Leg) = min(l.knee[1], 0.08f * spec.legLength)
@@ -790,7 +799,8 @@ class Walker(val spec: BodySpec) {
         var qx = uy * pz - uz * py
         var qy = uz * px - ux * pz
         var qz = ux * py - uy * px
-        if (qy < 0f) { qx = -qx; qy = -qy; qz = -qz }
+        if (qy * f.side < -0.1f) f.side = -f.side // it changes the way it turns only for a good reason
+        qx *= f.side; qy *= f.side; qz *= f.side
         val need = (floor - hip[1] - uy * along) / out.coerceAtLeast(1e-5f)
         // Round a leg that stands upright the knee turns without rising: there it keeps its side.
         val slant = hypot(py, qy).coerceAtLeast(1e-5f)
