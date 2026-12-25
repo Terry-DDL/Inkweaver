@@ -187,12 +187,14 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             val s = bind.neededEmergencyScale()
             if (s < subjectScale) subjectScale = s
         }
-        lastBrakeScale = subjectScale
+        // The brake comes and goes over a moment: switched on in one frame it would be a jerk of its own (IW-68).
+        val ease = BRAKE_PER_SEC * dt.coerceIn(0f, 0.05f)
+        lastBrakeScale += (subjectScale - lastBrakeScale).coerceIn(-ease, ease)
         brakeUsedThisFrame = subjectScale < 0.999f
-        if (brakeUsedThisFrame) {
-            brakeFrames++
-            if (subjectScale < minBrakeScale) minBrakeScale = subjectScale
-            for (bind in pr.bindingsByBatchIndex.values) bind.applyEmergencyScale(subjectScale)
+        if (brakeUsedThisFrame) brakeFrames++
+        if (lastBrakeScale < 0.999f) {
+            if (lastBrakeScale < minBrakeScale) minBrakeScale = lastBrakeScale
+            for (bind in pr.bindingsByBatchIndex.values) bind.applyEmergencyScale(lastBrakeScale)
         }
         if (life != null && stance?.active == true) {
             val all = pr.bindingsByBatchIndex.values
@@ -374,3 +376,4 @@ internal class SubjectStage(
 private const val EASE_SEC = 0.30f
 private const val FLAP_EASE_SEC = 0.30f
 private const val MAX_CYCLES_PER_SEC = 1.0f
+private const val BRAKE_PER_SEC = 0.6f
