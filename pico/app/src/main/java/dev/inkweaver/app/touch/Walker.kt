@@ -97,6 +97,8 @@ class Walker(val spec: BodySpec) {
         var s = 0f
         /** The way its knee turns out of the ground. */
         var side = 1f
+        /** How far it is turned so. */
+        val knee = Eased()
         /** How long it has stood, in cycles. */
         var stood = 1f
         /** How much of the body it carries, 0 to 1: it takes the weight after it lands and gives it away before it lifts. */
@@ -216,7 +218,7 @@ class Walker(val spec: BodySpec) {
         gear = 0; pace = 0f; pose = Stand.UP; poseAmount = 0f; headTurn = 0f; overReached = 0
         for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, headUp, aimX, aimZ, aimTurn, giving)) e.set(0f)
         lagRate = 0f; lagUp = 0f; lagUpRate = 0f
-        for (f in feet) { f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f }
+        for (f in feet) { f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f; f.knee.set(0f) }
     }
 
     private fun worldX(px: Float, pz: Float, atX: Float, atH: Float) = atX + size * ((px - spec.pivotX) * cos(atH) - (pz - spec.pivotZ) * sin(atH))
@@ -545,7 +547,7 @@ class Walker(val spec: BodySpec) {
         }
         // A leg folds only so far: the posture ends there.
         for (f in feet) if (poseAmount > 0f && !raised(f)) {
-            val least = lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2])) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.03f * f.length
+            val least = lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2])) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.08f * f.length
             val end = if (f.leg.hip[0] <= 0.5f * (t[0] + t[t.size - 3])) 0 else 1
             low[end] = max(low[end], min(least, 0f))
         }
@@ -582,7 +584,7 @@ class Walker(val spec: BodySpec) {
             else for (again in 0 until 3) if (rise(ankles)) trunk() else break
         }
         head(dt, quick)
-        for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground)
+        for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground, quick, dt)
         hanging(dt)
     }
 
@@ -763,7 +765,7 @@ class Walker(val spec: BodySpec) {
         }
     }
 
-    private fun legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean, ground: (Float, Float) -> Float) {
+    private fun legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean, ground: (Float, Float) -> Float, quick: Float, dt: Float) {
         val l = f.leg
         val hip = move(l.trunkPiece, l.hip[0], l.hip[1], l.hip[2])
         f.hipX = hip[0]; f.hipZ = hip[2]
@@ -801,11 +803,14 @@ class Walker(val spec: BodySpec) {
         var qz = ux * py - uy * px
         val need = (floor - hip[1] - uy * along) / out.coerceAtLeast(1e-5f)
         // It chooses the way to turn while the knee is free, and keeps it while the ground pushes.
-        if (py >= need && qy != 0f) f.side = sign(qy)
+        if (py >= need && qy != 0f && f.knee.at < 0.02f) f.side = sign(qy)
         qx *= f.side; qy *= f.side; qz *= f.side
         // Round a leg that stands upright the knee turns without rising: there it keeps its side.
         val slant = hypot(py, qy).coerceAtLeast(1e-5f)
-        val a = if (py >= need) 0f else (atan2(qy, py).let { if (it < 0f) it + TURN else it } - acos((need / slant).coerceIn(-1f, 1f))) * smooth(slant / UPRIGHT)
+        fun turnedFor(high: Float) = if (py >= high) 0f else
+            (atan2(qy, py).let { if (it < 0f) it + TURN else it } - acos((high / slant).coerceIn(-1f, 1f))) * smooth(slant / UPRIGHT)
+        // It begins to turn before it touches the ground, so that it does not flip.
+        val a = max(turnedFor(need), f.knee.to(turnedFor(need + 0.2f * slant), 8f * quick, dt))
         val kx = hip[0] + ux * along + (px * cos(a) + qx * sin(a)) * out
         val ky = hip[1] + uy * along + (py * cos(a) + qy * sin(a)) * out
         val kz = hip[2] + uz * along + (pz * cos(a) + qz * sin(a)) * out
