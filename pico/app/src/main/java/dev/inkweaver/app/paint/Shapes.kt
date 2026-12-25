@@ -10,8 +10,15 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** One solid part of an item. [line] scales its ink contour, and 0 leaves the contour out. A [clear] part shows mostly its rim. */
-internal class Piece(val mesh: FormMesh, val pigment: Pigment, val brush: Brush, val line: Float, val clear: Boolean = false) {
+/** One solid part of an item. [line] scales its ink contour, and 0 leaves the contour out. A [clear] part shows mostly its rim; an [open] part is two-sided and lit. */
+internal class Piece(
+    val mesh: FormMesh,
+    val pigment: Pigment,
+    val brush: Brush,
+    val line: Float,
+    val clear: Boolean = false,
+    val open: Boolean = false,
+) {
     val triangles get() = mesh.triangleCount * if (line > 0) 2 else 1
 }
 
@@ -25,7 +32,14 @@ internal class ItemMesh(val pieces: List<Piece>, val sheets: List<Sheets>, val f
 
 /** Collects the parts of one item. [level] 0 is the finest, 3 the coarsest. */
 internal class ItemBuilder(val level: Int) {
-    private class Part(val buffer: MeshBuffer, val pigment: Pigment?, val brush: Brush, val line: Float, val clear: Boolean = false)
+    private class Part(
+        val buffer: MeshBuffer,
+        val pigment: Pigment?,
+        val brush: Brush,
+        val line: Float,
+        val clear: Boolean = false,
+        val open: Boolean = false,
+    )
     private class SheetPart(val texture: PaintTexture) {
         val buffer = MeshBuffer()
         val uvs = ArrayList<Float>()
@@ -47,6 +61,11 @@ internal class ItemBuilder(val level: Int) {
     /** Something seen through, such as a bubble. */
     fun clear(fill: MeshBuffer.() -> Unit) {
         parts.add(Part(MeshBuffer().apply(fill), null, Brush(shade = 0.4f, scenery = 1f), 0f, clear = true))
+    }
+
+    /** Thin two-sided cloth, banner or feather blade lit by the world's sun direction (`PlacePlan`). */
+    fun openSolid(pigment: Pigment? = null, dark: Float = 0f, shade: Float = 1f, fill: MeshBuffer.() -> Unit) {
+        parts.add(Part(MeshBuffer().apply(fill), pigment, Brush(dark, shade, 1f), 0f, open = true))
     }
 
     /** Petals, blades or brush lines that need no light of their own. */
@@ -86,7 +105,7 @@ internal class ItemBuilder(val level: Int) {
         return ItemMesh(
             solids.map { (p, mesh, points) ->
                 fit(points)
-                Piece(mesh, p.pigment ?: Pigment.Each(mesh.colors), p.brush, p.line, p.clear)
+                Piece(mesh, p.pigment ?: Pigment.Each(mesh.colors), p.brush, p.line, p.clear, p.open)
             },
             soft.map { (s, mesh) ->
                 fit(mesh.positions)
@@ -256,6 +275,183 @@ internal fun MeshBuffer.roughen(first: Int, fine: Float, deep: Float) {
     for (k in first * 3 until vertexCount * 3 step 3) {
         val x = p[k] * fine; val y = p[k + 1] * fine; val z = p[k + 2] * fine
         p[k] += (Noise.value(x, y, z) - 0.5f) * deep; p[k + 1] += (Noise.value(x + 7, y, z) - 0.5f) * deep * 0.4f; p[k + 2] += (Noise.value(x, y + 7, z) - 0.5f) * deep
+    }
+}
+
+/**
+ * Closed organic body lofted along local +z to -z with asymmetric dorsal ([ryUp]) and ventral ([ryDown]) radii.
+ * Each row of [stations] is `(cx, cy, cz, rx, ryUp, ryDown)`; first and last stations collapse to nose and tail poles.
+ */
+internal fun MeshBuffer.loftAlongZ(
+    stations: Array<FloatArray>,
+    sides: Int,
+    tint: (station: Int, up: Float, side: Float) -> Unit,
+) {
+    lathe(
+        stations.size,
+        sides,
+        { n, s ->
+            val a = 2 * PI.toFloat() * s / sides
+            tint(n, sin(a), cos(a))
+        },
+    ) { n, a ->
+        val st = stations[n]
+        val sa = sin(a); val ca = cos(a)
+        val ry = if (sa >= 0f) st[4] else st[5]
+        floatArrayOf(st[0] + ca * st[3], st[1] + sa * ry, st[2])
+    }
+}
+
+/**
+ * Closed organic body lofted along local +x to -x (e.g. quadrupeds facing +x) with asymmetric dorsal/ventral radii.
+ * Each row of [stations] is `(cx, cy, cz, rz, ryUp, ryDown)`; first and last stations collapse to front and rear poles.
+ */
+internal fun MeshBuffer.loftAlongX(
+    stations: Array<FloatArray>,
+    sides: Int,
+    tint: (station: Int, up: Float, side: Float) -> Unit,
+) {
+    lathe(
+        stations.size,
+        sides,
+        { n, s ->
+            val a = 2 * PI.toFloat() * s / sides
+            tint(n, cos(a), sin(a))
+        },
+    ) { n, a ->
+        val st = stations[n]
+        val ca = cos(a); val sa = sin(a)
+        val ry = if (ca >= 0f) st[4] else st[5]
+        floatArrayOf(st[0], st[1] + ca * ry, st[2] + sa * st[3])
+    }
+}
+
+/** Closed tapered 3-sided spindle between two 3D points: minimal 6-triangle slender body or leg with positive volume. */
+internal fun MeshBuffer.spindle(
+    x0: Float, y0: Float, z0: Float,
+    x1: Float, y1: Float, z1: Float,
+    r: Float,
+    midFrac: Float = 0.45f,
+    sides: Int = 3,
+) {
+    val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
+    val len = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-5f)
+    val tx = dx / len; val ty = dy / len; val tz = dz / len
+    var ux = if (kotlin.math.abs(ty) < 0.9f) 0f else 1f
+    var uy = if (kotlin.math.abs(ty) < 0.9f) 1f else 0f
+    var uz = 0f
+    val dot = ux * tx + uy * ty + uz * tz
+    ux -= tx * dot; uy -= ty * dot; uz -= tz * dot
+    val ul = kotlin.math.sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-5f)
+    ux /= ul; uy /= ul; uz /= ul
+    val vx = ty * uz - tz * uy; val vy = tz * ux - tx * uz; val vz = tx * uy - ty * ux
+    val mx = x0 + dx * midFrac; val my = y0 + dy * midFrac; val mz = z0 + dz * midFrac
+    val p0 = vertex(x0, y0, z0)
+    val ring = vertexCount
+    for (s in 0 until sides) {
+        val a = 2 * PI.toFloat() * s / sides
+        val c = cos(a) * r; val d = sin(a) * r
+        vertex(mx + ux * c + vx * d, my + uy * c + vy * d, mz + uz * c + vz * d)
+    }
+    val p1 = vertex(x1, y1, z1)
+    for (s in 0 until sides) {
+        val t = (s + 1) % sides
+        triangle(p0, ring + t, ring + s)
+        triangle(p1, ring + s, ring + t)
+    }
+}
+
+/**
+ * Cambered, arch-bending wing or feather blade for [side] (`+1` right, `-1` left).
+ * Span stations supply outward [x], arch height [y], leading edge [front], trailing edge [back],
+ * and mid-chord [camber] lift. When [midTint] is provided, emits a 3-row curved airfoil; otherwise 2 rows.
+ * Winding keeps normals pointing upward (`+y`) on both sides so `PlacePlan` sun light models the curved arch.
+ */
+internal fun MeshBuffer.curvedWing(
+    side: Float,
+    x: FloatArray,
+    y: FloatArray,
+    front: FloatArray,
+    back: FloatArray,
+    camber: FloatArray,
+    frontTint: IntArray,
+    backTint: IntArray,
+    midTint: IntArray? = null,
+    midRatio: Float = 0.42f,
+    midDarkTint: IntArray? = null,
+) {
+    val count = x.size
+    fun row(zOf: (Int) -> Float, dyOf: (Int) -> Float, tints: IntArray): Int {
+        val first = vertexCount
+        for (i in 0 until count) {
+            color(tints[i.coerceAtMost(tints.size - 1)])
+            vertex(x[i] * side, y[i] + dyOf(i), zOf(i))
+        }
+        return first
+    }
+    fun strip(a: Int, b: Int) {
+        for (i in 0 until count - 1) {
+            if (side > 0f) {
+                triangle(a + i, a + i + 1, b + i + 1)
+                triangle(a + i, b + i + 1, b + i)
+            } else {
+                triangle(a + i, b + i + 1, a + i + 1)
+                triangle(a + i, b + i, b + i + 1)
+            }
+        }
+    }
+    if (midTint != null) {
+        val rFront = row({ front[it] }, { 0f }, frontTint)
+        val rMidTop = row({ front[it] + (back[it] - front[it]) * midRatio }, { camber[it] }, midTint)
+        strip(rFront, rMidTop)
+        val rMidBack = if (midDarkTint != null) {
+            row({ front[it] + (back[it] - front[it]) * midRatio }, { camber[it] }, midDarkTint)
+        } else rMidTop
+        val rBack = row({ back[it] }, { 0f }, backTint)
+        strip(rMidBack, rBack)
+    } else {
+        val rFront = row({ front[it] }, { camber[it] * 0.5f }, frontTint)
+        val rBack = row({ back[it] }, { -camber[it] * 0.25f }, backTint)
+        strip(rFront, rBack)
+    }
+}
+
+/**
+ * Smooth S-curved fluttering cloth or pennant strip along [rows] stations with optional forked swallowtail tip.
+ * Built in a lit [ItemBuilder.openSolid] piece so `PlacePlan` sun direction naturally lights sunlit folds and troughs.
+ */
+internal fun MeshBuffer.ribbon(
+    rows: Int,
+    across: FloatArray,
+    forkDepth: Float = 0f,
+    point: (t: Float, u: Float) -> FloatArray,
+    tint: (t: Float, col: Int) -> Int,
+) {
+    val cols = across.size
+    val grid = Array(rows + 1) { IntArray(cols) }
+    for (n in 0..rows) {
+        val t = n.toFloat() / rows
+        for (k in 0 until cols) {
+            color(tint(t, k))
+            val p = point(t, across[k])
+            grid[n][k] = vertex(p[0], p[1], p[2])
+        }
+    }
+    for (n in 0 until rows) {
+        for (k in 0 until cols - 1) {
+            triangle(grid[n][k], grid[n][k + 1], grid[n + 1][k + 1])
+            triangle(grid[n][k], grid[n + 1][k + 1], grid[n + 1][k])
+        }
+    }
+    if (forkDepth > 0f && cols >= 3) {
+        val mid = cols / 2
+        val tEnd = 1f + forkDepth
+        color(tint(1f, 0))
+        val tipL = point(tEnd, across[0] * 0.78f).let { vertex(it[0], it[1], it[2]) }
+        color(tint(1f, cols - 1))
+        val tipR = point(tEnd, across[cols - 1] * 0.78f).let { vertex(it[0], it[1], it[2]) }
+        for (k in 0 until mid) triangle(grid[rows][k], grid[rows][k + 1], tipL)
+        for (k in mid until cols - 1) triangle(grid[rows][k], grid[rows][k + 1], tipR)
     }
 }
 
