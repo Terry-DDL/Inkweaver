@@ -143,6 +143,10 @@ class LifePlayer(
     private var watchSide = 0f
     /** How far the front third of a long body rises and its rest curls toward the person, 0..1 (IW-62). */
     var rise = 0f; private set
+    /** How far a towering body lowers its front to the person, 0..1 (IW-68). */
+    var peer = 0f; private set
+    /** How long the body has been turned too far from them: eyes first, then the head, then the rest. */
+    private var offSec = 0f
     var curl = 0f; private set
     private var targetRise = 0f
     private var targetCurl = 0f
@@ -308,7 +312,7 @@ class LifePlayer(
         flightSec = -1f; trickRest = 0f; formHeld = 0f; shuffle = 0f; nodSec = 0f
         spotX = 0f; spotZ = 0f; strollIn = nextStroll()
         tip = 0f; lean = 0f; spread = 0f; watchSide = 0f; gazeMoving = false
-        rise = 0f; curl = 0f; travel = 0f; carryX = 0f; carryZ = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
+        rise = 0f; peer = 0f; offSec = 0f; curl = 0f; travel = 0f; carryX = 0f; carryZ = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
         mind.reset(); relation.reset(); flankRad = 0f; glance = 0f; glanceIn = 6f; paced = 0f; hop = 0f
     }
 
@@ -477,6 +481,10 @@ class LifePlayer(
             flankRad = wrapAngle(flankRad)
             flankRad += (relation.flank - flankRad) * poseAlpha
         }
+        // A very large body bends its neck down to the person, so that its face can be seen.
+        val near = mind.stage == Stage.NEAR || mind.stage == Stage.REACH
+        val bend = if (alive && frame.real && near && relation.word != BondWord.ROAR) ((frame.top - TOWERS) / 1.5f).coerceIn(0f, 1f) else 0f
+        peer += (bend - peer) * (1f - exp(-PEER_RATE * dt))
         rise += (targetRise - rise) * stanceAlpha
         curl += (targetCurl - curl) * stanceAlpha
 
@@ -542,7 +550,11 @@ class LifePlayer(
     private fun live(headX: Float, headZ: Float, toward: Float) {
         // Someone who only stands there is got used to.
         val fresh = 1f - ((stillSec - CALM_AFTER) / CALM_OVER).coerceIn(0f, 1f) * 0.75f
-        when (mind.stage) {
+        // A pose is an answer (IW-68): it comes with the stage and goes again, and the body stands as it was drawn.
+        val answering = mind.age < ANSWER_POSE_SEC
+        // A low body goes on looking up at the face of who stands over it.
+        if (mind.stage == Stage.REACH && frame.real && frame.top < EYE * 0.6f) targetTip = 0.05f
+        if (answering) when (mind.stage) {
             Stage.ALONE -> Unit
             Stage.NOTICED -> {
                 // Head up, toward them.
@@ -550,7 +562,8 @@ class LifePlayer(
                 targetSquashY = 1f + 0.07f * fresh; targetTip = 0.07f * fresh
             }
             Stage.NEAR -> {
-                val much = if (mind.age < CHARACTER_SEC) 1f else 0.85f
+                // Less than at arm's length, so that the two answers are told apart.
+                val much = 0.8f
                 when (carriage) {
                     // Draws back, the front low.
                     Character.SHY -> stance(0.82f, -0.05f, -0.03f, 0.0f, much)
@@ -569,8 +582,6 @@ class LifePlayer(
             Stage.REACH -> {
                 // A long body shows it with its shape: the front third up, the rest curled nearer.
                 if (long) { targetRise = if (relation.word == BondWord.ROAR) 0.45f else if (carriage == Character.SHY) 0.75f else 1f; targetCurl = 1f }
-                // A low body looks up at the face of who stands over it.
-                if (frame.real && frame.top < EYE * 0.6f) targetTip = 0.05f
                 when (carriage) {
                     Character.SHY -> stance(0.63f, -0.1f, -0.06f, 0.0f, 1f)
                     Character.BOLD -> stance(1.38f, 0.1f, 0.025f, 0.08f, 1f)
@@ -581,17 +592,17 @@ class LifePlayer(
                         targetRoll = 0.14f * sin(mind.age * 3.5f)
                     }
                 }
-                // Rarely, to someone who stays: the surprise the answer invented.
-                if (mind.age > TRICK_AFTER && trickRest <= 0f && plan.trick.isNotEmpty()) {
-                    trickRest = TRICK_GAP_SEC
-                    startList(plan.trick, headX, headZ)
-                }
             }
             Stage.LEAVING -> {
                 // Draws itself up to look after them.
                 targetTip = 0.07f; targetY = 0.06f; targetSquashY = 1.07f
                 if (nodSec > 0f) targetPitch = 0.32f * sin(PI.toFloat() * (1f - nodSec / NOD_SEC))
             }
+        }
+        // Rarely, to someone who stays: the surprise the answer invented.
+        if (mind.stage == Stage.REACH && mind.age > TRICK_AFTER && trickRest <= 0f && plan.trick.isNotEmpty()) {
+            trickRest = TRICK_GAP_SEC
+            startList(plan.trick, headX, headZ)
         }
     }
 
@@ -678,12 +689,19 @@ class LifePlayer(
                 }
                 else -> {
                     own = true
-                    val much = when (mind.stage) { Stage.NEAR -> 0.6f; Stage.REACH -> 1f; else -> 0f }
+                    val much = when {
+                        mind.age >= ANSWER_POSE_SEC && relation.word != BondWord.ROAR -> 0f
+                        mind.stage == Stage.NEAR -> 0.6f
+                        mind.stage == Stage.REACH -> 1f
+                        else -> 0f
+                    }
                     if (much > 0f) when (carriage) {
                         Character.SHY -> take(Posture.FLAT, much * maxOf(can.flat, 0.4f))
                         Character.BOLD ->
                             // All the way up only while it roars; otherwise the face stays where they can see it.
-                            if (can.rear >= can.spread * 0.8f) take(Posture.REAR, much * can.rear * if (relation.word == BondWord.ROAR) ROAR_REAR else HELD_REAR) else take(Posture.SPREAD, much * can.spread)
+                            // One that towers over them never goes up: they would lose its face.
+                            if (frame.real && frame.top > TOWERS) Unit
+                            else if (can.rear >= can.spread * 0.8f) take(Posture.REAR, much * can.rear * if (relation.word == BondWord.ROAR) ROAR_REAR else HELD_REAR) else take(Posture.SPREAD, much * can.spread)
                         Character.PLAYFUL -> take(Posture.SPREAD, much * can.spread)
                         Character.CURIOUS -> Unit
                     }
@@ -823,7 +841,8 @@ class LifePlayer(
         val error = wrapAngle(rel - off)
         // The whole front turns to them once and stays; only when they have gone well round it turns again.
         // A long body has less room: a little too far and it would stand end-on or flat.
-        if (abs(error) > if (long) LONG_STARTS else BODY_STARTS) bodyFollows = true else if (abs(error) < BODY_STOPS) bodyFollows = false
+        offSec = if (abs(error) > if (long) LONG_STARTS else BODY_STARTS) offSec + dt else 0f
+        if (offSec > BODY_LATE) bodyFollows = true else if (abs(error) < BODY_STOPS) bodyFollows = false
         if (!relation.faceTo.isNaN() && !goalOn && !faceOn) {
             // Passing beside them it shows its flank, not its face.
             faceOn = true; watching = true; faceTo = wrapAngle(relation.faceTo - headingOffsetRad)
@@ -1031,8 +1050,12 @@ class LifePlayer(
         private const val FLAT_SINK = 0.3f
         private const val TRICK_GAP_SEC = 60f
         private const val TRICK_AFTER = 10f
-        private const val CHARACTER_SEC = 4.5f
-        private const val FORM_SEC = 4f
+        private const val FORM_SEC = 2.4f
+        private const val ANSWER_POSE_SEC = 2.2f
+        /** Taller than this it stands over the person, and lowers its front to them. */
+        private const val TOWERS = 3.2f
+        private const val PEER_RATE = 1.6f
+        private const val BODY_LATE = 0.3f
         private const val CALM_AFTER = 5f
         private const val CALM_OVER = 3f
         private const val NOD_SEC = 1.2f

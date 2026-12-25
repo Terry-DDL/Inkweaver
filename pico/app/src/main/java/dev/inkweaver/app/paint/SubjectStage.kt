@@ -44,6 +44,12 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
     private var hold = 0f
     private var flapWeight = 0f
     private var smoothBodyLiftY = 0f
+    private var lagYaw = Float.NaN
+    private var lagLift = 0f
+    private var turnSpeed = 0f
+    private var liftSpeed = 0f
+    private var swingSide = 0f
+    private var swingUp = 0f
     private var rigPhase = 0f
     private var hasRigPhase = false
     private var posed = false
@@ -125,7 +131,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         val flapStep = if (phaseOverride != null) 1f else (dt / FLAP_EASE_SEC).coerceIn(0f, 1f)
         flapWeight = if (flapWeight < flapTarget) minOf(flapTarget, flapWeight + flapStep) else maxOf(flapTarget, flapWeight - flapStep)
         val form = pr.rig.form?.takeIf { life != null }
-        form?.update(dt, life!!.posture, life.postureAmount, life.altitude)
+        form?.update(dt, life!!.posture, life.postureAmount, life.altitude, life.peer)
         val bend = pr.rig.bend?.takeIf { life != null }
         // A curled body keeps its head and spine where the curl put them (no double bend).
         val uncurled = 1f - (form?.curled ?: 0f)
@@ -154,6 +160,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             rigPhase = ((rigPhase + delta.coerceIn(-maxStepPhase, maxStepPhase)) % 1f + 1f) % 1f
             rigPhase
         }
+        if (life != null) swingLoose(dt, life)
         val allowFlap = flapWeight > 1e-3f
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
@@ -170,6 +177,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
                 open = form?.open ?: 0f, tuck = form?.tuck ?: 0f, splay = form?.splay ?: 0f,
                 flapWeight = flapWeight,
                 travel = life.travel,
+                swingSide = swingSide, swingUp = swingUp,
             )
         } else {
             pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight, flapWeight = flapWeight)
@@ -188,12 +196,14 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             val s = bind.neededEmergencyScale()
             if (s < subjectScale) subjectScale = s
         }
-        lastBrakeScale = subjectScale
+        // The brake comes and goes over a moment: switched on in one frame it would be a jerk of its own (IW-68).
+        val ease = BRAKE_PER_SEC * dt.coerceIn(0f, 0.05f)
+        lastBrakeScale += (subjectScale - lastBrakeScale).coerceIn(-ease, ease)
         brakeUsedThisFrame = subjectScale < 0.999f
-        if (brakeUsedThisFrame) {
-            brakeFrames++
-            if (subjectScale < minBrakeScale) minBrakeScale = subjectScale
-            for (bind in pr.bindingsByBatchIndex.values) bind.applyEmergencyScale(subjectScale)
+        if (brakeUsedThisFrame) brakeFrames++
+        if (lastBrakeScale < 0.999f) {
+            if (lastBrakeScale < minBrakeScale) minBrakeScale = lastBrakeScale
+            for (bind in pr.bindingsByBatchIndex.values) bind.applyEmergencyScale(lastBrakeScale)
         }
         if (life != null && stance?.active == true) {
             val all = pr.bindingsByBatchIndex.values
@@ -210,9 +220,28 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         return true
     }
 
+    /**
+     * Follow-through (IW-68): tails, ears, feelers, fins and crests that move of themselves arrive late where the body
+     * turns or rises, and swing out past it. One underdamped spring; it knows nothing of what hangs on it.
+     */
+    private fun swingLoose(dt: Float, life: CreatureLife) {
+        val step = dt.coerceIn(0f, 0.05f)
+        val lift = life.offsetY / life.scale
+        if (lagYaw.isNaN()) { lagYaw = life.yaw; lagLift = lift }
+        turnSpeed += (SWING * SWING * CreatureLife.wrapAngle(life.yaw - lagYaw) - 2f * SWING_DAMP * SWING * turnSpeed) * step
+        lagYaw = CreatureLife.wrapAngle(lagYaw + turnSpeed * step)
+        liftSpeed += (SWING * SWING * (lift - lagLift) - 2f * SWING_DAMP * SWING * liftSpeed) * step
+        lagLift += liftSpeed * step
+        // A long claw or wing is a long lever: never faster than this.
+        val most = SWING_RATE * step
+        swingSide += (CreatureLife.wrapAngle(lagYaw - life.yaw).coerceIn(-MOST_SWING, MOST_SWING) - swingSide).coerceIn(-most, most)
+        swingUp += ((lagLift - lift).coerceIn(-MOST_SWING, MOST_SWING) - swingUp).coerceIn(-most, most)
+    }
+
     /** Back to the drawn pose and forgets where it has been. True when [pose] changed. */
     fun rest(): Boolean {
         flapWeight = 0f
+        lagYaw = Float.NaN; turnSpeed = 0f; liftSpeed = 0f; swingSide = 0f; swingUp = 0f
         smoothBodyLiftY = 0f
         hasRigPhase = false
         trackX = 0f; trackZ = 0f; atX = 0f; atZ = 0f
@@ -375,3 +404,8 @@ internal class SubjectStage(
 private const val EASE_SEC = 0.30f
 private const val FLAP_EASE_SEC = 0.30f
 private const val MAX_CYCLES_PER_SEC = 1.0f
+private const val BRAKE_PER_SEC = 0.6f
+private const val SWING = 11f
+private const val SWING_DAMP = 0.35f
+private const val MOST_SWING = 0.25f
+private const val SWING_RATE = 0.6f

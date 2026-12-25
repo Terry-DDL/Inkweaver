@@ -129,9 +129,12 @@ class PresenceTest {
         var far = 9.5f
         var t = 0f; var lastY = 0f
         fun head() = floatArrayOf(cos(bearing) * far, 1.65f, sin(bearing) * far)
+        /** Called after every step, to catch the answer while it is being given (IW-68: it does not stay). */
+        var watched: () -> Unit = {}
         fun step() {
             t += dt
             life.advance(t, head()); drive.update(dt, life)
+            watched()
             seen.size = max(seen.size, life.scaleMul / life.scale)
             seen.lift = max(seen.lift, life.offsetY - lastY); lastY = life.offsetY
         }
@@ -177,6 +180,14 @@ class PresenceTest {
             val axis = abs(CreatureLife.wrapAngle(heading - toward)) * 57.3f
             seen.axisOff += min(axis, 180f - axis)
         }
+        var stageNow = life.stage; var since = 0f
+        val answers = HashMap<Stage, ArrayList<BooleanArray>>()
+        watched = {
+            if (life.stage != stageNow) { stageNow = life.stage; since = t }
+            // The first time in a stage, a few moments of what it does about it.
+            val moments = answers.getOrPut(stageNow) { ArrayList() }
+            if (t - since > 0.6f + 0.4f * moments.size && moments.size < 5) moments += outline(indices, poses(), life, head()[0], head()[2])
+        }
         fun come(to: () -> Float, stage: Stage) {
             var guard = 0
             // A body that comes up on its own changes no stage: the person still has to step closer.
@@ -207,14 +218,18 @@ class PresenceTest {
         come({ 6.4f.coerceAtLeast(life.nearEdge + 0.5f) }, Stage.NOTICED)
         shot("noticed"); measure()
         come({ life.nearEdge - 0.1f }, Stage.NEAR)
-        val near = shot("near"); measure()
+        shot("near"); measure()
+        val near = answers[Stage.NEAR].orEmpty().ifEmpty { answers.getValue(Stage.REACH) }
         val cameUp = life.stage == Stage.REACH
         come({ life.reachEdge - 0.4f }, Stage.REACH)
-        val reach = shot("reach"); measure()
-        seen.differs += differ(rest, near)
+        shot("reach"); measure()
+        val reach = answers.getValue(Stage.REACH)
+        watched = {}
+        /** An answer is told by the moment of it that shows most. */
+        seen.differs += near.maxOf { differ(rest, it) }
         // Where it had come up to them already, near and reach are one.
-        seen.differs += if (cameUp) 1f else differ(near, reach)
-        seen.differs += differ(rest, reach)
+        seen.differs += if (cameUp) 1f else reach.maxOf { r -> near.maxOf { differ(it, r) } }
+        seen.differs += reach.maxOf { differ(rest, it) }
 
         // On from 7 m straight through the middle and out on the other side, at an easy walking pace.
         fun walk(to: Float) {
