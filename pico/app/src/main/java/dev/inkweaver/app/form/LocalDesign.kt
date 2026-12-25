@@ -42,22 +42,41 @@ object LocalDesign {
         val closed = line.size >= 8 && gap(line) < max(0.12f, length * 0.14f) && length > 2.2f * size
     }
 
-    /** @param strokes x, y pairs in sheet units with y down, as [FormEngine.inflate] takes them; [seed] from the drawing. */
-    fun of(strokes: List<FloatArray>, seed: Long, cancel: CancelCheck = CancelCheck.NEVER): Made? {
+    /**
+     * @param strokes x, y pairs in sheet units with y down, as [FormEngine.inflate] takes them; [seed] from the drawing.
+     * @param colors optional per-stroke 0xRRGGBB colours drawn by the person; when given, the being's skin, accent, and
+     *   per-part pigments come directly from these colours (IW-86).
+     */
+    fun of(
+        strokes: List<FloatArray>,
+        seed: Long,
+        cancel: CancelCheck = CancelCheck.NEVER,
+        colors: IntArray? = null,
+    ): Made? {
         val sheet = FormEngine.inflate(strokes, COARSE, cancel)?.transform ?: return null
-        var usable = strokes.map { s ->
+        val indexed = strokes.mapIndexedNotNull { idx, s ->
             val good = (0 until s.size / 2).filter { s[it * 2].isFinite() && s[it * 2 + 1].isFinite() }
-            FloatArray(good.size * 2) { val i = good[it / 2] * 2; if (it % 2 == 0) s[i] else s[i + 1] }
-        }.filter { it.isNotEmpty() }
-        if (usable.isEmpty()) return null
+            if (good.isEmpty()) null else {
+                val arr = FloatArray(good.size * 2) { val i = good[it / 2] * 2; if (it % 2 == 0) s[i] else s[i + 1] }
+                val col = if (colors != null && idx < colors.size) (colors[idx] and 0xFFFFFF) else -1
+                arr to col
+            }
+        }
+        if (indexed.isEmpty()) return null
+        var usable = indexed.map { it.first }
+        var usableCols = indexed.map { it.second }
         var paperW = 0f; var paperH = 0f
         for (k in 0..1) {
             val all = usable.flatMap { s -> (k until s.size step 2).map { s[it] } }
             val span = all.max() - all.min()
             if (k == 0) paperW = span else paperH = span
         }
-        // A very busy sheet keeps its longest lines.
-        if (usable.size > 120) usable = usable.sortedByDescending { lengthOf(it) }.take(120)
+        // A very busy sheet keeps its longest lines (with matching stroke colours).
+        if (usable.size > 120) {
+            val top = usable.indices.sortedByDescending { lengthOf(usable[it]) }.take(120)
+            usable = top.map { usable[it] }
+            usableCols = top.map { usableCols[it] }
+        }
         val lines = usable.map { s ->
             Stroke(thin(FloatArray(s.size) { if (it % 2 == 0) sheet.x(s[it]) else sheet.y(s[it]) }, 0.025f))
         }
@@ -84,6 +103,15 @@ object LocalDesign {
         } else emptyList()
 
         val discs = fill(rings.filter { it.first !in eyes }.map { it.second }, cancel)
+        val denseScribble = lines.size >= 12 && discs.size <= 3
+        val palette = resolvePalette(usable, usableCols, seed)
+        fun partColorJson(strokeIdx: Int): String {
+            if (strokeIdx !in usableCols.indices) return ""
+            val c = usableCols[strokeIdx]
+            if (c < 0) return ""
+            val clean = refineUserColor(c)
+            return if (colorDistance(clean, palette.tintHex) > 0.14f) ""","color":"${hex(clean)}"""" else ""
+        }
         fun depth(x: Float, y: Float): Float {
             var z = 0.11f
             for (d in discs) {
@@ -98,31 +126,36 @@ object LocalDesign {
         }
 
         val parts = ArrayList<String>()
-        for (d in discs) parts += """{"k":"ball","b":0.22,"c":[${n(d.x)},${n(d.y)},0],"s":[${n(d.r)},${n(d.r)},${n(d.rz)}]}"""
+        for (d in discs) parts += """{"k":"ball","b":0.24,"c":[${n(d.x)},${n(d.y)},0],"s":[${n(d.r)},${n(d.r)},${n(d.rz)}]}"""
         val details = ArrayList<String>()
         /** The solid parts as balls x, y, z, radius, to find what hangs in the air. */
         val solids = discs.mapTo(ArrayList()) { listOf(floatArrayOf(it.x, it.y, 0f, it.r)) }
         var limbs = 0
-        /** The person's own line, drawn on the skin on both sides. Legs move, so theirs is only their ink edge.
-         * [under] is how far the body under it reaches without a disc. */
-        fun ink(points: FloatArray, under: Float) {
-            val p = resample(simplify(points), 0.1f)
+        /**
+         * Facial or interior skin mark drawn directly inside a filled body (mouth, brow, cheek stripe, IW-86).
+         * Outlines and structural limbs rely on real sculpted contours and SkinPainter brushwork rather than
+         * floating black wire tubes.
+         */
+        fun faceMark(points: FloatArray, under: Float, frontFace: Boolean, tag: String = "", mirrored: Boolean = !frontFace) {
+            val p = resample(simplify(points), 0.10f)
             val count = p.size / 2
-            fun z(x: Float, y: Float) = n(max(depth(x, y), under) + 0.025f)
+            if (count < 2) return
+            fun z(x: Float, y: Float) = n(max(depth(x, y), under) + 0.012f)
             var start = 0
             while (details.size < MAX_INK) {
                 val end = min(count, start + 19)
                 val pts = (start until end).joinToString(",") { "[${n(p[it * 2])},${n(p[it * 2 + 1])},${z(p[it * 2], p[it * 2 + 1])}]" }
-                val single = if (count == 1) ",[${n(p[0] + 0.04f)},${n(p[1])},${z(p[0], p[1])}]" else ""
-                details += """{"k":"line","m":1,"r":0.028,"color":"ink","p":[$pts$single]}"""
+                val mJson = if (mirrored) ""","m":1""" else ""
+                val tagJson = if (tag.isNotEmpty()) ""","tag":"$tag"""" else ""
+                details += """{"k":"line"$mJson,"r":0.020,"color":"ink"$tagJson,"p":[$pts]}"""
                 if (end >= count) break
                 start = end - 1
             }
         }
-        fun limb(points: FloatArray, from: Float, to: Float, move: String?, z: Float = 0f) {
+        fun limb(points: FloatArray, from: Float, to: Float, move: String?, z: Float = 0f, blend: Float = 0.16f, colorJson: String = "") {
             if (limbs >= MAX_LIMBS) return
             // Points close together keep the smooth curve of a chain from swinging out beside a sharp corner.
-            var p = resample(simplify(points), 0.35f)
+            var p = resample(simplify(points), 0.32f)
             val count = p.size / 2
             // Only a leg runs downward. Every other chain starts at its lower end, so that none is taken for one.
             var a = from; var b = to
@@ -138,7 +171,7 @@ object LocalDesign {
                     "[${n(p[i * 2])},${n(p[i * 2 + 1])},${n(z)},${n(r)}]"
                 }
                 val moves = if (move != null) ""","move":"$move"""" else ""
-                parts += """{"k":"limb","b":0.12$moves,"p":[$nodes]}"""
+                parts += """{"k":"limb","b":${n(blend)}$moves$colorJson,"p":[$nodes]}"""
                 solids += (start until end - 1).flatMap { i ->
                     val r0 = a + (b - a) * (i / max(1f, count - 1f)); val r1 = a + (b - a) * ((i + 1) / max(1f, count - 1f))
                     val steps = max(1, (hypot(p[i * 2 + 2] - p[i * 2], p[i * 2 + 3] - p[i * 2 + 1]) / 0.08f).toInt())
@@ -151,44 +184,64 @@ object LocalDesign {
                 start = end - 1
             } while (end < count && limbs < MAX_LIMBS)
         }
-        for (o in outlines) { limb(fromLowest(o.ring), 0.1f, 0.1f, null); ink(fromLowest(o.ring), 0.11f) }
-        for (o in outlines) for (tail in o.tails) if (lengthOf(tail) > 0.15f) { limb(tail, 0.1f, 0.05f, "sway"); ink(tail, 0.1f) }
-        val legStrokes = ArrayList<FloatArray>()
+        // Softly reinforce sharp/polygonal closed outlines so corners stay crisp without creating a bezel frame.
+        for (o in outlines) { limb(fromLowest(o.ring), 0.09f, 0.09f, null, blend = 0.20f) }
+        for (o in outlines) for (tail in o.tails) if (lengthOf(tail) > 0.15f) { limb(tail, 0.11f, 0.055f, "sway", blend = 0.16f) }
+        val legStrokes = ArrayList<Pair<Int, FloatArray>>()
         val bodyY = if (discs.isNotEmpty()) discs.first().y else lines.map { it.midY }.average().toFloat()
         val ground = lines.minOf { it.y0 }
+        val interiorMarks = ArrayList<Int>()
+        // For dense scribbles with no closed discs, form a cohesive sculpted body from a central core + strongest strokes.
+        if (denseScribble) {
+            val scx = lines.map { it.midX }.average().toFloat()
+            val scy = lines.map { it.midY }.average().toFloat()
+            val coreR = (min(width, height) * 0.24f).coerceIn(0.22f, 0.52f)
+            parts += """{"k":"ball","b":0.24,"c":[${n(scx)},${n(scy)},0],"s":[${n(coreR * 1.15f)},${n(coreR)},${n(coreR * 0.85f)}]}"""
+            solids += listOf(floatArrayOf(scx, scy, 0f, coreR))
+        }
+        val scribbleLimbLimit = 16
+        var scribbleAdded = 0
         for (i in lines.indices.sortedByDescending { lines[it].length }) {
             val s = lines[i]
             if (i in eyes || i in inOutline) continue
             when {
-                onSkin(i) || (i in small && small.size > 5) -> ink(s.line, 0.11f)
+                onSkin(i) || (i in small && small.size > 5) -> interiorMarks += i
                 s.line.size == 2 || s.length < 0.12f -> {
-                    parts += """{"k":"ball","b":0.15,"c":[${n(s.midX)},${n(s.midY)},0],"s":[0.22,0.22,0.22]}"""
+                    parts += """{"k":"ball","b":0.18${partColorJson(i)},"c":[${n(s.midX)},${n(s.midY)},0],"s":[0.22,0.22,0.22]}"""
                     solids += listOf(floatArrayOf(s.midX, s.midY, 0f, 0.22f))
                 }
-                s.closed -> { limb(fromLowest(s.line), 0.1f, 0.1f, null); ink(fromLowest(s.line), 0.11f) }
+                s.closed -> { limb(fromLowest(s.line), 0.09f, 0.09f, null, blend = 0.20f, colorJson = partColorJson(i)) }
                 else -> {
                     val p = s.line
                     val last = p.size - 2
                     val top = if (p[1] >= p[last + 1]) 0 else last
                     val foot = last - top
                     val drop = p[top + 1] - p[foot + 1]
-                    val leg = drop > 0.35f && p[top + 1] > 0.45f && p[foot + 1] < ground + 0.3f && p[foot + 1] < 0.45f &&
+                    val leg = !denseScribble && drop > 0.35f && p[top + 1] > 0.45f && p[foot + 1] < ground + 0.3f && p[foot + 1] < 0.45f &&
                         abs(p[top] - p[foot]) < drop && p[top + 1] <= bodyY + 0.4f && legStrokes.size < 8 &&
                         lines.indices.any { it != i && touches(lines[it].line, p[top], p[top + 1]) }
                     if (leg) {
-                        legStrokes += if (top == 0) p else FloatArray(p.size) { p[(p.size / 2 - 1 - it / 2) * 2 + it % 2] }
+                        val ordered = if (top == 0) p else FloatArray(p.size) { p[(p.size / 2 - 1 - it / 2) * 2 + it % 2] }
+                        legStrokes += i to ordered
+                    } else if (denseScribble) {
+                        if (scribbleAdded < scribbleLimbLimit) {
+                            val zOff = ((scribbleAdded % 3) - 1) * 0.08f
+                            limb(p, 0.16f, 0.08f, "sway", z = zOff, blend = 0.20f, colorJson = partColorJson(i))
+                            scribbleAdded++
+                        }
                     } else {
-                        val thick = if (lines.size < 4 && discs.isEmpty()) 0.24f else 0.15f
-                        limb(p, thick, thick * 0.45f, if (discs.isEmpty()) "wave" else "sway")
-                        ink(p, thick)
+                        val thick = if (lines.size < 4 && discs.isEmpty()) 0.26f else 0.16f
+                        limb(p, thick, thick * 0.46f, if (discs.isEmpty()) "wave" else "sway", blend = 0.18f, colorJson = partColorJson(i))
                     }
                 }
             }
         }
         // Seen from the side, legs stand in pairs: by turns on the near and the far side of the body.
         val legs = legStrokes.size
-        val front = facesFront(measure(lines, rings.map { it.second }, 0f, width, height, legs, eyes.size))
-        for ((k, drawn) in legStrokes.sortedBy { it[0] }.withIndex()) {
+        val preMeasure = measure(lines, rings.map { it.second }, 0f, width, height, legs, eyes.size)
+        val front = facesFront(preMeasure)
+        for ((k, pair) in legStrokes.sortedBy { it.second[0] }.withIndex()) {
+            val (strokeIdx, drawn) = pair
             val x = drawn[0]; val y = drawn[1]
             val z = if (front || legs < 2) 0f else (if (k % 2 == 0) 1f else -1f) * (depth(x, y) * 0.8f).coerceIn(0.18f, 0.4f)
             // It starts inside the body, so that it is joined to it.
@@ -198,22 +251,40 @@ object LocalDesign {
                 val t = ((far - joint.r * 0.5f) / max(far, 1e-3f)).coerceIn(0f, 1f)
                 floatArrayOf(x + (joint.x - x) * t, y + (joint.y - y) * t) + drawn
             }
-            limb(leg, 0.17f, 0.11f, "step", z)
+            limb(leg, 0.17f, 0.11f, "step", z, blend = 0.18f, colorJson = partColorJson(strokeIdx))
         }
         // Nothing hangs in the air: what touches nothing gets a neck to the nearest thing that holds.
         for ((from, to) in bridges(solids, cancel)) {
             val (lo, hi) = if (from[1] <= to[1]) from to to else to to from
-            parts += """{"k":"limb","b":0.15,"p":[[${n(lo[0])},${n(lo[1])},${n(lo[2])},0.09],[${n(hi[0])},${n(hi[1])},${n(hi[2])},0.09]]}"""
+            parts += """{"k":"limb","b":0.18,"p":[[${n(lo[0])},${n(lo[1])},${n(lo[2])},0.10],[${n(hi[0])},${n(hi[1])},${n(hi[2])},0.10]]}"""
         }
-        for (i in eyes) {
+        // Interior facial strokes (mouths, brows, face marks): tag a centered smile below eyes as "mouth" for skull-nested sculpting.
+        val eyeMidX = if (eyes.isNotEmpty()) eyes.map { lines[it].midX }.average().toFloat() else 0f
+        val eyeMidY = if (eyes.isNotEmpty()) eyes.map { lines[it].midY }.average().toFloat() else 0f
+        if (!denseScribble) for (i in interiorMarks) {
             val s = lines[i]
-            val r = (s.size / 2).coerceIn(0.09f, 0.22f)
-            details += """{"k":"eye","c":[${n(s.midX)},${n(s.midY)},${n(depth(s.midX, s.midY))}],"r":${n(r)},"d":[0,0,1],"color":"#d99a2b"}"""
+            val isMouth = front && eyes.size == 2 && !s.closed && s.midY < eyeMidY - 0.08f && abs(s.midX - eyeMidX) < 0.35f
+            faceMark(s.line, 0.11f, frontFace = front, tag = if (isMouth) "mouth" else "", mirrored = !front)
+        }
+        // Living eyes with harmonized jewel iris colour; side-view single eye mirrors cleanly to both sides (IW-86).
+        val bodyCenterX = if (discs.isNotEmpty()) discs.map { it.x }.average().toFloat() else lines.map { it.midX }.average().toFloat()
+        val eyeIrisHex = hex(palette.irisHex)
+        for ((eIdx, i) in eyes.withIndex()) {
+            val s = lines[i]
+            val r = (s.size * 0.48f).coerceIn(0.068f, 0.16f)
+            val ez = depth(s.midX, s.midY)
+            if (eyes.size == 1 && !front) {
+                val headDir = if (s.midX >= bodyCenterX) 1f else -1f
+                details += """{"k":"eye","m":1,"c":[${n(s.midX)},${n(s.midY)},${n(ez)}],"r":${n(r)},"d":[${n(headDir * 0.55f)},0.06,0.82],"color":"$eyeIrisHex"}"""
+            } else {
+                val side = if (eyes.size == 2) (if (s.midX < eyeMidX) -0.08f else 0.08f) else (if (eIdx == 0) -0.06f else 0.06f)
+                details += """{"k":"eye","c":[${n(s.midX)},${n(s.midY)},${n(ez)}],"r":${n(r)},"d":[${n(side)},0.04,1.0],"color":"$eyeIrisHex"}"""
+            }
         }
         cancel.check()
 
         val measure = measure(lines, rings.map { it.second }, max(paperW, paperH) / 1000f, width, height, legs, eyes.size)
-        val result = DesignParser.parse(write(measure, seed, parts, details)) as? DesignResult.Success ?: return null
+        val result = DesignParser.parse(write(measure, seed, parts, details, palette, discs.isEmpty(), denseScribble)) as? DesignResult.Success ?: return null
         return Made(result.design, measure)
     }
 
@@ -298,8 +369,80 @@ object LocalDesign {
     /** The size it stands at, in metres: a small drawing is a small being. */
     fun stature(paper: Float): Float = 0.5f + 2.6f * paper.coerceIn(0f, 1f)
 
-    private fun write(m: Measure, seed: Long, parts: List<String>, details: List<String>): String {
-        val pick = ((seed ushr 7) % 1000).toInt()
+    private class LocalPalette(val tintHex: Int, val accentHex: Int, val irisHex: Int)
+
+    private fun resolvePalette(strokes: List<FloatArray>, colors: List<Int>, seed: Long): LocalPalette {
+        val pick = (((seed ushr 7) % 1000).toInt() + 1000) % 1000
+        // Weighted stroke colours when the person supplied them; otherwise refined mineral ink-and-wash pigments.
+        val weighted = HashMap<Int, Float>()
+        for (i in strokes.indices) {
+            val c = colors.getOrElse(i) { -1 }
+            if (c < 0) continue
+            val clean = refineUserColor(c)
+            weighted[clean] = (weighted[clean] ?: 0f) + max(lengthOf(strokes[i]), 12f)
+        }
+        if (weighted.isNotEmpty()) {
+            val ranked = weighted.entries.sortedByDescending { it.value }.map { it.key }
+            val tint = ranked.first()
+            val accent = ranked.drop(1).firstOrNull { colorDistance(it, tint) > 0.16f } ?: partnerAccent(tint)
+            val iris = partnerIris(tint)
+            return LocalPalette(tint, accent, iris)
+        }
+        val (tHex, aHex, iHex) = SKINS[pick % SKINS.size]
+        return LocalPalette(tHex, aHex, iHex)
+    }
+
+    /** Keeps pure sumi ink or bright user pigments luminous and readable under painterly light. */
+    private fun refineUserColor(rgb: Int): Int {
+        val r = ((rgb shr 16) and 0xFF) / 255f
+        val g = ((rgb shr 8) and 0xFF) / 255f
+        val b = (rgb and 0xFF) / 255f
+        val lum = r * 0.299f + g * 0.587f + b * 0.114f
+        // Pure near-black sumi ink lifts gently into deep luminous indigo-ink so shading and highlights still read.
+        if (lum < 0.14f) return 0x3b4d63
+        return rgb and 0xFFFFFF
+    }
+
+    private fun partnerAccent(tint: Int): Int {
+        val r = ((tint shr 16) and 0xFF) / 255f
+        val g = ((tint shr 8) and 0xFF) / 255f
+        val b = (tint and 0xFF) / 255f
+        val lum = r * 0.299f + g * 0.587f + b * 0.114f
+        return if (lum > 0.62f) {
+            // Pale pigment pairs with warm ochre-vermilion mineral accent.
+            0xc45838
+        } else {
+            // Mid/deep pigment pairs with luminous warm rice-paper gold accent.
+            0xeedbb4
+        }
+    }
+
+    private fun partnerIris(tint: Int): Int {
+        val r = ((tint shr 16) and 0xFF) / 255f
+        val g = ((tint shr 8) and 0xFF) / 255f
+        val b = (tint and 0xFF) / 255f
+        return if (r > b + 0.18f) 0x2d7e6b else 0xd9962b
+    }
+
+    private fun colorDistance(a: Int, b: Int): Float {
+        val dr = (((a shr 16) and 0xFF) - ((b shr 16) and 0xFF)) / 255f
+        val dg = (((a shr 8) and 0xFF) - ((b shr 8) and 0xFF)) / 255f
+        val db = ((a and 0xFF) - (b and 0xFF)) / 255f
+        return sqrt(dr * dr + dg * dg + db * db)
+    }
+
+    private fun hex(rgb: Int): String = String.format(Locale.ROOT, "#%06x", rgb and 0xFFFFFF)
+
+    private fun write(
+        m: Measure,
+        seed: Long,
+        parts: List<String>,
+        details: List<String>,
+        palette: LocalPalette,
+        openOnly: Boolean,
+        denseScribble: Boolean,
+    ): String {
+        val pick = (((seed ushr 7) % 1000).toInt() + 1000) % 1000
         val small = m.paper < 0.25f
         val fear = 0.15f + 0.65f * m.sharp + if (small) 0.15f else 0f
         val curiosity = 0.45f + 0.3f * m.long + if (small) 0.15f else 0f
@@ -326,14 +469,27 @@ object LocalDesign {
             m.long > 0.4f -> "water"
             else -> "string"
         }
-        val (tint, accent) = SKINS[pick % SKINS.size]
-        val pattern = when {
-            m.sharp > 0.45f -> "leiwen"
-            m.long > 0.4f -> "scales"
-            m.round > 0.5f -> "clouds"
-            m.legs > 0 -> "stripes"
-            else -> "feathers"
+        val tint = hex(palette.tintHex)
+        val accent = hex(palette.accentHex)
+        // Material coat & pattern follow the strokes themselves (never forcing scales onto an unpatterned line, IW-86).
+        val material = when {
+            m.legs > 0 -> "soft"
+            denseScribble -> "paper"
+            m.sharp > 0.45f && openOnly -> "paper"
+            m.sharp > 0.45f -> "stone"
+            m.round > 0.50f -> "shell"
+            m.long > 0.40f -> "paper"
+            else -> "soft"
         }
+        val pattern = when {
+            denseScribble -> "clouds"
+            m.sharp > 0.45f -> "leiwen"
+            m.round > 0.50f -> "clouds"
+            m.legs > 0 -> "stripes"
+            m.long > 0.40f -> "clouds"
+            else -> "clouds"
+        }
+        val dark = if (material == "stone" || material == "paper") 0.03f else 0.04f
         val front = facesFront(m)
         val idle = if (m.round > 0.5f) "swell" else "sway"
         val touch = if (m.sharp > 0.45f) """{"do":"shrink"},{"do":"hop"}""" else """{"do":"swell"},{"do":"spin"}"""
@@ -347,10 +503,10 @@ object LocalDesign {
             else -> "Spirit"
         }
         return """{"name":"$name","story":"Your own lines, awake.","kind":"creature","dist":7,"legs":${m.legs},""" +
-            """"rest":true,"skin":{"pattern":"$pattern","tint":"$tint","accent":"$accent","dark":0},""" +
+            """"rest":true,"skin":{"pattern":"$pattern","tint":"$tint","accent":"$accent","dark":${n(dark)}},""" +
             """"parts":[${parts.joinToString(",")}],"details":[${details.joinToString(",")}],""" +
             """"nature":{"temper":"${if (fear > 0.5f) "shy" else if (play > 0.55f) "friendly" else "calm"}"},""" +
-            """"life":{"mood":"$mood","front":$front,"stature":${n(stature(m.paper))},"material":"soft",""" +
+            """"life":{"mood":"$mood","front":$front,"stature":${n(stature(m.paper))},"material":"$material",""" +
             """"motion":{$motion,"tempo":${n(tempo)}},""" +
             """"voice":{"family":"$family","pitch":${n(0.6f - 1.2f * m.paper)}},""" +
             """"temper":{"fear":${n(fear)},"curiosity":${n(curiosity)},"anger":${n(anger)},"play":${n(play)}},""" +
@@ -359,9 +515,13 @@ object LocalDesign {
             """"world":${WORLDS[(pick / SKINS.size) % WORLDS.size]}}"""
     }
 
-    /** Tint and accent: the mineral pigments, each with a light or warm partner that stays clear over it. */
+    /** Mineral pigments (tint, warm companion accent, contrasting jewel iris) when strokes carry no colour. */
     private val SKINS = listOf(
-        "#d9482f" to "#f4c04e", "#2e9c7c" to "#f1ead2", "#2f74bd" to "#cfe8e4", "#eaa92e" to "#d0432c", "#d9607a" to "#f7dcc0",
+        Triple(0x2f748f, 0xeedcb8, 0xd9962b),
+        Triple(0x2e8c72, 0xf1e7cc, 0xd8882e),
+        Triple(0xc8553a, 0xf4cf7a, 0x2c7a68),
+        Triple(0x526b96, 0xecdab4, 0xd99a2b),
+        Triple(0xb8863c, 0xf4ebd2, 0x2f687a),
     )
 
     private val WORLDS = listOf(

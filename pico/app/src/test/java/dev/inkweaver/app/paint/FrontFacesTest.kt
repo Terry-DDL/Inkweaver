@@ -124,6 +124,30 @@ class FrontFacesTest {
         life = LifePlan(material = mat, stature = 1.0f),
     )
 
+    private fun closeFocusOf(d: FormDesign, batches: List<PaintedBatch>, frontAngle: Float): FloatArray {
+        renderer.headCenterOf(d)?.let { return it }
+        val fx = cos(frontAngle); val fz = sin(frontAngle)
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+        var maxFwd = -Float.MAX_VALUE
+        for (b in batches) {
+            val p = b.positions
+            for (i in p.indices step 3) {
+                val x = p[i]; val y = p[i + 1]; val z = p[i + 2]
+                if (x < minX) minX = x; if (x > maxX) maxX = x
+                if (y < minY) minY = y; if (y > maxY) maxY = y
+                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
+                val fwd = x * fx + z * fz
+                if (fwd > maxFwd) maxFwd = fwd
+            }
+        }
+        val cx = (minX + maxX) * 0.5f; val cy = (minY + maxY) * 0.5f; val cz = (minZ + maxZ) * 0.5f
+        val centerFwd = cx * fx + cz * fz
+        val shift = (maxFwd - centerFwd).coerceAtLeast(0f) * 0.72f
+        return floatArrayOf(cx + fx * shift, cy, cz + fz * shift)
+    }
+
     private fun snapFourViews(
         d: FormDesign,
         tile: Int,
@@ -135,11 +159,11 @@ class FrontFacesTest {
         val skinTex = world.skinPicture?.let { renderer.skinTexLinear(it) }
         val fa = frontOverride ?: BodyFront.angle(d)
         val sc = renderer.worldScaleOf(d, batches)
-        val head = renderer.headCenterOf(d)
+        val focus = closeFocusOf(d, batches, fa)
         val fullFront = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 0f, 6f, null, null, tile, tile)
         val full34 = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 30f, 10f, null, null, tile, tile)
-        val closeFront = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 0f, 4f, 0.7f, head, tile, tile)
-        val close34 = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 26f, 6f, 0.7f, head, tile, tile)
+        val closeFront = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 0f, 4f, 0.7f, focus, tile, tile)
+        val close34 = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 26f, 6f, 0.7f, focus, tile, tile)
         return listOf(fullFront, full34, closeFront, close34)
     }
 
@@ -321,5 +345,60 @@ class FrontFacesTest {
             val grad = atlasDetailMetric(d)
             assertTrue("${d.name} ($expectedCoat) has visible tactile coat strokes (grad=$grad)", grad > 0.005)
         }
+    }
+
+    @Test
+    fun standInBeingHasFullSkinCoatEyesAndLightAcrossSixUnseenDrawings() {
+        val unseen = unseenLocalDrawings()
+        assertTrue("at least six unseen drawings", unseen.size >= 6)
+        assertTrue("includes a single line", unseen.any { it.first == "single_line" })
+        assertTrue("includes a scribble", unseen.any { it.first == "scribble" })
+
+        for ((name, strokes) in unseen) {
+            val made = LocalDesign.of(strokes, name.hashCode().toLong() and 0xffffff)
+            assertNotNull("stand-in $name built", made)
+            val d = made!!.design
+            // No spurious scales forced on plain strokes.
+            assertTrue("$name does not force scales coat", SkinPainter.primaryCoatName(d) != "SCALES")
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            val world = PaintedWorld.of(built, d.skin, 7L)
+            val pic = world.skinPicture
+            assertNotNull("$name builds full SkinPicture atlas", pic)
+            // Verify painted light & coat variation in the atlas.
+            var sum = 0.0; var sum2 = 0.0; var n = 0
+            fun lum(c: Int) = (((c shr 16) and 0xFF) * 0.299 + ((c shr 8) and 0xFF) * 0.587 + (c and 0xFF) * 0.114) / 255.0
+            for (y in 4 until pic!!.height - 4 step 4) for (x in 4 until pic.width - 4 step 4) {
+                val l = lum(pic.pixels[y * pic.width + x])
+                sum += l; sum2 += l * l; n++
+            }
+            val mean = sum / n
+            val std = kotlin.math.sqrt((sum2 / n - mean * mean).coerceAtLeast(0.0))
+            assertTrue("$name has luminous painted skin (mean=$mean)", mean > 0.22)
+            assertTrue("$name has painted light and coat variation (std=$std)", std > 0.025)
+            // Close-up render is clear & brightly lit (never blacked out by wire tubes, especially scribble!).
+            val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+            val skinTex = renderer.skinTexLinear(pic)
+            val fa = BodyFront.angle(d)
+            val sc = renderer.worldScaleOf(d, batches)
+            val img = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 0f, 6f, 0.7f, closeFocusOf(d, batches, fa), 96, 96)
+            var rLum = 0.0
+            for (i in img.indices step 3) {
+                rLum += ((img[i].toInt() and 0xFF) * 0.299 + (img[i + 1].toInt() and 0xFF) * 0.587 + (img[i + 2].toInt() and 0xFF) * 0.114) / 255.0
+            }
+            val meanClose = rLum / (96 * 96)
+            assertTrue("$name close-up is not blacked out (meanClose=$meanClose)", meanClose > 0.28)
+        }
+        // Drawings with eyes get living 2-eye rigs (both front-facing and side-view single-eye mirrored).
+        val lantern = LocalDesign.of(unseen.first { it.first == "lantern_bell" }.second, 3L)!!.design
+        assertTrue("lantern_bell builds 2 eye parts", FormEngine.build(lantern, 7L, PaintLimits.FORM).details.first { it.eyes }.eyeParts.size == 2)
+        val sideView = LocalDesign.of(LocalDesignTest().drawings.first { it.first == "beast" }.second, 3L)!!.design
+        assertTrue("side-view single eye mirrors into 2 eye parts", FormEngine.build(sideView, 7L, PaintLimits.FORM).details.first { it.eyes }.eyeParts.size == 2)
+
+        // Person's own stroke colours pass straight through into skin tint (dominant) and accent (secondary).
+        val twin = unseen.first { it.first == "twin_crest" }.second
+        val userColors = IntArray(twin.size) { if (it < 3) 0x3b8c6e else 0xd46a40 }
+        val colored = LocalDesign.of(twin, 5L, colors = userColors)!!.design
+        assertTrue("user stroke colour sets skin tint", colored.skin.tint == 0x3b8c6e)
+        assertTrue("second user stroke colour sets skin accent", colored.skin.accent == 0xd46a40)
     }
 }
