@@ -56,7 +56,10 @@ object Ridges {
         out.build()
     }
 
-    private class Mountain(val at: Float, val height: Float, val half: Float, val seed: Int, val tops: List<Top>)
+    private class Mountain(
+        val at: Float, val height: Float, val half: Float, val seed: Int, val tops: List<Top>,
+        val character: Int, val lean: Float,
+    )
 
     /** One summit inside a mountain: place and width in units of the mountain's half width. */
     private class Top(val at: Float, val height: Float, val left: Float, val right: Float)
@@ -83,7 +86,7 @@ object Ridges {
         val rows = if (detail > 0.7f) ROWS else ROWS_COARSE
 
         /** Whatever the strokes leave of the budget goes into the width of the mountains. */
-        val columns = max(8, ((TRIANGLES * detail / RANGES.size / count - strokes * 5) / (2 * (rows.size - 1))).toInt())
+        val columns = max(8, ((TRIANGLES * detail / RANGES.size / count - strokes * 5 - 10) / (2 * (rows.size - 1))).toInt())
 
         fun run() {
             val mountains = ArrayList<Mountain>()
@@ -95,22 +98,43 @@ object Ridges {
                 val rank = when (((i + phase).toInt()) % 3) { 0 -> dice.range(0.82f, 1f); 1 -> dice.range(0.46f, 0.66f); else -> dice.range(0.26f, 0.44f) }
                 val sun = abs(wrap(at - SUN))
                 val height = full * rank * Painter.mix(0.55f, 1f, Painter.step(0.12f, 0.5f, sun))
-                val half = height * look.spread * dice.range(0.9f, 1.3f) + full * look.spread * 0.18f
-                mountains.add(Mountain(at, height, half, (dice.next() * 10000).toInt(), tops()))
+                val character = (i + (dice.next() * 4).toInt()) % 4
+                val widthBias = when (character) { 0 -> 0.82f; 1 -> 1.12f; 2 -> 1.18f; else -> 0.96f }
+                val half = height * look.spread * widthBias * dice.range(0.9f, 1.25f) + full * look.spread * 0.18f
+                val lean = if (character == 3) dice.sign() * dice.range(0.14f, 0.24f) else dice.range(-0.04f, 0.04f)
+                mountains.add(Mountain(at, height, half, (dice.next() * 10000).toInt(), tops(character), character, lean))
             }
             // Tall ones stand behind low ones.
             mountains.sortByDescending { it.height }
             mountains.forEachIndexed { i, m -> cancel.check(); paint(m, range.radius * (1.04f - 0.08f * i / count)) }
         }
 
-        fun tops(): List<Top> {
+        fun tops(character: Int): List<Top> {
             val side = dice.sign()
             return when (style) {
-                Ridge.PEAKS -> listOf(
-                    Top(dice.range(-0.2f, 0.2f), 1f, dice.range(0.62f, 0.8f), dice.range(0.62f, 0.8f)),
-                    Top(side * dice.range(0.3f, 0.42f), dice.range(0.5f, 0.72f), 0.5f, 0.5f),
-                    Top(-side * dice.range(0.45f, 0.6f), dice.range(0.26f, 0.42f), 0.36f, 0.36f),
-                )
+                Ridge.PEAKS -> when (character) {
+                    // 0: needle spire with flanking shoulder; 1: stepped table; 2: twin-peak saddle; 3: leaning cliff.
+                    0 -> listOf(
+                        Top(dice.range(-0.14f, 0.14f), 1f, dice.range(0.42f, 0.56f), dice.range(0.42f, 0.56f)),
+                        Top(side * dice.range(0.32f, 0.44f), dice.range(0.48f, 0.66f), 0.36f, 0.42f),
+                        Top(-side * dice.range(0.44f, 0.58f), dice.range(0.26f, 0.40f), 0.34f, 0.32f),
+                    )
+                    1 -> listOf(
+                        Top(dice.range(-0.12f, 0.12f), 0.96f, dice.range(0.58f, 0.72f), dice.range(0.58f, 0.72f)),
+                        Top(side * dice.range(0.44f, 0.56f), dice.range(0.50f, 0.68f), 0.34f, 0.38f),
+                        Top(-side * dice.range(0.46f, 0.60f), dice.range(0.32f, 0.46f), 0.34f, 0.36f),
+                    )
+                    2 -> listOf(
+                        Top(-side * dice.range(0.24f, 0.36f), 1f, dice.range(0.48f, 0.60f), dice.range(0.54f, 0.66f)),
+                        Top(side * dice.range(0.26f, 0.38f), dice.range(0.72f, 0.88f), dice.range(0.50f, 0.62f), dice.range(0.46f, 0.58f)),
+                        Top(side * dice.range(0.54f, 0.68f), dice.range(0.30f, 0.44f), 0.32f, 0.32f),
+                    )
+                    else -> listOf(
+                        Top(side * dice.range(0.08f, 0.22f), 1f, if (side > 0) 0.76f else 0.40f, if (side > 0) 0.40f else 0.76f),
+                        Top(-side * dice.range(0.34f, 0.48f), dice.range(0.48f, 0.66f), 0.42f, 0.42f),
+                        Top(side * dice.range(0.48f, 0.62f), dice.range(0.26f, 0.40f), 0.30f, 0.34f),
+                    )
+                }
                 Ridge.HILLS -> listOf(
                     Top(side * dice.range(0f, 0.25f), 1f, 0.75f, 0.75f),
                     Top(-side * dice.range(0.35f, 0.5f), dice.range(0.5f, 0.75f), 0.5f, 0.5f),
@@ -130,11 +154,15 @@ object Ridges {
         /** Height of the skyline of [m] at [u] in -1..1, as a fraction of its height. */
         fun skyline(m: Mountain, u: Float): Float {
             var h = 0f
-            for (t in m.tops) {
+            for ((idx, t) in m.tops.withIndex()) {
                 val d = u - t.at
                 val x = min(1f, abs(d) / (if (d < 0) t.left else t.right))
                 val v = when (style) {
-                    Ridge.PEAKS -> (1 - x).pow(1.45f) * 0.8f + (1 - x * x) * (1 - x) * 0.2f
+                    Ridge.PEAKS -> when {
+                        m.character == 1 && idx == 0 -> (1f - x.pow(3.4f)).pow(0.75f) // table cliff plateau
+                        m.character == 0 -> (1 - x).pow(1.7f) * 0.75f + (1 - x * x) * (1 - x) * 0.25f // needle spire
+                        else -> (1 - x).pow(1.45f) * 0.8f + (1 - x * x) * (1 - x) * 0.2f
+                    }
                     Ridge.HILLS -> (0.5f + 0.5f * cos(x * PI.toFloat())).pow(0.9f)
                     Ridge.DUNES -> (1 - x) * (1 - x) * (1 + 1.1f * x)
                     Ridge.KARST -> (1 - x.pow(1.9f)).pow(1.15f)
@@ -165,7 +193,8 @@ object Ridges {
                         1 -> max(h - line * press * (1 + abs(slope) * 0.6f), h * 0.6f)
                         else -> h * (1 - rows[r])
                     }
-                    vertex(m, radius, u, y, h, if (r == 0) 0.85f else 0f)
+                    val uShift = u + m.lean * (y / max(m.height, 1f)).pow(1.3f)
+                    vertex(m, radius, uShift, y, h, if (r == 0) 0.85f else 0f)
                 }
                 if (i > 0) for (r in 0 until rows.size - 1) {
                     out.triangle(previous[r], previous[r + 1], now[r + 1])
@@ -174,6 +203,28 @@ object Ridges {
                 previous = now
             }
             repeat(strokes) { stroke(m, radius * 0.998f) }
+            if (!sea && style != Ridge.DUNES && range.radius < 80f) {
+                // Crisp moss dots along the nearest horizon range shoulders.
+                repeat((5 * detail).toInt()) { mossDot(m, radius * 0.997f) }
+            }
+        }
+
+        private fun mossDot(m: Mountain, radius: Float) {
+            val u = dice.range(-0.62f, 0.62f)
+            val h = skyline(m, u) * m.height
+            if (h < m.height * 0.25f) return
+            val y = h * dice.range(0.72f, 0.98f)
+            val uShift = u + m.lean * (y / max(m.height, 1f)).pow(1.3f)
+            val rw = radius * dice.range(0.0045f, 0.0085f) / m.half
+            val rh = radius * dice.range(0.0030f, 0.0055f)
+            val c = floatArrayOf(0.08f, 0.22f, 0.20f)
+            val alpha = mist(m, uShift, y) * 0.88f
+            if (alpha < 0.1f) return
+            val v0 = add(m, radius, uShift - rw, y, c, 0.92f * strength, alpha)
+            val v1 = add(m, radius, uShift, y + rh, c, 0.90f * strength, alpha)
+            val v2 = add(m, radius, uShift + rw, y, c, 0.92f * strength, alpha)
+            val v3 = add(m, radius, uShift, y - rh, c, 0.90f * strength, alpha)
+            out.triangle(v0, v1, v2); out.triangle(v0, v2, v3)
         }
 
         /** A third of the columns are even, for the wash. The others go where the skyline bends most. */

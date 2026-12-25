@@ -24,7 +24,13 @@ internal class Solid(
     val eyeParts: List<dev.inkweaver.app.form.EyePart> = emptyList(),
 )
 
-internal class Placed(val item: WorldItem, val variant: Int, val offset: Float) {
+internal class Placed(
+    val item: WorldItem,
+    val variant: Int,
+    val offset: Float,
+    val seed: Long = variant.toLong() * 9973L + item.kind.ordinal * 131L + 7L,
+    val seedBucket: Int = variant,
+) {
     val distance = hypot(item.x, item.z)
     /** The closest the viewer can come while walking the ring. */
     val nearest = abs(distance - RING)
@@ -48,13 +54,14 @@ internal class Placed(val item: WorldItem, val variant: Int, val offset: Float) 
 internal class DetailBudget(
     solids: List<Solid>,
     items: List<WorldItem>,
-    seed: Long,
+    private val seed: Long,
     limit: Int,
     private val snowy: Boolean,
     cancel: CancelCheck,
     contourTriangles: IntArray = IntArray(solids.size) { i -> if (solids[i].line > 0) solids[i].mesh.triangleCount else 0 },
+    private val habitat: WorldHabitat = WorldHabitat.LAND,
 ) {
-    private val meshes = HashMap<Int, ItemMesh>()
+    private val meshes = HashMap<Long, ItemMesh>()
     var ridgeDetail = 1f
         private set
     private val bare = HashSet<Solid>()
@@ -62,7 +69,14 @@ internal class DetailBudget(
 
     init {
         val dice = Dice(seed * 7 + 3)
-        this.items = items.map { Placed(it, (dice.next() * WorldKit.variants(it.kind)).toInt(), dice.range(0f, 40f)) }
+        this.items = items.mapIndexed { idx, it ->
+            val v = (dice.next() * WorldKit.variants(it.kind)).toInt()
+            val off = dice.range(0f, 40f)
+            val unique = it.kind == WorldKind.MOUNTAIN || it.kind == WorldKind.REEF_ARCH || it.kind == WorldKind.SCHOLAR_ROCK
+            val bucket = if (unique) idx else v
+            val itemSeed = seed * 1009L + bucket * 97L + it.kind.ordinal * 31L + v
+            Placed(it, v, off, itemSeed, bucket)
+        }
             // Farthest first, which is also the order in which transparent leaves must be drawn.
             .sortedByDescending { it.distance }
         var used = solids.indices.sumOf { i -> solids[i].mesh.triangleCount + contourTriangles[i] } + this.items.sumOf(::cost)
@@ -93,7 +107,9 @@ internal class DetailBudget(
 
     private fun cost(p: Placed) = mesh(p).triangles * WorldKit.copies(p.item).size
 
-    fun mesh(p: Placed): ItemMesh = meshes.getOrPut(p.item.kind.ordinal * 100 + p.variant * 10 + p.level) {
-        WorldKit.build(p.item.kind, p.variant, p.level).let { if (snowy && p.level < WorldKit.COARSEST) Snow.cover(p.item.kind, it) else it }
+    fun mesh(p: Placed): ItemMesh = meshes.getOrPut(
+        p.item.kind.ordinal * 1_000_000L + p.seedBucket * 100L + p.variant * 10L + p.level,
+    ) {
+        WorldKit.build(p.item.kind, p.variant, p.level, p.seed, habitat).let { if (snowy && p.level < WorldKit.COARSEST) Snow.cover(p.item.kind, it) else it }
     }
 }

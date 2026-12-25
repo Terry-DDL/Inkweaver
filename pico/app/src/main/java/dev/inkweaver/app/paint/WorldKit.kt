@@ -3,13 +3,17 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 
+/** Where an item stands, so mountains and rocks take the character of their world. */
+internal enum class WorldHabitat { LAND, DESERT, SEA }
+
 /** The mesh of every world item, at scale 1. */
 internal object WorldKit {
     const val COARSEST = 3
 
     fun variants(kind: WorldKind) = when (kind) {
+        WorldKind.MOUNTAIN -> 4
         WorldKind.PINE, WorldKind.PLUM, WorldKind.WILLOW, WorldKind.BAMBOO, WorldKind.ROCK, WorldKind.REED,
-        WorldKind.LOTUS, WorldKind.MOUNTAIN, WorldKind.CLOUD,
+        WorldKind.LOTUS, WorldKind.CLOUD,
         WorldKind.KELP, WorldKind.SEA_GRASS, WorldKind.CORAL, WorldKind.SEA_FAN, WorldKind.PLATE_CORAL,
         WorldKind.TUBE_SPONGE, WorldKind.SEAWEED, WorldKind.COLUMN, WorldKind.JAR, WorldKind.SCHOLAR_ROCK,
         WorldKind.PEONY, WorldKind.AZALEA, WorldKind.FERN, WorldKind.YOUNG_BAMBOO, WorldKind.BERRY_SHRUB -> 3
@@ -29,7 +33,13 @@ internal object WorldKit {
     fun sways(kind: WorldKind) = kind == WorldKind.KELP || kind == WorldKind.SEA_GRASS || kind == WorldKind.SEAWEED
 
     /** @param level 0 is the finest and [COARSEST] the cheapest. The outline stays the same shape. */
-    fun build(kind: WorldKind, variant: Int, level: Int): ItemMesh {
+    fun build(
+        kind: WorldKind,
+        variant: Int,
+        level: Int,
+        seed: Long = variant.toLong() * 9973L + kind.ordinal * 131L + 7L,
+        habitat: WorldHabitat = WorldHabitat.LAND,
+    ): ItemMesh {
         require(variant in 0 until variants(kind) && level in 0..COARSEST)
         val b = ItemBuilder(level)
         when (kind) {
@@ -41,7 +51,7 @@ internal object WorldKit {
             WorldKind.REED -> Trees.reed(b, variant)
             WorldKind.LOTUS -> Trees.lotus(b, variant)
             WorldKind.ROCK -> Terrain.rock(b, variant)
-            WorldKind.MOUNTAIN -> Terrain.mountain(b, variant)
+            WorldKind.MOUNTAIN -> Terrain.mountain(b, variant, seed)
             WorldKind.CLOUD -> Terrain.cloud(b, variant)
             WorldKind.PAVILION -> Buildings.pavilion(b)
             WorldKind.HOUSE -> Buildings.house(b)

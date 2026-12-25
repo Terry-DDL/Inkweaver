@@ -280,7 +280,12 @@ class PaintedWorld private constructor(
                 if (s.line > 0) Contours.of(s.mesh.positions, s.mesh.normals, s.mesh.indices, HOME, s.line, field = skinField, isDetail = s.detail) else null
             }
             val contourCounts = IntArray(solids.size) { i -> (solidContours[i]?.indices?.size ?: 0) / 3 }
-            val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel, contourCounts)
+            val habitat = when {
+                sea -> WorldHabitat.SEA
+                dry && world.ground == Ground.SAND -> WorldHabitat.DESERT
+                else -> WorldHabitat.LAND
+            }
+            val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel, contourCounts, habitat)
             val out = Batches()
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
@@ -373,10 +378,19 @@ class PaintedWorld private constructor(
         }
 
         /** One item on its own, standing at x = [x]. */
-        internal fun item(kind: WorldKind, variant: Int, level: Int, scale: Float = 1f, x: Float = 0f, palette: MoodPalette = MoodPalette.DAWN): List<PaintedBatch> {
+        internal fun item(
+            kind: WorldKind, variant: Int, level: Int, scale: Float = 1f, x: Float = 0f,
+            palette: MoodPalette = MoodPalette.DAWN,
+            seed: Long = variant.toLong() * 9973L + kind.ordinal * 131L + 7L,
+            habitat: WorldHabitat = when {
+                palette.water != null -> WorldHabitat.SEA
+                palette.name.startsWith("DESERT_") -> WorldHabitat.DESERT
+                else -> WorldHabitat.LAND
+            },
+        ): List<PaintedBatch> {
             val out = Batches()
-            val placed = Placed(WorldItem(kind, x, 0f, 0f, 0f, scale), variant, 0f)
-            Placer(placed, Painter(palette), palette, out).add(WorldKit.build(kind, variant, level))
+            val placed = Placed(WorldItem(kind, x, 0f, 0f, 0f, scale), variant, 0f, seed)
+            Placer(placed, Painter(palette), palette, out).add(WorldKit.build(kind, variant, level, seed, habitat))
             return out.build()
         }
     }
