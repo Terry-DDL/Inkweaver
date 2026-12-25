@@ -52,25 +52,123 @@ object Sculptor {
         cancel: CancelCheck = CancelCheck.NEVER,
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
-        var step = startStep(parts, limits)
+        val sharp = parts.any { it is Box && it.hasTaper }
+        val joined = if (parts.any { it is Box && it.hasTaper }) closeSmallGaps(parts) else parts
+        var step = startStep(joined, limits)
 
         // A small grid predicts the step that meets the triangle budget, so the full grid is rarely redone.
-        val coarse = step * cbrt(Grid(shapes(parts, step), step).cells / COARSE_CELLS).toFloat()
+        val coarse = step * cbrt(Grid(shapes(joined, step), step).cells / COARSE_CELLS).toFloat()
         if (coarse > step * 1.2f) {
-            val rough = fill(parts, coarse, cancel)
+            val rough = fill(joined, coarse, cancel)
             step = max(step, coarse * sqrt(triangles(rough) / (limits.sculptureTriangles * 0.92f)))
         }
         var tries = 0
         while (true) {
-            val field = fill(parts, step, cancel)
+            val field = fill(joined, step, cancel)
             closeDiagonals(field, cancel)
             val count = triangles(field)
             if (count <= limits.sculptureTriangles) {
-                return surface(field, color, cancel)?.let { Sculpture(it, field) }
+                return surface(field, color, cancel, sharp)?.let { Sculpture(it, field) }
             }
             tries++
             step *= max(sqrt(count.toFloat() / limits.sculptureTriangles), 1f) * if (tries < 4) 1.02f else 1.25f
         }
+    }
+
+    /**
+     * Closes small gaps (`0.005..0.25 m`) between overlapping solid neighbours by moving the upper or smaller part until
+     * it meets its neighbour cleanly (IW-48). Grounded parts stay on the ground. Runs only for designs with tapered boxes
+     * so older answers remain unchanged.
+     */
+    internal fun closeSmallGaps(parts: List<Part>): List<Part> {
+        val out = ArrayList<Part>(parts)
+        class Bounds(val minX: Float, val minY: Float, val minZ: Float, val maxX: Float, val maxY: Float, val maxZ: Float) {
+            val volume: Float get() = max(0f, maxX - minX) * max(0f, maxY - minY) * max(0f, maxZ - minZ)
+        }
+        fun boundsOf(p: Part): Bounds? = when (p) {
+            is Limb -> {
+                val n = p.nodes
+                if (n.isEmpty()) null else {
+                    var ax = Float.MAX_VALUE; var ay = Float.MAX_VALUE; var az = Float.MAX_VALUE
+                    var bx = -Float.MAX_VALUE; var by = -Float.MAX_VALUE; var bz = -Float.MAX_VALUE
+                    var i = 0
+                    while (i < n.size) {
+                        val r = n[i + 3]
+                        ax = min(ax, n[i] - r); bx = max(bx, n[i] + r)
+                        ay = min(ay, n[i + 1] - r); by = max(by, n[i + 1] + r)
+                        az = min(az, n[i + 2] - r); bz = max(bz, n[i + 2] + r)
+                        i += 4
+                    }
+                    Bounds(ax, ay, az, bx, by, bz)
+                }
+            }
+            is Ball -> if (p.cut) null else Bounds(
+                p.center.x - p.radii.x, p.center.y - p.radii.y, p.center.z - p.radii.z,
+                p.center.x + p.radii.x, p.center.y + p.radii.y, p.center.z + p.radii.z,
+            )
+            is Box -> {
+                val rb = RoundBox(p, 0f)
+                Bounds(rb.lo[0], rb.lo[1], rb.lo[2], rb.hi[0], rb.hi[1], rb.hi[2])
+            }
+        }
+        fun shift(p: Part, dx: Float, dy: Float, dz: Float): Part = when (p) {
+            is Limb -> Limb(FloatArray(p.nodes.size) { k ->
+                when (k % 4) { 0 -> p.nodes[k] + dx; 1 -> p.nodes[k] + dy; 2 -> p.nodes[k] + dz; else -> p.nodes[k] }
+            }, p.blend, p.mirror, p.move).also { it.tag = p.tag }
+            is Ball -> Ball(P3(p.center.x + dx, p.center.y + dy, p.center.z + dz), p.radii, p.cut, p.blend, p.mirror).also { it.tag = p.tag }
+            is Box -> Box(
+                P3(p.center.x + dx, p.center.y + dy, p.center.z + dz), p.half, p.round, p.yaw, p.blend, p.mirror,
+                p.taperX, p.taperZ, p.shiftX, p.shiftZ,
+            ).also { it.tag = p.tag }
+        }
+        repeat(2) {
+            val boxes = Array(out.size) { boundsOf(out[it]) }
+            for (i in out.indices) {
+                val a = boxes[i] ?: continue
+                if (a.minY <= 0.15f) continue // Keep ground-resting parts anchored.
+                var bestGap = MAX_JOIN_GAP + 1e-4f
+                var moveX = 0f; var moveY = 0f; var moveZ = 0f
+                for (j in out.indices) {
+                    if (i == j) continue
+                    val b = boxes[j] ?: continue
+                    if (out[i].mirror != out[j].mirror) continue
+                    val ox = min(a.maxX, b.maxX) - max(a.minX, b.minX)
+                    val oy = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+                    val oz = min(a.maxZ, b.maxZ) - max(a.minZ, b.minZ)
+                    // Vertical seating: upper part drops onto lower overlapping support.
+                    if (ox > 0.04f && oz > 0.04f) {
+                        val gap = a.minY - b.maxY
+                        if (gap in MIN_JOIN_GAP..MAX_JOIN_GAP && gap < bestGap) {
+                            bestGap = gap; moveX = 0f; moveY = -(gap + JOIN_OVERLAP); moveZ = 0f
+                        }
+                    }
+                    // Horizontal seating: smaller ungrounded neighbour pulls into larger neighbour.
+                    if (a.volume < b.volume && oy > 0.04f && oz > 0.04f) {
+                        val gapR = b.minX - a.maxX
+                        val gapL = a.minX - b.maxX
+                        if (gapR in MIN_JOIN_GAP..MAX_JOIN_GAP && gapR < bestGap) {
+                            bestGap = gapR; moveX = gapR + JOIN_OVERLAP; moveY = 0f; moveZ = 0f
+                        } else if (gapL in MIN_JOIN_GAP..MAX_JOIN_GAP && gapL < bestGap) {
+                            bestGap = gapL; moveX = -(gapL + JOIN_OVERLAP); moveY = 0f; moveZ = 0f
+                        }
+                    }
+                    if (a.volume < b.volume && ox > 0.04f && oy > 0.04f) {
+                        val gapF = b.minZ - a.maxZ
+                        val gapB = a.minZ - b.maxZ
+                        if (gapF in MIN_JOIN_GAP..MAX_JOIN_GAP && gapF < bestGap) {
+                            bestGap = gapF; moveX = 0f; moveY = 0f; moveZ = gapF + JOIN_OVERLAP
+                        } else if (gapB in MIN_JOIN_GAP..MAX_JOIN_GAP && gapB < bestGap) {
+                            bestGap = gapB; moveX = 0f; moveY = 0f; moveZ = -(gapB + JOIN_OVERLAP)
+                        }
+                    }
+                }
+                if (bestGap <= MAX_JOIN_GAP) {
+                    out[i] = shift(out[i], moveX, moveY, moveZ)
+                    boxes[i] = boundsOf(out[i])
+                }
+            }
+        }
+        return out
     }
 
     // --- primitives ---
@@ -131,20 +229,74 @@ object Sculptor {
         private val r = min(b.round, min(hx, min(hy, hz)))
         private val co = cos(b.yaw * PI / 180).toFloat()
         private val si = sin(b.yaw * PI / 180).toFloat()
+        private val tapered = b.hasTaper
+        private val tx = b.taperX
+        private val tz = b.taperZ
+        private val sx = b.shiftX
+        private val sz = b.shiftZ
+        // Inverse normal lengths for exact Euclidean side planes of the tapered/shifted prism.
+        private val slopeX = (tx * hx) / (2f * hy)
+        private val slopeCX = sx / (2f * hy)
+        private val slopeZ = (tz * hz) / (2f * hy)
+        private val slopeCZ = sz / (2f * hy)
+        private val invR = 1f / sqrt(1f + (slopeX - slopeCX) * (slopeX - slopeCX))
+        private val invL = 1f / sqrt(1f + (slopeX + slopeCX) * (slopeX + slopeCX))
+        private val invF = 1f / sqrt(1f + (slopeZ - slopeCZ) * (slopeZ - slopeCZ))
+        private val invB = 1f / sqrt(1f + (slopeZ + slopeCZ) * (slopeZ + slopeCZ))
 
         init {
-            val ex = abs(co) * hx + abs(si) * hz
-            val ez = abs(si) * hx + abs(co) * hz
-            span(0, c.x - ex, c.x + ex); span(1, c.y - hy, c.y + hy); span(2, c.z - ez, c.z + ez)
+            if (!tapered) {
+                val ex = abs(co) * hx + abs(si) * hz
+                val ez = abs(si) * hx + abs(co) * hz
+                span(0, c.x - ex, c.x + ex); span(1, c.y - hy, c.y + hy); span(2, c.z - ez, c.z + ez)
+            } else {
+                val thx = hx * (1f - tx); val thz = hz * (1f - tz)
+                var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+                var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+                for (top in 0..1) {
+                    val ox = if (top == 1) sx else 0f
+                    val oz = if (top == 1) sz else 0f
+                    val wx = if (top == 1) thx else hx
+                    val wz = if (top == 1) thz else hz
+                    for (ix in -1..1 step 2) for (iz in -1..1 step 2) {
+                        val lx = ox + ix * wx
+                        val lz = oz + iz * wz
+                        val wxp = c.x + lx * co + lz * si
+                        val wzp = c.z - lx * si + lz * co
+                        if (wxp < minX) minX = wxp; if (wxp > maxX) maxX = wxp
+                        if (wzp < minZ) minZ = wzp; if (wzp > maxZ) maxZ = wzp
+                    }
+                }
+                span(0, minX, maxX); span(1, c.y - hy, c.y + hy); span(2, minZ, maxZ)
+            }
         }
 
         override fun distance(x: Float, y: Float, z: Float): Float {
             val px = x - c.x; val pz = z - c.z
-            val qx = abs(px * co - pz * si) - hx + r
-            val qy = abs(y - c.y) - hy + r
-            val qz = abs(px * si + pz * co) - hz + r
-            val ox = max(qx, 0f); val oy = max(qy, 0f); val oz = max(qz, 0f)
-            return sqrt(ox * ox + oy * oy + oz * oz) + min(max(qx, max(qy, qz)), 0f) - r
+            val lx = px * co - pz * si
+            val ly = y - c.y
+            val lz = px * si + pz * co
+            if (!tapered) {
+                val qx = abs(lx) - hx + r
+                val qy = abs(ly) - hy + r
+                val qz = abs(lz) - hz + r
+                val ox = max(qx, 0f); val oy = max(qy, 0f); val oz = max(qz, 0f)
+                return sqrt(ox * ox + oy * oy + oz * oz) + min(max(qx, max(qy, qz)), 0f) - r
+            }
+            val u = (ly + hy) / (2f * hy)
+            val ox = sx * u
+            val oz = sz * u
+            val hxAt = hx * (1f - tx * u)
+            val hzAt = hz * (1f - tz * u)
+            val dRight = (lx - ox - hxAt) * invR
+            val dLeft = (-lx + ox - hxAt) * invL
+            val dFront = (lz - oz - hzAt) * invF
+            val dBack = (-lz + oz - hzAt) * invB
+            val qx = max(dLeft, dRight) + r
+            val qy = abs(ly) - hy + r
+            val qz = max(dFront, dBack) + r
+            val cx = max(qx, 0f); val cy = max(qy, 0f); val cz = max(qz, 0f)
+            return sqrt(cx * cx + cy * cy + cz * cz) + min(max(qx, max(qy, qz)), 0f) - r
         }
     }
 
@@ -320,7 +472,7 @@ object Sculptor {
         return quads * 2
     }
 
-    private fun surface(field: SculptField, color: Int, cancel: CancelCheck): FormMesh? {
+    private fun surface(field: SculptField, color: Int, cancel: CancelCheck, sharp: Boolean): FormMesh? {
         val f = field.values
         val nx = field.nx; val ny = field.ny; val nz = field.nz
         val up = nx * ny
@@ -329,6 +481,7 @@ object Sculptor {
         out.color(color)
         val cell = IntArray(f.size) { -1 }
         val g = FloatArray(8)
+        val cross = FloatArray(12 * 3)
         for (k in 0 until nz - 1) {
             cancel.check()
             for (j in 0 until ny - 1) for (i in 0 until nx - 1) {
@@ -347,15 +500,68 @@ object Sculptor {
                     // Keep off the grid points, where neighbouring vertices would collapse together.
                     val t = (g[a] / (g[a] - g[b])).coerceIn(0.02f, 0.98f)
                     val axis = b - a
-                    x += (a and 1) + if (axis == 1) t else 0f
-                    y += (a shr 1 and 1) + if (axis == 2) t else 0f
-                    z += (a shr 2) + if (axis == 4) t else 0f
+                    val lx = (a and 1) + if (axis == 1) t else 0f
+                    val ly = (a shr 1 and 1) + if (axis == 2) t else 0f
+                    val lz = (a shr 2) + if (axis == 4) t else 0f
+                    if (sharp) {
+                        cross[count * 3] = lx
+                        cross[count * 3 + 1] = ly
+                        cross[count * 3 + 2] = lz
+                    }
+                    x += lx; y += ly; z += lz
                     count++
                 }
+                var vx = x / count
+                var vy = y / count
+                var vz = z / count
+                if (sharp && count >= 3) {
+                    val wx0 = field.originX + i * step
+                    val wy0 = field.originY + j * step
+                    val wz0 = field.z(k)
+                    val eps = step * 0.2f
+                    // Damped 3x3 QEF (Dual Contouring) pulls vertices onto sharp ridges and corners inside the cell.
+                    var a00 = QEF_LAMBDA; var a01 = 0f; var a02 = 0f
+                    var a11 = QEF_LAMBDA; var a12 = 0f; var a22 = QEF_LAMBDA
+                    var b0 = 0f; var b1 = 0f; var b2 = 0f
+                    for (m in 0 until count) {
+                        val px = wx0 + cross[m * 3] * step
+                        val py = wy0 + cross[m * 3 + 1] * step
+                        val pz = wz0 + cross[m * 3 + 2] * step
+                        var nxv = field.sample(px + eps, py, pz) - field.sample(px - eps, py, pz)
+                        var nyv = field.sample(px, py + eps, pz) - field.sample(px, py - eps, pz)
+                        var nzv = field.sample(px, py, pz + eps) - field.sample(px, py, pz - eps)
+                        val nl = sqrt(nxv * nxv + nyv * nyv + nzv * nzv)
+                        if (nl < 1e-6f) continue
+                        nxv /= nl; nyv /= nl; nzv /= nl
+                        val rx = cross[m * 3] - vx
+                        val ry = cross[m * 3 + 1] - vy
+                        val rz = cross[m * 3 + 2] - vz
+                        val d = nxv * rx + nyv * ry + nzv * rz
+                        a00 += nxv * nxv; a01 += nxv * nyv; a02 += nxv * nzv
+                        a11 += nyv * nyv; a12 += nyv * nzv; a22 += nzv * nzv
+                        b0 += nxv * d; b1 += nyv * d; b2 += nzv * d
+                    }
+                    val c00 = a11 * a22 - a12 * a12
+                    val c01 = a02 * a12 - a01 * a22
+                    val c02 = a01 * a12 - a02 * a11
+                    val det = a00 * c00 + a01 * c01 + a02 * c02
+                    if (abs(det) > 1e-7f) {
+                        val c11 = a00 * a22 - a02 * a02
+                        val c12 = a01 * a02 - a00 * a12
+                        val c22 = a00 * a11 - a01 * a01
+                        val inv = 1f / det
+                        val dx = (c00 * b0 + c01 * b1 + c02 * b2) * inv
+                        val dy = (c01 * b0 + c11 * b1 + c12 * b2) * inv
+                        val dz = (c02 * b0 + c12 * b1 + c22 * b2) * inv
+                        vx = (vx + dx).coerceIn(0.02f, 0.98f)
+                        vy = (vy + dy).coerceIn(0.02f, 0.98f)
+                        vz = (vz + dz).coerceIn(0.02f, 0.98f)
+                    }
+                }
                 cell[n] = out.vertex(
-                    field.originX + (i + x / count) * step,
-                    field.originY + (j + y / count) * step,
-                    field.z(k) + z / count * step,
+                    field.originX + (i + vx) * step,
+                    field.originY + (j + vy) * step,
+                    field.z(k) + vz * step,
                 )
             }
         }
@@ -380,6 +586,10 @@ object Sculptor {
     }
 
     private const val COARSE_CELLS = 60_000.0
+    private const val QEF_LAMBDA = 0.02f
+    private const val MIN_JOIN_GAP = 0.005f
+    private const val MAX_JOIN_GAP = 0.25f
+    private const val JOIN_OVERLAP = 0.02f
     private val EDGE_A = intArrayOf(0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3)
     private val EDGE_B = intArrayOf(1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7)
 }
