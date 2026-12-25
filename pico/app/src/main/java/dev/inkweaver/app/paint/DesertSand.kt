@@ -37,13 +37,17 @@ internal class DesertSand(private val light: GroundLight, private val sow: Sowin
             drift(i.x, i.z, wide * 1.2f, 2) { x, z -> put(thorn, x, z, dice.range(0.8f, 1.3f)) }
             drift(i.x, i.z, wide * 1.2f, 2) { x, z -> put(dry, x, z, dice.range(0.7f, 1.2f)) }
         }
-        // IW-64 PM #2: one sweeping desert drift near the lower-left foreground leading toward the subject; right stays calm sand.
+        // Lower-left sweeping desert drift, plus quiet low gravel & wind-bent straw pockets on the right for the first 5 m.
         for ((idx, spot) in listOf(-2.25f to 3.95f, -1.8f to 3.1f, -1.5f to 2.4f).withIndex()) {
             val (fx, fz) = spot
             drift(fx, fz, 0.85f, 9) { x, z -> if (hypot(x, z) < 5.15f) put(gravel, x, z, dice.range(0.75f, 1.45f)) }
             drift(fx, fz, 0.9f, 16) { x, z -> if (hypot(x, z) < 5.15f) put(straw, x, z, dice.range(0.85f, 1.45f)) }
             drift(fx, fz, 0.8f, 6) { x, z -> if (hypot(x, z) < 5.15f) put(if (idx == 0) thorn else dry, x, z, dice.range(0.85f, 1.35f)) }
             drift(fx, fz, 0.75f, 8) { x, z -> if (hypot(x, z) < 5.15f) put(if (idx == 1) gold else vine, x, z, dice.range(0.9f, 1.35f)) }
+        }
+        for ((rx, rz, rw) in listOf(Triple(1.45f, 4.2f, 0.85f), Triple(2.15f, 3.35f, 0.8f), Triple(0.45f, 4.65f, 0.7f))) {
+            drift(rx, rz, rw, 8) { x, z -> if (hypot(x, z) in 1.7f..5.35f) put(gravel, x, z, dice.range(0.65f, 1.25f)) }
+            drift(rx, rz, rw * 0.95f, 7) { x, z -> if (hypot(x, z) in 1.7f..5.35f) put(straw, x, z, dice.range(0.65f, 1.05f)) }
         }
         // A few groups on their own inside the ring and on it.
         for (n in 0 until ISLANDS) {

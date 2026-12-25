@@ -81,6 +81,7 @@ internal class MountedWorld(
     private var fireflies: PetalEmitter? = null
     private var snowFall: PetalEmitter? = null
     private val rainFalls = ArrayList<PetalEmitter>(2)
+    private var weatherCurtain: WeatherCurtain? = null
     private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
     private val isStorm = prepared.palette == MoodPalette.STORM || prepared.palette == MoodPalette.DESERT_STORM
     private val isSnow = prepared.palette == MoodPalette.SNOW || prepared.palette == MoodPalette.DESERT_SNOW || prepared.ground == Ground.SNOW
@@ -93,7 +94,7 @@ internal class MountedWorld(
     private var lastRunGustSec = -1f
     private var lastWaveGustBloom = -1f
     private val mistBatches = ArrayList<Pair<Int, MountedBatch>>()
-    private data class FieldMeta(val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean)
+    private data class FieldMeta(val meanX: Float, val meanZ: Float, val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean)
     private val fieldMetas = HashMap<MountedInstancedBatch, FieldMeta>()
     private var heartGlowEnt: Entity? = null
     private var heartGlowMat: UnlitMaterial? = null
@@ -272,9 +273,11 @@ internal class MountedWorld(
         }
         mounts += PaintLayer.SCULPTURE to nearGround
         for ((idx, fld) in prepared.fields.withIndex()) {
+            val meanX = if (fld.poses.isEmpty()) 0f else fld.poses.sumOf { it.x.toDouble() }.toFloat() / fld.poses.size
+            val meanZ = if (fld.poses.isEmpty()) 0f else fld.poses.sumOf { it.z.toDouble() }.toFloat() / fld.poses.size
             val meanR = if (fld.poses.isEmpty()) 6f else fld.poses.sumOf { kotlin.math.hypot(it.x.toDouble(), it.z.toDouble()) }.toFloat() / fld.poses.size
             val seedFrac = (((idx * 37 + fld.name.hashCode()) and 0x7FFFFFFF) % 100) / 100f
-            val meta = FieldMeta(meanR, seedFrac, Metamorphosis.isFlowerField(fld.name))
+            val meta = FieldMeta(meanX, meanZ, meanR, seedFrac, Metamorphosis.isFlowerField(fld.name))
             mounts += fld.layer to {
                 MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", parentOf(fld.layer), texture, sampler) { mounted ->
                     fieldMetas[mounted] = meta
@@ -366,17 +369,20 @@ internal class MountedWorld(
         if (isNight) {
             val ffQ = ArrayDeque<UploadTask>()
             PetalEmitter.enqueueFireflies(ffQ, group) { fireflies = it }
-            queue += optionalOrnament("fireflies", ffQ) { fireflies = null }
+            WeatherCurtain.enqueueFireflies(ffQ, group, drawOrderGroup) { weatherCurtain = it }
+            queue += optionalOrnament("fireflies", ffQ) { fireflies = null; weatherCurtain = null }
         }
         if (isSnow) {
             val snQ = ArrayDeque<UploadTask>()
             PetalEmitter.enqueueSnow(snQ, group) { snowFall = it }
-            queue += optionalOrnament("snow", snQ) { snowFall = null }
+            WeatherCurtain.enqueueSnow(snQ, group, drawOrderGroup) { weatherCurtain = it }
+            queue += optionalOrnament("snow", snQ) { snowFall = null; weatherCurtain = null }
         }
         if (isStorm) {
             val rnQ = ArrayDeque<UploadTask>()
             PetalEmitter.enqueueRain(rnQ, group) { rainFalls += it }
-            queue += optionalOrnament("rain", rnQ) { rainFalls.clear() }
+            WeatherCurtain.enqueueRain(rnQ, group, drawOrderGroup) { weatherCurtain = it }
+            queue += optionalOrnament("rain", rnQ) { rainFalls.clear(); weatherCurtain = null }
         }
         val fxQ = ArrayDeque<UploadTask>()
         lifeFx.enqueue(fxQ, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
@@ -670,6 +676,7 @@ internal class MountedWorld(
         fireflies?.setEmitting(fall)
         snowFall?.setEmitting(fall)
         for (r in rainFalls) r.setEmitting(fall)
+        weatherCurtain?.setVisible(fall, if (fall) 1f else 0f)
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
@@ -780,6 +787,7 @@ internal class MountedWorld(
         if (dt > 0f) avgFrameMs += (dt * 1000f - avgFrameMs) * 0.12f
         lastAnimateSec = timeSec
         seaLight?.animate(timeSec)
+        weatherCurtain?.animate(timeSec)
         val nearLean = run {
             var lean = 0f
             head?.let { h ->
@@ -799,6 +807,16 @@ internal class MountedWorld(
             for ((layer, c) in currents) {
                 val layerScale = if (layer == PaintLayer.NEAR) 1f else 0.65f
                 c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm, gustShare = gust * layerScale)
+            }
+            // Local grass bend sampled per field position so the viewer sees where the being runs/calls.
+            if (!makingActive && standing) {
+                for ((b, meta) in fieldMetas) {
+                    val localGust = airField.sampleAt(meta.meanX, meta.meanZ)
+                    val sway = if (kotlin.math.abs(localGust) > 0.004f) Vector3(localGust * 0.20f, 0f, 0f) else Vector3.ZERO
+                    val crouch = if (kotlin.math.abs(localGust) > 0.004f) Vector3(1f, (1f - kotlin.math.abs(localGust) * 0.55f).coerceIn(0.84f, 1f), 1f) else Vector3.ONE
+                    PaintedBatchRenderer.setTransform(b.colorEntity, pos = sway, scale = crouch)
+                    b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, pos = sway, scale = crouch) }
+                }
             }
         }
         if (!makingActive && mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
@@ -1035,6 +1053,7 @@ internal class MountedWorld(
         fireflies = null
         snowFall = null
         rainFalls.clear()
+        weatherCurtain = null
         fieldMetas.clear()
         airField.clear()
         heartGlowEnt = null

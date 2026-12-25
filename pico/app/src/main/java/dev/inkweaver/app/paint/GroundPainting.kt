@@ -183,30 +183,35 @@ internal class GroundPainting(
         while (row < REACH) {
             var along = -REACH + dice.range(0f, 1f)
             while (along < REACH) {
-                val (x, z) = Wind.place(along, row, shift); val long = dice.range(0.7f, 1.9f)
-                val calm = Noise.value(x * 0.33f + shift, 3.1f, z * 0.33f)
-                if (near(x, z) && calm > 0.55f) {
-                    val a = Wind.angle(x, z, shift); val bend = dice.range(-0.05f, 0.05f); val strong = Painter.step(0.55f, 0.8f, calm)
-                    canvas.stroke(x, z, a, long, dice.range(0.030f, 0.052f), lit(line, x, z), 0.24f * strong, 0.22f * strong, bend)
-                    canvas.stroke(x + sin(a) * 0.036f, z - cos(a) * 0.036f, a, long, 0.044f, lit(pale, x, z), 0f, 0.24f * strong, bend)
+                val (x, z) = Wind.place(along, row, shift); val long = dice.range(0.8f, 2.1f)
+                val calm = Noise.value(x * 0.30f + shift, 3.1f, z * 0.30f)
+                if (near(x, z) && calm > 0.44f) {
+                    val a = Wind.angle(x, z, shift)
+                    // Smooth low-frequency bend field so neighbouring sand ripples curve together instead of flipping.
+                    val bendField = Noise.value(x * 0.18f + shift, 4.7f, z * 0.18f) * 2f - 1f
+                    val bend = (0.045f * bendField + 0.032f * sin(along * 0.42f + row * 0.25f + shift)) * long
+                    val strong = Painter.step(0.44f, 0.78f, calm)
+                    canvas.stroke(x, z, a, long, dice.range(0.030f, 0.052f), lit(line, x, z), 0.24f * strong, 0.24f * strong, bend)
+                    canvas.stroke(x + sin(a) * 0.036f, z - cos(a) * 0.036f, a, long, 0.044f, lit(pale, x, z), 0f, 0.26f * strong, bend)
                 }
-                along += long * dice.range(0.75f, 1.15f)
+                along += long * dice.range(0.68f, 1.02f)
             }
-            row += dice.range(0.1f, 0.17f)
+            row += dice.range(0.095f, 0.155f)
         }
     }
 
-    /** Fine lines with a pale crest beside each. On land and water they circle the subject, in the sea one current combs them. */
+    /** Fine lines with a pale crest beside each. On land and water they circle the subject; in the sea one smooth current bends them together. */
     private fun ripples(count: Int, line: FloatArray, crest: FloatArray) {
         for (n in 0 until count) {
             val r = sqrt(dice.range(0.02f, 1f)) * REACH; val ring = if (sea) r else (r / 0.21f).toInt() * 0.21f
             val a = dice.range(0f, TURN); val x = cos(a) * ring; val z = sin(a) * ring
-            if (Noise.value(x * 0.4f + shift, 3.1f, z * 0.4f) < 0.36f) continue
-            val long = dice.range(0.35f, 1.15f)
-            val aim = if (sea) 1.4f + 0.5f * Noise.value(x * 0.35f, 2f, z * 0.35f + shift) else a + PI.toFloat() / 2 + long / (2 * ring)
-            val bend = if (sea) dice.range(-0.05f, 0.05f) else -long * long / (8 * ring)
-            canvas.stroke(x, z, aim, long, 0.034f, lit(line, x, z), 0.4f, 0.4f, bend)
-            canvas.stroke(x + cos(a) * 0.03f, z + sin(a) * 0.03f, aim, long, 0.03f, lit(crest, x, z), 0f, 0.55f, bend)
+            if (Noise.value(x * 0.36f + shift, 3.1f, z * 0.36f) < (if (sea) 0.32f else 0.26f)) continue
+            val long = if (sea) dice.range(0.45f, 1.35f) else dice.range(0.55f, 1.45f)
+            val aim = if (sea) 1.4f + 0.5f * Noise.value(x * 0.28f, 2f, z * 0.28f + shift) else a + PI.toFloat() / 2 + long / (2 * ring)
+            // Continuous bend noise ensures neighbouring sea strokes curve in the same direction instead of flipping.
+            val bend = if (sea) (Noise.value(x * 0.20f + shift, 5.2f, z * 0.20f) * 2f - 1f) * 0.075f * long else -long * long / (8 * ring)
+            canvas.stroke(x, z, aim, long, 0.036f, lit(line, x, z), 0.40f, 0.44f, bend)
+            canvas.stroke(x + cos(a) * 0.03f, z + sin(a) * 0.03f, aim, long, 0.032f, lit(crest, x, z), 0f, 0.56f, bend)
         }
     }
 
@@ -244,39 +249,50 @@ internal class GroundPainting(
         scatter(260) { x, z -> petal(x, z, rgb(if (dice.next() < 0.5f) 0xf6c4cc else 0xfdf0ea), 1.4f) }
     }
 
-    /** Layered billowing cloud banks with sunlit crests, slate undersides, and open sky gaps between them. */
+    /** Sweeping continuous sea-of-clouds washes with sunlit crests, slate valleys, and airy misty gaps (no isolated spots). */
     private fun billows() {
-        val ivory = rgb(0xffffff)
-        val warm = rgb(0xfbf5ea)
-        val slate = rgb(0x88a0bd)
-        val mist = rgb(0xb6c7dc)
-        val deep = rgb(0x526b88)
-        // Paint deep cool gap wash beneath the cloud islands so gaps read as misty air far below.
+        val ivory = rgb(0xfdfaf4)
+        val warm = rgb(0xf5efe4)
+        val slate = rgb(0x7c95b3)
+        val mist = rgb(0xb8cae0)
+        val deep = rgb(0x4c6582)
+        // Continuous domain-warped fBM cloud banks so sunlit rims flow seamlessly into shadowed valleys.
         canvas.wash { x, z, out ->
-            val bank = Noise.cloud(x * 0.16f + shift, 2.3f, z * 0.16f)
-            val detail = Noise.value(x * 0.42f, 5.1f + shift, z * 0.42f)
-            val density = Painter.step(0.38f, 0.64f, bank * 0.72f + detail * 0.28f)
-            for (i in 0..2) out[i] = Painter.mix(deep[i], mist[i], density)
-            out[3] = (1f - density) * 0.28f
+            val warpX = Noise.cloud(x * 0.09f + shift, 1.7f, z * 0.11f) * 3.8f
+            val warpZ = Noise.cloud(x * 0.09f - 3.2f, 4.1f + shift, z * 0.11f) * 3.4f
+            val macro = Noise.cloud((x + warpX) * 0.11f + shift, 2.3f, (z + warpZ) * 0.14f)
+            val mid = Noise.cloud((x - warpZ * 0.5f) * 0.23f, 5.1f + shift, (z + warpX * 0.4f) * 0.26f)
+            val fine = Noise.value(x * 0.48f + shift, 7.3f, z * 0.52f)
+            val height = (macro * 0.56f + mid * 0.30f + fine * 0.14f).coerceIn(0f, 1f)
+            // Sample slightly toward the sun for gentle sunlit crest shading.
+            val litMacro = Noise.cloud((x + 1.1f + warpX) * 0.11f + shift, 2.3f, (z - 0.9f + warpZ) * 0.14f)
+            val slope = ((macro - litMacro) * 3.4f + 0.5f).coerceIn(0f, 1f)
+            val bank = Painter.step(0.36f, 0.66f, height)
+            val crest = Painter.step(0.55f, 0.80f, height * 0.72f + slope * 0.28f)
+            val valleyR = Painter.mix(deep[0], slate[0], Painter.step(0.18f, 0.48f, height))
+            val valleyG = Painter.mix(deep[1], slate[1], Painter.step(0.18f, 0.48f, height))
+            val valleyB = Painter.mix(deep[2], slate[2], Painter.step(0.18f, 0.48f, height))
+            val bodyR = Painter.mix(mist[0], warm[0], bank)
+            val bodyG = Painter.mix(mist[1], warm[1], bank)
+            val bodyB = Painter.mix(mist[2], warm[2], bank)
+            out[0] = Painter.mix(Painter.mix(valleyR, bodyR, bank), ivory[0], crest * 0.72f)
+            out[1] = Painter.mix(Painter.mix(valleyG, bodyG, bank), ivory[1], crest * 0.72f)
+            out[2] = Painter.mix(Painter.mix(valleyB, bodyB, bank), ivory[2], crest * 0.72f)
+            out[3] = (1f - bank) * 0.28f + (1f - crest) * 0.08f
         }
-        // Group puffs into distinct rounded islands so wide open gaps remain visible between banks.
-        repeat(BILLOWS) { n ->
-            val a = n * 2.4f + shift
-            val r = sqrt((n + 0.5f) / BILLOWS) * REACH
+        // Broad horizontal translucent wisps layered softly across the banks (never discrete oval dots).
+        repeat(42) { n ->
+            val a = n * 2.4f + shift * 0.7f
+            val r = sqrt((n + 0.5f) / 42f) * REACH
             val x = cos(a) * r; val z = sin(a) * r
-            val cluster = Noise.cloud(x * 0.16f + shift, 2.3f, z * 0.16f)
-            if (cluster < 0.43f) return@repeat
-            val grow = Painter.step(0.43f, 0.72f, cluster)
-            val long = dice.range(1.1f, 2.5f) * (0.75f + 0.45f * grow)
-            val wide = long * dice.range(0.58f, 0.88f)
-            val aim = dice.range(0f, TURN)
-            // Cool slate shadowed belly shifted slightly away from the sun.
-            canvas.dab(x - 0.14f, z + 0.14f, aim, long * 1.08f, wide * 1.06f, lit(slate, x, z), 0.16f, 0.42f + 0.20f * grow, 0.62f)
-            // Crisp sunlit billow body with softly rounded edge.
-            val body = if (dice.next() < 0.5f) warm else ivory
-            canvas.dab(x, z, aim, long, wide, lit(body, x, z), 0f, 0.58f + 0.26f * grow, 0.48f)
-            // Bright crown highlight on the sunlit rim of each puff.
-            canvas.dab(x + 0.10f, z - 0.10f, aim, long * 0.66f, wide * 0.58f, lit(ivory, x, z), 0f, 0.52f + 0.26f * grow, 0.55f)
+            val density = Noise.cloud(x * 0.11f + shift, 2.3f, z * 0.14f)
+            if (density < 0.42f) return@repeat
+            val aim = (Noise.value(x * 0.12f, 2.9f + shift, z * 0.12f) - 0.5f) * 0.65f
+            val long = dice.range(5.5f, 10.5f)
+            val wide = dice.range(1.3f, 2.6f)
+            val shade = if (n % 3 == 0) slate else ivory
+            val strength = if (n % 3 == 0) dice.range(0.10f, 0.16f) else dice.range(0.14f, 0.24f)
+            canvas.dab(x, z, aim, long, wide, lit(shade, x, z), if (n % 3 == 0) 0.12f else 0f, strength, 0.96f)
         }
     }
 
@@ -326,12 +342,46 @@ internal class GroundPainting(
             }
         }
         // Fine micro-pebbles close to the feet (stand a 0.5 m look-down check).
-        repeat(420) {
-            val a = dice.range(0f, TURN); val r = 0.7f + sqrt(dice.next()) * 3.6f
+        repeat(560) {
+            val a = dice.range(0f, TURN); val r = 0.7f + sqrt(dice.next()) * 4.4f
             val x = cos(a) * r; val z = sin(a) * r
-            val s = dice.range(0.012f, 0.036f); val c = rgb(smallTints[it % smallTints.size])
-            canvas.dab(x + 0.005f, z + 0.005f, a, s * 1.2f, s * 0.95f, lit(blend(c, rgb(0x2a3040), 0.58f), x, z), 0.7f, 0.65f)
+            val s = dice.range(0.014f, 0.044f); val c = rgb(smallTints[it % smallTints.size])
+            canvas.dab(x + 0.006f, z + 0.006f, a, s * 1.25f, s * 0.95f, lit(blend(c, rgb(0x2a3040), 0.58f), x, z), 0.7f, 0.65f)
             canvas.dab(x, z, a, s, s * 0.78f, lit(c, x, z), 0.28f, 0.95f)
+        }
+        // Small ground rises (shaded flank + sunlit lip), damp shore/path edge washes, fallen petals, and gnarled rootlets inside the first 5 m.
+        val riseDark = if (sand) rgb(0xc29e74) else rgb(0x4b6a48)
+        val riseTop = if (sand) rgb(0xf8e7c5) else rgb(0x93ae71)
+        val rootInk = if (sand) rgb(0x8e6b48) else rgb(0x4d3a2c)
+        repeat(16) { n ->
+            val a = n * 2.4f + shift * 0.9f; val r = 1.6f + sqrt((n + 0.5f) / 16f) * 3.5f
+            val x = cos(a) * r; val z = sin(a) * r
+            val aim = dice.range(0f, TURN); val lw = dice.range(0.55f, 1.25f); val ww = lw * dice.range(0.45f, 0.72f)
+            canvas.dab(x - 0.08f, z + 0.08f, aim, lw, ww, lit(riseDark, x, z), 0.28f, 0.22f, 0.85f)
+            canvas.dab(x + 0.06f, z - 0.06f, aim, lw * 0.76f, ww * 0.72f, lit(riseTop, x, z), 0.04f, 0.22f, 0.82f)
+        }
+        // Delicate roots reaching across the approach and near edges of stones.
+        repeat(22) { n ->
+            val a = n * 2.1f + shift * 0.3f; val r = 1.8f + dice.next() * 3.2f
+            val x = cos(a) * r; val z = sin(a) * r
+            val aim = a + dice.range(0.4f, 1.8f); val len = dice.range(0.18f, 0.42f)
+            canvas.stroke(x, z, aim, len, dice.range(0.014f, 0.028f), lit(rootInk, x, z), 0.58f, 0.62f, dice.range(-0.08f, 0.08f))
+            canvas.stroke(x + cos(aim) * len * 0.5f, z + sin(aim) * len * 0.5f, aim + dice.range(-0.55f, 0.55f), len * 0.55f, 0.013f, lit(rootInk, x, z), 0.52f, 0.48f, dice.range(-0.04f, 0.04f))
+        }
+        // Fallen petals scattered loosely across the first 5 m so look-down views feel lived-in.
+        val nearPetals = if (sand) listOf(rgb(0xf4c8d4), rgb(0xf4d282), rgb(0xfdf0d8)) else listOf(rgb(0xf6b8c4), rgb(0xfcf2ea), rgb(0xb8c6f2))
+        repeat(90) { n ->
+            val a = dice.range(0f, TURN); val r = 1.15f + sqrt(dice.next()) * 3.9f
+            petal(cos(a) * r, sin(a) * r, nearPetals[n % nearPetals.size], if (sand) 1.05f else 1.2f)
+        }
+        // Subtle damp shoreline border where paths skirt lower ground on the viewer's side.
+        if (!sand) {
+            for (k in 0 until 14) {
+                val t = k / 13f
+                val sx = -1.6f + t * 3.8f
+                val sz = 3.6f + sin(t * 3.4f + shift) * 0.55f
+                canvas.dab(sx, sz, t * 0.8f, 0.68f, 0.24f, lit(rgb(0x4f7868), sx, sz), 0.26f, 0.16f, 0.9f)
+            }
         }
         // Gentle wandering trail of small paw prints leading from the approach (0, 5.2) toward the subject clearing (0, 1.2).
         for (k in 0 until 16) {

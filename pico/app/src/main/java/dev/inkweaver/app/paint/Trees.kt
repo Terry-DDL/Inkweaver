@@ -482,7 +482,7 @@ internal object Trees {
 
     fun lotus(b: ItemBuilder, variant: Int) = with(b) {
         val d = Dice(577L + variant * 23)
-        val sides = pick(14, 10, 8, 6)
+        val sides = pick(20, 16, 12, 10)
         solid(line = 0f) {
             for (i in 0 until pick(4, 3, 3, 2)) {
                 val a = i * 2.2f + d.range(-0.3f, 0.3f)

@@ -57,6 +57,55 @@ object WorldSkyGround {
         )
     }
 
+    /**
+     * One depth ring of softly feathered horizontal ink-wash cloud ribbons that reuse the shared `MIST` texture.
+     * Each puff faces inward toward the origin so two concentric rings can rotate smoothly at different speeds
+     * behind the mountains and subject.
+     */
+    fun buildCloudLayer(
+        radius: Float,
+        minY: Float,
+        maxY: Float,
+        count: Int,
+        seed: Long,
+        minWidth: Float,
+        maxWidth: Float,
+        minHeight: Float,
+        maxHeight: Float,
+    ): PreparedMeshData {
+        val d = Dice(seed)
+        val pos = ArrayList<Vector3>(count * 4)
+        val uv = ArrayList<Vector2>(count * 4)
+        val idx = ArrayList<Int>(count * 6)
+        for (i in 0 until count) {
+            val theta = (i.toFloat() / count) * 2f * PI.toFloat() + d.range(-0.14f, 0.14f)
+            val r = radius + d.range(-6f, 6f)
+            val cy = d.range(minY, maxY)
+            val hw = d.range(minWidth, maxWidth) * 0.5f
+            val hh = d.range(minHeight, maxHeight) * 0.5f
+            val cx = cos(theta) * r
+            val cz = sin(theta) * r
+            // Tangent axis perpendicular to radial line so every puff faces the viewer inside the dome.
+            val tx = -sin(theta) * hw
+            val tz = cos(theta) * hw
+            val base = pos.size
+            pos += Vector3(cx - tx, cy - hh, cz - tz)
+            pos += Vector3(cx + tx, cy - hh, cz + tz)
+            pos += Vector3(cx + tx, cy + hh, cz + tz)
+            pos += Vector3(cx - tx, cy + hh, cz - tz)
+            uv += Vector2(0f, 0f)
+            uv += Vector2(1f, 0f)
+            uv += Vector2(1f, 1f)
+            uv += Vector2(0f, 1f)
+            idx += base; idx += base + 2; idx += base + 1
+            idx += base; idx += base + 3; idx += base + 2
+        }
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            bounds = BoundingBox(Vector3(0f, (minY + maxY) * 0.5f, 0f), Vector3(radius + maxWidth, maxY - minY + maxHeight, radius + maxWidth)),
+        )
+    }
+
     /** Flat ground disc centered at origin (`y = -0.02f`). */
     fun buildGroundDisc(segU: Int = 64, segR: Int = 10, y: Float = -0.02f, land: Land = Land.FLAT): PreparedMeshData =
         buildSoftGroundRing(
