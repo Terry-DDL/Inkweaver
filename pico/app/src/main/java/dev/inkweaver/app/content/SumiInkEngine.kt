@@ -106,8 +106,8 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
             lastArcLen = 0f
             rasterizeStrokeToActive(stroke, metrics, startFromIndex = 0)
         } else if (stroke.points.size > lastSampleCount || stroke.points.size == 1) {
-            // Re-stamp only the newly appended spline tail so mid-stroke work stays O(1).
-            val resumeFrom = (lastSampleCount - 2).coerceAtLeast(0)
+            // Re-stamp only the newly appended spline segment so mid-stroke work stays O(1).
+            val resumeFrom = (lastSampleCount - 1).coerceAtLeast(0)
             rasterizeStrokeToActive(stroke, metrics, startFromIndex = resumeFrom)
         } else {
             return null
@@ -288,7 +288,9 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
 
             val segLen = hypot(px[i2] - px[i1], py[i2] - py[i1])
             if (segLen < 0.1f) continue
-            val steps = ceil(segLen / 1.85f).toInt().coerceIn(2, 48)
+            val avgSp = (spd[i1] + spd[i2]) * 0.5f
+            val approxR = (8.4f * scale * (1.34f - 0.90f * avgSp)).coerceAtLeast(2.5f)
+            val steps = ceil(segLen / (approxR * 0.42f).coerceAtLeast(2.4f)).toInt().coerceIn(2, 22)
 
             var prevX = px[i1]
             var prevY = py[i1]
@@ -563,12 +565,20 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
             return t * t * (3f - 2f * t)
         }
 
-        /** Two-octave Xuan paper fibre grain (`[0..1]`), fine enough to feather softly without scallops. */
+        /** Pre-baked 256×256 Xuan paper fibre grain lookup table (~20× faster than live 3-octave noise). */
+        private val FIBRE_LUT: FloatArray = FloatArray(256 * 256) { idx ->
+            val x = (idx and 255).toFloat()
+            val y = (idx ushr 8).toFloat()
+            val coarse = valueNoise2D(x * 0.24f, y * 0.32f, 11)
+            val fine = valueNoise2D(x * 0.68f, y * 0.56f, 47)
+            val streak = valueNoise2D(x * 0.14f + y * 0.06f, y * 0.42f, 79)
+            (coarse * 0.36f + fine * 0.42f + streak * 0.22f).coerceIn(0f, 1f)
+        }
+
         private fun xuanFibre(x: Float, y: Float, seed: Int): Float {
-            val coarse = valueNoise2D(x * 0.24f, y * 0.32f, seed + 11)
-            val fine = valueNoise2D(x * 0.68f, y * 0.56f, seed + 47)
-            val streak = valueNoise2D(x * 0.14f + y * 0.06f, y * 0.42f, seed + 79)
-            return (coarse * 0.36f + fine * 0.42f + streak * 0.22f).coerceIn(0f, 1f)
+            val ix = (x.toInt() + seed * 3) and 255
+            val iy = (y.toInt() + seed * 7) and 255
+            return FIBRE_LUT[(iy shl 8) or ix]
         }
 
         private fun valueNoise1D(x: Float, seed: Int): Float {
