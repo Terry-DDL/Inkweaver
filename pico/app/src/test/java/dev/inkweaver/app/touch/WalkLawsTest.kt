@@ -36,7 +36,7 @@ class WalkLawsTest {
         var x = 0f
         var z = 0f
         val rng = kotlin.random.Random(b.name.hashCode())
-        val end = 115f * natural + 10f
+        val end = 170f * natural + 10f
         val lines = ArrayList<String>()
         var t = 0f
         while (t < end) {

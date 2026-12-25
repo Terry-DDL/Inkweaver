@@ -92,16 +92,20 @@ class Walker(val spec: BodySpec) {
         var fromHeading = 0f
         /** How far the swing is, 0 to 1. */
         var s = 0f
+        /** How long it has stood, in cycles. */
+        var stood = 1f
         /** How much of the body it carries, 0 to 1: it takes the weight after it lands and gives it away before it lifts. */
         var load = 1f
         /** Where the hip is over the body as posed last. */
         var hipX = leg.hip[0]
         var hipZ = leg.hip[2]
+        /** How far over the ground the leg can be from under its hip at the height the hip has now. */
+        var free = 0f
 
         // A walking leg needs room to reach fore and aft, so the body stands a little lower over it than drawn.
         val length = leg.upper + leg.lower
         private val high = (leg.hip[1] - leg.ankle[1]).coerceAtLeast(0f)
-        private val room = min(0.95f * high, 0.93f * length)
+        private val room = min(high, 0.92f * length)
         val sink = high - room
         /** How far over the ground it can be from under its hip at that height. */
         val reach = sqrt(max(STRAIGHT * STRAIGHT * length * length - room * room, 0.04f * length * length))
@@ -112,8 +116,8 @@ class Walker(val spec: BodySpec) {
         init {
             val ox = leg.ankle[0] - leg.hip[0]
             val oz = leg.ankle[2] - leg.hip[2]
-            // A foot drawn far out leaves no room to step: it stands nearer, at most at three quarters of its reach.
-            keep = min(1f, 0.75f * reach / hypot(ox, oz).coerceAtLeast(1e-4f))
+            // A foot drawn far out leaves no room to step: it stands nearer, at most at 0.6 of its reach.
+            keep = min(1f, 0.6f * reach / hypot(ox, oz).coerceAtLeast(1e-4f))
             stroke = sqrt(reach * reach - (oz * keep) * (oz * keep)) - abs(ox * keep)
         }
 
@@ -129,6 +133,10 @@ class Walker(val spec: BodySpec) {
     private var turn = 0f
     private var velX = 0f
     private var velZ = 0f
+    /** The velocity and the turn the feet aim by: a jolt of the body does not reach them. */
+    private val aimX = Eased()
+    private val aimZ = Eased()
+    private val aimTurn = Eased()
     /** How far it still goes: the last step does not pass the goal. */
     private var toGo = 0f
     private var toTurn = 0f
@@ -158,6 +166,8 @@ class Walker(val spec: BodySpec) {
     private val lean = Eased()
     private val bend = Eased()
     private val headUp = Eased()
+    /** How far the trunk comes down at once for a leg at its end. */
+    private var give = 0f
     private var lagHeading = 0f
     private var lagRate = 0f
     private var lagUp = 0f
@@ -181,7 +191,7 @@ class Walker(val spec: BodySpec) {
     fun footX(leg: Int) = feet[leg].x
     fun footZ(leg: Int) = feet[leg].z
     /** How many feet the gait of this moment asks to stand at least. */
-    val mustStand: Int get() = gait.mustStand(pace)
+    var mustStand = 0; private set
     /** Times a planted foot was farther from its hip than the leg is long. */
     var overReached = 0; private set
 
@@ -192,7 +202,7 @@ class Walker(val spec: BodySpec) {
     fun reset() {
         started = false; going = false; backing = false; speed = 0f; turn = 0f; velX = 0f; velZ = 0f; phase = 0f; rate = 0f
         gear = 0; pace = 0f; pose = Stand.UP; poseAmount = 0f; headTurn = 0f; overReached = 0
-        for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, headUp)) e.set(0f)
+        for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, headUp, aimX, aimZ, aimTurn)) e.set(0f)
         lagRate = 0f; lagUp = 0f; lagUpRate = 0f
         for (f in feet) { f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f }
     }
@@ -254,7 +264,7 @@ class Walker(val spec: BodySpec) {
         // Walk at v*v/gL = 0.13, trot at 0.7, run at 2; no foot steps more often than 3, 4 or 5 times a second.
         val froude = floatArrayOf(0.36f, 0.85f, 1.4f)[gear] * natural
         val often = min(floatArrayOf(3f, 4f, 5f)[gear], floatArrayOf(0.38f, 0.5f, 0.62f)[gear] * sqrt(G / leg))
-        return min(froude, often * 1.8f * stroke * size / gait.duty(gear.toFloat(), 1f))
+        return min(froude, often * 1.6f * stroke * size / gait.duty(gear.toFloat(), 1f))
     }
 
     /** The body goes toward the goal as fast as its legs allow, calmly, and turns by stepping round. */
@@ -279,7 +289,7 @@ class Walker(val spec: BodySpec) {
         if (abs(err) > 2.8f && err * turn < 0f) err += if (turn > 0f) TURN else -TURN
         val cruise = cruise(d, leg, urgent)
         // The farthest foot walks the turn no faster than it walks a way.
-        val mostTurn = min(0.8f * cruise(0f, leg, urgent) / (round * size + 0.2f * leg), 2.6f)
+        val mostTurn = min(0.6f * cruise(0f, leg, urgent) / (round * size + 0.2f * leg), 2.6f)
         val quick = natural / leg
         val wantTurn = (err * 0.5f * quick).coerceIn(-mostTurn, mostTurn) * if (abs(err) < 0.02f && !going) 0f else 1f
         turn += ((wantTurn - turn) * quick * 1.5f).coerceIn(-0.8f * quick * mostTurn, 0.8f * quick * mostTurn) * dt
@@ -297,11 +307,11 @@ class Walker(val spec: BodySpec) {
         // The body does not run away from a foot that still stands: it slows as the leg comes to its end.
         if (!aloft) {
             var share = 1f
-            val ease = 0.25f / quick
+            val ease = 0.4f / quick
             for (f in feet) if (!f.swinging) {
                 val now = off(f, x, z, heading)
                 val away = (off(f, x + velX * dt, z + velZ * dt, heading + turn * dt) - now) / dt
-                if (away > 0f) share = min(share, max(REACHED * f.reach - now, 0f) / (ease * away))
+                if (away > 0f) share = min(share, max(REACHED * f.free - now, 0f) / (ease * away))
             }
             velX *= share; velZ *= share; turn *= share
         }
@@ -311,6 +321,7 @@ class Walker(val spec: BodySpec) {
         speed = hypot(velX, velZ)
         toGo = d
         toTurn = abs(err)
+        aimX.to(velX, 3f * quick, dt); aimZ.to(velZ, 3f * quick, dt); aimTurn.to(turn, 3f * quick, dt)
         lean.to((ax * cap * cos(heading) + az * cap * sin(heading)) / G, quick, dt)
     }
 
@@ -339,7 +350,7 @@ class Walker(val spec: BodySpec) {
         val duty = gait.duty(pace, relative / 0.36f)
         val swing = 1f - duty
         // Steps grow with speed as those of living beings do (Alexander: stride = 2.3 L Fr^0.3), as long as the leg allows.
-        val stride = min(2.3f * leg * (v * v / (G * leg)).pow(0.3f), 1.8f * stroke * size / duty).coerceAtLeast(0.2f * leg)
+        val stride = min(2.3f * leg * (v * v / (G * leg)).pow(0.3f), 1.6f * stroke * size / duty).coerceAtLeast(0.2f * leg)
         val moving = going || v > 0.02f * natural
         val astray = feet.any { !it.swinging && astray(it) > SETTLED * spec.legLength }
         val busy = moving || astray || feet.any { it.swinging }
@@ -350,13 +361,18 @@ class Walker(val spec: BodySpec) {
         phase = Gait.frac(phase + rate * dt)
         stepping.to(if (busy) 1f else 0f, 2f * quick, dt)
 
+        // A foot that lifted in the gait before still swings by its rule.
+        val rule = gait.mustStand(pace)
+        if (rule <= mustStand || feet.count { !it.swinging } >= rule) mustStand = rule
         for ((i, f) in feet.withIndex()) {
             val w = Gait.frac(phase - gait.offset(i, pace))
             if (!f.swinging) {
-                val far = off(f, x, z, heading) > 0.9f * f.reach
+                val far = off(f, x, z, heading) > 0.9f * f.free
                 val wants = astray(f) > SETTLED * spec.legLength || v > 0.05f * natural
-                if (rate > 0f && wants && (w < 0.7f * swing || far) && mayLift(i)) {
+                f.stood += rate * dt
+                if (rate > 0f && wants && f.stood > 0.5f * duty && (w < 0.7f * swing || far) && mayLift(i)) {
                     f.swinging = true; f.s = 0f
+                    mustStand = min(mustStand, gait.mustStand(pace))
                     f.fromX = f.x; f.fromZ = f.z; f.fromHeading = f.heading
                 }
             }
@@ -387,10 +403,10 @@ class Walker(val spec: BodySpec) {
         // It comes down ahead of its hip, so that the body passes over it half way through its stand (Raibert);
         // before a goal no farther than the body will still go.
         val remain = (1f - f.s) * (1f - duty) / beat + 0.5f * duty / beat
-        val ahead = if (speed > 1e-4f) min(remain, toGo / speed) else 0f
-        val atH = heading + (turn * remain).coerceIn(-toTurn, toTurn)
-        var tx = worldX(f.homeX, f.homeZ, x + velX * ahead, atH)
-        var tz = worldZ(f.homeX, f.homeZ, z + velZ * ahead, atH)
+        val ahead = if (speed > 1e-4f) min(remain, toGo / max(speed, hypot(aimX.at, aimZ.at))) else 0f
+        val atH = heading + (aimTurn.at * remain).coerceIn(-toTurn, toTurn)
+        var tx = worldX(f.homeX, f.homeZ, x + aimX.at * ahead, atH)
+        var tz = worldZ(f.homeX, f.homeZ, z + aimZ.at * ahead, atH)
         for (o in stones) {
             val r = o.radius + 0.05f * leg
             val d = hypot(tx - o.x, tz - o.z)
@@ -408,14 +424,14 @@ class Walker(val spec: BodySpec) {
         f.lift = (0.06f + 0.12f * far) * leg * arc
         // The toe leaves last and the heel lands first; it never points lower than the foot is high.
         f.pitch = -arc * (0.06f + 0.12f * far) * 3f * cos(PI.toFloat() * min(1f, 1.15f * p))
-        if (f.s >= 1f) { f.swinging = false; f.lift = 0f; f.pitch = 0f }
+        if (f.s >= 1f) { f.swinging = false; f.lift = 0f; f.pitch = 0f; f.stood = 0f }
     }
 
     /** Height, sideways shift, roll and yaw of the hips over a part of the trunk, from the feet that carry it. */
     private fun carry(dt: Float, quick: Float, leg: Float, ankles: Array<FloatArray>, aloft: Boolean) {
         val rows = gait.row.maxOrNull() ?: 0
         val moving = stepping.at
-        val soft = Gait.mix(0.45f, -0.35f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
+        val soft = Gait.mix(0.6f, -0.4f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
         var balance = 0f
         var all = 0f
         val low = floatArrayOf(0f, 0f)
@@ -442,8 +458,8 @@ class Walker(val spec: BodySpec) {
                 val rise = a[1] - f.lift / size - f.leg.ankle[1]
                 ups += rise
                 if (f.swinging) continue
-                val top = sqrt(max((STRAIGHT * f.length).pow(2) - aside * aside, 0.1f * f.length * f.length))
-                most = min(most, a[1] + top - hip[1])
+                val high = sqrt(max((STRAIGHT * f.length).pow(2) - aside * aside, 0.1f * f.length * f.length))
+                most = min(most, a[1] + high - hip[1])
                 val home = hypot(f.homeX - hip[0], f.homeZ - hip[2])
                 val middle = f.leg.hip[1] - f.leg.ankle[1] - f.sink
                 val strut = middle * middle + home * home
@@ -494,10 +510,31 @@ class Walker(val spec: BodySpec) {
         }
         carry(dt, quick, spec.legLength, ankles, aloft)
         bend.to((turn / quick * 0.5f).coerceIn(-0.35f, 0.35f), 1.5f * quick, dt)
+        give = 0f
         trunk()
+        if (!aloft && pose == Stand.UP) {
+            give = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it]) } ?: 0f
+            if (give > 0f) trunk()
+        }
         head(dt, quick)
         for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground)
         hanging(dt)
+    }
+
+    /** How far the trunk must come down for a standing leg; softly from [STRAIGHT] on, so that no knee snaps straight. */
+    private fun tooHigh(f: Foot, ankle: FloatArray): Float {
+        // It comes and goes with the weight of the leg: none in the middle of the swing.
+        val counts = if (f.swinging) smooth(abs(2f * f.s - 1f)) else 1f
+        if (counts == 0f) return 0f
+        val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
+        val aside = hypot(ankle[0] - hip[0], ankle[2] - hip[2])
+        val up = hip[1] - ankle[1]
+        val d = hypot(aside, up)
+        val soft = STRAIGHT * f.length
+        if (d <= soft) return 0f
+        val left = (0.999f - STRAIGHT) * f.length
+        val long = soft + left * (1f - exp(-(d - soft) / left))
+        return counts * (up - sqrt(max(long * long - aside * aside, 0.1f * f.length * f.length))).coerceAtLeast(0f)
     }
 
     /** The trunk joints: where they would be, then each piece at its own length from the one before. */
@@ -511,7 +548,7 @@ class Walker(val spec: BodySpec) {
         var py = 0f
         var pz = 0f
         fun share(j: Int) = ((t[j * 3] - rearX) / span).coerceIn(0f, 1f)
-        fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at, dyFront.at, share(j)) + if (j == n) breath else 0f
+        fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at, dyFront.at, share(j)) - give + if (j == n) breath else 0f
         fun aside(j: Int) = t[j * 3 + 2] + Gait.mix(swayRear.at, swayFront.at, share(j))
         for (j in 0..n) {
             if (j == 0) { px = t[0]; py = up(0); pz = aside(0) } else {
@@ -609,6 +646,7 @@ class Walker(val spec: BodySpec) {
         val l = f.leg
         val hip = move(l.trunkPiece, l.hip[0], l.hip[1], l.hip[2])
         f.hipX = hip[0]; f.hipZ = hip[2]
+        f.free = sqrt(max((STRAIGHT * f.length).pow(2) - (hip[1] - ankle[1]).pow(2), 0f))
         val target = ankle.copyOf()
         if (aloft || (pose == Stand.REAR && l.hip[0] > 0.5f * (spec.trunk[0] + spec.trunk[spec.trunk.size - 3]))) {
             val w = if (aloft) 1f else poseAmount
@@ -735,9 +773,9 @@ class Walker(val spec: BodySpec) {
         const val HALF = (PI / 2).toFloat()
         const val TURN = (2 * PI).toFloat()
         /** A living leg that carries never locks: it is straight at this share of its length. */
-        const val STRAIGHT = 0.985f
+        const val STRAIGHT = 0.975f
         /** The share of its reach at which a standing foot holds the body back. */
-        const val REACHED = 0.97f
+        const val REACHED = 0.94f
         /** A foot this near to its place, in leg lengths, stands well. */
         const val SETTLED = 0.08f
         val FLAT: (Float, Float) -> Float = { _, _ -> 0f }
