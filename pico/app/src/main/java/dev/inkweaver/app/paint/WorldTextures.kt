@@ -391,12 +391,19 @@ object WorldTextures {
             (cPap[1] * 0.35f + 0.635f).coerceAtMost(1f),
             (cPap[2] * 0.35f + 0.60f).coerceAtMost(1f),
         )
-        val mPap = rgb(palette.inkPaper)
-        val mTop = rgb(inkTopColor(mood))
-        val mSun = if (moon) MOON else rgb(inkSunColor(mood))
+        val mPapRaw = rgb(palette.inkPaper)
+        val mPapL = (mPapRaw[0] * 0.30f + mPapRaw[1] * 0.59f + mPapRaw[2] * 0.11f).coerceIn(0.45f, 0.96f)
+        // Neutral monochrome Xuan paper until colour blooms — zero peach/pink cast (IW-71 Step 2).
+        val mPap = floatArrayOf(mPapL, mPapL, mPapL)
+        val mTopRaw = rgb(inkTopColor(mood))
+        val mTopL = (mTopRaw[0] * 0.30f + mTopRaw[1] * 0.59f + mTopRaw[2] * 0.11f).coerceIn(0.10f, 0.45f)
+        val mTop = floatArrayOf(mTopL, mTopL, mTopL)
+        val mSunRaw = if (moon) MOON else rgb(inkSunColor(mood))
+        val mSunL = (mSunRaw[0] * 0.30f + mSunRaw[1] * 0.59f + mSunRaw[2] * 0.11f).coerceIn(0.55f, 0.98f)
+        val mSun = floatArrayOf(mSunL, mSunL, mSunL)
         // A painted moon is bare silk in a darker wash. The sun glows instead.
         val cHalo = if (moon) FloatArray(3) { cTop[it] * 0.84f } else FloatArray(3) { cSun[it] * 0.42f + cGold[it] * 0.58f }
-        val mHalo = if (moon) FloatArray(3) { mTop[it] * 0.82f } else mSun
+        val mHalo = if (moon) FloatArray(3) { mTop[it] * 0.84f } else mSun
         val hasXuan = xuanPx.isNotEmpty() && xuanW > 0 && xuanH > 0
         val showLight = light != SkyLight.NONE
 

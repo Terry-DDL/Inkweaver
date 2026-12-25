@@ -74,11 +74,11 @@ internal object ContactShadows {
         }
     }
 
-    /** Projects every triangle of [meshes] along [Painter.LIGHT] onto a binary silhouette grid, blurs softly, and adds foot AO. */
+    /** Projects every triangle of [meshes] along [Painter.LIGHT] onto a crisp true-size silhouette grid, capped below 2x height (IW-71 Step 2). */
     private fun projectedBody(out: Stains, foot: Footprint, meshes: List<FormMesh>) {
-        // Use a graceful mid-morning projection slope so cast limbs stay readable on screen instead of stretching too far.
+        // Elevation slope keeps the cast shadow clearly readable yet never longer than ~1.4x body height.
         val l = Painter.LIGHT
-        val sy = max(l[1], 0.56f)
+        val sy = max(l[1], 0.68f)
         val kx = -l[0] / sy
         val kz = -l[2] / sy
 
@@ -95,10 +95,12 @@ internal object ContactShadows {
             }
         }
         if (!minX.isFinite() || maxX <= minX || maxZ <= minZ) { body(out, foot); return }
-        val pad = 0.28f
+        val spanRaw = max(maxX - minX, maxZ - minZ)
+        val pad = (spanRaw * 0.08f).coerceIn(0.08f, 0.28f)
         minX -= pad; minZ -= pad; maxX += pad; maxZ += pad
         val span = max(maxX - minX, maxZ - minZ)
-        val cell = max(PROJ_CELL, span / (MAX_GRID - 2))
+        // Adaptive grid cell follows true body size so small creatures (0.6-1.1 m) keep crisp legs and ears.
+        val cell = (span / 68f).coerceIn(0.018f, PROJ_CELL).coerceAtLeast(span / (MAX_GRID - 2))
         val w = ceil((maxX - minX) / cell).toInt().coerceIn(4, MAX_GRID)
         val h = ceil((maxZ - minZ) / cell).toInt().coerceIn(4, MAX_GRID)
         val mask = FloatArray(w * h)
@@ -157,7 +159,7 @@ internal object ContactShadows {
                 soft[row + x] = tmp[up + x] * 0.25f + tmp[row + x] * 0.50f + tmp[dn + x] * 0.25f
             }
         }
-        // Anchor a subtle extra contact pool directly under each foot so hooves stay firmly grounded.
+        // Anchor a strong contact pool directly under each foot so small and large bodies stay firmly grounded.
         for (fc in foot.cells) {
             val fx = (fc.column + 0.5f) * Footprint.SIZE
             val fz = (fc.row + 0.5f) * Footprint.SIZE
@@ -166,12 +168,12 @@ internal object ContactShadows {
             for (dz in -2..2) for (dx in -2..2) {
                 val nx = gx + dx; val nz = gz + dz
                 if (nx in 0 until w && nz in 0 until h) {
-                    val add = 0.55f * exp(-(dx * dx + dz * dz) / 3.2f) * fc.closeness
-                    soft[nz * w + nx] = max(soft[nz * w + nx], min(1.15f, soft[nz * w + nx] + add))
+                    val add = 0.72f * exp(-(dx * dx + dz * dz) / 3.0f) * fc.closeness
+                    soft[nz * w + nx] = max(soft[nz * w + nx], min(1.25f, soft[nz * w + nx] + add))
                 }
             }
         }
-        // Fade shadow gracefully slightly with distance from the feet so distant antler tips feel aerial.
+        // Keep shadow alpha rich and readable even for small bodies seen close up.
         val slot = IntArray(soft.size) { -1 }
         val at = ArrayList<Float>(); val alpha = ArrayList<Float>(); val indices = ArrayList<Int>()
         fun corner(v: Int): Int {
@@ -180,7 +182,7 @@ internal object ContactShadows {
                 val px = minX + (v % w + 0.5f) * cell
                 val pz = minZ + (v / w + 0.5f) * cell
                 at.add(px); at.add(pz)
-                alpha.add((soft[v] * 0.56f).coerceIn(0f, 0.66f))
+                alpha.add((soft[v] * 0.70f).coerceIn(0f, 0.76f))
             }
             return slot[v]
         }

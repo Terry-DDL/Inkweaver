@@ -74,6 +74,8 @@ internal class MountedWorld(
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
     private val mistBatches = ArrayList<Pair<Int, MountedBatch>>()
+    private var lastMistUpdateSec = -1f
+    private var lastCurrentUpdateSec = -1f
     private var makingActive = false
 
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
@@ -571,8 +573,12 @@ internal class MountedWorld(
             }
             lean
         }
-        for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f)
-        if (!makingActive && mistBatches.isNotEmpty()) {
+        if (timeSec - lastCurrentUpdateSec >= 0.05f || timeSec < lastCurrentUpdateSec) {
+            lastCurrentUpdateSec = timeSec
+            for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f)
+        }
+        if (!makingActive && mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
+            lastMistUpdateSec = timeSec
             for ((idx, mb) in mistBatches) {
                 val drift = sin(timeSec * 0.14f + idx * 0.9f) * 0.55f
                 PaintedBatchRenderer.setTransform(mb.inkEntity, pos = Vector3(drift, 0f, 0f))
@@ -608,8 +614,9 @@ internal class MountedWorld(
                         touchColliders?.follow(it, life.offsetX, fy, life.offsetZ, life.scale)
                     }
                 }
-                // The shadow stays flat on the ground under the body; in the air it draws in and pales via a smaller scale.
-                val airShrink = (1f - (life.offsetY / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
+                // The shadow stays flat on the ground directly under the body; small hop lift keeps full foot contact (IW-71 Step 2).
+                val airLift = (life.offsetY - 0.14f).coerceAtLeast(0f)
+                val airShrink = (1f - (airLift / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
                 PaintedBatchRenderer.setTransform(
                     subjectShadowRoot,
                     pos = Vector3(life.offsetX, 0f, life.offsetZ),
@@ -756,6 +763,8 @@ internal class MountedWorld(
         petals = null
         fireflies = null
         mistBatches.clear()
+        lastMistUpdateSec = -1f
+        lastCurrentUpdateSec = -1f
         lifeFx.release()
         reflection = null
         currents.clear()
@@ -790,8 +799,8 @@ internal class MountedWorld(
         private const val FLOAT = 0.04f
         private const val FLOAT_PACE = 0.45f
 
-        /** Height over which a flyer's shadow shrinks to its smallest, and that smallest scale (IW-30C). */
-        private const val SHADOW_AIR_FADE = 2.4f
-        private const val SHADOW_MIN_SCALE = 0.45f
+        /** Height over which a flyer's shadow shrinks to its smallest, and that smallest scale (IW-30C / IW-71). */
+        private const val SHADOW_AIR_FADE = 4.2f
+        private const val SHADOW_MIN_SCALE = 0.72f
     }
 }
