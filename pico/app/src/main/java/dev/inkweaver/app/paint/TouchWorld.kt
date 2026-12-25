@@ -31,6 +31,10 @@ internal object TouchWorld {
             val isTree = i.kind == WorldKind.OLD_TREE; val isGuqin = i.kind == WorldKind.GUQIN
             if (isTree || isGuqin) ItemInput(isTree, isGuqin, i.x, i.y + i.reach * 0.5f, i.z, i.reach, i.core) else null
         }
+        val frontAngle = if (design != null && design.kind == DesignKind.CREATURE && dev.inkweaver.app.form.BodyFront.hasEyes(design)) {
+            dev.inkweaver.app.form.BodyFront.angle(design)
+        } else 0f
+        val isCreature = design?.kind == DesignKind.CREATURE && dev.inkweaver.app.form.BodyFront.hasEyes(design)
         return TouchTargets.build(
             subjectReach = world.sculptureReach,
             subjectY = sculptureMidY(world),
@@ -40,6 +44,8 @@ internal object TouchWorld {
             hasSeabed = world.setting == Setting.UNDERWATER,
             // Group a mover's fish into schools exactly as the renderer does, so one target matches one school.
             groupSchool = { mf -> MoverAnimator.schools(InstancePose.fromFieldCopies(packFish(mf))) },
+            creatureFrontAngle = frontAngle,
+            isCreature = isCreature,
         )
     }
 

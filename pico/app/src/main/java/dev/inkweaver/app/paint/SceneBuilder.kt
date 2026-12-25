@@ -245,11 +245,12 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                     while (i < b.positions.size) { if (b.positions[i] < m) m = b.positions[i]; i += 3 }
                     m
                 } ?: 0f
-            val eyeList = rigSource.details.filterIsInstance<dev.inkweaver.app.form.Eye>()
-            val fx = if (eyeList.isEmpty()) 1f else if (eyeList.map { it.center.x }.average() < 0) -1f else 1f
-            PartRig.create(rigSource, groundY = sculpMinY, frontX = fx)
+            val frontAngle = dev.inkweaver.app.form.BodyFront.angle(rigSource)
+            PartRig.create(rigSource, groundY = sculpMinY, frontAngle = frontAngle)
         } else null
         val rigBindings = HashMap<Int, PartRig.SkinBinding>()
+        var mainSkinBind: PartRig.SkinBinding? = null
+        val pendingDetails = ArrayList<Pair<Int, PaintedBatch>>()
         for ((b, order) in plan.opaque) {
             cancel.check()
             val dynamic = rigCandidate != null && b.layer == PaintLayer.SCULPTURE && b.subject == 0 && b.positions.isNotEmpty()
@@ -258,13 +259,18 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 if (dynamic) PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true) else it
             }
             if (dynamic) {
-                rigBindings[idx] = if (b.texture == PaintTexture.GRAIN) {
-                    rigCandidate!!.bindDetailsByComponent(b.positions, b.indices)
+                if (b.texture == PaintTexture.GRAIN) {
+                    pendingDetails += idx to b
                 } else {
                     // Body SKIN mesh and SOLID contour shell must share exact per-vertex smooth skin weights so ink outlines stay glued.
-                    rigCandidate!!.bindSmooth(b.positions)
+                    val sb = rigCandidate!!.bindSmooth(b.positions, indices = b.indices)
+                    rigBindings[idx] = sb
+                    if (b.texture == PaintTexture.SKIN) mainSkinBind = sb
                 }
             }
+        }
+        for ((idx, b) in pendingDetails) {
+            rigBindings[idx] = rigCandidate!!.bindDetailsByComponent(b.positions, b.indices, skinBind = mainSkinBind)
         }
         val preparedFields = MeadowMount.prepareFields(plan.fields) { cancel.check() }
         for ((b, order) in plan.transparent) {
@@ -383,11 +389,24 @@ private fun prepareSubject(
     )
     val design = other.design
     val eyes = design.details.filterIsInstance<dev.inkweaver.app.form.Eye>()
-    val front = if (eyes.isEmpty()) 1f else if (eyes.map { it.center.x }.average() < box.cx) -1f else 1f
-    val rig = PartRig.create(design, groundY = box.minY, frontX = front)?.let { rig ->
-        val bindings = own.associateWith { i ->
+    val frontAngle = dev.inkweaver.app.form.BodyFront.angle(design)
+    val front = if (kotlin.math.cos(frontAngle) < -0.1f) -1f else 1f
+    val rig = PartRig.create(design, groundY = box.minY, frontAngle = frontAngle)?.let { rig ->
+        val bindings = HashMap<Int, PartRig.SkinBinding>()
+        var subSkin: PartRig.SkinBinding? = null
+        for (i in own) {
             val b = batches[i].batch
-            if (b.texture == PaintTexture.GRAIN) rig.bindDetailsByComponent(b.positions, b.indices) else rig.bindSmooth(b.positions)
+            if (b.texture != PaintTexture.GRAIN) {
+                val sb = rig.bindSmooth(b.positions, indices = b.indices)
+                bindings[i] = sb
+                if (subSkin == null) subSkin = sb
+            }
+        }
+        for (i in own) {
+            val b = batches[i].batch
+            if (b.texture == PaintTexture.GRAIN) {
+                bindings[i] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = subSkin)
+            }
         }
         PreparedPartRig(rig, bindings)
     }
@@ -400,7 +419,7 @@ private fun prepareSubject(
     val target = TouchTarget(
         if (design.kind == dev.inkweaver.app.form.DesignKind.CREATURE && eyes.isNotEmpty()) TouchKind.CREATURE else TouchKind.SUBJECT,
         x = other.x + box.cx, y = box.cy, z = other.z + box.cz, radius = radius, height = radius * 2f,
-        shape = TouchShape.SPHERE, frontX = front,
+        shape = TouchShape.SPHERE, frontX = front, frontAngle = frontAngle,
     )
     val shadow = world.subjectShadows.firstOrNull { it.subject == number }
     return PreparedSubject(

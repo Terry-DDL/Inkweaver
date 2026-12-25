@@ -1,0 +1,226 @@
+package dev.inkweaver.app.form
+
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * Horizontal frame mapping a drawing's true front angle (`atan2(z, x)`) onto canonical `+x`,
+ * and back again. Lets rigging, bending, and posture math stay in one canonical frame for any facing angle (IW-56).
+ */
+class BodyFrame(val frontAngle: Float) {
+    private val c = cos(frontAngle)
+    private val s = sin(frontAngle)
+
+    /** Rotates a horizontal design-space vector into canonical `+x`-front space. */
+    fun toCanonX(x: Float, z: Float): Float = x * c + z * s
+    fun toCanonZ(x: Float, z: Float): Float = -x * s + z * c
+
+    /** Rotates a horizontal canonical `+x`-front vector back into design space. */
+    fun toDesignX(cx: Float, cz: Float): Float = cx * c - cz * s
+    fun toDesignZ(cx: Float, cz: Float): Float = cx * s + cz * c
+
+    /** Converts packed `(x, y, z, ...)` positions in place from design space to canonical space. */
+    fun toCanonInPlace(pos: FloatArray) {
+        if (s == 0f && c == 1f) return
+        var i = 0
+        while (i + 2 < pos.size) {
+            val x = pos[i]; val z = pos[i + 2]
+            pos[i] = x * c + z * s
+            pos[i + 2] = -x * s + z * c
+            i += 3
+        }
+    }
+
+    /** Converts packed `(x, y, z, ...)` positions in place from canonical space back to design space. */
+    fun toDesignInPlace(pos: FloatArray) {
+        if (s == 0f && c == 1f) return
+        var i = 0
+        while (i + 2 < pos.size) {
+            val cx = pos[i]; val cz = pos[i + 2]
+            pos[i] = cx * c - cz * s
+            pos[i + 2] = cx * s + cz * c
+            i += 3
+        }
+    }
+
+    companion object {
+        val IDENTITY = BodyFrame(0f)
+    }
+}
+
+/** Finds which horizontal angle `atan2(z, x)` a drawing faces (IW-56). */
+object BodyFront {
+    /** True when the design carries eye details. */
+    fun hasEyes(design: FormDesign?): Boolean = design?.details?.any { it is Eye } == true
+
+    /**
+     * Returns the **body**'s front angle in radians (`atan2(z, x)`), separate from [faceAngle]:
+     * - If the body has a clear horizontal long axis (`aspect >= 1.25`) AND the eyes (if any) sit clearly toward one
+     *   end of that axis rather than centered perpendicular to it, the body walks along its long axis head-end first
+     *   (e.g. a side-drawn cat whose face turns toward the viewer still has body front `-x` = `180°`).
+     * - Otherwise (no long axis, or eyes sit in the middle facing across the wide axis, like a crab), [faceAngle] decides.
+     */
+    fun angle(design: FormDesign): Float {
+        val (cx, cz, axX, axZ, aspect, halfLong) = bodyAxis(design)
+        val face = faceAngle(design, cx, cz)
+        val eyes = design.details.filterIsInstance<Eye>()
+        if (aspect >= 1.25f && halfLong > 0.15f) {
+            if (eyes.isNotEmpty()) {
+                var ex = 0f; var ez = 0f; var n = 0
+                for (e in eyes) {
+                    ex += e.center.x - cx
+                    ez += if (e.mirror) 0f else (e.center.z - cz)
+                    n++
+                }
+                ex /= n; ez /= n
+                val along = ex * axX + ez * axZ
+                // Eyes clearly toward one end of the long axis -> long axis wins over resting face turn.
+                if (kotlin.math.abs(along) > halfLong * 0.28f) {
+                    val dir = if (along >= 0f) 1f else -1f
+                    return snapCardinal(atan2(axZ * dir, axX * dir))
+                }
+            } else {
+                // No eyes: pick the farthest end of the longest non-leg, non-flap limb chain.
+                var bestLen = 0f
+                var bx = axX; var bz = axZ
+                for (p in design.parts) {
+                    if (p !is Limb || p.mirror || p.move == PartMove.STEP || p.move == PartMove.FLAP) continue
+                    val count = p.nodes.size / 4
+                    if (count < 2) continue
+                    val x0 = p.nodes[0]; val z0 = p.nodes[2]
+                    val x1 = p.nodes[(count - 1) * 4]; val z1 = p.nodes[(count - 1) * 4 + 2]
+                    val span = hypot(x1 - x0, z1 - z0)
+                    if (span > bestLen) {
+                        bestLen = span
+                        val d0 = hypot(x0 - cx, z0 - cz)
+                        val d1 = hypot(x1 - cx, z1 - cz)
+                        if (d0 >= d1) { bx = x0 - cx; bz = z0 - cz } else { bx = x1 - cx; bz = z1 - cz }
+                    }
+                }
+                val along = bx * axX + bz * axZ
+                val dir = if (along >= 0f) 1f else -1f
+                return snapCardinal(atan2(axZ * dir, axX * dir))
+            }
+        }
+        return face ?: snapCardinal(atan2(axZ, axX))
+    }
+
+    /** Returns where the face/eyes point horizontally (`atan2(z, x)`), or null when the design has no eyes. */
+    fun faceAngle(design: FormDesign): Float? {
+        val (cx, cz) = bodyAxis(design)
+        return faceAngle(design, cx, cz)
+    }
+
+    private fun faceAngle(design: FormDesign, cx: Float, cz: Float): Float? {
+        val eyes = design.details.filterIsInstance<Eye>()
+        if (eyes.isEmpty()) return null
+        var posX = 0f; var posZ = 0f
+        var dirX = 0f; var dirZ = 0f
+        var n = 0
+        for (e in eyes) {
+            posX += e.center.x - cx
+            posZ += if (e.mirror) 0f else (e.center.z - cz)
+            dirX += e.look.x
+            dirZ += if (e.mirror) 0f else e.look.z
+            n++
+        }
+        posX /= n; posZ /= n
+        dirX /= n; dirZ /= n
+        val posLen = hypot(posX, posZ)
+        val dirLen = hypot(dirX, dirZ)
+        if (posLen > 0.08f && dirLen > 0.08f) {
+            val px = posX / posLen; val pz = posZ / posLen
+            val dx = dirX / dirLen; val dz = dirZ / dirLen
+            val bx = if (px * dx + pz * dz > -0.2f) px * 0.65f + dx * 0.35f else px
+            val bz = if (px * dx + pz * dz > -0.2f) pz * 0.65f + dz * 0.35f else pz
+            return snapCardinal(atan2(bz, bx))
+        }
+        if (posLen > 0.08f) return snapCardinal(atan2(posZ, posX))
+        if (dirLen > 0.08f) return snapCardinal(atan2(dirZ, dirX))
+        return null
+    }
+
+    private data class AxisInfo(val cx: Float, val cz: Float, val axX: Float, val axZ: Float, val aspect: Float, val halfLong: Float)
+
+    /** Horizontal body centre and principal axis from trunk parts (excluding STEP/FLAP limbs and cuts). */
+    private fun bodyAxis(design: FormDesign): AxisInfo {
+        var sumX = 0f; var sumZ = 0f; var volSum = 0f
+        val pts = ArrayList<Float>() // x, z, weight
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+        fun addPt(x: Float, z: Float, w: Float) {
+            sumX += x * w; sumZ += z * w; volSum += w
+            pts += x; pts += z; pts += w
+            if (x < minX) minX = x; if (x > maxX) maxX = x
+            if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
+        }
+        for (p in design.parts) {
+            val mSides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+            when (p) {
+                is Limb -> {
+                    if (p.move == PartMove.STEP || p.move == PartMove.FLAP) continue
+                    for (ms in mSides) for (i in p.nodes.indices step 4) {
+                        val r = p.nodes[i + 3]
+                        addPt(p.nodes[i], p.nodes[i + 2] * ms, (r * r).coerceAtLeast(1e-4f))
+                    }
+                }
+                is Ball -> if (!p.cut) for (ms in mSides) {
+                    val w = (p.radii.x * p.radii.y * p.radii.z).coerceAtLeast(1e-4f)
+                    addPt(p.center.x, p.center.z * ms, w)
+                    addPt(p.center.x + p.radii.x, p.center.z * ms, w * 0.25f)
+                    addPt(p.center.x - p.radii.x, p.center.z * ms, w * 0.25f)
+                    addPt(p.center.x, (p.center.z + p.radii.z) * ms, w * 0.25f)
+                    addPt(p.center.x, (p.center.z - p.radii.z) * ms, w * 0.25f)
+                }
+                is Box -> for (ms in mSides) {
+                    val w = (p.half.x * p.half.y * p.half.z).coerceAtLeast(1e-4f)
+                    addPt(p.center.x, p.center.z * ms, w)
+                }
+            }
+        }
+        if (volSum <= 1e-5f) return AxisInfo(0f, 0f, 1f, 0f, 1f, 0f)
+        val cx = sumX / volSum; val cz = sumZ / volSum
+        var cxx = 0f; var cxz = 0f; var czz = 0f
+        var i = 0
+        while (i + 2 < pts.size) {
+            val dx = pts[i] - cx; val dz = pts[i + 1] - cz; val w = pts[i + 2]
+            cxx += dx * dx * w; cxz += dx * dz * w; czz += dz * dz * w
+            i += 3
+        }
+        // 2x2 symmetric covariance principal axis & eigenvalues.
+        val tr = cxx + czz
+        val diff = cxx - czz
+        val disc = kotlin.math.sqrt(diff * diff + 4f * cxz * cxz)
+        val l1 = 0.5f * (tr + disc)
+        val l2 = (0.5f * (tr - disc)).coerceAtLeast(1e-6f)
+        val aspect = kotlin.math.sqrt((l1 / l2).coerceAtLeast(1f))
+        var axX = if (kotlin.math.abs(cxz) > 1e-6f) l1 - czz else if (cxx >= czz) 1f else 0f
+        var axZ = if (kotlin.math.abs(cxz) > 1e-6f) cxz else if (cxx >= czz) 0f else 1f
+        val al = hypot(axX, axZ).coerceAtLeast(1e-6f)
+        axX /= al; axZ /= al
+        var halfLong = 0f
+        i = 0
+        while (i + 2 < pts.size) {
+            val proj = kotlin.math.abs((pts[i] - cx) * axX + (pts[i + 1] - cz) * axZ)
+            if (proj > halfLong) halfLong = proj
+            i += 3
+        }
+        return AxisInfo(cx, cz, axX, axZ, aspect, halfLong)
+    }
+
+    /** Snaps angles within ~12 degrees of +x, -x, +z, -z so side-view drawings stay exact. */
+    private fun snapCardinal(a: Float): Float {
+        val tol = 0.21f
+        val halfPi = (Math.PI * 0.5).toFloat()
+        val pi = Math.PI.toFloat()
+        return when {
+            kotlin.math.abs(a) < tol -> 0f
+            kotlin.math.abs(a - halfPi) < tol -> halfPi
+            kotlin.math.abs(a + halfPi) < tol -> -halfPi
+            kotlin.math.abs(a - pi) < tol || kotlin.math.abs(a + pi) < tol -> pi
+            else -> a
+        }
+    }
+}

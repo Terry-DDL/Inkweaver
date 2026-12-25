@@ -32,16 +32,20 @@ object TouchTargets {
         items: List<ItemInput>,
         hasSeabed: Boolean,
         groupSchool: (MoverFish) -> List<List<Int>>,
+        /** Horizontal front angle in radians (`atan2(z, x)`); defaults to matching [creatureFrontX]. */
+        creatureFrontAngle: Float = if (creatureFrontX < 0f) kotlin.math.PI.toFloat() else 0f,
+        isCreature: Boolean = creatureFrontX != 0f,
     ): List<TouchTarget> {
         val out = ArrayList<TouchTarget>(MAX)
 
         val subjectRadius = max(TouchNumbers.MIN_RADIUS, subjectReach * TouchNumbers.SUBJECT_RADIUS_OF_REACH)
         out += TouchTarget(
-            kind = if (creatureFrontX != 0f) TouchKind.CREATURE else TouchKind.SUBJECT,
+            kind = if (isCreature) TouchKind.CREATURE else TouchKind.SUBJECT,
             x = 0f, y = subjectY, z = 0f,
             radius = subjectRadius, height = max(subjectRadius, subjectReach),
             shape = TouchShape.SPHERE,
             frontX = creatureFrontX,
+            frontAngle = creatureFrontAngle,
         )
 
         for (m in movers) {

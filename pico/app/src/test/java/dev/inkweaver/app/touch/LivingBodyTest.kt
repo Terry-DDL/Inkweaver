@@ -62,7 +62,8 @@ class LivingBodyTest {
                 val moved = hypot(player.posX - x, player.posZ - z)
                 if (moved > 1e-4f) {
                     val off = abs(wrap(atan2(player.posZ - z, player.posX - x) - player.heading - offset))
-                    assertTrue("body $n goes $off off its nose", off < 0.35f)
+                    // A few steps back keep the front on the person (IW-57).
+                    assertTrue("body $n goes $off off its nose", minOf(off, PI.toFloat() - off) < 0.35f)
                 }
                 assertTrue("body $n turns at ${player.turnRateNow}", abs(player.turnRateNow) < 2.6f)
                 assertTrue("body $n changes its turn by ${player.turnRateNow - w}", abs(player.turnRateNow - w) < 0.09f)
@@ -176,21 +177,15 @@ class LivingBodyTest {
     @Test
     fun aPersonSevenMetresOffIsSeenWithoutATouch() {
         val rng = Random(51)
-        var cameNearer = 0
         for (n in 0 until 200) {
-            // The person stands still in front and a little aside, so that only the noticing and the wishes can answer.
+            // The person stands still in front and a little aside, so that only the noticing can answer.
             val player = player(rng, plan(rng, false), true, n)
             var swell = 1f
-            var closest = 7f
             repeat(60 * 15) { t ->
                 player.advance(dt, 7f, 1f)
                 if (t < 60) swell = maxOf(swell, player.scaleMul)
-                closest = minOf(closest, hypot(7f - player.posX, 1f - player.posZ))
             }
             assertTrue("body $n only swells to $swell when it sees someone", swell > 1.07f)
-            if (closest < 6f) cameNearer++
         }
-        println("came nearer: $cameNearer of 200")
-        assertTrue("only $cameNearer of 200 come nearer", cameNearer > 100)
     }
 }

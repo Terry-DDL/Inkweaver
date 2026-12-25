@@ -1,105 +1,80 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.form.LifeTemper
-import kotlin.math.exp
-import kotlin.random.Random
 
-/** The general things a living body may want to do, whatever was drawn. */
-enum class Want { WATCH, COME, FOLLOW, KEEP_AWAY, FLEE, THREATEN, HIDE, PLAY, TRICK, SOAR }
+/** How near the person is, as the body takes it. Nothing but the person moves it on (IW-57). */
+enum class Stage { ALONE, NOTICED, NEAR, REACH, LEAVING }
+
+/** What a body shows when someone comes: the strongest of its four temper numbers. */
+enum class Character { SHY, BOLD, CURIOUS, PLAYFUL }
 
 /**
- * The inner side of one living thing: what the person does feeds four values that rise and fade over seconds, and the
- * values choose the next [Want]. The temper numbers say how strongly; a seed keeps runs repeatable.
+ * The inner side of one living thing (IW-57): at rest until the person does something. Coming nearer moves it on stage by
+ * stage, going away lets it go. A body that moves of itself never changes the stage, so it cannot answer itself.
  */
-class Mind(private val temper: LifeTemper, private val seed: Long) {
-    var fear = 0f; private set
-    var curiosity = 0f; private set
-    var anger = 0f; private set
-    var play = 0f; private set
-    var want = Want.WATCH; private set
+class Mind(temper: LifeTemper) {
+    val character: Character = listOf(
+        Character.CURIOUS to temper.curiosity, Character.SHY to temper.fear,
+        Character.BOLD to temper.anger, Character.PLAYFUL to temper.play,
+    ).maxByOrNull { it.second }!!.first
 
-    /** Seconds since [want] was chosen. */
+    var stage = Stage.ALONE; private set
+    /** Seconds in [stage]. */
     var age = 0f; private set
-    private var holdSec = FIRST_LOOK_SEC
-    private var rng = Random(seed)
+    /** True when the person came fast into this stage. */
+    var rushed = false; private set
 
     fun reset() {
-        rng = Random(seed)
-        fear = 0f; curiosity = 0f; anger = 0f; play = 0f
-        want = Want.WATCH; age = 0f; holdSec = FIRST_LOOK_SEC
+        stage = Stage.ALONE; age = 0f; rushed = false
     }
 
     /**
-     * [distance] to the person, [approach] their speed toward the body in m/s (negative: going away), [stillSec] how long
-     * they have stood, [aside] their speed across the line of sight.
+     * [distance] to the person, [approach] their speed toward the body in m/s (negative: going away), [walking] their
+     * speed over the ground. The three edges are where the stages begin. True when a new stage begins.
      */
-    fun feel(dt: Float, distance: Float, approach: Float, stillSec: Float, aside: Float) {
+    fun feel(dt: Float, distance: Float, approach: Float, walking: Float, reach: Float, near: Float, notice: Float): Boolean {
         age += dt
-        val rush = (approach - 0.5f).coerceAtLeast(0f)
-        val close = ((2.5f - distance) / 2f).coerceIn(0f, 1f)
-        val mid = if (distance in 1.5f..SEES) 1f else 0f
-        val still = if (stillSec > 1.5f) 1f else 0f
-        val leaving = (-approach - 0.2f).coerceIn(0f, 1f)
-        fear = fade(fear, temper.fear * 0.25f, dt) + dt * temper.fear * (rush * 1.6f + close * 0.3f)
-        curiosity = fade(curiosity, temper.curiosity * 0.4f, dt) + dt * temper.curiosity * (still * mid * 0.25f + leaving * 0.8f)
-        anger = fade(anger, temper.anger * 0.25f, dt) + dt * temper.anger * (close * 0.45f + rush * 0.8f)
-        play = fade(play, temper.play * 0.35f, dt) + dt * temper.play * (aside.coerceAtMost(1.5f) * 0.6f + still * 0.05f)
-        clamp()
-    }
-
-    fun touched() {
-        fear += temper.fear * 0.6f
-        anger += temper.anger * 0.5f
-        curiosity += temper.curiosity * 0.25f
-        play += temper.play * 0.5f
-        clamp()
-        holdSec = 0f
-    }
-
-    /** Something happened: the next [choose] looks again. */
-    fun interrupt() { holdSec = 0f }
-
-    /** Keeps the present want until its time is over, then takes another, never the same one twice running. */
-    fun choose(distance: Float, leaving: Boolean, canHide: Boolean, hasTrick: Boolean, soar: Float = 0f): Boolean {
-        if (age < holdSec) return false
-        var best = Want.WATCH
-        var top = -1f
-        for (w in Want.entries) {
-            if (w == want) continue
-            val score = when (w) {
-                Want.WATCH -> 0.35f
-                Want.COME -> curiosity * (1f - fear) + if (distance > 3f) 0.1f else 0f
-                Want.FOLLOW -> if (leaving) curiosity * (1f - fear) * 1.6f else 0f
-                Want.KEEP_AWAY -> if (distance < 6f) fear * 0.9f else 0f
-                Want.FLEE -> if (distance < 6f) fear * fear * 1.5f else 0f
-                Want.THREATEN -> if (distance < 6.5f) anger * 1.1f else 0f
-                Want.HIDE -> if (canHide) fear * 0.7f else 0f
-                Want.PLAY -> play
-                Want.TRICK -> if (hasTrick) 0.3f + play * 0.4f else 0f
-                Want.SOAR -> if (distance < 6.5f) soar * (0.2f + play + curiosity * 0.5f) else 0f
-            } * (0.6f + rng.nextFloat() * 0.8f)
-            if (score > top) { top = score; best = w }
+        fun at(d: Float) = when {
+            d < reach -> Stage.REACH
+            d < near -> Stage.NEAR
+            d < notice -> Stage.NOTICED
+            else -> Stage.ALONE
         }
-        want = best
+        val here = at(distance)
+        val outward = at(distance - HYSTERESIS)
+        val going = walking > WALKING && approach < -WALKING
+        val next = when (stage) {
+            Stage.LEAVING -> when {
+                approach > COMING && here > Stage.NOTICED -> here
+                // Far gone, it has let them go even while they still walk.
+                age >= LEAVE_SEC && distance > notice + GONE -> Stage.ALONE
+                age >= LEAVE_SEC && !going -> if (here == Stage.ALONE) Stage.ALONE else Stage.NOTICED
+                else -> stage
+            }
+            Stage.ALONE -> here
+            else -> when {
+                here > stage -> here
+                // Gone, however they went: a person far off has left.
+                outward < stage && (going || distance > notice + GONE) -> Stage.LEAVING
+                else -> stage
+            }
+        }
+        if (next == stage) return false
+        // Going back to rest is not something that happens to it.
+        rushed = next > stage && next != Stage.LEAVING && approach > RUSH
+        stage = next
         age = 0f
-        holdSec = 2.5f + rng.nextFloat() * 2.5f
         return true
     }
 
-    /** A number from this mind's own chance, between [low] and [high]. */
-    fun chance(low: Float, high: Float): Float = low + rng.nextFloat() * (high - low)
-
-    private fun fade(v: Float, rest: Float, dt: Float): Float = rest + (v - rest) * exp(-dt / FADE_SEC)
-
-    private fun clamp() {
-        fear = fear.coerceIn(0f, 1f); curiosity = curiosity.coerceIn(0f, 1f)
-        anger = anger.coerceIn(0f, 1f); play = play.coerceIn(0f, 1f)
-    }
-
     companion object {
-        /** A person who stands this near is someone to be curious about. */
-        const val SEES = 8.5f
-        private const val FADE_SEC = 4f
-        private const val FIRST_LOOK_SEC = 1.2f
+        const val HYSTERESIS = 0.5f
+        /** Faster than this a person is walking, not swaying. */
+        private const val WALKING = 0.2f
+        private const val COMING = 0.3f
+        /** Metres a second toward the body that startle it. */
+        const val RUSH = 1.2f
+        const val LEAVE_SEC = 4f
+        private const val GONE = 2f
     }
 }

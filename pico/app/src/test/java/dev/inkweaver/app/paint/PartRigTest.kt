@@ -115,6 +115,11 @@ class PartRigTest {
 
         rig.poseAt(0.35f, active = true)
         bind.deform(rig.boneDq)
+        val stanceMoved = hypot(bind.outPos[0] - pts[0], bind.outPos[1] - pts[1])
+        assertTrue("Expected lower leg vertex to move in stance, moved=$stanceMoved", stanceMoved > 0.02f)
+
+        rig.poseAt(0.80f, active = true)
+        bind.deform(rig.boneDq)
         val moved = hypot(bind.outPos[0] - pts[0], bind.outPos[1] - pts[1])
         assertTrue("Expected lower leg vertex to move while stepping, moved=$moved", moved > 0.05f)
         for (b in rig.bones.indices) {

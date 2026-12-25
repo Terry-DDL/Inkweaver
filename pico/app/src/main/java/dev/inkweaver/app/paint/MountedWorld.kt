@@ -19,6 +19,7 @@ import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.touch.Flock
+import dev.inkweaver.app.touch.LifePlayer
 import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.TouchKind
@@ -92,7 +93,8 @@ internal class MountedWorld(
     private val partRig: PreparedPartRig? = prepared.partRig
     /** Drives both moving and still subjects, plus the person's own drawing before AI answers (IW-34/IW-39/IW-40). */
     private val life: CreatureLife? = prepared.design?.let {
-        CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f, legCount = partRig?.rig?.legCount ?: 0)
+        val fa = subjectTarget?.frontAngle ?: dev.inkweaver.app.form.BodyFront.angle(it)
+        CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f, legCount = partRig?.rig?.legCount ?: 0, frontAngle = fa)
     } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
     /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
     val creatureMoves: Boolean = life?.canMove == true
@@ -597,7 +599,7 @@ internal class MountedWorld(
         }
         lifeFx.animate(timeSec)
         val target = if (!creatureMoves && creatureTouch != null && head != null) {
-            TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
+            TouchReaction.creatureTurnAngle(creatureTouch.target.frontAngle, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
         // Frame-rate independent exponential smoothing toward the target turn (no snap on Return).
         val alpha = if (dt <= 0f) 0f else 1f - exp(-TouchNumbers.CREATURE_TURN_RATE * dt)
@@ -672,9 +674,13 @@ internal class MountedWorld(
             val vz = flock.velocity[o + 2] + (path.z - before.z) / PATH_DT
             val flat = kotlin.math.hypot(vx, vz)
             val moving = flat * flat + vy * vy > 0.0025f
+            fun yawAlong(x: Float, z: Float) = if (noseZ) kotlin.math.atan2(x, z) else kotlin.math.atan2(-z, x)
+            val going = if (moving) yawAlong(vx, vz) else path.yawRad
+            // The head leads: the nose is away from the person before the body follows.
+            val yaw = going + LifePlayer.wrapAngle(yawAlong(flock.leadX[i], flock.leadZ[i]) - going) * flock.lead[i]
             live[i] = InstancePose(
                 path.x + flock.offset[o], path.y + flock.offset[o + 1], path.z + flock.offset[o + 2],
-                if (!moving) path.yawRad else if (noseZ) kotlin.math.atan2(vx, vz) else kotlin.math.atan2(-vz, vx),
+                yaw,
                 path.scale,
                 if (moving) kotlin.math.atan2(vy, flat) else 0f,
                 noseZ,
