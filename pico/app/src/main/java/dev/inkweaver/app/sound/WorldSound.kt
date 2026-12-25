@@ -2,6 +2,7 @@ package dev.inkweaver.app.sound
 
 import com.pico.spatial.core.ecs.Entity
 import dev.inkweaver.app.content.Vec3
+import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -25,6 +26,7 @@ internal fun planPointToStage(point: PointSound, worldOriginOffset: Vec3): Vec3 
 class WorldSound internal constructor(
     private val worldOriginOffset: Vec3,
     private val backend: SoundBackend,
+    private val random: Random = Random.Default,
 ) {
     /** Creates a [WorldSound] backed by the PICO Spatial SDK. */
     constructor(worldOriginOffset: Vec3) : this(worldOriginOffset, PicoSoundBackend())
@@ -32,7 +34,7 @@ class WorldSound internal constructor(
     private class LoadedAssets(
         val ambient: Map<AmbientLoop, SoundAssetHandle>,
         val points: Map<PointFile, SoundAssetHandle>,
-        val events: Map<SoundEvent, SoundAssetHandle>,
+        val events: Map<SoundEvent, List<SoundAssetHandle>>,
         val allResources: List<SoundAssetHandle>,
     )
 
@@ -58,7 +60,9 @@ class WorldSound internal constructor(
 
     private val ambientResources = HashMap<AmbientLoop, SoundAssetHandle>()
     private val pointResources = HashMap<PointFile, SoundAssetHandle>()
-    private val eventResources = HashMap<SoundEvent, SoundAssetHandle>()
+    private val eventResources = HashMap<SoundEvent, List<SoundAssetHandle>>()
+    private val lastVariant = HashMap<SoundEvent, Int>()
+    private val controllerVariant = HashMap<SoundEvent, Int>()
     private val ownedResources = ArrayList<SoundAssetHandle>()
 
     private var ambientEntity: SoundEntityHandle? = null
@@ -140,28 +144,11 @@ class WorldSound internal constructor(
                 all += it
             }
         }
-        val events = HashMap<SoundEvent, SoundAssetHandle>()
+        val events = HashMap<SoundEvent, List<SoundAssetHandle>>()
         for (ev in SoundEvent.entries) {
-            if (ev.files.size == 1) {
-                tryLoad("ev_${ev.name.lowercase()}", "asset://${ev.file}")?.let {
-                    events[ev] = it
-                    all += it
-                }
-            } else {
-                val members = ArrayList<SoundAssetHandle>(ev.files.size)
-                for ((idx, f) in ev.files.withIndex()) {
-                    tryLoad("ev_${ev.name.lowercase()}_$idx", "asset://$f")?.let {
-                        members += it
-                        all += it
-                    }
-                }
-                if (members.isNotEmpty()) {
-                    tryCreateGroup("grp_${ev.name.lowercase()}", members)?.let {
-                        events[ev] = it
-                        all += it
-                    }
-                }
-            }
+            val variants = ev.files.mapIndexedNotNull { i, f -> tryLoad("ev_${ev.name.lowercase()}_$i", "asset://$f") }
+            if (variants.isNotEmpty()) events[ev] = variants
+            all += variants
         }
         return LoadedAssets(ambient, points, events, all)
     }
@@ -299,27 +286,49 @@ class WorldSound internal constructor(
         play(SoundEvent.RETURN)
     }
 
-    /** Plays any one-shot [SoundEvent] through `ChannelAudioComponent`. Brush never overlaps itself. */
+    /** Plays any one-shot [SoundEvent] through `ChannelAudioComponent`. An event never overlaps itself. */
     fun play(event: SoundEvent) {
         if (released || !foreground || !loaded) return
-        val asset = eventResources[event] ?: return
+        val variant = nextVariant(event) ?: return
+        val asset = eventResources.getValue(event)[variant]
         evictOldestIfFull()
         val entity = eventEntity ?: backend.createEventEntity("InkweaverSoundEvents").also {
             eventEntity = it
             backend.attachToStage(it)
         }
-        val controller = eventControllers[event] ?: entity.prepare(asset)?.also {
-            eventControllers[event] = it
-        } ?: run {
-            backend.logWarn("sound_prepare_failed label=ev_${event.name.lowercase()}")
-            return
+        val label = "ev_${event.name.lowercase()}"
+        var controller = eventControllers[event]
+        if (controller != null && controllerVariant[event] != variant) {
+            eventControllers.remove(event)
+            stopAndClose(label, controller)
+            controller = null
+        }
+        if (controller == null) {
+            controller = entity.prepare(asset) ?: run {
+                backend.logWarn("sound_prepare_failed label=$label")
+                return
+            }
+            eventControllers[event] = controller
+            controllerVariant[event] = variant
         }
         if (controller.isPlaying) controller.stop()
         controller.setLoop(false)
-        controller.setPlaybackSpeed(1f)
+        val wander = if (event.pitched) 0f else (random.nextFloat() * 2f - 1f) * SoundTuning.EVENT_SPEED_WANDER
+        controller.setPlaybackSpeed(1f + wander)
         controller.setVolume(SoundTuning.eventVolume(event).coerceIn(0f, 1f))
         controller.play()
-        backend.logInfo("sound_start label=ev_${event.name.lowercase()} ${counts()}")
+        backend.logInfo("sound_start label=$label variant=$variant ${counts()}")
+    }
+
+    /** A variant of [event] that is not the one heard last, or null when none loaded. */
+    private fun nextVariant(event: SoundEvent): Int? {
+        val n = eventResources[event]?.size ?: return null
+        if (n == 1) return 0
+        val last = lastVariant[event]
+        var i = random.nextInt(if (last == null) n else n - 1)
+        if (last != null && i >= last) i++
+        lastVariant[event] = i
+        return i
     }
 
     /**
@@ -328,7 +337,8 @@ class WorldSound internal constructor(
      */
     fun playMotionSound(cue: SoundCue, place: Vec3) {
         if (released || !foreground || !loaded) return
-        val asset = eventResources[cue.event] ?: return
+        val variant = nextVariant(cue.event) ?: return
+        val asset = eventResources.getValue(cue.event)[variant]
         evictOldestIfFull()
         val stagePos = Vec3(
             x = place.x + worldOriginOffset.x,
@@ -587,13 +597,6 @@ class WorldSound internal constructor(
         backend.loadAsset(name, assetPath)
     } catch (t: Throwable) {
         backend.logWarn("sound_load_failed file=$assetPath reason=${t.message ?: t.javaClass.simpleName}")
-        null
-    }
-
-    private fun tryCreateGroup(name: String, members: List<SoundAssetHandle>): SoundAssetHandle? = try {
-        backend.createGroup(name, members)
-    } catch (t: Throwable) {
-        backend.logWarn("sound_group_failed name=$name reason=${t.message ?: t.javaClass.simpleName}")
         null
     }
 

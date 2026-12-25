@@ -86,13 +86,16 @@ class WorldSoundTest {
         sound.preloadNow()
 
         sound.play(SoundEvent.BRUSH)
-        val ctrl = fake.controllerFor("grp_brush")
-        assertTrue(ctrl.isPlaying)
-        assertEquals(1, ctrl.playCount)
+        val first = fake.controllers.single()
+        assertTrue(first.isPlaying)
 
+        // The next stroke takes another variant and ends the first one.
         sound.play(SoundEvent.BRUSH)
-        assertEquals(1, ctrl.stopCount)
-        assertEquals(2, ctrl.playCount)
+        val second = fake.controllers.last()
+        assertFalse(first.isPlaying)
+        assertEquals(1, first.closeCount)
+        assertTrue(second.isPlaying)
+        assertTrue(first.label != second.label)
         assertEquals(1, sound.openControllerCount)
 
         sound.release()
@@ -274,7 +277,7 @@ class WorldSoundTest {
         assertEquals(AmbientLoop.LAKE, sound.activeAmbientLoop)
 
         sound.play(SoundEvent.BRUSH)
-        assertTrue(fake.eventsPlayed.contains("grp_brush"))
+        assertTrue(fake.eventsPlayed.contains("ev_brush"))
 
         sound.release()
         fake.assertEverythingClosedOnce()
@@ -430,7 +433,7 @@ class WorldSoundTest {
         val entities = ArrayList<FakeEntity>()
         val warnings = ArrayList<String>()
         val infos = ArrayList<String>()
-        val eventsPlayed get() = controllers.filter { it.label.startsWith("ev_") || it.label.startsWith("grp_") }.map { it.label }
+        val eventsPlayed get() = controllers.filter { it.label.startsWith("ev_") }.map { it.label.replace(Regex("_\\d+$"), "") }
 
         override fun loadAsset(name: String, assetPath: String): SoundAssetHandle {
             if (failingPaths.any { assetPath.endsWith(it) }) {
@@ -439,9 +442,6 @@ class WorldSoundTest {
             return FakeAsset(name).also { assets += it }
         }
 
-        override fun createGroup(name: String, members: List<SoundAssetHandle>): SoundAssetHandle {
-            return FakeAsset(name).also { assets += it }
-        }
 
         override fun createAmbientEntity(name: String): SoundEntityHandle =
             FakeEntity(name, onPrepare = { controllers += it }).also { entities += it }

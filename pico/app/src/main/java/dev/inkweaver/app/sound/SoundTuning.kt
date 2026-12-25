@@ -57,6 +57,9 @@ object SoundTuning {
     const val NEAR_CALL_GAIN = 0.62f
     const val VOICE_PITCH_RANGE = 0.28f
 
+    /** How far a sound without a note may wander in speed each time, so no two strokes are alike. */
+    const val EVENT_SPEED_WANDER = 0.05f
+
     /** One-shot volume for each [SoundEvent] played through `ChannelAudioComponent`. */
     val EVENT_VOLUMES: Map<SoundEvent, Float> = mapOf(
         SoundEvent.BRUSH to 0.35f,

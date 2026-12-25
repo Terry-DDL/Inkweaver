@@ -23,7 +23,7 @@ class SoundKitTest {
     private val assets = File("src/main/assets/audio")
     private val credits = File("../../docs/sound-credits.md")
 
-    private val loops = setOf("meadow.wav", "lake.wav", "snow.wav", "sand.wav", "deep_water.wav")
+    private val loops = setOf("meadow.wav", "lake.wav", "snow.wav", "sand.wav", "deep_water.wav", "chimes.wav")
 
     /** Every file the code names, as bare names under audio/. */
     private fun named(): Set<String> {

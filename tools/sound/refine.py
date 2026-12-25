@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Polish the files cut from recordings: rumble and hiss away, soft ends, one felt loudness, smaller where it costs
+nothing.
+
+    python3 tools/sound/refine.py SOURCE_DIR pico/app/src/main/assets/audio
+
+SOURCE_DIR holds the first cuts, as committed before this script (git show 467c309:pico/app/src/main/assets/audio/X).
+Running it again on the same source gives the same files. Never point it at its own output.
+"""
+
+import os
+import sys
+
+from dsp import denoise, fade, high, level, loopify, low, read_wav, resample, write_wav
+
+LOOP_DB = -24.0
+EVENT_DB = -20.0
+
+# name -> (rate out, high pass Hz, low pass Hz). The loops keep their seam: every filter runs round the loop.
+LOOPS = {
+    'meadow': (24000, 90, 9000),
+    'lake': (24000, 70, 8000),
+    'snow': (16000, 70, 5000),
+    'sand': (16000, 70, 5500),
+    'deep_water': (16000, 45, 2500),
+}
+
+# name -> (high pass, low pass, hiss strength, attack s, release s, loudness)
+CUTS = {
+    'brush_1': (120, 8000, 1.2, 0.02, 0.15, EVENT_DB - 3),
+    'brush_2': (120, 8000, 1.2, 0.02, 0.15, EVENT_DB - 3),
+    'brush_3': (120, 8000, 1.2, 0.02, 0.15, EVENT_DB - 3),
+    'voice_cat': (150, 9000, 1.4, 0.015, 0.12, EVENT_DB),
+    'voice_dog': (90, 8000, 1.4, 0.008, 0.1, EVENT_DB),
+    'voice_bird': (400, 9500, 1.4, 0.02, 0.15, EVENT_DB),
+    'voice_horse': (90, 8000, 1.4, 0.04, 0.25, EVENT_DB),
+    'voice_cow': (60, 6000, 1.4, 0.08, 0.3, EVENT_DB),
+}
+
+
+def clean(src, name, hp, lp, hiss):
+    """A recording without rumble and hiss, at the common rate."""
+    rate, buf = read_wav(os.path.join(src, name + '.wav'))
+    buf = high(high(buf, hp, rate), hp, rate)
+    return resample(denoise(low(buf, lp, rate), hiss), rate, 24000)
+
+
+def guqin(src, dst):
+    """Several short phrases and pauses from the one recording, so it never says the same eight seconds twice."""
+    def save(name, buf, attack, release, db=EVENT_DB):
+        buf = level(fade(buf, attack, release, 24000), db, 24000, window=0.3)
+        write_wav(os.path.join(dst, name + '.wav'), buf, 24000)
+
+    pluck = clean(src, 'guqin_pluck', 60, 7000, 1.5)
+    # Other strings: the same pluck played faster or slower by steps of the old five-note scale.
+    for i, step in enumerate((1.0, 9 / 8, 3 / 4)):
+        save(f'guqin_pluck_{i + 1}', resample(pluck, 24000, int(round(24000 / step))), 0.006, 0.5)
+
+    phrase = clean(src, 'guqin', 60, 7000, 1.5)
+    save('guqin_1', phrase[:int(3.6 * 24000)], 0.02, 1.2)
+    save('guqin_2', phrase[int(3.3 * 24000):], 0.15, 1.6)
+    # Two sparse phrases: (when, which string), with air between the notes.
+    for n, notes in ((3, ((0.0, 1.0), (1.3, 4 / 3), (2.9, 9 / 8))), (4, ((0.0, 3 / 4), (1.9, 1.0), (2.5, 9 / 8)))):
+        out = [0.0] * int(4.8 * 24000)
+        for at, step in notes:
+            note = fade(resample(pluck, 24000, int(round(24000 / step))), 0.006, 0.6, 24000)
+            start = int(at * 24000)
+            for i, s in enumerate(note[:len(out) - start]):
+                out[start + i] += s * (0.8 if at else 1.0)
+        save(f'guqin_{n}', out, 0.006, 1.2)
+
+
+def loop(src, dst, name):
+    out_rate, hp, lp = LOOPS[name]
+    rate, buf = read_wav(os.path.join(src, name + '.wav'))
+    mean = sum(buf) / len(buf)
+    buf = [s - mean for s in buf]
+    buf = high(high(buf, hp, rate, wrap=True), hp, rate, wrap=True)
+    buf = low(buf, lp, rate, wrap=True)
+    buf = resample(buf, rate, out_rate, wrap=True)
+    if name == 'deep_water':  # its swell differed across the seam
+        buf = loopify(buf, 4.0, out_rate)
+    write_wav(os.path.join(dst, name + '.wav'), level(buf, LOOP_DB, out_rate), out_rate)
+
+
+def cut(src, dst, name):
+    hp, lp, hiss, attack, release, db = CUTS[name]
+    rate, buf = read_wav(os.path.join(src, name + '.wav'))
+    buf = high(high(buf, hp, rate), hp, rate)
+    buf = denoise(low(buf, lp, rate), hiss)
+    buf = resample(buf, rate, 24000)
+    buf = level(fade(buf, attack, release, 24000), db, 24000, window=0.2)
+    write_wav(os.path.join(dst, name + '.wav'), buf, 24000)
+
+
+if __name__ == '__main__':
+    source, target = sys.argv[1], sys.argv[2]
+    assert os.path.abspath(source) != os.path.abspath(target), 'the source must not be the target'
+    for n in LOOPS:
+        loop(source, target, n)
+    for n in CUTS:
+        cut(source, target, n)
+    guqin(source, target)

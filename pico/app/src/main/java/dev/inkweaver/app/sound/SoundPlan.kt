@@ -116,7 +116,7 @@ enum class PointFile(val file: String) {
     WATER("audio/lake.wav"),
     DEEP("audio/deep_water.wav"),
     RUSTLE("audio/meadow.wav"),
-    CHIME("audio/chime.wav"),
+    CHIME("audio/chimes.wav"),
 }
 
 /** Maps a thing in the world to the point sound it makes, and how loud it is at most. */

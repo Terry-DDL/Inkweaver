@@ -2,36 +2,36 @@ package dev.inkweaver.app.sound
 
 /**
  * The one-shot sounds of the app, each with its file under `assets/audio/`. When something happens the app plays the
- * matching event; `docs/sound-design.md` says when each one plays and which SDK component should play it. The brush has
- * three variants, meant to be played in turn or at random through an `AudioGroupResource`.
+ * matching event; `docs/sound-design.md` says when each one plays and which SDK component should play it. Most short
+ * sounds have several variants; [WorldSound] picks one each time, never the same twice running.
  */
 enum class SoundEvent(vararg val files: String) {
     /** A brush stroke on paper. Three short variants. */
     BRUSH("audio/brush_1.wav", "audio/brush_2.wav", "audio/brush_3.wav"),
 
     /** Entering a drawing: ink spreading, a low swell. */
-    ENTER("audio/enter.wav"),
+    ENTER("audio/enter_1.wav", "audio/enter_2.wav", "audio/enter_3.wav"),
 
     /** The world blooms: a rising guqin phrase that ends when the colours stand. */
     BLOOM("audio/bloom.wav"),
 
     /** Leaving a world. */
-    RETURN("audio/return.wav"),
+    RETURN("audio/return_1.wav", "audio/return_2.wav", "audio/return_3.wav"),
 
     /** A soft bubble. */
-    BUBBLE("audio/bubble.wav"),
+    BUBBLE("audio/bubble_1.wav", "audio/bubble_2.wav", "audio/bubble_3.wav", "audio/bubble_4.wav"),
 
     /** A light chime. */
-    CHIME("audio/chime.wav"),
+    CHIME("audio/chime_1.wav", "audio/chime_2.wav", "audio/chime_3.wav"),
 
     /** A single guqin pluck, for when the person touches one string. */
-    GUQIN_PLUCK("audio/guqin_pluck.wav"),
+    GUQIN_PLUCK("audio/guqin_pluck_1.wav", "audio/guqin_pluck_2.wav", "audio/guqin_pluck_3.wav"),
 
     /** A short guqin phrase, for when the person plays the instrument. */
-    GUQIN_PHRASE("audio/guqin.wav"),
+    GUQIN_PHRASE("audio/guqin_1.wav", "audio/guqin_2.wav", "audio/guqin_3.wav", "audio/guqin_4.wav"),
 
     /** One friendly creature sound, for a later touch. */
-    CREATURE("audio/creature.wav"),
+    CREATURE("audio/creature_1.wav", "audio/creature_2.wav", "audio/creature_3.wav"),
 
     /** Per-voice animal calls (IW-31). */
     VOICE_CAT("audio/voice_cat.wav"),
@@ -41,14 +41,14 @@ enum class SoundEvent(vararg val files: String) {
     VOICE_COW("audio/voice_cow.wav"),
 
     /** Neutral CC0 foley sounds shaped by size pitch, loudness, and material/ground (IW-40). */
-    FX_SOFT("audio/fx_soft.wav"),
-    FX_WOOD("audio/fx_wood.wav"),
-    FX_STONE("audio/fx_stone.wav"),
-    FX_METAL("audio/fx_metal.wav"),
-    FX_WHOOSH("audio/fx_whoosh.wav");
+    FX_SOFT("audio/fx_soft_1.wav", "audio/fx_soft_2.wav", "audio/fx_soft_3.wav"),
+    FX_WOOD("audio/fx_wood_1.wav", "audio/fx_wood_2.wav", "audio/fx_wood_3.wav"),
+    FX_STONE("audio/fx_stone_1.wav", "audio/fx_stone_2.wav", "audio/fx_stone_3.wav"),
+    FX_METAL("audio/fx_metal_1.wav", "audio/fx_metal_2.wav", "audio/fx_metal_3.wav"),
+    FX_WHOOSH("audio/fx_whoosh_1.wav", "audio/fx_whoosh_2.wav", "audio/fx_whoosh_3.wav");
 
-    /** The file when there is exactly one; brush callers read [files]. */
-    val file: String get() = files.single()
+    /** Sounds with a note in them keep their speed; the others may wander a little. */
+    val pitched: Boolean get() = this != BRUSH && this != BUBBLE && this != CREATURE && !name.startsWith("FX_")
 
     companion object {
         /** Every file any event may play, with no repeats. Tests check each one exists. */
