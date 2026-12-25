@@ -1,7 +1,6 @@
 package dev.inkweaver.app.debug
 
 import dev.inkweaver.app.form.Composition
-import dev.inkweaver.app.form.WorldLayout
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -43,6 +42,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var touchKind: String? = null
         @Volatile var touchPos: FloatArray? = null
         @Volatile var temperOverride: String? = null
+        @Volatile var composeOverride: Composition? = null
         @Volatile var lifeFxName: String? = null
         var walkScript = false
         @Volatile var lifeFxAt = 0.2f
@@ -77,9 +77,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         touchKind = intent?.getStringExtra("touch")?.uppercase()
         touchPos = intent?.getStringExtra("touch_pos")?.split(",")?.mapNotNull { it.trim().toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
         temperOverride = intent?.getStringExtra("temper")?.lowercase()
-        // "compose": tall_peak, deep_valley or open_shore; anything else is the world as before (IW-46).
-        val compose = intent?.getStringExtra("compose")
-        WorldLayout.composition = Composition.entries.firstOrNull { it.name.equals(compose, ignoreCase = true) }
+        // "compose": peak/tall_peak, valley/deep_valley or open/open_shore; anything else chooses from the seed (IW-46/IW-54).
+        composeOverride = Composition.parse(intent?.getStringExtra("compose"))
         lifeFxName = intent?.getStringExtra("life_fx")?.lowercase()
         lifeFxAt = intent?.getStringExtra("life_fx_at")?.toFloatOrNull() ?: 0.2f
         walkScript = intent?.getStringExtra("walk_script")?.toBooleanStrictOrNull() ?: false

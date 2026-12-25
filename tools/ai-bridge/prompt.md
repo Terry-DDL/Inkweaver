@@ -23,7 +23,7 @@ The viewer starts at (0, 1.6, 7) and walks around at a radius of 5.5 to 8.5 m. A
 "skin":{"pattern":"none|leiwen|scales|clouds|stripes|feathers|planks","tint":"#rrggbb body pigment","accent":"#rrggbb pattern colour","dark":0.0},
 "parts":[...],"details":[...],
 "life":{"mood":"short log sentence","size":0.4,"material":"soft|wood|metal|stone|paper|shell|water|air","motion":{"carry":"ground|float|roll","wave":0.0,"wave_axis":"side|up","wave_len":1.0,"spring":0.1,"stride":0.45,"tempo":1.0,"lift":0.14,"order":"alternate|ripple|together|pairs","lean":0.35,"squash":0.25,"heading":0},"idle":[...],"near":[...],"touch":[[...]],"temper":{"fear":0.3,"curiosity":0.5,"anger":0.2,"play":0.3},"can":{"fly":0,"dive":0,"gallop":0,"creep":0.3,"leap":0,"rear":0.7,"coil":0.6,"flat":0.6,"spread":0.5},"trick":[...],"rules":[{"on":"touch","do":"turn","at":"tag"}],"voice":{"family":"meow|bark|chirp|neigh|moo|roar|growl|hiss|squeak|bell|wood|string|water|wind|none","pitch":0}},
-"world":{"setting":"land|water|underwater|air","mood":"dawn|noon|dusk|night|storm|snow","ground":"water|grass|sand|snow|cloud","ridge":"peaks|hills|dunes|karst","light":"sun|moon|none","scatter":[{"k":kind,"n":count}],"place":[{"k":kind,"x":x,"z":z,"s":scale}]}}
+"world":{"setting":"land|water|underwater|air","space":"peak|valley|open","landmark":kind,"mood":"dawn|noon|dusk|night|storm|snow","ground":"water|grass|sand|snow|cloud","ridge":"peaks|hills|dunes|karst","light":"sun|moon|none","scatter":[{"k":kind,"n":count}],"place":[{"k":kind,"x":x,"z":z,"s":scale}]}}
 
 `parts` are solid clay, fused smoothly. `b` is the blend radius, 0.03 to 0.4.
 {"k":"limb","b":0.2,"m":1,"p":[[x,y,z,radius],...]} tapered chain for bodies, necks, legs, tails, trunks, stems
@@ -72,6 +72,7 @@ At s = 1 trees are 4 to 6 m tall, a pavilion 3.8, a house 3.3, a pagoda 7.5. A m
 - A flower or tree has a slim stem of radius 0.06 to 0.12 and no thick clay petals: each petal is a fan of 5 to 8 tips with w 0.25 to 0.4, set around a small ball that faces the viewer, in two layers.
 - Add two to five cloud curls, a few flowing lines and small gold accents where they strengthen the form.
 - Use at least three strong pigments that differ in hue from each other and from the ground behind.
+- Set `world.space` for the room this drawing needs: `peak` (one tall mass to one side, open air around), `valley` (sides stepping inward to a far point), or `open` (a wide level stretch with one lone distant form). Optional `landmark` names one existing world kind to anchor that far point.
 - `scatter` has 4 to 6 kinds, 6 to 16 of each tree, rock, flyer or cloud and 30 to 70 of reed, lotus, sea_grass or small_fish. `place` has 2 to 5 landmarks, all outside a radius of 9 m.
 - Nothing may stand before the subject or cover it. A mountain is 1.3 times as wide in radius as it is high: put its centre at least 1.5 s + 10 metres from the middle. Never place one with z above -5.
 - For a landscape, `parts` and `details` may be empty. Build the place with 8 to 14 `place` entries that match the drawing's left and right, big mountains far behind and the drawn house, tree or boat nearer, about 10 to 14 m away.

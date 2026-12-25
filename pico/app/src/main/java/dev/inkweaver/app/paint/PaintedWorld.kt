@@ -207,7 +207,7 @@ class PaintedWorld private constructor(
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
-            val painter = Painter(palette)
+            val painter = Painter(palette, deep = world.composition != null)
             val sea = world.setting == Setting.UNDERWATER
             val dry = !sea && world.ground in DRY
             val wet = !sea && world.ground == Ground.WATER
@@ -239,7 +239,7 @@ class PaintedWorld private constructor(
             }
             val mist = if (dry) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
             // A composed place has one more band, between the stage and the landmark (IW-46).
-            val veil = if (dry && WorldLayout.composition != null) HillMist.band(MIST_STAGE, seed, painter, palette) else emptyList()
+            val veil = if (dry && world.composition != null) HillMist.band(MIST_STAGE, seed, painter, palette) else emptyList()
             val extra = veil.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } } +
                 extraSubjects.sumOf { s -> s.second.sumOf { it.triangles } + (s.third?.triangles ?: 0) }
             val kit = (if (rich) limits.land else if (wet) limits.water - limits.shore else limits.triangles) - extra

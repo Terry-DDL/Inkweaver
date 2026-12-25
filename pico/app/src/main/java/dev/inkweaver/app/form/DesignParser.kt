@@ -141,6 +141,8 @@ object DesignParser {
                 scatter = entries(world["scatter"], MAX_SCATTER) { o -> scatter(o)?.takeIf { known(it.kind) } },
                 place = entries(world["place"], MAX_PLACE) { o -> placement(o)?.takeIf { known(it.kind) } },
                 setting = setting,
+                space = Composition.parse(world["space"] as? String),
+                landmark = worldKind(world["landmark"])?.takeIf { known(it) },
             ),
             nature = parsedNature,
             life = LifeParser.parse(o["life"], kind, parsedNature, setting, normalizedParts, tags),

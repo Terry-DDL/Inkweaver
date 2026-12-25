@@ -39,11 +39,10 @@ class WorldLayout private constructor(
     val paths: List<WorldPath>,
     /** So many of the first [items] come from the design, with the old tree. The rest fills the space between them. */
     val planned: Int,
+    /** The spatial composition used to build this layout (IW-46/IW-54), or null for direct/landscape placement. */
+    val composition: Composition? = null,
 ) {
     companion object {
-        /** The way of composing chosen in the debug stage (IW-46); null leaves the world as before. */
-        @Volatile var composition: Composition? = null
-
         /** The viewer walks between these radii. No item reaches into the ring. */
         const val RING_INNER = 5.5f
         const val RING_OUTER = 8.5f
@@ -76,6 +75,8 @@ class WorldLayout private constructor(
             cancel: CancelCheck = CancelCheck.NEVER,
             /** x, z, radius of the further subjects, which also have to stay clear. */
             others: List<FloatArray> = emptyList(),
+            /** Optional explicit composition override; otherwise uses `design.world.space`, or seed choice except for landscapes. */
+            composition: Composition? = null,
         ): WorldLayout {
             val shadow = Shadow(design)
             for (o in others) shadow.circle(o[0], o[1], o[2])
@@ -83,13 +84,14 @@ class WorldLayout private constructor(
             val random = Random(seed)
             val b = Builder(shadow, random, limits.worldItems)
             val world = design.world
-            composition?.let { way ->
+            val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
+            chosen?.let { way ->
                 // The design's own placements stay; the rest is composed, without stock furniture.
                 for (p in world.place) b.place(p)
                 val planned = b.items.size
                 val composer = Composer(b, world, way, cancel)
                 composer.fill()
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, composer.paths, planned)
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, composer.paths, planned, way)
             }
             for (p in world.place) {
                 cancel.check()

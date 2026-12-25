@@ -17,6 +17,20 @@ enum class Composition {
     DEEP_VALLEY,
     /** Level distance: a wide open flat, one lone landmark far to the side. */
     OPEN_SHORE,
+    ;
+
+    companion object {
+        /** Deterministically chooses one composition from [seed]. */
+        fun fromSeed(seed: Long): Composition = entries[(seed.ushr(16).xor(seed) and 0x7fff_ffffL).toInt() % entries.size]
+
+        /** Parses `peak|valley|open` or full enum names; unknown or missing returns null. */
+        fun parse(raw: String?): Composition? = when (raw?.trim()?.lowercase()) {
+            "peak", "tall_peak" -> TALL_PEAK
+            "valley", "deep_valley" -> DEEP_VALLEY
+            "open", "open_shore" -> OPEN_SHORE
+            else -> null
+        }
+    }
 }
 
 /**
@@ -83,7 +97,8 @@ internal class Composer(
 
     /** What the design itself wants to see from afar, else a mountain, or a great arch of reef under water. */
     private fun landmarkKind(): WorldKind =
-        (world.place.map { it.kind } + world.scatter.map { it.kind }).firstOrNull { it in BUILDINGS && !sea }
+        world.landmark?.takeIf { if (sea) it.marine || it == WorldKind.ROCK else !it.marine }
+            ?: (world.place.map { it.kind } + world.scatter.map { it.kind }).firstOrNull { it in BUILDINGS && !sea }
             ?: if (sea) WorldKind.REEF_ARCH else WorldKind.MOUNTAIN
 
     private fun size(kind: WorldKind) = when (kind) {
