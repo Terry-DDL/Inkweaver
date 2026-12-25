@@ -7,13 +7,11 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.LoadType
 import com.pico.spatial.core.ecs.ObjectAudioComponent
 import com.pico.spatial.core.ecs.audio.AmbientOrientationMode
-import com.pico.spatial.core.ecs.audio.AudioGroupResourcePlayMode
 import com.pico.spatial.core.ecs.audio.AudioInterpolatorType
 import com.pico.spatial.core.ecs.audio.AudioPlayerController
 import com.pico.spatial.core.ecs.audio.Directivity
 import com.pico.spatial.core.ecs.audio.DistanceAttenuationMode
 import com.pico.spatial.core.ecs.resource.AudioAsset
-import com.pico.spatial.core.ecs.resource.AudioGroupResource
 import com.pico.spatial.core.ecs.resource.AudioResource
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.Vec3
@@ -21,7 +19,7 @@ import dev.inkweaver.app.paint.PaintedBatchRenderer
 
 private const val TAG = "InkweaverSound"
 
-/** Thin handle over a loaded SDK audio resource or group so unit tests run without native calls. */
+/** Thin handle over a loaded SDK audio resource so unit tests run without native calls. */
 internal interface SoundAssetHandle {
     val label: String
     fun close()
@@ -53,7 +51,6 @@ internal interface SoundEntityHandle {
 /** Abstracts all PICO Spatial SDK audio calls so [WorldSound] stays testable on the JVM. */
 internal interface SoundBackend {
     fun loadAsset(name: String, assetPath: String): SoundAssetHandle
-    fun createGroup(name: String, members: List<SoundAssetHandle>): SoundAssetHandle
     fun createAmbientEntity(name: String): SoundEntityHandle
     fun createPointEntity(name: String, pos: Vec3, gain: Float): SoundEntityHandle
     fun createEventEntity(name: String): SoundEntityHandle
@@ -77,12 +74,6 @@ internal class PicoSoundBackend : SoundBackend {
     override fun loadAsset(name: String, assetPath: String): SoundAssetHandle {
         val res = AudioResource.load(name = name, path = assetPath, loadType = LoadType.FROM_ASSETS)
         return PicoAssetHandle(name, res)
-    }
-
-    override fun createGroup(name: String, members: List<SoundAssetHandle>): SoundAssetHandle {
-        val resources = members.mapNotNull { (it as? PicoAssetHandle)?.asset as? AudioResource }
-        val group = AudioGroupResource(name, resources, AudioGroupResourcePlayMode.RANDOM)
-        return PicoAssetHandle(name, group)
     }
 
     override fun createAmbientEntity(name: String): SoundEntityHandle {

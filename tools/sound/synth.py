@@ -1,288 +1,465 @@
 #!/usr/bin/env python3
-"""Make the sounds of the painted world with the Python standard library only.
-
-No third-party package, nothing to install. Run it from the repository root:
+"""Make Inkweaver's own sounds with the Python standard library only.
 
     python3 tools/sound/synth.py pico/app/src/main/assets/audio
 
-It writes only the five short event sounds that are still synthesised:
-enter, return, bubble, chime and creature. The ground loops, the guqin
-(guqin, bloom, guqin_pluck) and the brush are now real recordings (see
-docs/sound-credits.md) and are not generated here. Every synthesised file is
-mono 48 kHz 16-bit PCM, peak-limited below 0 dBFS, and is our own work
-under CC0.
+Every file it writes is our own work under CC0 and is the same on every run. The files cut from recordings are made by
+refine.py; this script never touches them.
 """
 
-import array
 import math
 import os
-import random
 import sys
-import wave
 
-# The event sounds keep full fidelity.
-RATE = 48000
+from dsp import (RATE, band, best_seam, fade, high, level, loopify, low, mix, noise, resample, resonate, rng_for, silence,
+                 sweep_low, write_wav)
 
+TAU = 2 * math.pi
 
-# --- small signal helpers -------------------------------------------------
-
-def silence(seconds):
-    return [0.0] * int(round(seconds * RATE))
-
-
-def mix(into, start, samples, gain=1.0):
-    """Add samples into a buffer at a sample offset, growing it if needed."""
-    end = start + len(samples)
-    if end > len(into):
-        into.extend([0.0] * (end - len(into)))
-    for i, s in enumerate(samples):
-        into[start + i] += s * gain
+# Felt loudness of each kind of file, in dB. SoundTuning then places them in the room.
+EVENT_DB = -20.0
+LOOP_DB = -24.0
 
 
-def normalise(buf, peak=0.89):
-    hi = max((abs(s) for s in buf), default=0.0)
-    if hi < 1e-9:
-        return buf
-    k = peak / hi
-    return [s * k for s in buf]
-
-
-def soft_clip(buf, ceiling=0.95):
-    """Tanh-style limiter so no sample ever reaches full scale."""
-    return [ceiling * math.tanh(s / ceiling) for s in buf]
-
-
-def fade_in_out(buf, attack=0.02, release=0.05):
-    n = len(buf)
-    a = max(1, int(attack * RATE))
-    r = max(1, int(release * RATE))
-    for i in range(min(a, n)):
-        buf[i] *= i / a
-    for i in range(min(r, n)):
-        buf[n - 1 - i] *= i / r
-    return buf
-
-
-def one_pole_low(buf, cutoff):
-    dt = 1.0 / RATE
-    rc = 1.0 / (2 * math.pi * cutoff)
-    a = dt / (rc + dt)
-    out = [0.0] * len(buf)
-    prev = 0.0
-    for i, s in enumerate(buf):
-        prev += a * (s - prev)
-        out[i] = prev
+def tone(seconds, freq_at, rate=RATE):
+    """A sine whose frequency follows freq_at(seconds)."""
+    phase = 0.0
+    out = []
+    for i in range(int(seconds * rate)):
+        phase += TAU * freq_at(i / rate) / rate
+        out.append(math.sin(phase))
     return out
 
 
-def one_pole_high(buf, cutoff):
-    low = one_pole_low(buf, cutoff)
-    return [buf[i] - low[i] for i in range(len(buf))]
+def struck(seconds, base, partials):
+    """Decaying partials (ratio, gain, decay per second), each with a slow partner a hair away."""
+    out = silence(seconds)
+    for ratio, gain, decay in partials:
+        for detune, share in ((1.0, 0.75), (1.0035, 0.25)):
+            f = base * ratio * detune
+            for i in range(len(out)):
+                t = i / RATE
+                out[i] += math.sin(TAU * f * t) * gain * share * math.exp(-decay * t)
+    return out
 
 
-def band(buf, low, high):
-    return one_pole_high(one_pole_low(buf, high), low)
+# --- short sounds ------------------------------------------------------------
 
-
-def noise(seconds, rng):
-    return [rng.uniform(-1.0, 1.0) for _ in range(int(round(seconds * RATE)))]
-
-
-def write_wav(path, buf, rate=RATE):
-    buf = soft_clip(buf)
-    data = array.array('h', (int(max(-1.0, min(1.0, s)) * 32767) for s in buf))
-    with wave.open(path, 'wb') as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(data.tobytes())
-    return len(buf)
-
-
-# --- events ----------------------------------------------------------------
-
-def bubble_into(buf, at, rng, gain=0.3):
-    length = rng.uniform(0.08, 0.16)
-    n = int(length * RATE)
-    f0 = rng.uniform(300, 600)
-    tone = []
-    for i in range(n):
-        t = i / n
-        f = f0 * (1 + 2.0 * t)  # a rising blip, as a bubble climbs
-        tone.append(math.sin(2 * math.pi * f * i / RATE))
-    fade_in_out(tone, 0.005, 0.03)
-    mix(buf, at, tone, gain)
-
-
-def enter_swell(rng):
-    """Ink spreading: a low swell that rises and settles."""
-    seconds = 2.2
+def enter(rng, v):
+    """Ink spreading into wet paper: a soft opening breath over two low strings."""
+    seconds = 2.6
     n = int(seconds * RATE)
-    out = [0.0] * n
-    for f, g in [(60, 0.5), (90, 0.3), (120, 0.2), (180, 0.12)]:
-        for i in range(n):
-            out[i] += math.sin(2 * math.pi * f * i / RATE) * g
-    low = band(noise(seconds, rng), 80, 600)
-    for i in range(n):
-        t = i / n
-        env = min(1.0, t * 3) * math.exp(-2.2 * max(0.0, t - 0.35))
-        out[i] = (out[i] * 0.5 + low[i] * 0.5) * env
-    return fade_in_out(normalise(out, 0.8), 0.05, 0.4)
-
-
-def return_sound(rng):
-    """Return: a soft reversed swell, the world folding away."""
-    s = enter_swell(rng)
-    s = list(reversed(s))
-    return fade_in_out(normalise(s, 0.7), 0.3, 0.15)
-
-
-def soft_bubble(rng):
-    buf = silence(0.4)
-    bubble_into(buf, int(0.05 * RATE), rng, gain=0.8)
-    return fade_in_out(normalise(buf, 0.7), 0.005, 0.1)
-
-
-def chime(rng):
-    """A light chime: two struck partials with a long tail."""
-    seconds = 1.8
-    n = int(seconds * RATE)
-    out = [0.0] * n
-    base = 1174.0  # D6
-    for mult, g, d in [(1.0, 1.0, 3.0), (2.76, 0.4, 4.0), (5.4, 0.15, 6.0)]:
-        for i in range(n):
-            t = i / RATE
-            out[i] += math.sin(2 * math.pi * base * mult * t) * g * math.exp(-d * t)
-    return fade_in_out(normalise(out, 0.7), 0.002, 0.3)
-
-
-def creature(rng):
-    """One friendly creature sound: a short warbling call."""
-    buf = silence(0.6)
-    at = int(0.05 * RATE)
-    n = int(0.4 * RATE)
-    base = 700.0
-    tone = []
-    for i in range(n):
-        t = i / n
-        f = base * (1 + 0.4 * math.sin(t * math.pi * 3))
-        tone.append(math.sin(2 * math.pi * f * i / RATE))
-    fade_in_out(tone, 0.02, 0.1)
-    mix(buf, at, tone, 0.7)
-    return fade_in_out(normalise(buf, 0.7), 0.005, 0.1)
-
-
-def fx_soft(rng):
-    """Neutral cushioned thud for soft footsteps, push-offs, and gentle landings."""
-    seconds = 0.22
-    n = int(seconds * RATE)
-    nz = one_pole_low(noise(seconds, rng), 280)
-    out = [0.0] * n
+    air = sweep_low(noise(n, rng), lambda t: 130 + 900 * math.sin(math.pi * min(1.0, t * 1.5)) ** 2)
+    air = high(air, 70)
+    root = (98.0, 110.0, 87.3)[v]
+    out = []
     for i in range(n):
         t = i / RATE
-        env = math.exp(-24.0 * t) * min(1.0, t / 0.008)
-        body = math.sin(2 * math.pi * (115.0 * math.exp(-5.0 * t) + 42.0) * t)
-        out[i] = (0.55 * body + 0.45 * nz[i]) * env
-    return fade_in_out(normalise(out, 0.72), 0.004, 0.03)
+        env = min(1.0, t / 0.7) ** 2 * math.exp(-1.7 * max(0.0, t - 0.8))
+        warm = math.sin(TAU * root * t) * 0.10 + math.sin(TAU * root * 1.5 * t) * 0.06 + math.sin(TAU * root * 2 * t) * 0.03
+        out.append((air[i] * 0.9 + warm) * env)
+    return fade(out, 0.25, 0.7)
 
 
-def fx_wood(rng):
-    """Warm muted hollow wooden knock for wood, bamboo, shell taps, and rolling clicks."""
-    seconds = 0.20
+def sun(rng, v):
+    """The sun comes last: one low warm tone that swells and stays a moment."""
+    out = silence(4.0)
+    for f, gain in ((146.8, 0.6), (220.0, 0.35), (293.7, 0.22), (440.0, 0.06)):
+        for detune in (0.998, 1.002):
+            for i in range(len(out)):
+                out[i] += gain * math.sin(TAU * f * detune * i / RATE)
+    n = len(out)
+    out = [s * min(1.0, i / (1.3 * RATE)) ** 2 * math.exp(-0.9 * max(0.0, i / RATE - 1.5)) for i, s in enumerate(out[:n])]
+    return fade(out, 0.3, 1.2)
+
+
+def wet_edge(rng, seconds):
+    """The wet edge running outward over paper: it swells, opens, then thins away into the distance."""
     n = int(seconds * RATE)
-    out = [0.0] * n
-    for mult, g, d in [(1.0, 0.85, 22.0), (1.58, 0.35, 32.0), (2.41, 0.14, 48.0)]:
-        for i in range(n):
-            t = i / RATE
-            out[i] += math.sin(2 * math.pi * 290.0 * mult * t) * g * math.exp(-d * t)
-    nz = band(noise(seconds, rng), 350, 1400)
+
+    def cutoff(t):
+        return 220 + 2600 * math.sin(math.pi * min(1.0, t * 1.15)) ** 2 * (1 - 0.6 * t)
+
+    air = high(sweep_low(noise(n, rng), cutoff), 110)
+    out = [s * math.sin(math.pi * min(1.0, (i / n) ** 0.7)) ** 1.5 for i, s in enumerate(air)]
+    specks(out, rng, 30, 0.014, 900, 3200, 0.03)
+    return fade(out, 0.5, seconds * 0.3)
+
+
+def bubble(rng, v):
+    """One to three small bubbles climbing."""
+    out = silence(0.55)
+    at = 0.03
+    for _ in range(1 + v % 3):
+        length = rng.uniform(0.07, 0.13)
+        f0 = rng.uniform(320, 640)
+        blip = tone(length, lambda t: f0 * (1 + 1.3 * (t / length) ** 2))
+        blip = [s * math.exp(-4.0 * i / len(blip)) for i, s in enumerate(blip)]
+        mix(out, int(at * RATE), fade(blip, 0.012, 0.035), rng.uniform(0.5, 0.9))
+        at += rng.uniform(0.08, 0.14)
+    return fade(low(out[:int(0.55 * RATE)], 2600), 0.01, 0.1)
+
+
+def chime(rng, v):
+    """A small bronze bell, softly struck."""
+    base = (587.33, 659.25, 880.0)[v]
+    out = struck(2.6, base, [(1.0, 1.0, 1.8), (2.0, 0.22, 2.6), (2.76, 0.16, 3.4), (4.07, 0.05, 5.0)])
+    return fade(out, 0.014, 0.9)
+
+
+def voiced(seconds, rng, pitch_at, formants, breath=0.05, rough=0.0, rough_hz=30.0):
+    """A throat: a soft pulse of harmonics through a few resonances."""
+    phase = 0.0
+    src = []
+    n = int(seconds * RATE)
     for i in range(n):
         t = i / RATE
-        out[i] += 0.25 * nz[i] * math.exp(-42.0 * t)
-    return fade_in_out(normalise(out, 0.72), 0.002, 0.03)
-
-
-def fx_stone(rng):
-    """Muted dry pebble crunch for stone, sand, and firm ground contact."""
-    seconds = 0.24
-    n = int(seconds * RATE)
-    nz = band(noise(seconds, rng), 500, 2600)
+        phase += TAU * pitch_at(t) * (1 + rng.uniform(-0.004, 0.004)) / RATE
+        s = sum(math.sin(k * phase) / k ** 1.3 for k in range(1, 8))
+        am = 1.0 - rough * (0.5 + 0.5 * math.sin(TAU * rough_hz * t + 1.7 * math.sin(TAU * 5.3 * t)))
+        src.append(s * am + rng.uniform(-1, 1) * breath)
     out = [0.0] * n
-    for i in range(n):
+    for freq, q, gain in formants:
+        for i, s in enumerate(resonate(src, freq, q)):
+            out[i] += s * gain
+    return out
+
+
+def creature(rng, v):
+    """A friendly two-syllable hum, rising or falling."""
+    out = silence(0.75)
+    base = (392.0, 440.0, 349.2)[v]
+    turns = ((1.0, 1.25), (1.2, 0.95), (0.95, 1.3))[v]
+    at = 0.02
+    for k, turn in enumerate(turns):
+        length = 0.20 if k == 0 else 0.34
+        start = base * (1.0 if k == 0 else turns[0])
+        syl = voiced(length, rng, lambda t: start * (1 + (turn - 1) * t / length), [(620, 3, 1.0), (1300, 5, 0.35)])
+        mix(out, int(at * RATE), fade(syl, 0.05, length * 0.5), 1.0)
+        at += length + 0.03
+    return fade(out, 0.02, 0.1)
+
+
+def roar(rng, v):
+    """A large open throat, far enough off not to frighten."""
+    base = (105.0, 90.0)[v]
+    call = voiced(1.5, rng, lambda t: base * (1 + 0.45 * math.sin(math.pi * min(1.0, t / 1.3))),
+                  [(380, 2.5, 1.0), (820, 3, 0.55), (2100, 4, 0.1)], breath=0.5, rough=0.6, rough_hz=27.0)
+    return fade(call, 0.18, 0.7)
+
+
+def growl(rng, v):
+    """A low rattle held in the throat."""
+    base = (72.0, 62.0)[v]
+    call = voiced(1.0, rng, lambda t: base * (1 - 0.12 * t), [(260, 3, 1.0), (640, 4, 0.4)], breath=0.25, rough=0.95,
+                  rough_hz=23.0)
+    return fade(call, 0.15, 0.4)
+
+
+def hiss(rng, v):
+    """Breath through the teeth, softened."""
+    n = int(0.9 * RATE)
+    air = high(low(noise(n, rng), (6200, 5200)[v]), (2400, 1900)[v])
+    return fade([s * math.sin(math.pi * min(1.0, (i / n) ** 0.55)) ** 1.5 for i, s in enumerate(air)], 0.09, 0.35)
+
+
+def squeak(rng, v):
+    """A small high voice: two quick rising chirrups."""
+    out = silence(0.4)
+    base = (1250.0, 1500.0)[v]
+    for k, at in enumerate((0.02, 0.17)):
+        call = voiced(0.11, rng, lambda t: base * (1 + 0.12 * k) * (1 + 1.8 * t), [(2300, 3, 1.0), (3600, 5, 0.3)])
+        mix(out, int(at * RATE), fade(call, 0.02, 0.05), 1.0 - 0.25 * k)
+    return fade(out, 0.01, 0.08)
+
+
+def fx_soft(rng, v):
+    """A cushioned step or landing."""
+    f = 105.0 * (1 + 0.12 * (v - 1))
+    nz = low(noise(int(0.24 * RATE), rng), 300)
+    out = []
+    for i, x in enumerate(nz):
         t = i / RATE
-        env = (math.exp(-20.0 * t) * min(1.0, t / 0.006))
-        tap = math.sin(2 * math.pi * 210.0 * t) * math.exp(-34.0 * t)
-        out[i] = (0.65 * nz[i] + 0.35 * tap) * env
-    return fade_in_out(normalise(out, 0.68), 0.003, 0.04)
+        out.append((0.55 * math.sin(TAU * (f * math.exp(-5.0 * t) + 42.0) * t) + 0.9 * x) * math.exp(-22.0 * t))
+    return fade(out, 0.012, 0.05)
 
 
-def fx_metal(rng):
-    """Soft muted bronze tap for metal landings, bumps, and knocks."""
-    seconds = 0.34
+def fx_wood(rng, v):
+    """A warm hollow wooden knock."""
+    out = struck(0.24, (290.0, 262.0, 325.0)[v], [(1.0, 0.85, 22.0), (1.58, 0.35, 32.0), (2.41, 0.12, 48.0)])
+    nz = band(noise(len(out), rng), 350, 1400)
+    out = [s + 0.2 * nz[i] * math.exp(-42.0 * i / RATE) for i, s in enumerate(out)]
+    return fade(out, 0.004, 0.05)
+
+
+def fx_stone(rng, v):
+    """A dry, muted pebble crunch."""
+    nz = band(noise(int(0.26 * RATE), rng), 450, 2400)
+    out = silence(0.26)
+    at = 0.0
+    for k in range(3 + v):  # a few grains, not one click
+        grain = [nz[i] * math.exp(-60.0 * i / RATE) for i in range(int(0.07 * RATE))]
+        mix(out, int(at * RATE), fade(grain, 0.004, 0.02), 1.0 / (1 + 0.6 * k))
+        at += rng.uniform(0.012, 0.035)
+    return fade(out[:int(0.26 * RATE)], 0.004, 0.06)
+
+
+def fx_metal(rng, v):
+    """A muted bronze tap."""
+    out = struck(0.5, (520.0, 466.0, 588.0)[v], [(1.0, 0.7, 9.0), (2.06, 0.28, 14.0), (3.18, 0.12, 20.0)])
+    return fade(out, 0.006, 0.15)
+
+
+def fx_whoosh(rng, v):
+    """A sweep of silk through air."""
+    n = int((0.42 + 0.05 * v) * RATE)
+    top = (1500, 1150, 1900)[v]
+    nz = high(sweep_low(noise(n, rng), lambda t: 300 + top * math.sin(math.pi * t)), 250)
+    return fade([x * math.sin(math.pi * i / n) ** 1.8 for i, x in enumerate(nz)], 0.04, 0.1)
+
+
+# --- loops -------------------------------------------------------------------
+
+def chimes(rng, seconds):
+    """A lantern's bells: a few far, soft strikes with long air between them."""
+    out = silence(seconds)
+    at = 0.6
+    while at < seconds - 1.0:
+        bell = chime(rng, rng.randrange(3))
+        mix(out, int(at * RATE), bell, rng.uniform(0.35, 1.0), wrap=True)
+        at += rng.uniform(2.8, 5.6)
+    return out
+
+
+def waver(seconds, rng, cycles=(1, 2, 3, 5)):
+    """A slow swell between 0 and 1 that comes back to where it began at the end of the loop."""
+    parts = [(c, rng.uniform(0, TAU), rng.uniform(0.5, 1.0) / c ** 0.5) for c in cycles]
+    total = sum(g for _, _, g in parts)
     n = int(seconds * RATE)
-    out = [0.0] * n
-    for mult, g, d in [(1.0, 0.7, 9.0), (2.06, 0.32, 14.0), (3.18, 0.16, 20.0)]:
-        for i in range(n):
-            t = i / RATE
-            out[i] += math.sin(2 * math.pi * 520.0 * mult * t) * g * math.exp(-d * t)
-    return fade_in_out(normalise(out, 0.62), 0.002, 0.06)
+    return [0.5 + 0.5 * sum(g * math.sin(TAU * c * i / n + ph) for c, ph, g in parts) / total for i in range(n)]
 
 
-def fx_whoosh(rng):
-    """Gentle silk-air brush sweep for wing/fin strokes, leaps, and soft wind voice."""
-    seconds = 0.36
-    n = int(seconds * RATE)
-    nz = band(noise(seconds, rng), 260, 1800)
-    out = [0.0] * n
-    for i in range(n):
+def airy(seconds, rng, lo, hi, depth, cycles=(1, 2, 3, 5), overlap=1.5):
+    """Filtered noise that swells and sinks: wind, far water."""
+    base = loopify(band(noise(int((seconds + overlap) * RATE), rng), lo, hi), overlap)
+    return [s * (1 - depth + depth * w * w * 2) for s, w in zip(base, waver(len(base) / RATE, rng, cycles))]
+
+
+def specks(out, rng, per_second, length, lo, hi, gain):
+    """Many tiny resonant ticks scattered round the loop: drops, flakes, leaf touching leaf."""
+    for _ in range(int(per_second * len(out) / RATE)):
+        f = math.exp(rng.uniform(math.log(lo), math.log(hi)))
+        n = max(8, int(rng.uniform(0.4, 1.0) * length * RATE))
+        g = gain * rng.random() ** 2
+        tick = [g * math.sin(TAU * f * i / RATE) * math.sin(math.pi * min(1.0, 4 * i / n) / 2)
+                * math.exp(-5.0 * i / n) * (1 - i / n) for i in range(n)]
+        mix(out, rng.randrange(len(out)), tick, wrap=True)
+    return out
+
+
+def sea(rng, seconds):
+    """Open water: a broad low breathing with a little wind over it."""
+    deep = airy(seconds, rng, 70, 420, 0.7, (2, 3))
+    air = airy(seconds, rng, 300, 1600, 0.6, (1, 4, 5))
+    return [a + 0.35 * b for a, b in zip(deep, air)]
+
+
+def waves(rng, seconds):
+    """Far waves: each one rises slowly, spills, and draws back."""
+    out = [0.15 * s for s in airy(seconds, rng, 120, 700, 0.3)]
+    at = 0.5
+    while at < seconds - 3.0:
+        length = rng.uniform(4.0, 6.0)
+        n = int(length * RATE)
+        surf = sweep_low(noise(n, rng), lambda t: 250 + 1700 * math.sin(math.pi * min(1.0, t * 1.25)) ** 3)
+        surf = [s * math.sin(math.pi * (i / n) ** 0.75) ** 2 for i, s in enumerate(high(surf, 90))]
+        mix(out, int(at * RATE), surf, rng.uniform(0.5, 1.0), wrap=True)
+        at += rng.uniform(3.6, 5.4)
+    return out
+
+
+def storm(rng, seconds):
+    """Heavy wind with gusts and a thin whistle in them."""
+    body = airy(seconds, rng, 80, 700, 0.8, (2, 3, 5, 7))
+    hiss = airy(seconds, rng, 500, 2200, 0.9, (3, 5, 7))
+    whistle = resonate(loopify(noise(int((seconds + 1) * RATE), rng), 1.0), 760, 14)
+    swell = waver(seconds, rng, (2, 3))
+    return [a + 0.3 * b + 0.5 * c * w ** 3 for a, b, c, w in zip(body, hiss, whistle, swell)]
+
+
+def rain(rng, seconds):
+    """Rain on leaves and water: a soft wash and very many small drops."""
+    out = [0.16 * s for s in airy(seconds, rng, 700, 5200, 0.25)]
+    specks(out, rng, 190, 0.012, 1300, 6000, 0.16)
+    return specks(out, rng, 9, 0.05, 500, 1500, 0.3)
+
+
+def night(rng, seconds):
+    """Crickets, some near and some far, each with its own pace."""
+    out = [0.02 * s for s in airy(seconds, rng, 150, 900, 0.4)]
+    for f, chirps, gain in ((4200, 17, 0.20), (3720, 13, 0.10), (4650, 22, 0.05), (3300, 9, 0.05)):
+        gap = len(out) / chirps
+        offset = rng.random() * gap
+        for k in range(chirps):
+            if rng.random() < 0.18:
+                continue  # it rests now and then
+            syl = tone(0.022, lambda t: f)
+            syl = fade(syl, 0.006, 0.01)
+            start = int(offset + k * gap + rng.uniform(-0.04, 0.04) * RATE)
+            for p in range(rng.randrange(3, 5)):
+                mix(out, start + int(p * 0.036 * RATE), syl, gain, wrap=True)
+    return low(out, 6500, wrap=True)
+
+
+def night_air(rng, seconds):
+    """The still air of a night: hardly anything."""
+    return airy(seconds, rng, 70, 380, 0.5, (1, 2, 3))
+
+
+def snowfall(rng, seconds):
+    """The hush of falling snow: muffled air and now and then a flake touching."""
+    out = airy(seconds, rng, 90, 520, 0.35, (1, 2))
+    return specks(out, rng, 5, 0.02, 2200, 4200, 0.05)
+
+
+def leaves(rng, seconds):
+    """Leaves and grass stirring."""
+    swell = waver(seconds, rng, (2, 3, 5))
+    out = [0.18 * s * w for s, w in zip(airy(seconds, rng, 1400, 5000, 0.3), swell)]
+    for _ in range(int(seconds * 42)):
+        at = rng.randrange(len(out))
+        if rng.random() > swell[at] ** 2 * 1.6:
+            continue  # they stir together, when the air moves
+        n = int(rng.uniform(0.008, 0.05) * RATE)
+        brush = high(low(noise(n, rng), 5200), 1800)
+        mix(out, at, [s * math.sin(math.pi * i / n) ** 2 for i, s in enumerate(brush)], rng.uniform(0.1, 0.45), wrap=True)
+    return out
+
+
+def reeds(rng, seconds):
+    """Water lapping among stems."""
+    out = [0.05 * s for s in airy(seconds, rng, 200, 1100, 0.6)]
+    at = 0.2
+    while at < seconds:
+        n = int(rng.uniform(0.25, 0.6) * RATE)
+        top = rng.uniform(600, 1300)
+        lap = sweep_low(noise(n, rng), lambda t: 200 + top * math.sin(math.pi * t))
+        mix(out, int(at * RATE), [s * math.sin(math.pi * i / n) ** 2 for i, s in enumerate(lap)],
+            rng.uniform(0.2, 0.7), wrap=True)
+        if rng.random() < 0.5:
+            mix(out, int((at + 0.15) * RATE), drop(rng, 0), rng.uniform(0.05, 0.2), wrap=True)
+        at += rng.uniform(0.5, 1.5)
+    return out
+
+
+# --- single sounds from a place ------------------------------------------------
+
+def drop(rng, v):
+    """One drop into still water."""
+    out = silence(0.7)
+    f0 = rng.uniform(650, 1100)
+    for at, share in ((0.02, 1.0), (rng.uniform(0.13, 0.22), 0.25)):
+        ring = tone(0.14, lambda t: f0 * (1 + 0.9 * min(1.0, t / 0.05)))
+        ring = [s * math.exp(-34.0 * i / RATE) for i, s in enumerate(ring)]
+        mix(out, int(at * RATE), fade(ring, 0.004, 0.02), share)
+    return fade(out, 0.005, 0.2)
+
+
+def gust(rng, v):
+    """One gust passing."""
+    n = int((3.4 + 0.5 * v) * RATE)
+    top = (900, 650, 1300)[v]
+    air = high(sweep_low(noise(n, rng), lambda t: 180 + top * math.sin(math.pi * t) ** 2), 100)
+    return fade([s * math.sin(math.pi * i / n) ** 2 for i, s in enumerate(air)], 0.3, 0.6)
+
+
+def frog(rng, v):
+    """A frog: two or three rattling calls."""
+    out = silence(1.3)
+    base = (150.0, 190.0, 125.0)[v]
+    body = (850, 1150, 700)[v]
+    at = 0.03
+    for _ in range(2 + v % 2):
+        length = rng.uniform(0.16, 0.24)
+        call = voiced(length, rng, lambda t: base * (1 + 0.25 * t / length), [(body, 6, 1.0), (body * 2.1, 8, 0.3)],
+                      rough=0.95, rough_hz=rng.uniform(32, 44))
+        mix(out, int(at * RATE), fade(call, 0.03, 0.08), 1.0)
+        at += length + rng.uniform(0.14, 0.26)
+    return fade(out, 0.01, 0.1)
+
+
+def thunder(rng, v):
+    """Thunder a long way off: no crack, only the rolling."""
+    n = int((5.0 + v) * RATE)
+    roll = sweep_low(noise(n, rng), lambda t: 340 - 240 * t)
+    bumps = [rng.uniform(0.05, 0.55) for _ in range(5)]
+    out = []
+    for i, s in enumerate(high(roll, 45)):
         t = i / n
-        env = math.sin(math.pi * t) ** 1.6
-        out[i] = nz[i] * env
-    return fade_in_out(normalise(out, 0.62), 0.02, 0.06)
+        env = sum(math.exp(-((t - b) / 0.07) ** 2) * (1 - b) for b in bumps) + 0.25 * math.sin(math.pi * t)
+        out.append(s * env * math.exp(-1.6 * t))
+    return fade(out, 0.4, 1.8)
 
 
-# --- the catalogue ---------------------------------------------------------
+# name -> (maker, seconds, rate, loudness). A maker of noise cross-fades its own seam. Lengths differ on purpose, so
+# that two layers never come round together.
+LOOPS = {
+    'chimes': (chimes, 14.0, 24000, LOOP_DB),
+    'sea': (sea, 21.0, 16000, LOOP_DB),
+    'waves': (waves, 19.0, 16000, LOOP_DB),
+    'storm': (storm, 17.0, 16000, LOOP_DB + 2),
+    'rain': (rain, 11.0, 24000, LOOP_DB),
+    'night': (night, 13.0, 24000, LOOP_DB - 4),
+    'night_air': (night_air, 15.0, 16000, LOOP_DB - 6),
+    'snowfall': (snowfall, 15.0, 16000, LOOP_DB - 8),
+    'leaves': (leaves, 12.0, 24000, LOOP_DB - 2),
+    'reeds': (reeds, 16.0, 24000, LOOP_DB - 2),
+}
 
-def build_all(out_dir, fx_only=False):
+# name -> (maker, how many variants, loudness, rate)
+PLACED = {
+    'drop': (drop, 3, EVENT_DB - 2, 24000),
+    'gust': (gust, 3, EVENT_DB - 4, 16000),
+    'frog': (frog, 3, EVENT_DB - 2, 24000),
+    'thunder': (thunder, 2, EVENT_DB, 16000),
+}
+
+
+# name -> (maker, how many variants, loudness)
+SHORT = {
+    'enter': (enter, 3, EVENT_DB - 2),
+    'sun': (sun, 1, EVENT_DB - 1),
+    'bubble': (bubble, 4, EVENT_DB),
+    'chime': (chime, 3, EVENT_DB),
+    'creature': (creature, 3, EVENT_DB),
+    'voice_roar': (roar, 2, EVENT_DB),
+    'voice_growl': (growl, 2, EVENT_DB),
+    'voice_hiss': (hiss, 2, EVENT_DB - 4),
+    'voice_squeak': (squeak, 2, EVENT_DB - 2),
+    'fx_soft': (fx_soft, 3, EVENT_DB),
+    'fx_wood': (fx_wood, 3, EVENT_DB),
+    'fx_stone': (fx_stone, 3, EVENT_DB),
+    'fx_metal': (fx_metal, 3, EVENT_DB),
+    'fx_whoosh': (fx_whoosh, 3, EVENT_DB),
+}
+
+
+def build(out_dir):
     os.makedirs(out_dir, exist_ok=True)
-    made = {}
-    rates = {}
-
-    def one(name, fn, seed):
-        rng = random.Random(seed)
-        made[name] = write_wav(os.path.join(out_dir, name), fn(rng), RATE)
-        rates[name] = RATE
-
-    if not fx_only:
-        # Only the five event sounds that are still synthesised are written here.
-        # The loops, the guqin (guqin, bloom, guqin_pluck) and the brush are real
-        # recordings (see docs/sound-credits.md) and are not generated, so running
-        # this script never overwrites them.
-        one('enter.wav', enter_swell, 3100)
-        one('return.wav', return_sound, 3300)
-        one('bubble.wav', soft_bubble, 3400)
-        one('chime.wav', chime, 3500)
-        one('creature.wav', creature, 3600)
-    one('fx_soft.wav', fx_soft, 4100)
-    one('fx_wood.wav', fx_wood, 4200)
-    one('fx_stone.wav', fx_stone, 4300)
-    one('fx_metal.wav', fx_metal, 4400)
-    one('fx_whoosh.wav', fx_whoosh, 4500)
-    return made, rates
+    for name, (maker, count, db) in SHORT.items():
+        for v in range(count):
+            label = f'{name}_{v + 1}'
+            buf = maker(rng_for(label), v)
+            write_wav(os.path.join(out_dir, label + '.wav'), level(buf, db, window=0.1))
+    for name, (maker, count, db, rate) in PLACED.items():
+        for v in range(count):
+            label = f'{name}_{v + 1}'
+            buf = resample(maker(rng_for(label), v), RATE, rate)
+            write_wav(os.path.join(out_dir, label + '.wav'), level(buf, db, rate, window=0.3), rate)
+    for name, (maker, seconds, rate, db) in LOOPS.items():
+        buf = best_seam(resample(maker(rng_for(name), seconds), RATE, rate, wrap=True), rate)
+        write_wav(os.path.join(out_dir, name + '.wav'), level(buf, db, rate), rate)
 
 
 if __name__ == '__main__':
-    args = [a for a in sys.argv[1:] if a != '--fx-only']
-    fx_only = '--fx-only' in sys.argv[1:]
-    out = args[0] if args else 'pico/app/src/main/assets/audio'
-    made, rates = build_all(out, fx_only=fx_only)
-    total = 0
-    for name in sorted(made):
-        path = os.path.join(out, name)
-        size = os.path.getsize(path)
-        total += size
-        secs = made[name] / rates[name]
-        print(f'{name:18s} {rates[name] // 1000:>2d}k  {secs:5.1f}s  '
-              f'{size / 1024:7.1f} KiB')
-    print(f'{"total":18s}              {total / 1024:7.1f} KiB '
-          f'({total / 1_000_000:.2f} MB)')
+    build(sys.argv[1] if len(sys.argv) > 1 else 'pico/app/src/main/assets/audio')

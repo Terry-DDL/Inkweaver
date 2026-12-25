@@ -209,9 +209,6 @@ internal class TransitionDriver(
                             title = design?.name.takeIf { steady },
                         ),
                     )
-                    if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.SWELL_AND_HOLD) {
-                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.GUQIN_PLUCK)
-                    }
                     if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.BLOOMING) {
                         completeLogged = false
                         sunChimed = false
@@ -224,7 +221,7 @@ internal class TransitionDriver(
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.BLOOMING && !sunChimed && timeline.bloomProgress >= 0.82f) {
                         sunChimed = true
-                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.CHIME)
+                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.SUN)
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.STEADY && !completeLogged) {
                         completeLogged = true
