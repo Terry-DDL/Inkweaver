@@ -11,6 +11,7 @@ import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.PartMove
 import dev.inkweaver.app.form.WaveAxis
 import dev.inkweaver.app.touch.LifePlayer
+import java.util.stream.IntStream
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -363,7 +364,7 @@ internal class PartRig private constructor(
         for (v in 0 until vc) {
             computeWeightsInto(canon[v * 3], canon[v * 3 + 1], canon[v * 3 + 2], blendRadius, joints, weights, v * 4)
         }
-        if (indices != null) repeat(SMOOTHINGS) { smoothWeights(joints, weights, indices) }
+        if (indices != null) smoothWeights(joints, weights, indices)
         return SkinBinding(canon, joints, weights, vc, restDesignPos = positions.copyOf(), edgeIndices = indices).also {
             it.bend = bend?.bind(canon)
             it.form = form?.bind(canon)
@@ -371,42 +372,89 @@ internal class PartRig private constructor(
     }
 
     /**
-     * One pass of the usual skin weight smoothing: every vertex takes half of its own weights and half of the mean of
-     * its neighbours on the mesh, so two vertices of one triangle never follow very different bones.
+     * [SMOOTHINGS] passes of the usual skin weight smoothing: in each, every vertex takes half of its own weights and
+     * half of the mean of its neighbours on the mesh, so two vertices of one triangle never follow very different bones.
+     * A pass reads only the one before it, so its vertices are shared out among the processor's cores.
      */
     private fun smoothWeights(joints: IntArray, weights: FloatArray, indices: IntArray) {
         val vc = joints.size / 4
         val degree = IntArray(vc)
         for (i in indices) degree[i] += 2
-        val acc = FloatArray(vc * bones.size)
-        for (v in 0 until vc) for (k in 0 until 4) acc[v * bones.size + joints[v * 4 + k]] += 0.5f * weights[v * 4 + k]
-        fun give(from: Int, to: Int) {
-            val share = 0.5f / degree[to]
-            for (k in 0 until 4) acc[to * bones.size + joints[from * 4 + k]] += share * weights[from * 4 + k]
-        }
+        // The neighbours of vertex v are `near[first[v]]` up to `near[first[v + 1]]`, in the order of the triangles.
+        val first = IntArray(vc + 1)
+        for (v in 0 until vc) first[v + 1] = first[v] + degree[v]
+        val at = first.copyOf()
+        val near = IntArray(first[vc])
         for (t in indices.indices step 3) for (e in 0 until 3) {
             val u = indices[t + e]; val v = indices[t + (e + 1) % 3]
-            give(u, v); give(v, u)
+            near[at[v]++] = u
+            near[at[u]++] = v
         }
-        for (v in 0 until vc) {
-            if (degree[v] == 0) continue
-            val row = v * bones.size
-            var sum = 0f
+        var fromJ = joints.copyOf()
+        var fromW = weights.copyOf()
+        var toJ = joints.copyOf()
+        var toW = weights.copyOf()
+        val shares = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
+        repeat(SMOOTHINGS) {
+            val readJ = fromJ; val readW = fromW; val writeJ = toJ; val writeW = toW
+            IntStream.range(0, shares).parallel().forEach { n ->
+                smoothShare(vc * n / shares, vc * (n + 1) / shares, first, near, readJ, readW, writeJ, writeW)
+            }
+            fromJ = writeJ; toJ = readJ
+            fromW = writeW; toW = readW
+        }
+        fromJ.copyInto(joints)
+        fromW.copyInto(weights)
+    }
+
+    /** One pass of [smoothWeights] over the vertices from [start] up to [end]. */
+    private fun smoothShare(
+        start: Int, end: Int, first: IntArray, near: IntArray,
+        fromJ: IntArray, fromW: FloatArray, toJ: IntArray, toW: FloatArray,
+    ) {
+        val acc = FloatArray(bones.size)
+        // The bones with a weight at this vertex, so that the others are not looked through.
+        val met = IntArray(bones.size)
+        for (v in start until end) {
+            val o = v * 4
+            val from = first[v]; val to = first[v + 1]
+            if (from == to) {
+                for (k in 0 until 4) { toJ[o + k] = fromJ[o + k]; toW[o + k] = fromW[o + k] }
+                continue
+            }
+            // Half of the own weights, then a share of each neighbour's; `degree` counts every neighbour once here.
+            val share = 0.5f / (to - from)
+            var count = 0
+            for (m in from - 1 until to) {
+                val u = if (m < from) o else near[m] * 4
+                val part = if (m < from) 0.5f else share
+                for (k in 0 until 4) {
+                    val w = part * fromW[u + k]
+                    if (w <= 0f) continue
+                    val b = fromJ[u + k]
+                    if (acc[b] == 0f) met[count++] = b
+                    acc[b] += w
+                }
+            }
             for (k in 0 until 4) {
                 var best = 0
-                for (b in 1 until bones.size) if (acc[row + b] > acc[row + best]) best = b
-                joints[v * 4 + k] = best; weights[v * 4 + k] = acc[row + best]
-                acc[row + best] = 0f
+                for (m in 0 until count) {
+                    val b = met[m]
+                    if (acc[b] > acc[best] || (acc[b] == acc[best] && b < best)) best = b
+                }
+                toJ[o + k] = best; toW[o + k] = acc[best]
+                acc[best] = 0f
             }
             // As in [computeWeightsInto]: only what a bone has over the fifth, so that neighbours never jump apart.
             var fifth = 0f
-            for (b in 0 until bones.size) fifth = maxOf(fifth, acc[row + b])
-            if (weights[v * 4] - fifth < 1e-5f) fifth = 0f
+            for (m in 0 until count) { fifth = maxOf(fifth, acc[met[m]]); acc[met[m]] = 0f }
+            if (toW[o] - fifth < 1e-5f) fifth = 0f
+            var sum = 0f
             for (k in 0 until 4) {
-                weights[v * 4 + k] = maxOf(weights[v * 4 + k] - fifth, 0f)
-                sum += weights[v * 4 + k]
+                toW[o + k] = maxOf(toW[o + k] - fifth, 0f)
+                sum += toW[o + k]
             }
-            for (k in 0 until 4) weights[v * 4 + k] /= sum
+            for (k in 0 until 4) toW[o + k] /= sum
         }
     }
 

@@ -40,9 +40,35 @@ import java.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-/** The name of a completed drawing as the letters of a short vertical inscription. The name comes from outside and is only text. */
+/** The name of a completed drawing: horizontal scroll for English/Latin, vertical columns for Chinese/CJK. */
 internal object InscriptionText {
     const val MOST = 12
+    const val MOST_HORIZONTAL = 24
+
+    fun isCjk(name: String): Boolean = name.any { c ->
+        val block = Character.UnicodeBlock.of(c)
+        block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
+            block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
+            block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS ||
+            block == Character.UnicodeBlock.HIRAGANA ||
+            block == Character.UnicodeBlock.KATAKANA ||
+            block == Character.UnicodeBlock.HANGUL_SYLLABLES ||
+            block == Character.UnicodeBlock.BOPOMOFO
+    }
+
+    /** Plain trimmed display title for horizontal English/Latin scrolls. */
+    fun horizontalTitle(name: String): String {
+        val clean = name.map { if (isPlain(it)) it else ' ' }.joinToString("").trim().replace(Regex("\\s+"), " ")
+        if (clean.length <= MOST_HORIZONTAL) return clean
+        val words = clean.split(' ').filter { it.isNotEmpty() }
+        val kept = ArrayDeque<String>()
+        for (word in words.asReversed()) {
+            val len = kept.sumOf { it.length + 1 } + word.length
+            if (len > MOST_HORIZONTAL) break
+            kept.addFirst(word)
+        }
+        return if (kept.isEmpty()) words.lastOrNull()?.take(MOST_HORIZONTAL).orEmpty() else kept.joinToString(" ")
+    }
 
     /** The last whole words that fit, because the noun stands last: "Silkfin Brocade Carp" becomes "Brocade Carp". */
     fun letters(name: String): List<String> {
@@ -65,14 +91,19 @@ internal object InscriptionText {
     }
 }
 
-/** Hangs beside the subject for a few seconds after the world stands in all its colours. */
+/** Hangs beside and above the subject for a few seconds after the world stands in all its colours. */
 internal class Inscription(val entity: Entity, private val scale: Float) {
-    fun unroll(amount: Float) {
+    fun unroll(amount: Float, horizontal: Boolean = false) {
         entity.components[TransformComponent::class.java]?.apply {
             if (amount > 0.01f) {
-                // It hangs from its upper edge.
-                setPosition(Vector3(2.95f, TOP - HEIGHT_M / 2 * amount, -6.1f))
-                setScaleVector(Vector3(scale, scale * amount, scale))
+                if (horizontal) {
+                    // Positioned high above swimming fish schools so nothing swims through the English banner.
+                    setPosition(Vector3(2.85f, HORIZ_TOP_Y, SCROLL_Z))
+                    setScaleVector(Vector3(scale * amount, scale, scale))
+                } else {
+                    setPosition(Vector3(2.95f, VERT_TOP_Y - HEIGHT_M / 2 * amount, SCROLL_Z))
+                    setScaleVector(Vector3(scale, scale * amount, scale))
+                }
             } else {
                 setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f))
             }
@@ -83,41 +114,76 @@ internal class Inscription(val entity: Entity, private val scale: Float) {
         const val WIDTH_DP = 172f
         const val HEIGHT_DP = 480f
         const val HEIGHT_M = 2.0f
-        private const val TOP = 3.05f
+        const val HORIZ_WIDTH_DP = 460f
+        const val HORIZ_HEIGHT_DP = 136f
+        const val HORIZ_WIDTH_M = 2.15f
+        private const val VERT_TOP_Y = 3.55f
+        const val HORIZ_TOP_Y = 3.05f
+        const val SCROLL_Z = -6.3f
     }
 }
 
 /** @param name the name to show now, or null. */
 @Composable
 internal fun rememberInscription(name: String?): Inscription {
-    var letters by remember { mutableStateOf(emptyList<String>()) }
-    val meters = LocalPhysicalLengthConverter.current.dpToLength(Inscription.HEIGHT_DP.dp, LengthUnit.Meters).coerceAtLeast(0.05f)
-    val panel = attachmentPanelComponent(size = panelSize(Inscription.WIDTH_DP.dp, Inscription.HEIGHT_DP.dp)) { Scroll(letters) }
-    val inscription = remember {
-        Inscription(Entity().apply { setName("Inscription"); components[AttachmentPanelComponent::class.java] = panel }, Inscription.HEIGHT_M / meters).also { it.unroll(0f) }
+    val isVertical = name?.let(InscriptionText::isCjk) == true
+    val letters = remember(name) { name?.let(InscriptionText::letters).orEmpty() }
+    val title = remember(name) { name?.let(InscriptionText::horizontalTitle).orEmpty() }
+    val panelW = if (isVertical) Inscription.WIDTH_DP else Inscription.HORIZ_WIDTH_DP
+    val panelH = if (isVertical) Inscription.HEIGHT_DP else Inscription.HORIZ_HEIGHT_DP
+    val meters = LocalPhysicalLengthConverter.current.dpToLength(
+        (if (isVertical) Inscription.HEIGHT_DP else Inscription.HORIZ_WIDTH_DP).dp,
+        LengthUnit.Meters,
+    ).coerceAtLeast(0.05f)
+    val scale = (if (isVertical) Inscription.HEIGHT_M else Inscription.HORIZ_WIDTH_M) / meters
+    val panel = attachmentPanelComponent(size = panelSize(panelW.dp, panelH.dp)) {
+        if (isVertical) VerticalScroll(letters) else HorizontalScroll(title)
     }
-    LaunchedEffect(name) {
+    val inscription = remember(isVertical) {
+        Inscription(Entity().apply { setName("Inscription"); components[AttachmentPanelComponent::class.java] = panel }, scale).also { it.unroll(0f, !isVertical) }
+    }
+    LaunchedEffect(name, isVertical) {
         val amount = Animatable(0f)
         try {
-            letters = name?.let(InscriptionText::letters).orEmpty()
-            if (letters.isEmpty()) return@LaunchedEffect
-            amount.animateTo(1f, tween(900)) { unrollSafely(inscription, value) }
+            if ((isVertical && letters.isEmpty()) || (!isVertical && title.isEmpty())) return@LaunchedEffect
+            amount.animateTo(1f, tween(900)) { unrollSafely(inscription, value, !isVertical) }
             delay(6_000)
-            amount.animateTo(0f, tween(700)) { unrollSafely(inscription, value) }
+            amount.animateTo(0f, tween(700)) { unrollSafely(inscription, value, !isVertical) }
         } finally {
-            unrollSafely(inscription, 0f)
+            unrollSafely(inscription, 0f, !isVertical)
         }
     }
     return inscription
 }
 
 /** The name is an ornament: if the engine refuses it, the world goes on. */
-private fun unrollSafely(inscription: Inscription, amount: Float) {
-    runCatching { inscription.unroll(amount) }.onFailure { Log.w("InkweaverWorld", "inscription skipped", it) }
+private fun unrollSafely(inscription: Inscription, amount: Float, horizontal: Boolean) {
+    runCatching { inscription.unroll(amount, horizontal) }.onFailure { Log.w("InkweaverWorld", "inscription skipped", it) }
 }
 
 @Composable
-private fun Scroll(letters: List<String>) {
+private fun HorizontalScroll(title: String) {
+    Row(
+        Modifier.fillMaxSize().background(PaperSheetStyle.PaperWarmFallback).border(2.dp, PaperSheetStyle.PaperEdgeBorder).padding(horizontal = 28.dp, vertical = 18.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            color = PaperSheetStyle.InkPrimary,
+            fontSize = 36.sp,
+            lineHeight = 40.sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            modifier = Modifier.weight(1f).padding(end = 18.dp),
+        )
+        Seal()
+    }
+}
+
+@Composable
+private fun VerticalScroll(letters: List<String>) {
     Column(
         // Paper from edge to edge, so that the room never shows through the panel.
         Modifier.fillMaxSize().background(PaperSheetStyle.PaperWarmFallback).border(2.dp, PaperSheetStyle.PaperEdgeBorder).padding(vertical = 22.dp),

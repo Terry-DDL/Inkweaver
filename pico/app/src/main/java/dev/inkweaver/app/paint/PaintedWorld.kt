@@ -272,13 +272,22 @@ class PaintedWorld private constructor(
             val foot = Footprint(if (rich || wet) solids.map { it.mesh } else emptyList())
             // Split the subject's foot shadow into its own batch so a living subject carries it (IW-30C); at rest identical.
             val standing = others.filterNot { travels(it.first.design) }.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } }
-            val shadowResult = if (dry) ContactShadows.of(
-                foot, world.items, world.ground, palette, splitSubject = true,
-                still = if (standing.isEmpty()) null else Footprint(standing),
-                land = world.land,
-                meshes = solids.map { it.mesh },
-                light = sun,
-            ) else ContactShadows.Result(null, null)
+            val shadowResult = when {
+                dry -> ContactShadows.of(
+                    foot, world.items, world.ground, palette, splitSubject = true,
+                    still = if (standing.isEmpty()) null else Footprint(standing),
+                    land = world.land,
+                    meshes = solids.map { it.mesh },
+                    light = sun,
+                )
+                wet -> ContactShadows.of(
+                    foot, emptyList(), world.ground, palette, splitSubject = true,
+                    land = world.land,
+                    meshes = solids.map { it.mesh },
+                    light = sun,
+                )
+                else -> ContactShadows.Result(null, null)
+            }
             val shadows = shadowResult.items
             val subjectShadow = shadowResult.subject
             val extraSubjects = others.mapIndexed { n, (subject, own) ->
