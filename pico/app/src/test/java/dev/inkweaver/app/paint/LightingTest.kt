@@ -16,11 +16,11 @@ class LightingTest {
     fun painterAndSunDiscShareTheExactSameDirection() {
         val len = hypot(hypot(Painter.LIGHT[0], Painter.LIGHT[1]), Painter.LIGHT[2])
         assertEquals(1f, len, 1e-4f)
-        for (i in 0..2) assertEquals(Painter.LIGHT[i], SkyCelestial.SUN_DIR[i], 1e-5f)
+        for (i in 0..2) assertEquals(Painter.LIGHT[i], SkyCelestial.sunDirFor(dev.inkweaver.app.form.Mood.NIGHT)[i], 1e-5f)
         // Shadow projects opposite the horizontal sun vector.
         val hs = hypot(Painter.LIGHT[0], Painter.LIGHT[2])
-        assertEquals(-Painter.LIGHT[0] / hs, Painter.SHADOW_DIR[0], 1e-4f)
-        assertEquals(-Painter.LIGHT[2] / hs, Painter.SHADOW_DIR[1], 1e-4f)
+        assertEquals(-Painter.LIGHT[0] / hs, Painter.shadowDir(Painter.LIGHT)[0], 1e-4f)
+        assertEquals(-Painter.LIGHT[2] / hs, Painter.shadowDir(Painter.LIGHT)[1], 1e-4f)
     }
 
     @Test
@@ -66,7 +66,7 @@ class LightingTest {
             mz += batch.positions[i * 3 + 2]
         }
         mx /= n; mz /= n
-        val dot = mx * Painter.SHADOW_DIR[0] + mz * Painter.SHADOW_DIR[1]
+        val dot = mx * Painter.shadowDir(Painter.LIGHT)[0] + mz * Painter.shadowDir(Painter.LIGHT)[1]
         assertTrue("shadow cast away from sun: ($mx, $mz) dot=$dot", dot > 0.5f)
     }
 

@@ -17,7 +17,7 @@ import kotlin.math.sin
 
 /**
  * Soft stains just above the ground under trees, rocks and houses, and a crisp softly-feathered projected
- * silhouette shadow of the subject (legs, torso, head, tail, antlers) cast away from [Painter.LIGHT] (IW-64 PM #3).
+ * silhouette shadow of the subject (legs, torso, head, tail, antlers) cast away from [light] (IW-64 PM #3).
  */
 internal object ContactShadows {
     /** Above the painted ground, which lies at -0.02 (and near-ground at -0.015). */
@@ -35,7 +35,7 @@ internal object ContactShadows {
 
     /**
      * The item shadows and, separately, the subject's own shadow. When [meshes] is supplied, the subject shadow
-     * is rasterized from the sculpture's actual projected outline along [Painter.LIGHT] (zero overlap darkening)
+     * is rasterized from the sculpture's actual projected outline along [light] (zero overlap darkening)
      * with a soft painterly ink-wash edge.
      */
     fun of(
@@ -44,16 +44,17 @@ internal object ContactShadows {
         still: Footprint? = null,
         land: Land = Land.FLAT,
         meshes: List<FormMesh> = emptyList(),
+        light: FloatArray = Painter.LIGHT,
     ): Result {
         val itemStains = Stains(ground, palette, land)
-        for (i in items) if (hypot(i.x, i.z) < FARTHEST) spot(itemStains, i)
-        still?.let { body(itemStains, it) }
+        for (i in items) if (hypot(i.x, i.z) < FARTHEST) spot(itemStains, i, light)
+        still?.let { body(itemStains, it, light) }
         if (!splitSubject) {
-            if (meshes.isNotEmpty()) projectedBody(itemStains, foot, meshes) else body(itemStains, foot)
+            if (meshes.isNotEmpty()) projectedBody(itemStains, foot, meshes, light) else body(itemStains, foot, light)
             return Result(itemStains.buffer.build(), null)
         }
         val bodyStains = Stains(ground, palette, land)
-        if (meshes.isNotEmpty()) projectedBody(bodyStains, foot, meshes) else body(bodyStains, foot)
+        if (meshes.isNotEmpty()) projectedBody(bodyStains, foot, meshes, light) else body(bodyStains, foot, light)
         return Result(itemStains.buffer.build(), bodyStains.buffer.build())
     }
 
@@ -76,10 +77,9 @@ internal object ContactShadows {
         }
     }
 
-    /** Projects every triangle of [meshes] along [Painter.LIGHT] onto a crisp true-size silhouette grid, capped below 2x height (IW-71 Step 2). */
-    private fun projectedBody(out: Stains, foot: Footprint, meshes: List<FormMesh>) {
+    /** Projects every triangle of [meshes] along [light] onto a crisp true-size silhouette grid, capped below 2x height (IW-71 Step 2). */
+    private fun projectedBody(out: Stains, foot: Footprint, meshes: List<FormMesh>, l: FloatArray) {
         // Elevation slope keeps the cast shadow clearly readable yet never longer than ~1.4x body height.
-        val l = Painter.LIGHT
         val sy = max(l[1], 0.68f)
         val kx = -l[0] / sy
         val kz = -l[2] / sy
@@ -96,7 +96,7 @@ internal object ContactShadows {
                 if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz
             }
         }
-        if (!minX.isFinite() || maxX <= minX || maxZ <= minZ) { body(out, foot); return }
+        if (!minX.isFinite() || maxX <= minX || maxZ <= minZ) { body(out, foot, l); return }
         val spanRaw = max(maxX - minX, maxZ - minZ)
         val pad = (spanRaw * 0.08f).coerceIn(0.08f, 0.28f)
         minX -= pad; minZ -= pad; maxX += pad; maxZ += pad
@@ -204,15 +204,14 @@ internal object ContactShadows {
             if (max(max(soft[a], soft[b]), max(soft[e], soft[f])) < FAINT) continue
             for (v in intArrayOf(a, e, b, b, e, f)) indices.add(corner(v))
         }
-        if (indices.isEmpty()) { body(out, foot); return }
+        if (indices.isEmpty()) { body(out, foot, l); return }
         out.add(at.toFloatArray(), alpha.toFloatArray(), indices.toIntArray())
     }
 
-    /** Darkest at the feet, with a long soft projected shadow cast away from [Painter.LIGHT]. */
-    private fun body(out: Stains, foot: Footprint) {
+    /** Darkest at the feet, with a long soft projected shadow cast away from [light]. */
+    private fun body(out: Stains, foot: Footprint, light: FloatArray) {
         if (foot.cells.isEmpty()) return
-        val sx = Painter.SHADOW_DIR[0]
-        val sz = Painter.SHADOW_DIR[1]
+        val (sx, sz) = Painter.shadowDir(light)
         val castPad = (CAST_STEPS * CAST_STEP_CELLS).toInt() + 2
         val left = foot.cells.minOf { it.column } - SPREAD - castPad
         val near = foot.cells.minOf { it.row } - SPREAD - castPad
@@ -228,7 +227,7 @@ internal object ContactShadows {
                     soft[row * wide + col] += exp(-(i * i + j * j) / 5.5f) * c.closeness
                 }
             }
-            // Long soft cast shadow sweeping away from the sun (toward the viewer's left).
+            // Long soft cast shadow sweeping away from the sun across the ground.
             for (step in 1..CAST_STEPS) {
                 val offC = (sx * step * CAST_STEP_CELLS).toInt()
                 val offR = (sz * step * CAST_STEP_CELLS).toInt()
@@ -278,11 +277,10 @@ internal object ContactShadows {
         else -> 0f
     }
 
-    private fun spot(out: Stains, item: WorldItem) {
+    private fun spot(out: Stains, item: WorldItem, light: FloatArray) {
         val r = radius(item.kind) * item.scale
         if (r == 0f) return
-        val sx = Painter.SHADOW_DIR[0]
-        val sz = Painter.SHADOW_DIR[1]
+        val (sx, sz) = Painter.shadowDir(light)
         val tall = when (item.kind) {
             WorldKind.OLD_TREE, WorldKind.PINE, WorldKind.WILLOW, WorldKind.PLUM, WorldKind.POPLAR,
             WorldKind.BAMBOO, WorldKind.PAGODA, WorldKind.BEACON, WorldKind.SCHOLAR_ROCK -> 2.35f

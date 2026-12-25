@@ -202,6 +202,8 @@ class Painter(
     private val palette: MoodPalette,
     private val deep: Boolean = false,
     private val ground: Ground = Ground.GRASS,
+    /** Toward the sun or moon of the world that is painted. */
+    internal val light: FloatArray = LIGHT,
 ) {
     private val paper = rgb(palette.paper)
     private val inkPaper = rgb(palette.inkPaper)
@@ -214,7 +216,7 @@ class Painter(
     private val subjectBounce = WorldLight.groundBounce(palette, ground)
 
     // Under water the light falls from the sunlit surface toward the far side; on land it matches SkyCelestial's sun.
-    private val aim = if (sea) DOWN else LIGHT
+    private val aim = if (sea) DOWN else light
     private val shadow = if (sea) floatArrayOf(0.38f, 0.52f, 0.62f) else SHADOW
     private val bright = if (sea) floatArrayOf(1.08f, 1.12f, 1.02f) else LIT
     private val warm = if (sea) floatArrayOf(0.01f, 0.035f, 0.03f) else WARM
@@ -429,16 +431,19 @@ class Painter(
     }
 
     companion object {
-        /** One sun/moon direction per world, turned toward the right side so the subject's face catches warm light while keeping the full sun disc inside the view. */
+        /**
+         * The direction of a picture that has no world around it: single things, and the tones that a plant or a stone
+         * holds in itself. A world has its own, from its [PlacePlan].
+         */
         internal val LIGHT: FloatArray = run {
             val x = 0.55f; val y = 0.34f; val z = -0.76f
             val l = sqrt(x * x + y * y + z * z)
             floatArrayOf(x / l, y / l, z / l)
         }
-        /** Horizontal direction shadows fall away from [LIGHT] (toward the viewer's left). */
-        internal val SHADOW_DIR: FloatArray = run {
-            val l = sqrt(LIGHT[0] * LIGHT[0] + LIGHT[2] * LIGHT[2]).coerceAtLeast(1e-6f)
-            floatArrayOf(-LIGHT[0] / l, -LIGHT[2] / l)
+        /** Horizontal direction in which shadows fall away from [light], as x and z. */
+        internal fun shadowDir(light: FloatArray): FloatArray {
+            val l = sqrt(light[0] * light[0] + light[2] * light[2]).coerceAtLeast(1e-6f)
+            return floatArrayOf(-light[0] / l, -light[2] / l)
         }
         private val DOWN: FloatArray = run {
             val x = 0.28f; val y = 0.92f; val z = 0.22f

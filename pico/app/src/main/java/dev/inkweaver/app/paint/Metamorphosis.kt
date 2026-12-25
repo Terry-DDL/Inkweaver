@@ -136,6 +136,12 @@ internal object Metamorphosis {
     /** Sky silk wash window: climbs cleanly ahead of the sun. */
     fun skyWash(p: Float): Float = smoothstep(0.56f, 0.88f, p.coerceIn(0f, 1f))
 
+    /** At a change of worlds, how much is left of the old sun or moon at [t] of the handover. */
+    fun sunLeaving(t: Float): Float = 1f - smoothstep(0f, 0.5f, t)
+
+    /** And how much of the new one has come: it starts where the old one has gone. */
+    fun sunArriving(t: Float): Float = smoothstep(0.5f, 1f, t)
+
     /** The sun comes LAST, warming into cinnabar only after the world beneath it is coloured. */
     fun sunWarmth(p: Float): Float = smoothstep(0.82f, 1.00f, p.coerceIn(0f, 1f))
 

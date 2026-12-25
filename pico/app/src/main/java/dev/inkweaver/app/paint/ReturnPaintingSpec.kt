@@ -21,6 +21,8 @@ internal data class ReturnPaintingSpec(
     val bodyTint: Int,
     val bodyAccent: Int,
     val strokes: List<InkStroke> = emptyList(),
+    /** Where the sun or moon stands across the little picture, 0 left to 1 right: on the side it had in the world. */
+    val sunAcross: Float = 0.78f,
 ) {
     companion object {
         private const val SILVER_MOON = 0xE8F0FA
@@ -32,6 +34,7 @@ internal data class ReturnPaintingSpec(
             light: SkyLight,
             skin: Skin?,
             fallbackBodyRgb: Int = DEFAULT_INK,
+            toward: FloatArray = Painter.LIGHT,
         ): ReturnPaintingSpec {
             val water = palette.water
             val isSea = water != null
@@ -61,6 +64,7 @@ internal data class ReturnPaintingSpec(
                 isUnderwater = isSea,
                 bodyTint = bodyTint,
                 bodyAccent = bodyAccent,
+                sunAcross = if (toward[0] < 0f) 0.22f else 0.78f,
             )
         }
 

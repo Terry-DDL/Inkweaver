@@ -429,10 +429,10 @@ object WorldTextures {
         xuanH: Int,
         w: Int = 1024,
         h: Int = 512,
+        sunDir: FloatArray = SkyCelestial.sunDirFor(mood),
     ): SkyBitmaps {
         val pxC = IntArray(w * h)
         val pxM = IntArray(w * h)
-        val sunDir = SkyCelestial.sunDirFor(mood)
         val isStorm = mood == Mood.STORM
         val isNight = mood == Mood.NIGHT
 
@@ -585,6 +585,7 @@ object WorldTextures {
         patches: GroundLight? = null,
         w: Int = 1024,
         h: Int = 1024,
+        light: FloatArray = Painter.LIGHT,
     ): GroundBitmaps {
         val pxC = IntArray(w * h)
         val pxM = IntArray(w * h)
@@ -616,6 +617,13 @@ object WorldTextures {
             )
         }
 
+        // The sea of clouds is lit from one side. Its sample offset turns with the light.
+        val level = hypot(light[0], light[2]).coerceAtLeast(1e-6f) * hypot(Painter.LIGHT[0], Painter.LIGHT[2])
+        val turnCos = (light[0] * Painter.LIGHT[0] + light[2] * Painter.LIGHT[2]) / level
+        val turnSin = (Painter.LIGHT[0] * light[2] - Painter.LIGHT[2] * light[0]) / level
+        val litX = 1.2f * turnCos + 1.2f * turnSin
+        val litZ = 1.2f * turnSin - 1.2f * turnCos
+
         for (y in 0 until h) {
             val tv = 1f - y.toFloat() / (h - 1)
             val dz = (0.5f - tv) * 2f * maxR
@@ -641,9 +649,9 @@ object WorldTextures {
                         val brush = smoothstep(0.64f, 0.84f, fb2(dx * 0.26f + 3.1f, dz * 2.9f - 1.2f, 2, 53)) *
                             smoothstep(2.5f, 10f, r) * (1f - smoothstep(26f, 62f, r))
                         val line = smoothstep(0.60f, 0.78f, fb2(dx * 0.40f, dz * 3.0f, 2, 23)) * smoothstep(2f, 9f, r)
-                        // Broken horizontal sun-reflection shimmer strokes stretching toward Painter.LIGHT (IW-69 Point 5).
+                        // Broken horizontal sun-reflection shimmer strokes stretching toward the sun or moon (IW-69 Point 5).
                         val invR = 1f / maxOf(r, 1f)
-                        val sunAlign = (dx * Painter.LIGHT[0] + dz * Painter.LIGHT[2]) * invR
+                        val sunAlign = (dx * light[0] + dz * light[2]) * invR
                         val sunCol = if (palette == MoodPalette.NIGHT || palette == MoodPalette.SEA_NIGHT) MOON else rgb(palette.sun)
                         val glintBand = smoothstep(0.76f, 0.99f, sunAlign) * smoothstep(3.5f, 11f, r) * (1f - smoothstep(45f, 88f, r))
                         val glintStroke = smoothstep(0.54f, 0.76f, fb2(dx * 0.42f + 1.7f, dz * 4.6f - 0.9f, 2, 71))
@@ -710,7 +718,7 @@ object WorldTextures {
                         // Sea of clouds: distinct billowing sunlit banks, cool slate undersides, and open deep gaps (IW-80).
                         val puff = fb2(dx * 0.10f + 2f, dz * 0.10f + 4f, 4, 7)
                         val billow = fb2(dx * 0.24f + puff * 1.3f, dz * 0.24f - puff * 1.1f, 3, 23)
-                        val puffLit = fb2((dx + 1.2f) * 0.10f + 2f, (dz - 1.2f) * 0.10f + 4f, 3, 7)
+                        val puffLit = fb2((dx + litX) * 0.10f + 2f, (dz + litZ) * 0.10f + 4f, 3, 7)
                         val density = puff * 0.62f + billow * 0.38f
                         val bank = smoothstep(0.41f, 0.59f, density)
                         val rim = smoothstep(0.38f, 0.52f, density) * (1f - smoothstep(0.56f, 0.72f, density))

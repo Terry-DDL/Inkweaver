@@ -58,7 +58,7 @@ object WorldSkyGround {
     }
 
     /** Flat ground disc centered at origin (`y = -0.02f`). */
-    fun buildGroundDisc(segU: Int = 64, segR: Int = 10, y: Float = -0.02f, land: Land = Land.FLAT): PreparedMeshData =
+    fun buildGroundDisc(segU: Int = 64, segR: Int = 10, y: Float = -0.02f, land: Land = Land.FLAT, light: FloatArray = Painter.LIGHT): PreparedMeshData =
         buildSoftGroundRing(
             innerR = 0f,
             outerR = GROUND_RADIUS,
@@ -69,15 +69,16 @@ object WorldSkyGround {
             segR = segR,
             y = y,
             land = land,
+            light = light,
         )
 
     /** The five soft rings that carry the colour outward. */
-    fun buildBloomRings(land: Land = Land.FLAT): List<PreparedMeshData> = listOf(
-        buildSoftGroundRing(0f, 6.5f, 0f, 3.2f, 0.8f, land = land),
-        buildSoftGroundRing(3.5f, 13.5f, 2.8f, 4.2f, 1.6f, land = land),
-        buildSoftGroundRing(9.5f, 26.0f, 3.8f, 6.0f, 2.8f, land = land),
-        buildSoftGroundRing(20.0f, 52.0f, 5.5f, 10.0f, 5.0f, land = land),
-        buildSoftGroundRing(42.0f, GROUND_RADIUS, 12.0f, 18.0f, 6.0f, land = land),
+    fun buildBloomRings(land: Land = Land.FLAT, light: FloatArray = Painter.LIGHT): List<PreparedMeshData> = listOf(
+        buildSoftGroundRing(0f, 6.5f, 0f, 3.2f, 0.8f, land = land, light = light),
+        buildSoftGroundRing(3.5f, 13.5f, 2.8f, 4.2f, 1.6f, land = land, light = light),
+        buildSoftGroundRing(9.5f, 26.0f, 3.8f, 6.0f, 2.8f, land = land, light = light),
+        buildSoftGroundRing(20.0f, 52.0f, 5.5f, 10.0f, 5.0f, land = land, light = light),
+        buildSoftGroundRing(42.0f, GROUND_RADIUS, 12.0f, 18.0f, 6.0f, land = land, light = light),
     )
 
     /**
@@ -97,6 +98,7 @@ object WorldSkyGround {
         uvRadius: Float = GROUND_RADIUS,
         /** With hills the mesh follows them, is sampled like every other ground mesh and is drawn from far to near. */
         land: Land = Land.FLAT,
+        light: FloatArray = Painter.LIGHT,
     ): PreparedMeshData {
         val radii = radii(innerR, outerR, segR, land)
         val around = if (land.flat) segU else LAND_SEG_U
@@ -129,7 +131,7 @@ object WorldSkyGround {
                     val dOut = ((outerR - r) / featherOut).coerceIn(0f, 1f)
                     alpha *= dOut * dOut * (3f - 2f * dOut)
                 }
-                val shade = shade(land, x, z)
+                val shade = shade(land, x, z, light)
                 col.add(Color4(shade, shade, shade, alpha))
             }
         }
@@ -164,15 +166,15 @@ object WorldSkyGround {
     }
 
     /**
-     * The ground picture has no light of its own on a slope, so slopes facing [Painter.LIGHT] brighten slightly and
+     * The ground picture has no light of its own on a slope, so slopes facing [light] brighten slightly and
      * slopes turning away fall into shade. Level ground stays white.
      */
-    private fun shade(land: Land, x: Float, z: Float): Float {
+    private fun shade(land: Land, x: Float, z: Float, light: FloatArray): Float {
         if (land.flat) return 1f
         val dx = land.height(x + 0.5f, z) - land.height(x - 0.5f, z)
         val dz = land.height(x, z + 0.5f) - land.height(x, z - 0.5f)
         // Normal of heightfield is (-dx, 1, -dz); dot with Painter.LIGHT horizontal gives sun-facing slope.
-        val facing = -(dx * Painter.LIGHT[0] + dz * Painter.LIGHT[2])
+        val facing = -(dx * light[0] + dz * light[2])
         val shade = 1f + (facing * 0.24f).coerceIn(-0.14f, 0.06f)
         return shade.coerceIn(0.84f, 1.06f)
     }

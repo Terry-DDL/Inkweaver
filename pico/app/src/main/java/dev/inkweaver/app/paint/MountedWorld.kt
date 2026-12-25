@@ -48,6 +48,7 @@ internal class MountedWorld(
         ground = prepared.ground,
         light = prepared.light,
         skin = prepared.design?.skin,
+        toward = prepared.sunDir,
     )
 
     /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */

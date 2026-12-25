@@ -29,8 +29,6 @@ object SkyCelestial {
         else -> Painter.LIGHT
     }
 
-    /** Exact same normalized sun/moon direction used by [Painter.LIGHT] and [WorldTextures.buildSkyBitmaps]. */
-    val SUN_DIR: FloatArray get() = Painter.LIGHT
     /** Cool pale silver-white moonlight (linear RGB, IW-80). */
     private val MOON = floatArrayOf(0.84f, 0.90f, 0.99f)
     private val MOON_GLOW = floatArrayOf(srgbToLinear(0.72f), srgbToLinear(0.80f), srgbToLinear(0.92f))
@@ -44,6 +42,7 @@ object SkyCelestial {
         palette: MoodPalette,
         inkOnly: Boolean,
         segments: Int = SEGMENTS,
+        dir: FloatArray = sunDirFor(mood),
     ): PreparedMeshData? {
         if (light == SkyLight.NONE) return null
         val moon = light == SkyLight.MOON
@@ -73,7 +72,6 @@ object SkyCelestial {
             )
         }
 
-        val dir = sunDirFor(mood)
         val cx = dir[0] * CELESTIAL_DIST
         val cy = dir[1] * CELESTIAL_DIST
         val cz = dir[2] * CELESTIAL_DIST

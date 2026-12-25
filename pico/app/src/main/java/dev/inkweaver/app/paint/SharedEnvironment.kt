@@ -100,7 +100,7 @@ internal class SharedEnvironment(
     val nearGround = NearGround(rootEntity, drawOrderGroup, kitOriginOffset)
 
     /** By palette, because one mood has another sky over the desert and under water. */
-    private val sky = SurfacePictures<Pair<MoodPalette, SkyLight>, TextureResource>(
+    private val sky = SurfacePictures<SkyKey, TextureResource>(
         showInk = { bind(skyInkMat, it, repeatUClampVSampler) },
         showColor = { bind(skyColorMat, it, repeatUClampVSampler) },
         showCover = { bind(skyColorMat, it, repeatUClampVSampler) },
@@ -112,21 +112,17 @@ internal class SharedEnvironment(
         showCover = { bind(groundColorMat, it, clampSampler); bind(groundColorOpaqueMat, it, clampSampler) },
         close = { it.close() },
     )
-    val skyKey: Pair<MoodPalette, SkyLight>? get() = sky.key
+    val skyKey: SkyKey? get() = sky.key
     val groundKey: GroundTextureKey? get() = groundDisc.key
 
     private var skyInkEnt: Entity? = null
     private var skyColorEnt: Entity? = null
     private var skyInkMat: UnlitMaterial? = null
     private var skyColorMat: UnlitMaterial? = null
-    private var celestInkEnt: Entity? = null
-    private var celestColorEnt: Entity? = null
-    private var celestInkMesh: MeshResource? = null
-    private var celestColorMesh: MeshResource? = null
-    private var celestInkMat: UnlitMaterial? = null
-    private var celestColorMat: UnlitMaterial? = null
-    private var celestKey: Pair<MoodPalette, SkyLight>? = null
-    private var celestTris = 0
+    private var celest: Disc? = null
+    private var nextCelest: Disc? = null
+    private var celestKey: SkyKey? = null
+    private var nextCelestKey: SkyKey? = null
 
     private var groundInkEnt: Entity? = null
     private var groundColorEnt: Entity? = null
@@ -204,8 +200,8 @@ internal class SharedEnvironment(
             skyInkEnt = addEnt("SkyInk", mesh, skyInkMat!!, EnvironmentOrder.SKY_INK)
             skyColorEnt = addEnt("SkyCol", mesh, skyColorMat!!, EnvironmentOrder.SKY_COLOR)
         }
-        enqueueSky(queue, MoodPalette.of(Mood.DAWN) to SkyLight.SUN, assets.defaultSky)
-        queue += UploadTask("tex_sky_pair") { sky.settle(); updateCelestial(MoodPalette.of(Mood.DAWN), SkyLight.SUN) }
+        enqueueSky(queue, defaultSkyKey(), assets.defaultSky)
+        queue += UploadTask("tex_sky_pair") { sky.settle(); updateCelestial(defaultSkyKey()) }
         queue += UploadTask("mesh_ground") {
             groundDiscTris = meshes[1].model.triangleIndices.size / 3
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "inkweaver_ground").also { it.toGlobal() })
@@ -264,11 +260,13 @@ internal class SharedEnvironment(
         val sm = preSky?.takeInk()
         if (sc != null && sm != null) {
             sky.addColor(sc)
-            sky.addInk(prepared.palette to prepared.light, sm)
+            sky.addInk(skyKeyOf(prepared), sm)
         } else {
             sc?.close(); sm?.close()
-            prepared.skyBitmaps?.let { enqueueSky(queue, prepared.palette to prepared.light, it) }
+            prepared.skyBitmaps?.let { enqueueSky(queue, skyKeyOf(prepared), it) }
         }
+        val sunKey = skyKeyOf(prepared)
+        queue += UploadTask("mesh_sun") { prepareNextCelestial(sunKey) }
         val preGnd = prepared.takeGroundTextures()
         val gc = preGnd?.takeColor()
         val gm = preGnd?.takeInk()
@@ -281,7 +279,11 @@ internal class SharedEnvironment(
         }
     }
 
-    private fun enqueueSky(queue: ArrayDeque<UploadTask>, key: Pair<MoodPalette, SkyLight>, bitmaps: WorldTextures.SkyBitmaps) {
+    private fun skyKeyOf(scene: PreparedKitScene) = SkyKey.of(scene.palette, scene.light, scene.sunDir)
+
+    private fun defaultSkyKey() = SkyKey.of(MoodPalette.of(Mood.DAWN), SkyLight.SUN, SkyCelestial.sunDirFor(Mood.DAWN))
+
+    private fun enqueueSky(queue: ArrayDeque<UploadTask>, key: SkyKey, bitmaps: WorldTextures.SkyBitmaps) {
         queue += UploadTask("tex_sky_c") { sky.addColor(WorldTextures.uploadBitmap(bitmaps.color, "inkweaver_sky_c")) }
         queue += UploadTask("tex_sky_m") { sky.addInk(key, WorldTextures.uploadBitmap(bitmaps.ink, "inkweaver_sky_m")) }
     }
@@ -294,7 +296,7 @@ internal class SharedEnvironment(
     /** The uploaded sky and ground take over. */
     fun settle() {
         sky.settle()
-        sky.key?.let { (pal, lt) -> updateCelestial(pal, lt) }
+        sky.key?.let { updateCelestial(it) }
         groundDisc.settle()
         show(nextLand)
         nextLand = null
@@ -326,33 +328,61 @@ internal class SharedEnvironment(
         nextLand = null
     }
 
-    /** Rebuilds the crisp sun/moon disc mesh whenever mood or sky light changes (IW-32D). */
-    private fun updateCelestial(palette: MoodPalette, light: SkyLight) {
-        val nextKey = palette to light
-        if (nextKey == celestKey) return
-        celestKey = nextKey
-        celestInkEnt?.destroy(true); celestInkEnt = null
-        celestColorEnt?.destroy(true); celestColorEnt = null
-        celestInkMesh?.close(); celestInkMesh = null
-        celestColorMesh?.close(); celestColorMesh = null
-        celestInkMat?.close(); celestInkMat = null
-        celestColorMat?.close(); celestColorMat = null
-        celestTris = 0
-        val mood = palette.mood
-        val inkData = SkyCelestial.buildDisc(mood, light, palette, inkOnly = true) ?: return
-        val colData = SkyCelestial.buildDisc(mood, light, palette, inkOnly = false) ?: return
-        celestTris = colData.model.triangleIndices.size / 3
-        celestInkMesh = PaintedBatchRenderer.uploadMesh(inkData, "inkweaver_celest_m")
-        celestColorMesh = PaintedBatchRenderer.uploadMesh(colData, "inkweaver_celest_c")
-        celestInkMat = PaintedBatchRenderer.makeMaterial(null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
-        celestColorMat = PaintedBatchRenderer.makeMaterial(null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
-        celestInkEnt = addEnt("CelestInk", celestInkMesh!!, celestInkMat!!, EnvironmentOrder.CELESTIAL_INK)
-        celestColorEnt = addEnt("CelestCol", celestColorMesh!!, celestColorMat!!, EnvironmentOrder.CELESTIAL_COLOR)
+    /** One sun or moon disc on the GPU, in ink and in colour. */
+    private class Disc(
+        val ink: Entity, val color: Entity, val inkMat: UnlitMaterial, val colorMat: UnlitMaterial,
+        private val meshes: List<MeshResource>, val triangles: Int,
+    ) {
+        fun close() {
+            ink.destroy(true); color.destroy(true)
+            meshes.forEach { it.close() }
+            inkMat.close(); colorMat.close()
+        }
+    }
+
+    private fun makeDisc(key: SkyKey): Disc? {
+        val mood = key.palette.mood
+        val dir = if (key.toward.isEmpty()) SkyCelestial.sunDirFor(mood) else key.toward.toFloatArray()
+        val inkData = SkyCelestial.buildDisc(mood, key.light, key.palette, inkOnly = true, dir = dir) ?: return null
+        val colData = SkyCelestial.buildDisc(mood, key.light, key.palette, inkOnly = false, dir = dir) ?: return null
+        val inkMesh = PaintedBatchRenderer.uploadMesh(inkData, "inkweaver_celest_m")
+        val colorMesh = PaintedBatchRenderer.uploadMesh(colData, "inkweaver_celest_c")
+        val inkMat = PaintedBatchRenderer.makeMaterial(null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
+        val colorMat = PaintedBatchRenderer.makeMaterial(null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
+        return Disc(
+            addEnt("CelestInk", inkMesh, inkMat, EnvironmentOrder.CELESTIAL_INK),
+            addEnt("CelestCol", colorMesh, colorMat, EnvironmentOrder.CELESTIAL_COLOR),
+            inkMat, colorMat, listOf(inkMesh, colorMesh), colData.model.triangleIndices.size / 3,
+        )
+    }
+
+    /** The disc of the world that comes, unseen until the change of worlds brings it in. */
+    private fun prepareNextCelestial(key: SkyKey) {
+        dropNextCelestial()
+        if (key == celestKey) return
+        nextCelestKey = key
+        nextCelest = makeDisc(key)?.also { setOpacity(it.ink, it.inkMat, 0f); setOpacity(it.color, it.colorMat, 0f) }
+    }
+
+    private fun dropNextCelestial() {
+        nextCelest?.close()
+        nextCelest = null
+        nextCelestKey = null
+    }
+
+    /** The disc of [key] takes over (IW-32D). */
+    private fun updateCelestial(key: SkyKey) {
+        if (key == celestKey) return
+        val disc = if (key == nextCelestKey) nextCelest.also { nextCelest = null; nextCelestKey = null } else makeDisc(key)
+        celest?.close()
+        celest = disc
+        celestKey = key
     }
 
     /** Forgets what was uploaded for a world that will not come. */
     fun dropNext() {
         sky.dropNext()
+        dropNextCelestial()
         groundDisc.dropNext()
         nearGround.dropNext()
         dropNextLand()
@@ -391,8 +421,18 @@ internal class SharedEnvironment(
         val sunK = if (inColour && handover > 0f) Metamorphosis.colourSkyBlend(handover) else if (handover > 0f) 0f else Metamorphosis.sunWarmth(p)
         setOpacity(skyInkEnt, skyInkMat, if (skyOver || skyK < 0.995f) w else 0f)
         setOpacity(skyColorEnt, skyColorMat, if (skyOver) (1f - skyK) * w else if (skyK > 0.005f) skyK * w else 0f)
-        setOpacity(celestInkEnt, celestInkMat, if (!inColour && sunK < 0.995f) w else 0f)
-        setOpacity(celestColorEnt, celestColorMat, if (inColour) w else if (sunK > 0.005f) sunK * w else 0f)
+        // Where the next world has its light elsewhere, the old disc goes out there before the new one comes in here.
+        val turn = if (handover > 0f && nextCelestKey != null) { if (inColour) Metamorphosis.colourSkyBlend(handover) else k } else 0f
+        val sunOut = Metamorphosis.sunLeaving(turn) * w
+        val sunIn = Metamorphosis.sunArriving(turn) * w
+        celest?.let {
+            setOpacity(it.ink, it.inkMat, if (!inColour && sunK < 0.995f) sunOut else 0f)
+            setOpacity(it.color, it.colorMat, if (inColour) sunOut else if (sunK > 0.005f) sunK * sunOut else 0f)
+        }
+        nextCelest?.let {
+            setOpacity(it.ink, it.inkMat, if (!inColour) sunIn else 0f)
+            setOpacity(it.color, it.colorMat, if (inColour) sunIn else 0f)
+        }
 
         // Update moving wet-edge pigment wave ring across ground (O(1) scale + opacity).
         val ringR = if (inColour && handover > 0f) Metamorphosis.colourWaveRadius(handover) else if (handover > 0f) 0.1f else Metamorphosis.waveRadius(p)
@@ -424,8 +464,10 @@ internal class SharedEnvironment(
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
         addIfVisible(skyInkEnt, skyTris)
         addIfVisible(skyColorEnt, skyTris)
-        addIfVisible(celestInkEnt, celestTris)
-        addIfVisible(celestColorEnt, celestTris)
+        for (disc in listOfNotNull(celest, nextCelest)) {
+            addIfVisible(disc.ink, disc.triangles)
+            addIfVisible(disc.color, disc.triangles)
+        }
         addIfVisible(groundInkEnt, groundDiscTris)
         addIfVisible(groundColorEnt, groundDiscTris)
         addIfVisible(groundColorOpaqueEnt, groundDiscTris)
@@ -446,12 +488,9 @@ internal class SharedEnvironment(
         nearGround.release()
         sky.release()
         groundDisc.release()
-        celestInkEnt?.destroy(true); celestInkEnt = null
-        celestColorEnt?.destroy(true); celestColorEnt = null
-        celestInkMesh?.close(); celestInkMesh = null
-        celestColorMesh?.close(); celestColorMesh = null
-        celestInkMat?.close(); celestInkMat = null
-        celestColorMat?.close(); celestColorMat = null
+        dropNextCelestial()
+        celest?.close()
+        celest = null
         celestKey = null
         sharedMaterials.forEach { it.close() }; sharedMaterials.clear()
         sharedMeshes.forEach { it.close() }; sharedMeshes.clear()
