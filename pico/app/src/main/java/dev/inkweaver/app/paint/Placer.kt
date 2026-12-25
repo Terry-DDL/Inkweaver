@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -44,12 +45,19 @@ internal class Batches {
         .mapNotNull { buffer -> buffer.build()?.also { built?.put(buffer, it) } }
 }
 
+private val SAND_PEAK = Pigment.Gradient(0xe8cf9c, 0xb07f68, 0.6f)
+private val SAND_LINE = Pigment.Flat(0x8a5f48)
+
+/** Factors in linear light for something dark and near; blue stays longest, as under water. */
+private val DEEP = floatArrayOf(0.16f, 0.24f, 0.32f)
+
 /** Moves one item to its place, paints it and adds it to the batches of its layer. */
 internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPalette, val out: Batches) {
     private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
     // Mist wisps are flat, so they face the middle of the ring.
     private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
     private val sways = WorldKit.sways(p.item.kind)
+    private val sandy = p.item.kind == WorldKind.MOUNTAIN && palette.sand && WorldLayout.composition != null
     private val c = cos(yaw)
     private val s = sin(yaw)
 
@@ -65,7 +73,10 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             }
             // Shifted sideways, so that two copies of one variant are not washed alike.
             val local = FloatArray(positions.size) { m.positions[it] + if (it % 3 == 1) 0f else p.offset }
-            val paint = painter.paint(positions, normals, piece.pigment, CENTER, local, piece.brush)
+            // In a composed desert the mountains are of its sand, not blue and green (IW-53).
+            val pigment = if (sandy) (if (piece.pigment is Pigment.Gradient) SAND_PEAK else SAND_LINE) else piece.pigment
+            val paint = painter.paint(positions, normals, pigment, CENTER, local, piece.brush)
+            if (p.item.dark) deepen(paint)
             if (piece.clear) rim(positions, normals, paint, CENTER)
             out.of(PaintTexture.GRAIN, layer, piece.clear, sways = sways).addMetric(positions, normals, m.indices, paint)
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
@@ -73,6 +84,7 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
         for (leaf in mesh.foliage) {
             val positions = place(leaf.positions)
             val paint = painter.plain(leaf.colors, leaf.inks, air = painter.air(positions, CENTER))
+            if (p.item.dark) deepen(paint)
             out.of(PaintTexture.GRAIN, layer, open = true, sways = sways).addPlain(positions, leaf.uvs(positions), leaf.indices, paint)
         }
         for (sheet in mesh.sheets) {
@@ -93,6 +105,10 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             }
             out.of(sheet.texture, layer).addPlain(positions, sheet.uvs, sheet.indices, Paint(color, ink))
         }
+    }
+
+    private fun deepen(paint: Paint) {
+        for (i in paint.color.indices) if (i % 4 != 3) paint.color[i] *= DEEP[i % 4]
     }
 
     private fun place(v: FloatArray): FloatArray {

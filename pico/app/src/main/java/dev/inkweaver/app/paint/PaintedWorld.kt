@@ -80,6 +80,9 @@ class PaintedWorld private constructor(
      */
     fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel).paint()
 
+    /** How the ground of this world rises and falls (IW-53). */
+    internal val land get() = layout.land
+
     /** The further subjects; their meshes are the [batches] and [subjectShadows] that carry their number. */
     internal var others: List<PaintedSubject> = emptyList()
         private set
@@ -219,6 +222,7 @@ class PaintedWorld private constructor(
             val shadowResult = if (dry) ContactShadows.of(
                 foot, world.items, world.ground, palette, splitSubject = true,
                 still = if (standing.isEmpty()) null else Footprint(standing),
+                land = world.land,
             ) else ContactShadows.Result(null, null)
             val shadows = shadowResult.items
             val subjectShadow = shadowResult.subject
@@ -300,7 +304,7 @@ class PaintedWorld private constructor(
             val under = if (others.isEmpty() || !(rich || wet)) foot else Footprint(
                 solids.map { it.mesh } + others.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } },
             )
-            val sow = Sowing(under, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE)
+            val sow = Sowing(under, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE, world.land)
             when {
                 sea -> Seabed(sow).plant()
                 desert && patches != null -> DesertSand(patches, sow).plant()

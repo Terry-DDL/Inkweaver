@@ -1,0 +1,77 @@
+package dev.inkweaver.app.form
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * How high the ground lies (IW-53). It is level out to [level] metres, where the person and the creature walk, then rises
+ * and falls in long lines that fit the composition, and is level again before the far ridges. One function for the ground,
+ * the things that stand on it and the plants.
+ */
+class Land internal constructor(
+    /** Null for level ground everywhere. */
+    val way: Composition?,
+    val level: Float = LEVEL,
+    private val sea: Boolean = false,
+    seed: Long = 0L,
+) {
+    private val turn = ((seed and 0xffff) % 628) / 100f
+
+    val flat get() = way == null
+
+    fun height(x: Float, z: Float): Float {
+        val way = way ?: return 0f
+        val r = hypot(x, z)
+        if (r <= level || r >= END) return 0f
+        val rise = smooth(level, level + BLEND, r) * (1f - smooth(FADE, END, r))
+        val lines = 0.55f * sin(x * 0.17f + z * 0.07f + turn) + 0.4f * sin(z * 0.13f - x * 0.05f + 2f * turn)
+        val px = way.landmarkX
+        val pz = way.landmarkZ
+        val shape = when (way) {
+            // Up to the peak: one broad swell under the landmark, with a shoulder that leads to it.
+            Composition.TALL_PEAK -> (if (sea) 4f else 3.4f) * bump(x - px, z - pz, 14f) + 1.4f * bump(x - px * 1.6f, z - pz * 0.3f, 10f) + 0.6f
+            // A valley that closes: the sides climb away from the way to the landmark, higher the farther they are.
+            Composition.DEEP_VALLEY -> {
+                val axis = px * (-z / -pz).coerceIn(0f, 1f)
+                val side = smooth(5f, 19f, abs(x - axis))
+                val far = smooth(4f, 36f, -z)
+                side * (1.5f + 2.2f * far) + 2.6f * smooth(-pz + 4f, -pz + 16f, -z) + 0.2f
+            }
+            // A shore that opens: a long low rise on one side, and the ground falling away toward the other.
+            Composition.OPEN_SHORE -> 2.4f * smooth(7f, 22f, -x - z * 0.15f) - (if (sea) 2.6f else 1.6f) * smooth(8f, 30f, x * 0.8f - z * 0.5f)
+        }
+        return (rise * (shape + lines)).coerceIn(-LIMIT, LIMIT)
+    }
+
+    /** The lowest ground within [wide] metres of a place, so that nothing set there has a side in the air. */
+    fun lowest(x: Float, z: Float, wide: Float): Float {
+        var low = height(x, z)
+        if (way == null) return low
+        for (ring in 1..2) for (i in 0 until 8) {
+            val a = i * PI.toFloat() / 4 + ring * 0.4f
+            low = min(low, height(x + cos(a) * wide * ring / 2, z + sin(a) * wide * ring / 2))
+        }
+        return low
+    }
+
+    private fun bump(dx: Float, dz: Float, wide: Float) = exp(-(dx * dx + dz * dz) / (wide * wide))
+
+    private fun smooth(from: Float, to: Float, v: Float) = max(0f, min(1f, (v - from) / (to - from))).let { it * it * (3 - 2 * it) }
+
+    companion object {
+        /** Radius of the level circle, and the least it may be. */
+        const val LEVEL = 9f
+        const val BLEND = 9f
+        /** Farther than this the ground is level again, so that the far ridges keep their feet. */
+        const val FADE = 50f
+        const val END = 66f
+        const val LIMIT = 4f
+        val FLAT = Land(null)
+    }
+}

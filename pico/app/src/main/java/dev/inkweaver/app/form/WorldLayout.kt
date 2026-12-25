@@ -18,6 +18,8 @@ data class WorldItem(
     val scale: Float,
     /** Items with the same number above 0 belong to one set piece and may touch or stand on each other. */
     val piece: Int = 0,
+    /** Painted deep and dark, to stand in front of everything else (IW-53). */
+    val dark: Boolean = false,
 ) {
     val reach: Float get() = kind.reach * scale
     val core: Float get() = kind.core * scale
@@ -41,6 +43,8 @@ class WorldLayout private constructor(
     val planned: Int,
     /** The spatial composition used to build this layout (IW-46/IW-54), or null for direct/landscape placement. */
     val composition: Composition? = null,
+    /** How the ground rises and falls. Level unless the world is composed (IW-53). */
+    val land: Land = Land.FLAT,
 ) {
     companion object {
         /** The viewer walks between these radii. No item reaches into the ring. */
@@ -91,7 +95,12 @@ class WorldLayout private constructor(
                 val planned = b.items.size
                 val composer = Composer(b, world, way, cancel)
                 composer.fill()
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, composer.paths, planned, way)
+                val sea = world.setting == Setting.UNDERWATER
+                // Water and clouds stay level.
+                val land = if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
+                    Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
+                } else Land.FLAT
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items.map { stand(it, land) }, b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land)
             }
             for (p in world.place) {
                 cancel.check()
@@ -115,6 +124,14 @@ class WorldLayout private constructor(
             val filler = Filler(b, world, cancel)
             filler.fill()
             return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned)
+        }
+
+        /** Sets an item on the ground. What flies or swims keeps its height above it. */
+        private fun stand(item: WorldItem, land: Land): WorldItem {
+            if (item.kind.airborne) return item
+            val wide = if (item.kind == WorldKind.ROCK || item.kind == WorldKind.MOUNTAIN || item.kind.core >= 1f) item.reach else item.core
+            val low = land.lowest(item.x, item.z, wide)
+            return if (low == 0f) item else item.copy(y = item.y + low)
         }
     }
 

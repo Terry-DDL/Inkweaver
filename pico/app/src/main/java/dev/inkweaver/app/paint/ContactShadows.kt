@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import kotlin.math.PI
@@ -33,21 +34,22 @@ internal object ContactShadows {
         foot: Footprint, items: List<WorldItem>, ground: Ground, palette: MoodPalette, splitSubject: Boolean = false,
         /** Further subjects that never leave their place (IW-43). */
         still: Footprint? = null,
+        land: Land = Land.FLAT,
     ): Result {
-        val itemStains = Stains(ground, palette)
+        val itemStains = Stains(ground, palette, land)
         for (i in items) if (hypot(i.x, i.z) < FARTHEST) spot(itemStains, i)
         still?.let { body(itemStains, it) }
         if (!splitSubject) {
             body(itemStains, foot)
             return Result(itemStains.buffer.build(), null)
         }
-        val bodyStains = Stains(ground, palette)
+        val bodyStains = Stains(ground, palette, land)
         body(bodyStains, foot)
         return Result(itemStains.buffer.build(), bodyStains.buffer.build())
     }
 
     /** The batch and its one deep, cool colour. Only alpha varies. */
-    private class Stains(ground: Ground, palette: MoodPalette) {
+    private class Stains(ground: Ground, palette: MoodPalette, private val land: Land) {
         val buffer = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, transparent = true)
         private val dark = when (ground) {
             Ground.SNOW -> 0x5778a3
@@ -59,7 +61,7 @@ internal object ContactShadows {
         fun add(at: FloatArray, alpha: FloatArray, indices: IntArray) {
             val color = FloatArray(alpha.size * 4) { if (it % 4 == 3) alpha[it / 4] else dark[it % 4] }
             val ink = FloatArray(alpha.size * 4) { if (it % 4 == 3) alpha[it / 4] * 0.6f else Painter.linear(Painter.INK[it % 4]) }
-            buffer.addPlain(FloatArray(alpha.size * 3) { if (it % 3 == 1) LIFT else at[it / 3 * 2 + it % 3 / 2] }, at, indices, Paint(color, ink))
+            buffer.addPlain(FloatArray(alpha.size * 3) { if (it % 3 == 1) LIFT + land.height(at[it / 3 * 2], at[it / 3 * 2 + 1]) else at[it / 3 * 2 + it % 3 / 2] }, at, indices, Paint(color, ink))
         }
     }
 

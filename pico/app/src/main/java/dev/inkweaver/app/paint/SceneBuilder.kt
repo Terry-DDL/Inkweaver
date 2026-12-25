@@ -73,6 +73,8 @@ class PreparedKitScene(
     val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
+    /** The ground of a composed world, where it rises and falls (IW-53); null where it is level. */
+    internal val land: LandData? = null,
 ) : RecyclableScene {
     @Volatile var skinBitmap: Bitmap? = skinBitmap; private set
     @Volatile var skyBitmaps: WorldTextures.SkyBitmaps? = skyBitmaps; private set
@@ -325,7 +327,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             // One pearl batch, reused for the bubbles that rise where the seabed is touched (IW-16A).
             val pearlBatch = PaintedWorld.item(WorldKind.BUBBLES, 0, WorldKit.COARSEST, palette = world.palette).maxByOrNull { it.triangles }
             if (pearlBatch == null) Log.w("InkweaverWorld", "touch bubbles skipped: BUBBLES mesh missing")
-            PreparedSea(SeaLight.prepare(world.palette, seed), floats = subjectFloats(world), pearl = pearlBatch?.let { PaintedBatchRenderer.prepareModels(it, order = 0) })
+            PreparedSea(SeaLight.prepare(world.palette, seed, world.land), floats = subjectFloats(world), pearl = pearlBatch?.let { PaintedBatchRenderer.prepareModels(it, order = 0) })
         } else null
         val scene = PreparedKitScene(
             ground = world.ground,
@@ -359,6 +361,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
+            land = if (world.land.flat) null else LandData.of(world.land),
         )
         // Register first inside scene, then upload, so recycleUnusedBitmaps() owns every cleanup path uniformly.
         try {

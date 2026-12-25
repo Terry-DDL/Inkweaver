@@ -100,7 +100,7 @@ object WorldTextures {
             grain = buildNeutralGrain(512, 512, xuanPx, xuanW, xuanH),
             needles = buildNeedleFanAlpha(256, 256),
             willow = buildWillowStrandsAlpha(256, 256),
-            mist = buildMistWispAlpha(256, 256),
+            mist = straight(buildMistWispAlpha(256, 256)),
             xuanPixels = xuanPx,
             xuanW = xuanW,
             xuanH = xuanH,
@@ -256,6 +256,22 @@ object WorldTextures {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
             isPremultiplied = false
         }
+    }
+
+    /**
+     * White with the alpha of [wisp] in straight alpha. A bitmap made from colours holds them premultiplied, and
+     * calling it straight afterwards turns its thin edges grey: once the dark smudges on the horizon (IW-53).
+     */
+    private fun straight(wisp: Bitmap): Bitmap {
+        val px = IntArray(wisp.width * wisp.height)
+        // getPixels always answers in straight alpha.
+        wisp.isPremultiplied = true
+        wisp.getPixels(px, 0, wisp.width, 0, 0, wisp.width, wisp.height)
+        val out = Bitmap.createBitmap(wisp.width, wisp.height, Bitmap.Config.ARGB_8888)
+        out.isPremultiplied = false
+        out.setPixels(IntArray(px.size) { px[it] or 0x00FFFFFF }, 0, wisp.width, 0, 0, wisp.width, wisp.height)
+        wisp.recycle()
+        return out
     }
 
     /**

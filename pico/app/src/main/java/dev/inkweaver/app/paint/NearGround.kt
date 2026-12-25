@@ -13,13 +13,16 @@ import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.Land
 
 /**
  * The finely painted ground within 16 m, laid over the large ground disc. It keeps one pair of pictures on the GPU across
  * Enter and Return, so that the same drawing does not paint it again.
  */
 internal class NearGround(private val root: Entity, private val drawOrderGroup: DrawOrderGroup, private val origin: Vector3) {
-    private class Part(val entity: Entity, val material: UnlitMaterial, val triangles: Int)
+    private class Part(val entity: Entity, val material: UnlitMaterial, var triangles: Int) {
+        var level: Pair<MeshResource, Int>? = null
+    }
 
     private val pictures = SurfacePictures<NearGroundKey, TextureResource>(
         showInk = { bind(parts[INK], it) },
@@ -52,8 +55,17 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
                 }
                 PaintedBatchRenderer.setTransform(entity, pos = origin)
                 root.addChild(entity)
-                Part(entity, material, data.model.triangleIndices.size / 3)
+                Part(entity, material, data.model.triangleIndices.size / 3).also { it.level = mesh to it.triangles }
             }
+        }
+    }
+
+    /** Lays the picture over the hills of a world, or level again with null (IW-53). The caller owns [draped]. */
+    fun drape(draped: List<MeshResource>?, triangles: List<Int>?) {
+        for ((i, p) in parts.withIndex()) {
+            val (mesh, count) = p.level ?: continue
+            p.entity.components[ModelComponent::class.java]?.mesh = draped?.get(i) ?: mesh
+            p.triangles = triangles?.get(i) ?: count
         }
     }
 
@@ -168,10 +180,10 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
         private const val INK = 0
 
         /** In the order of [nearGroundWeights]: ink, two soft rings that carry the colour outward, the whole disc. */
-        fun prepareMeshes(): List<PreparedMeshData> {
+        fun prepareMeshes(land: Land = Land.FLAT): List<PreparedMeshData> {
             val r = GroundPainting.WIDTH / 2
             fun ring(from: Float, to: Float, featherIn: Float, featherOut: Float, wobble: Float) =
-                WorldSkyGround.buildSoftGroundRing(from, to, featherIn, featherOut, wobble, segU = 96, segR = 6, y = HEIGHT, uvRadius = r)
+                WorldSkyGround.buildSoftGroundRing(from, to, featherIn, featherOut, wobble, segU = 96, segR = 6, y = HEIGHT, uvRadius = r, land = land)
             // The picture fades out before its edge, so only the inner ring needs a soft one.
             return listOf(ring(0f, r, 0f, 0f, 0f), ring(0f, 6.5f, 0f, 3.2f, 0.8f), ring(3.5f, r, 2.8f, 0f, 0f), ring(0f, r, 0f, 0f, 0f))
         }

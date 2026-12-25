@@ -136,8 +136,18 @@ internal class SharedEnvironment(
     private var rippleInkMat: UnlitMaterial? = null
     private var rippleColorMat: UnlitMaterial? = null
 
-    private data class SoftRing(val entity: Entity, val mat: UnlitMaterial, val triangles: Int)
+    private data class SoftRing(val entity: Entity, val mat: UnlitMaterial, var triangles: Int)
     private val groundRings = ArrayList<SoftRing>()
+
+    /** The level meshes of the disc and the rings, to go back to after a world with hills. */
+    private var levelDisc: MeshResource? = null
+    private val levelRings = ArrayList<MeshResource>()
+    private var levelDiscTris = 0
+    private val levelRingTris = ArrayList<Int>()
+
+    /** The hills of the mounted world, and of the one that comes next (IW-53). */
+    private var land: LandMeshes? = null
+    private var nextLand: LandMeshes? = null
     private var skyTris = 0
     private var groundDiscTris = 0
     private var rippleTris = 0
@@ -149,13 +159,7 @@ internal class SharedEnvironment(
         val shared = WorldTextures.prepareSharedBitmaps(context)
         val skyDome = WorldSkyGround.buildSkyDome()
         val discMesh = WorldSkyGround.buildGroundDisc()
-        val rings = listOf(
-            WorldSkyGround.buildSoftGroundRing(0f, 6.5f, 0f, 3.2f, 0.8f),
-            WorldSkyGround.buildSoftGroundRing(3.5f, 13.5f, 2.8f, 4.2f, 1.6f),
-            WorldSkyGround.buildSoftGroundRing(9.5f, 26.0f, 3.8f, 6.0f, 2.8f),
-            WorldSkyGround.buildSoftGroundRing(20.0f, 52.0f, 5.5f, 10.0f, 5.0f),
-            WorldSkyGround.buildSoftGroundRing(42.0f, WorldSkyGround.GROUND_RADIUS, 12.0f, 18.0f, 6.0f),
-        )
+        val rings = WorldSkyGround.buildBloomRings()
         val defaultPalette = MoodPalette.of(Mood.DAWN)
         SharedAssets(
             bitmaps = shared,
@@ -197,6 +201,8 @@ internal class SharedEnvironment(
         queue += UploadTask("mesh_ground") {
             groundDiscTris = meshes[1].model.triangleIndices.size / 3
             val mesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[1], "inkweaver_ground"))
+            levelDisc = mesh
+            levelDiscTris = groundDiscTris
             groundInkMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
             groundColorMat = trackMat(PaintedBatchRenderer.makeMaterial(null, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
             groundInkEnt = addEnt("GroundInk", mesh, groundInkMat!!, EnvironmentOrder.GROUND_INK).also { PaintedBatchRenderer.setTransform(it, pos = kitOriginOffset) }
@@ -221,6 +227,8 @@ internal class SharedEnvironment(
                 val rEnt = addEnt("GroundRing_$i", rMesh, rMat, EnvironmentOrder.FIRST_RING + i)
                 PaintedBatchRenderer.setTransform(rEnt, pos = kitOriginOffset)
                 groundRings += SoftRing(rEnt, rMat, rTris)
+                levelRings += rMesh
+                levelRingTris += rTris
             }
         }
         enqueueGround(queue, GroundTextureKey.of(Ground.WATER, Mood.DAWN, null, 0L, hasPatches = false), assets.defaultGround)
@@ -236,6 +244,8 @@ internal class SharedEnvironment(
 
     /** Attaches pre-uploaded sky and ground textures immediately (owned by [SurfacePictures]), or queues bitmap uploads. */
     fun enqueuePictures(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene) {
+        dropNextLand()
+        prepared.land?.let { data -> queue += UploadTask("mesh_land") { nextLand = LandMeshes.upload(data) } }
         val preSky = prepared.takeSkyTextures()
         val sc = preSky?.takeColor()
         val sm = preSky?.takeInk()
@@ -273,6 +283,33 @@ internal class SharedEnvironment(
         sky.settle()
         sky.key?.let { (pal, lt) -> updateCelestial(pal, lt) }
         groundDisc.settle()
+        show(nextLand)
+        nextLand = null
+    }
+
+    /**
+     * Gives the ground the shape of [next], or makes it level again. Hills write depth, so that they hide what stands
+     * behind them.
+     */
+    private fun show(next: LandMeshes?) {
+        if (next === land) return
+        val disc = next?.disc ?: levelDisc ?: return
+        for (e in listOfNotNull(groundInkEnt, groundColorEnt)) e.components[ModelComponent::class.java]?.mesh = disc
+        groundInkMat?.setDepthWrite(next != null)
+        groundColorMat?.setDepthWrite(next != null)
+        groundDiscTris = next?.discTriangles ?: levelDiscTris
+        groundRings.forEachIndexed { i, ring ->
+            ring.entity.components[ModelComponent::class.java]?.mesh = next?.rings?.get(i) ?: levelRings[i]
+            ring.triangles = next?.ringTriangles?.get(i) ?: levelRingTris[i]
+        }
+        nearGround.drape(next?.near, next?.nearTriangles)
+        land?.close()
+        land = next
+    }
+
+    private fun dropNextLand() {
+        nextLand?.close()
+        nextLand = null
     }
 
     /** Rebuilds the crisp sun/moon disc mesh whenever mood or sky light changes (IW-32D). */
@@ -304,6 +341,7 @@ internal class SharedEnvironment(
         sky.dropNext()
         groundDisc.dropNext()
         nearGround.dropNext()
+        dropNextLand()
     }
 
     fun resolveTexture(pt: PaintTexture, isInk: Boolean, activeSkinTex: TextureResource?): TextureResource? = when (pt) {
@@ -362,6 +400,12 @@ internal class SharedEnvironment(
     }
 
     fun release() {
+        dropNextLand()
+        land?.close()
+        land = null
+        levelDisc = null
+        levelRings.clear()
+        levelRingTris.clear()
         nearGround.release()
         sky.release()
         groundDisc.release()
