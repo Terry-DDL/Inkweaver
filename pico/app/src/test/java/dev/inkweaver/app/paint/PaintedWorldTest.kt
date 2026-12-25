@@ -46,6 +46,7 @@ class PaintedWorldTest {
             "%-19s %6d triangles, %2d batches, %2d moving copies, %.0f ms with the form engine\n".format(name, w.triangles, w.batchCount, w.movers.sumOf { it.items.size }, median)
         }.collect(Collectors.toList())
         lines.forEach { report.append(it) }
+        preview.mkdirs()
         File(preview, "report.txt").writeText(report.toString())
         println(report)
     }
@@ -103,11 +104,16 @@ class PaintedWorldTest {
             .sumOf { b -> (b.positions.indices step 3).count { hypot(b.positions[it] - item.x, b.positions[it + 2] - item.z) < item.kind.core * item.scale * 0.5f } }
         val rocks = form.world.items.filter { it.kind == WorldKind.ROCK }.sortedBy { hypot(it.x, it.z) }
         val rich = PaintedWorld.of(form, d.skin, 7, PaintLimits(water = 400_000))
-        val poor = PaintedWorld.of(form, d.skin, 7, PaintLimits(water = 130_000))
-        checkWorld("limited", poor, 130_000)
+        val poor = PaintedWorld.of(form, d.skin, 7, PaintLimits(water = 150_000))
+        checkWorld("limited", poor, 150_000)
         assertTrue(rich.triangles > poor.triangles)
         fun kept(item: WorldItem) = around(poor, item).toFloat() / around(rich, item)
-        assertTrue("near ${kept(rocks.first())}, far ${kept(rocks.last())}", kept(rocks.first()) >= kept(rocks.last()))
+        // The limit leaves the richer trees of today room for one step of detail.
+        // Neighbours may overlap a single rock, so the nearest third stands against the farthest third.
+        val third = rocks.size / 3
+        val near = rocks.take(third).map(::kept).average()
+        val far = rocks.takeLast(third).map(::kept).average()
+        assertTrue("near $near, far $far", near >= far)
     }
 
     @Test
