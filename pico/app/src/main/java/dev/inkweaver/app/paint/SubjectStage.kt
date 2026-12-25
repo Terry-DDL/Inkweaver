@@ -80,12 +80,32 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
     var brakeFrames = 0; private set
     var minBrakeScale = 1f; private set
 
+    /** The longest measure of the skin as drawn: along, across or up. */
+    private val longest = prepared?.let { pr ->
+        val lo = floatArrayOf(1e9f, 1e9f, 1e9f); val hi = floatArrayOf(-1e9f, -1e9f, -1e9f)
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices) {
+            lo[i % 3] = minOf(lo[i % 3], b.basePos[i]); hi[i % 3] = maxOf(hi[i % 3], b.basePos[i])
+        }
+        maxOf(0f, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
+    } ?: 0f
+
+    /** Where it has been, counted in its own lengths, so that a changing size makes no jump. */
+    private var trackX = 0f
+    private var trackZ = 0f
+    private var atX = 0f
+    private var atZ = 0f
+
     /** True when [pose] was rewritten in this call. */
     fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null): Boolean {
         val pr = prepared ?: return false
         if (pose.isEmpty()) return false
         life?.span = span
-        life?.measured(extent[0], extent[1], extent[2])
+        life?.measured(extent[0], extent[1], extent[2], longest)
+        val k = life?.scale ?: 1f
+        if (life != null) {
+            trackX += (life.offsetX - atX) / k; trackZ += (life.offsetZ - atZ) / k
+            atX = life.offsetX; atZ = life.offsetZ
+        }
         val target = when {
             phaseOverride != null -> 1f
             life != null && life.isActive -> 1f
@@ -102,7 +122,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         val bend = pr.rig.bend?.takeIf { life != null }
         // A curled body keeps its head and spine where the curl put them (no double bend).
         val uncurled = 1f - (form?.curled ?: 0f)
-        bend?.update(dt, life!!.offsetX, life.offsetZ, life.yaw, life.speedNow, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
+        bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         if (life != null) {
@@ -121,7 +141,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             var delta = (rawPhase - rigPhase) % 1f
             if (delta > 0.5f) delta -= 1f
             if (delta < -0.5f) delta += 1f
-            val maxStepPhase = MAX_CYCLES_PER_SEC * dt.coerceIn(0f, 0.05f)
+            // Small legs go quicker.
+            val maxStepPhase = MAX_CYCLES_PER_SEC * (1f / kotlin.math.sqrt(k)).coerceIn(1f, 2.5f) * dt.coerceIn(0f, 0.05f)
             rigPhase = ((rigPhase + delta.coerceIn(-maxStepPhase, maxStepPhase)) % 1f + 1f) % 1f
             rigPhase
         }
@@ -129,7 +150,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
         } else if (life != null) {
-            val wantLift = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) life.offsetY - life.hop else 0f
+            val wantLift = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) (life.offsetY - life.hop) / k else 0f
             val liftStep = 1.2f * dt.coerceIn(0f, 0.05f)
             smoothBodyLiftY += (wantLift - smoothBodyLiftY).coerceIn(-liftStep, liftStep)
             pr.rig.poseAt(
@@ -140,6 +161,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
                 gait = weight / blend,
                 open = form?.open ?: 0f, tuck = form?.tuck ?: 0f, splay = form?.splay ?: 0f,
                 flapWeight = flapWeight,
+                travel = life.travel,
             )
         } else {
             pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight, flapWeight = flapWeight)
@@ -185,6 +207,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         flapWeight = 0f
         smoothBodyLiftY = 0f
         hasRigPhase = false
+        trackX = 0f; trackZ = 0f; atX = 0f; atZ = 0f
         lastBrakeScale = 1f
         brakeUsedThisFrame = false
         prepared?.rig?.bend?.reset()
@@ -256,7 +279,7 @@ internal class SubjectStage(
     /** Where it is now, and how wide, for the others to go round. */
     val x get() = prepared.homeX + life.offsetX
     val z get() = prepared.homeZ + life.offsetZ
-    val reach get() = prepared.reach
+    val reach get() = prepared.reach * life.scale
 
     init {
         place()
@@ -277,7 +300,8 @@ internal class SubjectStage(
         life.touch(timeSec, lastHeadX, lastHeadZ)
         val dx = x - this.x; val dz = z - this.z
         val c = cos(-life.yaw); val s = sin(-life.yaw)
-        acts.touchSubject(prepared.midX + dx * c + dz * s, y - life.offsetY, prepared.midZ + dz * c - dx * s, stepsAnswer)
+        val k = life.scale
+        acts.touchSubject(prepared.midX + (dx * c + dz * s) / k, (y - life.offsetY) / k, prepared.midZ + (dz * c - dx * s) / k, stepsAnswer)
     }
 
     private var lastHeadX = CreatureLife.FAR
@@ -288,10 +312,11 @@ internal class SubjectStage(
         val own = head?.let { floatArrayOf(it[0] - prepared.homeX, it[1], it[2] - prepared.homeZ) }
         lastHeadX = own?.get(0) ?: CreatureLife.FAR
         lastHeadZ = own?.get(2) ?: 0f
+        life.stands = standing
         val call = life.advance(timeSec, own) { onMotion(it, life) }
-        if (call) onCall(life.voice, life.size, life.lastCallGainScale, floatArrayOf(x, life.offsetY + prepared.target.y, z))
+        if (call) onCall(life.voice, life.size, life.lastCallGainScale, floatArrayOf(x, life.offsetY + prepared.target.y * life.scale, z))
         life.worldFx?.let {
-            if (lifeFx.triggerAt(it, x, life.offsetY, z, prepared.reach, timeSec)) onFxSound(it)
+            if (lifeFx.triggerAt(it, x, life.offsetY, z, reach, timeSec)) onFxSound(it)
         }
         place()
         if (rig.update(dt, life)) rigChanged = true
@@ -300,7 +325,8 @@ internal class SubjectStage(
             val localHead = own?.let { h ->
                 val c = cos(-life.yaw); val s = sin(-life.yaw)
                 val dx = h[0] - life.offsetX; val dz = h[2] - life.offsetZ
-                floatArrayOf(prepared.midX + dx * c + dz * s, h[1] - life.offsetY, prepared.midZ + dz * c - dx * s)
+                val k = life.scale
+                floatArrayOf(prepared.midX + (dx * c + dz * s) / k, (h[1] - life.offsetY) / k, prepared.midZ + (dz * c - dx * s) / k)
             }
             acts.updateSubjectProximity(dt, localHead, prepared.reach)
         }
@@ -328,7 +354,7 @@ internal class SubjectStage(
             scale = Vector3(wide, life.scaleMul * squash, wide),
         )
         PaintedBatchRenderer.setTransform(inner, pos = Vector3(-prepared.midX, 0f, -prepared.midZ))
-        PaintedBatchRenderer.setTransform(shadowRoot, pos = Vector3(x, 0f, z), eulerDeg = EulerAngles(0f, yaw, 0f))
+        PaintedBatchRenderer.setTransform(shadowRoot, pos = Vector3(x, 0f, z), eulerDeg = EulerAngles(0f, yaw, 0f), scale = Vector3(life.scale, 1f, life.scale))
         PaintedBatchRenderer.setTransform(shadowInner, pos = Vector3(-prepared.midX, 0f, -prepared.midZ))
     }
 

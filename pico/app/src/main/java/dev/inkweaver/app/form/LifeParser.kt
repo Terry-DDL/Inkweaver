@@ -28,7 +28,9 @@ object LifeParser {
             kind == DesignKind.ABSTRACT ||
             nature.gait != Gait.NONE
         val mood = (o["mood"] as? String)?.trim()?.take(MAX_MOOD_CHARS).orEmpty()
-        val size = num(o["size"], 0f, 1f, 0.4f)
+        val stature = num(o["stature"], MIN_STATURE, MAX_STATURE, -1f).takeIf { it >= MIN_STATURE }
+        // A being with a real size sounds, walks and turns by that size.
+        val size = if (stature != null) sizeOf(stature) else num(o["size"], 0f, 1f, 0.4f)
         val idle = parseSteps(o["idle"], canMove)
         val near = parseSteps(o["near"], canMove)
         val touch = (o["touch"] as? List<*>).orEmpty()
@@ -63,7 +65,7 @@ object LifeParser {
         val trick = parseSteps(o["trick"], canMove)
         // A thing that cannot move has no bond.
         val bond = if (canMove) parseBond(o["bond"]) else null
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null) {
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null && stature == null) {
             return LifeDefaults.forKind(kind, nature)
         }
         return LifePlan(
@@ -80,8 +82,16 @@ object LifeParser {
             can = can,
             trick = trick,
             bond = bond,
+            stature = stature,
         )
     }
+
+    const val MIN_STATURE = 0.4f
+    const val MAX_STATURE = 9f
+
+    /** 0 for the smallest being to 1 for the largest, evenly by ratio. */
+    fun sizeOf(stature: Float): Float =
+        (kotlin.math.ln(stature / MIN_STATURE) / kotlin.math.ln(MAX_STATURE / MIN_STATURE)).coerceIn(0f, 1f)
 
     const val MAX_ENTRIES = 8
     private const val MAX_MOVES = 4
@@ -92,9 +102,9 @@ object LifeParser {
         val s = o["space"] as? Map<*, *>
         val base = BondSpace()
         val space = BondSpace(
-            num(s?.get("keep"), 1.5f, 5f, base.keep), num(s?.get("give"), 0f, 1f, base.give),
+            num(s?.get("keep"), 0.6f, 8f, base.keep), num(s?.get("give"), 0f, 1f, base.give),
             num(s?.get("follow"), 0f, 1f, base.follow), num(s?.get("side"), 0f, 1f, base.side),
-            num(s?.get("dare"), 1.5f, 3f, base.dare),
+            num(s?.get("dare"), 0.35f, 3f, base.dare),
         ).clamped()
         val answers = LinkedHashMap<Situation, ArrayList<List<BondMove>>>()
         var entries = 0

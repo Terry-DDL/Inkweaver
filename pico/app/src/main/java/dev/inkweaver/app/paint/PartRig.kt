@@ -523,6 +523,7 @@ internal class PartRig private constructor(
         lift: Float = motion.lift,
         out: FloatArray = FloatArray(4),
         bodyLiftY: Float = 0f,
+        travel: Float = 0f,
     ): FloatArray {
         val leg = legChains[legIndex]
         val p = ((phase % 1f) + 1f) % 1f
@@ -544,7 +545,7 @@ internal class PartRig private constructor(
             // Start and end swing from groundYOff so stance<->swing transitions never teleport (IW-58).
             footLiftY = groundYOff + lift * sin(PI.toFloat() * u)
         }
-        val travelRad = motion.headingDeg * (PI.toFloat() / 180f)
+        val travelRad = motion.headingDeg * (PI.toFloat() / 180f) + travel
         val tx = frontSign * cos(travelRad)
         val tz = frontSign * sin(travelRad)
         out[0] = leg.ankleX + dFoot * tx
@@ -578,6 +579,8 @@ internal class PartRig private constructor(
         splay: Float = 0f,
         /** Smooth 0..1 envelope for wing flapping so takeoff/landing never jumps (IW-56). */
         flapWeight: Float = if (allowFlap) 1f else 0f,
+        /** The way the body goes against its nose, so that the feet step that way (IW-66). */
+        travel: Float = 0f,
     ) {
         val w = if (!active) 0f else blend.coerceIn(0f, 1f)
         if (w <= 1e-4f) { resetPose(); return }
@@ -629,7 +632,7 @@ internal class PartRig private constructor(
             val legHeight = (leg.hipY - leg.ankleY).coerceAtLeast(0.18f)
             val maxLegStride = minOf(stride, legHeight * 0.24f, leg.maxClearStride) * gait
             val maxLegLift = minOf(effLift, legHeight * 0.11f)
-            footTargetAt(legIdx, p, motion, duty, maxLegStride, maxLegLift, footScratch, bodyLiftY = bodyLiftY)
+            footTargetAt(legIdx, p, motion, duty, maxLegStride, maxLegLift, footScratch, bodyLiftY = bodyLiftY, travel = travel)
             if (tuck > 0f || splay > 0f) {
                 val reach = leg.len1 + leg.len2
                 footScratch[0] -= frontSign * tuck * reach * 0.08f

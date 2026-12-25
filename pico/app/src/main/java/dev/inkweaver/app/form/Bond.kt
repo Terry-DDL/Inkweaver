@@ -9,7 +9,7 @@ data class Bond(val space: BondSpace, val answers: Map<Situation, List<List<Bond
 
     companion object {
         /** For an answer without one: from how it is inclined and how big it is. */
-        fun derive(temper: LifeTemper, size: Float): Bond {
+        fun derive(temper: LifeTemper, size: Float, stature: Float? = null): Bond {
             val t = temper
             val big = (size - 0.5f).coerceAtLeast(0f)
             val space = BondSpace(
@@ -18,7 +18,13 @@ data class Bond(val space: BondSpace, val answers: Map<Situation, List<List<Bond
                 follow = 0.8f * t.curiosity + 0.4f * t.play - 0.7f * t.fear,
                 side = 0.6f * t.play,
                 dare = 1.5f + t.fear + big,
-            ).clamped()
+            ).clamped().let { s ->
+                // A real size: the distances of a small being are small ones.
+                if (stature == null) s else {
+                    val g = (stature / 3f).coerceIn(0.3f, 1.2f)
+                    s.copy(keep = s.keep * g, dare = s.dare * g).clamped()
+                }
+            }
             fun one(word: BondWord, secs: Float = 2f, strength: Float = 0.7f) = listOf(BondMove(word, strength, secs))
             val strongest = maxOf(t.fear, t.anger, t.curiosity, t.play)
             val answers: Map<Situation, List<List<BondMove>>> = when (strongest) {
@@ -51,8 +57,8 @@ data class BondSpace(
     val keep: Float = 2.5f, val give: Float = 0.4f, val follow: Float = 0.4f, val side: Float = 0.2f, val dare: Float = 1.5f,
 ) {
     fun clamped(): BondSpace {
-        val d = dare.coerceIn(1.5f, 3f)
-        return BondSpace(keep.coerceIn(d, 5f), give.coerceIn(0f, 1f), follow.coerceIn(0f, 1f), side.coerceIn(0f, 1f), d)
+        val d = dare.coerceIn(0.35f, 3f)
+        return BondSpace(keep.coerceIn(maxOf(d, 0.6f), 8f), give.coerceIn(0f, 1f), follow.coerceIn(0f, 1f), side.coerceIn(0f, 1f), d)
     }
 }
 

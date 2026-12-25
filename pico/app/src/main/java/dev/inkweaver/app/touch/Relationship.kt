@@ -18,13 +18,23 @@ class Frame {
     var front = 0f
     var across = 0f
     var top = 0f
+    /** The radius of its footprint. */
+    var radius = 0f
+    /** True when it stands there at a size of its own, not at that of the drawing (IW-66). */
+    var real = false
+    /** How long the distances around it are: 1 for a body of 3 m or more, or of the drawing's size; less for a small one. */
+    var gauge = 1f
+    /** The gap its hard floor already leaves between the surface and the person. */
+    var clear = 1.5f
 }
 
 /**
  * The running relationship (IW-63): the law of distance, the trust that grows during the visit, the situations the
  * person makes and the words the body answers them with. It only wishes; [LifePlayer] moves. No kind of animal here.
  */
-class Relationship(val bond: Bond, private val frame: Frame, private val radius: Float) {
+class Relationship(val bond: Bond, private val frame: Frame) {
+    /** A body of the drawing's size never comes nearer than 1.5 m, whatever the bond says. */
+    private val daring: Float get() = if (frame.real) bond.space.dare else maxOf(1.5f, bond.space.dare)
     /** 0 wary to 1 at ease: gentle nearness raises it, rushing lowers it. */
     var trust = START_TRUST; private set
     var word: BondWord? = null; private set
@@ -54,6 +64,7 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
     private var moves: List<BondMove> = emptyList()
     private var index = 0
     private var t = 0f
+    private var settle = 0f
     private var startAngle = 0f
     private var startDist = 0f
     private var lag = Float.NaN
@@ -74,7 +85,7 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
     private val turns = IntArray(Situation.entries.size)
 
     fun reset() {
-        trust = START_TRUST; word = null; situation = null; moves = emptyList(); index = 0; t = 0f
+        trust = START_TRUST; word = null; situation = null; moves = emptyList(); index = 0; t = 0f; settle = 0f
         lag = Float.NaN; chasing = false; side = 1f; sideSec = 0f; stillSec = 0f; behindSec = 0f; goneSec = 0f; theirPace = 0f
         was = 0; wasRushing = false; wasStaying = false; wasBehind = false; hasLeft = false; leaving = false
         turns.fill(0); quiet()
@@ -87,10 +98,10 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
     }
 
     /** The nearest the middle comes outside close contact, and the distance it likes, both from its middle. */
-    fun dare(floorAt: Float): Float = floorAt + (bond.space.dare - 1.5f) * (1.25f - 0.5f * trust)
+    fun dare(floorAt: Float): Float = floorAt + (daring - frame.clear).coerceAtLeast(0f) * (1.25f - 0.5f * trust)
     /** The same before any trust is won or lost: where arm's length is measured from. */
-    fun usualDare(floorAt: Float): Float = floorAt + (bond.space.dare - 1.5f)
-    fun keep(floorAt: Float, span: Float): Float = maxOf(dare(floorAt), maxOf(span, radius) + bond.space.keep * (1.3f - 0.6f * trust))
+    fun usualDare(floorAt: Float): Float = floorAt + (daring - frame.clear).coerceAtLeast(0f)
+    fun keep(floorAt: Float, span: Float): Float = maxOf(dare(floorAt), maxOf(span, frame.radius) + bond.space.keep * (1.3f - 0.6f * trust))
 
     /**
      * One frame. [approach] is how fast the person comes toward it, [walking] how fast they move at all. [busy] while a
@@ -126,7 +137,7 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
             away = bond.space.give * minOf(GIVE_MOST, approach * 0.7f + (keepAt - lag) * 0.3f)
         }
         goneSec = if (approach < -GOING) goneSec + dt else 0f
-        val stops = maxOf(keepAt, dareAt + OUTSIDE)
+        val stops = maxOf(keepAt, dareAt + OUTSIDE * frame.gauge)
         if (goneSec > HESITATES && d > stops) { chasing = true; theirPace = -approach }
         if (chasing && (d <= stops + 0.2f || d > notice + 3f)) chasing = false
         // Never as fast as they go: the gap opens, and it closes it after them.
@@ -152,8 +163,9 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
         dareAt: Float, keepAt: Float, approach: Float, walking: Float, notice: Float,
     ) {
         // Arm's length, coming, seen: each well before the next, so that a big body's approach is told step by step too.
-        val arm = maxOf(dareAt + ARM, 2.8f)
-        val coming = maxOf((keepAt + 1.2f).coerceIn(4.5f, NEARBY), dareAt + STEP_APART)
+        val g = frame.gauge
+        val arm = maxOf(dareAt + ARM * maxOf(g, 0.6f), 2.8f * g)
+        val coming = maxOf((keepAt + 1.2f * g).coerceIn(4.5f * maxOf(g, 0.55f), NEARBY), dareAt + STEP_APART * maxOf(g, 0.5f))
         val at = when {
             d < arm -> 3
             d < coming -> 2
@@ -182,7 +194,7 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
         wasRushing = rushing; wasStaying = staying; wasBehind = behind
         // A little slack, so that swaying on an edge does not ask twice.
         val edge = when (was) { 3 -> arm; 2 -> coming; else -> notice }
-        was = if (at >= was || d > edge + HELD) at else was
+        was = if (at >= was || d > edge + HELD * maxOf(g, 0.5f)) at else was
         if (now != null) begin(now, x, z, headX, headZ, d)
     }
 
@@ -192,7 +204,7 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
             ?: return
         situation = now
         moves = lists[turns[now.ordinal]++ % lists.size]
-        index = 0
+        index = 0; settle = 0f
         start(x, z, headX, headZ, d)
     }
 
@@ -208,19 +220,27 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
     private fun perform(dt: Float, x: Float, z: Float, heading: Float, headX: Float, headZ: Float, d: Float, toward: Float, dareAt: Float, keepAt: Float, walking: Float) {
         // Close contact is for someone who holds still enough.
         if (walking > TOUCHABLE && (word == BondWord.NUZZLE || word == BondWord.RUB || word == BondWord.LEAN)) word = BondWord.SNIFF
+        if (settle > 0f) {
+            settle -= dt
+            if (settle <= 0f) start(x, z, headX, headZ, d)
+            return
+        }
         val move = moves.getOrNull(index) ?: run { word = null; return }
         val secs = when (word) { BondWord.RUB -> maxOf(move.secs, 6f); BondWord.ROAR -> maxOf(move.secs, 1.6f); BondWord.ROLL_OVER -> maxOf(move.secs, 2f); else -> move.secs }
         t += dt
         if (t > secs) {
             index++
-            if (index < moves.size) start(x, z, headX, headZ, d) else { moves = emptyList(); word = null }
+            word = null
+            if (index < moves.size) settle = SETTLE_SEC else moves = emptyList()
             return
         }
         val p = t / secs
         // In and out softly.
         val a = (minOf(t / EASE, (secs - t) / EASE, 1f).coerceAtLeast(0f)) * (0.4f + 0.6f * move.strength)
-        val wide = if (frame.across > 0f) frame.across else radius
-        val ahead = if (frame.front > 0f) frame.front else radius
+        val wide = if (frame.across > 0f) frame.across else frame.radius
+        val ahead = if (frame.front > 0f) frame.front else frame.radius
+        /** A small or flat body may come right to their feet; its head stays far below theirs. */
+        val low = frame.real && frame.top < KNEE_HIGH
         /** Goes to [r] metres from the person at [angle] from them, never faster than [speed]. */
         fun go(angle: Float, r: Float, speed: Float) {
             val wx = headX + cos(angle) * r - x; val wz = headZ + sin(angle) * r - z
@@ -235,16 +255,17 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
         fun touching(at: Float) {
             val reach = maxOf(at, reaches)
             contact = true
-            val low = if (frame.top > CHEST) (CHEST / frame.top).coerceAtLeast(LOWEST) else 1f
-            height = low
-            floor = reach + CLOSE + (frame.top * low - CHEST).coerceAtLeast(0f)
+            val stoop = if (frame.top > CHEST) (CHEST / frame.top).coerceAtLeast(LOWEST) else 1f
+            height = stoop
+            floor = reach + (if (low) FEET else CLOSE * frame.gauge) + (frame.top * stoop - CHEST).coerceAtLeast(0f)
         }
         fun cry() { if (!cried) { cried = true; call = true } }
         when (word) {
             BondWord.SNIFF -> { pitch = 0.1f * a * sin(t * 17f); lean = 0.05f * a; tip = -0.03f * a }
             BondWord.NUZZLE -> {
                 touching(ahead)
-                lean = 0.08f * a; tip = -0.05f * a; pitch = 0.06f * a * sin(t * 4f)
+                // A low one stretches its head up to the hand and looks up at the face.
+                lean = 0.08f * a; tip = (if (low) 0.1f else -0.05f) * a; pitch = 0.06f * a * sin(t * 4f)
                 go(startAngle, floor + 0.1f + 0.1f * (1f + sin(t * 4f)), 0.7f)
             }
             BondWord.RUB -> {
@@ -253,7 +274,9 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
                 val swing = if (p < 0.4f) p / 0.4f else if (p < 0.85f) 1f - 2f * (p - 0.4f) / 0.45f else -1f
                 val angle = startAngle + swing * RUB_ROUND * side
                 val r = if (p < 0.2f) startDist + (floor + 0.05f - startDist) * (p / 0.2f) else if (p < 0.85f) floor + 0.05f else keepAt
-                go(angle, r, 1.4f)
+                // Slows where it touches.
+                go(angle, r, if (hypot(headX - x, headZ - z) < floor + 0.25f) 0.6f else 1.4f)
+                if (low) tip = 0.07f * a
                 if (hypot(velX, velZ) > 0.2f) faceTo = atan2(velZ, velX)
                 val right = if (faceTo.isNaN()) 0f else sin(LifePlayer.wrapAngle(toward - faceTo))
                 flank = 0.16f * a * right
@@ -272,7 +295,7 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
                 still = true
                 val q = (p * p * (3f - 2f * p))
                 flank = 2f * PI.toFloat() * q
-                lift = (if (frame.top > 0f) frame.top else radius) * 0.5f * (1f - cos(flank))
+                lift = (if (frame.top > 0f) frame.top else frame.radius) * 0.5f * (1f - cos(flank))
             }
             BondWord.POUNCE -> if (p < 0.4f) {
                 height = 1f - 0.25f * a; tip = -0.08f * a; pitch = 0.04f * a * sin(t * 22f)
@@ -286,13 +309,16 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
                 lift = 0.09f * a * abs(sin(t * 4f)); spread = 0.07f * a; flank = 0.18f * a * sin(t * 2f)
             }
             BondWord.STALK -> {
-                height = 1f - 0.28f * a; tip = -0.04f * a; lean = 0.03f * a
+                height = 1f - 0.32f * a; tip = -0.07f * a; lean = 0.07f * a
                 go(startAngle, dareAt, 0.35f)
             }
-            BondWord.PACE -> go(startAngle + 0.6f * sin(2f * PI.toFloat() * t / 4f), maxOf(dareAt, keepAt), 1.1f)
+            BondWord.PACE -> {
+                height = 1f + 0.08f * a; tip = 0.06f * a
+                go(startAngle + 0.6f * sin(2f * PI.toFloat() * t / 4f), maxOf(dareAt, keepAt), 1.1f)
+            }
             BondWord.LUNGE -> when {
                 t < 0.4f -> { height = 1f - 0.22f * a; still = true }
-                t < 0.85f -> { go(startAngle, dareAt, 2.6f); tip = 0.1f * a; lean = 0.06f * a; cry() }
+                t < 0.85f -> { go(startAngle, dareAt, 2.6f); tip = -0.1f * a; lean = 0.1f * a; spread = 0.06f * a; cry() }
                 else -> go(startAngle, maxOf(dareAt, startDist), 0.7f)
             }
             BondWord.ROAR -> {
@@ -301,8 +327,9 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
                 if (t < 0.45f) {
                     height = 1f - 0.2f * a
                 } else {
-                    height = 1f + 0.22f * a; tip = 0.13f * a; spread = 0.1f * a
-                    pitch = -0.06f * a + 0.025f * a * sin(t * 40f)
+                    // Chest forward, the face kept on them: not reared away overhead.
+                    height = 1f + 0.18f * a; tip = 0.05f * a; lean = 0.08f * a; spread = 0.11f * a
+                    pitch = 0.025f * a * sin(t * 40f)
                     if (!cried) wave = true
                     cry()
                 }
@@ -348,6 +375,10 @@ class Relationship(val bond: Bond, private val frame: Frame, private val radius:
         /** A body that comes after them stops this far outside where it would give way. */
         const val OUTSIDE = 1f
         const val EASE = 0.35f
+        /** Between two words the body comes down to its own form again. */
+        const val SETTLE_SEC = 0.8f
+        const val KNEE_HIGH = 1f
+        const val FEET = 0.28f
         const val HOMING = 2.5f
         const val CHEST = 1.2f
         const val LOWEST = 0.65f

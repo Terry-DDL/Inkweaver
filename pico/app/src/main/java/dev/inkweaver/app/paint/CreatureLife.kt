@@ -38,7 +38,7 @@ internal class CreatureLife(
     private val plan: LifePlan,
     val motion: MotionParams,
     private val radius: Float,
-    private val obstacles: List<Obstacle>,
+    private val world: List<Obstacle>,
     seed: Long,
     /** +1 or -1: the world-x side the sculpture's nose points at rest, so the body turns nose-first. */
     frontX: Float = 1f,
@@ -65,7 +65,7 @@ internal class CreatureLife(
         plan = design.effectiveLife(),
         motion = design.effectiveLife().effectiveMotion(design),
         radius = radius,
-        obstacles = obstacles,
+        world = obstacles,
         seed = seed,
         frontX = frontX,
         material = design.effectiveLife().effectiveMaterial(design),
@@ -79,6 +79,8 @@ internal class CreatureLife(
         long = BodyFront.long(design, frontAngle),
     )
 
+    /** The obstacles as seen from its home. */
+    private val obstacles = ArrayList(world)
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long)
     init {
         // Until the meshes are measured, the footprint stands for the surface.
@@ -87,10 +89,56 @@ internal class CreatureLife(
     /** How far the drawn surface reaches from the middle (IW-62). */
     var span: Float
         get() = player.span
-        set(value) { if (alive) player.span = value }
-    /** The farthest of the drawn surface forward, to the side and up (IW-63). */
-    fun measured(front: Float, across: Float, top: Float) {
-        player.frame.front = front; player.frame.across = across; player.frame.top = top
+        set(value) { if (alive) { drawnSpan = value; player.span = value * scale } }
+    /** The farthest of the drawn surface forward, to the side and up (IW-63), and its [longest] measure (IW-66). */
+    fun measured(front: Float, across: Float, top: Float, longest: Float = 0f) {
+        drawn[0] = front; drawn[1] = across; drawn[2] = top
+        if (longest > 0f) drawnLongest = longest
+        player.frame.front = front * scale; player.frame.across = across * scale; player.frame.top = top * scale
+    }
+    private var drawnSpan = radius
+    private var drawnLongest = 2f * radius
+    private val drawn = FloatArray(3)
+
+    /** Its size against the drawing's: 1 on the paper, the real one once it has walked out (IW-66). */
+    var scale = 1f; private set
+    /** Life has begun: the world stands and the colours are in. */
+    var stands = true
+    private val grows = alive && plan.stature != null
+    private var walkSec = 0f
+    /** Where its ground is now, from where it was drawn. */
+    private var homeX = 0f
+    private var homeZ = 0f
+    private var goalX = 0f
+    private var goalZ = 0f
+    private var goalScale = 1f
+
+    private fun resize(k: Float) {
+        scale = k
+        player.resize(k)
+        player.span = drawnSpan * k
+        player.frame.front = drawn[0] * k; player.frame.across = drawn[1] * k; player.frame.top = drawn[2] * k
+    }
+
+    /** One smooth move out of the drawing: it comes to its own size on the way to its place before the person. */
+    private fun walkOut(dt: Float, headX: Float, headZ: Float) {
+        if (walkSec == 0f) {
+            goalScale = (plan.stature!! / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, 3f)
+            // Where it will stand: far enough for its own size, near enough to be well seen.
+            resize(goalScale)
+            val away = maxOf(HOME_NEAR + HOME_PER_METRE * plan.stature, player.relation.keep(player.minHeadDist, player.span) + 0.2f)
+            resize(1f)
+            val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
+            goalX = headX - headX / d * away
+            goalZ = headZ - headZ / d * away
+        }
+        walkSec = minOf(WALK_SEC, walkSec + dt)
+        val p = walkSec / WALK_SEC
+        val s = p * p * (3f - 2f * p)
+        val x = goalX * s; val z = goalZ * s
+        player.carry(x - homeX, z - homeZ)
+        homeX = x; homeZ = z
+        resize(Math.pow(goalScale.toDouble(), s.toDouble()).toFloat())
     }
     /** True while it is close up against the person on purpose. */
     val hop: Float get() = player.hop
@@ -113,7 +161,7 @@ internal class CreatureLife(
     val mood: String get() = plan.mood
     val voice: LifeVoice get() = plan.voice
     val size: Float get() = plan.size
-    val canMove: Boolean get() = plan.moves || plan.motion != null
+    val canMove: Boolean get() = plan.moves || plan.motion != null || (alive && plan.stature != null)
 
     var offsetX = 0f; private set
     var offsetY = 0f; private set
@@ -147,6 +195,7 @@ internal class CreatureLife(
     val stage get() = player.mind.stage
     val reachEdge: Float get() = player.reachEdge
     val nearEdge: Float get() = player.nearEdge
+    val noticeEdge: Float get() = player.noticeEdge
     /** Gain multiplier for the call returned by [advance] (`1.0` touch, `0.62` near, `0.50` idle). */
     var lastCallGainScale = 1f; private set
 
@@ -169,6 +218,8 @@ internal class CreatureLife(
     fun reset() {
         player.reset()
         soundEmitter.reset()
+        walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
+        obstacles.clear(); obstacles.addAll(world)
         offsetX = 0f; offsetY = 0f; offsetZ = 0f
         yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f; headYaw = 0f
         worldFx = null; lastSec = Float.NaN
@@ -179,6 +230,9 @@ internal class CreatureLife(
         lastTouchEvent = null
         lastCallGainScale = 1f
     }
+
+    /** The way its feet step, against its nose. */
+    val travel: Float get() = player.travel
 
     fun atHome(): Boolean = hypot(player.posX, player.posZ) < CreatureNumbers.REACH_EPS
 
@@ -193,22 +247,27 @@ internal class CreatureLife(
         val headZ = head?.getOrNull(2) ?: 0f
 
         lastHeadX = headX; lastHeadZ = headZ
-        val prevX = player.posX; val prevZ = player.posZ
-        player.advance(dt, headX, headZ)
-        val moved = hypot(player.posX - prevX, player.posZ - prevZ)
+        val prevX = offsetX; val prevZ = offsetZ
+        if (grows && stands && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
+        if (homeX != 0f || homeZ != 0f) {
+            obstacles.clear()
+            for (o in world) obstacles.add(Obstacle(o.x - homeX, o.z - homeZ, o.radius))
+        }
+        player.advance(dt, headX - homeX, headZ - homeZ)
+        val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow
         isActive = moved > 1e-4f || player.isMoving || (keepsAliveAtRest && canMove)
         // Turning the head by d in heading is turning it by -d about the up axis.
         headYaw = -player.lookYaw
-        offsetX = player.posX
-        offsetZ = player.posZ
+        offsetX = homeX + player.posX
+        offsetZ = homeZ + player.posZ
         offsetY = player.offsetY
         yaw = wrapAngle(frontAngle - player.heading)
         // A flank leans about the way the body faces, whichever way it was drawn.
         pitchDeg = (player.pitchRad + player.flankRad * cos(frontAngle)) * RAD_TO_DEG
         rollDeg = (player.rollRad + player.flankRad * sin(frontAngle)) * RAD_TO_DEG
         rollSpinDeg = player.rollSpinRad * RAD_TO_DEG
-        scaleMul = player.scaleMul
+        scaleMul = player.scaleMul * scale
         squashY = player.squashY
         worldFx = player.worldFx
 
@@ -224,7 +283,7 @@ internal class CreatureLife(
             lastCallGainScale = 1f
             return true
         }
-        val distToHead = hypot(headX - player.posX, headZ - player.posZ)
+        val distToHead = hypot(headX - offsetX, headZ - offsetZ)
         val isNear = distToHead < 2.8f
         if (isNear && !wasNear && hasVoice) {
             wasNear = true
@@ -245,6 +304,9 @@ internal class CreatureLife(
 
     companion object {
         const val FAR = 7f
+        const val WALK_SEC = 3f
+        private const val HOME_NEAR = 2.6f
+        private const val HOME_PER_METRE = 0.35f
         const val RAD_TO_DEG = 180f / PI.toFloat()
 
         fun forRawDrawing(radius: Float): CreatureLife = CreatureLife(
@@ -262,7 +324,7 @@ internal class CreatureLife(
             ),
             motion = MotionParams(carry = MotionCarry.GROUND, wave = 0.1f, spring = 0.0f),
             radius = radius,
-            obstacles = emptyList(),
+            world = emptyList(),
             seed = 0L,
             material = SubjectMaterial.PAPER,
             alive = false,

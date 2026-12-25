@@ -55,6 +55,29 @@ class CalmTest {
         Being("random $n") { LifePlayer(plan, radius, emptyList(), front, motion, seed = n.toLong(), can = can) }
     }
 
+    /** The same made at random, each at a size of its own (IW-66). */
+    private fun sized(): List<Being> = (0 until 200).map { n ->
+        val rng = Random(6600 + n)
+        val stature = 0.4f * Math.pow(9.0 / 0.4, rng.nextDouble()).toFloat()
+        val plan = LifePlan(
+            size = dev.inkweaver.app.form.LifeParser.sizeOf(stature), stature = stature, touch = listOf(emptyList()),
+            temper = LifeTemper(rng.nextFloat(), rng.nextFloat(), rng.nextFloat(), rng.nextFloat()),
+        )
+        val motion = MotionParams(carry = MotionCarry.entries[rng.nextInt(3)], wave = rng.nextFloat(), spring = rng.nextFloat())
+        // As drawn it is 3 to 5 m long, half that to either side of its middle.
+        val drawn = 3f + 2f * rng.nextFloat()
+        val radius = drawn * 0.35f
+        val k = stature / drawn
+        val high = drawn * (0.2f + 0.8f * rng.nextFloat())
+        val front = rng.nextFloat() * 2f * PI.toFloat() - PI.toFloat()
+        Being("sized $n of $stature m") {
+            LifePlayer(plan, radius, emptyList(), front, motion, seed = n.toLong()).also {
+                it.frame.top = high * k; it.frame.front = drawn * 0.5f * k; it.frame.across = drawn * 0.25f * k
+                it.resize(k); it.span = drawn * 0.5f * k
+            }
+        }
+    }
+
     /** Everything of the pose that is seen, to count how much of it changes. */
     private fun pose(p: LifePlayer) = floatArrayOf(p.posX, p.posZ, p.heading, p.pitchRad, p.rollRad, p.scaleMul, p.offsetY, p.squashY)
 
@@ -65,19 +88,21 @@ class CalmTest {
 
     @Test
     fun aPersonWhoOnlyStandsSeesItRest() {
-        for (being in stored() + random()) {
+        for (being in stored() + random() + sized()) {
             val p = being.make()
             var turned = 0f; var spot = 0f; var forms = 0; var rest = 0; var frames = 0; var worst = 0f
             var heading = p.heading; var form = p.posture
+            // A small body is stood before at its own distance, within what it notices.
+            val z = if (p.frame.real) p.noticeEdge - 0.5f else 7f
             while (frames < 3600) {
-                p.advance(dt, 0f, 7f)
+                p.advance(dt, 0f, z)
                 frames++
                 val d = abs(LifePlayer.wrapAngle(p.heading - heading)); heading = p.heading
                 turned += d
                 if (p.speedNow < 0.1f && d > 0.004f) spot += dt
                 if (p.posture != form) { forms++; form = p.posture }
                 if (p.speedNow < 0.05f && d < 0.002f && p.altitude == 0f) rest++
-                if (frames > 600 && p.mind.stage != Stage.ALONE) worst = maxOf(worst, off(p, 0f, 7f))
+                if (frames > 600 && p.mind.stage != Stage.ALONE) worst = maxOf(worst, off(p, 0f, z))
             }
             val turnedDeg = turned * 180f / PI.toFloat()
             assertTrue("${being.name} turned $turnedDeg", turnedDeg <= 360f)
@@ -90,16 +115,17 @@ class CalmTest {
 
     @Test
     fun everyStageIsSeenWithinASecond() {
-        for (being in stored() + random()) {
+        for (being in stored() + random() + sized()) {
             val p = being.make()
             // What rest looks like: the same person standing far enough off, after it has got used to them.
             var last = pose(p)
             var still = 0f
-            repeat(60 * 20) { t -> p.advance(dt, 0f, 7f); if (t >= 600) still += change(pose(p), last); last = pose(p) }
+            val z0 = if (p.frame.real) p.noticeEdge - 0.5f else 7f
+            repeat(60 * 20) { t -> p.advance(dt, 0f, z0); if (t >= 600) still += change(pose(p), last); last = pose(p) }
             val restPerSec = still / 10f
 
             p.reset(); last = pose(p)
-            var x = 0f; var z = 11f
+            var x = 0f; var z = if (p.frame.real) maxOf(11f, p.noticeEdge + 2.5f) else 11f
             var t = 0f
             var stage = p.mind.stage
             val moments = LinkedHashMap<Stage, Float>()
@@ -208,13 +234,16 @@ class CalmTest {
 
     @Test
     fun aPersonFarOffSeesItStrollAndStay() {
-        for (being in stored() + random().take(40)) {
+        for (being in stored() + random() + sized().take(40)) {
             val p = being.make()
             var walked = 0f
             var rest = 0
             var x = p.posX; var z = p.posZ
+            // Just past what it notices; a very large one notices everything within its attention and never strolls.
+            val away = if (p.frame.real) p.noticeEdge + 2.5f else 10f
+            if (away >= LifePlayer.ATTENTION - 0.5f) continue
             repeat(60 * 90) {
-                p.advance(dt, 0f, 10f)
+                p.advance(dt, 0f, away)
                 walked += hypot(p.posX - x, p.posZ - z); x = p.posX; z = p.posZ
                 if (p.speedNow < 0.05f) rest++
                 assertTrue("${being.name} strolled into the person's notice", p.mind.stage == Stage.ALONE)
