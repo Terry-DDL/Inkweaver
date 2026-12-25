@@ -279,7 +279,7 @@ class WorldSceneController {
         val shouldShow = w > 0.005f
         if (shouldShow != worldVisible) {
             worldVisible = shouldShow
-            PaintedBatchRenderer.setTransform(rootEntity, scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f))
+            PaintedBatchRenderer.setTransform(rootEntity, pos = walkOffset, scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f))
         }
         if (!shouldShow) {
             standing?.letPetalsFall(false)
@@ -314,6 +314,25 @@ class WorldSceneController {
         standing?.accumulateDrawn(addIfVisible)
         if (lastHandover > 0f) next?.accumulateDrawn(addIfVisible)
         return tris to calls
+    }
+
+    /** Debug walk offset applied to [rootEntity] so picture and head override move together (IW-47 point 0). */
+    private var walkOffset = Vector3.ZERO
+
+    /** Sets the world-root translation that mimics the person walking in debug builds (unused in release). */
+    fun setWalkOffset(x: Float, y: Float, z: Float) {
+        walkOffset = Vector3(x, y, z)
+        PaintedBatchRenderer.setTransform(
+            rootEntity,
+            pos = walkOffset,
+            scale = if (worldVisible) Vector3.ONE else Vector3(0.0001f),
+        )
+    }
+
+    /** Current subject position in this world's local metres (origin when still). */
+    fun subjectPlace(): Vec3 {
+        val p = standing?.creaturePlace()
+        return if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
     }
 
     /**
@@ -355,16 +374,16 @@ class WorldSceneController {
 
     fun setOrbitView(orbitDeg: Float, lookAway: Boolean) {
         if (lookAway) {
-            PaintedBatchRenderer.setTransform(rootEntity, Vector3.ZERO, EulerAngles(0f, 180f, 0f), Vector3.ONE)
+            PaintedBatchRenderer.setTransform(rootEntity, walkOffset, EulerAngles(0f, 180f, 0f), Vector3.ONE)
             return
         }
         if (orbitDeg == 0f) {
-            PaintedBatchRenderer.setTransform(rootEntity, Vector3.ZERO, EulerAngles(0f, 0f, 0f), Vector3.ONE)
+            PaintedBatchRenderer.setTransform(rootEntity, walkOffset, EulerAngles(0f, 0f, 0f), Vector3.ONE)
             return
         }
         val rad = orbitDeg * (PI.toFloat() / 180f)
         val qz = kitOriginOffset.z
-        PaintedBatchRenderer.setTransform(rootEntity, Vector3(-qz * sin(rad), 0f, qz * (1f - cos(rad))), EulerAngles(0f, orbitDeg, 0f), Vector3.ONE)
+        PaintedBatchRenderer.setTransform(rootEntity, Vector3(walkOffset.x - qz * sin(rad), walkOffset.y, walkOffset.z + qz * (1f - cos(rad))), EulerAngles(0f, orbitDeg, 0f), Vector3.ONE)
     }
 
     fun release() {

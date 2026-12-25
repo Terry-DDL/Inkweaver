@@ -16,6 +16,8 @@ internal fun rememberDebugWholeWay(
     worldSound: WorldSound,
     worldController: WorldSceneController,
     isAiReady: () -> Boolean,
+    rawHmdHead: () -> FloatArray?,
+    hmdStatus: () -> String,
     onEnter: () -> Unit,
     onReturn: () -> Unit,
 ): () -> FloatArray? = NO_HEAD_OVERRIDE

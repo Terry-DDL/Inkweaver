@@ -19,7 +19,11 @@ import dev.inkweaver.app.form.ActWhen
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.touch.ActPlayer
+import dev.inkweaver.app.touch.Proximity
+import dev.inkweaver.app.touch.ProximityState
+import dev.inkweaver.app.touch.SceneryWake
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
@@ -48,8 +52,8 @@ internal class ActStage(
 
     private class Lamp(val entity: Entity, val material: UnlitMaterial, var owner: Any? = null)
 
-    /** One item or one plant copy of the scenery that has been touched. */
-    private inner class Actor(val item: ActItem?, val field: Int, val copy: Int, box: ActBox, asked: List<ActRule>) {
+    /** One item or one plant copy of the scenery that has been touched or entered proximity. */
+    private inner class Actor(val item: ActItem?, val field: Int, val copy: Int, val box: ActBox, asked: List<ActRule>) {
         val x: Float; val y: Float; val z: Float
         init {
             val pose = if (item == null) fields[field].poses[copy] else null
@@ -59,12 +63,31 @@ internal class ActStage(
         }
         private val centreY = if (item == null) y + box.cy else box.cy
         private val radius = box.radius.coerceIn(0.2f, 2.5f)
+        val height = box.size(1).coerceAtLeast(0.2f)
         val rules: List<ActRule> = usable(asked, box)
         val motions = rules.map { ActMotion(it, box, x, y, z) }
         val player = ActPlayer(rules) { fire(it, x, centreY, z, radius) }
+        private val lightRule = rules.firstOrNull { it.kind == ActKind.LIGHT || it.kind == ActKind.COLOR }
+        private val shedRule = rules.firstOrNull {
+            it.kind == ActKind.DROPS || it.kind == ActKind.DUST || (it.kind == ActKind.STEP && it.step in WORLD_WORDS)
+        }
+        val wake = SceneryWake(
+            x = x, y = centreY, z = z, radius = radius,
+            slender = box.slender || box.size(1) > 1.8f * maxOf(box.size(0), box.size(2)),
+            heavy = box.radius > 0.9f && !box.slender && box.size(1) <= 1.8f * maxOf(box.size(0), box.size(2)),
+            lightCapable = lightRule != null,
+            shedCapable = shedRule != null,
+            maxBendDeg = if (item == null) 26f else 18f,
+        )
+        val lightRgb = if (lightRule?.kind == ActKind.COLOR) lightRule.color else LIGHT_RGB
+        val lightAmount = lightRule?.amount ?: 0f
         var shown = false
         val lampY = centreY
         val lampSize = (radius * 1.6f).coerceIn(0.6f, 3f)
+
+        fun triggerShed() {
+            shedRule?.let { fire(it, x, centreY, z, radius) }
+        }
 
         /** Body words become the closest movement of the item; rules that leave a touch unanswered get the shape's answer. */
         private fun usable(asked: List<ActRule>, box: ActBox): List<ActRule> {
@@ -87,13 +110,16 @@ internal class ActStage(
     private val work = HashMap<Int, FloatArray>()
     private val dirty = HashSet<Int>()
     private val actors = LinkedHashMap<Any, Actor>()
+    private val subjectProx = ProximityState()
+    private val candidates = ArrayList<Triple<Float, Any, () -> Actor?>>(32)
+    private var scanTimer = 0f
     private var subjectShown = false
 
     private val plan = prepared.subject
     private val player = plan?.let { p -> ActPlayer(p.rules) { rule -> fireSubject(rule) } }
 
     /** True while the subject or the scenery differs from rest. */
-    val busy: Boolean get() = player?.busy == true || actors.values.any { it.player.busy }
+    val busy: Boolean get() = player?.busy == true || actors.values.any { it.player.busy || it.wake.visible }
 
     fun enqueue(queue: ArrayDeque<UploadTask>) {
         val p = plan ?: return
@@ -152,23 +178,88 @@ internal class ActStage(
         player?.near(isNear)
     }
 
-    /** [rigChanged] is true when the walking pose of the sculpture was rewritten in this frame. */
-    fun advance(dt: Float, rigChanged: Boolean) {
+    /** Updates the subject's proximity zones and nearest-part triggers from [head] (in the sculpture's own metres). */
+    fun updateSubjectProximity(dt: Float, localHead: FloatArray?, subjectRadius: Float, localHands: List<FloatArray> = emptyList()) {
+        val p = plan ?: return
+        subjectProx.radius = subjectRadius.coerceAtLeast(0.25f)
+        subjectProx.y = (subjectRadius * 0.5f).coerceIn(0.4f, 1.8f)
+        subjectProx.update(dt, localHead, localHands)
+        val tag = if (localHead != null && subjectProx.zone.ordinal >= dev.inkweaver.app.touch.ProximityZone.NEAR.ordinal) {
+            p.parts.nearest(localHead[0], localHead[1], localHead[2])
+        } else ""
+        player?.proximity(tag, subjectProx.zone, subjectProx.rushing)
+    }
+
+    /**
+     * [rigChanged] is true when the walking pose of the sculpture was rewritten in this frame.
+     * When [head] (world-local metres) is given, the nearest [MAX_ACTORS] scenery items and plants react continuously.
+     */
+    fun advance(dt: Float, rigChanged: Boolean, head: FloatArray? = null, hands: List<FloatArray> = emptyList()) {
+        if (head != null && dt > 0f) {
+            scanTimer -= dt
+            if (scanTimer <= 0f) {
+                scanTimer = SCAN_INTERVAL
+                refreshNearActors(head)
+            }
+        }
         player?.advance(dt)
         drawSubject(rigChanged)
+        val toDrop = ArrayList<Any>()
         for ((key, actor) in actors) {
+            if (actor.wake.advance(dt, head, hands)) actor.triggerShed()
+            actor.player.proximity("", actor.wake.prox.zone, actor.wake.prox.rushing)
             actor.player.advance(dt)
             drawActor(key, actor)
+            if (!actor.player.busy && !actor.wake.visible && actor.wake.prox.zone == dev.inkweaver.app.touch.ProximityZone.FAR) {
+                toDrop += key
+            }
         }
+        for (key in toDrop) actors.remove(key)
         flush()
+    }
+
+    private fun refreshNearActors(head: FloatArray) {
+        val hx = head[0]; val hz = head[2]
+        candidates.clear()
+        val scanR = 6.5f
+        val scanR2 = scanR * scanR
+        for (item in prepared.items) {
+            val dx = item.item.x - hx; val dz = item.item.z - hz
+            val d2 = dx * dx + dz * dz
+            if (d2 <= scanR2) candidates += Triple(d2, item) { itemActor(item) }
+        }
+        for ((f, models) in fields.withIndex()) {
+            for ((c, pose) in models.poses.withIndex()) {
+                val dx = pose.x - hx; val dz = pose.z - hz
+                val d2 = dx * dx + dz * dz
+                if (d2 <= scanR2) {
+                    val key = "$f/$c"
+                    candidates += Triple(d2, key) { plantActor(f, c) }
+                }
+            }
+        }
+        if (candidates.isEmpty()) return
+        candidates.sortBy { it.first }
+        for (i in 0 until minOf(candidates.size, MAX_ACTORS)) {
+            val (_, key, factory) = candidates[i]
+            if (key in actors) continue
+            if (actors.size >= MAX_ACTORS) {
+                // Evict only an actor that has returned to rest or is furthest away and inactive.
+                val drop = actors.entries.firstOrNull { !it.value.player.busy && !it.value.wake.visible }?.key ?: break
+                actors.remove(drop)?.let { rest(drop, it) }
+            }
+            factory()?.let { actors[key] = it }
+        }
     }
 
     /** Puts everything back as it stood. */
     fun reset(rigChanged: Boolean = false) {
         player?.reset()
+        subjectProx.reset()
         drawSubject(rigChanged)
         for ((key, actor) in actors) rest(key, actor)
         actors.clear()
+        scanTimer = 0f
         flush()
     }
 
@@ -205,11 +296,17 @@ internal class ActStage(
     }
 
     private fun drawActor(key: Any, actor: Actor) {
-        val visible = actor.player.visible
+        val visible = actor.player.visible || actor.wake.visible
         if (!visible && !actor.shown) return
         actor.shown = visible
         val item = actor.item
         if (item != null) {
+            val bx = actor.wake.bendX * (PI.toFloat() / 180f)
+            val bz = actor.wake.bendZ * (PI.toFloat() / 180f)
+            val sw = 1f + actor.wake.swell
+            val hasWake = bx != 0f || bz != 0f || sw != 1f
+            val cx = if (bx != 0f) cos(bx) else 1f; val sx = if (bx != 0f) sin(bx) else 0f
+            val cz = if (bz != 0f) cos(bz) else 1f; val sz = if (bz != 0f) sin(bz) else 0f
             for (span in item.spans) {
                 val base = batches[span.batch].batch.positions
                 val out = work.getOrPut(span.batch) { base.copyOf() }
@@ -218,13 +315,39 @@ internal class ActStage(
                     val v = actor.player.value(n)
                     if (v != 0f) for (p in span.from until span.to) m.apply(out, p * 3, v, 1f)
                 }
+                if (hasWake) {
+                    val baseY = actor.y
+                    val invH = 1f / actor.height
+                    for (p in span.from until span.to) {
+                        val o = p * 3
+                        val dx = out[o] - actor.x
+                        val dy = (out[o + 1] - baseY)
+                        val dz = out[o + 2] - actor.z
+                        val h = (dy * invH).coerceIn(0f, 1f)
+                        val f = h * h
+                        var rx = dx * sw; var ry = dy * sw; var rz = dz * sw
+                        if (bz != 0f) {
+                            val t = rx + (rx * cz - ry * sz - rx) * f
+                            ry += (rx * sz + ry * cz - ry) * f
+                            rx = t
+                        }
+                        if (bx != 0f) {
+                            val t = ry + (ry * cx - rz * sx - ry) * f
+                            rz += (ry * sx + rz * cx - rz) * f
+                            ry = t
+                        }
+                        out[o] = actor.x + rx
+                        out[o + 1] = maxOf(baseY + ry, minOf(base[o + 1], 0f))
+                        out[o + 2] = actor.z + rz
+                    }
+                }
                 dirty += span.batch
             }
         } else {
             drawPlant(actor)
         }
-        var light = 0f
-        var color = LIGHT_RGB
+        var light = if (actor.wake.lightCapable) actor.wake.light * actor.lightAmount else 0f
+        var color = actor.lightRgb
         for ((n, r) in actor.rules.withIndex()) {
             if (r.kind != ActKind.LIGHT && r.kind != ActKind.COLOR) continue
             val s = actor.player.value(n) * r.amount
@@ -233,20 +356,21 @@ internal class ActStage(
         lamp(key, actor, light, color)
     }
 
-    /** A plant copy moves as a whole: it tips, hops or swells about its foot. */
+    /** A plant copy moves as a whole: it bends away from the person, tips, hops or swells about its foot. */
     private fun drawPlant(actor: Actor) {
         val models = fields[actor.field]
         val pose = models.poses[actor.copy]
-        var lean = 0f
+        var leanX = actor.wake.bendX
+        var leanZ = actor.wake.bendZ
         var up = 0f
-        var grow = 1f
+        var grow = 1f + actor.wake.swell
         var turn = 0f
         for ((n, r) in actor.rules.withIndex()) {
             val v = actor.player.value(n)
             if (v == 0f) continue
             when (r.kind) {
-                ActKind.BEND -> lean += r.amount * v
-                ActKind.SHAKE -> lean += r.amount * v * sin(v * PI.toFloat() * 5f)
+                ActKind.BEND -> leanZ += r.amount * v
+                ActKind.SHAKE -> leanZ += r.amount * v * sin(v * PI.toFloat() * 5f)
                 ActKind.TURN -> turn += r.amount * v
                 ActKind.SLIDE -> up += r.amount * v
                 ActKind.SWELL -> grow += r.amount * v
@@ -258,7 +382,7 @@ internal class ActStage(
             actor.copy.toString(),
             Transform(
                 Vector3(pose.x, pose.y + maxOf(0f, up), pose.z),
-                EulerAngles(0f, pose.yawRad * 180f / PI.toFloat() + turn, lean),
+                EulerAngles(leanX, pose.yawRad * 180f / PI.toFloat() + turn, leanZ),
                 Vector3(pose.scale * grow, pose.scale * grow, pose.scale * grow),
             ),
         )
@@ -266,6 +390,7 @@ internal class ActStage(
 
     private fun rest(key: Any, actor: Actor) {
         actor.player.reset()
+        actor.wake.reset()
         drawActor(key, actor)
     }
 
@@ -395,7 +520,8 @@ internal class ActStage(
 
     private companion object {
         const val LIGHT_RGB = 0xffd27a
-        const val MAX_ACTORS = 6
+        const val MAX_ACTORS = Proximity.MAX_ACTIVE
+        const val SCAN_INTERVAL = 0.15f
         const val MAX_LAMPS = 3
         /** A touch farther than this from everything finds nothing. */
         const val REACH = 2f
