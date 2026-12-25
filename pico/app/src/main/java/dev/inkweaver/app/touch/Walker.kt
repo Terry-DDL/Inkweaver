@@ -485,12 +485,12 @@ class Walker(val spec: BodySpec) {
     private fun carry(dt: Float, quick: Float, leg: Float, ankles: Array<FloatArray>, aloft: Boolean) {
         val rows = gait.row.maxOrNull() ?: 0
         val moving = stepping.at
-        val soft = Gait.mix(0.75f, -0.5f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
+        val soft = Gait.mix(0.9f, -0.6f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
         var balance = 0f
         var all = 0f
         val low = floatArrayOf(0f, 0f)
         for (end in 0..1) {
-            var weight = 0.05f
+            var weight = 0.25f
             var up = 0f
             var side = 0f
             var ahead = 0f
@@ -510,7 +510,6 @@ class Walker(val spec: BodySpec) {
                 val aside = hypot(a[0] - f.hipX, a[2] - f.hipZ)
                 val rise = a[1] - f.lift / size - f.leg.ankle[1]
                 ups += rise
-                if (f.swinging) continue
                 val home = hypot(f.homeX - hip[0], f.homeZ - hip[2])
                 val middle = f.leg.hip[1] - f.leg.ankle[1] - f.sink
                 val strut = middle * middle + home * home
