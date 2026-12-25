@@ -23,7 +23,7 @@ The log tag `InkweaverFreeInk` shows `ai_answered`, `ai_change_start` and `bloom
 
 `AiDesigner` itself has two calls, `design(strokes)` and `remembered(strokes)`. The strokes are those given to `FormEngine.inflate`.
 
-- `design` suspends, does its work off the main thread and may be called from any thread. It returns within 35 seconds. When it gives no design, `LocalDesign` makes a being from the strokes on the device, and the change happens as for an answer.
+- `design` suspends, does its work off the main thread and may be called from any thread. It returns within 35 seconds. When it gives no design, `LocalDesign` makes a being from the strokes on the device (also for a world with no body in it), and the change happens as for an answer.
 - It throws only `CancellationException`. Cancel it on Return, on Reset and when the drawing changes. That closes the connection, and the service stops the AI.
 - Use the same seed for the design as for the inflated drawing, so that the same drawing gives the same world.
 - Enter, Return, Enter with an unchanged drawing answers from memory. Failures are not remembered, so the next Enter tries again.

@@ -2,6 +2,8 @@ package dev.inkweaver.app.ai
 
 import android.content.Context
 import dev.inkweaver.app.R
+import dev.inkweaver.app.form.Ball
+import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
@@ -82,11 +84,15 @@ class AiDesigner(
     }
 
     private fun read(text: String): AiResult = when (val parsed = DesignParser.parse(text)) {
-        is DesignResult.Success -> AiResult.Designed(parsed.design)
+        // A world with nobody in it is no answer to a drawing, unless the drawing is a landscape.
+        is DesignResult.Success -> if (parsed.design.isEmptyOfLife()) unavailable(AiResult.Reason.UNUSABLE) else AiResult.Designed(parsed.design)
         is DesignResult.Failure -> unavailable(
             if (parsed.reason == DesignResult.Reason.NO_JSON) AiResult.Reason.REFUSED else AiResult.Reason.UNUSABLE,
         )
     }
+
+    private fun FormDesign.isEmptyOfLife() =
+        kind != DesignKind.LANDSCAPE && parts.none { !(it is Ball && it.cut) } && details.isEmpty() && others.isEmpty()
 
     private fun unavailable(reason: AiResult.Reason) = AiResult.Unavailable(reason)
 
