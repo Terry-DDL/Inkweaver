@@ -43,7 +43,16 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
     private var weight = 0f
     private var hold = 0f
     private var flapWeight = 0f
+    private var smoothBodyLiftY = 0f
+    private var rigPhase = 0f
+    private var hasRigPhase = false
     private var posed = false
+
+    /** Diagnostics for IW-58: single whole-subject emergency brake, never below [PartRig.EMERGENCY_FLOOR]. */
+    var lastBrakeScale = 1f; private set
+    var brakeUsedThisFrame = false; private set
+    var brakeFrames = 0; private set
+    var minBrakeScale = 1f; private set
 
     /** True when [pose] was rewritten in this call. */
     fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null): Boolean {
@@ -70,17 +79,32 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f) return still(dt)
-        val phase = phaseOverride ?: life?.cyclePhase ?: 0f
+        if (blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f) return still()
+        val rawPhase = phaseOverride ?: life?.cyclePhase ?: 0f
+        val phase = if (phaseOverride != null || !hasRigPhase) {
+            rigPhase = rawPhase
+            hasRigPhase = true
+            rawPhase
+        } else {
+            var delta = (rawPhase - rigPhase) % 1f
+            if (delta > 0.5f) delta -= 1f
+            if (delta < -0.5f) delta += 1f
+            val maxStepPhase = MAX_CYCLES_PER_SEC * dt.coerceIn(0f, 0.05f)
+            rigPhase = ((rigPhase + delta.coerceIn(-maxStepPhase, maxStepPhase)) % 1f + 1f) % 1f
+            rigPhase
+        }
         val allowFlap = flapWeight > 1e-3f
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
         } else if (life != null) {
+            val wantLift = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) life.offsetY else 0f
+            val liftStep = 1.2f * dt.coerceIn(0f, 0.05f)
+            smoothBodyLiftY += (wantLift - smoothBodyLiftY).coerceIn(-liftStep, liftStep)
             pr.rig.poseAt(
                 phase, active = true, allowFlap = allowFlap, blend = blend, motion = life.motion,
                 effSpring = life.effSpring, duty = life.duty, stride = life.effStride,
                 // Aloft the feet go with the body instead of staying on the ground.
-                bodyLiftY = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) life.offsetY else 0f,
+                bodyLiftY = smoothBodyLiftY,
                 gait = weight / blend,
                 open = form?.open ?: 0f, tuck = form?.tuck ?: 0f, splay = form?.splay ?: 0f,
                 flapWeight = flapWeight,
@@ -88,6 +112,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         } else {
             pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight, flapWeight = flapWeight)
         }
+        // Layer-by-layer raw deform across ALL batches first, before computing the one shared emergency brake.
+        var subjectScale = 1f
         for (bind in pr.bindingsByBatchIndex.values) {
             if (blend <= 1e-3f) bind.copyCanonRestToOut() else bind.deform(pr.rig.boneDq)
             val shape = bind.form
@@ -95,7 +121,15 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
             val own = bind.bend
             if (bend?.active == true && own != null) bend.apply(own, bind.outPos)
             pr.rig.frame.toDesignInPlace(bind.outPos)
-            bind.limitDeformation(dt, allowReset = phaseOverride != null)
+            val s = bind.neededEmergencyScale()
+            if (s < subjectScale) subjectScale = s
+        }
+        lastBrakeScale = subjectScale
+        brakeUsedThisFrame = subjectScale < 0.999f
+        if (brakeUsedThisFrame) {
+            brakeFrames++
+            if (subjectScale < minBrakeScale) minBrakeScale = subjectScale
+            for (bind in pr.bindingsByBatchIndex.values) bind.applyEmergencyScale(subjectScale)
         }
         posed = true
         return true
@@ -104,36 +138,26 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
     /** Back to the drawn pose and forgets where it has been. True when [pose] changed. */
     fun rest(): Boolean {
         flapWeight = 0f
+        smoothBodyLiftY = 0f
+        hasRigPhase = false
+        lastBrakeScale = 1f
+        brakeUsedThisFrame = false
         prepared?.rig?.bend?.reset()
         prepared?.rig?.form?.reset()
         prepared?.rig?.resetPose()
-        prepared?.bindingsByBatchIndex?.values?.forEach { it.resetLimits() }
         return still()
     }
 
-    private fun still(dt: Float = 0f): Boolean {
+    private fun still(): Boolean {
         weight = 0f
         hold = 0f
+        lastBrakeScale = 1f
+        brakeUsedThisFrame = false
         val pr = prepared ?: return false
         if (!posed) return false
+        posed = false
         pr.rig.poseAt(0f, active = false)
-        if (dt > 0f) {
-            var settled = true
-            for (bind in pr.bindingsByBatchIndex.values) {
-                System.arraycopy(bind.restDesignPos, 0, bind.outPos, 0, bind.restDesignPos.size)
-                bind.limitDeformation(dt, allowReset = false)
-                for (i in bind.outPos.indices) {
-                    if (kotlin.math.abs(bind.outPos[i] - bind.restDesignPos[i]) > 1e-4f) {
-                        settled = false
-                        break
-                    }
-                }
-            }
-            if (settled) posed = false
-        } else {
-            posed = false
-            for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
-        }
+        for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
         return true
     }
 }
@@ -269,3 +293,4 @@ internal class SubjectStage(
 
 private const val EASE_SEC = 0.30f
 private const val FLAP_EASE_SEC = 0.30f
+private const val MAX_CYCLES_PER_SEC = 1.0f

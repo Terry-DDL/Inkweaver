@@ -67,9 +67,13 @@ internal class PartRig private constructor(
         val sideSign: Int, // +1 for +z, -1 for -z, 0 for centre
         val radius: Float,
         val hipY: Float = ay,
+        val legId: Int = -1,
     ) {
         val len: Float = dist3(ax, ay, az, bx, by, bz).coerceAtLeast(1e-4f)
     }
+
+    /** Anchor pair tying one connected detail component's root vertex [detailVertex] to body skin vertex [skinVertex]. */
+    class DetailAnchor(val detailVertex: Int, val skinVertex: Int, val restDist: Float)
 
     /** Precomputed top-4 skin weights for one mesh, deformed via dual-quaternion skinning (DQS). */
     class SkinBinding(
@@ -81,15 +85,13 @@ internal class PartRig private constructor(
         edgeIndices: IntArray? = null,
     ) {
         val outPos = restDesignPos.copyOf()
-        private val prevOutPos = restDesignPos.copyOf()
-        private var hasPrev = false
-        private val flapVertex = BooleanArray(vertexCount)
         var bend: BodyBend.Binding? = null
         var form: BodyForm.Binding? = null
-        private var deformScale = 1f
+        var detailAnchors: List<DetailAnchor> = emptyList()
         private val edgeA: IntArray
         private val edgeB: IntArray
         private val edgeRest: FloatArray
+        val edgeCount: Int get() = edgeRest.size
 
         init {
             if (edgeIndices != null && edgeIndices.size >= 3) {
@@ -111,7 +113,7 @@ internal class PartRig private constructor(
                         val dy = restDesignPos[uo + 1] - restDesignPos[vo + 1]
                         val dz = restDesignPos[uo + 2] - restDesignPos[vo + 2]
                         val len = sqrt(dx * dx + dy * dy + dz * dz)
-                        if (len >= 0.005f) {
+                        if (len >= 0.01f) {
                             ea += uo; eb += vo; er += len
                         }
                     }
@@ -125,125 +127,56 @@ internal class PartRig private constructor(
 
         fun copyRestToOut() {
             System.arraycopy(restDesignPos, 0, outPos, 0, restDesignPos.size)
-            System.arraycopy(restDesignPos, 0, prevOutPos, 0, restDesignPos.size)
-            hasPrev = true
         }
 
         fun copyCanonRestToOut() {
             System.arraycopy(basePos, 0, outPos, 0, basePos.size)
         }
 
-        fun resetLimits() {
-            deformScale = 1f
-            System.arraycopy(restDesignPos, 0, prevOutPos, 0, restDesignPos.size)
-            hasPrev = false
-        }
-
-        internal fun markFlapVertices(bones: List<Bone>) {
-            var wOff = 0
-            for (v in 0 until vertexCount) {
-                var fw = 0f
-                for (k in 0 until 4) {
-                    val w = weights[wOff + k]
-                    if (w > 0f && bones[joints[wOff + k]].role == Role.FLAP) fw += w
-                }
-                flapVertex[v] = fw >= 0.25f
-                wOff += 4
-            }
-        }
-
-        /**
-         * Smooth whole-body deformation + frame-rate limiter (IW-56):
-         * 1. Scales whole-body displacement toward rest if any sampled edge leaves `[EDGE_MIN, EDGE_MAX]`.
-         * 2. Smoothly limits whole-body step from [prevOutPos] so no point jumps > 5.5 cm/frame (14.5 cm/frame for flapping wings).
-         */
-        fun limitDeformation(dt: Float, allowReset: Boolean = false) {
-            if (edgeRest.isNotEmpty()) {
-                fun edgesOkAt(s: Float): Boolean {
-                    for (i in edgeRest.indices) {
-                        val uo = edgeA[i]; val vo = edgeB[i]
-                        val r = edgeRest[i]
-                        val cx = restDesignPos[uo] + (outPos[uo] - restDesignPos[uo]) * s
-                        val cy = restDesignPos[uo + 1] + (outPos[uo + 1] - restDesignPos[uo + 1]) * s
-                        val cz = restDesignPos[uo + 2] + (outPos[uo + 2] - restDesignPos[uo + 2]) * s
-                        val fx = restDesignPos[vo] + (outPos[vo] - restDesignPos[vo]) * s
-                        val fy = restDesignPos[vo + 1] + (outPos[vo + 1] - restDesignPos[vo + 1]) * s
-                        val fz = restDesignPos[vo + 2] + (outPos[vo + 2] - restDesignPos[vo + 2]) * s
-                        val dx = cx - fx; val dy = cy - fy; val dz = cz - fz
-                        val ratio = sqrt(dx * dx + dy * dy + dz * dz) / r
-                        if (ratio > EDGE_MAX || ratio < EDGE_MIN) return false
-                    }
-                    return true
-                }
-                var target = 1f
-                if (!edgesOkAt(1f)) {
-                    var lo = 0f
-                    var hi = 1f
-                    repeat(7) {
-                        val mid = (lo + hi) * 0.5f
-                        if (edgesOkAt(mid)) lo = mid else hi = mid
-                    }
-                    target = lo
-                }
-                target = target.coerceIn(0f, 1f)
-                val step = dt.coerceIn(0f, 0.05f)
-                deformScale = when {
-                    allowReset -> target
-                    target < deformScale -> target
-                    else -> minOf(target, deformScale + DEFORM_RECOVER_RATE * step)
-                }
-                if (deformScale < 0.999f) {
-                    val s = deformScale
-                    var i = 0
-                    while (i < outPos.size) {
-                        outPos[i] = restDesignPos[i] + (outPos[i] - restDesignPos[i]) * s
-                        i++
-                    }
-                }
-            }
-            if (!allowReset && hasPrev && dt > 0f) {
-                var alpha = 1f
-                val dtScale = (dt.coerceIn(1f / 120f, 0.05f) / (1f / 60f))
-                val bodyCap = MAX_STEP_PER_FRAME * dtScale
-                val flapCap = MAX_FLAP_STEP_PER_FRAME * dtScale
-                var v = 0
-                var o = 0
-                while (v < vertexCount) {
-                    val dx = outPos[o] - prevOutPos[o]
-                    val dy = outPos[o + 1] - prevOutPos[o + 1]
-                    val dz = outPos[o + 2] - prevOutPos[o + 2]
-                    val d = sqrt(dx * dx + dy * dy + dz * dz)
-                    val cap = if (flapVertex[v]) flapCap else bodyCap
-                    if (d > cap && d > 1e-5f) {
-                        val need = cap / d
-                        if (need < alpha) alpha = need
-                    }
-                    v++; o += 3
-                }
-                if (alpha < 0.999f) {
-                    var i = 0
-                    while (i < outPos.size) {
-                        outPos[i] = prevOutPos[i] + (outPos[i] - prevOutPos[i]) * alpha
-                        i++
-                    }
-                    // Guard against chord compression when blending two valid poses across a sharp turn.
-                    if (edgeRest.isNotEmpty() && !edgesOkRaw()) {
-                        System.arraycopy(prevOutPos, 0, outPos, 0, outPos.size)
-                    }
-                }
-            }
-            System.arraycopy(outPos, 0, prevOutPos, 0, outPos.size)
-            hasPrev = true
-        }
-
-        private fun edgesOkRaw(): Boolean {
+        /** Share of sampled edges currently stretched beyond `1.6x` or compressed below `0.5x` rest length. */
+        fun badEdgeShare(): Float {
+            if (edgeRest.isEmpty()) return 0f
+            var bad = 0
             for (i in edgeRest.indices) {
                 val uo = edgeA[i]; val vo = edgeB[i]
                 val dx = outPos[uo] - outPos[vo]; val dy = outPos[uo + 1] - outPos[vo + 1]; val dz = outPos[uo + 2] - outPos[vo + 2]
                 val ratio = sqrt(dx * dx + dy * dy + dz * dz) / edgeRest[i]
-                if (ratio > EDGE_MAX || ratio < EDGE_MIN) return false
+                if (ratio > 1.6f || ratio < 0.5f) bad++
             }
-            return true
+            return bad.toFloat() / edgeRest.size
+        }
+
+        /**
+         * Emergency scale in `[EMERGENCY_FLOOR, 1f]` needed so this batch's sampled edges stay inside `[0.5x, 1.6x]`.
+         * Used only by [RigDrive] to compute ONE shared factor across the whole subject (IW-58).
+         */
+        fun neededEmergencyScale(): Float {
+            if (edgeRest.isEmpty() || badEdgeShare() <= 0.005f) return 1f
+            var need = 1f
+            for (i in edgeRest.indices) {
+                val uo = edgeA[i]; val vo = edgeB[i]
+                val r = edgeRest[i]
+                val dx = outPos[uo] - outPos[vo]; val dy = outPos[uo + 1] - outPos[vo + 1]; val dz = outPos[uo + 2] - outPos[vo + 2]
+                val ratio = sqrt(dx * dx + dy * dy + dz * dz) / r
+                if (ratio > 1.6f) {
+                    val s = 0.6f / (ratio - 1f).coerceAtLeast(1e-4f)
+                    if (s < need) need = s
+                } else if (ratio < 0.5f) {
+                    val s = 0.5f / (1f - ratio).coerceAtLeast(1e-4f)
+                    if (s < need) need = s
+                }
+            }
+            return need.coerceIn(EMERGENCY_FLOOR, 1f)
+        }
+
+        /** Applies the single whole-subject emergency scale equally to every vertex of this batch. */
+        fun applyEmergencyScale(scale: Float) {
+            if (scale >= 0.999f) return
+            var i = 0
+            while (i < outPos.size) {
+                outPos[i] = restDesignPos[i] + (outPos[i] - restDesignPos[i]) * scale
+                i++
+            }
         }
 
         fun deform(boneDq: FloatArray) {
@@ -307,6 +240,7 @@ internal class PartRig private constructor(
         val poleX: Float, val poleY: Float, val poleZ: Float,
         val strideLen: Float,
         val stepLift: Float,
+        val maxClearStride: Float = Float.MAX_VALUE,
     ) {
         val hasIK = boneIndices.size >= 2
         val len1 = dist3(hipX, hipY, hipZ, midX, midY, midZ).coerceAtLeast(1e-3f)
@@ -338,6 +272,7 @@ internal class PartRig private constructor(
     private val outMat = FloatArray(12)
     private val footScratch = FloatArray(4)
     private val scoreScratch = FloatArray(bones.size)
+    private val legMinDScratch = FloatArray(maxOf(1, legChains.size))
     private val topIdxScratch = IntArray(4)
     private val topWScratch = FloatArray(4)
 
@@ -367,13 +302,22 @@ internal class PartRig private constructor(
             computeWeightsInto(canon[v * 3], canon[v * 3 + 1], canon[v * 3 + 2], blendRadius, joints, weights, v * 4)
         }
         return SkinBinding(canon, joints, weights, vc, restDesignPos = positions.copyOf(), edgeIndices = indices).also {
-            it.markFlapVertices(bones)
             it.bend = bend?.bind(canon)
             it.form = form?.bind(canon)
         }
     }
 
-    fun bindDetailsByComponent(positions: FloatArray, indices: IntArray, blendRadius: Float = DEFAULT_BLEND_RADIUS): SkinBinding {
+    /**
+     * Binds every connected detail component rigidly to the nearest point on the body skin ([skinBind]),
+     * copying that skin vertex's exact `(joints, weights)` plus `BodyBend` and `BodyForm` bindings so teeth,
+     * eyes, whiskers, curls, and feathers never float off or deform separately from their root (IW-58).
+     */
+    fun bindDetailsByComponent(
+        positions: FloatArray,
+        indices: IntArray,
+        blendRadius: Float = DEFAULT_BLEND_RADIUS,
+        skinBind: SkinBinding? = null,
+    ): SkinBinding {
         val vc = positions.size / 3
         val canon = positions.copyOf()
         frame.toCanonInPlace(canon)
@@ -393,71 +337,129 @@ internal class PartRig private constructor(
             if (a < vc && b < vc && c < vc) { union(a, b); union(a, c) }
             t += 3
         }
-        val sumX = HashMap<Int, Float>(); val sumY = HashMap<Int, Float>(); val sumZ = HashMap<Int, Float>()
-        val minX = HashMap<Int, Float>(); val minY = HashMap<Int, Float>(); val minZ = HashMap<Int, Float>()
-        val maxX = HashMap<Int, Float>(); val maxY = HashMap<Int, Float>(); val maxZ = HashMap<Int, Float>()
-        val count = HashMap<Int, Int>()
-        for (v in 0 until vc) {
-            val r = find(v)
-            val x = canon[v * 3]; val y = canon[v * 3 + 1]; val z = canon[v * 3 + 2]
-            sumX[r] = (sumX[r] ?: 0f) + x; sumY[r] = (sumY[r] ?: 0f) + y; sumZ[r] = (sumZ[r] ?: 0f) + z
-            minX[r] = minOf(minX[r] ?: x, x); maxX[r] = maxOf(maxX[r] ?: x, x)
-            minY[r] = minOf(minY[r] ?: y, y); maxY[r] = maxOf(maxY[r] ?: y, y)
-            minZ[r] = minOf(minZ[r] ?: z, z); maxZ[r] = maxOf(maxZ[r] ?: z, z)
-            count[r] = (count[r] ?: 0) + 1
-        }
-        val compJ = HashMap<Int, IntArray>(count.size)
-        val compW = HashMap<Int, FloatArray>(count.size)
-        val isLarge = HashSet<Int>()
-        for ((r, c) in count) {
-            val dx = maxX[r]!! - minX[r]!!; val dy = maxY[r]!! - minY[r]!!; val dz = maxZ[r]!! - minZ[r]!!
-            if (sqrt(dx * dx + dy * dy + dz * dz) > 0.90f || c > 600) {
-                isLarge += r
-            } else {
-                val j = IntArray(4); val w = FloatArray(4)
-                computeWeightsInto(sumX[r]!! / c, sumY[r]!! / c, sumZ[r]!! / c, blendRadius, j, w, 0)
-                compJ[r] = j; compW[r] = w
-            }
-        }
+        val members = HashMap<Int, ArrayList<Int>>()
+        for (v in 0 until vc) members.getOrPut(find(v)) { ArrayList() }.add(v)
+
         val joints = IntArray(vc * 4)
         val weights = FloatArray(vc * 4)
-        for (v in 0 until vc) {
-            val r = find(v)
-            val o = v * 4
-            if (r in isLarge) {
-                computeWeightsInto(canon[v * 3], canon[v * 3 + 1], canon[v * 3 + 2], blendRadius, joints, weights, o)
+        val binding = SkinBinding(canon, joints, weights, vc, restDesignPos = positions.copyOf(), edgeIndices = indices)
+        val ownBend = bend?.bind(canon)
+        val ownForm = form?.bind(canon)
+        val anchors = ArrayList<DetailAnchor>(members.size)
+
+        val hasSkin = skinBind != null && skinBind.vertexCount > 0
+        val skinStride = if (hasSkin) maxOf(1, skinBind!!.vertexCount / 1800) else 1
+        for (verts in members.values) {
+            if (hasSkin) {
+                val sb = skinBind!!
+                // For every connected piece (including large fans/feathers), anchor at the vertex closest to the skin.
+                val vStep = maxOf(1, verts.size / 120)
+                var bestDv = verts[0]
+                var bestSv = 0
+                var bestD2 = Float.MAX_VALUE
+                var vi = 0
+                while (vi < verts.size) {
+                    val dv = verts[vi]
+                    val dx0 = canon[dv * 3]; val dy0 = canon[dv * 3 + 1]; val dz0 = canon[dv * 3 + 2]
+                    var sv = 0
+                    while (sv < sb.vertexCount) {
+                        val dx = dx0 - sb.basePos[sv * 3]
+                        val dy = dy0 - sb.basePos[sv * 3 + 1]
+                        val dz = dz0 - sb.basePos[sv * 3 + 2]
+                        val d2 = dx * dx + dy * dy + dz * dz
+                        if (d2 < bestD2) { bestD2 = d2; bestDv = dv; bestSv = sv }
+                        sv += skinStride
+                    }
+                    vi += vStep
+                }
+                val so = bestSv * 4
+                for (dv in verts) {
+                    val o = dv * 4
+                    for (k in 0 until 4) {
+                        joints[o + k] = sb.joints[so + k]
+                        weights[o + k] = sb.weights[so + k]
+                    }
+                    val sBend = sb.bend
+                    if (ownBend != null && sBend != null) {
+                        ownBend.head[dv] = sBend.head[bestSv]
+                        val pieces = if (sb.vertexCount > 0) sBend.share.size / sb.vertexCount else 0
+                        if (pieces > 0) {
+                            System.arraycopy(sBend.share, bestSv * pieces, ownBend.share, dv * pieces, pieces)
+                        }
+                    }
+                    val sForm = sb.form
+                    if (ownForm != null && sForm != null) {
+                        ownForm.segment[dv] = sForm.segment[bestSv]
+                        ownForm.along[dv] = sForm.along[bestSv]
+                    }
+                }
+                anchors += DetailAnchor(bestDv, bestSv, sqrt(bestD2))
             } else {
-                val j = compJ[r]!!; val w = compW[r]!!
-                for (k in 0 until 4) { joints[o + k] = j[k]; weights[o + k] = w[k] }
+                var sx = 0f; var sy = 0f; var sz = 0f
+                for (dv in verts) { sx += canon[dv * 3]; sy += canon[dv * 3 + 1]; sz += canon[dv * 3 + 2] }
+                val j = IntArray(4); val w = FloatArray(4)
+                computeWeightsInto(sx / verts.size, sy / verts.size, sz / verts.size, blendRadius, j, w, 0)
+                for (dv in verts) {
+                    val o = dv * 4
+                    for (k in 0 until 4) { joints[o + k] = j[k]; weights[o + k] = w[k] }
+                }
             }
         }
-        return SkinBinding(canon, joints, weights, vc, restDesignPos = positions.copyOf(), edgeIndices = indices).also {
-            it.markFlapVertices(bones)
-            it.bend = bend?.bind(canon)
-            it.form = form?.bind(canon)
-        }
+        binding.bend = ownBend
+        binding.form = ownForm
+        binding.detailAnchors = anchors
+        return binding
     }
 
     private fun computeWeightsInto(px: Float, py: Float, pz: Float, blendRadius: Float, outJ: IntArray, outW: FloatArray, outOff: Int) {
-        val inv2Sig2 = 1f / (2f * blendRadius * blendRadius)
         val defaultBone = bodyBoneIndices.firstOrNull() ?: 0
+        // Track closest distance per leg chain so neighboring legs on multi-legged bodies don't tug each other's shins (IW-58).
+        var bestLegD = Float.MAX_VALUE
+        if (legChains.isNotEmpty()) {
+            legMinDScratch.fill(Float.MAX_VALUE)
+            for (b in bones) {
+                if (b.role != Role.STEP || b.legId < 0) continue
+                val d = pointToSegmentDist(px, py, pz, b.ax, b.ay, b.az, b.bx, b.by, b.bz)
+                if (d < legMinDScratch[b.legId]) legMinDScratch[b.legId] = d
+                if (d < bestLegD) bestLegD = d
+            }
+        }
         for (bi in bones.indices) {
             val b = bones[bi]
-            if (b.sideSign != 0 && (pz * b.sideSign) < -0.04f) {
-                scoreScratch[bi] = 0f
-                continue
+            var sideW = 1f
+            if (b.sideSign != 0) {
+                // Wide C1 midline fade keeps weight gradients gentle across the belly (IW-58).
+                val t = ((pz * b.sideSign + 0.08f) / 0.28f).coerceIn(0f, 1f)
+                sideW = t * t * (3f - 2f * t)
+                if (sideW <= 1e-5f) {
+                    scoreScratch[bi] = 0f
+                    continue
+                }
             }
             val d = pointToSegmentDist(px, py, pz, b.ax, b.ay, b.az, b.bx, b.by, b.bz)
-            val surfD = (d - b.radius * 0.50f).coerceAtLeast(0f)
-            var w = exp(-surfD * surfD * inv2Sig2)
+            val surfD = if (b.role == Role.BODY) (d - b.radius * 0.65f).coerceAtLeast(0f) else (d - b.radius * 0.50f).coerceAtLeast(0f)
+            val sig = if (b.role == Role.BODY) maxOf(blendRadius, b.radius * 0.55f) else blendRadius
+            // Smooth Gaussian falloff across all bones (zero hard weight cliffs at joints).
+            var w = exp(-surfD * surfD / (2f * sig * sig)) * sideW
             when (b.role) {
-                Role.BODY -> w *= 1.15f
+                Role.BODY -> w *= 1.35f
                 Role.STEP -> {
-                    if (py > b.hipY + 0.14f) {
-                        val fade = (1f - (py - (b.hipY + 0.14f)) / 0.24f).coerceIn(0f, 1f)
-                        w *= fade * fade
+                    if (b.legId >= 0 && bestLegD < Float.MAX_VALUE) {
+                        val dd = (legMinDScratch[b.legId] - bestLegD).coerceAtLeast(0f)
+                        w *= exp(-dd * dd / (2f * 0.22f * 0.22f))
                     }
-                    if (b.segIndex >= 1 && py > b.hipY + 0.08f) w *= 0.05f
+                    // Axial coordinate along this bone; fade child segments smoothly behind their start joint
+                    // so lower legs never pull chest/belly skin with a long lever arm (works upright or sprawling, IW-58).
+                    val abx = b.bx - b.ax; val aby = b.by - b.ay; val abz = b.bz - b.az
+                    val abLen = b.len
+                    val along = ((px - b.ax) * abx + (py - b.ay) * aby + (pz - b.az) * abz) / abLen
+                    if (b.segIndex >= 1 && along < 0.04f) {
+                        val t = ((along + 0.12f) / 0.16f).coerceIn(0f, 1f)
+                        w *= t * t * (3f - 2f * t)
+                    } else if (b.segIndex == 0 && along < -0.02f) {
+                        val t = ((along + 0.22f) / 0.20f).coerceIn(0f, 1f)
+                        w *= t * t * (3f - 2f * t)
+                    }
                 }
                 Role.WAG, Role.WAVE -> {
                     val root = bones[b.parent.coerceAtLeast(0)]
@@ -467,20 +469,27 @@ internal class PartRig private constructor(
             }
             scoreScratch[bi] = w
         }
+        var fifthW = 0f
         for (k in 0 until 4) { topIdxScratch[k] = 0; topWScratch[k] = -1f }
         for (bi in bones.indices) {
             val s = scoreScratch[bi]
             if (s > topWScratch[3]) {
+                if (topWScratch[3] > fifthW) fifthW = topWScratch[3]
                 var pos = 3
                 while (pos > 0 && s > topWScratch[pos - 1]) {
                     topWScratch[pos] = topWScratch[pos - 1]; topIdxScratch[pos] = topIdxScratch[pos - 1]
                     pos--
                 }
                 topWScratch[pos] = s; topIdxScratch[pos] = bi
+            } else if (s > fifthW) {
+                fifthW = s
             }
         }
-        var sum = 0f
-        for (k in 0 until 4) { if (topWScratch[k] < 1e-5f) topWScratch[k] = 0f; sum += topWScratch[k] }
+            var sum = 0f
+            for (k in 0 until 4) {
+                if (topWScratch[k] < 1e-5f) topWScratch[k] = 0f
+                sum += topWScratch[k]
+            }
         if (sum <= 1e-6f) {
             outJ[outOff] = defaultBone; outW[outOff] = 1f
             for (k in 1 until 4) { outJ[outOff + k] = defaultBone; outW[outOff + k] = 0f }
@@ -516,16 +525,18 @@ internal class PartRig private constructor(
         val isStance = lp < safeDuty
         val dFoot: Float
         val footLiftY: Float
+        val groundYOff = if (motion.carry == MotionCarry.GROUND) -bodyLiftY else 0f
         if (isStance) {
             val u = lp / safeDuty
             dFoot = (0.5f - u) * stride
             // Carrying foot stays pinned on the ground in world space while the body rises by bodyLiftY.
-            footLiftY = if (motion.carry == MotionCarry.GROUND) -bodyLiftY else 0f
+            footLiftY = groundYOff
         } else {
             val u = (lp - safeDuty) / (1f - safeDuty)
             val s = u * u * (3f - 2f * u)
             dFoot = (-0.5f + s) * stride
-            footLiftY = lift * sin(PI.toFloat() * u)
+            // Start and end swing from groundYOff so stance<->swing transitions never teleport (IW-58).
+            footLiftY = groundYOff + lift * sin(PI.toFloat() * u)
         }
         val travelRad = motion.headingDeg * (PI.toFloat() / 180f)
         val tx = frontSign * cos(travelRad)
@@ -609,12 +620,15 @@ internal class PartRig private constructor(
         // carrying feet compensate downward by bodyLiftY so only the body rises during spring steps.
         for (legIdx in legChains.indices) {
             val leg = legChains[legIdx]
-            footTargetAt(legIdx, p, motion, duty, stride * gait, effLift, footScratch, bodyLiftY = bodyLiftY)
+            val legHeight = (leg.hipY - leg.ankleY).coerceAtLeast(0.18f)
+            val maxLegStride = minOf(stride, legHeight * 0.24f, leg.maxClearStride) * gait
+            val maxLegLift = minOf(effLift, legHeight * 0.11f)
+            footTargetAt(legIdx, p, motion, duty, maxLegStride, maxLegLift, footScratch, bodyLiftY = bodyLiftY)
             if (tuck > 0f || splay > 0f) {
                 val reach = leg.len1 + leg.len2
-                footScratch[0] -= frontSign * tuck * reach * 0.25f
-                footScratch[1] += tuck * reach * 0.45f
-                footScratch[2] += leg.sideSign * splay * reach * 0.3f
+                footScratch[0] -= frontSign * tuck * reach * 0.08f
+                footScratch[1] += tuck * reach * 0.14f
+                footScratch[2] += leg.sideSign * splay * reach * 0.18f
             }
             val isStance = footScratch[3] > 0.5f
             val pm = leg.parentSpineIdx * 12
@@ -627,13 +641,20 @@ internal class PartRig private constructor(
             val fz = footScratch[2] + (hz - leg.hipZ) * if (motion.wave > 0.2f && !isStance) 0.5f else 0f
             if (leg.hasIK) {
                 val dx = fx - hx; val dy = fy - hy; val dz = fz - hz
-                val maxR = (leg.len1 + leg.len2) * 0.992f
-                val minR = abs(leg.len1 - leg.len2) + 0.01f
+                val sumR = leg.len1 + leg.len2
+                val maxR = sumR * 0.975f
+                val softR = sumR * 0.86f
+                val minR = maxOf(abs(leg.len1 - leg.len2) + 0.02f, sumR * 0.25f)
                 val far = sqrt(dx * dx + dy * dy + dz * dz)
                 val vhx = if (far > 1e-5f) dx / far else 0f
                 val vhy = if (far > 1e-5f) dy / far else -1f
                 val vhz = if (far > 1e-5f) dz / far else 0f
-                val d = far.coerceIn(minR, maxR)
+                // C1 soft extension limit prevents infinite knee velocity as cosA -> 1.0 (IW-58).
+                val d = when {
+                    far <= minR -> minR
+                    far > softR -> softR + (maxR - softR) * (1f - exp(-(far - softR) / (maxR - softR).coerceAtLeast(1e-3f)))
+                    else -> far
+                }
                 val cosA = ((leg.len1 * leg.len1 + d * d - leg.len2 * leg.len2) / (2f * leg.len1 * d)).coerceIn(-1f, 1f)
                 val sinA = sqrt((1f - cosA * cosA).coerceAtLeast(0f))
                 // Continuous 3D rest pole-vector bend plane: zero knee flips when foot passes under hip (IW-56).
@@ -692,30 +713,30 @@ internal class PartRig private constructor(
                             rx = 0f; ry = 0f; rz = 0f
                         } else {
                             val side = if (mc.sideSign != 0) mc.sideSign.toFloat() else 1f
-                            rx = fw * side * (0.42f - seg * 0.05f) * sin(tau * p + mc.phaseOffset - seg * 0.35f)
+                            rx = fw * side * (0.21f - seg * 0.03f) * sin(tau * p + mc.phaseOffset - seg * 0.35f)
                             ry = 0f
-                            rz = fw * 0.05f * cos(tau * p + mc.phaseOffset)
+                            rz = fw * 0.03f * cos(tau * p + mc.phaseOffset)
                         }
                     }
                     Role.WAG -> {
                         rx = 0f
-                        ry = (0.28f + seg * 0.08f) * waveGain * sin(tau * p + mc.phaseOffset - seg * 0.55f)
-                        rz = 0.05f * cos(tau * p * 2f - seg * 0.4f)
+                        ry = (0.16f + seg * 0.03f) * waveGain * sin(tau * p + mc.phaseOffset - seg * 0.55f)
+                        rz = 0.03f * cos(tau * p * 2f - seg * 0.4f)
                     }
                     Role.SWAY -> {
-                        rx = 0.14f * sin(tau * p + mc.phaseOffset - seg * 0.45f)
-                        ry = 0.06f * cos(tau * p + mc.phaseOffset)
-                        rz = 0.12f * sin(tau * p * 0.5f + mc.phaseOffset - seg * 0.35f)
+                        rx = 0.09f * sin(tau * p + mc.phaseOffset - seg * 0.45f)
+                        ry = 0.04f * cos(tau * p + mc.phaseOffset)
+                        rz = 0.07f * sin(tau * p * 0.5f + mc.phaseOffset - seg * 0.35f)
                     }
                     Role.WAVE -> {
-                        rx = 0.16f * waveGain * sin(tau * p + mc.phaseOffset - seg * 0.72f * waveFreq)
-                        ry = (0.24f + seg * 0.06f) * waveGain * cos(tau * p + mc.phaseOffset - seg * 0.72f * waveFreq)
+                        rx = 0.10f * waveGain * sin(tau * p + mc.phaseOffset - seg * 0.72f * waveFreq)
+                        ry = (0.15f + seg * 0.03f) * waveGain * cos(tau * p + mc.phaseOffset - seg * 0.72f * waveFreq)
                         rz = 0f
                     }
                     else -> { rx = 0f; ry = 0f; rz = 0f }
                 }
                 // Spread lifts a side part outward and a middle part up at its free end; folded does the reverse.
-                val raise = if (seg == 0) open * 0.6f else 0f
+                val raise = if (seg == 0) open * 0.18f else 0f
                 val px = if (mc.sideSign != 0) -mc.sideSign * raise else 0f
                 val pz = if (mc.sideSign == 0) sign(b.bx - b.ax) * raise * 0.6f else 0f
                 setPivotEuler(localMat, b.ax, b.ay, b.az, rx * gait + px, ry * gait, rz * gait + pz, 0f, 0f, 0f)
@@ -868,12 +889,8 @@ internal class PartRig private constructor(
         const val MIN_SPINE_COUNT = 5
         const val MAX_SPINE_COUNT = 7
         const val MAX_LEGS = LegGuard.MAX_LEGS
-        private const val MAX_SAMPLED_EDGES = 6144
-        private const val EDGE_MIN = 0.54f
-        private const val EDGE_MAX = 1.52f
-        private const val DEFORM_RECOVER_RATE = 1.5f
-        private const val MAX_STEP_PER_FRAME = 0.055f
-        private const val MAX_FLAP_STEP_PER_FRAME = 0.145f
+        private const val MAX_SAMPLED_EDGES = 4096
+        const val EMERGENCY_FLOOR = 0.80f
 
         /**
          * Builds a [PartRig] from [design] using pure geometry, `PartMove`, and [MotionParams].
@@ -889,9 +906,9 @@ internal class PartRig private constructor(
 
             val anyExplicitLimbMove = design.parts.any { it is Limb && it.move != null }
 
-            fun addBone(role: Role, seg: Int, parent: Int, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, side: Int, r: Float, hipY: Float = ay): Int {
+            fun addBone(role: Role, seg: Int, parent: Int, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, side: Int, r: Float, hipY: Float = ay, legId: Int = -1): Int {
                 val idx = bones.size
-                bones += Bone(idx, role, seg, parent, ax, ay, az, bx, by, bz, side, r, hipY)
+                bones += Bone(idx, role, seg, parent, ax, ay, az, bx, by, bz, side, r, hipY, legId)
                 return idx
             }
 
@@ -1007,7 +1024,7 @@ internal class PartRig private constructor(
                     2 -> { ax = bodyCx; ay = bodyCy; az = minZ + t0; bx = bodyCx; by = bodyCy; bz = minZ + t1 }
                     else -> { ax = minX + t0; ay = bodyCy; az = bodyCz; bx = minX + t1; by = bodyCy; bz = bodyCz }
                 }
-                val idx = addBone(Role.BODY, s, if (s == 0) -1 else bodyIdx.last(), ax, ay, az, bx, by, bz, side = 0, r = 0.28f)
+                val idx = addBone(Role.BODY, s, if (s == 0) -1 else bodyIdx.last(), ax, ay, az, bx, by, bz, side = 0, r = maxOf(0.28f, minOf(spanY, spanZ) * 0.45f))
                 bodyIdx += idx
             }
             val rootIdx = bodyIdx.first()
@@ -1063,7 +1080,7 @@ internal class PartRig private constructor(
                     val b = i * 4
                     val ax = frame.toCanonX(nn[b], nn[b + 2] * sz); val az = frame.toCanonZ(nn[b], nn[b + 2] * sz)
                     val bx = frame.toCanonX(nn[b + 4], nn[b + 6] * sz); val bz = frame.toCanonZ(nn[b + 4], nn[b + 6] * sz)
-                    val bi = addBone(Role.STEP, i, parent, ax, nn[b + 1], az, bx, nn[b + 5], bz, side = side, r = maxOf(nn[b + 3], nn[b + 7]), hipY = hipY)
+                    val bi = addBone(Role.STEP, i, parent, ax, nn[b + 1], az, bx, nn[b + 5], bz, side = side, r = maxOf(nn[b + 3], nn[b + 7]), hipY = hipY, legId = idxInList)
                     bIds[i] = bi
                     parent = bi
                 }
@@ -1096,6 +1113,16 @@ internal class PartRig private constructor(
                     pl = sqrt(px * px + py * py + pz * pz).coerceAtLeast(1e-5f)
                 }
                 px /= pl; py /= pl; pz /= pl
+                // Cap stride by nearest neighboring leg distance (any side) so close legs never tear fused skin (IW-58).
+                var minGap = Float.MAX_VALUE
+                for ((otherIdx, otherPair) in sortedLegs.withIndex()) {
+                    if (otherIdx == idxInList) continue
+                    val ohx = canonHipX(otherPair)
+                    val ohz = canonHipZ(otherPair)
+                    val gap = hypot(ohx - hipX, ohz - hipZ)
+                    if (gap < minGap) minGap = gap
+                }
+                val clearStride = if (minGap < Float.MAX_VALUE) (minGap * 0.34f).coerceAtLeast(0.05f) else Float.MAX_VALUE
                 legChains += LegChain(
                     boneIndices = bIds,
                     midBoneSplit = midNode.coerceIn(1, maxOf(1, segCount)),
@@ -1109,10 +1136,12 @@ internal class PartRig private constructor(
                     poleX = px, poleY = py, poleZ = pz,
                     strideLen = motion.stride.coerceIn(0.05f, 2.5f),
                     stepLift = (legHeight * 0.28f).coerceIn(0.04f, 0.35f),
+                    maxClearStride = clearStride,
                 )
             }
 
             // Pass 3: non-leg PartMove chains on Limbs (`FLAP`, `WAG`, `SWAY`, `WAVE`) in canonical space.
+            val limbFlapSides = HashSet<Int>()
             var mCounter = 0
             for (p in design.parts) {
                 if (p !is Limb) continue
@@ -1126,6 +1155,7 @@ internal class PartRig private constructor(
                     val rx0 = frame.toCanonX(p.nodes[0], p.nodes[2] * sz)
                     val rz0 = frame.toCanonZ(p.nodes[0], p.nodes[2] * sz)
                     val side = if (rz0 > 0.04f) 1 else if (rz0 < -0.04f) -1 else 0
+                    if (role == Role.FLAP) limbFlapSides += side
                     val parentSpine = nearestSpineIndex(rx0, p.nodes[1], rz0)
                     var parent = parentSpine
                     for (i in 0 until n - 1) {
@@ -1159,6 +1189,8 @@ internal class PartRig private constructor(
                     val ax = frame.toCanonX(d.root.x, d.root.z * sz); val az = frame.toCanonZ(d.root.x, d.root.z * sz)
                     val bx = frame.toCanonX(tx, tz * sz); val bz = frame.toCanonZ(tx, tz * sz)
                     val side = if (az > 0.04f) 1 else if (az < -0.04f) -1 else 0
+                    // Fan details are rigidly anchored to the body/wing skin; skip duplicate FLAP bones when a Limb wing already owns this side.
+                    if (role == Role.FLAP && side in limbFlapSides) continue
                     val parentSpine = nearestSpineIndex(ax, d.root.y, az)
                     val bi = addBone(role, 0, parentSpine, ax, d.root.y, az, bx, ty, bz, side = side, r = d.width.coerceAtLeast(0.08f))
                     motionChains += MotionChain(role, parentSpine, intArrayOf(bi), side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.25f)

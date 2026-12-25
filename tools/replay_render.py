@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline shaded 5x2 contact-sheet renderer for IW-56 SkinHoldsTest dumps (stdlib only, no numpy/PIL)."""
+"""Offline coloured shaded contact-sheet renderer for IW-58 r2 dumps (stdlib only, no numpy/PIL)."""
 import math
 import os
 import struct
@@ -58,76 +58,74 @@ def raster_tri(rgb, zbuf, w, h, p0, p1, p2, col):
                     rgb[o + 2] = b
 
 
-def render_dir(shot_dir, out_png, tile=240):
-    idx_path = os.path.join(shot_dir, "mesh.idx")
-    if not os.path.exists(idx_path):
-        raise SystemExit(f"missing {idx_path}")
-    tris = list(map(int, open(idx_path).read().split()))
-    sheet_w, sheet_h = tile * 5, tile * 2
+def render_r2(dump_dir, name, out_png, tile=260, cols=6):
+    m_path = os.path.join(dump_dir, f"m_{name}.txt")
+    p_path = os.path.join(dump_dir, f"p_{name}.txt")
+    meshes = []
+    for line in open(m_path):
+        parts = line.split()
+        col = int(parts[0])
+        idx = list(map(int, parts[1:]))
+        meshes.append((col, idx))
+    rows_txt = [l for l in open(p_path).read().strip().split("\n") if l]
+    rows = (len(rows_txt) + cols - 1) // cols
+    sheet_w, sheet_h = cols * tile, rows * tile
     sheet = bytearray([255] * (sheet_w * sheet_h * 3))
-    for k in range(10):
-        sp = os.path.join(shot_dir, f"shot{k}.txt")
-        if not os.path.exists(sp):
-            continue
-        lines = open(sp).read().strip().split("\n")
-        ox, oy, oz, yaw, hz = map(float, lines[0].split()[:5])
-        coords = list(map(float, lines[1].split()))
+    for k, line in enumerate(rows_txt):
+        lab, tr, ps = line.split("|")
+        ox, oy, oz, yaw, pit, rol, sc, hz = map(float, tr.split())
         c, s = math.cos(yaw), math.sin(yaw)
-        # Rotate into world-view space and compute auto scale for clean framing.
-        n_v = len(coords) // 3
-        tx = [0.0] * n_v
-        ty = [0.0] * n_v
-        tz = [0.0] * n_v
-        minx = miny = 1e9
-        maxx = maxy = -1e9
-        for i in range(n_v):
-            x, y, z = coords[i * 3], coords[i * 3 + 1], coords[i * 3 + 2]
-            rx = x * c + z * s
-            rz = -x * s + z * c
-            tx[i] = rx
-            ty[i] = y
-            tz[i] = rz
-            if rx < minx: minx = rx
-            if rx > maxx: maxx = rx
-            if y < miny: miny = y
-            if y > maxy: maxy = y
-        span = max(maxx - minx, maxy - miny, 0.5)
-        cx = (minx + maxx) * 0.5
-        cy = (miny + maxy) * 0.5
-        scale = tile * 0.78 / span
-        rgb = bytearray([248] * (tile * tile * 3))
+        rgb = bytearray([250] * (tile * tile * 3))
         zbuf = [-1e9] * (tile * tile)
-        half = tile * 0.5
-        for t in range(0, len(tris), 3):
-            a, b, d = tris[t], tris[t + 1], tris[t + 2]
-            ax, ay, az = tx[a], ty[a], tz[a]
-            bx, by, bz = tx[b], ty[b], tz[b]
-            dx, dy, dz = tx[d], ty[d], tz[d]
-            ux, uy, uz = bx - ax, by - ay, bz - az
-            vx, vy, vz = dx - ax, dy - ay, dz - az
-            nx = uy * vz - uz * vy
-            ny = uz * vx - ux * vz
-            nz = ux * vy - uy * vx
-            nl = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9
-            shade = abs((nx * 0.3 + ny * 0.6 + nz * 0.74) / nl)
-            g = int(75 + 165 * shade)
-            col = (g, int(g * 0.62), int(g * 0.48))
-            p0 = (half + (ax - cx) * scale, half - (ay - cy) * scale, az)
-            p1 = (half + (bx - cx) * scale, half - (by - cy) * scale, bz)
-            p2 = (half + (dx - cx) * scale, half - (dy - cy) * scale, dz)
-            raster_tri(rgb, zbuf, tile, tile, p0, p1, p2, col)
-        ox_px = (k % 5) * tile
-        oy_px = (k // 5) * tile
+        scale = 48.0 * (tile / 300.0)
+        cx_px = tile * 0.5
+        cy_px = tile * 0.78
+        for (col_int, idx), p_str in zip(meshes, ps.split(";")):
+            coords = list(map(float, p_str.split()))
+            n_v = len(coords) // 3
+            vx = [0.0] * n_v
+            vy = [0.0] * n_v
+            vz = [0.0] * n_v
+            for i in range(n_v):
+                px = coords[i * 3] * sc
+                py = coords[i * 3 + 1] * sc
+                pz = coords[i * 3 + 2] * sc
+                vx[i] = px * c + pz * s + ox
+                vy[i] = py + oy
+                vz[i] = -px * s + pz * c + oz
+            cr, cg, cb = (col_int >> 16) & 255, (col_int >> 8) & 255, col_int & 255
+            for t in range(0, len(idx), 3):
+                a, b, d = idx[t], idx[t + 1], idx[t + 2]
+                ax, ay, az = vx[a], vy[a], vz[a]
+                bx, by, bz = vx[b], vy[b], vz[b]
+                dx, dy, dz = vx[d], vy[d], vz[d]
+                ux, uy, uz = bx - ax, by - ay, bz - az
+                wx, wy, wz = dx - ax, dy - ay, dz - az
+                nx = uy * wz - uz * wy
+                ny = uz * wx - ux * wz
+                nz = ux * wy - uy * wx
+                nl = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9
+                sh = 0.45 + 0.55 * abs((nx * 0.3 + ny * 0.6 + nz * 0.74) / nl)
+                col = (min(255, int(cr * sh)), min(255, int(cg * sh)), min(255, int(cb * sh)))
+                raster_tri(
+                    rgb, zbuf, tile, tile,
+                    (cx_px + ax * scale, cy_px - ay * scale, az),
+                    (cx_px + bx * scale, cy_px - by * scale, bz),
+                    (cx_px + dx * scale, cy_px - dy * scale, dz),
+                    col,
+                )
+        px0 = (k % cols) * tile
+        py0 = (k // cols) * tile
         for y in range(tile):
-            dst = ((oy_px + y) * sheet_w + ox_px) * 3
+            dst = ((py0 + y) * sheet_w + px0) * 3
             src = y * tile * 3
             sheet[dst : dst + tile * 3] = rgb[src : src + tile * 3]
     os.makedirs(os.path.dirname(os.path.abspath(out_png)), exist_ok=True)
     write_png(out_png, sheet_w, sheet_h, sheet)
-    print(f"wrote {out_png} ({sheet_w}x{sheet_h})")
+    print(f"wrote {out_png} ({sheet_w}x{sheet_h}, {len(rows_txt)} frames)")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: replay_render.py <shot_dir> <out_png>")
-    render_dir(sys.argv[1], sys.argv[2])
+    if len(sys.argv) != 4:
+        raise SystemExit("usage: replay_render.py <dump_dir> <name> <out_png>")
+    render_r2(sys.argv[1], sys.argv[2], sys.argv[3])

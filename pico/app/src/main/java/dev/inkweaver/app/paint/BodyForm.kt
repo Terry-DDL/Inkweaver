@@ -121,8 +121,8 @@ internal class BodyForm private constructor(
                 Posture.STRETCH -> up = -0.22f * fore - 0.1f * aft
                 Posture.FLAT -> up = -0.35f * fore
                 Posture.COIL -> {
-                    side = (1.3f + 3.0f * long) * (s - ANCHOR.toFloat() / PIECES)
-                    up = 0.25f * smooth((s - 0.75f) / 0.25f)
+                    side = (1.1f + 1.9f * long) * (s - ANCHOR.toFloat() / PIECES)
+                    up = 0.22f * smooth((s - 0.75f) / 0.25f)
                 }
                 Posture.DRAWN -> Unit
             }
@@ -206,10 +206,10 @@ internal class BodyForm private constructor(
         const val PIECES = 8
         const val JOINTS = PIECES + 1
         private const val ANCHOR = 3
-        private const val QUICK = 6.5f
-        private const val DAMP = 0.7f
-        private const val LIMB = 6f
-        private const val GATHER = 0.8f
+        private const val QUICK = 3.6f
+        private const val DAMP = 0.85f
+        private const val LIMB = 4.2f
+        private const val GATHER = 0.35f
         private const val MAX_SLOPE = 1.2f
         private const val SETTLED = 0.004f
 

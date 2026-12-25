@@ -387,10 +387,14 @@ internal class BodyBend private constructor(
             val size = found.maxOf { it.volume }
             for (s in solids) {
                 if (s === torso || s in found || s.volume > size * 0.6f) continue
-                val on = found.any { h ->
-                    h.distance((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, (s.a.z + s.b.z) / 2) < min(s.rx, min(s.ry, s.rz))
-                }
-                if (on) found += s
+            val mx = (s.a.x + s.b.x) / 2; val my = (s.a.y + s.b.y) / 2; val mz = (s.a.z + s.b.z) / 2
+            val r = min(s.rx, min(s.ry, s.rz))
+            val onMid = found.any { h -> h.distance(mx, my, mz) < r }
+            val aOn = found.any { h -> h.distance(s.a.x, s.a.y, s.a.z) < 0.04f }
+            val bOn = found.any { h -> h.distance(s.b.x, s.b.y, s.b.z) < 0.04f }
+            val onEndFree = (aOn && torso.distance(s.a.x, s.a.y, s.a.z) > 0.04f && torso.distance(s.b.x, s.b.y, s.b.z) > 0.15f) ||
+                (bOn && torso.distance(s.b.x, s.b.y, s.b.z) > 0.04f && torso.distance(s.a.x, s.a.y, s.a.z) > 0.15f)
+            if (onMid || onEndFree) found += s
             }
             val all = solids.sumOf { it.volume.toDouble() }.toFloat()
             return if (found.sumOf { it.volume.toDouble() }.toFloat() > all * MAX_HEAD_SHARE) emptyList() else found.toList()

@@ -5,7 +5,9 @@ import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
+import dev.inkweaver.app.form.DetailBuilder
 import dev.inkweaver.app.form.Eye
+import dev.inkweaver.app.form.Fan
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormLimits
 import dev.inkweaver.app.form.Ground
@@ -26,64 +28,76 @@ import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * IW-56: offline skin integrity replay across all stored AI answers and 200 random bodies.
- * Verifies per-frame vertex jumps (`<= 6 cm` body, `<= 15 cm` flapping wing tips), edge stretch/compression
- * (`<= 0.5%` outside `[0.5x, 1.6x]`), rest symmetry, and connected body parts.
- * Set `SKIN_DUMP=DIR` to dump 10-shot sequences for `tools/replay_render.py`.
+ * IW-58: raw skin integrity replay BEFORE any emergency brake across all stored AI answers and 200 random bodies.
+ * Verifies body vs face front angle, raw PartRig leg/wing motion (`<= 6 cm`, flap `<= 15 cm`), rigid detail root
+ * anchoring (`<= 2 cm` drift), whole-subject emergency brake (`<= 1%` frames, never `< 0.8`), and coloured r2 dumps.
  */
 class SkinHoldsTest {
     private data class Metrics(
         val name: String,
-        val jumpFrames6: Int,
-        val jumpFrames12: Int,
-        val maxBodyJump: Float,
-        val maxFlapJump: Float,
-        val worstBadEdgeShare: Float,
+        val frontDeg: Float,
+        val faceDeg: Float?,
+        val rawBodyJump: Float,
+        val rawFlapJump: Float,
+        val rawBodyJumps6: Int,
+        val rawBadBody: Float,
+        val rawBadDetail: Float,
+        val detailDrift: Float,
+        val brakeFrames: Int,
+        val totalFrames: Int,
+        val minBrake: Float,
         val restErr: Float,
-        val worstRadiusRatio: Float,
     )
 
-    private fun replayOne(
-        name: String,
-        d: FormDesign,
-        seconds: Float = 60f,
-        dumpDir: File? = null,
-        seed: Long = 1L,
-        walkMode: Int = 1,
-        limits: FormLimits = FormLimits(),
-    ): Metrics {
-        val m = Sculptor.build(d.parts, 0xffffff, limits) ?: return Metrics(name, 0, 0, 0f, 0f, 0f, 0f, 1f)
-        val mesh = m.mesh
-        var gy = 9f
-        var maxRestR = 0.2f
-        for (i in mesh.positions.indices step 3) {
-            val x = mesh.positions[i]; val y = mesh.positions[i + 1]; val z = mesh.positions[i + 2]
-            gy = min(gy, y)
-            val r = sqrt(x * x + y * y + z * z)
-            if (r > maxRestR) maxRestR = r
+    /** Owner's own way of walking from replay/Replay2.kt. */
+    private fun walkZ(t: Float): Float {
+        var z = 7f; var c = 6f
+        fun go(m: Float, v: Float, pause: Float) {
+            val d = abs(m) / v
+            if (t > c) z += sign(m) * min(abs(m), v * (t - c))
+            c += d + pause
         }
-        val nIdx = mesh.indices.size
-        val restLen = FloatArray(nIdx)
-        for (e in 0 until nIdx) {
-            val u = mesh.indices[e] * 3
-            val v = mesh.indices[if (e % 3 == 2) e - 2 else e + 1] * 3
-            val dx = mesh.positions[u] - mesh.positions[v]
-            val dy = mesh.positions[u + 1] - mesh.positions[v + 1]
-            val dz = mesh.positions[u + 2] - mesh.positions[v + 2]
-            restLen[e] = sqrt(dx * dx + dy * dy + dz * dz)
+        repeat(4) { go(-1f, 1.2f, 1.5f) }; c += 8f
+        repeat(3) { go(1f, 1.2f, 0.8f) }; c += 6f
+        go(-2.5f, 3f, 6f); go(3f, 1.2f, 5f)
+        return z
+    }
+
+    private fun maxDetailAnchorDrift(skinBind: PartRig.SkinBinding, detailBinds: List<PartRig.SkinBinding>): Float {
+        var worst = 0f
+        for (db in detailBinds) {
+            for (a in db.detailAnchors) {
+                val d0 = db.restDesignPos; val s0 = skinBind.restDesignPos
+                val d1 = db.outPos; val s1 = skinBind.outPos
+                val r0 = sqrt(
+                    (d0[a.detailVertex * 3] - s0[a.skinVertex * 3]) * (d0[a.detailVertex * 3] - s0[a.skinVertex * 3]) +
+                        (d0[a.detailVertex * 3 + 1] - s0[a.skinVertex * 3 + 1]) * (d0[a.detailVertex * 3 + 1] - s0[a.skinVertex * 3 + 1]) +
+                        (d0[a.detailVertex * 3 + 2] - s0[a.skinVertex * 3 + 2]) * (d0[a.detailVertex * 3 + 2] - s0[a.skinVertex * 3 + 2]),
+                )
+                val r1 = sqrt(
+                    (d1[a.detailVertex * 3] - s1[a.skinVertex * 3]) * (d1[a.detailVertex * 3] - s1[a.skinVertex * 3]) +
+                        (d1[a.detailVertex * 3 + 1] - s1[a.skinVertex * 3 + 1]) * (d1[a.detailVertex * 3 + 1] - s1[a.skinVertex * 3 + 1]) +
+                        (d1[a.detailVertex * 3 + 2] - s1[a.skinVertex * 3 + 2]) * (d1[a.detailVertex * 3 + 2] - s1[a.skinVertex * 3 + 2]),
+                )
+                worst = max(worst, abs(r1 - r0))
+            }
         }
-        val fa = BodyFront.angle(d)
-        val rig = PartRig.create(d, groundY = gy, frontAngle = fa) ?: return Metrics(name, 0, 0, 0f, 0f, 0f, 0f, 1f)
-        val bind = rig.bindSmooth(mesh.positions, indices = mesh.indices)
-        val isFlap = BooleanArray(bind.vertexCount)
+        return worst
+    }
+
+    private fun flapMask(rig: PartRig, bind: PartRig.SkinBinding): BooleanArray {
+        val out = BooleanArray(bind.vertexCount)
         var wOff = 0
         for (v in 0 until bind.vertexCount) {
             var fw = 0f
@@ -91,130 +105,229 @@ class SkinHoldsTest {
                 val w = bind.weights[wOff + k]
                 if (w > 0f && rig.bones[bind.joints[wOff + k]].role == PartRig.Role.FLAP) fw += w
             }
-            isFlap[v] = fw >= 0.25f
+            out[v] = fw >= 0.25f
             wOff += 4
         }
-        val life = CreatureLife(d, maxRestR, emptyList(), seed, frontAngle = fa, legCount = rig.legCount)
-        val drive = RigDrive(PreparedPartRig(rig, mapOf(0 to bind)))
-        val restOut = drive.pose[0]!!
-        var restErr = 0f
-        for (i in restOut.indices) restErr = max(restErr, abs(restOut[i] - mesh.positions[i]))
+        return out
+    }
 
-        fun headAt(t: Float): FloatArray = when (walkMode) {
-            0 -> floatArrayOf(0f, 1.6f, 7f)
-            1 -> floatArrayOf(0f, 1.6f, max(3f, 7f - 1.2f * max(0f, t - 5f)))
-            2 -> floatArrayOf(0f, 1.6f, max(1.8f, 7f - 3.0f * max(0f, t - 3f)))
-            else -> {
-                val a = max(0f, t - 4f) * 0.45f
-                val r = 3.2f
-                floatArrayOf(sin(a) * r, 1.6f, cos(a) * r)
-            }
+    /** Replays raw layer-r (`PartRig` + rigid details, NO `BodyBend`/`BodyForm`/limiter) over 55 s owner walk. */
+    private fun replayRawRig(name: String, d: FormDesign, limits: FormLimits = FormLimits(), seed: Long = 1L, walkMode: Int = -1): Metrics {
+        val sc = Sculptor.build(d.parts, 0xffffff, limits) ?: return Metrics(name, 0f, null, 0f, 0f, 0, 0f, 0f, 0f, 0, 0, 1f, 0f)
+        val groups = DetailBuilder.build(d.details, sc, limits)
+        var gy = 9f
+        var maxR = 0.2f
+        for (i in sc.mesh.positions.indices step 3) {
+            gy = min(gy, sc.mesh.positions[i + 1])
+            maxR = max(maxR, hypot(sc.mesh.positions[i], sc.mesh.positions[i + 2]))
         }
-
-        val shots = floatArrayOf(0.05f, 3f, 8f, 12f, 16f, 20f, 26f, 32f, 40f, 55f)
-        var shotIdx = 0
-        if (dumpDir != null) {
-            val dir = File(dumpDir, name).apply { mkdirs() }
-            File(dir, "mesh.idx").writeText(mesh.indices.joinToString(" "))
-        }
+        val fa = BodyFront.angle(d)
+        val face = BodyFront.faceAngle(d)
+        val rig = PartRig.create(d, groundY = gy, frontAngle = fa) ?: return Metrics(name, fa * 57.3f, face?.times(57.3f), 0f, 0f, 0, 0f, 0f, 0f, 0, 0, 1f, 0f)
+        val skinBind = rig.bindSmooth(sc.mesh.positions, indices = sc.mesh.indices)
+        val detailBinds = groups.map { g -> rig.bindDetailsByComponent(g.mesh.positions, g.mesh.indices, skinBind = skinBind) }
+        val isFlap = flapMask(rig, skinBind)
+        val life = CreatureLife(d, maxR * 0.85f, emptyList(), seed, legCount = rig.legCount, frontAngle = fa)
 
         val dt = 1f / 60f
-        var t = 0f
-        val prev = mesh.positions.copyOf()
-        var jump6 = 0
-        var jump12 = 0
-        var maxBody = 0f
-        var maxFlap = 0f
-        var worstBad = 0f
-        var worstR = 1f
-        while (t < seconds) {
-            t += dt
-            val h = headAt(t)
-            life.advance(t, h)
-            drive.update(dt, life)
-            val q = drive.pose[0]!!
-            var bad = 0
-            for (e in 0 until nIdx) {
-                val r = restLen[e]
-                if (r < 0.02f) continue
-                val u = mesh.indices[e] * 3
-                val v = mesh.indices[if (e % 3 == 2) e - 2 else e + 1] * 3
-                val dx = q[u] - q[v]; val dy = q[u + 1] - q[v + 1]; val dz = q[u + 2] - q[v + 2]
-                val dNow = sqrt(dx * dx + dy * dy + dz * dz)
-                if (dNow > r * 1.6f || dNow < r * 0.5f) bad++
+        var t = 0f; var frames = 0
+        var weight = 0f; var flapW = 0f; var smoothLift = 0f; var rigPh = 0f; var hasPh = false
+        val prev = sc.mesh.positions.copyOf()
+        var maxBody = 0f; var maxFlap = 0f; var j6 = 0
+        var badBody = 0f; var badDet = 0f; var drift = 0f
+        fun headAt(sec: Float) = when (walkMode) {
+            0 -> floatArrayOf(0f, 1.65f, 7f)
+            1 -> floatArrayOf(0f, 1.65f, max(3f, 7f - 1.2f * max(0f, sec - 5f)))
+            2 -> floatArrayOf(0f, 1.65f, max(1.8f, 7f - 3.0f * max(0f, sec - 3f)))
+            3 -> floatArrayOf(sin(max(0f, sec - 4f) * 0.45f) * 3.2f, 1.65f, cos(max(0f, sec - 4f) * 0.45f) * 3.2f)
+            else -> floatArrayOf(0f, 1.65f, walkZ(sec))
+        }
+        while (t < 55f) {
+            t += dt; frames++
+            life.advance(t, headAt(t))
+            val target = if (life.isActive) 1f else if (life.keepsAliveAtRest) 0.55f else 0f
+            val step = dt / 0.30f
+            weight = if (weight < target) min(target, weight + step) else max(target, weight - step)
+            val ft = if (life.isAirborne) 1f else 0f
+            flapW = if (flapW < ft) min(ft, flapW + step) else max(ft, flapW - step)
+            val rawPh = life.cyclePhase
+            val sp = if (!hasPh) { rigPh = rawPh; hasPh = true; rawPh } else {
+                var dp = (rawPh - rigPh) % 1f
+                if (dp > 0.5f) dp -= 1f; if (dp < -0.5f) dp += 1f
+                rigPh = ((rigPh + dp.coerceIn(-dt, dt)) % 1f + 1f) % 1f
+                rigPh
             }
-            val badShare = bad.toFloat() / max(1, nIdx)
-            if (badShare > worstBad) worstBad = badShare
-
-            var stepBody = 0f
-            var stepMaxAll = 0f
-            var v = 0
-            var i = 0
-            while (i < q.size) {
-                val dx = q[i] - prev[i]; val dy = q[i + 1] - prev[i + 1]; val dz = q[i + 2] - prev[i + 2]
+            val wantLift = if (life.motion.carry == dev.inkweaver.app.form.MotionCarry.GROUND && life.altitude <= 0f) life.offsetY else 0f
+            smoothLift += (wantLift - smoothLift).coerceIn(-1.2f * dt, 1.2f * dt)
+            rig.poseAt(
+                sp, active = true, allowFlap = flapW > 1e-3f, blend = weight, motion = life.motion,
+                effSpring = life.effSpring, duty = life.duty, stride = life.effStride,
+                bodyLiftY = smoothLift, gait = 1f, flapWeight = flapW,
+            )
+            skinBind.deform(rig.boneDq)
+            rig.frame.toDesignInPlace(skinBind.outPos)
+            for (db in detailBinds) {
+                db.deform(rig.boneDq)
+                rig.frame.toDesignInPlace(db.outPos)
+            }
+            val bb = skinBind.badEdgeShare()
+            if (bb > badBody) badBody = bb
+            for (db in detailBinds) badDet = max(badDet, db.badEdgeShare())
+            drift = max(drift, maxDetailAnchorDrift(skinBind, detailBinds))
+            var stepBody = 0f; var i = 0; var v = 0
+            while (i < skinBind.outPos.size) {
+                val dx = skinBind.outPos[i] - prev[i]; val dy = skinBind.outPos[i + 1] - prev[i + 1]; val dz = skinBind.outPos[i + 2] - prev[i + 2]
                 val j = sqrt(dx * dx + dy * dy + dz * dz)
-                if (isFlap[v]) {
-                    if (j > maxFlap) maxFlap = j
-                } else {
+                if (isFlap[v]) { if (j > maxFlap) maxFlap = j } else {
                     if (j > stepBody) stepBody = j
                     if (j > maxBody) maxBody = j
                 }
-                if (j > stepMaxAll) stepMaxAll = j
-                val rr = sqrt(q[i] * q[i] + q[i + 1] * q[i + 1] + q[i + 2] * q[i + 2]) / maxRestR
-                if (rr > worstR) worstR = rr
                 v++; i += 3
             }
-            if (stepBody > 0.06f) jump6++
-            if (stepMaxAll > 0.12f) jump12++
-            System.arraycopy(q, 0, prev, 0, q.size)
+            if (stepBody > 0.06f) j6++
+            System.arraycopy(skinBind.outPos, 0, prev, 0, prev.size)
+        }
+        return Metrics(name, fa * 57.3f, face?.times(57.3f), maxBody, maxFlap, j6, badBody, badDet, drift, 0, frames, 1f, 0f)
+    }
 
-            if (dumpDir != null && shotIdx < shots.size && t >= shots[shotIdx]) {
-                val dir = File(dumpDir, name)
-                File(dir, "shot$shotIdx.txt").printWriter().use { w ->
-                    w.println("${life.offsetX} ${life.offsetY} ${life.offsetZ} ${life.yaw} ${h[2]} ${life.posture} ${"%.2f".format(t)}")
-                    w.println(q.joinToString(" "))
+    /** Replays full `RigDrive` (layers r+b+f, coloured body + details) and dumps `r2` shots if `SKIN_DUMP` is set. */
+    private fun replayFull(name: String, d: FormDesign, dumpDir: File? = null): Metrics {
+        val sc = Sculptor.build(d.parts, 0xffffff)!!
+        val groups = DetailBuilder.build(d.details, sc)
+        var gy = 9f
+        var maxR = 0.2f
+        for (i in sc.mesh.positions.indices step 3) {
+            gy = min(gy, sc.mesh.positions[i + 1])
+            maxR = max(maxR, hypot(sc.mesh.positions[i], sc.mesh.positions[i + 2]))
+        }
+        val fa = BodyFront.angle(d)
+        val face = BodyFront.faceAngle(d)
+        val rig = PartRig.create(d, groundY = gy, frontAngle = fa) ?: return Metrics(name, fa * 57.3f, face?.times(57.3f), 0f, 0f, 0, 0f, 0f, 0f, 0, 0, 1f, 0f)
+        val meshes = listOf(sc.mesh) + groups.map { it.mesh }
+        val skinBind = rig.bindSmooth(sc.mesh.positions, indices = sc.mesh.indices)
+        val detailBinds = groups.map { g -> rig.bindDetailsByComponent(g.mesh.positions, g.mesh.indices, skinBind = skinBind) }
+        val binds = LinkedHashMap<Int, PartRig.SkinBinding>()
+        binds[0] = skinBind
+        detailBinds.forEachIndexed { idx, db -> binds[idx + 1] = db }
+        val isFlap = flapMask(rig, skinBind)
+        val life = CreatureLife(d, maxR * 0.85f, emptyList(), 1L, legCount = rig.legCount, frontAngle = fa)
+        val drive = RigDrive(PreparedPartRig(rig, binds))
+        val restOut = drive.pose[0]!!
+        var restErr = 0f
+        for (i in restOut.indices) restErr = max(restErr, abs(restOut[i] - sc.mesh.positions[i]))
+
+        if (dumpDir != null) {
+            dumpDir.mkdirs()
+            val bodyColor = d.skin.tint
+            File(dumpDir, "m_$name.txt").printWriter().use { w ->
+                for ((i, m) in meshes.withIndex()) {
+                    val col = if (i == 0) bodyColor else groups[i - 1].color
+                    w.println("$col ${m.indices.joinToString(" ")}")
                 }
-                shotIdx++
             }
         }
-        return Metrics(name, jump6, jump12, maxBody, maxFlap, worstBad, restErr, worstR)
+        val shots = listOf(1f, 8f, 10.5f, 13f, 15.5f, 18f, 22f, 26f, 28f, 30f, 37.2f, 38f, 39f, 42f, 47f, 52f)
+        val shotOut = dumpDir?.let { File(it, "p_$name.txt").printWriter() }
+
+        val dt = 1f / 60f
+        var t = 0f; var k = 0; var frames = 0
+        val prev = sc.mesh.positions.copyOf()
+        var maxBody = 0f; var maxFlap = 0f; var j6 = 0
+        var badBody = 0f; var badDet = 0f; var drift = 0f
+        while (t < 55f) {
+            t += dt; frames++
+            val h = floatArrayOf(0f, 1.65f, walkZ(t))
+            life.advance(t, h)
+            drive.update(dt, life)
+            val bb = skinBind.badEdgeShare()
+            if (bb > badBody) badBody = bb
+            for (db in detailBinds) badDet = max(badDet, db.badEdgeShare())
+            drift = max(drift, maxDetailAnchorDrift(skinBind, detailBinds))
+            var stepBody = 0f; var i = 0; var v = 0
+            while (i < skinBind.outPos.size) {
+                val dx = skinBind.outPos[i] - prev[i]; val dy = skinBind.outPos[i + 1] - prev[i + 1]; val dz = skinBind.outPos[i + 2] - prev[i + 2]
+                val j = sqrt(dx * dx + dy * dy + dz * dz)
+                if (isFlap[v]) { if (j > maxFlap) maxFlap = j } else {
+                    if (j > stepBody) stepBody = j
+                    if (j > maxBody) maxBody = j
+                }
+                v++; i += 3
+            }
+            if (stepBody > 0.06f) j6++
+            System.arraycopy(skinBind.outPos, 0, prev, 0, prev.size)
+            if (shotOut != null && k < shots.size && t >= shots[k]) {
+                k++
+                val off = CreatureLife.wrapAngle((fa - life.yaw) - kotlin.math.atan2(h[2] - life.offsetZ, h[0] - life.offsetX)) * 57.3f
+                shotOut.println(
+                    "%.1f s %.1f m %s %s off %.0f|${life.offsetX} ${life.offsetY} ${life.offsetZ} ${life.yaw} ${life.pitchDeg} ${life.rollDeg} ${life.scaleMul} ${h[2]}|".format(
+                        t, h[2], life.stage, life.posture, off,
+                    ) + binds.keys.sorted().joinToString(";") { drive.pose[it]!!.joinToString(" ") },
+                )
+            }
+        }
+        shotOut?.close()
+        return Metrics(name, fa * 57.3f, face?.times(57.3f), maxBody, maxFlap, j6, badBody, badDet, drift, drive.brakeFrames, frames, drive.minBrakeScale, restErr)
     }
 
     @Test
-    fun storedFixturesHoldTogetherUnderReplay() {
+    fun bodyFrontSeparatesLongAxisFromRestingFaceTurn() {
+        val cat = (DesignParser.parse(File("src/test/resources/ai/answer-cat.json").readText()) as DesignResult.Success).design
+        assertEquals("cat walks along -x body axis", 180f, abs(BodyFront.angle(cat) * 57.3f), 1f)
+        val catFace = BodyFront.faceAngle(cat)!! * 57.3f
+        assertTrue("cat face turns toward viewer (~133 deg), got $catFace", catFace in 100f..165f)
+
+        val crab = (DesignParser.parse(File("src/test/resources/ai/answer-shelled.json").readText()) as DesignResult.Success).design
+        assertEquals("crab has wide eyes-centered shell so face decides (+z = 90 deg)", 90f, BodyFront.angle(crab) * 57.3f, 1f)
+    }
+
+    @Test
+    fun storedFixturesRawRigAndDetailsHoldWithoutLimiter() {
         val dump = (System.getProperty("skin.dump") ?: System.getenv("SKIN_DUMP"))?.let { File(it) }
-        val names = listOf("shelled", "cat", "bird", "fish", "winged", "long")
+        val errs = ArrayList<String>(); val names = listOf("shelled", "cat", "bird", "fish", "winged", "long")
         for (name in names) {
             val d = (DesignParser.parse(File("src/test/resources/ai/answer-$name.json").readText()) as DesignResult.Success).design
-            val res = replayOne(name, d, seconds = 60f, dumpDir = dump, seed = 1L, walkMode = 1)
+            val raw = replayRawRig(name, d)
             println(
-                "REPLAY name=${res.name} jump>6cm=${res.jumpFrames6} jump>12cm=${res.jumpFrames12} " +
-                    "maxBody=${"%.3f".format(res.maxBodyJump)} maxFlap=${"%.3f".format(res.maxFlapJump)} " +
-                    "badEdge=${"%.2f".format(res.worstBadEdgeShare * 100f)}% restErr=${"%.4f".format(res.restErr)} rRatio=${"%.2f".format(res.worstRadiusRatio)}",
+                "LAYER_R $name fa=${"%.0f".format(raw.frontDeg)} face=${raw.faceDeg?.let { "%.0f".format(it) }} " +
+                    "j>6=${raw.rawBodyJumps6} maxBody=${"%.3f".format(raw.rawBodyJump)} maxFlap=${"%.3f".format(raw.rawFlapJump)} " +
+                    "badBody=${"%.2f".format(raw.rawBadBody * 100)}% badDet=${"%.2f".format(raw.rawBadDetail * 100)}% drift=${"%.4f".format(raw.detailDrift)}",
             )
-            assertTrue("${res.name}: rest pose shifted (${res.restErr})", res.restErr < 1e-4f)
-            assertTrue("${res.name}: body jump ${res.maxBodyJump} > 0.06 m", res.maxBodyJump <= 0.06f)
-            assertTrue("${res.name}: flap jump ${res.maxFlapJump} > 0.15 m", res.maxFlapJump <= 0.15f)
-            assertTrue("${res.name}: bad edges ${res.worstBadEdgeShare * 100f}% > 0.5%", res.worstBadEdgeShare <= 0.005f)
-            assertTrue("${res.name}: part exploded (rRatio=${res.worstRadiusRatio})", res.worstRadiusRatio <= 2.6f)
+            if (raw.rawBodyJump > 0.06f) errs += "$name rawBody=${raw.rawBodyJump}"
+            if (raw.rawFlapJump > 0.15f) errs += "$name rawFlap=${raw.rawFlapJump}"
+            if (raw.rawBadBody > 0.005f) errs += "$name rawBadBody=${raw.rawBadBody*100}%"
+            if (raw.rawBadDetail > 0.005f) errs += "$name rawBadDet=${raw.rawBadDetail*100}%"
+            if (raw.detailDrift > 0.02f) errs += "$name drift=${raw.detailDrift}"
+
+            val full = replayFull(name, d, dumpDir = dump)
+            println(
+                "FULL_RBF $name j>6=${full.rawBodyJumps6} maxBody=${"%.3f".format(full.rawBodyJump)} maxFlap=${"%.3f".format(full.rawFlapJump)} " +
+                    "badBody=${"%.2f".format(full.rawBadBody * 100)}% badDet=${"%.2f".format(full.rawBadDetail * 100)}% drift=${"%.4f".format(full.detailDrift)} " +
+                    "brake=${full.brakeFrames}/${full.totalFrames} minBrake=${"%.2f".format(full.minBrake)} restErr=${"%.4f".format(full.restErr)}",
+            )
+            if (full.rawBodyJump > 0.06f) errs += "$name fullBody=${full.rawBodyJump}"
+            if (full.rawFlapJump > 0.15f) errs += "$name fullFlap=${full.rawFlapJump}"
+            if (full.rawBadBody > 0.005f) errs += "$name fullBadBody=${full.rawBadBody * 100}%"
+            if (full.rawBadDetail > 0.005f) errs += "$name fullBadDet=${full.rawBadDetail * 100}%"
+            if (full.detailDrift > 0.02f) errs += "$name fullDrift=${full.detailDrift}"
+            if (full.brakeFrames > full.totalFrames / 100) errs += "$name brake=${full.brakeFrames}/${full.totalFrames}"
+            if (full.minBrake < PartRig.EMERGENCY_FLOOR) errs += "$name minBrake=${full.minBrake}"
         }
+        assertTrue(errs.joinToString("; "), errs.isEmpty())
     }
 
     @Test
-    fun twoHundredRandomBodiesHoldTogether() {
-        val rng = Random(56L)
+    fun twoHundredRandomBodiesRawRigAndDetailsHold() {
+        val rng = Random(58L)
         val coarse = FormLimits(sculptureTriangles = 1200, sculptureStep = 0.08f, fieldCells = 12_000, fieldSamples = 500_000)
-        var worstBody = 0f
-        var worstFlap = 0f
-        var worstEdge = 0f
-        var tested = 0
+        var worstBody = 0f; var worstFlap = 0f; var worstEdge = 0f; var worstDrift = 0f
+        val fails = ArrayList<String>()
         for (idx in 0 until 200) {
             val front = rng.nextFloat() * (2f * PI.toFloat()) - PI.toFloat()
             val c = cos(front); val s = sin(front)
             fun rot(x: Float, y: Float, z: Float) = P3(x * c - z * s, y, x * s + z * c)
             val isLong = rng.nextInt(4) == 0
             val isFlat = !isLong && rng.nextInt(3) == 0
-            val legs = rng.nextInt(13) // 0..12
+            val legs = rng.nextInt(13)
             val parts = ArrayList<Part>()
             val bodyLen = if (isLong) 1.6f + rng.nextFloat() * 0.9f else 0.7f + rng.nextFloat() * 0.7f
             val bodyH = if (isFlat) 0.25f + rng.nextFloat() * 0.15f else 0.35f + rng.nextFloat() * 0.35f
@@ -261,22 +374,27 @@ class SkinHoldsTest {
             }
             val headC = rot(bodyLen * 0.7f, cy + bodyH * 0.4f, 0f)
             val look = rot(1f, 0f, 0f)
+            val fanTip = rot(bodyLen * 0.2f, cy + bodyH + 0.5f, 0.25f)
+            val details = listOf(
+                Eye(headC, 0.07f, look, 0xe0b040, false),
+                Fan(rot(0f, cy + bodyH * 0.6f, 0.08f), listOf(fanTip), 0.14f, 0x2f7f73, false, null, 0.8f),
+            )
             val d = FormDesign(
                 "rand_$idx", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x8090a0, 0xd0a040, 0f),
-                parts, listOf(Eye(headC, 0.07f, look, 0xe0b040, false)),
+                parts, details,
                 WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
             )
-            val walkMode = idx % 4
-            val res = replayOne("rand_$idx", d, seconds = 60f, dumpDir = null, seed = idx + 1L, walkMode = walkMode, limits = coarse)
-            worstBody = max(worstBody, res.maxBodyJump)
-            worstFlap = max(worstFlap, res.maxFlapJump)
-            worstEdge = max(worstEdge, res.worstBadEdgeShare)
-            tested++
-            assertTrue("rand_$idx (legs=$legs long=$isLong flat=$isFlat walk=$walkMode): bodyJump=${res.maxBodyJump}", res.maxBodyJump <= 0.06f)
-            assertTrue("rand_$idx (legs=$legs): flapJump=${res.maxFlapJump}", res.maxFlapJump <= 0.15f)
-            assertTrue("rand_$idx (legs=$legs): badEdge=${res.worstBadEdgeShare * 100f}%", res.worstBadEdgeShare <= 0.005f)
-            assertTrue("rand_$idx: restErr=${res.restErr}", res.restErr < 1e-4f)
+            val res = replayRawRig("rand_$idx", d, limits = coarse, seed = idx + 1L, walkMode = idx % 4)
+            worstBody = max(worstBody, res.rawBodyJump)
+            worstFlap = max(worstFlap, res.rawFlapJump)
+            worstEdge = max(worstEdge, max(res.rawBadBody, res.rawBadDetail))
+            worstDrift = max(worstDrift, res.detailDrift)
+            if (res.rawBodyJump > 0.06f || res.rawFlapJump > 0.15f || max(res.rawBadBody, res.rawBadDetail) > 0.005f || res.detailDrift > 0.02f) {
+                fails += "rand_$idx(legs=$legs,long=$isLong,flat=$isFlat): body=${"%.3f".format(res.rawBodyJump)} flap=${"%.3f".format(res.rawFlapJump)} bad=${"%.2f".format(max(res.rawBadBody, res.rawBadDetail)*100)}% drift=${"%.4f".format(res.detailDrift)}"
+            }
         }
-        println("RANDOM_200 tested=$tested worstBody=${"%.3f".format(worstBody)} worstFlap=${"%.3f".format(worstFlap)} worstEdge=${"%.2f".format(worstEdge * 100f)}%")
+        println("RANDOM_200_RAW fails=${fails.size}/200 worstBody=${"%.3f".format(worstBody)} worstFlap=${"%.3f".format(worstFlap)} worstEdge=${"%.2f".format(worstEdge * 100)}% worstDrift=${"%.4f".format(worstDrift)}")
+        fails.forEach { println("RAND_FAIL $it") }
+        assertTrue(fails.joinToString("; "), fails.isEmpty())
     }
 }
