@@ -810,7 +810,7 @@ class Walker(val spec: BodySpec) {
         fun turnedFor(high: Float) = if (py >= high) 0f else
             (atan2(qy, py).let { if (it < 0f) it + TURN else it } - acos((high / slant).coerceIn(-1f, 1f))) * smooth(slant / UPRIGHT)
         // It begins to turn before it touches the ground, so that it does not flip.
-        val a = max(turnedFor(need), f.knee.to(turnedFor(need + 0.2f * slant), 8f * quick, dt))
+        val a = max(turnedFor(need), f.knee.to(turnedFor(need + 0.35f * slant), 8f * quick, dt))
         val kx = hip[0] + ux * along + (px * cos(a) + qx * sin(a)) * out
         val ky = hip[1] + uy * along + (py * cos(a) + qy * sin(a)) * out
         val kz = hip[2] + uz * along + (pz * cos(a) + qz * sin(a)) * out
