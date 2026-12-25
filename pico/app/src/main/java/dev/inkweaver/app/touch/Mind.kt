@@ -5,7 +5,7 @@ import kotlin.math.exp
 import kotlin.random.Random
 
 /** The general things a living body may want to do, whatever was drawn. */
-enum class Want { WATCH, COME, FOLLOW, KEEP_AWAY, FLEE, THREATEN, HIDE, PLAY, TRICK }
+enum class Want { WATCH, COME, FOLLOW, KEEP_AWAY, FLEE, THREATEN, HIDE, PLAY, TRICK, SOAR }
 
 /**
  * The inner side of one living thing: what the person does feeds four values that rise and fade over seconds, and the
@@ -60,7 +60,7 @@ class Mind(private val temper: LifeTemper, private val seed: Long) {
     fun interrupt() { holdSec = 0f }
 
     /** Keeps the present want until its time is over, then takes another, never the same one twice running. */
-    fun choose(distance: Float, leaving: Boolean, canHide: Boolean, hasTrick: Boolean): Boolean {
+    fun choose(distance: Float, leaving: Boolean, canHide: Boolean, hasTrick: Boolean, soar: Float = 0f): Boolean {
         if (age < holdSec) return false
         var best = Want.WATCH
         var top = -1f
@@ -75,7 +75,8 @@ class Mind(private val temper: LifeTemper, private val seed: Long) {
                 Want.THREATEN -> if (distance < 6.5f) anger * 1.1f else 0f
                 Want.HIDE -> if (canHide) fear * 0.7f else 0f
                 Want.PLAY -> play
-                Want.TRICK -> if (hasTrick) 0.2f + play * 0.3f else 0f
+                Want.TRICK -> if (hasTrick) 0.3f + play * 0.4f else 0f
+                Want.SOAR -> if (distance < 6.5f) soar * (0.2f + play + curiosity * 0.5f) else 0f
             } * (0.6f + rng.nextFloat() * 0.8f)
             if (score > top) { top = score; best = w }
         }

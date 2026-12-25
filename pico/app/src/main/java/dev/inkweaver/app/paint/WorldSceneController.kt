@@ -12,6 +12,8 @@ import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.touch.LifeWorldFx
+import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.touch.TouchEvent
@@ -79,6 +81,8 @@ class WorldSceneController {
     fun triggerLifeFx(actionName: String, timeSec: Float): Boolean {
         if (!worldStands()) return false
         val action = LifeAction.entries.firstOrNull { it.name.equals(actionName, ignoreCase = true) } ?: return false
+        // A word of the body (rear, coil, fly...) is danced by the subject itself (IW-50).
+        if (LifeWorldFx.durationOf(action) == null) return standing?.playStep(LifeStep(action, secs = 4f)) == true
         return standing?.triggerLifeFx(action, timeSec) == true
     }
 

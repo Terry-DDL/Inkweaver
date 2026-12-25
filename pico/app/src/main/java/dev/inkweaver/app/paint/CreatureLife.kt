@@ -4,12 +4,16 @@ import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Gait
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.LifeCan
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.LifeVoice
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
+import dev.inkweaver.app.form.Limb
+import dev.inkweaver.app.form.PartMove
+import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
@@ -41,6 +45,7 @@ internal class CreatureLife(
     legCount: Int = 0,
     /** Whether it may move and turn of itself; a house does not. */
     val alive: Boolean = true,
+    can: LifeCan? = null,
 ) {
     constructor(
         design: FormDesign,
@@ -61,10 +66,16 @@ internal class CreatureLife(
         setting = design.world.setting,
         legCount = legCount,
         alive = isAlive(design),
+        can = design.effectiveLife().can ?: LifeCan.derive(
+            design.effectiveLife().effectiveMotion(design),
+            wings = design.parts.any { it is Limb && it.move == PartMove.FLAP } ||
+                design.details.any { it is dev.inkweaver.app.form.Fan && it.move == PartMove.FLAP },
+            legs = legCount > 0,
+        ),
     )
 
     private val frontAngle = atan2(0f, if (frontX >= 0f) 1f else -1f)
-    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed)
+    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can)
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadX = FAR
@@ -98,6 +109,9 @@ internal class CreatureLife(
     val effTempo: Float get() = player.effTempo
     val duty: Float get() = player.duty
     val effStride: Float get() = player.effStride
+    val posture: Posture get() = player.posture
+    val postureAmount: Float get() = player.postureAmount
+    val altitude: Float get() = player.altitude
     val keepsAliveAtRest: Boolean get() = motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f
     val isAirborne: Boolean get() = player.isAirborne
     /** Gain multiplier for the call returned by [advance] (`1.0` touch, `0.62` near, `0.50` idle). */

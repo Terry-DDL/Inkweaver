@@ -31,8 +31,8 @@ import kotlin.math.hypot
 
 class PartRigTest {
 
-    private fun design(parts: List<Limb>, details: List<Fan> = emptyList(), gait: Gait = Gait.WALK): FormDesign = FormDesign(
-        name = "Test", story = "", kind = DesignKind.CREATURE, viewDistance = null,
+    private fun design(parts: List<Limb>, details: List<Fan> = emptyList(), gait: Gait = Gait.WALK, kind: DesignKind = DesignKind.CREATURE): FormDesign = FormDesign(
+        name = "Test", story = "", kind = kind, viewDistance = null,
         skin = Skin(SkinPattern.NONE, 0x2f7f73, 0xd4552c, 0f),
         parts = parts, details = details,
         world = WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.PEAKS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
@@ -57,7 +57,9 @@ class PartRigTest {
     @Test
     fun supportsZeroTwoFourSixAndFortyLegsAndNonLegPartMoves() {
         val noMove = PartRig.create(design(listOf(bodyLimb()), gait = Gait.NONE), groundY = 0f)
-        assertNull("Still body with no movable parts or wave should yield null rig", noMove)
+        assertNotNull("A still creature can still take other forms", noMove?.form)
+        val house = design(listOf(bodyLimb()), gait = Gait.NONE, kind = DesignKind.OBJECT)
+        assertNull("A thing with no movable parts should yield null rig", PartRig.create(house, groundY = 0f))
 
         val biped = PartRig.create(design(listOf(bodyLimb(), legLimb(0f, PartMove.STEP, mirror = true))), groundY = 0f)!!
         assertEquals(2, biped.legCount)

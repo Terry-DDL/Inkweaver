@@ -46,7 +46,22 @@ object LifeParser {
                 num(it["anger"], 0f, 1f, 0.2f), num(it["play"], 0f, 1f, 0.3f),
             )
         }
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null) {
+        val can = (o["can"] as? Map<*, *>)?.let {
+            val base = LifeCan.derive(
+                parsedMotion ?: MotionParams.deriveFromShape(parts, setting, nature.gait),
+                parts.any { p -> p is Limb && p.move == PartMove.FLAP },
+                parts.any { p -> p is Limb && (p.move == PartMove.STEP || (p.move == null && LegGuard.isLeg(p))) },
+            )
+            LifeCan(
+                num(it["fly"], 0f, 1f, base.fly), num(it["dive"], 0f, 1f, base.dive),
+                num(it["gallop"], 0f, 1f, base.gallop), num(it["creep"], 0f, 1f, base.creep),
+                num(it["leap"], 0f, 1f, base.leap), num(it["rear"], 0f, 1f, base.rear),
+                num(it["coil"], 0f, 1f, base.coil), num(it["flat"], 0f, 1f, base.flat),
+                num(it["spread"], 0f, 1f, base.spread),
+            )
+        }
+        val trick = parseSteps(o["trick"], canMove)
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty()) {
             return LifeDefaults.forKind(kind, nature)
         }
         return LifePlan(
@@ -60,6 +75,8 @@ object LifeParser {
             material = material,
             rules = rules,
             temper = temper,
+            can = can,
+            trick = trick,
         )
     }
 
