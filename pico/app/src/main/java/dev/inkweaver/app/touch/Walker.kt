@@ -298,7 +298,7 @@ class Walker(val spec: BodySpec) {
         if (abs(err) > 2.8f && err * turn < 0f) err += if (turn > 0f) TURN else -TURN
         val cruise = cruise(d, leg, urgent)
         // The farthest foot walks the turn no faster than it walks a way.
-        val mostTurn = min(0.6f * cruise(0f, leg, urgent) / (round * size + 0.2f * leg), 2.6f)
+        val mostTurn = min(0.5f * cruise(0f, leg, urgent) / (round * size + 0.2f * leg), 2.6f)
         val quick = natural / leg
         val wantTurn = (err * 0.5f * quick).coerceIn(-mostTurn, mostTurn) * if (abs(err) < 0.02f && !going) 0f else 1f
         turn += ((wantTurn - turn) * quick * 1.5f).coerceIn(-0.8f * quick * mostTurn, 0.8f * quick * mostTurn) * dt
@@ -379,7 +379,7 @@ class Walker(val spec: BodySpec) {
         for ((i, f) in feet.withIndex()) {
             val w = Gait.frac(phase - gait.offset(i, pace))
             if (!f.swinging) {
-                val far = off(f, x, z, heading) > 0.9f * f.free
+                val far = off(f, x, z, heading) > 0.8f * f.free
                 val wants = astray(f) > SETTLED * spec.legLength || v > 0.05f * natural
                 f.stood += rate * dt
                 if (rate > 0f && wants && f.stood > 0.5f * duty && (w < 0.7f * swing || far) && mayLift(i)) {
@@ -416,15 +416,32 @@ class Walker(val spec: BodySpec) {
         f.s = min(1f, f.s + first)
         // It comes down ahead of its hip, so that the body passes over it half way through its stand (Raibert);
         // before a goal no farther than the body will still go.
-        val remain = (1f - f.s) * lasts + 0.5f * duty / beat
-        val ahead = if (speed > 1e-4f) min(remain, toGo / max(speed, hypot(aimX.at, aimZ.at))) else 0f
-        val atH = heading + (aimTurn.at * remain).coerceIn(-toTurn, toTurn)
-        var tx = worldX(f.homeX, f.homeZ, x + aimX.at * ahead, atH)
-        var tz = worldZ(f.homeX, f.homeZ, z + aimZ.at * ahead, atH)
+        val until = (1f - f.s) * lasts
+        val half = 0.5f * duty / beat
+        val v = max(speed, hypot(aimX.at, aimZ.at)).coerceAtLeast(1e-4f)
+        fun turned(t: Float) = heading + (aimTurn.at * t).coerceIn(-toTurn, toTurn)
+        fun homeX(t: Float) = worldX(f.homeX, f.homeZ, x + aimX.at * min(t, toGo / v), turned(t))
+        fun homeZ(t: Float) = worldZ(f.homeX, f.homeZ, z + aimZ.at * min(t, toGo / v), turned(t))
+        val atH = turned(until + half)
+        val landX = homeX(until)
+        val landZ = homeZ(until)
+        // Never farther ahead than the leg reaches when it lands.
+        val aheadX = homeX(until + half) - landX
+        val aheadZ = homeZ(until + half) - landZ
+        val most = min(1f, 0.9f * f.stroke * size / hypot(aheadX, aheadZ).coerceAtLeast(1e-5f))
+        var tx = landX + aheadX * most
+        var tz = landZ + aheadZ * most
         for (o in stones) {
             val r = o.radius + 0.05f * leg
             val d = hypot(tx - o.x, tz - o.z)
             if (d < r && r < 2f * leg) { val out = r / d.coerceAtLeast(1e-3f); tx = o.x + (tx - o.x) * out; tz = o.z + (tz - o.z) * out }
+        }
+        // Nor in a slow walk on the foot across from it: half as near as they stand at rest is near enough.
+        val o = gait.partner[feet.indexOf(f)].let { if (it >= 0 && pace < 0.5f) feet[it] else null }
+        if (o != null) {
+            val r = min(0.5f * hypot(o.homeX - f.homeX, o.homeZ - f.homeZ), 0.25f * spec.legLength) * size
+            val d = hypot(tx - o.x, tz - o.z)
+            if (d < r) { val out = r / d.coerceAtLeast(0.1f * r); tx = o.x + (tx - o.x) * out; tz = o.z + (tz - o.z) * out }
         }
         // A new goal turns a swinging foot aside; it does not throw it.
         val follow = if (f.s <= first) 1f else min(1f, 6f * sqrt(G / leg) * dt)
