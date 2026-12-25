@@ -264,6 +264,7 @@ internal class CreatureLife(
             obstacles.clear()
             for (o in world) obstacles.add(o.from(homeX, homeZ))
         }
+        player.own?.worldSec = timeSec
         player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow

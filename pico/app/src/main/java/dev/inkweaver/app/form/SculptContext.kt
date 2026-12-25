@@ -25,7 +25,7 @@ internal class OrganicContext(
     val frontX: Float, val frontZ: Float,
     val bodyFwdX: Float, val bodyFwdZ: Float,
     val coreX: Float, val coreY: Float, val coreZ: Float,
-    val bodyMinY: Float, val bodyMaxY: Float, val bodyHeight: Float,
+    val bodyMaxY: Float, val bodyHeight: Float,
     val isUpright: Boolean,
     val parts: List<Part>,
     val faceTarget: Ball?,
@@ -300,7 +300,7 @@ internal class OrganicContext(
                     if (match != null) { mouthCurveCut = p to match; break }
                 }
             }
-            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, minY, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut)
+            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut)
         }
     }
 }

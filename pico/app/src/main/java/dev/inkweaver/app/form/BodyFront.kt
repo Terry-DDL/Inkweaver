@@ -70,13 +70,7 @@ object BodyFront {
         val eyes = design.details.filterIsInstance<Eye>()
         if (aspect >= 1.25f && halfLong > 0.15f) {
             if (eyes.isNotEmpty()) {
-                var ex = 0f; var ez = 0f; var n = 0
-                for (e in eyes) {
-                    ex += e.center.x - cx
-                    ez += if (e.mirror) 0f else (e.center.z - cz)
-                    n++
-                }
-                ex /= n; ez /= n
+                val (ex, ez) = eyeCentre(eyes, cx, cz)
                 val along = ex * axX + ez * axZ
                 // Eyes clearly toward one end of the long axis -> long axis wins over resting face turn.
                 if (kotlin.math.abs(along) > halfLong * 0.28f) {
@@ -132,6 +126,16 @@ object BodyFront {
     private const val LONG_ASPECT = 1.4f
 
     /** Returns where the face/eyes point horizontally (`atan2(z, x)`), or null when the design has no eyes. */
+    /** Where the eyes are on the ground plan, as seen from [cx], [cz]. A mirrored pair lies on the midline. */
+    private fun eyeCentre(eyes: List<Eye>, cx: Float, cz: Float): Pair<Float, Float> {
+        var x = 0f; var z = 0f
+        for (e in eyes) {
+            x += e.center.x - cx
+            z += if (e.mirror) 0f else (e.center.z - cz)
+        }
+        return x / eyes.size to z / eyes.size
+    }
+
     fun faceAngle(design: FormDesign): Float? {
         val (cx, cz) = bodyAxis(design)
         return faceAngle(design, cx, cz)
@@ -140,17 +144,14 @@ object BodyFront {
     private fun faceAngle(design: FormDesign, cx: Float, cz: Float): Float? {
         val eyes = design.details.filterIsInstance<Eye>()
         if (eyes.isEmpty()) return null
-        var posX = 0f; var posZ = 0f
+        val (posX, posZ) = eyeCentre(eyes, cx, cz)
         var dirX = 0f; var dirZ = 0f
         var n = 0
         for (e in eyes) {
-            posX += e.center.x - cx
-            posZ += if (e.mirror) 0f else (e.center.z - cz)
             dirX += e.look.x
             dirZ += if (e.mirror) 0f else e.look.z
             n++
         }
-        posX /= n; posZ /= n
         dirX /= n; dirZ /= n
         val posLen = hypot(posX, posZ)
         val dirLen = hypot(dirX, dirZ)

@@ -123,7 +123,5 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         const val ANKLE = 0.12f
         /** Height allowed per metre of distance from the feet. Eyes at 1.6 m see over it from anywhere on the ring. */
         const val SIGHT = 0.25f
-        /** Daisy, star and cup in the list of flowers. */
-        private val LOW = intArrayOf(0, 3, 2)
     }
 }

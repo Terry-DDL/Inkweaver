@@ -106,9 +106,8 @@ internal class MountedWorld(
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
     private val touchTargets: List<TouchTarget> = prepared.touchTargets
     private var touchColliders: TouchColliders? = null
-    private val debugScenery: List<Pair<String, FloatArray>> =
-        prepared.acts.items.map { it.item.kind.name to floatArrayOf(it.item.x, it.item.z) } +
-            prepared.fields.flatMap { f -> f.poses.map { f.name to floatArrayOf(it.x, it.z) } }
+    /** Empty in a release build. */
+    private val debugScenery: List<Pair<String, FloatArray>> = debugSceneryOf(prepared)
     /** Bubbles that rise where the seabed is touched, reusing the pearl mesh. Null on land. */
     private var touchBubbles: TouchBubbles? = null
     private var lastSeabedTouch: TouchEvent? = null
@@ -141,7 +140,6 @@ internal class MountedWorld(
     private val subjectRadius = prepared.subjectRadius
     /** The design's own steps answer a touch on the whole subject. */
     private val stepsAnswer = prepared.design?.life?.touch.isNullOrEmpty().not()
-    private var wasNear = false
     /** The batches of further subjects that hang from a root of their own. */
     private val ownRoots = HashMap<String, Entity>()
     /** Rules run only while the world stands. */
@@ -1070,9 +1068,6 @@ internal class MountedWorld(
     }
 
     companion object {
-        /** Metres within which the person counts as near. */
-        private const val NEAR_EDGE = 3.2f
-
         /** The step over which the speed along a path is measured. */
         private const val PATH_DT = 0.05f
 

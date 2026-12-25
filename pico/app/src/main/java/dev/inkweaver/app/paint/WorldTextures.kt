@@ -813,11 +813,6 @@ object WorldTextures {
         return (ai shl 24) or (ri shl 16) or (gi shl 8) or bi
     }
 
-    private fun normalize(v: FloatArray): FloatArray {
-        val l = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).coerceAtLeast(1e-6f)
-        return floatArrayOf(v[0] / l, v[1] / l, v[2] / l)
-    }
-
     private fun hash2(ix: Int, iy: Int, seed: Int): Float {
         var h = ix * 374761393 + iy * 668265263 + seed * 2147483647
         h = (h xor (h shr 13)) * 1274126177

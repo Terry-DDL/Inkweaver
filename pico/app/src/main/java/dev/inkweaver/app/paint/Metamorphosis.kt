@@ -2,7 +2,6 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.content.smoothstep
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -24,8 +23,6 @@ internal object Metamorphosis {
     const val WORLD_MAX_R = 120f
     const val WET_BAND_M = 7.5f
 
-    /** Quiet held breath after swell before the first pigment sparks in the eye/heart. */
-    const val HELD_BREATH_SECONDS = 0.55f
     /** Total ink-hold window = swell (0.55 s) + held breath (0.55 s). */
     const val INK_HOLD_SECONDS = 1.10f
     /** 6 to 8 s outward pigment wave to the horizon. */
@@ -209,9 +206,6 @@ internal object Metamorphosis {
         PaintLayer.RIDGES -> smoothstep(0.48f, 1.00f, k.coerceIn(0f, 1f))
     }
 
-    fun oldInkOpacity(k: Float): Float = 1f - smoothstep(0.16f, 0.72f, k.coerceIn(0f, 1f))
-    fun newInkOpacity(k: Float): Float = smoothstep(0.24f, 0.82f, k.coerceIn(0f, 1f))
-
     /** Overlapping body crossfade keeps max(old, new) >= 0.72 so the subject never disappears. */
     fun oldBodyOpacity(k: Float): Float = 1f - smoothstep(0.30f, 0.80f, k.coerceIn(0f, 1f))
     fun newBodyOpacity(k: Float): Float = smoothstep(0.18f, 0.70f, k.coerceIn(0f, 1f))
@@ -237,7 +231,4 @@ internal object Metamorphosis {
         val fadeOut = 1f - smoothstep(holdEnd, RETURN_SECONDS, t)
         return (fadeIn * fadeOut).coerceIn(0f, 1f)
     }
-
-    /** True if a batch is nearly unchanged and can skip redundant GPU transform updates. */
-    fun nearlyOne(v: Float): Boolean = abs(v - 1f) < 1e-3f
 }

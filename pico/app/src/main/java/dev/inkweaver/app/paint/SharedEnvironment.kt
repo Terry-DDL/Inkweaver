@@ -338,7 +338,7 @@ internal class SharedEnvironment(
         celestInkMat?.close(); celestInkMat = null
         celestColorMat?.close(); celestColorMat = null
         celestTris = 0
-        val mood = Mood.entries[palette.ordinal % Mood.entries.size]
+        val mood = palette.mood
         val inkData = SkyCelestial.buildDisc(mood, light, palette, inkOnly = true) ?: return
         val colData = SkyCelestial.buildDisc(mood, light, palette, inkOnly = false) ?: return
         celestTris = colData.model.triangleIndices.size / 3
