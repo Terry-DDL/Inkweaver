@@ -107,6 +107,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
     fun updateContourDistance(distMeters: Float, batches: List<PreparedBatchModels>): Boolean {
         val pr = prepared ?: return false
         var changed = false
+        var applied = lastContourScale
         for ((idx, bind) in pr.bindingsByBatchIndex) {
             val b = batches.getOrNull(idx)?.batch ?: continue
             val base = b.contourBase ?: continue
@@ -114,7 +115,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             if (b.contourRefDist <= 0.05f || base.size != bind.basePos.size) continue
             val s = Contours.distanceScale(distMeters, b.contourRefDist, b.contourTrueSize)
             if (kotlin.math.abs(s - lastContourScale) < 0.04f) continue
-            lastContourScale = s
+            applied = s
             val dst = bind.basePos
             val frame = pr.rig.frame
             for (i in base.indices step 3) {
@@ -127,6 +128,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             }
             changed = true
         }
+        // Only now: every line batch of the subject is compared with the same last size.
+        lastContourScale = applied
         return changed
     }
 
