@@ -3,7 +3,7 @@
 An AI reply describes one sculpture and its world as a single JSON object. `DesignParser` reads it and
 `FormEngine` builds it. Text around the object is ignored. The reply is untrusted: numbers are clamped, lists
 are capped, and unknown kinds and bad entries are skipped. A reply that cannot be used returns a `Reason`,
-and the inflated drawing stays on screen.
+and the app makes a being from the strokes instead (`LocalDesign`). A reply that was cut off keeps every whole entry before the cut.
 
 Units are metres: x right, y up from the ground, z toward the viewer. The drawing lies in the plane z = 0.
 Points are clamped to 14 m from the centre, and y to -0.3 to 14. A point with a missing or non-numeric value
@@ -19,7 +19,7 @@ is skipped.
 | `parts` | Up to 90 solid parts, fused smoothly |
 | `details` | Up to 170 crisp separate pieces |
 | `nature` | Optional. How a living thing moves and answers a touch. See below. |
-| `world` | `setting`, `mood`, `ground`, `ridge`, `light`, `scatter`, `place` |
+| `world` | `setting`, `mood`, `ground`, `ridge`, `light`, `scatter`, `place`, `space`, `landmark` |
 
 Colours are `#rrggbb` or `ink`, `ivory`, `gold`, `red`, `blue`, `green`, `white`. Setting `"m": 1` on any part
 or detail adds a copy mirrored to -z. Angles are in degrees.
@@ -63,6 +63,8 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
   and for the desert `poplar`, `tamarisk`, `camel`, `beacon`, `cart`, `banner`
 - Kinds that need a setting: `kelp`, `sea_grass`, `coral`, `sea_fan`, `plate_coral`, `starfish`, `small_fish`,
   `striped_fish`, `koi`, `reef_arch`, `giant_clam`, `tube_sponge`, `seaweed`, `jellyfish`, `bubbles`. Without one they are unknown words and are skipped.
+
+**Composed places.** `space` is `peak`, `valley` or `open`, and `landmark` a kind from the list above. Every design that is not a `landscape` is composed: one of the three ways (from the seed when `space` is missing) puts the landmark far off, the ground rises and falls beyond a level middle (`Land`), and the layout adds no `OLD_TREE`. The ring below describes the direct layout, used for a landscape without `space` and for the world around a plain drawing.
 
 The viewer walks between 5.5 and 8.5 m from the centre. The layout moves placed items as little as needed to
 clear that ring, the sculpture and each other, and drops an item when no place is free. World meshes must
@@ -148,6 +150,10 @@ A standing item moves by rewriting its own vertex range inside the merged batch:
 ## A living body (IW-45)
 
 One body with inertia travels where its nose points (plus `motion.heading`), so it turns in curves. Eyes and head turn first; the body follows only past a wide angle. `life.temper` (`fear`, `curiosity`, `anger`, `play`, 0 to 1; derived from `mood`, `size`, `near` and `touch` when absent) says how strongly what the person does raises those values, and they choose between watching, coming, following, keeping away, fleeing, threatening, hiding, playing and a signature move. `life.bond` (IW-63) is the relationship the AI writes for one drawing: `space` (`keep`, `give`, `follow`, `side`, `dare`), a law of distance that always runs, and `when` (up to 8 entries of a situation and up to 4 words with `strength` and `secs`). Without it one is derived from `temper` and `size`. Trust grows with gentle nearness and falls with rushing; close contact (`nuzzle`, `rub`, `lean`) is only for someone trusted who holds still, comes nearer than 1.5 m beside them and low, and never into the lens. A long chain of joined limbs follows its own head; fish, birds and butterflies flee and burst as a group. What is not alive never turns as a whole. A body with legs stands on the ground under water and in the air too.
+
+## A life of its own (IW-73)
+
+`life.own` is up to 6 entries `{"at": place, "do": [word, ..]}` with one to three words. Places are `water`, `tree`, `flower`, `rock`, `shade`, `light`, `open`, `high`, `flyer`, `person` and `home`; the words are those of `OwnWord`. Without it the entries come from `temper`. `life.motion.pulse` (0 to 1) makes a hanging body beat, and `life.front` says the drawing was made from the front.
 
 ## Several subjects (IW-43)
 

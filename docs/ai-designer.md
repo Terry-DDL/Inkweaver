@@ -8,13 +8,13 @@ During development the service is `tools/ai-bridge`, which runs on your own comp
 
 ## On the stage
 
-Enter shows the person's own drawing at once and asks at the same moment. When the answer is there, its world is built and uploaded out of view, and takes the place of the first one once that stands in all its colours.
+Enter shows the person's own drawing at once and asks at the same moment. When the answer is there, its world is built and uploaded out of view. While the first world is still in ink it changes there; once that stands in all its colours, it changes in colour.
 
 | Part | Job |
 |---|---|
 | `EntryScenes` | Keeps the one `AiDesigner` and builds both worlds from the seed of the drawing. A known answer is built directly, without the first world. |
-| `AiCompletion` | One answer on its way: asking, preparing, waiting, uploading, changing. Every fault ends there with one log line, and the person's own world stays. |
-| `EnterWorldTimeline` | The change: From ink, 1.6 s of handover and 3 s of bloom. A world in colour changes into another in 3 s and keeps its colours. |
+| `AiCompletion` | One answer on its way: asking, preparing, waiting, uploading, changing. It also brings the stand-in of `LocalDesign`. A fault is logged once; if nothing can be built, the person's own world stays. |
+| `EnterWorldTimeline` | The change: from ink, 1.6 s of handover and 3 s of bloom. A world in colour changes into another in 3 s and keeps its colours. |
 | `WorldSceneController` | Holds the standing `MountedWorld` and for a short time the next one. |
 | `InkHandover`, `SurfacePictures` | What each layer, the sky and the ground do during the handover. |
 | `InkDrops`, `Inscription` | The quiet sign while the AI works, and the name when the new world stands. |
