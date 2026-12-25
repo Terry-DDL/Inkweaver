@@ -26,6 +26,7 @@ import kotlin.math.sqrt
 class PreparedPartRig internal constructor(
     internal val rig: PartRig,
     internal val bindingsByBatchIndex: Map<Int, PartRig.SkinBinding>,
+    internal val eyeRig: EyeRig? = null,
 )
 
 /**
@@ -88,6 +89,9 @@ internal class PartRig private constructor(
         var bend: BodyBend.Binding? = null
         var form: BodyForm.Binding? = null
         var detailAnchors: List<DetailAnchor> = emptyList()
+        /** For details: the skin they sit on, and which of [detailAnchors] each vertex belongs to. */
+        var skin: SkinBinding? = null
+        var pieceOf: IntArray? = null
         private val edgeA: IntArray
         private val edgeB: IntArray
         private val edgeRest: FloatArray
@@ -348,7 +352,8 @@ internal class PartRig private constructor(
         val anchors = ArrayList<DetailAnchor>(members.size)
 
         val hasSkin = skinBind != null && skinBind.vertexCount > 0
-        val skinStride = if (hasSkin) maxOf(1, skinBind!!.vertexCount / 1800) else 1
+        val skinStride = if (hasSkin) maxOf(1, skinBind!!.vertexCount / 4000) else 1
+        val pieceOf = IntArray(vc)
         for (verts in members.values) {
             if (hasSkin) {
                 val sb = skinBind!!
@@ -393,6 +398,7 @@ internal class PartRig private constructor(
                         ownForm.along[dv] = sForm.along[bestSv]
                     }
                 }
+                for (dv in verts) pieceOf[dv] = anchors.size
                 anchors += DetailAnchor(bestDv, bestSv, sqrt(bestD2))
             } else {
                 var sx = 0f; var sy = 0f; var sz = 0f
@@ -408,6 +414,7 @@ internal class PartRig private constructor(
         binding.bend = ownBend
         binding.form = ownForm
         binding.detailAnchors = anchors
+        if (hasSkin) { binding.skin = skinBind; binding.pieceOf = pieceOf }
         return binding
     }
 

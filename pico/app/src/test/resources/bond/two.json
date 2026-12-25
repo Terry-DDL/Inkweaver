@@ -1,0 +1,5 @@
+{"space":{"keep":4.2,"give":1.0,"follow":0.1,"side":0.0,"dare":2.6},"when":[
+{"on":"comes","do":[{"do":"stalk","secs":1.2},{"do":"roar","secs":2.5,"strength":1}]},
+{"on":"rushes","do":[{"do":"roar","secs":2.5,"strength":1}]},
+{"on":"reach","do":[{"do":"roar","secs":2.5,"strength":1},{"do":"lunge","secs":1.5}]},
+{"on":"stays","do":[{"do":"pace","secs":6}]}]}

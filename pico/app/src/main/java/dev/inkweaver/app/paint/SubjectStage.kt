@@ -36,7 +36,7 @@ class PreparedSubject(
 }
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
-internal class RigDrive(private val prepared: PreparedPartRig?) {
+internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 0f, pivotZ: Float = 0f) {
     /** The posed places of each skinned batch. */
     val pose: Map<Int, FloatArray> =
         prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
@@ -47,7 +47,30 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
     private var rigPhase = 0f
     private var hasRigPhase = false
     private var posed = false
+    private val localHeadCanon = FloatArray(3)
     private val stance = prepared?.let { Stance.of(it.bindingsByBatchIndex.values.map { b -> b.basePos }, it.rig.groundY) }
+
+    /** The farthest point of the skin and its details from the middle it turns about, seen from above. */
+    private val span = prepared?.let { pr ->
+        val cx = pr.rig.frame.toCanonX(pivotX, pivotZ); val cz = pr.rig.frame.toCanonZ(pivotX, pivotZ)
+        var most = 0f
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices step 3) {
+            most = maxOf(most, kotlin.math.hypot(b.basePos[i] - cx, b.basePos[i + 2] - cz))
+        }
+        most
+    } ?: 0f
+
+    /** The farthest forward, to either side and up, for acting close to the person (IW-63). */
+    private val extent = prepared?.let { pr ->
+        val cx = pr.rig.frame.toCanonX(pivotX, pivotZ); val cz = pr.rig.frame.toCanonZ(pivotX, pivotZ)
+        val most = floatArrayOf(0f, 0f, 0f)
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices step 3) {
+            most[0] = maxOf(most[0], kotlin.math.abs(b.basePos[i] - cx))
+            most[1] = maxOf(most[1], kotlin.math.abs(b.basePos[i + 2] - cz))
+            most[2] = maxOf(most[2], b.basePos[i + 1])
+        }
+        most
+    } ?: FloatArray(3)
 
     /** How far the front of a long body is turned by now, in radians of `atan2(z, x)`. */
     val stanceTurn: Float get() = stance?.turn ?: 0f
@@ -59,9 +82,17 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
     var minBrakeScale = 1f; private set
 
     /** True when [pose] was rewritten in this call. */
-    fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null): Boolean {
+    fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null, localHead: FloatArray? = null): Boolean {
         val pr = prepared ?: return false
         if (pose.isEmpty()) return false
+        life?.span = span
+        life?.measured(extent[0], extent[1], extent[2])
+        val headCanon = if (localHead != null && localHead.size >= 3) {
+            localHeadCanon[0] = localHead[0]; localHeadCanon[1] = localHead[1]; localHeadCanon[2] = localHead[2]
+            pr.rig.frame.toCanonInPlace(localHeadCanon)
+            localHeadCanon
+        } else null
+        val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
         val target = when {
             phaseOverride != null -> 1f
             life != null && life.isActive -> 1f
@@ -81,10 +112,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         bend?.update(dt, life!!.offsetX, life.offsetZ, life.yaw, life.speedNow, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
-        if (life != null) stance?.update(dt, life.tip, life.lean, life.spread, if (life.long) -life.headYaw * uncurled else 0f)
+        if (life != null) {
+            val turn = if (life.long) -life.headYaw * uncurled else 0f
+            stance?.update(dt, life.tip, life.lean, life.spread, turn, life.rise * uncurled, life.curl * uncurled)
+        }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
+        if (!eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
         val rawPhase = phaseOverride ?: life?.cyclePhase ?: 0f
         val phase = if (phaseOverride != null || !hasRigPhase) {
             rigPhase = rawPhase
@@ -102,7 +136,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
         } else if (life != null) {
-            val wantLift = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) life.offsetY else 0f
+            val wantLift = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) life.offsetY - life.hop else 0f
             val liftStep = 1.2f * dt.coerceIn(0f, 0.05f)
             smoothBodyLiftY += (wantLift - smoothBodyLiftY).coerceIn(-liftStep, liftStep)
             pr.rig.poseAt(
@@ -139,11 +173,15 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
             for (bind in pr.bindingsByBatchIndex.values) bind.applyEmergencyScale(subjectScale)
         }
         if (life != null && stance?.active == true) {
-            for (bind in pr.bindingsByBatchIndex.values) {
-                pr.rig.frame.toCanonInPlace(bind.outPos)
-                stance.apply(bind.outPos)
-                pr.rig.frame.toDesignInPlace(bind.outPos)
+            val all = pr.bindingsByBatchIndex.values
+            for (bind in all) pr.rig.frame.toCanonInPlace(bind.outPos)
+            // A long body bends far: each detail rides on its patch of skin in one piece. Details first, while the skin is unbent.
+            for (bind in all) {
+                val skin = bind.skin
+                if (life.long && skin != null) stance.carry(bind.outPos, skin.outPos, bind.pieceOf!!, bind.detailAnchors)
             }
+            for (bind in all) if (!life.long || bind.skin == null) stance.apply(bind.outPos)
+            for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
         }
         posed = true
         return true
@@ -159,6 +197,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         prepared?.rig?.bend?.reset()
         prepared?.rig?.form?.reset()
         stance?.reset()
+        prepared?.let { it.eyeRig?.reset(it.bindingsByBatchIndex) }
         prepared?.rig?.resetPose()
         return still()
     }
@@ -206,7 +245,7 @@ internal class SubjectStage(
         for (o in worldObstacles) add(Obstacle(o.x - prepared.homeX, o.z - prepared.homeZ, o.radius))
     }
     private val fixed = obstacles.size
-    private val rig = RigDrive(prepared.partRig)
+    private val rig = RigDrive(prepared.partRig, prepared.midX, prepared.midZ)
     private val life = CreatureLife(
         prepared.design, prepared.reach, obstacles, seed,
         frontX = prepared.target.frontX.takeIf { it != 0f } ?: 1f, legCount = prepared.partRig?.rig?.legCount ?: 0,

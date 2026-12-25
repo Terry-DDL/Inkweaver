@@ -258,6 +258,10 @@ object WorldTextures {
         }
     }
 
+    /** Wraps a baked [SkinPicture] atlas into an Android [Bitmap] for GPU upload (IW-65). */
+    fun bitmapFromPicture(pic: SkinPicture): Bitmap =
+        Bitmap.createBitmap(pic.pixels, pic.width, pic.height, Bitmap.Config.ARGB_8888)
+
     /**
      * White with the alpha of [wisp] in straight alpha. A bitmap made from colours holds them premultiplied, and
      * calling it straight afterwards turns its thin edges grey: once the dark smudges on the horizon (IW-53).

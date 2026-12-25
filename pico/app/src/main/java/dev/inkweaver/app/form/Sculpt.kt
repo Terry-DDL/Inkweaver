@@ -44,31 +44,40 @@ class Sculpture(val mesh: FormMesh, val field: SculptField)
 
 /** Fuses parts with a smooth-union distance field and extracts the surface with surface nets. */
 object Sculptor {
-    /** @return null when there is no solid part, or the cuts removed everything. */
+    /**
+     * @param organic when true (living creatures), applies universal anatomical sculpting: tight intra-limb joints,
+     *   proportion-capped blends, muscle-to-tendon limb profiles, laterally refined trunks, grounded paws/toes, and
+     *   crisp crease QEF (IW-65).
+     * @return null when there is no solid part, or the cuts removed everything.
+     */
     fun build(
         parts: List<Part>,
         color: Int,
         limits: FormLimits = FormLimits(),
         cancel: CancelCheck = CancelCheck.NEVER,
+        organic: Boolean = false,
+        frontX: Float = -1f,
+        frontZ: Float = 0f,
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
-        val joined = if (parts.any { it is Box && it.hasTaper }) closeSmallGaps(parts) else parts
-        var step = startStep(joined, limits)
+        val joined = if (sharp) closeSmallGaps(parts) else parts
+        val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ) else null
+        var step = startStep(joined, limits, ctx)
 
         // A small grid predicts the step that meets the triangle budget, so the full grid is rarely redone.
-        val coarse = step * cbrt(Grid(shapes(joined, step), step).cells / COARSE_CELLS).toFloat()
+        val coarse = step * cbrt(Grid(shapes(joined, step, ctx), step).cells / COARSE_CELLS).toFloat()
         if (coarse > step * 1.2f) {
-            val rough = fill(joined, coarse, cancel)
+            val rough = fill(joined, coarse, cancel, ctx)
             step = max(step, coarse * sqrt(triangles(rough) / (limits.sculptureTriangles * 0.92f)))
         }
         var tries = 0
         while (true) {
-            val field = fill(joined, step, cancel)
+            val field = fill(joined, step, cancel, ctx)
             closeDiagonals(field, cancel)
             val count = triangles(field)
             if (count <= limits.sculptureTriangles) {
-                return surface(field, color, cancel, sharp)?.let { Sculpture(it, field) }
+                return surface(field, color, cancel, sharp, organic)?.let { Sculpture(it, field) }
             }
             tries++
             step *= max(sqrt(count.toFloat() / limits.sculptureTriangles), 1f) * if (tries < 4) 1.02f else 1.25f
@@ -163,6 +172,83 @@ object Sculptor {
 
     // --- primitives ---
 
+    /** Purely geometric body-wide context derived from part coordinates (no species logic). */
+    private class OrganicContext(
+        val frontX: Float, val frontZ: Float,
+        val bodyFwdX: Float, val bodyFwdZ: Float,
+        val parts: List<Part>,
+    ) {
+        /** True when another small solid part already sits close to a foot tip (e.g. explicit toes). */
+        fun hasExplicitToesNear(owner: Part, x: Float, y: Float, z: Float, tipR: Float): Boolean {
+            val reach = max(tipR * 2.5f, 0.22f)
+            val reach2 = reach * reach
+            for (p in parts) {
+                if (p === owner) continue
+                when (p) {
+                    is Limb -> if (p.nodes.size >= 4) {
+                        val r0 = p.nodes[3]
+                        if (r0 <= tipR * 1.15f) {
+                            for (i in 0 until p.nodes.size step 4) {
+                                val dx = p.nodes[i] - x; val dy = p.nodes[i + 1] - y
+                                val dz1 = p.nodes[i + 2] - z
+                                if (dx * dx + dy * dy + dz1 * dz1 <= reach2) return true
+                                if (p.mirror) {
+                                    val dz2 = -p.nodes[i + 2] - z
+                                    if (dx * dx + dy * dy + dz2 * dz2 <= reach2) return true
+                                }
+                            }
+                        }
+                    }
+                    is Ball -> if (!p.cut && max(p.radii.x, max(p.radii.y, p.radii.z)) <= tipR * 1.1f) {
+                        val dx = p.center.x - x; val dy = p.center.y - y; val dz = p.center.z - z
+                        if (dx * dx + dy * dy + dz * dz <= reach2) return true
+                    }
+                    is Box -> {}
+                }
+            }
+            return false
+        }
+
+        companion object {
+            fun of(parts: List<Part>, frontX: Float, frontZ: Float): OrganicContext {
+                // Determine the body's main forward axis (weighted highest/frontmost mass vs overall centroid)
+                // so mirrored limbs always orient paws along the body's forward travel direction cleanly.
+                var cx = 0f; var cy = 0f; var cz = 0f; var wSum = 0f
+                var headX = 0f; var headY = -Float.MAX_VALUE; var headZ = 0f
+                for (p in parts) when (p) {
+                    is Ball -> if (!p.cut) {
+                        val r = (p.radii.x + p.radii.y + p.radii.z) / 3f
+                        val w = r * r * r
+                        cx += p.center.x * w; cy += p.center.y * w; cz += p.center.z * w; wSum += w
+                        if (p.center.y > headY) { headY = p.center.y; headX = p.center.x; headZ = p.center.z }
+                    }
+                    is Limb -> {
+                        var i = 0
+                        while (i < p.nodes.size) {
+                            val r = p.nodes[i + 3]; val w = r * r * r
+                            cx += p.nodes[i] * w; cy += p.nodes[i + 1] * w; cz += p.nodes[i + 2] * w; wSum += w
+                            i += 4
+                        }
+                    }
+                    is Box -> {}
+                }
+                if (wSum > 1e-6f) { cx /= wSum; cy /= wSum; cz /= wSum }
+                val dx = if (headY > -1e8f) headX - cx else frontX
+                val dz = if (headY > -1e8f) headZ - cz else frontZ
+                val dLen = sqrt(dx * dx + dz * dz)
+                val bfx: Float; val bfz: Float
+                if (dLen > 0.15f) {
+                    bfx = dx / dLen; bfz = dz / dLen
+                } else {
+                    val fl = sqrt(frontX * frontX + frontZ * frontZ).coerceAtLeast(1e-5f)
+                    bfx = frontX / fl; bfz = frontZ / fl
+                }
+                val fl = sqrt(frontX * frontX + frontZ * frontZ).coerceAtLeast(1e-5f)
+                return OrganicContext(frontX / fl, frontZ / fl, bfx, bfz, parts)
+            }
+        }
+    }
+
     private abstract class Shape(val blend: Float, val mirror: Boolean) {
         val lo = FloatArray(3)
         val hi = FloatArray(3)
@@ -173,6 +259,268 @@ object Sculptor {
 
         fun span(axis: Int, a: Float, b: Float) {
             lo[axis] = min(a, b); hi[axis] = max(a, b)
+        }
+    }
+
+    /**
+     * Sculpted multi-segment limb or trunk chain (IW-65): fuses its own segments with a tight joint fillet instead of
+     * ballooning elbows/knees/waists, applies anatomical muscle-to-tendon taper and oval cross-sections, refines
+     * trunks with lateral flank compression and lumbar waist tuck, and grounds blunt feet into planted paws with toes.
+     */
+    private class OrganicLimb(
+        p: Limb,
+        minRadius: Float,
+        ctx: OrganicContext,
+    ) : Shape(cappedLimbBlend(p, minRadius), p.mirror) {
+        private val count = p.nodes.size / 4
+        private val segCount = max(1, count - 1)
+        private val ax = FloatArray(segCount); private val ay = FloatArray(segCount); private val az = FloatArray(segCount)
+        private val ar = FloatArray(segCount); private val br = FloatArray(segCount)
+        private val dx = FloatArray(segCount); private val dy = FloatArray(segCount); private val dz = FloatArray(segCount)
+        private val segLen = FloatArray(segCount); private val invLen2 = FloatArray(segCount)
+        private val cumLen = FloatArray(segCount)
+        // Orthonormal cross-section axes perpendicular to each segment's tangent: u (dorsal/flexion), v (lateral).
+        private val tx = FloatArray(segCount); private val ty = FloatArray(segCount); private val tz = FloatArray(segCount)
+        private val ux = FloatArray(segCount); private val uy = FloatArray(segCount); private val uz = FloatArray(segCount)
+        private val vx = FloatArray(segCount); private val vy = FloatArray(segCount); private val vz = FloatArray(segCount)
+        private val jointK = FloatArray(segCount)
+        private val isTrunk: Boolean
+        private val headAtStart: Boolean
+        private val totalLen: Float
+        private val maxR: Float
+
+        // Optional planted paw + 3 sculpted toe capsules for blunt ground-resting limbs without explicit toes.
+        private val hasPaw: Boolean
+        private val pawCx: Float; private val pawCy: Float; private val pawCz: Float
+        private val pawFx: Float; private val pawFz: Float
+        private val pawSx: Float; private val pawSz: Float
+        private val pawR: Float
+        private val soleY: Float
+
+        init {
+            val n = p.nodes.copyOf()
+            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+            var hiR = minRadius
+            for (i in 0 until count) {
+                val r = max(n[i * 4 + 3], minRadius)
+                n[i * 4 + 3] = r
+                if (r > hiR) hiR = r
+                minX = min(minX, n[i * 4]); maxX = max(maxX, n[i * 4])
+                minY = min(minY, n[i * 4 + 1]); maxY = max(maxY, n[i * 4 + 1])
+                minZ = min(minZ, n[i * 4 + 2]); maxZ = max(maxZ, n[i * 4 + 2])
+            }
+            maxR = hiR
+            val horizSpan = sqrt((maxX - minX) * (maxX - minX) + (maxZ - minZ) * (maxZ - minZ))
+            val vertSpan = maxY - minY
+            isTrunk = count >= 3 && maxR >= 0.28f && !p.mirror && horizSpan > vertSpan * 0.75f
+
+            val lastIdx = (count - 1) * 4
+            val firstY = n[1]; val lastY = n[lastIdx + 1]; val tipR = n[lastIdx + 3]
+            val isGroundedLeg = count >= 2 && !isTrunk && lastY <= 0.18f && firstY - lastY > 0.28f
+
+            // Refine uniform sausage legs with a cleaner wrist/ankle taper above the foot.
+            if (isGroundedLeg && count >= 3) {
+                val ankleIdx = (count - 2) * 4 + 3
+                if (n[ankleIdx] > n[3] * 0.52f) {
+                    n[ankleIdx] = max(minRadius, n[ankleIdx] * 0.76f)
+                }
+            }
+
+            // Determine whether node 0 is closer to the head end of a trunk.
+            val startDot = (n[0] - n[lastIdx]) * ctx.bodyFwdX + (n[2] - n[lastIdx + 2]) * ctx.bodyFwdZ
+            headAtStart = startDot >= 0f
+
+            var acc = 0f
+            var loX = Float.MAX_VALUE; var hiX = -Float.MAX_VALUE
+            var loY = Float.MAX_VALUE; var hiY = -Float.MAX_VALUE
+            var loZ = Float.MAX_VALUE; var hiZ = -Float.MAX_VALUE
+
+            for (s in 0 until segCount) {
+                val ia = s * 4
+                val ib = if (count == 1) 0 else (s + 1) * 4
+                ax[s] = n[ia]; ay[s] = n[ia + 1]; az[s] = n[ia + 2]; ar[s] = n[ia + 3]
+                br[s] = n[ib + 3]
+                dx[s] = n[ib] - ax[s]; dy[s] = n[ib + 1] - ay[s]; dz[s] = n[ib + 2] - az[s]
+                val l2 = dx[s] * dx[s] + dy[s] * dy[s] + dz[s] * dz[s]
+                val l = sqrt(l2)
+                segLen[s] = l
+                invLen2[s] = 1f / max(l2, 1e-6f)
+                cumLen[s] = acc
+                acc += l
+
+                val itx: Float; val ity: Float; val itz: Float
+                if (l > 1e-5f) {
+                    itx = dx[s] / l; ity = dy[s] / l; itz = dz[s] / l
+                } else {
+                    itx = 1f; ity = 0f; itz = 0f
+                }
+                tx[s] = itx; ty[s] = ity; tz[s] = itz
+
+                // Build mirror-symmetric local cross-section basis (u = vertical/flexion, v = lateral).
+                var iux: Float; var iuy: Float; var iuz: Float
+                if (abs(itz) < 0.85f) {
+                    // cross(t, Z) = (ty, -tx, 0) -> for horizontal X trunk, u points along Y; for vertical Y leg, u points along X.
+                    iux = ity; iuy = -itx; iuz = 0f
+                } else {
+                    iux = 0f; iuy = itz; iuz = -ity
+                }
+                val ul = sqrt(iux * iux + iuy * iuy + iuz * iuz).coerceAtLeast(1e-5f)
+                iux /= ul; iuy /= ul; iuz /= ul
+                // Keep u pointing upward (+Y) on horizontal segments so dorsal/ventral signs are consistent.
+                if (abs(ity) < 0.65f && iuy < 0f) { iux = -iux; iuy = -iuy; iuz = -iuz }
+                ux[s] = iux; uy[s] = iuy; uz[s] = iuz
+                vx[s] = ity * iuz - itz * iuy
+                vy[s] = itz * iux - itx * iuz
+                vz[s] = itx * iuy - ity * iux
+
+                val minSegR = min(ar[s], br[s])
+                jointK[s] = min(p.blend * 0.22f, minSegR * 0.26f).coerceAtLeast(0.012f)
+
+                val padR = max(ar[s], br[s]) * 1.18f
+                loX = min(loX, min(n[ia], n[ib]) - padR); hiX = max(hiX, max(n[ia], n[ib]) + padR)
+                loY = min(loY, min(n[ia + 1], n[ib + 1]) - padR); hiY = max(hiY, max(n[ia + 1], n[ib + 1]) + padR)
+                loZ = min(loZ, min(n[ia + 2], n[ib + 2]) - padR); hiZ = max(hiZ, max(n[ia + 2], n[ib + 2]) + padR)
+            }
+            totalLen = acc.coerceAtLeast(1e-4f)
+
+            val addPaw = isGroundedLeg && tipR >= 0.085f && !ctx.hasExplicitToesNear(p, n[lastIdx], lastY, n[lastIdx + 2], tipR)
+            hasPaw = addPaw
+            pawR = tipR
+            pawCx = n[lastIdx]; pawCy = lastY; pawCz = n[lastIdx + 2]
+            soleY = max(0.02f, lastY - tipR * 0.56f)
+            if (addPaw) {
+                // Orient mirrored paws along the body's mirror-plane forward X so left and right feet never splay apart.
+                var fx: Float; var fz: Float
+                if (p.mirror) {
+                    fx = if (abs(ctx.bodyFwdX) > 0.15f) (if (ctx.bodyFwdX >= 0f) 1f else -1f) else (if (ctx.frontX >= 0f) 1f else -1f)
+                    fz = 0f
+                } else {
+                    fx = ctx.bodyFwdX; fz = ctx.bodyFwdZ
+                    val fl = sqrt(fx * fx + fz * fz).coerceAtLeast(1e-5f)
+                    fx /= fl; fz /= fl
+                }
+                pawFx = fx; pawFz = fz
+                pawSx = -fz; pawSz = fx
+                val pawReach = tipR * 1.65f
+                loX = min(loX, pawCx - pawReach); hiX = max(hiX, pawCx + pawReach)
+                loY = min(loY, soleY - tipR * 0.4f); hiY = max(hiY, pawCy + tipR)
+                loZ = min(loZ, pawCz - pawReach); hiZ = max(hiZ, pawCz + pawReach)
+            } else {
+                pawFx = 1f; pawFz = 0f; pawSx = 0f; pawSz = 1f
+            }
+
+            span(0, loX, hiX); span(1, loY, hiY); span(2, loZ, hiZ)
+        }
+
+        override fun distance(x: Float, y: Float, z: Float): Float {
+            var d = Float.MAX_VALUE
+            for (s in 0 until segCount) {
+                val px = x - ax[s]; val py = y - ay[s]; val pz = z - az[s]
+                val h = ((px * dx[s] + py * dy[s] + pz * dz[s]) * invLen2[s]).coerceIn(0f, 1f)
+                val qx = px - dx[s] * h; val qy = py - dy[s] * h; val qz = pz - dz[s] * h
+                var r = ar[s] + (br[s] - ar[s]) * h
+
+                val qu = qx * ux[s] + qy * uy[s] + qz * uz[s]
+                val qv = qx * vx[s] + qy * vy[s] + qz * vz[s]
+                val qt = qx * tx[s] + qy * ty[s] + qz * tz[s]
+
+                val scaleU: Float
+                val scaleV: Float
+                if (isTrunk) {
+                    val sRaw = (cumLen[s] + h * segLen[s]) / totalLen
+                    val sHead = if (headAtStart) sRaw else (1f - sRaw)
+                    // Subtle ribcage fullness near front (sHead ~ 0.25) and lumbar waist tuck (sHead ~ 0.62).
+                    val waist = smoothBump(sHead, 0.38f, 0.62f, 0.86f)
+                    val rib = smoothBump(sHead, 0.06f, 0.26f, 0.50f)
+                    // Ventral tuck lifts belly at waist; dorsal ridge subtly slims upper spine while ribcage stays full.
+                    val bellyFactor = if (qu < 0f) (1f - 0.14f * waist + 0.04f * rib) else (1f + 0.03f * rib)
+                    val spineTrim = if (qu > r * 0.22f) 0.93f else 1f
+                    scaleU = bellyFactor
+                    scaleV = (0.91f - 0.10f * waist + 0.02f * rib) * spineTrim
+                } else {
+                    // Elongated limb segment: proximal muscle belly tapering to a slimmer distal tendon.
+                    val l = segLen[s]
+                    if (l > max(ar[s], br[s]) * 1.15f) {
+                        val muscle = 0.075f * sin(h * PI.toFloat()) * (1f - h) * 1.55f
+                        val tendon = 0.105f * smoothStep(0.52f, 0.82f, h) * (1f - smoothStep(0.84f, 1.0f, h))
+                        r *= (1f + muscle - tendon)
+                    }
+                    if (abs(ty[s]) > 0.45f) {
+                        scaleU = 1.04f
+                        scaleV = 0.88f
+                    } else {
+                        scaleU = 1.0f
+                        scaleV = 0.94f
+                    }
+                }
+                val eu = qu / scaleU
+                val ev = qv / scaleV
+                val segD = (sqrt(eu * eu + ev * ev + qt * qt) - r) * min(scaleU, scaleV)
+                d = if (s == 0) segD else smoothMin(d, segD, jointK[s])
+            }
+
+            if (hasPaw) {
+                val r = pawR
+                // Flattened paw pad projecting slightly forward.
+                val pcx = pawCx + pawFx * r * 0.34f
+                val pcy = pawCy - r * 0.16f
+                val pcz = pawCz + pawFz * r * 0.34f
+                val rx = x - pcx; val ry = y - pcy; val rz = z - pcz
+                val pf = rx * pawFx + rz * pawFz
+                val ps = rx * pawSx + rz * pawSz
+                val padRx = r * 1.12f; val padRy = r * 0.62f; val padRz = r * 0.96f
+                val pfN = pf / padRx; val pyN = ry / padRy; val psN = ps / padRz
+                val k = sqrt(pfN * pfN + pyN * pyN + psN * psN)
+                val gx = pfN / padRx; val gy = pyN / padRy; val gz = psN / padRz
+                val g = sqrt(gx * gx + gy * gy + gz * gz)
+                val padD = if (g < 1e-6f) -padRy else k * (k - 1f) / g
+                d = smoothMin(d, padD, r * 0.24f)
+
+                // Three sculpted toe ridges fanning gently along the front rim of the paw.
+                val toeBaseY = pawCy - r * 0.24f
+                val toeTipY = pawCy - r * 0.30f
+                val toeR0 = r * 0.34f; val toeR1 = r * 0.23f
+                val toeBlend = r * 0.12f
+                for (ti in -1..1) {
+                    val ang = ti * 0.44f
+                    val ca = cos(ang); val sa = sin(ang)
+                    val dfx = pawFx * ca + pawSx * sa
+                    val dfz = pawFz * ca + pawSz * sa
+                    val bX = pawCx + dfx * (r * 0.50f)
+                    val bZ = pawCz + dfz * (r * 0.50f)
+                    val eX = pawCx + dfx * (r * 1.24f)
+                    val eZ = pawCz + dfz * (r * 1.24f)
+                    val tdx = eX - bX; val tdy = toeTipY - toeBaseY; val tdz = eZ - bZ
+                    val tpx = x - bX; val tpy = y - toeBaseY; val tpz = z - bZ
+                    val th = ((tpx * tdx + tpy * tdy + tpz * tdz) / max(tdx * tdx + tdy * tdy + tdz * tdz, 1e-6f)).coerceIn(0f, 1f)
+                    val tqx = tpx - tdx * th; val tqy = tpy - tdy * th; val tqz = tpz - tdz * th
+                    val toeD = sqrt(tqx * tqx + tqy * tqy + tqz * tqz) - (toeR0 + (toeR1 - toeR0) * th)
+                    d = smoothMin(d, toeD, toeBlend)
+                }
+                // Ground the sole cleanly flat on the earth plane.
+                d = smoothMax(d, soleY - y, 0.016f)
+            }
+            return d
+        }
+
+        private fun smoothStep(e0: Float, e1: Float, x: Float): Float {
+            val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+
+        private fun smoothBump(x: Float, a: Float, peak: Float, b: Float): Float =
+            if (x <= peak) smoothStep(a, peak, x) else 1f - smoothStep(peak, b, x)
+
+        companion object {
+            private fun cappedLimbBlend(p: Limb, minRadius: Float): Float {
+                var lo = Float.MAX_VALUE
+                var i = 3
+                while (i < p.nodes.size) { lo = min(lo, max(p.nodes[i], minRadius)); i += 4 }
+                if (lo == Float.MAX_VALUE) lo = minRadius
+                return min(p.blend, max(lo * 0.52f, 0.03f))
+            }
         }
     }
 
@@ -197,7 +545,10 @@ object Sculptor {
         }
     }
 
-    private class Ellipsoid(val c: P3, r: P3, minRadius: Float, blend: Float, mirror: Boolean) : Shape(blend, mirror) {
+    private class Ellipsoid(
+        val c: P3, r: P3, minRadius: Float, blend: Float, mirror: Boolean,
+        private val sculpted: Boolean = false,
+    ) : Shape(blend, mirror) {
         private val rx = max(r.x, minRadius); private val ry = max(r.y, minRadius); private val rz = max(r.z, minRadius)
 
         init {
@@ -205,11 +556,18 @@ object Sculptor {
         }
 
         override fun distance(x: Float, y: Float, z: Float): Float {
-            val u = (x - c.x) / rx; val v = (y - c.y) / ry; val w = (z - c.z) / rz
+            val dy = y - c.y
+            val taper = if (sculpted && dy < 0f) {
+                val dn = (-dy / ry).coerceIn(0f, 1f)
+                1f - 0.11f * dn * dn
+            } else 1f
+            val rxe = rx * taper
+            val rze = rz * taper
+            val u = (x - c.x) / rxe; val v = dy / ry; val w = (z - c.z) / rze
             val k = sqrt(u * u + v * v + w * w)
-            val gx = u / rx; val gy = v / ry; val gz = w / rz
+            val gx = u / rxe; val gy = v / ry; val gz = w / rze
             val g = sqrt(gx * gx + gy * gy + gz * gz)
-            return if (g < 1e-6f) -min(rx, min(ry, rz)) else k * (k - 1f) / g
+            return if (g < 1e-6f) -min(rxe, min(ry, rze)) else k * (k - 1f) / g
         }
     }
 
@@ -310,19 +668,29 @@ object Sculptor {
      * Solids the grid cannot hold are thickened. No point is farther than sqrt(3)/2 = 0.866 steps from a
      * grid point, so a limb of this radius always covers an unbroken row of them, at any place and angle.
      */
-    private fun shapes(parts: List<Part>, step: Float): Shapes {
+    private fun shapes(parts: List<Part>, step: Float, ctx: OrganicContext?): Shapes {
         val thin = step * 0.87f
         val solids = ArrayList<Shape>()
         val cuts = ArrayList<Shape>()
         for (p in parts) when (p) {
             is Limb -> {
-                val last = p.nodes.size / 4 - 1
-                if (last == 0) solids.add(Segment(p.nodes, 0, 0, thin, p.blend, p.mirror))
-                for (i in 0 until last) solids.add(Segment(p.nodes, i * 4, i * 4 + 4, thin, p.blend, p.mirror))
+                if (ctx != null && p.nodes.size >= 4) {
+                    solids.add(OrganicLimb(p, thin, ctx))
+                } else {
+                    val last = p.nodes.size / 4 - 1
+                    if (last == 0) solids.add(Segment(p.nodes, 0, 0, thin, p.blend, p.mirror))
+                    for (i in 0 until last) solids.add(Segment(p.nodes, i * 4, i * 4 + 4, thin, p.blend, p.mirror))
+                }
             }
             is Ball ->
                 if (p.cut) cuts.add(Ellipsoid(p.center, p.radii, 0f, 0f, p.mirror))
-                else solids.add(Ellipsoid(p.center, p.radii, thin, p.blend, p.mirror))
+                else if (ctx != null) {
+                    val minR = max(min(p.radii.x, min(p.radii.y, p.radii.z)), thin)
+                    val capped = min(p.blend, max(minR * 0.46f, 0.03f))
+                    solids.add(Ellipsoid(p.center, p.radii, thin, capped, p.mirror, sculpted = true))
+                } else {
+                    solids.add(Ellipsoid(p.center, p.radii, thin, p.blend, p.mirror))
+                }
             is Box -> solids.add(RoundBox(p, thin))
         }
         return Shapes(solids, cuts)
@@ -331,11 +699,11 @@ object Sculptor {
     // --- field ---
 
     /** Finest step allowed by the cell limit and by the total work of filling around every part. */
-    private fun startStep(parts: List<Part>, limits: FormLimits): Float {
+    private fun startStep(parts: List<Part>, limits: FormLimits, ctx: OrganicContext?): Float {
         var step = limits.sculptureStep
         var tries = 0
         while (true) {
-            val s = shapes(parts, step)
+            val s = shapes(parts, step, ctx)
             var work = 0.0
             for (q in s.solids + s.cuts) {
                 val pad = q.pad(step)
@@ -349,8 +717,8 @@ object Sculptor {
         }
     }
 
-    private fun fill(parts: List<Part>, step: Float, cancel: CancelCheck): SculptField {
-        val s = shapes(parts, step)
+    private fun fill(parts: List<Part>, step: Float, cancel: CancelCheck, ctx: OrganicContext?): SculptField {
+        val s = shapes(parts, step, ctx)
         val grid = Grid(s, step)
         val ox = grid.ox; val oy = grid.oy; val zero = grid.zero
         val nx = grid.nx; val ny = grid.ny; val nz = grid.nz
@@ -408,6 +776,8 @@ object Sculptor {
         return min(a, b) - h * h * k * 0.25f
     }
 
+    private fun smoothMax(a: Float, b: Float, k: Float): Float = -smoothMin(-a, -b, k)
+
     /**
      * Fills one corner of every grid face whose inside corners touch only diagonally. Without this, two
      * sheets of the surface can share an edge and the mesh is not closed. Filling stays within the box
@@ -462,7 +832,7 @@ object Sculptor {
         return quads * 2
     }
 
-    private fun surface(field: SculptField, color: Int, cancel: CancelCheck, sharp: Boolean): FormMesh? {
+    private fun surface(field: SculptField, color: Int, cancel: CancelCheck, sharp: Boolean, organic: Boolean = false): FormMesh? {
         val f = field.values
         val nx = field.nx; val ny = field.ny; val nz = field.nz
         val up = nx * ny
@@ -472,6 +842,8 @@ object Sculptor {
         val cell = IntArray(f.size) { -1 }
         val g = FloatArray(8)
         val cross = FloatArray(12 * 3)
+        val useQef = sharp || organic
+        val qefLambda = if (sharp) QEF_LAMBDA else ORGANIC_QEF_LAMBDA
         for (k in 0 until nz - 1) {
             cancel.check()
             for (j in 0 until ny - 1) for (i in 0 until nx - 1) {
@@ -493,7 +865,7 @@ object Sculptor {
                     val lx = (a and 1) + if (axis == 1) t else 0f
                     val ly = (a shr 1 and 1) + if (axis == 2) t else 0f
                     val lz = (a shr 2) + if (axis == 4) t else 0f
-                    if (sharp) {
+                    if (useQef) {
                         cross[count * 3] = lx
                         cross[count * 3 + 1] = ly
                         cross[count * 3 + 2] = lz
@@ -504,15 +876,17 @@ object Sculptor {
                 var vx = x / count
                 var vy = y / count
                 var vz = z / count
-                if (sharp && count >= 3) {
+                if (useQef && count >= 3) {
                     val wx0 = field.originX + i * step
                     val wy0 = field.originY + j * step
                     val wz0 = field.z(k)
                     val eps = step * 0.2f
-                    // Damped 3x3 QEF (Dual Contouring) pulls vertices onto sharp ridges and corners inside the cell.
-                    var a00 = QEF_LAMBDA; var a01 = 0f; var a02 = 0f
-                    var a11 = QEF_LAMBDA; var a12 = 0f; var a22 = QEF_LAMBDA
+                    // Damped 3x3 QEF (Dual Contouring) pulls vertices onto sharp ridges, cuts and joint creases.
+                    var a00 = qefLambda; var a01 = 0f; var a02 = 0f
+                    var a11 = qefLambda; var a12 = 0f; var a22 = qefLambda
                     var b0 = 0f; var b1 = 0f; var b2 = 0f
+                    var sumNx = 0f; var sumNy = 0f; var sumNz = 0f
+                    var nValid = 0
                     for (m in 0 until count) {
                         val px = wx0 + cross[m * 3] * step
                         val py = wy0 + cross[m * 3 + 1] * step
@@ -523,6 +897,7 @@ object Sculptor {
                         val nl = sqrt(nxv * nxv + nyv * nyv + nzv * nzv)
                         if (nl < 1e-6f) continue
                         nxv /= nl; nyv /= nl; nzv /= nl
+                        sumNx += nxv; sumNy += nyv; sumNz += nzv; nValid++
                         val rx = cross[m * 3] - vx
                         val ry = cross[m * 3 + 1] - vy
                         val rz = cross[m * 3 + 2] - vz
@@ -531,21 +906,25 @@ object Sculptor {
                         a11 += nyv * nyv; a12 += nyv * nzv; a22 += nzv * nzv
                         b0 += nxv * d; b1 += nyv * d; b2 += nzv * d
                     }
-                    val c00 = a11 * a22 - a12 * a12
-                    val c01 = a02 * a12 - a01 * a22
-                    val c02 = a01 * a12 - a02 * a11
-                    val det = a00 * c00 + a01 * c01 + a02 * c02
-                    if (abs(det) > 1e-7f) {
-                        val c11 = a00 * a22 - a02 * a02
-                        val c12 = a01 * a02 - a00 * a12
-                        val c22 = a00 * a11 - a01 * a01
-                        val inv = 1f / det
-                        val dx = (c00 * b0 + c01 * b1 + c02 * b2) * inv
-                        val dy = (c01 * b0 + c11 * b1 + c12 * b2) * inv
-                        val dz = (c02 * b0 + c12 * b1 + c22 * b2) * inv
-                        vx = (vx + dx).coerceIn(0.02f, 0.98f)
-                        vy = (vy + dy).coerceIn(0.02f, 0.98f)
-                        vz = (vz + dz).coerceIn(0.02f, 0.98f)
+                    // Permutation-invariant normal coherence keeps mirror symmetry exact.
+                    val avgNormLen = if (nValid > 0) sqrt(sumNx * sumNx + sumNy * sumNy + sumNz * sumNz) / nValid else 1f
+                    if (sharp || avgNormLen < 0.965f) {
+                        val c00 = a11 * a22 - a12 * a12
+                        val c01 = a02 * a12 - a01 * a22
+                        val c02 = a01 * a12 - a02 * a11
+                        val det = a00 * c00 + a01 * c01 + a02 * c02
+                        if (abs(det) > 1e-7f) {
+                            val c11 = a00 * a22 - a02 * a02
+                            val c12 = a01 * a02 - a00 * a12
+                            val c22 = a00 * a11 - a01 * a01
+                            val inv = 1f / det
+                            val dx = (c00 * b0 + c01 * b1 + c02 * b2) * inv
+                            val dy = (c01 * b0 + c11 * b1 + c12 * b2) * inv
+                            val dz = (c02 * b0 + c12 * b1 + c22 * b2) * inv
+                            vx = (vx + dx).coerceIn(0.02f, 0.98f)
+                            vy = (vy + dy).coerceIn(0.02f, 0.98f)
+                            vz = (vz + dz).coerceIn(0.02f, 0.98f)
+                        }
                     }
                 }
                 cell[n] = out.vertex(
@@ -577,6 +956,7 @@ object Sculptor {
 
     private const val COARSE_CELLS = 60_000.0
     private const val QEF_LAMBDA = 0.02f
+    private const val ORGANIC_QEF_LAMBDA = 0.10f
     private const val MIN_JOIN_GAP = 0.005f
     private const val MAX_JOIN_GAP = 0.25f
     private const val JOIN_OVERLAP = 0.02f

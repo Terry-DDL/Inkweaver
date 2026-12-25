@@ -53,7 +53,8 @@ class Mind(temper: LifeTemper) {
             }
             Stage.ALONE -> here
             else -> when {
-                here > stage -> here
+                // Only the person's own steps bring them nearer: a body that comes up to them does not answer itself.
+                here > stage && walking > WALKING -> here
                 // Gone, however they went: a person far off has left.
                 outward < stage && (going || distance > notice + GONE) -> Stage.LEAVING
                 else -> stage
