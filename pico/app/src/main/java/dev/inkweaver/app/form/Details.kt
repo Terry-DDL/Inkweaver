@@ -61,8 +61,9 @@ object DetailBuilder {
         frontX: Float = 0f,
         frontZ: Float = 0f,
     ): List<DetailGroup> {
-        val quality = QUALITIES.firstOrNull { q -> details.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
-        val kept = fit(details, quality, limits.detailTriangles)
+        val filtered = if (sculpture != null) filterOrnament(details, sculpture) else details
+        val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
+        val kept = fit(filtered, quality, limits.detailTriangles)
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         var webBuffer: MeshBuffer? = null
@@ -192,7 +193,7 @@ object DetailBuilder {
                     Curve.tube(out, path, q.tubeSides) { u -> d.radius * (1 - 0.72f * u) }
                 }
             }
-            is Curl -> curl(out, d, q)
+            is Curl -> curl(out, d, q, sculpture, side)
             is Fan -> {
                 val radial = isRadialFan(d.root, d.tips)
                 val webbed = d.web > 0.001f && d.tips.size >= 2
@@ -638,12 +639,165 @@ object DetailBuilder {
         }
     }
 
-    private fun curl(out: MeshBuffer, d: Curl, q: Quality) {
+    /**
+     * Drops ornamental curls and orbs that lie on bare skin or across the front face like stickers (IW-65),
+     * while preserving structural tips, floating pearls, tiny midline noses, and curls on shoulders/flanks/tails.
+     */
+    private fun filterOrnament(details: List<Detail>, sculpture: Sculpture): List<Detail> {
+        val eyes = ArrayList<Eye>()
+        val eyeCenters = ArrayList<P3>()
+        val anchors = ArrayList<P3>()
+        var lookX = 0f; var lookY = 0f; var lookZ = 0f
+        for (d in details) {
+            when (d) {
+                is Eye -> {
+                    eyes += d
+                    for (s in if (d.mirror) MIRRORED else SINGLE) {
+                        val c = settle(d, sculpture, s)
+                        eyeCenters += P3(c.x, c.y, c.z * s)
+                        val l = unit(d.look)
+                        lookX += l.x; lookY += l.y; lookZ += l.z * s
+                    }
+                }
+                is Spike -> for (s in if (d.mirror) MIRRORED else SINGLE) anchors += P3(d.tip.x, d.tip.y, d.tip.z * s)
+                is Line -> if (d.points.isNotEmpty()) for (s in if (d.mirror) MIRRORED else SINGLE) {
+                    val f = d.points.first(); val e = d.points.last()
+                    anchors += P3(f.x, f.y, f.z * s); anchors += P3(e.x, e.y, e.z * s)
+                }
+                is Fan -> for (s in if (d.mirror) MIRRORED else SINGLE) {
+                    anchors += P3(d.root.x, d.root.y, d.root.z * s)
+                    for (t in d.tips) anchors += P3(t.x, t.y, t.z * s)
+                }
+                else -> {}
+            }
+        }
+        var eyeMidX = 0f; var eyeMidY = 0f; var eyeMidZ = 0f
+        var eyeSpread = 0f
+        if (eyeCenters.isNotEmpty()) {
+            for (c in eyeCenters) { eyeMidX += c.x; eyeMidY += c.y; eyeMidZ += c.z }
+            eyeMidX /= eyeCenters.size; eyeMidY /= eyeCenters.size; eyeMidZ /= eyeCenters.size
+            for (c in eyeCenters) {
+                val dd = sqrt((c.x - eyeMidX) * (c.x - eyeMidX) + (c.y - eyeMidY) * (c.y - eyeMidY) + (c.z - eyeMidZ) * (c.z - eyeMidZ))
+                if (dd > eyeSpread) eyeSpread = dd
+            }
+            val ll = sqrt(lookX * lookX + lookY * lookY + lookZ * lookZ)
+            if (ll > 1e-4f) { lookX /= ll; lookY /= ll; lookZ /= ll }
+        }
+        val field = sculpture.field
+        return details.filter { d ->
+            when (d) {
+                is Orb -> keepOrb(d, field, eyes, eyeCenters, eyeMidX, eyeMidY, eyeMidZ, eyeSpread, anchors)
+                is Curl -> keepCurl(d, field, eyeCenters, eyeMidX, eyeMidY, eyeMidZ, eyeSpread, lookX, lookY, lookZ)
+                else -> true
+            }
+        }
+    }
+
+    private fun keepOrb(
+        d: Orb, field: SculptField, eyes: List<Eye>, eyeCenters: List<P3>,
+        eyeMidX: Float, eyeMidY: Float, eyeMidZ: Float, eyeSpread: Float, anchors: List<P3>,
+    ): Boolean {
+        // Drop stray highlight/bead orbs sitting right on an eye.
+        for (e in eyes) for (s in if (e.mirror) MIRRORED else SINGLE) {
+            val dx = d.center.x - e.center.x; val dy = d.center.y - e.center.y; val dz = d.center.z - e.center.z * s
+            if (dx * dx + dy * dy + dz * dz < (e.radius * 1.85f) * (e.radius * 1.85f)) return false
+        }
+        val sdf = field.sample(d.center.x, d.center.y, d.center.z)
+        // Floating pearls / held orbs / crest jewels stay.
+        if (sdf > d.radius * 0.55f) return true
+        // Orbs anchoring a finial, horn, ribbon or fan tip stay.
+        val nearR2 = (d.radius * 2.6f) * (d.radius * 2.6f)
+        for (a in anchors) {
+            val dx = d.center.x - a.x; val dy = d.center.y - a.y; val dz = d.center.z - a.z
+            if (dx * dx + dy * dy + dz * dz <= nearR2) return true
+        }
+        // Small nose tip sitting symmetrically right below the midpoint of a pair of eyes stays.
+        if (eyeCenters.size >= 2 && d.radius <= 0.075f) {
+            val dx = d.center.x - eyeMidX; val dy = d.center.y - eyeMidY; val dz = d.center.z - eyeMidZ
+            val dist = sqrt(dx * dx + dy * dy + dz * dz)
+            if (dy < 0.04f && dist < max(eyeSpread * 1.6f, 0.35f)) return true
+        }
+        // Otherwise it is an isolated decorative pimple glued onto bare skin: omit it.
+        return false
+    }
+
+    private fun keepCurl(
+        d: Curl, field: SculptField, eyeCenters: List<P3>,
+        eyeMidX: Float, eyeMidY: Float, eyeMidZ: Float, eyeSpread: Float,
+        lookX: Float, lookY: Float, lookZ: Float,
+    ): Boolean {
+        if (eyeCenters.isEmpty()) return true
+        val sdf = field.sample(d.center.x, d.center.y, d.center.z)
+        // Floating cloud scrolls (e.g. at a tail tip or crest) are kept.
+        if (sdf > d.radius * 0.9f) return true
+        // Check surface normal at the curl's position: if plastered onto the front face/front carapace
+        // facing the same way as the eyes and close to the face, leave it out.
+        val n = fieldNormal(field, d.center.x, d.center.y, d.center.z)
+        val facesFront = n.x * lookX + n.y * lookY + n.z * lookZ > 0.45f
+        val dx = d.center.x - eyeMidX; val dy = d.center.y - eyeMidY; val dz = d.center.z - eyeMidZ
+        val dist = sqrt(dx * dx + dy * dy + dz * dz)
+        val faceSpan = max(eyeSpread * 2.6f, 1.15f)
+        if (facesFront && dist < faceSpan) return false
+        return true
+    }
+
+    private fun fieldNormal(field: SculptField, x: Float, y: Float, z: Float): P3 {
+        val e = max(field.step, 0.02f)
+        val gx = field.sample(x + e, y, z) - field.sample(x - e, y, z)
+        val gy = field.sample(x, y + e, z) - field.sample(x, y - e, z)
+        val gz = field.sample(x, y, z + e) - field.sample(x, y, z - e)
+        return unit(P3(gx, gy, gz))
+    }
+
+    private fun curl(out: MeshBuffer, d: Curl, q: Quality, sculpture: Sculpture?, side: Float) {
+        val field = sculpture?.field
+        val centerSdf = field?.sample(d.center.x, d.center.y, d.center.z * side) ?: 10f
+        val control = FloatArray(25 * 3)
+        if (field != null && centerSdf < d.radius * 1.1f) {
+            // Conform the spiral onto the 3D sculpture surface as graceful low-relief carving (IW-65).
+            var sx = d.center.x; var sy = d.center.y; var sz = d.center.z * side
+            repeat(3) {
+                val sd = field.sample(sx, sy, sz)
+                val n = fieldNormal(field, sx, sy, sz)
+                sx -= n.x * sd; sy -= n.y * sd; sz -= n.z * sd
+            }
+            val n0 = fieldNormal(field, sx, sy, sz)
+            val t1 = unit(if (abs(n0.y) < 0.85f) cross(Y, n0) else cross(X, n0))
+            val t2 = cross(n0, t1)
+            val roll = d.roll * PI / 180.0
+            val cr = cos(roll).toFloat(); val sr = sin(roll).toFloat()
+            val u1 = P3(t1.x * cr + t2.x * sr, t1.y * cr + t2.y * sr, t1.z * cr + t2.z * sr)
+            val u2 = P3(-t1.x * sr + t2.x * cr, -t1.y * sr + t2.y * cr, -t1.z * sr + t2.z * cr)
+            for (i in 0..24) {
+                val u = i / 24f
+                val r = d.radius * (1f - 0.84f * u)
+                val px = cos(u * 10.5f) * r
+                val py = sin(u * 10.5f) * r
+                var qx = sx + u1.x * px + u2.x * py
+                var qy = sy + u1.y * px + u2.y * py
+                var qz = sz + u1.z * px + u2.z * py
+                val tubeR = d.radius * 0.16f * sin(min(1f, u * 0.92f + 0.08f) * PI.toFloat())
+                // Pull onto the curved surface, proud by 35% of local tube radius so it reads as sculpted relief.
+                repeat(2) {
+                    val sd = field.sample(qx, qy, qz) - tubeR * 0.35f
+                    val nn = fieldNormal(field, qx, qy, qz)
+                    qx -= nn.x * sd; qy -= nn.y * sd; qz -= nn.z * sd
+                }
+                // Write back in +z space; build() applies reflectZ for side < 0.
+                control[i * 3] = qx
+                control[i * 3 + 1] = qy
+                control[i * 3 + 2] = qz * side
+            }
+            val path = Curve.sample(control, q.curlSteps) ?: return
+            Curve.tube(out, path, q.tubeSides) { u ->
+                d.radius * 0.16f * (0.18f + 0.82f * sin(min(1f, u * 0.94f + 0.06f) * PI.toFloat()))
+            }
+            return
+        }
         val yaw = d.yaw * PI / 180
         val roll = d.roll * PI / 180
         val cy = cos(yaw).toFloat(); val sy = sin(yaw).toFloat()
         val cr = cos(roll).toFloat(); val sr = sin(roll).toFloat()
-        val control = FloatArray(25 * 3)
         for (i in 0..24) {
             val u = i / 24f
             val r = d.radius * (1 - 0.82f * u)
