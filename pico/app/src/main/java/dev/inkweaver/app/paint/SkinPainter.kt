@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.BodyFront
+import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
@@ -34,6 +35,8 @@ internal object SkinPainter {
     private const val CHART_PAD = 3
     private const val MIN_CHART_PX = 14
     private const val LIT_GAIN = 1.04f
+    /** Vertices shaded between two looks at whether the build is still wanted. */
+    private const val CHECK_EVERY = 256
 
     private class PartPigment(
         val hex: Int,
@@ -234,6 +237,7 @@ internal object SkinPainter {
         field: SculptField?,
         shapes: List<SkinUv.Shape>,
         skin: Skin,
+        cancel: CancelCheck = CancelCheck.NEVER,
     ): SkinPicture? {
         if (skinSolids.isEmpty() || shapes.isEmpty()) return null
         val frontAngle = BodyFront.angle(design)
@@ -294,17 +298,17 @@ internal object SkinPainter {
             val solid = pair.first
             val m = solid.mesh
             val vf = fieldCache.getOrPut(m) {
-                computeVertexFields(m, field, shapes, materials, hasMultiPigment, metrics, solid.detail)
+                computeVertexFields(m, field, shapes, materials, hasMultiPigment, metrics, solid.detail, cancel)
             }
             for (ch in sCharts) {
                 rasterizeChart(
                     pixels, covered, ATLAS_SIZE, ATLAS_SIZE, ch, vf,
-                    metrics, skin, shapes, materials, hasMultiPigment, basePigment, pigmentCache, accent,
+                    metrics, skin, shapes, materials, hasMultiPigment, basePigment, pigmentCache, accent, cancel,
                 )
             }
         }
 
-        dilateGutter(pixels, covered, ATLAS_SIZE, ATLAS_SIZE, passes = 3, fallback = packArgb(
+        dilateGutter(pixels, covered, ATLAS_SIZE, ATLAS_SIZE, passes = 3, cancel = cancel, fallback = packArgb(
             (basePigment.tint[0] * LIT_GAIN).coerceIn(0f, 1f),
             (basePigment.tint[1] * LIT_GAIN).coerceIn(0f, 1f),
             (basePigment.tint[2] * LIT_GAIN).coerceIn(0f, 1f),
@@ -313,7 +317,7 @@ internal object SkinPainter {
     }
 
     /** Vertex-colour equivalent for secondary subjects (`others` in `PaintedWorld`) that share no dedicated skin bitmap. */
-    fun paintVertexColors(design: FormDesign, mesh: FormMesh, field: SculptField?): FloatArray {
+    fun paintVertexColors(design: FormDesign, mesh: FormMesh, field: SculptField?, cancel: CancelCheck = CancelCheck.NEVER): FloatArray {
         val shapes = SkinUv.shapesFor(design)
         val frontAngle = BodyFront.angle(design)
         val metrics = computeBodyMetrics(listOf(mesh), design, shapes, frontAngle)
@@ -323,7 +327,7 @@ internal object SkinPainter {
         val accent = Painter.rgb(skin.accent)
         val materials = resolveMaterials(shapes, skin, metrics, pigmentCache)
         val hasMultiPigment = materials.any { it.pigment.hex != skin.tint || it.pattern != skin.pattern }
-        val vf = computeVertexFields(mesh, field, shapes, materials, hasMultiPigment, metrics, isDetail = false)
+        val vf = computeVertexFields(mesh, field, shapes, materials, hasMultiPigment, metrics, isDetail = false, cancel = cancel)
         val pos = mesh.positions
         val norm = mesh.normals
         val out = FloatArray(pos.size)
@@ -332,6 +336,7 @@ internal object SkinPainter {
         val uv = FloatArray(2)
         val defaultMat = PartMaterial(basePigment, skin.pattern, false)
         for (v in 0 until pos.size / 3) {
+            if (v % CHECK_EVERY == 0) cancel.check()
             val o = v * 3
             val px = pos[o]; val py = pos[o + 1]; val pz = pos[o + 2]
             val nx = norm[o]; val ny = norm[o + 1]; val nz = norm[o + 2]
@@ -432,8 +437,8 @@ internal object SkinPainter {
         val sideEyedAmt = smoothstep(0.82f, 0.42f, avgEyeFwd)
         var faceX = cx; var faceY = cy; var faceZ = cz; var faceR = 0f
         var faceColorHex = design.skin.tint
+        var ex = 0f; var ey = 0f; var ez = 0f
         if (eyes.isNotEmpty()) {
-            var ex = 0f; var ey = 0f; var ez = 0f
             for (e in eyes) { ex += e[0]; ey += e[1]; ez += e[2] }
             ex /= eyes.size; ey /= eyes.size; ez /= eyes.size
             var spread = 0f
@@ -464,9 +469,7 @@ internal object SkinPainter {
         var hasNose = false
         var noseX = faceX; var noseY = faceY; var noseZ = faceZ; var noseProj = 0f
         if (isCreature && eyes.size >= 2) {
-            eyeMidX = 0f; eyeMidY = 0f; eyeMidZ = 0f
-            for (e in eyes) { eyeMidX += e[0]; eyeMidY += e[1]; eyeMidZ += e[2] }
-            eyeMidX /= eyes.size; eyeMidY /= eyes.size; eyeMidZ /= eyes.size
+            eyeMidX = ex; eyeMidY = ey; eyeMidZ = ez
             val e0 = eyes[0]; val e1 = eyes[1]
             var rx = e1[0] - e0[0]; var rz = e1[2] - e0[2]
             val sp = sqrt(rx * rx + (e1[1] - e0[1]) * (e1[1] - e0[1]) + rz * rz)
@@ -824,6 +827,7 @@ internal object SkinPainter {
         hasMultiPigment: Boolean,
         metrics: BodyMetrics,
         isDetail: Boolean,
+        cancel: CancelCheck,
     ): VertexFields {
         val pos = mesh.positions
         val norm = mesh.normals
@@ -837,6 +841,7 @@ internal object SkinPainter {
         val faceR = metrics.faceR.coerceAtLeast(0.1f)
 
         for (v in 0 until vc) {
+            if (v % CHECK_EVERY == 0) cancel.check()
             val o = v * 3
             val px = pos[o]; val py = pos[o + 1]; val pz = pos[o + 2]
             val nx = norm[o]; val ny = norm[o + 1]; val nz = norm[o + 2]
@@ -957,6 +962,7 @@ internal object SkinPainter {
         basePigment: PartPigment,
         pigmentCache: HashMap<Int, PartPigment>,
         accent: FloatArray,
+        cancel: CancelCheck,
     ) {
         val pos = ch.mesh.positions
         val norm = ch.mesh.normals
@@ -1020,6 +1026,7 @@ internal object SkinPainter {
                 (vf.nearColorSeam[v0] || vf.nearColorSeam[v1] || vf.nearColorSeam[v2])
 
             for (py in minY..maxY) {
+                cancel.check()
                 val fy = py + 0.5f
                 val rowOff = py * atlasW
                 for (px in minX..maxX) {
@@ -1946,12 +1953,13 @@ internal object SkinPainter {
     }
 
     /** Bleeds covered edge pixels outward into chart gutters so bilinear filtering never pulls background colour. */
-    private fun dilateGutter(pixels: IntArray, covered: ByteArray, w: Int, h: Int, passes: Int, fallback: Int) {
+    private fun dilateGutter(pixels: IntArray, covered: ByteArray, w: Int, h: Int, passes: Int, cancel: CancelCheck, fallback: Int) {
         val nextCov = covered.copyOf()
         val nextPix = pixels.copyOf()
         repeat(passes) {
             var changed = false
             for (y in 0 until h) {
+                cancel.check()
                 val row = y * w
                 for (x in 0 until w) {
                     val idx = row + x

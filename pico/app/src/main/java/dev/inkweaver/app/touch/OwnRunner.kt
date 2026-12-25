@@ -7,8 +7,6 @@ import dev.inkweaver.app.form.OwnPlace
 import dev.inkweaver.app.form.OwnWord
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldItem
-import dev.inkweaver.app.paint.InstancePose
-import dev.inkweaver.app.paint.MoverAnimator
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -63,6 +61,8 @@ class OwnRunner(
     private var energy = 0f
     private var hunger = 0f
     private var clock = 0f
+    /** The time the world moves its things by. */
+    var worldSec = 0f
     private var words: List<OwnWord> = emptyList()
     private var index = 0
     private var t = 0f
@@ -79,7 +79,6 @@ class OwnRunner(
     private var thingZ = 0f
     private var thingRadius = 0f
     private var flyer: Obstacle? = null
-    private var flyerIndex = 0
     private val done = IntArray(entries.size)
     private var count = 0
 
@@ -293,7 +292,6 @@ class OwnRunner(
             OwnPlace.SHADE -> (nearest(FAR) { it.height >= 1.5f && !it.airborne } ?: nearest(FAR, anyThing))?.let { beside(it, it.x + 1f, it.z - 1f) }
             OwnPlace.FLYER -> nearest(FAR) { it in FLYERS }?.let { o ->
                 pending = o
-                flyerIndex = world.filter { it.kind == o.kind }.indexOfFirst { it === o }.coerceAtLeast(0)
                 spot(o.x, o.z, o.x, o.z)
             }
             OwnPlace.PERSON -> {
@@ -306,9 +304,9 @@ class OwnRunner(
 
     /** What flies or swims is where the world shows it just now, and the being goes after it. */
     private fun follow(o: Obstacle) {
-        val p = MoverAnimator.computePose(o.kind!!, InstancePose(o.x, 1f, o.z, 0f, 1f), flyerIndex, clock)
-        thingX = p.x; thingZ = p.z
-        goalX = p.x; goalZ = p.z
+        val (px, pz) = o.at(worldSec)
+        thingX = px; thingZ = pz
+        goalX = px; goalZ = pz
     }
 
     private fun walk(dt: Float, x: Float, z: Float, headX: Float, headZ: Float, keep: Float) {

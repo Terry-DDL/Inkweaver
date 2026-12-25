@@ -10,9 +10,6 @@ import kotlin.math.sin
  * Driven purely by layer and time — never by kind names, and with zero horizon sway or flicker.
  */
 internal object WorldInMaking {
-    /** Seconds over which the loose initial surge settles into a calmer rhythm (never completely still). */
-    const val SETTLE_SECONDS = 30f
-
     /** Amplitude factor: starts at 1.0 (loose) and settles toward 0.38 (calm, still alive). */
     fun energy(elapsedSec: Float): Float {
         val t = elapsedSec.coerceAtLeast(0f)

@@ -2,7 +2,6 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.content.smoothstep
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -24,8 +23,6 @@ internal object Metamorphosis {
     const val WORLD_MAX_R = 120f
     const val WET_BAND_M = 7.5f
 
-    /** Quiet held breath after swell before the first pigment sparks in the eye/heart. */
-    const val HELD_BREATH_SECONDS = 0.55f
     /** Total ink-hold window = swell (0.55 s) + held breath (0.55 s). */
     const val INK_HOLD_SECONDS = 1.10f
     /** 6 to 8 s outward pigment wave to the horizon. */
@@ -65,6 +62,47 @@ internal object Metamorphosis {
     fun waveRadius(p: Float): Float {
         val t = smoothstep(0.06f, 0.86f, p.coerceIn(0f, 1f))
         return WORLD_MAX_R * t.pow(1.42f)
+    }
+
+    /** Approximate bloom window `[start, end]` when the wet-edge wave reaches distance [r] metres (IW-85). */
+    fun waveWindowForRadius(r: Float): Pair<Float, Float> {
+        val q = (r.coerceIn(0f, WORLD_MAX_R) / WORLD_MAX_R).pow(1f / 1.42f)
+        val center = 0.06f + q * 0.72f
+        val start = (center - 0.08f).coerceIn(0.06f, 0.78f)
+        val end = (center + 0.10f).coerceIn(start + 0.10f, 0.90f)
+        return start to end
+    }
+
+    /**
+     * Pure-Kotlin material blending state for solid and transparent passes (IW-85):
+     * PICO 6.3 SDK ignores `setOpacity` on `BlendingMode.OPAQUE`, so fading solids MUST switch to
+     * `TRANSPARENT` with `depthWrite` kept on while dominant (`opacity >= 0.35f`) to prevent
+     * inside-out see-through artifacts while letting arriving geometry emerge cleanly.
+     */
+    data class FadeMaterialPlan(
+        val inkUseOpaque: Boolean,
+        val inkDepthWrite: Boolean,
+        val colorUseOpaqueEntity: Boolean,
+        val colorDepthWrite: Boolean,
+    )
+
+    fun fadePlan(transparent: Boolean, colorK: Float, worldOpacity: Float): FadeMaterialPlan {
+        if (transparent) {
+            return FadeMaterialPlan(
+                inkUseOpaque = false,
+                inkDepthWrite = false,
+                colorUseOpaqueEntity = false,
+                colorDepthWrite = false,
+            )
+        }
+        val steadyOpaque = worldOpacity >= 0.995f
+        val colSolid = colorK >= 0.995f
+        return FadeMaterialPlan(
+            inkUseOpaque = steadyOpaque,
+            inkDepthWrite = steadyOpaque || worldOpacity >= 0.35f,
+            colorUseOpaqueEntity = steadyOpaque && colSolid,
+            colorDepthWrite = colSolid && worldOpacity >= 0.35f,
+        )
     }
 
     /** Radius (metres) of the moving pigment wave during a colour-to-colour late handover `k in [0, 1]`. */
@@ -168,9 +206,6 @@ internal object Metamorphosis {
         PaintLayer.RIDGES -> smoothstep(0.48f, 1.00f, k.coerceIn(0f, 1f))
     }
 
-    fun oldInkOpacity(k: Float): Float = 1f - smoothstep(0.16f, 0.72f, k.coerceIn(0f, 1f))
-    fun newInkOpacity(k: Float): Float = smoothstep(0.24f, 0.82f, k.coerceIn(0f, 1f))
-
     /** Overlapping body crossfade keeps max(old, new) >= 0.72 so the subject never disappears. */
     fun oldBodyOpacity(k: Float): Float = 1f - smoothstep(0.30f, 0.80f, k.coerceIn(0f, 1f))
     fun newBodyOpacity(k: Float): Float = smoothstep(0.18f, 0.70f, k.coerceIn(0f, 1f))
@@ -196,7 +231,4 @@ internal object Metamorphosis {
         val fadeOut = 1f - smoothstep(holdEnd, RETURN_SECONDS, t)
         return (fadeIn * fadeOut).coerceIn(0f, 1f)
     }
-
-    /** True if a batch is nearly unchanged and can skip redundant GPU transform updates. */
-    fun nearlyOne(v: Float): Boolean = abs(v - 1f) < 1e-3f
 }

@@ -512,6 +512,54 @@ object PaintedBatchRenderer {
         return if (out.isEmpty()) listOf(batch to Metamorphosis.ridgeStratumWindow(Metamorphosis.RidgeStratum.MID)) else out
     }
 
+    /**
+     * Partitions a static [PaintLayer.MIDDLE] or [PaintLayer.NEAR] batch into 3 radial distance bands
+     * (`< 12 m`, `12..26 m`, `>= 26 m`) by index only (zero extra vertices/triangles), so trees, rocks,
+     * bridges, and houses catch colour right as the wet-edge wave reaches them (IW-85).
+     */
+    fun splitByRadius(batch: PaintedBatch): List<Pair<PaintedBatch, Pair<Float, Float>>> {
+        val pos = batch.positions
+        val idx = batch.indices
+        if (idx.size < 18) return listOf(batch to MeadowMount.bloomWindowFor(batch.layer))
+        val buckets = Array(3) { ArrayList<Int>(idx.size / 3) }
+        var t = 0
+        while (t + 2 < idx.size) {
+            val a = idx[t]; val b = idx[t + 1]; val c = idx[t + 2]
+            val avgX = (pos[a * 3] + pos[b * 3] + pos[c * 3]) / 3f
+            val avgZ = (pos[a * 3 + 2] + pos[b * 3 + 2] + pos[c * 3 + 2]) / 3f
+            val r = kotlin.math.hypot(avgX, avgZ)
+            val band = if (r < 12f) 0 else if (r < 26f) 1 else 2
+            val list = buckets[band]
+            list += a; list += b; list += c
+            t += 3
+        }
+        val windows = arrayOf(
+            Metamorphosis.waveWindowForRadius(6f),
+            Metamorphosis.waveWindowForRadius(18f),
+            Metamorphosis.waveWindowForRadius(38f),
+        )
+        val out = ArrayList<Pair<PaintedBatch, Pair<Float, Float>>>(3)
+        for (band in 0..2) {
+            val tris = buckets[band]
+            if (tris.isEmpty()) continue
+            val sliced = PaintedBatch(
+                texture = batch.texture,
+                layer = batch.layer,
+                transparent = batch.transparent,
+                positions = batch.positions,
+                uvs = batch.uvs,
+                colors = batch.colors,
+                inkColors = batch.inkColors,
+                indices = tris.toIntArray(),
+                twoSided = batch.twoSided,
+                subject = batch.subject,
+                sways = batch.sways,
+            )
+            out += sliced to windows[band]
+        }
+        return if (out.isEmpty()) listOf(batch to MeadowMount.bloomWindowFor(batch.layer)) else out
+    }
+
     /** Enqueues one animated `PaintedMover` backed by the generic [enqueueInstancedBatch] path. */
     fun enqueueMover(
         queue: MutableList<UploadTask>,
@@ -628,6 +676,13 @@ object PaintedBatchRenderer {
             return
         }
         val c = k.coerceIn(0f, 1f)
+        val plan = Metamorphosis.fadePlan(transparent, c, w)
+        // PICO 6.3 SDK ignores opacity on BlendingMode.OPAQUE, so switch solids to TRANSPARENT when fading (IW-85).
+        if (!transparent) {
+            inkMat.setBlendingMode(if (plan.inkUseOpaque) BlendingMode.OPAQUE else BlendingMode.TRANSPARENT)
+            inkMat.setDepthWrite(plan.inkDepthWrite)
+            colorMat.setDepthWrite(plan.colorDepthWrite)
+        }
         when {
             c <= 0.005f -> {
                 inkMat.setOpacity(w)
@@ -635,12 +690,12 @@ object PaintedBatchRenderer {
                 colorEntity.components[ModelComponent::class.java]?.isVisible = false
                 colorOpaqueEntity?.components?.get(ModelComponent::class.java)?.isVisible = false
             }
-            c >= 0.995f && w >= 0.995f && colorOpaqueEntity != null -> {
+            plan.colorUseOpaqueEntity && colorOpaqueEntity != null -> {
                 inkEntity.components[ModelComponent::class.java]?.isVisible = false
                 colorEntity.components[ModelComponent::class.java]?.isVisible = false
                 colorOpaqueEntity.components[ModelComponent::class.java]?.isVisible = true
             }
-            c >= 0.995f && transparent -> {
+            c >= 0.995f -> {
                 inkEntity.components[ModelComponent::class.java]?.isVisible = false
                 colorOpaqueEntity?.components?.get(ModelComponent::class.java)?.isVisible = false
                 colorMat.setOpacity(w)

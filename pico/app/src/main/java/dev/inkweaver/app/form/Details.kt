@@ -252,7 +252,7 @@ object DetailBuilder {
         when (d) {
             is Eye -> {
                 val c = if (sculpture == null) d.center else settle(d, sculpture, side)
-                return eye(out, d, c, q, skinTint, temper, lifeTemper, frontX, frontZ * side, faceFrame)
+                return eye(out, d, c, q, skinTint, temper, lifeTemper, side, frontX, frontZ * side, faceFrame)
             }
             is Orb -> {
                 val angles = FloatArray(q.ballRings - 1) { 180f * (it + 1) / q.ballRings }
@@ -646,7 +646,7 @@ object DetailBuilder {
      */
     private fun eye(
         out: MeshBuffer, d: Eye, center: P3, q: Quality, skinTint: Int, temper: Temper,
-        lifeTemper: LifeTemper, frontX: Float = 0f, frontZ: Float = 0f, faceFrame: FaceFrame? = null,
+        lifeTemper: LifeTemper, side: Float, frontX: Float, frontZ: Float, faceFrame: FaceFrame?,
     ): EyePart {
         var pole = unit(d.look)
         // Gently turn side-set eyes a little forward within what the design says so a being approaching head-on
@@ -668,7 +668,8 @@ object DetailBuilder {
 
         // Which horizontal direction (`+a` or `-a`) points toward the nose bridge (inner corner) vs temple (outer corner).
         val innerSign = if (faceFrame != null && faceFrame.eyeCenters.size >= 2) {
-            val tx = faceFrame.midX - center.x; val ty = faceFrame.midY - center.y; val tz = faceFrame.midZ - center.z
+            val tx = faceFrame.midX - center.x; val ty = faceFrame.midY - center.y; // The eye is built on the +z side and reflected afterwards, so the middle of the face is taken there too.
+            val tz = faceFrame.midZ * side - center.z
             if (tx * a.x + ty * a.y + tz * a.z >= 0f) 1f else -1f
         } else {
             if (center.z * a.z <= 0f) 1f else -1f

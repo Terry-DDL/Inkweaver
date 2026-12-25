@@ -29,7 +29,7 @@ internal class OrganicContext(
     val frontX: Float, val frontZ: Float,
     val bodyFwdX: Float, val bodyFwdZ: Float,
     val coreX: Float, val coreY: Float, val coreZ: Float,
-    val bodyMinY: Float, val bodyMaxY: Float, val bodyHeight: Float,
+    val bodyMaxY: Float, val bodyHeight: Float,
     val isUpright: Boolean,
     val parts: List<Part>,
     val faceTarget: Ball?,
@@ -346,7 +346,7 @@ internal class OrganicContext(
             }
             // Build a lightweight continuous dorsal "line of the back" spline across aligned trunk/waist/neck parts (IW-86).
             val backSpine = buildBackSpine(parts, cx, cy, cz, fx, fz, bfx, bfz, isUpright, faceTarget)
-            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, minY, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut, beakTipCuts, backSpine)
+            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut, beakTipCuts, backSpine)
         }
 
         /**

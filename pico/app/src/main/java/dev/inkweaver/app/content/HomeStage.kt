@@ -164,7 +164,7 @@ fun HomeStage(
         } else {
             if (timeline.isActiveWorld) {
                 isReturning = true; proxyActive = true
-                driver.runReturn { next -> frame = next }
+                driver.runReturn(entrySnapshot?.strokes ?: inkState.strokes, paperBrushes, canvasBounds) { next -> frame = next }
             }
             isReturning = false; proxyActive = false
             frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)

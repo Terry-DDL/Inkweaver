@@ -9,6 +9,7 @@ import android.util.Log
 import com.pico.spatial.core.ecs.resource.TextureResource
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.StrokeToFormAdapter
+import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
@@ -305,6 +306,10 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 turns = if (world.palette.water != null && m.kind.schooling) MoverAnimator.schoolTurns(InstancePose.fromWorldItems(m.items)) else null,
             )
         }
+        val moving = HashMap<WorldItem, MoverRef>()
+        for (m in preparedMovers) {
+            InstancePose.fromWorldItems(m.items).forEachIndexed { i, pose -> moving[m.items[i]] = MoverRef(pose, i, m.turns?.get(i) ?: 0f) }
+        }
         val preparedShadows = if (world.shadows != null && plan.shadowOrder != null) {
             cancel.check()
             PaintedBatchRenderer.prepareModels(world.shadows, plan.shadowOrder)
@@ -364,7 +369,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 others.map { it.target } + PreparedActs.targets(acts, world.setting),
             others = others,
             acts = acts,
-            obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core, it.kind) },
+            obstacles = world.worldItems.map { dev.inkweaver.app.touch.Obstacle(it.x, it.z, if (it.kind in SOLID_STRUCTURES) it.reach else it.core, it.kind, moving[it]) },
             subjectRadius = world.sculptureReach,
             seed = seed,
             partRig = preparedPartRig,
