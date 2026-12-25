@@ -5,12 +5,56 @@ import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.sqrt
 
-/** A shell around a mesh with flipped winding. With back faces culled only its edge shows, as a brushed line. */
-class Contour(val positions: FloatArray, val indices: IntArray)
+/**
+ * A shell around a mesh with flipped winding. With back faces culled only its edge shows, as a brushed line.
+ * When [basePositions] and [extrudeVectors] are present, the outline thickness can follow live viewing distance (IW-77).
+ */
+class Contour(
+    val positions: FloatArray,
+    val indices: IntArray,
+    val basePositions: FloatArray? = null,
+    val extrudeVectors: FloatArray? = null,
+    val refDistance: Float = 0f,
+    val trueSize: Float = 0f,
+)
 
 object Contours {
-    /** Line width per metre of viewing distance: about two pixels at any distance. */
+    /** Line width per metre of viewing distance for scenery: about two pixels at any distance. */
     const val WIDTH = 0.0024f
+
+    /** Finer calligraphic width per metre for subjects seen eye-to-eye down to 0.7 m (IW-77). */
+    const val WIDTH_SUBJECT = 0.00145f
+
+    /** Maximum outline width as a fraction of a subject's true world size (never as thick as a finger). */
+    const val MAX_SIZE_FRAC = 0.0042f
+
+    /** Target world outline width in metres for a viewing distance and body size. */
+    fun worldWidth(distMeters: Float, trueSize: Float, scale: Float = 1f): Float {
+        val d = distMeters.coerceIn(0.55f, 8.0f)
+        val cap = if (trueSize > 0.05f) trueSize * MAX_SIZE_FRAC else 0.014f
+        return (d * WIDTH_SUBJECT * scale).coerceIn(0.00055f, max(0.0007f, cap))
+    }
+
+    /** Relative outline thickness multiplier when viewing a contour baked at [refDist] from [distMeters]. */
+    fun distanceScale(distMeters: Float, refDist: Float, trueSize: Float): Float {
+        if (refDist <= 0.05f) return 1f
+        val base = worldWidth(refDist, trueSize).coerceAtLeast(1e-5f)
+        val now = worldWidth(distMeters, trueSize)
+        return (now / base).coerceIn(0.32f, 1.95f)
+    }
+
+    /** Returns a copy of [batch] with its contour shell scaled for [distMeters], or [batch] unchanged if not a dynamic contour. */
+    fun batchAtDistance(batch: PaintedBatch, distMeters: Float): PaintedBatch {
+        val base = batch.contourBase ?: return batch
+        val ext = batch.contourExtrude ?: return batch
+        val k = distanceScale(distMeters, batch.contourRefDist, batch.contourTrueSize)
+        val out = FloatArray(base.size) { base[it] + ext[it] * k }
+        return PaintedBatch(
+            batch.texture, batch.layer, out, batch.uvs, batch.colors, batch.inkColors,
+            batch.indices, batch.transparent, batch.twoSided, batch.sways, batch.subject,
+            batch.contourRefDist, batch.contourTrueSize, base, ext,
+        )
+    }
 
     /**
      * Vertices at the same place are joined first and share one normal, so hard edges leave no gap in the line.
@@ -22,6 +66,9 @@ object Contours {
      * @param width scales the line. Fine pieces use less than 1, so that ink does not swallow them.
      * @param field optional sculpture SDF; enables light-break retraction and joint/junction suppression.
      * @param isDetail true when outlining a separate detail mesh attached to [field].
+     * @param refDistance optional reference viewing distance in world metres for subjects (IW-77).
+     * @param worldScale true world scale (`stature / drawnLongest`) so extrusion converts cleanly to design units.
+     * @param trueSize true world size of the body in metres (caps outline width so small bodies never get finger-thick lines).
      */
     fun of(
         positions: FloatArray,
@@ -31,6 +78,9 @@ object Contours {
         width: Float = 1f,
         field: SculptField? = null,
         isDetail: Boolean = false,
+        refDistance: Float? = null,
+        worldScale: Float = 1f,
+        trueSize: Float = 0f,
     ): Contour {
         val weld = weld(positions)
         val count = weld.count
@@ -79,6 +129,10 @@ object Contours {
 
         val lx = Painter.LIGHT[0]; val ly = Painter.LIGHT[1]; val lz = Painter.LIGHT[2]
         val retracted = BooleanArray(count)
+        val trackDynamic = refDistance != null && refDistance > 0.05f
+        val baseCopy = if (trackDynamic) place.copyOf() else null
+        val extrudeVecs = if (trackDynamic) FloatArray(count * 3) else null
+        val invScale = 1f / worldScale.coerceAtLeast(0.05f)
         for (i in 0 until count) {
             val o = i * 3
             val nx = unitN[o]; val ny = unitN[o + 1]; val nz = unitN[o + 2]
@@ -109,12 +163,20 @@ object Contours {
             }
             press *= jointKeep
 
-            val baseW = max(distance, 1f) * WIDTH * width
+            val baseW = if (trackDynamic) {
+                worldWidth(refDistance!!, trueSize, width) * invScale
+            } else {
+                max(distance, 1f) * WIDTH * width
+            }
             // For subjects (`field != null`), retract slightly inside the solid where the line breaks in light or at joints.
             val broken = field != null && (press < 0.16f || (litTop > 0.36f && brush < 0.62f))
             retracted[i] = broken
             val w = if (broken) -0.0006f else baseW * press.coerceAtLeast(0.05f)
-            place[o] = x + nx * w; place[o + 1] = y + ny * w; place[o + 2] = z + nz * w
+            val ex = nx * w; val ey = ny * w; val ez = nz * w
+            if (extrudeVecs != null) {
+                extrudeVecs[o] = ex; extrudeVecs[o + 1] = ey; extrudeVecs[o + 2] = ez
+            }
+            place[o] = x + ex; place[o + 1] = y + ey; place[o + 2] = z + ez
         }
         val out = IntArray(indices.size)
         var m = 0
@@ -125,7 +187,7 @@ object Contours {
             if (a == b || b == c || a == c || area(place, a, b, c) < 1e-9f) continue
             out[m++] = a; out[m++] = c; out[m++] = b
         }
-        return Contour(place, out.copyOf(m))
+        return Contour(place, out.copyOf(m), baseCopy, extrudeVecs, refDistance ?: 0f, trueSize)
     }
 
     private fun addConcavity(a: Int, b: Int, place: FloatArray, unitN: FloatArray, sum: FloatArray, deg: IntArray) {

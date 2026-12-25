@@ -15,6 +15,10 @@ internal class BatchBuffer(
     private val colors = FloatList(4096)
     private val inks = FloatList(4096)
     private val indices = IntList(4096)
+    private var contourBase: FloatList? = null
+    private var contourExtrude: FloatList? = null
+    private var contourRefDist = 0f
+    private var contourTrueSize = 0f
     val vertexCount get() = positions.size / 3
     val triangleCount get() = indices.size / 3
 
@@ -35,6 +39,10 @@ internal class BatchBuffer(
         positions.data.copyOf(positions.size), uvs.data.copyOf(uvs.size),
         colors.data.copyOf(colors.size), inks.data.copyOf(inks.size), indices.data.copyOf(indices.size),
         transparent, twoSided, sways,
+        contourRefDist = contourRefDist,
+        contourTrueSize = contourTrueSize,
+        contourBase = contourBase?.let { it.data.copyOf(it.size) },
+        contourExtrude = contourExtrude?.let { it.data.copyOf(it.size) },
     )
 
     /**
@@ -67,6 +75,33 @@ internal class BatchBuffer(
         val base = vertexCount
         for (i in 0 until positions.size / 3) vertex(positions, i, uvs?.get(i * 2) ?: 0f, uvs?.get(i * 2 + 1) ?: 0f, paint)
         for (t in indices.indices step 3) triangle(base + indices[t], base + indices[t + 1], base + indices[t + 2])
+    }
+
+    /** Adds a distance-adaptive subject contour while preserving its un-extruded base & extrusion vectors (IW-77). */
+    fun addContour(c: Contour, paint: Paint) {
+        val bp = c.basePositions
+        val ex = c.extrudeVectors
+        if (bp != null && ex != null && c.refDistance > 0.05f) {
+            val cb = contourBase ?: FloatList(positions.size + bp.size).also {
+                // Backfill any prior vertices in this buffer with zero extrusion so indices stay aligned.
+                for (i in 0 until positions.size) it.add(positions.data[i])
+                contourBase = it
+            }
+            val ce = contourExtrude ?: FloatList(positions.size + ex.size).also {
+                for (i in 0 until positions.size) it.add(0f)
+                contourExtrude = it
+            }
+            contourRefDist = c.refDistance
+            contourTrueSize = c.trueSize
+            for (i in bp.indices) cb.add(bp[i])
+            for (i in ex.indices) ce.add(ex[i])
+        } else if (contourBase != null && contourExtrude != null) {
+            for (i in c.positions.indices) {
+                contourBase!!.add(c.positions[i])
+                contourExtrude!!.add(0f)
+            }
+        }
+        addPlain(c.positions, null, c.indices, paint)
     }
 }
 

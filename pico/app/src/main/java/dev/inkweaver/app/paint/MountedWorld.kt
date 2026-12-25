@@ -47,6 +47,7 @@ internal class MountedWorld(
     private class FadingInk(val of: MountedBatch, val entity: Entity, val material: UnlitMaterial)
     private class Reflection(val ink: Entity, val inkMat: UnlitMaterial, val color: Entity, val colorMat: UnlitMaterial, val triangles: Int)
 
+    private val contourBatches = prepared.batches
     private val group = BatchGroup("KitWorld").also { PaintedBatchRenderer.setTransform(it.rootEntity, pos = origin) }
     private val swellRoot = Entity().apply {
         setName("SculptureSwellRoot")
@@ -704,6 +705,15 @@ internal class MountedWorld(
             val rigDt = if (lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec) dt else (timeSec - lastRigUpdateSec).coerceIn(0f, 0.05f)
             lastRigUpdateSec = timeSec
             lastRigTouchRef = touch
+            if (head != null) {
+                val ox = life?.offsetX ?: 0f; val oy = life?.offsetY ?: 0f; val oz = life?.offsetZ ?: 0f
+                val distM = kotlin.math.sqrt(
+                    (head[0] - ox) * (head[0] - ox) +
+                        (head[1] - oy - 0.5f) * (head[1] - oy - 0.5f) +
+                        (head[2] - oz) * (head[2] - oz),
+                )
+                if (rig.updateContourDistance(distM, contourBatches)) rigChanged = true
+            }
             if (rig.update(rigDt, life, debugWalkPhase, localHead)) rigChanged = true
             if (standing) {
                 acts.updateSubjectProximity(rigDt, localHead, subjectRadius, life?.scale ?: 1f)

@@ -201,7 +201,8 @@ class EyeToEyeTest {
         val texSample = FloatArray(3)
         val grainLinear = WorldLight.srgbToLinear(WorldLight.GRAIN_MEAN_SRGB)
 
-        for (b in batches) {
+        for (rawBatch in batches) {
+            val b = if (!inkPass && rawBatch.contourBase != null) Contours.batchAtDistance(rawBatch, distMeters) else rawBatch
             val pos = b.positions
             val uvs = b.uvs
             val col = if (inkPass) b.inkColors else b.colors
@@ -394,6 +395,64 @@ class EyeToEyeTest {
                 assertTrue("$name: night body ($nightBody) darker than dawn ($dawnBody)", nightBody < dawnBody * 0.86f)
                 assertTrue("$name: night face ($nightFace) stays readable above night body ($nightBody)", nightFace > nightBody * 1.05f)
             }
+        }
+    }
+
+    @Test
+    fun closeUpAtlasHeadDensityReliefAndAdaptiveOutlines() {
+        // 1. Distance- and true-size-adaptive outline width: thinner close up and thinner on small beings.
+        val smallClose = Contours.worldWidth(0.75f, trueSize = 0.6f)
+        val smallFar = Contours.worldWidth(3.0f, trueSize = 0.6f)
+        val largeFar = Contours.worldWidth(3.0f, trueSize = 3.6f)
+        val largeClose = Contours.worldWidth(0.75f, trueSize = 3.6f)
+        assertTrue("small close outline razor-fine (< 2 mm, got $smallClose)", smallClose < 0.002f)
+        assertTrue("close outline thinner than far ($largeClose < $largeFar)", largeClose < largeFar * 0.45f)
+        assertTrue("small being capped below large being at 3m ($smallFar < $largeFar)", smallFar < largeFar * 0.8f)
+
+        // 2. Head/face region receives higher atlas texel density than the body in the 640 atlas.
+        for (path in listOf("src/test/resources/ai/answer-cat.json", "src/test/resources/anything/a04.json", "src/test/resources/anything/a13.json")) {
+            val d = loadDesign(path)
+            val head = headCenterOf(d)!!
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            val world = PaintedWorld.of(built, d.skin, 7L)
+            val pic = world.skinPicture!!
+            assertTrue("640 atlas", pic.width == 640 && pic.height == 640)
+            val skin = world.batches.first { it.layer == PaintLayer.SCULPTURE && it.texture == PaintTexture.SKIN }
+            var headUvArea = 0.0; var head3dArea = 0.0
+            var bodyUvArea = 0.0; var body3dArea = 0.0
+            val p = skin.positions; val uv = skin.uvs; val idx = skin.indices
+            for (t in idx.indices step 3) {
+                val a = idx[t]; val b = idx[t + 1]; val c = idx[t + 2]
+                val ax = p[a * 3]; val ay = p[a * 3 + 1]; val az = p[a * 3 + 2]
+                val bx = p[b * 3]; val by = p[b * 3 + 1]; val bz = p[b * 3 + 2]
+                val cx = p[c * 3]; val cy = p[c * 3 + 1]; val cz = p[c * 3 + 2]
+                val ux = bx - ax; val uy = by - ay; val uz = bz - az
+                val vx = cx - ax; val vy = cy - ay; val vz = cz - az
+                val nx = uy * vz - uz * vy; val ny = uz * vx - ux * vz; val nz = ux * vy - uy * vx
+                val a3 = 0.5 * sqrt((nx * nx + ny * ny + nz * nz).toDouble())
+                val du1 = (uv[b * 2] - uv[a * 2]) * pic.width; val dv1 = (uv[b * 2 + 1] - uv[a * 2 + 1]) * pic.height
+                val du2 = (uv[c * 2] - uv[a * 2]) * pic.width; val dv2 = (uv[c * 2 + 1] - uv[a * 2 + 1]) * pic.height
+                val auv = 0.5 * abs(du1 * dv2 - dv1 * du2).toDouble()
+                val mx = (ax + bx + cx) / 3f; val my = (ay + by + cy) / 3f; val mz = (az + bz + cz) / 3f
+                val hd = sqrt((mx - head[0]) * (mx - head[0]) + (my - head[1]) * (my - head[1]) + (mz - head[2]) * (mz - head[2]))
+                if (hd < 0.55f) { headUvArea += auv; head3dArea += a3 } else { bodyUvArea += auv; body3dArea += a3 }
+            }
+            val headDensity = headUvArea / head3dArea.coerceAtLeast(1e-4)
+            val bodyDensity = bodyUvArea / body3dArea.coerceAtLeast(1e-4)
+            assertTrue("$path head density ($headDensity) > body density ($bodyDensity)", headDensity > bodyDensity * 1.15)
+
+            // Subject contour carries dynamic distance scaling data and thins at 0.8 m vs 3.0 m.
+            val contour = world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.texture == PaintTexture.SOLID }
+            assertTrue("$path has distance-adaptive contour", contour?.contourBase != null && contour.contourExtrude != null)
+            val c08 = Contours.batchAtDistance(contour!!, 0.8f)
+            val c30 = Contours.batchAtDistance(contour, 3.0f)
+            var d08 = 0.0; var d30 = 0.0
+            val base = contour.contourBase!!
+            for (i in base.indices step 3) {
+                d08 += sqrt(((c08.positions[i] - base[i]) * (c08.positions[i] - base[i]) + (c08.positions[i + 1] - base[i + 1]) * (c08.positions[i + 1] - base[i + 1]) + (c08.positions[i + 2] - base[i + 2]) * (c08.positions[i + 2] - base[i + 2])).toDouble())
+                d30 += sqrt(((c30.positions[i] - base[i]) * (c30.positions[i] - base[i]) + (c30.positions[i + 1] - base[i + 1]) * (c30.positions[i + 1] - base[i + 1]) + (c30.positions[i + 2] - base[i + 2]) * (c30.positions[i + 2] - base[i + 2])).toDouble())
+            }
+            assertTrue("$path contour at 0.8m ($d08) thinner than at 3.0m ($d30)", d08 < d30 * 0.72)
         }
     }
 
