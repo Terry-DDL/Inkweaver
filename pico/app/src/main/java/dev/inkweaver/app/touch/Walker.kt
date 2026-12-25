@@ -171,6 +171,8 @@ class Walker(val spec: BodySpec) {
     private val headUp = Eased()
     /** How far the trunk comes down at once for a leg at its end. */
     private var give = 0f
+    /** How far its two ends come up for a leg that cannot fold more. */
+    private val rise = FloatArray(2)
     private val giving = Eased()
     private var lagHeading = 0f
     private var lagRate = 0f
@@ -557,6 +559,7 @@ class Walker(val spec: BodySpec) {
         carry(dt, quick, spec.legLength, ankles, aloft)
         bend.to((turn / quick * 0.5f).coerceIn(-0.35f, 0.35f), 1.5f * quick, dt)
         give = 0f
+        rise.fill(0f)
         trunk()
         if (!aloft && pose != Stand.REAR) {
             // It begins to come down before a leg comes to its end, so that it never drops.
@@ -565,8 +568,9 @@ class Walker(val spec: BodySpec) {
             val next = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it], soon) } ?: 0f
             give = max(need, giving.to(next, 8f * quick, dt)).let { if (it < 1e-4f * spec.legLength) 0f else it }
             // Nor does it sink so low that a leg cannot fold enough.
-            if (give == 0f) give = -(feet.indices.maxOfOrNull { tooLow(feet[it], ankles[it]) } ?: 0f)
-            if (give != 0f) trunk()
+            if (give > 0f) trunk()
+            // What lifts one end moves the hips of the other a little: twice more is enough.
+            else for (again in 0 until 3) if (rise(ankles)) trunk() else break
         }
         head(dt, quick)
         for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground)
@@ -595,15 +599,45 @@ class Walker(val spec: BodySpec) {
         return counts * (up - sqrt(max(long * long - aside * aside, 0.1f * f.length * f.length))).coerceAtLeast(0f)
     }
 
-    /** How far the trunk must come up for a leg whose bones are too unequal to fold that far. */
+    private fun rise(ankles: Array<FloatArray>): Boolean {
+        val middle = 0.5f * (spec.trunk[0] + spec.trunk[spec.trunk.size - 3])
+        val rows = gait.row.maxOrNull() ?: 0
+        var rear = 0f
+        var front = 0f
+        for ((i, f) in feet.withIndex()) {
+            val need = tooLow(f, ankles[i])
+            if (rows == 0 || f.leg.hip[0] <= middle) rear = max(rear, need)
+            if (rows == 0 || f.leg.hip[0] > middle) front = max(front, need)
+        }
+        rise[0] += rear
+        rise[1] += front
+        return rear > 0f || front > 0f
+    }
+
+    /** How far the trunk must come up for a leg that cannot fold that far, or not without its knee in the ground. */
     private fun tooLow(f: Foot, ankle: FloatArray): Float {
+        if (raised(f)) return 0f
         val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
-        val folded = 1.03f * abs(f.leg.upper - f.leg.lower)
+        val upper = f.leg.upper
+        val lower = f.leg.lower
         val aside = hypot(ankle[0] - hip[0], ankle[2] - hip[2])
         val up = hip[1] - ankle[1]
-        if (hypot(aside, up) >= folded) return 0f
-        return counts(f) * (sqrt(folded * folded - aside * aside) - up)
+        val floor = kneeFloor(f.leg)
+        fun fits(high: Float): Boolean {
+            val d = hypot(aside, high)
+            if (d < 1.03f * abs(upper - lower)) return false
+            val along = (upper * upper + d * d - lower * lower) / (2f * d)
+            val out = sqrt(max(upper * upper - along * along, 0f))
+            return f.leg.ankle[1] + high - along * high / d + out * max(aside / d - UPRIGHT, 0f) >= floor
+        }
+        if (fits(up)) return 0f
+        var no = up
+        var yes = max(up, STRAIGHT * STRAIGHT * f.length)
+        repeat(12) { val mid = 0.5f * (no + yes); if (fits(mid)) yes = mid else no = mid }
+        return counts(f) * (yes - up)
     }
+
+    private fun kneeFloor(l: BodySpec.Leg) = min(l.knee[1], 0.08f * spec.legLength)
 
     private fun counts(f: Foot) = if (f.swinging) smooth(abs(2f * f.s - 1f)) else 1f
 
@@ -626,7 +660,7 @@ class Walker(val spec: BodySpec) {
         var py = 0f
         var pz = 0f
         fun share(j: Int) = ((t[j * 3] - rearX) / span).coerceIn(0f, 1f)
-        fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at, dyFront.at, share(j)) - give + if (j == n) breath else 0f
+        fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at + rise[0], dyFront.at + rise[1], share(j)) - give + if (j == n) breath else 0f
         fun aside(j: Int) = t[j * 3 + 2] + Gait.mix(swayRear.at, swayFront.at, share(j))
         for (j in 0..n) {
             if (j == 0) { px = t[0]; py = up(0); pz = aside(0) } else {
@@ -751,14 +785,16 @@ class Walker(val spec: BodySpec) {
         var pl = sqrt(px * px + py * py + pz * pz)
         if (pl < 1e-4f) { px = -uy; py = ux; pz = 0f; pl = hypot(px, py).coerceAtLeast(1e-5f) }
         px /= pl; py /= pl; pz /= pl
-        val floor = min(l.knee[1], 0.08f * spec.legLength) + ground(f.x, f.z) / size
+        val floor = kneeFloor(l) + ground(f.x, f.z) / size
         // The way across both, to turn the knee toward.
         var qx = uy * pz - uz * py
         var qy = uz * px - ux * pz
         var qz = ux * py - uy * px
         if (qy < 0f) { qx = -qx; qy = -qy; qz = -qz }
         val need = (floor - hip[1] - uy * along) / out.coerceAtLeast(1e-5f)
-        val a = if (py >= need) 0f else atan2(qy, py) - acos((need / hypot(py, qy).coerceAtLeast(1e-5f)).coerceIn(-1f, 1f))
+        // Round a leg that stands upright the knee turns without rising: there it keeps its side.
+        val slant = hypot(py, qy).coerceAtLeast(1e-5f)
+        val a = if (py >= need) 0f else (atan2(qy, py) - acos((need / slant).coerceIn(-1f, 1f))) * smooth(slant / UPRIGHT)
         val kx = hip[0] + ux * along + (px * cos(a) + qx * sin(a)) * out
         val ky = hip[1] + uy * along + (py * cos(a) + qy * sin(a)) * out
         val kz = hip[2] + uz * along + (pz * cos(a) + qz * sin(a)) * out
@@ -855,6 +891,8 @@ class Walker(val spec: BodySpec) {
         const val STRAIGHT = 0.96f
         /** The share of its reach at which a standing foot holds the body back. */
         const val REACHED = 0.94f
+        /** The slant (a sine) below which a leg counts as upright. */
+        const val UPRIGHT = 0.12f
         /** A foot this near to its place, in leg lengths, stands well. */
         const val SETTLED = 0.08f
         val FLAT: (Float, Float) -> Float = { _, _ -> 0f }
