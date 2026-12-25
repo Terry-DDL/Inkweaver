@@ -15,11 +15,11 @@ import org.junit.Test
  * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
-    // Updated for IW-86 (front face planes, forward-turned eyes, material coats, softer joints & back spine).
+    // Updated for IW-90 (iris-clear eye settling, bounded head relief, smooth subject skin light, limb-cap UVs).
     private val before = mapOf(
-        "beast" to "43d34f56", "fish" to "902452cf", "bird" to "ebdaa935", "lighthouse" to "9951aabb", "land" to "0479295b",
+        "beast" to "1035dbe6", "fish" to "e6a35534", "bird" to "f88f8cfd", "lighthouse" to "965a2f7a", "land" to "0479295b",
         "drawing-beast" to "23a63f57",
-        "body-beast" to "1df1279c", "body-fish" to "ee964a16", "body-bird" to "aeacef5f", "body-lighthouse" to "54dfce86",
+        "body-beast" to "0b5144ac", "body-fish" to "ee964a16", "body-bird" to "0cc77a91", "body-lighthouse" to "54dfce86",
     )
 
     @Test

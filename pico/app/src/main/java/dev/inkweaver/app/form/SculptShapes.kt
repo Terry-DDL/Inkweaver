@@ -213,17 +213,17 @@ internal class Ellipsoid(
                     val nAx = mx + f.ux * relR * 0.18f - f.fx * relR * 0.16f
                     val nAy = my + f.uy * relR * 0.18f - f.fy * relR * 0.16f
                     val nAz = mz + f.uz * relR * 0.18f - f.fz * relR * 0.16f
-                    var nLen = min(f.eyeSpread * 0.28f, min(ry * 0.26f, relR * 1.45f))
+                    var nLen = min(f.eyeSpread * 0.40f, min(ry * 0.30f, relR * 1.90f))
                     if (f.mouthPts.isNotEmpty()) {
                         val mMidY = f.mouthPts[f.mouthPts.size / 2].y
-                        nLen = min(nLen, (my - mMidY - relR * 1.25f).coerceAtLeast(relR * 0.45f))
+                        nLen = min(nLen, (my - mMidY - relR * 1.20f).coerceAtLeast(relR * 0.45f))
                     }
-                    val nFwd = min(relR * 0.28f, headFwdR * 0.11f)
+                    val nFwd = min(relR * 0.50f, headFwdR * 0.14f)
                     val nBx = mx - f.ux * nLen + f.fx * nFwd
                     val nBy = my - f.uy * nLen + f.fy * nFwd
                     val nBz = mz - f.uz * nLen + f.fz * nFwd
-                    val noseD = capsule(x, y, z, nAx, nAy, nAz, nBx, nBy, nBz, relR * 0.19f, relR * 0.20f)
-                    d = smoothMin(d, noseD, relR * 0.24f)
+                    val noseD = capsule(x, y, z, nAx, nAy, nAz, nBx, nBy, nBz, relR * 0.24f, relR * 0.26f)
+                    d = smoothMin(d, noseD, relR * 0.26f)
                 }
             }
             // 5. Subtle sculpted lips & soft chin contour so the mouth belongs to the skull without harsh ledges (IW-81).

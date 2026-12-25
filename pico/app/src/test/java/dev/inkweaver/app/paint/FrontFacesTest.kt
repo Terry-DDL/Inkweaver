@@ -169,9 +169,15 @@ class FrontFacesTest {
 
     @Test
     fun renderBeforeOrAfterSheets() {
-        val beforeDir = File("/tmp/iw86_before").takeIf { it.isDirectory }
-        val afterDir = File("/tmp/iw86_after").takeIf { it.isDirectory }
-        val outDir = File("/tmp/iw86_out").takeIf { it.isDirectory }
+        val iw90After = File("/tmp/iw90_after").takeIf { it.isDirectory }
+        val iw90Out = File("/tmp/iw90_out").takeIf { it.isDirectory }
+        val beforeDir = if (iw90After != null) {
+            File("/tmp/iw86_after").takeIf { it.isDirectory } ?: File("/tmp/iw86_before").takeIf { it.isDirectory }
+        } else {
+            File("/tmp/iw86_before").takeIf { it.isDirectory }
+        }
+        val afterDir = iw90After ?: File("/tmp/iw86_after").takeIf { it.isDirectory }
+        val outDir = iw90Out ?: File("/tmp/iw86_out").takeIf { it.isDirectory }
         if (beforeDir == null && afterDir == null) return
         if (afterDir == null && File(beforeDir!!, "base_faces.png").isFile) return
 
@@ -518,13 +524,22 @@ class FrontFacesTest {
             origLooks += P3(ux, uy, uz)
             if (det.mirror) origLooks += P3(ux, uy, -uz)
         }
+        val pairFrontSet = origLooks.size >= 2 &&
+            (origLooks[0].x * origLooks[1].x + origLooks[0].y * origLooks[1].y + origLooks[0].z * origLooks[1].z) > 0.45f
+        val pairFaceFwd = if (pairFrontSet) {
+            val sx = origLooks[0].x + origLooks[1].x; val sz = origLooks[0].z + origLooks[1].z
+            val sl = kotlin.math.sqrt(sx * sx + sz * sz)
+            if (sl > 1e-4f) P3(sx / sl, 0f, sz / sl) else P3(fx, 0f, fz)
+        } else null
         val scPos = scMesh.positions; val scIdx = scMesh.indices
         val eyePos = eyeGroup.mesh.positions; val eyeIdx = eyeGroup.mesh.indices
         val out = ArrayList<Pair<Float, Float>>()
         for ((ei, ep) in eyeGroup.eyeParts.withIndex()) {
             val ol = origLooks.getOrElse(ei) { ep.look }
             val origFwdDot = ol.x * fx + ol.z * fz
-            val view = if (origFwdDot < 0.72f) {
+            val view = if (pairFaceFwd != null) {
+                pairFaceFwd
+            } else if (origFwdDot < 0.72f) {
                 val c45 = 0.70710678f
                 val vAx = fx * c45 - fz * c45; val vAz = fx * c45 + fz * c45
                 val vBx = fx * c45 + fz * c45; val vBz = -fx * c45 + fz * c45

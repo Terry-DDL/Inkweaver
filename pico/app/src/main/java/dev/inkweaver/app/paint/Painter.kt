@@ -280,7 +280,8 @@ class Painter(
             val skyBounce = if (sea) 0f else max(ny, 0f) * 0.14f
             val q = facing + skyBounce + (g - 0.5f) * if (sea) 0.55f else 0.38f
             var s = if (sea) step(-0.45f, 0.75f, q) else step(-0.30f, 0.62f, q)
-            s = mix(s, floor(s * 4 + 0.5f) / 4, 0.35f)
+            // Keep living subject skin lighting smooth across curved faces and bellies; keep cel-wash steps on scenery (IW-90).
+            if (pigment !== Pigment.Light) s = mix(s, floor(s * 4 + 0.5f) / 4, 0.35f)
             // Strong warm rim light along glancing edges facing the sun.
             val edge = (1f - front).coerceIn(0f, 1f)
             val rimCurve = edge * sqrt(edge)

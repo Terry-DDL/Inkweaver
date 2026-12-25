@@ -1598,10 +1598,16 @@ internal object SkinPainter {
                     flowAlong = (-fwdCoord * 0.92f - upCoord * 0.22f) * 1.15f
                 }
             }
+            // Fade polar cylindrical coat smoothly near the front/back spine pole so horizontal snouts (e.g. fish)
+            // never develop radial pinwheel starburst teeth at `sideCoord = 0, upCoord = 0` (IW-90).
+            val poleFade = if (!isLimbAxis && !isDetail && coat != SurfaceCoat.CLOTH && coat != SurfaceCoat.WOOD && coat != SurfaceCoat.PAPER) {
+                val poleDist = hypot(sideCoord, y - metrics.coreY) / metrics.torsoRadius.coerceAtLeast(0.15f)
+                smoothstep(0.18f, 0.58f, poleDist)
+            } else 1f
             val faceSoft = if (coat == SurfaceCoat.GLAZE || coat == SurfaceCoat.METAL || coat == SurfaceCoat.GLASS || coat == SurfaceCoat.STONE || coat == SurfaceCoat.PAPER) {
                 1f - faceMask * 0.35f
             } else {
-                1f - faceMask * 0.68f
+                (1f - faceMask * 0.76f) * poleFade
             }
             val coatRelief = evaluateDirectionalCoat(coat, flowAcross, flowAlong, x, y, z, nx, ny, nz, frontDot, washLow, washMid)
             val darkGain = when (coat) {
@@ -1646,13 +1652,13 @@ internal object SkinPainter {
         if (hasDrawn && drawnDist < drawnBaseW * 1.75f) {
             val strokeW = drawnBaseW * (0.85f + 0.30f * washMid)
             val lineCore = 1f - smoothstep(strokeW * 0.42f, strokeW * 1.15f, drawnDist)
-            val washHalo = (1f - smoothstep(strokeW * 0.88f, strokeW * 1.65f, drawnDist)) * 0.20f
+            val washHalo = (1f - smoothstep(strokeW * 0.88f, strokeW * 1.65f, drawnDist)) * 0.22f
             val bristle = 0.78f + 0.22f * smoothstep(0.18f, 0.76f, Noise.value(x * 16f + y * 5f, y * 16f - x * 5f, z * 7f))
-            val amt = (max(lineCore, washHalo) * bristle * 0.56f).coerceIn(0f, 0.60f)
+            val amt = (max(lineCore, washHalo) * bristle * 0.66f).coerceIn(0f, 0.70f)
             if (amt > 0.005f) {
-                val lr = mix(foldInk[0], inkTint[0], 0.35f) * 0.66f
-                val lg = mix(foldInk[1], inkTint[1], 0.35f) * 0.66f
-                val lb = mix(foldInk[2], inkTint[2], 0.35f) * 0.66f
+                val lr = mix(foldInk[0], inkTint[0], 0.35f) * 0.58f
+                val lg = mix(foldInk[1], inkTint[1], 0.35f) * 0.58f
+                val lb = mix(foldInk[2], inkTint[2], 0.35f) * 0.58f
                 r = mix(r, lr, amt)
                 g = mix(g, lg, amt)
                 b = mix(b, lb, amt)

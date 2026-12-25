@@ -91,10 +91,25 @@ object DetailBuilder {
             line.points.size >= 4 && distP3(line.points.first(), line.points.last()) < 0.04f
         }
         val rawFaceFrame = buildFaceFrame(kept, sculpture, frontX, frontZ)
+        // If a creature's paired eyes both look along one shared face front (e.g. a turned head like cat), align eyes to their face front (IW-90).
+        val eyeFront = run {
+            val looks = ArrayList<P3>()
+            for (d in kept) if (d is Eye) {
+                val l = unit(d.look); looks += l
+                if (d.mirror) looks += P3(l.x, l.y, -l.z)
+            }
+            if (looks.size >= 2 && (looks[0].x * looks[1].x + looks[0].y * looks[1].y + looks[0].z * looks[1].z) > 0.45f) {
+                val sx = looks[0].x + looks[1].x; val sz = looks[0].z + looks[1].z
+                val sl = sqrt(sx * sx + sz * sz)
+                if (sl > 1e-4f) P3(sx / sl, 0f, sz / sl) else null
+            } else null
+        }
         val eyeCenters = if (sculpture != null && frontX * frontX + frontZ * frontZ > 0.25f) {
-            resolveEyeCenters(kept, sculpture, frontX, frontZ, temper, lifeTemper, rawFaceFrame)
+            resolveEyeCenters(kept, sculpture, frontX, frontZ, temper, lifeTemper, rawFaceFrame, eyeFront)
         } else emptyMap()
         val faceFrame = if (eyeCenters.isEmpty()) rawFaceFrame else buildFaceFrame(kept, sculpture, frontX, frontZ, eyeCenters)
+        val effEyeFx = eyeFront?.x ?: frontX
+        val effEyeFz = eyeFront?.z ?: frontZ
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         var webBuffer: MeshBuffer? = null
@@ -107,7 +122,7 @@ object DetailBuilder {
                 // The second copy is an exact reflection, so mirrored pieces always match.
                 val v = out.vertexCount
                 val t = out.indices.size
-                val part = emit(out, d, quality, sculpture, side, skinTint, temper, lifeTemper, frontX, frontZ, isCreature, webbedFans, closedLoops, faceFrame, eyeCenters)
+                val part = emit(out, d, quality, sculpture, side, skinTint, temper, lifeTemper, effEyeFx, effEyeFz, isCreature, webbedFans, closedLoops, faceFrame, eyeCenters)
                 if (side < 0) out.reflectZ(v, t)
                 if (part != null) {
                     val recorded = if (side < 0) reflectEyePartZ(part) else part
@@ -681,13 +696,13 @@ object DetailBuilder {
         } else scaled
     }
 
-    /** Temper-shaped resting lid arch angles (upper, lower) in degrees, always leaving >= 86% of the iris open (IW-90). */
+    /** Temper-shaped resting lid arch angles (upper, lower) in degrees, always leaving >= 82% of the iris open (IW-90). */
     private fun eyeLidArches(temper: Temper, lifeTemper: LifeTemper): Pair<Float, Float> {
         val proud = max(lifeTemper.anger, if (temper == Temper.FIERCE) 0.85f else 0f).coerceIn(0f, 1f)
         val shy = max(lifeTemper.fear, if (temper == Temper.SHY) 0.80f else 0f).coerceIn(0f, 1f)
         val merry = max(lifeTemper.play, if (temper == Temper.FRIENDLY) 0.80f else 0f).coerceIn(0f, 1f)
-        val upper = (40.5f - 6.0f * proud + 3.0f * shy + 1.5f * merry).coerceIn(34f, 45f)
-        val lower = (60f - 7.5f * merry - 4.0f * proud + 2.5f * shy).coerceIn(50f, 65f)
+        val upper = (39.0f - 5.5f * proud + 2.5f * shy + 1.0f * merry).coerceIn(33.5f, 43.5f)
+        val lower = (58.5f - 7.0f * merry - 3.5f * proud + 2.5f * shy).coerceIn(49f, 63f)
         return upper to lower
     }
 
@@ -703,6 +718,7 @@ object DetailBuilder {
         temper: Temper,
         lifeTemper: LifeTemper,
         faceFrame: FaceFrame?,
+        pairFaceFwd: P3? = null,
     ): Map<Pair<Eye, Float>, P3> {
         val out = LinkedHashMap<Pair<Eye, Float>, P3>()
         val fl = sqrt(frontX * frontX + frontZ * frontZ).coerceAtLeast(1e-5f)
@@ -714,7 +730,7 @@ object DetailBuilder {
         val curious = lifeTemper.curiosity.coerceIn(0f, 1f)
         val field = sculpture.field
         val marchStep = max(field.step * 0.45f, 0.015f)
-        val skinMargin = max(field.step * 0.35f, 0.008f)
+        val skinMargin = 0.002f
 
         class EyeEval(
             val key: Pair<Eye, Float>,
@@ -810,10 +826,11 @@ object DetailBuilder {
         for (d in details) if (d is Eye) {
             for (side in if (d.mirror) MIRRORED else SINGLE) {
                 val base = settle(d, sculpture, side)
-                val fzS = fzN * side
+                val effFx = pairFaceFwd?.x ?: fxN
+                val effFzS = (pairFaceFwd?.z ?: fzN) * side
                 val origLook = unit(d.look)
-                val origFwdDot = origLook.x * fxN + origLook.z * fzS
-                val pole = eyePole(d.look, fxN, fzS)
+                val origFwdDot = origLook.x * effFx + origLook.z * effFzS
+                val pole = eyePole(d.look, effFx, effFzS)
                 val a = unit(if (abs(pole.y) < 0.9f) cross(Y, pole) else cross(X, pole))
                 val b = cross(pole, a)
                 val innerSign = if (faceFrame != null && faceFrame.eyeCenters.size >= 2) {
@@ -826,21 +843,23 @@ object DetailBuilder {
                 val gazeIn = (0.045f + 0.035f * curious + sideTurnBonus) * innerSign
                 val gazeUp = (0.025f * proud - 0.045f * shy + 0.015f * merry)
                 val r = eyeVisualRadius(d, base)
-                val view = if (origFwdDot < 0.72f) {
+                val view = if (pairFaceFwd != null) {
+                    P3(pairFaceFwd.x, 0f, pairFaceFwd.z * side)
+                } else if (origFwdDot < 0.72f) {
                     val c45 = 0.70710678f
-                    val vA = P3(fxN * c45 - fzS * c45, 0f, fxN * c45 + fzS * c45)
-                    val vB = P3(fxN * c45 + fzS * c45, 0f, -fxN * c45 + fzS * c45)
+                    val vA = P3(fxN * c45 - effFzS * c45, 0f, fxN * c45 + effFzS * c45)
+                    val vB = P3(fxN * c45 + effFzS * c45, 0f, -fxN * c45 + effFzS * c45)
                     if (vA.x * origLook.x + vA.z * origLook.z >= vB.x * origLook.x + vB.z * origLook.z) vA else vB
                 } else {
-                    P3(fxN, 0f, fzS)
+                    P3(effFx, 0f, effFzS)
                 }
                 val sn = surfaceNormalAt(base, side, pole)
                 val ev = EyeEval(d to side, d, side, base, base, pole, a, b, r, gazeIn, gazeUp, view, sn)
                 val init = evalClearance(ev, base)
                 ev.totalVis = init[0]; ev.unliddedClear = init[1]; ev.minSdf = init[2]
 
-                // If skin covers any part of the iris, shift gently outward while keeping the eyeball back seated in the head.
-                if (ev.unliddedClear < 0.96f || ev.minSdf < skinMargin || ev.totalVis < 0.80f) {
+                // Only shift an eye outward when head skin actually covers part of its unlidded iris (never pop already-clear eyes).
+                if (ev.unliddedClear < 0.92f || ev.totalVis < 0.76f) {
                     val dirs = listOf(
                         unit(P3(pole.x * 0.65f + sn.x * 0.35f, pole.y * 0.65f + sn.y * 0.35f, pole.z * 0.65f + sn.z * 0.35f)),
                         unit(P3(view.x * 0.60f + pole.x * 0.40f, view.y * 0.60f + pole.y * 0.40f, view.z * 0.60f + pole.z * 0.40f)),
@@ -852,7 +871,7 @@ object DetailBuilder {
                     var done = false
                     for (dir in dirs) {
                         if (done) break
-                        var s = 0.008f
+                        var s = 0.006f
                         val maxS = r * 1.05f
                         while (s <= maxS) {
                             val cand = P3(base.x + dir.x * s, base.y + dir.y * s, base.z + dir.z * s)
@@ -864,10 +883,10 @@ object DetailBuilder {
                             if (score > bestScore + 0.005f) {
                                 bestScore = score; bestC = cand; bestInit = res
                             }
-                            if (res[1] >= 0.96f && res[2] >= skinMargin && res[0] >= 0.80f) {
+                            if (res[1] >= 0.94f && res[0] >= 0.78f) {
                                 bestC = cand; bestInit = res; done = true; break
                             }
-                            s += 0.008f
+                            s += 0.006f
                         }
                     }
                     ev.center = bestC
