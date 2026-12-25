@@ -181,10 +181,20 @@ object DesignParser {
                 Limb(FloatArray(nodes.size * 4) { nodes[it / 4][it % 4] }, blend, mirror, LifeParser.parseMove(o["move"]))
             }
             "ball", "cut" -> Ball(point(o["c"]) ?: return null, extents(o["s"]), o["k"] == "cut", blend, mirror)
-            "box" -> Box(
-                point(o["c"]) ?: return null, extents(o["s"]),
-                num(o["r"], 0f, 0.5f, 0.04f), num(o["yaw"], -360f, 360f, 0f), blend, mirror,
-            )
+            "box" -> {
+                val tx = num(o["tx"], 0f, 1f, 0f)
+                val tz = num(o["tz"], 0f, 1f, 0f)
+                val sx = num(o["sx"], -4f, 4f, 0f)
+                val sz = num(o["sz"], -4f, 4f, 0f)
+                val tapered = tx != 0f || tz != 0f || sx != 0f || sz != 0f
+                val boxBlend = num(o["b"], 0f, 0.8f, if (tapered) 0.03f else 0.12f)
+                val boxRound = num(o["r"], 0f, 0.5f, if (tapered) 0f else 0.04f)
+                Box(
+                    point(o["c"]) ?: return null, extents(o["s"]),
+                    boxRound, num(o["yaw"], -360f, 360f, 0f), boxBlend, mirror,
+                    taperX = tx, taperZ = tz, shiftX = sx, shiftZ = sz,
+                )
+            }
             else -> null
         }
         return made?.also { it.tag = ActParser.tag(o["tag"]) }

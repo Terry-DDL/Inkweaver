@@ -28,7 +28,7 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
 
 - `limb`: `p` is up to 24 nodes of `[x, y, z, radius]`
 - `ball`: centre `c`, radii `s`
-- `box`: centre `c`, half extents `s`, corner radius `r`, `yaw`
+- `box`: centre `c`, half extents `s`, corner radius `r`, `yaw`; optional `tx`, `tz` (0 to 1, narrowing toward top: 1 to an edge or point) and `sx`, `sz` (-4 to 4 m, shifting top centre) for gables, roofs, hulls, wedges and pyramids. When used, `r` defaults to 0 and `b` to 0.03, and small gaps (up to 0.25 m) between overlapping neighbours close automatically.
 - `cut`: an ellipsoid like `ball` that carves a hollow. Cuts apply after every solid part.
 
 **Details.**

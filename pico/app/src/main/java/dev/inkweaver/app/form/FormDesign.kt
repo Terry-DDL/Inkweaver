@@ -77,11 +77,19 @@ class Ball(
     override val blend: Float, override val mirror: Boolean,
 ) : Part()
 
-/** Rounded box. [half] is half extents and [yaw] is in degrees. */
+/**
+ * Rounded box, optionally tapering toward the top in x/z ([taperX], [taperZ] in `0..1`, `1` to an edge or point) and
+ * shifting its top centre ([shiftX], [shiftZ] in local metres). [half] is bottom half extents and [yaw] is in degrees.
+ */
 class Box(
     val center: P3, val half: P3, val round: Float, val yaw: Float,
     override val blend: Float, override val mirror: Boolean,
-) : Part()
+    val taperX: Float = 0f, val taperZ: Float = 0f,
+    val shiftX: Float = 0f, val shiftZ: Float = 0f,
+) : Part() {
+    /** True when this box narrows or leans toward its top (IW-48). */
+    val hasTaper: Boolean get() = taperX != 0f || taperZ != 0f || shiftX != 0f || shiftZ != 0f
+}
 
 /** Crisp separate piece. [color] is 0xRRGGBB. */
 sealed class Detail {

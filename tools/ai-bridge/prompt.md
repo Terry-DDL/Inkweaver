@@ -28,7 +28,7 @@ The viewer starts at (0, 1.6, 7) and walks around at a radius of 5.5 to 8.5 m. A
 `parts` are solid clay, fused smoothly. `b` is the blend radius, 0.03 to 0.4.
 {"k":"limb","b":0.2,"m":1,"p":[[x,y,z,radius],...]} tapered chain for bodies, necks, legs, tails, trunks, stems
 {"k":"ball","b":0.1,"c":[x,y,z],"s":[rx,ry,rz]}
-{"k":"box","b":0.03,"c":[x,y,z],"s":[hx,hy,hz],"r":0.05,"yaw":0} half sizes, yaw in degrees
+{"k":"box","b":0.03,"c":[x,y,z],"s":[hx,hy,hz],"r":0.05,"yaw":0} half sizes, yaw in degrees; optional "tx","tz" (0..1 narrow toward top) and "sx","sz" (shift top centre) for clean gables, roofs, wedges, hulls and pyramids
 {"k":"cut","c":[x,y,z],"s":[rx,ry,rz]} carves a mouth, door or window
 
 `details` are crisp separate pieces. `color` is ink, ivory, gold, red, blue, green, white or #rrggbb.
@@ -67,7 +67,7 @@ At s = 1 trees are 4 to 6 m tall, a pavilion 3.8, a house 3.3, a pagoda 7.5. A m
 - A creature or thing has 8 to 18 parts and 14 to 26 details. Spend them on the silhouette and the head: skull, brow, muzzle or beak, eyes. Larger, well-placed shapes beat many small ones.
 - Everything touches something. Feet and walls reach y = 0.05. Eyes sit half outside the head surface, in front of where the head really is. Horns, fins and wings start inside the body. A drawing from the side shows all legs of an animal; an animal with four legs gets two mirrored pairs.
 - Fans carry the drama, never clay lumps or bare spikes. Wings, fins, manes, crests, tail feathers and petals are fans with 6 to 10 long tips that sweep 0.6 to 1.8 m out of the body, curve in one flow and also spread in z, so that they look full from every side. Layer a second, shorter fan in gold or a contrasting pigment over the main ones.
-- A building has a real roof: a long `limb` or slim `box` as the ridge, sloping `fan` blades from the ridge down to the eaves on both sides as tiles, and `line` pieces that turn up at the corners. Never a stack of boxes. Give walls plain or `planks` skin in a light pigment and the roof a contrasting colour.
+- Built shapes (roofs, gables, towers, hulls, wedges, pyramids, crystals) use tapered/shifted `box` with small `r` and `b` so faces stay straight and meet cleanly; add `fan` blades or `line` ridges on top, never a stack of boxes.
 - A flower or tree has a slim stem of radius 0.06 to 0.12 and no thick clay petals: each petal is a fan of 5 to 8 tips with w 0.25 to 0.4, set around a small ball that faces the viewer, in two layers.
 - Add two to five cloud curls, a few flowing lines and small gold accents where they strengthen the form.
 - Use at least three strong pigments that differ in hue from each other and from the ground behind.
