@@ -323,6 +323,11 @@ class LifePlayer(
             }
         }
 
+        // Lying flat, whoever has legs lets the belly down between them; the feet stay on the ground.
+        if (posture == Posture.FLAT && motion.carry == MotionCarry.GROUND && can.gallop > 0f) {
+            targetY = minOf(targetY, -FLAT_SINK * postureAmount)
+        }
+
         joltSec = (joltSec - dt).coerceAtLeast(0f)
         noticeSec = (noticeSec - dt).coerceAtLeast(0f)
         val poseRate = if (activeSteps.isNotEmpty() && answerSec < 0.25f) TOUCH_START_POSE_RATE else POSE_RATE
@@ -709,6 +714,7 @@ class LifePlayer(
         private const val CLIMB_RATE = 1.3f
         private const val SINK_RATE = 0.8f
         private const val FLAP_RATE = 1.3f
+        private const val FLAT_SINK = 0.3f
         private const val FIRST_FLIGHT_SEC = 3f
         private const val FLIGHT_GAP_SEC = 14f
         private const val FIRST_TRICK_SEC = 25f
