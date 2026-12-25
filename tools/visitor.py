@@ -369,55 +369,52 @@ def main():
         print(f"seed={a.seed} mood={design['world']['mood']} ground={design['world']['ground']} strokes={len(strokes)} break={a.break_mode}", flush=True)
         mid_i = max(0, len(strokes) // 2 - 1)
         for idx, pts in enumerate(strokes):
-            emit_stroke(a.device, pts)
-            time.sleep(0.08)
+            emit_stroke(a.device, pts, step_sleep=0.01)
             if idx == mid_i:
                 snap("02_drawing_mid.png")
-        time.sleep(0.35)
         snap("03_drawing_done.png")
 
         # Tap the carved vermilion Enter seal directly; confirm entry started via logcat.
         adb(a.device, "shell", "input", "tap", str(ENTER_SEAL_XY[0]), str(ENTER_SEAL_XY[1]))
-        entered = wait_for_log(a.device, "Enter spatial artwork", timeout=5)
+        entered = wait_for_log(a.device, "Enter spatial artwork", timeout=3)
         enter_method = "seal_tap"
         if not entered:
-            # Log honestly if the emulator raycast missed the seal and trigger entry so the visit proceeds.
             send_cmd(a.device, "enter:0")
-            entered = wait_for_log(a.device, "Enter spatial artwork", timeout=10)
+            entered = wait_for_log(a.device, "Enter spatial artwork", timeout=8)
             enter_method = "whole_way_fallback"
         print(f"enter_method={enter_method} entered={entered}", flush=True)
 
-        # Wait for own world & AI handover (with upper bound keeping whole visit <= 4 min).
-        wait_for_log(a.device, "ww_ai_ready", timeout=55)
-        reached.add("wait"); send_cmd(a.device, "step:wait"); time.sleep(1.2); snap("04_wait.png")
+        # Wait for own world & AI handover (bounded so whole visit stays well under 4 min).
+        wait_for_log(a.device, "ww_ai_ready", timeout=38)
+        reached.add("wait"); send_cmd(a.device, "step:wait"); snap("04_wait.png")
 
-        # Clumsy walk sequence with small shakes, wrong turns, stop at bad moment.
-        send_cmd(a.device, "step:near"); send_cmd(a.device, "walk:goto:0.12,1.62,0.52"); send_cmd(a.device, "aim"); time.sleep(2.4)
+        # Clumsy walk sequence (each pico-cli capture takes ~3s so short sleeps still let motion advance).
+        send_cmd(a.device, "step:near"); send_cmd(a.device, "walk:goto:0.12,1.62,0.52"); send_cmd(a.device, "aim"); time.sleep(0.8)
         reached.add("near"); snap("05_near_0_5m.png")
 
-        send_cmd(a.device, "step:round"); send_cmd(a.device, "walk:round"); send_cmd(a.device, "look:l"); time.sleep(1.5)
-        send_cmd(a.device, "aim"); time.sleep(1.6)
+        send_cmd(a.device, "step:round"); send_cmd(a.device, "walk:round"); send_cmd(a.device, "look:l"); time.sleep(0.5)
+        send_cmd(a.device, "aim"); time.sleep(0.6)
         reached.add("round"); snap("06_round.png")
 
-        send_cmd(a.device, "step:squat"); send_cmd(a.device, "walk:goto:-0.85,0.75,1.25"); send_cmd(a.device, "aim"); time.sleep(2.2)
+        send_cmd(a.device, "step:squat"); send_cmd(a.device, "walk:goto:-0.85,0.75,1.25"); send_cmd(a.device, "aim"); time.sleep(0.7)
         reached.add("squat"); snap("07_squat.png")
 
-        send_cmd(a.device, "step:fast"); send_cmd(a.device, "run:goto:0.08,1.58,0.65"); time.sleep(1.4)
+        send_cmd(a.device, "step:fast"); send_cmd(a.device, "run:goto:0.08,1.58,0.65"); time.sleep(0.5)
         reached.add("fast"); snap("08_fast_approach.png")
 
-        send_cmd(a.device, "step:stop"); send_cmd(a.device, "look:r"); time.sleep(0.4); send_cmd(a.device, "look:l"); send_cmd(a.device, "aim"); time.sleep(1.6)
+        send_cmd(a.device, "step:stop"); send_cmd(a.device, "look:r"); time.sleep(0.2); send_cmd(a.device, "look:l"); send_cmd(a.device, "aim"); time.sleep(0.5)
         reached.add("stop"); snap("09_stop_shake.png")
 
-        send_cmd(a.device, "step:away"); send_cmd(a.device, "walk:goto:0.0,1.65,6.2"); send_cmd(a.device, "aim"); time.sleep(3.6)
+        send_cmd(a.device, "step:away"); send_cmd(a.device, "walk:goto:0.0,1.65,6.2"); send_cmd(a.device, "aim"); time.sleep(1.2)
         reached.add("away"); snap("10_away_6m.png")
 
-        send_cmd(a.device, "step:return"); send_cmd(a.device, "return"); time.sleep(2.8)
+        send_cmd(a.device, "step:return"); send_cmd(a.device, "return"); time.sleep(1.4)
         reached.add("return"); snap("11_return_paper.png")
 
-        send_cmd(a.device, "step:reenter"); send_cmd(a.device, "enter:1"); wait_for_log(a.device, "enter_to_solid_ms", timeout=35); time.sleep(2.0)
+        send_cmd(a.device, "step:reenter"); send_cmd(a.device, "enter:1"); wait_for_log(a.device, "enter_to_solid_ms", timeout=28); time.sleep(0.6)
         reached.add("reenter"); snap("12_reenter.png")
 
-        full_log = adb(a.device, "logcat", "-d", timeout=20).stdout
+        full_log = adb(a.device, "logcat", "-d", "-t", "2000", timeout=20).stdout
         passed, reasons, stats = evaluate_logs(full_log, reached, a.break_mode)
         elapsed = time.monotonic() - t_start
 
