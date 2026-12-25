@@ -23,7 +23,6 @@ object LocalDesign {
     private const val CELL = 0.07f
     private const val MAX_BALLS = 30
     private const val MAX_LIMBS = 48
-    private const val MAX_INK = 90
     /** A closed round line is a ball: as deep as it is wide, up to this. */
     private const val DEEPEST = 1.8f
     private const val NODES = 14
@@ -131,27 +130,6 @@ object LocalDesign {
         /** The solid parts as balls x, y, z, radius, to find what hangs in the air. */
         val solids = discs.mapTo(ArrayList()) { listOf(floatArrayOf(it.x, it.y, 0f, it.r)) }
         var limbs = 0
-        /**
-         * Facial or interior skin mark drawn directly inside a filled body (mouth, brow, cheek stripe, IW-86).
-         * Outlines and structural limbs rely on real sculpted contours and SkinPainter brushwork rather than
-         * floating black wire tubes.
-         */
-        fun faceMark(points: FloatArray, under: Float, frontFace: Boolean, tag: String = "", mirrored: Boolean = !frontFace) {
-            val p = resample(simplify(points), 0.10f)
-            val count = p.size / 2
-            if (count < 2) return
-            fun z(x: Float, y: Float) = n(max(depth(x, y), under) + 0.012f)
-            var start = 0
-            while (details.size < MAX_INK) {
-                val end = min(count, start + 19)
-                val pts = (start until end).joinToString(",") { "[${n(p[it * 2])},${n(p[it * 2 + 1])},${z(p[it * 2], p[it * 2 + 1])}]" }
-                val mJson = if (mirrored) ""","m":1""" else ""
-                val tagJson = if (tag.isNotEmpty()) ""","tag":"$tag"""" else ""
-                details += """{"k":"line"$mJson,"r":0.020,"color":"ink"$tagJson,"p":[$pts]}"""
-                if (end >= count) break
-                start = end - 1
-            }
-        }
         fun limb(points: FloatArray, from: Float, to: Float, move: String?, z: Float = 0f, blend: Float = 0.16f, colorJson: String = "") {
             if (limbs >= MAX_LIMBS) return
             // Points close together keep the smooth curve of a chain from swinging out beside a sharp corner.
@@ -258,15 +236,19 @@ object LocalDesign {
             val (lo, hi) = if (from[1] <= to[1]) from to to else to to from
             parts += """{"k":"limb","b":0.18,"p":[[${n(lo[0])},${n(lo[1])},${n(lo[2])},0.10],[${n(hi[0])},${n(hi[1])},${n(hi[2])},0.10]]}"""
         }
-        // Interior facial strokes (mouths, brows, face marks): tag a centered smile below eyes as "mouth" for skull-nested sculpting.
-        val eyeMidX = if (eyes.isNotEmpty()) eyes.map { lines[it].midX }.average().toFloat() else 0f
-        val eyeMidY = if (eyes.isNotEmpty()) eyes.map { lines[it].midY }.average().toFloat() else 0f
-        if (!denseScribble) for (i in interiorMarks) {
-            val s = lines[i]
-            val isMouth = front && eyes.size == 2 && !s.closed && s.midY < eyeMidY - 0.08f && abs(s.midX - eyeMidX) < 0.35f
-            faceMark(s.line, 0.11f, frontFace = front, tag = if (isMouth) "mouth" else "", mirrored = !front)
+        // All non-eye drawn strokes are painted directly into the skin atlas as brush lines (no tubes, IW-90).
+        val eyeSet = eyes.toSet()
+        val drawnIndices = if (denseScribble) {
+            lines.indices.filter { it !in eyeSet }.sortedByDescending { lines[it].length }.take(18)
+        } else {
+            lines.indices.filter { it !in eyeSet }
+        }
+        val drawnLines = drawnIndices.mapNotNull { idx ->
+            val p = simplify(lines[idx].line, 0.03f)
+            if (p.size >= 4) p else null
         }
         // Living eyes with harmonized jewel iris colour; side-view single eye mirrors cleanly to both sides (IW-86).
+        val eyeMidX = if (eyes.isNotEmpty()) eyes.map { lines[it].midX }.average().toFloat() else 0f
         val bodyCenterX = if (discs.isNotEmpty()) discs.map { it.x }.average().toFloat() else lines.map { it.midX }.average().toFloat()
         val eyeIrisHex = hex(palette.irisHex)
         for ((eIdx, i) in eyes.withIndex()) {
@@ -285,7 +267,13 @@ object LocalDesign {
 
         val measure = measure(lines, rings.map { it.second }, max(paperW, paperH) / 1000f, width, height, legs, eyes.size)
         val result = DesignParser.parse(write(measure, seed, parts, details, palette, discs.isEmpty(), denseScribble)) as? DesignResult.Success ?: return null
-        return Made(result.design, measure)
+        val d = result.design
+        val withLines = FormDesign(
+            d.name, d.story, d.kind, d.viewDistance, d.skin,
+            d.parts, d.details, d.world, d.nature, d.life, d.declaredLegs, d.others, d.atX, d.atZ,
+            drawnLines = drawnLines,
+        )
+        return Made(withLines, measure)
     }
 
     private fun measure(lines: List<Stroke>, rings: List<FloatArray>, paper: Float, w: Float, h: Float, legs: Int, eyes: Int): Measure {

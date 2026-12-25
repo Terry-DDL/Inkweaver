@@ -358,13 +358,16 @@ class FrontFacesTest {
             val made = LocalDesign.of(strokes, name.hashCode().toLong() and 0xffffff)
             assertNotNull("stand-in $name built", made)
             val d = made!!.design
+            // No tube lines; the person's own lines are carried for atlas painting (IW-90).
+            assertTrue("$name has no wire tubes", d.details.none { it is dev.inkweaver.app.form.Line })
+            assertTrue("$name preserves person's drawn lines for atlas painting", d.drawnLines.isNotEmpty())
             // No spurious scales forced on plain strokes.
             assertTrue("$name does not force scales coat", SkinPainter.primaryCoatName(d) != "SCALES")
             val built = FormEngine.build(d, 7L, PaintLimits.FORM)
             val world = PaintedWorld.of(built, d.skin, 7L)
             val pic = world.skinPicture
             assertNotNull("$name builds full SkinPicture atlas", pic)
-            // Verify painted light & coat variation in the atlas.
+            // Verify painted light & coat variation in the atlas, and that person's lines darken the atlas along the strokes.
             var sum = 0.0; var sum2 = 0.0; var n = 0
             fun lum(c: Int) = (((c shr 16) and 0xFF) * 0.299 + ((c shr 8) and 0xFF) * 0.587 + (c and 0xFF) * 0.114) / 255.0
             for (y in 4 until pic!!.height - 4 step 4) for (x in 4 until pic.width - 4 step 4) {
@@ -375,6 +378,18 @@ class FrontFacesTest {
             val std = kotlin.math.sqrt((sum2 / n - mean * mean).coerceAtLeast(0.0))
             assertTrue("$name has luminous painted skin (mean=$mean)", mean > 0.22)
             assertTrue("$name has painted light and coat variation (std=$std)", std > 0.025)
+            // Compare with a line-free copy to verify the person's own strokes actually paint darker brush lines into the atlas.
+            val plainD = FormDesign(
+                d.name, d.story, d.kind, d.viewDistance, d.skin, d.parts, d.details, d.world,
+                d.nature, d.life, d.declaredLegs, d.others, d.atX, d.atZ, drawnLines = emptyList(),
+            )
+            val plainPic = PaintedWorld.of(FormEngine.build(plainD, 7L, PaintLimits.FORM), plainD.skin, 7L).skinPicture!!
+            var darkerPx = 0; var totalPx = 0
+            for (y in 4 until pic.height - 4 step 4) for (x in 4 until pic.width - 4 step 4) {
+                totalPx++
+                if (lum(plainPic.pixels[y * pic.width + x]) - lum(pic.pixels[y * pic.width + x]) > 0.04) darkerPx++
+            }
+            assertTrue("$name atlas visibly paints person's lines ($darkerPx/$totalPx darkened texels)", darkerPx > totalPx / 50)
             // Close-up render is clear & brightly lit (never blacked out by wire tubes, especially scribble!).
             val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
             val skinTex = renderer.skinTexLinear(pic)

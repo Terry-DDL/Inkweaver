@@ -48,6 +48,9 @@ object Settings {
             design.others.map { enforce(it, rest) },
             design.atX,
             design.atZ,
+            if (lift == 0f || design.drawnLines.isEmpty()) design.drawnLines else design.drawnLines.map { line ->
+                FloatArray(line.size) { idx -> if (idx % 2 == 1) line[idx] + lift else line[idx] }
+            },
         )
     }
 

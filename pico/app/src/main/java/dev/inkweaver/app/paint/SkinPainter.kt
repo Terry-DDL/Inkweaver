@@ -92,6 +92,13 @@ internal object SkinPainter {
         var rectX = 0; var rectY = 0; var rectW = MIN_CHART_PX; var rectH = MIN_CHART_PX
     }
 
+    /** Bounding-boxed 2D polyline from the person's own drawing for fast atlas stroke distance lookup (IW-90). */
+    private class DrawnStroke(
+        val pts: FloatArray,
+        val minX: Float, val maxX: Float,
+        val minY: Float, val maxY: Float,
+    )
+
     private class BodyMetrics(
         val minX: Float, val maxX: Float,
         val minY: Float, val maxY: Float,
@@ -125,6 +132,8 @@ internal object SkinPainter {
         val hasMouthLine: Boolean = false,
         val mouthX: Float = 0f, val mouthY: Float = 0f, val mouthZ: Float = 0f,
         val mouthHalfW: Float = 0.14f,
+        /** Person's own drawn 2D strokes painted into the stand-in skin atlas (IW-90). */
+        val drawnStrokes: List<DrawnStroke> = emptyList(),
     ) {
         val height: Float = (maxY - minY).coerceAtLeast(0.1f)
         val diag: Float = sqrt(
@@ -487,26 +496,28 @@ internal object SkinPainter {
                 if (rl > 1e-4f) { eyeRightX = rx / rl; eyeRightZ = rz / rl }
             }
             // Find the frontmost midline surface vertex just below the eye line -> nose / beak / muzzle tip.
-            val eyeFwd = eyeMidX * fx + eyeMidZ * fz
-            val maxLat = max(eyeSpread * 0.38f, maxEyeR * 1.15f)
-            val minDy = -max(eyeSpread * 1.15f, faceR * 0.85f)
-            val maxDy = maxEyeR * 0.55f
-            var bestFwd = -Float.MAX_VALUE
-            for (m in meshes) {
-                val p = m.positions
-                val n = m.normals
-                for (i in p.indices step 3) {
-                    val px = p[i]; val py = p[i + 1]; val pz = p[i + 2]
-                    val dy = py - eyeMidY
-                    if (dy < minDy || dy > maxDy) continue
-                    val lat = abs((px - eyeMidX) * eyeRightX + (pz - eyeMidZ) * eyeRightZ)
-                    if (lat > maxLat) continue
-                    val fwd = px * fx + pz * fz - eyeFwd
-                    val nFwd = n[i] * fx + n[i + 2] * fz
-                    if (nFwd > 0.25f && fwd > -faceR * 0.35f && fwd < faceR * 1.8f) {
-                        val score = fwd - lat * 0.65f - abs(dy + eyeSpread * 0.35f) * 0.12f
-                        if (score > bestFwd) {
-                            bestFwd = score; noseX = px; noseY = py; noseZ = pz; noseProj = fwd; hasNose = true
+            if (design.drawnLines.isEmpty()) {
+                val eyeFwd = eyeMidX * fx + eyeMidZ * fz
+                val maxLat = max(eyeSpread * 0.38f, maxEyeR * 1.15f)
+                val minDy = -max(eyeSpread * 1.15f, faceR * 0.85f)
+                val maxDy = maxEyeR * 0.55f
+                var bestFwd = -Float.MAX_VALUE
+                for (m in meshes) {
+                    val p = m.positions
+                    val n = m.normals
+                    for (i in p.indices step 3) {
+                        val px = p[i]; val py = p[i + 1]; val pz = p[i + 2]
+                        val dy = py - eyeMidY
+                        if (dy < minDy || dy > maxDy) continue
+                        val lat = abs((px - eyeMidX) * eyeRightX + (pz - eyeMidZ) * eyeRightZ)
+                        if (lat > maxLat) continue
+                        val fwd = px * fx + pz * fz - eyeFwd
+                        val nFwd = n[i] * fx + n[i + 2] * fz
+                        if (nFwd > 0.25f && fwd > -faceR * 0.35f && fwd < faceR * 1.8f) {
+                            val score = fwd - lat * 0.65f - abs(dy + eyeSpread * 0.35f) * 0.12f
+                            if (score > bestFwd) {
+                                bestFwd = score; noseX = px; noseY = py; noseZ = pz; noseProj = fwd; hasNose = true
+                            }
                         }
                     }
                 }
@@ -543,7 +554,7 @@ internal object SkinPainter {
         var hasMouthLine = false
         var mouthX = noseX; var mouthY = noseY; var mouthZ = noseZ
         var mouthHalfW = 0.14f
-        if (isCreature && eyes.size >= 2) {
+        if (isCreature && eyes.size >= 2 && design.drawnLines.isEmpty()) {
             val hasExplicitMouthLine = design.details.filterIsInstance<Line>().any { ln ->
                 if (ln.mirror || ln.points.size !in 2..7) return@any false
                 val p0 = ln.points.first(); val p1 = ln.points.last()
@@ -615,6 +626,19 @@ internal object SkinPainter {
                 }
             }
         }
+        val drawnStrokes = if (design.drawnLines.isEmpty()) emptyList() else design.drawnLines.mapNotNull { pts ->
+            if (pts.size < 4) return@mapNotNull null
+            var loX = Float.MAX_VALUE; var hiX = -Float.MAX_VALUE
+            var loY = Float.MAX_VALUE; var hiY = -Float.MAX_VALUE
+            var i = 0
+            while (i + 1 < pts.size) {
+                val px = pts[i]; val py = pts[i + 1]
+                if (px < loX) loX = px; if (px > hiX) hiX = px
+                if (py < loY) loY = py; if (py > hiY) hiY = py
+                i += 2
+            }
+            DrawnStroke(pts, loX, hiX, loY, hiY)
+        }
         val lt = design.effectiveLife().effectiveTemper()
         val subjectMaterial = design.effectiveLife().effectiveMaterial(design)
         val isTranslucent = PaintedWorld.isTranslucentSubject(design)
@@ -628,6 +652,7 @@ internal object SkinPainter {
             subjectMaterial = subjectMaterial, isTranslucent = isTranslucent, isDressed = isDressed,
             sideEyedAmt = sideEyedAmt,
             hasMouthLine = hasMouthLine, mouthX = mouthX, mouthY = mouthY, mouthZ = mouthZ, mouthHalfW = mouthHalfW,
+            drawnStrokes = drawnStrokes,
         )
     }
 
@@ -1426,6 +1451,11 @@ internal object SkinPainter {
             b = mix(b, inkTint[2], inkAmt)
         }
 
+        // Distance to the person's own drawn strokes (when present on a stand-in being, IW-90).
+        val hasDrawn = metrics.drawnStrokes.isNotEmpty() && !isDetail
+        val drawnBaseW = if (metrics.drawnStrokes.size >= 10) 0.028f else 0.044f
+        val drawnDist = if (hasDrawn) drawnLineDistance(x, y, metrics.drawnStrokes, drawnBaseW * 3.4f) else Float.MAX_VALUE
+
         // 5. Pattern: strong gold on the back, larger there and finer toward the edge,
         //    breaking off crisply like a drying brush, plus a few fine strokes leading to the eyes.
         if (pattern != SkinPattern.NONE) {
@@ -1480,18 +1510,23 @@ internal object SkinPainter {
                 val pat = patOut[0]
                 val relief = patOut[1] * mask
                 val bristle = 0.82f + 0.18f * smoothstep(0.18f, 0.68f, Noise.value(pu * 16f + x * 4f, pv * 9f + y * 4f, z * 5f + 1.9f))
-                val strength = (pat * mask * bristle).coerceIn(0f, 0.96f)
+                // On a stand-in with the person's own lines, keep the background pattern quiet between the strokes (IW-90).
+                val quietScale = if (hasDrawn) {
+                    0.34f * smoothstep(drawnBaseW * 1.1f, drawnBaseW * 3.0f, drawnDist)
+                } else 1f
+                val strength = (pat * mask * bristle * quietScale).coerceIn(0f, 0.96f)
                 r = mix(r, ar, strength)
                 g = mix(g, ag, strength)
                 b = mix(b, ab, strength)
                 // Painted relief depth: shaded under-lip and raised crown highlight so scales/feathers/fur read close up (IW-77).
-                if (relief < -0.01f) {
-                    val dep = (-relief * 0.28f).coerceIn(0f, 0.34f)
+                val reliefQ = relief * quietScale
+                if (reliefQ < -0.01f) {
+                    val dep = (-reliefQ * 0.28f).coerceIn(0f, 0.34f)
                     r = mix(r, foldInk[0], dep)
                     g = mix(g, foldInk[1], dep)
                     b = mix(b, foldInk[2], dep)
-                } else if (relief > 0.01f) {
-                    val hi = (relief * 0.11f).coerceIn(0f, 0.14f)
+                } else if (reliefQ > 0.01f) {
+                    val hi = (reliefQ * 0.11f).coerceIn(0f, 0.14f)
                     r = (r * (1f + hi) + hi * 0.28f).coerceIn(0f, 1f)
                     g = (g * (1f + hi) + hi * 0.25f).coerceIn(0f, 1f)
                     b = (b * (1f + hi) + hi * 0.18f).coerceIn(0f, 1f)
@@ -1604,6 +1639,23 @@ internal object SkinPainter {
                 r = (r * (1f + hi * 0.72f) + hi * sheenBias).coerceIn(0f, 1f)
                 g = (g * (1f + hi * 0.72f) + hi * sheenBias * 0.96f).coerceIn(0f, 1f)
                 b = (b * (1f + hi * 0.72f) + hi * sheenBias * 0.90f).coerceIn(0f, 1f)
+            }
+        }
+
+        // 6b. Paint the person's own drawn lines into the stand-in skin atlas as brush lines a little darker than the body (IW-90).
+        if (hasDrawn && drawnDist < drawnBaseW * 1.75f) {
+            val strokeW = drawnBaseW * (0.85f + 0.30f * washMid)
+            val lineCore = 1f - smoothstep(strokeW * 0.42f, strokeW * 1.15f, drawnDist)
+            val washHalo = (1f - smoothstep(strokeW * 0.88f, strokeW * 1.65f, drawnDist)) * 0.20f
+            val bristle = 0.78f + 0.22f * smoothstep(0.18f, 0.76f, Noise.value(x * 16f + y * 5f, y * 16f - x * 5f, z * 7f))
+            val amt = (max(lineCore, washHalo) * bristle * 0.56f).coerceIn(0f, 0.60f)
+            if (amt > 0.005f) {
+                val lr = mix(foldInk[0], inkTint[0], 0.35f) * 0.66f
+                val lg = mix(foldInk[1], inkTint[1], 0.35f) * 0.66f
+                val lb = mix(foldInk[2], inkTint[2], 0.35f) * 0.66f
+                r = mix(r, lr, amt)
+                g = mix(g, lg, amt)
+                b = mix(b, lb, amt)
             }
         }
 
@@ -1761,6 +1813,33 @@ internal object SkinPainter {
         out[0] = (r * grain).coerceIn(0f, 1f)
         out[1] = (g * grain).coerceIn(0f, 1f)
         out[2] = (b * grain).coerceIn(0f, 1f)
+    }
+
+    /** Fast 2D distance from `(x, y)` to the nearest segment of the person's drawn lines, capped at [maxDist] (IW-90). */
+    private fun drawnLineDistance(x: Float, y: Float, strokes: List<DrawnStroke>, maxDist: Float): Float {
+        var bestD2 = maxDist * maxDist
+        var pad = maxDist
+        for (si in strokes.indices) {
+            val s = strokes[si]
+            if (x < s.minX - pad || x > s.maxX + pad || y < s.minY - pad || y > s.maxY + pad) continue
+            val p = s.pts
+            var i = 0
+            while (i + 3 < p.size) {
+                val ax = p[i]; val ay = p[i + 1]
+                val bx = p[i + 2]; val by = p[i + 3]
+                val dx = bx - ax; val dy = by - ay
+                val l2 = dx * dx + dy * dy
+                val t = if (l2 < 1e-8f) 0f else (((x - ax) * dx + (y - ay) * dy) / l2).coerceIn(0f, 1f)
+                val qx = x - (ax + dx * t); val qy = y - (ay + dy * t)
+                val d2 = qx * qx + qy * qy
+                if (d2 < bestD2) {
+                    bestD2 = d2
+                    pad = sqrt(d2)
+                }
+                i += 2
+            }
+        }
+        return if (bestD2 >= maxDist * maxDist) Float.MAX_VALUE else sqrt(bestD2)
     }
 
     /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey and white bellies stay bright. */
