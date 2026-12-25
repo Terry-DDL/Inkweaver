@@ -84,6 +84,7 @@ object FormEngine {
                 organic = d.kind == DesignKind.CREATURE,
                 frontX = fx,
                 frontZ = fz,
+                eyes = d.details.filterIsInstance<Eye>(),
             )
             BuiltSubject(
                 d, sculpture,
