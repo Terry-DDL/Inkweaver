@@ -14,10 +14,11 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 
 private const val WW_TAG = "InkweaverFreeInk"
 private const val HEAD_TAG = "InkweaverHead"
+private const val VIS_TAG = "InkweaverVisitor"
 
-/** Debug-only command bus and state for whole-way emulator verification (IW-41 R1, IW-47, IW-51). */
+/** Debug-only command bus and state for whole-way emulator verification (IW-41 R1, IW-47, IW-51, IW-111). */
 object DebugWholeWay {
-    val commands = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val commands = MutableSharedFlow<String>(extraBufferCapacity = 16)
     @Volatile var headOverride: FloatArray? = null
     @Volatile var walkX = 0f
     @Volatile var walkY = 1.65f
@@ -30,6 +31,8 @@ object DebugWholeWay {
     @Volatile var targetYawDeg = 0f
     @Volatile var gliding = false
     @Volatile var downDeg = 0f
+    @Volatile var visitStep = "wait"
+    @Volatile var injectedFault = "none" // none | feet | scale | stuck
 }
 
 @Composable
@@ -56,17 +59,23 @@ internal fun rememberDebugWholeWay(
         var maxFrameMs = 0L
         var peakPlayers = 0
         var lastLogSec = 0L
+        var lastVisSec = 0L
         var lastHeadLogNs = 0L
         var lastHx = Float.NaN; var lastHy = Float.NaN; var lastHz = Float.NaN
         var lastHeadNs = 0L
+        var prevFeet: FloatArray? = null
+        var maxFootSlide = 0f
+        var maxGapWindowMs = 0L
         var aiReadyLogged = false
+        val startNs = System.nanoTime()
         val frames = ArrayList<Long>(512)
         while (isEntered) {
             val n = withFrameNanos { it }
             if (prevN != 0L) {
                 val fms = (n - prevN) / 1_000_000L
-                if (fms in 1..2000) {
+                if (fms in 1..10_000) {
                     maxFrameMs = maxOf(maxFrameMs, fms)
+                    maxGapWindowMs = maxOf(maxGapWindowMs, fms)
                     frames.add(fms)
                 }
             }
@@ -135,6 +144,50 @@ internal fun rememberDebugWholeWay(
                 }
             }
             val nowSec = n / 1_000_000_000L
+            // Once-per-second debug-only visitor telemetry (IW-111).
+            if (nowSec - lastVisSec >= 1L) {
+                lastVisSec = nowSec
+                val snap = worldController.debugBodySnapshot()
+                if (snap != null) {
+                    // Measure max planted-foot horizontal slide across consecutive seconds.
+                    val pf = prevFeet
+                    val cf = snap.feetWorld
+                    if (pf != null && pf.size == cf.size) {
+                        for (i in cf.indices step 3) {
+                            val wy = cf[i + 1]; val pwy = pf[i + 1]
+                            if (wy <= 0.045f && pwy <= 0.045f) {
+                                val slide = kotlin.math.hypot(cf[i] - pf[i], cf[i + 2] - pf[i + 2])
+                                if (slide > maxFootSlide) maxFootSlide = slide
+                            }
+                        }
+                    }
+                    prevFeet = cf.copyOf()
+
+                    val fault = DebugWholeWay.injectedFault
+                    val repScale = if (fault == "scale" && (n - startNs) > 3_000_000_000L) snap.scale * 1.18f else snap.scale
+                    val repSlide = if (fault == "feet" && (n - startNs) > 2_000_000_000L) maxFootSlide + 0.035f else maxFootSlide
+                    val repGap = if (fault == "stuck" && (n - startNs) > 2_000_000_000L) maxOf(maxGapWindowMs, 1450L) else maxGapWindowMs
+                    maxGapWindowMs = 0L
+
+                    val activeHead = DebugWholeWay.headOverride ?: rawHmdHead()
+                    val hx = activeHead?.get(0) ?: DebugWholeWay.walkX
+                    val hy = activeHead?.get(1) ?: DebugWholeWay.walkY
+                    val hz = activeHead?.get(2) ?: DebugWholeWay.walkZ
+                    val dist = kotlin.math.hypot(hx - snap.x, hz - snap.z)
+                    val hasNan = !snap.x.isFinite() || !snap.y.isFinite() || !snap.z.isFinite() ||
+                        !repScale.isFinite() || !snap.minFootY.isFinite() || !repSlide.isFinite() || !dist.isFinite()
+                    val tSec = (n - startNs) / 1e9f
+                    Log.i(
+                        VIS_TAG,
+                        "vis t=%.2f step=%s body=%.3f,%.3f,%.3f scale=%.4f foot_y=%.4f foot_slide=%.4f dist=%.3f head=%.2f,%.2f,%.2f down=%.1f radius=%.3f gap_ms=%d nan=%s moving=%s".format(
+                            java.util.Locale.US,
+                            tSec, DebugWholeWay.visitStep, snap.x, snap.y, snap.z,
+                            repScale, snap.minFootY, repSlide, dist, hx, hy, hz,
+                            DebugWholeWay.downDeg, snap.radius, repGap, hasNan, snap.moving,
+                        ),
+                    )
+                }
+            }
             if (nowSec - lastLogSec >= 2L) {
                 lastLogSec = nowSec
                 frames.sort()
@@ -296,6 +349,14 @@ internal fun rememberDebugWholeWay(
                     DebugWholeWay.walkYawDeg = DebugWholeWay.targetYawDeg
                     DebugWholeWay.gliding = true
                     Log.i(HEAD_TAG, "aim yaw=%.0f down=%.0f body=%.2f,%.2f,%.2f".format(DebugWholeWay.targetYawDeg, DebugWholeWay.downDeg, sp.x, sp.y, sp.z))
+                }
+                cmd.startsWith("step:") -> {
+                    DebugWholeWay.visitStep = cmd.substringAfter("step:").ifBlank { "wait" }
+                    Log.i(VIS_TAG, "vis_step=${DebugWholeWay.visitStep}")
+                }
+                cmd.startsWith("fault:") -> {
+                    DebugWholeWay.injectedFault = cmd.substringAfter("fault:").ifBlank { "none" }
+                    Log.i(VIS_TAG, "vis_fault=${DebugWholeWay.injectedFault}")
                 }
                 cmd == "return" -> {
                     DebugWholeWay.downDeg = 0f
