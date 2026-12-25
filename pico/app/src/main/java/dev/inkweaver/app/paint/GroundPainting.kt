@@ -256,6 +256,10 @@ internal class GroundPainting(
         val slate = rgb(0x7c95b3)
         val mist = rgb(0xb8cae0)
         val deep = rgb(0x4c6582)
+        val toSun = layout.plan.lightDir
+        val level = hypot(toSun[0], toSun[2]).coerceAtLeast(1e-6f)
+        val sunX = toSun[0] / level * 1.4f
+        val sunZ = toSun[2] / level * 1.4f
         // Continuous domain-warped fBM cloud banks so sunlit rims flow seamlessly into shadowed valleys.
         canvas.wash { x, z, out ->
             val warpX = Noise.cloud(x * 0.09f + shift, 1.7f, z * 0.11f) * 3.8f
@@ -265,7 +269,7 @@ internal class GroundPainting(
             val fine = Noise.value(x * 0.48f + shift, 7.3f, z * 0.52f)
             val height = (macro * 0.56f + mid * 0.30f + fine * 0.14f).coerceIn(0f, 1f)
             // Sample slightly toward the sun for gentle sunlit crest shading.
-            val litMacro = Noise.cloud((x + 1.1f + warpX) * 0.11f + shift, 2.3f, (z - 0.9f + warpZ) * 0.14f)
+            val litMacro = Noise.cloud((x + sunX + warpX) * 0.11f + shift, 2.3f, (z + sunZ + warpZ) * 0.14f)
             val slope = ((macro - litMacro) * 3.4f + 0.5f).coerceIn(0f, 1f)
             val bank = Painter.step(0.36f, 0.66f, height)
             val crest = Painter.step(0.55f, 0.80f, height * 0.72f + slope * 0.28f)

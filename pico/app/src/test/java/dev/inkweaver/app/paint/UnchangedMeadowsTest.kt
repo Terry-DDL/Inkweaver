@@ -26,16 +26,17 @@ class UnchangedMeadowsTest {
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
     // Updated for IW-87 (seed-driven composition, sunlit ridges, round lotus pads, feathered flower drifts, curved sand ripples, ground-tinted shadow).
     // IW-88: one plan and one light for each world, so ridges, dunes, sky, shadows and composition changed.
+    // IW-89: new ground painting changed grass, land drawings and near ground.
     private val before = mapOf(
-        "beast grass" to "d487150f", "beast snow" to "46240d2d", "beast water" to "fc1a802e", "beast air" to "cb328d00",
-        "land grass" to "aa9067cb", "land snow" to "a25fe190", "land water" to "9de981ed", "land air" to "070e08d4",
-        "drawing LAND" to "e81bc17d", "drawing WATER" to "58f32891", "drawing AIR" to "96b1b908",
+        "beast grass" to "315aa315", "beast snow" to "46240d2d", "beast water" to "fc1a802e", "beast air" to "cb328d00",
+        "land grass" to "f410f8ad", "land snow" to "a25fe190", "land water" to "9de981ed", "land air" to "070e08d4",
+        "drawing LAND" to "df3ec190", "drawing WATER" to "58f32891", "drawing AIR" to "96b1b908",
     )
 
-    /** Updated for IW-87 and IW-88. */
+    /** Updated for IW-87, IW-88 and IW-89. */
     private val besideTheDesert = mapOf(
-        "carp" to "eca0e727", "carp near" to "4d7da426", "grass dunes" to "c4bb2a0b", "grass dunes near" to "cd3f0cb3",
-        "snow dunes" to "5176cfbd", "snow dunes near" to "51248d55", "water dunes" to "18c5fbb9", "water dunes near" to "487f4571",
+        "carp" to "eca0e727", "carp near" to "939054e1", "grass dunes" to "184aa6b8", "grass dunes near" to "769e5ce9",
+        "snow dunes" to "5176cfbd", "snow dunes near" to "51248d55", "water dunes" to "18c5fbb9", "water dunes near" to "7bfe0537",
         "whale" to "5e4a65c1", "wreck" to "d18fe052",
     )
 
