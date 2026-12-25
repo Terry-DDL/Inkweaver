@@ -24,18 +24,18 @@ import org.junit.Test
 class UnchangedMeadowsTest {
     // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Updated for IW-65 (origin/main merge) + IW-64 Step 2+3 near framing, middle story, coral gardens, and calm drifts.
+    // Updated for IW-67 (origin/feat/things mountains/arches/corals/kelp) + IW-64 PM #1-5 (mist, drifts, shadow, foot blend).
     private val before = mapOf(
-        "beast grass" to "3d0c1350", "beast snow" to "d3cf4c17", "beast water" to "8ccfecd0", "beast air" to "1d09e5b2",
-        "land grass" to "abd60f60", "land snow" to "0f741b3c", "land water" to "bb5b174f", "land air" to "4732fa02",
-        "drawing LAND" to "d1967806", "drawing WATER" to "8ff4273c", "drawing AIR" to "a4679f65",
+        "beast grass" to "37688f8a", "beast snow" to "75226b05", "beast water" to "d3571c9f", "beast air" to "fcf98e4d",
+        "land grass" to "52cc7218", "land snow" to "1dcd566a", "land water" to "fe451a9e", "land air" to "075b6199",
+        "drawing LAND" to "15ed1aac", "drawing WATER" to "401ed2fa", "drawing AIR" to "99fa07fa",
     )
 
-    /** Updated for IW-65 (origin/main merge) + IW-64 Step 2+3 framing/drifts + Step 8 deeper sea palettes. */
+    /** Updated for IW-67 (origin/feat/things) + IW-64 Step 8 deeper sea palettes + PM #1-5 (mist, drifts, shadow, foot blend). */
     private val besideTheDesert = mapOf(
-        "carp" to "f87941cf", "carp near" to "0477e396", "grass dunes" to "cda11ea5", "grass dunes near" to "527802e4",
-        "snow dunes" to "920a6ea0", "snow dunes near" to "00fe0752", "water dunes" to "e902902b", "water dunes near" to "09affabf",
-        "whale" to "16b567f1", "wreck" to "6d37f2c4",
+        "carp" to "d8fd54aa", "carp near" to "dbaa2b6f", "grass dunes" to "6b46866f", "grass dunes near" to "e02760f1",
+        "snow dunes" to "976e9305", "snow dunes near" to "00fe0752", "water dunes" to "f37e66f6", "water dunes near" to "09affabf",
+        "whale" to "1d98b2c0", "wreck" to "3a88d2f8",
     )
 
     @Test

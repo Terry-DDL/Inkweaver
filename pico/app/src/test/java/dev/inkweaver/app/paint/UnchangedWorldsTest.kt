@@ -15,11 +15,11 @@ import org.junit.Test
  * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
-    // Updated for IW-65 (origin/main merge) + IW-64 Step 2+3 near framing, middle story, coral gardens, and calm drifts.
+    // Updated for IW-67 (origin/feat/things mountains/arches/corals/kelp) + IW-64 PM #1-5 (mist, drifts, shadow, foot blend).
     private val before = mapOf(
-        "beast" to "7072bc10", "fish" to "55e6f4c3", "bird" to "de40ab9e", "lighthouse" to "fe708e02", "land" to "555ff6f3",
-        "drawing-beast" to "626e3ccf",
-        "body-beast" to "75c63552", "body-fish" to "546acbc3", "body-bird" to "3a6975af", "body-lighthouse" to "83908580",
+        "beast" to "5ae2d4f1", "fish" to "78e045c4", "bird" to "4c52c62c", "lighthouse" to "7726b309", "land" to "3ed238be",
+        "drawing-beast" to "01c03769",
+        "body-beast" to "32115064", "body-fish" to "2451b650", "body-bird" to "a2b6c7ce", "body-lighthouse" to "aeea28f9",
     )
 
     @Test
