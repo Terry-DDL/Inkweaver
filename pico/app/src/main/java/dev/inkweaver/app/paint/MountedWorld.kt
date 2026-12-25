@@ -507,22 +507,25 @@ internal class MountedWorld(
         for ((idx, b) in group.batches.withIndex()) {
             val phase = if (b.layer == PaintLayer.SCULPTURE) 0.4f else idx * 1.15f
             val amp = if (b.layer == PaintLayer.SCULPTURE) 0.55f else 1f
-            val ts = 1f + (WorldInMaking.inkTrembleScale(elapsedSec, phase) - 1f) * w * amp
+            val tx = WorldInMaking.inkTrembleShift(elapsedSec, phase) * w * amp
+            val tz = WorldInMaking.inkTrembleShift(elapsedSec, phase + 1.57f) * w * amp
+            // Outline and colour share exact scale so distant objects never turn solid black (IW-52).
             if (b.layer != PaintLayer.SCULPTURE && !inHandover) {
                 val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = idx * 1.37f)
-                PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(ts, gy * ts, ts))
+                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3(1f, gy, 1f))
                 PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
                 b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
             } else {
-                PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(ts, ts, ts))
+                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3.ONE)
             }
         }
         if (!inHandover) {
             for ((idx, b) in group.instancedBatches.withIndex()) {
                 if (b.layer == PaintLayer.SCULPTURE) continue
                 val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = (idx + 3) * 1.73f)
-                val ts = 1f + (WorldInMaking.inkTrembleScale(elapsedSec, idx * 0.9f) - 1f) * w
-                PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(ts, gy * ts, ts))
+                val tx = WorldInMaking.inkTrembleShift(elapsedSec, idx * 0.9f) * w
+                val tz = WorldInMaking.inkTrembleShift(elapsedSec, idx * 0.9f + 1.57f) * w
+                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3(1f, gy, 1f))
                 PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
                 b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
             }

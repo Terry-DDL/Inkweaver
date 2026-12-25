@@ -66,6 +66,21 @@ sealed class Part {
 
     /** Short name the design gave this part, so that rules can name it (IW-43). */
     var tag: String = ""
+
+    /** Returns a copy of this part shifted by ([dx], [dy], [dz]), preserving every other field including [tag] (IW-52). */
+    fun moved(dx: Float, dy: Float, dz: Float): Part = when (this) {
+        is Limb -> Limb(
+            FloatArray(nodes.size) { k ->
+                when (k % 4) { 0 -> nodes[k] + dx; 1 -> nodes[k] + dy; 2 -> nodes[k] + dz; else -> nodes[k] }
+            },
+            blend, mirror, move,
+        )
+        is Ball -> Ball(P3(center.x + dx, center.y + dy, center.z + dz), radii, cut, blend, mirror)
+        is Box -> Box(
+            P3(center.x + dx, center.y + dy, center.z + dz), half, round, yaw, blend, mirror,
+            taperX, taperZ, shiftX, shiftZ,
+        )
+    }.also { it.tag = tag }
 }
 
 /** Tapered chain. [nodes] holds x, y, z, radius for each node. */

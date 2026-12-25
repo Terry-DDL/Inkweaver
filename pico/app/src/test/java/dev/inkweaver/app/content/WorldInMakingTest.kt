@@ -122,15 +122,15 @@ class WorldInMakingTest {
 
         var maxSculptureDev = 0f
         var maxNearDev = 0f
-        var prevTremble = WorldInMaking.inkTrembleScale(0f)
+        var prevTremble = WorldInMaking.inkTrembleShift(0f)
         var t = 0f
         while (t < 60f) {
             assertEquals(0f, WorldInMaking.horizonSwayDeg(t), 0f)
             maxSculptureDev = maxOf(maxSculptureDev, abs(WorldInMaking.layerScaleY(PaintLayer.SCULPTURE, t) - 1f))
             maxNearDev = maxOf(maxNearDev, abs(WorldInMaking.layerScaleY(PaintLayer.NEAR, t) - 1f))
             assertEquals(0f, WorldInMaking.layerOffsetY(PaintLayer.SCULPTURE, t), 0f)
-            val tr = WorldInMaking.inkTrembleScale(t)
-            assertTrue(tr in 1.0f..1.03f)
+            val tr = WorldInMaking.inkTrembleShift(t)
+            assertTrue("tremble shift too large: $tr", tr in -0.012f..0.012f)
             assertTrue("tremble flickers too fast", abs(tr - prevTremble) < 0.005f)
             prevTremble = tr
             t += 0.05f

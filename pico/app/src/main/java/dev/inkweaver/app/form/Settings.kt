@@ -163,11 +163,7 @@ object Settings {
 
     private fun P3.up(d: Float) = P3(x, y + d, z)
 
-    private fun Part.lifted(d: Float): Part = when (this) {
-        is Limb -> Limb(FloatArray(nodes.size) { if (it % 4 == 1) nodes[it] + d else nodes[it] }, blend, mirror, move)
-        is Ball -> Ball(center.up(d), radii, cut, blend, mirror)
-        is Box -> Box(center.up(d), half, round, yaw, blend, mirror)
-    }.also { it.tag = tag }
+    private fun Part.lifted(d: Float): Part = moved(0f, d, 0f)
 
     private fun Detail.lifted(d: Float): Detail = when (this) {
         is Eye -> Eye(center.up(d), radius, look, color, mirror)
