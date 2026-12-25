@@ -15,11 +15,11 @@ import org.junit.Test
  * worlds without a setting must update them. All of them changed then.
  */
 class UnchangedWorldsTest {
-    // Updated for IW-80 step 4 (cloud billows, snow drifts, moon halo, clean ridge mist, softer grass shade).
+    // Updated for IW-81 (declaration-order cuts, resting expressive eyelids & gaze, directional surface coats).
     private val before = mapOf(
-        "beast" to "23cbc815", "fish" to "85b4dcae", "bird" to "670dfbbc", "lighthouse" to "6e4f6203", "land" to "0479295b",
+        "beast" to "01687ec0", "fish" to "ebf5728f", "bird" to "20276088", "lighthouse" to "9951aabb", "land" to "0479295b",
         "drawing-beast" to "23a63f57",
-        "body-beast" to "8f0fc113", "body-fish" to "b1762b56", "body-bird" to "3ffa3670", "body-lighthouse" to "8269b232",
+        "body-beast" to "8f0fc113", "body-fish" to "b1762b56", "body-bird" to "3ffa3670", "body-lighthouse" to "54dfce86",
     )
 
     @Test

@@ -418,8 +418,11 @@ object DetailBuilder {
         val chord = distP3(p0, pLast)
         val midWorld = P3(pMid.x, pMid.y, pMid.z * side)
 
-        // 1. Facial brow: short curve directly above one of the eyes.
-        if (pts.size in 2..5 && chord < max(ff.maxEyeR * 5.2f, 0.56f)) {
+        // 1. Facial brow: short horizontal curve (3..5 points) directly above one of the eyes.
+        val chordDx = pLast.x - p0.x; val chordDy = pLast.y - p0.y; val chordDz = (pLast.z - p0.z) * side
+        val chordLat = abs(chordDx * ff.rightX + chordDy * ff.rightY + chordDz * ff.rightZ)
+        val chordFwd = abs(chordDx * ff.fwdX + chordDy * ff.fwdY + chordDz * ff.fwdZ)
+        if (pts.size in 3..5 && chord < max(ff.maxEyeR * 5.2f, 0.56f) && chordLat > chordFwd * 0.75f) {
             var bestEyeIdx = -1; var bestEyeDist = Float.MAX_VALUE
             for (ei in ff.eyeCenters.indices) {
                 val ec = ff.eyeCenters[ei]
@@ -470,13 +473,14 @@ object DetailBuilder {
             }
         }
 
-        // 2. Facial mouth: unmirrored open curve below the eyes spanning the midline near the face surface.
-        if (!d.mirror && pts.size in 2..7 && chord < max(ff.spread * 2.5f, 1.15f)) {
+        // 2. Facial mouth: unmirrored horizontal open curve (3..7 points) below the eyes spanning the midline near the face.
+        if (!d.mirror && pts.size in 3..7 && chord < max(ff.spread * 2.5f, 1.15f) && chordLat > chordFwd * 0.9f) {
             val dx = midWorld.x - ff.midX; val dy = midWorld.y - ff.midY; val dz = midWorld.z - ff.midZ
             val up = dx * ff.upX + dy * ff.upY + dz * ff.upZ
             val lat = abs(dx * ff.rightX + dy * ff.rightY + dz * ff.rightZ)
             val isMouth = d.tag == "mouth" || (
-                up < -ff.maxEyeR * 0.55f &&
+                ff.eyeCenters.size >= 2 &&
+                    up < -ff.maxEyeR * 0.55f &&
                     up > -max(ff.spread * 1.55f, 0.78f) &&
                     lat < max(ff.spread * 0.48f, 0.20f) &&
                     field.sample(midWorld.x, midWorld.y, midWorld.z) < 0.22f
@@ -607,7 +611,7 @@ object DetailBuilder {
      * Works in the +z frame: [side] -1 reads the field at -z.
      */
     internal fun settle(eye: Eye, sculpture: Sculpture, side: Float): P3 {
-        val depth = eye.radius * 0.34f
+        val depth = eye.radius * 0.25f
         val c = eye.center
         val w = unit(eye.look)
         fun at(t: Float) = sculpture.field.sample(c.x + w.x * t, c.y + w.y * t, (c.z + w.z * t) * side) + depth
