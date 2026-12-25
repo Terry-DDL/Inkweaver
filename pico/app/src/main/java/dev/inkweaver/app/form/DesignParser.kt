@@ -54,7 +54,7 @@ object DesignParser {
     private const val DEFAULT_PIGMENT = 0x7a4a30
     private const val INK = 0x1b1714
     private val PALETTE = mapOf(
-        "ink" to INK, "ivory" to 0xe9dfc6, "gold" to 0xb98a35, "red" to 0xa8341f,
+        "ink" to INK, "ivory" to 0xe9dfc6, "gold" to 0xb98a35, "red" to 0xd03824,
         "blue" to 0x2b5f8c, "green" to 0x2f7f63, "white" to 0xf2eee2,
     )
 

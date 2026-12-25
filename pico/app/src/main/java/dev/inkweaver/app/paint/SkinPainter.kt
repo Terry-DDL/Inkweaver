@@ -42,6 +42,8 @@ internal object SkinPainter {
         val deepBack: FloatArray,
         val inkTint: FloatArray,
         val foldInk: FloatArray,
+        val warmRed: Float,
+        val value: Float,
     )
 
     private class PartMaterial(
@@ -100,24 +102,27 @@ internal object SkinPainter {
 
     private fun buildPigment(hex: Int): PartPigment {
         val tint = Painter.rgb(hex)
-        val warmBelly = makeBellyPigment(tint)
-        val cleanFace = makeFacePigment(tint)
-        val deepBack = floatArrayOf(
-            (tint[0] * 0.74f).coerceIn(0f, 1f),
-            (tint[1] * 0.72f).coerceIn(0f, 1f),
-            (tint[2] * 0.78f).coerceIn(0f, 1f),
-        )
-        val inkTint = floatArrayOf(
-            (tint[0] * 0.24f + 0.09f).coerceIn(0f, 1f),
-            (tint[1] * 0.22f + 0.085f).coerceIn(0f, 1f),
-            (tint[2] * 0.24f + 0.09f).coerceIn(0f, 1f),
-        )
-        val foldInk = floatArrayOf(
-            (tint[0] * 0.34f + 0.06f).coerceIn(0f, 1f),
-            (tint[1] * 0.34f + 0.07f).coerceIn(0f, 1f),
-            (tint[2] * 0.40f + 0.10f).coerceIn(0f, 1f),
-        )
-        return PartPigment(hex, tint, warmBelly, cleanFace, deepBack, inkTint, foldInk)
+        val hsv = rgbToHsv(tint[0], tint[1], tint[2])
+        val h = hsv[0]; val s = hsv[1]; val v = hsv[2]
+        val isDark = smoothstep(0.42f, 0.16f, v)
+        val redDist = min(h, 360f - h)
+        val warmRed = (1f - smoothstep(16f, 46f, redDist)) * smoothstep(0.24f, 0.55f, s)
+        val warmBelly = makeBellyPigment(tint, hsv, warmRed)
+        val cleanFace = makeFacePigment(tint, hsv)
+        // Chroma-preserving deepening: cinnabar deepens into luminous crimson rather than muddy brown;
+        // dark pigments stay clear and readable instead of collapsing to black mud (IW-72).
+        val deepH = if (warmRed > 0.25f) shiftHueToward(h, 354f, 7f * warmRed) else shiftHueToward(h, 224f, 6f)
+        val deepS = (s * (1.12f + 0.10f * warmRed)).coerceIn(0f, 0.96f)
+        val deepV = max(v * (0.76f + 0.11f * isDark), min(v, 0.16f))
+        val deepBack = hsvToRgb(deepH, deepS, deepV)
+        val foldH = if (warmRed > 0.25f) shiftHueToward(h, 350f, 10f * warmRed) else shiftHueToward(h, 226f, 12f)
+        val foldS = (s * (1.10f + 0.12f * warmRed)).coerceIn(0f, 0.95f)
+        val foldV = max(v * (0.50f + 0.16f * isDark), 0.14f)
+        val foldInk = hsvToRgb(foldH, foldS, foldV)
+        val inkS = (s * (0.82f + 0.12f * warmRed)).coerceIn(0f, 0.88f)
+        val inkV = max(v * (0.38f + 0.14f * isDark), 0.11f)
+        val inkTint = hsvToRgb(foldH, inkS, inkV)
+        return PartPigment(hex, tint, warmBelly, cleanFace, deepBack, inkTint, foldInk, warmRed, v)
     }
 
     private fun resolveMaterials(
@@ -1011,17 +1016,31 @@ internal object SkinPainter {
             }
         }
 
-        // 2. Warm and cool temperature shift across lit/front vs shaded/flank slopes.
+        // 2. Warm/cool temperature shift across lit vs shaded slopes, preserving cinnabar red and dark clarity (IW-72).
         val lightDot = nx * Painter.LIGHT[0] + ny * Painter.LIGHT[1] + nz * Painter.LIGHT[2]
         val warmAmt = (smoothstep(-0.10f, 0.75f, lightDot) * 0.65f + faceMask * 0.35f) * (0.75f + 0.5f * washMid)
         val coolAmt = smoothstep(0.25f, -0.65f, lightDot) * (1f - faceMask * 0.75f) * (0.75f + 0.5f * (1f - washMid))
-        r = (r + 0.048f * warmAmt - 0.032f * coolAmt).coerceIn(0f, 1f)
-        g = (g + 0.020f * warmAmt + 0.008f * coolAmt).coerceIn(0f, 1f)
-        b = (b - 0.026f * warmAmt + 0.044f * coolAmt).coerceIn(0f, 1f)
+        val darkScale = smoothstep(0.14f, 0.48f, pigment.value)
+        // On lit slopes: gently lift brightness with a light warm glint proportional to pigment value.
+        val litBoost = 1f + 0.065f * warmAmt
+        r = (r * litBoost + 0.022f * warmAmt * darkScale).coerceIn(0f, 1f)
+        g = (g * litBoost + 0.010f * warmAmt * darkScale).coerceIn(0f, 1f)
+        b = (b * litBoost - 0.012f * warmAmt * darkScale).coerceIn(0f, 1f)
+        // On shaded slopes: deepen toward the chroma-faithful deepBack, adding cool shift only off warm reds.
+        if (coolAmt > 0.001f) {
+            val shadeMix = coolAmt * (0.28f + 0.10f * pigment.warmRed)
+            r = mix(r, deepBack[0], shadeMix)
+            g = mix(g, deepBack[1], shadeMix)
+            b = mix(b, deepBack[2], shadeMix)
+            val coolTint = coolAmt * (1f - pigment.warmRed * 0.92f) * darkScale
+            r = (r - 0.018f * coolTint).coerceIn(0f, 1f)
+            g = (g + 0.005f * coolTint).coerceIn(0f, 1f)
+            b = (b + 0.026f * coolTint).coerceIn(0f, 1f)
+        }
 
         // 3. Deeper tone in folds, creases, and between limbs — strictly suppressed on the clean face.
         if (ao > 0.001f) {
-            val foldAmt = (ao * 0.56f * (1f - faceMask * 0.96f)).coerceIn(0f, 0.60f)
+            val foldAmt = (ao * (0.52f - 0.10f * pigment.warmRed) * (1f - faceMask * 0.96f)).coerceIn(0f, 0.56f)
             r = mix(r, foldInk[0], foldAmt)
             g = mix(g, foldInk[1], foldAmt)
             b = mix(b, foldInk[2], foldAmt)
@@ -1071,10 +1090,11 @@ internal object SkinPainter {
                 mask = smoothstep(0.42f, 0.54f, cov + (dryStreak - 0.50f) * 0.58f)
             }
 
-            // Crisp vivid accent colour (only lightly modulated by fold AO so gold gleams cleanly).
-            val ar = (mix(accent[0], foldInk[0], ao * 0.16f * (1f - faceMask)) + 0.035f * warmAmt - 0.015f * coolAmt).coerceIn(0f, 1f)
-            val ag = (mix(accent[1], foldInk[1], ao * 0.16f * (1f - faceMask)) + 0.018f * warmAmt + 0.004f * coolAmt).coerceIn(0f, 1f)
-            val ab = (mix(accent[2], foldInk[2], ao * 0.16f * (1f - faceMask)) - 0.014f * warmAmt + 0.020f * coolAmt).coerceIn(0f, 1f)
+            // Crisp vivid accent colour (chroma-preserved in folds and shade so red/gold accents never muddy).
+            val aoAcc = ao * 0.14f * (1f - faceMask)
+            val ar = (accent[0] * (1f - aoAcc * 0.35f + 0.045f * warmAmt - 0.04f * coolAmt)).coerceIn(0f, 1f)
+            val ag = (accent[1] * (1f - aoAcc * 0.42f + 0.030f * warmAmt - 0.05f * coolAmt)).coerceIn(0f, 1f)
+            val ab = (accent[2] * (1f - aoAcc * 0.42f + 0.015f * warmAmt - 0.03f * coolAmt)).coerceIn(0f, 1f)
 
             if (mask > 0.01f) {
                 // Larger motifs on the back (0.76x frequency), finer toward the flanks and edges (1.42x frequency).
@@ -1128,31 +1148,32 @@ internal object SkinPainter {
         out[2] = (b * grain).coerceIn(0f, 1f)
     }
 
-    /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey like fog. */
-    private fun makeBellyPigment(tint: FloatArray): FloatArray {
-        val hsv = rgbToHsv(tint[0], tint[1], tint[2])
-        // Shift hue very slightly toward warm parchment/gold (at most 14 deg) while keeping body hue recognizable.
-        val h = shiftHueToward(hsv[0], 42f, 14f)
-        val s = (hsv[1] * 0.46f).coerceIn(0.12f, 0.48f)
-        val v = max(hsv[2] + 0.34f, 0.87f).coerceAtMost(0.96f)
+    /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey and reds stay clean. */
+    private fun makeBellyPigment(tint: FloatArray, hsv: FloatArray, warmRed: Float): FloatArray {
+        val targetH = if (warmRed > 0.25f) 24f else 42f
+        val maxShift = if (warmRed > 0.25f) 10f else 14f
+        val h = shiftHueToward(hsv[0], targetH, maxShift)
+        val s = (hsv[1] * (0.46f + 0.14f * warmRed)).coerceIn(0.12f, 0.62f)
+        val darkScale = smoothstep(0.14f, 0.36f, hsv[2])
+        val v = mix(max(hsv[2] + 0.14f, 0.26f), max(hsv[2] + 0.34f, 0.87f), darkScale).coerceAtMost(0.96f)
         val rgb = hsvToRgb(h, s, v)
         return floatArrayOf(
-            (rgb[0] + 0.032f).coerceIn(0f, 1f),
-            (rgb[1] + 0.018f).coerceIn(0f, 1f),
-            (rgb[2] - 0.010f).coerceIn(0f, 1f),
+            (rgb[0] + 0.028f * darkScale).coerceIn(0f, 1f),
+            (rgb[1] + 0.016f * darkScale).coerceIn(0f, 1f),
+            (rgb[2] - 0.008f * darkScale).coerceIn(0f, 1f),
         )
     }
 
     /** Clean luminous face pigment lifted from the body's own hue without mud or grey. */
-    private fun makeFacePigment(tint: FloatArray): FloatArray {
-        val hsv = rgbToHsv(tint[0], tint[1], tint[2])
+    private fun makeFacePigment(tint: FloatArray, hsv: FloatArray): FloatArray {
         val h = shiftHueToward(hsv[0], 40f, 7f)
-        val s = (hsv[1] * 0.78f).coerceIn(0.18f, 0.76f)
-        val v = max(hsv[2] + 0.25f, 0.74f).coerceAtMost(0.95f)
+        val s = (hsv[1] * 0.78f).coerceIn(0.16f, 0.78f)
+        val darkScale = smoothstep(0.14f, 0.36f, hsv[2])
+        val v = mix(max(hsv[2] + 0.12f, 0.28f), max(hsv[2] + 0.24f, 0.74f), darkScale).coerceAtMost(0.95f)
         val rgb = hsvToRgb(h, s, v)
         return floatArrayOf(
-            (rgb[0] + 0.022f).coerceIn(0f, 1f),
-            (rgb[1] + 0.012f).coerceIn(0f, 1f),
+            (rgb[0] + 0.020f * darkScale).coerceIn(0f, 1f),
+            (rgb[1] + 0.010f * darkScale).coerceIn(0f, 1f),
             rgb[2].coerceIn(0f, 1f),
         )
     }
