@@ -115,7 +115,8 @@ class WorldSceneController {
      * The sculpture sits at the origin of the mounted world's root, which is offset from [rootEntity] by [kitOriginOffset];
      * both the head and the touched place go through here, so they share one frame. Null when no world stands.
      */
-    fun stageToSubjectLocal(point: Vector3): Vector3? = standing?.root?.convertPositionFrom(point, null)
+    fun stageToSubjectLocal(point: Vector3): Vector3? =
+        if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 
     /**
      * Debug only: reports a touch on the standing world's first target of [kindName] (the enum name), at [x]/[y]/[z]
@@ -267,6 +268,7 @@ class WorldSceneController {
         standing = null
         drops.clear()
         activeSteadyTris = 0; activeDrawCalls = 0
+        walkOffset = Vector3.ZERO
         redraw()
     }
 
