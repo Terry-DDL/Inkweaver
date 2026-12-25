@@ -39,7 +39,9 @@ import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 private const val TAG = "InkweaverDebugWorld"
@@ -367,11 +369,33 @@ fun DebugWorldStage() {
             if (mounted) {
                 // No HMD here: stand the person at the home place in stage metres (0, 1.6, 0) and convert it the same way
                 // the real stage does, so a touched creature turns to face the camera (IW-16A).
-                val head = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))?.let { floatArrayOf(it.x, it.y, it.z) }
+                var head = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))?.let { floatArrayOf(it.x, it.y, it.z) }
+                if (DebugWorldActivity.walkScript && head != null) {
+                    // The camera cannot walk, so the world is carried under it: what is seen is what the walker would see.
+                    val home = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))!!.z
+                    head = scriptedHead(moverTime)
+                    val far = hypot(head[0], head[2])
+                    val angle = atan2(head[0], head[2])
+                    PaintedBatchRenderer.setTransform(
+                        controller.rootEntity, Vector3(-home * sin(angle), 0f, home * cos(angle) - far),
+                        EulerAngles(0f, -angle * 180f / PI.toFloat(), 0f),
+                    )
+                }
                 controller.animate(moverTime, head = head)
             }
         },
     )
+}
+
+/**
+ * A person for runs without head tracking, in the subject's own metres (`walk_script`): stands 7 m away until 8 s,
+ * walks round until 18 s, comes slowly until 28 s, steps back until 34 s, then rushes in and stays.
+ */
+private fun scriptedHead(t: Float): FloatArray {
+    fun ramp(from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
+    val angle = 1.4f * sin(2f * PI.toFloat() * ramp(8f, 18f))
+    val far = 7f - 4.5f * ramp(18f, 28f) + 4f * ramp(30f, 34f) - 4.5f * ramp(36f, 37.5f)
+    return floatArrayOf(far * sin(angle), 1.6f, far * cos(angle))
 }
 
 internal fun sampleDrawingStrokes(kind: String): List<InkStroke> {

@@ -37,7 +37,7 @@ class Mind(private val temper: LifeTemper, private val seed: Long) {
         age += dt
         val rush = (approach - 0.5f).coerceAtLeast(0f)
         val close = ((2.5f - distance) / 2f).coerceIn(0f, 1f)
-        val mid = if (distance in 1.5f..5f) 1f else 0f
+        val mid = if (distance in 1.5f..SEES) 1f else 0f
         val still = if (stillSec > 1.5f) 1f else 0f
         val leaving = (-approach - 0.2f).coerceIn(0f, 1f)
         fear = fade(fear, temper.fear * 0.25f, dt) + dt * temper.fear * (rush * 1.6f + close * 0.3f)
@@ -70,9 +70,9 @@ class Mind(private val temper: LifeTemper, private val seed: Long) {
                 Want.WATCH -> 0.35f
                 Want.COME -> curiosity * (1f - fear) + if (distance > 3f) 0.1f else 0f
                 Want.FOLLOW -> if (leaving) curiosity * (1f - fear) * 1.6f else 0f
-                Want.KEEP_AWAY -> if (distance < 3f) fear * 0.9f else 0f
-                Want.FLEE -> if (distance < 4f) fear * fear * 1.5f else 0f
-                Want.THREATEN -> if (distance < 4.5f) anger * 1.1f else 0f
+                Want.KEEP_AWAY -> if (distance < 6f) fear * 0.9f else 0f
+                Want.FLEE -> if (distance < 6f) fear * fear * 1.5f else 0f
+                Want.THREATEN -> if (distance < 6.5f) anger * 1.1f else 0f
                 Want.HIDE -> if (canHide) fear * 0.7f else 0f
                 Want.PLAY -> play
                 Want.TRICK -> if (hasTrick) 0.2f + play * 0.3f else 0f
@@ -95,8 +95,10 @@ class Mind(private val temper: LifeTemper, private val seed: Long) {
         anger = anger.coerceIn(0f, 1f); play = play.coerceIn(0f, 1f)
     }
 
-    private companion object {
-        const val FADE_SEC = 4f
-        const val FIRST_LOOK_SEC = 1.2f
+    companion object {
+        /** A person who stands this near is someone to be curious about. */
+        const val SEES = 8.5f
+        private const val FADE_SEC = 4f
+        private const val FIRST_LOOK_SEC = 1.2f
     }
 }
