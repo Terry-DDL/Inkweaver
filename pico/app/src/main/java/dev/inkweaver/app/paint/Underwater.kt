@@ -271,7 +271,7 @@ internal object Underwater {
             val tubeDeep = intArrayOf(0x54368c, 0xb05828, 0xa43a5c)[(variant + 1) % 3]
             val tubePale = intArrayOf(0xd4bcf4, 0xffe098, 0xffccd0)[(variant + 1) % 3]
             val tubeCount = pick(4, 3, 2, 2)
-            val tubeScale = if (heroMode == 2) 1.12f else 0.78f
+            val tubeScale = if (heroMode == 2) 0.96f else 0.72f
             for (i in 0 until tubeCount) {
                 val a = i * 2.4f + rot
                 val off = if (i == 0) 0f else d.range(0.08f, 0.16f)
@@ -303,10 +303,10 @@ internal object Underwater {
             val sSides = pick(9, 7, 6, 5)
             if (heroMode == 2) {
                 color(shelfDeep, 0.70f)
-                tube(floatArrayOf(sx, 0.06f, sz, sx + 0.05f, 0.78f, sz, sx, 1.48f, sz), pick(4, 3, 2, 1), pick(6, 5, 4, 3)) { 0.16f - 0.07f * it }
+                tube(floatArrayOf(sx, 0.06f, sz, sx + 0.04f, 0.56f, sz, sx, 1.08f, sz), pick(4, 3, 2, 1), pick(6, 5, 4, 3)) { 0.15f - 0.06f * it }
             }
             for (i in 0 until shelfCount) {
-                val sy = if (heroMode == 2) 0.30f + i * 0.32f else 0.28f + i * 0.20f
+                val sy = if (heroMode == 2) 0.24f + i * 0.21f else 0.26f + i * 0.18f
                 val size = (if (heroMode == 2) 0.56f - i * 0.05f else 0.42f - i * 0.07f) * d.range(0.92f, 1.12f)
                 val wave = d.range(0f, TURN)
                 val ox = sx + cos(rot + i * 2.1f) * (if (heroMode == 2) 0.18f else 0.12f)
@@ -327,9 +327,9 @@ internal object Underwater {
                 }
             }
 
-            // Branching staghorn coral: commanding 1.85..2.05 m hero when heroMode == 0, lower overlapping companion otherwise.
+            // Branching staghorn coral: commanding ~1.22 m hero within CORAL's sightline envelope when heroMode == 0.
             val depth = pick(3, 2, 2, 1)
-            val stagScale = when (heroMode) { 0 -> 1.28f; 1 -> 0.72f; else -> 0.58f }
+            val stagScale = when (heroMode) { 0 -> 0.80f; 1 -> 0.62f; else -> 0.52f }
             fun grow(x: Float, y: Float, z: Float, turn: Float, up: Float, long: Float, thick: Float, lvl: Int) {
                 val out = cos(up) * long
                 val ex = x + cos(turn) * out; val ey = y + sin(up) * long; val ez = z + sin(turn) * out
@@ -358,7 +358,7 @@ internal object Underwater {
         // 2. Overlapping sea-fan lace (towering 1.72..1.98 m cathedral hero when heroMode == 1) + anemones around the foot.
         if (level < 3) {
             val fol = FoliageBuilder()
-            val fanH = if (heroMode == 1) d.range(1.68f, 1.96f) else d.range(0.75f, 1.05f)
+            val fanH = if (heroMode == 1) d.range(1.06f, 1.22f) else d.range(0.68f, 0.90f)
             val fx = if (heroMode == 1) rx(0.02f, -0.08f) else rx(-0.20f, -0.18f)
             val fz = if (heroMode == 1) rz(0.02f, -0.08f) else rz(-0.20f, -0.18f)
             addFanLace(fol, d, fx, 0.18f, fz, rot + 0.5f, height = fanH, rootHex = intArrayOf(0x9a3a64, 0xc27e2c, 0xc23e2c)[(variant + 2) % 3], tipHex = intArrayOf(0xf4acc4, 0xffe49c, 0xffb28a)[(variant + 2) % 3], depth = pick(4, 3, 2, 0))

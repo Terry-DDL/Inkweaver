@@ -44,7 +44,7 @@ internal object Garden {
 
     /** Low table with inward curved legs. Its top is at [TABLE]. */
     fun table(b: ItemBuilder) = with(b) {
-        solid(dark = 0.1f) {
+        solid(dark = 0.1f, line = 0.7f) {
             color(0x8a3b27); box(0f, TABLE - 0.02f, 0f, 0.78f, 0.02f, 0.25f)
             color(0x6e2c20); box(0f, TABLE - 0.065f, 0f, 0.7f, 0.028f, 0.215f)
         }

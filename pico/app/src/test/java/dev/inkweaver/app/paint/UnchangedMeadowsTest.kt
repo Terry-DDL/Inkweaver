@@ -22,20 +22,18 @@ import org.junit.Test
  * A change that is meant to repaint these worlds must update them.
  */
 class UnchangedMeadowsTest {
-    // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
-    // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Water and air cast no contact shadow, so they are untouched.
+    // Updated for IW-30C, IW-65, and IW-67 world things (mountains, underwater, desert, near rocks and trees).
     private val before = mapOf(
-        "beast grass" to "7a3f1a17", "beast snow" to "45d361aa", "beast water" to "920593d1", "beast air" to "0b5df375",
-        "land grass" to "7fc17753", "land snow" to "0c382297", "land water" to "62d16523", "land air" to "73c8b3bb",
-        "drawing LAND" to "ddbd7ed1", "drawing WATER" to "6922df31", "drawing AIR" to "25c9d09b",
+        "beast grass" to "dff88036", "beast snow" to "eca91c0d", "beast water" to "b50892c3", "beast air" to "834b4058",
+        "land grass" to "c2f836ce", "land snow" to "95c2bbbe", "land water" to "82159331", "land air" to "69cdedc9",
+        "drawing LAND" to "28314224", "drawing WATER" to "cf218237", "drawing AIR" to "9e1ffc80",
     )
 
-    /** Taken before the desert was painted anew. Updated for IW-30C, IW-37, IW-41, IW-60, and IW-65 fine form/skin/contours. */
+    /** Taken before the desert was painted anew. Updated for IW-30C, IW-37, IW-41, IW-60, IW-65, and IW-67 world things. */
     private val besideTheDesert = mapOf(
-        "carp" to "017ea703", "carp near" to "355a331d", "grass dunes" to "b4842529", "grass dunes near" to "3331bef0",
-        "snow dunes" to "6a5ede2d", "snow dunes near" to "02c4a7fe", "water dunes" to "c51ae0b9", "water dunes near" to "09affabf",
-        "whale" to "0924dc4e", "wreck" to "e6b9976a",
+        "carp" to "2eada780", "carp near" to "e0aa4a9f", "grass dunes" to "72c2ecc9", "grass dunes near" to "3331bef0",
+        "snow dunes" to "de349903", "snow dunes near" to "02c4a7fe", "water dunes" to "d21068c6", "water dunes near" to "09affabf",
+        "whale" to "373efc65", "wreck" to "e14aa5c6",
     )
 
     @Test

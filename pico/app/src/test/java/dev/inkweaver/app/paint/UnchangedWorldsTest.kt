@@ -16,9 +16,9 @@ import org.junit.Test
  */
 class UnchangedWorldsTest {
     private val before = mapOf(
-        "beast" to "287fadda", "fish" to "943215d2", "bird" to "00eabe55", "lighthouse" to "a389d51e", "land" to "e90419a1",
-        "drawing-beast" to "864fa636",
-        "body-beast" to "ce2420d8", "body-fish" to "1db82f05", "body-bird" to "a0ea8d76", "body-lighthouse" to "16822d1e",
+        "beast" to "26eeae57", "fish" to "82f7e39c", "bird" to "e5a0549c", "lighthouse" to "3d3f4d6b", "land" to "96420aae",
+        "drawing-beast" to "f2828d5d",
+        "body-beast" to "1f02b879", "body-fish" to "be4885c3", "body-bird" to "5bea7d02", "body-lighthouse" to "466ca8bb",
     )
 
     @Test
