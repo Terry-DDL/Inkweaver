@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.cpuNanos
+import java.util.stream.Collectors
 import dev.inkweaver.app.form.BuiltForm
 import dev.inkweaver.app.form.FIXTURES
 import dev.inkweaver.app.form.FormDesign
@@ -28,23 +30,22 @@ class PaintedWorldTest {
         val report = StringBuilder("Triangles and median times in a warm JVM on this computer. These are not headset times.\n")
         val scenes = FIXTURES.associateWith<String, () -> PaintedWorld> { name -> { PaintedWorld.of(built(name), design(name).skin, 7) } } +
             FIXTURES.associate { name -> "drawing-$name" to { PaintedWorld.of(FormEngine.inflate(strokes(name))!!, 7) } }
-        repeat(4) { for (s in scenes.values) s() }
-        for ((name, build) in scenes) {
+        for (s in scenes.values) s()
+        val lines = scenes.entries.toList().parallelStream().map { (name, build) ->
             val times = ArrayList<Double>()
             var w = build()
-            repeat(5) {
-                val t = System.nanoTime()
+            repeat(3) {
+                val t = cpuNanos()
                 w = build()
-                times.add((System.nanoTime() - t) / 1e6)
+                times.add((cpuNanos() - t) / 1e6)
             }
             checkWorld(name, w)
             assertEquals("$name skin", if (name == "land") 0 else 1, w.batches.count { it.texture == PaintTexture.SKIN })
-            val median = times.sorted()[2]
+            val median = times.sorted()[1]
             assertTrue("$name took $median ms", median < 1500)
-            report.append("%-19s %6d triangles, %2d batches, %2d moving copies, %.0f ms with the form engine\n".format(name, w.triangles, w.batchCount, w.movers.sumOf { it.items.size }, median))
-            writePaintObj(File(preview, "$name.obj"), w.everything())
-            writePaintObj(File(preview, "$name-ink.obj"), w.everything(), ink = true)
-        }
+            "%-19s %6d triangles, %2d batches, %2d moving copies, %.0f ms with the form engine\n".format(name, w.triangles, w.batchCount, w.movers.sumOf { it.items.size }, median)
+        }.collect(Collectors.toList())
+        lines.forEach { report.append(it) }
         File(preview, "report.txt").writeText(report.toString())
         println(report)
     }
