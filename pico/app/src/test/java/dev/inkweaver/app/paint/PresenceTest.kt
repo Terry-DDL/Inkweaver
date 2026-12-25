@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import java.util.stream.Collectors
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
@@ -292,10 +293,10 @@ class PresenceTest {
     @Test
     fun storedBodiesAreSeenForWhatTheyDo() {
         val dump = System.getenv("SKIN_DUMP")?.let { File(it) }
-        val all = listOf("shelled", "cat", "bird", "fish", "winged", "long").map { name ->
+        val all = listOf("shelled", "cat", "bird", "fish", "winged", "long").parallelStream().map { name ->
             val d = (DesignParser.parse(File("src/test/resources/ai/answer-$name.json").readText()) as DesignResult.Success).design
             watch(name, d, (PI / 2).toFloat(), dump = dump)
-        }
+        }.collect(Collectors.toList())
         for (s in all) println("SEEN ${s.name} long=${s.long} face=${s.faceOff.map { it.toInt() }} axis=${s.axisOff.map { it.toInt() }} differs=${s.differs}")
         judge(all)
     }
@@ -309,7 +310,8 @@ class PresenceTest {
     private fun randomBodies(statures: Random?) {
         val rng = Random(59L)
         val coarse = FormLimits(sculptureTriangles = 1200, sculptureStep = 0.08f, fieldCells = 12_000, fieldSamples = 500_000)
-        val all = (0 until 200).map { n ->
+        // The bodies are drawn from the dice one after another, then watched side by side.
+        val bodies = (0 until 200).map { n ->
             val front = rng.nextFloat() * 2f * PI.toFloat()
             val c = cos(front); val s = sin(front)
             fun at(x: Float, y: Float, z: Float) = P3(x * c - z * s, y, x * s + z * c)
@@ -361,8 +363,8 @@ class PresenceTest {
                     )
                 },
             )
-            watch("r$n(long=$long,head=$head,legs=$legs)", d, rng.nextFloat() * 2f * PI.toFloat(), coarse)
+            Triple("r$n(long=$long,head=$head,legs=$legs)", d, rng.nextFloat() * 2f * PI.toFloat())
         }
-        judge(all)
+        judge(bodies.parallelStream().map { (name, d, bearing) -> watch(name, d, bearing, coarse) }.collect(Collectors.toList()))
     }
 }

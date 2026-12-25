@@ -1,6 +1,9 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.paint.FoliageBuilder.Companion.blend
+import dev.inkweaver.app.paint.StandingBrush.bud
+import dev.inkweaver.app.paint.StandingBrush.curvedBloom
+import dev.inkweaver.app.paint.StandingBrush.curvedLeaf
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -8,78 +11,101 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Plants of middle height, 0.3 to 1.5 m, between the grass at the viewer's feet and the trees. Their light is painted
- * in, like that of all [Foliage]. Iris and weeds are larger groups of the plants that already grow in the fields.
+ * Plants of middle height, 0.3 to 1.5 m, between the grass at the viewer's feet and the trees.
+ * Directional sun/shade comes from [PlacePlan.lightDir] via [Placer].
  */
 internal object Shrubs {
     private const val TURN = 2 * PI.toFloat()
     private fun rgb(c: Int) = Painter.rgb(c)
 
-    private val LEAF_DARK = rgb(0x1f5148); private val LEAF = rgb(0x3f8a5c); private val LEAF_LIT = rgb(0xa9c971); private val LEAF_COLD = rgb(0x2f6f72)
+    private val LEAF_DARK = rgb(0x1a4640); private val LEAF = rgb(0x3a8458); private val LEAF_LIT = rgb(0xa4c86e); private val LEAF_COLD = rgb(0x2c6c70)
     private val WOOD = rgb(0x4d382e); private val WOOD_LIT = rgb(0x8a6a4c)
     private val SNOW = rgb(0xf8fbfd); private val SNOW_DIM = rgb(0xc3d3e6)
 
     private inline fun ItemBuilder.leaves(seed: Long, fill: FoliageBuilder.(Dice) -> Unit) = foliage(FoliageBuilder().apply { fill(Dice(seed)) })
 
-    /** How much light falls on something that faces this way, 0 to 1. */
-    private fun lit(x: Float, y: Float, z: Float) = (0.5f + 0.5f * (x * Painter.LIGHT[0] + y * Painter.LIGHT[1] + z * Painter.LIGHT[2])).coerceIn(0f, 1f)
-
-    /** A broad leaf folded along its rib: one half in light, one in shade. */
-    private fun FoliageBuilder.leaf(x: Float, y: Float, z: Float, a: Float, long: Float, rise: Float, wide: Float, dark: FloatArray, pale: FloatArray, ink: Float) {
-        val dx = cos(a) * long; val dz = sin(a) * long
-        val sx = -sin(a) * wide / 2; val sz = cos(a) * wide / 2
-        val root = vertex(x, y, z, dark, ink); val tip = vertex(x + dx, y + rise, z + dz, pale, ink * 0.5f)
-        val my = y + rise * 0.62f + wide * 0.16f
-        val l = vertex(x + dx * 0.48f + sx, my, z + dz * 0.48f + sz, blend(dark, pale, 0.75f), ink * 0.55f)
-        val r = vertex(x + dx * 0.48f - sx, my, z + dz * 0.48f - sz, blend(dark, pale, 0.3f), ink * 0.95f)
-        triangle(root, tip, l); triangle(root, r, tip)
-    }
-
-    /** Leaves over a dome of radius [r] and height [h], with dark ones inside, so that nobody looks through it. */
+    /** Curved folded leaves over a dome of radius [r] and height [h], with dark wash blades inside for depth. */
     private fun FoliageBuilder.dome(d: Dice, count: Int, r: Float, h: Float, long: Float, wide: Float, dark: FloatArray, body: FloatArray, pale: FloatArray, inside: Int) {
         for (i in 0 until inside * 2) {
             val a = i * 2.4f; val q = r * 0.42f * sqrt(i / (inside * 2f))
-            blade(cos(a) * q, -0.02f, sin(a) * q, a, h * d.range(0.5f, 0.86f), r * d.range(0.15f, 0.4f), r * d.range(0.34f, 0.5f), dark, blend(dark, body, d.range(0.3f, 0.9f)), d.range(0.7f, 0.95f), false, a + d.range(0.6f, 2.4f))
+            blade(cos(a) * q, -0.02f, sin(a) * q, a, h * d.range(0.5f, 0.86f), r * d.range(0.15f, 0.4f), r * d.range(0.34f, 0.5f), dark, blend(dark, body, d.range(0.3f, 0.9f)), d.range(0.72f, 0.95f), false, a + d.range(0.6f, 2.4f))
         }
         for (i in 0 until count) {
-            val a = i * 2.4f + d.range(-0.3f, 0.3f); val up = 1 - 0.98f * (i + 0.5f) / count
-            val flat = sqrt(max(0f, 1 - up * up)); val q = d.range(0.74f, 0.94f)
-            val light = (lit(cos(a) * flat, up, sin(a) * flat) + d.range(-0.22f, 0.22f)).coerceIn(0f, 1f)
-            leaf(cos(a) * flat * r * q, up * h * q, sin(a) * flat * r * q, a + d.range(-0.5f, 0.5f), long * d.range(0.8f, 1.25f), long * (up - 0.25f) * 0.9f, wide * d.range(0.85f, 1.2f), blend(dark, body, light * 0.6f), blend(body, pale, light), 0.9f - 0.45f * light)
+            val a = i * 2.399f + d.range(-0.3f, 0.3f); val up = 1f - 0.96f * (i + 0.5f) / max(count, 1)
+            val flat = sqrt(max(0f, 1f - up * up)); val q = d.range(0.72f, 0.94f)
+            val topT = Painter.step(0.08f, 0.88f, up + d.range(-0.15f, 0.15f))
+            val l = long * d.range(0.82f, 1.22f)
+            val w = wide * d.range(0.85f, 1.18f)
+            val rise = l * (0.18f + up * 0.48f)
+            val droop = l * (0.14f + (1f - up) * 0.22f)
+            curvedLeaf(
+                cos(a) * flat * r * q, up * h * q, sin(a) * flat * r * q,
+                a + d.range(-0.48f, 0.48f), l, rise, droop, w,
+                blend(dark, body, topT * 0.45f), blend(dark, body, 0.55f + topT * 0.35f), blend(body, pale, topT),
+                0.86f - 0.44f * topT,
+            )
         }
     }
 
-    /** Rose, white and crimson. */
+    /** Rose, white and crimson peony palettes: deep throat, rich mid, pearl rim. */
     private val PEONY = listOf(
-        listOf(rgb(0xb52a52), rgb(0xe77a98), rgb(0xfbd3d6)), listOf(rgb(0xd98a96), rgb(0xf8e2d8), rgb(0xfffaf0)), listOf(rgb(0x6d1024), rgb(0xc02440), rgb(0xee6a6e)),
+        listOf(rgb(0x6c142e), rgb(0xdc587c), rgb(0xfde0e2)),
+        listOf(rgb(0x9a4858), rgb(0xf2d0cc), rgb(0xfffaf0)),
+        listOf(rgb(0x4a0818), rgb(0xb81f3c), rgb(0xf47a7e)),
     )
 
-    /** The king of flowers: heavy heads of ruffled petals above deep-cut leaves. */
+    /** The king of flowers: heavy curved ruffled peonies in three sizes + plump buds above arching leaves. */
     fun peony(b: ItemBuilder, variant: Int) = b.leaves(5003L + variant * 31) { d ->
-        dome(d, b.pick(40, 28, 16, 7), 0.42f, 0.46f, 0.25f, 0.17f, LEAF_DARK, LEAF, LEAF_LIT, b.pick(8, 6, 4, 3))
+        dome(d, b.pick(26, 18, 11, 5), 0.42f, 0.46f, 0.26f, 0.18f, LEAF_DARK, LEAF, LEAF_LIT, b.pick(8, 6, 4, 3))
         val (deep, body, pale) = PEONY[variant]
+        val sizeLadder = floatArrayOf(1.18f, 0.96f, 0.78f)
         for (i in 0 until b.pick(6, 5, 3, 2)) {
-            val a = i * 2.4f + 0.5f; val r = if (i == 0) 0.04f else d.range(0.2f, 0.36f)
-            val x = cos(a) * r; val z = sin(a) * r; val h = 0.62f - r * 0.5f + d.range(-0.04f, 0.06f); val q = d.range(0.115f, 0.15f) * b.pick(1f, 1f, 1.15f, 1.3f)
-            val nx = cos(a) * r * 1.6f; val nz = sin(a) * r * 1.6f
+            val a = i * 2.4f + 0.5f; val r = if (i == 0) 0.04f else d.range(0.19f, 0.35f)
+            val x = cos(a) * r; val z = sin(a) * r; val h = 0.62f - r * 0.48f + d.range(-0.04f, 0.05f)
+            val q = 0.128f * sizeLadder[i % 3] * b.pick(1f, 1.05f, 1.18f, 1.32f)
+            val nx = cos(a) * r * 1.5f; val nz = sin(a) * r * 1.5f
             stem(x, z, h, a, 0.05f, 0.012f)
-            bloom(x, h, z, nx, 1f, nz, q, a, b.pick(8, 7, 7, 6), deep, pale, 0.5f, 0.05f, 1.25f, 0.18f, full = b.level < 3)
-            if (b.level < 3) bloom(x, h + 0.008f, z, nx, 1f, nz, q * 0.72f, a + 0.4f, b.pick(7, 5, 5), deep, blend(body, pale, 0.45f), 0.6f, 0.12f, 1.2f, 0.62f, full = b.level < 2)
-            if (b.level < 2) bloom(x, h + 0.02f, z, nx, 1f, nz, q * 0.42f, a + 0.9f, 5, deep, body, 0.7f, 0.28f, 1.15f, 1.15f, full = b.level == 0)
+            curvedBloom(x, h, z, nx, 1f, nz, q, a, b.pick(7, 6, 6, 5), deep, body, pale, 0.85f, 0.08f, wide = 1.16f, cup = 0.36f, curl = 0.18f, detailed = false)
+            if (b.level < 3) curvedBloom(x, h + 0.010f, z, nx, 1f, nz, q * 0.68f, a + 0.45f, b.pick(6, 5, 4), deep, body, blend(body, pale, 0.5f), 0.90f, 0.16f, wide = 1.14f, cup = 0.76f, curl = 0.14f, detailed = false)
+            if (b.level < 2) curvedBloom(x, h + 0.022f, z, nx, 1f, nz, q * 0.38f, a + 0.9f, 5, deep, deep, body, 0.92f, 0.32f, wide = 1.10f, cup = 1.15f, curl = 0.10f, detailed = false)
+        }
+        // Plump peony buds tucked between the heavy blooms.
+        for (i in 0 until b.pick(4, 3, 2, 0)) {
+            val a = i * 1.65f + 1.1f; val r = d.range(0.20f, 0.36f)
+            val x = cos(a) * r; val z = sin(a) * r; val h = 0.46f - r * 0.32f
+            stem(x, z, h, a, 0.04f, 0.009f)
+            bud(x, h, z, cos(a) * 0.35f, 1f, sin(a) * 0.35f, 0.028f, 0.062f, a, LEAF_DARK, body, pale)
         }
     }
 
-    private val AZALEA = listOf(rgb(0xd8486a) to rgb(0xffc4c4), rgb(0xe8703a) to rgb(0xffd9a0), rgb(0xe9ddf2) to rgb(0xffffff))
+    private val AZALEA = listOf(
+        Triple(rgb(0x781834), rgb(0xdc4c70), rgb(0xffd2d4)),
+        Triple(rgb(0x882c12), rgb(0xe8723a), rgb(0xffe0a8)),
+        Triple(rgb(0x6e5488), rgb(0xd8c4ea), rgb(0xffffff)),
+    )
 
-    /** A round shrub sprinkled with small flowers. */
+    /** A round shrub sprinkled with curved three-size flowers and closed buds. */
     fun azalea(b: ItemBuilder, variant: Int) = b.leaves(5101L + variant * 37) { d ->
         val h = floatArrayOf(0.72f, 0.62f, 0.85f)[variant]
-        dome(d, b.pick(76, 46, 24, 10), 0.52f, h, 0.2f, 0.135f, LEAF_DARK, if (variant == 1) LEAF else LEAF_COLD, LEAF_LIT, b.pick(12, 9, 6, 4))
-        val (heart, rim) = AZALEA[variant]
-        val count = b.pick(26, 17, 9, 4)
+        dome(d, b.pick(44, 28, 16, 7), 0.52f, h, 0.21f, 0.145f, LEAF_DARK, if (variant == 1) LEAF else LEAF_COLD, LEAF_LIT, b.pick(12, 9, 6, 4))
+        val (throat, mid, rim) = AZALEA[variant]
+        val sizeLadder = floatArrayOf(1.20f, 0.95f, 0.72f)
+        val count = b.pick(22, 14, 8, 4)
         for (i in 0 until count) {
-            val a = i * 2.4f + 1.2f; val up = 1 - 0.9f * (i + 0.4f) / count; val flat = sqrt(max(0f, 1 - up * up))
-            bloom(cos(a) * flat * 0.56f, up * h * 1.03f + 0.03f, sin(a) * flat * 0.56f, cos(a) * flat, up + 0.35f, sin(a) * flat, d.range(0.05f, 0.066f) * b.pick(1f, 1.1f, 1.4f, 1.9f), a, 5, heart, rim, 0.45f, 0.06f, 0.9f, 0.3f)
+            val a = i * 2.399f + 1.2f; val up = 1f - 0.88f * (i + 0.4f) / count; val flat = sqrt(max(0f, 1f - up * up))
+            val q = 0.056f * sizeLadder[i % 3] * b.pick(1f, 1.12f, 1.38f, 1.80f)
+            curvedBloom(
+                cos(a) * flat * 0.55f, up * h * 1.02f + 0.03f, sin(a) * flat * 0.55f,
+                cos(a) * flat, up + 0.35f, sin(a) * flat, q, a, 5,
+                throat, mid, rim, 0.84f, 0.08f, wide = 0.94f, cup = 0.44f, curl = 0.14f, detailed = false,
+            )
+        }
+        for (i in 0 until b.pick(9, 6, 3, 0)) {
+            val a = i * 2.399f + 0.4f; val up = 0.92f - 0.78f * (i + 0.5f) / 9f; val flat = sqrt(max(0f, 1f - up * up))
+            bud(
+                cos(a) * flat * 0.54f, up * h + 0.02f, sin(a) * flat * 0.54f,
+                cos(a) * flat, up + 0.3f, sin(a) * flat, 0.017f, 0.040f, a, LEAF_DARK, mid, rim,
+            )
         }
     }
 

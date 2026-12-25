@@ -38,10 +38,14 @@ android {
     buildFeatures {
         compose = true
     }
-    // tools/gate.sh measures many bodies and their worlds in one test.
-    testOptions.unitTests.all {
-        if (System.getenv("INKWEAVER_GATE") != null) it.maxHeapSize = "3g"
-        it.inputs.property("seed", System.getenv("INKWEAVER_GATE_SEED") ?: "")
+    testOptions {
+        // Test classes run beside each other, and the long ones also share their own loops among the cores.
+        unitTests.all {
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 5)
+            // tools/gate.sh measures many bodies and their worlds in one test.
+            it.maxHeapSize = if (System.getenv("INKWEAVER_GATE") != null) "3g" else "2g"
+            it.inputs.property("seed", System.getenv("INKWEAVER_GATE_SEED") ?: "")
+        }
     }
 }
 

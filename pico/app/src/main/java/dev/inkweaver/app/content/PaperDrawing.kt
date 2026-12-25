@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
@@ -19,20 +20,23 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Single source of truth for Xuan paper sheet colours, stroke geometry, and drawing functions.
- * Both the live Compose panel ([FloatingFreeInkSheet]) and the 3D transition proxy
+ * Single source of truth for Xuan paper sheet colours, deckle border, calligraphic stroke geometry,
+ * and drawing functions. Both the live Compose panel ([FloatingFreeInkSheet]) and the 3D transition proxy
  * ([PaperProxyOverlay], via `CanvasDrawScope`) execute these exact same functions.
  */
 internal object PaperSheetStyle {
-    val PaperWarmFallback = Color(0xFFEFE7D8)
-    val InkPrimary = Color(0xFF1A1816)
-    val InkWashOuter = Color(0xFF332C25)
-    val InkMuted = Color(0xFF62594D)
-    val PaperStone = Color(0xFFE1D5C1)
-    val PaperStoneText = Color(0xFF3B352D)
-    val SealVermilion = Color(0xFFB33928)
-    val PaperEdgeBorder = Color(0xFFCCBEAA)
-    val MarginHairline = Color(0x2E5E4F3D)
+    val PaperWarmFallback = Color(0xFFF0E6D2)
+    val InkPrimary = Color(0xFF171412)
+    val InkWashOuter = Color(0xFF2B241D)
+    val InkMuted = Color(0xFF6B5F50)
+    val PaperStone = Color(0xFFE3D5BC)
+    val PaperStoneText = Color(0xFF393127)
+    val SealVermilion = Color(0xFFB33626)
+    val SealHighlight = Color(0xFFC84936)
+    val WoodDark = Color(0xFF3A291E)
+    val WoodEdge = Color(0xFF563E2D)
+    val PaperEdgeBorder = Color(0xFFC6B398)
+    val MarginHairline = Color(0x30584936)
     val ControlsBorder = Color(0x3D5E4F3D)
 
     const val XUAN_SHADER_SCALE = 0.58f
@@ -46,15 +50,17 @@ internal object PaperSheetStyle {
     const val SEAL_INSET_RIGHT_PX = 14f
     const val SEAL_INSET_BOTTOM_PX = 12f
     const val SEAL_CORNER_RADIUS_PX = 2.5f
-    const val SEAL_FILL_ALPHA = 0.10f
+    const val SEAL_FILL_ALPHA = 0.12f
     const val SEAL_STROKE_ALPHA = 0.78f
     const val SEAL_STROKE_WIDTH_PX = 1.9f
 
-    const val WET_BLEED_WIDTH_PX = 12.5f
-    const val WET_BLEED_ALPHA = 0.14f
-    const val SINGLE_POINT_BLEED_RADIUS_PX = 10.5f
-    const val SINGLE_POINT_CORE_RADIUS_PX = 5.4f
-
+    /** How long a released ink stroke softly bleeds into the paper fibres before standing dry. */
+    const val WET_SPREAD_NANOS = 500_000_000L
+    const val WET_BLEED_BASE_WIDTH_PX = 22.0f
+    const val WET_BLEED_MAX_GROW_PX = 16.0f
+    const val WET_BLEED_ALPHA = 0.16f
+    const val SINGLE_POINT_BLEED_RADIUS_PX = 25.0f
+    const val SINGLE_POINT_CORE_RADIUS_PX = 13.5f
 }
 
 /** Exact `FreeInkCanvas` bounds inside the `1080 × 680` panel for 1:1 proxy alignment. */
@@ -114,23 +120,69 @@ internal data class FreeInkCanvasMetrics(
 /** Shared empty-paper guard so Enter stays disabled until at least one stroke exists. */
 internal fun canEnterWorld(strokes: List<InkStroke>): Boolean = strokes.isNotEmpty()
 
-/** Draws the Xuan paper background, vignette, and outer border used by the 3D proxy snapshot. */
+/** Subtle hand-torn deckle edge path around a rectangular Xuan sheet so it never reads as a sterile UI card. */
+internal fun buildDecklePaperPath(w: Float, h: Float, inset: Float = 8f, amp: Float = 3.2f): Path {
+    val stepsX = 34
+    val stepsY = 22
+    fun jit(t: Float, seed: Float): Float =
+        (sin(t * 17f + seed) * 0.5f + cos(t * 31f - seed * 1.4f) * 0.35f + sin(t * 53f + seed * 0.7f) * 0.15f) * amp
+    return Path().apply {
+        moveTo(inset, inset + jit(0f, 1.1f))
+        for (i in 1..stepsX) {
+            val t = i.toFloat() / stepsX
+            lineTo(inset + (w - 2f * inset) * t, inset + jit(t, 1.1f))
+        }
+        for (i in 1..stepsY) {
+            val t = i.toFloat() / stepsY
+            lineTo(w - inset + jit(t, 2.7f), inset + (h - 2f * inset) * t)
+        }
+        for (i in stepsX - 1 downTo 0) {
+            val t = i.toFloat() / stepsX
+            lineTo(inset + (w - 2f * inset) * t, h - inset + jit(t, 4.3f))
+        }
+        for (i in stepsY - 1 downTo 1) {
+            val t = i.toFloat() / stepsY
+            lineTo(inset + jit(t, 5.9f), inset + (h - 2f * inset) * t)
+        }
+        close()
+    }
+}
+
+/** Draws the Xuan paper background, subtle wood scroll edge shadow, fibres, and deckle outline. */
 internal fun DrawScope.drawPaperSheetBackground(
     xuanBrush: ShaderBrush,
     vignetteBrush: Brush,
-    cornerRadiusPx: Float = 20f,
+    cornerRadiusPx: Float = 18f,
 ) {
-    drawRect(color = PaperSheetStyle.PaperWarmFallback)
-    drawRect(brush = xuanBrush)
-    drawRect(brush = vignetteBrush)
+    val w = size.width
+    val h = size.height
+    val deckle = buildDecklePaperPath(w, h, inset = 7f, amp = 2.6f)
+    // Dark wood shadow rim behind the deckle paper edge.
+    drawRect(color = PaperSheetStyle.WoodDark)
+    drawRect(
+        color = PaperSheetStyle.WoodEdge.copy(alpha = 0.55f),
+        topLeft = Offset(3f, 3f),
+        size = Size(w - 6f, h - 6f),
+        style = Stroke(width = 2.5f),
+    )
+    // Soft cast shadow under the floating sheet edge.
+    drawPath(deckle, color = Color(0x55120B06), style = Stroke(width = 14f))
+    // Warm fibrous Xuan paper sheet body.
+    drawPath(deckle, color = PaperSheetStyle.PaperWarmFallback)
+    drawPath(deckle, brush = xuanBrush)
+    drawPath(deckle, brush = vignetteBrush, alpha = 0.72f)
+    // Delicate natural deckle border + subtle inner fibre lines.
+    drawPath(deckle, color = PaperSheetStyle.PaperEdgeBorder, style = Stroke(width = 2.2f))
     drawRoundRect(
-        color = PaperSheetStyle.PaperEdgeBorder,
-        cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-        style = Stroke(width = 3f),
+        color = Color(0x1E7B6850),
+        topLeft = Offset(18f, 18f),
+        size = Size(w - 36f, h - 36f),
+        cornerRadius = CornerRadius(cornerRadiusPx * 0.5f, cornerRadiusPx * 0.5f),
+        style = Stroke(width = 0.9f),
     )
 }
 
-/** Shared Compose `DrawScope` margin hairline and vermilion seal chop. */
+/** Shared Compose `DrawScope` margin hairline and faint painter's chop. */
 internal fun DrawScope.drawMarginAndSeal(metrics: FreeInkCanvasMetrics) {
     val tl = metrics.paperRectTopLeft()
     val sz = metrics.paperRectSize()
@@ -155,47 +207,71 @@ internal fun DrawScope.drawMarginAndSeal(metrics: FreeInkCanvasMetrics) {
     drawLine(PaperSheetStyle.SealVermilion.copy(alpha = 0.66f), Offset(sl.x + 5f, sl.y + 15.5f), Offset(sl.x + PaperSheetStyle.SEAL_WIDTH_PX - 5f, sl.y + 15.5f), strokeWidth = 1.3f)
 }
 
-/** Shared Compose `DrawScope` calligraphic ink stroke renderer (wet bleed, ribbon, bristle). */
-internal fun DrawScope.drawInkStroke(
+/** Pure-Kotlin per-sample half-width curve driven by drawing speed, pressure, full beginning, and tapered dry end. */
+internal fun strokeHalfWidths(
+    pointCount: Int,
+    arcFracs: FloatArray,
+    speeds: List<Float>,
+    pressures: List<Float>,
+): FloatArray {
+    val out = FloatArray(pointCount)
+    val hasSpeed = speeds.size == pointCount
+    val hasPressure = pressures.size == pointCount
+    for (i in 0 until pointCount) {
+        val u = arcFracs[i]
+        val spd = if (hasSpeed) speeds[i].coerceIn(0f, 1f) else (0.25f + 0.38f * u)
+        val prs = if (hasPressure) pressures[i].coerceIn(0.15f, 1f) else 0.72f
+        // Full loaded ink start (0..0.16), generous calligraphic body, expressive tapered dry tip (0.56..1.0).
+        val headPool = if (u < 0.16f) 1.0f + 0.38f * (1f - u / 0.16f) else 1.0f
+        val tailTaper = if (u > 0.56f) (1f - ((u - 0.56f) / 0.44f).pow(1.22f) * 0.76f) else 1.0f
+        val speedScale = (1.42f - 0.90f * spd).coerceIn(0.46f, 1.46f)
+        val pressScale = (0.58f + 0.76f * prs).coerceIn(0.55f, 1.38f)
+        out[i] = (8.8f * headPool * tailTaper * speedScale * pressScale).coerceIn(2.0f, 18.5f)
+    }
+    return out
+}
+
+/** Wet spread progress `[0..1]` over the first `500 ms` after lifting the brush off the paper. */
+internal fun wetSpreadFraction(releasedAtNanos: Long, nowNanos: Long): Float {
+    if (releasedAtNanos <= 0L || nowNanos <= 0L) return 0f
+    val raw = ((nowNanos - releasedAtNanos).toFloat() / PaperSheetStyle.WET_SPREAD_NANOS.toFloat()).coerceIn(0f, 1f)
+    // Ease-out capillary soak: spreads fast at first, then stands still.
+    return 1f - (1f - raw) * (1f - raw)
+}
+
+/** Converts non-premultiplied ARGB_8888 to premultiplied ARGB_8888 for Android `Bitmap` / Compose `drawImage`. */
+internal fun premultiplyArgb(argb: Int): Int {
+    val a = (argb ushr 24) and 0xFF
+    if (a == 255) return argb
+    if (a == 0) return 0
+    val r = (((argb ushr 16) and 0xFF) * a + 127) / 255
+    val g = (((argb ushr 8) and 0xFF) * a + 127) / 255
+    val b = ((argb and 0xFF) * a + 127) / 255
+    return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+/** Shared selection indicator drawn cleanly over the ink layer during `EDIT` mode. */
+internal fun DrawScope.drawStrokeSelectionOverlay(
     stroke: InkStroke,
     metrics: FreeInkCanvasMetrics,
-    sumiBrush: ShaderBrush,
-    highlightSelected: Boolean = false,
-    selectedPointIndex: Int? = null,
-    isDragging: Boolean = false,
+    selectedPointIndex: Int?,
+    isDragging: Boolean,
 ) {
     val pts = stroke.points
     if (pts.isEmpty()) return
+    val canvasPts = pts.map { metrics.paperToCanvas(it) }
     if (pts.size == 1) {
-        val center = metrics.paperToCanvas(pts[0])
-        if (highlightSelected) drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.28f else 0.18f), 18f, center)
-        drawCircle(PaperSheetStyle.InkWashOuter.copy(alpha = PaperSheetStyle.WET_BLEED_ALPHA), PaperSheetStyle.SINGLE_POINT_BLEED_RADIUS_PX, center)
-        drawCircle(brush = sumiBrush, radius = PaperSheetStyle.SINGLE_POINT_CORE_RADIUS_PX, center = center, alpha = 0.96f)
-        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.45f), 2.8f, center)
-        if (highlightSelected) drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 14f else 12f, center, style = Stroke(2.8f))
+        val center = canvasPts[0]
+        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.14f), 26f, center)
+        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.85f), if (isDragging) 18f else 15f, center, style = Stroke(2.4f))
         return
     }
-    val canvasPts = pts.map { metrics.paperToCanvas(it) }
     val path = buildSmoothStrokePath(pts, metrics)
-    if (highlightSelected) {
-        drawPath(path, PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.16f), style = Stroke(17f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-    drawPath(path, PaperSheetStyle.InkWashOuter.copy(alpha = PaperSheetStyle.WET_BLEED_ALPHA), style = Stroke(PaperSheetStyle.WET_BLEED_WIDTH_PX, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    val ribbonPath = buildCalligraphicRibbonPath(canvasPts)
-    if (ribbonPath != null) {
-        drawPath(ribbonPath, brush = sumiBrush, alpha = 0.94f)
-        drawCircle(brush = sumiBrush, radius = 2.0f, center = canvasPts.first(), alpha = 0.90f)
-        drawCircle(brush = sumiBrush, radius = 1.9f, center = canvasPts.last(), alpha = 0.90f)
-    } else {
-        drawPath(path, brush = sumiBrush, style = Stroke(5.8f, cap = StrokeCap.Round, join = StrokeJoin.Round), alpha = 0.94f)
-    }
-    buildOffsetBristlePath(canvasPts, 1.9f)?.let {
-        drawPath(it, brush = sumiBrush, style = Stroke(1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round), alpha = 0.26f)
-    }
-    if (highlightSelected && selectedPointIndex != null) {
+    drawPath(path, PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.20f else 0.13f), style = Stroke(24f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    if (selectedPointIndex != null) {
         val anchor = canvasPts[selectedPointIndex.coerceIn(0, pts.lastIndex)]
         drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.22f else 0.12f), if (isDragging) 24f else 20f, anchor)
-        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 11f else 9f, anchor, style = Stroke(2.8f))
+        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 11f else 9f, anchor, style = Stroke(2.6f))
         drawCircle(PaperSheetStyle.PaperWarmFallback, 3.5f, anchor)
     }
 }
@@ -219,7 +295,11 @@ internal fun buildSmoothStrokePath(points: List<PaperPoint>, metrics: FreeInkCan
         lineTo(last.x, last.y)
     }
 
-private fun buildCalligraphicRibbonPath(points: List<Offset>): Path? {
+private fun buildCalligraphicRibbonPath(
+    points: List<Offset>,
+    speeds: List<Float>,
+    pressures: List<Float>,
+): Path? {
     val n = points.size
     if (n < 2) return null
     val arcLens = FloatArray(n)
@@ -229,6 +309,8 @@ private fun buildCalligraphicRibbonPath(points: List<Offset>): Path? {
         arcLens[i] = totalLen
     }
     if (totalLen < 1.5f) return null
+    val arcFracs = FloatArray(n) { arcLens[it] / totalLen }
+    val halfWidths = strokeHalfWidths(n, arcFracs, speeds, pressures)
     val leftEdge = ArrayList<Offset>(n)
     val rightEdge = ArrayList<Offset>(n)
     var lastNx = 0f; var lastNy = -1f
@@ -240,17 +322,9 @@ private fun buildCalligraphicRibbonPath(points: List<Offset>): Path? {
         val tLen = sqrt(tx * tx + ty * ty)
         val nx = if (tLen > 1e-4f) (-ty / tLen).also { lastNx = it } else lastNx
         val ny = if (tLen > 1e-4f) (tx / tLen).also { lastNy = it } else lastNy
-        val u = arcLens[i] / totalLen
-        val taper = sin(PI * u).toFloat().coerceIn(0f, 1f).pow(0.55f)
-        val cornerScale = if (i in 1 until n - 1) {
-            val ax = curr.x - prev.x; val ay = curr.y - prev.y
-            val bx = next.x - curr.x; val by = next.y - curr.y
-            val al = sqrt(ax * ax + ay * ay); val bl = sqrt(bx * bx + by * by)
-            if (al > 1e-4f && bl > 1e-4f) 0.68f + 0.32f * (((ax * bx + ay * by) / (al * bl)).coerceIn(-1f, 1f) + 1f) * 0.5f else 1f
-        } else 0.72f
-        val halfW = (1.8f + 3.0f * taper) * cornerScale
-        leftEdge.add(Offset(curr.x + nx * halfW, curr.y + ny * halfW))
-        rightEdge.add(Offset(curr.x - nx * halfW, curr.y - ny * halfW))
+        val hw = halfWidths[i]
+        leftEdge.add(Offset(curr.x + nx * hw, curr.y + ny * hw))
+        rightEdge.add(Offset(curr.x - nx * hw, curr.y - ny * hw))
     }
     return Path().apply {
         moveTo(leftEdge[0].x, leftEdge[0].y)
@@ -260,10 +334,17 @@ private fun buildCalligraphicRibbonPath(points: List<Offset>): Path? {
     }
 }
 
-private fun buildOffsetBristlePath(points: List<Offset>, offsetPx: Float): Path? {
+private fun strokeHeadRadius(speeds: List<Float>, pressures: List<Float>): Float {
+    val s0 = speeds.firstOrNull()?.coerceIn(0f, 1f) ?: 0.2f
+    val p0 = pressures.firstOrNull()?.coerceIn(0.2f, 1f) ?: 0.75f
+    return (8.8f * (1.28f - 0.42f * s0) * (0.72f + 0.44f * p0)).coerceIn(6.0f, 15.5f)
+}
+
+private fun buildBrokenBristlePath(points: List<Offset>, offsetPx: Float, skipSeed: Int): Path? {
     if (points.size < 2) return null
     val path = Path()
     var lastNx = 0f; var lastNy = -1f
+    var penDown = false
     for (i in points.indices) {
         val prev = points[(i - 1).coerceAtLeast(0)]
         val curr = points[i]
@@ -272,8 +353,20 @@ private fun buildOffsetBristlePath(points: List<Offset>, offsetPx: Float): Path?
         val tLen = sqrt(tx * tx + ty * ty)
         val nx = if (tLen > 1e-4f) (-ty / tLen).also { lastNx = it } else lastNx
         val ny = if (tLen > 1e-4f) (tx / tLen).also { lastNy = it } else lastNy
-        val px = curr.x + nx * offsetPx; val py = curr.y + ny * offsetPx
-        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        val u = i.toFloat() / points.lastIndex.coerceAtLeast(1)
+        // Fan slightly wider near the lifted tail and leave crisp dry paper skips between bristle touches.
+        val fan = 0.65f + 0.75f * u
+        val px = curr.x + nx * (offsetPx * fan)
+        val py = curr.y + ny * (offsetPx * fan)
+        val drySkip = u > 0.35f && (((i + skipSeed * 3) % 7 == 0) || (u > 0.72f && (i + skipSeed * 2) % 4 == 0))
+        if (drySkip) {
+            penDown = false
+        } else if (!penDown) {
+            path.moveTo(px, py)
+            penDown = true
+        } else {
+            path.lineTo(px, py)
+        }
     }
     return path
 }

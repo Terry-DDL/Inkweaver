@@ -1,25 +1,48 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.paint.StandingBrush.PLASTER_EAVE
+import dev.inkweaver.app.paint.StandingBrush.PLASTER_FOOT
+import dev.inkweaver.app.paint.StandingBrush.PLASTER_LIT
+import dev.inkweaver.app.paint.StandingBrush.STONE_BASE
+import dev.inkweaver.app.paint.StandingBrush.STONE_TOP
+import dev.inkweaver.app.paint.StandingBrush.WOOD_CEDAR
+import dev.inkweaver.app.paint.StandingBrush.WOOD_EAVE_SHADE
+import dev.inkweaver.app.paint.StandingBrush.WOOD_LACQUER
+import dev.inkweaver.app.paint.StandingBrush.WOOD_OCHRE
+import dev.inkweaver.app.paint.StandingBrush.WOOD_ROSEWOOD
+import dev.inkweaver.app.paint.StandingBrush.WOOD_WALNUT
+import dev.inkweaver.app.paint.StandingBrush.eaveShadedBox
+import dev.inkweaver.app.paint.StandingBrush.eaveShadedColumn
+import dev.inkweaver.app.paint.StandingBrush.mixColor
+import dev.inkweaver.app.paint.StandingBrush.shadedBox
+import dev.inkweaver.app.paint.StandingBrush.shadedColumn
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Pavilion, house, pagoda, bridge, boat and lantern: cinnabar timber, pale plaster and azurite tiles. */
+/** Pavilion, house, pagoda, bridge, boat and lantern: varied lacquer/cedar timber, eave-shaded plaster and curved azurite tiles. */
 internal object Buildings {
     private const val TURN = 2 * PI.toFloat()
 
     fun pavilion(b: ItemBuilder) = with(b) {
         solid {
-            color(STONE); column(0f, -0.1f, 0.16f, 0f, 1.95f, 1.95f, pick(6, 6, 6, 6))
-            color(PLASTER); column(0f, 0.16f, 0.32f, 0f, 1.72f, 1.72f, 6)
+            // Grounded stone plinth (skirt extends cleanly on slopes in Placer without protruding under stilts).
+            shadedColumn(0f, -0.08f, 0.16f, 0f, 1.98f, 1.94f, 6, STONE_BASE, STONE_TOP)
+            shadedColumn(0f, 0.16f, 0.32f, 0f, 1.72f, 1.72f, 6, PLASTER_FOOT, PLASTER_LIT)
         }
         solid(line = 0.8f) {
-            color(TIMBER)
             for (i in 0 until 6) {
                 val a = i * TURN / 6
-                column(cos(a) * 1.38f, 0.3f, 2.5f, -sin(a) * 1.38f, 0.085f, 0.075f, pick(8, 6, 4, 3))
+                val pillarBase = if (i % 2 == 0) WOOD_LACQUER else WOOD_ROSEWOOD
+                val sides = pick(8, 6, 4, 3)
+                // Pillars stay richly coloured below and drop into crisp eave shadow right beneath the roof.
+                if (level < 2) {
+                    eaveShadedColumn(cos(a) * 1.38f, 0.3f, 2.5f, -sin(a) * 1.38f, 0.085f, 0.075f, sides, pillarBase, WOOD_EAVE_SHADE, shadowStart = 0.68f, footHex = WOOD_WALNUT)
+                } else {
+                    shadedColumn(cos(a) * 1.38f, 0.3f, 2.5f, -sin(a) * 1.38f, 0.085f, 0.075f, sides, pillarBase, WOOD_EAVE_SHADE)
+                }
             }
         }
         if (level < 3) solid(line = if (level < 2) 0.6f else 0f) {
@@ -28,68 +51,78 @@ internal object Buildings {
                 val r = 1.38f * cos(TURN / 12)
                 val x = cos(a) * r; val z = -sin(a) * r
                 val yaw = a + TURN / 4
-                color(TIMBER, 0.85f); box(x, 2.32f, z, 0.69f, 0.09f, 0.045f, yaw)
-                if (level < 2) { color(GOLD); box(x, 2.17f, z, 0.62f, 0.02f, 0.025f, yaw) }
+                // Deep shaded walnut frieze beam and warm honey-ochre trim tucked under the overhanging eaves.
+                shadedBox(x, 2.32f, z, 0.69f, 0.09f, 0.045f, WOOD_WALNUT, WOOD_EAVE_SHADE, yaw)
+                if (level < 2) { color(WOOD_OCHRE); box(x, 2.17f, z, 0.62f, 0.02f, 0.025f, yaw) }
                 // The side toward the viewer stays open.
                 if (i != 4) {
-                    color(TIMBER); box(x, 0.78f, z, 0.66f, 0.035f, 0.04f, yaw)
+                    shadedBox(x, 0.78f, z, 0.66f, 0.035f, 0.04f, WOOD_CEDAR, WOOD_OCHRE, yaw)
                     if (level < 2) {
-                        color(TIMBER, 0.9f); box(x, 0.52f, z, 0.66f, 0.025f, 0.03f, yaw)
-                        for (k in -2..2) box(x + cos(yaw) * k * 0.26f, 0.55f, z - sin(yaw) * k * 0.26f, 0.018f, 0.23f, 0.018f, yaw)
+                        shadedBox(x, 0.52f, z, 0.66f, 0.025f, 0.03f, WOOD_WALNUT, WOOD_CEDAR, yaw)
+                        for (k in -2..2) {
+                            val tint = if (k % 2 == 0) WOOD_CEDAR else WOOD_ROSEWOOD
+                            shadedBox(x + cos(yaw) * k * 0.26f, 0.55f, z - sin(yaw) * k * 0.26f, 0.018f, 0.23f, 0.018f, WOOD_WALNUT, tint, yaw)
+                        }
                     }
                 }
             }
         }
-        solid(dark = 0.05f) { roof(2.42f, 2.24f, 1.3f, 6, pick(6, 4, 2, 2), pick(6, 4, 3, 2)) }
-        ribs(2.42f, 2.24f, 1.3f, 6)
-        finial(3.72f, 0.15f)
+        solid(dark = 0.05f) { roof(2.42f, 2.26f, 1.32f, 6, pick(6, 4, 2, 2), pick(6, 4, 3, 2), lift = 0.52f) }
+        ribs(2.42f, 2.26f, 1.32f, 6, lift = 0.52f)
+        finial(3.74f, 0.15f)
     }
 
-    /** Round ridge tiles on the corners of a roof. */
-    private fun ItemBuilder.ribs(y: Float, r: Float, h: Float, corners: Int, lift: Float = 0.45f) {
+    /** Round ridge tiles on the sweeping corners of a roof, graded from deep ink slate to sunlit tip. */
+    private fun ItemBuilder.ribs(y: Float, r: Float, h: Float, corners: Int, lift: Float = 0.52f) {
         if (level > 1) return
         solid(dark = 0.05f, line = 0.7f) {
-            color(0x5b8ba0)
             for (i in 0 until corners) {
                 val a = i * TURN / corners
                 val path = FloatArray(5 * 3) {
                     val u = 0.06f + (it / 3) * 0.24f
-                    val q = r * u.pow(1.2f)
+                    val q = r * u.pow(1.18f)
                     when (it % 3) {
                         0 -> cos(a) * q
-                        1 -> y + h * (1 - u.pow(0.62f)) + u.pow(3) * h * lift + 0.02f
+                        1 -> y + h * (1 - u.pow(0.58f)) + u.pow(2.85f) * h * lift + 0.02f
                         else -> -sin(a) * q
                     }
                 }
-                tube(path, pick(8, 5), 4) { 0.045f + 0.012f * it }
+                tube(path, pick(6, 4), 4) { t ->
+                    mixColor(TILE_INK, TILE_SUN, 0.20f + 0.72f * t)
+                    0.044f + 0.014f * t
+                }
             }
         }
     }
 
     private fun ItemBuilder.finial(y: Float, r: Float) = solid(line = 0.8f) {
-        color(GOLD); column(0f, y - 0.12f, y + 0.04f, 0f, r * 1.1f, r * 0.6f, pick(8, 6, 4, 3))
-        color(0xd2492f); ball(0f, y + r, 0f, r, r * 1.05f, r, pick(7, 5, 3, 2), pick(10, 7, 5, 4))
+        shadedColumn(0f, y - 0.12f, y + 0.04f, 0f, r * 1.1f, r * 0.6f, pick(8, 6, 4, 3), WOOD_WALNUT, GOLD)
+        color(0xc4452c); ball(0f, y + r, 0f, r, r * 1.05f, r, pick(6, 4, 3, 2), pick(8, 6, 5, 4))
     }
 
     fun house(b: ItemBuilder) = with(b) {
         solid {
-            color(STONE); box(0f, 0.05f, 0f, 1.78f, 0.15f, 1.28f)
-            color(PLASTER); box(0f, 1.15f, 0f, 1.5f, 0.97f, 1f)
+            // Grounded stone plinth (extends automatically on slopes in Placer).
+            shadedBox(0f, 0.06f, 0f, 1.78f, 0.14f, 1.28f, STONE_BASE, STONE_TOP)
+            // Warm rice-paper plaster walls with crisp cool shadow band right under the overhanging eaves.
+            eaveShadedBox(0f, 0.18f, 2.12f, 0f, 1.5f, 1f, PLASTER_LIT, PLASTER_EAVE, shadowStart = 0.62f, footHex = PLASTER_FOOT)
         }
         solid(line = 0.7f) {
-            color(TIMBER)
-            for (x in floatArrayOf(-1.5f, -0.5f, 0.5f, 1.5f)) for (z in floatArrayOf(-1f, 1f)) box(x, 1.15f, z, 0.06f, 0.98f, 0.06f)
-            color(TIMBER, 0.85f)
-            for (z in floatArrayOf(-1.02f, 1.02f)) box(0f, 2f, z, 1.56f, 0.08f, 0.06f)
+            for (x in floatArrayOf(-1.5f, -0.5f, 0.5f, 1.5f)) for (z in floatArrayOf(-1f, 1f)) {
+                val base = if (kotlin.math.abs(x) > 1f) WOOD_LACQUER else WOOD_CEDAR
+                shadedBox(x, 1.15f, z, 0.06f, 0.98f, 0.06f, base, WOOD_EAVE_SHADE)
+            }
+            for (z in floatArrayOf(-1.02f, 1.02f)) shadedBox(0f, 2f, z, 1.56f, 0.08f, 0.06f, WOOD_WALNUT, WOOD_EAVE_SHADE)
         }
         solid(line = if (level < 2) 0.5f else 0f) {
-            // Door leaves and lattice windows, on both long sides.
+            // Door leaves in aged cedar/rosewood and warm lantern-lit lattice windows, on both long sides.
             for (z in floatArrayOf(-1f, 1f)) {
-                color(0x9c3524); box(-0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f); box(0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f)
+                shadedBox(-0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f, WOOD_CEDAR, WOOD_WALNUT)
+                shadedBox(0.2f, 0.95f, z * 1.02f, 0.18f, 0.74f, 0.03f, WOOD_ROSEWOOD, WOOD_WALNUT)
                 for (x in floatArrayOf(-1f, 1f)) {
-                    color(0xf6cf83); box(x, 1.2f, z * 1.005f, 0.34f, 0.36f, 0.02f)
+                    shadedBox(x, 1.2f, z * 1.005f, 0.34f, 0.36f, 0.02f, 0xf6d388, 0xa87e42)
                     if (level < 2) {
-                        color(0x9c3524)
+                        color(WOOD_WALNUT)
                         for (k in -1..1) {
                             box(x + k * 0.17f, 1.2f, z * 1.03f, 0.014f, 0.36f, 0.014f)
                             box(x, 1.2f + k * 0.18f, z * 1.03f, 0.34f, 0.014f, 0.014f)
@@ -98,57 +131,70 @@ internal object Buildings {
                 }
             }
         }
-        // A square roof turned by 45 degrees and stretched along a ridge.
-        val stretch = 1.02f; val deep = 0.94f; val ridge = 0.95f; val r = 2.2f
+        val stretch = 1.02f; val deep = 0.94f; val ridge = 0.95f; val r = 2.22f
         solid(dark = 0.05f) {
-            roof(2.05f, r, 1.2f, 4, pick(8, 6, 4, 2), pick(6, 4, 3, 2), TURN / 8, stretch, deep, ridge, 0.36f)
+            roof(2.05f, r, 1.22f, 4, pick(8, 6, 4, 2), pick(6, 4, 3, 2), TURN / 8, stretch, deep, ridge, 0.38f)
         }
         if (level < 3) solid(dark = 0.05f, line = 0.8f) {
-            color(0x5b8ba0)
-            tube(floatArrayOf(-1.2f, 3.48f, 0f, -0.9f, 3.28f, 0f, 0f, 3.23f, 0f, 0.9f, 3.28f, 0f, 1.2f, 3.48f, 0f), pick(12, 8, 5), pick(6, 5, 4)) { 0.075f }
+            tube(floatArrayOf(-1.22f, 3.46f, 0f, -0.9f, 3.28f, 0f, 0f, 3.24f, 0f, 0.9f, 3.28f, 0f, 1.22f, 3.46f, 0f), pick(10, 7, 5), pick(6, 5, 4)) { t ->
+                mixColor(TILE_INK, TILE_SUN, kotlin.math.abs(t - 0.5f) * 1.5f + 0.2f)
+                0.072f
+            }
         }
     }
 
     fun pagoda(b: ItemBuilder) = with(b) {
-        solid { color(STONE); column(0f, -0.1f, 0.2f, 0f, 1.45f, 1.4f, 6) }
+        solid { shadedColumn(0f, -0.08f, 0.2f, 0f, 1.48f, 1.4f, 6, STONE_BASE, STONE_TOP) }
         var y = 0.2f
         for (i in 0 until 5) {
             val s = 1 - 0.135f * i
             solid {
-                color(PLASTER); column(0f, y, y + 1.0f, 0f, 0.95f * s, 0.92f * s, 6)
+                if (level < 2) {
+                    eaveShadedColumn(0f, y, y + 1.0f, 0f, 0.95f * s, 0.92f * s, 6, PLASTER_LIT, PLASTER_EAVE, shadowStart = 0.60f, footHex = PLASTER_FOOT)
+                } else {
+                    shadedColumn(0f, y, y + 1.0f, 0f, 0.95f * s, 0.92f * s, 6, PLASTER_LIT, PLASTER_EAVE)
+                }
             }
             solid(line = if (level < 2) 0.6f else 0f) {
                 for (k in 0 until 6) {
                     val a = k * TURN / 6
-                    color(TIMBER); column(cos(a) * 0.96f * s, y, y + 1.02f, -sin(a) * 0.96f * s, 0.055f, 0.055f, pick(5, 4, 3, 3))
+                    val colBase = if ((i + k) % 2 == 0) WOOD_LACQUER else WOOD_CEDAR
+                    shadedColumn(cos(a) * 0.96f * s, y, y + 1.02f, -sin(a) * 0.96f * s, 0.055f, 0.055f, pick(5, 4, 3, 3), colBase, WOOD_EAVE_SHADE)
                     if (level < 2) {
                         val f = a + TURN / 12
                         val r = 0.95f * s * cos(TURN / 12)
-                        color(if (k % 2 == 0) 0x9c3524 else 0xf0c070)
-                        box(cos(f) * r, y + 0.45f, -sin(f) * r, 0.15f * s, 0.3f * s, 0.025f, f + TURN / 4)
-                        color(TIMBER); box(cos(f) * r * 1.09f, y + 0.17f, -sin(f) * r * 1.09f, 0.5f * s, 0.022f, 0.022f, f + TURN / 4)
+                        if (k % 2 == 0) shadedBox(cos(f) * r, y + 0.45f, -sin(f) * r, 0.15f * s, 0.3f * s, 0.025f, WOOD_WALNUT, WOOD_EAVE_SHADE, f + TURN / 4)
+                        else shadedBox(cos(f) * r, y + 0.45f, -sin(f) * r, 0.15f * s, 0.3f * s, 0.025f, 0xf2c874, 0x9c7238, f + TURN / 4)
+                        shadedBox(cos(f) * r * 1.09f, y + 0.17f, -sin(f) * r * 1.09f, 0.5f * s, 0.022f, 0.022f, WOOD_WALNUT, WOOD_OCHRE, f + TURN / 4)
                     }
                 }
             }
-            solid(dark = 0.05f) { roof(y + 0.95f, 1.7f * s, 0.6f * s, 6, pick(4, 2, 2, 1), pick(4, 3, 2, 1), lift = 0.6f) }
+            solid(dark = 0.05f) { roof(y + 0.95f, 1.72f * s, 0.62f * s, 6, pick(4, 2, 2, 1), pick(4, 3, 2, 1), lift = 0.60f) }
             y += 1.36f - 0.06f * i
         }
         solid(line = 0.8f) {
-            color(GOLD)
-            column(0f, y - 0.35f, y + 0.95f, 0f, 0.06f, 0.025f, pick(6, 5, 4, 3))
-            if (level < 3) for (k in 0 until 3) ball(0f, y + 0.12f + k * 0.24f, 0f, 0.17f - k * 0.035f, 0.05f, 0.17f - k * 0.035f, 4, pick(8, 6, 5))
+            shadedColumn(0f, y - 0.35f, y + 0.95f, 0f, 0.06f, 0.025f, pick(6, 5, 4, 3), WOOD_WALNUT, GOLD)
+            if (level < 3) for (k in 0 until 3) {
+                color(GOLD)
+                ball(0f, y + 0.12f + k * 0.24f, 0f, 0.17f - k * 0.035f, 0.05f, 0.17f - k * 0.035f, 3, pick(6, 5, 4))
+            }
         }
     }
 
     fun bridge(b: ItemBuilder) = with(b) {
         fun arch(u: Float) = 1.05f * (1 - u * u)
         val planks = pick(19, 13, 9, 6)
+        val plankWood = intArrayOf(0xa87446, 0x865636, 0xb88654, 0x75492e)
         solid {
+            // Grounded stone abutments anchoring both bridge ends solidly onto the banks.
+            for (side in floatArrayOf(-1f, 1f)) {
+                shadedBox(side * 2.18f, 0.02f, 0f, 0.20f, 0.10f, 0.62f, STONE_BASE, STONE_TOP)
+            }
             for (i in 0 until planks) {
                 val u = i * 2f / (planks - 1) - 1
-                color(TIMBER, if (i % 2 == 0) 0.92f else 1.04f)
+                val topHex = plankWood[i % plankWood.size]
                 val slope = kotlin.math.atan(-2.1f * u / 2.3f)
-                box(u * 2.18f, arch(u) + 0.02f, 0f, 2.18f / (planks - 1) * 1.02f / cos(slope), 0.055f, 0.6f, 0f, slope)
+                shadedBox(u * 2.18f, arch(u) + 0.02f, 0f, 2.18f / (planks - 1) * 1.02f / cos(slope), 0.055f, 0.6f, WOOD_WALNUT, topHex, 0f, slope)
             }
         }
         solid(line = 0.8f) {
@@ -156,13 +202,15 @@ internal object Buildings {
                 val posts = pick(9, 7, 5, 3)
                 for (i in 0 until posts) {
                     val u = i * 2f / (posts - 1) - 1
-                    color(TIMBER, 0.95f); box(u * 2.18f, arch(u) + 0.36f, z, 0.032f, 0.4f, 0.032f)
+                    shadedBox(u * 2.18f, arch(u) + 0.36f, z, 0.032f, 0.4f, 0.032f, WOOD_WALNUT, WOOD_LACQUER)
                     if (level < 2) { color(GOLD); dot(u * 2.18f, arch(u) + 0.8f, z, 0.05f) }
                 }
-                color(TIMBER)
-                fun rail(h: Float, r: Float) = tube(FloatArray(21) { val u = (it / 3) / 3f - 1; when (it % 3) { 0 -> u * 2.18f; 1 -> arch(u) + h; else -> z } }, pick(16, 10, 6, 4), pick(5, 4, 3, 3)) { r }
-                rail(0.68f, 0.042f)
-                if (level < 3) rail(0.36f, 0.026f)
+                fun rail(h: Float, r: Float, hex: Int) {
+                    color(hex)
+                    tube(FloatArray(21) { val u = (it / 3) / 3f - 1; when (it % 3) { 0 -> u * 2.18f; 1 -> arch(u) + h; else -> z } }, pick(14, 9, 6, 4), pick(5, 4, 3, 3)) { r }
+                }
+                rail(0.68f, 0.042f, WOOD_LACQUER)
+                if (level < 3) rail(0.36f, 0.026f, WOOD_CEDAR)
             }
         }
     }
@@ -176,10 +224,9 @@ internal object Buildings {
             return floatArrayOf(u * (1.62f - inset), rim - sin(a) * (0.27f - inset * 0.7f), cos(a) * w)
         }
         solid(dark = 0.1f) {
-            // Outer skin, inner skin and the rim between them make a closed shell.
             val base = vertexCount
             for (side in 0..1) for (i in 0..n) for (j in 0..m) {
-                color(if (side == 0) 0x7a4c33 else 0xa87b52)
+                color(if (side == 0) 0x6f442c else 0xa67a50)
                 hull(i * 2f / n - 1, PI.toFloat() * j / m, side * 0.06f).let { vertex(it[0], it[1], it[2]) }
             }
             val row = m + 1
@@ -201,7 +248,6 @@ internal object Buildings {
                 triangle(e, f + inner, f); triangle(e, e + inner, f + inner)
             }
         }
-        // Woven canopy: an arch with an inside, striped along its length.
         solid(line = 0.8f) {
             val arcs = pick(10, 7, 5, 4)
             val hoops = pick(6, 4, 3, 2)
@@ -210,7 +256,7 @@ internal object Buildings {
                 for (s in 0..1) {
                     val r = 0.4f - s * 0.03f
                     val first = vertexCount
-                    color(if (s == 1) 0x7d5b3a else if (i % 2 == 0) 0x3f6f86 else 0x5589a0)
+                    color(if (s == 1) 0x5c3e26 else if (i % 2 == 0) 0x3a6a82 else 0x568aa2)
                     for (k in 0..arcs) {
                         val a = PI.toFloat() * k / arcs
                         vertex(x0, 0.18f + sin(a) * r * 1.15f, cos(a) * r); vertex(x1, 0.18f + sin(a) * r * 1.15f, cos(a) * r)

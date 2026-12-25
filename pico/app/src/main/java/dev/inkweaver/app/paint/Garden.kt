@@ -1,6 +1,16 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.MeshBuffer
+import dev.inkweaver.app.paint.StandingBrush.STONE_BASE
+import dev.inkweaver.app.paint.StandingBrush.STONE_TOP
+import dev.inkweaver.app.paint.StandingBrush.WOOD_CEDAR
+import dev.inkweaver.app.paint.StandingBrush.WOOD_EAVE_SHADE
+import dev.inkweaver.app.paint.StandingBrush.WOOD_LACQUER
+import dev.inkweaver.app.paint.StandingBrush.WOOD_OCHRE
+import dev.inkweaver.app.paint.StandingBrush.WOOD_WALNUT
+import dev.inkweaver.app.paint.StandingBrush.eaveShadedColumn
+import dev.inkweaver.app.paint.StandingBrush.shadedBox
+import dev.inkweaver.app.paint.StandingBrush.shadedColumn
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -103,26 +113,37 @@ internal object Garden {
         solid(line = 0f) { for (i in 0 until pick(3, 3, 2, 2)) turned(0.15f + 0.07f * (i % 2), -0.1f + i * 0.1f, pick(8, 6, 5, 4), floatArrayOf(0f, 0.05f, 0.032f, 0.066f, 0.036f, 0.06f, 0.02f, 0.026f, 0f, 0.024f)) { n, _ -> color(if (n == 0) 0x9a7a3a else if (n == 2) 0x2f5fa0 else 0xf4efe2) } }
     }
 
-    /** Six-sided stone lantern whose windows glow. */
+    /** Six-sided stone lantern whose windows glow, with curved roof eaves and shadow beneath. */
     fun stoneLantern(b: ItemBuilder) = with(b) {
         val a0 = TURN / 12
-        solid(Pigment.Gradient(0x7f9a86, 0xd9d0b8, 0.9f)) {
-            column(0f, -0.05f, 0.14f, 0f, 0.34f, 0.3f, 6, a0); column(0f, 0.14f, 0.24f, 0f, 0.22f, 0.15f, 6, a0)
+        solid(Pigment.Gradient(0x6e8774, 0xd8cfb6, 0.9f)) {
+            column(0f, -0.06f, 0.14f, 0f, 0.35f, 0.3f, 6, a0); column(0f, 0.14f, 0.24f, 0f, 0.22f, 0.15f, 6, a0)
             column(0f, 0.24f, 0.82f, 0f, 0.115f, 0.1f, pick(10, 8, 6, 5)); column(0f, 0.8f, 0.94f, 0f, 0.12f, 0.29f, 6, a0); column(0f, 0.94f, 1.0f, 0f, 0.3f, 0.3f, 6, a0)
         }
-        solid(line = 0.6f) { color(0xcfc6ae); column(0f, 1f, 1.32f, 0f, 0.19f, 0.2f, 6, a0) }
+        solid(line = 0.6f) {
+            if (level < 2) eaveShadedColumn(0f, 1f, 1.32f, 0f, 0.19f, 0.2f, 6, 0xd4cab0, 0x5c564a, shadowStart = 0.58f, footHex = 0xbfb59c, turn = a0)
+            else shadedColumn(0f, 1f, 1.32f, 0f, 0.19f, 0.2f, 6, 0xcac0a6, 0x625c4e, a0)
+        }
         solid(dark = -0.2f, shade = 0f, line = 0f) {
             color(GLOW)
             for (i in 0 until 6) { val a = i * TURN / 6; box(cos(a) * 0.168f, 1.16f, -sin(a) * 0.168f, 0.055f, 0.095f, 0.008f, a + TURN / 4) }
         }
-        solid(Pigment.Gradient(0x8fa392, 0xb9b8a4, 0.5f)) {
-            // Roof with lifted corners, and the jewel on top.
-            lathe(6, pick(12, 12, 6, 6), { _, _ -> }) { n, a ->
-                val corner = if (abs(cos(a * 3)) > 0.9f) 1f else 0.86f
-                val r = floatArrayOf(0f, 0.06f, 0.2f, 0.42f * corner, 0.4f * corner, 0f)[n]
-                floatArrayOf(cos(a) * r, floatArrayOf(1.56f, 1.55f, 1.46f, 1.35f + if (corner == 1f) 0.05f else 0f, 1.31f, 1.31f)[n], -sin(a) * r)
+        solid {
+            // Sweeping stone roof with upturned corners and deep shaded underside.
+            lathe(6, pick(12, 12, 6, 6), { n, s ->
+                color(when (n) {
+                    0, 1 -> 0x7e8d7e
+                    2 -> if (s % 2 == 0) 0x9ca694 else 0xb4ba9f
+                    3 -> 0xcac5ae
+                    else -> 0x454a44
+                })
+            }) { n, a ->
+                val corner = if (abs(cos(a * 3)) > 0.9f) 1f else 0.84f
+                val r = floatArrayOf(0f, 0.06f, 0.21f, 0.44f * corner, 0.41f * corner, 0f)[n]
+                floatArrayOf(cos(a) * r, floatArrayOf(1.56f, 1.55f, 1.44f, 1.34f + if (corner == 1f) 0.08f else 0f, 1.30f, 1.30f)[n], -sin(a) * r)
             }
-            turned(0f, 0f, pick(9, 7, 5, 4), floatArrayOf(0f, 1.78f, 0.05f, 1.7f, 0.075f, 1.63f, 0.045f, 1.57f, 0f, 1.53f))
+            color(0x9ea896)
+            turned(0f, 0f, pick(8, 6, 5, 4), floatArrayOf(0f, 1.78f, 0.05f, 1.7f, 0.075f, 1.63f, 0.045f, 1.57f, 0f, 1.53f))
         }
     }
 
@@ -303,21 +324,24 @@ internal object Garden {
         }
     }
 
-    /** Two pillars, a carved beam and a tiled roof, with a glowing lantern on each side. The way leads along z. */
+    /** Two pillars, a carved varied-timber beam and a curved tiled roof, with a glowing lantern on each side. */
     fun gate(b: ItemBuilder) = with(b) {
-        solid { color(STONE); for (x in floatArrayOf(-1.2f, 1.2f)) column(x, -0.1f, 0.22f, 0f, 0.2f, 0.17f, pick(8, 8, 6, 4)) }
+        solid { for (x in floatArrayOf(-1.2f, 1.2f)) shadedColumn(x, -0.08f, 0.22f, 0f, 0.21f, 0.17f, pick(8, 8, 6, 4), STONE_BASE, STONE_TOP) }
         solid(line = 0.9f) {
-            color(TIMBER)
-            for (x in floatArrayOf(-1.2f, 1.2f)) column(x, 0.2f, 2.5f, 0f, 0.105f, 0.095f, pick(10, 8, 6, 4))
-            box(0f, 2.18f, 0f, 1.62f, 0.075f, 0.07f)
-            color(0x2f6f8c); box(0f, 2.42f, 0f, 1.5f, 0.12f, 0.055f)
-            color(TIMBER, 0.9f); box(0f, 2.59f, 0f, 1.45f, 0.05f, 0.12f)
+            val sides = pick(8, 7, 6, 4)
+            for (x in floatArrayOf(-1.2f, 1.2f)) {
+                if (level < 2) eaveShadedColumn(x, 0.2f, 2.5f, 0f, 0.105f, 0.095f, sides, WOOD_LACQUER, WOOD_EAVE_SHADE, shadowStart = 0.68f, footHex = WOOD_WALNUT)
+                else shadedColumn(x, 0.2f, 2.5f, 0f, 0.105f, 0.095f, sides, WOOD_LACQUER, WOOD_EAVE_SHADE)
+            }
+            shadedBox(0f, 2.18f, 0f, 1.62f, 0.075f, 0.07f, WOOD_CEDAR, WOOD_OCHRE)
+            shadedBox(0f, 2.42f, 0f, 1.5f, 0.12f, 0.055f, 0x3c7d99, 0x1a3b52)
+            shadedBox(0f, 2.59f, 0f, 1.45f, 0.05f, 0.12f, WOOD_WALNUT, WOOD_EAVE_SHADE)
         }
         if (level < 2) solid(line = 0f) { color(GOLD); for (i in -3..3) dot(i * 0.4f, 2.42f, 0.06f, 0.045f); for (x in floatArrayOf(-1.62f, 1.62f)) dot(x, 2.18f, 0f, 0.085f) }
-        solid(dark = 0.05f) { roof(2.6f, 1.45f, 0.62f, 4, pick(6, 4, 3, 2), pick(4, 3, 2, 1), TURN / 8, 1.05f, 0.52f, 0.7f, 0.4f) }
+        solid(dark = 0.05f) { roof(2.6f, 1.48f, 0.64f, 4, pick(6, 4, 3, 2), pick(4, 3, 2, 1), TURN / 8, 1.05f, 0.54f, 0.7f, 0.36f) }
         // The lanterns hang from the ends of the beam.
         for (x in floatArrayOf(-0.72f, 0.72f)) solid(dark = -0.1f, shade = 0f, line = 0f) {
-            ball(x, 1.72f, 0f, 0.17f, 0.2f, 0.17f, pick(6, 5, 4, 3), pick(10, 8, 6, 4)) { up -> val warm = 1 - up * up; color(Painter.mix(0.8f, 1f, warm), Painter.mix(0.22f, 0.66f, warm), Painter.mix(0.1f, 0.28f, warm)) }
+            ball(x, 1.72f, 0f, 0.17f, 0.2f, 0.17f, pick(5, 5, 4, 3), pick(8, 7, 6, 4)) { up -> val warm = 1 - up * up; color(Painter.mix(0.8f, 1f, warm), Painter.mix(0.22f, 0.66f, warm), Painter.mix(0.1f, 0.28f, warm)) }
             color(0x6d2a1c); column(x, 1.9f, 2.12f, 0f, 0.012f, 0.012f, 3); color(0xd8a243); column(x, 1.34f, 1.54f, 0f, 0.028f, 0.012f, pick(5, 4, 3, 3))
         }
     }

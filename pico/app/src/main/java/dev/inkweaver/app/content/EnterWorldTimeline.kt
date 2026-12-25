@@ -60,6 +60,10 @@ class EnterWorldTimeline {
     var inkWaitProgress: Float = 0f
         private set
 
+    /** Total seconds spent waiting in [Phase.ENTERING_BUILD] so slow builds keep a gentle living wash breath. */
+    var waitElapsedSec: Float = 0f
+        private set
+
     /** `0.04f` = flat on paper plane, `1f` = full 3D solid depth. */
     var swellScaleZ: Float = 0.04f
         private set
@@ -119,7 +123,6 @@ class EnterWorldTimeline {
         get() = phase != Phase.PAPER
 
     private var fadeElapsedSec = 0f
-    private var waitElapsedSec = 0f
     private var changeElapsedSec = 0f
     private var returnElapsedSec = 0f
     private var returnStartWorldOpacity = 0f
