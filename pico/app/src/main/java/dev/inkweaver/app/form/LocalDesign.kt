@@ -247,12 +247,15 @@ object LocalDesign {
             m.legs > 0 -> "stripes"
             else -> "feathers"
         }
+        // Drawn from the front it looks at the person; a side view keeps its profile.
+        val front = m.long < 0.25f && (m.eyes == 2 || m.eyes == 0 && m.legs < 3)
         val idle = if (m.round > 0.5f) "swell" else "sway"
         val touch = if (m.sharp > 0.45f) """{"do":"shrink"},{"do":"hop"}""" else """{"do":"swell"},{"do":"spin"}"""
-        val first = if (small) "Little" else listOf("Quiet", "Bright", "Morning", "Gentle")[pick % 4]
+        // Short enough to stand whole in the inscription.
+        val first = if (small) "Small" else listOf("Quiet", "Warm", "Young", "Kind")[pick % 4]
         val name = first + " " + when {
             m.sharp > 0.45f -> "Thorn"
-            m.long > 0.4f -> "Drifter"
+            m.long > 0.4f -> "Stream"
             m.round > 0.5f -> "Pebble"
             m.legs > 0 -> "Walker"
             else -> "Spirit"
@@ -261,7 +264,7 @@ object LocalDesign {
             """"rest":true,"skin":{"pattern":"$pattern","tint":"$tint","accent":"$accent","dark":0},""" +
             """"parts":[${parts.joinToString(",")}],"details":[${details.joinToString(",")}],""" +
             """"nature":{"temper":"${if (fear > 0.5f) "shy" else if (play > 0.55f) "friendly" else "calm"}"},""" +
-            """"life":{"mood":"$mood","stature":${n(stature(m.paper))},"material":"soft",""" +
+            """"life":{"mood":"$mood","front":$front,"stature":${n(stature(m.paper))},"material":"soft",""" +
             """"motion":{$motion,"tempo":${n(tempo)}},""" +
             """"voice":{"family":"$family","pitch":${n(0.6f - 1.2f * m.paper)}},""" +
             """"temper":{"fear":${n(fear)},"curiosity":${n(curiosity)},"anger":${n(anger)},"play":${n(play)}},""" +

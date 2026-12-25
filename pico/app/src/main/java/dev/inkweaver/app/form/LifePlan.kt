@@ -301,6 +301,8 @@ class LifePlan(
     val stature: Float? = null,
     /** What it does by itself (IW-73); empty when the answer does not say. */
     val own: List<OwnEntry> = emptyList(),
+    /** The drawing was made from the front (+z), whatever shape the body has seen from above (IW-75). */
+    val front: Boolean = false,
 ) {
     fun effectiveOwn(): List<OwnEntry> = own.ifEmpty { OwnLives.derive(effectiveTemper()) }
 

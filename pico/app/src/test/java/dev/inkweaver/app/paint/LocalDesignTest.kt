@@ -140,6 +140,10 @@ class LocalDesignTest {
         assertTrue(of("long").measure.long > 0.5f)
         assertTrue(of("star").design.effectiveLife().effectiveTemper().fear > of("round").design.effectiveLife().effectiveTemper().fear)
         assertEquals(4, of("beast").measure.legs)
+        val front = (PI / 2).toFloat()
+        for (name in listOf("round", "star", "crown")) assertEquals(name, front, dev.inkweaver.app.form.BodyFront.angle(of(name).design), 0.01f)
+        assertTrue("a side view keeps its profile", kotlin.math.abs(dev.inkweaver.app.form.BodyFront.angle(of("beast").design) - front) > 1f)
+        for ((name, _) in drawings) assertTrue(name, of(name).design.name.length <= 12)
     }
 
     @Test

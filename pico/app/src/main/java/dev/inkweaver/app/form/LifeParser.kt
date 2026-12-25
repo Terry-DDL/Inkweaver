@@ -85,6 +85,7 @@ object LifeParser {
             bond = bond,
             stature = stature,
             own = own,
+            front = o["front"] == true,
         )
     }
 
