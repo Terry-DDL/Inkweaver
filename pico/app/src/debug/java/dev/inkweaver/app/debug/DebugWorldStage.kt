@@ -309,6 +309,7 @@ fun DebugWorldStage() {
             controller.applyState(bloomProgress = i / 50f, worldOpacity = 1f, swellScaleZ = 1f)
         }
         controller.applyState(bloomProgress = if (inkOnly) 0f else 1f, worldOpacity = 1f, swellScaleZ = 1f)
+        controller.setWalkOffset(-DebugWorldActivity.sideMetres, 0f, 0f)
         controller.setOrbitView(orbitDeg, lookAway)
         controller.setDebugWalkPhase(DebugWorldActivity.walkPhase)
         if (pitchDeg != 0f) {

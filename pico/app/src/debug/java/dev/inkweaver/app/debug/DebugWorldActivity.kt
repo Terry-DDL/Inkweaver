@@ -37,6 +37,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var settingOverride: String? = null
         @Volatile var pitchDeg: Float = 0f
         @Volatile var orbitDeg: Float = 0f
+        @Volatile var sideMetres: Float = 0f
         @Volatile var lookAway: Boolean = false
         @Volatile var inkOnly: Boolean = false
         @Volatile var stressCycles: Int = 0
@@ -71,6 +72,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         settingOverride = intent?.getStringExtra("setting")?.lowercase()
         pitchDeg = intent?.getStringExtra("pitch_deg")?.toFloatOrNull() ?: 0f
         orbitDeg = intent?.getStringExtra("orbit_deg")?.toFloatOrNull() ?: 0f
+        // "side": metres the person stands to the right of the start, negative for the left (IW-53).
+        sideMetres = intent?.getStringExtra("side")?.toFloatOrNull() ?: 0f
         lookAway = intent?.getStringExtra("look_away")?.toBooleanStrictOrNull() ?: false
         inkOnly = intent?.getStringExtra("ink")?.toBooleanStrictOrNull() ?: false
         stressCycles = intent?.getStringExtra("stress_cycles")?.toIntOrNull() ?: 0
