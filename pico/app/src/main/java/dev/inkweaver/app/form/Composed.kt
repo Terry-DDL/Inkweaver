@@ -10,13 +10,21 @@ import kotlin.math.sin
  * Three ways of composing a place with depth, after the three distances of Chinese landscape painting (IW-46).
  * They are offered for the owner to choose from and are on only in the debug stage.
  */
-enum class Composition {
+enum class Composition(
+    /** Where the landmark stands: degrees from the first line of sight and metres from the person. */
+    val bearing: Float, val far: Float,
+) {
     /** High distance: one tall landmark off the middle, two small companions, everything else air. */
-    TALL_PEAK,
+    TALL_PEAK(-17f, 33f),
     /** Deep distance: sides that step inward, and a way between them to a far landmark. */
-    DEEP_VALLEY,
+    DEEP_VALLEY(3f, 48f),
     /** Level distance: a wide open flat, one lone landmark far to the side. */
-    OPEN_SHORE,
+    OPEN_SHORE(27f, 29f),
+    ;
+
+    val landmarkX get() = sin(bearing * (PI / 180).toFloat()) * far
+    /** The person starts at z = 7. */
+    val landmarkZ get() = 7f - cos(bearing * (PI / 180).toFloat()) * far
 }
 
 /**
@@ -40,9 +48,9 @@ internal class Composer(
         cancel.check()
         when (way) {
             Composition.TALL_PEAK -> {
-                landmark(-17f, 33f, 1f)
+                landmark(1f)
                 companions(-31f to 30f, -6f to 40f, share = 0.5f)
-                near(48f)
+                near(1f)
                 way(floatArrayOf(5f, 7f, -4f, 14f, -10f, 22f, -16f, 28f))
                 groups(-34f to 17f, 30f to 24f, 120f to 16f)
             }
@@ -52,15 +60,17 @@ internal class Composer(
                 slope(36f, 18f, 0.38f)
                 slope(-24f, 25f, 0.5f)
                 slope(22f, 34f, 0.6f)
-                landmark(3f, 48f, 1.15f)
-                near(-50f)
+                landmark(1.15f)
+                near(-1f)
+                // Under water the valley is a gorge: something dark stands on either hand.
+                if (sea) near(1f)
                 way(floatArrayOf(-6f, 7f, 8f, 13f, -7f, 21f, 5f, 30f, 3f, 40f))
                 groups(-46f to 20f, 44f to 22f)
             }
             Composition.OPEN_SHORE -> {
-                landmark(27f, 29f, 0.75f)
+                landmark(0.75f)
                 companions(36f to 33f, 18f to 38f, share = 0.4f)
-                near(-47f)
+                near(-1f)
                 way(floatArrayOf(-8f, 7f, -2f, 14f, 12f, 19f, 24f, 25f))
                 groups(-40f to 19f, -55f to 24f)
             }
@@ -72,29 +82,41 @@ internal class Composer(
     private fun x(bearing: Float, far: Float) = sin(bearing * RAD) * far
     private fun z(bearing: Float, far: Float) = VIEWER_Z - cos(bearing * RAD) * far
 
-    private fun put(kind: WorldKind, x: Float, z: Float, scale: Float, yaw: Float = atan2(-x, -z)) {
+    private fun put(kind: WorldKind, x: Float, z: Float, scale: Float, yaw: Float = atan2(-x, -z), dark: Boolean = false) {
         if (b.items.size >= b.limit) return
         val y = if (kind == WorldKind.ROCK) -0.1f * scale else 0f
-        val item = WorldItem(kind, x, y, z, yaw, scale)
+        val item = WorldItem(kind, x, y, z, yaw, scale, dark = dark)
         // Nothing into the subject.
         if (hypot(x, z) - item.core < b.shadow.reach) return
         b.items.add(item)
     }
 
-    /** What the design itself wants to see from afar, else a mountain, or a great arch of reef under water. */
-    private fun landmarkKind(): WorldKind =
-        (world.place.map { it.kind } + world.scatter.map { it.kind }).firstOrNull { it in BUILDINGS && !sea }
-            ?: if (sea) WorldKind.REEF_ARCH else WorldKind.MOUNTAIN
+    /**
+     * What the design itself wants to see from afar, else a mountain. Under water each way has its own: a lone pillar on a
+     * rise, a great arch at the end of the gorge, a sunken boat out on the flat.
+     */
+    private fun landmarkKind(): WorldKind {
+        if (sea) return when (way) {
+            Composition.TALL_PEAK -> WorldKind.SCHOLAR_ROCK
+            Composition.DEEP_VALLEY -> WorldKind.REEF_ARCH
+            Composition.OPEN_SHORE -> WorldKind.BOAT
+        }
+        return (world.place.map { it.kind } + world.scatter.map { it.kind }).firstOrNull { it in BUILDINGS } ?: WorldKind.MOUNTAIN
+    }
 
     private fun size(kind: WorldKind) = when (kind) {
         WorldKind.MOUNTAIN -> 15f
         WorldKind.REEF_ARCH -> 3.6f
+        WorldKind.SCHOLAR_ROCK -> 4.2f
+        WorldKind.BOAT -> 3.2f
         else -> 2.4f
     }
 
-    private fun landmark(bearing: Float, far: Float, big: Float) {
+    private fun landmark(big: Float) {
         val kind = landmarkKind()
-        put(kind, x(bearing, far), z(bearing, far), size(kind) * big)
+        // The boat lies across the view; size() already says how large it is seen.
+        val scale = size(kind) * if (sea && way == Composition.OPEN_SHORE) 1f else big
+        if (kind == WorldKind.BOAT) put(kind, way.landmarkX, way.landmarkZ, scale, 1.2f) else put(kind, way.landmarkX, way.landmarkZ, scale)
     }
 
     private fun companions(one: Pair<Float, Float>, two: Pair<Float, Float>, share: Float) {
@@ -107,7 +129,7 @@ internal class Composer(
     private fun slope(bearing: Float, far: Float, share: Float) {
         val x = x(bearing, far); val z = z(bearing, far)
         if (sea) {
-            put(WorldKind.ROCK, x, z, 4f * share + 1f, range(0f, TURN))
+            put(WorldKind.ROCK, x, z, 4f * share + 1f, range(0f, TURN), dark = share < 0.4f)
             put(WorldKind.KELP, x * 1.06f, z - 1.5f, 1f + share, range(-0.5f, 0.5f))
         } else {
             put(WorldKind.MOUNTAIN, x, z, 16f * share, range(0f, TURN))
@@ -115,13 +137,22 @@ internal class Composer(
         }
     }
 
-    /** Something large and close on one side, so large that the edge of the view cuts it. */
-    private fun near(bearing: Float) {
-        val x = x(bearing, NEAR); val z = z(bearing, NEAR)
-        val out = if (bearing < 0f) -1f else 1f
-        put(WorldKind.ROCK, x, z, 1.15f, range(0f, TURN))
-        put(if (sea) WorldKind.KELP else WorldKind.PINE, x + out * 1.3f, z - 0.4f, if (sea) 1.7f else 1.25f, range(-0.4f, 0.4f))
-        put(if (sea) WorldKind.SEAWEED else WorldKind.SILVER_GRASS, x - out * 0.8f, z + 0.7f, 1.2f, range(0f, TURN))
+    /**
+     * Something tall and close that stands just inside the edge of the first view, on the [side] given (-1 left, 1 right),
+     * with a stone and a tuft at its foot. Where the subject is so wide that there is no room beside it, it is left out.
+     */
+    private fun near(side: Float) {
+        val tall = if (sea) WorldKind.KELP else if (world.ground == Ground.SAND) WorldKind.POPLAR else WorldKind.PINE
+        val size = if (sea) 1.2f else 0.8f
+        val beside = atan2(b.shadow.reach, VIEWER_Z) + atan2(tall.core * size, NEAR)
+        val bearing = maxOf(EDGE, beside / RAD + 3f)
+        if (bearing > VIEW) return
+        val x = x(side * bearing, NEAR); val z = z(side * bearing, NEAR)
+        // All of it or none: a stone alone at the edge frames nothing.
+        if (hypot(x, z) - tall.core * size < b.shadow.reach) return
+        put(tall, x, z, size, range(-0.4f, 0.4f), dark = sea)
+        put(WorldKind.ROCK, x + side * 0.5f, z + 0.2f, 0.55f, range(0f, TURN), dark = sea)
+        put(if (sea) WorldKind.SEAWEED else WorldKind.SILVER_GRASS, x - side * 0.3f, z + 0.6f, 0.8f, range(0f, TURN), dark = sea)
     }
 
     /** A path for the eye, bending past the subject to the landmark, with a few low stones beside it. */
@@ -196,7 +227,10 @@ internal class Composer(
 
     private companion object {
         const val VIEWER_Z = 7f
-        const val NEAR = 4.6f
+        /** The thing in front: metres from the person, the degrees it likes and the most that are still in view. */
+        const val NEAR = 6f
+        const val EDGE = 25f
+        const val VIEW = 29f
         const val STEP = 0.5f
         const val TURN = (2 * PI).toFloat()
         const val RAD = (PI / 180).toFloat()

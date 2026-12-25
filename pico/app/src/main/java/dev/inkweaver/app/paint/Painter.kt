@@ -65,6 +65,9 @@ enum class MoodPalette(
     DESERT_SNOW(0xa8c4d2, 0x8fb4c8, 0xcf5a48, 0xeef0ef),
     ;
 
+    /** The painted desert. */
+    internal val sand get() = name.startsWith("DESERT")
+
     constructor(water: WaterColors, ink: WaterColors, tone: Int = 0xffffff) :
         this(water.level, water.above, water.above, ink.level, tone, water, ink)
 

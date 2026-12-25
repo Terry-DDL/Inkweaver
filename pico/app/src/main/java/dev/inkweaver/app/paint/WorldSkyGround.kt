@@ -5,10 +5,12 @@ import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.Land
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -56,7 +58,7 @@ object WorldSkyGround {
     }
 
     /** Flat ground disc centered at origin (`y = -0.02f`). */
-    fun buildGroundDisc(segU: Int = 64, segR: Int = 10, y: Float = -0.02f): PreparedMeshData =
+    fun buildGroundDisc(segU: Int = 64, segR: Int = 10, y: Float = -0.02f, land: Land = Land.FLAT): PreparedMeshData =
         buildSoftGroundRing(
             innerR = 0f,
             outerR = GROUND_RADIUS,
@@ -66,7 +68,17 @@ object WorldSkyGround {
             segU = segU,
             segR = segR,
             y = y,
+            land = land,
         )
+
+    /** The five soft rings that carry the colour outward. */
+    fun buildBloomRings(land: Land = Land.FLAT): List<PreparedMeshData> = listOf(
+        buildSoftGroundRing(0f, 6.5f, 0f, 3.2f, 0.8f, land = land),
+        buildSoftGroundRing(3.5f, 13.5f, 2.8f, 4.2f, 1.6f, land = land),
+        buildSoftGroundRing(9.5f, 26.0f, 3.8f, 6.0f, 2.8f, land = land),
+        buildSoftGroundRing(20.0f, 52.0f, 5.5f, 10.0f, 5.0f, land = land),
+        buildSoftGroundRing(42.0f, GROUND_RADIUS, 12.0f, 18.0f, 6.0f, land = land),
+    )
 
     /**
      * Soft-feathered overlapping ground ring with an irregular organic perimeter so colour
@@ -83,16 +95,20 @@ object WorldSkyGround {
         y: Float = -0.015f,
         /** Half the width of the picture that lies on it. */
         uvRadius: Float = GROUND_RADIUS,
+        /** With hills the mesh follows them, is sampled like every other ground mesh and is drawn from far to near. */
+        land: Land = Land.FLAT,
     ): PreparedMeshData {
-        val pos = ArrayList<Vector3>((segU + 1) * (segR + 1))
-        val uv = ArrayList<Vector2>((segU + 1) * (segR + 1))
-        val col = ArrayList<Color4>((segU + 1) * (segR + 1))
-        val idx = ArrayList<Int>(segU * segR * 6)
-        for (ir in 0..segR) {
-            val fr = ir.toFloat() / segR
-            val baseR = innerR + (outerR - innerR) * fr
-            for (iu in 0..segU) {
-                val fu = iu.toFloat() / segU
+        val radii = radii(innerR, outerR, segR, land)
+        val around = if (land.flat) segU else LAND_SEG_U
+        val rows = radii.size - 1
+        val pos = ArrayList<Vector3>((around + 1) * (rows + 1))
+        val uv = ArrayList<Vector2>((around + 1) * (rows + 1))
+        val col = ArrayList<Color4>((around + 1) * (rows + 1))
+        val idx = ArrayList<Int>(around * rows * 6)
+        for (ir in 0..rows) {
+            val baseR = radii[ir]
+            for (iu in 0..around) {
+                val fu = iu.toFloat() / around
                 val ang = fu * PI.toFloat() * 2f
                 val wobble = if (irregularAmp > 0f) {
                     (sin(ang * 3f + 0.7f) * 0.50f + sin(ang * 7f - 1.4f) * 0.32f + sin(ang * 11f + 2.3f) * 0.18f) * irregularAmp
@@ -100,7 +116,8 @@ object WorldSkyGround {
                 val r = (baseR + wobble * (if (ir == 0 && innerR <= 0f) 0f else 1f)).coerceAtLeast(0f)
                 val x = cos(ang) * r
                 val z = sin(ang) * r
-                pos.add(Vector3(x, y, z))
+                val high = land.height(x, z)
+                pos.add(Vector3(x, y + high, z))
                 uv.add(Vector2(x / (uvRadius * 2f) + 0.5f, 0.5f - z / (uvRadius * 2f)))
 
                 var alpha = 1f
@@ -112,12 +129,14 @@ object WorldSkyGround {
                     val dOut = ((outerR - r) / featherOut).coerceIn(0f, 1f)
                     alpha *= dOut * dOut * (3f - 2f * dOut)
                 }
-                col.add(Color4(1f, 1f, 1f, alpha))
+                val shade = shade(land, x, z)
+                col.add(Color4(shade, shade, shade, alpha))
             }
         }
-        val stride = segU + 1
-        for (ir in 0 until segR) {
-            for (iu in 0 until segU) {
+        val stride = around + 1
+        for (step in 0 until rows) {
+            val ir = if (land.flat) step else rows - 1 - step
+            for (iu in 0 until around) {
                 val a = ir * stride + iu
                 val b = a + 1
                 val c = a + stride
@@ -128,8 +147,35 @@ object WorldSkyGround {
         }
         return PreparedMeshData(
             model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
-            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(outerR + irregularAmp, 0.1f, outerR + irregularAmp)),
+            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(outerR + irregularAmp, if (land.flat) 0.1f else Land.LIMIT, outerR + irregularAmp)),
         )
+    }
+
+    private const val LAND_SEG_U = 128
+
+    /** Even steps, and with hills one metre wide where the ground is not level. */
+    private fun radii(inner: Float, outer: Float, steps: Int, land: Land): FloatArray {
+        if (land.flat) return FloatArray(steps + 1) { inner + (outer - inner) * (it.toFloat() / steps) }
+        val out = sortedSetOf(inner, outer)
+        var r = land.level
+        while (r <= Land.END) { if (r > inner && r < outer) out.add(r); r += 1f }
+        for (far in floatArrayOf(84f, 102f)) if (far > inner && far < outer) out.add(far)
+        return out.toFloatArray()
+    }
+
+    /**
+     * The ground picture has no light of its own on a slope, so slopes that turn from the sun (left and front) or toward
+     * the person are a little darker. Level ground stays white.
+     */
+    private fun shade(land: Land, x: Float, z: Float): Float {
+        if (land.flat) return 1f
+        val dx = land.height(x + 0.5f, z) - land.height(x - 0.5f, z)
+        val dz = land.height(x, z + 0.5f) - land.height(x, z - 0.5f)
+        val r = hypot(x, z).coerceAtLeast(1f)
+        val toward = -(dx * x + dz * z) / r
+        val away = 0.5f * dz - 0.7f * dx
+        val dark = (-away).coerceAtLeast(0f) * 0.55f + (-toward).coerceAtLeast(0f) * 0.5f
+        return 1f - dark.coerceAtMost(0.24f)
     }
 
     /** Dedicated thin ripple overlay disc centered around the sculpture (`radius = 12 m`). */

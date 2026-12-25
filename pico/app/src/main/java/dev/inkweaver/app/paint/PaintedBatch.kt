@@ -15,6 +15,9 @@ enum class PaintTexture {
 
     /** No texture. Used for ink contours. */
     SOLID,
+
+    /** As [MIST], with thin edges that stay white. Only composed worlds use it (IW-53). */
+    HAZE,
 }
 
 /** Bloom order, from the sculpture outward. */
@@ -44,6 +47,8 @@ class PaintedBatch(
     val subject: Int = 0,
 ) {
     val triangles: Int get() = indices.size / 3
+
+    fun with(texture: PaintTexture) = PaintedBatch(texture, layer, positions, uvs, colors, inkColors, indices, transparent, twoSided, sways, subject)
 
     fun ownedBy(subject: Int) = PaintedBatch(texture, layer, positions, uvs, colors, inkColors, indices, transparent, twoSided, sways, subject)
 }

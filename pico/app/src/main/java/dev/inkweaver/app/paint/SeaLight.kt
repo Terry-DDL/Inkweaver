@@ -19,7 +19,10 @@ import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
+import dev.inkweaver.app.form.Land
 import kotlin.math.sin
 
 /** Pictures and shapes of [SeaLight], made in the background. */
@@ -126,23 +129,28 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
         /** Sand in the sun, for the net of light. */
         private const val SUNLIT = 0xffeeb0
 
-        fun prepare(palette: MoodPalette, seed: Long): PreparedSeaLight {
-            val shapes = shapes(palette, seed)
+        fun prepare(palette: MoodPalette, seed: Long, land: Land = Land.FLAT): PreparedSeaLight {
+            val shapes = shapes(palette, seed, land)
             return PreparedSeaLight(WaterPictures.net(), shapes[0], shapes[1], shapes.drop(2))
         }
 
         /** Caustics, surface, then the two groups of shafts. */
-        internal fun shapes(palette: MoodPalette, seed: Long): List<PreparedMeshData> {
+        internal fun shapes(palette: MoodPalette, seed: Long, land: Land = Land.FLAT): List<PreparedMeshData> {
             val water = checkNotNull(palette.water)
             val above = Painter.rgb(water.above)
             val glow = pale(above, 0.35f)
             val warm = Painter.rgb(SUNLIT).let { sand -> pale(FloatArray(3) { (above[it] + sand[it]) / 2 }, 0.2f) }
             val dice = Dice(seed * 41 + 13)
             val beams = List(SHAFTS) { n -> Beam(2 * PI.toFloat() * (n + dice.range(-0.25f, 0.25f)) / SHAFTS, dice.range(13f, 25f), dice.range(1.5f, 3.4f), dice.range(0f, 90f)) }
+            // Under water a composed place has its brightest shafts over the landmark: the light from above (IW-53).
+            val over = land.way?.let { way ->
+                val at = atan2(way.landmarkZ, way.landmarkX); val far = hypot(way.landmarkX, way.landmarkZ)
+                List(3) { Beam(at + (it - 1) * 0.09f, far - 2f + it, 3.6f - it * 0.5f, 20f * it + 7f) }
+            }
             return listOf(
-                tinted(WorldSkyGround.buildSoftGroundRing(0f, 16f, 0f, 11f, 0f, segU = 48, segR = 6, y = -0.008f, uvRadius = 1.15f), warm, stretch = 1.3f),
+                tinted(WorldSkyGround.buildSoftGroundRing(0f, 16f, 0f, 11f, 0f, segU = 48, segR = 6, y = -0.008f, uvRadius = 1.15f, land = land), warm, stretch = 1.3f),
                 tinted(WorldSkyGround.buildSoftGroundRing(0f, 42f, 0f, 30f, 0f, segU = 48, segR = 8, y = TOP, uvRadius = 7f), glow, stretch = 2.2f),
-            ) + beams.withIndex().groupBy({ it.index % 2 }, { it.value }).values.map { shafts(it, glow) }
+            ) + beams.withIndex().groupBy({ it.index % 2 }, { it.value }).values.mapIndexed { n, group -> shafts(if (n == 0 && over != null) group + over else group, glow) }
         }
 
         fun enqueue(queue: ArrayDeque<UploadTask>, group: BatchGroup, drawOrderGroup: DrawOrderGroup, prepared: PreparedSeaLight, sampler: MaterialTextureSampler, preuploadedNet: TextureResource? = null): SeaLight {

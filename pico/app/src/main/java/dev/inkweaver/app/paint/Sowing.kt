@@ -2,6 +2,7 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FloatList
+import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
@@ -22,6 +23,8 @@ internal class Sowing(
     private val foot: Footprint, val items: List<WorldItem>, private val paths: List<WorldPath>, private val painter: Painter, seed: Long, val cancel: CancelCheck,
     /** Highest plant between the ring and the subject. Under water the subject floats, and has no feet to measure from. */
     private val ceiling: Float = Float.MAX_VALUE,
+    /** Plants and stones stand on it, however they were sown. */
+    private val land: Land = Land.FLAT,
 ) {
     val dice = Dice(seed * 17 + 11)
     /** Differs with the seed. Turns the arrangement and shifts the noise. */
@@ -45,6 +48,7 @@ internal class Sowing(
         return beds.mapNotNull { b ->
             cancel.check()
             val copies = thinned(b.copies, if (b.thinFirst) keepGrass else keepRest)
+            if (!land.flat) for (i in copies.indices step PaintedField.STRIDE) copies[i + 1] += land.height(copies[i], copies[i + 2])
             if (copies.isEmpty()) null else PaintedField(b.name, b.plant.batch(painter, b.haze), copies)
         }
     }
