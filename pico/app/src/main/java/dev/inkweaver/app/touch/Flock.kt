@@ -98,9 +98,10 @@ class Flock(val size: Int) {
         const val BURST_SEC = 1.3f
         const val GATHER = 0.9f
         const val DAMP = 1.9f
-        const val FLEE = 5f
-        const val NEAR_REACH = 1.4f
-        const val FAST_REACH = 3.5f
+        const val FLEE = 3.5f
+        /** The school opens this far before a person, so that it is seen from where they stand (IW-57). */
+        const val NEAR_REACH = 4f
+        const val FAST_REACH = 6f
         const val FAST = 0.8f
         const val FLOOR = 0.25f
     }
