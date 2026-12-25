@@ -49,22 +49,6 @@ data class StrokeHit(
 )
 
 /**
- * Immutable snapshot of the canonical 2D free-ink store.
- * Both the flat paper canvas and the entered 3D spatial artwork derive from this single list.
- */
-@Immutable
-data class FreeInkSnapshot(
-    val revision: Int,
-    val strokes: List<InkStroke>,
-    val activeStroke: InkStroke?,
-    val mode: InkToolMode,
-    val selectedStrokeId: Long?,
-    val selectedPointIndex: Int?,
-    val isInteracting: Boolean,
-    val canUndo: Boolean,
-)
-
-/**
  * Immutable snapshot captured when entering the spatial artwork view.
  * Prevents subsequent edits or reset from mutating the entered artwork mid-transition.
  */
@@ -237,17 +221,6 @@ class FreeInkState {
 
     var statusNote by mutableStateOf("Blank paper")
         private set
-
-    fun snapshot(): FreeInkSnapshot = FreeInkSnapshot(
-        revision = revision,
-        strokes = strokes,
-        activeStroke = activeStroke,
-        mode = mode,
-        selectedStrokeId = selectedStrokeId,
-        selectedPointIndex = selectedPointIndex,
-        isInteracting = isInteracting,
-        canUndo = canUndo,
-    )
 
     fun captureEntrySnapshot(): FreeInkEntrySnapshot {
         finishAnyActiveInteraction(cancelled = true)

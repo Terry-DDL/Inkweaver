@@ -363,7 +363,6 @@ class Relationship(val bond: Bond, private val frame: Frame) {
         const val RUSH_COSTS = 0.4f
         const val SOFT = 0.9f
         const val DELAY_SEC = 0.35f
-        const val SLACK = 0.15f
         const val GIVE_MOST = 0.65f
         const val FOLLOW_MOST = 1.3f
         const val GOING = 0.25f

@@ -45,8 +45,6 @@ object TouchNumbers {
     /** Seconds to gather back onto the path. */
     const val SCHOOL_GATHER = 0.9f
 
-    /** How far each fish darts out from its place, in metres. */
-    const val SCHOOL_DART = 0.8f
 
     // --- bubbles rise from the touched place on the seabed -----------------
     /** Seconds a burst of touch bubbles lasts. */

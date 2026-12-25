@@ -95,7 +95,6 @@ internal class PartRig private constructor(
         private val edgeA: IntArray
         private val edgeB: IntArray
         private val edgeRest: FloatArray
-        val edgeCount: Int get() = edgeRest.size
 
         init {
             if (edgeIndices != null && edgeIndices.size >= 3) {
@@ -655,12 +654,6 @@ internal class PartRig private constructor(
         } else {
             for (k in 0 until 4) { outJ[outOff + k] = topIdxScratch[k]; outW[outOff + k] = topWScratch[k] / sum }
         }
-    }
-
-    /** Phase offset of leg [legIndex] under [motion]. */
-    fun legPhase(legIndex: Int, motion: MotionParams = defaultMotion): Float {
-        val leg = legChains[legIndex]
-        return LifePlayer.legPhaseForOrder(motion.order, leg.row, leg.rowCount, leg.sideSign)
     }
 
     /**

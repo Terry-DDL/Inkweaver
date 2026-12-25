@@ -141,33 +141,11 @@ class Sumi(unittest.TestCase):
             self.assertLess(seam_rank(lum, axis), SEAM_RANK_LIMIT, axis)
 
 
-class BrushEdge(unittest.TestCase):
-    def test_rgba_mask_layout(self):
-        png = load("ink_material_brush_edge.png")
-        self.assertEqual(png[:3], (512, 128, 4))
-        alpha = channel(png, 3)
-        flat = [a for r in alpha for a in r]
-        self.assertEqual(max(alpha[0] + alpha[-1]), 0)            # clamped V borders transparent
-        self.assertEqual(max(max(r[:2]) for r in alpha[:2] + alpha[-2:]), 0)
-        self.assertGreaterEqual(max(flat), 250)                    # cohesive dark core
-        partial = sum(1 for a in flat if 16 <= a <= 239) / len(flat)
-        self.assertGreater(partial, 0.08)                          # useful wet and dry alpha
-        clear = sum(1 for a in flat if a == 0) / len(flat)
-        self.assertGreater(clear, 0.05)                            # real transparency at sides
-        centre = alpha[60:68]
-        self.assertGreater(sum(sum(r) for r in centre) / (8 * 512), 200)
-        lum = luma(png)
-        self.assertLess(max(v for r in lum for v in r), 90)        # no bright fringe colour
-        self.assertLess(seam_rank(alpha, "u"), SEAM_RANK_LIMIT)    # repeats along U
-
-
 class SeamCheck(unittest.TestCase):
     def test_detects_a_cut_tile(self):
         # Counterexample: a crop is not periodic, so its wrap step must be flagged.
         lum = luma(load("ink_material_xuan.png"))
         self.assertGreaterEqual(seam_rank([r[:400] for r in lum], "u"), SEAM_RANK_LIMIT)
-        alpha = channel(load("ink_material_brush_edge.png"), 3)
-        self.assertGreaterEqual(seam_rank([r[:300] for r in alpha], "u"), SEAM_RANK_LIMIT)
 
 
 class Determinism(unittest.TestCase):

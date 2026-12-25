@@ -110,7 +110,6 @@ internal object Stones {
     class Sand(val ground: FloatArray, val crest: FloatArray, val line: FloatArray)
 
     val WARM = Sand(rgb(0xf4d494), rgb(0xf8deaa), rgb(0xf0cb86))
-    val COOL = Sand(rgb(0xf0ce8a), rgb(0xf4d69c), rgb(0xe8c47e))
 
     /** One whisper-soft sand wave along x, narrow and warm-matched so it never reads as a brown plank (IW-76 3c). */
     fun ripple(s: Sand) = make(229) { d ->

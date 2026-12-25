@@ -327,8 +327,6 @@ internal class Composer(
         const val VIEWER_Z = 7f
         /** The thing in front: metres from the person, the degrees it likes and the most that are still in view. */
         const val NEAR = 6f
-        const val EDGE = 25f
-        const val VIEW = 38f
         const val STEP = 0.5f
         const val TURN = (2 * PI).toFloat()
         const val RAD = (PI / 180).toFloat()
