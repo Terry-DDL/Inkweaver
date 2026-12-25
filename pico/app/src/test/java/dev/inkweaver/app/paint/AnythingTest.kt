@@ -4,8 +4,6 @@ import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
-import dev.inkweaver.app.form.Skin
-import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.touch.ActPlayer
 import dev.inkweaver.app.touch.Obstacle
 import dev.inkweaver.app.touch.ProximityState
@@ -24,9 +22,7 @@ import org.junit.Test
  * come again, reach. Every answer in the folder is held to the same; pictures are written when `/tmp/iw70_preview` exists.
  */
 class AnythingTest {
-    private val preview = CreaturePreviewTest()
     private val dt = 1f / 30f
-    private val sheet = ArrayList<ByteArray>()
 
     /** What one walk showed. */
     private class Seen {
@@ -37,15 +33,13 @@ class AnythingTest {
         var jump = 0f
         var answered = 0f
         val words = LinkedHashSet<String>()
-        val log = StringBuilder()
     }
 
     @Test
     fun everyBeingOfTheDeviceStandsUpAndAnswersAPerson() {
-        val out = File("/tmp/iw75_preview").takeIf { it.isDirectory }
         val errs = java.util.Collections.synchronizedList(ArrayList<String>())
-        LocalDesignTest().drawings.toList().let { if (out == null) it.parallelStream() else it.stream() }.forEach { (name, strokes) ->
-            val seen = walk(name, dev.inkweaver.app.form.LocalDesign.of(strokes, 3L)!!.design, out)
+        LocalDesignTest().drawings.toList().parallelStream().forEach { (name, strokes) ->
+            val seen = walk(name, dev.inkweaver.app.form.LocalDesign.of(strokes, 3L)!!.design)
             println("LOCALWALK $name low=${"%.2f".format(seen.lowest)} high=${"%.2f".format(seen.highest)} moved=${"%.2f".format(seen.moved)} answered=${"%.2f".format(seen.answered)} words=${seen.words}")
             if (seen.lowest < -0.6f) errs += "$name sinks to ${seen.lowest}"
             if (seen.moved < 0.02f && seen.answered < 0.05f) errs += "$name is dead"
@@ -56,35 +50,21 @@ class AnythingTest {
     @Test
     fun everyStoredAnswerStandsUpAndAnswersAPerson() {
         val files = File("src/test/resources/anything").listFiles { f -> f.extension == "json" }!!.sorted()
-        val out = File("/tmp/iw70_preview").takeIf { it.isDirectory }
-        val only = out?.let { File(it, "only").takeIf { f -> f.isFile }?.readText()?.trim() }
         val errs = java.util.Collections.synchronizedList(ArrayList<String>())
-        files.toList().let { if (out == null) it.parallelStream() else it.stream() }.forEach each@{ file ->
+        files.toList().parallelStream().forEach { file ->
             val name = file.nameWithoutExtension
-            if (only != null && !name.matches(Regex(only))) return@each
             val result = DesignParser.parse(file.readText())
             assertTrue("$name is not read", result is DesignResult.Success)
-            val seen = walk(name, (result as DesignResult.Success).design, out)
+            val seen = walk(name, (result as DesignResult.Success).design)
             println("ANY $name low=${"%.2f".format(seen.lowest)} high=${"%.2f".format(seen.highest)} moved=${"%.2f".format(seen.moved)} " +
                 "jump=${"%.2f".format(seen.jump)} rules=${seen.fired} answered=${"%.2f".format(seen.answered)} words=${seen.words}")
-            out?.let { File(it, "$name.txt").writeText(seen.log.toString()) }
             if (seen.lowest < -0.6f) errs += "$name sinks to ${seen.lowest}"
             if (seen.moved < 0.02f && seen.answered < 0.05f) errs += "$name is dead"
-        }
-        if (out != null && sheet.isNotEmpty()) {
-            // All the forms on one page, two beside each other.
-            val w = TILE * 2 + 8
-            val rows = (sheet.size + 1) / 2
-            val page = ByteArray((w * 2 + 16) * TILE * rows * 3) { 60 }
-            sheet.forEachIndexed { n, strip ->
-                for (y in 0 until TILE) System.arraycopy(strip, y * w * 3, page, (((n / 2) * TILE + y) * (w * 2 + 16) + (n % 2) * (w + 16)) * 3, w * 3)
-            }
-            preview.writePng(File(out, "forms.png"), w * 2 + 16, TILE * rows, page)
         }
         assertTrue(errs.joinToString(), errs.isEmpty())
     }
 
-    private fun walk(name: String, d: FormDesign, out: File?): Seen {
+    private fun walk(name: String, d: FormDesign): Seen {
         val seen = Seen()
         val world = PaintedWorld.of(FormEngine.build(d, 7L, PaintLimits.FORM), d.skin, 7L)
         val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
@@ -124,21 +104,7 @@ class AnythingTest {
             }
         }
         val prox = ProximityState()
-        val skinTex = world.skinPicture?.let { preview.skinPictureTexture(it) }
-            ?: if (d.skin.pattern != SkinPattern.NONE) preview.legacySkinTexture(d.skin) else null
-
-        if (out != null) {
-            val a = preview.renderView(batches, skinTex, front, 0f, 8f, TILE, TILE)
-            val b = preview.renderView(batches, skinTex, front, 40f, 14f, TILE, TILE)
-            val strip = beside(listOf(a, b), 2)
-            sheet.add(strip)
-            preview.writePng(File(out, "$name-form.png"), TILE * 2 + 8, TILE, strip)
-        }
-
         var hx = 0f; var hz = 7f
-        val moments = ArrayList<ByteArray>()
-        val shotAt = floatArrayOf(4.5f, 9f, 17f, 24f, 34f, 44f)
-        var shot = 0
         var t = 0f
         var last: FloatArray? = null
         val world3 = batches.map { FloatArray(it.positions.size) }
@@ -222,51 +188,8 @@ class AnythingTest {
                 last = now
             }
             if (life.word != null) seen.words.add(life.word.toString().lowercase())
-            if (shot < shotAt.size && t >= shotAt[shot]) {
-                seen.log.append("t=${shotAt[shot]} person=${"%.1f".format(hypot(hx - cx, hz - cz))}m size=${"%.2f".format(high - low)}m low=${"%.2f".format(low)} " +
-                    "word=${life.word} situation=${life.situation} scale=${"%.2f".format(life.scale)} acting=${player?.visible}\n")
-                if (out != null) {
-                    val posed = batches.mapIndexed { n, b -> with(b) { PaintedBatch(texture, layer, world3[n].copyOf(), uvs, colors, inkColors, indices, transparent, twoSided) } }
-                    moments.add(preview.renderView(listOf(floor(cx, cz)) + posed, skinTex, 0f, 0f, 0f, TILE, TILE,
-                        eye = head, target = floatArrayOf(midX + life.offsetX, (low + high) / 2, midZ + life.offsetZ), zoom = 0.95f))
-                }
-                shot++
-            }
         }
-        if (out != null) preview.writePng(File(out, "$name-life.png"), TILE * 3 + 16, TILE * 2 + 8, beside(moments, 3))
         return seen
     }
 
-    /** A chequered floor of one metre squares, so that place and size can be seen. */
-    private fun floor(cx: Float, cz: Float): PaintedBatch {
-        val n = 10
-        val pos = ArrayList<Float>(); val col = ArrayList<Float>(); val idx = ArrayList<Int>()
-        for (i in -n until n) for (j in -n until n) {
-            val x = Math.round(cx) + i.toFloat(); val z = Math.round(cz) + j.toFloat()
-            val first = pos.size / 3
-            for ((a, b) in listOf(0 to 0, 0 to 1, 1 to 1, 1 to 0)) {
-                pos.add(x + a); pos.add(-0.02f); pos.add(z + b)
-                val v = if ((Math.round(x + z) and 1) == 0) 0.55f else 0.42f
-                col.add(v); col.add(v); col.add(v * 0.8f); col.add(1f)
-            }
-            for (k in intArrayOf(0, 1, 2, 0, 2, 3)) idx.add(first + k)
-        }
-        val c = col.toFloatArray()
-        return PaintedBatch(PaintTexture.SOLID, PaintLayer.SCULPTURE, pos.toFloatArray(), FloatArray(pos.size / 3 * 2), c, c, idx.toIntArray(), false, true)
-    }
-
-    private fun beside(tiles: List<ByteArray>, across: Int): ByteArray {
-        val down = (tiles.size + across - 1) / across
-        val w = TILE * across + 8 * (across - 1); val h = TILE * down + 8 * (down - 1)
-        val out = ByteArray(w * h * 3) { 90 }
-        tiles.forEachIndexed { n, t ->
-            val ox = (n % across) * (TILE + 8); val oy = (n / across) * (TILE + 8)
-            for (y in 0 until TILE) System.arraycopy(t, y * TILE * 3, out, ((oy + y) * w + ox) * 3, TILE * 3)
-        }
-        return out
-    }
-
-    private companion object {
-        const val TILE = 320
-    }
 }

@@ -3,7 +3,6 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.LocalDesign
-import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -19,7 +18,6 @@ import org.junit.Test
  * Pictures of each drawing beside its being are written when `/tmp/iw79_preview` exists.
  */
 class LocalDesignTest {
-    private val preview = CreaturePreviewTest()
 
     private fun line(vararg p: Int): FloatArray {
         val out = ArrayList<Float>()
@@ -72,27 +70,8 @@ class LocalDesignTest {
         "scribble" to scribble,
     )
 
-    /** The drawing as it stands on the sheet, in the same tile size as the views of its being. */
-    private fun sheet(strokes: List<FloatArray>, w: Int): ByteArray {
-        val rgb = ByteArray(w * w * 3) { byteArrayOf(236.toByte(), 229.toByte(), 212.toByte())[it % 3] }
-        for (s in strokes) for (i in 0 until s.size / 2) {
-            val j = minOf(i + 1, s.size / 2 - 1)
-            for (k in 0..20) {
-                val x = ((s[i * 2] + (s[j * 2] - s[i * 2]) * k / 20f) / 1000f * w).toInt()
-                val y = ((s[i * 2 + 1] + (s[j * 2 + 1] - s[i * 2 + 1]) * k / 20f) / 1000f * w + w * 0.24f).toInt()
-                for (dy in -1..1) for (dx in -1..1) if (x + dx in 0 until w && y + dy in 0 until w) {
-                    for (c in 0..2) rgb[((y + dy) * w + x + dx) * 3 + c] = 30
-                }
-            }
-        }
-        return rgb
-    }
-
     @Test
     fun everyDrawingBecomesABeingThatBuilds() {
-        val out = File("/tmp/iw79_preview").takeIf { it.isDirectory }
-        val tile = if (out != null) 320 else 64
-        val rows = ArrayList<ByteArray>()
         for ((name, strokes) in drawings) {
             val made = LocalDesign.of(strokes, name.hashCode().toLong() and 0xffffff)
             assertNotNull(name, made)
@@ -109,18 +88,6 @@ class LocalDesignTest {
                 "LOCAL $name name=${d.name} stature=${life.stature} paper=${"%.2f".format(m.paper)} long=${"%.2f".format(m.long)} " +
                     "sharp=${"%.2f".format(m.sharp)} round=${"%.2f".format(m.round)} legs=${m.legs} eyes=${m.eyes} parts=${d.parts.size} tris=${world.triangles}",
             )
-            if (out != null) {
-                val skin = world.skinPicture?.let { preview.skinPictureTexture(it) }
-                val views = listOf(sheet(strokes, tile)) + listOf(0f, 40f).map { preview.renderView(body, skin, PI.toFloat() / 2, it, 10f, tile, tile) }
-                val row = ByteArray(tile * 3 * tile * 3)
-                for ((c, v) in views.withIndex()) for (y in 0 until tile) v.copyInto(row, (y * tile * 3 + c * tile) * 3, y * tile * 3, (y + 1) * tile * 3)
-                rows += row
-            }
-        }
-        if (out != null) {
-            val all = ByteArray(rows.sumOf { it.size })
-            rows.forEachIndexed { i, r -> r.copyInto(all, i * r.size) }
-            preview.writePng(File(out, "beings.png"), tile * 3, tile * rows.size, all)
         }
     }
 

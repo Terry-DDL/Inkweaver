@@ -30,19 +30,18 @@ class OwnLifeTest {
     fun everyBeingHasALifeOfItsOwnAndDropsItWhenThePersonComes() {
         val files = File("src/test/resources/anything").listFiles { f -> f.extension == "json" }!!.sorted() +
             listOf("shelled", "cat", "bird", "long", "winged", "fish").map { File("src/test/resources/ai/answer-$it.json") }
-        val out = File("/tmp/iw73_preview").takeIf { it.isDirectory }
         val errs = ArrayList<String>()
         var beings = 0
         for (file in files) {
             val name = file.nameWithoutExtension
             val design = (DesignParser.parse(file.readText()) as DesignResult.Success).design
-            if (live(name, design, out, errs)) beings++
+            if (live(name, design, errs)) beings++
         }
         assertTrue("only $beings have a life", beings >= 12)
         assertTrue(errs.joinToString("; "), errs.isEmpty())
     }
 
-    private fun live(name: String, d: FormDesign, out: File?, errs: MutableList<String>): Boolean {
+    private fun live(name: String, d: FormDesign, errs: MutableList<String>): Boolean {
         val world = PaintedWorld.of(FormEngine.build(d, 7L, PaintLimits.FORM), d.skin, 7L)
         val obstacles = world.worldItems.map { Obstacle(it.x, it.z, it.core, it.kind) }
         val front = dev.inkweaver.app.form.BodyFront.angle(d)
@@ -114,36 +113,6 @@ class OwnLifeTest {
         if (fastest > 6f) errs += "$name jumps at $fastest m/s"
         if (far > 7.6f) errs += "$name strays $far"
         return true
-    }
-
-    /** From above: things as discs, the being's track red where it is its own and black otherwise, the person blue. */
-    private fun draw(file: File, obstacles: List<Obstacle>, life: CreatureLife, track: List<FloatArray>) {
-        val n = 480
-        val scale = n / 22f
-        val img = ByteArray(n * n * 3) { 235.toByte() }
-        val cx = track.first()[0]; val cz = track.first()[1]
-        fun dot(x: Float, z: Float, r: Float, red: Int, green: Int, blue: Int) {
-            val u = ((x - cx) * scale + n / 2).toInt(); val v = ((z - cz) * scale + n / 2).toInt()
-            val rr = maxOf(1, (r * scale).toInt())
-            for (j in -rr..rr) for (i in -rr..rr) if (i * i + j * j <= rr * rr && u + i in 0 until n && v + j in 0 until n) {
-                val o = ((v + j) * n + u + i) * 3
-                img[o] = red.toByte(); img[o + 1] = green.toByte(); img[o + 2] = blue.toByte()
-            }
-        }
-        for (o in obstacles) {
-            val k = o.kind!!
-            if (k.name == "CLOUD" || k.name == "MOUNTAIN") continue
-            if (k.airborne) dot(o.x, o.z, 0.15f, 230, 160, 30)
-            else if (k.height >= 1.5f) dot(o.x, o.z, o.radius, 90, 140, 90)
-            else if (k.name == "ROCK") dot(o.x, o.z, o.radius, 150, 140, 130)
-            else dot(o.x, o.z, o.radius, 190, 170, 200)
-        }
-        for (p in track) {
-            dot(p[2], p[3], 0.08f, 40, 80, 220)
-            if (p[4] > 0f) dot(p[0], p[1], 0.09f, 210, 40, 40) else dot(p[0], p[1], 0.09f, 20, 20, 20)
-        }
-        dot(cx, cz, 0.18f, 0, 0, 0)
-        CreaturePreviewTest().writePng(file, n, n, img)
     }
 
     @Test

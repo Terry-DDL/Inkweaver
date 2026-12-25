@@ -47,13 +47,38 @@ import org.junit.Test
  */
 class LivingThingsTest {
 
+    data class TextureRgb(val w: Int, val h: Int, val linearRgb: FloatArray, val clamp: Boolean = false) {
+        fun sample(uIn: Float, vIn: Float, out: FloatArray) {
+            val u = if (clamp) uIn.coerceIn(0f, 1f) else (uIn - floor(uIn))
+            val v = if (clamp) vIn.coerceIn(0f, 1f) else (vIn - floor(vIn))
+            val fx = u * w - 0.5f
+            val fy = v * h - 0.5f
+            val x0i = floor(fx).toInt()
+            val y0i = floor(fy).toInt()
+            val tx = fx - x0i
+            val ty = fy - y0i
+            fun wrapX(x: Int) = if (clamp) x.coerceIn(0, w - 1) else ((x % w) + w) % w
+            fun wrapY(y: Int) = if (clamp) y.coerceIn(0, h - 1) else ((y % h) + h) % h
+            val x0 = wrapX(x0i); val x1 = wrapX(x0i + 1)
+            val y0 = wrapY(y0i); val y1 = wrapY(y0i + 1)
+            val i00 = (y0 * w + x0) * 3; val i10 = (y0 * w + x1) * 3
+            val i01 = (y1 * w + x0) * 3; val i11 = (y1 * w + x1) * 3
+            val w00 = (1f - tx) * (1f - ty); val w10 = tx * (1f - ty)
+            val w01 = (1f - tx) * ty; val w11 = tx * ty
+            for (k in 0..2) {
+                out[k] = linearRgb[i00 + k] * w00 + linearRgb[i10 + k] * w10 +
+                    linearRgb[i01 + k] * w01 + linearRgb[i11 + k] * w11
+            }
+        }
+    }
+
     internal fun loadDesign(path: String): FormDesign =
         (DesignParser.parse(File(path).readText()) as DesignResult.Success).design
 
     private fun linearToSrgbByte(v: Float): Int =
         (WorldLight.linearToSrgb(v) * 255f + 0.5f).toInt().coerceIn(0, 255)
 
-    internal fun skinTexLinear(pic: SkinPicture): CreaturePreviewTest.TextureRgb {
+    internal fun skinTexLinear(pic: SkinPicture): TextureRgb {
         val lin = FloatArray(pic.width * pic.height * 3)
         val px = pic.pixels
         for (i in px.indices) {
@@ -63,7 +88,7 @@ class LivingThingsTest {
             lin[o + 1] = WorldLight.srgbToLinear(((c shr 8) and 0xFF) / 255f)
             lin[o + 2] = WorldLight.srgbToLinear((c and 0xFF) / 255f)
         }
-        return CreaturePreviewTest.TextureRgb(pic.width, pic.height, lin, clamp = true)
+        return TextureRgb(pic.width, pic.height, lin, clamp = true)
     }
 
     internal fun headCenterOf(d: FormDesign): FloatArray? {
@@ -100,7 +125,7 @@ class LivingThingsTest {
      */
     internal fun renderSubject(
         batches: List<PaintedBatch>,
-        skinTex: CreaturePreviewTest.TextureRgb?,
+        skinTex: TextureRgb?,
         palette: MoodPalette,
         ground: Ground,
         frontAngle: Float,
@@ -284,23 +309,6 @@ class LivingThingsTest {
         return rgb
     }
 
-    internal fun stitchGrid(rows: List<List<ByteArray>>, tileW: Int, tileH: Int, out: File) {
-        val gap = 6
-        val cols = rows.first().size
-        val rCount = rows.size
-        val sw = cols * tileW + (cols - 1) * gap
-        val sh = rCount * tileH + (rCount - 1) * gap
-        val sheet = ByteArray(sw * sh * 3) { 0xD8.toByte() }
-        for (r in 0 until rCount) for (c in 0 until cols) {
-            val tile = rows[r][c]
-            val ox = c * (tileW + gap); val oy = r * (tileH + gap)
-            for (y in 0 until tileH) {
-                System.arraycopy(tile, y * tileW * 3, sheet, ((oy + y) * sw + ox) * 3, tileW * 3)
-            }
-        }
-        CreaturePreviewTest().writePng(out, sw, sh, sheet)
-    }
-
     private fun countConnectedComponents(positions: FloatArray, indices: IntArray): Int {
         val vc = positions.size / 3
         if (vc == 0) return 0
@@ -375,18 +383,6 @@ class LivingThingsTest {
         // 3. Opaque creatures (octopus, cat) remain opaque.
         assertTrue("octopus stays opaque", !PaintedWorld.isTranslucentSubject(loadDesign("src/test/resources/anything/a01.json")))
         assertTrue("cat stays opaque", !PaintedWorld.isTranslucentSubject(loadDesign("src/test/resources/ai/answer-cat.json")))
-
-        val p1Dir = File("/tmp/iw81_p1").takeIf { it.isDirectory }
-        if (p1Dir != null) {
-            val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-            val skinTex = world.skinPicture?.let { skinTexLinear(it) }
-            val fa = BodyFront.angle(jelly); val sc = worldScaleOf(jelly, batches)
-            val full = renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 22f, 10f, null, null, 240, 240)
-            val close = renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 8f, 6f, 0.7f, null, 240, 240)
-            val beforeFull = File("/tmp/iw81_before/a05_jellyfish_full.rgb").readBytes()
-            val beforeClose = File("/tmp/iw81_before/a05_jellyfish_close.rgb").readBytes()
-            stitchGrid(listOf(listOf(beforeFull, full, beforeClose, close)), 240, 240, File(p1Dir, "jellyfish_p1.png"))
-        }
     }
 
     private fun eyeLookAngleOf(d: FormDesign): Float {
@@ -453,33 +449,6 @@ class LivingThingsTest {
             val built = FormEngine.build(d, 7L, PaintLimits.FORM)
             assertTrue("$path builds eyes", built.details.any { it.eyes && it.eyeParts.size == 2 })
         }
-
-        val p2Dir = File("/tmp/iw81_p2").takeIf { it.isDirectory }
-        if (p2Dir != null) {
-            fun snap(d: FormDesign, yawOff: Float = 8f, dist: Float = 0.7f): ByteArray {
-                val built = FormEngine.build(d, 7L, PaintLimits.FORM)
-                val world = PaintedWorld.of(built, d.skin, 7L)
-                val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-                val skinTex = world.skinPicture?.let { skinTexLinear(it) }
-                return renderSubject(batches, skinTex, world.palette, world.ground, eyeLookAngleOf(d), worldScaleOf(d, batches), yawOff, 4f, dist, headCenterOf(d), 240, 240)
-            }
-            val person = loadDesign("src/test/resources/anything/a09.json")
-            val cat = loadDesign("src/test/resources/ai/answer-cat.json")
-            val frog = loadDesign("src/test/resources/anything/a13.json")
-            val row1 = listOf(
-                File("/tmp/iw81_before/a09_person_close.rgb").readBytes(),
-                snap(person, 8f, 0.7f),
-                File("/tmp/iw81_before/a13_frog_close.rgb").readBytes(),
-                snap(frog, 8f, 0.7f),
-            )
-            val row2 = listOf(
-                snap(cat, 8f, 0.85f),
-                snap(shy, 6f, 0.9f),
-                snap(proud, 6f, 0.9f),
-                snap(merry, 6f, 0.9f),
-            )
-            stitchGrid(listOf(row1, row2), 240, 240, File(p2Dir, "faces_p2.png"))
-        }
     }
 
     @Test
@@ -544,104 +513,6 @@ class LivingThingsTest {
         assertTrue("fur coat has clear directional strokes (gx=$fGx gy=$fGy)", max(fGx, fGy) > min(fGx, fGy) * 1.15 && max(fGx, fGy) > 0.006)
         val (cGx, cGy) = atlasDirectionalGradients(unseenCloth)
         assertTrue("cloth has crisp woven/drape brushwork (gx=$cGx gy=$cGy)", cGx + cGy > 0.008)
-
-        val p3Dir = File("/tmp/iw81_p3").takeIf { it.isDirectory }
-        if (p3Dir != null) {
-            fun snapClose(path: String, focus: FloatArray? = null, yawOff: Float = 8f): ByteArray {
-                val d = loadDesign(path)
-                val built = FormEngine.build(d, 7L, PaintLimits.FORM)
-                val world = PaintedWorld.of(built, d.skin, 7L)
-                val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-                val skinTex = world.skinPicture?.let { skinTexLinear(it) }
-                return renderSubject(batches, skinTex, world.palette, world.ground, BodyFront.angle(d), worldScaleOf(d, batches), yawOff, 6f, 0.7f, focus ?: headCenterOf(d), 240, 240)
-            }
-            val row1 = listOf(
-                File("/tmp/iw81_before/old_bird_close.rgb").readBytes(),
-                snapClose("src/test/resources/ai/answer-bird.json"),
-                File("/tmp/iw81_before/old_fish_close.rgb").readBytes(),
-                snapClose("src/test/resources/ai/answer-fish.json"),
-            )
-            val row2 = listOf(
-                File("/tmp/iw81_before/a07_umbrella_close.rgb").readBytes(),
-                snapClose("src/test/resources/anything/a07.json"),
-                File("/tmp/iw81_before/old_cat_close.rgb").readBytes(),
-                snapClose("src/test/resources/ai/answer-cat.json"),
-            )
-            stitchGrid(listOf(row1, row2), 240, 240, File(p3Dir, "surfaces_p3.png"))
-        }
     }
 
-    @Test
-    fun renderAll19BeforeOrAfterSnapshots() {
-        val beforeDir = File("/tmp/iw81_before").takeIf { it.isDirectory }
-        val afterDir = File("/tmp/iw81_after").takeIf { it.isDirectory }
-        val outDir = File("/tmp/iw81_out").takeIf { it.isDirectory }
-        if (beforeDir == null && afterDir == null) return
-
-        val all19 = listOf(
-            "a01_octopus" to "src/test/resources/anything/a01.json",
-            "a02_snake" to "src/test/resources/anything/a02.json",
-            "a03_dog" to "src/test/resources/anything/a03.json",
-            "a04_elephant" to "src/test/resources/anything/a04.json",
-            "a05_jellyfish" to "src/test/resources/anything/a05.json",
-            "a06_kettle" to "src/test/resources/anything/a06.json",
-            "a07_umbrella" to "src/test/resources/anything/a07.json",
-            "a08_bicycle" to "src/test/resources/anything/a08.json",
-            "a09_person" to "src/test/resources/anything/a09.json",
-            "a10_whirl" to "src/test/resources/anything/a10.json",
-            "a11_centipede" to "src/test/resources/anything/a11.json",
-            "a12_kite" to "src/test/resources/anything/a12.json",
-            "a13_frog" to "src/test/resources/anything/a13.json",
-            "old_cat" to "src/test/resources/ai/answer-cat.json",
-            "old_bird" to "src/test/resources/ai/answer-bird.json",
-            "old_fish" to "src/test/resources/ai/answer-fish.json",
-            "old_long" to "src/test/resources/ai/answer-long.json",
-            "old_shelled" to "src/test/resources/ai/answer-shelled.json",
-            "old_winged" to "src/test/resources/ai/answer-winged.json",
-        )
-
-        val tile = 240
-        val isAfter = afterDir != null
-        val modeDir = afterDir ?: beforeDir!!
-
-        for ((name, path) in all19) {
-            val d = loadDesign(path)
-            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
-            val world = PaintedWorld.of(built, d.skin, 7L)
-            val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-            val skinTex = world.skinPicture?.let { skinTexLinear(it) }
-            val fa = BodyFront.angle(d)
-            val scale = worldScaleOf(d, batches)
-            val head = headCenterOf(d)
-
-            // Full 3/4 view (natural framing) + 0.7 m close-up (head/face if eyed, else body center)
-            val fullImg = renderSubject(batches, skinTex, world.palette, world.ground, fa, scale, 22f, 10f, null, null, tile, tile)
-            val closeImg = renderSubject(batches, skinTex, world.palette, world.ground, fa, scale, 8f, 6f, 0.7f, head, tile, tile)
-            File(modeDir, "${name}_full.rgb").writeBytes(fullImg)
-            File(modeDir, "${name}_close.rgb").writeBytes(closeImg)
-            assertTrue(fullImg.size == tile * tile * 3)
-        }
-
-        if (isAfter && beforeDir != null && outDir != null) {
-            // Sheet 1: 13 new subjects — columns: [Before Full, After Full, Before 0.7m, After 0.7m] split into 2 readable sheets
-            fun writeSheet(fileName: String, subset: List<Pair<String, String>>) {
-                val rows = subset.map { (name, _) ->
-                    listOf(
-                        File(beforeDir, "${name}_full.rgb").readBytes(),
-                        File(afterDir, "${name}_full.rgb").readBytes(),
-                        File(beforeDir, "${name}_close.rgb").readBytes(),
-                        File(afterDir, "${name}_close.rgb").readBytes(),
-                    )
-                }
-                stitchGrid(rows, tile, tile, File(outDir, fileName))
-            }
-            writeSheet("01_new_a01_a07.png", all19.subList(0, 7))
-            writeSheet("02_new_a08_a13.png", all19.subList(7, 13))
-            writeSheet("03_old_six.png", all19.subList(13, 19))
-            // Also a dedicated highlight sheet: jellyfish, person, cat, frog, bird, fish, umbrella (full + 0.7m)
-            val highlights = listOf("a05_jellyfish", "a09_person", "old_cat", "a13_frog", "old_bird", "old_fish", "a07_umbrella")
-                .map { k -> all19.first { it.first == k } }
-            writeSheet("00_highlights.png", highlights)
-        }
-    }
 }
