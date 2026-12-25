@@ -52,7 +52,7 @@ object Ridges {
         cancel: CancelCheck = CancelCheck.NEVER,
     ): List<PaintedBatch> = RANGES.mapIndexedNotNull { n, range ->
         val out = BatchBuffer(PaintTexture.GRAIN, PaintLayer.RIDGES, transparent = true)
-        RangePainter(out, range, look(style), style, palette, Dice(seed * 31 + n * 977 + 5), detail, cancel).run()
+        RangePainter(out, range, look(style), style, palette, seed, Dice(seed * 31 + n * 977 + 5), detail, cancel).run()
         out.build()
     }
 
@@ -66,12 +66,13 @@ object Ridges {
 
     private class RangePainter(
         val out: BatchBuffer, val range: Range, val look: Look, val style: Ridge, palette: MoodPalette,
-        val dice: Dice, val detail: Float, val cancel: CancelCheck,
+        val seed: Long, val dice: Dice, val detail: Float, val cancel: CancelCheck,
     ) {
         val paper = Painter.rgb(palette.paper)
         val inkPaper = Painter.rgb(palette.inkPaper)
         val tone = Painter.rgb(palette.tone)
-        val full = range.height * look.height
+        val full = range.height * look.height * Dice(seed * 7919L + 31L).range(0.78f, 1.24f)
+        val sunAz = atan2(0.5f, 0.8f) * (if ((seed and 1L) == 0L) 1f else -1f)
 
         // Under water the ranges are dim rocks, each paler than the one before it, without gold or bright crests.
         val sea = palette.water != null
@@ -96,7 +97,7 @@ object Ridges {
                 val at = start + (i + dice.range(-0.32f, 0.32f)) * 2 * PI.toFloat() / count
                 // Every third mountain leads, its neighbours follow, and the rest leave a gap for the range behind.
                 val rank = when (((i + phase).toInt()) % 3) { 0 -> dice.range(0.82f, 1f); 1 -> dice.range(0.46f, 0.66f); else -> dice.range(0.26f, 0.44f) }
-                val sun = abs(wrap(at - SUN))
+                val sun = abs(wrap(at - sunAz))
                 val height = full * rank * Painter.mix(0.55f, 1f, Painter.step(0.12f, 0.5f, sun))
                 val character = (i + (dice.next() * 4).toInt()) % 4
                 val widthBias = when (character) { 0 -> 0.82f; 1 -> 1.12f; 2 -> 1.18f; else -> 0.96f }
@@ -269,11 +270,14 @@ object Ridges {
             val green = Painter.step(0.04f, 0.34f, rise + n1 * 0.4f) * (1 - look.ochre * 0.7f)
             val blue = Painter.step(0.42f, 0.86f, rise + n2 * 0.75f) * (1 - look.ochre * 0.35f)
             val light = fold(m, u, y) + (Noise.cloud(u * 4, high * 3, m.seed + 0.5f) - 0.5f) * 0.45f
+            val sunRim = Painter.step(0.25f, 0.90f, cos(m.at - sunAz)) * Painter.step(0.55f, 0.95f, rise) * 0.24f * sparkle
             for (k in 0..2) {
                 val baseFoot = if (sea || style == Ridge.DUNES) foot[k] else Painter.mix(middle[k], foot[k], 0.25f)
                 var c = Painter.mix(Painter.mix(baseFoot, middle[k], green), peak[k], blue)
                 c *= Painter.mix(1f, floatArrayOf(0.82f, 0.86f, 0.91f)[k], Painter.step(0.05f, -0.75f, light))
                 c = Painter.mix(c, min(1f, c * 1.18f + 0.08f), Painter.step(0.1f, 0.9f, light) * 0.52f * sparkle)
+                // Warm sunlit edge touching ridges on the side facing the light (IW-87).
+                c = Painter.mix(c, floatArrayOf(0.98f, 0.90f, 0.72f)[k], sunRim)
                 hue[k] = Painter.mix(paper[k], c * tone[k], strength)
                 hue[k] = Painter.mix(hue[k], LINE[k], ink * strength * sparkle)
             }

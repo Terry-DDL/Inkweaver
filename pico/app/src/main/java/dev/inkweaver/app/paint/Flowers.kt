@@ -115,8 +115,8 @@ internal object Flowers {
             val q = d.range(0.2f, 0.36f); val y = 0.02f + 0.012f * i
             val c = vertex(x, y - 0.008f, z, rgb(0xa9c77c), 0.12f)
             val start = d.range(0f, 6.28f)
-            val rim = IntArray(8) { s -> val b = start + 0.2f + 5.9f * s / 7; vertex(x + cos(b) * q, y + 0.018f, z + sin(b) * q, if (s % 2 == 0) rgb(0x4f8c62) else rgb(0x2f6a58), if (s % 2 == 0) 0.3f else 0.65f) }
-            for (s in 0 until 7) triangle(c, rim[s + 1], rim[s])
+            val rim = IntArray(18) { s -> val b = start + 0.20f + 5.88f * s / 17; vertex(x + cos(b) * q, y + 0.018f, z + sin(b) * q, if (s % 2 == 0) rgb(0x4f8c62) else rgb(0x2f6a58), if (s % 2 == 0) 0.3f else 0.65f) }
+            for (s in 0 until 17) triangle(c, rim[s + 1], rim[s])
         }
         for (i in 0..1) {
             val a = 1.2f + i * 3f; val x = cos(a) * 0.45f; val z = sin(a) * 0.45f; val h = d.range(0.3f, 0.55f)
@@ -130,7 +130,7 @@ internal object Flowers {
     fun waterLilies() = make(149) { d ->
         for (i in 0 until 5) {
             val a = i * 2.4f; val r = 0.42f * sqrt((i + 0.3f) / 5); val q = d.range(0.1f, 0.17f)
-            bloom(cos(a) * r, 0.012f + 0.005f * i, sin(a) * r, 0f, 1f, 0f, q, a, 6, rgb(0x8fbd74), if (i % 2 == 0) rgb(0x3f8468) else rgb(0x5f9a68), 0.15f, 0.55f, 1.02f, 0.03f)
+            bloom(cos(a) * r, 0.012f + 0.005f * i, sin(a) * r, 0f, 1f, 0f, q, a, 16, rgb(0x8fbd74), if (i % 2 == 0) rgb(0x3f8468) else rgb(0x5f9a68), 0.15f, 0.55f, 1.02f, 0.03f)
         }
         for (i in 0..1) (0.9f + i * 3.1f).let { a -> bloom(cos(a) * 0.2f, 0.035f, sin(a) * 0.2f, 0f, 1f, 0f, 0.095f, a, 7, rgb(0xf6d465), if (i == 0) CREAM else ROSE, 0.2f, 0.1f, 0.95f, 0.5f) }
     }

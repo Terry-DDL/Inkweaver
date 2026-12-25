@@ -61,11 +61,16 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
             val chosen = if (n % 3 == 0) accent else main
             drift(a.x, a.z, wide, 20) { x, z -> put(chosen, x, z, dice.range(0.9f, 1.45f)) }
         }
-        // IW-64 PM #2: generous flower drift tucked inside the lower-left foreground grass (other side stays quiet).
+        // Soft feathered foreground drifts (flowers thin out naturally toward the rim instead of a hard patch edge, IW-87).
         for ((idx, spot) in listOf(-2.25f to 3.9f, -1.75f to 3.05f, -1.5f to 2.35f).withIndex()) {
             val (fx, fz) = spot
             val bloom = if (idx == 1) accent else main
-            drift(fx, fz, 0.9f, 28) { x, z -> if (hypot(x, z) < 5.15f) put(bloom, x, z, dice.range(0.95f, 1.5f)) }
+            drift(fx, fz, 1.35f, 34) { x, z ->
+                val edge = hypot(x - fx, z - fz) / 1.35f
+                if (hypot(x, z) < 5.35f && dice.next() < (1.08f - edge * 0.85f)) {
+                    put(bloom, x, z, dice.range(0.75f, 1.45f) * (1f - edge * 0.25f))
+                }
+            }
         }
         // Only a few quiet ring-side drifts of the secondary species (low enough for the walking circle).
         for (n in 0 until 4) (shift + 0.9f + n * 1.55f).let { a -> drift(cos(a) * 7f, sin(a) * 7f, 0.85f, 7) { x, z -> put(accent, x, z, 0.9f) } }

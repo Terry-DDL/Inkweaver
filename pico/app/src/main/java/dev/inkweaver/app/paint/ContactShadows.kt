@@ -61,9 +61,11 @@ internal object ContactShadows {
     private class Stains(ground: Ground, palette: MoodPalette, private val land: Land) {
         val buffer = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, transparent = true, twoSided = true)
         private val dark = when (ground) {
-            Ground.SNOW -> 0x5478a3
-            Ground.SAND -> 0x5b6078
-            else -> 0x2f5a6c
+            Ground.SNOW -> 0x6b8fb5
+            Ground.SAND -> 0x7c5a38
+            Ground.WATER -> 0x1f525c
+            Ground.CLOUD -> 0x7b92b2
+            else -> 0x344a32
         }.let { c -> Painter.rgb(c).let { base -> Painter.rgb(palette.tone).let { tone -> FloatArray(3) { Painter.linear(base[it] * tone[it]) } } } }
 
         /** [at] holds x and z per vertex. */
@@ -159,7 +161,16 @@ internal object ContactShadows {
                 soft[row + x] = tmp[up + x] * 0.25f + tmp[row + x] * 0.50f + tmp[dn + x] * 0.25f
             }
         }
-        // Anchor a strong contact pool directly under each foot so small and large bodies stay firmly grounded.
+        // Anchor a strong contact pool directly under each foot and compute footprint centre for distance softening (IW-87).
+        var footCx = 0f; var footCz = 0f
+        if (foot.cells.isNotEmpty()) {
+            for (fc in foot.cells) {
+                footCx += (fc.column + 0.5f) * Footprint.SIZE
+                footCz += (fc.row + 0.5f) * Footprint.SIZE
+            }
+            footCx /= foot.cells.size
+            footCz /= foot.cells.size
+        }
         for (fc in foot.cells) {
             val fx = (fc.column + 0.5f) * Footprint.SIZE
             val fz = (fc.row + 0.5f) * Footprint.SIZE
@@ -173,7 +184,7 @@ internal object ContactShadows {
                 }
             }
         }
-        // Keep shadow alpha rich and readable even for small bodies seen close up.
+        // Soften shadow cleanly with distance from the feet so it never reads as a harsh grey pillar (IW-87).
         val slot = IntArray(soft.size) { -1 }
         val at = ArrayList<Float>(); val alpha = ArrayList<Float>(); val indices = ArrayList<Int>()
         fun corner(v: Int): Int {
@@ -181,8 +192,10 @@ internal object ContactShadows {
                 slot[v] = alpha.size
                 val px = minX + (v % w + 0.5f) * cell
                 val pz = minZ + (v / w + 0.5f) * cell
+                val dist = hypot(px - footCx, pz - footCz)
+                val distFade = exp(-dist * 0.34f).coerceIn(0.18f, 1.0f)
                 at.add(px); at.add(pz)
-                alpha.add((soft[v] * 0.70f).coerceIn(0f, 0.76f))
+                alpha.add((soft[v] * 0.66f * distFade).coerceIn(0f, 0.72f))
             }
             return slot[v]
         }
