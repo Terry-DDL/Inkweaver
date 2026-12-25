@@ -22,6 +22,7 @@ class EnterWorldTimeline {
         ENTERING_BUILD,
         FADING_IN,
         SWELL_AND_HOLD,
+        WAITING_INK,
         BLOOMING,
         STEADY,
         DRAINING,
@@ -39,6 +40,8 @@ class EnterWorldTimeline {
         const val RETURN_SECONDS = 1.60f
         const val RETURN_DRAIN_SECONDS = 0.90f
         const val MAX_RETURN_STEP_SECONDS = 1f / 60f
+        /** After this many seconds without an AI answer, the own world blooms on its own (IW-49). */
+        const val WAIT_TIMEOUT_SECONDS = 60f
     }
 
     var phase: Phase = Phase.PAPER
@@ -72,6 +75,13 @@ class EnterWorldTimeline {
     var mountedElapsedSec: Float = 0f
         private set
 
+    /** Seconds spent in pure ink waiting for the AI answer (drives [WorldInMaking] motion, IW-49). */
+    var makingElapsedSec: Float = 0f
+        private set
+
+    /** When true, the timeline holds in [Phase.WAITING_INK] with zero colour until [onChange] or [releaseWait]. */
+    var waitForAi: Boolean = false
+
     /** Incremented on every Enter or Return to invalidate stale async work. */
     var generation: Int = 0
         private set
@@ -79,9 +89,14 @@ class EnterWorldTimeline {
     val isUploaded: Boolean
         get() = phase == Phase.FADING_IN ||
             phase == Phase.SWELL_AND_HOLD ||
+            phase == Phase.WAITING_INK ||
             phase == Phase.BLOOMING ||
             phase == Phase.STEADY ||
             isChanging
+
+    /** True while the own world stands in pure black-and-white waiting for the AI (IW-49). */
+    val isWaitingInk: Boolean
+        get() = phase == Phase.WAITING_INK || (waitForAi && (phase == Phase.FADING_IN || phase == Phase.SWELL_AND_HOLD))
 
     /** Between [onChange] and the bloom of the new world. */
     val isChanging: Boolean
@@ -98,12 +113,14 @@ class EnterWorldTimeline {
     private var returnStartBloom = 0f
     private var returnStartSwell = 0.04f
 
-    fun onEnter() {
+    fun onEnter(waitForAi: Boolean = false) {
         generation++
         phase = Phase.ENTERING_BUILD
+        this.waitForAi = waitForAi
         fadeElapsedSec = 0f
         waitElapsedSec = 0f
         mountedElapsedSec = 0f
+        makingElapsedSec = 0f
         bloomProgress = 0f
         handover = 0f
         swellScaleZ = 0.04f
@@ -125,12 +142,35 @@ class EnterWorldTimeline {
         return true
     }
 
-    /** Starts the change into a second world, which must be on the GPU already. */
+    /** Starts the change into a second world, which must be on the GPU already. Skips drain if already waiting in ink. */
     fun onChange(forGeneration: Int): Boolean {
-        if (forGeneration != generation || phase != Phase.STEADY) return false
+        if (forGeneration != generation) return false
+        if (phase == Phase.WAITING_INK) {
+            waitForAi = false
+            makingElapsedSec = 0f
+            bloomProgress = 0f
+            changeElapsedSec = 0f
+            phase = Phase.HANDING_OVER
+            return true
+        }
+        if (phase != Phase.STEADY) return false
         phase = Phase.DRAINING
         changeElapsedSec = 0f
         return true
+    }
+
+    /** Ends the pure-ink wait (e.g. AI unavailable or failed) so the own world blooms normally. */
+    fun releaseWait(forGeneration: Int): Boolean {
+        if (forGeneration != generation) return false
+        waitForAi = false
+        if (phase == Phase.WAITING_INK) {
+            makingElapsedSec = 0f
+            mountedElapsedSec = INK_HOLD_SECONDS
+            bloomProgress = 0f
+            phase = Phase.BLOOMING
+            return true
+        }
+        return false
     }
 
     /** The second world failed. The first one gets its colours back from where they are now. */
@@ -190,7 +230,7 @@ class EnterWorldTimeline {
                     phase = Phase.SWELL_AND_HOLD
                 }
             }
-            Phase.SWELL_AND_HOLD, Phase.BLOOMING, Phase.STEADY -> {
+            Phase.SWELL_AND_HOLD, Phase.WAITING_INK, Phase.BLOOMING, Phase.STEADY -> {
                 worldOpacity = 1f
                 paperOpacity = 0f
 
@@ -201,7 +241,16 @@ class EnterWorldTimeline {
                 if (mountedElapsedSec < INK_HOLD_SECONDS) {
                     bloomProgress = 0f
                     phase = Phase.SWELL_AND_HOLD
+                } else if (waitForAi && makingElapsedSec < WAIT_TIMEOUT_SECONDS) {
+                    makingElapsedSec += dt
+                    bloomProgress = 0f
+                    phase = Phase.WAITING_INK
                 } else {
+                    if (waitForAi) {
+                        waitForAi = false
+                        makingElapsedSec = 0f
+                        mountedElapsedSec = INK_HOLD_SECONDS
+                    }
                     val b = ((mountedElapsedSec - INK_HOLD_SECONDS) / BLOOM_SECONDS).coerceIn(0f, 1f)
                     bloomProgress = b
                     phase = if (b >= 1f) Phase.STEADY else Phase.BLOOMING
@@ -243,6 +292,8 @@ class EnterWorldTimeline {
                     swellScaleZ = 0.04f
                     bloomProgress = 0f
                     mountedElapsedSec = 0f
+                    makingElapsedSec = 0f
+                    waitForAi = false
                     inkWaitProgress = 0f
                     handover = 0f
                 }

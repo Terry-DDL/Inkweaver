@@ -12,6 +12,8 @@ import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.touch.LifeWorldFx
+import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.touch.TouchEvent
@@ -79,6 +81,8 @@ class WorldSceneController {
     fun triggerLifeFx(actionName: String, timeSec: Float): Boolean {
         if (!worldStands()) return false
         val action = LifeAction.entries.firstOrNull { it.name.equals(actionName, ignoreCase = true) } ?: return false
+        // A word of the body (rear, coil, fly...) is danced by the subject itself (IW-50).
+        if (LifeWorldFx.durationOf(action) == null) return standing?.playStep(LifeStep(action, secs = 4f)) == true
         return standing?.triggerLifeFx(action, timeSec) == true
     }
 
@@ -115,7 +119,8 @@ class WorldSceneController {
      * The sculpture sits at the origin of the mounted world's root, which is offset from [rootEntity] by [kitOriginOffset];
      * both the head and the touched place go through here, so they share one frame. Null when no world stands.
      */
-    fun stageToSubjectLocal(point: Vector3): Vector3? = standing?.root?.convertPositionFrom(point, null)
+    fun stageToSubjectLocal(point: Vector3): Vector3? =
+        if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 
     /**
      * Debug only: reports a touch on the standing world's first target of [kindName] (the enum name), at [x]/[y]/[z]
@@ -267,6 +272,8 @@ class WorldSceneController {
         standing = null
         drops.clear()
         activeSteadyTris = 0; activeDrawCalls = 0
+        walkOffset = Vector3.ZERO
+        walkYawDeg = 0f
         redraw()
     }
 
@@ -279,7 +286,12 @@ class WorldSceneController {
         val shouldShow = w > 0.005f
         if (shouldShow != worldVisible) {
             worldVisible = shouldShow
-            PaintedBatchRenderer.setTransform(rootEntity, scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f))
+            PaintedBatchRenderer.setTransform(
+                rootEntity,
+                pos = walkOffset,
+                eulerDeg = EulerAngles(0f, -walkYawDeg, 0f),
+                scale = if (shouldShow) Vector3.ONE else Vector3(0.0001f),
+            )
         }
         if (!shouldShow) {
             standing?.letPetalsFall(false)
@@ -316,20 +328,63 @@ class WorldSceneController {
         return tris to calls
     }
 
+    /** Debug walk offset and view yaw applied to [rootEntity] so picture and head override move together (IW-47/IW-51). */
+    private var walkOffset = Vector3.ZERO
+    private var walkYawDeg = 0f
+
+    /** Sets the world-root translation that mimics the person walking in debug builds (unused in release). */
+    fun setWalkOffset(x: Float, y: Float, z: Float) = setWalkView(x, y, z, 0f)
+
+    /** Sets the world-root translation and yaw so the viewer stands at `(x, y, z)` looking along `yawDeg` (IW-51). */
+    fun setWalkView(x: Float, y: Float, z: Float, yawDeg: Float) {
+        walkYawDeg = yawDeg
+        val rad = (-yawDeg) * (PI.toFloat() / 180f)
+        val c = cos(rad); val s = sin(rad)
+        val rx = x * c + z * s
+        val rz = -x * s + z * c
+        walkOffset = Vector3(rx, y, rz)
+        PaintedBatchRenderer.setTransform(
+            rootEntity,
+            pos = walkOffset,
+            eulerDeg = EulerAngles(0f, -yawDeg, 0f),
+            scale = if (worldVisible) Vector3.ONE else Vector3(0.0001f),
+        )
+    }
+
+    /** Current subject position in this world's local metres (origin when still). */
+    fun subjectPlace(): Vec3 {
+        val p = standing?.creaturePlace()
+        return if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
+    }
+
     /**
      * Everything that moves by itself while the world stands. [painting] shows the sign that something is being painted.
      * [head] gives the person's head in world-local metres, for the creature's turn.
+     * While [waitingInk] is true the own world breathes in pure ink with zero reactions to the person (IW-49).
      */
-    fun animate(timeSec: Float, painting: Boolean = false, head: FloatArray? = null) {
+    fun animate(
+        timeSec: Float,
+        painting: Boolean = false,
+        head: FloatArray? = null,
+        waitingInk: Boolean = false,
+        makingElapsedSec: Float = 0f,
+    ) {
         environment.nearGround.advance(timeSec)
         if (lastWorldOpacity <= 0.01f) return
         drops.advance(timeSec, painting)
-        val standsStill = worldStands()
+        val inHandover = lastHandover > 0f
+        if (waitingInk || inHandover) {
+            val weight = if (inHandover) WorldInMaking.gather(lastHandover) else 1f
+            standing?.applyMaking(makingElapsedSec, weight, inHandover)
+        } else {
+            standing?.applyMaking(0f, 0f)
+        }
+        val standsStill = worldStands() && !waitingInk
         touch.setStanding(standsStill)
         standing?.setTouchActive(standsStill)
         if (standsStill) touch.settle(timeSec)
-        standing?.animate(timeSec, touch.active.takeIf { standsStill }, head)
-        if (lastHandover > 0f) next?.animate(timeSec)
+        standing?.animate(timeSec, touch.active.takeIf { standsStill }, if (waitingInk) null else head, suppressReactions = waitingInk)
+        if (inHandover) next?.animate(timeSec, suppressReactions = true)
     }
 
     /** True only while one world stands whole and still: full bloom and opacity, no handover and no next world. */
@@ -355,16 +410,16 @@ class WorldSceneController {
 
     fun setOrbitView(orbitDeg: Float, lookAway: Boolean) {
         if (lookAway) {
-            PaintedBatchRenderer.setTransform(rootEntity, Vector3.ZERO, EulerAngles(0f, 180f, 0f), Vector3.ONE)
+            PaintedBatchRenderer.setTransform(rootEntity, walkOffset, EulerAngles(0f, 180f, 0f), Vector3.ONE)
             return
         }
         if (orbitDeg == 0f) {
-            PaintedBatchRenderer.setTransform(rootEntity, Vector3.ZERO, EulerAngles(0f, 0f, 0f), Vector3.ONE)
+            PaintedBatchRenderer.setTransform(rootEntity, walkOffset, EulerAngles(0f, 0f, 0f), Vector3.ONE)
             return
         }
         val rad = orbitDeg * (PI.toFloat() / 180f)
         val qz = kitOriginOffset.z
-        PaintedBatchRenderer.setTransform(rootEntity, Vector3(-qz * sin(rad), 0f, qz * (1f - cos(rad))), EulerAngles(0f, orbitDeg, 0f), Vector3.ONE)
+        PaintedBatchRenderer.setTransform(rootEntity, Vector3(walkOffset.x - qz * sin(rad), walkOffset.y, walkOffset.z + qz * (1f - cos(rad))), EulerAngles(0f, orbitDeg, 0f), Vector3.ONE)
     }
 
     fun release() {

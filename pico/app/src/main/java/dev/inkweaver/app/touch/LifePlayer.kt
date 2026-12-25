@@ -2,10 +2,12 @@ package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.form.LegOrder
 import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.LifeCan
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
+import dev.inkweaver.app.form.Posture
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -36,9 +38,31 @@ class LifePlayer(
     motion: MotionParams = plan.effectiveMotion(),
     private val alive: Boolean = true,
     seed: Long = 1L,
+    can: LifeCan? = null,
 ) {
     val motion: MotionParams = motion.clamped()
     val mind = Mind(plan.effectiveTemper(), seed)
+    val can: LifeCan = can ?: plan.can ?: LifeCan.derive(this.motion, wings = false, legs = this.motion.carry == MotionCarry.GROUND)
+
+    /** The form the body is taking and how fully, for the skin to follow (IW-50). */
+    var posture = Posture.DRAWN; private set
+    var postureAmount = 0f; private set
+    /** Height gained by flying or diving, on top of everything else; never below zero for long. */
+    var altitude = 0f; private set
+    val flying: Boolean get() = flightSec >= 0f
+
+    private var flightSec = -1f
+    private var flightAngle = 0f
+    private var flightRest = FIRST_FLIGHT_SEC
+    private var trickRest = FIRST_TRICK_SEC
+    private var restingSec = 0f
+
+    /** The AI's own surprise, or one made from what this body can do. */
+    private val trickSteps: List<LifeStep> = plan.trick.ifEmpty {
+        if (!alive) emptyList()
+        else if (this.can.fly > 0.3f) listOf(LifeStep(LifeAction.SPREAD, secs = 1.2f), LifeStep(LifeAction.FLY, secs = 0.2f))
+        else listOf(LifeStep(LifeAction.COIL, secs = 1.2f), LifeStep(LifeAction.REAR, secs = 1.0f), LifeStep(LifeAction.SPIN, secs = 1.4f))
+    }
 
     /** Current position, heading, body pose offsets, and one-shot cues (updated in-place each [advance]). */
     var posX = 0f; private set
@@ -129,7 +153,7 @@ class LifePlayer(
 
     /** True while anything of the body moves. */
     val isMoving: Boolean
-        get() = speed > 0.02f || abs(turnRate) > 0.05f || joltSec > 0f || abs(lookYaw) > 0.02f || activeSteps.isNotEmpty()
+        get() = speed > 0.02f || abs(turnRate) > 0.05f || joltSec > 0f || abs(lookYaw) > 0.02f || altitude > 0.01f || activeSteps.isNotEmpty()
 
     /** Forwards each distinct touch event once, cycling through `plan.touch` answers in turn. */
     fun forwardTouch(event: Any?, headX: Float, headZ: Float) {
@@ -183,6 +207,8 @@ class LifePlayer(
         clockSec = 0f
         lastDist = Float.NaN; approach = 0f; headSpeed = 0f; stillSec = 0f; isNear = false; bodyFollows = false
         joltSec = 0f; noticeSec = 0f; seen = false; rested = 0f; poseScale = 1f; poseY = 0f
+        posture = Posture.DRAWN; postureAmount = 0f; altitude = 0f
+        flightSec = -1f; flightRest = FIRST_FLIGHT_SEC; trickRest = FIRST_TRICK_SEC; restingSec = 0f
         mind.reset()
     }
 
@@ -195,6 +221,8 @@ class LifePlayer(
         clockSec += dt
         val dist = hypot(headX - posX, headZ - posZ)
         sense(dt, dist, headX, headZ)
+        flightRest = (flightRest - dt).coerceAtLeast(0f)
+        trickRest = (trickRest - dt).coerceAtLeast(0f)
 
         // Safety cap: every answer ends within MAX_ANSWER_SEC.
         if (activeSteps.isNotEmpty()) {
@@ -221,6 +249,7 @@ class LifePlayer(
             }
         }
 
+        fly(dt, headX, headZ, engaged)
         look(dt, engaged, toward)
         val prevX = posX; val prevZ = posZ
         steer(dt, headX, headZ)
@@ -240,9 +269,12 @@ class LifePlayer(
         } else if (abs(turnRate) > 0.05f && motion.carry == MotionCarry.GROUND) {
             // Turning on the spot takes steps.
             cyclePhase = (cyclePhase + abs(turnRate) * radius * dt * duty / effStride) % 1f
-        } else if (motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f) {
+        } else if (altitude <= 0.05f && (motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f)) {
             cyclePhase = (cyclePhase + dt * IDLE_WAVE_RATE * effTempo) % 1f
         }
+
+        // Aloft the wings beat by time, not by ground covered.
+        if (altitude > 0.05f) cyclePhase = (cyclePhase + dt * FLAP_RATE * effTempo) % 1f
 
         // Lean and pitch follow speed and turn rate for every carrier.
         targetRoll += (-turnRateNow * 0.28f * motion.lean).coerceIn(-0.34f, 0.34f)
@@ -291,6 +323,11 @@ class LifePlayer(
             }
         }
 
+        // Lying flat, whoever has legs lets the belly down between them; the feet stay on the ground.
+        if (posture == Posture.FLAT && motion.carry == MotionCarry.GROUND && can.gallop > 0f) {
+            targetY = minOf(targetY, -FLAT_SINK * postureAmount)
+        }
+
         joltSec = (joltSec - dt).coerceAtLeast(0f)
         noticeSec = (noticeSec - dt).coerceAtLeast(0f)
         val poseRate = if (activeSteps.isNotEmpty() && answerSec < 0.25f) TOUCH_START_POSE_RATE else POSE_RATE
@@ -306,7 +343,8 @@ class LifePlayer(
         val jolt = if (joltSec > 0f) sin(PI.toFloat() * sqrt(j)) else 0f
         val notice = if (noticeSec > 0f) sin(PI.toFloat() * (1f - noticeSec / NOTICE_SEC)) else 0f
         scaleMul = poseScale + 0.2f * jolt + 0.12f * notice
-        offsetY = poseY + if (alive) 0.22f * jolt * (1f - 0.5f * bulk) else 0f
+        offsetY = poseY + altitude + if (alive) 0.22f * jolt * (1f - 0.5f * bulk) else 0f
+        shape(dt, dist)
         // It draws itself up and lifts its front: feet stay where they are.
         if (alive) pitchRad -= 0.16f * notice * dt * POSE_RATE
         if (!alive) rollRad += 0.05f * jolt * sin(j * 6f * PI.toFloat())
@@ -338,10 +376,12 @@ class LifePlayer(
 
     /** What the body does of itself while the person is about. */
     private fun live(headX: Float, headZ: Float, dist: Float, toward: Float) {
-        val trick = plan.touch.isNotEmpty()
-        if (mind.choose(dist, approach < -0.25f, obstacles.any { it.radius >= 1.2f }, trick)) {
+        val trick = trickRest <= 0f && trickSteps.isNotEmpty()
+        val soar = if (flightRest <= 0f && !flying) maxOf(can.fly, can.dive * 0.7f) else 0f
+        if (mind.choose(dist, approach < -0.25f, obstacles.any { it.radius >= 1.2f }, trick, soar)) {
             when (mind.want) {
-                Want.TRICK -> { startNextTouch(headX, headZ); return }
+                Want.TRICK -> { trickRest = TRICK_GAP_SEC; startList(trickSteps, headX, headZ); return }
+                Want.SOAR -> takeOff(headX, headZ)
                 Want.THREATEN -> callNow = true
                 Want.PLAY -> {
                     val a = toward + mind.chance(0.7f, 2.4f) * if (mind.chance(0f, 1f) < 0.5f) -1f else 1f
@@ -353,13 +393,14 @@ class LifePlayer(
             }
         }
         val cruise = CreatureNumbers.SPEED * sizeSpeedScale
+        val run = cruise * (1f + 0.8f * can.gallop)
         when (mind.want) {
             // With nothing to do and the person not close, it strolls back to its own place.
-            Want.WATCH, Want.TRICK -> if (mind.age > 1f && dist > 4.5f) goHome(true)
-            Want.COME -> nearPerson(headX, headZ, minHeadDist + 0.4f, cruise * 0.6f)
-            Want.FOLLOW -> nearPerson(headX, headZ, minHeadDist + 1f, cruise)
+            Want.WATCH, Want.TRICK, Want.SOAR -> if (mind.age > 1f && dist > 4.5f) goHome(true)
+            Want.COME -> nearPerson(headX, headZ, minHeadDist + 0.4f, cruise * (0.6f - 0.25f * can.creep))
+            Want.FOLLOW -> nearPerson(headX, headZ, minHeadDist + 1f, run)
             Want.KEEP_AWAY -> if (dist < minHeadDist + 3.5f) away(toward, 1.2f, cruise * 0.8f)
-            Want.FLEE -> if (dist < minHeadDist + 4.5f) away(toward, 3f, cruise * 1.8f)
+            Want.FLEE -> if (dist < minHeadDist + 4.5f) away(toward, 3f, run * 1.5f)
             Want.THREATEN -> {
                 // Rise and spread, rush, and stop short.
                 if (mind.age < 0.9f) {
@@ -373,9 +414,80 @@ class LifePlayer(
             Want.HIDE -> goTo(targetX, targetZ, cruise * 1.4f)
             Want.PLAY -> {
                 goTo(targetX, targetZ, cruise * 1.1f)
-                if (mind.age % 1.6f < 0.45f) targetY = 0.22f * sin(mind.age % 1.6f / 0.45f * PI.toFloat()) * (1f - 0.6f * bulk)
+                if (mind.age % 1.6f < 0.45f) targetY = (0.14f + 0.3f * can.leap) * sin(mind.age % 1.6f / 0.45f * PI.toFloat()) * (1f - 0.6f * bulk)
             }
         }
+    }
+
+    private fun takeOff(headX: Float, headZ: Float) {
+        if (!alive || flying) return
+        flightSec = 0f
+        flightAngle = atan2(posZ - headZ, posX - headX)
+    }
+
+    /** One flight from start to end: gather, climb, go round over the person, come down. It always ends on the ground. */
+    private fun fly(dt: Float, headX: Float, headZ: Float, engaged: Boolean) {
+        if (!flying) {
+            altitude = 0f
+            return
+        }
+        // With the person gone it lands at once.
+        if (!engaged && flightSec < LAND_AT) flightSec = LAND_AT
+        flightSec += dt
+        val diver = can.dive > can.fly
+        val height = (0.8f + 1.4f * maxOf(can.fly, can.dive)) * (1f - 0.35f * bulk)
+        var goal = 0f
+        if (flightSec < GATHER_SEC) {
+            // A swimmer dips first, as far as its floating leaves room.
+            if (diver && motion.carry == MotionCarry.FLOAT) goal = -0.2f
+        } else if (flightSec < LAND_AT) {
+            goal = height
+            flightAngle += dt * 0.75f
+            val r = minHeadDist + 0.5f
+            goTo(headX + cos(flightAngle + 0.6f) * r, headZ + sin(flightAngle + 0.6f) * r, CreatureNumbers.SPEED * sizeSpeedScale * 1.7f)
+        } else {
+            goTo(0f, 0f, CreatureNumbers.SPEED * sizeSpeedScale)
+        }
+        val rate = if (goal > altitude) CLIMB_RATE else SINK_RATE
+        altitude += ((goal - altitude) * 2.5f).coerceIn(-rate, rate) * dt
+        if (flightSec >= LAND_AT && abs(altitude) < 0.02f) {
+            altitude = 0f
+            flightSec = -1f
+            flightRest = FLIGHT_GAP_SEC
+        }
+    }
+
+    /** Which form fits what the body is doing now. */
+    private fun shape(dt: Float, dist: Float) {
+        restingSec = if (speedNow < 0.05f && !flying && stepIdx < 0 && (dist >= ATTENTION || mind.want == Want.WATCH)) restingSec + dt else 0f
+        var p = Posture.DRAWN
+        var a = 0f
+        fun take(form: Posture, amount: Float) { p = form; a = amount }
+        if (alive) {
+            val step = activeSteps.getOrNull(stepIdx)
+            when {
+                step?.action == LifeAction.REAR -> take(Posture.REAR, maxOf(can.rear, step.strength))
+                step?.action == LifeAction.COIL -> take(Posture.COIL, maxOf(can.coil, step.strength))
+                step?.action == LifeAction.FLATTEN -> take(Posture.FLAT, maxOf(can.flat, step.strength))
+                step?.action == LifeAction.SPREAD -> take(Posture.SPREAD, maxOf(can.spread, step.strength))
+                step?.action == LifeAction.STRETCH -> take(Posture.STRETCH, step.strength)
+                step?.action == LifeAction.CROUCH || step?.action == LifeAction.LIE_DOWN -> take(Posture.FLAT, can.flat * step.strength)
+                flying -> when {
+                    flightSec < GATHER_SEC -> take(Posture.FLAT, 0.6f)
+                    flightSec < GATHER_SEC + 1.4f || flightSec >= LAND_AT + 0.8f -> take(Posture.SPREAD, can.spread)
+                    else -> take(Posture.STRETCH, 0.8f)
+                }
+                mind.want == Want.THREATEN && dist < ATTENTION ->
+                    if (can.rear >= can.spread * 0.8f) take(Posture.REAR, can.rear) else take(Posture.SPREAD, can.spread)
+                speedNow > 0.55f -> take(Posture.STRETCH, 0.9f)
+                mind.want == Want.HIDE && dist < ATTENTION -> take(Posture.FLAT, can.flat)
+                mind.want == Want.COME && can.creep > 0.5f && speedNow > 0.05f -> take(Posture.FLAT, can.creep * 0.6f)
+                mind.want == Want.PLAY && dist < ATTENTION -> take(Posture.SPREAD, can.spread * 0.7f)
+                restingSec > 2.5f -> take(Posture.COIL, can.coil)
+            }
+        }
+        posture = p
+        postureAmount = a.coerceIn(0f, 1f)
     }
 
     private fun goHome(engaged: Boolean) {
@@ -448,6 +560,8 @@ class LifePlayer(
             LifeAction.SHRINK -> targetScale = (1f - 0.18f * amt * sin(prog * PI.toFloat())).coerceAtLeast(0.7f)
             LifeAction.LIE_DOWN -> { targetY = -0.26f * amt; baseCrouchY = targetY }
             LifeAction.RISE -> { targetY = 0f; baseCrouchY = 0f }
+            LifeAction.REAR, LifeAction.COIL, LifeAction.FLATTEN, LifeAction.SPREAD -> Unit
+            LifeAction.FLY, LifeAction.DIVE -> Unit
             LifeAction.LOOK, LifeAction.CALL, LifeAction.WAIT, LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE,
             LifeAction.WATER_RING, LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS -> Unit
         }
@@ -584,6 +698,8 @@ class LifePlayer(
                 behindSomething(headX, headZ)
             }
             LifeAction.CIRCLE -> circleStartAng = atan2(posZ, posX)
+            LifeAction.FLY -> if (can.fly > 0.05f) takeOff(headX, headZ)
+            LifeAction.DIVE -> if (can.dive > 0.05f || can.fly > 0.05f) takeOff(headX, headZ)
             LifeAction.HOME -> { targetX = 0f; targetZ = 0f }
             else -> Unit
         }
@@ -592,6 +708,17 @@ class LifePlayer(
     companion object {
         const val BASE_SPEED = 0.95f
         const val SPEED_SPRING_GAIN = 0.55f
+        private const val GATHER_SEC = 0.7f
+        /** Seconds after take-off at which a flight turns for the ground. */
+        const val LAND_AT = 7.5f
+        private const val CLIMB_RATE = 1.3f
+        private const val SINK_RATE = 0.8f
+        private const val FLAP_RATE = 1.3f
+        private const val FLAT_SINK = 0.3f
+        private const val FIRST_FLIGHT_SEC = 3f
+        private const val FLIGHT_GAP_SEC = 14f
+        private const val FIRST_TRICK_SEC = 25f
+        private const val TRICK_GAP_SEC = 60f
         private const val IDLE_WAVE_RATE = 0.42f
         private const val LARGE_SIZE = 0.7f
         private const val MAX_ANSWER_SEC = 12.0f

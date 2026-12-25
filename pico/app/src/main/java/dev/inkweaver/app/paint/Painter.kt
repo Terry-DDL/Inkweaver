@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Setting
@@ -106,6 +107,8 @@ class Brush(
  * sRGB values; results are converted to linear at the end.
  */
 class Painter(private val palette: MoodPalette) {
+    /** A composed place (IW-46) lets colour and outline go with distance much sooner, and turn blue on the way. */
+    private val deep = WorldLayout.composition != null
     private val paper = rgb(palette.paper)
     private val inkPaper = rgb(palette.inkPaper)
     private val tone = rgb(palette.tone)
@@ -120,7 +123,11 @@ class Painter(private val palette: MoodPalette) {
     private val full = bright.max()
 
     /** How much of a thing is lost at a distance in metres. Water swallows it much sooner than air. */
-    private fun mist(distance: Float) = if (sea) step(5f, 46f, distance) * 0.93f else step(14f, 105f, distance) * 0.88f
+    private fun mist(distance: Float) = when {
+        sea -> step(5f, if (deep) 38f else 46f, distance) * 0.93f
+        deep -> step(9f, 70f, distance) * 0.9f
+        else -> step(14f, 105f, distance) * 0.88f
+    }
 
     /**
      * @param positions world coordinates, used for distance.
@@ -187,7 +194,7 @@ class Painter(private val palette: MoodPalette) {
                         c[k] = mix(c[k], crest[k], gold)
                     }
                 }
-                for (k in 0..2) c[k] = mix(c[k], paper[k], mist)
+                for (k in 0..2) c[k] = mix(c[k], if (deep && !sea) paper[k] * BLUE_AIR[k] else paper[k], mist)
             }
             for (k in 0..2) color[i * 4 + k] = linear(c[k])
             color[i * 4 + 3] = 1f
@@ -260,6 +267,8 @@ class Painter(private val palette: MoodPalette) {
         private val DOWN = floatArrayOf(-0.2f, 0.95f, 0.24f)
         /** The painted ground in ink is this much darker than the paper of the sky. */
         private const val PAPER = 0.97f
+        /** The colour far things turn to, as a share of the sky's paper. */
+        private val BLUE_AIR = floatArrayOf(0.86f, 0.94f, 1.02f)
         internal val INK = floatArrayOf(0.085f, 0.075f, 0.07f)
         private val SHADOW = floatArrayOf(0.46f, 0.50f, 0.60f)
         private val LIT = floatArrayOf(1.12f, 1.08f, 0.98f)

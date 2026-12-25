@@ -18,6 +18,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -49,6 +50,8 @@ internal class PartRig private constructor(
     val defaultMotion: MotionParams,
     /** The turn of the head and the track of a long body, or null when the drawing has neither. */
     val bend: BodyBend?,
+    /** The other forms the living body can take, or null for a thing. */
+    val form: BodyForm?,
 ) {
     enum class Role { BODY, STEP, FLAP, WAG, SWAY, WAVE }
 
@@ -74,6 +77,7 @@ internal class PartRig private constructor(
     ) {
         val outPos = FloatArray(basePos.size)
         var bend: BodyBend.Binding? = null
+        var form: BodyForm.Binding? = null
 
         fun copyRestToOut() {
             System.arraycopy(basePos, 0, outPos, 0, basePos.size)
@@ -192,7 +196,7 @@ internal class PartRig private constructor(
         for (v in 0 until vc) {
             computeWeightsInto(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2], blendRadius, joints, weights, v * 4)
         }
-        return SkinBinding(positions.copyOf(), joints, weights, vc).also { it.bend = bend?.bind(positions) }
+        return SkinBinding(positions.copyOf(), joints, weights, vc).also { it.bend = bend?.bind(positions); it.form = form?.bind(positions) }
     }
 
     fun bindDetailsByComponent(positions: FloatArray, indices: IntArray, blendRadius: Float = DEFAULT_BLEND_RADIUS): SkinBinding {
@@ -251,7 +255,7 @@ internal class PartRig private constructor(
                 for (k in 0 until 4) { joints[o + k] = j[k]; weights[o + k] = w[k] }
             }
         }
-        return SkinBinding(positions.copyOf(), joints, weights, vc).also { it.bend = bend?.bind(positions) }
+        return SkinBinding(positions.copyOf(), joints, weights, vc).also { it.bend = bend?.bind(positions); it.form = form?.bind(positions) }
     }
 
     private fun computeWeightsInto(px: Float, py: Float, pz: Float, blendRadius: Float, outJ: IntArray, outW: FloatArray, outOff: Int) {
@@ -367,12 +371,20 @@ internal class PartRig private constructor(
         duty: Float = LifePlayer.computeDuty(effSpring),
         stride: Float = motion.stride,
         bodyLiftY: Float = 0f,
+        /** How much of the walking movement itself shows. */
+        gait: Float = 1f,
+        /** Wings, fins and tails: -1 folded to the body, +1 spread out. */
+        open: Float = 0f,
+        /** Legs drawn up under the body, 0 to 1. */
+        tuck: Float = 0f,
+        /** Feet set wide, 0 to 1. */
+        splay: Float = 0f,
     ) {
         val w = if (!active) 0f else blend.coerceIn(0f, 1f)
         if (w <= 1e-4f) { resetPose(); return }
         val p = ((phase % 1f) + 1f) % 1f
         val tau = 2f * PI.toFloat()
-        val effLift = (motion.lift * (0.85f + 0.5f * effSpring)).coerceAtLeast(0f)
+        val effLift = (motion.lift * (0.85f + 0.5f * effSpring)).coerceAtLeast(0f) * gait
 
         // Subtle local hip sway/bob; vertical leaps and roll spin are applied cleanly on the root transform.
         val amp = (if (hasLegs) 1f else 0.35f) * w
@@ -389,7 +401,7 @@ internal class PartRig private constructor(
         for ((si, bi) in bodyBoneIndices.withIndex()) {
             val b = bones[bi]
             val u = if (spineCount <= 1) 0.5f else si.toFloat() / (spineCount - 1f)
-            val ang = spineWaveAngle(u, p, motion, effSpring) * w
+            val ang = spineWaveAngle(u, p, motion, effSpring) * w * gait
             val dAng = ang - prevAng
             prevAng = ang
             if (abs(dAng) > 1e-5f) {
@@ -415,7 +427,13 @@ internal class PartRig private constructor(
         // carrying feet compensate downward by bodyLiftY so only the body rises during spring steps.
         for (legIdx in legChains.indices) {
             val leg = legChains[legIdx]
-            footTargetAt(legIdx, p, motion, duty, stride, effLift, footScratch, bodyLiftY = bodyLiftY)
+            footTargetAt(legIdx, p, motion, duty, stride * gait, effLift, footScratch, bodyLiftY = bodyLiftY)
+            if (tuck > 0f || splay > 0f) {
+                val reach = leg.len1 + leg.len2
+                footScratch[0] -= frontSign * tuck * reach * 0.25f
+                footScratch[1] += tuck * reach * 0.45f
+                footScratch[2] += leg.sideSign * splay * reach * 0.3f
+            }
             val isStance = footScratch[3] > 0.5f
             val pm = leg.parentSpineIdx * 12
             val hx = transformX(boneMats, pm, leg.hipX, leg.hipY, leg.hipZ)
@@ -431,7 +449,11 @@ internal class PartRig private constructor(
                 val dy = fy - hy
                 val maxR = (leg.len1 + leg.len2) * 0.992f
                 val minR = abs(leg.len1 - leg.len2) + 0.01f
-                val d = hypot(horiz, dy).coerceIn(minR, maxR)
+                val far = hypot(horiz, dy)
+                val d = far.coerceIn(minR, maxR)
+                // The way to the foot, also when it is out of reach.
+                val wayH = if (far > 1e-5f) horiz / far else 0f
+                val wayY = if (far > 1e-5f) dy / far else -1f
                 val cosA = ((leg.len1 * leg.len1 + d * d - leg.len2 * leg.len2) / (2f * leg.len1 * d)).coerceIn(-1f, 1f)
                 val sinA = sqrt((1f - cosA * cosA).coerceAtLeast(0f))
                 val ux: Float; val uz: Float
@@ -441,14 +463,14 @@ internal class PartRig private constructor(
                     val tr = motion.headingDeg * (PI.toFloat() / 180f)
                     ux = frontSign * cos(tr); uz = frontSign * sin(tr)
                 }
-                val baseAng = atan2(dy, horiz)
+                val baseAng = atan2(wayY, wayH)
                 val kAng = acos(cosA)
                 val c1 = cos(baseAng + kAng)
                 val c2 = cos(baseAng - kAng)
                 val pickPlus = ((c1 - c2) * leg.bendDirX) >= 0f
                 val dir = if (pickPlus) 1f else -1f
-                val kh = leg.len1 * (cosA * (horiz / d) - dir * sinA * (dy / d))
-                val ky = hy + leg.len1 * (cosA * (dy / d) + dir * sinA * (horiz / d))
+                val kh = leg.len1 * (cosA * wayH - dir * sinA * wayY)
+                val ky = hy + leg.len1 * (cosA * wayY + dir * sinA * wayH)
                 val kx = hx + ux * kh
                 val kz = hz + uz * kh
 
@@ -503,7 +525,11 @@ internal class PartRig private constructor(
                     }
                     else -> { rx = 0f; ry = 0f; rz = 0f }
                 }
-                setPivotEuler(localMat, b.ax, b.ay, b.az, rx, ry, rz, 0f, 0f, 0f)
+                // Spread lifts a side part outward and a middle part up at its free end; folded does the reverse.
+                val raise = if (seg == 0) open * 0.6f else 0f
+                val px = if (mc.sideSign != 0) -mc.sideSign * raise else 0f
+                val pz = if (mc.sideSign == 0) sign(b.bx - b.ax) * raise * 0.6f else 0f
+                setPivotEuler(localMat, b.ax, b.ay, b.az, rx * gait + px, ry * gait, rz * gait + pz, 0f, 0f, 0f)
                 mulAffine(prevMat, localMat, outMat)
                 System.arraycopy(outMat, 0, boneMats, bi * 12, 12)
                 System.arraycopy(outMat, 0, prevMat, 0, 12)
@@ -911,9 +937,11 @@ internal class PartRig private constructor(
 
             val needsSpineOnly = motion.wave > 0.05f || motion.carry == MotionCarry.FLOAT
             val fSign = if (frontX >= 0f) 1f else -1f
-            val bend = if (CreatureLife.isAlive(design)) BodyBend.create(design, fSign) else null
-            if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly && bend == null) return null
-            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, fSign, motion, bend)
+            val alive = CreatureLife.isAlive(design)
+            val bend = if (alive) BodyBend.create(design, fSign) else null
+            val form = if (alive) BodyForm.create(design, fSign, groundY, long = (bend?.joints ?: 0) > 0) else null
+            if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly && bend == null && form == null) return null
+            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, fSign, motion, bend, form)
         }
 
         /**

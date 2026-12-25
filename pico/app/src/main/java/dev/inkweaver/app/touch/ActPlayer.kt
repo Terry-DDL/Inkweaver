@@ -24,6 +24,8 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     private val touches = HashMap<String, Int>()
     private var clock = 0f
     private var wasNear = false
+    private var lastNearPart = ""
+    private val reachedParts = HashSet<String>()
     private var lastTouch = -10f
 
     /** True while anything moves, glows or waits to start. */
@@ -86,8 +88,34 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     fun near(isNear: Boolean) {
         if (isNear == wasNear) return
         wasNear = isNear
+        if (!isNear) reachedParts.clear()
         val want = if (isNear) ActWhen.NEAR else ActWhen.AWAY
         for (i in rules.indices) if (rules[i].on == want) start(i)
+    }
+
+    /**
+     * Feeds continuous proximity zone and nearest [part] (IW-47). `near` and `away` fire on zone edges for [part] (or
+     * whole-thing rules); `touch` rules also fire once per [part] when entering [ProximityZone.REACH] (or rushing into
+     * [ProximityZone.NEAR]) and re-arm only after leaving [ProximityZone.NEAR]/[ProximityZone.REACH].
+     */
+    fun proximity(part: String, zone: ProximityZone, rush: Boolean = false) {
+        val isNear = zone.ordinal >= ProximityZone.NEAR.ordinal
+        if (isNear != wasNear) {
+            wasNear = isNear
+            val want = if (isNear) ActWhen.NEAR else ActWhen.AWAY
+            val matchPart = if (isNear) part else lastNearPart.ifEmpty { part }
+            lastNearPart = if (isNear) part else ""
+            if (!isNear) reachedParts.clear()
+            for (i in rules.indices) {
+                val r = rules[i]
+                if (r.on == want && (r.part.isEmpty() || r.part == matchPart)) start(i)
+            }
+        }
+        val enterTouch = zone == ProximityZone.REACH || (rush && zone == ProximityZone.NEAR)
+        if (enterTouch && part !in reachedParts) {
+            reachedParts += part
+            fireTouch(part)
+        }
     }
 
     private fun start(i: Int) {
@@ -171,6 +199,8 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
         touches.clear()
         clock = 0f
         wasNear = false
+        lastNearPart = ""
+        reachedParts.clear()
         lastTouch = -10f
     }
 

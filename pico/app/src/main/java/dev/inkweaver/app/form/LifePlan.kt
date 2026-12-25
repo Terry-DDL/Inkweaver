@@ -8,6 +8,8 @@ enum class LifeAction {
     LOOK, TURN_AWAY, COME, PASS_BY, LEAVE, CIRCLE, HIDE, HOME,
     // Body
     CROUCH, STRETCH, HOP, SHAKE, NOD, SWAY, SPIN, SWELL, SHRINK, LIE_DOWN, RISE,
+    // Other forms of the same body, and leaving the ground (IW-50)
+    REAR, COIL, FLATTEN, SPREAD, FLY, DIVE,
     // World
     GLOW, PETALS, INK_RIPPLE, WATER_RING, MIST, BUBBLES, SPARKS,
     // Other
@@ -205,6 +207,37 @@ data class LifeStep(
     val secs: Float = 0.8f,
 )
 
+/** A form the same body can take; the drawing is only the first of them (IW-50). */
+enum class Posture { DRAWN, STRETCH, COIL, REAR, FLAT, SPREAD }
+
+/** How much this being is able to do, each 0 to 1 (IW-50). */
+data class LifeCan(
+    val fly: Float = 0f,
+    val dive: Float = 0f,
+    val gallop: Float = 0f,
+    val creep: Float = 0.3f,
+    val leap: Float = 0f,
+    val rear: Float = 0.7f,
+    val coil: Float = 0.6f,
+    val flat: Float = 0.6f,
+    val spread: Float = 0.5f,
+) {
+    companion object {
+        /** For an answer without numbers: what beats or floats may take off, what has legs may run. */
+        fun derive(motion: MotionParams, wings: Boolean, legs: Boolean): LifeCan {
+            val floats = motion.carry == MotionCarry.FLOAT
+            return LifeCan(
+                fly = if (wings) 0.8f else if (floats) 0.35f else 0f,
+                dive = if (floats) 0.6f else 0f,
+                gallop = if (legs) 0.6f else 0f,
+                leap = if (legs) motion.spring else 0f,
+                coil = if (motion.wave > 0.4f) 0.9f else 0.55f,
+                spread = if (wings) 0.95f else 0.5f,
+            )
+        }
+    }
+}
+
 /** How strongly the four inner values answer what the person does, each 0 to 1. */
 data class LifeTemper(val fear: Float = 0.3f, val curiosity: Float = 0.5f, val anger: Float = 0.2f, val play: Float = 0.3f) {
     companion object {
@@ -250,6 +283,10 @@ class LifePlan(
     /** "When this, then that", invented for this drawing (IW-43). */
     val rules: List<ActRule> = emptyList(),
     val temper: LifeTemper? = null,
+    /** What the body is able to do, or null when the answer does not say (IW-50). */
+    val can: LifeCan? = null,
+    /** One moment of surprise invented for this drawing, shown rarely (IW-50). */
+    val trick: List<LifeStep> = emptyList(),
 ) {
     fun effectiveTemper(): LifeTemper = temper ?: LifeTemper.derive(mood, size, near + touch.flatten())
 

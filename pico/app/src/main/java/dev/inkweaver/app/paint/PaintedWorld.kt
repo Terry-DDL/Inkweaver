@@ -116,6 +116,7 @@ class PaintedWorld private constructor(
         /** Metres from the middle: between the two nearer ranges of hills, and in front of the nearest. */
         private const val MIST_FAR = 86f
         private const val MIST_NEAR = 58f
+        private const val MIST_STAGE = 36f
 
         /** The same input always gives the same picture. */
         fun of(
@@ -237,7 +238,9 @@ class PaintedWorld private constructor(
                 Triple(PaintedSubject(subject.design, circle[0], circle[1], circle[2]), out.build().map { it.ownedBy(n + 1) }, shadow?.ownedBy(n + 1))
             }
             val mist = if (dry) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
-            val extra = (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } } +
+            // A composed place has one more band, between the stage and the landmark (IW-46).
+            val veil = if (dry && WorldLayout.composition != null) HillMist.band(MIST_STAGE, seed, painter, palette) else emptyList()
+            val extra = veil.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } } +
                 extraSubjects.sumOf { s -> s.second.sumOf { it.triangles } + (s.third?.triangles ?: 0) }
             val kit = (if (rich) limits.land else if (wet) limits.water - limits.shore else limits.triangles) - extra
             val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel)
@@ -282,7 +285,7 @@ class PaintedWorld private constructor(
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()
-            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + out.build(built) + extraSubjects.flatMap { it.second }
+            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + veil + out.build(built) + extraSubjects.flatMap { it.second }
             val ranges = added.mapNotNull { (item, buffer, span) -> built[buffer]?.let { item to ItemRange(it, span.first, span.last + 1) } }
                 .groupBy({ it.first }, { it.second })
             val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.water - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0

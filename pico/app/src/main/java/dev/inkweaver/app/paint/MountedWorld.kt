@@ -65,6 +65,7 @@ internal class MountedWorld(
     private var seaLight: SeaLight? = null
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
+    private var makingActive = false
 
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
     private val touchTargets: List<TouchTarget> = prepared.touchTargets
@@ -445,6 +446,13 @@ internal class MountedWorld(
         lifeFx.accumulateDrawn(addIfVisible)
     }
 
+    /** Debug only: the subject does one step now. */
+    fun playStep(step: dev.inkweaver.app.form.LifeStep): Boolean {
+        val living = life ?: return false
+        living.play(step)
+        return true
+    }
+
     /** Debug only: freezes the creature's [PartRig] at a specific walk/motion phase in `[0, 1)`. */
     fun setDebugWalkPhase(phase: Float?) { debugWalkPhase = phase }
 
@@ -470,12 +478,67 @@ internal class MountedWorld(
         }
     }
 
+    /** Applies dramatic, comfort-safe build-in-progress waves by layer and group while waiting in ink (IW-49/IW-51). */
+    fun applyMaking(elapsedSec: Float, weight: Float, inHandover: Boolean = false) {
+        val w = weight.coerceIn(0f, 1f)
+        if (w <= 1e-4f) {
+            if (!makingActive) return
+            makingActive = false
+            if (!inHandover) for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
+            for (b in group.batches) {
+                PaintedBatchRenderer.setTransform(b.inkEntity)
+                PaintedBatchRenderer.setTransform(b.colorEntity)
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it) }
+            }
+            for (b in group.instancedBatches) {
+                PaintedBatchRenderer.setTransform(b.inkEntity)
+                PaintedBatchRenderer.setTransform(b.colorEntity)
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it) }
+            }
+            return
+        }
+        makingActive = true
+        if (!inHandover) {
+            for ((layer, entity) in sceneryRoots) {
+                val oy = WorldInMaking.layerOffsetY(layer, elapsedSec) * w
+                PaintedBatchRenderer.setTransform(entity, pos = Vector3(0f, oy, 0f), scale = Vector3.ONE)
+            }
+        }
+        for (b in group.batches) {
+            // Body and SOLID contour shell are separate batches in the same layer; keep them in lockstep (IW-52).
+            val phase = if (b.layer == PaintLayer.SCULPTURE) 0.4f else b.layer.ordinal * 1.15f
+            val amp = if (b.layer == PaintLayer.SCULPTURE) 0.55f else 1f
+            val tx = WorldInMaking.inkTrembleShift(elapsedSec, phase) * w * amp
+            val tz = WorldInMaking.inkTrembleShift(elapsedSec, phase + 1.57f) * w * amp
+            if (b.layer != PaintLayer.SCULPTURE && !inHandover) {
+                val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = b.layer.ordinal * 1.37f)
+                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3(1f, gy, 1f))
+                PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
+            } else {
+                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3.ONE)
+            }
+        }
+        if (!inHandover) {
+            for (b in group.instancedBatches) {
+                if (b.layer == PaintLayer.SCULPTURE) continue
+                val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = (b.layer.ordinal + 3) * 1.73f)
+                val tx = WorldInMaking.inkTrembleShift(elapsedSec, b.layer.ordinal * 0.9f) * w
+                val tz = WorldInMaking.inkTrembleShift(elapsedSec, b.layer.ordinal * 0.9f + 1.57f) * w
+                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3(1f, gy, 1f))
+                PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
+                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
+            }
+        }
+    }
+
     /** [head] is the person's head in this world's local metres, or null when it is unknown. */
-    fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null) {
+    fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null, suppressReactions: Boolean = false) {
         val dt = if (lastAnimateSec.isNaN()) 0f else (timeSec - lastAnimateSec).coerceIn(0f, 0.05f)
         lastAnimateSec = timeSec
         seaLight?.animate(timeSec)
         for (c in currents.values) c.animate(timeSec)
+        if (suppressReactions) return
 
         // The creature turns its front toward the person when touched; its turn, the float, the swell and the handover
         // push-back all pass through placeSculpture, so there is one place that sets where the subject is.
@@ -515,14 +578,17 @@ internal class MountedWorld(
         }
         acts.clock = timeSec
         if (rig.update(dt, life, debugWalkPhase)) rigChanged = true
-        if (head != null && standing) {
-            val dx = head[0] - (life?.offsetX ?: 0f); val dz = head[2] - (life?.offsetZ ?: 0f)
-            // A little wider to leave than to enter, so that standing on the edge does not flicker.
-            val edge = maxOf(NEAR_EDGE, subjectRadius + 1.8f) + if (wasNear) 0.5f else 0f
-            wasNear = dx * dx + dz * dz < edge * edge
-            acts.near(wasNear)
+        if (standing) {
+            val localHead = head?.let { h ->
+                val ox = life?.offsetX ?: 0f; val oy = life?.offsetY ?: 0f; val oz = life?.offsetZ ?: 0f
+                val turn = -(life?.yaw ?: 0f)
+                val c = kotlin.math.cos(turn); val s = kotlin.math.sin(turn)
+                val dx = h[0] - ox; val dz = h[2] - oz
+                floatArrayOf(dx * c + dz * s, h[1] - oy, dz * c - dx * s)
+            }
+            acts.updateSubjectProximity(dt, localHead, subjectRadius)
         }
-        acts.advance(if (standing) dt else 0f, rigChanged)
+        acts.advance(if (standing) dt else 0f, rigChanged, if (standing) head else null)
         rigChanged = false
         animateOthers(timeSec, dt, head)
         for (other in others) {

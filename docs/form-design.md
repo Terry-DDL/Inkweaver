@@ -28,7 +28,7 @@ or detail adds a copy mirrored to -z. Angles are in degrees.
 
 - `limb`: `p` is up to 24 nodes of `[x, y, z, radius]`
 - `ball`: centre `c`, radii `s`
-- `box`: centre `c`, half extents `s`, corner radius `r`, `yaw`
+- `box`: centre `c`, half extents `s`, corner radius `r`, `yaw`; optional `tx`, `tz` (0 to 1, narrowing toward top: 1 to an edge or point) and `sx`, `sz` (-4 to 4 m, shifting top centre) for gables, roofs, hulls, wedges and pyramids. When used, `r` defaults to 0 and `b` to 0.03, and small gaps (up to 0.25 m) between overlapping neighbours close automatically.
 - `cut`: an ellipsoid like `ball` that carves a hollow. Cuts apply after every solid part.
 
 **Details.**
@@ -164,3 +164,7 @@ The longest gap allowed is 22 % of the ring's extent for a tiny shape, falling t
 hand slips by much the same distance whatever it draws. It is also at most 80 % of the ring's mean width, which
 keeps the space between two parallel lines open. Three or more strokes on a solid base must also end where they
 meet, so that two legs and a ground line do not close the space under a body.
+
+## Forms (IW-50)
+
+The drawing is the first pose. A living body can also stretch, coil, rear, lie flat and spread, and may fly or dive. `life.can` gives how much (0 to 1: `fly`, `dive`, `gallop`, `creep`, `leap`, `rear`, `coil`, `flat`, `spread`); without it the numbers come from the parts. `life.trick` is a step list shown rarely.
