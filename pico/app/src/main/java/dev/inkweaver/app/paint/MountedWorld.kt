@@ -42,6 +42,13 @@ internal class MountedWorld(
 ) {
     val ground: Ground = prepared.ground
     val nearGround: NearGroundKey = prepared.nearGround.key
+    /** Exact palette & subject pigment snapshot of this world for the returning miniature painting (IW-85). */
+    val returnPaintingSpec: ReturnPaintingSpec = ReturnPaintingSpec.of(
+        palette = prepared.palette,
+        ground = prepared.ground,
+        light = prepared.light,
+        skin = prepared.design?.skin,
+    )
 
     /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */
     private class FadingInk(val of: MountedBatch, val entity: Entity, val material: UnlitMaterial)
@@ -80,6 +87,11 @@ internal class MountedWorld(
     private var seaLight: SeaLight? = null
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
+    private val airField = AirField()
+    private var prevOffsetY = 0f
+    private var prevVertSpeed = 0f
+    private var lastRunGustSec = -1f
+    private var lastWaveGustBloom = -1f
     private val mistBatches = ArrayList<Pair<Int, MountedBatch>>()
     private data class FieldMeta(val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean)
     private val fieldMetas = HashMap<MountedInstancedBatch, FieldMeta>()
@@ -283,6 +295,22 @@ internal class MountedWorld(
                         val (sliced, window) = pair
                         val subPm = PreparedBatchModels(sliced, pm.bounds, pm.order + si, isDynamic = false)
                         PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, subPm, "b_${idx}_s$si", parent, texture, sampler, bloomWindow = window)
+                    }
+                } else if (
+                    (pm.batch.layer == PaintLayer.MIDDLE || pm.batch.layer == PaintLayer.NEAR) &&
+                    !pm.batch.sways && own == null && pm.batch.texture != PaintTexture.MIST && pm.batch.indices.size >= 18
+                ) {
+                    // Split static trees/rocks/houses by radial distance so the wet edge colours each as it arrives (IW-85).
+                    val bands = PaintedBatchRenderer.splitByRadius(pm.batch)
+                    if (bands.size > 1) {
+                        queue += UploadTask("rad_drop_pre_$idx") { pm.closeMeshes() }
+                        for ((bi, pair) in bands.withIndex()) {
+                            val (sliced, window) = pair
+                            val subPm = PreparedBatchModels(sliced, pm.bounds, pm.order + bi, isDynamic = false)
+                            PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, subPm, "b_${idx}_r$bi", parent, texture, sampler, bloomWindow = window)
+                        }
+                    } else {
+                        PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler, bloomWindow = bands[0].second)
                     }
                 } else if (pm.batch.texture == PaintTexture.MIST) {
                     val sub = ArrayDeque<UploadTask>()
@@ -602,6 +630,11 @@ internal class MountedWorld(
             }
             PaintedBatchRenderer.applyInstancedBloom(b, smoothstep(a, z, p), w * height(b.layer))
         }
+        // Wind of the metamorphosis wave itself brushes swaying grass and leaves as pigment sweeps outward (IW-85).
+        if (p in 0.06f..0.88f && kotlin.math.abs(p - lastWaveGustBloom) > 0.06f) {
+            lastWaveGustBloom = p
+            airField.pulse(0f, 0f, strength = 0.62f, durationSec = 0.95f, freqHz = 1.6f, dirX = 1f)
+        }
         seaLight?.apply(p, w * height(PaintLayer.MIDDLE))
         if (lines < 1f) dissolve(lines * w) else this.lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
         letPetalsFall(p >= 0.995f && w >= 0.995f)
@@ -761,9 +794,14 @@ internal class MountedWorld(
             }
             lean
         }
+        if (dt > 0f) airField.advance(dt)
         if (timeSec - lastCurrentUpdateSec >= 0.05f || timeSec < lastCurrentUpdateSec) {
             lastCurrentUpdateSec = timeSec
-            for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm)
+            val gust = airField.sampleAt(0f, 0f)
+            for ((layer, c) in currents) {
+                val layerScale = if (layer == PaintLayer.NEAR) 1f else 0.65f
+                c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm, gustShare = gust * layerScale)
+            }
         }
         if (!makingActive && mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
             lastMistUpdateSec = timeSec
@@ -786,11 +824,27 @@ internal class MountedWorld(
             life.forwardTouch(subjectTouch, subjectTouch?.atSec ?: 0f, head)
             val call = life.advance(timeSec, head) { ev -> motionSound(ev, life) }
             if (call) {
+                // A loud call shakes nearby grass and leaves proportional to voice strength (IW-85).
+                airField.pulse(life.offsetX, life.offsetZ, strength = (0.42f + life.lastCallGainScale * 0.58f).coerceIn(0.25f, 1.0f), durationSec = 0.85f, freqHz = 3.8f)
                 if (life.voice.family != dev.inkweaver.app.form.VoiceFamily.NONE) {
                     onSubjectVoice?.invoke(life.voice, life.size, life.lastCallGainScale, null)
                 } else if (creatureMoves) {
                     onVoice?.invoke()
                 }
+            }
+            // Jump landing & fast run wake feed the same general air force (zero animal names, IW-85).
+            if (dt > 1e-4f) {
+                val vy = (life.offsetY - prevOffsetY) / dt
+                if (prevOffsetY > 0.08f && life.offsetY <= 0.02f && prevVertSpeed < -0.50f) {
+                    airField.pulse(life.offsetX, life.offsetZ, strength = (-prevVertSpeed * 0.48f).coerceIn(0.28f, 1.0f), durationSec = 0.72f, freqHz = 2.6f)
+                }
+                prevOffsetY = life.offsetY
+                prevVertSpeed = vy
+            }
+            if (life.speedNow > 0.55f && (timeSec - lastRunGustSec >= 0.22f || timeSec < lastRunGustSec)) {
+                lastRunGustSec = timeSec
+                val dir = if (sin(life.yaw) >= 0f) 1f else -1f
+                airField.pulse(life.offsetX, life.offsetZ, strength = (life.speedNow * 0.42f).coerceIn(0.22f, 0.85f), durationSec = 0.55f, freqHz = 2.2f, dirX = dir)
             }
             life.worldFx?.let { triggerLifeFx(it, timeSec) }
             if (creatureMoves) {
@@ -984,6 +1038,7 @@ internal class MountedWorld(
         snowFall = null
         rainFalls.clear()
         fieldMetas.clear()
+        airField.clear()
         heartGlowEnt = null
         heartGlowMat = null
         mistBatches.clear()

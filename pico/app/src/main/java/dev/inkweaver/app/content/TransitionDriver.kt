@@ -238,8 +238,16 @@ internal class TransitionDriver(
         }
     }
 
-    suspend fun runReturn(onFrame: (TransitionFrame) -> Unit) {
+    suspend fun runReturn(
+        strokes: List<InkStroke>,
+        brushes: InkPaperBrushes,
+        bounds: CanvasPanelBounds,
+        onFrame: (TransitionFrame) -> Unit,
+    ) {
         if (!timeline.isActiveWorld) return
+        worldController.currentReturnPainting()?.let { spec ->
+            paperProxy.uploadReturnPainting(spec, brushes, strokes, bounds)
+        }
         timeline.onReturn()
         worldSound.onReturn()
         onFrame(snapshotFrame().copy(inkWaitProgress = 0f))
