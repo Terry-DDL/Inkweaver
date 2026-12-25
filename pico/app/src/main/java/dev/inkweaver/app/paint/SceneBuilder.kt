@@ -39,6 +39,8 @@ class PreparedKitScene(
     val groundKey: GroundTextureKey,
     val light: SkyLight,
     val palette: MoodPalette,
+    /** Toward the sun or moon of this world. */
+    val sunDir: FloatArray,
     val batches: List<PreparedBatchModels>,
     val fields: List<PreparedFieldModels>,
     val movers: List<PreparedMoverModels>,
@@ -323,15 +325,15 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } ?: if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
-        val skyBmp = if (environment.skyKey != (world.palette to world.light)) {
+        val skyBmp = if (environment.skyKey != SkyKey.of(world.palette, world.light, world.sunDir)) {
             cancel.check()
             if (world.palette.water != null) WaterPictures.surround(world.palette)
-            else WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH)
+            else WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH, sunDir = world.sunDir)
         } else null
-        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null)
+        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir)
         val groundBmp = if (environment.groundKey != gKey) {
             cancel.check()
-            if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches)
+            if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir)
         } else null
         val sculpBody = if (world.ground == Ground.WATER) {
             world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.subject == 0 && !it.transparent && it.texture != PaintTexture.SOLID }
@@ -348,6 +350,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             ground = world.ground,
             groundKey = gKey,
             light = world.light,
+            sunDir = world.sunDir,
             palette = world.palette,
             batches = preparedBatches,
             fields = preparedFields,
@@ -376,7 +379,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             soundPlan = SoundPlan.of(world),
             totalTris = world.triangles,
             buildMs = SystemClock.elapsedRealtime() - startMs,
-            land = if (world.land.flat) null else LandData.of(world.land),
+            land = if (world.land.flat) null else LandData.of(world.land, world.sunDir),
         )
         // Register first inside scene, then upload, so recycleUnusedBitmaps() owns every cleanup path uniformly.
         try {

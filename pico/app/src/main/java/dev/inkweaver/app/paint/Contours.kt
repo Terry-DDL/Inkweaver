@@ -81,6 +81,7 @@ object Contours {
         refDistance: Float? = null,
         worldScale: Float = 1f,
         trueSize: Float = 0f,
+        light: FloatArray = Painter.LIGHT,
     ): Contour {
         val weld = weld(positions)
         val count = weld.count
@@ -127,7 +128,7 @@ object Contours {
             addConcavity(v2, v0, place, unitN, concaveSum, concaveDeg)
         }
 
-        val lx = Painter.LIGHT[0]; val ly = Painter.LIGHT[1]; val lz = Painter.LIGHT[2]
+        val lx = light[0]; val ly = light[1]; val lz = light[2]
         val retracted = BooleanArray(count)
         val trackDynamic = refDistance != null && refDistance > 0.05f
         val baseCopy = if (trackDynamic) place.copyOf() else null

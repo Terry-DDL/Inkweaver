@@ -199,10 +199,10 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
         private const val OUTER_FEATHER = 5
 
         /** In the order of [nearGroundWeights]: ink, two soft rings that carry the colour outward, whole disc, then steady-state opaque core + feathered rim. */
-        fun prepareMeshes(land: Land = Land.FLAT): List<PreparedMeshData> {
+        fun prepareMeshes(land: Land = Land.FLAT, light: FloatArray = Painter.LIGHT): List<PreparedMeshData> {
             val r = GroundPainting.WIDTH / 2
             fun ring(from: Float, to: Float, featherIn: Float, featherOut: Float, wobble: Float) =
-                WorldSkyGround.buildSoftGroundRing(from, to, featherIn, featherOut, wobble, segU = 96, segR = 6, y = HEIGHT, uvRadius = r, land = land)
+                WorldSkyGround.buildSoftGroundRing(from, to, featherIn, featherOut, wobble, segU = 96, segR = 6, y = HEIGHT, uvRadius = r, land = land, light = light)
             // Inside 10.8 m the near-ground bitmap has alpha 1.0 everywhere, so drawing it opaque lets transparent shadows land on top (IW-64).
             return listOf(
                 ring(0f, r, 0f, 0f, 0f),

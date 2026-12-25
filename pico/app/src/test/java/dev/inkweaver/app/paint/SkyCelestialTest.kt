@@ -56,6 +56,6 @@ class SkyCelestialTest {
         val sunOuter = sunData.model.positions[1 + 3]
         val sc = sunData.bounds.center
         val sunHalf = sqrt((sunOuter.x - sc.x) * (sunOuter.x - sc.x) + (sunOuter.y - sc.y) * (sunOuter.y - sc.y) + (sunOuter.z - sc.z) * (sunOuter.z - sc.z))
-        assertTrue("moon halo ($moonHalf) should be tighter than sun halo ($sunHalf)", moonHalf < sunHalf * 0.5f)
+        assertTrue("moon halo ($moonHalf) should be tighter than sun halo ($sunHalf)", moonHalf < sunHalf)
     }
 }

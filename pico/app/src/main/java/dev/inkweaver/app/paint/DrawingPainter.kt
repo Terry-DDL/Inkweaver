@@ -109,6 +109,7 @@ internal object DrawingPainter {
         palette: MoodPalette,
         seed: Long,
         cancel: CancelCheck = CancelCheck.NEVER,
+        light: FloatArray = Painter.LIGHT,
     ): SkinPicture {
         val pos = body.positions
         val norm = body.normals
@@ -136,7 +137,7 @@ internal object DrawingPainter {
         val ink = FloatArray(vc * 4)
         val uvOut = FloatArray(vc * 2)
         val q = FloatArray(5)
-        val aim = Painter.LIGHT
+        val aim = light
 
         for (v in 0 until vc) {
             val o = v * 3
@@ -268,7 +269,7 @@ internal object DrawingPainter {
     }
 
     /** Paints the raised calligraphic ink marks with wet edges, dry-brush breaks, and subtle mineral tint in colour. */
-    fun paintMarks(marks: FormMesh, palette: MoodPalette, seed: Long): Paint {
+    fun paintMarks(marks: FormMesh, palette: MoodPalette, seed: Long, light: FloatArray = Painter.LIGHT): Paint {
         val pos = marks.positions
         val norm = marks.normals
         val vc = pos.size / 3
@@ -276,7 +277,7 @@ internal object DrawingPainter {
         val ink = FloatArray(vc * 4)
         val paperRgb = Painter.rgb(palette.inkPaper)
         val accent = choosePigments(seed)[0]
-        val aim = Painter.LIGHT
+        val aim = light
         for (v in 0 until vc) {
             val o = v * 3
             val x = pos[o]; val y = pos[o + 1]; val z = pos[o + 2]

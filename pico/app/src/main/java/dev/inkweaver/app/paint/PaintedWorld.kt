@@ -93,6 +93,9 @@ class PaintedWorld private constructor(
      */
     fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel).paint()
 
+    /** Toward the sun or moon of this world. Everything that is lit takes it from here. */
+    internal val sunDir: FloatArray get() = layout.plan.lightDir
+
     /** How the ground of this world rises and falls (IW-53). */
     internal val land get() = layout.land
 
@@ -259,7 +262,8 @@ class PaintedWorld private constructor(
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
-            val painter = Painter(palette, deep = world.composition != null, ground = world.ground)
+            val sun = world.plan.lightDir
+            val painter = Painter(palette, deep = world.composition != null, ground = world.ground, light = sun)
             val primaryFace = skinDesign?.let { subjectFaceOf(it) }
             val sea = world.setting == Setting.UNDERWATER
             val dry = !sea && world.ground in DRY
@@ -273,6 +277,7 @@ class PaintedWorld private constructor(
                 still = if (standing.isEmpty()) null else Footprint(standing),
                 land = world.land,
                 meshes = solids.map { it.mesh },
+                light = sun,
             ) else ContactShadows.Result(null, null)
             val shadows = shadowResult.items
             val subjectShadow = shadowResult.subject
@@ -288,7 +293,7 @@ class PaintedWorld private constructor(
                 }
                 // Only one that travels needs a shadow of its own; the others' lie with the items' shadows.
                 val shadow = if (dry && travels(subject.design)) {
-                    ContactShadows.of(Footprint(own.map { it.mesh }), emptyList(), world.ground, palette, splitSubject = true).subject
+                    ContactShadows.of(Footprint(own.map { it.mesh }), emptyList(), world.ground, palette, splitSubject = true, light = sun).subject
                 } else null
                 val circle = subject.circle()
                 Triple(PaintedSubject(subject.design, circle[0], circle[1], circle[2]), out.build().map { it.ownedBy(n + 1) }, shadow?.ownedBy(n + 1))
@@ -308,6 +313,7 @@ class PaintedWorld private constructor(
                     refDistance = subjectMetrics?.refDistance,
                     worldScale = subjectMetrics?.worldScale ?: 1f,
                     trueSize = subjectMetrics?.trueSize ?: 0f,
+                    light = sun,
                 ) else null
             }
             val contourCounts = IntArray(solids.size) { i -> (solidContours[i]?.indices?.size ?: 0) / 3 }
@@ -329,9 +335,9 @@ class PaintedWorld private constructor(
                 val isClearSkin = translucentSubject && s.texture == PaintTexture.SKIN
                 val target = out.of(s.texture, PaintLayer.SCULPTURE, clear = isClearSkin)
                 if (rawDrawing != null && m === rawDrawing.body && s.texture == PaintTexture.SKIN) {
-                    drawingPicture = DrawingPainter.paintBody(target, rawDrawing, m, palette, seed, cancel)
+                    drawingPicture = DrawingPainter.paintBody(target, rawDrawing, m, palette, seed, cancel, sun)
                 } else if (rawDrawing != null && m === rawDrawing.marks) {
-                    target.addMetric(m.positions, m.normals, m.indices, DrawingPainter.paintMarks(m, palette, seed))
+                    target.addMetric(m.positions, m.normals, m.indices, DrawingPainter.paintMarks(m, palette, seed, sun))
                 } else {
                     val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = primaryFace)
                     if (isClearSkin) applyTranslucentBody(m.positions, m.normals, paint, HOME, s.detail)
@@ -370,7 +376,7 @@ class PaintedWorld private constructor(
             }
             val desert = dry && world.ground == Ground.SAND
             // A desert ends in dunes, whatever hills the design names.
-            val ridges = if (desert) FarDunes.build(palette, seed, cancel) else Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel)
+            val ridges = if (desert) FarDunes.build(palette, world.plan, seed, cancel) else Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
             val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val pieces = plan.mesh(group.first()).pieces

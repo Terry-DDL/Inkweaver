@@ -24,18 +24,19 @@ import org.junit.Test
 class UnchangedMeadowsTest {
     // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Updated for IW-81 (declaration-order cuts, resting expressive eyelids & gaze, directional surface coats).
+    // Updated for IW-87 (seed-driven composition, sunlit ridges, round lotus pads, feathered flower drifts, curved sand ripples, ground-tinted shadow).
+    // IW-88: one plan and one light for each world, so ridges, dunes, sky, shadows and composition changed.
     private val before = mapOf(
-        "beast grass" to "91cb7cdb", "beast snow" to "bb5adf07", "beast water" to "985581d5", "beast air" to "2a2f3b6c",
-        "land grass" to "570a4b79", "land snow" to "01ed6f50", "land water" to "3f15bf6c", "land air" to "d276e772",
-        "drawing LAND" to "e255cccd", "drawing WATER" to "55bc2199", "drawing AIR" to "47e492e1",
+        "beast grass" to "d487150f", "beast snow" to "46240d2d", "beast water" to "fc1a802e", "beast air" to "cb328d00",
+        "land grass" to "aa9067cb", "land snow" to "a25fe190", "land water" to "9de981ed", "land air" to "070e08d4",
+        "drawing LAND" to "e81bc17d", "drawing WATER" to "58f32891", "drawing AIR" to "96b1b908",
     )
 
-    /** Updated for IW-81 (declaration-order cuts, resting expressive eyelids & gaze, directional surface coats). */
+    /** Updated for IW-87 and IW-88. */
     private val besideTheDesert = mapOf(
-        "carp" to "f534ab0c", "carp near" to "adfd695d", "grass dunes" to "1ffa40c0", "grass dunes near" to "14675f37",
-        "snow dunes" to "6773370f", "snow dunes near" to "d2536ac9", "water dunes" to "c0c8f0d8", "water dunes near" to "487f4571",
-        "whale" to "3a00da98", "wreck" to "f100701c",
+        "carp" to "eca0e727", "carp near" to "4d7da426", "grass dunes" to "c4bb2a0b", "grass dunes near" to "cd3f0cb3",
+        "snow dunes" to "5176cfbd", "snow dunes near" to "51248d55", "water dunes" to "18c5fbb9", "water dunes near" to "487f4571",
+        "whale" to "5e4a65c1", "wreck" to "d18fe052",
     )
 
     @Test

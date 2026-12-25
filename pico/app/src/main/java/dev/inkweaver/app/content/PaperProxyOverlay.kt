@@ -292,7 +292,7 @@ internal class PaperProxyOverlay {
                 drawCircle(
                     color = argb(spec.sunColor, if (spec.light == dev.inkweaver.app.form.SkyLight.MOON) 0.78f else 0.62f),
                     radius = r,
-                    center = androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.27f),
+                    center = androidx.compose.ui.geometry.Offset(w * spec.sunAcross, h * 0.27f),
                 )
             }
             translate(left = bounds.left * sx, top = bounds.top * sy) {

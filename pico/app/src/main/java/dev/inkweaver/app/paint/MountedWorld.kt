@@ -48,6 +48,7 @@ internal class MountedWorld(
         ground = prepared.ground,
         light = prepared.light,
         skin = prepared.design?.skin,
+        toward = prepared.sunDir,
     )
 
     /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */
@@ -93,7 +94,7 @@ internal class MountedWorld(
     private var lastRunGustSec = -1f
     private var lastWaveGustBloom = -1f
     private val mistBatches = ArrayList<Pair<Int, MountedBatch>>()
-    private data class FieldMeta(val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean)
+    private data class FieldMeta(val meanX: Float, val meanZ: Float, val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean)
     private val fieldMetas = HashMap<MountedInstancedBatch, FieldMeta>()
     private var heartGlowEnt: Entity? = null
     private var heartGlowMat: UnlitMaterial? = null
@@ -272,9 +273,11 @@ internal class MountedWorld(
         }
         mounts += PaintLayer.SCULPTURE to nearGround
         for ((idx, fld) in prepared.fields.withIndex()) {
+            val meanX = if (fld.poses.isEmpty()) 0f else fld.poses.sumOf { it.x.toDouble() }.toFloat() / fld.poses.size
+            val meanZ = if (fld.poses.isEmpty()) 0f else fld.poses.sumOf { it.z.toDouble() }.toFloat() / fld.poses.size
             val meanR = if (fld.poses.isEmpty()) 6f else fld.poses.sumOf { kotlin.math.hypot(it.x.toDouble(), it.z.toDouble()) }.toFloat() / fld.poses.size
             val seedFrac = (((idx * 37 + fld.name.hashCode()) and 0x7FFFFFFF) % 100) / 100f
-            val meta = FieldMeta(meanR, seedFrac, Metamorphosis.isFlowerField(fld.name))
+            val meta = FieldMeta(meanX, meanZ, meanR, seedFrac, Metamorphosis.isFlowerField(fld.name))
             mounts += fld.layer to {
                 MeadowMount.enqueueField(queue, group, drawOrderGroup, fld, "fld_$idx", parentOf(fld.layer), texture, sampler) { mounted ->
                     fieldMetas[mounted] = meta
@@ -799,6 +802,16 @@ internal class MountedWorld(
             for ((layer, c) in currents) {
                 val layerScale = if (layer == PaintLayer.NEAR) 1f else 0.65f
                 c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm, gustShare = gust * layerScale)
+            }
+            // Local grass bend sampled per field position so the viewer sees exactly where the being runs/calls (IW-87).
+            if (!makingActive && standing) {
+                for ((b, meta) in fieldMetas) {
+                    val localGust = airField.sampleAt(meta.meanX, meta.meanZ)
+                    val sway = if (kotlin.math.abs(localGust) > 0.004f) Vector3(localGust * 0.20f, 0f, 0f) else Vector3.ZERO
+                    val crouch = if (kotlin.math.abs(localGust) > 0.004f) Vector3(1f, (1f - kotlin.math.abs(localGust) * 0.55f).coerceIn(0.84f, 1f), 1f) else Vector3.ONE
+                    PaintedBatchRenderer.setTransform(b.colorEntity, pos = sway, scale = crouch)
+                    b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, pos = sway, scale = crouch) }
+                }
             }
         }
         if (!makingActive && mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
