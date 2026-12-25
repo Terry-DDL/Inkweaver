@@ -121,9 +121,10 @@ internal class OrganicLimb(
         maxR = hiR
         val horizSpan = sqrt((maxX - minX) * (maxX - minX) + (maxZ - minZ) * (maxZ - minZ))
         val vertSpan = maxY - minY
-        isTrunk = rawCount >= 2 && maxR >= 0.28f && !p.mirror && horizSpan > vertSpan * 0.75f
+        val hasStandingLegs = ctx.standingLegs.isNotEmpty()
+        isTrunk = (rawCount >= 3 || (rawCount == 2 && hasStandingLegs)) && maxR >= 0.28f && !p.mirror && horizSpan > vertSpan * 0.75f
         trunkProfile = if (isTrunk) ctx.trunkProfile else null
-        trunkLegged = isTrunk && ctx.standingLegs.isNotEmpty()
+        trunkLegged = isTrunk && hasStandingLegs
         trunkHasHindRow = isTrunk && ctx.hasFrontAndHindRows
 
         val rawLastIdx = (rawCount - 1) * 4
@@ -415,8 +416,8 @@ internal class OrganicLimb(
 
             // Build mirror-symmetric local cross-section basis (u = dorsal/flexion, v = lateral).
             var iux: Float; var iuy: Float; var iuz: Float
-            if (isTrunk) {
-                // On horizontal trunks, project world +Y perpendicular to tangent so dorsal/ventral works at ANY yaw!
+            if (trunkLegged) {
+                // On horizontal legged trunks, project world +Y perpendicular to tangent so dorsal/ventral works at ANY yaw.
                 iux = -ity * itx; iuy = 1f - ity * ity; iuz = -ity * itz
                 val ul0 = sqrt(iux * iux + iuy * iuy + iuz * iuz)
                 if (ul0 > 1e-4f) {
@@ -460,7 +461,7 @@ internal class OrganicLimb(
                 else -> min(p.blend * 0.22f, minSegR * 0.26f).coerceAtLeast(0.012f)
             }
 
-            val padR = max(ar[s], br[s]) * (if (isTrunk) 1.32f else 1.20f)
+            val padR = max(ar[s], br[s]) * (if (trunkLegged) 1.32f else 1.20f)
             loX = min(loX, min(n[ia], n[ib]) - padR); hiX = max(hiX, max(n[ia], n[ib]) + padR)
             loY = min(loY, min(n[ia + 1], n[ib + 1]) - padR); hiY = max(hiY, max(n[ia + 1], n[ib + 1]) + padR)
             loZ = min(loZ, min(n[ia + 2], n[ib + 2]) - padR); hiZ = max(hiZ, max(n[ia + 2], n[ib + 2]) + padR)
@@ -591,9 +592,9 @@ internal class OrganicLimb(
             val scaleU: Float
             val scaleV: Float
             if (isTrunk) {
+                val sRaw = (cumLen[s] + h * segLen[s]) / totalLen
+                val sHead = if (headAtStart) sRaw else (1f - sRaw)
                 if (trunkLegged) {
-                    val sRaw = (cumLen[s] + h * segLen[s]) / totalLen
-                    val sHead = if (headAtStart) sRaw else (1f - sRaw)
                     val prof = trunkProfile
                     val ventral = prof?.ventralFactor(sHead) ?: defaultVentralFactor(sHead, trunkHasHindRow)
                     val wave = prof?.dorsalWave(sHead) ?: defaultDorsalWave(sHead, trunkHasHindRow)
@@ -602,8 +603,11 @@ internal class OrganicLimb(
                     scaleU = if (qu < 0f) ventral else (1f + wave)
                     scaleV = lat * spineTrim
                 } else {
-                    scaleU = 1f
-                    scaleV = 0.94f
+                    val waist = smoothBump(sHead, 0.38f, 0.62f, 0.86f)
+                    val rib = smoothBump(sHead, 0.06f, 0.26f, 0.50f)
+                    val spineTrim = if (qu > r * 0.22f) 0.93f else 1f
+                    scaleU = if (qu < 0f) (1f - 0.14f * waist + 0.04f * rib) else (1f + 0.03f * rib)
+                    scaleV = (0.91f - 0.10f * waist + 0.02f * rib) * spineTrim
                 }
             } else {
                 val l = segLen[s]
