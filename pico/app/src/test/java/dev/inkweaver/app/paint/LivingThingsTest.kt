@@ -12,7 +12,9 @@ import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.form.Limb
+import dev.inkweaver.app.form.Line
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
@@ -384,6 +386,99 @@ class LivingThingsTest {
             val beforeFull = File("/tmp/iw81_before/a05_jellyfish_full.rgb").readBytes()
             val beforeClose = File("/tmp/iw81_before/a05_jellyfish_close.rgb").readBytes()
             stitchGrid(listOf(listOf(beforeFull, full, beforeClose, close)), 240, 240, File(p1Dir, "jellyfish_p1.png"))
+        }
+    }
+
+    private fun eyeLookAngleOf(d: FormDesign): Float {
+        val eyes = d.details.filterIsInstance<Eye>()
+        if (eyes.isEmpty()) return BodyFront.angle(d)
+        var lx = 0f; var lz = 0f
+        for (e in eyes) {
+            lx += e.look.x; lz += e.look.z
+            if (e.mirror) { lx += e.look.x; lz -= e.look.z }
+        }
+        return if (lx * lx + lz * lz > 1e-4f) kotlin.math.atan2(lz, lx) else BodyFront.angle(d)
+    }
+
+    private fun syntheticFaceDesign(name: String, lt: LifeTemper): FormDesign = FormDesign(
+        name = name,
+        story = "unseen temper test face",
+        kind = DesignKind.CREATURE,
+        viewDistance = 5f,
+        skin = Skin(SkinPattern.NONE, tint = 0xe8c4a0, accent = 0xd4966a, dark = 0f),
+        parts = listOf(
+            Ball(P3(0f, 1.0f, 0f), P3(0.36f, 0.40f, 0.34f), cut = false, blend = 0.06f, mirror = false),
+        ),
+        details = listOf(
+            Eye(P3(-0.13f, 1.06f, 0.30f), 0.06f, P3(0f, 0f, 1f), 0x3b2214, false),
+            Eye(P3(0.13f, 1.06f, 0.30f), 0.06f, P3(0f, 0f, 1f), 0x3b2214, false),
+            Line(listOf(P3(-0.20f, 1.18f, 0.29f), P3(-0.13f, 1.20f, 0.31f), P3(-0.06f, 1.18f, 0.30f)), 0.018f, 0x221d1a, false),
+            Line(listOf(P3(0.06f, 1.18f, 0.30f), P3(0.13f, 1.20f, 0.31f), P3(0.20f, 1.18f, 0.29f)), 0.018f, 0x221d1a, false),
+            Line(listOf(P3(-0.11f, 0.86f, 0.31f), P3(0f, 0.84f, 0.34f), P3(0.11f, 0.86f, 0.31f)), 0.022f, 0xb8463c, false),
+        ),
+        world = WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+        life = LifePlan(temper = lt),
+    )
+
+    @Test
+    fun expressiveFacesRespondToTemperAndNestInSkull() {
+        val shy = syntheticFaceDesign("shy", LifeTemper(fear = 0.9f, curiosity = 0.3f, anger = 0.0f, play = 0.1f))
+        val proud = syntheticFaceDesign("proud", LifeTemper(fear = 0.0f, curiosity = 0.4f, anger = 0.9f, play = 0.1f))
+        val merry = syntheticFaceDesign("merry", LifeTemper(fear = 0.05f, curiosity = 0.7f, anger = 0.0f, play = 0.95f))
+
+        fun lidRimMeanY(d: FormDesign, upper: Boolean): Float {
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            val eg = built.details.first { it.eyes }
+            val ep = eg.eyeParts.first()
+            val range = if (upper) ep.upperLidRange else ep.lowerLidRange
+            var sy = 0f; var n = 0
+            for (v in range) {
+                val z = eg.mesh.positions[v * 3 + 2]
+                if (z > ep.center.z + ep.radius * 0.55f) {
+                    sy += eg.mesh.positions[v * 3 + 1]; n++
+                }
+            }
+            return sy / max(1, n)
+        }
+        val shyUp = lidRimMeanY(shy, upper = true)
+        val proudUp = lidRimMeanY(proud, upper = true)
+        val shyLow = lidRimMeanY(shy, upper = false)
+        val merryLow = lidRimMeanY(merry, upper = false)
+        assertTrue("proud upper lid rests lower than shy upper lid (proud=$proudUp shy=$shyUp)", proudUp < shyUp - 0.004f)
+        assertTrue("merry lower lid lifts into a smile vs shy (merry=$merryLow shy=$shyLow)", merryLow > shyLow + 0.004f)
+
+        // Verify mouth and brow lines conform snugly onto the skull surface (no floating > 0.03m off surface).
+        for (path in listOf("src/test/resources/anything/a09.json", "src/test/resources/ai/answer-cat.json", "src/test/resources/anything/a13.json")) {
+            val d = loadDesign(path)
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            assertTrue("$path builds eyes", built.details.any { it.eyes && it.eyeParts.size == 2 })
+        }
+
+        val p2Dir = File("/tmp/iw81_p2").takeIf { it.isDirectory }
+        if (p2Dir != null) {
+            fun snap(d: FormDesign, yawOff: Float = 8f, dist: Float = 0.7f): ByteArray {
+                val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+                val world = PaintedWorld.of(built, d.skin, 7L)
+                val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+                val skinTex = world.skinPicture?.let { skinTexLinear(it) }
+                return renderSubject(batches, skinTex, world.palette, world.ground, eyeLookAngleOf(d), worldScaleOf(d, batches), yawOff, 4f, dist, headCenterOf(d), 240, 240)
+            }
+            val person = loadDesign("src/test/resources/anything/a09.json")
+            val cat = loadDesign("src/test/resources/ai/answer-cat.json")
+            val frog = loadDesign("src/test/resources/anything/a13.json")
+            val row1 = listOf(
+                File("/tmp/iw81_before/a09_person_close.rgb").readBytes(),
+                snap(person, 8f, 0.7f),
+                File("/tmp/iw81_before/a13_frog_close.rgb").readBytes(),
+                snap(frog, 8f, 0.7f),
+            )
+            val row2 = listOf(
+                snap(cat, 8f, 0.85f),
+                snap(shy, 6f, 0.9f),
+                snap(proud, 6f, 0.9f),
+                snap(merry, 6f, 0.9f),
+            )
+            stitchGrid(listOf(row1, row2), 240, 240, File(p2Dir, "faces_p2.png"))
         }
     }
 

@@ -99,6 +99,9 @@ internal object SkinPainter {
         val noseX: Float, val noseY: Float, val noseZ: Float,
         val noseProj: Float,
         val pawTips: List<FloatArray>,
+        val temperPlay: Float = 0.35f,
+        val temperFear: Float = 0.25f,
+        val temperAnger: Float = 0.15f,
     ) {
         val height: Float = (maxY - minY).coerceAtLeast(0.1f)
         val diag: Float = sqrt(
@@ -452,11 +455,13 @@ internal object SkinPainter {
                 if (found) pawTips += floatArrayOf(bx, by, bz, s.partRadius.coerceIn(0.05f, 0.28f))
             }
         }
+        val lt = design.effectiveLife().effectiveTemper()
         return BodyMetrics(
             minX, maxX, minY, maxY, minZ, maxZ, cx, cy, cz, maxR, fx, fz, eyes, maxEyeR,
             faceX, faceY, faceZ, faceR, arch, isCreature, faceColorHex,
             eyeMidX, eyeMidY, eyeMidZ, eyeRightX, eyeRightZ, eyeSpread,
             hasNose, noseX, noseY, noseZ, noseProj, pawTips,
+            temperPlay = lt.play, temperFear = lt.fear, temperAnger = lt.anger,
         )
     }
 
@@ -1153,7 +1158,8 @@ internal object SkinPainter {
             val mDz = z - (metrics.faceZ + metrics.frontZ * metrics.faceR * 0.20f)
             val mDist = sqrt(mDx * mDx + mDy * mDy + mDz * mDz) / metrics.faceR.coerceAtLeast(0.15f)
             val mouthBlush = (1f - smoothstep(0.12f, 0.66f, mDist)) * smoothstep(-0.10f, 0.35f, frontDot) * 0.75f
-            val blushAmt = (max(eyeBlush, mouthBlush) * faceMask * (0.78f + 0.28f * washMid) * 0.22f).coerceIn(0f, 0.24f)
+            val blushGain = (0.18f + 0.10f * metrics.temperPlay + 0.08f * metrics.temperFear - 0.10f * metrics.temperAnger).coerceIn(0.08f, 0.28f)
+            val blushAmt = (max(eyeBlush, mouthBlush) * faceMask * (0.78f + 0.28f * washMid) * blushGain).coerceIn(0f, 0.26f)
             if (blushAmt > 0.002f) {
                 val br = mix(cleanFace[0], 0.96f, 0.72f)
                 val bg = mix(cleanFace[1], 0.58f, 0.72f)
@@ -1161,6 +1167,18 @@ internal object SkinPainter {
                 r = mix(r, br, blushAmt)
                 g = mix(g, bg, blushAmt)
                 b = mix(b, bb, blushAmt)
+            }
+            // Subtle under-brow socket depth, firmer for proud/stern tempers so brows cast living expression.
+            var browShade = 0f
+            for (e in metrics.eyes) {
+                val dx = x - e[0]; val dy = (y - e[1]) / eyeR; val dz = z - e[2]
+                val lat = abs(dx * metrics.eyeRightX + dz * metrics.eyeRightZ) / eyeR
+                val band = smoothstep(0.55f, 1.05f, dy) * (1f - smoothstep(1.30f, 1.95f, dy)) * (1f - smoothstep(0.95f, 1.75f, lat))
+                if (band > browShade) browShade = band
+            }
+            if (browShade > 0.01f) {
+                val depth = (browShade * (0.10f + 0.14f * metrics.temperAnger) * faceMask).coerceIn(0f, 0.22f)
+                r = mix(r, foldInk[0], depth); g = mix(g, foldInk[1], depth); b = mix(b, foldInk[2], depth)
             }
         }
 

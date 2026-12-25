@@ -59,6 +59,8 @@ object Sculptor {
         frontX: Float = -1f,
         frontZ: Float = 0f,
         eyes: List<Eye> = emptyList(),
+        lifeTemper: LifeTemper? = null,
+        details: List<Detail> = emptyList(),
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
@@ -67,7 +69,7 @@ object Sculptor {
             !organic && parts.any { it is Box } -> closeSmallGaps(parts, 0.08f)
             else -> parts
         }
-        val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ, eyes) else null
+        val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ, eyes, lifeTemper, details) else null
         var step = startStep(joined, limits, ctx)
 
         // A small grid predicts the step that meets the triangle budget, so the full grid is rarely redone.
@@ -177,7 +179,7 @@ object Sculptor {
 
     // --- primitives ---
 
-    /** Purely geometric facial relief parameters for a forward-facing cranial ball (IW-72). */
+    /** Purely geometric facial relief parameters for a forward-facing cranial ball (IW-72 / IW-81). */
     private class FaceRelief(
         val e1x: Float, val e1y: Float, val e1z: Float,
         val e2x: Float, val e2y: Float, val e2z: Float,
@@ -186,6 +188,10 @@ object Sculptor {
         val rx: Float, val ry: Float, val rz: Float,
         val ux: Float, val uy: Float, val uz: Float,
         val eyeSpread: Float,
+        val browTilt: Float = 0f,     // >0 proud/stern inner drop, <0 shy inner lift
+        val cheekLift: Float = 0f,    // >0 merry cheek fullness
+        val mouthPts: List<P3> = emptyList(),
+        val mouthR: Float = 0f,
     )
 
     /** Purely geometric body-wide context derived from part coordinates (no species logic). */
@@ -198,6 +204,7 @@ object Sculptor {
         val parts: List<Part>,
         val faceTarget: Ball?,
         val faceRelief: FaceRelief?,
+        val mouthCurveCut: Pair<Ball, Line>? = null,
     ) {
         private val sideX: Float = -frontZ
         private val sideZ: Float = frontX
@@ -283,7 +290,14 @@ object Sculptor {
         }
 
         companion object {
-            fun of(parts: List<Part>, frontX: Float, frontZ: Float, eyes: List<Eye>): OrganicContext {
+            fun of(
+                parts: List<Part>,
+                frontX: Float,
+                frontZ: Float,
+                eyes: List<Eye>,
+                lifeTemper: LifeTemper? = null,
+                details: List<Detail> = emptyList(),
+            ): OrganicContext {
                 // Determine the body's main forward axis (weighted highest/frontmost mass vs overall centroid)
                 // so mirrored limbs always orient paws along the body's forward travel direction cleanly.
                 var cx = 0f; var cy = 0f; var cz = 0f; var wSum = 0f
@@ -404,17 +418,63 @@ object Sculptor {
                                     var uy = rz * fwx - rx * fwz
                                     var uz = rx * fwy - ry * fwx
                                     if (uy < 0f) { ux = -ux; uy = -uy; uz = -uz }
+                                    val tAng = lifeTemper?.anger ?: 0.2f
+                                    val tFear = lifeTemper?.fear ?: 0.3f
+                                    val tPlay = lifeTemper?.play ?: 0.3f
+                                    val browTilt = (tAng - tFear * 0.85f).coerceIn(-0.8f, 0.9f)
+                                    val cheekLift = (tPlay - tAng * 0.5f).coerceIn(0f, 1f)
+                                    // Detect an explicit facial mouth line on this cranial ball so the skull forms a gentle lip/crease around it.
+                                    val mouthLine = details.filterIsInstance<Line>().firstOrNull { ln ->
+                                        if (ln.mirror || ln.points.size !in 2..7) return@firstOrNull false
+                                        val pFirst = ln.points.first(); val pLast = ln.points.last()
+                                        val isClosed = sqrt((pFirst.x - pLast.x) * (pFirst.x - pLast.x) + (pFirst.y - pLast.y) * (pFirst.y - pLast.y) + (pFirst.z - pLast.z) * (pFirst.z - pLast.z)) < 0.04f
+                                        if (isClosed) return@firstOrNull false
+                                        val mid = ln.points[ln.points.size / 2]
+                                        val dy = mid.y - emy
+                                        val lat = abs((mid.x - emx) * rx + (mid.y - emy) * ry + (mid.z - emz) * rz)
+                                        val distH = sqrt((mid.x - bestBall.center.x) * (mid.x - bestBall.center.x) + (mid.y - bestBall.center.y) * (mid.y - bestBall.center.y) + (mid.z - bestBall.center.z) * (mid.z - bestBall.center.z))
+                                        dy < -eyeR * 0.6f && dy > -maxR * 1.4f && lat < spread * 0.45f && distH < maxR * 1.65f
+                                    }
                                     faceTarget = bestBall
                                     faceRelief = FaceRelief(
                                         e1[0], e1[1], e1[2], e2[0], e2[1], e2[2], eyeR,
                                         fwx, fwy, fwz, rx, ry, rz, ux, uy, uz, spread,
+                                        browTilt = browTilt, cheekLift = cheekLift,
+                                        mouthPts = mouthLine?.points.orEmpty(),
+                                        mouthR = mouthLine?.radius ?: 0f,
                                     )
                                 }
                             }
                         }
                     }
                 }
-                return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, minY, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief)
+                // Detect when a straight mouth `cut` sits directly beside an explicit curved facial mouth `Line`
+                // (e.g. a wide smiling creature) so the skull furrow follows the mouth curve cleanly without a double mouth (IW-81).
+                var mouthCurveCut: Pair<Ball, Line>? = null
+                if (flatEyes.size >= 2) {
+                    val emx = flatEyes.map { it[0] }.average().toFloat()
+                    val emy = flatEyes.map { it[1] }.average().toFloat()
+                    val emz = flatEyes.map { it[2] }.average().toFloat()
+                    val mouthLines = details.filterIsInstance<Line>().filter { ln ->
+                        !ln.mirror && ln.points.size in 3..7 && (ln.tag == "mouth" || run {
+                            val mid = ln.points[ln.points.size / 2]
+                            val dy = mid.y - emy
+                            dy < -0.10f && dy > -1.2f && sqrt((mid.x - emx) * (mid.x - emx) + (mid.z - emz) * (mid.z - emz)) < 1.0f
+                        })
+                    }
+                    for (p in parts) {
+                        if (p !is Ball || !p.cut || p.mirror) continue
+                        val flatMouthCut = p.radii.y < max(p.radii.x, p.radii.z) * 0.35f && p.center.y < emy
+                        if (!flatMouthCut) continue
+                        val match = mouthLines.firstOrNull { ln ->
+                            val mid = ln.points[ln.points.size / 2]
+                            val dx = mid.x - p.center.x; val dy = mid.y - p.center.y; val dz = mid.z - p.center.z
+                            sqrt(dx * dx + dy * dy + dz * dz) < max(p.radii.x, p.radii.z) * 0.95f
+                        }
+                        if (match != null) { mouthCurveCut = p to match; break }
+                    }
+                }
+                return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, minY, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut)
             }
         }
     }
@@ -887,56 +947,77 @@ object Sculptor {
             val f = face
             if (f != null) {
                 val er = f.eyeR
-                // 1. Subtle eye-socket recesses behind each eye so eyes sit snugly under the brow.
+                // 1. Subtle eye-socket recesses behind each eye so eyes sit snugly under the brow (smoothly blended so contours never speck).
                 for (side in 0..1) {
                     val ex = if (side == 0) f.e1x else f.e2x
                     val ey = if (side == 0) f.e1y else f.e2y
                     val ez = if (side == 0) f.e1z else f.e2z
-                    val sx = x - (ex - f.fx * er * 0.15f)
-                    val sy = y - (ey - f.fy * er * 0.15f)
-                    val sz = z - (ez - f.fz * er * 0.15f)
-                    val sockD = sqrt(sx * sx + sy * sy + sz * sz) - er * 0.95f
-                    d = smoothMax(d, -sockD, er * 0.35f)
+                    val sx = x - (ex - f.fx * er * 0.20f)
+                    val sy = y - (ey - f.fy * er * 0.20f)
+                    val sz = z - (ez - f.fz * er * 0.20f)
+                    val sockD = sqrt(sx * sx + sy * sy + sz * sz) - er * 0.82f
+                    d = smoothMax(d, -sockD, er * 0.55f)
                 }
-                // 2. Arched brow ridges just above each eye.
-                val browR = er * 0.34f
+                // 2. Arched brow ridges just above each eye, subtly tilted by temper (proud inner drop vs shy inner lift).
+                val browR = er * 0.30f
+                val innerLift = -f.browTilt * er * 0.16f
+                val outerLift = f.browTilt * er * 0.10f
                 for (side in 0..1) {
                     val ex = if (side == 0) f.e1x else f.e2x
                     val ey = if (side == 0) f.e1y else f.e2y
                     val ez = if (side == 0) f.e1z else f.e2z
                     val sgn = if (side == 0) -1f else 1f
-                    val ax = ex - f.rx * sgn * er * 0.85f + f.ux * er * 1.18f + f.fx * er * 0.08f
-                    val ay = ey - f.ry * sgn * er * 0.85f + f.uy * er * 1.18f + f.fy * er * 0.08f
-                    val az = ez - f.rz * sgn * er * 0.85f + f.uz * er * 1.18f + f.fz * er * 0.08f
-                    val bx = ex + f.rx * sgn * er * 1.05f + f.ux * er * 1.08f - f.fx * er * 0.05f
-                    val by = ey + f.ry * sgn * er * 1.05f + f.uy * er * 1.08f - f.fy * er * 0.05f
-                    val bz = ez + f.rz * sgn * er * 1.05f + f.uz * er * 1.08f - f.fz * er * 0.05f
+                    val ax = ex - f.rx * sgn * er * 0.85f + f.ux * (er * 1.15f + innerLift) + f.fx * er * 0.06f
+                    val ay = ey - f.ry * sgn * er * 0.85f + f.uy * (er * 1.15f + innerLift) + f.fy * er * 0.06f
+                    val az = ez - f.rz * sgn * er * 0.85f + f.uz * (er * 1.15f + innerLift) + f.fz * er * 0.06f
+                    val bx = ex + f.rx * sgn * er * 1.05f + f.ux * (er * 1.06f + outerLift) - f.fx * er * 0.04f
+                    val by = ey + f.ry * sgn * er * 1.05f + f.uy * (er * 1.06f + outerLift) - f.fy * er * 0.04f
+                    val bz = ez + f.rz * sgn * er * 1.05f + f.uz * (er * 1.06f + outerLift) - f.fz * er * 0.04f
                     val bd = capsule(x, y, z, ax, ay, az, bx, by, bz, browR, browR * 0.85f)
-                    d = smoothMin(d, bd, er * 0.34f)
+                    d = smoothMin(d, bd, er * 0.42f)
                 }
-                // 3. Soft cheekbone fullness below and slightly outer to each eye.
+                // 3. Soft cheekbone fullness below and slightly outer to each eye, lifted gently for merry tempers.
+                val ckR = er * (0.90f + 0.14f * f.cheekLift)
+                val ckUp = -er * (1.14f - 0.18f * f.cheekLift)
                 for (side in 0..1) {
                     val ex = if (side == 0) f.e1x else f.e2x
                     val ey = if (side == 0) f.e1y else f.e2y
                     val ez = if (side == 0) f.e1z else f.e2z
                     val sgn = if (side == 0) -1f else 1f
-                    val chx = x - (ex + f.rx * sgn * er * 0.55f - f.ux * er * 1.15f - f.fx * er * 0.25f)
-                    val chy = y - (ey + f.ry * sgn * er * 0.55f - f.uy * er * 1.15f - f.fy * er * 0.25f)
-                    val chz = z - (ez + f.rz * sgn * er * 0.55f - f.uz * er * 1.15f - f.fz * er * 0.25f)
-                    val cheekD = sqrt(chx * chx + chy * chy + chz * chz) - er * 0.92f
-                    d = smoothMin(d, cheekD, er * 0.48f)
+                    val chx = x - (ex + f.rx * sgn * er * 0.55f + f.ux * ckUp - f.fx * er * 0.22f)
+                    val chy = y - (ey + f.ry * sgn * er * 0.55f + f.uy * ckUp - f.fy * er * 0.22f)
+                    val chz = z - (ez + f.rz * sgn * er * 0.55f + f.uz * ckUp - f.fz * er * 0.22f)
+                    val cheekD = sqrt(chx * chx + chy * chy + chz * chz) - ckR
+                    d = smoothMin(d, cheekD, er * 0.52f)
                 }
                 // 4. Sculpted nose bridge and tip along the midline between and below the eyes.
                 val mx = (f.e1x + f.e2x) * 0.5f; val my = (f.e1y + f.e2y) * 0.5f; val mz = (f.e1z + f.e2z) * 0.5f
-                val nAx = mx + f.ux * er * 0.25f - f.fx * er * 0.15f
-                val nAy = my + f.uy * er * 0.25f - f.fy * er * 0.15f
-                val nAz = mz + f.uz * er * 0.25f - f.fz * er * 0.15f
+                val nAx = mx + f.ux * er * 0.22f - f.fx * er * 0.15f
+                val nAy = my + f.uy * er * 0.22f - f.fy * er * 0.15f
+                val nAz = mz + f.uz * er * 0.22f - f.fz * er * 0.15f
                 val nLen = f.eyeSpread * 0.44f
-                val nBx = mx - f.ux * nLen + f.fx * er * 0.62f
-                val nBy = my - f.uy * nLen + f.fy * er * 0.62f
-                val nBz = mz - f.uz * nLen + f.fz * er * 0.62f
-                val noseD = capsule(x, y, z, nAx, nAy, nAz, nBx, nBy, nBz, er * 0.28f, er * 0.36f)
-                d = smoothMin(d, noseD, er * 0.24f)
+                val nBx = mx - f.ux * nLen + f.fx * er * 0.56f
+                val nBy = my - f.uy * nLen + f.fy * er * 0.56f
+                val nBz = mz - f.uz * nLen + f.fz * er * 0.56f
+                val noseD = capsule(x, y, z, nAx, nAy, nAz, nBx, nBy, nBz, er * 0.26f, er * 0.34f)
+                d = smoothMin(d, noseD, er * 0.28f)
+                // 5. Subtle sculpted lips & soft chin contour so the mouth belongs to the skull without harsh ledges (IW-81).
+                if (f.mouthPts.size >= 2) {
+                    val mFirst = f.mouthPts.first(); val mLast = f.mouthPts.last()
+                    val mMid = f.mouthPts[f.mouthPts.size / 2]
+                    val lipR = max(er * 0.28f, f.mouthR * 0.85f)
+                    val cushion = capsule(
+                        x, y, z,
+                        mFirst.x * 0.65f + mMid.x * 0.35f - f.fx * lipR * 0.75f,
+                        mFirst.y * 0.65f + mMid.y * 0.35f - f.fy * lipR * 0.75f,
+                        mFirst.z * 0.65f + mMid.z * 0.35f - f.fz * lipR * 0.75f,
+                        mLast.x * 0.65f + mMid.x * 0.35f - f.fx * lipR * 0.75f,
+                        mLast.y * 0.65f + mMid.y * 0.35f - f.fy * lipR * 0.75f,
+                        mLast.z * 0.65f + mMid.z * 0.35f - f.fz * lipR * 0.75f,
+                        lipR * 0.72f, lipR * 0.72f,
+                    )
+                    d = smoothMin(d, cushion, er * 0.65f)
+                }
             }
             return d
         }
@@ -1082,8 +1163,25 @@ object Sculptor {
             }
             is Ball ->
                 if (p.cut) {
-                    val sh = Ellipsoid(p.center, p.radii, 0f, 0f, p.mirror)
-                    cuts.add(sh); ordered.add(sh to true)
+                    val mCut = ctx?.mouthCurveCut
+                    if (mCut != null && p === mCut.first) {
+                        // Carve a subtle mouth crease directly along the curved mouth line so there is never a double mouth (IW-81).
+                        val ln = mCut.second
+                        val pts = ln.points
+                        val creaseR = max(p.radii.y * 0.72f, ln.radius * 0.85f)
+                        val nodes = FloatArray(pts.size * 4)
+                        for (i in pts.indices) {
+                            nodes[i * 4] = pts[i].x
+                            nodes[i * 4 + 1] = pts[i].y
+                            nodes[i * 4 + 2] = pts[i].z
+                            nodes[i * 4 + 3] = creaseR
+                        }
+                        val sh = CurvedLimb(nodes, creaseR * 0.7f, 0f, p.mirror)
+                        cuts.add(sh); ordered.add(sh to true)
+                    } else {
+                        val sh = Ellipsoid(p.center, p.radii, 0f, 0f, p.mirror)
+                        cuts.add(sh); ordered.add(sh to true)
+                    }
                 } else if (ctx != null) {
                     val minR = max(min(p.radii.x, min(p.radii.y, p.radii.z)), thin)
                     val capped = min(p.blend, max(minR * 0.46f, 0.03f))
