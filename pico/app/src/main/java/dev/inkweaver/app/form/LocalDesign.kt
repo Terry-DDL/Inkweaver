@@ -7,7 +7,6 @@ import kotlin.math.acos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sign
 import kotlin.math.sqrt
 
 /**
@@ -104,18 +103,18 @@ object LocalDesign {
         /** The solid parts as balls x, y, z, radius, to find what hangs in the air. */
         val solids = discs.mapTo(ArrayList()) { listOf(floatArrayOf(it.x, it.y, 0f, it.r)) }
         var limbs = 0
-        /** The person's own line, drawn on the skin on both sides. [under] is how far the body under it reaches without a disc. */
-        fun ink(points: FloatArray, under: Float, only: Float? = null) {
+        /** The person's own line, drawn on the skin on both sides. Legs move, so theirs is only their ink edge.
+         * [under] is how far the body under it reaches without a disc. */
+        fun ink(points: FloatArray, under: Float) {
             val p = resample(simplify(points), 0.1f)
             val count = p.size / 2
-            fun z(x: Float, y: Float) = n(only ?: (max(depth(x, y), under) + 0.025f))
-            val both = if (only == null) "\"m\":1," else ""
+            fun z(x: Float, y: Float) = n(max(depth(x, y), under) + 0.025f)
             var start = 0
             while (details.size < MAX_INK) {
                 val end = min(count, start + 19)
                 val pts = (start until end).joinToString(",") { "[${n(p[it * 2])},${n(p[it * 2 + 1])},${z(p[it * 2], p[it * 2 + 1])}]" }
                 val single = if (count == 1) ",[${n(p[0] + 0.04f)},${n(p[1])},${z(p[0], p[1])}]" else ""
-                details += """{"k":"line",$both"r":0.028,"color":"ink","p":[$pts$single]}"""
+                details += """{"k":"line","m":1,"r":0.028,"color":"ink","p":[$pts$single]}"""
                 if (end >= count) break
                 start = end - 1
             }
@@ -200,8 +199,6 @@ object LocalDesign {
                 floatArrayOf(x + (joint.x - x) * t, y + (joint.y - y) * t) + drawn
             }
             limb(leg, 0.17f, 0.11f, "step", z)
-            // On a leg that stands to one side the line is on its outer side only.
-            ink(drawn, 0.14f, if (z == 0f) null else z + sign(z) * 0.14f)
         }
         // Nothing hangs in the air: what touches nothing gets a neck to the nearest thing that holds.
         for ((from, to) in bridges(solids, cancel)) {
