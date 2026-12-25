@@ -9,11 +9,32 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/** Vertex ranges and local orthonormal frame of one built eye inside a [DetailGroup] mesh (IW-65). */
+class EyePart(
+    val center: P3,
+    val look: P3,
+    val right: P3,
+    val up: P3,
+    val radius: Float,
+    /** First and last (inclusive) vertices of eyeball rings + catchlight (excluding poles). */
+    val frontPoleVertex: Int,
+    val backPoleVertex: Int,
+    val ballRange: IntRange,
+    val upperLidRange: IntRange,
+    val lowerLidRange: IntRange,
+)
+
 /**
  * All details of one colour merged into one mesh. Eyes are kept apart from other pieces of the same
- * colour because they need a glossy material; their iris and pupil are in the vertex colours.
+ * colour because they need a glossy material; their iris, pupil, highlight and lids are in the vertex colours.
  */
-class DetailGroup(val color: Int, val eyes: Boolean, val mesh: FormMesh, val skinned: Boolean = false)
+class DetailGroup(
+    val color: Int,
+    val eyes: Boolean,
+    val mesh: FormMesh,
+    val skinned: Boolean = false,
+    val eyeParts: List<EyePart> = emptyList(),
+)
 
 /** Builds the crisp separate pieces of a design. */
 object DetailBuilder {
@@ -25,9 +46,9 @@ object DetailBuilder {
     )
 
     private val QUALITIES = listOf(
-        Quality(12, 7, 10, 44, 16, 22, 10, floatArrayOf(10f, 17f, 21.5f, 28f, 39f, 50f, 60f, 75f, 90f, 108f, 126f, 144f, 162f), 20, 6, 6),
-        Quality(8, 6, 7, 32, 10, 14, 8, floatArrayOf(17f, 21.5f, 28f, 44f, 60f, 90f, 120f, 150f), 14, 4, 5),
-        Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(17f, 21.5f, 28f, 60f, 100f, 140f), 10, 3, 4),
+        Quality(12, 7, 10, 44, 16, 22, 10, floatArrayOf(6f, 12f, 18f, 24f, 30f, 36f, 43f, 51f, 60f, 74f, 98f, 128f, 156f), 22, 6, 6),
+        Quality(8, 6, 7, 32, 10, 14, 8, floatArrayOf(10f, 18f, 27f, 36f, 48f, 64f, 95f, 135f), 14, 4, 5),
+        Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(14f, 24f, 36f, 56f, 96f, 140f), 10, 3, 4),
     )
 
     fun build(
@@ -35,21 +56,32 @@ object DetailBuilder {
         sculpture: Sculpture?,
         limits: FormLimits = FormLimits(),
         cancel: CancelCheck = CancelCheck.NEVER,
+        skinTint: Int = 0x7a4a30,
+        temper: Temper = Temper.CALM,
+        frontX: Float = 0f,
+        frontZ: Float = 0f,
     ): List<DetailGroup> {
-        val quality = QUALITIES.firstOrNull { q -> details.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
-        val kept = fit(details, quality, limits.detailTriangles)
+        val filtered = if (sculpture != null) filterOrnament(details, sculpture) else details
+        val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
+        val kept = fit(filtered, quality, limits.detailTriangles)
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
+        val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         var webBuffer: MeshBuffer? = null
         for (d in kept) {
             cancel.check()
-            val out = groups.getOrPut(d.color to (d is Eye)) { MeshBuffer() }
+            val key = d.color to (d is Eye)
+            val out = groups.getOrPut(key) { MeshBuffer() }
             out.color(d.color)
             for (side in if (d.mirror) MIRRORED else SINGLE) {
                 // The second copy is an exact reflection, so mirrored pieces always match.
                 val v = out.vertexCount
                 val t = out.indices.size
-                emit(out, d, quality, sculpture, side)
+                val part = emit(out, d, quality, sculpture, side, skinTint, temper, frontX, frontZ)
                 if (side < 0) out.reflectZ(v, t)
+                if (part != null) {
+                    val recorded = if (side < 0) reflectEyePartZ(part) else part
+                    eyePartsByKey.getOrPut(key) { ArrayList() }.add(recorded)
+                }
             }
             if (d is Fan && d.web > 0.001f && d.tips.size >= 2) {
                 val wb = webBuffer ?: MeshBuffer().also { webBuffer = it }
@@ -63,10 +95,30 @@ object DetailBuilder {
             }
         }
         val result = groups.mapNotNull { (key, buffer) ->
-            buffer.build(dropDegenerate = true)?.let { DetailGroup(key.first, key.second, it) }
+            buffer.build(dropDegenerate = true)?.let {
+                DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty())
+            }
         }
         val webGroup = webBuffer?.build(dropDegenerate = true)?.let { DetailGroup(0xFFFFFF, eyes = false, it, skinned = true) }
         return if (webGroup != null) result + webGroup else result
+    }
+
+    private fun reflectEyePartZ(p: EyePart): EyePart {
+        val look = unit(P3(p.look.x, p.look.y, -p.look.z))
+        val up = unit(P3(p.up.x, p.up.y, -p.up.z))
+        val right = unit(cross(up, look))
+        return EyePart(
+            center = P3(p.center.x, p.center.y, -p.center.z),
+            look = look,
+            right = right,
+            up = unit(cross(look, right)),
+            radius = p.radius,
+            frontPoleVertex = p.frontPoleVertex,
+            backPoleVertex = p.backPoleVertex,
+            ballRange = p.ballRange,
+            upperLidRange = p.upperLidRange,
+            lowerLidRange = p.lowerLidRange,
+        )
     }
 
     /** Drops the smallest pieces until the rest fit. Eyes go last, because a face needs them most. */
@@ -84,7 +136,12 @@ object DetailBuilder {
 
     /** Upper bound on triangles, including the mirrored copy. */
     private fun cost(d: Detail, q: Quality): Int = (if (d.mirror) 2 else 1) * when (d) {
-        is Eye -> 2 * q.eyeSides * q.eyeAngles.size
+        is Eye -> {
+            val lidU = max(6, q.eyeSides / 2)
+            val upperTris = 2 * (2 * lidU * 3 + 2 * lidU + 6)
+            val lowerTris = 2 * (2 * lidU * 2 + 2 * lidU + 4)
+            2 * q.eyeSides * q.eyeAngles.size + 48 + upperTris + lowerTris
+        }
         is Spike -> 2 * q.coneSides
         is Line -> Curve.tubeTriangles(lineSteps(d, q), q.tubeSides)
         is Fan -> {
@@ -116,11 +173,14 @@ object DetailBuilder {
         return sqrt(x * x + y * y + z * z)
     }
 
-    private fun emit(out: MeshBuffer, d: Detail, q: Quality, sculpture: Sculpture?, side: Float) {
+    private fun emit(
+        out: MeshBuffer, d: Detail, q: Quality, sculpture: Sculpture?, side: Float,
+        skinTint: Int, temper: Temper, frontX: Float, frontZ: Float,
+    ): EyePart? {
         when (d) {
             is Eye -> {
                 val c = if (sculpture == null) d.center else settle(d, sculpture, side)
-                eye(out, d, c, q)
+                return eye(out, d, c, q, skinTint, temper, frontX, frontZ * side)
             }
             is Orb -> {
                 val angles = FloatArray(q.ballRings - 1) { 180f * (it + 1) / q.ballRings }
@@ -133,7 +193,7 @@ object DetailBuilder {
                     Curve.tube(out, path, q.tubeSides) { u -> d.radius * (1 - 0.72f * u) }
                 }
             }
-            is Curl -> curl(out, d, q)
+            is Curl -> curl(out, d, q, sculpture, side)
             is Fan -> {
                 val radial = isRadialFan(d.root, d.tips)
                 val webbed = d.web > 0.001f && d.tips.size >= 2
@@ -145,6 +205,7 @@ object DetailBuilder {
                 }
             }
         }
+        return null
     }
 
     // --- eyes ---
@@ -183,16 +244,332 @@ object DetailBuilder {
         return P3(p[best] - m[best] * depth, p[best + 1] - m[best + 1] * depth, (p[best + 2] - m[best + 2] * depth) * side)
     }
 
-    /** Pupil, bright iris edge and darker rim are rings of vertex colour around the look direction. */
-    private fun eye(out: MeshBuffer, d: Eye, center: P3, q: Quality) {
-        ball(out, center, d.radius, unit(d.look), q.eyeAngles, q.eyeSides) { angle ->
-            val facing = cos(angle * PI / 180).toFloat()
-            val gain = 0.25f + 0.9f * smoothStep(0.5f, 0.88f, facing)
-            val pupil = smoothStep(0.93f, 0.955f, facing)
-            fun mix(channel: Int, dark: Float) =
-                (d.color shr channel and 255) / 255f * gain * (1 - pupil) + dark * pupil
-            out.color(mix(16, 0.04f), mix(8, 0.02f), mix(0, 0.02f))
+    /**
+     * Expressive eye (~1.5x visual scale, vivid body-contrasting iris, crisp dark limbal rim, bright catchlight,
+     * and open dark-lined eyelids readable from both front and three-quarters, IW-65).
+     * Emits front pole first and back pole last so `(first + last) / 2 == center`.
+     */
+    private fun eye(
+        out: MeshBuffer, d: Eye, center: P3, q: Quality, skinTint: Int, temper: Temper,
+        frontX: Float = 0f, frontZ: Float = 0f,
+    ): EyePart {
+        var pole = unit(d.look)
+        // Gently turn side-mounted eyes partly toward the creature's front so both eyes read cleanly from dead-front.
+        val hasFront = frontX * frontX + frontZ * frontZ > 0.25f
+        if (hasFront) {
+            val fwdDot = pole.x * frontX + pole.z * frontZ
+            if (fwdDot < 0.78f && fwdDot > -0.25f) {
+                val turn = 0.34f * (1f - fwdDot.coerceIn(0f, 0.78f) / 0.78f)
+                pole = unit(P3(pole.x + frontX * turn, pole.y * (1f - turn * 0.35f), pole.z + frontZ * turn))
+            }
         }
+        // Right-handed eye frame: a = right (horizontal across eye), b = up (vertical), pole = look.
+        val a = unit(if (abs(pole.y) < 0.9f) cross(Y, pole) else cross(X, pole))
+        val b = cross(pole, a)
+        // Scale eye ~1.48x larger for small eyes (gently tempered on already-large stalk eyes) while avoiding z=0 clash.
+        val eyeScale = if (d.radius <= 0.09f) 1.48f else (1.48f - (d.radius - 0.09f) * 3.5f).coerceAtLeast(1.24f)
+        val scaled = d.radius * eyeScale
+        val r = if (d.mirror && abs(center.z) > 0.02f) {
+            min(scaled, max(d.radius * 1.18f, abs(center.z) * 0.76f))
+        } else scaled
+        val angles = q.eyeAngles
+        val sides = q.eyeSides
+
+        val irisRgb = contrastingIris(d.color, skinTint)
+        val irBase = irisRgb[0]; val igBase = irisRgb[1]; val ibBase = irisRgb[2]
+        val skinR = ((skinTint shr 16) and 255) / 255f
+        val skinG = ((skinTint shr 8) and 255) / 255f
+        val skinB = (skinTint and 255) / 255f
+
+        val pupilRx = when (temper) {
+            Temper.FIERCE -> 0.17f
+            Temper.SHY -> 0.36f
+            Temper.CALM, Temper.FRIENDLY -> 0.29f
+        }
+        val pupilRy = when (temper) {
+            Temper.FIERCE -> 0.44f
+            Temper.SHY -> 0.37f
+            Temper.CALM, Temper.FRIENDLY -> 0.33f
+        }
+
+        fun paintEyeballVertex(angleDeg: Float, phi: Float) {
+            val radAngle = (angleDeg * PI / 180.0).toFloat()
+            val sinA = sin(radAngle)
+            val cosA = cos(radAngle)
+            val lx = sinA * cos(phi)
+            val ly = sinA * sin(phi)
+            val dist = if (cosA >= 0f) sinA else (2f - sinA)
+
+            // Crisp warm-ivory sclera with clean dark outer rim where sclera meets lid.
+            val rimShade = 1f - smoothStep(0.74f, 1.08f, dist) * 0.30f
+            val topLidShade = 1f - smoothStep(0.26f, 0.72f, ly) * 0.18f
+            var cr = 0.96f * rimShade * topLidShade
+            var cg = 0.94f * rimShade * topLidShade
+            var cb = 0.89f * rimShade * topLidShade
+
+            // Wide, jewel-saturated iris with crisp dark limbal rim so both eyes pop even from dead-front.
+            val irisMask = 1f - smoothStep(0.75f, 0.83f, dist)
+            if (irisMask > 0.001f) {
+                val limbal = smoothStep(0.62f, 0.78f, dist)
+                val innerGlow = 1f - smoothStep(0.28f, 0.62f, dist)
+                val stria = 0.92f + 0.14f * sin(phi * 11f + cos(phi * 5f))
+                val irisShade = (0.88f + 0.28f * innerGlow) * stria * (0.86f + 0.14f * topLidShade)
+                var ir = (irBase * irisShade + innerGlow * 0.08f).coerceIn(0f, 1f)
+                var ig = (igBase * irisShade + innerGlow * 0.06f).coerceIn(0f, 1f)
+                var ib = (ibBase * irisShade + innerGlow * 0.03f).coerceIn(0f, 1f)
+                // Luminous crescent bounce in lower-right iris for wet depth.
+                val bounceD = sqrt((lx - 0.18f) * (lx - 0.18f) + (ly + 0.22f) * (ly + 0.22f))
+                val bounce = (1f - smoothStep(0.06f, 0.26f, bounceD)) * 0.30f
+                ir = (ir + bounce).coerceIn(0f, 1f)
+                ig = (ig + bounce * 0.95f).coerceIn(0f, 1f)
+                ib = (ib + bounce * 0.86f).coerceIn(0f, 1f)
+                // Clean dark ink limbal ring framing the iris sharply.
+                ir += (0.045f - ir) * limbal * 0.90f
+                ig += (0.040f - ig) * limbal * 0.90f
+                ib += (0.052f - ib) * limbal * 0.90f
+                cr += (ir - cr) * irisMask
+                cg += (ig - cg) * irisMask
+                cb += (ib - cb) * irisMask
+            }
+
+            // Shaped deep-ink pupil.
+            if (cosA > 0f) {
+                val pDist = sqrt((lx / pupilRx) * (lx / pupilRx) + (ly / pupilRy) * (ly / pupilRy))
+                val pupil = 1f - smoothStep(0.84f, 1.04f, pDist)
+                cr += (0.020f - cr) * pupil
+                cg += (0.018f - cg) * pupil
+                cb += (0.026f - cb) * pupil
+            }
+            out.color(cr.coerceIn(0f, 1f), cg.coerceIn(0f, 1f), cb.coerceIn(0f, 1f))
+        }
+
+        // 1. Eyeball front pole (vertex 0 of this eye).
+        paintEyeballVertex(0f, 0f)
+        val top = out.vertex(center.x + pole.x * r, center.y + pole.y * r, center.z + pole.z * r)
+        val ringStart = out.vertexCount
+        for (angle in angles) {
+            val h = cos(angle * PI / 180.0).toFloat() * r
+            val w = sin(angle * PI / 180.0).toFloat() * r
+            for (s in 0 until sides) {
+                val phi = (2.0 * PI * s / sides).toFloat()
+                paintEyeballVertex(angle, phi)
+                val u = cos(phi) * w
+                val v = sin(phi) * w
+                out.vertex(
+                    center.x + pole.x * h + a.x * u + b.x * v,
+                    center.y + pole.y * h + a.y * u + b.y * v,
+                    center.z + pole.z * h + a.z * u + b.z * v,
+                )
+            }
+        }
+        // 2. Bold clear specular catchlight + subtle secondary spark on cornea (visible from front and 3/4).
+        val pipDir = unit(P3(
+            pole.x * 0.95f - a.x * 0.14f + b.x * 0.22f,
+            pole.y * 0.95f - a.y * 0.14f + b.y * 0.22f,
+            pole.z * 0.95f - a.z * 0.14f + b.z * 0.22f,
+        ))
+        val pipCenter = P3(
+            center.x + pipDir.x * (r * 0.97f),
+            center.y + pipDir.y * (r * 0.97f),
+            center.z + pipDir.z * (r * 0.97f),
+        )
+        ball(out, pipCenter, r * 0.17f, pipDir, floatArrayOf(60f, 120f), 6) {
+            out.color(1.0f, 0.99f, 0.96f)
+        }
+        val sparkDir = unit(P3(
+            pole.x * 0.92f + a.x * 0.24f - b.x * 0.24f,
+            pole.y * 0.92f + a.y * 0.24f - b.y * 0.24f,
+            pole.z * 0.92f + a.z * 0.24f - b.z * 0.24f,
+        ))
+        val sparkCenter = P3(
+            center.x + sparkDir.x * (r * 0.97f),
+            center.y + sparkDir.y * (r * 0.97f),
+            center.z + sparkDir.z * (r * 0.97f),
+        )
+        ball(out, sparkCenter, r * 0.085f, sparkDir, floatArrayOf(60f, 120f), 6) {
+            out.color(0.99f, 0.98f, 0.94f)
+        }
+        val ballEnd = out.vertexCount - 1
+
+        // 3. Thickened watertight upper eyelid hood with crisp dark ink lash margin.
+        val lidU = max(6, sides / 2)
+        val upperArchCenter = when (temper) {
+            Temper.FIERCE -> 46f
+            Temper.SHY -> 62f
+            Temper.CALM, Temper.FRIENDLY -> 55f
+        }
+        val upperStart = out.vertexCount
+        lidShell(
+            out = out, c = center, rIn = r * 1.018f, rOut = r * 1.115f,
+            pole = pole, right = a, up = b,
+            phiStartDeg = -10f, phiEndDeg = 190f,
+            thetaFrontCenterDeg = upperArchCenter, thetaFrontCornerDeg = 76f, thetaBackDeg = 134f,
+            uSegs = lidU, vSegs = 3,
+            skinR = skinR, skinG = skinG, skinB = skinB, darkRimStrength = 0.94f,
+        )
+        val upperEnd = out.vertexCount - 1
+
+        // 4. Thickened watertight lower eyelid cradle with clean dark ink rim.
+        val lowerStart = out.vertexCount
+        lidShell(
+            out = out, c = center, rIn = r * 1.015f, rOut = r * 1.095f,
+            pole = pole, right = a, up = b,
+            phiStartDeg = 190f, phiEndDeg = 350f,
+            thetaFrontCenterDeg = 74f, thetaFrontCornerDeg = 82f, thetaBackDeg = 132f,
+            uSegs = lidU, vSegs = 2,
+            skinR = skinR, skinG = skinG, skinB = skinB, darkRimStrength = 0.80f,
+        )
+        val lowerEnd = out.vertexCount - 1
+
+        // 5. Eyeball back pole LAST so `(first + last) / 2 == center` for surface-settling invariants.
+        paintEyeballVertex(180f, 0f)
+        val bottom = out.vertex(center.x - pole.x * r, center.y - pole.y * r, center.z - pole.z * r)
+
+        for (s in 0 until sides) {
+            val t = (s + 1) % sides
+            out.triangle(top, ringStart + s, ringStart + t)
+            for (i in 1 until angles.size) {
+                val upRow = ringStart + (i - 1) * sides
+                val lowRow = upRow + sides
+                out.triangle(upRow + s, lowRow + s, lowRow + t)
+                out.triangle(upRow + s, lowRow + t, upRow + t)
+            }
+            val lastRow = ringStart + (angles.size - 1) * sides
+            out.triangle(bottom, lastRow + t, lastRow + s)
+        }
+
+        return EyePart(
+            center = center, look = pole, right = a, up = b, radius = r,
+            frontPoleVertex = top, backPoleVertex = bottom,
+            ballRange = ringStart..ballEnd,
+            upperLidRange = upperStart..upperEnd,
+            lowerLidRange = lowerStart..lowerEnd,
+        )
+    }
+
+    /**
+     * Emits one watertight closed crescent shell around an eye between [rIn] and [rOut], with a dark ink rim along
+     * the front margin (`iv == 0`) and face-matching skin colour across the hood.
+     */
+    private fun lidShell(
+        out: MeshBuffer, c: P3, rIn: Float, rOut: Float,
+        pole: P3, right: P3, up: P3,
+        phiStartDeg: Float, phiEndDeg: Float,
+        thetaFrontCenterDeg: Float, thetaFrontCornerDeg: Float, thetaBackDeg: Float,
+        uSegs: Int, vSegs: Int,
+        skinR: Float, skinG: Float, skinB: Float, darkRimStrength: Float,
+    ) {
+        val cols = uSegs + 1
+        val rows = vSegs + 1
+        val outerBase = out.vertexCount
+        val rimR = (skinR * 0.16f + 0.06f).coerceIn(0f, 1f)
+        val rimG = (skinG * 0.15f + 0.055f).coerceIn(0f, 1f)
+        val rimB = (skinB * 0.18f + 0.065f).coerceIn(0f, 1f)
+        val hoodR = (skinR * 0.78f).coerceIn(0f, 1f)
+        val hoodG = (skinG * 0.76f).coerceIn(0f, 1f)
+        val hoodB = (skinB * 0.80f).coerceIn(0f, 1f)
+
+        fun emitGrid(radius: Float, isInner: Boolean) {
+            for (iv in 0 until rows) {
+                val vf = iv.toFloat() / vSegs
+                for (iu in 0 until cols) {
+                    val uf = iu.toFloat() / uSegs
+                    val arch = sin(uf * PI).toFloat()
+                    val thetaFront = thetaFrontCornerDeg + (thetaFrontCenterDeg - thetaFrontCornerDeg) * arch
+                    val thetaDeg = thetaFront + (thetaBackDeg - thetaFront) * vf
+                    val phiDeg = phiStartDeg + (phiEndDeg - phiStartDeg) * uf
+                    val th = (thetaDeg * PI / 180.0).toFloat()
+                    val ph = (phiDeg * PI / 180.0).toFloat()
+                    val sinT = sin(th); val cosT = cos(th)
+                    // Taper shell slightly thinner at corners so the lid tucks cleanly into the face.
+                    val localR = if (isInner) radius else (rIn + (radius - rIn) * (0.45f + 0.55f * arch))
+                    val px = c.x + (pole.x * cosT + right.x * sinT * cos(ph) + up.x * sinT * sin(ph)) * localR
+                    val py = c.y + (pole.y * cosT + right.y * sinT * cos(ph) + up.y * sinT * sin(ph)) * localR
+                    val pz = c.z + (pole.z * cosT + right.z * sinT * cos(ph) + up.z * sinT * sin(ph)) * localR
+                    val rimMix = if (iv == 0) darkRimStrength else if (isInner) 0.55f else (0.18f * (1f - vf))
+                    val cr = hoodR + (rimR - hoodR) * rimMix
+                    val cg = hoodG + (rimG - hoodG) * rimMix
+                    val cb = hoodB + (rimB - hoodB) * rimMix
+                    out.color(cr, cg, cb)
+                    out.vertex(px, py, pz)
+                }
+            }
+        }
+
+        emitGrid(rOut, isInner = false)
+        val innerBase = out.vertexCount
+        emitGrid(rIn, isInner = true)
+
+        fun o(iu: Int, iv: Int) = outerBase + iv * cols + iu
+        fun n(iu: Int, iv: Int) = innerBase + iv * cols + iu
+
+        // Outer surface (facing outward) and inner lining (facing inward).
+        for (iv in 0 until vSegs) for (iu in 0 until uSegs) {
+            out.triangle(o(iu, iv), o(iu, iv + 1), o(iu + 1, iv + 1))
+            out.triangle(o(iu, iv), o(iu + 1, iv + 1), o(iu + 1, iv))
+            out.triangle(n(iu, iv), n(iu + 1, iv + 1), n(iu, iv + 1))
+            out.triangle(n(iu, iv), n(iu + 1, iv), n(iu + 1, iv + 1))
+        }
+        // Front lid margin (iv == 0) and back socket rim (iv == vSegs).
+        for (iu in 0 until uSegs) {
+            out.triangle(o(iu, 0), o(iu + 1, 0), n(iu + 1, 0))
+            out.triangle(o(iu, 0), n(iu + 1, 0), n(iu, 0))
+            out.triangle(o(iu + 1, vSegs), o(iu, vSegs), n(iu, vSegs))
+            out.triangle(o(iu + 1, vSegs), n(iu, vSegs), n(iu + 1, vSegs))
+        }
+        // Left corner (iu == 0) and right corner (iu == uSegs).
+        for (iv in 0 until vSegs) {
+            out.triangle(o(0, iv + 1), o(0, iv), n(0, iv))
+            out.triangle(o(0, iv + 1), n(0, iv), n(0, iv + 1))
+            out.triangle(o(uSegs, iv), o(uSegs, iv + 1), n(uSegs, iv + 1))
+            out.triangle(o(uSegs, iv), n(uSegs, iv + 1), n(uSegs, iv))
+        }
+    }
+
+    /** Produces a saturated jewel-tone iris guaranteed to contrast cleanly with the body pigment (IW-65 review). */
+    private fun contrastingIris(eyeColor: Int, skinTint: Int): FloatArray {
+        fun toHsv(rgb: Int): FloatArray {
+            val r = ((rgb shr 16) and 255) / 255f
+            val g = ((rgb shr 8) and 255) / 255f
+            val b = (rgb and 255) / 255f
+            val hi = max(r, max(g, b)); val lo = min(r, min(g, b)); val d = hi - lo
+            val h = when {
+                d < 1e-5f -> 0f
+                hi == r -> 60f * (((g - b) / d) % 6f)
+                hi == g -> 60f * ((b - r) / d + 2f)
+                else -> 60f * ((r - g) / d + 4f)
+            }
+            return floatArrayOf((h + 360f) % 360f, if (hi > 1e-5f) d / hi else 0f, hi)
+        }
+        val eHsv = toHsv(eyeColor)
+        val sHsv = toHsv(skinTint)
+        val hDiff = min(abs(eHsv[0] - sHsv[0]), 360f - abs(eHsv[0] - sHsv[0]))
+        val clash = sHsv[1] > 0.16f && (hDiff < 58f || eHsv[1] < 0.25f)
+        val h: Float
+        val s: Float
+        val v: Float
+        if (clash) {
+            val bodyIsWarm = sHsv[0] < 78f || sHsv[0] > 310f
+            h = if (bodyIsWarm) 154f else 42f // Vivid jade-emerald on warm bodies, luminous amber-gold on cool bodies.
+            s = 0.88f
+            v = if (bodyIsWarm) 0.90f else 0.96f
+        } else {
+            h = eHsv[0]
+            s = max(eHsv[1], 0.86f).coerceAtMost(0.96f)
+            v = max(eHsv[2], 0.92f).coerceAtMost(0.98f)
+        }
+        val c = v * s
+        val x = c * (1f - abs((h / 60f) % 2f - 1f))
+        val m = v - c
+        val (rp, gp, bp) = when {
+            h < 60f -> Triple(c, x, 0f)
+            h < 120f -> Triple(x, c, 0f)
+            h < 180f -> Triple(0f, c, x)
+            h < 240f -> Triple(0f, x, c)
+            h < 300f -> Triple(x, 0f, c)
+            else -> Triple(c, 0f, x)
+        }
+        return floatArrayOf((rp + m).coerceIn(0f, 1f), (gp + m).coerceIn(0f, 1f), (bp + m).coerceIn(0f, 1f))
     }
 
     private fun smoothStep(a: Float, b: Float, v: Float): Float {
@@ -263,12 +640,165 @@ object DetailBuilder {
         }
     }
 
-    private fun curl(out: MeshBuffer, d: Curl, q: Quality) {
+    /**
+     * Drops ornamental curls and orbs that lie on bare skin or across the front face like stickers (IW-65),
+     * while preserving structural tips, floating pearls, tiny midline noses, and curls on shoulders/flanks/tails.
+     */
+    private fun filterOrnament(details: List<Detail>, sculpture: Sculpture): List<Detail> {
+        val eyes = ArrayList<Eye>()
+        val eyeCenters = ArrayList<P3>()
+        val anchors = ArrayList<P3>()
+        var lookX = 0f; var lookY = 0f; var lookZ = 0f
+        for (d in details) {
+            when (d) {
+                is Eye -> {
+                    eyes += d
+                    for (s in if (d.mirror) MIRRORED else SINGLE) {
+                        val c = settle(d, sculpture, s)
+                        eyeCenters += P3(c.x, c.y, c.z * s)
+                        val l = unit(d.look)
+                        lookX += l.x; lookY += l.y; lookZ += l.z * s
+                    }
+                }
+                is Spike -> for (s in if (d.mirror) MIRRORED else SINGLE) anchors += P3(d.tip.x, d.tip.y, d.tip.z * s)
+                is Line -> if (d.points.isNotEmpty()) for (s in if (d.mirror) MIRRORED else SINGLE) {
+                    val f = d.points.first(); val e = d.points.last()
+                    anchors += P3(f.x, f.y, f.z * s); anchors += P3(e.x, e.y, e.z * s)
+                }
+                is Fan -> for (s in if (d.mirror) MIRRORED else SINGLE) {
+                    anchors += P3(d.root.x, d.root.y, d.root.z * s)
+                    for (t in d.tips) anchors += P3(t.x, t.y, t.z * s)
+                }
+                else -> {}
+            }
+        }
+        var eyeMidX = 0f; var eyeMidY = 0f; var eyeMidZ = 0f
+        var eyeSpread = 0f
+        if (eyeCenters.isNotEmpty()) {
+            for (c in eyeCenters) { eyeMidX += c.x; eyeMidY += c.y; eyeMidZ += c.z }
+            eyeMidX /= eyeCenters.size; eyeMidY /= eyeCenters.size; eyeMidZ /= eyeCenters.size
+            for (c in eyeCenters) {
+                val dd = sqrt((c.x - eyeMidX) * (c.x - eyeMidX) + (c.y - eyeMidY) * (c.y - eyeMidY) + (c.z - eyeMidZ) * (c.z - eyeMidZ))
+                if (dd > eyeSpread) eyeSpread = dd
+            }
+            val ll = sqrt(lookX * lookX + lookY * lookY + lookZ * lookZ)
+            if (ll > 1e-4f) { lookX /= ll; lookY /= ll; lookZ /= ll }
+        }
+        val field = sculpture.field
+        return details.filter { d ->
+            when (d) {
+                is Orb -> keepOrb(d, field, eyes, eyeCenters, eyeMidX, eyeMidY, eyeMidZ, eyeSpread, anchors)
+                is Curl -> keepCurl(d, field, eyeCenters, eyeMidX, eyeMidY, eyeMidZ, eyeSpread, lookX, lookY, lookZ)
+                else -> true
+            }
+        }
+    }
+
+    private fun keepOrb(
+        d: Orb, field: SculptField, eyes: List<Eye>, eyeCenters: List<P3>,
+        eyeMidX: Float, eyeMidY: Float, eyeMidZ: Float, eyeSpread: Float, anchors: List<P3>,
+    ): Boolean {
+        // Drop stray highlight/bead orbs sitting right on an eye.
+        for (e in eyes) for (s in if (e.mirror) MIRRORED else SINGLE) {
+            val dx = d.center.x - e.center.x; val dy = d.center.y - e.center.y; val dz = d.center.z - e.center.z * s
+            if (dx * dx + dy * dy + dz * dz < (e.radius * 1.85f) * (e.radius * 1.85f)) return false
+        }
+        val sdf = field.sample(d.center.x, d.center.y, d.center.z)
+        // Floating pearls / held orbs / crest jewels stay.
+        if (sdf > d.radius * 0.55f) return true
+        // Orbs anchoring a finial, horn, ribbon or fan tip stay.
+        val nearR2 = (d.radius * 2.6f) * (d.radius * 2.6f)
+        for (a in anchors) {
+            val dx = d.center.x - a.x; val dy = d.center.y - a.y; val dz = d.center.z - a.z
+            if (dx * dx + dy * dy + dz * dz <= nearR2) return true
+        }
+        // Small nose tip sitting symmetrically right below the midpoint of a pair of eyes stays.
+        if (eyeCenters.size >= 2 && d.radius <= 0.075f) {
+            val dx = d.center.x - eyeMidX; val dy = d.center.y - eyeMidY; val dz = d.center.z - eyeMidZ
+            val dist = sqrt(dx * dx + dy * dy + dz * dz)
+            if (dy < 0.04f && dist < max(eyeSpread * 1.6f, 0.35f)) return true
+        }
+        // Otherwise it is an isolated decorative pimple glued onto bare skin: omit it.
+        return false
+    }
+
+    private fun keepCurl(
+        d: Curl, field: SculptField, eyeCenters: List<P3>,
+        eyeMidX: Float, eyeMidY: Float, eyeMidZ: Float, eyeSpread: Float,
+        lookX: Float, lookY: Float, lookZ: Float,
+    ): Boolean {
+        if (eyeCenters.isEmpty()) return true
+        val sdf = field.sample(d.center.x, d.center.y, d.center.z)
+        // Floating cloud scrolls (e.g. at a tail tip or crest) are kept.
+        if (sdf > d.radius * 0.9f) return true
+        // Check surface normal at the curl's position: if plastered onto the front face/front carapace
+        // facing the same way as the eyes and close to the face, leave it out.
+        val n = fieldNormal(field, d.center.x, d.center.y, d.center.z)
+        val facesFront = n.x * lookX + n.y * lookY + n.z * lookZ > 0.45f
+        val dx = d.center.x - eyeMidX; val dy = d.center.y - eyeMidY; val dz = d.center.z - eyeMidZ
+        val dist = sqrt(dx * dx + dy * dy + dz * dz)
+        val faceSpan = max(eyeSpread * 2.6f, 1.15f)
+        if (facesFront && dist < faceSpan) return false
+        return true
+    }
+
+    private fun fieldNormal(field: SculptField, x: Float, y: Float, z: Float): P3 {
+        val e = max(field.step, 0.02f)
+        val gx = field.sample(x + e, y, z) - field.sample(x - e, y, z)
+        val gy = field.sample(x, y + e, z) - field.sample(x, y - e, z)
+        val gz = field.sample(x, y, z + e) - field.sample(x, y, z - e)
+        return unit(P3(gx, gy, gz))
+    }
+
+    private fun curl(out: MeshBuffer, d: Curl, q: Quality, sculpture: Sculpture?, side: Float) {
+        val field = sculpture?.field
+        val centerSdf = field?.sample(d.center.x, d.center.y, d.center.z * side) ?: 10f
+        val control = FloatArray(25 * 3)
+        if (field != null && centerSdf < d.radius * 1.1f) {
+            // Conform the spiral onto the 3D sculpture surface as graceful low-relief carving (IW-65).
+            var sx = d.center.x; var sy = d.center.y; var sz = d.center.z * side
+            repeat(3) {
+                val sd = field.sample(sx, sy, sz)
+                val n = fieldNormal(field, sx, sy, sz)
+                sx -= n.x * sd; sy -= n.y * sd; sz -= n.z * sd
+            }
+            val n0 = fieldNormal(field, sx, sy, sz)
+            val t1 = unit(if (abs(n0.y) < 0.85f) cross(Y, n0) else cross(X, n0))
+            val t2 = cross(n0, t1)
+            val roll = d.roll * PI / 180.0
+            val cr = cos(roll).toFloat(); val sr = sin(roll).toFloat()
+            val u1 = P3(t1.x * cr + t2.x * sr, t1.y * cr + t2.y * sr, t1.z * cr + t2.z * sr)
+            val u2 = P3(-t1.x * sr + t2.x * cr, -t1.y * sr + t2.y * cr, -t1.z * sr + t2.z * cr)
+            for (i in 0..24) {
+                val u = i / 24f
+                val r = d.radius * (1f - 0.84f * u)
+                val px = cos(u * 10.5f) * r
+                val py = sin(u * 10.5f) * r
+                var qx = sx + u1.x * px + u2.x * py
+                var qy = sy + u1.y * px + u2.y * py
+                var qz = sz + u1.z * px + u2.z * py
+                val tubeR = d.radius * 0.16f * sin(min(1f, u * 0.92f + 0.08f) * PI.toFloat())
+                // Pull onto the curved surface, proud by 35% of local tube radius so it reads as sculpted relief.
+                repeat(2) {
+                    val sd = field.sample(qx, qy, qz) - tubeR * 0.35f
+                    val nn = fieldNormal(field, qx, qy, qz)
+                    qx -= nn.x * sd; qy -= nn.y * sd; qz -= nn.z * sd
+                }
+                // Write back in +z space; build() applies reflectZ for side < 0.
+                control[i * 3] = qx
+                control[i * 3 + 1] = qy
+                control[i * 3 + 2] = qz * side
+            }
+            val path = Curve.sample(control, q.curlSteps) ?: return
+            Curve.tube(out, path, q.tubeSides) { u ->
+                d.radius * 0.16f * (0.18f + 0.82f * sin(min(1f, u * 0.94f + 0.06f) * PI.toFloat()))
+            }
+            return
+        }
         val yaw = d.yaw * PI / 180
         val roll = d.roll * PI / 180
         val cy = cos(yaw).toFloat(); val sy = sin(yaw).toFloat()
         val cr = cos(roll).toFloat(); val sr = sin(roll).toFloat()
-        val control = FloatArray(25 * 3)
         for (i in 0..24) {
             val u = i / 24f
             val r = d.radius * (1 - 0.82f * u)

@@ -47,6 +47,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
     private var rigPhase = 0f
     private var hasRigPhase = false
     private var posed = false
+    private val localHeadCanon = FloatArray(3)
     private val stance = prepared?.let { Stance.of(it.bindingsByBatchIndex.values.map { b -> b.basePos }, it.rig.groundY) }
 
     /** The farthest point of the skin and its details from the middle it turns about, seen from above. */
@@ -96,7 +97,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
     private var atZ = 0f
 
     /** True when [pose] was rewritten in this call. */
-    fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null): Boolean {
+    fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null, localHead: FloatArray? = null): Boolean {
         val pr = prepared ?: return false
         if (pose.isEmpty()) return false
         life?.span = span
@@ -106,6 +107,12 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             trackX += (life.offsetX - atX) / k; trackZ += (life.offsetZ - atZ) / k
             atX = life.offsetX; atZ = life.offsetZ
         }
+        val headCanon = if (localHead != null && localHead.size >= 3) {
+            localHeadCanon[0] = localHead[0]; localHeadCanon[1] = localHead[1]; localHeadCanon[2] = localHead[2]
+            pr.rig.frame.toCanonInPlace(localHeadCanon)
+            localHeadCanon
+        } else null
+        val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
         val target = when {
             phaseOverride != null -> 1f
             life != null && life.isActive -> 1f
@@ -131,7 +138,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
+        if (!eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
         val rawPhase = phaseOverride ?: life?.cyclePhase ?: 0f
         val phase = if (phaseOverride != null || !hasRigPhase) {
             rigPhase = rawPhase
@@ -213,6 +220,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         prepared?.rig?.bend?.reset()
         prepared?.rig?.form?.reset()
         stance?.reset()
+        prepared?.let { it.eyeRig?.reset(it.bindingsByBatchIndex) }
         prepared?.rig?.resetPose()
         return still()
     }

@@ -251,10 +251,12 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         val rigBindings = HashMap<Int, PartRig.SkinBinding>()
         var mainSkinBind: PartRig.SkinBinding? = null
         val pendingDetails = ArrayList<Pair<Int, PaintedBatch>>()
+        val batchIndexByBatch = HashMap<PaintedBatch, Int>()
         for ((b, order) in plan.opaque) {
             cancel.check()
             val dynamic = rigCandidate != null && b.layer == PaintLayer.SCULPTURE && b.subject == 0 && b.positions.isNotEmpty()
             val idx = preparedBatches.size
+            batchIndexByBatch[b] = idx
             preparedBatches += PaintedBatchRenderer.prepareModels(b, order).let {
                 if (dynamic) PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true) else it
             }
@@ -287,7 +289,8 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             prepareSubject(n + 1, other, preparedBatches, world, plan.shadowOrder)
         }
         val preparedPartRig = if (rigCandidate != null && rigBindings.isNotEmpty()) {
-            PreparedPartRig(rigCandidate, rigBindings)
+            val eyeRig = EyeRig.create(world.eyeBindings, batchIndexByBatch, rigBindings, rigCandidate.frame, seed)
+            PreparedPartRig(rigCandidate, rigBindings, eyeRig)
         } else null
         val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()
@@ -304,7 +307,9 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             cancel.check()
             PaintedBatchRenderer.prepareModels(world.subjectShadow, plan.shadowOrder)
         } else null
-        val skinBmp = if (skin != null && skin.pattern != SkinPattern.NONE) {
+        val skinBmp = world.skinPicture?.let { pic ->
+            cancel.check(); WorldTextures.bitmapFromPicture(pic)
+        } ?: if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
         val skyBmp = if (environment.skyKey != (world.palette to world.light)) {

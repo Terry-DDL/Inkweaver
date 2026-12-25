@@ -18,8 +18,9 @@ private val LINE = floatArrayOf(0.10f, 0.10f, 0.11f)
 
 internal fun contour(
     painter: Painter, out: BatchBuffer, positions: FloatArray, normals: FloatArray, indices: IntArray, viewer: FloatArray, width: Float,
+    field: dev.inkweaver.app.form.SculptField? = null, isDetail: Boolean = false,
 ) {
-    val c = Contours.of(positions, normals, indices, viewer, width)
+    val c = Contours.of(positions, normals, indices, viewer, width, field = field, isDetail = isDetail)
     out.addPlain(c.positions, null, c.indices, painter.line(c.positions, LINE, viewer))
 }
 

@@ -18,6 +18,8 @@ sys.dont_write_bytecode = True
 from api_designer import MODELS, ApiDesigner, Ledger, worst_case_usd
 from bridge import MAX_PICTURE, PNG, Bridge, default_fixture
 from designer import CliDesigner, FakeDesigner
+from preview_render import render_contact_sheet, render_three_views
+from refine import RefiningDesigner
 
 FIXTURE = default_fixture()
 
@@ -386,6 +388,84 @@ def check_key():
     expect("a key with a line break inside", start(KEY + "\nX: 1"), (1, True))
 
 
+def check_refine(folder):
+    """Checks IW-65 Point 6 offline 3-view renderer, one-pass self-critique, fallback, and /refine endpoint."""
+    design_text = FIXTURE.read_text(encoding="utf-8")
+    design_obj = json.loads(design_text)
+    t0 = time.monotonic()
+    sheet = render_contact_sheet(design_obj, tile=220)
+    elapsed = time.monotonic() - t0
+    expect("refine: contact sheet is a PNG", sheet.startswith(PNG) and len(sheet) > 1000, True)
+    expect("refine: contact sheet renders quickly (<2s)", elapsed < 2.0, True)
+    views = render_three_views(design_obj, tile=140)
+    expect("refine: 3 individual views are PNGs", len(views) == 3 and all(v.startswith(PNG) for v in views), True)
+
+    seen = []
+    mode = ["ok"]
+    refined_reply = '{"name":"Refined Carp","parts":[{"k":"ball","c":[0,1,0],"s":[0.4,0.4,0.4]}]}'
+
+    class StubGemini(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(req)
+            if len(seen) == 1:
+                text = design_text
+            elif mode[0] == "fail":
+                self.send_response(500)
+                self.end_headers()
+                return
+            else:
+                text = refined_reply
+            body = json.dumps({
+                "status": "completed",
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": text}]}],
+                "usage": {"total_input_tokens": 2400, "total_cached_tokens": 900, "total_output_tokens": 800, "total_thought_tokens": 300},
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    api = ThreadingHTTPServer(("127.0.0.1", 0), StubGemini)
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d/v1beta/interactions" % api.server_port
+    try:
+        book = folder / "refine-usage.json"
+        base = ApiDesigner(KEY, "low", 10, Ledger(book, 20), url)
+        with serving(RefiningDesigner(base, tile=180)) as port:
+            status, body = post(port)
+            expect("refine: wrapped /design returns refined JSON", (status, body), (200, refined_reply))
+            expect("refine: made exactly 2 API calls (first + critique)", len(seen), 2)
+            crit_images = [p for p in seen[1]["input"] if p.get("type") == "image"]
+            expect("refine: critique sends original drawing + 3-view preview", len(crit_images), 2)
+            expect("refine: critique prompt mentions five worst things", "five worst things" in seen[1]["input"][0]["text"], True)
+
+        # Graceful fallback: if critique fails, keep the valid first answer.
+        seen.clear()
+        mode[0] = "fail"
+        with serving(RefiningDesigner(base, tile=160)) as port:
+            status, body = post(port)
+            expect("refine: critique failure falls back to first answer", (status, body), (200, design_text))
+
+        # Direct two-stage POST /refine endpoint for async app correction.
+        seen.clear()
+        mode[0] = "ok"
+        with serving(base) as port:
+            # First call on stub server returns design_text; put a dummy entry in seen so stub returns refined_reply.
+            seen.append({"dummy": True})
+            payload = json.dumps({"drawing": base64.b64encode(PNG).decode(), "design": design_text}).encode("utf-8")
+            status, body = post(port, body=payload, path="/refine", kind="application/json")
+            expect("refine: POST /refine returns refined JSON", (status, body), (200, refined_reply))
+            expect("refine: POST /refine rejects non-JSON", post(port, body=PNG, path="/refine", kind="image/png")[0], 415)
+    finally:
+        api.shutdown()
+        api.server_close()
+
+
 def main():
     log = io.StringIO()
     with contextlib.redirect_stdout(log), tempfile.TemporaryDirectory() as folder:
@@ -393,6 +473,7 @@ def main():
         check_cli(Path(folder))
         check_api(Path(folder))
         check_hosted(Path(folder))
+        check_refine(Path(folder))
         check_key()
     expect("no upstream text in the log", SECRET in log.getvalue(), False)
     expect("no key in the log", KEY in log.getvalue(), False)

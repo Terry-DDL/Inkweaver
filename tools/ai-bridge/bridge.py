@@ -7,6 +7,7 @@ python3 tools/ai-bridge/bridge.py --fake   local: answers with a fixture and use
 python3 tools/ai-bridge/bridge.py --hosted hosted: listens on PORT, env-only key and limits
 """
 import argparse
+import base64
 import datetime
 import hashlib
 import json
@@ -21,8 +22,17 @@ from pathlib import Path
 
 from api_designer import MODELS, ApiDesigner, Ledger, read_key
 from designer import Cancelled, CliDesigner, DesignError, FakeDesigner
+try:
+    from preview_render import render_contact_sheet
+    from refine import RefiningDesigner, extract_json_object, has_sculptable_geometry
+except ImportError:
+    render_contact_sheet = None
+    RefiningDesigner = None
+    extract_json_object = None
+    has_sculptable_geometry = None
 
 MAX_PICTURE = 512 * 1024
+MAX_REFINE_BODY = 1_500_000
 PNG = b"\x89PNG\r\n\x1a\n"
 DEFAULT_HOSTED_CONCURRENT = 4
 DEFAULT_HOSTED_PER_MINUTE = 4
@@ -216,6 +226,8 @@ class Handler(BaseHTTPRequestHandler):
     def answer(self):
         if not self.allowed_host():
             raise DesignError(403, "forbidden")
+        if self.path == "/refine":
+            return self.answer_refine()
         if self.path != "/design":
             raise DesignError(404, "not_found")
         if self.server.paused:
@@ -246,6 +258,47 @@ class Handler(BaseHTTPRequestHandler):
             (self.server.keep / (name + ".json")).write_text(text, encoding="utf-8")
         return text, usage
 
+    def answer_refine(self):
+        """Second-stage endpoint so the app can display the first answer while refining it (IW-65)."""
+        if self.server.paused:
+            raise DesignError(503, "paused")
+        if render_contact_sheet is None or not hasattr(self.server.designer, "refine"):
+            raise DesignError(404, "not_supported")
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            raise DesignError(415, "not_json")
+        length = self.headers.get("Content-Length", "")
+        if not (length.isascii() and length.isdigit()):
+            raise DesignError(411, "length_required")
+        if len(length) > 9 or int(length) > MAX_REFINE_BODY:
+            raise DesignError(413, "too_large")
+        raw = self.rfile.read(int(length))
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+            png = base64.b64decode(payload["drawing"], validate=True)
+            first_json = payload["design"] if isinstance(payload["design"], str) else json.dumps(payload["design"])
+        except Exception:
+            raise DesignError(400, "bad_refine_payload")
+        if len(png) > MAX_PICTURE or not png.startswith(PNG):
+            raise DesignError(400, "not_a_png")
+        parsed = extract_json_object(first_json)
+        if not has_sculptable_geometry(parsed):
+            raise DesignError(400, "empty_design")
+        refusal = self.server.rate.allow(self.caller_address())
+        if refusal:
+            raise DesignError(429, refusal)
+        if not self.server.acquire_slot():
+            raise DesignError(503, "busy")
+        try:
+            t0 = time.monotonic()
+            preview = render_contact_sheet(parsed)
+            render_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            text, usage = self.server.designer.refine(png, first_json, preview, self.gone)
+            usage = dict(usage, render_ms=render_ms, preview_bytes=len(preview))
+        finally:
+            self.server.release_slot()
+        return text, usage
+
     def gone(self):
         """True once the app has closed the connection, so that no quota is spent on a dropped drawing."""
         if not select.select([self.connection], [], [], 0)[0]:
@@ -271,6 +324,7 @@ def main():
     p.add_argument("--ledger", type=Path, default=Path.home() / ".inkweaver/gemini-usage.json", help="where usage counts are stored")
     p.add_argument("--fixture", default=None, help="the answer of --fake")
     p.add_argument("--delay", type=float, default=3, help="seconds before --fake answers")
+    p.add_argument("--refine", action="store_true", help="experimental: render 3 views offline and send one critique pass (IW-65)")
     a = p.parse_args()
 
     if a.hosted:
@@ -309,6 +363,9 @@ def main():
             name = "%s, thinking %s" % (", ".join(m for m, *_ in MODELS), a.thinking)
         else:
             designer, name = CliDesigner(a.model, a.limit), a.model
+        if a.refine and RefiningDesigner is not None and hasattr(designer, "refine"):
+            designer = RefiningDesigner(designer)
+            name += ", +refine"
         server = Bridge(a.port, designer, keep=a.keep)
         host = "127.0.0.1"
 

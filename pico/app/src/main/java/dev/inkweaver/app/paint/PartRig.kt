@@ -26,6 +26,7 @@ import kotlin.math.sqrt
 class PreparedPartRig internal constructor(
     internal val rig: PartRig,
     internal val bindingsByBatchIndex: Map<Int, PartRig.SkinBinding>,
+    internal val eyeRig: EyeRig? = null,
 )
 
 /**
@@ -351,7 +352,7 @@ internal class PartRig private constructor(
         val anchors = ArrayList<DetailAnchor>(members.size)
 
         val hasSkin = skinBind != null && skinBind.vertexCount > 0
-        val skinStride = if (hasSkin) maxOf(1, skinBind!!.vertexCount / 1800) else 1
+        val skinStride = if (hasSkin) maxOf(1, skinBind!!.vertexCount / 4000) else 1
         val pieceOf = IntArray(vc)
         for (verts in members.values) {
             if (hasSkin) {

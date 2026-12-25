@@ -13,7 +13,16 @@ import kotlin.math.sqrt
 private const val RING = 7f
 
 /** One mesh of the sculpture and how it is painted. */
-internal class Solid(val mesh: FormMesh, val texture: PaintTexture, val pigment: Pigment, val brush: Brush, val line: Float, val detail: Boolean = false)
+internal class Solid(
+    val mesh: FormMesh,
+    val texture: PaintTexture,
+    val pigment: Pigment,
+    val brush: Brush,
+    val line: Float,
+    val detail: Boolean = false,
+    val eyes: Boolean = false,
+    val eyeParts: List<dev.inkweaver.app.form.EyePart> = emptyList(),
+)
 
 internal class Placed(val item: WorldItem, val variant: Int, val offset: Float) {
     val distance = hypot(item.x, item.z)
@@ -36,7 +45,15 @@ internal class Placed(val item: WorldItem, val variant: Int, val offset: Float) 
  * Chooses how fine each item is, so that everything stays within [limit] triangles. Distant items lose detail first,
  * the old tree last, and nothing is left out. With [snowy], items also carry snow.
  */
-internal class DetailBudget(solids: List<Solid>, items: List<WorldItem>, seed: Long, limit: Int, private val snowy: Boolean, cancel: CancelCheck) {
+internal class DetailBudget(
+    solids: List<Solid>,
+    items: List<WorldItem>,
+    seed: Long,
+    limit: Int,
+    private val snowy: Boolean,
+    cancel: CancelCheck,
+    contourTriangles: IntArray = IntArray(solids.size) { i -> if (solids[i].line > 0) solids[i].mesh.triangleCount else 0 },
+) {
     private val meshes = HashMap<Int, ItemMesh>()
     var ridgeDetail = 1f
         private set
@@ -48,7 +65,7 @@ internal class DetailBudget(solids: List<Solid>, items: List<WorldItem>, seed: L
         this.items = items.map { Placed(it, (dice.next() * WorldKit.variants(it.kind)).toInt(), dice.range(0f, 40f)) }
             // Farthest first, which is also the order in which transparent leaves must be drawn.
             .sortedByDescending { it.distance }
-        var used = solids.sumOf { it.mesh.triangleCount * if (it.line > 0) 2 else 1 } + this.items.sumOf(::cost)
+        var used = solids.indices.sumOf { i -> solids[i].mesh.triangleCount + contourTriangles[i] } + this.items.sumOf(::cost)
         fun over() = used + Ridges.TRIANGLES * ridgeDetail > limit
         val order = this.items.sortedBy { it.item.kind == WorldKind.OLD_TREE }
         for (target in 1..WorldKit.COARSEST) for (p in order) {
@@ -61,9 +78,9 @@ internal class DetailBudget(solids: List<Solid>, items: List<WorldItem>, seed: L
         }
         if (over()) ridgeDetail = 0.5f
         // Only an oversized sculpture gets here. Details lose their contours first, then the body.
-        for (s in solids.sortedBy { it.texture == PaintTexture.SKIN }) if (over() && s.line > 0) {
-            used -= s.mesh.triangleCount
-            bare.add(s)
+        for (i in solids.indices.sortedBy { solids[it].texture == PaintTexture.SKIN }) if (over() && contourTriangles[i] > 0) {
+            used -= contourTriangles[i]
+            bare.add(solids[i])
         }
         // One mesh serves all moving items of a kind, so they take the coarsest level, which keeps the budget.
         for ((_, group) in this.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }) {
