@@ -29,7 +29,11 @@ internal class LifeFxLayer(
     private val environment: SharedEnvironment,
     private val palette: MoodPalette,
     private val subjectRadius: Float,
+    private val glowRgb: Int = 0xffd27a,
+    private val translucent: Boolean = false,
 ) {
+    private val glowLinear = Painter.rgb(glowRgb).let { c -> FloatArray(3) { Painter.linear(c[it]) } }
+    private val haloLinear = Painter.rgb(glowRgb).let { c -> FloatArray(3) { Painter.linear(Painter.mix(c[it], 1f, 0.22f)) } }
     private val state = LifeWorldFx()
     private val fxRoot = Entity().apply { setName("LifeFxRoot") }.also { group.rootEntity.addChild(it) }
 
@@ -73,27 +77,47 @@ internal class LifeFxLayer(
     private var bubbleTris = 0
 
     fun enqueue(queue: ArrayDeque<UploadTask>, sculptureBatches: List<PreparedBatchModels>) {
-        val primary = sculptureBatches.firstOrNull { !it.batch.transparent } ?: sculptureBatches.firstOrNull()
-        val glowSel = primary?.let {
+        // Never select glow triangles from a SKIN batch (whose vertex colors are white Pigment.Light) or from a
+        // dynamically skinned mesh (which would leave a frozen static shell torn away from waving limbs/tentacles, IW-81).
+        val staticColored = sculptureBatches.firstOrNull {
+            !it.isDynamic && !it.batch.transparent && it.batch.texture != PaintTexture.SKIN && it.batch.texture != PaintTexture.SOLID
+        }
+        val glowSel = staticColored?.let {
             LifeWorldFx.selectGlowTriangles(it.batch.positions, it.batch.colors, it.batch.indices, inflate = 0.022f)
         }
-        if (glowSel != null) {
+        if (glowSel != null && glowSel.matchedBrightFaces) {
             glowCenter = Vector3(glowSel.centerX, glowSel.centerY, glowSel.centerZ)
             glowRadius = glowSel.radius
         } else {
-            glowRadius = subjectRadius.coerceIn(0.6f, 3.0f)
+            val anyBody = sculptureBatches.firstOrNull { it.batch.texture != PaintTexture.SOLID } ?: sculptureBatches.firstOrNull()
+            val pos = anyBody?.batch?.positions
+            if (pos != null && pos.size >= 3) {
+                var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var minZ = Float.MAX_VALUE
+                var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+                for (i in pos.indices step 3) {
+                    val x = pos[i]; val y = pos[i + 1]; val z = pos[i + 2]
+                    if (x < minX) minX = x; if (x > maxX) maxX = x
+                    if (y < minY) minY = y; if (y > maxY) maxY = y
+                    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
+                }
+                glowCenter = Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f)
+                val dx = (maxX - minX) * 0.5f; val dy = (maxY - minY) * 0.5f; val dz = (maxZ - minZ) * 0.5f
+                glowRadius = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.45f, 3.0f)
+            } else {
+                glowRadius = subjectRadius.coerceIn(0.6f, 3.0f)
+            }
         }
 
         queue += UploadTask("fx_glow") {
             val mat = makeFxMat(null, null, depthWrite = false).also { glowMat = it }
             if (glowSel != null && glowSel.indices.isNotEmpty()) {
-                val mesh = uploadSimpleMesh(glowSel.positions, glowSel.normals, glowSel.indices, WARM_GLOW_LINEAR, 0.92f, "inkweaver_fx_glow")
+                val mesh = uploadSimpleMesh(glowSel.positions, glowSel.normals, glowSel.indices, glowLinear, 0.75f, "inkweaver_fx_glow")
                 glowTris = glowSel.indices.size / 3
                 glowEnt = addModel("FxGlowOverlay", mesh, mat, EnvironmentOrder.LIGHT_SHAFTS - 4, parent = swellRoot)
             }
             val mistTex = environment.resolveTexture(PaintTexture.MIST, false, null)
             val haloMat = makeFxMat(mistTex, environment.resolveSampler(PaintTexture.MIST), depthWrite = false).also { glowHaloMat = it }
-            val quadMesh = uploadSoftQuad(WARM_HALO_LINEAR, 0.95f, "inkweaver_fx_halo")
+            val quadMesh = uploadSoftQuad(haloLinear, 0.85f, "inkweaver_fx_halo")
             quadTris = 2
             repeat(2) { i ->
                 glowHalos += addModel("FxGlowHalo_$i", quadMesh, haloMat, EnvironmentOrder.LIGHT_SHAFTS - 3, parent = swellRoot)
@@ -168,13 +192,13 @@ internal class LifeFxLayer(
         if (!state.anyActive()) return
         state.advance(nowSec)
 
-        // 1. GLOW: warm sunlit gold shell on subject/windows + tight soft halo (never spilling over the sky).
+        // 1. GLOW: subject-hued luminous shell (static bright faces) + tight soft halo (never peach-washing translucent bodies, IW-81).
         val glow = state.activeOf(LifeAction.GLOW)
         if (glow != null) {
             val s = glow.strength
             setEntVisible(glowEnt, s > 0.01f)
-            glowMat?.setOpacity(s * 0.82f)
-            glowHaloMat?.setOpacity(s * 0.42f)
+            glowMat?.setOpacity(s * if (translucent) 0.34f else 0.56f)
+            glowHaloMat?.setOpacity(s * if (translucent) 0.38f else 0.42f)
             val pulse = 1f + 0.14f * sin(glow.progress * PI.toFloat())
             glowHalos.forEachIndexed { idx, ent ->
                 setEntVisible(ent, s > 0.01f)

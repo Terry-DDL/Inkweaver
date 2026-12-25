@@ -1,14 +1,30 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFront
+import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.LifePlan
+import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.MotionCarry
+import dev.inkweaver.app.form.MotionParams
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.form.PartMove
+import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.Skin
+import dev.inkweaver.app.form.SkinPattern
+import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.SubjectMaterial
+import dev.inkweaver.app.form.WorldPlan
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
@@ -281,6 +297,94 @@ class LivingThingsTest {
             }
         }
         CreaturePreviewTest().writePng(out, sw, sh, sheet)
+    }
+
+    private fun countConnectedComponents(positions: FloatArray, indices: IntArray): Int {
+        val vc = positions.size / 3
+        if (vc == 0) return 0
+        val parent = IntArray(vc) { it }
+        fun find(x0: Int): Int {
+            var x = x0
+            while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }
+            return x
+        }
+        for (t in indices.indices step 3) {
+            val a = find(indices[t]); val b = find(indices[t + 1]); val c = find(indices[t + 2])
+            if (a != b) parent[b] = a
+            if (a != c) parent[c] = a
+        }
+        val roots = HashSet<Int>()
+        for (v in 0 until vc) roots += find(v)
+        return roots.size
+    }
+
+    @Test
+    fun translucentGlowAndAttachedStrandsWorkGenerally() {
+        // 1. Jellyfish (a05): translucent violet SKIN batch, subject-hued lavender glow (not peach/amber),
+        //    and all hanging tentacles form one single connected component fastened to the bell.
+        val jelly = loadDesign("src/test/resources/anything/a05.json")
+        assertTrue("jellyfish must be translucent", PaintedWorld.isTranslucentSubject(jelly))
+        val glowRgb = PaintedWorld.subjectGlowRgb(jelly)
+        val gr = (glowRgb shr 16) and 0xFF; val gg = (glowRgb shr 8) and 0xFF; val gb = glowRgb and 0xFF
+        assertTrue("jellyfish glow stays violet/lavender, not peach/amber (rgb=$gr,$gg,$gb)", gb >= gr * 0.9f && gb > gg)
+
+        val built = FormEngine.build(jelly, 7L, PaintLimits.FORM)
+        val sculp = built.sculpture!!
+        val comps = countConnectedComponents(sculp.mesh.positions, sculp.mesh.indices)
+        assertTrue("jellyfish bell + all hanging tentacles must be 1 connected mesh (got $comps)", comps == 1)
+
+        val world = PaintedWorld.of(built, jelly.skin, 7L)
+        val skinBatch = world.batches.first { it.layer == PaintLayer.SCULPTURE && it.texture == PaintTexture.SKIN }
+        assertTrue("jellyfish SKIN batch is transparent", skinBatch.transparent)
+        var minA = 1f; var maxA = 0f
+        for (i in 3 until skinBatch.colors.size step 4) {
+            val a = skinBatch.colors[i]
+            if (a < minA) minA = a; if (a > maxA) maxA = a
+        }
+        assertTrue("translucent body has Fresnel alpha gradient ($minA..$maxA)", minA in 0.35f..0.68f && maxA > minA + 0.14f)
+
+        // 2. Unseen translucent spirit (not in fixtures): glowing cyan air lantern with cut hollow + hanging ribbons.
+        val spirit = FormDesign(
+            name = "Sea Lantern Spirit",
+            story = "general unseen translucent subject",
+            kind = DesignKind.CREATURE,
+            viewDistance = 6f,
+            skin = Skin(SkinPattern.CLOUDS, tint = 0x359ec4, accent = 0xc8f4ff, dark = 0f),
+            parts = listOf(
+                Ball(P3(0f, 2.2f, 0f), P3(0.65f, 0.55f, 0.65f), cut = false, blend = 0.1f, mirror = false),
+                Ball(P3(0f, 1.8f, 0f), P3(0.50f, 0.32f, 0.50f), cut = true, blend = 0f, mirror = false),
+                Limb(floatArrayOf(0f, 2.15f, 0f, 0.08f, 0.06f, 1.5f, 0.03f, 0.05f, -0.05f, 0.8f, 0f, 0.03f), 0.05f, false, PartMove.WAVE),
+                Limb(floatArrayOf(0.32f, 2.0f, 0.28f, 0.05f, 0.38f, 1.3f, 0.34f, 0.035f, 0.30f, 0.65f, 0.30f, 0.02f), 0.04f, true, PartMove.WAVE),
+            ),
+            details = emptyList(),
+            world = WorldPlan(Mood.NIGHT, Ground.SAND, Ridge.DUNES, SkyLight.MOON, emptyList(), emptyList(), Setting.UNDERWATER),
+            life = LifePlan(
+                material = SubjectMaterial.AIR,
+                motion = MotionParams(carry = MotionCarry.FLOAT, wave = 0.5f),
+                near = listOf(LifeStep(LifeAction.GLOW, secs = 3f)),
+            ),
+        )
+        assertTrue("unseen glowing air spirit is translucent", PaintedWorld.isTranslucentSubject(spirit))
+        val spGlow = PaintedWorld.subjectGlowRgb(spirit)
+        assertTrue("unseen cyan spirit glows cyan/blue, not amber", (spGlow and 0xFF) > ((spGlow shr 16) and 0xFF))
+        val spBuilt = FormEngine.build(spirit, 7L, PaintLimits.FORM)
+        assertTrue("unseen spirit strands stay fastened as 1 mesh", countConnectedComponents(spBuilt.sculpture!!.mesh.positions, spBuilt.sculpture!!.mesh.indices) == 1)
+
+        // 3. Opaque creatures (octopus, cat) remain opaque.
+        assertTrue("octopus stays opaque", !PaintedWorld.isTranslucentSubject(loadDesign("src/test/resources/anything/a01.json")))
+        assertTrue("cat stays opaque", !PaintedWorld.isTranslucentSubject(loadDesign("src/test/resources/ai/answer-cat.json")))
+
+        val p1Dir = File("/tmp/iw81_p1").takeIf { it.isDirectory }
+        if (p1Dir != null) {
+            val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+            val skinTex = world.skinPicture?.let { skinTexLinear(it) }
+            val fa = BodyFront.angle(jelly); val sc = worldScaleOf(jelly, batches)
+            val full = renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 22f, 10f, null, null, 240, 240)
+            val close = renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 8f, 6f, 0.7f, null, 240, 240)
+            val beforeFull = File("/tmp/iw81_before/a05_jellyfish_full.rgb").readBytes()
+            val beforeClose = File("/tmp/iw81_before/a05_jellyfish_close.rgb").readBytes()
+            stitchGrid(listOf(listOf(beforeFull, full, beforeClose, close)), 240, 240, File(p1Dir, "jellyfish_p1.png"))
+        }
     }
 
     @Test

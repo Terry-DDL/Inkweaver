@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.Bounds
 import dev.inkweaver.app.form.BuiltForm
 import dev.inkweaver.app.form.BuiltSubject
@@ -11,7 +12,9 @@ import dev.inkweaver.app.form.FormLimits
 import dev.inkweaver.app.form.FormMesh
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.InflatedDrawing
+import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.Scatter
 import dev.inkweaver.app.form.SculptField
@@ -20,6 +23,7 @@ import dev.inkweaver.app.form.Settings
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
@@ -155,17 +159,20 @@ class PaintedWorld private constructor(
                 }
                 s to own
             }
-            built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, subject = true), 1f)) }
+            val translucent = isTranslucentSubject(built.design)
+            val bodyLine = if (translucent) 0f else 1f
+            val bodyShade = if (translucent) 0.55f else 1f
+            built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), bodyLine)) }
             for (d in built.details) {
                 if (d.skinned) {
-                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, subject = true), 1f, detail = true))
+                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), bodyLine, detail = true))
                 } else {
                     // Eyes have built-in dark eyelid rims and animate live (gaze & blink), so they skip static contour shells.
                     solids.add(
                         Solid(
                             d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors),
-                            Brush(shade = if (d.eyes) 0.25f else 1f, subject = true),
-                            line = if (d.eyes) 0f else 0.8f,
+                            Brush(shade = if (d.eyes) 0.25f else if (translucent) 0.65f else 1f, subject = true),
+                            line = if (d.eyes || translucent) 0f else 0.8f,
                             detail = true, eyes = d.eyes, eyeParts = d.eyeParts,
                         ),
                     )
@@ -315,16 +322,19 @@ class PaintedWorld private constructor(
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
             val pendingEyes = ArrayList<Triple<BatchBuffer, Int, dev.inkweaver.app.form.EyePart>>()
             var drawingPicture: SkinPicture? = null
+            val translucentSubject = isTranslucentSubject(skinDesign)
             for ((idx, s) in solids.withIndex()) {
                 cancel.check()
                 val m = s.mesh
-                val target = out.of(s.texture, PaintLayer.SCULPTURE)
+                val isClearSkin = translucentSubject && s.texture == PaintTexture.SKIN
+                val target = out.of(s.texture, PaintLayer.SCULPTURE, clear = isClearSkin)
                 if (rawDrawing != null && m === rawDrawing.body && s.texture == PaintTexture.SKIN) {
                     drawingPicture = DrawingPainter.paintBody(target, rawDrawing, m, palette, seed)
                 } else if (rawDrawing != null && m === rawDrawing.marks) {
                     target.addMetric(m.positions, m.normals, m.indices, DrawingPainter.paintMarks(m, palette, seed))
                 } else {
                     val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = primaryFace)
+                    if (isClearSkin) applyTranslucentBody(m.positions, m.normals, paint, HOME, s.detail)
                     if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty() && skinDesign != null && skinSpec != null) {
                         pendingSkin += s to paint
                     } else if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty()) {
@@ -345,7 +355,7 @@ class PaintedWorld private constructor(
             }
             val skinPicture = drawingPicture ?: if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
                 cancel.check()
-                SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE), pendingSkin, skinDesign, skinField, skinShapes, skinSpec)
+                SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE, clear = translucentSubject), pendingSkin, skinDesign, skinField, skinShapes, skinSpec)
             } else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
@@ -456,6 +466,91 @@ class PaintedWorld private constructor(
             val fx = kotlin.math.cos(fa); val fz = kotlin.math.sin(fa)
             val faceR = maxOf(spread * 1.55f + maxEyeR * 3.0f, 0.34f).coerceAtMost(1.35f)
             return SubjectFace(ex + fx * faceR * 0.14f, ey - faceR * 0.14f, ez + fz * faceR * 0.14f, faceR, fx, fz)
+        }
+
+        /**
+         * True when a subject's material and luminous/floating nature make its body translucent (IW-81):
+         * e.g. glowing/floating water or luminous air beings without opaque scales or planks.
+         */
+        internal fun isTranslucentSubject(design: FormDesign?): Boolean {
+            if (design == null) return false
+            val life = design.effectiveLife()
+            val mat = life.effectiveMaterial(design)
+            val hasGlow = life.idle.any { it.action == LifeAction.GLOW } ||
+                life.near.any { it.action == LifeAction.GLOW } ||
+                life.touch.any { seq -> seq.any { it.action == LifeAction.GLOW } } ||
+                life.rules.any { it.kind == ActKind.LIGHT }
+            if (mat == SubjectMaterial.WATER) {
+                val floats = life.motion?.carry == MotionCarry.FLOAT
+                val smoothSkin = design.skin.pattern != SkinPattern.SCALES && design.skin.pattern != SkinPattern.PLANKS
+                return (hasGlow || floats) && smoothSkin
+            }
+            return mat == SubjectMaterial.AIR && hasGlow
+        }
+
+        /**
+         * Luminous glow colour for `GLOW` and `ActKind.LIGHT` derived from the subject's own pigment (IW-81):
+         * translucent or cool-hued bodies glow in a lifted pastel of their own hue instead of turning peach under amber.
+         */
+        internal fun subjectGlowRgb(design: FormDesign?): Int {
+            if (design == null) return 0xffd27a
+            val tint = Painter.rgb(design.skin.tint)
+            val accent = Painter.rgb(design.skin.accent)
+            val hi = maxOf(tint[0], tint[1], tint[2])
+            val lo = minOf(tint[0], tint[1], tint[2])
+            val sat = if (hi > 1e-4f) (hi - lo) / hi else 0f
+            val coolHue = tint[2] > tint[0] * 0.92f || (tint[1] > tint[0] * 1.08f && tint[2] > 0.35f)
+            if (!isTranslucentSubject(design) && (!coolHue || sat < 0.18f)) return 0xffd27a
+            // Lift the subject's own tint + soft accent toward a bright bioluminescent hue.
+            var r = Painter.mix(tint[0], accent[0], 0.30f)
+            var g = Painter.mix(tint[1], accent[1], 0.30f)
+            var b = Painter.mix(tint[2], accent[2], 0.30f)
+            val m = maxOf(r, g, b).coerceAtLeast(1e-4f)
+            val gain = (0.94f / m).coerceAtMost(1.8f)
+            r = Painter.mix((r * gain).coerceIn(0f, 1f), 1f, 0.24f)
+            g = Painter.mix((g * gain).coerceIn(0f, 1f), 1f, 0.24f)
+            b = Painter.mix((b * gain).coerceIn(0f, 1f), 1f, 0.24f)
+            val ri = (r * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val gi = (g * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val bi = (b * 255f + 0.5f).toInt().coerceIn(0, 255)
+            return (ri shl 16) or (gi shl 8) or bi
+        }
+
+        /**
+         * Fresnel-weighted translucency & gentle self-luminous lift for translucent bodies (IW-81):
+         * clearer through the belly/centre so background & inner strands show through, brighter & fuller along the rim.
+         */
+        private fun applyTranslucentBody(
+            positions: FloatArray,
+            normals: FloatArray,
+            paint: Paint,
+            viewer: FloatArray,
+            isDetail: Boolean,
+        ) {
+            val count = positions.size / 3
+            for (i in 0 until count) {
+                val o = i * 3
+                val dx = viewer[0] - positions[o]
+                val dy = viewer[1] - positions[o + 1]
+                val dz = viewer[2] - positions[o + 2]
+                val front = kotlin.math.abs(normals[o] * dx + normals[o + 1] * dy + normals[o + 2] * dz) /
+                    maxOf(length(dx, dy, dz), 1e-6f)
+                val edge = (1f - front).coerceIn(0f, 1f)
+                val rim = edge * edge
+                val alpha = if (isDetail) {
+                    (0.46f + 0.36f * rim).coerceIn(0.42f, 0.84f)
+                } else {
+                    (0.54f + 0.32f * rim + 0.06f * Painter.step(0.6f, 1f, normals[o + 1])).coerceIn(0.50f, 0.90f)
+                }
+                val cOff = i * 4
+                // Keep bioluminescent bodies luminous even in night/underwater moods, with soft rim glow.
+                val glowLift = 1.18f + 0.26f * rim
+                for (k in 0..2) {
+                    paint.color[cOff + k] = (paint.color[cOff + k] * glowLift + 0.03f * rim).coerceIn(0f, 1f)
+                }
+                paint.color[cOff + 3] = alpha
+                paint.ink[cOff + 3] = (0.55f + 0.35f * rim).coerceIn(0.50f, 0.92f)
+            }
         }
 
         /** One item on its own, standing at x = [x]. */

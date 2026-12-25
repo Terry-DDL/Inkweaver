@@ -69,6 +69,7 @@ internal class PartRig private constructor(
         val radius: Float,
         val hipY: Float = ay,
         val legId: Int = -1,
+        val chainId: Int = -1,
     ) {
         val len: Float = dist3(ax, ay, az, bx, by, bz).coerceAtLeast(1e-4f)
     }
@@ -334,6 +335,7 @@ internal class PartRig private constructor(
     private val footScratch = FloatArray(4)
     private val scoreScratch = FloatArray(bones.size)
     private val legMinDScratch = FloatArray(maxOf(1, legChains.size))
+    private val chainMinDScratch = FloatArray(maxOf(1, motionChains.size))
     private val topIdxScratch = IntArray(4)
     private val topWScratch = FloatArray(4)
 
@@ -583,6 +585,17 @@ internal class PartRig private constructor(
                 if (d < bestLegD) bestLegD = d
             }
         }
+        // Track closest distance per WAVE/SWAY strand chain so neighboring hanging tentacles move as whole independent chains (IW-81).
+        var bestChainD = Float.MAX_VALUE
+        if (motionChains.size >= 2) {
+            chainMinDScratch.fill(Float.MAX_VALUE)
+            for (b in bones) {
+                if ((b.role != Role.WAVE && b.role != Role.SWAY) || b.chainId < 0) continue
+                val d = pointToSegmentDist(px, py, pz, b.ax, b.ay, b.az, b.bx, b.by, b.bz)
+                if (d < chainMinDScratch[b.chainId]) chainMinDScratch[b.chainId] = d
+                if (d < bestChainD) bestChainD = d
+            }
+        }
         for (bi in bones.indices) {
             val b = bones[bi]
             var sideW = 1f
@@ -621,10 +634,20 @@ internal class PartRig private constructor(
                     }
                 }
                 Role.WAG, Role.WAVE -> {
+                    if (b.role == Role.WAVE && b.chainId >= 0 && bestChainD < Float.MAX_VALUE) {
+                        val dd = (chainMinDScratch[b.chainId] - bestChainD).coerceAtLeast(0f)
+                        w *= exp(-dd * dd / (2f * 0.16f * 0.16f))
+                    }
                     val root = bones[b.parent.coerceAtLeast(0)]
                     if (b.segIndex == 0 && dist3(px, py, pz, b.ax, b.ay, b.az) > b.len * 1.4f && root.role == Role.BODY) w *= 0.2f
                 }
-                Role.FLAP, Role.SWAY -> Unit
+                Role.SWAY -> {
+                    if (b.chainId >= 0 && bestChainD < Float.MAX_VALUE) {
+                        val dd = (chainMinDScratch[b.chainId] - bestChainD).coerceAtLeast(0f)
+                        w *= exp(-dd * dd / (2f * 0.16f * 0.16f))
+                    }
+                }
+                Role.FLAP -> Unit
             }
             scoreScratch[bi] = w
         }
@@ -1079,9 +1102,9 @@ internal class PartRig private constructor(
 
             val anyExplicitLimbMove = design.parts.any { it is Limb && it.move != null }
 
-            fun addBone(role: Role, seg: Int, parent: Int, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, side: Int, r: Float, hipY: Float = ay, legId: Int = -1): Int {
+            fun addBone(role: Role, seg: Int, parent: Int, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, side: Int, r: Float, hipY: Float = ay, legId: Int = -1, chainId: Int = -1): Int {
                 val idx = bones.size
-                bones += Bone(idx, role, seg, parent, ax, ay, az, bx, by, bz, side, r, hipY, legId)
+                bones += Bone(idx, role, seg, parent, ax, ay, az, bx, by, bz, side, r, hipY, legId, chainId)
                 return idx
             }
 
@@ -1331,11 +1354,12 @@ internal class PartRig private constructor(
                     if (role == Role.FLAP) limbFlapSides += side
                     val parentSpine = nearestSpineIndex(rx0, p.nodes[1], rz0)
                     var parent = parentSpine
+                    val cId = motionChains.size
                     for (i in 0 until n - 1) {
                         val b = i * 4
                         val ax = frame.toCanonX(p.nodes[b], p.nodes[b + 2] * sz); val az = frame.toCanonZ(p.nodes[b], p.nodes[b + 2] * sz)
                         val bx = frame.toCanonX(p.nodes[b + 4], p.nodes[b + 6] * sz); val bz = frame.toCanonZ(p.nodes[b + 4], p.nodes[b + 6] * sz)
-                        val bi = addBone(role, i, parent, ax, p.nodes[b + 1], az, bx, p.nodes[b + 5], bz, side = side, r = maxOf(p.nodes[b + 3], p.nodes[b + 7]))
+                        val bi = addBone(role, i, parent, ax, p.nodes[b + 1], az, bx, p.nodes[b + 5], bz, side = side, r = maxOf(p.nodes[b + 3], p.nodes[b + 7]), chainId = cId)
                         bIds[i] = bi
                         parent = bi
                     }

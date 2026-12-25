@@ -45,6 +45,8 @@ internal class ActStage(
     private val playStep: (LifeStep) -> Unit,
     private val subjectPlace: () -> FloatArray,
     private val onFxSound: (LifeAction) -> Unit,
+    private val subjectLightRgb: Int = LIGHT_RGB,
+    private val translucentSubject: Boolean = false,
 ) {
     private class Shell(val of: ActShell, val mesh: MeshResource, val material: UnlitMaterial, val entity: Entity) {
         val points = FloatArray(of.positions.size)
@@ -126,9 +128,10 @@ internal class ActStage(
         val p = plan ?: return
         for ((n, s) in p.shells.withIndex()) queue += UploadTask("act_shell_$n") {
             val rule = p.rules[s.rule]
-            val rgb = if (rule.kind == ActKind.COLOR) rule.color else LIGHT_RGB
+            val rgb = if (rule.kind == ActKind.COLOR) rule.color else subjectLightRgb
             val mesh = upload(s.positions, FloatArray(s.positions.size / 3 * 2), s.indices, rgb, PaintTexture.SOLID, "inkweaver_act_shell_$n")
-            val material = material(PaintTexture.SOLID)
+            val culling = if (rule.kind == ActKind.LIGHT) MaterialCullingMode.BACK else MaterialCullingMode.NONE
+            val material = material(PaintTexture.SOLID, culling)
             shells += Shell(s, mesh, material, entity("ActShell_$n", mesh, material, swellRoot))
         }
     }
@@ -305,7 +308,12 @@ internal class ActStage(
             val rule = plan!!.rules[shell.of.rule]
             val strength = player!!.value(shell.of.rule) * rule.amount
             shell.entity.components[ModelComponent::class.java]?.isVisible = strength > 0.01f
-            shell.material.setOpacity(strength.coerceIn(0f, 1f) * if (rule.kind == ActKind.COLOR) 0.85f else 0.6f)
+            val maxOp = when {
+                rule.kind == ActKind.COLOR -> 0.85f
+                translucentSubject -> 0.22f
+                else -> 0.30f
+            }
+            shell.material.setOpacity(strength.coerceIn(0f, 1f) * maxOp)
             if (strength <= 0.01f) continue
             val batch = prepared.subjectBatches[shell.of.mesh]
             val base = batches[batch].batch.positions
@@ -469,11 +477,11 @@ internal class ActStage(
         ).also { group.meshes += it }
     }
 
-    private fun material(texture: PaintTexture): UnlitMaterial {
+    private fun material(texture: PaintTexture, culling: MaterialCullingMode = MaterialCullingMode.NONE): UnlitMaterial {
         val image = if (texture == PaintTexture.MIST) environment.resolveTexture(texture, false, null) else null
         val sampler = if (image != null) environment.resolveSampler(texture) else null
         return PaintedBatchRenderer.makeMaterial(
-            image, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false, opacity = 0f,
+            image, sampler, BlendingMode.TRANSPARENT, culling, depthWrite = false, opacity = 0f,
         ).also { group.materials += it }
     }
 

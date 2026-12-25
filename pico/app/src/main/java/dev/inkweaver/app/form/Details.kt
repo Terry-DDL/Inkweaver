@@ -283,14 +283,36 @@ object DetailBuilder {
 
         // Multi-point open curve: keep even thickness for non-creatures (kite string, kite tail, pedals, cords)
         // and for creature lines anchored at both ends (brows, smiles, collars, straps).
+        // Fasten hanging creature strands cleanly into the body/bell above when their root sits just inside a carved hollow.
         val field = sculpture?.field
+        val pts = d.points.toMutableList()
+        if (isCreature && field != null && pts.size >= 3) {
+            val p0 = pts.first()
+            val pLast = pts.last()
+            val s0 = field.sample(p0.x, p0.y, p0.z * side)
+            if (p0.y > pLast.y + 0.35f && s0 in 0.004f..0.28f) {
+                val p1 = pts[1]
+                val rx = p0.x - p1.x; val ry = max(0.35f, p0.y - p1.y); val rz = p0.z - p1.z
+                val rl = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
+                val dx = rx / rl; val dy = ry / rl; val dz = rz / rl
+                for (st in 1..28) {
+                    val t = st * 0.012f
+                    val qx = p0.x + dx * t; val qy = p0.y + dy * t; val qz = p0.z + dz * t
+                    if (field.sample(qx, qy, qz * side) <= -0.01f) {
+                        pts[0] = P3(qx + dx * 0.015f, qy + dy * 0.015f, qz + dz * 0.015f)
+                        break
+                    }
+                }
+            }
+        }
+        val adjControl = FloatArray(pts.size * 3) { pts[it / 3].axis(it % 3) }
         val anchorTol = max(d.radius * 3.5f, 0.14f)
-        val startSdf = field?.sample(d.points.first().x, d.points.first().y, d.points.first().z * side) ?: 1f
-        val endSdf = field?.sample(d.points.last().x, d.points.last().y, d.points.last().z * side) ?: 1f
+        val startSdf = field?.sample(pts.first().x, pts.first().y, pts.first().z * side) ?: 1f
+        val endSdf = field?.sample(pts.last().x, pts.last().y, pts.last().z * side) ?: 1f
         val bothAnchored = startSdf < anchorTol && endSdf < anchorTol
         val evenThickness = !isCreature || bothAnchored
         val baseR = if (!isCreature) max(d.radius, 0.015f) else d.radius
-        Curve.sample(control, steps)?.let { path ->
+        Curve.sample(adjControl, steps)?.let { path ->
             if (evenThickness) {
                 Curve.tube(out, path, q.tubeSides) { baseR }
             } else if (endSdf + 0.04f < startSdf) {
