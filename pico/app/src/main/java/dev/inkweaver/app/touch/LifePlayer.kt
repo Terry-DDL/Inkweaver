@@ -95,6 +95,8 @@ class LifePlayer(
     private var bodyFollows = false
     private var joltSec = 0f
     private var noticeSec = 0f
+    private var seen = false
+    private var rested = 0f
     private var poseScale = 1f
     private var poseY = 0f
     private var goalOn = false
@@ -161,7 +163,7 @@ class LifePlayer(
 
     /** Answers a person who came close: the AI's `near` moves, or a fresh wish. */
     fun triggerNear(headX: Float, headZ: Float) {
-        noticeSec = NOTICE_SEC
+        if (alive) noticeSec = NOTICE_SEC
         mind.interrupt()
         if (activeSteps.isEmpty() && plan.near.isNotEmpty()) startList(plan.near, headX, headZ)
     }
@@ -180,7 +182,7 @@ class LifePlayer(
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = 0f; baseCrouchY = 0f
         clockSec = 0f
         lastDist = Float.NaN; approach = 0f; headSpeed = 0f; stillSec = 0f; isNear = false; bodyFollows = false
-        joltSec = 0f; noticeSec = 0f; poseScale = 1f; poseY = 0f
+        joltSec = 0f; noticeSec = 0f; seen = false; rested = 0f; poseScale = 1f; poseY = 0f
         mind.reset()
     }
 
@@ -303,8 +305,10 @@ class LifePlayer(
         val j = if (joltSec > 0f) 1f - joltSec / JOLT_SEC else 0f
         val jolt = if (joltSec > 0f) sin(PI.toFloat() * sqrt(j)) else 0f
         val notice = if (noticeSec > 0f) sin(PI.toFloat() * (1f - noticeSec / NOTICE_SEC)) else 0f
-        scaleMul = poseScale + 0.2f * jolt + 0.06f * notice
+        scaleMul = poseScale + 0.2f * jolt + 0.12f * notice
         offsetY = poseY + if (alive) 0.22f * jolt * (1f - 0.5f * bulk) else 0f
+        // It draws itself up and lifts its front: feet stay where they are.
+        if (alive) pitchRad -= 0.16f * notice * dt * POSE_RATE
         if (!alive) rollRad += 0.05f * jolt * sin(j * 6f * PI.toFloat())
     }
 
@@ -320,6 +324,10 @@ class LifePlayer(
         headSpeed += ((if (jumped) 0f else step / dt) - headSpeed) * k
         stillSec = if (headSpeed < 0.15f) stillSec + dt else 0f
         lastDist = dist; lastHeadAtX = headX; lastHeadAtZ = headZ
+        if (alive && dist < Mind.SEES) {
+            if (!seen || (rested > RESTED_SEC && headSpeed > 0.3f)) { seen = true; noticeSec = NOTICE_SEC }
+        }
+        rested = if (stillSec > 0f) stillSec else if (headSpeed > 0.3f) 0f else rested
         if (alive) mind.feel(dt, dist, approach, stillSec, (headSpeed - abs(approach)).coerceAtLeast(0f))
         if (alive && approach > 1f && mind.age > 0.8f) mind.interrupt()
 
@@ -350,8 +358,8 @@ class LifePlayer(
             Want.WATCH, Want.TRICK -> if (mind.age > 1f && dist > 4.5f) goHome(true)
             Want.COME -> nearPerson(headX, headZ, minHeadDist + 0.4f, cruise * 0.6f)
             Want.FOLLOW -> nearPerson(headX, headZ, minHeadDist + 1f, cruise)
-            Want.KEEP_AWAY -> if (dist < minHeadDist + 1.8f) away(toward, 1.2f, cruise * 0.8f)
-            Want.FLEE -> if (dist < minHeadDist + 3f) away(toward, 3f, cruise * 1.8f)
+            Want.KEEP_AWAY -> if (dist < minHeadDist + 3.5f) away(toward, 1.2f, cruise * 0.8f)
+            Want.FLEE -> if (dist < minHeadDist + 4.5f) away(toward, 3f, cruise * 1.8f)
             Want.THREATEN -> {
                 // Rise and spread, rush, and stop short.
                 if (mind.age < 0.9f) {
@@ -589,7 +597,8 @@ class LifePlayer(
         private const val MAX_ANSWER_SEC = 12.0f
         private const val POSE_RATE = 7.0f
         private const val JOLT_SEC = 0.6f
-        private const val NOTICE_SEC = 0.5f
+        private const val NOTICE_SEC = 0.9f
+        private const val RESTED_SEC = 2f
         private const val NEAR_EDGE = 3.2f
         /** Within this many metres the person has its attention. */
         const val ATTENTION = 12f
