@@ -1,367 +1,483 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Ball
+import dev.inkweaver.app.form.BodyFrame
+import dev.inkweaver.app.form.Box
+import dev.inkweaver.app.form.Curl
 import dev.inkweaver.app.form.Eye
+import dev.inkweaver.app.form.Fan
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Limb
+import dev.inkweaver.app.form.Line
+import dev.inkweaver.app.form.Orb
+import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.form.PartMove
+import dev.inkweaver.app.form.Spike
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Two movements laid over the posed skin of any drawing (IW-45):
- * the head (where the eyes are, else the front end) turns by itself, and a long chain of joined limbs follows its own
- * head like a train on its track, keeping the length of every piece. It reads only geometry.
+ * Two movements laid over the posed skin of any drawing (IW-45, IW-58): the head turns as one rigid piece with
+ * everything on it, bending only at a soft neck, and the free length of a really long body follows its leader by
+ * angle, each piece a little later than the one before. Nothing remembers places. It reads only geometry.
  */
 internal class BodyBend private constructor(
-    val headX: Float, val headY: Float, val headZ: Float,
-    private val neckX: Float, private val neckZ: Float,
-    private val headRadius: Float,
-    private val front: Float,
+    private val frame: BodyFrame,
+    /** The solids and details that turn with the head, in design space; empty when there is no separate head. */
+    private val head: List<Capsule>,
+    private val pivotX: Float, private val pivotZ: Float,
+    private val neckWidth: Float,
+    private val maxHeadYaw: Float,
+    private val headReach: Float,
     /** The chain at rest, head first, (x, y, z) per joint; empty for a body that is not long. */
     val restChain: FloatArray,
+    /** How many pieces behind the head never bend, because legs or wings carry them. */
+    private val stiff: Int,
+    /** How far the body reaches out from the chain. */
+    private val girth: Float,
 ) {
-    class Binding(val head: FloatArray, val segment: IntArray, val along: FloatArray)
+    /** [head] is each vertex's share of the head turn, [share] its weight on every piece of the chain. */
+    class Binding(val head: FloatArray, val share: FloatArray)
+
+    /** A round-ended piece from [a] to [b]; a ball or box is one with equal ends and three radii. */
+    private class Capsule(val a: P3, val b: P3, val rx: Float, val ry: Float, val rz: Float) {
+        /** Signed distance to the surface, near enough for ellipsoids. */
+        fun distance(x: Float, y: Float, z: Float): Float {
+            val ux = b.x - a.x; val uy = b.y - a.y; val uz = b.z - a.z
+            val l = ux * ux + uy * uy + uz * uz
+            val t = if (l < 1e-8f) 0f else (((x - a.x) * ux + (y - a.y) * uy + (z - a.z) * uz) / l).coerceIn(0f, 1f)
+            val dx = x - a.x - ux * t; val dy = y - a.y - uy * t; val dz = z - a.z - uz * t
+            val d = sqrt(dx * dx + dy * dy + dz * dz)
+            if (rx == ry && ry == rz) return d - rx
+            val k = sqrt(dx * dx / (rx * rx) + dy * dy / (ry * ry) + dz * dz / (rz * rz))
+            return if (k < 1e-4f) -min(rx, min(ry, rz)) else d * (1f - 1f / k)
+        }
+
+        val volume: Float get() {
+            val x = b.x - a.x; val y = b.y - a.y; val z = b.z - a.z
+            return rx * ry * rz * 4.19f + 3.14f * rx * rz * sqrt(x * x + y * y + z * z)
+        }
+    }
 
     val joints: Int = restChain.size / 3
+    private val pieces = maxOf(0, joints - 1)
     /** The chain as it is now, in the body's own space. */
     val chain: FloatArray = restChain.copyOf()
+    /** A thick body bends less at each joint, so that its inner side never folds. */
+    private val maxJoint = if (pieces == 0) 0f else
+        min(MAX_JOINT, FOLD * hypot(hypot(restChain[3] - restChain[0], restChain[4] - restChain[1]), restChain[5] - restChain[2]) / girth)
     var headYaw = 0f; private set
-    private var follow = 0f
-    private val lengths = FloatArray(maxOf(0, joints - 1)) { dist(restChain, it, restChain, it + 1) }
-    private val turns = FloatArray(joints * 4)
-    private val track = FloatArray(TRACK * 3)
-    private var newest = 0
-    private var held = 0
-    private val at = FloatArray(3)
-    private val neck = FloatArray(3)
+    /** The angle of each piece against the piece before it, and the same summed from the head. */
+    private val angle = FloatArray(pieces)
+    private val before = FloatArray(pieces)
+    private val heading = FloatArray(pieces)
+    private val nextHeading = FloatArray(pieces)
+    private var lastYaw = Float.NaN
+    private var bent = false
+    private val next = FloatArray(restChain.size)
 
     /** True while the result differs from the pose it is laid over. */
     var active = false; private set
 
-    /** The chain at rest in canonical `+x`-front frame, optional excluded leg segments for tight head masking. */
-    private var legSegs: FloatArray = FloatArray(0)
-
     fun reset() {
-        headYaw = 0f; follow = 0f; held = 0; active = false
+        headYaw = 0f; lastYaw = Float.NaN; bent = false; active = false
+        angle.fill(0f); heading.fill(0f)
         restChain.copyInto(chain)
     }
 
-    /** The body stands at ([x], [z]), turned by [yaw] about the up axis, and moves at [speed]. */
+    /**
+     * The body is turned by [yaw] about the up axis. Where it stands and how fast it moves do not matter: a chain
+     * that follows by angle works forward, backward and sideways. [trackScale] below 1 straightens it.
+     */
     fun update(dt: Float, x: Float, z: Float, yaw: Float, speed: Float, turnHead: Float, trackScale: Float = 1f) {
-        val wantHead = turnHead.coerceIn(-MAX_HEAD_YAW, MAX_HEAD_YAW)
-        val maxStep = if (dt <= 0f) 0f else MAX_HEAD_RATE * dt.coerceAtMost(0.05f)
-        headYaw += (wantHead - headYaw).coerceIn(-maxStep, maxStep)
-        var bent = false
-        if (joints >= 2) {
-            val c = cos(yaw); val s = sin(yaw)
-            // Old places first, so that the track starts as the body was drawn.
-            if (held == 0) for (i in joints - 1 downTo 0) record(wx(i, c, s, x), restChain[i * 3 + 1], wz(i, c, s, z))
-            val hx = wx(0, c, s, x); val hy = restChain[1]; val hz = wz(0, c, s, z)
-            val last = newest * 3
-            if (hypot(hx - track[last], hz - track[last + 2]) >= TRACK_STEP) record(hx, hy, hz)
-            val want = (if (speed > 0.08f) 1f else RELAXED) * trackScale.coerceIn(0f, 1f)
-            val rate = if (want > follow) 2.2f else 0.7f
-            // Never moved yet: stay exactly as drawn.
-            if (speed > 0.08f || follow > 0f) follow += (want - follow) * (1f - exp(-rate * dt))
-            bent = follow > 0.01f
-            if (bent) lay(c, s, x, z, hx, hy, hz) else restChain.copyInto(chain)
+        val step = dt.coerceIn(0f, 0.05f)
+        if (head.isNotEmpty()) {
+            val want = turnHead.coerceIn(-maxHeadYaw, maxHeadYaw)
+            val most = min(MAX_HEAD_RATE, HEAD_SPEED / headReach) * step
+            headYaw += (want - headYaw).coerceIn(-most, most)
         }
-        active = bent || abs(headYaw) > 0.01f
+        if (pieces > stiff + 1) follow(step, yaw, trackScale.coerceIn(0f, 1f))
+        active = bent || abs(headYaw) > 0.001f
     }
 
-    private fun wx(i: Int, c: Float, s: Float, x: Float) = restChain[i * 3] * c + restChain[i * 3 + 2] * s + x
-    private fun wz(i: Int, c: Float, s: Float, z: Float) = -restChain[i * 3] * s + restChain[i * 3 + 2] * c + z
-
-    private fun record(x: Float, y: Float, z: Float) {
-        newest = (newest + 1) % TRACK
-        track[newest * 3] = x; track[newest * 3 + 1] = y; track[newest * 3 + 2] = z
-        if (held < TRACK) held++
+    private fun follow(dt: Float, yaw: Float, scale: Float) {
+        val turn = if (lastYaw.isNaN()) 0f else CreatureLife.wrapAngle(yaw - lastYaw)
+        lastYaw = yaw
+        angle.copyInto(before)
+        // The first free piece stays where it was in the world; then each angle passes on to the piece behind.
+        angle[stiff + 1] -= turn
+        val pass = 1f - exp(-FOLLOW_RATE * dt)
+        for (i in pieces - 1 downTo stiff + 1) {
+            val moved = angle[i] * pass
+            angle[i] -= moved
+            if (i + 1 < pieces) angle[i + 1] += moved
+        }
+        val most = maxJoint * scale
+        for (i in angle.indices) angle[i] = angle[i].coerceIn(-most, most)
+        var far = lay()
+        val allowed = CHAIN_SPEED * dt
+        // Never faster than this, whatever the body did: take only that share of the change.
+        if (far > allowed) {
+            val k = if (far > 0f) allowed / far else 0f
+            for (i in angle.indices) angle[i] = before[i] + (angle[i] - before[i]) * k
+            far = lay()
+        }
+        next.copyInto(chain)
+        nextHeading.copyInto(heading)
+        bent = heading.any { abs(it) > 0.001f }
     }
 
-    /** Puts each joint on the track at its own distance behind the head, then mixes that with the drawn form. */
-    private fun lay(c: Float, s: Float, x: Float, z: Float, hx: Float, hy: Float, hz: Float) {
-        var ax = hx; var ay = hy; var az = hz
-        var walked = 0f
-        var want = 0f
-        var index = newest
-        var left = held
-        var dx = 0f; var dy = 0f; var dz = 0f
-        restChain.copyInto(chain, 0, 0, 3)
-        for (i in 1 until joints) {
-            want += lengths[i - 1]
-            while (true) {
-                if (left == 0) {
-                    // Past the oldest place: go on straight.
-                    val over = want - walked
-                    at[0] = ax + dx * over; at[1] = ay + dy * over; at[2] = az + dz * over
-                    break
-                }
-                val bx = track[index * 3]; val by = track[index * 3 + 1]; val bz = track[index * 3 + 2]
-                val l = sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az))
-                if (walked + l >= want && l > 1e-5f) {
-                    val t = (want - walked) / l
-                    at[0] = ax + (bx - ax) * t; at[1] = ay + (by - ay) * t; at[2] = az + (bz - az) * t
-                    break
-                }
-                if (l > 1e-5f) { dx = (bx - ax) / l; dy = (by - ay) / l; dz = (bz - az) / l }
-                walked += l
-                ax = bx; ay = by; az = bz
-                index = (index + TRACK - 1) % TRACK
-                left--
-            }
-            // Back into the body's own space.
-            val rx = at[0] - x; val rz = at[2] - z
-            val lx = rx * c - rz * s; val ly = at[1]; val lz = rx * s + rz * c
+    /** Puts the chain of the present angles into [next] and returns the farthest a joint moved. */
+    private fun lay(): Float {
+        restChain.copyInto(next, 0, 0, 3)
+        var sum = 0f
+        var far = 0f
+        var swung = 0f
+        for (i in 0 until pieces) {
+            sum = (sum + angle[i]).coerceIn(-MAX_BEND, MAX_BEND)
+            // What stands out from the chain moves with the turn of its piece.
+            swung = max(swung, abs(sum - heading[i]) * girth)
+            nextHeading[i] = sum
+            val c = cos(sum); val s = sin(sum)
             val o = i * 3
-            val mx = restChain[o] + (lx - restChain[o]) * follow
-            val my = restChain[o + 1] + (ly - restChain[o + 1]) * follow
-            val mz = restChain[o + 2] + (lz - restChain[o + 2]) * follow
-            val px = chain[o - 3]; val py = chain[o - 2]; val pz = chain[o - 1]
-            var ux = mx - px; var uy = my - py; var uz = mz - pz
-            var u = sqrt(ux * ux + uy * uy + uz * uz)
-            if (u < 1e-5f) {
-                ux = restChain[o] - restChain[o - 3]; uy = restChain[o + 1] - restChain[o - 2]; uz = restChain[o + 2] - restChain[o - 1]
-                u = lengths[i - 1].coerceAtLeast(1e-5f)
-            }
-            val k = lengths[i - 1] / u
-            chain[o] = px + ux * k; chain[o + 1] = py + uy * k; chain[o + 2] = pz + uz * k
+            val dx = restChain[o + 3] - restChain[o]; val dz = restChain[o + 5] - restChain[o + 2]
+            next[o + 3] = next[o] + dx * c + dz * s
+            next[o + 4] = next[o + 1] + restChain[o + 4] - restChain[o + 1]
+            next[o + 5] = next[o + 2] - dx * s + dz * c
+            far = max(far, hypot(next[o + 3] - chain[o + 3], next[o + 5] - chain[o + 5]))
         }
-        for (i in 0 until joints) turnAt(i)
+        return far + swung
     }
 
-    /** The shortest turn from the drawn direction at joint [i] to the present one, as a quaternion. */
-    private fun turnAt(i: Int) {
-        val a = maxOf(0, i - 1) * 3; val b = minOf(joints - 1, i + 1) * 3
-        var rx = restChain[b] - restChain[a]; var ry = restChain[b + 1] - restChain[a + 1]; var rz = restChain[b + 2] - restChain[a + 2]
-        var px = chain[b] - chain[a]; var py = chain[b + 1] - chain[a + 1]; var pz = chain[b + 2] - chain[a + 2]
-        val r = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
-        val p = sqrt(px * px + py * py + pz * pz).coerceAtLeast(1e-5f)
-        rx /= r; ry /= r; rz /= r; px /= p; py /= p; pz /= p
-        var w = 1f + rx * px + ry * py + rz * pz
-        var x = ry * pz - rz * py
-        var y = rz * px - rx * pz
-        var z = rx * py - ry * px
-        // Exactly backwards: turn about the up axis.
-        if (w < 1e-4f) { w = 0f; x = 0f; y = 1f; z = 0f }
-        // Keep quaternion hemisphere continuous with the previous joint so interpolation never cancels or flips.
-        if (i > 0) {
-            val p0 = (i - 1) * 4
-            if (turns[p0] * w + turns[p0 + 1] * x + turns[p0 + 2] * y + turns[p0 + 3] * z < 0f) {
-                w = -w; x = -x; y = -y; z = -z
-            }
-        }
-        val n = sqrt(w * w + x * x + y * y + z * z)
-        val o = i * 4
-        turns[o] = w / n; turns[o + 1] = x / n; turns[o + 2] = y / n; turns[o + 3] = z / n
-    }
-
+    /** [positions] are the places at rest, in canonical space. */
     fun bind(positions: FloatArray): Binding {
         val n = positions.size / 3
-        val head = FloatArray(n)
-        val segment = IntArray(n)
-        val along = FloatArray(n)
+        val turn = FloatArray(n)
+        val share = FloatArray(n * pieces)
         for (v in 0 until n) {
             val x = positions[v * 3]; val y = positions[v * 3 + 1]; val z = positions[v * 3 + 2]
-            val d = sqrt((x - headX) * (x - headX) + (y - headY) * (y - headY) + (z - headZ) * (z - headZ))
-            val near = smooth((1.35f * headRadius - d) / (0.65f * headRadius))
-            val ahead = smooth(((x - neckX) * front) / (headRadius * 0.85f) + 0.35f)
-            var legMask = 1f
-            if (legSegs.isNotEmpty() && near * ahead > 0f) {
-                var minLeg = Float.MAX_VALUE
-                var s = 0
-                while (s + 6 < legSegs.size) {
-                    val ax = legSegs[s]; val ay = legSegs[s + 1]; val az = legSegs[s + 2]
-                    val bx = legSegs[s + 3]; val by = legSegs[s + 4]; val bz = legSegs[s + 5]
-                    val r = legSegs[s + 6]
-                    val abx = bx - ax; val aby = by - ay; val abz = bz - az
-                    val l2 = abx * abx + aby * aby + abz * abz
-                    val t = if (l2 < 1e-8f) 0f else (((x - ax) * abx + (y - ay) * aby + (z - az) * abz) / l2).coerceIn(0f, 1f)
-                    val dx = x - (ax + abx * t); val dy = y - (ay + aby * t); val dz = z - (az + abz * t)
-                    val dist = (sqrt(dx * dx + dy * dy + dz * dz) - r).coerceAtLeast(0f)
-                    if (dist < minLeg) minLeg = dist
-                    s += 7
-                }
-                legMask = smooth((minLeg - 0.04f) / 0.14f)
+            if (head.isNotEmpty()) {
+                val dx = frame.toDesignX(x, z); val dz = frame.toDesignZ(x, z)
+                var d = Float.MAX_VALUE
+                for (c in head) d = min(d, c.distance(dx, y, dz))
+                turn[v] = 1f - smooth((d - ON_HEAD) / neckWidth)
             }
-            head[v] = near * ahead * legMask
-            var best = Float.MAX_VALUE
-            for (i in 0 until joints - 1) {
+            var total = 0f
+            for (i in 0 until pieces) {
                 val a = i * 3
                 val ux = restChain[a + 3] - restChain[a]; val uy = restChain[a + 4] - restChain[a + 1]; val uz = restChain[a + 5] - restChain[a + 2]
                 val px = x - restChain[a]; val py = y - restChain[a + 1]; val pz = z - restChain[a + 2]
                 val len = ux * ux + uy * uy + uz * uz
                 val t = if (len < 1e-8f) 0f else ((px * ux + py * uy + pz * uz) / len).coerceIn(0f, 1f)
                 val qx = px - ux * t; val qy = py - uy * t; val qz = pz - uz * t
-                val q = qx * qx + qy * qy + qz * qz
-                if (q < best) { best = q; segment[v] = i; along[v] = t }
+                // Smooth everywhere, and nearly all on the nearest pieces.
+                val q = 1f / (qx * qx + qy * qy + qz * qz + SOFT * SOFT)
+                share[v * pieces + i] = q * q * q
+                total += q * q * q
             }
+            for (i in 0 until pieces) share[v * pieces + i] /= total
         }
-        return Binding(head, segment, along)
+        return Binding(turn, share)
     }
 
     /** Moves the places in [positions], which already carry the walking pose. */
     fun apply(binding: Binding, positions: FloatArray) {
-        val bent = joints >= 2 && follow > 0.01f
-        if (bent) carry(neckX, headY, neckZ, segmentOfNeck, alongNeck, neck) else { neck[0] = neckX; neck[2] = neckZ }
+        val c = FloatArray(pieces) { cos(heading[it]) }
+        val s = FloatArray(pieces) { sin(heading[it]) }
         for (v in binding.head.indices) {
             val o = v * 3
-            var x = positions[o]; var y = positions[o + 1]; var z = positions[o + 2]
-            if (bent) {
-                carry(x, y, z, binding.segment[v], binding.along[v], at)
-                x = at[0]; y = at[1]; z = at[2]
-            }
+            var x = positions[o]; var z = positions[o + 2]
             val w = binding.head[v]
             if (w > 0f && headYaw != 0f) {
-                val c = cos(headYaw * w); val s = sin(headYaw * w)
-                val dx = x - neck[0]; val dz = z - neck[2]
-                x = neck[0] + dx * c + dz * s
-                z = neck[2] - dx * s + dz * c
+                val hc = cos(headYaw * w); val hs = sin(headYaw * w)
+                val dx = x - pivotX; val dz = z - pivotZ
+                x = pivotX + dx * hc + dz * hs
+                z = pivotZ - dx * hs + dz * hc
             }
-            positions[o] = x; positions[o + 1] = y; positions[o + 2] = z
-        }
-    }
-
-    private val segmentOfNeck: Int
-    private val alongNeck: Float
-
-    init {
-        val b = if (joints >= 2) {
-            var seg = 0; var t = 0f; var best = Float.MAX_VALUE
-            for (i in 0 until joints - 1) for (k in 0..4) {
-                val a = i * 3; val u = k / 4f
-                val d = hypot(restChain[a] + (restChain[a + 3] - restChain[a]) * u - neckX, restChain[a + 2] + (restChain[a + 5] - restChain[a + 2]) * u - neckZ) +
-                    abs(restChain[a + 1] + (restChain[a + 4] - restChain[a + 1]) * u - headY)
-                if (d < best) { best = d; seg = i; t = u }
+            if (bent) {
+                var sx = 0f; var sz = 0f
+                for (i in 0 until pieces) {
+                    val k = binding.share[v * pieces + i]
+                    if (k < 1e-5f) continue
+                    val a = i * 3
+                    val dx = x - restChain[a]; val dz = z - restChain[a + 2]
+                    sx += k * (chain[a] + dx * c[i] + dz * s[i] - x)
+                    sz += k * (chain[a + 2] - dx * s[i] + dz * c[i] - z)
+                }
+                x += sx; z += sz
             }
-            seg to t
-        } else 0 to 0f
-        segmentOfNeck = b.first
-        alongNeck = b.second
-    }
-
-    /** Where a point that lay beside segment [seg] of the drawn chain lies now. */
-    private fun carry(x: Float, y: Float, z: Float, seg: Int, t: Float, out: FloatArray) {
-        var sx = 0f; var sy = 0f; var sz = 0f
-        for (end in 0..1) {
-            val i = seg + end
-            val share = if (end == 0) 1f - t else t
-            val a = i * 3
-            val vx = x - restChain[a]; val vy = y - restChain[a + 1]; val vz = z - restChain[a + 2]
-            val q = i * 4
-            val w = turns[q]; val qx = turns[q + 1]; val qy = turns[q + 2]; val qz = turns[q + 3]
-            val cx = qy * vz - qz * vy + w * vx
-            val cy = qz * vx - qx * vz + w * vy
-            val cz = qx * vy - qy * vx + w * vz
-            sx += share * (chain[a] + vx + 2f * (qy * cz - qz * cy))
-            sy += share * (chain[a + 1] + vy + 2f * (qz * cx - qx * cz))
-            sz += share * (chain[a + 2] + vz + 2f * (qx * cy - qy * cx))
+            positions[o] = x; positions[o + 2] = z
         }
-        out[0] = sx; out[1] = sy; out[2] = sz
     }
 
     companion object {
-        private const val TRACK = 512
-        private const val TRACK_STEP = 0.05f
-        /** How much of its track a resting body keeps. */
-        private const val RELAXED = 0.2f
         private const val JOINTS = 16
         private const val JOIN_GAP = 0.08f
-        private const val MAX_HEAD_YAW = 0.95f
+        private const val MAX_HEAD_YAW = 0.7f
         private const val MAX_HEAD_RATE = 1.6f
+        /** The farthest the head's outermost point and a chain joint may travel, in metres a second. */
+        private const val HEAD_SPEED = 1.1f
+        private const val CHAIN_SPEED = 0.9f
+        /** About 20 degrees. */
+        private const val MAX_JOINT = 0.35f
+        private const val MAX_BEND = 1.6f
+        /** The inner side of a bend keeps this much less than its length. */
+        private const val FOLD = 0.4f
+        private const val FOLLOW_RATE = 7f
+        private const val SOFT = 0.12f
+        /** How far off a head solid still counts as lying on it. */
+        private const val ON_HEAD = 0.03f
+        /** The soft neck is this many head radii wide. */
+        private const val NECK = 1f
+        private const val LONG = 4f
+        private const val MAX_HEAD_SHARE = 0.35f
+        private const val MAX_BURIED = 0.5f
 
         private fun smooth(v: Float): Float {
             val t = v.coerceIn(0f, 1f)
             return t * t * (3f - 2f * t)
         }
 
-        private fun dist(a: FloatArray, i: Int, b: FloatArray, j: Int): Float {
-            val x = a[i * 3] - b[j * 3]; val y = a[i * 3 + 1] - b[j * 3 + 1]; val z = a[i * 3 + 2] - b[j * 3 + 2]
-            return sqrt(x * x + y * y + z * z)
-        }
-
         /** Null when the drawing has neither eyes nor anything long. [front] is +1 or -1 along x. */
         fun create(design: FormDesign, front: Float): BodyBend? =
-            createCanonical(design, dev.inkweaver.app.form.BodyFrame(if (front >= 0f) 0f else Math.PI.toFloat()))
+            createCanonical(design, BodyFrame(if (front >= 0f) 0f else Math.PI.toFloat()))
 
         /** Builds in canonical `+x`-front space using [frame] (IW-56). */
-        fun createCanonical(design: FormDesign, frame: dev.inkweaver.app.form.BodyFrame): BodyBend? {
-            val front = 1f
+        fun createCanonical(design: FormDesign, frame: BodyFrame): BodyBend? {
+            val solids = solids(design)
+            if (solids.isEmpty()) return null
             var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
             var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-            val legSegList = ArrayList<Float>()
-            for (p in design.parts) {
-                val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
-                when (p) {
-                    is Limb -> for (sz in sides) {
-                        val isLeg = p.move == PartMove.STEP
-                        for (i in p.nodes.indices step 4) {
-                            val r = p.nodes[i + 3]
-                            val cx = frame.toCanonX(p.nodes[i], p.nodes[i + 2] * sz)
-                            minX = minOf(minX, cx - r); maxX = maxOf(maxX, cx + r)
-                            minY = minOf(minY, p.nodes[i + 1] - r); maxY = maxOf(maxY, p.nodes[i + 1] + r)
-                            if (isLeg && i + 7 < p.nodes.size) {
-                                val nx = frame.toCanonX(p.nodes[i + 4], p.nodes[i + 6] * sz)
-                                val nz = frame.toCanonZ(p.nodes[i + 4], p.nodes[i + 6] * sz)
-                                val cz = frame.toCanonZ(p.nodes[i], p.nodes[i + 2] * sz)
-                                legSegList += cx; legSegList += p.nodes[i + 1]; legSegList += cz
-                                legSegList += nx; legSegList += p.nodes[i + 5]; legSegList += nz
-                                legSegList += maxOf(r, p.nodes[i + 7])
+            for (s in solids) for (p in arrayOf(s.a, s.b)) {
+                val x = frame.toCanonX(p.x, p.z)
+                val r = max(s.rx, s.rz)
+                minX = min(minX, x - r); maxX = max(maxX, x + r)
+                minY = min(minY, p.y - s.ry); maxY = max(maxY, p.y + s.ry)
+            }
+            val span = max(maxX - minX, maxY - minY)
+            var chain = longestChain(design, span, frame)
+            val eyes = ArrayList<P3>()
+            for (e in design.details.filterIsInstance<Eye>()) for (side in sides(e.mirror)) eyes += P3(e.center.x, e.center.y, e.center.z * side)
+            if (eyes.isEmpty() && chain.isEmpty()) return null
+            if (chain.isNotEmpty()) {
+                // Head first: the end nearer the eyes, else the end toward the front.
+                val last = chain.size - 3
+                fun ahead(o: Int): Float {
+                    if (eyes.isEmpty()) return -chain[o]
+                    val x = frame.toDesignX(chain[o], chain[o + 2]); val z = frame.toDesignZ(chain[o], chain[o + 2])
+                    return eyes.minOf { hypot(hypot(x - it.x, chain[o + 1] - it.y), z - it.z) }
+                }
+                if (ahead(last) < ahead(0)) chain = FloatArray(chain.size) { chain[last - it / 3 * 3 + it % 3] }
+            }
+            val face = if (eyes.isNotEmpty()) eyes else listOf(
+                P3(frame.toDesignX(chain[0], chain[2]), chain[1], frame.toDesignZ(chain[0], chain[2])),
+            )
+            var parts = headSolids(solids, face)
+            val buried = buriedShare(parts, solids)
+            if (buried > MAX_BURIED) parts = emptyList()
+
+            // Legs and wings carry the body up to the hindmost of them; only what is free behind them follows.
+            var stiff = 0
+            if (chain.isNotEmpty()) {
+                for (p in carriers(design, span)) {
+                    val x = frame.toCanonX(p.x, p.z); val z = frame.toCanonZ(p.x, p.z)
+                    var best = Float.MAX_VALUE; var at = 0
+                    for (j in 0 until chain.size / 3) {
+                        val d = hypot(hypot(chain[j * 3] - x, chain[j * 3 + 1] - p.y), chain[j * 3 + 2] - z)
+                        if (d < best) { best = d; at = j }
+                    }
+                    stiff = max(stiff, at)
+                }
+                if (stiff > (chain.size / 3 - 1) / 3) chain = FloatArray(0)
+            }
+
+            var girth = 0.1f
+            for (c in solids) for (p in arrayOf(c.a, c.b)) {
+                val x = frame.toCanonX(p.x, p.z); val z = frame.toCanonZ(p.x, p.z)
+                var near = Float.MAX_VALUE
+                for (j in 0 until chain.size / 3) near = min(near, hypot(hypot(chain[j * 3] - x, chain[j * 3 + 1] - p.y), chain[j * 3 + 2] - z))
+                if (chain.isNotEmpty()) girth = max(girth, near + max(c.rx, max(c.ry, c.rz)))
+            }
+            if (chain.isNotEmpty()) {
+                var length = 0f
+                for (j in 0 until chain.size / 3 - 1) length += hypot(hypot(chain[j * 3 + 3] - chain[j * 3], chain[j * 3 + 4] - chain[j * 3 + 1]), chain[j * 3 + 5] - chain[j * 3 + 2])
+                if (length < LONG * girth) chain = FloatArray(0)
+            }
+
+            val head = ArrayList<Capsule>(parts)
+            var pivotX = 0f; var pivotZ = 0f
+            var width = 1f; var reach = 1f; var most = 0f
+            if (parts.isNotEmpty()) {
+                val volume = parts.sumOf { it.volume.toDouble() }.toFloat()
+                var hx = 0f; var hy = 0f; var hz = 0f
+                var bx = 0f; var by = 0f; var bz = 0f; var rest = 0f
+                for (s in solids) {
+                    val v = s.volume
+                    val x = (s.a.x + s.b.x) / 2; val y = (s.a.y + s.b.y) / 2; val z = (s.a.z + s.b.z) / 2
+                    if (s in parts) { hx += x * v / volume; hy += y * v / volume; hz += z * v / volume }
+                    else { bx += x * v; by += y * v; bz += z * v; rest += v }
+                }
+                val radius = Math.cbrt((volume / 4.19f).toDouble()).toFloat()
+                val ux = hx - bx / rest; val uy = hy - by / rest; val uz = hz - bz / rest
+                val u = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-4f)
+                val px = hx - ux / u * radius; val pz = hz - uz / u * radius
+                pivotX = frame.toCanonX(px, pz); pivotZ = frame.toCanonZ(px, pz)
+                width = (NECK * radius).coerceAtLeast(0.15f)
+                // A wide neck can take a wider turn than a short one.
+                most = min(MAX_HEAD_YAW, width / (radius * 2.2f))
+                head += onHead(design, parts, solids)
+                reach = head.maxOf { s ->
+                    maxOf(hypot(s.a.x - px, s.a.z - pz), hypot(s.b.x - px, s.b.z - pz)) + max(s.rx, s.rz)
+                }.coerceAtLeast(0.2f)
+            }
+            if (head.isEmpty() && chain.isEmpty()) return null
+            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth)
+        }
+
+        private fun sides(mirror: Boolean) = if (mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+
+        private fun solids(design: FormDesign): List<Capsule> {
+            val out = ArrayList<Capsule>()
+            for (p in design.parts) for (side in sides(p.mirror)) when (p) {
+                is Limb -> for (i in 0 until p.nodes.size - 4 step 4) {
+                    val n = p.nodes
+                    val r = max(n[i + 3], n[i + 7]).coerceAtLeast(0.02f)
+                    out += Capsule(P3(n[i], n[i + 1], n[i + 2] * side), P3(n[i + 4], n[i + 5], n[i + 6] * side), r, r, r)
+                }
+                is Ball -> if (!p.cut) {
+                    val c = P3(p.center.x, p.center.y, p.center.z * side)
+                    out += Capsule(c, c, p.radii.x, p.radii.y, p.radii.z)
+                }
+                is Box -> {
+                    val c = P3(p.center.x, p.center.y, p.center.z * side)
+                    out += Capsule(c, c, p.half.x, p.half.y, p.half.z)
+                }
+            }
+            return out
+        }
+
+        /**
+         * The solids that hold the eyes and the smaller ones standing on them. Empty when that is the body itself:
+         * the largest solid, or more than half of everything.
+         */
+        private fun headSolids(solids: List<Capsule>, eyes: List<P3>): List<Capsule> {
+            if (solids.size < 2) return emptyList()
+            val torso = solids.maxBy { it.volume }
+            val found = LinkedHashSet<Capsule>()
+            for (e in eyes) {
+                val near = solids.filter { it.distance(e.x, e.y, e.z) < 0.08f }
+                val small = near.filter { it !== torso }
+                // An eye deep inside the torso alone belongs to no separate head.
+                small.minByOrNull { it.distance(e.x, e.y, e.z) }?.let { found += it }
+            }
+            if (found.isEmpty()) return emptyList()
+            // Eyes apart on their own stalks are no one head: nothing could turn them as one piece.
+            val joined = hashSetOf(found.first())
+            do {
+                val more = found.filter { a -> a !in joined && joined.any { b -> touch(a, b) } }
+                joined += more
+            } while (more.isNotEmpty())
+            if (joined.size < found.size) return emptyList()
+            val size = found.maxOf { it.volume }
+            for (s in solids) {
+                if (s === torso || s in found || s.volume > size * 0.6f) continue
+                val on = found.any { h ->
+                    h.distance((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, (s.a.z + s.b.z) / 2) < min(s.rx, min(s.ry, s.rz))
+                }
+                if (on) found += s
+            }
+            val all = solids.sumOf { it.volume.toDouble() }.toFloat()
+            return if (found.sumOf { it.volume.toDouble() }.toFloat() > all * MAX_HEAD_SHARE) emptyList() else found.toList()
+        }
+
+        private fun touch(a: Capsule, b: Capsule): Boolean {
+            val r = min(b.rx, min(b.ry, b.rz))
+            return (0..4).any {
+                val t = it / 4f
+                a.distance(b.a.x + (b.b.x - b.a.x) * t, b.a.y + (b.b.y - b.a.y) * t, b.a.z + (b.b.z - b.a.z) * t) < r
+            }
+        }
+
+        /** How much of the head's surface lies inside the rest of the body: high where there is no neck to bend. */
+        private fun buriedShare(head: List<Capsule>, solids: List<Capsule>): Float {
+            val rest = solids.filter { it !in head }
+            var inside = 0
+            var all = 0
+            for (h in head) for (ix in -1..1) for (iy in -1..1) for (iz in -1..1) {
+                val l = sqrt((ix * ix + iy * iy + iz * iz).toFloat())
+                if (l == 0f) continue
+                for (end in if (h.a === h.b) listOf(h.a) else listOf(h.a, h.b)) {
+                    val x = end.x + ix / l * h.rx; val y = end.y + iy / l * h.ry; val z = end.z + iz / l * h.rz
+                    if (head.any { it !== h && it.distance(x, y, z) < -0.02f }) continue
+                    all++
+                    if (rest.any { it.distance(x, y, z) < 0f }) inside++
+                }
+            }
+            return if (all == 0) 1f else inside.toFloat() / all
+        }
+
+        /**
+         * Every detail that stands on the head, so that it turns with it in one piece. What runs on from the head
+         * along the rest of the body stays behind from where it is nearer to that than to the head.
+         */
+        private fun onHead(design: FormDesign, head: List<Capsule>, solids: List<Capsule>): List<Capsule> {
+            val out = ArrayList<Capsule>()
+            val others = solids.filter { it !in head }
+            for (d in design.details) for (side in sides(d.mirror)) {
+                fun at(p: P3) = P3(p.x, p.y, p.z * side)
+                fun near(list: List<Capsule>, p: P3) = list.minOf { it.distance(p.x, p.y, p.z * side) }
+                fun on(p: P3) = near(head, p) < 0.08f
+                fun own(p: P3) = on(p) || others.isEmpty() || near(head, p) < near(others, p)
+                fun add(a: P3, b: P3, r: Float) { out += Capsule(at(a), at(b), r, r, r) }
+                when (d) {
+                    is Eye -> if (on(d.center)) add(d.center, d.center, d.radius)
+                    is Orb -> if (on(d.center)) add(d.center, d.center, d.radius)
+                    is Curl -> if (on(d.center)) add(d.center, d.center, d.radius)
+                    is Spike -> if (on(d.base)) add(d.base, d.tip, d.radius)
+                    is Line -> {
+                        val points = if (on(d.points.first())) d.points else d.points.reversed()
+                        if (on(points.first())) {
+                            for (i in 0 until points.size - 1) {
+                                if (!own(points[i + 1])) break
+                                add(points[i], points[i + 1], d.radius)
                             }
                         }
                     }
-                    is dev.inkweaver.app.form.Ball -> if (!p.cut) for (sz in sides) {
-                        val r = maxOf(p.radii.x, p.radii.z)
-                        val cx = frame.toCanonX(p.center.x, p.center.z * sz)
-                        minX = minOf(minX, cx - r); maxX = maxOf(maxX, cx + r)
-                        minY = minOf(minY, p.center.y - p.radii.y); maxY = maxOf(maxY, p.center.y + p.radii.y)
-                    }
-                    is dev.inkweaver.app.form.Box -> for (sz in sides) {
-                        val r = maxOf(p.half.x, p.half.z)
-                        val cx = frame.toCanonX(p.center.x, p.center.z * sz)
-                        minX = minOf(minX, cx - r); maxX = maxOf(maxX, cx + r)
-                        minY = minOf(minY, p.center.y - p.half.y); maxY = maxOf(maxY, p.center.y + p.half.y)
-                    }
+                    is Fan -> if (on(d.root)) for (tip in d.tips) if (own(tip)) add(d.root, tip, d.width)
                 }
             }
-            if (minX > maxX) return null
-            val span = maxOf(maxX - minX, maxY - minY)
-            val eyes = design.details.filterIsInstance<Eye>()
-            var chain = longestChain(design, span, frame)
-            if (eyes.isEmpty() && chain.isEmpty()) return null
-            val hx: Float; val hy: Float; val hz: Float
-            if (eyes.isNotEmpty()) {
-                var sx = 0f; var sy = 0f; var sz = 0f; var cnt = 0
-                for (e in eyes) {
-                    val mSides = if (e.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
-                    for (ms in mSides) {
-                        sx += frame.toCanonX(e.center.x, e.center.z * ms)
-                        sy += e.center.y
-                        sz += frame.toCanonZ(e.center.x, e.center.z * ms)
-                        cnt++
-                    }
-                }
-                hx = sx / cnt; hy = sy / cnt; hz = sz / cnt
-            } else {
-                val last = chain.size - 3
-                val first = if (chain[0] >= chain[last]) 0 else last
-                hx = chain[first]; hy = chain[first + 1]; hz = chain[first + 2]
-            }
-            if (chain.isNotEmpty()) {
-                val n = chain.size / 3
-                fun gap(i: Int) = hypot(hypot(chain[i * 3] - hx, chain[i * 3 + 1] - hy), chain[i * 3 + 2] - hz)
-                if (gap(n - 1) < gap(0)) {
-                    val turned = FloatArray(chain.size) { chain[(n - 1 - it / 3) * 3 + it % 3] }
-                    chain = turned
+            return out
+        }
+
+        /**
+         * Where the legs and wings are joined to the body: what is marked so, every limb of a pair, and every limb
+         * that goes down to the ground from well above it.
+         */
+        private fun carriers(design: FormDesign, span: Float): List<P3> {
+            val limbs = design.parts.filterIsInstance<Limb>()
+            var ground = Float.MAX_VALUE
+            for (p in limbs) for (i in p.nodes.indices step 4) ground = min(ground, p.nodes[i + 1] - p.nodes[i + 3])
+            val out = ArrayList<P3>()
+            for (p in limbs) {
+                val n = p.nodes
+                val last = n.size - 4
+                val up = n[1] - n[last + 1]
+                val leg = up > 0.3f && up > hypot(n[0] - n[last], n[2] - n[last + 2]) && n[last + 1] - n[last + 3] < ground + 0.12f
+                val long = hypot(hypot(n[0] - n[last], up), n[2] - n[last + 2]) > 0.2f * span
+                if (p.move == PartMove.STEP || p.move == PartMove.FLAP || leg || (p.mirror && long && p.move == null)) {
+                    for (side in sides(p.mirror)) out += P3(n[0], n[1], n[2] * side)
                 }
             }
-            val radius = (span * 0.20f).coerceIn(0.14f, 0.72f)
-            return BodyBend(hx, hy, hz, hx - front * radius, hz, radius, front, chain).also {
-                it.legSegs = legSegList.toFloatArray()
+            for (d in design.details) if (d is Fan && d.move == PartMove.FLAP) {
+                for (side in sides(d.mirror)) out += P3(d.root.x, d.root.y, d.root.z * side)
             }
+            return out
         }
 
         /**
