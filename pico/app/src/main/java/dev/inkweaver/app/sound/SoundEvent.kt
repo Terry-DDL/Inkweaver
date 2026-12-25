@@ -50,6 +50,12 @@ enum class SoundEvent(vararg val files: String) {
     VOICE_HORSE("audio/voice_horse.wav"),
     VOICE_COW("audio/voice_cow.wav"),
 
+    /** Calls for the families with no recording, our own synthesis. */
+    VOICE_ROAR("audio/voice_roar_1.wav", "audio/voice_roar_2.wav"),
+    VOICE_GROWL("audio/voice_growl_1.wav", "audio/voice_growl_2.wav"),
+    VOICE_HISS("audio/voice_hiss_1.wav", "audio/voice_hiss_2.wav"),
+    VOICE_SQUEAK("audio/voice_squeak_1.wav", "audio/voice_squeak_2.wav"),
+
     /** Neutral CC0 foley sounds shaped by size pitch, loudness, and material/ground (IW-40). */
     FX_SOFT("audio/fx_soft_1.wav", "audio/fx_soft_2.wav", "audio/fx_soft_3.wav"),
     FX_WOOD("audio/fx_wood_1.wav", "audio/fx_wood_2.wav", "audio/fx_wood_3.wav"),

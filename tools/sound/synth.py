@@ -140,6 +140,39 @@ def creature(rng, v):
     return fade(out, 0.02, 0.1)
 
 
+def roar(rng, v):
+    """A large open throat, far enough off not to frighten."""
+    base = (105.0, 90.0)[v]
+    call = voiced(1.5, rng, lambda t: base * (1 + 0.45 * math.sin(math.pi * min(1.0, t / 1.3))),
+                  [(380, 2.5, 1.0), (820, 3, 0.55), (2100, 4, 0.1)], breath=0.5, rough=0.6, rough_hz=27.0)
+    return fade(call, 0.18, 0.7)
+
+
+def growl(rng, v):
+    """A low rattle held in the throat."""
+    base = (72.0, 62.0)[v]
+    call = voiced(1.0, rng, lambda t: base * (1 - 0.12 * t), [(260, 3, 1.0), (640, 4, 0.4)], breath=0.25, rough=0.95,
+                  rough_hz=23.0)
+    return fade(call, 0.15, 0.4)
+
+
+def hiss(rng, v):
+    """Breath through the teeth, softened."""
+    n = int(0.9 * RATE)
+    air = high(low(noise(n, rng), (6200, 5200)[v]), (2400, 1900)[v])
+    return fade([s * math.sin(math.pi * min(1.0, (i / n) ** 0.55)) ** 1.5 for i, s in enumerate(air)], 0.09, 0.35)
+
+
+def squeak(rng, v):
+    """A small high voice: two quick rising chirrups."""
+    out = silence(0.4)
+    base = (1250.0, 1500.0)[v]
+    for k, at in enumerate((0.02, 0.17)):
+        call = voiced(0.11, rng, lambda t: base * (1 + 0.12 * k) * (1 + 1.8 * t), [(2300, 3, 1.0), (3600, 5, 0.3)])
+        mix(out, int(at * RATE), fade(call, 0.02, 0.05), 1.0 - 0.25 * k)
+    return fade(out, 0.01, 0.08)
+
+
 def fx_soft(rng, v):
     """A cushioned step or landing."""
     f = 105.0 * (1 + 0.12 * (v - 1))
@@ -399,6 +432,10 @@ SHORT = {
     'bubble': (bubble, 4, EVENT_DB),
     'chime': (chime, 3, EVENT_DB),
     'creature': (creature, 3, EVENT_DB),
+    'voice_roar': (roar, 2, EVENT_DB),
+    'voice_growl': (growl, 2, EVENT_DB),
+    'voice_hiss': (hiss, 2, EVENT_DB - 4),
+    'voice_squeak': (squeak, 2, EVENT_DB - 2),
     'fx_soft': (fx_soft, 3, EVENT_DB),
     'fx_wood': (fx_wood, 3, EVENT_DB),
     'fx_stone': (fx_stone, 3, EVENT_DB),

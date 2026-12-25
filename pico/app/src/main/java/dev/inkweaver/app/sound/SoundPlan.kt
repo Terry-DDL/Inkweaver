@@ -1,6 +1,7 @@
 package dev.inkweaver.app.sound
 
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldKind
@@ -24,6 +25,8 @@ class SoundPlan internal constructor(
     val middle: MiddleLoop = MiddleLoop.NONE,
     /** Single sounds that come now and then; empty where the world is still. */
     val rare: List<SoundEvent> = emptyList(),
+    /** Material and temper of the drawn being, for its voice. */
+    val traits: VoiceTraits = VoiceTraits(),
 ) {
     companion object {
         /** At most this many point sounds: with the two layers they leave room for calls and single sounds. */
@@ -34,12 +37,12 @@ class SoundPlan internal constructor(
         private const val NEAR = 6f
         private const val FAR = 22f
 
-        fun of(world: PaintedWorld): SoundPlan {
+        fun of(world: PaintedWorld, life: LifePlan? = null): SoundPlan {
             val points = pickPoints(world)
             val reeds = world.fields.any { PointVoice.ofField(it.name) == PointVoice.REED_WATER }
             val openSea = world.setting == Setting.WATER && !reeds
             return Scape.of(world.setting, world.ground, world.mood, openSea).let {
-                SoundPlan(it.ambient, points, it.middle, it.rare)
+                SoundPlan(it.ambient, points, it.middle, it.rare, VoiceTraits(life?.material, life?.temper))
             }
         }
 

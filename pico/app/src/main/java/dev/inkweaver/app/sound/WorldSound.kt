@@ -34,6 +34,8 @@ class WorldSound internal constructor(
     /** Creates a [WorldSound] backed by the PICO Spatial SDK. */
     constructor(worldOriginOffset: Vec3) : this(worldOriginOffset, PicoSoundBackend())
 
+    private class PendingCall(val cue: SoundCue, val place: Vec3, var remainingSec: Float)
+
     private class LoadedAssets(
         val ambient: Map<AmbientLoop, SoundAssetHandle>,
         val middles: Map<MiddleLoop, SoundAssetHandle>,
@@ -72,6 +74,7 @@ class WorldSound internal constructor(
 
     private var ambientEntity: SoundEntityHandle? = null
     private var eventEntity: SoundEntityHandle? = null
+    private val pendingCalls = ArrayList<PendingCall>()
     private var middleEntity: SoundEntityHandle? = null
     private var activeMiddle: ActiveLoop<MiddleLoop>? = null
     /** Seconds until the middle layer comes in, and until the next single sound; null while neither is due. */
@@ -427,14 +430,34 @@ class WorldSound internal constructor(
         playPlaced("rare", SoundCue(event, SoundTuning.eventVolume(event), 1f + wander), place, SoundTuning.RARE_LONGEST_SEC)
     }
 
-    /** Plays any subject's [LifeVoice] (including non-living bell/wood/string/water/wind) from [place]. */
+    /**
+     * Calls with a subject's [LifeVoice] (living or a bell, wood, strings, water, wind) from [place]: the voice is
+     * composed from family, pitch, size, material and the feeling its temper gives this call.
+     */
     fun playSubjectVoice(voice: dev.inkweaver.app.form.LifeVoice, size: Float, gainScale: Float, place: Vec3) {
-        VoiceSounds.callCue(voice, size, gainScale)?.let { playMotionSound(it, place) }
+        if (released || !foreground || !loaded) return
+        val traits = (activePlan ?: pendingPlan)?.traits ?: VoiceTraits()
+        val feeling = VoiceSounds.feelingFor(traits.temper, gainScale)
+        val layers = VoiceSounds.compose(voice, size, gainScale, traits.material, feeling)
+        val first = layers.firstOrNull() ?: return
+        // A new call takes the place of what was still to come of the last one.
+        pendingCalls.clear()
+        playMotionSound(first.cue, place)
+        for (layer in layers.drop(1)) {
+            val later = PendingCall(layer.cue, place, layer.delaySec)
+            if (layer.delaySec <= 0f) playExtra(later) else pendingCalls += later
+        }
     }
 
-    /** Legacy helper kept for existing callers. */
+    /** A further part of a call: heard only if a player is free. */
+    private fun playExtra(call: PendingCall) {
+        if (activePlayerCount < SoundTuning.MAX_ACTIVE_PLAYERS) playMotionSound(call.cue, call.place)
+    }
+
+    /** The call of a legacy [dev.inkweaver.app.form.Voice]. */
     fun playCreatureVoice(voice: dev.inkweaver.app.form.Voice, place: Vec3) {
-        VoiceSounds.eventFor(voice)?.let { play(it) }
+        val life = dev.inkweaver.app.form.LifeVoice(dev.inkweaver.app.form.LifeDefaults.voiceFrom(voice))
+        playSubjectVoice(life, 0.4f, 1f, place)
     }
 
     /** Advances cleanup timers for fading loops and finished motion one-shots. */
@@ -467,6 +490,12 @@ class WorldSound internal constructor(
                     playRare(plan)
                 }
             }
+        }
+        if (foreground && pendingCalls.isNotEmpty()) {
+            for (call in pendingCalls) call.remainingSec -= dt
+            val due = pendingCalls.filter { it.remainingSec <= 0f }
+            pendingCalls.removeAll(due)
+            due.forEach(::playExtra)
         }
         var m = activeMotions.size - 1
         while (m >= 0) {
@@ -688,6 +717,7 @@ class WorldSound internal constructor(
     }
 
     private fun stopAllMotions() {
+        pendingCalls.clear()
         val list = activeMotions.toList()
         activeMotions.clear()
         for (am in list) {

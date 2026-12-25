@@ -22,8 +22,8 @@ polished by `tools/sound/refine.py` (rumble and hiss removed, soft ends, one fel
 **Creature voices (IW-30/IW-31).** A drawn creature's `nature.voice` is wired
 through one table, `VoiceSounds.eventFor`, and the call sounds from where the
 animal is through `onCreatureVoice`. Cat, dog, bird, horse and cow use short
-natural **CC0 1.0** recordings listed below (`voice_*.wav`). `roar` still shares
-the synthesised CC0 `creature` hum until a clean roar is sourced.
+natural **CC0 1.0** recordings listed below; roar, growl, hiss and squeak are our own synthesis (all `voice_*.wav`).
+The app composes each call from the family, the being's pitch, size, material and temper (`VoiceSounds.compose`).
 
 Anyone may replace a file with a better recording, as long as it is CC0 or
 CC BY 4.0 with the licence stated on its own page, it is listed here, and the
@@ -94,6 +94,14 @@ test above still passes.
 | `audio/far_bird_1.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
 | `audio/far_bird_2.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
 | `audio/far_bird_3.wav` | A bird heard from far off | FartMuffin | [freesound.org/s/506285](https://freesound.org/people/FartMuffin/sounds/506285/) | CC0 1.0 | 2026-12-23 (uploaded 2020-02-18) | re-pitched, muffled, echo added (refine.py) |
+| `audio/voice_roar_1.wav` | A roar, softened | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/voice_roar_2.wav` | A roar, softened | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/voice_growl_1.wav` | A low growl | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/voice_growl_2.wav` | A low growl | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/voice_hiss_1.wav` | A soft hiss | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/voice_hiss_2.wav` | A soft hiss | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/voice_squeak_1.wav` | A small squeak | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/voice_squeak_2.wav` | A small squeak | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_soft_1.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_soft_2.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_soft_3.wav` | Neutral cushioned step or landing | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |

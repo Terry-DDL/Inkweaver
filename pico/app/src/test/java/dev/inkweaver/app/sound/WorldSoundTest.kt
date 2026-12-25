@@ -1,6 +1,10 @@
 package dev.inkweaver.app.sound
 
 import dev.inkweaver.app.content.Vec3
+import dev.inkweaver.app.form.LifeTemper
+import dev.inkweaver.app.form.LifeVoice
+import dev.inkweaver.app.form.SubjectMaterial
+import dev.inkweaver.app.form.VoiceFamily
 import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,6 +116,49 @@ class WorldSoundTest {
         sound.tick(5f)
         assertEquals(null, sound.activeMiddleLoop)
         repeat(1200) { sound.tick(0.05f) }
+        assertEquals(0, sound.openMotionCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun everyFamilyHasFourFeelingsAndAnyMaterial() {
+        for (family in VoiceFamily.entries) for (material in SubjectMaterial.entries + null) {
+            val calls = Feeling.entries.map { VoiceSounds.compose(LifeVoice(family, 0.3f), 0.6f, 1f, material, it) }
+            if (family == VoiceFamily.NONE) {
+                assertTrue(calls.all { it.isEmpty() })
+                continue
+            }
+            assertEquals("$family $material feelings sound alike", Feeling.entries.size, calls.toSet().size)
+            for (layer in calls.flatten()) {
+                assertTrue(layer.cue.speed in SoundTuning.PITCH_MIN..SoundTuning.PITCH_MAX)
+                assertTrue(layer.cue.volume in 0f..0.85f)
+            }
+        }
+        assertEquals(Feeling.CALM, VoiceSounds.feelingFor(LifeTemper(anger = 1f), SoundTuning.IDLE_CALL_GAIN))
+        assertEquals(Feeling.ANGRY, VoiceSounds.feelingFor(LifeTemper(anger = 0.8f), 1f))
+        assertEquals(Feeling.AFRAID, VoiceSounds.feelingFor(LifeTemper(fear = 0.9f, curiosity = 0.1f), 1f))
+        assertEquals(Feeling.CURIOUS, VoiceSounds.feelingFor(LifeTemper(), 1f))
+    }
+
+    @Test
+    fun aCallOfSeveralPartsStaysWithinThePlayersAndEndsOnReturn() {
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, kotlin.random.Random(5))
+        sound.preloadNow()
+        sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList(), traits = VoiceTraits(SubjectMaterial.WOOD, LifeTemper(fear = 0.9f, curiosity = 0.1f))))
+        sound.onBloom()
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+
+        sound.playSubjectVoice(LifeVoice(VoiceFamily.SQUEAK), 0.2f, 1f, Vec3(0f, 0f, 0f))
+        assertEquals("voice and material", 2, sound.openMotionCount)
+        repeat(12) { sound.tick(0.05f) }
+        assertEquals("two more calls", 4, sound.openMotionCount)
+        assertTrue(sound.activePlayerCount <= SoundTuning.MAX_ACTIVE_PLAYERS)
+
+        sound.playSubjectVoice(LifeVoice(VoiceFamily.SQUEAK), 0.2f, 1f, Vec3(0f, 0f, 0f))
+        sound.onReturn()
+        repeat(40) { sound.tick(0.05f) }
         assertEquals(0, sound.openMotionCount)
         sound.release()
         fake.assertEverythingClosedOnce()
