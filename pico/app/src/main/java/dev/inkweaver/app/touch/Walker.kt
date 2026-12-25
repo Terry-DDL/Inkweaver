@@ -799,12 +799,13 @@ class Walker(val spec: BodySpec) {
         var qx = uy * pz - uz * py
         var qy = uz * px - ux * pz
         var qz = ux * py - uy * px
-        if (qy * f.side < -0.1f) f.side = -f.side // it changes the way it turns only for a good reason
-        qx *= f.side; qy *= f.side; qz *= f.side
         val need = (floor - hip[1] - uy * along) / out.coerceAtLeast(1e-5f)
+        // It chooses the way to turn while the knee is free, and keeps it while the ground pushes.
+        if (py >= need && qy != 0f) f.side = sign(qy)
+        qx *= f.side; qy *= f.side; qz *= f.side
         // Round a leg that stands upright the knee turns without rising: there it keeps its side.
         val slant = hypot(py, qy).coerceAtLeast(1e-5f)
-        val a = if (py >= need) 0f else (atan2(qy, py) - acos((need / slant).coerceIn(-1f, 1f))) * smooth(slant / UPRIGHT)
+        val a = if (py >= need) 0f else (atan2(qy, py).let { if (it < 0f) it + TURN else it } - acos((need / slant).coerceIn(-1f, 1f))) * smooth(slant / UPRIGHT)
         val kx = hip[0] + ux * along + (px * cos(a) + qx * sin(a)) * out
         val ky = hip[1] + uy * along + (py * cos(a) + qy * sin(a)) * out
         val kz = hip[2] + uz * along + (pz * cos(a) + qz * sin(a)) * out
