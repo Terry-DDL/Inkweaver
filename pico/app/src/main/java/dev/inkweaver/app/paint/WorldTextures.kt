@@ -48,7 +48,6 @@ object WorldTextures {
         val needles: Bitmap,
         val willow: Bitmap,
         val mist: Bitmap,
-        val haze: Bitmap,
         val xuanPixels: IntArray,
         val xuanW: Int,
         val xuanH: Int,
@@ -101,8 +100,7 @@ object WorldTextures {
             grain = buildNeutralGrain(512, 512, xuanPx, xuanW, xuanH),
             needles = buildNeedleFanAlpha(256, 256),
             willow = buildWillowStrandsAlpha(256, 256),
-            mist = buildMistWispAlpha(256, 256),
-            haze = straight(buildMistWispAlpha(256, 256)),
+            mist = straight(buildMistWispAlpha(256, 256)),
             xuanPixels = xuanPx,
             xuanW = xuanW,
             xuanH = xuanH,
@@ -262,7 +260,7 @@ object WorldTextures {
 
     /**
      * White with the alpha of [wisp] in straight alpha. A bitmap made from colours holds them premultiplied, and
-     * calling it straight afterwards turns its thin edges grey: the dark smudges on the horizon (IW-53).
+     * calling it straight afterwards turns its thin edges grey: once the dark smudges on the horizon (IW-53).
      */
     private fun straight(wisp: Bitmap): Bitmap {
         val px = IntArray(wisp.width * wisp.height)

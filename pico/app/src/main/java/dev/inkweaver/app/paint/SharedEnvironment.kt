@@ -88,7 +88,6 @@ internal class SharedEnvironment(
     private var needlesTex: TextureResource? = null
     private var willowTex: TextureResource? = null
     private var mistTex: TextureResource? = null
-    private var hazeTex: TextureResource? = null
     private var rippleColorTex: TextureResource? = null
     private var rippleInkTex: TextureResource? = null
 
@@ -186,7 +185,6 @@ internal class SharedEnvironment(
         queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "inkweaver_needles", premultiplied = false)) }
         queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "inkweaver_willow", premultiplied = false)) }
         queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "inkweaver_mist", premultiplied = false)) }
-        queue += UploadTask("tex_haze") { hazeTex = trackTex(WorldTextures.uploadBitmap(shared.haze, "inkweaver_haze", premultiplied = false)) }
         queue += UploadTask("tex_ripple_c") { rippleColorTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.color, "inkweaver_ripple_c", premultiplied = false)) }
         queue += UploadTask("tex_ripple_m") { rippleInkTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.ink, "inkweaver_ripple_m", premultiplied = false)) }
 
@@ -352,13 +350,12 @@ internal class SharedEnvironment(
         PaintTexture.NEEDLES -> needlesTex
         PaintTexture.WILLOW -> willowTex
         PaintTexture.MIST -> mistTex
-        PaintTexture.HAZE -> hazeTex
         PaintTexture.SOLID -> null
     }
 
     fun resolveSampler(pt: PaintTexture): MaterialTextureSampler? = when (pt) {
         PaintTexture.GRAIN, PaintTexture.SKIN -> repeatSampler
-        PaintTexture.NEEDLES, PaintTexture.WILLOW, PaintTexture.MIST, PaintTexture.HAZE -> clampSampler
+        PaintTexture.NEEDLES, PaintTexture.WILLOW, PaintTexture.MIST -> clampSampler
         PaintTexture.SOLID -> null
     }
 

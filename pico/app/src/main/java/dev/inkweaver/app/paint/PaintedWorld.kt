@@ -289,10 +289,7 @@ class PaintedWorld private constructor(
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()
-            // A composed place takes mist whose thin edges stay white; the others keep theirs as it was (IW-53).
-            val composed = WorldLayout.composition != null
-            fun soft(band: List<PaintedBatch>) = if (composed) band.map { it.with(PaintTexture.HAZE) } else band
-            val still = ridges.take(2) + soft(mist[0]) + ridges.drop(2) + soft(mist[1]) + soft(veil) + out.build(built) + extraSubjects.flatMap { it.second }
+            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + veil + out.build(built) + extraSubjects.flatMap { it.second }
             val ranges = added.mapNotNull { (item, buffer, span) -> built[buffer]?.let { item to ItemRange(it, span.first, span.last + 1) } }
                 .groupBy({ it.first }, { it.second })
             val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.water - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0
