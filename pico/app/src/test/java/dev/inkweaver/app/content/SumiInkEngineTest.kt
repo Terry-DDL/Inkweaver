@@ -164,6 +164,45 @@ class SumiInkEngineTest {
         assertEquals(StrokeToFormAdapter.computeDrawingSeed(strokes), StrokeToFormAdapter.computeDrawingSeed(stripped))
     }
 
+    @Test
+    fun compactingLongTwoThousandPointStrokeKeepsSpeedsPressuresAndLook() {
+        val rng = Random(System.nanoTime())
+        val state = FreeInkState()
+        val rawPts = ArrayList<PaperPoint>(2000)
+        val rawSpds = ArrayList<Float>(2000)
+        val rawPrss = ArrayList<Float>(2000)
+        var tNs = 1_000_000_000L
+        var x = -0.45f
+        var y = 0f
+        for (i in 0 until 2000) {
+            x = (x + 0.008f * (if ((i / 110) % 2 == 0) 1f else -1f)).coerceIn(-0.48f, 0.48f)
+            y = (y + (rng.nextFloat() - 0.5f) * 0.03f).coerceIn(-0.24f, 0.24f)
+            val p = 0.25f + 0.70f * rng.nextFloat()
+            val dtNs = (6_000_000L + (rng.nextFloat() * 30_000_000L).toLong())
+            tNs += dtNs
+            if (i == 0) state.beginStroke(PaperPoint(x, y), pressure = p, timeNanos = tNs)
+            else state.appendStrokePoint(PaperPoint(x, y), pressure = p, timeNanos = tNs)
+            rawPts += PaperPoint(x, y)
+            rawSpds += ((0.01f / (dtNs / 1e9f)) / 1.45f).coerceIn(0f, 1f)
+            rawPrss += p
+        }
+        val committed = state.endStroke(cancelled = false, timeNanos = tNs + 10_000_000L)!!
+        assertEquals("points and speeds must stay equal length after compaction", committed.points.size, committed.speeds.size)
+        assertEquals("points and pressures must stay equal length after compaction", committed.points.size, committed.pressures.size)
+        assertTrue("Expected compacted stroke <= ${FreeInkState.MAX_POINTS_PER_STROKE}", committed.points.size <= FreeInkState.MAX_POINTS_PER_STROKE)
+
+        // Compare rendered look before and after compaction of the same aligned lists.
+        val before = InkStroke(id = 99L, points = rawPts.take(256), speeds = rawSpds.take(256), pressures = rawPrss.take(256))
+        val kept = FreeInkState.compactStrokeIndices(before.points, FreeInkState.COMPACT_TARGET_POINTS)
+        val after = InkStroke(id = 99L, points = kept.map { before.points[it] }, speeds = kept.map { before.speeds[it] }, pressures = kept.map { before.pressures[it] })
+        val eBefore = SumiInkEngine(w, h).apply { rebuildCommitted(listOf(before), metrics) }
+        val eAfter = SumiInkEngine(w, h).apply { rebuildCommitted(listOf(after), metrics) }
+        val covBefore = eBefore.committed.count { (it ushr 24) > 20 }.toFloat()
+        val covAfter = eAfter.committed.count { (it ushr 24) > 20 }.toFloat()
+        val ratio = covAfter / covBefore.coerceAtLeast(1f)
+        assertTrue("Compacted stroke ink coverage ratio ($ratio) should stay close to original", ratio in 0.80f..1.20f)
+    }
+
     private fun lumOf(argb: Int): Int {
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF

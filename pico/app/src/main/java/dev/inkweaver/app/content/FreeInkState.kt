@@ -118,8 +118,14 @@ class FreeInkState {
          * uniformly before touching corners, arcs, or finishing tails.
          */
         fun compactStrokePoints(points: List<PaperPoint>, targetCount: Int): List<PaperPoint> {
+            val idx = compactStrokeIndices(points, targetCount)
+            return if (idx.size == points.size) points else idx.map { points[it] }
+        }
+
+        /** Returns the surviving vertex indices kept by curvature-preserving decimation so points/speeds/pressures stay aligned. */
+        fun compactStrokeIndices(points: List<PaperPoint>, targetCount: Int): IntArray {
             val n = points.size
-            if (n <= targetCount || targetCount < 2) return points
+            if (n <= targetCount || targetCount < 2) return IntArray(n) { it }
 
             val prev = IntArray(n) { it - 1 }
             val next = IntArray(n) { if (it == n - 1) -1 else it + 1 }
@@ -160,11 +166,12 @@ class FreeInkState {
                 remaining--
             }
 
-            val compacted = ArrayList<PaperPoint>(remaining)
+            val kept = IntArray(remaining)
+            var k = 0
             for (idx in 0 until n) {
-                if (alive[idx]) compacted.add(points[idx])
+                if (alive[idx]) kept[k++] = idx
             }
-            return compacted
+            return kept
         }
 
         private fun hasMeaningfulGeometryChange(
@@ -318,9 +325,10 @@ class FreeInkState {
         val finalSpeeds: List<Float>
         val finalPressures: List<Float>
         if (updated.size > MAX_POINTS_PER_STROKE) {
-            bounded = compactStrokePoints(updated, COMPACT_TARGET_POINTS)
-            finalSpeeds = emptyList()
-            finalPressures = emptyList()
+            val kept = compactStrokeIndices(updated, COMPACT_TARGET_POINTS)
+            bounded = kept.map { updated[it] }
+            finalSpeeds = if (updatedSpeeds.size == updated.size) kept.map { updatedSpeeds[it] } else emptyList()
+            finalPressures = if (updatedPressures.size == updated.size) kept.map { updatedPressures[it] } else emptyList()
         } else {
             bounded = updated
             finalSpeeds = updatedSpeeds
