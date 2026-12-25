@@ -239,78 +239,39 @@ internal fun wetSpreadFraction(releasedAtNanos: Long, nowNanos: Long): Float {
     return 1f - (1f - raw) * (1f - raw)
 }
 
-/** Shared Compose `DrawScope` calligraphic ink stroke renderer (speed/pressure width, crossing darken, feibai dry end, 0.5 s wet bleed). */
-internal fun DrawScope.drawInkStroke(
+/** Converts non-premultiplied ARGB_8888 to premultiplied ARGB_8888 for Android `Bitmap` / Compose `drawImage`. */
+internal fun premultiplyArgb(argb: Int): Int {
+    val a = (argb ushr 24) and 0xFF
+    if (a == 255) return argb
+    if (a == 0) return 0
+    val r = (((argb ushr 16) and 0xFF) * a + 127) / 255
+    val g = (((argb ushr 8) and 0xFF) * a + 127) / 255
+    val b = ((argb and 0xFF) * a + 127) / 255
+    return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+/** Shared selection indicator drawn cleanly over the ink layer during `EDIT` mode. */
+internal fun DrawScope.drawStrokeSelectionOverlay(
     stroke: InkStroke,
     metrics: FreeInkCanvasMetrics,
-    sumiBrush: ShaderBrush,
-    highlightSelected: Boolean = false,
-    selectedPointIndex: Int? = null,
-    isDragging: Boolean = false,
-    nowNanos: Long = 0L,
+    selectedPointIndex: Int?,
+    isDragging: Boolean,
 ) {
     val pts = stroke.points
     if (pts.isEmpty()) return
-    val spread = wetSpreadFraction(stroke.releasedAtNanos, nowNanos)
-    val bleedGrow = spread * PaperSheetStyle.WET_BLEED_MAX_GROW_PX
-    val bleedAlpha = PaperSheetStyle.WET_BLEED_ALPHA * (0.78f + 0.32f * sin(spread * PI.toFloat()))
+    val canvasPts = pts.map { metrics.paperToCanvas(it) }
     if (pts.size == 1) {
-        val center = metrics.paperToCanvas(pts[0])
-        if (highlightSelected) drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.28f else 0.18f), 28f, center)
-        drawCircle(PaperSheetStyle.InkWashOuter.copy(alpha = bleedAlpha), PaperSheetStyle.SINGLE_POINT_BLEED_RADIUS_PX + bleedGrow * 0.7f, center)
-        drawCircle(brush = sumiBrush, radius = PaperSheetStyle.SINGLE_POINT_CORE_RADIUS_PX, center = center, alpha = 0.88f)
-        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.60f), 7.6f, center)
-        if (highlightSelected) drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 20f else 17f, center, style = Stroke(2.8f))
+        val center = canvasPts[0]
+        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.14f), 26f, center)
+        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.85f), if (isDragging) 18f else 15f, center, style = Stroke(2.4f))
         return
     }
-    val canvasPts = pts.map { metrics.paperToCanvas(it) }
     val path = buildSmoothStrokePath(pts, metrics)
-    if (highlightSelected) {
-        drawPath(path, PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.16f), style = Stroke(28f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-    // Soft capillary wet-edge wash spreading for 0.5 s into Xuan fibres, then resting dry.
-    drawPath(
-        path,
-        PaperSheetStyle.InkWashOuter.copy(alpha = bleedAlpha),
-        style = Stroke(PaperSheetStyle.WET_BLEED_BASE_WIDTH_PX + bleedGrow, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-    // Variable-width ribbon at translucent alpha so intersecting strokes darken clearly to deep carbon sumi.
-    val ribbonPath = buildCalligraphicRibbonPath(canvasPts, stroke.speeds, stroke.pressures)
-    if (ribbonPath != null) {
-        drawPath(ribbonPath, brush = sumiBrush, alpha = 0.72f)
-        // Rich inner core pools along the brush spine without flattening crossing contrast.
-        drawPath(path, PaperSheetStyle.InkPrimary.copy(alpha = 0.48f), style = Stroke(4.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        // Soft rounded loaded start cap matches the ribbon edge cleanly (no square corner notch).
-        val headR = strokeHeadRadius(stroke.speeds, stroke.pressures) * 0.96f
-        drawCircle(brush = sumiBrush, radius = headR, center = canvasPts.first(), alpha = 0.78f)
-        drawCircle(PaperSheetStyle.InkPrimary.copy(alpha = 0.42f), headR * 0.52f, canvasPts.first())
-    } else {
-        drawPath(path, brush = sumiBrush, style = Stroke(12.0f, cap = StrokeCap.Round, join = StrokeJoin.Round), alpha = 0.80f)
-    }
-    // Distinct dry feibai hair-bristle traces along the lifted tail and fast middle runs.
-    val avgSpeed = if (stroke.speeds.isNotEmpty()) stroke.speeds.average().toFloat() else 0.35f
-    val tailFrac = if (avgSpeed > 0.52f) 0.28f else 0.50f
-    val tailStart = (canvasPts.size * tailFrac).toInt().coerceAtMost((canvasPts.lastIndex - 1).coerceAtLeast(0))
-    val tailPts = canvasPts.subList(tailStart, canvasPts.size)
-    if (tailPts.size >= 2) {
-        val bristles = listOf(
-            Triple(6.6f, 2.2f, 0.52f),
-            Triple(-6.0f, 2.0f, 0.46f),
-            Triple(3.4f, 1.8f, 0.48f),
-            Triple(-3.1f, 1.6f, 0.42f),
-            Triple(9.4f, 1.3f, 0.30f),
-        )
-        for ((idx, spec) in bristles.withIndex()) {
-            val (offsetPx, w, al) = spec
-            buildBrokenBristlePath(tailPts, offsetPx, skipSeed = idx)?.let {
-                drawPath(it, brush = sumiBrush, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round), alpha = al)
-            }
-        }
-    }
-    if (highlightSelected && selectedPointIndex != null) {
+    drawPath(path, PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.20f else 0.13f), style = Stroke(24f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    if (selectedPointIndex != null) {
         val anchor = canvasPts[selectedPointIndex.coerceIn(0, pts.lastIndex)]
         drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.22f else 0.12f), if (isDragging) 24f else 20f, anchor)
-        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 11f else 9f, anchor, style = Stroke(2.8f))
+        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 11f else 9f, anchor, style = Stroke(2.6f))
         drawCircle(PaperSheetStyle.PaperWarmFallback, 3.5f, anchor)
     }
 }

@@ -8,10 +8,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -225,6 +228,14 @@ internal class PaperProxyOverlay {
         paintingEntity = null
     }
 
+    private fun renderInkLayerImage(strokes: List<InkStroke>, w: Int, h: Int): ImageBitmap {
+        val iw = w.coerceAtLeast(1)
+        val ih = h.coerceAtLeast(1)
+        val raw = SumiInkEngine.renderStrokesToPixels(iw, ih, strokes, FreeInkCanvasMetrics(iw.toFloat(), ih.toFloat()))
+        for (i in raw.indices) raw[i] = premultiplyArgb(raw[i])
+        return Bitmap.createBitmap(raw, iw, ih, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+
     private fun renderProxyBitmap(
         brushes: InkPaperBrushes,
         strokes: List<InkStroke>,
@@ -234,6 +245,7 @@ internal class PaperProxyOverlay {
     ): Bitmap {
         val imageBitmap = ImageBitmap(w, h)
         val metrics = FreeInkCanvasMetrics(bounds.width, bounds.height)
+        val inkLayer = renderInkLayerImage(strokes, bounds.width.toInt(), bounds.height.toInt())
         CanvasDrawScope().draw(
             density = Density(1f),
             layoutDirection = LayoutDirection.Ltr,
@@ -243,9 +255,13 @@ internal class PaperProxyOverlay {
             drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)
             translate(left = bounds.left, top = bounds.top) {
                 drawMarginAndSeal(metrics)
-                for (stroke in strokes) {
-                    drawInkStroke(stroke = stroke, metrics = metrics, sumiBrush = brushes.sumiBrush)
-                }
+                drawImage(
+                    image = inkLayer,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(inkLayer.width, inkLayer.height),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(bounds.width.toInt().coerceAtLeast(1), bounds.height.toInt().coerceAtLeast(1)),
+                )
             }
         }
         return imageBitmap.asAndroidBitmap()
@@ -263,7 +279,10 @@ internal class PaperProxyOverlay {
         val imageBitmap = ImageBitmap(w, h)
         val sx = w.toFloat() / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP
         val sy = h.toFloat() / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
+        val lw = (bounds.width * sx).toInt().coerceAtLeast(1)
+        val lh = (bounds.height * sy).toInt().coerceAtLeast(1)
         val metrics = FreeInkCanvasMetrics(bounds.width * sx, bounds.height * sy)
+        val inkLayer = renderInkLayerImage(strokes, lw, lh)
         fun argb(hex: Int, alpha: Float) = Color(((hex shr 16) and 0xFF) / 255f, ((hex shr 8) and 0xFF) / 255f, (hex and 0xFF) / 255f, alpha)
         CanvasDrawScope().draw(
             density = Density(1f),
@@ -316,8 +335,14 @@ internal class PaperProxyOverlay {
                         color = argb(spec.bodyAccent, 0.26f),
                         style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
-                    drawInkStroke(stroke = stroke, metrics = metrics, sumiBrush = brushes.sumiBrush)
                 }
+                drawImage(
+                    image = inkLayer,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(inkLayer.width, inkLayer.height),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(lw, lh),
+                )
             }
         }
         return imageBitmap.asAndroidBitmap()

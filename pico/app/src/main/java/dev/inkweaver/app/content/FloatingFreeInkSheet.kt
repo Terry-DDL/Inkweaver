@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -25,14 +26,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -41,9 +40,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -317,30 +320,73 @@ private fun EnterSealButton(hasStrokes: Boolean, onClick: () -> Unit) {
     }
 }
 
+private class SumiInkSheet(val width: Int = 1008, val height: Int = 492) {
+    val engine = SumiInkEngine(width, height)
+    val metrics = FreeInkCanvasMetrics(width.toFloat(), height.toFloat())
+    val bitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    private val premulScratch = IntArray(width * height)
+    val imageBitmap: ImageBitmap = bitmap.asImageBitmap()
+    private var syncedIds: List<Long> = emptyList()
+    private var syncedStrokesRef: List<InkStroke> = emptyList()
+
+    fun sync(strokes: List<InkStroke>, active: InkStroke?) {
+        var dirty: IntArray? = null
+        if (strokes !== syncedStrokesRef) {
+            val newIds = strokes.map { it.id }
+            val appendedOne = newIds.size == syncedIds.size + 1 &&
+                syncedIds.indices.all { newIds[it] == syncedIds[it] }
+            if (appendedOne) {
+                dirty = engine.commitActiveIfMatches(strokes.last(), metrics)
+            } else {
+                engine.rebuildCommitted(strokes, metrics)
+                dirty = intArrayOf(0, 0, width, height)
+            }
+            syncedIds = newIds
+            syncedStrokesRef = strokes
+        }
+        val activeDirty = engine.updateActive(active, metrics)
+        if (activeDirty != null) {
+            dirty = if (dirty == null) activeDirty else intArrayOf(
+                minOf(dirty[0], activeDirty[0]),
+                minOf(dirty[1], activeDirty[1]),
+                maxOf(dirty[2], activeDirty[2]),
+                maxOf(dirty[3], activeDirty[3]),
+            )
+        }
+        if (dirty != null) uploadDirtyRect(dirty)
+    }
+
+    private fun uploadDirtyRect(rect: IntArray) {
+        val x0 = rect[0].coerceIn(0, width)
+        val y0 = rect[1].coerceIn(0, height)
+        val x1 = rect[2].coerceIn(0, width)
+        val y1 = rect[3].coerceIn(0, height)
+        val w = x1 - x0
+        val h = y1 - y0
+        if (w <= 0 || h <= 0) return
+        val src = engine.display
+        for (y in y0 until y1) {
+            val row = y * width
+            for (x in x0 until x1) {
+                premulScratch[row + x] = premultiplyArgb(src[row + x])
+            }
+        }
+        bitmap.setPixels(premulScratch, y0 * width + x0, width, x0, y0, w, h)
+    }
+}
+
 @Composable
 private fun FreeInkCanvas(
     inkState: FreeInkState,
-    sumiBrush: ShaderBrush,
+    @Suppress("UNUSED_PARAMETER") sumiBrush: ShaderBrush,
     onStrokeStart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var latestMetrics by remember { mutableStateOf(FreeInkCanvasMetrics(960f, 480f)) }
+    var latestMetrics by remember { mutableStateOf(FreeInkCanvasMetrics(1008f, 492f)) }
     val currentMetrics by rememberUpdatedState(latestMetrics)
     val currentOnStrokeStart by rememberUpdatedState(onStrokeStart)
-    var nowNanos by remember { mutableLongStateOf(0L) }
     var lastPointInputNanos by remember { mutableLongStateOf(0L) }
-
-    // Tick only during the 500 ms wet-edge ink spread after lifting the brush (zero idle cost).
-    val latestRelease = inkState.strokes.lastOrNull()?.releasedAtNanos ?: 0L
-    LaunchedEffect(latestRelease) {
-        if (latestRelease <= 0L) return@LaunchedEffect
-        while (true) {
-            val t = System.nanoTime()
-            nowNanos = t
-            if (t - latestRelease > PaperSheetStyle.WET_SPREAD_NANOS + 30_000_000L) break
-            withFrameNanos { }
-        }
-    }
+    val sheet = remember { SumiInkSheet(1008, 492) }
 
     Canvas(
         modifier = modifier.pointerInput(inkState) {
@@ -354,25 +400,26 @@ private fun FreeInkCanvas(
     ) {
         val metrics = FreeInkCanvasMetrics(size.width, size.height)
         latestMetrics = metrics
-        val frameNow = if (nowNanos > 0L) nowNanos else System.nanoTime()
 
         @Suppress("UNUSED_VARIABLE")
         val rev = inkState.revision
+        sheet.sync(inkState.strokes, inkState.activeStroke)
+
         drawMarginAndSeal(metrics)
-        for (stroke in inkState.strokes) {
-            val isSelected = inkState.mode == InkToolMode.EDIT && stroke.id == inkState.selectedStrokeId
-            drawInkStroke(
-                stroke = stroke,
-                metrics = metrics,
-                sumiBrush = sumiBrush,
-                highlightSelected = isSelected,
-                selectedPointIndex = if (isSelected) inkState.selectedPointIndex else null,
-                isDragging = isSelected && inkState.isInteracting,
-                nowNanos = frameNow,
-            )
+        // Draw the unified physical sumi ink layer (zero hard rings, pixel-identical after lifting).
+        drawImage(
+            image = sheet.imageBitmap,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(sheet.width, sheet.height),
+            dstOffset = IntOffset.Zero,
+            dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+        )
+        if (inkState.mode == InkToolMode.EDIT) {
+            inkState.strokes.firstOrNull { it.id == inkState.selectedStrokeId }?.let { sel ->
+                drawStrokeSelectionOverlay(sel, metrics, inkState.selectedPointIndex, inkState.isInteracting)
+            }
         }
         inkState.activeStroke?.let { active ->
-            drawInkStroke(active, metrics, sumiBrush, false, null, false, nowNanos = frameNow)
             if (lastPointInputNanos > 0L) {
                 val latMs = (System.nanoTime() - lastPointInputNanos) / 1_000_000f
                 if (latMs in 0f..500f && active.points.size % 12 == 1) {
