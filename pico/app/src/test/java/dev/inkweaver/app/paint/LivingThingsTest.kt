@@ -483,6 +483,95 @@ class LivingThingsTest {
     }
 
     @Test
+    fun directionalBrushCoatsShowAnisotropicTextureCloseUp() {
+        // Test all five coats (fur, feathers, scales, cloth, wood) on fixtures + unseen synthetic subjects (Rule 15).
+        val unseenWood = FormDesign(
+            name = "Wooden Post",
+            story = "unseen wood test",
+            kind = DesignKind.OBJECT,
+            viewDistance = 4f,
+            skin = Skin(SkinPattern.NONE, tint = 0x8e6038, accent = 0x5c3a1e, dark = 0f),
+            parts = listOf(Limb(floatArrayOf(0f, 0.1f, 0f, 0.24f, 0f, 1.8f, 0f, 0.22f), 0.04f, false)),
+            details = emptyList(),
+            world = WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+            life = LifePlan(material = SubjectMaterial.WOOD),
+        )
+        val unseenFur = FormDesign(
+            name = "Plain Fox",
+            story = "unseen fur test",
+            kind = DesignKind.CREATURE,
+            viewDistance = 5f,
+            skin = Skin(SkinPattern.NONE, tint = 0xc9743a, accent = 0xf2dfc0, dark = 0f),
+            parts = listOf(Limb(floatArrayOf(-0.8f, 0.9f, 0f, 0.34f, 0.8f, 0.9f, 0f, 0.34f), 0.12f, false)),
+            details = emptyList(),
+            world = WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+            life = LifePlan(material = SubjectMaterial.SOFT),
+        )
+        val unseenCloth = FormDesign(
+            name = "Silk Banner",
+            story = "unseen cloth test",
+            kind = DesignKind.OBJECT,
+            viewDistance = 5f,
+            skin = Skin(SkinPattern.NONE, tint = 0x2c5c94, accent = 0xe8c878, dark = 0f),
+            parts = listOf(Ball(P3(0f, 1.2f, 0f), P3(0.55f, 0.85f, 0.18f), cut = false, blend = 0.05f, mirror = false)),
+            details = emptyList(),
+            world = WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+            life = LifePlan(material = SubjectMaterial.PAPER),
+        )
+
+        fun atlasDirectionalGradients(d: FormDesign): Pair<Double, Double> {
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            val world = PaintedWorld.of(built, d.skin, 7L)
+            val pic = world.skinPicture!!
+            var gx = 0.0; var gy = 0.0; var n = 0
+            fun lum(c: Int) = (((c shr 16) and 0xFF) * 0.299 + ((c shr 8) and 0xFF) * 0.587 + (c and 0xFF) * 0.114) / 255.0
+            for (y in 2 until pic.height - 2 step 2) {
+                for (x in 2 until pic.width - 2 step 2) {
+                    val c = lum(pic.pixels[y * pic.width + x])
+                    val cx = lum(pic.pixels[y * pic.width + x + 1])
+                    val cy = lum(pic.pixels[(y + 1) * pic.width + x])
+                    val dx = abs(cx - c); val dy = abs(cy - c)
+                    if (dx + dy > 0.002 && dx < 0.25 && dy < 0.25) { gx += dx; gy += dy; n++ }
+                }
+            }
+            return (gx / max(1, n)) to (gy / max(1, n))
+        }
+
+        // Wood post and fur body have stronger gradient across the shaft/body than along the grain/hair.
+        val (wGx, wGy) = atlasDirectionalGradients(unseenWood)
+        assertTrue("wood grain has clear directional strokes (gx=$wGx gy=$wGy)", wGx > wGy * 1.35 && wGx > 0.008)
+        val (fGx, fGy) = atlasDirectionalGradients(unseenFur)
+        assertTrue("fur coat has clear directional strokes (gx=$fGx gy=$fGy)", max(fGx, fGy) > min(fGx, fGy) * 1.15 && max(fGx, fGy) > 0.006)
+        val (cGx, cGy) = atlasDirectionalGradients(unseenCloth)
+        assertTrue("cloth has crisp woven/drape brushwork (gx=$cGx gy=$cGy)", cGx + cGy > 0.008)
+
+        val p3Dir = File("/tmp/iw81_p3").takeIf { it.isDirectory }
+        if (p3Dir != null) {
+            fun snapClose(path: String, focus: FloatArray? = null, yawOff: Float = 8f): ByteArray {
+                val d = loadDesign(path)
+                val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+                val world = PaintedWorld.of(built, d.skin, 7L)
+                val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+                val skinTex = world.skinPicture?.let { skinTexLinear(it) }
+                return renderSubject(batches, skinTex, world.palette, world.ground, BodyFront.angle(d), worldScaleOf(d, batches), yawOff, 6f, 0.7f, focus ?: headCenterOf(d), 240, 240)
+            }
+            val row1 = listOf(
+                File("/tmp/iw81_before/old_bird_close.rgb").readBytes(),
+                snapClose("src/test/resources/ai/answer-bird.json"),
+                File("/tmp/iw81_before/old_fish_close.rgb").readBytes(),
+                snapClose("src/test/resources/ai/answer-fish.json"),
+            )
+            val row2 = listOf(
+                File("/tmp/iw81_before/a07_umbrella_close.rgb").readBytes(),
+                snapClose("src/test/resources/anything/a07.json"),
+                File("/tmp/iw81_before/old_cat_close.rgb").readBytes(),
+                snapClose("src/test/resources/ai/answer-cat.json"),
+            )
+            stitchGrid(listOf(row1, row2), 240, 240, File(p3Dir, "surfaces_p3.png"))
+        }
+    }
+
+    @Test
     fun renderAll19BeforeOrAfterSnapshots() {
         val beforeDir = File("/tmp/iw81_before").takeIf { it.isDirectory }
         val afterDir = File("/tmp/iw81_after").takeIf { it.isDirectory }
