@@ -34,12 +34,15 @@ data class ActRule(
     val hinge: ActHinge = ActHinge.AUTO,
     val color: Int = 0xffd27a,
     val step: LifeAction? = null,
+    /** For a [ActWhen.NEAR] rule: it happens again every so many seconds while the person stays near (IW-73). */
+    val every: Float = 0f,
 )
 
 /** Untrusted parser for the `rules` list. A rule that makes no sense is dropped alone; nothing here throws. */
 object ActParser {
     const val MAX_RULES = 12
     private const val MAX_TAG = 16
+    const val MIN_EVERY = 2f
 
     fun tag(raw: Any?): String = (raw as? String)?.trim()?.lowercase(Locale.ROOT)?.take(MAX_TAG).orEmpty()
 
@@ -89,6 +92,7 @@ object ActParser {
                 hinge = word(m["hinge"])?.let { w -> ActHinge.entries.find { it.name.lowercase(Locale.ROOT) == w } } ?: ActHinge.AUTO,
                 color = color ?: 0xffd27a,
                 step = step,
+                every = if (on == ActWhen.NEAR) number(m["every"])?.coerceIn(MIN_EVERY, 30f) ?: 0f else 0f,
             )
         }
         return out

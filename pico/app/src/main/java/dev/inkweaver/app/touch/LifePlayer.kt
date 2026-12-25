@@ -9,6 +9,7 @@ import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
+import dev.inkweaver.app.form.OwnWord
 import dev.inkweaver.app.form.Posture
 import kotlin.math.PI
 import kotlin.math.abs
@@ -49,6 +50,10 @@ class LifePlayer(
     private val faceOff: Float = 0f,
     /** True for a body clearly longer than wide: it watches standing across, its front turned to them. */
     val long: Boolean = false,
+    /** True where there is water underfoot or all round. */
+    wet: Boolean = false,
+    /** True where the ground itself is full of flowers. */
+    meadow: Boolean = false,
 ) {
     val motion: MotionParams = motion.clamped()
     val mind = Mind(plan.effectiveTemper())
@@ -106,6 +111,9 @@ class LifePlayer(
     /** The part of [offsetY] that is a word's own hop or turn-over, in which the whole body leaves the ground, feet and all. */
     var hop = 0f; private set
     private var paced = 0f
+    private var pulsed = 0f
+    /** What it does for itself while it may (IW-73); only in a world whose things are known. */
+    val own: OwnRunner? = if (alive && obstacles.any { it.kind != null }) OwnRunner(plan.effectiveOwn(), plan.effectiveTemper(), obstacles, wet, meadow, seed) else null
     val can: LifeCan = can ?: plan.can ?: LifeCan.derive(this.motion, wings = false, legs = this.motion.carry == MotionCarry.GROUND)
 
     /** The form the body is taking and how fully, for the skin to follow (IW-50). */
@@ -313,6 +321,7 @@ class LifePlayer(
         spotX = 0f; spotZ = 0f; strollIn = nextStroll()
         tip = 0f; lean = 0f; spread = 0f; watchSide = 0f; gazeMoving = false
         rise = 0f; peer = 0f; offSec = 0f; curl = 0f; travel = 0f; carryX = 0f; carryZ = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
+        own?.reset(); pulsed = 0f
         mind.reset(); relation.reset(); flankRad = 0f; glance = 0f; glanceIn = 6f; paced = 0f; hop = 0f
     }
 
@@ -350,8 +359,11 @@ class LifePlayer(
         val engaged = dist < if (frame.real) maxOf(ATTENTION, noticeEdge + 1f) else ATTENTION
         val toward = atan2(headZ - posZ, headX - posX)
 
+        if (activeSteps.isNotEmpty() || flying) own?.interrupt()
         if (stepIdx in activeSteps.indices) {
             runStep(dt, headX, headZ, toward)
+        } else if (ownTurn(dt, dist, headX, headZ)) {
+            baseCrouchY = 0f
         } else {
             baseCrouchY = 0f
             targetY = 0f
@@ -453,6 +465,16 @@ class LifePlayer(
             }
         }
 
+        // Each beat gathers quickly, lifts the body and lets it sink again; no two are quite alike.
+        var beat = 0f
+        if (motion.pulse > 0f) {
+            pulsed = (pulsed + dt * effTempo * (0.5f + 0.14f * sin(clockSec * 0.23f))) % 1f
+            val gather = if (pulsed < 0.25f) sin(pulsed / 0.25f * PI.toFloat() / 2f) else cos((pulsed - 0.25f) / 0.75f * PI.toFloat() / 2f)
+            val strength = motion.pulse * (0.8f + 0.2f * sin(clockSec * 0.37f))
+            targetSquashY += PULSE_SQUASH * strength * gather
+            beat = PULSE_RISE * strength * (sin(2f * PI.toFloat() * (pulsed - 0.15f)) + 1f) / 2f
+        }
+
         // Breathing.
         if (alive) targetSquashY += BREATH * sin(clockSec * 1.7f)
 
@@ -470,16 +492,18 @@ class LifePlayer(
         rollRad += (targetRoll - rollRad) * poseAlpha
         squashY += (targetSquashY - squashY) * poseAlpha
         poseScale += (targetScale - poseScale) * poseAlpha
-        poseY += ((targetY + bob) * heightScale - poseY) * poseAlpha
+        poseY += ((targetY + bob + beat) * heightScale - poseY) * poseAlpha
 
         val stanceAlpha = 1f - exp(-STANCE_RATE * dt)
         tip += (targetTip - tip) * stanceAlpha
         lean += (targetLean - lean) * stanceAlpha
         spread += (targetSpread - spread) * stanceAlpha
+        val ownFlank = own?.takeIf { it.active }?.pose?.flank ?: 0f
         if (relation.word == BondWord.ROLL_OVER) flankRad = relation.flank
+        else if (own?.active == true && own.word == OwnWord.ROLL_OVER) flankRad = ownFlank
         else {
             flankRad = wrapAngle(flankRad)
-            flankRad += (relation.flank - flankRad) * poseAlpha
+            flankRad += (relation.flank + ownFlank - flankRad) * poseAlpha
         }
         // A very large body bends its neck down to the person, so that its face can be seen.
         val near = mind.stage == Stage.NEAR || mind.stage == Stage.REACH
@@ -492,7 +516,14 @@ class LifePlayer(
         val j = if (joltSec > 0f) 1f - joltSec / JOLT_SEC else 0f
         val jolt = if (joltSec > 0f) sin(PI.toFloat() * j).let { it * it } else 0f
         val notice = if (noticeSec > 0f) sin(PI.toFloat() * (1f - noticeSec / NOTICE_SEC)) else 0f
-        hop += (relation.lift - hop) * poseAlpha
+        val mine = own?.takeIf { it.active }
+        val top = if (frame.top > 0f) frame.top else frame.radius
+        val ownLift = when {
+            mine == null -> 0f
+            mine.word == OwnWord.ROLL_OVER -> top * 0.5f * (1f - cos(mine.pose.flank))
+            else -> mine.pose.lift * (1f - 0.6f * bulk) * heightScale
+        }
+        hop += (relation.lift + ownLift - hop) * poseAlpha
         scaleMul = minOf(MAX_SIZE, poseScale + 0.12f * jolt + 0.1f * notice)
         offsetY = poseY + hop + altitude + if (alive) 0.18f * jolt * (1f - 0.5f * bulk) * heightScale else 0f
         shape(dt)
@@ -544,6 +575,40 @@ class LifePlayer(
                 if (startled) joltSec = JOLT_SEC
             }
         }
+    }
+
+    /** True when this frame belongs to its own life: nobody about, or somebody it has got used to (IW-73). */
+    private fun ownTurn(dt: Float, dist: Float, headX: Float, headZ: Float): Boolean {
+        val own = own ?: return false
+        val coming = dist < noticeEdge + 2f && (approach > OWN_STARTLED || headSpeed > OWN_STARTLED)
+        val used = when (mind.stage) {
+            Stage.ALONE -> true
+            Stage.NOTICED -> stillSec > USED_FAR
+            Stage.NEAR -> stillSec > USED_NEAR
+            Stage.REACH -> stillSec > USED_REACH
+            Stage.LEAVING -> false
+        }
+        if (coming || !used || flying) {
+            own.interrupt()
+            own.rest(dt)
+            return false
+        }
+        // A moment for them in between: it goes on with what it was at afterwards.
+        if (relation.word != null || relation.contact || hypot(giveX, giveZ) > OWN_PUSHED) {
+            own.suspend()
+            own.rest(dt)
+            return false
+        }
+        // Never a place it would have to give way from.
+        val off = maxOf(minHeadDist, relation.floor) + if (mind.stage == Stage.ALONE) 0.5f else 0.3f
+        own.advance(dt, posX, posZ, footprint, headX, headZ, off)
+        val pose = own.pose
+        if (own.walking) goTo(own.goalX, own.goalZ, CreatureNumbers.SPEED * sizeSpeedScale * paceScale * own.pace, OWN_LEASH)
+        else if (!own.faceTo.isNaN()) { faceOn = true; faceTo = wrapAngle(own.faceTo - headingOffsetRad) }
+        targetSquashY = pose.height; targetTip = pose.tip; targetLean = pose.lean; targetSpread = pose.spread
+        targetPitch = pose.pitch
+        if (own.ripple) worldFx = LifeAction.WATER_RING
+        return true
     }
 
     /** What the body does while the person is about: one thing for each stage, held. */
@@ -748,9 +813,9 @@ class LifePlayer(
 
     private fun nextStroll(): Float = STROLL_GAP + rng.nextFloat() * STROLL_GAP
 
-    private fun goTo(x: Float, z: Float, speedAt: Float) {
+    private fun goTo(x: Float, z: Float, speedAt: Float, leash: Float = LEASH) {
         val r = hypot(x, z)
-        val k = if (r > LEASH) LEASH / r else 1f
+        val k = if (r > leash) leash / r else 1f
         goalOn = true; wantX = x * k; wantZ = z * k; wantSpeed = speedAt
     }
 
@@ -830,9 +895,13 @@ class LifePlayer(
 
     /** Head and eyes first; the body follows only as far as they cannot, and stops once it is well inside that. */
     private fun look(dt: Float, engaged: Boolean, toward: Float) {
-        val rel = if (alive && engaged) wrapAngle(toward - heading) else 0f
+        // Busy with its own life, it looks at what it does, and back at them only now and then.
+        val busy = own?.active == true
+        val person = !busy || own!!.lookBack
+        val rel = if (alive && engaged && person) wrapAngle(toward - heading) else 0f
         val reach = if (long) FRONT_REACH else HEAD_REACH
-        val target = (if (alive && engaged) wrapAngle(rel - faceOff).coerceIn(-reach, reach) else 0f) + relation.lookAside + glance
+        val target = (if (alive && engaged && person) wrapAngle(rel - faceOff).coerceIn(-reach, reach) else 0f) + relation.lookAside + glance +
+            (if (busy) own!!.pose.lookAside else 0f)
         val near = if (relation.contact) CONTACT_LOOK else reach
         val step = (target.coerceIn(-near, near) - lookYaw) * (1f - exp(-8f * dt))
         lookYaw += step.coerceIn(-HEAD_RATE * dt, HEAD_RATE * dt)
@@ -847,7 +916,7 @@ class LifePlayer(
             // Passing beside them it shows its flank, not its face.
             faceOn = true; watching = true; faceTo = wrapAngle(relation.faceTo - headingOffsetRad)
         }
-        if (alive && engaged && bodyFollows && mind.stage != Stage.ALONE && !goalOn && !faceOn && spin == 0f && !relation.still) {
+        if (alive && engaged && !busy && bodyFollows && mind.stage != Stage.ALONE && !goalOn && !faceOn && spin == 0f && !relation.still) {
             faceOn = true; watching = true; faceTo = wrapAngle(toward - off)
         }
     }
@@ -898,10 +967,10 @@ class LifePlayer(
         if (head < minHeadDist && head < hypot(posX - headX, posZ - headZ)) return false
         for (o in obstacles) {
             val d = hypot(nx - o.x, nz - o.z)
-            if (d < o.radius + footprint * 0.6f && d < hypot(posX - o.x, posZ - o.z)) return false
+            if (o.solid && d < o.radius + footprint * 0.6f && d < hypot(posX - o.x, posZ - o.z)) return false
         }
         val out = hypot(nx, nz)
-        return out <= LEASH + 0.5f || out < hypot(posX, posZ)
+        return out <= (if (own != null) OWN_LEASH else LEASH) + 0.5f || out < hypot(posX, posZ)
     }
 
     /**
@@ -943,7 +1012,7 @@ class LifePlayer(
                 val now = hypot(x - headX, z - headZ)
                 var score = hypot(x - headX - aheadX * t, z - headZ - aheadZ * t) + now
                 score -= 6f * (d - now).coerceAtLeast(0f)
-                for (o in obstacles) score -= 2f * (o.radius + footprint * 0.6f - hypot(x - o.x, z - o.z)).coerceAtLeast(0f)
+                for (o in obstacles) if (o.solid) score -= 2f * (o.radius + footprint * 0.6f - hypot(x - o.x, z - o.z)).coerceAtLeast(0f)
                 if (giveSide != 0f && sign(turn) == giveSide) score += GIVE_STAYS
                 if (score > best) { best = score; bestX = x - posX; bestZ = z - posZ; bestSide = sign(turn) }
             }
@@ -974,7 +1043,7 @@ class LifePlayer(
             val half = if (d <= keep) 1.9f else asin((keep / d).coerceIn(0f, 1f))
             if (abs(off) < half) turn += if (off > 0f) off - half else off + half
         }
-        for (o in obstacles) around(o.x, o.z, o.radius + footprint * 0.6f + 0.3f)
+        for (o in obstacles) if (o.solid) around(o.x, o.z, o.radius + footprint * 0.6f + 0.3f)
         around(headX, headZ, minHeadDist)
         return turn.coerceIn(-1.8f, 1.8f)
     }
@@ -1108,6 +1177,16 @@ class LifePlayer(
         private const val EYE = 1.65f
         private const val TALL_FILL = 1.7f
         private const val TRAVEL_TURNS = 7f
+        /** How long they stand still before it goes back to its own life, far off and nearer. */
+        private const val USED_FAR = 4f
+        private const val USED_NEAR = 8f
+        private const val USED_REACH = 12f
+        private const val OWN_PUSHED = 0.2f
+        private const val OWN_STARTLED = 0.2f
+        /** By itself it goes a little farther from home than it does before someone. */
+        const val OWN_LEASH = 6.5f
+        private const val PULSE_SQUASH = 0.16f
+        private const val PULSE_RISE = 0.3f
         private const val CONTACT_LOOK = 0.35f
         /** Arm's length beyond the nearest it lets them: more than the room it starts giving way in. */
         private const val ARM_LENGTH = 0.9f

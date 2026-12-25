@@ -121,7 +121,8 @@ class ActsTest {
             if (touches.isNotEmpty()) assertTrue("$n dead touch $json", player.touch(touches.first().part))
             run(player, 12f) { check(); seen = seen || player.visible }
             if (touches.isNotEmpty()) assertTrue("$n nothing seen $json", seen)
-            // Whatever does not stay is back at rest.
+            // Once they are gone, whatever does not stay is back at rest; while they stay a thing may go on (IW-73).
+            player.near(false)
             run(player, 60f)
             for ((i, rule) in plan.rules.withIndex()) if (!rule.stay) assertEquals("$n $json", 0f, player.value(i), 0f)
             repeat(20) { player.touch(touches.firstOrNull()?.part.orEmpty()); run(player, 0.2f) { check() } }
