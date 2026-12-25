@@ -61,11 +61,13 @@ internal class BodyForm private constructor(
         lay()
     }
 
-    fun update(dt: Float, posture: Posture, amount: Float, altitude: Float) {
+    /** [peer] lowers the front on top of whatever form it has, for a body that stands over the person. */
+    fun update(dt: Float, posture: Posture, amount: Float, altitude: Float, peer: Float = 0f) {
         if (dt <= 0f) return
         val step = dt.coerceAtMost(0.05f)
         val a = amount.coerceIn(0f, 1f)
         aim(posture, a)
+        if (peer > 0f) for (i in 0 until PIECES) wantSlope[i] -= PEER * peer * smooth(((i + 0.5f) / PIECES - 0.45f) / 0.35f)
         if (posture != last) {
             last = posture
             // Gathering: a little the other way before it rises.
@@ -103,7 +105,7 @@ internal class BodyForm private constructor(
             most = maxOf(most, abs(limb[k]))
         }
         curled += ((if (posture == Posture.COIL) a else 0f) - curled) * (step * 2f).coerceAtMost(1f)
-        active = most > SETTLED || posture != Posture.DRAWN && a > 0f
+        active = peer > 0f || most > SETTLED || posture != Posture.DRAWN && a > 0f
         lay()
     }
 
@@ -212,6 +214,7 @@ internal class BodyForm private constructor(
         private const val GATHER = 0.35f
         private const val MAX_SLOPE = 1.2f
         private const val SETTLED = 0.004f
+        private const val PEER = 0.7f
 
         private fun smooth(v: Float): Float {
             val t = v.coerceIn(0f, 1f)

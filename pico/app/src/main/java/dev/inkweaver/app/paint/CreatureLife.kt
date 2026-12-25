@@ -126,7 +126,9 @@ internal class CreatureLife(
             goalScale = (plan.stature!! / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, 3f)
             // Where it will stand: far enough for its own size, near enough to be well seen.
             resize(goalScale)
-            val away = maxOf(HOME_NEAR + HOME_PER_METRE * plan.stature, player.relation.keep(player.minHeadDist, player.span) + 0.2f)
+            // A small one stands nearer than it would like to be approached, or it is hardly seen (IW-68).
+            val room = if (plan.stature < SMALL) player.relation.dare(player.minHeadDist) else player.relation.keep(player.minHeadDist, player.span)
+            val away = maxOf(HOME_NEAR + HOME_PER_METRE * plan.stature, room + 0.2f)
             resize(1f)
             val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
             goalX = headX - headX / d * away
@@ -148,6 +150,7 @@ internal class CreatureLife(
     val word get() = player.relation.word
     val situation get() = player.relation.situation
     val rise: Float get() = player.rise
+    val peer: Float get() = player.peer
     val curl: Float get() = player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
@@ -305,7 +308,8 @@ internal class CreatureLife(
     companion object {
         const val FAR = 7f
         const val WALK_SEC = 3f
-        private const val HOME_NEAR = 2.6f
+        private const val HOME_NEAR = 1.6f
+        private const val SMALL = 1.5f
         private const val HOME_PER_METRE = 0.35f
         const val RAD_TO_DEG = 180f / PI.toFloat()
 

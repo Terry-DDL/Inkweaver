@@ -123,7 +123,8 @@ class BondTest {
         }
         // One comes up to be touched, never into the lens; two keeps far off and roars; three goes to and fro.
         assertTrue("one rubs: ${one.words}", BondWord.RUB in one.words || BondWord.NUZZLE in one.words)
-        assertTrue("one comes close: ${one.nearest}", one.nearest in 0.3f..1.4f)
+        // A body of the drawing's size keeps its surface 1.5 m off; no held lean reaches nearer than that any more (IW-68).
+        assertTrue("one comes close: ${one.nearest}", one.nearest in 0.3f..1.6f)
         assertTrue("two roars: ${two.words}", BondWord.ROAR in two.words)
         assertTrue("two stays away: ${two.nearest}", two.nearest >= 1.5f)
         assertTrue("two is farther than one", two.gaps.average() > one.gaps.average() + 0.7)

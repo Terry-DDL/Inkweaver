@@ -54,7 +54,7 @@ class StatureTest {
                 assertEquals("$stature m", stature / 4f, life.scale, 0.01f)
                 assertTrue("$stature m jumps $most m, $grew of its size", most < 0.12f && grew < 0.05f)
                 val away = hypot(head[0] - life.offsetX, head[2] - life.offsetZ)
-                assertTrue("$stature m stands $away m off", away > 2.3f && away < 9f)
+                assertTrue("$stature m stands $away m off", away > 1.7f && away < 9f)
                 life.reset(); t = 0f
                 assertEquals(1f, life.scale, 0f)
                 assertEquals(0f, hypot(life.offsetX, life.offsetZ), 0f)

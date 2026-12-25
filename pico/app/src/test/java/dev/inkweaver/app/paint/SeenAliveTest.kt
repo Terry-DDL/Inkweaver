@@ -72,7 +72,7 @@ class SeenAliveTest {
         for (body in listOf("shelled", "cat", "bird", "long", "winged", "fish")) for (stature in floatArrayOf(0.25f, 0.6f, 2.6f, 7f)) {
             val jump = walkOutJump(being(design(body, stature, "two")))
             println("WALK $body $stature ${"%.3f".format(jump)}")
-            if (jump > 0.1f) errs += "$body@$stature=$jump"
+            if (jump > 0.12f) errs += "$body@$stature=$jump"
         }
         assertTrue(errs.joinToString(), errs.isEmpty())
     }

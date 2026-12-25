@@ -274,12 +274,17 @@ class Relationship(val bond: Bond, private val frame: Frame) {
                 val swing = if (p < 0.4f) p / 0.4f else if (p < 0.85f) 1f - 2f * (p - 0.4f) / 0.45f else -1f
                 val angle = startAngle + swing * RUB_ROUND * side
                 val r = if (p < 0.2f) startDist + (floor + 0.05f - startDist) * (p / 0.2f) else if (p < 0.85f) floor + 0.05f else keepAt
-                // Slows where it touches.
-                go(angle, r, if (hypot(headX - x, headZ - z) < floor + 0.25f) 0.6f else 1.4f)
+                // Slows where it touches, most of all at the leg.
+                val atLeg = abs(swing) < 0.3f
+                go(angle, r, if (hypot(headX - x, headZ - z) >= floor + 0.25f) 1.4f else if (atLeg) 0.6f else 0.9f)
                 if (low) tip = 0.07f * a
+                // Head first; then it turns along them and the flank follows; the tail comes last of itself.
                 if (hypot(velX, velZ) > 0.2f) faceTo = atan2(velZ, velX)
+                if (p < HEAD_FIRST) { lean = 0.09f * a; pitch = 0.08f * a }
                 val right = if (faceTo.isNaN()) 0f else sin(LifePlayer.wrapAngle(toward - faceTo))
-                flank = 0.16f * a * right
+                flank = 0.16f * a * right * ((p - HEAD_FIRST) / 0.15f).coerceIn(0f, 1f)
+                // Between the two sides it looks up at them.
+                if (p > 0.4f && p < 0.55f) pitch = -0.14f * a * sin((p - 0.4f) / 0.15f * PI.toFloat())
             }
             BondWord.LEAN -> {
                 touching(wide)
@@ -385,5 +390,6 @@ class Relationship(val bond: Bond, private val frame: Frame) {
         /** The gap left to the person in close contact. */
         const val CLOSE = 0.65f
         const val RUB_ROUND = 2.3f
+        const val HEAD_FIRST = 0.2f
     }
 }

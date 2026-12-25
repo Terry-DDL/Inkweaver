@@ -616,6 +616,9 @@ internal class PartRig private constructor(
         flapWeight: Float = if (allowFlap) 1f else 0f,
         /** The way the body goes against its nose, so that the feet step that way (IW-66). */
         travel: Float = 0f,
+        /** How far the loose parts still trail behind a turn and behind a rise, in radians (IW-68). */
+        swingSide: Float = 0f,
+        swingUp: Float = 0f,
     ) {
         val w = if (!active) 0f else blend.coerceIn(0f, 1f)
         if (w <= 1e-4f) { resetPose(); return }
@@ -783,7 +786,11 @@ internal class PartRig private constructor(
                 val raise = if (seg == 0) open * 0.18f else 0f
                 val px = if (mc.sideSign != 0) -mc.sideSign * raise else 0f
                 val pz = if (mc.sideSign == 0) sign(b.bx - b.ax) * raise * 0.6f else 0f
-                setPivotEuler(localMat, b.ax, b.ay, b.az, rx * gait + px, ry * gait, rz * gait + pz, 0f, 0f, 0f)
+                // Each piece trails a little more than the one before it; a side part hangs about x, a middle one about z.
+                val trail = 0.6f / mc.boneIndices.size + 0.1f * seg
+                val tx = if (mc.sideSign != 0) -mc.sideSign * swingUp * trail else 0f
+                val tz = if (mc.sideSign == 0) sign(b.bx - b.ax) * swingUp * trail else 0f
+                setPivotEuler(localMat, b.ax, b.ay, b.az, rx * gait + px + tx, ry * gait + swingSide * trail, rz * gait + pz + tz, 0f, 0f, 0f)
                 mulAffine(prevMat, localMat, outMat)
                 System.arraycopy(outMat, 0, boneMats, bi * 12, 12)
                 System.arraycopy(outMat, 0, prevMat, 0, 12)
