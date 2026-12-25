@@ -1337,60 +1337,58 @@ internal object SkinPainter {
             }
         }
 
-        // 8. Close-up painted nose pad, nostrils, and subtle philtrum/mouth below eyes (IW-77).
+        // 8. Close-up painted nose, nostrils, and subtle bridge/philtrum below eyes (IW-77).
         if (metrics.hasNose && !isDetail && !isEar && faceMask > 0.14f && frontDot > 0.12f) {
-            val noseR = max(metrics.eyeSpread * 0.22f, metrics.maxEyeR * 0.72f).coerceIn(0.035f, 0.17f)
+            val noseR = max(metrics.eyeSpread * 0.18f, metrics.maxEyeR * 0.62f).coerceIn(0.032f, 0.14f)
             val ndx = x - metrics.noseX; val ndy = y - metrics.noseY; val ndz = z - metrics.noseZ
             val nLat = (ndx * metrics.eyeRightX + ndz * metrics.eyeRightZ) / noseR
             val nUp = ndy / noseR
             val nFwd = (ndx * metrics.frontX + ndz * metrics.frontZ) / noseR
             val nRad = sqrt(nLat * nLat * 0.85f + nUp * nUp * 1.15f + nFwd * nFwd * 0.45f)
             if (nRad < 2.2f) {
-                val snouted = metrics.noseProj > metrics.maxEyeR * 0.80f
+                val snouted = metrics.noseProj > max(metrics.eyeSpread * 0.85f, metrics.maxEyeR * 2.2f)
                 if (snouted) {
-                    // Velvety nose pad at muzzle tip with subtle moist top highlight and two dark nostrils.
-                    val padShape = sqrt((nLat * 0.92f) * (nLat * 0.92f) + ((nUp - 0.10f) * 1.18f) * ((nUp - 0.10f) * 1.18f))
-                    val pad = (1f - smoothstep(0.55f, 0.88f, padShape)) * smoothstep(0.12f, 0.42f, frontDot)
+                    // Delicate velvety nose pad at a protruding muzzle tip with moist top highlight and two nostrils.
+                    val padShape = sqrt((nLat * 1.05f) * (nLat * 1.05f) + ((nUp - 0.10f) * 1.28f) * ((nUp - 0.10f) * 1.28f))
+                    val pad = (1f - smoothstep(0.42f, 0.72f, padShape)) * smoothstep(0.14f, 0.45f, frontDot)
                     if (pad > 0.01f) {
-                        val pr = mix(inkTint[0], 0.46f, 0.32f)
-                        val pg = mix(inkTint[1], 0.26f, 0.32f)
-                        val pb = mix(inkTint[2], 0.26f, 0.32f)
-                        val moist = (1f - smoothstep(0.0f, 0.48f, sqrt(nLat * nLat + (nUp - 0.42f) * (nUp - 0.42f)))) * 0.34f
-                        r = mix(r, (pr + moist).coerceIn(0f, 1f), pad * 0.84f)
-                        g = mix(g, (pg + moist * 0.94f).coerceIn(0f, 1f), pad * 0.84f)
-                        b = mix(b, (pb + moist * 0.90f).coerceIn(0f, 1f), pad * 0.84f)
+                        val pr = mix(inkTint[0], 0.50f, 0.36f)
+                        val pg = mix(inkTint[1], 0.30f, 0.36f)
+                        val pb = mix(inkTint[2], 0.30f, 0.36f)
+                        val moist = (1f - smoothstep(0.0f, 0.40f, sqrt(nLat * nLat + (nUp - 0.34f) * (nUp - 0.34f)))) * 0.32f
+                        r = mix(r, (pr + moist).coerceIn(0f, 1f), pad * 0.76f)
+                        g = mix(g, (pg + moist * 0.94f).coerceIn(0f, 1f), pad * 0.76f)
+                        b = mix(b, (pb + moist * 0.90f).coerceIn(0f, 1f), pad * 0.76f)
                     }
-                    // Two crisp dark nostrils.
                     val nosD = min(
-                        sqrt((nLat - 0.34f) * (nLat - 0.34f) + (nUp + 0.04f) * (nUp + 0.04f)),
-                        sqrt((nLat + 0.34f) * (nLat + 0.34f) + (nUp + 0.04f) * (nUp + 0.04f)),
+                        sqrt((nLat - 0.30f) * (nLat - 0.30f) + (nUp + 0.02f) * (nUp + 0.02f)),
+                        sqrt((nLat + 0.30f) * (nLat + 0.30f) + (nUp + 0.02f) * (nUp + 0.02f)),
                     )
-                    val nostril = (1f - smoothstep(0.11f, 0.25f, nosD)) * 0.85f
-                    // Delicate philtrum line descending below nose pad.
-                    val philtrum = (1f - smoothstep(0.05f, 0.14f, abs(nLat))) *
-                        smoothstep(-0.32f, -0.58f, nUp) * (1f - smoothstep(-1.10f, -1.45f, nUp)) * 0.55f
+                    val nostril = (1f - smoothstep(0.09f, 0.21f, nosD)) * 0.78f
+                    val philtrum = (1f - smoothstep(0.05f, 0.13f, abs(nLat))) *
+                        smoothstep(-0.26f, -0.50f, nUp) * (1f - smoothstep(-0.95f, -1.28f, nUp)) * 0.45f
                     val darkMark = max(nostril, philtrum)
                     if (darkMark > 0.01f) {
-                        r = mix(r, 0.08f, darkMark); g = mix(g, 0.07f, darkMark); b = mix(b, 0.08f, darkMark)
+                        r = mix(r, 0.10f, darkMark); g = mix(g, 0.09f, darkMark); b = mix(b, 0.10f, darkMark)
                     }
                 } else {
-                    // Gently protruding face: soft nose-bridge glint + two subtle nostril shadows under the tip.
-                    val bridge = (1f - smoothstep(0.12f, 0.45f, abs(nLat))) *
-                        smoothstep(-0.10f, 0.25f, nUp) * (1f - smoothstep(0.55f, 1.15f, nUp)) * 0.14f
+                    // Broad or gentle face: soft nose-bridge glint + two tiny subtle nostril dots (no heavy dark pad).
+                    val bridge = (1f - smoothstep(0.12f, 0.42f, abs(nLat))) *
+                        smoothstep(-0.10f, 0.25f, nUp) * (1f - smoothstep(0.55f, 1.15f, nUp)) * 0.12f
                     if (bridge > 0.005f) {
-                        r = (r + bridge * 0.6f).coerceIn(0f, 1f)
-                        g = (g + bridge * 0.55f).coerceIn(0f, 1f)
-                        b = (b + bridge * 0.45f).coerceIn(0f, 1f)
+                        r = (r + bridge * 0.55f).coerceIn(0f, 1f)
+                        g = (g + bridge * 0.50f).coerceIn(0f, 1f)
+                        b = (b + bridge * 0.42f).coerceIn(0f, 1f)
                     }
                     val nosD = min(
-                        sqrt((nLat - 0.30f) * (nLat - 0.30f) + (nUp + 0.22f) * (nUp + 0.22f)),
-                        sqrt((nLat + 0.30f) * (nLat + 0.30f) + (nUp + 0.22f) * (nUp + 0.22f)),
+                        sqrt((nLat - 0.34f) * (nLat - 0.34f) + (nUp + 0.18f) * (nUp + 0.18f)),
+                        sqrt((nLat + 0.34f) * (nLat + 0.34f) + (nUp + 0.18f) * (nUp + 0.18f)),
                     )
-                    val nostril = (1f - smoothstep(0.10f, 0.26f, nosD)) * 0.55f
+                    val nostril = (1f - smoothstep(0.08f, 0.20f, nosD)) * 0.42f
                     if (nostril > 0.01f) {
-                        r = mix(r, foldInk[0] * 0.65f, nostril)
-                        g = mix(g, foldInk[1] * 0.65f, nostril)
-                        b = mix(b, foldInk[2] * 0.65f, nostril)
+                        r = mix(r, foldInk[0] * 0.68f, nostril)
+                        g = mix(g, foldInk[1] * 0.68f, nostril)
+                        b = mix(b, foldInk[2] * 0.68f, nostril)
                     }
                 }
             }

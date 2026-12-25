@@ -181,7 +181,8 @@ class PaintedWorld private constructor(
         }
 
         /**
-         * The person's own drawing in warm ivory with ink marks. Needs no design. A [setting] gives it a quiet world of
+         * The person's own drawing as living ink strokes on luminous backlit Xuan paper, with colour running in
+         * from the strokes when it blooms (IW-77). Needs no AI design. A [setting] gives it a quiet world of
          * that kind, and lifts it off the seabed or the clouds. Without one it stands above a lake at dawn.
          */
         fun of(
@@ -191,11 +192,19 @@ class PaintedWorld private constructor(
             val meshes = listOfNotNull(drawing.body, drawing.marks).let { m -> Settings.lift(m, setting).let { d -> if (d == 0f) m else m.map { it.raised(d) } } }
             val body = drawing.body?.let { meshes.first() }
             val marks = drawing.marks?.let { meshes.last() }
+            val lift = if (body != null && drawing.body != null) body.bounds.minY - drawing.body.bounds.minY else 0f
+            val liftedStrokes = if (lift == 0f || drawing.strokes.isEmpty()) drawing.strokes else drawing.strokes.map { s ->
+                FloatArray(s.size) { if (it % 2 == 1) s[it] + lift else s[it] }
+            }
+            val liftedDrawing = InflatedDrawing(body, marks, drawing.transform, liftedStrokes)
             val solids = listOfNotNull(
-                body?.let { Solid(it, PaintTexture.GRAIN, Pigment.Flat(0xe9dbc0), Brush(), 1f) },
-                marks?.let { Solid(it, PaintTexture.GRAIN, Pigment.Flat(0x2a2220), Brush(0.4f), 0f) },
+                body?.let { Solid(it, PaintTexture.SKIN, Pigment.Light, Brush(subject = true), 0.45f) },
+                marks?.let { Solid(it, PaintTexture.GRAIN, Pigment.Flat(0x1e1a18), Brush(0.4f, subject = true), 0f) },
             )
-            return assemble(solids, WorldLayout.of(quiet(setting), seed, meshes, cancel = cancel), seed, limits, cancel)
+            return assemble(
+                solids, WorldLayout.of(quiet(setting), seed, meshes, cancel = cancel), seed, limits, cancel,
+                rawDrawing = liftedDrawing,
+            )
         }
 
         /** The world around a drawing that has no design. */
@@ -239,6 +248,7 @@ class PaintedWorld private constructor(
             skinDesign: FormDesign? = null,
             skinField: SculptField? = null,
             skinSpec: Skin? = null,
+            rawDrawing: InflatedDrawing? = null,
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
@@ -304,29 +314,36 @@ class PaintedWorld private constructor(
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
             val pendingEyes = ArrayList<Triple<BatchBuffer, Int, dev.inkweaver.app.form.EyePart>>()
+            var drawingPicture: SkinPicture? = null
             for ((idx, s) in solids.withIndex()) {
                 cancel.check()
                 val m = s.mesh
-                val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = primaryFace)
                 val target = out.of(s.texture, PaintLayer.SCULPTURE)
-                if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty() && skinDesign != null && skinSpec != null) {
-                    pendingSkin += s to paint
-                } else if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty()) {
-                    if (s.detail) SkinUv.addDetailTo(target, m.positions, m.normals, m.indices, paint)
-                    else SkinUv.addTo(target, m.positions, m.indices, paint, skinShapes)
-                } else if (s.eyes && s.eyeParts.isNotEmpty()) {
-                    val baseVert = target.vertexCount
-                    target.addPlain(m.positions, null, m.indices, paint)
-                    for (ep in s.eyeParts) pendingEyes += Triple(target, baseVert, ep)
+                if (rawDrawing != null && m === rawDrawing.body && s.texture == PaintTexture.SKIN) {
+                    drawingPicture = DrawingPainter.paintBody(target, rawDrawing, m, palette, seed)
+                } else if (rawDrawing != null && m === rawDrawing.marks) {
+                    target.addMetric(m.positions, m.normals, m.indices, DrawingPainter.paintMarks(m, palette, seed))
                 } else {
-                    target.addMetric(m.positions, m.normals, m.indices, paint)
+                    val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = primaryFace)
+                    if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty() && skinDesign != null && skinSpec != null) {
+                        pendingSkin += s to paint
+                    } else if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty()) {
+                        if (s.detail) SkinUv.addDetailTo(target, m.positions, m.normals, m.indices, paint)
+                        else SkinUv.addTo(target, m.positions, m.indices, paint, skinShapes)
+                    } else if (s.eyes && s.eyeParts.isNotEmpty()) {
+                        val baseVert = target.vertexCount
+                        target.addPlain(m.positions, null, m.indices, paint)
+                        for (ep in s.eyeParts) pendingEyes += Triple(target, baseVert, ep)
+                    } else {
+                        target.addMetric(m.positions, m.normals, m.indices, paint)
+                    }
                 }
                 val c = solidContours[idx]
                 if (c != null && plan.contours(s)) {
                     out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE).addContour(c, painter.line(c.positions, floatArrayOf(0.10f, 0.10f, 0.11f), HOME))
                 }
             }
-            val skinPicture = if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
+            val skinPicture = drawingPicture ?: if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
                 cancel.check()
                 SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE), pendingSkin, skinDesign, skinField, skinShapes, skinSpec)
             } else null
