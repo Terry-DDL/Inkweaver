@@ -134,9 +134,15 @@ class PigmentsAndCurvesTest {
         val pic = world.skinPicture!!
         val skinBatch = world.batches.first { it.layer == PaintLayer.SCULPTURE && it.texture == PaintTexture.SKIN }
         var shadedR = 0.0; var shadedG = 0.0; var shadedB = 0.0; var shadedN = 0
+        var minV = 1f; var maxV = 0f
         for (v in 0 until skinBatch.positions.size / 3) {
             val lumaV = skinBatch.colors[v * 4]
-            if (lumaV > 0.62f) continue // shaded vertices only
+            if (lumaV < minV) minV = lumaV; if (lumaV > maxV) maxV = lumaV
+        }
+        val shadeCut = minV + (maxV - minV) * 0.35f
+        for (v in 0 until skinBatch.positions.size / 3) {
+            val lumaV = skinBatch.colors[v * 4]
+            if (lumaV > shadeCut) continue // shaded vertices only
             val px = (skinBatch.uvs[v * 2] * (pic.width - 1)).toInt().coerceIn(0, pic.width - 1)
             val py = (skinBatch.uvs[v * 2 + 1] * (pic.height - 1)).toInt().coerceIn(0, pic.height - 1)
             val c = pic.pixels[py * pic.width + px]

@@ -242,7 +242,8 @@ class PaintedWorld private constructor(
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
-            val painter = Painter(palette, deep = world.composition != null)
+            val painter = Painter(palette, deep = world.composition != null, ground = world.ground)
+            val primaryFace = skinDesign?.let { subjectFaceOf(it) }
             val sea = world.setting == Setting.UNDERWATER
             val dry = !sea && world.ground in DRY
             val wet = !sea && world.ground == Ground.WATER
@@ -261,9 +262,10 @@ class PaintedWorld private constructor(
             val extraSubjects = others.mapIndexed { n, (subject, own) ->
                 cancel.check()
                 val out = Batches()
+                val otherFace = subjectFaceOf(subject.design)
                 for (s in own) {
                     val m = s.mesh
-                    out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush))
+                    out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = otherFace))
                     // Lines go into the same batch: each further subject then costs one draw call, not two.
                     if (s.line > 0) contour(painter, out.of(s.texture, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line, field = subject.sculpture?.field, isDetail = s.detail)
                 }
@@ -298,7 +300,7 @@ class PaintedWorld private constructor(
             for ((idx, s) in solids.withIndex()) {
                 cancel.check()
                 val m = s.mesh
-                val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush)
+                val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = primaryFace)
                 val target = out.of(s.texture, PaintLayer.SCULPTURE)
                 if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty() && skinDesign != null && skinSpec != null) {
                     pendingSkin += s to paint
@@ -380,6 +382,31 @@ class PaintedWorld private constructor(
                         r
                     } ?: 0f
                 }
+        }
+
+        /** Computes the geometric face zone from a design's eyes and front angle so [Painter] keeps the face clearest in all moods. */
+        private fun subjectFaceOf(design: FormDesign): SubjectFace? {
+            val eyes = ArrayList<FloatArray>()
+            var maxEyeR = 0.05f
+            for (d in design.details) if (d is dev.inkweaver.app.form.Eye) {
+                if (d.radius > maxEyeR) maxEyeR = d.radius
+                eyes += floatArrayOf(d.center.x, d.center.y, d.center.z)
+                if (d.mirror) eyes += floatArrayOf(d.center.x, d.center.y, -d.center.z)
+            }
+            if (eyes.isEmpty()) return null
+            var ex = 0f; var ey = 0f; var ez = 0f
+            for (e in eyes) { ex += e[0]; ey += e[1]; ez += e[2] }
+            ex /= eyes.size; ey /= eyes.size; ez /= eyes.size
+            var spread = 0f
+            for (e in eyes) {
+                val dx = e[0] - ex; val dy = e[1] - ey; val dz = e[2] - ez
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                if (dist > spread) spread = dist
+            }
+            val fa = dev.inkweaver.app.form.BodyFront.angle(design)
+            val fx = kotlin.math.cos(fa); val fz = kotlin.math.sin(fa)
+            val faceR = maxOf(spread * 1.55f + maxEyeR * 3.0f, 0.34f).coerceAtMost(1.35f)
+            return SubjectFace(ex + fx * faceR * 0.14f, ey - faceR * 0.14f, ez + fz * faceR * 0.14f, faceR, fx, fz)
         }
 
         /** One item on its own, standing at x = [x]. */

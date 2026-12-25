@@ -58,8 +58,8 @@ class CreaturePreviewTest {
         }
     }
 
-    private fun srgbToLinear(c: Float): Float = c.coerceIn(0f, 1f).pow(2.2f)
-    private fun linearToSrgbByte(c: Float): Int = (c.coerceIn(0f, 1f).pow(1f / 2.2f) * 255f + 0.5f).toInt().coerceIn(0, 255)
+    private fun srgbToLinear(c: Float): Float = WorldLight.srgbToLinear(c)
+    private fun linearToSrgbByte(c: Float): Int = (WorldLight.linearToSrgb(c) * 255f + 0.5f).toInt().coerceIn(0, 255)
 
     internal fun skinPictureTexture(pic: SkinPicture): TextureRgb {
         val lin = FloatArray(pic.width * pic.height * 3)
@@ -223,6 +223,8 @@ class CreaturePreviewTest {
                 sz[v] = vz
             }
             val useSkin = b.texture == PaintTexture.SKIN && skinTex != null
+            val useGrain = b.texture == PaintTexture.GRAIN
+            val grainLinear = WorldLight.srgbToLinear(WorldLight.GRAIN_MEAN_SRGB)
             val twoSided = b.twoSided
             for (t in idx.indices step 3) {
                 val a = idx[t]; val d = idx[t + 1]; val e = idx[t + 2]
@@ -269,6 +271,8 @@ class CreaturePreviewTest {
                                     val vv = (w0 * v0 + w1 * v1 + w2 * v2) * z
                                     skinTex!!.sample(uu, vv, texSample)
                                     cr *= texSample[0]; cg *= texSample[1]; cb *= texSample[2]
+                                } else if (useGrain) {
+                                    cr *= grainLinear; cg *= grainLinear; cb *= grainLinear
                                 }
                                 val o = cell * 3
                                 if (silhouette) {

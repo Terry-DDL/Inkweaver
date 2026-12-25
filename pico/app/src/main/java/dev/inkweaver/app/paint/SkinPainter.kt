@@ -32,7 +32,7 @@ internal object SkinPainter {
     private const val ATLAS_SIZE = 640
     private const val CHART_PAD = 3
     private const val MIN_CHART_PX = 14
-    private const val LIT_GAIN = 1.12f
+    private const val LIT_GAIN = 1.04f
 
     private class PartPigment(
         val hex: Int,
@@ -110,17 +110,17 @@ internal object SkinPainter {
         val warmBelly = makeBellyPigment(tint, hsv, warmRed)
         val cleanFace = makeFacePigment(tint, hsv)
         // Chroma-preserving deepening: cinnabar deepens into luminous crimson rather than muddy brown;
-        // dark pigments stay clear and readable instead of collapsing to black mud (IW-72).
-        val deepH = if (warmRed > 0.25f) shiftHueToward(h, 354f, 7f * warmRed) else shiftHueToward(h, 224f, 6f)
-        val deepS = (s * (1.12f + 0.10f * warmRed)).coerceIn(0f, 0.96f)
-        val deepV = max(v * (0.76f + 0.11f * isDark), min(v, 0.16f))
+        // dark pigments stay clear and readable instead of collapsing to black mud (IW-72 / IW-77).
+        val deepH = if (warmRed > 0.25f) shiftHueToward(h, 354f, 6f * warmRed) else shiftHueToward(h, 224f, 4f)
+        val deepS = (s * (1.08f + 0.08f * warmRed)).coerceIn(0f, 0.96f)
+        val deepV = max(v * (0.82f + 0.10f * isDark), min(v, 0.18f))
         val deepBack = hsvToRgb(deepH, deepS, deepV)
-        val foldH = if (warmRed > 0.25f) shiftHueToward(h, 350f, 10f * warmRed) else shiftHueToward(h, 226f, 12f)
-        val foldS = (s * (1.10f + 0.12f * warmRed)).coerceIn(0f, 0.95f)
-        val foldV = max(v * (0.50f + 0.16f * isDark), 0.14f)
+        val foldH = if (warmRed > 0.25f) shiftHueToward(h, 350f, 8f * warmRed) else shiftHueToward(h, 226f, 8f)
+        val foldS = (s * (1.08f + 0.10f * warmRed)).coerceIn(0f, 0.95f)
+        val foldV = max(v * (0.58f + 0.16f * isDark), 0.16f)
         val foldInk = hsvToRgb(foldH, foldS, foldV)
-        val inkS = (s * (0.82f + 0.12f * warmRed)).coerceIn(0f, 0.88f)
-        val inkV = max(v * (0.38f + 0.14f * isDark), 0.11f)
+        val inkS = (s * (0.86f + 0.10f * warmRed)).coerceIn(0f, 0.88f)
+        val inkV = max(v * (0.44f + 0.14f * isDark), 0.13f)
         val inkTint = hsvToRgb(foldH, inkS, inkV)
         return PartPigment(hex, tint, warmBelly, cleanFace, deepBack, inkTint, foldInk, warmRed, v)
     }
@@ -942,15 +942,15 @@ internal object SkinPainter {
         val washLow = Noise.cloud(x * 1.9f + 2.3f, y * 1.9f - 1.1f, z * 1.9f + 4.7f)
         val washMid = Noise.value(x * 4.4f + 7.1f, y * 4.4f + 1.3f, z * 4.4f - 3.5f)
         val washFine = Noise.cloud(x * 4.8f - 3.1f, y * 2.4f + 5.7f, z * 4.8f + 1.9f)
-        val grain = 0.95f + 0.09f * Noise.value(x * 15f + 1.7f, y * 15f + 8.3f, z * 15f - 2.1f)
+        val grain = 0.975f + 0.055f * Noise.value(x * 15f + 1.7f, y * 15f + 8.3f, z * 15f - 2.1f)
 
-        // 1. Painted body: dark back, uneven warm pigment belly wash, luminous clean face.
+        // 1. Painted body: rich dorsal pigment, bright warm belly wash, luminous clean face.
         val dorsal = if (metrics.isArchitectural || (isDetail && !metrics.isCreature)) {
-            smoothstep(0.55f, 0.95f, hNorm) * 0.28f
+            smoothstep(0.55f, 0.95f, hNorm) * 0.24f
         } else {
-            val topBack = smoothstep(0.08f, 0.72f, ny) * smoothstep(0.26f, 0.76f, hNorm)
-            val rearBack = smoothstep(0.18f, 0.78f, -frontDot) * smoothstep(0.32f, 0.78f, hNorm) * 0.62f
-            max(topBack, rearBack) * if (crisp) 0.55f else 1f
+            val topBack = smoothstep(0.14f, 0.76f, ny) * smoothstep(0.32f, 0.80f, hNorm)
+            val rearBack = smoothstep(0.22f, 0.80f, -frontDot) * smoothstep(0.38f, 0.82f, hNorm) * 0.48f
+            max(topBack, rearBack) * if (crisp) 0.48f else 1f
         }
         val belly = if (metrics.isArchitectural || (isDetail && !metrics.isCreature) || crisp) {
             0f
@@ -961,29 +961,29 @@ internal object SkinPainter {
             max(under, chest)
         }
         // Keep dorsal darkening off the face so the head is never dark or muddy.
-        val dorsalAmt = smoothstep(0.14f, 0.84f, dorsal + (washLow - 0.5f) * 0.24f) * (1f - faceMask * 0.92f)
+        val dorsalAmt = smoothstep(0.16f, 0.86f, dorsal + (washLow - 0.5f) * 0.22f) * (1f - faceMask * 0.96f)
         // Uneven paper-wash belly boundary: ragged feathered fingers instead of a flat foggy gradient.
         val bellyEdge = belly + (washLow - 0.5f) * 0.48f + (washMid - 0.5f) * 0.26f + (washFine - 0.5f) * 0.16f
         val bellyAmt = smoothstep(0.34f, 0.62f, bellyEdge) * (1f - dorsalAmt * 0.68f) * (1f - faceMask * 0.76f)
 
         var r = tint[0]; var g = tint[1]; var b = tint[2]
-        // Darken back with richer pigment.
-        r = mix(r, deepBack[0], dorsalAmt * 0.74f)
-        g = mix(g, deepBack[1], dorsalAmt * 0.74f)
-        b = mix(b, deepBack[2], dorsalAmt * 0.74f)
-        // Lighten belly toward a warm, hue-faithful tint of the body's own pigment with a faint wash bloom rim.
-        val washRim = bellyAmt * (1f - bellyAmt) * 4f * 0.08f
-        r = mix(r, warmBelly[0], bellyAmt * 0.80f) * (1f - washRim)
-        g = mix(g, warmBelly[1], bellyAmt * 0.80f) * (1f - washRim)
-        b = mix(b, warmBelly[2], bellyAmt * 0.80f) * (1f - washRim)
+        // Deepen back gently without turning mid-blues into heavy dark blocks.
+        r = mix(r, deepBack[0], dorsalAmt * 0.52f)
+        g = mix(g, deepBack[1], dorsalAmt * 0.52f)
+        b = mix(b, deepBack[2], dorsalAmt * 0.52f)
+        // Lighten belly toward a bright, hue-faithful warm tint (white bellies stay clean warm white, never grey).
+        val washRim = bellyAmt * (1f - bellyAmt) * 4f * 0.055f
+        r = mix(r, warmBelly[0], bellyAmt * 0.84f) * (1f - washRim)
+        g = mix(g, warmBelly[1], bellyAmt * 0.84f) * (1f - washRim)
+        b = mix(b, warmBelly[2], bellyAmt * 0.84f) * (1f - washRim)
 
         // Subtle pigment mottling so large painted areas read like mineral wash on paper.
-        val mottle = 0.94f + 0.12f * (washLow * 0.65f + washMid * 0.35f)
+        val mottle = 0.965f + 0.075f * (washLow * 0.65f + washMid * 0.35f)
         r *= mottle; g *= mottle; b *= mottle
 
         // Clean, luminous painted face: lightest, clearest part of the body, with soft rouge blush round eye & mouth.
         if (faceMask > 0.005f && !metrics.isArchitectural) {
-            val faceLift = faceMask * 0.72f
+            val faceLift = faceMask * 0.78f
             r = mix(r, cleanFace[0], faceLift)
             g = mix(g, cleanFace[1], faceLift)
             b = mix(b, cleanFace[2], faceLift)
@@ -1005,42 +1005,29 @@ internal object SkinPainter {
             val mDz = z - (metrics.faceZ + metrics.frontZ * metrics.faceR * 0.20f)
             val mDist = sqrt(mDx * mDx + mDy * mDy + mDz * mDz) / metrics.faceR.coerceAtLeast(0.15f)
             val mouthBlush = (1f - smoothstep(0.12f, 0.66f, mDist)) * smoothstep(-0.10f, 0.35f, frontDot) * 0.75f
-            val blushAmt = (max(eyeBlush, mouthBlush) * faceMask * (0.78f + 0.28f * washMid) * 0.26f).coerceIn(0f, 0.28f)
+            val blushAmt = (max(eyeBlush, mouthBlush) * faceMask * (0.78f + 0.28f * washMid) * 0.22f).coerceIn(0f, 0.24f)
             if (blushAmt > 0.002f) {
-                val br = mix(cleanFace[0], 0.96f, 0.75f)
-                val bg = mix(cleanFace[1], 0.56f, 0.75f)
-                val bb = mix(cleanFace[2], 0.48f, 0.75f)
+                val br = mix(cleanFace[0], 0.96f, 0.72f)
+                val bg = mix(cleanFace[1], 0.58f, 0.72f)
+                val bb = mix(cleanFace[2], 0.50f, 0.72f)
                 r = mix(r, br, blushAmt)
                 g = mix(g, bg, blushAmt)
                 b = mix(b, bb, blushAmt)
             }
         }
 
-        // 2. Warm/cool temperature shift across lit vs shaded slopes, preserving cinnabar red and dark clarity (IW-72).
-        val lightDot = nx * Painter.LIGHT[0] + ny * Painter.LIGHT[1] + nz * Painter.LIGHT[2]
-        val warmAmt = (smoothstep(-0.10f, 0.75f, lightDot) * 0.65f + faceMask * 0.35f) * (0.75f + 0.5f * washMid)
-        val coolAmt = smoothstep(0.25f, -0.65f, lightDot) * (1f - faceMask * 0.75f) * (0.75f + 0.5f * (1f - washMid))
+        // 2. Intrinsic painter warmth (NO directional Painter.LIGHT darkening here — Painter owns world light so
+        //    atlas and vertex shading never double-darken the viewer-facing shaded side, IW-77).
+        val topWarm = (smoothstep(-0.05f, 0.80f, ny) * 0.45f + faceMask * 0.35f) * (0.80f + 0.40f * washMid)
         val darkScale = smoothstep(0.14f, 0.48f, pigment.value)
-        // On lit slopes: gently lift brightness with a light warm glint proportional to pigment value.
-        val litBoost = 1f + 0.065f * warmAmt
-        r = (r * litBoost + 0.022f * warmAmt * darkScale).coerceIn(0f, 1f)
-        g = (g * litBoost + 0.010f * warmAmt * darkScale).coerceIn(0f, 1f)
-        b = (b * litBoost - 0.012f * warmAmt * darkScale).coerceIn(0f, 1f)
-        // On shaded slopes: deepen toward the chroma-faithful deepBack, adding cool shift only off warm reds.
-        if (coolAmt > 0.001f) {
-            val shadeMix = coolAmt * (0.28f + 0.10f * pigment.warmRed)
-            r = mix(r, deepBack[0], shadeMix)
-            g = mix(g, deepBack[1], shadeMix)
-            b = mix(b, deepBack[2], shadeMix)
-            val coolTint = coolAmt * (1f - pigment.warmRed * 0.92f) * darkScale
-            r = (r - 0.018f * coolTint).coerceIn(0f, 1f)
-            g = (g + 0.005f * coolTint).coerceIn(0f, 1f)
-            b = (b + 0.026f * coolTint).coerceIn(0f, 1f)
-        }
+        val lift = 1f + 0.045f * topWarm
+        r = (r * lift + 0.014f * topWarm * darkScale).coerceIn(0f, 1f)
+        g = (g * lift + 0.007f * topWarm * darkScale).coerceIn(0f, 1f)
+        b = (b * lift - 0.004f * topWarm * darkScale).coerceIn(0f, 1f)
 
         // 3. Deeper tone in folds, creases, and between limbs — strictly suppressed on the clean face.
         if (ao > 0.001f) {
-            val foldAmt = (ao * (0.52f - 0.10f * pigment.warmRed) * (1f - faceMask * 0.96f)).coerceIn(0f, 0.56f)
+            val foldAmt = (ao * (0.40f - 0.08f * pigment.warmRed) * (1f - faceMask * 0.96f)).coerceIn(0f, 0.44f)
             r = mix(r, foldInk[0], foldAmt)
             g = mix(g, foldInk[1], foldAmt)
             b = mix(b, foldInk[2], foldAmt)
@@ -1090,11 +1077,11 @@ internal object SkinPainter {
                 mask = smoothstep(0.42f, 0.54f, cov + (dryStreak - 0.50f) * 0.58f)
             }
 
-            // Crisp vivid accent colour (chroma-preserved in folds and shade so red/gold accents never muddy).
-            val aoAcc = ao * 0.14f * (1f - faceMask)
-            val ar = (accent[0] * (1f - aoAcc * 0.35f + 0.045f * warmAmt - 0.04f * coolAmt)).coerceIn(0f, 1f)
-            val ag = (accent[1] * (1f - aoAcc * 0.42f + 0.030f * warmAmt - 0.05f * coolAmt)).coerceIn(0f, 1f)
-            val ab = (accent[2] * (1f - aoAcc * 0.42f + 0.015f * warmAmt - 0.03f * coolAmt)).coerceIn(0f, 1f)
+            // Crisp vivid accent colour (chroma-preserved in folds so red/gold accents never muddy).
+            val aoAcc = ao * 0.12f * (1f - faceMask)
+            val ar = (accent[0] * (1f - aoAcc * 0.30f + 0.035f * topWarm)).coerceIn(0f, 1f)
+            val ag = (accent[1] * (1f - aoAcc * 0.36f + 0.024f * topWarm)).coerceIn(0f, 1f)
+            val ab = (accent[2] * (1f - aoAcc * 0.36f + 0.010f * topWarm)).coerceIn(0f, 1f)
 
             if (mask > 0.01f) {
                 // Larger motifs on the back (0.76x frequency), finer toward the flanks and edges (1.42x frequency).
@@ -1148,32 +1135,32 @@ internal object SkinPainter {
         out[2] = (b * grain).coerceIn(0f, 1f)
     }
 
-    /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey and reds stay clean. */
+    /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey and white bellies stay bright. */
     private fun makeBellyPigment(tint: FloatArray, hsv: FloatArray, warmRed: Float): FloatArray {
         val targetH = if (warmRed > 0.25f) 24f else 42f
         val maxShift = if (warmRed > 0.25f) 10f else 14f
         val h = shiftHueToward(hsv[0], targetH, maxShift)
-        val s = (hsv[1] * (0.46f + 0.14f * warmRed)).coerceIn(0.12f, 0.62f)
+        val s = (hsv[1] * (0.42f + 0.26f * warmRed)).coerceIn(0.08f, 0.72f)
         val darkScale = smoothstep(0.14f, 0.36f, hsv[2])
-        val v = mix(max(hsv[2] + 0.14f, 0.26f), max(hsv[2] + 0.34f, 0.87f), darkScale).coerceAtMost(0.96f)
+        val v = mix(max(hsv[2] + 0.18f, 0.30f), max(hsv[2] + 0.38f, 0.93f), darkScale).coerceAtMost(0.98f)
         val rgb = hsvToRgb(h, s, v)
         return floatArrayOf(
-            (rgb[0] + 0.028f * darkScale).coerceIn(0f, 1f),
-            (rgb[1] + 0.016f * darkScale).coerceIn(0f, 1f),
-            (rgb[2] - 0.008f * darkScale).coerceIn(0f, 1f),
+            (rgb[0] + 0.022f * darkScale).coerceIn(0f, 1f),
+            (rgb[1] + 0.014f * darkScale).coerceIn(0f, 1f),
+            (rgb[2] - 0.004f * darkScale).coerceIn(0f, 1f),
         )
     }
 
     /** Clean luminous face pigment lifted from the body's own hue without mud or grey. */
     private fun makeFacePigment(tint: FloatArray, hsv: FloatArray): FloatArray {
-        val h = shiftHueToward(hsv[0], 40f, 7f)
-        val s = (hsv[1] * 0.78f).coerceIn(0.16f, 0.78f)
+        val h = shiftHueToward(hsv[0], 40f, 6f)
+        val s = (hsv[1] * 0.86f).coerceIn(0.14f, 0.84f)
         val darkScale = smoothstep(0.14f, 0.36f, hsv[2])
-        val v = mix(max(hsv[2] + 0.12f, 0.28f), max(hsv[2] + 0.24f, 0.74f), darkScale).coerceAtMost(0.95f)
+        val v = mix(max(hsv[2] + 0.16f, 0.32f), max(hsv[2] + 0.28f, 0.82f), darkScale).coerceAtMost(0.97f)
         val rgb = hsvToRgb(h, s, v)
         return floatArrayOf(
-            (rgb[0] + 0.020f * darkScale).coerceIn(0f, 1f),
-            (rgb[1] + 0.010f * darkScale).coerceIn(0f, 1f),
+            (rgb[0] + 0.016f * darkScale).coerceIn(0f, 1f),
+            (rgb[1] + 0.008f * darkScale).coerceIn(0f, 1f),
             rgb[2].coerceIn(0f, 1f),
         )
     }
