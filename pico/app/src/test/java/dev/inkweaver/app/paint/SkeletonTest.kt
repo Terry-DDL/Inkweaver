@@ -20,7 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** IW-106: bodies that stand on legs walk toward a person and back, and the numbers of walking hold. */
-class WalkerTest {
+class SkeletonTest {
     /** A person who stands, steps one metre at a time toward the body, goes back and runs in. */
     private fun walkZ(t: Float): Float {
         var z = 7f
