@@ -141,8 +141,8 @@ class FakeApi(BaseHTTPRequestHandler):
             s.hung_up = self.connection.recv(1) == b""
             return
         status = {"quota": 429, "down": 503, "key": 400}.get(mode, 200)
-        text = {"refuse": "I would rather not."}.get(mode, '{"parts":[]}')
-        body = {"status": {"long": "incomplete", "failed": "failed"}.get(mode, "completed"), "steps": [
+        text = {"refuse": "I would rather not.", "long": "", "part": '{"parts":[{"k":"ball"'}.get(mode, '{"parts":[]}')
+        body = {"status": {"long": "incomplete", "part": "incomplete", "failed": "failed"}.get(mode, "completed"), "steps": [
             {"type": "thought", "summary": [{"type": "text", "text": "{thinking}"}]},
             {"type": "model_output", "content": [{"type": "text", "text": text}]}],
             "usage": {"total_input_tokens": 3000, "total_cached_tokens": 1000, "total_output_tokens": 1500, "total_thought_tokens": 500}}
@@ -172,7 +172,7 @@ def check_api(folder):
     path, headers, sent = api.seen[0]
     expect("the key is only in its header", (headers["x-goog-api-key"], KEY in path, KEY in json.dumps(sent)), (KEY, False, False))
     expect("picture and prompt go together", (base64.b64decode(sent["input"][1]["data"]), "JSON" in sent["system_instruction"]), (PNG, True))
-    expect("limits are sent", (sent["generation_config"]["thinking_level"], sent["generation_config"]["max_output_tokens"], sent["store"]), ("low", 10000, False))
+    expect("limits are sent", (sent["generation_config"]["thinking_level"], sent["generation_config"]["max_output_tokens"], sent["store"]), ("low", 20000, False))
     # 2000 new, 1000 cached and 2000 written tokens.
     expect("the price of the day", {k: v for k, v in json.loads(book.read_text()).items() if k != "day"}, {"requests": 1, "usd": 0.018075, "total_usd": 0.018075})
 
@@ -212,6 +212,13 @@ def check_api(folder):
         expect("counted: " + mode, json.loads(book.read_text())["requests"], expected_count)
         expect("usd budgeted: " + mode, json.loads(book.read_text())["total_usd"], expected_usd)
     expect("a slow request is hung up", wait(lambda: api.hung_up), True)
+    api.mode, api.modes = "part", []
+    with serving(ApiDesigner(KEY, "low", 2, Ledger(book.with_name("cut.json"), 4), url)) as port:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("POST", "/design", PNG + b"x", {"Content-Type": "image/png"})
+        got = c.getresponse()
+        expect("a cut answer goes on to the app", (got.status, got.read().decode()), (200, '{"parts":[{"k":"ball"'))
+        c.close()
 
     api.mode, api.modes, api.hung_up = "slow", [], False
     seen_before = len(api.seen)
