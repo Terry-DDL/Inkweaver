@@ -46,6 +46,7 @@ internal class CreatureLife(
     /** Whether it may move and turn of itself; a house does not. */
     val alive: Boolean = true,
     can: LifeCan? = null,
+    val frontAngle: Float = atan2(0f, if (frontX >= 0f) 1f else -1f),
 ) {
     constructor(
         design: FormDesign,
@@ -54,6 +55,7 @@ internal class CreatureLife(
         seed: Long,
         frontX: Float = 1f,
         legCount: Int = 0,
+        frontAngle: Float = atan2(0f, if (frontX >= 0f) 1f else -1f),
     ) : this(
         plan = design.effectiveLife(),
         motion = design.effectiveLife().effectiveMotion(design),
@@ -72,9 +74,9 @@ internal class CreatureLife(
                 design.details.any { it is dev.inkweaver.app.form.Fan && it.move == PartMove.FLAP },
             legs = legCount > 0,
         ),
+        frontAngle = frontAngle,
     )
 
-    private val frontAngle = atan2(0f, if (frontX >= 0f) 1f else -1f)
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can)
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN

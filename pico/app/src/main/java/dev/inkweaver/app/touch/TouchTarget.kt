@@ -51,6 +51,8 @@ data class TouchTarget(
     val anchorX: Float = 0f,
     val anchorZ: Float = 0f,
     val frontX: Float = 0f,
+    /** Horizontal front angle in radians (`atan2(z, x)`). Defaults to matching [frontX] (+x or -x) for legacy callers. */
+    val frontAngle: Float = if (frontX < 0f) kotlin.math.PI.toFloat() else 0f,
 ) {
     // data class with an array field: identity is enough for our use (one instance per target), so keep the defaults off.
     override fun equals(other: Any?) = this === other

@@ -28,9 +28,12 @@ object TouchReaction {
      */
     fun creatureTurn(frontX: Float, headX: Float, headZ: Float, sinceSec: Float): Float {
         if (frontX == 0f || hypot(headX, headZ) < 1e-3f) return 0f
-        // A yaw y around +y rotates a local vector by x' = x cos y + z sin y, z' = z cos y - x sin y (see Placer.place),
-        // so the world front angle is frontAngle - y. To face the person at personAngle, y = frontAngle - personAngle.
-        val frontAngle = atan2(0f, frontX)
+        return creatureTurnAngle(atan2(0f, frontX), headX, headZ, sinceSec)
+    }
+
+    /** Same as [creatureTurn] for any horizontal [frontAngle] in radians (`atan2(z, x)`). */
+    fun creatureTurnAngle(frontAngle: Float, headX: Float, headZ: Float, sinceSec: Float): Float {
+        if (hypot(headX, headZ) < 1e-3f) return 0f
         val personAngle = atan2(headZ, headX)
         val toward = wrap(frontAngle - personAngle)
         return toward * envelope(sinceSec, TouchNumbers.CREATURE_TURN, TouchNumbers.CREATURE_HOLD, TouchNumbers.CREATURE_RETURN)

@@ -92,7 +92,8 @@ internal class MountedWorld(
     private val partRig: PreparedPartRig? = prepared.partRig
     /** Drives both moving and still subjects, plus the person's own drawing before AI answers (IW-34/IW-39/IW-40). */
     private val life: CreatureLife? = prepared.design?.let {
-        CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f, legCount = partRig?.rig?.legCount ?: 0)
+        val fa = subjectTarget?.frontAngle ?: dev.inkweaver.app.form.BodyFront.angle(it)
+        CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f, legCount = partRig?.rig?.legCount ?: 0, frontAngle = fa)
     } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
     /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
     val creatureMoves: Boolean = life?.canMove == true
@@ -597,7 +598,7 @@ internal class MountedWorld(
         }
         lifeFx.animate(timeSec)
         val target = if (!creatureMoves && creatureTouch != null && head != null) {
-            TouchReaction.creatureTurn(creatureTouch.target.frontX, head[0], head[2], timeSec - creatureTouch.atSec)
+            TouchReaction.creatureTurnAngle(creatureTouch.target.frontAngle, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
         // Frame-rate independent exponential smoothing toward the target turn (no snap on Return).
         val alpha = if (dt <= 0f) 0f else 1f - exp(-TouchNumbers.CREATURE_TURN_RATE * dt)

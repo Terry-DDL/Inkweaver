@@ -42,6 +42,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
     private var weight = 0f
     private var hold = 0f
+    private var flapWeight = 0f
     private var posed = false
 
     /** True when [pose] was rewritten in this call. */
@@ -56,18 +57,22 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
         }
         val step = if (phaseOverride != null) 1f else (dt / EASE_SEC).coerceIn(0f, 1f)
         weight = if (weight < target) minOf(target, weight + step) else maxOf(target, weight - step)
+        val flapTarget = if (phaseOverride != null || life?.isAirborne == true) 1f else 0f
+        val flapStep = if (phaseOverride != null) 1f else (dt / FLAP_EASE_SEC).coerceIn(0f, 1f)
+        flapWeight = if (flapWeight < flapTarget) minOf(flapTarget, flapWeight + flapStep) else maxOf(flapTarget, flapWeight - flapStep)
         val form = pr.rig.form?.takeIf { life != null }
         form?.update(dt, life!!.posture, life.postureAmount, life.altitude)
         val bend = pr.rig.bend?.takeIf { life != null }
-        // A curled body keeps its head where the curl put it.
-        bend?.update(dt, life!!.offsetX, life.offsetZ, life.yaw, life.speedNow, life.headYaw * (1f - (form?.curled ?: 0f)))
+        // A curled body keeps its head and spine where the curl put them (no double bend).
+        val uncurled = 1f - (form?.curled ?: 0f)
+        bend?.update(dt, life!!.offsetX, life.offsetZ, life.yaw, life.speedNow, life.headYaw * uncurled, trackScale = uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (blend <= 1e-3f && bend?.active != true) return still()
+        if (blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f) return still(dt)
         val phase = phaseOverride ?: life?.cyclePhase ?: 0f
-        val allowFlap = phaseOverride != null || life?.isAirborne == true
+        val allowFlap = flapWeight > 1e-3f
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
         } else if (life != null) {
@@ -78,16 +83,19 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
                 bodyLiftY = if (life.motion.carry == MotionCarry.GROUND && life.altitude <= 0f) life.offsetY else 0f,
                 gait = weight / blend,
                 open = form?.open ?: 0f, tuck = form?.tuck ?: 0f, splay = form?.splay ?: 0f,
+                flapWeight = flapWeight,
             )
         } else {
-            pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight)
+            pr.rig.poseAt(phase, active = true, allowFlap = allowFlap, blend = weight, flapWeight = flapWeight)
         }
         for (bind in pr.bindingsByBatchIndex.values) {
-            if (blend <= 1e-3f) bind.copyRestToOut() else bind.deform(pr.rig.boneDq)
+            if (blend <= 1e-3f) bind.copyCanonRestToOut() else bind.deform(pr.rig.boneDq)
             val shape = bind.form
             if (form?.active == true && shape != null) form.apply(shape, bind.outPos)
             val own = bind.bend
             if (bend?.active == true && own != null) bend.apply(own, bind.outPos)
+            pr.rig.frame.toDesignInPlace(bind.outPos)
+            bind.limitDeformation(dt, allowReset = phaseOverride != null)
         }
         posed = true
         return true
@@ -95,19 +103,37 @@ internal class RigDrive(private val prepared: PreparedPartRig?) {
 
     /** Back to the drawn pose and forgets where it has been. True when [pose] changed. */
     fun rest(): Boolean {
+        flapWeight = 0f
         prepared?.rig?.bend?.reset()
         prepared?.rig?.form?.reset()
+        prepared?.rig?.resetPose()
+        prepared?.bindingsByBatchIndex?.values?.forEach { it.resetLimits() }
         return still()
     }
 
-    private fun still(): Boolean {
+    private fun still(dt: Float = 0f): Boolean {
         weight = 0f
         hold = 0f
         val pr = prepared ?: return false
         if (!posed) return false
-        posed = false
         pr.rig.poseAt(0f, active = false)
-        for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
+        if (dt > 0f) {
+            var settled = true
+            for (bind in pr.bindingsByBatchIndex.values) {
+                System.arraycopy(bind.restDesignPos, 0, bind.outPos, 0, bind.restDesignPos.size)
+                bind.limitDeformation(dt, allowReset = false)
+                for (i in bind.outPos.indices) {
+                    if (kotlin.math.abs(bind.outPos[i] - bind.restDesignPos[i]) > 1e-4f) {
+                        settled = false
+                        break
+                    }
+                }
+            }
+            if (settled) posed = false
+        } else {
+            posed = false
+            for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
+        }
         return true
     }
 }
@@ -145,6 +171,7 @@ internal class SubjectStage(
     private val life = CreatureLife(
         prepared.design, prepared.reach, obstacles, seed,
         frontX = prepared.target.frontX.takeIf { it != 0f } ?: 1f, legCount = prepared.partRig?.rig?.legCount ?: 0,
+        frontAngle = prepared.target.frontAngle,
     )
     private val acts = ActStage(
         group, inner, drawOrderGroup, environment, prepared.acts, batches, emptyList(), lifeFx, rig.pose,
@@ -241,3 +268,4 @@ internal class SubjectStage(
 }
 
 private const val EASE_SEC = 0.30f
+private const val FLAP_EASE_SEC = 0.30f

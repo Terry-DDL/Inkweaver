@@ -148,8 +148,9 @@ internal class BodyForm private constructor(
         for (i in ANCHOR - 1 downTo 0) put(i, i + 1, i, -1f)
         for (j in 0 until JOINTS) {
             val a = maxOf(0, j - 1) * 4; val b = minOf(PIECES - 1, j) * 4
-            var w = segTurn[a] + segTurn[b]; var x = segTurn[a + 1] + segTurn[b + 1]
-            var y = segTurn[a + 2] + segTurn[b + 2]; var z = segTurn[a + 3] + segTurn[b + 3]
+            val sgn = if (segTurn[a] * segTurn[b] + segTurn[a + 1] * segTurn[b + 1] + segTurn[a + 2] * segTurn[b + 2] + segTurn[a + 3] * segTurn[b + 3] < 0f) -1f else 1f
+            var w = segTurn[a] + segTurn[b] * sgn; var x = segTurn[a + 1] + segTurn[b + 1] * sgn
+            var y = segTurn[a + 2] + segTurn[b + 2] * sgn; var z = segTurn[a + 3] + segTurn[b + 3] * sgn
             val n = sqrt(w * w + x * x + y * y + z * z).coerceAtLeast(1e-6f)
             w /= n; x /= n; y /= n; z /= n
             turns[j * 4] = w; turns[j * 4 + 1] = x; turns[j * 4 + 2] = y; turns[j * 4 + 3] = z
@@ -217,26 +218,40 @@ internal class BodyForm private constructor(
             return t * t * (3f - 2f * t)
         }
 
-        fun create(design: FormDesign, front: Float, groundY: Float, long: Boolean): BodyForm? {
+        fun create(design: FormDesign, front: Float, groundY: Float, long: Boolean): BodyForm? =
+            createCanonical(design, dev.inkweaver.app.form.BodyFrame(if (front >= 0f) 0f else Math.PI.toFloat()), groundY, long)
+
+        /** Builds in canonical `+x`-front space using [frame] (IW-56). */
+        fun createCanonical(design: FormDesign, frame: dev.inkweaver.app.form.BodyFrame, groundY: Float, long: Boolean): BodyForm? {
             var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
             var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
             fun take(x0: Float, x1: Float, y0: Float, y1: Float) {
                 minX = minOf(minX, x0); maxX = maxOf(maxX, x1); minY = minOf(minY, y0); maxY = maxOf(maxY, y1)
             }
-            for (p in design.parts) when (p) {
-                is Limb -> for (i in p.nodes.indices step 4) {
-                    val r = p.nodes[i + 3]
-                    take(p.nodes[i] - r, p.nodes[i] + r, p.nodes[i + 1] - r, p.nodes[i + 1] + r)
+            for (p in design.parts) {
+                val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+                when (p) {
+                    is Limb -> for (sz in sides) for (i in p.nodes.indices step 4) {
+                        val r = p.nodes[i + 3]
+                        val cx = frame.toCanonX(p.nodes[i], p.nodes[i + 2] * sz)
+                        take(cx - r, cx + r, p.nodes[i + 1] - r, p.nodes[i + 1] + r)
+                    }
+                    is Ball -> if (!p.cut) for (sz in sides) {
+                        val r = maxOf(p.radii.x, p.radii.z)
+                        val cx = frame.toCanonX(p.center.x, p.center.z * sz)
+                        take(cx - r, cx + r, p.center.y - p.radii.y, p.center.y + p.radii.y)
+                    }
+                    is Box -> for (sz in sides) {
+                        val r = maxOf(p.half.x, p.half.z)
+                        val cx = frame.toCanonX(p.center.x, p.center.z * sz)
+                        take(cx - r, cx + r, p.center.y - p.half.y, p.center.y + p.half.y)
+                    }
                 }
-                is Ball -> if (!p.cut) take(
-                    p.center.x - p.radii.x, p.center.x + p.radii.x, p.center.y - p.radii.y, p.center.y + p.radii.y,
-                )
-                is Box -> take(p.center.x - p.half.x, p.center.x + p.half.x, p.center.y - p.half.y, p.center.y + p.half.y)
             }
             if (maxX - minX < 0.05f) return null
             val ratio = (maxX - minX) / (maxY - minY).coerceAtLeast(0.05f)
             val length = if (long) 1f else ((ratio - 1.5f) / 2f).coerceIn(0f, 1f)
-            return BodyForm(minX, maxX, (minY + maxY) * 0.5f, minOf(groundY, minY), front, length)
+            return BodyForm(minX, maxX, (minY + maxY) * 0.5f, minOf(groundY, minY), 1f, length)
         }
     }
 }

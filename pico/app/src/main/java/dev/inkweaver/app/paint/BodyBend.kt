@@ -42,14 +42,19 @@ internal class BodyBend private constructor(
     /** True while the result differs from the pose it is laid over. */
     var active = false; private set
 
+    /** The chain at rest in canonical `+x`-front frame, optional excluded leg segments for tight head masking. */
+    private var legSegs: FloatArray = FloatArray(0)
+
     fun reset() {
         headYaw = 0f; follow = 0f; held = 0; active = false
         restChain.copyInto(chain)
     }
 
     /** The body stands at ([x], [z]), turned by [yaw] about the up axis, and moves at [speed]. */
-    fun update(dt: Float, x: Float, z: Float, yaw: Float, speed: Float, turnHead: Float) {
-        headYaw = turnHead
+    fun update(dt: Float, x: Float, z: Float, yaw: Float, speed: Float, turnHead: Float, trackScale: Float = 1f) {
+        val wantHead = turnHead.coerceIn(-MAX_HEAD_YAW, MAX_HEAD_YAW)
+        val maxStep = if (dt <= 0f) 0f else MAX_HEAD_RATE * dt.coerceAtMost(0.05f)
+        headYaw += (wantHead - headYaw).coerceIn(-maxStep, maxStep)
         var bent = false
         if (joints >= 2) {
             val c = cos(yaw); val s = sin(yaw)
@@ -58,8 +63,8 @@ internal class BodyBend private constructor(
             val hx = wx(0, c, s, x); val hy = restChain[1]; val hz = wz(0, c, s, z)
             val last = newest * 3
             if (hypot(hx - track[last], hz - track[last + 2]) >= TRACK_STEP) record(hx, hy, hz)
-            val want = if (speed > 0.08f) 1f else RELAXED
-            val rate = if (want > follow) 2.5f else 0.5f
+            val want = (if (speed > 0.08f) 1f else RELAXED) * trackScale.coerceIn(0f, 1f)
+            val rate = if (want > follow) 2.2f else 0.7f
             // Never moved yet: stay exactly as drawn.
             if (speed > 0.08f || follow > 0f) follow += (want - follow) * (1f - exp(-rate * dt))
             bent = follow > 0.01f
@@ -142,6 +147,13 @@ internal class BodyBend private constructor(
         var z = rx * py - ry * px
         // Exactly backwards: turn about the up axis.
         if (w < 1e-4f) { w = 0f; x = 0f; y = 1f; z = 0f }
+        // Keep quaternion hemisphere continuous with the previous joint so interpolation never cancels or flips.
+        if (i > 0) {
+            val p0 = (i - 1) * 4
+            if (turns[p0] * w + turns[p0 + 1] * x + turns[p0 + 2] * y + turns[p0 + 3] * z < 0f) {
+                w = -w; x = -x; y = -y; z = -z
+            }
+        }
         val n = sqrt(w * w + x * x + y * y + z * z)
         val o = i * 4
         turns[o] = w / n; turns[o + 1] = x / n; turns[o + 2] = y / n; turns[o + 3] = z / n
@@ -155,9 +167,27 @@ internal class BodyBend private constructor(
         for (v in 0 until n) {
             val x = positions[v * 3]; val y = positions[v * 3 + 1]; val z = positions[v * 3 + 2]
             val d = sqrt((x - headX) * (x - headX) + (y - headY) * (y - headY) + (z - headZ) * (z - headZ))
-            val near = smooth((1.7f * headRadius - d) / (0.8f * headRadius))
-            val ahead = smooth(((x - neckX) * front) / headRadius + 0.5f)
-            head[v] = near * ahead
+            val near = smooth((1.35f * headRadius - d) / (0.65f * headRadius))
+            val ahead = smooth(((x - neckX) * front) / (headRadius * 0.85f) + 0.35f)
+            var legMask = 1f
+            if (legSegs.isNotEmpty() && near * ahead > 0f) {
+                var minLeg = Float.MAX_VALUE
+                var s = 0
+                while (s + 6 < legSegs.size) {
+                    val ax = legSegs[s]; val ay = legSegs[s + 1]; val az = legSegs[s + 2]
+                    val bx = legSegs[s + 3]; val by = legSegs[s + 4]; val bz = legSegs[s + 5]
+                    val r = legSegs[s + 6]
+                    val abx = bx - ax; val aby = by - ay; val abz = bz - az
+                    val l2 = abx * abx + aby * aby + abz * abz
+                    val t = if (l2 < 1e-8f) 0f else (((x - ax) * abx + (y - ay) * aby + (z - az) * abz) / l2).coerceIn(0f, 1f)
+                    val dx = x - (ax + abx * t); val dy = y - (ay + aby * t); val dz = z - (az + abz * t)
+                    val dist = (sqrt(dx * dx + dy * dy + dz * dz) - r).coerceAtLeast(0f)
+                    if (dist < minLeg) minLeg = dist
+                    s += 7
+                }
+                legMask = smooth((minLeg - 0.04f) / 0.14f)
+            }
+            head[v] = near * ahead * legMask
             var best = Float.MAX_VALUE
             for (i in 0 until joints - 1) {
                 val a = i * 3
@@ -240,6 +270,8 @@ internal class BodyBend private constructor(
         private const val RELAXED = 0.2f
         private const val JOINTS = 16
         private const val JOIN_GAP = 0.08f
+        private const val MAX_HEAD_YAW = 0.95f
+        private const val MAX_HEAD_RATE = 1.6f
 
         private fun smooth(v: Float): Float {
             val t = v.coerceIn(0f, 1f)
@@ -252,33 +284,70 @@ internal class BodyBend private constructor(
         }
 
         /** Null when the drawing has neither eyes nor anything long. [front] is +1 or -1 along x. */
-        fun create(design: FormDesign, front: Float): BodyBend? {
+        fun create(design: FormDesign, front: Float): BodyBend? =
+            createCanonical(design, dev.inkweaver.app.form.BodyFrame(if (front >= 0f) 0f else Math.PI.toFloat()))
+
+        /** Builds in canonical `+x`-front space using [frame] (IW-56). */
+        fun createCanonical(design: FormDesign, frame: dev.inkweaver.app.form.BodyFrame): BodyBend? {
+            val front = 1f
             var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
             var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-            for (p in design.parts) if (p is Limb) for (i in p.nodes.indices step 4) {
-                minX = minOf(minX, p.nodes[i] - p.nodes[i + 3]); maxX = maxOf(maxX, p.nodes[i] + p.nodes[i + 3])
-                minY = minOf(minY, p.nodes[i + 1] - p.nodes[i + 3]); maxY = maxOf(maxY, p.nodes[i + 1] + p.nodes[i + 3])
-            } else if (p is dev.inkweaver.app.form.Ball && !p.cut) {
-                minX = minOf(minX, p.center.x - p.radii.x); maxX = maxOf(maxX, p.center.x + p.radii.x)
-                minY = minOf(minY, p.center.y - p.radii.y); maxY = maxOf(maxY, p.center.y + p.radii.y)
-            } else if (p is dev.inkweaver.app.form.Box) {
-                minX = minOf(minX, p.center.x - p.half.x); maxX = maxOf(maxX, p.center.x + p.half.x)
-                minY = minOf(minY, p.center.y - p.half.y); maxY = maxOf(maxY, p.center.y + p.half.y)
+            val legSegList = ArrayList<Float>()
+            for (p in design.parts) {
+                val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+                when (p) {
+                    is Limb -> for (sz in sides) {
+                        val isLeg = p.move == PartMove.STEP
+                        for (i in p.nodes.indices step 4) {
+                            val r = p.nodes[i + 3]
+                            val cx = frame.toCanonX(p.nodes[i], p.nodes[i + 2] * sz)
+                            minX = minOf(minX, cx - r); maxX = maxOf(maxX, cx + r)
+                            minY = minOf(minY, p.nodes[i + 1] - r); maxY = maxOf(maxY, p.nodes[i + 1] + r)
+                            if (isLeg && i + 7 < p.nodes.size) {
+                                val nx = frame.toCanonX(p.nodes[i + 4], p.nodes[i + 6] * sz)
+                                val nz = frame.toCanonZ(p.nodes[i + 4], p.nodes[i + 6] * sz)
+                                val cz = frame.toCanonZ(p.nodes[i], p.nodes[i + 2] * sz)
+                                legSegList += cx; legSegList += p.nodes[i + 1]; legSegList += cz
+                                legSegList += nx; legSegList += p.nodes[i + 5]; legSegList += nz
+                                legSegList += maxOf(r, p.nodes[i + 7])
+                            }
+                        }
+                    }
+                    is dev.inkweaver.app.form.Ball -> if (!p.cut) for (sz in sides) {
+                        val r = maxOf(p.radii.x, p.radii.z)
+                        val cx = frame.toCanonX(p.center.x, p.center.z * sz)
+                        minX = minOf(minX, cx - r); maxX = maxOf(maxX, cx + r)
+                        minY = minOf(minY, p.center.y - p.radii.y); maxY = maxOf(maxY, p.center.y + p.radii.y)
+                    }
+                    is dev.inkweaver.app.form.Box -> for (sz in sides) {
+                        val r = maxOf(p.half.x, p.half.z)
+                        val cx = frame.toCanonX(p.center.x, p.center.z * sz)
+                        minX = minOf(minX, cx - r); maxX = maxOf(maxX, cx + r)
+                        minY = minOf(minY, p.center.y - p.half.y); maxY = maxOf(maxY, p.center.y + p.half.y)
+                    }
+                }
             }
             if (minX > maxX) return null
             val span = maxOf(maxX - minX, maxY - minY)
             val eyes = design.details.filterIsInstance<Eye>()
-            var chain = longestChain(design, span)
+            var chain = longestChain(design, span, frame)
             if (eyes.isEmpty() && chain.isEmpty()) return null
             val hx: Float; val hy: Float; val hz: Float
             if (eyes.isNotEmpty()) {
-                hx = eyes.map { it.center.x }.average().toFloat()
-                hy = eyes.map { it.center.y }.average().toFloat()
-                hz = eyes.map { if (it.mirror) 0f else it.center.z }.average().toFloat()
+                var sx = 0f; var sy = 0f; var sz = 0f; var cnt = 0
+                for (e in eyes) {
+                    val mSides = if (e.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+                    for (ms in mSides) {
+                        sx += frame.toCanonX(e.center.x, e.center.z * ms)
+                        sy += e.center.y
+                        sz += frame.toCanonZ(e.center.x, e.center.z * ms)
+                        cnt++
+                    }
+                }
+                hx = sx / cnt; hy = sy / cnt; hz = sz / cnt
             } else {
-                // The end of the chain that lies toward the front.
                 val last = chain.size - 3
-                val first = if (chain[0] * front >= chain[last] * front) 0 else last
+                val first = if (chain[0] >= chain[last]) 0 else last
                 hx = chain[first]; hy = chain[first + 1]; hz = chain[first + 2]
             }
             if (chain.isNotEmpty()) {
@@ -289,15 +358,17 @@ internal class BodyBend private constructor(
                     chain = turned
                 }
             }
-            val radius = (span * 0.22f).coerceIn(0.15f, 0.8f)
-            return BodyBend(hx, hy, hz, hx - front * radius, hz, radius, front, chain)
+            val radius = (span * 0.20f).coerceIn(0.14f, 0.72f)
+            return BodyBend(hx, hy, hz, hx - front * radius, hz, radius, front, chain).also {
+                it.legSegs = legSegList.toFloatArray()
+            }
         }
 
         /**
          * The longest way through the joined limbs, resampled to equal pieces, when it is long for its thickness and
          * makes up most of the drawing; else empty. Legs, wings and mirrored limbs do not belong to a spine.
          */
-        private fun longestChain(design: FormDesign, span: Float): FloatArray {
+        private fun longestChain(design: FormDesign, span: Float, frame: dev.inkweaver.app.form.BodyFrame): FloatArray {
             val nodes = ArrayList<FloatArray>()
             val links = ArrayList<ArrayList<Int>>()
             val ends = ArrayList<Pair<Int, IntRange>>()
@@ -306,7 +377,9 @@ internal class BodyBend private constructor(
                 if (p !is Limb || p.mirror || p.move == PartMove.STEP || p.move == PartMove.FLAP) continue
                 val start = nodes.size
                 for (i in p.nodes.indices step 4) {
-                    nodes += floatArrayOf(p.nodes[i], p.nodes[i + 1], p.nodes[i + 2], p.nodes[i + 3])
+                    val cx = frame.toCanonX(p.nodes[i], p.nodes[i + 2])
+                    val cz = frame.toCanonZ(p.nodes[i], p.nodes[i + 2])
+                    nodes += floatArrayOf(cx, p.nodes[i + 1], cz, p.nodes[i + 3])
                     links += ArrayList<Int>()
                     if (i > 0) link(nodes.size - 2, nodes.size - 1)
                 }
