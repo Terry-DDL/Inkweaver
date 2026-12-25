@@ -204,5 +204,12 @@ class SkinAndEyesTest {
         }
         assertTrue("natural blink reaches closure (max=$maxBlink)", maxBlink > 0.85f)
         assertTrue("natural blink reopens cleanly", openedAfterBlink)
+
+        // A world left and entered again blinks as soon as a new one, however long it had stood.
+        repeat(20 * 600) { eyeRig.update(0.05f, viewerB, 0f, binds) }
+        eyeRig.reset(binds)
+        var after = 0f
+        repeat(360) { eyeRig.update(1f / 60f, viewerB, 0f, binds); after = maxOf(after, eyeRig.blinkAmount) }
+        assertTrue("blinks again after a reset (max=$after)", after > 0.85f)
     }
 }

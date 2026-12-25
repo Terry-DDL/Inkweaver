@@ -45,7 +45,8 @@ internal class EyeRig private constructor(
     )
 
     private var blinkClock = 0f
-    private var nextBlinkAt = 2.6f + ((seed xor (seed ushr 17)) and 0xFFL).toFloat() / 255f * 2.2f
+    private val firstBlinkAt = 2.6f + ((seed xor (seed ushr 17)) and 0xFFL).toFloat() / 255f * 2.2f
+    private var nextBlinkAt = firstBlinkAt
     private var rngState = (seed * 6364136223846793005L + 1442695040888963407L) or 1L
     private var curYaw = FloatArray(eyes.size)
     private var curPitch = FloatArray(eyes.size)
@@ -62,6 +63,7 @@ internal class EyeRig private constructor(
 
     fun reset(bindings: Map<Int, PartRig.SkinBinding>) {
         blinkClock = 0f
+        nextBlinkAt = firstBlinkAt
         curBlink = 0f
         for (i in eyes.indices) {
             curYaw[i] = 0f
