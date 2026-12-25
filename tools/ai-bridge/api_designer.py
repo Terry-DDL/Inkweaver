@@ -18,7 +18,8 @@ from designer import PROMPT, Cancelled, DesignError
 API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 ASK = "This is the drawing. Answer with the JSON object."
 REFINE_PROMPT = Path(__file__).with_name("refine_prompt.md")
-MOST_TOKENS = 10_000
+# Thinking counts too. A full answer (32 parts, 28 details, whole life) is about 5,000 tokens, and high thinking adds up to 8,000.
+MOST_TOKENS = 20_000
 # Minimum seconds remaining in the request budget to try a fallback model after a fast 429/503.
 MIN_FALLBACK_SECONDS = 1.0
 # Ordered fallback list: (model_id, input_usd, cached_usd, output_usd) per 1M tokens. Thinking counts as output.
@@ -269,9 +270,10 @@ class ApiDesigner:
         day = self.ledger.settle(reserved_usd, usd)
         print("model=%s %.1f s tokens: %d in (%d cached), %d out, %d thinking, about $%.4f. Today: %d of %d requests, about $%.4f"
               % (model, elapsed, *tokens, usd, day["requests"], self.ledger.daily, day["usd"]), flush=True)
-        if state == "incomplete":
+        # A cut answer goes on to the app, which keeps every whole part of it.
+        if state == "incomplete" and "{" not in text:
             raise DesignError(502, "cut_off")
-        if state != "completed":
+        if state not in ("completed", "incomplete"):
             raise DesignError(502, "upstream_failed")
         if "{" not in text:
             raise DesignError(422, "refused")

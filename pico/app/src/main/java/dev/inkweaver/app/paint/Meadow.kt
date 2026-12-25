@@ -78,7 +78,8 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
 
     private fun Sowing.snow() {
         val heap = bed("snow heap", Snow.hummock())
-        scatter(150, { near(22f) }) { x, z -> put(heap, x, z, dice.range(0.7f, 1.8f)) }
+        // Keep low wind-blown snow drifts past the immediate viewer foreground so no disc sits in front of the camera.
+        scatter(55, { near(22f) }) { x, z -> if (hypot(x, z) > 5.8f) put(heap, x, z, dice.range(0.7f, 1.3f)) }
         val stems = bed("dry stems", Grasses.dryStems())
         scatter(420, { near(20f) }) { x, z -> if (patch(x, z) > 0.52f) put(stems, x, z, dice.range(0.6f, 1.2f)) }
         // Blades that pierce the snow where the viewer walks.

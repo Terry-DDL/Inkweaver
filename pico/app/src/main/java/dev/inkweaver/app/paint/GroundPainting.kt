@@ -34,7 +34,7 @@ internal class GroundPainting(
             layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals(); closeUp(sand = true) }
             layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
             layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
-            else -> { curls(); petals() }
+            else -> { billows(); petals() }
         }
         return canvas.finish { x, z -> hypot(x, z).let { r -> if (r < FADE - WAVER) 1f else 1 - Painter.step(FADE, WIDTH / 2 - WAVER, r + (Noise.value(x * 0.9f + shift, 2f, z * 0.9f) * 2 - 1) * WAVER) } }
     }
@@ -210,10 +210,13 @@ internal class GroundPainting(
         }
     }
 
-    /** Wind-blown shadows on snow. */
-    private fun drifts() = scatter(700) { x, z ->
-        val aim = 0.35f + Noise.value(x * 0.25f + shift, 1f, z * 0.25f) * 1.1f
-        canvas.stroke(x, z, aim, dice.range(0.5f, 1.7f), dice.range(0.05f, 0.16f), lit(if (dice.next() < 0.6f) rgb(0xbdd2e6) else rgb(0xffffff), x, z), if (dice.next() < 0.6f) 0.12f else 0f, 0.38f, dice.range(-0.15f, 0.15f))
+    /** Soft wind-blown powder washes on snow, avoiding narrow streak lines. */
+    private fun drifts() = scatter(260) { x, z ->
+        val aim = 0.25f + Noise.value(x * 0.16f + shift, 1f, z * 0.16f) * 0.65f
+        val long = dice.range(1.4f, 3.2f)
+        val wide = dice.range(0.32f, 0.72f)
+        val cool = dice.next() < 0.55f
+        canvas.dab(x, z, aim, long, wide, lit(if (cool) rgb(0xd8e6f4) else rgb(0xffffff), x, z), if (cool) 0.06f else 0f, dice.range(0.16f, 0.26f), 0.92f)
     }
 
     /** Pairs of short stalks in two colours. */
@@ -241,18 +244,39 @@ internal class GroundPainting(
         scatter(260) { x, z -> petal(x, z, rgb(if (dice.next() < 0.5f) 0xf6c4cc else 0xfdf0ea), 1.4f) }
     }
 
-    /** The curled clouds of old robes and roofs, in a blue line with a white one beside it. */
-    private fun curls() {
-        val paper = rgb(palette.paper); val line = FloatArray(3) { paper[it] * floatArrayOf(0.66f, 0.76f, 0.9f)[it] }; val pale = rgb(0xffffff)
-        repeat(CURLS) { n ->
-            val a = n * 2.4f + shift; val r = sqrt((n + 0.6f) / CURLS) * REACH; val x = cos(a) * r; val z = sin(a) * r
-            val size = dice.range(0.4f, 1.05f); val side = dice.sign(); val start = dice.range(0f, TURN)
-            // A spiral that opens into a long tail, laid down in close dabs: first the white, then the line inside it.
-            for (white in listOf(true, false)) for (k in 0 until CURL) {
-                val t = k / (CURL - 1f); val q = size * (0.14f + t * t * 1.25f); val b = start + side * t * 6.6f
-                val thick = (0.03f + 0.07f * size * sin(t * PI.toFloat())) * if (white) 1.9f else 0.8f; val out = if (white) 0.03f else 0f
-                canvas.dab(x + cos(b) * (q + out), z + sin(b) * (q + out), b + PI.toFloat() / 2, thick * 1.3f + 0.05f, thick, if (white) pale else line, if (white) 0f else 0.3f, if (white) 0.35f else 0.5f, 0.5f)
-            }
+    /** Layered billowing cloud banks with sunlit crests, slate undersides, and open sky gaps between them. */
+    private fun billows() {
+        val ivory = rgb(0xffffff)
+        val warm = rgb(0xfbf5ea)
+        val slate = rgb(0x88a0bd)
+        val mist = rgb(0xb6c7dc)
+        val deep = rgb(0x526b88)
+        // Paint deep cool gap wash beneath the cloud islands so gaps read as misty air far below.
+        canvas.wash { x, z, out ->
+            val bank = Noise.cloud(x * 0.16f + shift, 2.3f, z * 0.16f)
+            val detail = Noise.value(x * 0.42f, 5.1f + shift, z * 0.42f)
+            val density = Painter.step(0.38f, 0.64f, bank * 0.72f + detail * 0.28f)
+            for (i in 0..2) out[i] = Painter.mix(deep[i], mist[i], density)
+            out[3] = (1f - density) * 0.28f
+        }
+        // Group puffs into distinct rounded islands so wide open gaps remain visible between banks.
+        repeat(BILLOWS) { n ->
+            val a = n * 2.4f + shift
+            val r = sqrt((n + 0.5f) / BILLOWS) * REACH
+            val x = cos(a) * r; val z = sin(a) * r
+            val cluster = Noise.cloud(x * 0.16f + shift, 2.3f, z * 0.16f)
+            if (cluster < 0.43f) return@repeat
+            val grow = Painter.step(0.43f, 0.72f, cluster)
+            val long = dice.range(1.1f, 2.5f) * (0.75f + 0.45f * grow)
+            val wide = long * dice.range(0.58f, 0.88f)
+            val aim = dice.range(0f, TURN)
+            // Cool slate shadowed belly shifted slightly away from the sun.
+            canvas.dab(x - 0.14f, z + 0.14f, aim, long * 1.08f, wide * 1.06f, lit(slate, x, z), 0.16f, 0.42f + 0.20f * grow, 0.62f)
+            // Crisp sunlit billow body with softly rounded edge.
+            val body = if (dice.next() < 0.5f) warm else ivory
+            canvas.dab(x, z, aim, long, wide, lit(body, x, z), 0f, 0.58f + 0.26f * grow, 0.48f)
+            // Bright crown highlight on the sunlit rim of each puff.
+            canvas.dab(x + 0.10f, z - 0.10f, aim, long * 0.66f, wide * 0.58f, lit(ivory, x, z), 0f, 0.52f + 0.26f * grow, 0.55f)
         }
     }
 
@@ -329,8 +353,7 @@ internal class GroundPainting(
         /** Pixels, metres and metres per pixel: 1.6 cm. */
         const val SIZE = 2048
         const val WIDTH = 32f
-        private const val CURLS = 150
-        private const val CURL = 110
+        private const val BILLOWS = 140
         private const val TURN = 2 * PI.toFloat()
         private const val REACH = 15.6f
         /** How dark a wash is in ink. */

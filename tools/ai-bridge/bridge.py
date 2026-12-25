@@ -313,7 +313,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--model", default="gemini-helium-medium", help="model of the Antigravity CLI")
-    p.add_argument("--limit", type=float, default=55, help="seconds before a run is stopped")
+    p.add_argument("--limit", type=float, default=115, help="seconds before a run is stopped")
     p.add_argument("--keep", type=Path, help="debug: keep every drawing and answer in this folder (local only)")
     way = p.add_mutually_exclusive_group()
     way.add_argument("--api", action="store_true", help="local: ask the Gemini API")

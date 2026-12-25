@@ -43,28 +43,28 @@ internal fun EnteredControlsBar(
         ) {
             Button(
                 onClick = onReturn,
-                size = ButtonDefaults.buttonSize(width = 156.dp, height = 46.dp),
+                size = ButtonDefaults.buttonSize(width = 152.dp, height = 46.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PaperSheetStyle.InkPrimary,
                     contentColor = PaperSheetStyle.PaperWarmFallback,
                 ),
             ) {
                 Text(
-                    text = "Return",
+                    text = UiText.BACK,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                 )
             }
             Button(
                 onClick = onReset,
-                size = ButtonDefaults.buttonSize(width = 116.dp, height = 46.dp),
+                size = ButtonDefaults.buttonSize(width = 152.dp, height = 46.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PaperSheetStyle.PaperStone,
                     contentColor = PaperSheetStyle.PaperStoneText,
                 ),
             ) {
                 Text(
-                    text = "Reset",
+                    text = UiText.NEW_DRAWING,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                 )

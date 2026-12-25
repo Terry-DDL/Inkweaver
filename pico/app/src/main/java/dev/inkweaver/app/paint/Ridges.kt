@@ -218,7 +218,7 @@ object Ridges {
             val rw = radius * dice.range(0.0045f, 0.0085f) / m.half
             val rh = radius * dice.range(0.0030f, 0.0055f)
             val c = floatArrayOf(0.08f, 0.22f, 0.20f)
-            val alpha = mist(m, uShift, y) * 0.88f
+            val alpha = mist(m, uShift, y) * 0.55f
             if (alpha < 0.1f) return
             val v0 = add(m, radius, uShift - rw, y, c, 0.92f * strength, alpha)
             val v1 = add(m, radius, uShift, y + rh, c, 0.90f * strength, alpha)
@@ -268,15 +268,16 @@ object Ridges {
             val rise = Painter.mix(high, local, 0.55f)
             val green = Painter.step(0.04f, 0.34f, rise + n1 * 0.4f) * (1 - look.ochre * 0.7f)
             val blue = Painter.step(0.42f, 0.86f, rise + n2 * 0.75f) * (1 - look.ochre * 0.35f)
-            val light = fold(m, u, y) + (Noise.cloud(u * 4, high * 3, m.seed + 0.5f) - 0.5f) * 0.6f
+            val light = fold(m, u, y) + (Noise.cloud(u * 4, high * 3, m.seed + 0.5f) - 0.5f) * 0.45f
             for (k in 0..2) {
-                var c = Painter.mix(Painter.mix(foot[k], middle[k], green), peak[k], blue)
-                c *= Painter.mix(1f, floatArrayOf(0.62f, 0.68f, 0.78f)[k], Painter.step(0.05f, -0.75f, light))
-                c = Painter.mix(c, min(1f, c * 1.25f + 0.10f), Painter.step(0.1f, 0.9f, light) * 0.65f * sparkle)
+                val baseFoot = if (sea || style == Ridge.DUNES) foot[k] else Painter.mix(middle[k], foot[k], 0.25f)
+                var c = Painter.mix(Painter.mix(baseFoot, middle[k], green), peak[k], blue)
+                c *= Painter.mix(1f, floatArrayOf(0.82f, 0.86f, 0.91f)[k], Painter.step(0.05f, -0.75f, light))
+                c = Painter.mix(c, min(1f, c * 1.18f + 0.08f), Painter.step(0.1f, 0.9f, light) * 0.52f * sparkle)
                 hue[k] = Painter.mix(paper[k], c * tone[k], strength)
                 hue[k] = Painter.mix(hue[k], LINE[k], ink * strength * sparkle)
             }
-            val shade = 0.30f + 0.34f * blue + 0.22f * Painter.step(0.1f, -0.7f, light)
+            val shade = 0.28f + 0.30f * blue + 0.16f * Painter.step(0.1f, -0.7f, light)
             return add(m, radius, u, y, hue, Painter.mix(shade, 0.95f, ink * sparkle) * strength, mist(m, u, y))
         }
 
@@ -304,8 +305,8 @@ object Ridges {
             var y = crest * dice.range(0.62f, 0.96f)
             val lean = (u - top.at).let { if (it < 0) -1f else 1f } * dice.range(0.3f, 1f) * look.spread * 0.75f
             val long = m.height * dice.range(0.16f, 0.42f)
-            val wide = radius * dice.range(0.0009f, 0.0024f)
-            val weight = dice.range(0.35f, 0.7f)
+            val wide = radius * dice.range(0.0007f, 0.0016f)
+            val weight = dice.range(0.14f, 0.28f)
             if (crest < m.height * 0.2f) return
             var left = -1
             var right = -1
@@ -332,7 +333,8 @@ object Ridges {
         }
 
         fun tint(high: Float) = FloatArray(3) {
-            Painter.mix(paper[it], Painter.mix(MALACHITE[it] * 0.5f, LINE[it], Painter.step(0.2f, 0.6f, high)) * tone[it], strength)
+            val mineral = Painter.mix(MALACHITE[it], peak[it], Painter.step(0.25f, 0.75f, high)) * tone[it]
+            Painter.mix(paper[it], mineral, strength * 0.75f)
         }
 
         fun wrap(a: Float): Float {

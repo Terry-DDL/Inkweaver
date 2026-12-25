@@ -21,9 +21,19 @@ object SkyCelestial {
     const val DISC_ANGLE_RAD = 0.080f
     const val SEGMENTS = 96
 
+    /** Mood-specific sun/moon elevation so dawn, noon, and dusk feel unmistakably distinct (IW-78 3d). */
+    fun sunDirFor(mood: Mood): FloatArray = when (mood) {
+        Mood.DAWN -> normalize(0.62f, 0.24f, -0.74f)
+        Mood.NOON -> normalize(0.36f, 0.62f, -0.69f)
+        Mood.DUSK -> normalize(0.66f, 0.16f, -0.73f)
+        else -> Painter.LIGHT
+    }
+
     /** Exact same normalized sun/moon direction used by [Painter.LIGHT] and [WorldTextures.buildSkyBitmaps]. */
     val SUN_DIR: FloatArray get() = Painter.LIGHT
-    private val MOON = floatArrayOf(0.965f, 0.960f, 0.915f)
+    /** Cool pale silver-white moonlight (linear RGB, IW-80). */
+    private val MOON = floatArrayOf(0.84f, 0.90f, 0.99f)
+    private val MOON_GLOW = floatArrayOf(srgbToLinear(0.72f), srgbToLinear(0.80f), srgbToLinear(0.92f))
     private val SUN_CORE = floatArrayOf(srgbToLinear(1.00f), srgbToLinear(0.86f), srgbToLinear(0.58f))
     private val SUN_GLOW = floatArrayOf(srgbToLinear(1.00f), srgbToLinear(0.76f), srgbToLinear(0.42f))
 
@@ -53,8 +63,8 @@ object SkyCelestial {
         }
         val midRgb = base
         val glowRgb = when {
-            moon && inkOnly -> rgb(inkTopColor(mood)).let { floatArrayOf(it[0] * 0.80f, it[1] * 0.80f, it[2] * 0.80f) }
-            moon -> rgb(palette.top).let { floatArrayOf(it[0] * 0.82f, it[1] * 0.82f, it[2] * 0.82f) }
+            moon && inkOnly -> rgb(inkTopColor(mood)).let { floatArrayOf(it[0] * 0.85f, it[1] * 0.85f, it[2] * 0.85f) }
+            moon -> MOON_GLOW
             inkOnly -> base
             else -> floatArrayOf(
                 base[0] * 0.58f + SUN_GLOW[0] * 0.42f,
@@ -63,18 +73,20 @@ object SkyCelestial {
             )
         }
 
-        val cx = SUN_DIR[0] * CELESTIAL_DIST
-        val cy = SUN_DIR[1] * CELESTIAL_DIST
-        val cz = SUN_DIR[2] * CELESTIAL_DIST
+        val dir = sunDirFor(mood)
+        val cx = dir[0] * CELESTIAL_DIST
+        val cy = dir[1] * CELESTIAL_DIST
+        val cz = dir[2] * CELESTIAL_DIST
 
-        // Orthonormal tangent basis perpendicular to SUN_DIR, facing back toward origin.
-        val right = normalize(SUN_DIR[2], 0f, -SUN_DIR[0])
-        val up = cross(SUN_DIR, right)
+        // Orthonormal tangent basis perpendicular to dir, facing back toward origin.
+        val right = normalize(dir[2], 0f, -dir[0])
+        val up = cross(dir, right)
 
-        val discR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
-        val glowR = discR * if (moon) 2.6f else 3.4f
-        val coreAlpha = if (inkOnly) 0.86f else if (moon) 0.92f else 0.96f
-        val glowAlpha = if (moon) 0.18f else 0.30f
+        val baseDiscR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
+        val discR = if (moon) baseDiscR * 0.82f else baseDiscR
+        val glowR = discR * if (moon) 1.55f else 3.4f
+        val coreAlpha = if (inkOnly) 0.86f else if (moon) 0.96f else 0.96f
+        val glowAlpha = if (moon) 0.08f else 0.30f
 
         val positions = ArrayList<Vector3>(1 + segments * 4)
         val colors = ArrayList<Color4>(1 + segments * 4)
@@ -99,13 +111,13 @@ object SkyCelestial {
             val a = i.toFloat() / segments * (2f * PI.toFloat())
             val ca = cos(a); val sa = sin(a)
             val j = brushJitter(a)
-            val r0 = discR * 0.68f * j
-            val r1 = discR * 0.98f * j
-            val r2 = discR * 1.28f * j
+            val r0 = discR * (if (moon) 0.84f else 0.68f) * j
+            val r1 = discR * (if (moon) 1.00f else 0.98f) * j
+            val r2 = discR * (if (moon) 1.14f else 1.28f) * j
             val r3 = glowR
 
-            positions += pt(ca * r0, sa * r0); colors += Color4(midRgb[0], midRgb[1], midRgb[2], coreAlpha * 0.94f)
-            positions += pt(ca * r1, sa * r1); colors += Color4(base[0], base[1], base[2], coreAlpha * 0.66f)
+            positions += pt(ca * r0, sa * r0); colors += Color4(midRgb[0], midRgb[1], midRgb[2], coreAlpha * (if (moon) 0.98f else 0.94f))
+            positions += pt(ca * r1, sa * r1); colors += Color4(base[0], base[1], base[2], coreAlpha * (if (moon) 0.82f else 0.66f))
             positions += pt(ca * r2, sa * r2); colors += Color4(glowRgb[0], glowRgb[1], glowRgb[2], glowAlpha)
             positions += pt(ca * r3, sa * r3); colors += Color4(glowRgb[0], glowRgb[1], glowRgb[2], 0f)
         }

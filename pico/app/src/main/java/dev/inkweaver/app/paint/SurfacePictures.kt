@@ -3,7 +3,8 @@ package dev.inkweaver.app.paint
 /**
  * The two pictures of one flat surface, ink and colour, and the pair that comes next. The next pair waits on the GPU while the
  * old one is in view. In the moment when all is ink nobody sees the colour layers, so one of them carries the next ink in over
- * the old one: see [cover]. Every texture [T] is closed once.
+ * the old one, and while all is colour the ink layer carries the next colour under it: see [cover]. Every texture [T] is
+ * closed once.
  */
 internal class SurfacePictures<K : Any, T : Any>(
     private val showInk: (T) -> Unit,
@@ -39,10 +40,13 @@ internal class SurfacePictures<K : Any, T : Any>(
         half = null
     }
 
-    /** From now on the covering colour layer shows the next ink. Fade it in while the bloom is at 0. */
-    fun cover() {
+    /**
+     * From now on the covering colour layer shows the next ink: fade it in while the bloom is at 0. With [inColour] the ink
+     * layer shows the next colour instead: fade the old colour out over it.
+     */
+    fun cover(inColour: Boolean = false) {
         val n = next ?: return
-        if (!covered) showCover(n.ink)
+        if (!covered) { if (inColour) showInk(n.color) else showCover(n.ink) }
         covered = true
     }
 

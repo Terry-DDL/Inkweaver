@@ -13,12 +13,12 @@ class GroundLight internal constructor(ground: Ground, palette: MoodPalette, see
         Ground.SNOW -> floatArrayOf(0.86f, 0.92f, 0.98f)
         // Pale ochre Silk Road desert sunlight and shade — halfway between chalk white and strong yellow (IW-76 PM).
         Ground.SAND -> floatArrayOf(0.98f, 0.97f, 1.00f)
-        else -> floatArrayOf(0.66f, 0.80f, 0.84f)
+        else -> floatArrayOf(0.78f, 0.87f, 0.88f)
     }
     private val bright = when (ground) {
         Ground.SNOW -> floatArrayOf(1.03f, 1.01f, 0.98f)
         Ground.SAND -> floatArrayOf(1.10f, 1.08f, 1.04f)
-        else -> floatArrayOf(1.2f, 1.14f, 0.88f)
+        else -> floatArrayOf(1.12f, 1.09f, 0.94f)
     }
     private val shift = Dice(seed * 13 + 5).range(0f, 400f)
 

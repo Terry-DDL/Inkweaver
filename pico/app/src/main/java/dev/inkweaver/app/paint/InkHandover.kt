@@ -26,6 +26,10 @@ internal object InkHandover {
         PaintLayer.RIDGES -> smoothstep(0.48f, 1.00f, k)
     }
 
+    /** In colour the old body draws into the new one, which grows from the same place. The place is never empty. */
+    fun leavingBody(k: Float): Float = 1f - smoothstep(0.35f, 0.85f, k)
+    fun arrivingBody(k: Float): Float = smoothstep(0.15f, 0.70f, k)
+
     /** How strong the lines of the old and the new flat drawing are. Together they never leave the place empty. */
     fun oldLines(k: Float): Float = 1f - smoothstep(0.44f, 0.66f, k)
     fun newLines(k: Float): Float = smoothstep(0.36f, 0.56f, k)

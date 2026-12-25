@@ -113,7 +113,7 @@ class LifePlayer(
     private var paced = 0f
     private var pulsed = 0f
     /** What it does for itself while it may (IW-73); only in a world whose things are known. */
-    val own: OwnRunner? = if (alive && obstacles.any { it.kind != null }) OwnRunner(plan.effectiveOwn(), plan.effectiveTemper(), obstacles, wet, meadow, seed) else null
+    val own: OwnRunner? = if (alive && obstacles.any { it.kind != null }) OwnRunner(plan.effectiveOwn(), plan.effectiveTemper(), obstacles, wet, meadow, seed, company()) else null
     val can: LifeCan = can ?: plan.can ?: LifeCan.derive(this.motion, wings = false, legs = this.motion.carry == MotionCarry.GROUND)
 
     /** The form the body is taking and how fully, for the skin to follow (IW-50). */
@@ -577,6 +577,17 @@ class LifePlayer(
         }
     }
 
+    /**
+     * A being under [SMALL_STATURE] stays by a person who stands still (IW-75): within about 4 m, nearer the more it
+     * follows and wonders; a shy one keeps to the edge of view.
+     */
+    private fun company(): Float {
+        if (stature == null || stature >= SMALL_STATURE) return 0f
+        val temper = plan.effectiveTemper()
+        val follow = bond.space.follow
+        return if (temper.fear > 0.55f || follow < 0.2f) 4f else 3.8f - 1.1f * follow - 0.6f * temper.curiosity
+    }
+
     /** True when this frame belongs to its own life: nobody about, or somebody it has got used to (IW-73). */
     private fun ownTurn(dt: Float, dist: Float, headX: Float, headZ: Float): Boolean {
         val own = own ?: return false
@@ -590,13 +601,13 @@ class LifePlayer(
         }
         if (coming || !used || flying) {
             own.interrupt()
-            own.rest(dt)
+            own.rest(dt, headX, headZ)
             return false
         }
         // A moment for them in between: it goes on with what it was at afterwards.
         if (relation.word != null || relation.contact || hypot(giveX, giveZ) > OWN_PUSHED) {
             own.suspend()
-            own.rest(dt)
+            own.rest(dt, headX, headZ)
             return false
         }
         // Never a place it would have to give way from.
@@ -1148,6 +1159,7 @@ class LifePlayer(
         private const val NOTICE_EDGE = 7.5f
         /** Within this many metres the person has its attention. */
         const val ATTENTION = 12f
+        const val SMALL_STATURE = 1.5f
         /** It never goes farther from home than this. */
         const val LEASH = 5f
         private const val HEAD_REACH = 1.25f

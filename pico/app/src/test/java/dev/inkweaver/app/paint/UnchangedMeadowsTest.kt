@@ -24,18 +24,18 @@ import org.junit.Test
 class UnchangedMeadowsTest {
     // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Updated for IW-77 (subject lighting/outlines & waiting drawing; pure land worlds unchanged to the bit).
+    // Updated for IW-80 step 4 (cloud billows, snow drifts, moon halo, clean ridge mist, softer grass shade).
     private val before = mapOf(
-        "beast grass" to "89fe9e40", "beast snow" to "bf887db0", "beast water" to "a8c6647c", "beast air" to "bac440f5",
-        "land grass" to "22ff3441", "land snow" to "ab3fd646", "land water" to "7b08495a", "land air" to "94855f84",
-        "drawing LAND" to "7d7c359a", "drawing WATER" to "8c399b59", "drawing AIR" to "f1f061a0",
+        "beast grass" to "8f9fea0d", "beast snow" to "70dbd801", "beast water" to "7e135fa8", "beast air" to "48b405eb",
+        "land grass" to "570a4b79", "land snow" to "01ed6f50", "land water" to "3f15bf6c", "land air" to "d276e772",
+        "drawing LAND" to "e255cccd", "drawing WATER" to "55bc2199", "drawing AIR" to "47e492e1",
     )
 
-    /** Updated for IW-77 (subject-bearing worlds repainted; near ground and pure-land water dunes unchanged to the bit). */
+    /** Updated for IW-80 step 4 (cloud billows, snow drifts, moon halo, clean ridge mist, softer grass shade). */
     private val besideTheDesert = mapOf(
-        "carp" to "9def5ee3", "carp near" to "adfd695d", "grass dunes" to "9fefa034", "grass dunes near" to "82688168",
-        "snow dunes" to "51b0606d", "snow dunes near" to "bb42a6ce", "water dunes" to "de38a6f5", "water dunes near" to "09affabf",
-        "whale" to "ea2a5b8b", "wreck" to "883e33be",
+        "carp" to "d17121b1", "carp near" to "adfd695d", "grass dunes" to "f0ff7f90", "grass dunes near" to "14675f37",
+        "snow dunes" to "5c0314e1", "snow dunes near" to "d2536ac9", "water dunes" to "c0c8f0d8", "water dunes near" to "487f4571",
+        "whale" to "6bebb9f4", "wreck" to "c0694a28",
     )
 
     @Test

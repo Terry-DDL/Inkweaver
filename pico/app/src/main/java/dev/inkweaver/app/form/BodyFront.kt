@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -63,6 +64,7 @@ object BodyFront {
      * - Otherwise (no long axis, or eyes sit in the middle facing across the wide axis, like a crab), [faceAngle] decides.
      */
     fun angle(design: FormDesign): Float {
+        if (design.life?.front == true) return (PI / 2).toFloat()
         val (cx, cz, axX, axZ, aspect, halfLong) = bodyAxis(design)
         val face = faceAngle(design, cx, cz)
         val eyes = design.details.filterIsInstance<Eye>()

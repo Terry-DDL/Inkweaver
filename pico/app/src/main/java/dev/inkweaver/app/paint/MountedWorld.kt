@@ -72,7 +72,11 @@ internal class MountedWorld(
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
     private var fireflies: PetalEmitter? = null
+    private var snowFall: PetalEmitter? = null
+    private val rainFalls = ArrayList<PetalEmitter>(2)
     private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
+    private val isStorm = prepared.palette == MoodPalette.STORM || prepared.palette == MoodPalette.DESERT_STORM
+    private val isSnow = prepared.palette == MoodPalette.SNOW || prepared.palette == MoodPalette.DESERT_SNOW || prepared.ground == Ground.SNOW
     private var seaLight: SeaLight? = null
     private val floats = prepared.sea?.floats == true
     private val currents = HashMap<PaintLayer, Current>()
@@ -295,6 +299,16 @@ internal class MountedWorld(
             PetalEmitter.enqueueFireflies(ffQ, group) { fireflies = it }
             queue += optionalOrnament("fireflies", ffQ) { fireflies = null }
         }
+        if (isSnow) {
+            val snQ = ArrayDeque<UploadTask>()
+            PetalEmitter.enqueueSnow(snQ, group) { snowFall = it }
+            queue += optionalOrnament("snow", snQ) { snowFall = null }
+        }
+        if (isStorm) {
+            val rnQ = ArrayDeque<UploadTask>()
+            PetalEmitter.enqueueRain(rnQ, group) { rainFalls += it }
+            queue += optionalOrnament("rain", rnQ) { rainFalls.clear() }
+        }
         val fxQ = ArrayDeque<UploadTask>()
         lifeFx.enqueue(fxQ, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
         queue += optionalOrnament("life_fx", fxQ)
@@ -450,6 +464,31 @@ internal class MountedWorld(
 
     fun arrive(k: Float, w: Float, swell: Float) = change(w, swell, { InkHandover.arriving(it, k) }, InkHandover.newLines(k), 1f, behind = 0f)
 
+    /** The same moments in colour, at bloom [p]: scenery sinks and rises, and the body keeps its depth and changes size. */
+    fun leaveInColour(k: Float, p: Float, w: Float) = changeInColour(p, w, InkHandover.leavingBody(k)) { InkHandover.leaving(it, k) }
+
+    fun arriveInColour(k: Float, p: Float, w: Float) = changeInColour(p, w, InkHandover.arrivingBody(k)) { InkHandover.arriving(it, k) }
+
+    private fun changeInColour(p: Float, w: Float, body: Float, height: (PaintLayer) -> Float) {
+        root.enabled = true
+        val size = body.coerceAtLeast(InkHandover.GONE)
+        placeSculpture(Vector3(size, size, size), behind = 0f)
+        for ((layer, entity) in sceneryRoots) PaintedBatchRenderer.setTransform(entity, scale = Vector3(1f, height(layer).coerceAtLeast(InkHandover.GONE), 1f))
+        show(p, w, height, lines = 1f)
+    }
+
+    /** Takes over the place where [other] stands, so that the being does not jump. */
+    fun standWhere(other: MountedWorld) {
+        val from = other.creaturePlace() ?: return
+        life?.startAt(from.x, from.z)
+    }
+
+    /** True when [head], in world-local metres, is within arm's reach of the subject. */
+    fun withinReach(head: FloatArray): Boolean {
+        val at = creaturePlace()
+        return kotlin.math.hypot(head[0] - (at?.x ?: 0f), head[2] - (at?.z ?: 0f)) < subjectRadius * (life?.scale ?: 1f) + ARMS_LENGTH
+    }
+
     private fun change(w: Float, swell: Float, height: (PaintLayer) -> Float, lines: Float, loose: Float, behind: Float) {
         root.enabled = true
         val depth = (FLAT + (1f - FLAT) * height(PaintLayer.SCULPTURE)).coerceAtMost(swell.coerceAtLeast(FLAT))
@@ -519,6 +558,8 @@ internal class MountedWorld(
     fun letPetalsFall(fall: Boolean) {
         petals?.setEmitting(fall)
         fireflies?.setEmitting(fall)
+        snowFall?.setEmitting(fall)
+        for (r in rainFalls) r.setEmitting(fall)
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
@@ -643,7 +684,7 @@ internal class MountedWorld(
         }
         if (timeSec - lastCurrentUpdateSec >= 0.05f || timeSec < lastCurrentUpdateSec) {
             lastCurrentUpdateSec = timeSec
-            for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f)
+            for ((layer, c) in currents) c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm)
         }
         if (!makingActive && mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
             lastMistUpdateSec = timeSec
@@ -861,6 +902,8 @@ internal class MountedWorld(
         letPetalsFall(false)
         petals = null
         fireflies = null
+        snowFall = null
+        rainFalls.clear()
         mistBatches.clear()
         lastMistUpdateSec = -1f
         lastCurrentUpdateSec = -1f
@@ -895,6 +938,8 @@ internal class MountedWorld(
 
         /** The step over which the speed along a path is measured. */
         private const val PATH_DT = 0.05f
+
+        private const val ARMS_LENGTH = 0.8f
 
         /** The depth of a drawing that still lies on its plane. */
         const val FLAT = 0.04f
