@@ -58,6 +58,8 @@ object Sculptor {
         eyes: List<Eye> = emptyList(),
         lifeTemper: LifeTemper? = null,
         details: List<Detail> = emptyList(),
+        material: SubjectMaterial = SubjectMaterial.SOFT,
+        declaredLegs: Int? = null,
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
@@ -66,7 +68,9 @@ object Sculptor {
             !organic && parts.any { it is Box } -> closeSmallGaps(parts, 0.08f)
             else -> parts
         }
-        val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ, eyes, lifeTemper, details) else null
+        val ctx = if (organic) {
+            OrganicContext.of(joined, frontX, frontZ, eyes, lifeTemper, details, material, declaredLegs)
+        } else null
         var step = startStep(joined, limits, ctx)
 
         // A small grid predicts the step that meets the triangle budget, so the full grid is rarely redone.
@@ -246,7 +250,8 @@ object Sculptor {
                         min(p.blend, max(minR * 0.46f, 0.03f))
                     }
                     val relief = if (p === ctx.faceTarget) ctx.faceRelief else null
-                    val sh = Ellipsoid(p.center, p.radii, thin, organicBlend, p.mirror, sculpted = true, face = relief)
+                    val trunkProf = if (!p.mirror && p !== ctx.faceTarget && isStructural) ctx.trunkProfileForBall(p) else null
+                    val sh = Ellipsoid(p.center, p.radii, thin, organicBlend, p.mirror, sculpted = true, face = relief, trunk = trunkProf)
                     solids.add(sh); ordered.add(sh to false)
                 } else {
                     val sh = Ellipsoid(p.center, p.radii, thin, p.blend, p.mirror)
