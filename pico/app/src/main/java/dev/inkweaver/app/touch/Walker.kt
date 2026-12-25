@@ -590,14 +590,19 @@ class Walker(val spec: BodySpec) {
      * How far the trunk must come down for a standing leg; softly from [STRAIGHT] on, so that no knee snaps straight.
      * [soon] is how many seconds it looks ahead.
      */
-    private fun tooHigh(f: Foot, ankle: FloatArray, soon: Float): Float {
+    private fun tooHigh(f: Foot, now: FloatArray, soon: Float): Float {
         // It comes and goes with the weight of the leg: none in the middle of the swing.
-        val counts = counts(f)
+        val landing = soon > 0f && f.swinging && f.s > 0.5f
+        val counts = if (landing) smooth(4f * f.s - 2f) else counts(f)
         if (counts == 0f) return 0f
         val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
         // Where the foot will be under the body then: the body goes on and turns, the foot stays.
         val c = cos(heading)
         val s = sin(heading)
+        // Of a foot that comes down it asks where it will stand.
+        val dx = (f.toX - x) / size
+        val dz = (f.toZ - z) / size
+        val ankle = if (landing) floatArrayOf(dx * c + dz * s + spec.pivotX, now[1] - f.lift / size, -dx * s + dz * c + spec.pivotZ) else now
         val backX = turn * (ankle[2] - spec.pivotZ) - (velX * c + velZ * s) / size
         val backZ = -turn * (ankle[0] - spec.pivotX) - (velZ * c - velX * s) / size
         val aside = hypot(ankle[0] + backX * soon - hip[0], ankle[2] + backZ * soon - hip[2])
