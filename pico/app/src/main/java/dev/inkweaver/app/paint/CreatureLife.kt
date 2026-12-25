@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Gait
@@ -47,6 +48,8 @@ internal class CreatureLife(
     val alive: Boolean = true,
     can: LifeCan? = null,
     val frontAngle: Float = atan2(0f, if (frontX >= 0f) 1f else -1f),
+    faceOff: Float = 0f,
+    long: Boolean = false,
 ) {
     constructor(
         design: FormDesign,
@@ -70,9 +73,11 @@ internal class CreatureLife(
         alive = isAlive(design),
         can = grounded(design, legCount),
         frontAngle = frontAngle,
+        faceOff = BodyFront.faceAngle(design)?.let { wrapAngle(it - frontAngle) } ?: 0f,
+        long = BodyFront.long(design, frontAngle),
     )
 
-    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can)
+    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long)
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadX = FAR
@@ -99,6 +104,10 @@ internal class CreatureLife(
     /** How far head and eyes are turned, in radians about the up axis. */
     var headYaw = 0f; private set
     var speedNow = 0f; private set
+    val long: Boolean get() = player.long
+    val tip: Float get() = player.tip
+    val lean: Float get() = player.lean
+    val spread: Float get() = player.spread
     var worldFx: LifeAction? = null; private set
     var isActive = false; private set
     val cyclePhase: Float get() = player.cyclePhase
@@ -114,6 +123,7 @@ internal class CreatureLife(
     /** How near the person is, as the body takes it (IW-57). */
     val stage get() = player.mind.stage
     val reachEdge: Float get() = player.reachEdge
+    val nearEdge: Float get() = player.nearEdge
     /** Gain multiplier for the call returned by [advance] (`1.0` touch, `0.62` near, `0.50` idle). */
     var lastCallGainScale = 1f; private set
 
