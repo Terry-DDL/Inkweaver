@@ -17,221 +17,324 @@ import kotlin.math.sqrt
 internal object Underwater {
     private const val TURN = 2f * PI.toFloat()
 
-    // --- kelp forest whose blades overlap ---
+    // --- kelp forest: flowing waved ribbons, never rigid boxes or masts ---
 
     fun kelp(b: ItemBuilder, variant: Int, seed: Long = 2029L + variant * 197L) = when (variant % 3) {
-        0 -> overlappingRibbons(b, seed)
-        1 -> canopyStalks(b, seed)
-        else -> layeredCurtain(b, seed)
+        0 -> sweepingKelp(b, seed)
+        1 -> streamingKelp(b, seed)
+        else -> layeredKelp(b, seed)
     }
 
-    /** Dense overlapping S-curved giant kelp blades rising from a dark rocky holdfast. */
-    private fun overlappingRibbons(b: ItemBuilder, seed: Long) = with(b) {
+    /** Broad S-curved giant kelp ribbons sweeping together in the current from a dark rocky holdfast. */
+    private fun sweepingKelp(b: ItemBuilder, seed: Long) = with(b) {
         val d = Dice(abs((seed * 48271L + 2029L) % 2_000_000_000L) + 13L)
-        val low = intArrayOf(0x134442, 0x1e5a46, 0x2e5e32, 0x164e58, 0x3f5a28, 0x226048)
-        val high = intArrayOf(0x5ec69c, 0x9cd072, 0xd8ca64, 0x6ac4b2, 0xe0b254, 0xa8d488)
-        solid(line = pick(0.55f, 0.45f, 0f, 0f)) {
-            // Anchoring dark reef holdfast mound.
-            ball(0f, 0.05f, 0f, 0.42f, 0.16f, 0.36f, pick(4, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
-                mixed(0x132b34, 0x265456, 0.25f + 0.55f * up.coerceAtLeast(0f))
-            }
-            val count = pick(9, 7, 5, 3)
-            for (i in 0 until count) {
-                val a = i * 2.399f + d.range(-0.3f, 0.3f)
-                val rad = 0.08f + 0.36f * sqrt((i + 0.4f) / count)
-                val x = cos(a) * rad; val z = sin(a) * rad
-                val h = d.range(2.6f, 4.9f) * (1.08f - 0.04f * i)
-                val sway = d.range(0.28f, 0.48f)
-                val phase = d.range(0f, TURN)
-                val drift = d.range(0.55f, 0.95f)
-                val path = curve(pick(13, 9, 5, 2)) { t ->
-                    val bend = sin(t * 5.4f + phase) * sway * t.pow(0.75f) + t * t * drift
-                    floatArrayOf(
-                        x * (1f + 0.8f * t) + bend,
-                        h * t - 0.08f,
-                        z * (1f + 1.1f * t) + cos(t * 4.2f + phase) * 0.22f * t,
-                    )
-                }
-                val wScale = d.range(0.19f, 0.29f)
-                blade(path, a * 0.45f + 0.25f, d.range(1.1f, 2.0f), low[i % low.size], high[i % high.size]) { t ->
-                    wScale * (0.38f + 0.62f * Painter.step(0f, 0.20f, t)) * (1f - t.pow(3.0f)) * (1f + 0.22f * sin(t * 28f + i))
-                }
-            }
+        addHoldfast(0.36f, 0.13f, seed)
+        val low = intArrayOf(0x124242, 0x1a5646, 0x265c36, 0x154d58, 0x2e5c30, 0x1d5b48)
+        val high = intArrayOf(0x66ce9c, 0xa8d876, 0xd8ce66, 0x6ec8b8, 0xdcb858, 0x9cd48a)
+        val fol = FoliageBuilder()
+        val count = pick(12, 8, 5, 3)
+        val steps = pick(13, 9, 7, 3)
+        val waveBase = d.range(0f, TURN)
+        for (i in 0 until count) {
+            val a = i * 2.399f + d.range(-0.28f, 0.28f)
+            val rad = 0.06f + 0.34f * sqrt((i + 0.35f) / count)
+            val h = d.range(2.55f, 4.45f) * (1.06f - 0.025f * i)
+            val drift = d.range(0.55f, 0.92f)
+            val waveAmp = d.range(0.24f, 0.42f)
+            val waveFreq = d.range(5.4f, 7.6f)
+            val phase = waveBase + d.range(-0.9f, 0.9f) + i * 0.55f
+            addWavedRibbon(
+                fol = fol,
+                x0 = cos(a) * rad, y0 = -0.05f, z0 = sin(a) * rad,
+                height = h,
+                driftX = drift, driftZ = d.range(-0.24f, 0.24f),
+                waveAmp = waveAmp, waveFreq = waveFreq, phase = phase,
+                face = a * 0.55f + d.range(-0.45f, 0.45f),
+                twist = d.range(1.6f, 2.8f) * if (i % 2 == 0) 1f else -1f,
+                halfW = d.range(0.14f, 0.23f),
+                ruffleAmp = d.range(0.032f, 0.056f),
+                low = Painter.rgb(low[i % low.size]),
+                high = Painter.rgb(high[i % high.size]),
+                steps = steps,
+            )
         }
-        // Additional broad overlapping ruffled foliage ribbons layered across front and back for dense forest feel.
-        if (level < 3) {
-            val fol = FoliageBuilder()
-            val extra = pick(9, 6, 3, 0)
-            for (i in 0 until extra) {
-                val a = i * 2.1f + d.range(-0.4f, 0.4f)
-                val rad = d.range(0.14f, 0.54f)
-                val x0 = cos(a) * rad; val z0 = sin(a) * rad
-                val h = d.range(1.9f, 4.2f)
-                val phase = d.range(0f, TURN)
-                val drift = d.range(0.45f, 0.85f)
-                val cLow = Painter.rgb(low[(i + 2) % low.size])
-                val cHigh = Painter.rgb(high[(i + 2) % high.size])
-                addRuffledKelpRibbon(fol, x0, z0, h, drift, phase, a + 0.9f, d.range(0.20f, 0.30f), cLow, cHigh, pick(10, 7, 4, 0))
-            }
-            foliage(fol)
-        }
+        foliage(fol)
     }
 
-    /** Curving bull-kelp stalks carrying cascading overlapping curtains of broad lance fronds. */
-    private fun canopyStalks(b: ItemBuilder, seed: Long) = with(b) {
+    /** Slender undulating stipes arching with the tide and trailing graceful waved streamer ribbons. */
+    private fun streamingKelp(b: ItemBuilder, seed: Long) = with(b) {
         val d = Dice(abs((seed * 48271L + 2203L) % 2_000_000_000L) + 17L)
-        solid(line = pick(0.5f, 0.4f, 0f, 0f)) {
-            ball(0f, 0.05f, 0f, 0.38f, 0.14f, 0.34f, pick(4, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
-                mixed(0x142d36, 0x2a5c54, 0.25f + 0.55f * up.coerceAtLeast(0f))
-            }
-            val stalks = pick(4, 3, 3, 2)
-            for (i in 0 until stalks) {
-                val a = i * 2.3f + d.range(-0.3f, 0.3f)
-                val x = cos(a) * (0.14f + 0.10f * i); val z = sin(a) * (0.14f + 0.10f * i)
-                val h = d.range(3.0f, 4.7f)
-                val ph = d.range(0f, TURN)
-                fun stem(t: Float) = floatArrayOf(
-                    x + sin(t * 4.5f + ph) * 0.28f * t + 0.58f * t * t,
-                    h * t - 0.08f,
-                    z + cos(t * 3.6f + ph) * 0.18f * t,
-                )
-                color(0x3a522a)
-                tube(floats(4) { stem(it / 4f) }, pick(8, 6, 4, 2), pick(4, 4, 3, 3)) { 0.030f * (1f - 0.62f * it) }
-                // Buoyant float bulb near upper third.
-                if (level < 2) {
-                    val top = stem(0.84f)
-                    color(0x889e48)
-                    ball(top[0], top[1], top[2], 0.06f, 0.08f, 0.06f, 3, 5)
-                }
-                val fronds = pick(7, 6, 4, 3)
-                for (n in 0 until fronds) {
-                    val t = 0.22f + 0.76f * n / max(1, fronds - 1)
-                    val from = stem(t)
-                    val side = if (n % 2 == 0) 1f else -1f
-                    val long = d.range(0.75f, 1.15f) * (1.18f - 0.45f * t)
-                    val path = curve(pick(4, 3, 2, 2)) { u ->
-                        floatArrayOf(
-                            from[0] + long * u * (0.42f + 0.55f * u) + 0.06f * u,
-                            from[1] + long * 0.65f * u - 0.34f * u * u,
-                            from[2] + side * long * 0.68f * u.pow(0.82f),
-                        )
-                    }
-                    blade(path, 0.25f + side * 0.25f, 0.6f, 0x265c3e, if (n % 3 == 0) 0xd6b456 else 0x8cc064) { u ->
-                        0.15f * sin((0.10f + 0.90f * u) * PI.toFloat()).coerceAtLeast(0f).pow(0.68f)
-                    }
-                }
-            }
-        }
-        if (level < 3) {
-            val fol = FoliageBuilder()
-            for (i in 0 until pick(6, 4, 2, 0)) {
-                val a = i * 1.9f + d.range(-0.3f, 0.3f)
-                addRuffledKelpRibbon(
-                    fol, cos(a) * 0.42f, sin(a) * 0.42f, d.range(1.6f, 3.1f),
-                    d.range(0.45f, 0.75f), d.range(0f, TURN), a + 1.1f, d.range(0.16f, 0.24f),
-                    Painter.rgb(0x18524a), Painter.rgb(0x88c87a), pick(8, 6, 4, 0),
-                )
-            }
-            foliage(fol)
-        }
-    }
-
-    /** Multi-depth layered curtain of broad malachite rear blades and sunlit olive-gold front blades. */
-    private fun layeredCurtain(b: ItemBuilder, seed: Long) = with(b) {
-        val d = Dice(abs((seed * 48271L + 2411L) % 2_000_000_000L) + 19L)
-        solid(line = pick(0.5f, 0.4f, 0f, 0f)) {
-            ball(0f, 0.05f, 0f, 0.44f, 0.14f, 0.34f, pick(4, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
-                mixed(0x122a33, 0x245254, 0.25f + 0.55f * up.coerceAtLeast(0f))
-            }
-            val count = pick(8, 6, 5, 3)
-            for (i in 0 until count) {
-                val frac = i.toFloat() / max(1, count - 1) - 0.5f
-                val x = frac * 0.72f + d.range(-0.08f, 0.08f)
-                val z = (if (i % 2 == 0) -0.28f else 0.28f) + d.range(-0.14f, 0.14f)
-                val h = d.range(2.4f, 4.4f)
-                val ph = d.range(0f, TURN)
-                val path = curve(pick(10, 7, 5, 2)) { t ->
-                    floatArrayOf(
-                        x + 0.65f * t.pow(1.8f) + sin(t * 4.8f + ph) * 0.24f * t,
-                        h * sin(t * 1.62f) / 0.99f - 0.08f,
-                        z + cos(t * 3.8f + ph) * 0.18f * t,
+        addHoldfast(0.34f, 0.12f, seed + 5L)
+        val fol = FoliageBuilder()
+        val vines = pick(5, 4, 3, 2)
+        val vineSteps = pick(12, 9, 6, 3)
+        val streamerSteps = pick(7, 5, 4, 0)
+        val waveBase = d.range(0f, TURN)
+        val baseLow = Painter.rgb(0x164a46)
+        val frondLow = Painter.rgb(0x205c44)
+        val frondHighA = Painter.rgb(0x9ad274)
+        val frondHighB = Painter.rgb(0xd8c660)
+        for (i in 0 until vines) {
+            val a = i * 2.25f + d.range(-0.35f, 0.35f)
+            val rad = 0.08f + 0.22f * sqrt((i + 0.3f) / vines)
+            val x0 = cos(a) * rad; val z0 = sin(a) * rad
+            val h = d.range(2.85f, 4.35f)
+            val drift = d.range(0.62f, 0.96f)
+            val dz = d.range(-0.22f, 0.22f)
+            val wAmp = d.range(0.26f, 0.40f)
+            val wFreq = d.range(5.0f, 6.8f)
+            val ph = waveBase + i * 1.1f + d.range(-0.4f, 0.4f)
+            // Main sinuous ribbon-vine (narrower and flowing, never a rigid vertical pole).
+            addWavedRibbon(
+                fol = fol,
+                x0 = x0, y0 = -0.05f, z0 = z0,
+                height = h,
+                driftX = drift, driftZ = dz,
+                waveAmp = wAmp, waveFreq = wFreq, phase = ph,
+                face = a + 0.5f,
+                twist = d.range(1.8f, 3.0f),
+                halfW = d.range(0.085f, 0.125f),
+                ruffleAmp = 0.025f,
+                low = baseLow,
+                high = if (i % 2 == 0) frondHighA else frondHighB,
+                steps = vineSteps,
+            )
+            // Streaming daughter ribbons peeling off into the current along the upper curve.
+            if (streamerSteps >= 3) {
+                val branches = pick(3, 2, 1, 0)
+                for (n in 0 until branches) {
+                    val u = 0.30f + 0.46f * n / max(1, branches - 1) + d.range(-0.04f, 0.04f)
+                    val sx = x0 + sin(u * wFreq + ph) * wAmp * Painter.step(0.05f, 0.30f, u) + drift * u.pow(1.45f)
+                    val sy = h * u - 0.05f
+                    val sz = z0 + cos(u * wFreq * 0.78f + ph) * wAmp * 0.55f * u + dz * u.pow(1.45f)
+                    val side = if ((i + n) % 2 == 0) 1f else -1f
+                    addWavedRibbon(
+                        fol = fol,
+                        x0 = sx, y0 = sy, z0 = sz,
+                        height = d.range(0.75f, 1.30f) * (1.15f - 0.35f * u),
+                        driftX = d.range(0.45f, 0.78f),
+                        driftZ = side * d.range(0.18f, 0.38f),
+                        waveAmp = d.range(0.10f, 0.18f),
+                        waveFreq = d.range(6.2f, 8.2f),
+                        phase = ph + n * 1.4f,
+                        face = 0.35f + side * 0.55f,
+                        twist = side * d.range(1.2f, 2.2f),
+                        halfW = d.range(0.11f, 0.16f),
+                        ruffleAmp = 0.024f,
+                        low = frondLow,
+                        high = if ((i + n) % 3 == 0) frondHighB else frondHighA,
+                        steps = streamerSteps,
                     )
                 }
-                val dark = i % 2 == 0
-                blade(path, 1.35f + d.range(-0.4f, 0.4f), 0.9f, if (dark) 0x144b48 else 0x2e6438, if (dark) 0x62b890 else 0xc8cc66) { t ->
-                    0.18f * (0.4f + 0.6f * Painter.step(0f, 0.18f, t)) * (1f - t.pow(2.5f)) * (1f + 0.18f * sin(t * 22f + i))
-                }
             }
         }
-        if (level < 3) {
-            val fol = FoliageBuilder()
-            for (i in 0 until pick(10, 6, 3, 0)) {
-                val frac = (i % 5) / 4f - 0.5f
-                val z = if (i < 5) -0.34f else 0.34f
-                addRuffledKelpRibbon(
-                    fol, frac * 0.85f + d.range(-0.1f, 0.1f), z + d.range(-0.14f, 0.14f),
-                    d.range(1.8f, 3.8f), d.range(0.5f, 0.9f), d.range(0f, TURN),
-                    1.2f + d.range(-0.5f, 0.5f), d.range(0.18f, 0.27f),
-                    Painter.rgb(if (i % 2 == 0) 0x164f4c else 0x356436),
-                    Painter.rgb(if (i % 2 == 0) 0x6ec6a0 else 0xd8c868),
-                    pick(9, 6, 4, 0),
-                )
+        foliage(fol)
+    }
+
+    /** Multi-depth layered wave curtain: deep malachite-teal rear ribbons and sunlit olive-gold front ribbons. */
+    private fun layeredKelp(b: ItemBuilder, seed: Long) = with(b) {
+        val d = Dice(abs((seed * 48271L + 2411L) % 2_000_000_000L) + 19L)
+        addHoldfast(0.38f, 0.12f, seed + 11L)
+        val fol = FoliageBuilder()
+        val count = pick(12, 8, 5, 3)
+        val steps = pick(12, 9, 7, 3)
+        val waveBase = d.range(0f, TURN)
+        val darkLow = Painter.rgb(0x114448); val darkHigh = Painter.rgb(0x62c0a0)
+        val litLow = Painter.rgb(0x2b5f38); val litHigh = Painter.rgb(0xdcce68)
+        for (i in 0 until count) {
+            val layer = i % 2 // 0 = rear deep malachite, 1 = front sunlit olive-gold
+            val frac = (i / 2).toFloat() / max(1, (count + 1) / 2 - 1) - 0.5f
+            val x0 = frac * 0.68f + d.range(-0.08f, 0.08f)
+            val z0 = (if (layer == 0) -0.24f else 0.24f) + d.range(-0.12f, 0.12f)
+            val h = d.range(2.35f, 4.15f) * (if (layer == 0) 1.05f else 0.92f)
+            addWavedRibbon(
+                fol = fol,
+                x0 = x0, y0 = -0.05f, z0 = z0,
+                height = h,
+                driftX = d.range(0.58f, 0.94f),
+                driftZ = d.range(-0.16f, 0.16f),
+                waveAmp = d.range(0.22f, 0.38f),
+                waveFreq = d.range(5.6f, 7.4f),
+                phase = waveBase + frac * 1.4f + layer * 0.7f,
+                face = 1.15f + d.range(-0.45f, 0.45f),
+                twist = d.range(1.5f, 2.5f) * if (layer == 0) 1f else -1f,
+                halfW = d.range(0.13f, 0.21f),
+                ruffleAmp = d.range(0.028f, 0.048f),
+                low = if (layer == 0) darkLow else litLow,
+                high = if (layer == 0) darkHigh else litHigh,
+                steps = steps,
+            )
+        }
+        foliage(fol)
+    }
+
+    /** Small irregular dark reef stone anchoring a kelp cluster to the seabed. */
+    private fun ItemBuilder.addHoldfast(rad: Float, height: Float, seed: Long) {
+        solid(dark = 0.15f, line = 0f) {
+            val start = vertexCount
+            ball(0f, height * 0.35f, 0f, rad, height, rad * 0.88f, pick(3, 3, 2, 2), pick(7, 6, 5, 4)) { up ->
+                mixed(0x112832, 0x265456, 0.25f + 0.55f * up.coerceAtLeast(0f))
             }
-            foliage(fol)
+            roughen(start, 4.2f + (seed % 7L) * 0.1f, rad * 0.16f)
         }
     }
 
-    private fun addRuffledKelpRibbon(
-        fol: FoliageBuilder, x0: Float, z0: Float, h: Float, drift: Float, phase: Float,
-        face: Float, halfW: Float, low: FloatArray, high: FloatArray, steps: Int,
+    /**
+     * General flowing underwater ribbon builder: builds a double-sided undulating blade with an S-wave spine,
+     * helical twist, 3D ruffled margins, darker calligraphic midrib, and translucent pale wave edges.
+     */
+    internal fun addWavedRibbon(
+        fol: FoliageBuilder,
+        x0: Float, y0: Float, z0: Float,
+        height: Float,
+        driftX: Float, driftZ: Float,
+        waveAmp: Float, waveFreq: Float, phase: Float,
+        face: Float, twist: Float,
+        halfW: Float, ruffleAmp: Float,
+        low: FloatArray, high: FloatArray,
+        steps: Int,
     ) {
         if (steps < 2) return
-        val ribColor = FoliageBuilder.blend(low, Painter.rgb(0x0f2d30), 0.45f)
+        val ribDark = FoliageBuilder.blend(low, Painter.rgb(0x0b252a), 0.48f)
+        val edgeGlow = FoliageBuilder.blend(high, Painter.rgb(0xf4f2cc), 0.26f)
+        // Compute spine positions first so tangents and ribbon normals are exact and smooth.
+        val sxArr = FloatArray(steps + 1)
+        val syArr = FloatArray(steps + 1)
+        val szArr = FloatArray(steps + 1)
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val env = Painter.step(0.04f, 0.28f, t) * (1f - 0.10f * t * t)
+            val sway = sin(t * waveFreq + phase) * waveAmp * env
+            val depthWave = cos(t * waveFreq * 0.78f + phase + 0.4f) * waveAmp * 0.52f * env
+            val driftT = t.pow(1.45f)
+            sxArr[i] = x0 + sway + driftX * driftT
+            // Slight graceful arch near tip as current pulls the ribbon.
+            syArr[i] = y0 + height * (t - 0.08f * t * t * t)
+            szArr[i] = z0 + depthWave + driftZ * driftT
+        }
         var pL = -1; var pC = -1; var pR = -1
         for (i in 0..steps) {
             val t = i.toFloat() / steps
-            val cx = x0 + sin(t * 5.2f + phase) * 0.30f * t + drift * t * t
-            val cy = h * t - 0.05f
-            val cz = z0 + cos(t * 4.0f + phase) * 0.20f * t
-            val ang = face + t * 1.15f
-            val sx = cos(ang); val sz = sin(ang)
-            val w = halfW * (0.35f + 0.65f * Painter.step(0f, 0.18f, t)) * (1f - t.pow(2.8f)) * (1f + 0.24f * sin(t * 26f + phase))
-            val ruffle = 0.05f * sin(t * 22f + phase) * (1f - t * 0.5f)
-            val col = FoliageBuilder.blend(low, high, t.pow(0.85f))
-            val ink = 0.85f - 0.45f * t
+            val cx = sxArr[i]; val cy = syArr[i]; val cz = szArr[i]
             if (i == steps) {
-                val tip = fol.vertex(cx, cy, cz, high, 0.35f)
+                val tip = fol.vertex(cx, cy, cz, edgeGlow, 0.28f)
                 fol.triangle(pL, pC, tip); fol.triangle(pC, pR, tip)
-            } else {
-                val l = fol.vertex(cx - sx * w, cy + ruffle, cz - sz * w, col, ink)
-                val c = fol.vertex(cx, cy, cz, FoliageBuilder.blend(ribColor, col, t * 0.65f), ink + 0.1f)
-                val r = fol.vertex(cx + sx * w, cy - ruffle, cz + sz * w, col, ink)
-                if (i > 0) {
-                    fol.triangle(pL, pC, c); fol.triangle(pL, c, l)
-                    fol.triangle(pC, pR, r); fol.triangle(pC, r, c)
-                }
-                pL = l; pC = c; pR = r
+                return
             }
+            val iA = max(0, i - 1); val iB = minOf(steps, i + 1)
+            var tx = sxArr[iB] - sxArr[iA]; var ty = syArr[iB] - syArr[iA]; var tz = szArr[iB] - szArr[iA]
+            val tl = max(length(tx, ty, tz), 1e-5f)
+            tx /= tl; ty /= tl; tz /= tl
+            val ang = face + twist * t + 0.30f * sin(t * waveFreq + phase)
+            var sideX = cos(ang); var sideY = 0f; var sideZ = sin(ang)
+            val along = sideX * tx + sideZ * tz
+            sideX -= tx * along; sideY -= ty * along; sideZ -= tz * along
+            val sl = max(length(sideX, sideY, sideZ), 1e-4f)
+            sideX /= sl; sideY /= sl; sideZ /= sl
+            val nx = ty * sideZ - tz * sideY; val ny = tz * sideX - tx * sideZ; val nz = tx * sideY - ty * sideX
+
+            // Broad organic kelp blade envelope with soft scalloped edge wave and fine whip taper.
+            val swell = 0.24f + 0.76f * Painter.step(0f, 0.22f, t)
+            val taper = (1f - t.pow(2.4f)).coerceAtLeast(0.06f)
+            val scallop = 1f + 0.22f * sin(t * (waveFreq * 3.2f) + phase * 1.4f) * (1f - 0.5f * t)
+            val w = halfW * swell * taper * scallop
+            val ruf = ruffleAmp * sin(t * (waveFreq * 3.0f) + phase) * (1f - 0.4f * t)
+
+            // Colour progression: dark mineral midrib, luminous translucent margins, wave-crest glow.
+            val crest = 0.5f + 0.5f * sin(t * waveFreq + phase + 0.8f)
+            val bodyCol = FoliageBuilder.blend(low, high, (t.pow(0.78f) * 0.88f + crest * 0.14f).coerceIn(0f, 1f))
+            val marginCol = FoliageBuilder.blend(bodyCol, edgeGlow, 0.22f + 0.20f * t)
+            val spineCol = FoliageBuilder.blend(ribDark, bodyCol, 0.35f + 0.50f * t)
+            val inkEdge = (0.72f - 0.42f * t).coerceIn(0.18f, 0.85f)
+            val inkSpine = (inkEdge + 0.16f).coerceAtMost(0.95f)
+
+            val l = fol.vertex(cx - sideX * w + nx * ruf, cy - sideY * w + ny * ruf, cz - sideZ * w + nz * ruf, marginCol, inkEdge)
+            val c = fol.vertex(cx, cy, cz, spineCol, inkSpine)
+            val r = fol.vertex(cx + sideX * w - nx * ruf, cy + sideY * w - ny * ruf, cz + sideZ * w - nz * ruf, marginCol, inkEdge)
+            if (i > 0) {
+                fol.triangle(pL, pC, c); fol.triangle(pL, c, l)
+                fol.triangle(pC, pR, r); fol.triangle(pC, r, c)
+            }
+            pL = l; pC = c; pR = r
         }
+    }
+
+    /**
+     * Shades underwater [Foliage] vertex colours and ink tones using the refracted [PlacePlan] light direction
+     * so sun-facing kelp crests, sea fans, and rock growth glow while shadowed interiors hold cool depth.
+     */
+    internal fun shadeFoliageByLight(
+        colors: FloatArray,
+        inks: FloatArray,
+        worldPos: FloatArray,
+        originX: Float,
+        originY: Float,
+        originZ: Float,
+        light: FloatArray,
+    ): Pair<FloatArray, FloatArray> {
+        val count = inks.size
+        if (count == 0) return colors to inks
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var cx = 0f; var cz = 0f
+        for (i in 0 until count) {
+            val o = i * 3
+            cx += worldPos[o]; cz += worldPos[o + 2]
+            val y = worldPos[o + 1]
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+        }
+        cx = Painter.mix(originX, cx / count, 0.55f)
+        cz = Painter.mix(originZ, cz / count, 0.55f)
+        val midY = Painter.mix(originY, (minY + maxY) * 0.5f, 0.65f)
+        val spanY = max(maxY - minY, 0.35f)
+        val lx = light[0]; val ly = light[1]; val lz = light[2]
+        val outC = FloatArray(colors.size)
+        val outI = FloatArray(inks.size)
+        for (i in 0 until count) {
+            val o = i * 3
+            val dx = worldPos[o] - cx
+            val dy = (worldPos[o + 1] - midY) * 0.90f
+            val dz = worldPos[o + 2] - cz
+            val len = max(sqrt(dx * dx + dy * dy + dz * dz), 0.18f)
+            val facing = (dx * lx + dy * ly + dz * lz) / len
+            val heightBias = ((worldPos[o + 1] - minY) / spanY - 0.42f) * 0.45f
+            val t = Painter.step(-0.65f, 0.72f, (facing * 0.76f + heightBias).coerceIn(-1f, 1f))
+            val rMul = Painter.mix(0.68f, 1.13f, t)
+            val gMul = Painter.mix(0.82f, 1.14f, t)
+            val bMul = Painter.mix(0.92f, 1.07f, t)
+            val warm = 0.018f * t
+            outC[o] = (colors[o] * rMul + warm).coerceIn(0f, 1f)
+            outC[o + 1] = (colors[o + 1] * gMul + warm * 0.8f).coerceIn(0f, 1f)
+            outC[o + 2] = (colors[o + 2] * bMul).coerceIn(0f, 1f)
+            outI[i] = (inks[i] + (0.48f - t) * 0.22f).coerceIn(0f, 1f)
+        }
+        return outC to outI
     }
 
     fun seaGrass(b: ItemBuilder, variant: Int) = with(b) {
         val d = Dice(2609L + variant * 37)
-        val tall = floatArrayOf(0.85f, 0.5f, 1.15f)[variant]
-        val low = intArrayOf(0x27614a, 0x3a6a3a, 0x215c5a)[variant]
-        val high = intArrayOf(0x86c07c, 0xc2bf66, 0x6cbfa4)[variant]
-        solid(line = 0f) {
-            for (i in 0 until pick(11, 8, 6, 4)) {
-                val a = i * 2.4f
-                val r = 0.05f + 0.022f * i
-                val h = tall * d.range(0.6f, 1.1f)
-                val out = d.range(0.06f, 0.26f)
-                val path = curve(pick(3, 3, 2, 1)) { t ->
-                    floatArrayOf(cos(a) * (r + out * t * t) + 0.16f * t * t, h * t * (1 - 0.12f * t) - 0.04f, sin(a) * (r + out * t * t))
-                }
-                blade(path, a + 1.4f, 0.3f, low, high) { t -> 0.022f * (1 - t.pow(1.8f)) }
-            }
+        val tall = floatArrayOf(0.88f, 0.56f, 1.15f)[variant % 3]
+        val low = Painter.rgb(intArrayOf(0x1f5c4a, 0x356438, 0x1b5658)[variant % 3])
+        val high = Painter.rgb(intArrayOf(0x88c882, 0xc8c86a, 0x72c8ac)[variant % 3])
+        val fol = FoliageBuilder()
+        val count = pick(10, 7, 5, 3)
+        val steps = pick(5, 4, 3, 2)
+        for (i in 0 until count) {
+            val a = i * 2.4f + d.range(-0.25f, 0.25f)
+            val r = 0.04f + 0.020f * i
+            val h = tall * d.range(0.65f, 1.08f)
+            addWavedRibbon(
+                fol = fol,
+                x0 = cos(a) * r, y0 = -0.03f, z0 = sin(a) * r,
+                height = h,
+                driftX = d.range(0.18f, 0.34f), driftZ = sin(a) * d.range(0.06f, 0.16f),
+                waveAmp = d.range(0.035f, 0.065f), waveFreq = d.range(4.8f, 6.5f), phase = d.range(0f, TURN),
+                face = a + 1.3f, twist = d.range(0.5f, 1.1f),
+                halfW = d.range(0.020f, 0.030f), ruffleAmp = 0.006f,
+                low = low, high = high, steps = steps,
+            )
         }
+        foliage(fol)
     }
 
     // --- coral gardens (fans, brain domes, tubes, tables, anemones; 0.3 to 2 m tall) ---

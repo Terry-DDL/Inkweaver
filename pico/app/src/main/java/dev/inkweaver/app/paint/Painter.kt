@@ -215,8 +215,8 @@ class Painter(
     private val subjectMood = WorldLight.moodScale(palette)
     private val subjectBounce = WorldLight.groundBounce(palette, ground)
 
-    // Under water the light falls from the sunlit surface toward the far side; on land it matches SkyCelestial's sun.
-    private val aim = if (sea) DOWN else light
+    // Under water, sunlight refracts through the surface (Snell's law) while keeping PlacePlan's light side.
+    private val aim = if (sea) refractSeaLight(light) else light
     private val shadow = if (sea) floatArrayOf(0.38f, 0.52f, 0.62f) else SHADOW
     private val bright = if (sea) floatArrayOf(1.08f, 1.12f, 1.02f) else LIT
     private val warm = if (sea) floatArrayOf(0.01f, 0.035f, 0.03f) else WARM
@@ -445,10 +445,13 @@ class Painter(
             val l = sqrt(light[0] * light[0] + light[2] * light[2]).coerceAtLeast(1e-6f)
             return floatArrayOf(-light[0] / l, -light[2] / l)
         }
-        private val DOWN: FloatArray = run {
-            val x = 0.28f; val y = 0.92f; val z = 0.22f
-            val l = sqrt(x * x + y * y + z * z)
-            floatArrayOf(x / l, y / l, z / l)
+        /** Snell's law refraction of [light] through the water surface (n = 1.333): steeper overhead, same azimuth. */
+        internal fun refractSeaLight(light: FloatArray): FloatArray {
+            val x = light[0] * 0.75f
+            val z = light[2] * 0.75f
+            val y = sqrt(max(1f - x * x - z * z, 0.25f))
+            val l = sqrt(x * x + y * y + z * z).coerceAtLeast(1e-6f)
+            return floatArrayOf(x / l, y / l, z / l)
         }
         /** The painted ground in ink is this much darker than the paper of the sky. */
         private const val PAPER = 0.97f

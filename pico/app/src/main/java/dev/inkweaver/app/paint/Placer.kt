@@ -103,9 +103,16 @@ internal class Placer(val p: Placed, val painter: Painter, val palette: MoodPale
             out.of(PaintTexture.GRAIN, layer, piece.clear, sways = sways).addMetric(positions, normals, m.indices, paint)
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
         }
+        val sea = palette.water != null
+        val seaLight = if (sea) Painter.refractSeaLight(painter.light) else painter.light
         for (leaf in mesh.foliage) {
             val positions = place(leaf.positions)
-            val paint = painter.plain(leaf.colors, leaf.inks, air = painter.air(positions, CENTER))
+            val (litColors, litInks) = if (sea) {
+                Underwater.shadeFoliageByLight(leaf.colors, leaf.inks, positions, p.item.x, p.item.y, p.item.z, seaLight)
+            } else {
+                leaf.colors to leaf.inks
+            }
+            val paint = painter.plain(litColors, litInks, air = painter.air(positions, CENTER))
             if (p.item.dark) deepen(paint)
             out.of(PaintTexture.GRAIN, layer, open = true, sways = sways).addPlain(positions, leaf.uvs(positions), leaf.indices, paint)
         }
