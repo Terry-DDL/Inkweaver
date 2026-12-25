@@ -299,9 +299,14 @@ internal object Reef {
             val count = pick(7, 6, 4, 3)
             for (i in 0 until count) {
                 val a = i * 2.399f + d.range(-0.22f, 0.22f)
-                val r = if (i == 0) 0f else d.range(0.14f, 0.30f)
-                val h = if (i == 0) d.range(0.95f, 1.28f) else d.range(0.45f, 0.96f)
-                val w = d.range(0.068f, 0.105f)
+                val r = if (i == 0) 0f else d.range(0.11f, 0.25f)
+                // Strong vertical hierarchy: one commanding cathedral chimney surrounded by staggered mid and low tubes.
+                val h = when (i) {
+                    0 -> d.range(1.38f, 1.66f)
+                    1, 2 -> d.range(0.76f, 1.04f)
+                    else -> d.range(0.32f, 0.62f)
+                }
+                val w = (if (i == 0) 0.105f else 0.076f) * d.range(0.88f, 1.12f)
                 val lean = 0.20f * h
                 val ring = floatArrayOf(0f, 0.56f, 0.78f, 1.12f, 0.94f, 0.78f, 0f)
                 val at = floatArrayOf(0.68f, 0.74f, 0.99f, 1.0f, 0.84f, 0.0f, -0.05f)

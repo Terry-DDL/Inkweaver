@@ -4,7 +4,10 @@ import dev.inkweaver.app.form.MeshBuffer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** What a scholar sets up in a garden: the guqin on its table, tea, incense, stone lantern, strange rock, gate and fence. */
 internal object Garden {
@@ -41,7 +44,7 @@ internal object Garden {
 
     /** Low table with inward curved legs. Its top is at [TABLE]. */
     fun table(b: ItemBuilder) = with(b) {
-        solid(dark = 0.1f) {
+        solid(dark = 0.1f, line = 0.7f) {
             color(0x8a3b27); box(0f, TABLE - 0.02f, 0f, 0.78f, 0.02f, 0.25f)
             color(0x6e2c20); box(0f, TABLE - 0.065f, 0f, 0.7f, 0.028f, 0.215f)
         }
@@ -123,33 +126,180 @@ internal object Garden {
         }
     }
 
-    /** The bent strands of a rock from Lake Tai. Where they part and meet again, holes stay open. */
-    private val STRANDS = listOf(
-        arrayOf(
-            floatArrayOf(-0.1f, -0.15f, 0f, -0.32f, 0.5f, 0.06f, -0.22f, 1.0f, -0.05f, -0.42f, 1.5f, 0.02f, -0.05f, 1.95f, 0.05f, 0.12f, 2.35f, 0f),
-            floatArrayOf(0.2f, -0.15f, 0.05f, 0.4f, 0.45f, -0.05f, 0.12f, 0.85f, 0.04f, 0.42f, 1.3f, 0f, 0.3f, 1.75f, -0.05f, -0.02f, 2.05f, 0.03f),
-            floatArrayOf(-0.3f, 0.95f, 0f, 0f, 1.05f, 0.12f, 0.36f, 1.2f, 0f),
-        ),
-        arrayOf(
-            floatArrayOf(0f, -0.15f, 0f, 0.3f, 0.4f, 0.1f, 0.5f, 0.95f, 0f, 0.1f, 1.35f, -0.08f, 0.36f, 1.7f, 0f, 0.1f, 2.1f, 0.05f),
-            floatArrayOf(-0.25f, -0.15f, 0f, -0.45f, 0.4f, -0.08f, -0.3f, 0.95f, 0.05f, -0.42f, 1.45f, 0f, -0.1f, 1.85f, 0.02f, 0.12f, 2.3f, 0f),
-            floatArrayOf(-0.4f, 0.3f, 0.05f, 0f, 0.5f, 0.15f, 0.4f, 0.6f, 0.05f),
-        ),
-        arrayOf(
-            floatArrayOf(0.1f, -0.15f, 0f, -0.15f, 0.5f, 0.05f, 0.15f, 1.1f, 0f, -0.12f, 1.65f, 0.05f, 0.1f, 2.2f, 0f, -0.05f, 2.7f, 0f),
-            floatArrayOf(0.3f, -0.15f, 0f, 0.45f, 0.35f, 0f, 0.2f, 0.9f, 0.05f, 0.42f, 1.45f, 0f, 0.1f, 1.8f, 0f),
-            floatArrayOf(-0.3f, -0.15f, 0.05f, -0.42f, 0.4f, 0f, -0.1f, 0.75f, 0.06f, -0.4f, 1.2f, 0f, -0.05f, 1.55f, 0f),
-        ),
-    )
+    private val TAIHU_FOOT = Painter.rgb(0xd4c8b2)
+    private val TAIHU_MID = Painter.rgb(0x889f9e)
+    private val TAIHU_TOP = Painter.rgb(0x4b7486)
+    private val TAIHU_CAVE = Painter.rgb(0x2f434e)
+    private val TAIHU_MOSS = Painter.rgb(0x285644)
 
-    fun scholarRock(b: ItemBuilder, variant: Int) = with(b) {
-        solid(Pigment.Gradient(0xb8a988, 0x4c8c9c, 1.7f), dark = 0.05f) {
-            for ((i, strand) in STRANDS[variant].withIndex()) {
-                val first = vertexCount
-                val steps = pick(20, 13, 8, 5); val sides = pick(11, 8, 6, 5)
-                tube(strand, steps, sides) { t -> (if (i == 2 && variant < 2) 0.15f else 0.27f) * (0.72f + 0.5f * abs(sin(t * 9f + i * 1.7f + variant))) * (1 - 0.35f * t) }
-                roughen(first, 4.2f, 0.18f)
+    /**
+     * Lake Tai scholar's rock (*Taihushi*): slender eroded waist, overhanging cloud-like upper mass,
+     * 2–3 pierced daylight holes framed by angular limestone ribs, and wrinkled chiseled faces.
+     */
+    fun scholarRock(b: ItemBuilder, variant: Int, seed: Long = 6401L + variant * 137L) = with(b) {
+        val d = Dice(abs((seed * 2862933555777941757L + variant * 977L + 6401L) % 2_000_000_000L) + 13L)
+        val flip = if ((Math.floorMod(seed + variant, 2L)) == 0L) 1f else -1f
+        val yaw = d.range(-0.32f, 0.32f)
+        val cy = cos(yaw); val sy = sin(yaw)
+        fun rx(x: Float, z: Float) = x * cy + z * sy
+        fun rz(x: Float, z: Float) = -x * sy + z * cy
+
+        val totalH = d.range(2.22f, 2.58f)
+        val browLean = flip * d.range(0.28f, 0.42f)
+        val hole1Y = totalH * d.range(0.34f, 0.44f)
+        val hole2Y = totalH * d.range(0.64f, 0.74f)
+
+        // Asymmetric carved limestone piers framing 2–3 jagged pierced windows, crowned by craggy miniature peaks
+        // (never a smooth rounded horseshoe loop).
+        val leftRib = floatArrayOf(
+            rx(-0.18f * flip, 0.02f), 0.14f, rz(-0.18f * flip, 0.02f),
+            rx(-0.40f * flip, 0.06f), hole1Y - 0.06f, rz(-0.40f * flip, 0.06f),
+            rx(-0.58f * flip, -0.04f), hole1Y + 0.24f, rz(-0.58f * flip, -0.04f),
+            rx(-0.30f * flip, 0.05f), hole2Y - 0.08f, rz(-0.30f * flip, 0.05f),
+            rx(-0.52f * flip, -0.03f), hole2Y + 0.20f, rz(-0.52f * flip, -0.03f),
+            rx(browLean * 0.22f - 0.26f * flip, 0.02f), totalH * 0.96f, rz(browLean * 0.22f - 0.26f * flip, 0.02f),
+        )
+        val rightRib = floatArrayOf(
+            rx(0.18f * flip, -0.02f), 0.14f, rz(0.18f * flip, -0.02f),
+            rx(0.46f * flip, -0.05f), hole1Y - 0.04f, rz(0.46f * flip, -0.05f),
+            rx(0.28f * flip, 0.06f), hole1Y + 0.28f, rz(0.28f * flip, 0.06f),
+            rx(0.60f * flip, -0.03f), hole2Y + 0.06f, rz(0.60f * flip, -0.03f),
+            rx(browLean * 1.18f, 0.02f), totalH * 0.88f, rz(browLean * 1.18f, 0.02f),
+            rx(browLean * 0.45f, 0.0f), totalH, rz(browLean * 0.45f, 0.0f),
+        )
+        val bridgeY = (hole1Y + hole2Y) * 0.50f + d.range(-0.08f, 0.08f)
+        val bridge = floatArrayOf(
+            rx(-0.48f * flip, 0.02f), bridgeY - 0.09f, rz(-0.48f * flip, 0.02f),
+            rx(-0.02f * flip, 0.07f), bridgeY + 0.04f, rz(-0.02f * flip, 0.07f),
+            rx(0.48f * flip, -0.03f), bridgeY + 0.14f, rz(0.48f * flip, -0.03f),
+        )
+        // Angular cantilevered limestone shoulder jutting horizontally from the upper rock body.
+        val cragOut = floatArrayOf(
+            rx(-0.22f * flip, 0.01f), totalH * 0.72f, rz(-0.22f * flip, 0.01f),
+            rx(browLean * 0.70f, -0.02f), totalH * 0.82f, rz(browLean * 0.70f, -0.02f),
+            rx(browLean * 1.75f, 0.03f), totalH * 0.78f, rz(browLean * 1.75f, 0.03f),
+        )
+
+        val steps = pick(18, 13, 8, 5)
+        val sides = pick(9, 7, 6, 5)
+        val mossSpots = ArrayList<FloatArray>()
+
+        fun MeshBuffer.paintTaihu(hFrac: Float, radEst: Float, seedOff: Float) {
+            val h = hFrac.coerceIn(0f, 1f)
+            val caveDepth = Painter.step(0.42f, 0.08f, radEst) * Painter.step(0.18f, 0.36f, h) * Painter.step(0.92f, 0.72f, h)
+            val topBlend = Painter.step(0.12f, 0.86f, h)
+            val vein = 0.5f + 0.5f * sin(h * 15f + seedOff)
+            val fluteShade = Painter.step(0.55f, 0.12f, vein) * 0.32f
+            fun ch(k: Int): Float {
+                var col = Painter.mix(TAIHU_FOOT[k], TAIHU_MID[k], Painter.step(0.05f, 0.45f, h))
+                col = Painter.mix(col, TAIHU_TOP[k], topBlend * 0.78f)
+                col = Painter.mix(col, TAIHU_CAVE[k], (caveDepth * 0.65f + fluteShade).coerceIn(0f, 0.80f))
+                return col.coerceIn(0f, 1f)
             }
+            color(ch(0), ch(1), ch(2))
+        }
+
+        // Helper for an angular faceted limestone crag / summit peak fused into the pierced body.
+        fun MeshBuffer.addCrag(
+            cx: Float, baseY: Float, cz: Float, h: Float, rBot: Float, rTop: Float, leanX: Float, sTag: Long,
+        ) {
+            val rRings = pick(7, 5, 4, 3); val rSides = pick(9, 7, 6, 5)
+            val tot = rRings + 2
+            lathe(tot, rSides, { n, _ ->
+                val hf = when (n) { 0 -> 1f; tot - 1 -> 0f; else -> 1f - (n - 1).toFloat() / (rRings - 1) }
+                paintTaihu(((baseY + h * hf) / totalH).coerceIn(0f, 1f), 0.36f, (sTag % 17L).toFloat())
+            }) { n, a ->
+                when (n) {
+                    0 -> floatArrayOf(cx + leanX, baseY + h, cz)
+                    tot - 1 -> floatArrayOf(cx, baseY.coerceAtLeast(0f), cz)
+                    else -> {
+                        val u = (n - 1).toFloat() / (rRings - 1)
+                        val hf = 1f - u
+                        val facet = 0.72f + 0.48f * Noise.ridged(cos(a) * 2.4f + (sTag % 19L), sin(a) * 2.4f + hf * 1.8f, (sTag % 4000L).toInt(), 2)
+                        val r = Painter.mix(rTop, rBot, u.pow(0.95f)) * facet
+                        floatArrayOf(cx + leanX * hf + cos(a) * r, (baseY + h * hf).coerceAtLeast(0f), cz - sin(a) * r * 0.66f)
+                    }
+                }
+            }
+        }
+
+        solid(dark = 0.06f, line = pick(0.68f, 0.56f, 0.42f, 0f)) {
+            val first = vertexCount
+            // Craggy weathered limestone foot (tapered stone base, not a flat pancake).
+            addCrag(0f, 0f, 0f, h = 0.42f, rBot = 0.44f, rTop = 0.30f, leanX = -0.04f * flip, sTag = seed + 3L)
+            val ribList = if (level < 3) listOf(leftRib, rightRib, bridge, cragOut) else listOf(leftRib, rightRib, bridge)
+            for ((idx, strand) in ribList.withIndex()) {
+                val rBase = when (idx) { 0, 1 -> 0.22f; 2 -> 0.14f; else -> 0.18f }
+                val sSteps = if (idx < 2) steps else pick(10, 7, 5, 4)
+                val sSides = if (idx < 2) sides else pick(8, 6, 5, 4)
+                tube(strand, sSteps, sSides) { t ->
+                    val hEst = when (idx) { 0, 1 -> (0.06f + 0.94f * t).coerceIn(0f, 1f); 2 -> (bridgeY / totalH).coerceIn(0f, 1f); else -> 0.80f }
+                    val radEst = if (idx == 2) 0.14f else 0.30f + 0.14f * sin(t * PI.toFloat()).coerceAtLeast(0f)
+                    paintTaihu(hEst, radEst, idx * 1.7f + (seed % 19L))
+                    val swell = 0.66f + 0.48f * abs(sin(t * 7.8f + idx * 1.9f + variant))
+                    val crown = if (idx < 2) (0.76f + 0.42f * Painter.step(0.40f, 0.84f, t)) * (1f - 0.55f * Painter.step(0.84f, 1f, t)) else (0.75f + 0.32f * sin(t * PI.toFloat()).coerceAtLeast(0f))
+                    rBase * swell * crown
+                }
+            }
+            // Craggy miniature-mountain peak spires crowning the upper rock (breaks the round loop silhouette!).
+            addCrag(
+                rx(browLean * 0.42f, 0f), totalH * 0.72f, rz(browLean * 0.42f, 0f),
+                h = totalH * 0.36f, rBot = 0.34f, rTop = 0.06f, leanX = browLean * 0.25f, sTag = seed + 31L,
+            )
+            addCrag(
+                rx(-0.34f * flip, 0.03f), totalH * 0.68f, rz(-0.34f * flip, 0.03f),
+                h = totalH * 0.30f, rBot = 0.26f, rTop = 0.05f, leanX = -0.10f * flip, sTag = seed + 59L,
+            )
+            if (level < 2) {
+                addCrag(
+                    rx(browLean * 1.35f, -0.02f), totalH * 0.62f, rz(browLean * 1.35f, -0.02f),
+                    h = totalH * 0.26f, rBot = 0.22f, rTop = 0.05f, leanX = browLean * 0.28f, sTag = seed + 89L,
+                )
+            }
+            // Carve crisp angular Taihu wrinkles, vertical rain-chiseled flutes, and slab flattening.
+            val p = positions.data
+            val sOff = (seed % 991L).toFloat() * 0.19f
+            for (v in first until vertexCount) {
+                val k = v * 3
+                var x = p[k]; var y = p[k + 1]; var z = p[k + 2]
+                val hFrac = (y / totalH).coerceIn(0f, 1f)
+                z *= 0.66f
+                val ridge1 = Noise.ridged(x * 3.8f + sOff, y * 2.9f, (seed % 3000L).toInt(), 2)
+                val ridge2 = Noise.value(x * 7.6f + sOff, y * 5.8f, z * 7.6f) - 0.5f
+                val chisel = (ridge1 - 0.42f) * 0.22f + ridge2 * 0.09f
+                val rad = max(sqrt(x * x + z * z), 1e-4f)
+                if (y > 0.04f) {
+                    x += (x / rad) * chisel + (Noise.value(y * 4.6f + sOff, x * 3.2f, 2f) - 0.5f) * 0.09f
+                    z += (z / rad) * chisel * 0.65f
+                }
+                val r2 = x * x + z * z
+                if (r2 > 0.92f * 0.92f) {
+                    val sc = 0.92f / sqrt(r2)
+                    x *= sc; z *= sc
+                }
+                y = y.coerceAtLeast(0f)
+                p[k] = x; p[k + 1] = y; p[k + 2] = z
+
+                if (level < 2 && hFrac > 0.55f && ridge1 > 0.76f && v % 19 == 0 && mossSpots.size < 14) {
+                    mossSpots.add(floatArrayOf(x, y + 0.02f, z))
+                }
+            }
+        }
+        // Subtle grouped ink-moss dots on the upper weathered ledges.
+        if (level < 2 && mossSpots.isNotEmpty()) {
+            foliage(FoliageBuilder().apply {
+                for (spot in mossSpots) {
+                    for (m in 0 until pick(3, 2, 0, 0)) {
+                        val a = d.range(0f, TURN)
+                        val dist = d.range(0f, 0.07f)
+                        val r = d.range(0.022f, 0.042f)
+                        blade(
+                            spot[0] + cos(a) * dist, spot[1] + d.range(-0.01f, 0.02f), spot[2] + sin(a) * dist,
+                            a, r * 0.9f, r * 0.7f, r * 1.15f, TAIHU_MOSS, TAIHU_CAVE, 0.62f, false, a + 0.9f,
+                        )
+                    }
+                }
+            })
         }
     }
 

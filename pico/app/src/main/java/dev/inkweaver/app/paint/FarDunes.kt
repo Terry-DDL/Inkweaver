@@ -17,10 +17,11 @@ internal object FarDunes {
     private val RANGES = listOf(Range(150f, 27f, 0.5f, 8, 0), Range(106f, 17f, 0.72f, 9, 5), Range(68f, 9.5f, 0.94f, 10, 8))
     private const val ROWS = 14
 
-    private val SUN = Painter.rgb(0xf4e2bb)
-    private val SHADE = Painter.rgb(0xb07f68)
+    private val SUN = Painter.rgb(0xf9eac4)
+    private val SHADE = Painter.rgb(0x9b6852)
     private val FOOT = Painter.rgb(0xe6cfa0)
-    private val LINE = Painter.rgb(0x6b4638)
+    private val LINE = Painter.rgb(0x553528)
+    private val RIPPLE = Painter.rgb(0xc89f6e)
 
     fun build(palette: MoodPalette, seed: Long, cancel: CancelCheck): List<PaintedBatch> = RANGES.mapIndexedNotNull { n, range ->
         val out = BatchBuffer(PaintTexture.GRAIN, PaintLayer.RIDGES, transparent = true)
@@ -28,7 +29,7 @@ internal object FarDunes {
         val dunes = List(range.count) { i ->
             // A high dune, then lower ones that leave the range behind in view.
             val rank = when (i % 3) { 0 -> dice.range(0.8f, 1f); 1 -> dice.range(0.42f, 0.6f); else -> dice.range(0.55f, 0.74f) }
-            Dune(start + (i + dice.range(-0.3f, 0.3f)) * TURN / range.count, range.height * rank, dice.range(2.3f, 3.1f), dice.range(1.7f, 2.6f), dice.range(0f, 6f), dice.range(0.3f, 0.5f) * dice.sign())
+            Dune(start + (i + dice.range(-0.3f, 0.3f)) * TURN / range.count, range.height * rank, dice.range(2.3f, 3.1f), dice.range(1.7f, 2.6f), dice.range(0f, 6f), dice.range(0.45f, 0.72f) * dice.sign())
         }
         for (d in dunes.sortedByDescending { it.height }) { cancel.check(); sheet.paint(d, dice) }
         out.build()
@@ -70,17 +71,17 @@ internal object FarDunes {
                 }
                 stroke(d, 0f, 0.8f, 0.0016f) { t -> d.edge(t, side) }
             }
-            stroke(d, 0f, 0.62f, 0.0012f, d::crest)
+            stroke(d, 0f, 0.62f, 0.0012f, LINE, 0.8f, d::crest)
             // Lines that the wind has drawn over the lit side.
-            repeat(range.lines) { val k = dice.range(0.2f, 0.85f); val from = dice.range(0.2f, 0.5f); stroke(d, from, from + dice.range(0.16f, 0.3f), 0.0009f) { t -> Painter.mix(d.crest(t), d.edge(t, -1f), k + 0.2f * (t - from)) } }
+            repeat(range.lines) { val k = dice.range(0.2f, 0.85f); val from = dice.range(0.2f, 0.5f); stroke(d, from, from + dice.range(0.16f, 0.3f), 0.0009f, RIPPLE, 0.45f) { t -> Painter.mix(d.crest(t), d.edge(t, -1f), k + 0.2f * (t - from)) } }
         }
 
         /** A line that swells and thins, [wide] as a fraction of the distance. */
-        private inline fun stroke(d: Dune, from: Float, to: Float, wide: Float, at: (Float) -> Float) {
+        private inline fun stroke(d: Dune, from: Float, to: Float, wide: Float, col: FloatArray = LINE, dark: Float = 0.8f, at: (Float) -> Float) {
             var a = -1; var b = -1; val steps = 8
             for (i in 0..steps) {
                 val s = i / steps.toFloat(); val t = Painter.mix(from, to, s); val x = at(t) * d.height; val y = d.height * (1 - t); val w = range.radius * wide * (0.25f + sin(s * PI.toFloat()).coerceAtLeast(0f)); val alpha = 0.7f * (1 - s * s)
-                val p = vertex(d, x, y + w * 0.6f, LINE, 0.8f, alpha); val q = vertex(d, x, y - w * 0.6f, LINE, 0.8f, alpha)
+                val p = vertex(d, x, y + w * 0.6f, col, dark, alpha); val q = vertex(d, x, y - w * 0.6f, col, dark, alpha)
                 if (i > 0) { out.triangle(a, b, q); out.triangle(a, q, p) }
                 a = p; b = q
             }
