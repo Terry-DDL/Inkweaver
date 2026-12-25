@@ -349,7 +349,7 @@ internal class PartRig private constructor(
         val anchors = ArrayList<DetailAnchor>(members.size)
 
         val hasSkin = skinBind != null && skinBind.vertexCount > 0
-        val skinStride = if (hasSkin) maxOf(1, skinBind!!.vertexCount / 1800) else 1
+        val skinStride = if (hasSkin) maxOf(1, skinBind!!.vertexCount / 4000) else 1
         for (verts in members.values) {
             if (hasSkin) {
                 val sb = skinBind!!

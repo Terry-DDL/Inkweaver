@@ -266,8 +266,9 @@ object DetailBuilder {
         // Right-handed eye frame: a = right (horizontal across eye), b = up (vertical), pole = look.
         val a = unit(if (abs(pole.y) < 0.9f) cross(Y, pole) else cross(X, pole))
         val b = cross(pole, a)
-        // Scale eye ~1.48x larger while keeping mirrored pairs from colliding across z = 0.
-        val scaled = d.radius * 1.48f
+        // Scale eye ~1.48x larger for small eyes (gently tempered on already-large stalk eyes) while avoiding z=0 clash.
+        val eyeScale = if (d.radius <= 0.09f) 1.48f else (1.48f - (d.radius - 0.09f) * 3.5f).coerceAtLeast(1.24f)
+        val scaled = d.radius * eyeScale
         val r = if (d.mirror && abs(center.z) > 0.02f) {
             min(scaled, max(d.radius * 1.18f, abs(center.z) * 0.76f))
         } else scaled

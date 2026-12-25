@@ -78,6 +78,7 @@ object Contours {
         }
 
         val lx = Painter.LIGHT[0]; val ly = Painter.LIGHT[1]; val lz = Painter.LIGHT[2]
+        val retracted = BooleanArray(count)
         for (i in 0 until count) {
             val o = i * 3
             val nx = unitN[o]; val ny = unitN[o + 1]; val nz = unitN[o + 2]
@@ -110,17 +111,17 @@ object Contours {
 
             val baseW = max(distance, 1f) * WIDTH * width
             // For subjects (`field != null`), retract slightly inside the solid where the line breaks in light or at joints.
-            val w = if (field != null && (press < 0.16f || (litTop > 0.36f && brush < 0.62f))) {
-                -0.0006f
-            } else {
-                baseW * press.coerceAtLeast(0.05f)
-            }
+            val broken = field != null && (press < 0.16f || (litTop > 0.36f && brush < 0.62f))
+            retracted[i] = broken
+            val w = if (broken) -0.0006f else baseW * press.coerceAtLeast(0.05f)
             place[o] = x + nx * w; place[o + 1] = y + ny * w; place[o + 2] = z + nz * w
         }
         val out = IntArray(indices.size)
         var m = 0
         for (t in indices.indices step 3) {
             val a = weld.of[indices[t]]; val b = weld.of[indices[t + 1]]; val c = weld.of[indices[t + 2]]
+            // Skip invisible contour triangles whose vertices all broke/retracted inside light or concave joints.
+            if (retracted[a] && retracted[b] && retracted[c]) continue
             if (a == b || b == c || a == c || area(place, a, b, c) < 1e-9f) continue
             out[m++] = a; out[m++] = c; out[m++] = b
         }

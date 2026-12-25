@@ -30,23 +30,23 @@ class PaintLimits(
      * Whole picture among clouds, counting every copy of a moving item. Only a sculpture that nearly fills this
      * by itself can exceed it, so build the form with [FORM].
      */
-    val triangles: Int = 145_000,
+    val triangles: Int = 120_000,
     /** On dry land and under water, everything except the fields. */
-    val land: Int = 150_000,
+    val land: Int = 125_000,
     /** On dry land and under water, all copies of all fields, on top of [land]. */
     val fields: Int = 60_000,
     /** Whole picture on water. */
-    val water: Int = 210_000,
+    val water: Int = 185_000,
     /** Reeds and lotus on water, taken out of [water]. */
     val shore: Int = 35_000,
 ) {
     init { require(triangles >= 20_000 && land >= 20_000 && fields >= 0 && shore in 0..water / 2) }
 
     companion object {
-        /** Pass these to the form engine, so finer subject clay (IW-65) still leaves room for the world. */
+        /** Pass these to the form engine, so finer subject clay (IW-65) still fits the headset limits. */
         val FORM = FormLimits(
-            sculptureTriangles = 34_000,
-            detailTriangles = 14_000,
+            sculptureTriangles = 28_000,
+            detailTriangles = 12_000,
             sculptureStep = 0.016f,
             fieldCells = 1_800_000,
             fieldSamples = 65_000_000,
@@ -275,12 +275,17 @@ class PaintedWorld private constructor(
             val extra = veil.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } } +
                 extraSubjects.sumOf { s -> s.second.sumOf { it.triangles } + (s.third?.triangles ?: 0) }
             val kit = (if (rich) limits.land else if (wet) limits.water - limits.shore else limits.triangles) - extra
-            val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel)
+            val solidContours = solids.map { s ->
+                cancel.check()
+                if (s.line > 0) Contours.of(s.mesh.positions, s.mesh.normals, s.mesh.indices, HOME, s.line, field = skinField, isDetail = s.detail) else null
+            }
+            val contourCounts = IntArray(solids.size) { i -> (solidContours[i]?.indices?.size ?: 0) / 3 }
+            val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel, contourCounts)
             val out = Batches()
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
             val pendingEyes = ArrayList<Triple<BatchBuffer, Int, dev.inkweaver.app.form.EyePart>>()
-            for (s in solids) {
+            for ((idx, s) in solids.withIndex()) {
                 cancel.check()
                 val m = s.mesh
                 val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush)
@@ -297,8 +302,9 @@ class PaintedWorld private constructor(
                 } else {
                     target.addMetric(m.positions, m.normals, m.indices, paint)
                 }
-                if (s.line > 0 && plan.contours(s)) {
-                    contour(painter, out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line, field = skinField, isDetail = s.detail)
+                val c = solidContours[idx]
+                if (c != null && plan.contours(s)) {
+                    out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE).addPlain(c.positions, null, c.indices, painter.line(c.positions, floatArrayOf(0.10f, 0.10f, 0.11f), HOME))
                 }
             }
             val skinPicture = if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
