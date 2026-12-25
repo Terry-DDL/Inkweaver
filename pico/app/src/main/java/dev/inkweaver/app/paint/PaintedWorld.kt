@@ -242,7 +242,8 @@ class PaintedWorld private constructor(
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
-            val painter = Painter(palette, deep = world.composition != null)
+            val painter = Painter(palette, deep = world.composition != null, ground = world.ground)
+            val primaryFace = skinDesign?.let { subjectFaceOf(it) }
             val sea = world.setting == Setting.UNDERWATER
             val dry = !sea && world.ground in DRY
             val wet = !sea && world.ground == Ground.WATER
@@ -261,9 +262,10 @@ class PaintedWorld private constructor(
             val extraSubjects = others.mapIndexed { n, (subject, own) ->
                 cancel.check()
                 val out = Batches()
+                val otherFace = subjectFaceOf(subject.design)
                 for (s in own) {
                     val m = s.mesh
-                    out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush))
+                    out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = otherFace))
                     // Lines go into the same batch: each further subject then costs one draw call, not two.
                     if (s.line > 0) contour(painter, out.of(s.texture, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line, field = subject.sculpture?.field, isDetail = s.detail)
                 }
@@ -280,9 +282,16 @@ class PaintedWorld private constructor(
             val extra = veil.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } } +
                 extraSubjects.sumOf { s -> s.second.sumOf { it.triangles } + (s.third?.triangles ?: 0) }
             val kit = (if (rich) limits.land else if (wet) limits.water - limits.shore else limits.triangles) - extra
+            val subjectMetrics = subjectContourMetrics(solids, skinDesign)
             val solidContours = solids.map { s ->
                 cancel.check()
-                if (s.line > 0) Contours.of(s.mesh.positions, s.mesh.normals, s.mesh.indices, HOME, s.line, field = skinField, isDetail = s.detail) else null
+                if (s.line > 0) Contours.of(
+                    s.mesh.positions, s.mesh.normals, s.mesh.indices, HOME, s.line,
+                    field = skinField, isDetail = s.detail,
+                    refDistance = subjectMetrics?.refDistance,
+                    worldScale = subjectMetrics?.worldScale ?: 1f,
+                    trueSize = subjectMetrics?.trueSize ?: 0f,
+                ) else null
             }
             val contourCounts = IntArray(solids.size) { i -> (solidContours[i]?.indices?.size ?: 0) / 3 }
             val habitat = when {
@@ -298,7 +307,7 @@ class PaintedWorld private constructor(
             for ((idx, s) in solids.withIndex()) {
                 cancel.check()
                 val m = s.mesh
-                val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush)
+                val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = primaryFace)
                 val target = out.of(s.texture, PaintLayer.SCULPTURE)
                 if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty() && skinDesign != null && skinSpec != null) {
                     pendingSkin += s to paint
@@ -314,7 +323,7 @@ class PaintedWorld private constructor(
                 }
                 val c = solidContours[idx]
                 if (c != null && plan.contours(s)) {
-                    out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE).addPlain(c.positions, null, c.indices, painter.line(c.positions, floatArrayOf(0.10f, 0.10f, 0.11f), HOME))
+                    out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE).addContour(c, painter.line(c.positions, floatArrayOf(0.10f, 0.10f, 0.11f), HOME))
                 }
             }
             val skinPicture = if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
@@ -380,6 +389,56 @@ class PaintedWorld private constructor(
                         r
                     } ?: 0f
                 }
+        }
+
+        private class ContourMetrics(val refDistance: Float, val worldScale: Float, val trueSize: Float)
+
+        /** Computes true world scale, body size, and close-approach reference distance for subject contours (IW-77). */
+        private fun subjectContourMetrics(solids: List<Solid>, design: FormDesign?): ContourMetrics? {
+            if (design == null || solids.isEmpty()) return null
+            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+            for (s in solids) {
+                val p = s.mesh.positions
+                for (i in p.indices step 3) {
+                    minX = minOf(minX, p[i]); maxX = maxOf(maxX, p[i])
+                    minY = minOf(minY, p[i + 1]); maxY = maxOf(maxY, p[i + 1])
+                    minZ = minOf(minZ, p[i + 2]); maxZ = maxOf(maxZ, p[i + 2])
+                }
+            }
+            if (minX > maxX) return null
+            val longest = maxOf(maxX - minX, maxY - minY, maxZ - minZ).coerceAtLeast(0.1f)
+            val stature = design.effectiveLife().stature
+            val worldScale = if (stature != null) (stature / longest).coerceIn(0.05f, 3f) else 1f
+            val trueSize = longest * worldScale
+            val refDist = (0.85f + 0.65f * trueSize).coerceIn(0.90f, 3.6f)
+            return ContourMetrics(refDist, worldScale, trueSize)
+        }
+
+        /** Computes the geometric face zone from a design's eyes and front angle so [Painter] keeps the face clearest in all moods. */
+        private fun subjectFaceOf(design: FormDesign): SubjectFace? {
+            val eyes = ArrayList<FloatArray>()
+            var maxEyeR = 0.05f
+            for (d in design.details) if (d is dev.inkweaver.app.form.Eye) {
+                if (d.radius > maxEyeR) maxEyeR = d.radius
+                eyes += floatArrayOf(d.center.x, d.center.y, d.center.z)
+                if (d.mirror) eyes += floatArrayOf(d.center.x, d.center.y, -d.center.z)
+            }
+            if (eyes.isEmpty()) return null
+            var ex = 0f; var ey = 0f; var ez = 0f
+            for (e in eyes) { ex += e[0]; ey += e[1]; ez += e[2] }
+            ex /= eyes.size; ey /= eyes.size; ez /= eyes.size
+            var spread = 0f
+            for (e in eyes) {
+                val dx = e[0] - ex; val dy = e[1] - ey; val dz = e[2] - ez
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                if (dist > spread) spread = dist
+            }
+            val fa = dev.inkweaver.app.form.BodyFront.angle(design)
+            val fx = kotlin.math.cos(fa); val fz = kotlin.math.sin(fa)
+            val faceR = maxOf(spread * 1.55f + maxEyeR * 3.0f, 0.34f).coerceAtMost(1.35f)
+            return SubjectFace(ex + fx * faceR * 0.14f, ey - faceR * 0.14f, ez + fz * faceR * 0.14f, faceR, fx, fz)
         }
 
         /** One item on its own, standing at x = [x]. */

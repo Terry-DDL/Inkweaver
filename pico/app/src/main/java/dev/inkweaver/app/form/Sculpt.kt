@@ -719,20 +719,20 @@ object Sculptor {
                 val padD = if (g < 1e-6f) -padRy else k * (k - 1f) / g
                 d = smoothMin(d, padD, r * 0.24f)
 
-                // Three sculpted toe ridges fanning gently along the front rim of the paw.
+                // Three sculpted toe ridges with distinct tapered claw/nail tips fanning along the front rim of the paw.
                 val toeBaseY = pawCy - r * 0.24f
-                val toeTipY = pawCy - r * 0.30f
-                val toeR0 = r * 0.34f; val toeR1 = r * 0.23f
-                val toeBlend = r * 0.12f
+                val toeTipY = pawCy - r * 0.31f
+                val toeR0 = r * 0.33f; val toeR1 = r * 0.19f
+                val toeBlend = r * 0.095f
                 for (ti in -1..1) {
                     val ang = ti * 0.44f
                     val ca = cos(ang); val sa = sin(ang)
                     val dfx = pawFx * ca + pawSx * sa
                     val dfz = pawFz * ca + pawSz * sa
-                    val bX = pawCx + dfx * (r * 0.50f)
-                    val bZ = pawCz + dfz * (r * 0.50f)
-                    val eX = pawCx + dfx * (r * 1.24f)
-                    val eZ = pawCz + dfz * (r * 1.24f)
+                    val bX = pawCx + dfx * (r * 0.48f)
+                    val bZ = pawCz + dfz * (r * 0.48f)
+                    val eX = pawCx + dfx * (r * 1.32f)
+                    val eZ = pawCz + dfz * (r * 1.32f)
                     val tdx = eX - bX; val tdy = toeTipY - toeBaseY; val tdz = eZ - bZ
                     val tpx = x - bX; val tpy = y - toeBaseY; val tpz = z - bZ
                     val th = ((tpx * tdx + tpy * tdy + tpz * tdz) / max(tdx * tdx + tdy * tdy + tdz * tdz, 1e-6f)).coerceIn(0f, 1f)

@@ -145,7 +145,7 @@ object DetailBuilder {
             val lidU = max(6, q.eyeSides / 2)
             val upperTris = 2 * (2 * lidU * 3 + 2 * lidU + 6)
             val lowerTris = 2 * (2 * lidU * 2 + 2 * lidU + 4)
-            2 * q.eyeSides * q.eyeAngles.size + 48 + upperTris + lowerTris
+            2 * q.eyeSides * q.eyeAngles.size + 104 + upperTris + lowerTris
         }
         is Spike -> 2 * q.coneSides
         is Line -> Curve.tubeTriangles(lineSteps(d, q), q.tubeSides)
@@ -468,33 +468,34 @@ object DetailBuilder {
             val ly = sinA * sin(phi)
             val dist = if (cosA >= 0f) sinA else (2f - sinA)
 
-            // Crisp warm-ivory sclera with clean dark outer rim where sclera meets lid.
+            // Crisp warm-ivory sclera with clean dark outer rim where sclera meets lid and wet lower meniscus glint.
             val rimShade = 1f - smoothStep(0.74f, 1.08f, dist) * 0.30f
-            val topLidShade = 1f - smoothStep(0.26f, 0.72f, ly) * 0.18f
-            var cr = 0.96f * rimShade * topLidShade
-            var cg = 0.94f * rimShade * topLidShade
-            var cb = 0.89f * rimShade * topLidShade
+            val topLidShade = 1f - smoothStep(0.18f, 0.70f, ly) * 0.32f
+            val tearGlint = (1f - smoothStep(0.06f, 0.20f, abs(ly + 0.64f))) * (1f - smoothStep(0.18f, 0.52f, abs(lx))) * 0.14f
+            var cr = (0.96f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
+            var cg = (0.94f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
+            var cb = (0.90f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
 
-            // Wide, jewel-saturated iris with crisp dark limbal rim so both eyes pop even from dead-front.
+            // Wide, jewel-saturated iris with moist upper-cornea depth and luminous lower crescent bounce (IW-77).
             val irisMask = 1f - smoothStep(0.75f, 0.83f, dist)
             if (irisMask > 0.001f) {
                 val limbal = smoothStep(0.62f, 0.78f, dist)
                 val innerGlow = 1f - smoothStep(0.28f, 0.62f, dist)
-                val stria = 0.92f + 0.14f * sin(phi * 11f + cos(phi * 5f))
-                val irisShade = (0.88f + 0.28f * innerGlow) * stria * (0.86f + 0.14f * topLidShade)
-                var ir = (irBase * irisShade + innerGlow * 0.08f).coerceIn(0f, 1f)
-                var ig = (igBase * irisShade + innerGlow * 0.06f).coerceIn(0f, 1f)
-                var ib = (ibBase * irisShade + innerGlow * 0.03f).coerceIn(0f, 1f)
-                // Luminous crescent bounce in lower-right iris for wet depth.
-                val bounceD = sqrt((lx - 0.18f) * (lx - 0.18f) + (ly + 0.22f) * (ly + 0.22f))
-                val bounce = (1f - smoothStep(0.06f, 0.26f, bounceD)) * 0.30f
+                val stria = 0.90f + 0.18f * sin(phi * 13f + cos(phi * 5f))
+                val irisShade = (0.86f + 0.30f * innerGlow) * stria * (0.76f + 0.24f * topLidShade)
+                var ir = (irBase * irisShade + innerGlow * 0.09f).coerceIn(0f, 1f)
+                var ig = (igBase * irisShade + innerGlow * 0.07f).coerceIn(0f, 1f)
+                var ib = (ibBase * irisShade + innerGlow * 0.04f).coerceIn(0f, 1f)
+                // Luminous wet crescent bounce in lower-right iris for moist corneal depth.
+                val bounceD = sqrt((lx - 0.16f) * (lx - 0.16f) + (ly + 0.26f) * (ly + 0.26f))
+                val bounce = (1f - smoothStep(0.05f, 0.30f, bounceD)) * 0.44f
                 ir = (ir + bounce).coerceIn(0f, 1f)
-                ig = (ig + bounce * 0.95f).coerceIn(0f, 1f)
-                ib = (ib + bounce * 0.86f).coerceIn(0f, 1f)
+                ig = (ig + bounce * 0.96f).coerceIn(0f, 1f)
+                ib = (ib + bounce * 0.88f).coerceIn(0f, 1f)
                 // Clean dark ink limbal ring framing the iris sharply.
-                ir += (0.045f - ir) * limbal * 0.90f
-                ig += (0.040f - ig) * limbal * 0.90f
-                ib += (0.052f - ib) * limbal * 0.90f
+                ir += (0.040f - ir) * limbal * 0.92f
+                ig += (0.036f - ig) * limbal * 0.92f
+                ib += (0.048f - ib) * limbal * 0.92f
                 cr += (ir - cr) * irisMask
                 cg += (ig - cg) * irisMask
                 cb += (ib - cb) * irisMask
@@ -530,19 +531,20 @@ object DetailBuilder {
                 )
             }
         }
-        // 2. Bold clear specular catchlight + subtle secondary spark on cornea (visible from front and 3/4).
+        // 2. Round crisp specular catchlight + secondary wet spark on cornea (readable at 0.7 m close up, IW-77).
+        val pipSides = if (sides >= 18) 10 else 8
         val pipDir = unit(P3(
-            pole.x * 0.95f - a.x * 0.14f + b.x * 0.22f,
-            pole.y * 0.95f - a.y * 0.14f + b.y * 0.22f,
-            pole.z * 0.95f - a.z * 0.14f + b.z * 0.22f,
+            pole.x * 0.95f - a.x * 0.15f + b.x * 0.22f,
+            pole.y * 0.95f - a.y * 0.15f + b.y * 0.22f,
+            pole.z * 0.95f - a.z * 0.15f + b.z * 0.22f,
         ))
         val pipCenter = P3(
-            center.x + pipDir.x * (r * 0.97f),
-            center.y + pipDir.y * (r * 0.97f),
-            center.z + pipDir.z * (r * 0.97f),
+            center.x + pipDir.x * (r * 0.99f),
+            center.y + pipDir.y * (r * 0.99f),
+            center.z + pipDir.z * (r * 0.99f),
         )
-        ball(out, pipCenter, r * 0.17f, pipDir, floatArrayOf(60f, 120f), 6) {
-            out.color(1.0f, 0.99f, 0.96f)
+        ball(out, pipCenter, r * 0.18f, pipDir, floatArrayOf(50f, 100f, 145f), pipSides) {
+            out.color(1.0f, 1.0f, 0.98f)
         }
         val sparkDir = unit(P3(
             pole.x * 0.92f + a.x * 0.24f - b.x * 0.24f,
@@ -550,12 +552,12 @@ object DetailBuilder {
             pole.z * 0.92f + a.z * 0.24f - b.z * 0.24f,
         ))
         val sparkCenter = P3(
-            center.x + sparkDir.x * (r * 0.97f),
-            center.y + sparkDir.y * (r * 0.97f),
-            center.z + sparkDir.z * (r * 0.97f),
+            center.x + sparkDir.x * (r * 0.985f),
+            center.y + sparkDir.y * (r * 0.985f),
+            center.z + sparkDir.z * (r * 0.985f),
         )
-        ball(out, sparkCenter, r * 0.085f, sparkDir, floatArrayOf(60f, 120f), 6) {
-            out.color(0.99f, 0.98f, 0.94f)
+        ball(out, sparkCenter, r * 0.095f, sparkDir, floatArrayOf(60f, 120f), pipSides) {
+            out.color(1.0f, 0.99f, 0.96f)
         }
         val ballEnd = out.vertexCount - 1
 
