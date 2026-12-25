@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
@@ -142,6 +143,28 @@ class OwnLifeTest {
         }
         dot(cx, cz, 0.18f, 0, 0, 0)
         CreaturePreviewTest().writePng(file, n, n, img)
+    }
+
+    @Test
+    fun aSmallBeingStaysByAPersonWhoStandsStill() {
+        // Everything worth going to stands far from the person.
+        val things = listOf(WorldKind.PINE, WorldKind.ROCK, WorldKind.PEONY).mapIndexed { i, k -> Obstacle(-6f + i, -5f, 0.5f, k) }
+        for (temper in listOf(LifeTemper(0.9f, 0.2f, 0.1f, 0.2f), LifeTemper(0.1f, 0.9f, 0.1f, 0.8f))) {
+            val own = dev.inkweaver.app.touch.OwnRunner(OwnLives.derive(temper), temper, things, false, false, 9L, company = 3f)
+            var x = -4f; var z = -3f
+            var far = 0f
+            var t = 0f
+            while (t < 120f) {
+                own.advance(0.1f, x, z, 0.4f, 4f, 3f, 1.2f)
+                if (own.walking) {
+                    val d = hypot(own.goalX - x, own.goalZ - z)
+                    if (d > 1e-3f) { x += (own.goalX - x) / d * minOf(d, 0.15f); z += (own.goalZ - z) / d * minOf(d, 0.15f) }
+                }
+                t += 0.1f
+                if (t > 35f) far = maxOf(far, hypot(x - 4f, z - 3f))
+            }
+            assertTrue("it keeps $far m away", far < 4f)
+        }
     }
 
     @Test
