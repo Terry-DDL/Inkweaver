@@ -363,7 +363,7 @@ internal class PartRig private constructor(
         for (v in 0 until vc) {
             computeWeightsInto(canon[v * 3], canon[v * 3 + 1], canon[v * 3 + 2], blendRadius, joints, weights, v * 4)
         }
-        if (indices != null) smoothWeights(joints, weights, indices)
+        if (indices != null) repeat(SMOOTHINGS) { smoothWeights(joints, weights, indices) }
         return SkinBinding(canon, joints, weights, vc, restDesignPos = positions.copyOf(), edgeIndices = indices).also {
             it.bend = bend?.bind(canon)
             it.form = form?.bind(canon)
@@ -396,8 +396,15 @@ internal class PartRig private constructor(
                 var best = 0
                 for (b in 1 until bones.size) if (acc[row + b] > acc[row + best]) best = b
                 joints[v * 4 + k] = best; weights[v * 4 + k] = acc[row + best]
-                sum += acc[row + best]
                 acc[row + best] = 0f
+            }
+            // As in [computeWeightsInto]: only what a bone has over the fifth, so that neighbours never jump apart.
+            var fifth = 0f
+            for (b in 0 until bones.size) fifth = maxOf(fifth, acc[row + b])
+            if (weights[v * 4] - fifth < 1e-5f) fifth = 0f
+            for (k in 0 until 4) {
+                weights[v * 4 + k] = maxOf(weights[v * 4 + k] - fifth, 0f)
+                sum += weights[v * 4 + k]
             }
             for (k in 0 until 4) weights[v * 4 + k] /= sum
         }
@@ -666,9 +673,12 @@ internal class PartRig private constructor(
                 fifthW = s
             }
         }
+            // Five alike: there is nothing to take away from them.
+            if (topWScratch[0] - fifthW < 1e-5f) fifthW = 0f
             var sum = 0f
             for (k in 0 until 4) {
-                if (topWScratch[k] < 1e-5f) topWScratch[k] = 0f
+                // Less what the fifth bone has: a bone comes into the four, or leaves them, with no weight at all.
+                topWScratch[k] = if (topWScratch[k] - fifthW < 1e-5f) 0f else topWScratch[k] - fifthW
                 sum += topWScratch[k]
             }
         if (sum <= 1e-6f) {
@@ -1071,6 +1081,11 @@ internal class PartRig private constructor(
 
     companion object {
         const val DEFAULT_BLEND_RADIUS = 0.30f
+        /**
+         * Passes of [smoothWeights]. One leaves a step where two limbs' weights meet, and a folding limb tears the
+         * edges across it; these spread the step over a few rings of vertices.
+         */
+        private const val SMOOTHINGS = 32
         /** A piece longer than this share of the body lies on it, if it stays this near all the way. */
         private const val LONG_PIECE = 0.3f
         private const val LYING_NEAR = 0.14f
