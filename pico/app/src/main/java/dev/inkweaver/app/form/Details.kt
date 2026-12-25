@@ -60,10 +60,15 @@ object DetailBuilder {
         temper: Temper = Temper.CALM,
         frontX: Float = 0f,
         frontZ: Float = 0f,
+        isCreature: Boolean = true,
     ): List<DetailGroup> {
         val filtered = if (sculpture != null) filterOrnament(details, sculpture) else details
         val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
         val kept = fit(filtered, quality, limits.detailTriangles)
+        val webbedFans = kept.filterIsInstance<Fan>().filter { it.web > 0.001f && it.tips.size >= 2 }
+        val closedLoops = kept.filterIsInstance<Line>().filter { line ->
+            line.points.size >= 4 && distP3(line.points.first(), line.points.last()) < 0.04f
+        }
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         var webBuffer: MeshBuffer? = null
@@ -76,7 +81,7 @@ object DetailBuilder {
                 // The second copy is an exact reflection, so mirrored pieces always match.
                 val v = out.vertexCount
                 val t = out.indices.size
-                val part = emit(out, d, quality, sculpture, side, skinTint, temper, frontX, frontZ)
+                val part = emit(out, d, quality, sculpture, side, skinTint, temper, frontX, frontZ, isCreature, webbedFans, closedLoops)
                 if (side < 0) out.reflectZ(v, t)
                 if (part != null) {
                     val recorded = if (side < 0) reflectEyePartZ(part) else part
@@ -176,6 +181,7 @@ object DetailBuilder {
     private fun emit(
         out: MeshBuffer, d: Detail, q: Quality, sculpture: Sculpture?, side: Float,
         skinTint: Int, temper: Temper, frontX: Float, frontZ: Float,
+        isCreature: Boolean, webbedFans: List<Fan>, closedLoops: List<Line>,
     ): EyePart? {
         when (d) {
             is Eye -> {
@@ -187,12 +193,7 @@ object DetailBuilder {
                 ball(out, d.center, d.radius, Y, angles, q.ballSides) {}
             }
             is Spike -> spike(out, d, q.coneSides)
-            is Line -> {
-                val control = FloatArray(d.points.size * 3) { d.points[it / 3].axis(it % 3) }
-                Curve.sample(control, lineSteps(d, q))?.let { path ->
-                    Curve.tube(out, path, q.tubeSides) { u -> d.radius * (1 - 0.72f * u) }
-                }
-            }
+            is Line -> emitLine(out, d, q, sculpture, side, isCreature, webbedFans, closedLoops)
             is Curl -> curl(out, d, q, sculpture, side)
             is Fan -> {
                 val radial = isRadialFan(d.root, d.tips)
@@ -206,6 +207,173 @@ object DetailBuilder {
             }
         }
         return null
+    }
+
+    /**
+     * Builds a smooth, even-thickness [Line] where appropriate (closed loops, 2-point spokes/ribs/struts,
+     * object/abstract thin lines, and lines anchored at both ends), arches ribs that match a webbed [Fan],
+     * and snaps near-miss structural ends onto their rim, sculpture or canopy so no thin end floats (IW-72).
+     */
+    private fun emitLine(
+        out: MeshBuffer,
+        d: Line,
+        q: Quality,
+        sculpture: Sculpture?,
+        side: Float,
+        isCreature: Boolean,
+        webbedFans: List<Fan>,
+        closedLoops: List<Line>,
+    ) {
+        val control = FloatArray(d.points.size * 3) { d.points[it / 3].axis(it % 3) }
+        val steps = lineSteps(d, q)
+        if (Curve.isClosed(control)) {
+            Curve.sampleClosed(control, steps)?.let { path ->
+                Curve.tubeClosed(out, path, q.tubeSides) { d.radius }
+            }
+            return
+        }
+
+        // Two-point structural lines (ribs, spokes, struts): match webbed fan arch or anchor near-miss ends.
+        if (d.points.size == 2) {
+            var a = d.points[0]
+            var b = d.points[1]
+            // 1. If endpoints match a webbed Fan's root and one of its tips, follow that fan's exact arched rib curve.
+            for (fan in webbedFans) {
+                val radial = isRadialFan(fan.root, fan.tips)
+                val domeAxis = if (radial) Web.radialArchAxis(fan.root, fan.tips) else null
+                val matchedTip: P3? = when {
+                    distP3(a, fan.root) < 0.16f -> fan.tips.minByOrNull { distP3(b, it) }?.takeIf { distP3(b, it) < 0.16f }
+                    distP3(b, fan.root) < 0.16f -> fan.tips.minByOrNull { distP3(a, it) }?.takeIf { distP3(a, it) < 0.16f }
+                    else -> null
+                }
+                if (matchedTip != null) {
+                    val vec = P3(matchedTip.x - fan.root.x, matchedTip.y - fan.root.y, matchedTip.z - fan.root.z)
+                    val len = max(sqrt(vec.x * vec.x + vec.y * vec.y + vec.z * vec.z), 1e-4f)
+                    val archDir = Web.ribArchVector(vec, len, radial, domeAxis)
+                    val path = FloatArray((steps + 1) * 3)
+                    for (i in 0..steps) {
+                        val u = i.toFloat() / steps
+                        val arch = sin(u * PI).toFloat() * len * 0.13f
+                        path[i * 3] = fan.root.x + vec.x * u + archDir.x * arch
+                        path[i * 3 + 1] = fan.root.y + vec.y * u + archDir.y * arch
+                        path[i * 3 + 2] = fan.root.z + vec.z * u + archDir.z * arch
+                    }
+                    Curve.tube(out, path, q.tubeSides) { d.radius }
+                    return
+                }
+            }
+            // 2. For structural non-creature lines (spokes, struts, bars), anchor ends cleanly and keep even thickness;
+            //    creature 2-point whiskers/hairs keep their natural taper without shifting roots across bend seams.
+            val dir = unit(P3(b.x - a.x, b.y - a.y, b.z - a.z))
+            if (!isCreature) {
+                a = anchorLineEnd(a, P3(-dir.x, -dir.y, -dir.z), d, sculpture, side, closedLoops, webbedFans)
+                b = anchorLineEnd(b, dir, d, sculpture, side, closedLoops, webbedFans)
+                val adj = floatArrayOf(a.x, a.y, a.z, b.x, b.y, b.z)
+                Curve.sample(adj, steps)?.let { path ->
+                    Curve.tube(out, path, q.tubeSides) { d.radius }
+                }
+                return
+            }
+            val adj = floatArrayOf(a.x, a.y, a.z, b.x, b.y, b.z)
+            Curve.sample(adj, steps)?.let { path ->
+                Curve.tube(out, path, q.tubeSides) { u -> d.radius * (1 - 0.72f * u) }
+            }
+            return
+        }
+
+        // Multi-point open curve: keep even thickness for non-creatures (kite string, kite tail, pedals, cords)
+        // and for creature lines anchored at both ends (brows, smiles, collars, straps).
+        val field = sculpture?.field
+        val anchorTol = max(d.radius * 3.5f, 0.14f)
+        val startSdf = field?.sample(d.points.first().x, d.points.first().y, d.points.first().z * side) ?: 1f
+        val endSdf = field?.sample(d.points.last().x, d.points.last().y, d.points.last().z * side) ?: 1f
+        val bothAnchored = startSdf < anchorTol && endSdf < anchorTol
+        val evenThickness = !isCreature || bothAnchored
+        val baseR = if (!isCreature) max(d.radius, 0.015f) else d.radius
+        Curve.sample(control, steps)?.let { path ->
+            if (evenThickness) {
+                Curve.tube(out, path, q.tubeSides) { baseR }
+            } else if (endSdf + 0.04f < startSdf) {
+                Curve.tube(out, path, q.tubeSides) { u -> baseR * (0.34f + 0.66f * u) }
+            } else {
+                Curve.tube(out, path, q.tubeSides) { u -> baseR * (1f - 0.66f * u) }
+            }
+        }
+    }
+
+    private fun anchorLineEnd(
+        end: P3, dir: P3, self: Line, sculpture: Sculpture?, side: Float,
+        closedLoops: List<Line>, webbedFans: List<Fan>,
+    ): P3 {
+        // 1. Snap near-miss endpoint onto a closed loop (e.g. bicycle spoke -> wheel rim).
+        var bestLoopPt: P3? = null
+        var bestLoopD = 0.14f
+        for (loop in closedLoops) {
+            if (loop === self) continue
+            for (i in 0 until loop.points.size - 1) {
+                val p0 = loop.points[i]; val p1 = loop.points[i + 1]
+                val q = closestPointOnSeg(end, p0, p1)
+                val dist = distP3(end, q)
+                if (dist in 0.005f..bestLoopD) {
+                    val dot = (q.x - end.x) * dir.x + (q.y - end.y) * dir.y + (q.z - end.z) * dir.z
+                    if (dot > -0.02f) { bestLoopD = dist; bestLoopPt = q }
+                }
+            }
+        }
+        if (bestLoopPt != null) return bestLoopPt
+
+        // 2. Extend slightly along ray into sculpture if just shy of contact.
+        val field = sculpture?.field
+        if (field != null && field.sample(end.x, end.y, end.z * side) > 0.005f) {
+            for (step in 1..12) {
+                val t = step * 0.01f
+                val px = end.x + dir.x * t; val py = end.y + dir.y * t; val pz = end.z + dir.z * t
+                if (field.sample(px, py, pz * side) <= 0f) {
+                    return P3(px + dir.x * 0.01f, py + dir.y * 0.01f, pz + dir.z * 0.01f)
+                }
+            }
+        }
+
+        // 3. Extend upward-pointing strut ray until it meets a webbed radial canopy rib above it.
+        if (dir.y > 0.08f) {
+            for (fan in webbedFans) {
+                if (!isRadialFan(fan.root, fan.tips)) continue
+                val domeAxis = Web.radialArchAxis(fan.root, fan.tips)
+                var bestHit: P3? = null
+                var bestErr = 0.08f
+                for (tip in fan.tips) {
+                    val vx = tip.x - fan.root.x; val vy = tip.y - fan.root.y; val vz = tip.z - fan.root.z
+                    val len = max(sqrt(vx * vx + vy * vy + vz * vz), 1e-4f)
+                    val archDir = Web.ribArchVector(P3(vx, vy, vz), len, true, domeAxis)
+                    for (k in 2..18) {
+                        val u = k / 20f
+                        val arch = sin(u * PI).toFloat() * len * 0.13f
+                        val rx = fan.root.x + vx * u + archDir.x * arch
+                        val ry = fan.root.y + vy * u + archDir.y * arch
+                        val rz = fan.root.z + vz * u + archDir.z * arch
+                        val tRay = (rx - end.x) * dir.x + (ry - end.y) * dir.y + (rz - end.z) * dir.z
+                        if (tRay !in 0.02f..0.60f) continue
+                        val px = end.x + dir.x * tRay; val py = end.y + dir.y * tRay; val pz = end.z + dir.z * tRay
+                        val err = sqrt((rx - px) * (rx - px) + (ry - py) * (ry - py) + (rz - pz) * (rz - pz))
+                        if (err < bestErr) { bestErr = err; bestHit = P3(rx, ry, rz) }
+                    }
+                }
+                if (bestHit != null) return bestHit
+            }
+        }
+        return end
+    }
+
+    private fun distP3(a: P3, b: P3): Float {
+        val dx = a.x - b.x; val dy = a.y - b.y; val dz = a.z - b.z
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    private fun closestPointOnSeg(p: P3, a: P3, b: P3): P3 {
+        val dx = b.x - a.x; val dy = b.y - a.y; val dz = b.z - a.z
+        val l2 = dx * dx + dy * dy + dz * dz
+        val t = if (l2 < 1e-8f) 0f else (((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / l2).coerceIn(0f, 1f)
+        return P3(a.x + dx * t, a.y + dy * t, a.z + dz * t)
     }
 
     // --- eyes ---

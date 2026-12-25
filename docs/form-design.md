@@ -24,9 +24,9 @@ is skipped.
 Colours are `#rrggbb` or `ink`, `ivory`, `gold`, `red`, `blue`, `green`, `white`. Setting `"m": 1` on any part
 or detail adds a copy mirrored to -z. Angles are in degrees.
 
-**Parts.** `b` is the blend radius, 0 to 0.8.
+**Parts.** `b` is the blend radius, 0 to 0.8. Any solid part (`limb`, `ball`, `box`) may carry optional `color` (0xRRGGBB or palette word) and optional `pattern` (`SkinPattern`), painted into the same baked atlas with a soft wash run at blended living-flesh joints and a clean edge at tight/non-living material boundaries. Left out, a part uses `skin.tint` and `skin.pattern`.
 
-- `limb`: `p` is up to 24 nodes of `[x, y, z, radius]`
+- `limb`: `p` is up to 24 nodes of `[x, y, z, radius]`, smoothed along a centripetal Catmull-Rom curve while keeping sharp bends on short articulated legs/arms firm
 - `ball`: centre `c`, radii `s`
 - `box`: centre `c`, half extents `s`, corner radius `r`, `yaw`; optional `tx`, `tz` (0 to 1, narrowing toward top: 1 to an edge or point) and `sx`, `sz` (-4 to 4 m, shifting top centre) for gables, roofs, hulls, wedges and pyramids. When used, `r` defaults to 0 and `b` to 0.03, and small gaps (up to 0.25 m) between overlapping neighbours close automatically.
 - `cut`: an ellipsoid like `ball` that carves a hollow. Cuts apply after every solid part.

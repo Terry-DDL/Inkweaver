@@ -107,6 +107,8 @@ class Brush(
     val shade: Float = 1f,
     /** 1 for scenery, which takes the tone of the mood, 0 for the sculpture. */
     val scenery: Float = 0f,
+    /** True for painted AI subject solids/details that preserve chroma (cinnabar red, dark ink) in shade (IW-72). */
+    val subject: Boolean = false,
 )
 
 /**
@@ -195,12 +197,35 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
             val rimCurve = edge * sqrt(edge)
             val rim = rimCurve * step(-0.20f, 0.45f, facing) * if (sea) 0.34f else 0.78f
             if (pigment === Pigment.Light) {
-                for (k in 0..2) c[k] = min(mix(shadow[k], bright[k], s) / full + rim * moonRim[k] * 0.88f, 1f) * min(depth, 1f)
+                // Keep baked-atlas lighting near-neutral in hue so cinnabar reds and dark pigments never turn muddy brown in shade (IW-72).
+                val sh = if (sea) SEA_SKIN_SHADOW else SKIN_SHADOW
+                val lt = if (sea) SEA_SKIN_LIT else SKIN_LIT
+                for (k in 0..2) c[k] = min(mix(sh[k], lt[k], s) + rim * moonRim[k] * 0.72f, 1f) * min(depth, 1f)
             } else {
+                val keepChroma: Float
+                val darkLift: Float
+                if (brush.subject && !sea) {
+                    val hi = max(b[0], max(b[1], b[2]))
+                    val lo = min(b[0], min(b[1], b[2]))
+                    val sat = if (hi > 1e-4f) (hi - lo) / hi else 0f
+                    val warmRed = ((b[0] - max(b[1], b[2])) / max(hi, 1e-4f)).coerceIn(0f, 1f)
+                    keepChroma = max(sat * 0.65f, warmRed * 0.95f).coerceIn(0f, 1f)
+                    darkLift = step(0.42f, 0.14f, hi)
+                } else {
+                    keepChroma = 0f
+                    darkLift = 0f
+                }
                 for (k in 0..2) {
                     b[k] *= mix(1f, tone[k], brush.scenery * brush.shade)
-                    val lit = b[k] * bright[k] + warm[k]
-                    c[k] = mix(mix(b[k] * shadow[k], lit, s), paper[k], (if (sea) 0.10f else 0.06f) * s) * depth
+                    val lit = b[k] * bright[k] + warm[k] * (1f - darkLift * 0.65f)
+                    val coolShade = b[k] * shadow[k]
+                    val shaded = if (keepChroma > 1e-4f || darkLift > 1e-4f) {
+                        val floorShade = b[k] * (0.68f + 0.16f * darkLift)
+                        val beerShade = b[k].coerceAtLeast(1e-4f).pow(1.38f) * 0.92f
+                        val pureShade = max(floorShade, beerShade)
+                        mix(coolShade, pureShade, max(keepChroma, darkLift * 0.75f))
+                    } else coolShade
+                    c[k] = mix(mix(shaded, lit, s), paper[k], (if (sea) 0.10f else 0.06f) * s) * depth
                     c[k] = mix(c[k], min(c[k] * 0.45f + moonRim[k] * (0.55f + 0.45f * b[k]), 1f), rim)
                     c[k] = mix(b[k], c[k], brush.shade)
                 }
@@ -310,6 +335,10 @@ class Painter(private val palette: MoodPalette, private val deep: Boolean = fals
         internal val INK = floatArrayOf(0.085f, 0.075f, 0.07f)
         private val SHADOW = floatArrayOf(0.64f, 0.76f, 0.90f)
         private val LIT = floatArrayOf(1.22f, 1.14f, 0.95f)
+        private val SKIN_SHADOW = floatArrayOf(0.75f, 0.77f, 0.82f)
+        private val SKIN_LIT = floatArrayOf(1.00f, 0.99f, 0.96f)
+        private val SEA_SKIN_SHADOW = floatArrayOf(0.62f, 0.73f, 0.82f)
+        private val SEA_SKIN_LIT = floatArrayOf(0.96f, 1.00f, 0.93f)
         private val WARM = floatArrayOf(0.06f, 0.035f, -0.01f)
         private val GOLD = floatArrayOf(0.92f, 0.74f, 0.40f)
         private val RIM_TINT = floatArrayOf(1.00f, 0.88f, 0.56f)

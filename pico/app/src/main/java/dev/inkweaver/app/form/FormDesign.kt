@@ -63,6 +63,10 @@ class P3(val x: Float, val y: Float, val z: Float)
 sealed class Part {
     abstract val mirror: Boolean
     abstract val blend: Float
+    /** Optional per-part pigment (0xRRGGBB); null falls back to the body's `skin.tint` (IW-72). */
+    abstract val color: Int?
+    /** Optional per-part pattern override; null inherits `skin.pattern` (IW-72). */
+    abstract val pattern: SkinPattern?
 
     /** Short name the design gave this part, so that rules can name it (IW-43). */
     var tag: String = ""
@@ -73,23 +77,27 @@ sealed class Part {
             FloatArray(nodes.size) { k ->
                 when (k % 4) { 0 -> nodes[k] + dx; 1 -> nodes[k] + dy; 2 -> nodes[k] + dz; else -> nodes[k] }
             },
-            blend, mirror, move,
+            blend, mirror, move, color, pattern,
         )
-        is Ball -> Ball(P3(center.x + dx, center.y + dy, center.z + dz), radii, cut, blend, mirror)
+        is Ball -> Ball(P3(center.x + dx, center.y + dy, center.z + dz), radii, cut, blend, mirror, color, pattern)
         is Box -> Box(
             P3(center.x + dx, center.y + dy, center.z + dz), half, round, yaw, blend, mirror,
-            taperX, taperZ, shiftX, shiftZ,
+            taperX, taperZ, shiftX, shiftZ, color, pattern,
         )
     }.also { it.tag = tag }
 }
 
 /** Tapered chain. [nodes] holds x, y, z, radius for each node. */
-class Limb(val nodes: FloatArray, override val blend: Float, override val mirror: Boolean, val move: PartMove? = null) : Part()
+class Limb(
+    val nodes: FloatArray, override val blend: Float, override val mirror: Boolean, val move: PartMove? = null,
+    override val color: Int? = null, override val pattern: SkinPattern? = null,
+) : Part()
 
 /** Ellipsoid that adds clay, or carves it away when [cut]. */
 class Ball(
     val center: P3, val radii: P3, val cut: Boolean,
     override val blend: Float, override val mirror: Boolean,
+    override val color: Int? = null, override val pattern: SkinPattern? = null,
 ) : Part()
 
 /**
@@ -101,6 +109,7 @@ class Box(
     override val blend: Float, override val mirror: Boolean,
     val taperX: Float = 0f, val taperZ: Float = 0f,
     val shiftX: Float = 0f, val shiftZ: Float = 0f,
+    override val color: Int? = null, override val pattern: SkinPattern? = null,
 ) : Part() {
     /** True when this box narrows or leans toward its top (IW-48). */
     val hasTaper: Boolean get() = taperX != 0f || taperZ != 0f || shiftX != 0f || shiftZ != 0f

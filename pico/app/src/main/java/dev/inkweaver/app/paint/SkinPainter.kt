@@ -34,6 +34,24 @@ internal object SkinPainter {
     private const val MIN_CHART_PX = 14
     private const val LIT_GAIN = 1.12f
 
+    private class PartPigment(
+        val hex: Int,
+        val tint: FloatArray,
+        val warmBelly: FloatArray,
+        val cleanFace: FloatArray,
+        val deepBack: FloatArray,
+        val inkTint: FloatArray,
+        val foldInk: FloatArray,
+        val warmRed: Float,
+        val value: Float,
+    )
+
+    private class PartMaterial(
+        val pigment: PartPigment,
+        val pattern: SkinPattern,
+        val crispMaterial: Boolean,
+    )
+
     private class MeshChart(
         val mesh: FormMesh,
         val triIndices: IntArray, // flat triangle indices into `mesh.indices / 3`
@@ -43,9 +61,11 @@ internal object SkinPainter {
         val vMin: Float, val vMax: Float,
         val area3d: Float,
         val shape: SkinUv.Shape?, // null for planar skinned details
+        val shapeIdx: Int,        // index in `shapes`, or -1 for planar skinned details
         val uScale: Float,
         val vScale: Float,
         val isDetail: Boolean,
+        val detailColorHex: Int = -1,
         val detailRootX: Float = 0f, val detailRootY: Float = 0f, val detailRootZ: Float = 0f,
         val detailMaxDist: Float = 1f,
     ) {
@@ -64,6 +84,8 @@ internal object SkinPainter {
         val faceX: Float, val faceY: Float, val faceZ: Float,
         val faceR: Float,
         val isArchitectural: Boolean,
+        val isCreature: Boolean,
+        val faceColorHex: Int,
     ) {
         val height: Float = (maxY - minY).coerceAtLeast(0.1f)
         val diag: Float = sqrt(
@@ -75,7 +97,50 @@ internal object SkinPainter {
         val ao: FloatArray,
         val face: FloatArray,
         val limbTip: FloatArray,
+        val nearColorSeam: BooleanArray,
     )
+
+    private fun buildPigment(hex: Int): PartPigment {
+        val tint = Painter.rgb(hex)
+        val hsv = rgbToHsv(tint[0], tint[1], tint[2])
+        val h = hsv[0]; val s = hsv[1]; val v = hsv[2]
+        val isDark = smoothstep(0.42f, 0.16f, v)
+        val redDist = min(h, 360f - h)
+        val warmRed = (1f - smoothstep(16f, 46f, redDist)) * smoothstep(0.24f, 0.55f, s)
+        val warmBelly = makeBellyPigment(tint, hsv, warmRed)
+        val cleanFace = makeFacePigment(tint, hsv)
+        // Chroma-preserving deepening: cinnabar deepens into luminous crimson rather than muddy brown;
+        // dark pigments stay clear and readable instead of collapsing to black mud (IW-72).
+        val deepH = if (warmRed > 0.25f) shiftHueToward(h, 354f, 7f * warmRed) else shiftHueToward(h, 224f, 6f)
+        val deepS = (s * (1.12f + 0.10f * warmRed)).coerceIn(0f, 0.96f)
+        val deepV = max(v * (0.76f + 0.11f * isDark), min(v, 0.16f))
+        val deepBack = hsvToRgb(deepH, deepS, deepV)
+        val foldH = if (warmRed > 0.25f) shiftHueToward(h, 350f, 10f * warmRed) else shiftHueToward(h, 226f, 12f)
+        val foldS = (s * (1.10f + 0.12f * warmRed)).coerceIn(0f, 0.95f)
+        val foldV = max(v * (0.50f + 0.16f * isDark), 0.14f)
+        val foldInk = hsvToRgb(foldH, foldS, foldV)
+        val inkS = (s * (0.82f + 0.12f * warmRed)).coerceIn(0f, 0.88f)
+        val inkV = max(v * (0.38f + 0.14f * isDark), 0.11f)
+        val inkTint = hsvToRgb(foldH, inkS, inkV)
+        return PartPigment(hex, tint, warmBelly, cleanFace, deepBack, inkTint, foldInk, warmRed, v)
+    }
+
+    private fun resolveMaterials(
+        shapes: List<SkinUv.Shape>,
+        skin: Skin,
+        isCreature: Boolean,
+        cache: HashMap<Int, PartPigment>,
+    ): Array<PartMaterial> {
+        fun pigmentOf(hex: Int) = cache.getOrPut(hex) { buildPigment(hex) }
+        return Array(shapes.size) { i ->
+            val s = shapes[i]
+            val hex = s.color ?: skin.tint
+            val ownColor = s.color != null && s.color != skin.tint
+            val crisp = !isCreature || s.crispBoundary
+            val pat = s.pattern ?: if (ownColor && crisp) SkinPattern.NONE else skin.pattern
+            PartMaterial(pigmentOf(hex), pat, ownColor && crisp)
+        }
+    }
 
     /**
      * Packs all `PaintTexture.SKIN` solids (body sculpture + any skinned details) into one [SkinPicture] atlas,
@@ -137,45 +202,31 @@ internal object SkinPainter {
         // Rasterize every chart into the ARGB atlas.
         val pixels = IntArray(ATLAS_SIZE * ATLAS_SIZE)
         val covered = ByteArray(ATLAS_SIZE * ATLAS_SIZE)
-        val tint = Painter.rgb(skin.tint)
+        val pigmentCache = HashMap<Int, PartPigment>()
+        val basePigment = pigmentCache.getOrPut(skin.tint) { buildPigment(skin.tint) }
         val accent = Painter.rgb(skin.accent)
-        val warmBelly = makeBellyPigment(tint)
-        val cleanFace = makeFacePigment(tint)
-        val deepBack = floatArrayOf(
-            (tint[0] * 0.74f).coerceIn(0f, 1f),
-            (tint[1] * 0.72f).coerceIn(0f, 1f),
-            (tint[2] * 0.78f).coerceIn(0f, 1f),
-        )
-        val inkTint = floatArrayOf(
-            (tint[0] * 0.24f + 0.09f).coerceIn(0f, 1f),
-            (tint[1] * 0.22f + 0.085f).coerceIn(0f, 1f),
-            (tint[2] * 0.24f + 0.09f).coerceIn(0f, 1f),
-        )
-        val foldInk = floatArrayOf(
-            (tint[0] * 0.34f + 0.06f).coerceIn(0f, 1f),
-            (tint[1] * 0.34f + 0.07f).coerceIn(0f, 1f),
-            (tint[2] * 0.40f + 0.10f).coerceIn(0f, 1f),
-        )
+        val materials = resolveMaterials(shapes, skin, metrics.isCreature, pigmentCache)
+        val hasMultiPigment = materials.any { it.pigment.hex != skin.tint || it.pattern != skin.pattern }
 
         val fieldCache = HashMap<FormMesh, VertexFields>()
         for ((pair, sCharts) in perSolidCharts) {
             val solid = pair.first
             val m = solid.mesh
             val vf = fieldCache.getOrPut(m) {
-                computeVertexFields(m, field, shapes, metrics, solid.detail)
+                computeVertexFields(m, field, shapes, materials, hasMultiPigment, metrics, solid.detail)
             }
             for (ch in sCharts) {
                 rasterizeChart(
                     pixels, covered, ATLAS_SIZE, ATLAS_SIZE, ch, vf,
-                    metrics, skin, tint, accent, warmBelly, cleanFace, deepBack, inkTint, foldInk,
+                    metrics, skin, shapes, materials, hasMultiPigment, basePigment, pigmentCache, accent,
                 )
             }
         }
 
         dilateGutter(pixels, covered, ATLAS_SIZE, ATLAS_SIZE, passes = 3, fallback = packArgb(
-            (tint[0] * LIT_GAIN).coerceIn(0f, 1f),
-            (tint[1] * LIT_GAIN).coerceIn(0f, 1f),
-            (tint[2] * LIT_GAIN).coerceIn(0f, 1f),
+            (basePigment.tint[0] * LIT_GAIN).coerceIn(0f, 1f),
+            (basePigment.tint[1] * LIT_GAIN).coerceIn(0f, 1f),
+            (basePigment.tint[2] * LIT_GAIN).coerceIn(0f, 1f),
         ))
         return SkinPicture(ATLAS_SIZE, ATLAS_SIZE, pixels)
     }
@@ -185,35 +236,45 @@ internal object SkinPainter {
         val shapes = SkinUv.shapesFor(design)
         val frontAngle = BodyFront.angle(design)
         val metrics = computeBodyMetrics(listOf(mesh), design, shapes, frontAngle)
-        val vf = computeVertexFields(mesh, field, shapes, metrics, isDetail = false)
         val skin = design.skin
-        val tint = Painter.rgb(skin.tint)
+        val pigmentCache = HashMap<Int, PartPigment>()
+        val basePigment = pigmentCache.getOrPut(skin.tint) { buildPigment(skin.tint) }
         val accent = Painter.rgb(skin.accent)
-        val warmBelly = makeBellyPigment(tint)
-        val cleanFace = makeFacePigment(tint)
-        val deepBack = floatArrayOf(tint[0] * 0.74f, tint[1] * 0.72f, tint[2] * 0.78f)
-        val inkTint = floatArrayOf(tint[0] * 0.24f + 0.09f, tint[1] * 0.22f + 0.085f, tint[2] * 0.24f + 0.09f)
-        val foldInk = floatArrayOf(tint[0] * 0.34f + 0.06f, tint[1] * 0.34f + 0.07f, tint[2] * 0.40f + 0.10f)
+        val materials = resolveMaterials(shapes, skin, metrics.isCreature, pigmentCache)
+        val hasMultiPigment = materials.any { it.pigment.hex != skin.tint || it.pattern != skin.pattern }
+        val vf = computeVertexFields(mesh, field, shapes, materials, hasMultiPigment, metrics, isDetail = false)
         val pos = mesh.positions
         val norm = mesh.normals
         val out = FloatArray(pos.size)
         val rgb = FloatArray(3)
+        val rgbAlt = FloatArray(3)
         val uv = FloatArray(2)
+        val defaultMat = PartMaterial(basePigment, skin.pattern, false)
         for (v in 0 until pos.size / 3) {
             val o = v * 3
             val px = pos[o]; val py = pos[o + 1]; val pz = pos[o + 2]
             val nx = norm[o]; val ny = norm[o + 1]; val nz = norm[o + 2]
             var u = px; var vv = py
+            var bestIdx = -1
             if (shapes.isNotEmpty()) {
-                var best = shapes[0]; var bestD = Float.MAX_VALUE
-                for (s in shapes) { val d = s.distance(px, py, pz); if (d < bestD) { bestD = d; best = s } }
-                best.project(px, py, pz, uv); u = uv[0]; vv = uv[1]
+                var bestD = Float.MAX_VALUE
+                for (si in shapes.indices) { val d = shapes[si].distance(px, py, pz); if (d < bestD) { bestD = d; bestIdx = si } }
+                shapes[bestIdx].project(px, py, pz, uv); u = uv[0]; vv = uv[1]
             }
-            shadeSurface(
-                px, py, pz, nx, ny, nz, u, vv, 1f, 1f,
-                vf.ao[v], vf.face[v], vf.limbTip[v], false,
-                metrics, skin, tint, accent, warmBelly, cleanFace, deepBack, inkTint, foldInk, rgb,
-            )
+            if (hasMultiPigment && shapes.isNotEmpty()) {
+                shadeMultiPart(
+                    px, py, pz, nx, ny, nz, u, vv, 1f, 1f,
+                    vf.ao[v], vf.face[v], vf.limbTip[v],
+                    metrics, shapes, materials, accent, rgb, rgbAlt,
+                )
+            } else {
+                val mat = if (bestIdx >= 0) materials[bestIdx] else defaultMat
+                shadeSurface(
+                    px, py, pz, nx, ny, nz, u, vv, 1f, 1f,
+                    vf.ao[v], vf.face[v], vf.limbTip[v], false,
+                    metrics, mat, accent, rgb,
+                )
+            }
             out[o] = rgb[0]; out[o + 1] = rgb[1]; out[o + 2] = rgb[2]
         }
         return out
@@ -278,6 +339,7 @@ internal object SkinPainter {
             if (d.mirror) eyes += floatArrayOf(d.center.x, d.center.y, -d.center.z)
         }
         var faceX = cx; var faceY = cy; var faceZ = cz; var faceR = 0f
+        var faceColorHex = design.skin.tint
         if (eyes.isNotEmpty()) {
             var ex = 0f; var ey = 0f; var ez = 0f
             for (e in eyes) { ex += e[0]; ey += e[1]; ez += e[2] }
@@ -291,9 +353,18 @@ internal object SkinPainter {
             faceX = ex + fx * faceR * 0.16f
             faceY = ey - faceR * 0.16f
             faceZ = ez + fz * faceR * 0.16f
+            if (shapes.isNotEmpty()) {
+                var bestS = shapes[0]; var bestD = Float.MAX_VALUE
+                for (s in shapes) {
+                    val d = s.distance(ex, ey, ez)
+                    if (d < bestD) { bestD = d; bestS = s }
+                }
+                faceColorHex = bestS.color ?: design.skin.tint
+            }
         }
         val arch = design.kind == DesignKind.OBJECT && design.skin.pattern == SkinPattern.PLANKS
-        return BodyMetrics(minX, maxX, minY, maxY, minZ, maxZ, cx, cy, cz, maxR, fx, fz, eyes, maxEyeR, faceX, faceY, faceZ, faceR, arch)
+        val isCreature = design.kind == DesignKind.CREATURE
+        return BodyMetrics(minX, maxX, minY, maxY, minZ, maxZ, cx, cy, cz, maxR, fx, fz, eyes, maxEyeR, faceX, faceY, faceZ, faceR, arch, isCreature, faceColorHex)
     }
 
     private fun buildBodyCharts(mesh: FormMesh, shapes: List<SkinUv.Shape>, metrics: BodyMetrics): List<MeshChart> {
@@ -363,7 +434,7 @@ internal object SkinPainter {
             out += MeshChart(
                 mesh = mesh, triIndices = tIdx, triU = tU, triV = tV,
                 uMin = uMin, uMax = uMax, vMin = vMin, vMax = vMax,
-                area3d = area3d.coerceAtLeast(1e-4f), shape = shape,
+                area3d = area3d.coerceAtLeast(1e-4f), shape = shape, shapeIdx = pid,
                 uScale = uScale, vScale = rawScale, isDetail = false,
             )
         }
@@ -448,11 +519,19 @@ internal object SkinPainter {
                     if (rd > maxRootDist) maxRootDist = rd
                 }
             }
+            var detailHex = -1
+            if (tris.isNotEmpty() && mesh.colors.size >= vc * 3) {
+                val vi0 = idx[tris[0] * 3] * 3
+                val dr = (mesh.colors[vi0].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                val dg = (mesh.colors[vi0 + 1].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                val db = (mesh.colors[vi0 + 2].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                detailHex = (dr shl 16) or (dg shl 8) or db
+            }
             out += MeshChart(
                 mesh = mesh, triIndices = tIdx, triU = tU, triV = tV,
                 uMin = uMin, uMax = uMax, vMin = vMin, vMax = vMax,
-                area3d = area3d.coerceAtLeast(1e-4f), shape = null,
-                uScale = 1.25f, vScale = 1.25f, isDetail = true,
+                area3d = area3d.coerceAtLeast(1e-4f), shape = null, shapeIdx = -1,
+                uScale = 1.25f, vScale = 1.25f, isDetail = true, detailColorHex = detailHex,
                 detailRootX = rootX, detailRootY = rootY, detailRootZ = rootZ, detailMaxDist = maxRootDist,
             )
         }
@@ -513,6 +592,8 @@ internal object SkinPainter {
         mesh: FormMesh,
         field: SculptField?,
         shapes: List<SkinUv.Shape>,
+        materials: Array<PartMaterial>,
+        hasMultiPigment: Boolean,
         metrics: BodyMetrics,
         isDetail: Boolean,
     ): VertexFields {
@@ -522,6 +603,7 @@ internal object SkinPainter {
         val ao = FloatArray(vc)
         val face = FloatArray(vc)
         val limbTip = FloatArray(vc)
+        val nearColorSeam = BooleanArray(vc)
         val aoScale = (metrics.diag * 0.16f).coerceIn(0.11f, 0.42f)
         val hasEyes = metrics.eyes.isNotEmpty()
         val faceR = metrics.faceR.coerceAtLeast(0.1f)
@@ -562,11 +644,24 @@ internal object SkinPainter {
                 occ = smoothstep(0.11f, 0.72f, rawOcc)
             }
             var best1 = Float.MAX_VALUE; var best2 = Float.MAX_VALUE
+            var bestIdx = -1
             var bestShape: SkinUv.Shape? = null
-            for (s in shapes) {
+            for (si in shapes.indices) {
+                val s = shapes[si]
                 val d = s.distance(px, py, pz)
-                if (d < best1) { best2 = best1; best1 = d; bestShape = s }
+                if (d < best1) { best2 = best1; best1 = d; bestShape = s; bestIdx = si }
                 else if (d < best2) { best2 = d }
+            }
+            if (hasMultiPigment && !isDetail && bestIdx >= 0) {
+                val m1 = materials[bestIdx]
+                var otherD = Float.MAX_VALUE
+                for (si in shapes.indices) {
+                    val ms = materials[si]
+                    if (ms.pigment.hex == m1.pigment.hex && ms.pattern == m1.pattern) continue
+                    val d = shapes[si].distance(px, py, pz)
+                    if (d < otherD) otherD = d
+                }
+                if (otherD - best1 < 0.40f) nearColorSeam[v] = true
             }
             if (shapes.size >= 2 && best2 < metrics.torsoRadius * 0.42f) {
                 val crease = (1f - smoothstep(0.01f, metrics.torsoRadius * 0.30f, best2 - best1)) * 0.80f
@@ -612,7 +707,7 @@ internal object SkinPainter {
             }
             limbTip[v] = tip.coerceIn(0f, 1f)
         }
-        return VertexFields(ao, face, limbTip)
+        return VertexFields(ao, face, limbTip, nearColorSeam)
     }
 
     private fun rasterizeChart(
@@ -623,9 +718,12 @@ internal object SkinPainter {
         vf: VertexFields,
         metrics: BodyMetrics,
         skin: Skin,
-        tint: FloatArray, accent: FloatArray,
-        warmBelly: FloatArray, cleanFace: FloatArray, deepBack: FloatArray,
-        inkTint: FloatArray, foldInk: FloatArray,
+        shapes: List<SkinUv.Shape>,
+        materials: Array<PartMaterial>,
+        hasMultiPigment: Boolean,
+        basePigment: PartPigment,
+        pigmentCache: HashMap<Int, PartPigment>,
+        accent: FloatArray,
     ) {
         val pos = ch.mesh.positions
         val norm = ch.mesh.normals
@@ -637,6 +735,18 @@ internal object SkinPainter {
         val baseX = ch.rectX + 0.5f
         val baseY = ch.rectY + 0.5f
         val rgb = FloatArray(3)
+        val rgbAlt = FloatArray(3)
+
+        val chartMat: PartMaterial = if (ch.isDetail) {
+            val hex = if (ch.detailColorHex >= 0) ch.detailColorHex else skin.tint
+            val ownDetail = ch.detailColorHex >= 0 && ch.detailColorHex != skin.tint
+            val pat = if (metrics.isCreature) skin.pattern else SkinPattern.NONE
+            PartMaterial(pigmentCache.getOrPut(hex) { buildPigment(hex) }, pat, !metrics.isCreature || ownDetail)
+        } else if (ch.shapeIdx in materials.indices) {
+            materials[ch.shapeIdx]
+        } else {
+            PartMaterial(basePigment, skin.pattern, false)
+        }
 
         for (ti in ch.triIndices.indices) {
             val t = ch.triIndices[ti]
@@ -672,6 +782,8 @@ internal object SkinPainter {
             val ao0 = vf.ao[v0]; val ao1 = vf.ao[v1]; val ao2 = vf.ao[v2]
             val fa0 = vf.face[v0]; val fa1 = vf.face[v1]; val fa2 = vf.face[v2]
             val lt0 = vf.limbTip[v0]; val lt1 = vf.limbTip[v1]; val lt2 = vf.limbTip[v2]
+            val checkSeam = hasMultiPigment && !ch.isDetail &&
+                (vf.nearColorSeam[v0] || vf.nearColorSeam[v1] || vf.nearColorSeam[v2])
 
             for (py in minY..maxY) {
                 val fy = py + 0.5f
@@ -707,11 +819,19 @@ internal object SkinPainter {
                         tipVal = smoothstep(0.55f, 0.98f, rd)
                     }
 
-                    shadeSurface(
-                        wx, wy, wz, nx, ny, nz, pu, pv, ch.uScale, ch.vScale,
-                        aoVal, faceVal, tipVal, ch.isDetail,
-                        metrics, skin, tint, accent, warmBelly, cleanFace, deepBack, inkTint, foldInk, rgb,
-                    )
+                    if (checkSeam) {
+                        shadeMultiPart(
+                            wx, wy, wz, nx, ny, nz, pu, pv, ch.uScale, ch.vScale,
+                            aoVal, faceVal, tipVal,
+                            metrics, shapes, materials, accent, rgb, rgbAlt,
+                        )
+                    } else {
+                        shadeSurface(
+                            wx, wy, wz, nx, ny, nz, pu, pv, ch.uScale, ch.vScale,
+                            aoVal, faceVal, tipVal, ch.isDetail,
+                            metrics, chartMat, accent, rgb,
+                        )
+                    }
                     val cell = rowOff + px
                     pixels[cell] = packArgb(
                         (rgb[0] * LIT_GAIN).coerceIn(0f, 1f),
@@ -724,20 +844,99 @@ internal object SkinPainter {
         }
     }
 
-    private fun shadeSurface(
+    /**
+     * Resolves per-part pigment & pattern at `(x, y, z)` across neighboring solid parts (IW-72):
+     * soft ink-wash run at blended joints of living flesh, razor-clean edge between cloth, hair, wood, metal.
+     */
+    private fun shadeMultiPart(
         x: Float, y: Float, z: Float,
         nx: Float, ny: Float, nz: Float,
         pu: Float, pv: Float,
         uScale: Float, vScale: Float,
         ao: Float, faceMask: Float, limbTip: Float,
+        metrics: BodyMetrics,
+        shapes: List<SkinUv.Shape>,
+        materials: Array<PartMaterial>,
+        accent: FloatArray,
+        out: FloatArray,
+        alt: FloatArray,
+    ) {
+        var best1 = Float.MAX_VALUE
+        var id1 = 0
+        for (i in shapes.indices) {
+            val d = shapes[i].distance(x, y, z)
+            if (d < best1) { best1 = d; id1 = i }
+        }
+        val m1 = materials[id1]
+        var best2 = Float.MAX_VALUE
+        var id2 = -1
+        for (i in shapes.indices) {
+            val ms = materials[i]
+            if (ms.pigment.hex == m1.pigment.hex && ms.pattern == m1.pattern) continue
+            val d = shapes[i].distance(x, y, z)
+            if (d < best2) { best2 = d; id2 = i }
+        }
+        if (id2 < 0) {
+            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, m1, accent, out)
+            return
+        }
+        val s1 = shapes[id1]
+        val s2 = shapes[id2]
+        val cleanEdge = !metrics.isCreature || s1.crispBoundary || s2.crispBoundary
+        val t2: Float
+        if (cleanEdge) {
+            val w = 0.015f
+            val delta = (best2 - best1).coerceAtLeast(0f)
+            if (delta >= w) {
+                shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, m1, accent, out)
+                return
+            }
+            t2 = 0.5f * (1f - smoothstep(0f, w, delta))
+        } else {
+            val w = min(s1.blend, s2.blend).coerceIn(0.08f, 0.35f) * 0.95f
+            val jitter = (Noise.cloud(x * 2.4f + 3.1f, y * 2.4f - 1.7f, z * 2.4f + 5.3f) - 0.5f) * w * 0.65f
+            val signedD = (best2 - best1) + if (id1 < id2) jitter else -jitter
+            t2 = 1f - smoothstep(-w, w, signedD)
+        }
+        if (t2 <= 0.002f) {
+            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, m1, accent, out)
+            return
+        }
+        if (t2 >= 0.998f) {
+            shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, materials[id2], accent, out)
+            return
+        }
+        shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, m1, accent, out)
+        shadeSurface(x, y, z, nx, ny, nz, pu, pv, uScale, vScale, ao, faceMask, limbTip, false, metrics, materials[id2], accent, alt)
+        out[0] = mix(out[0], alt[0], t2)
+        out[1] = mix(out[1], alt[1], t2)
+        out[2] = mix(out[2], alt[2], t2)
+    }
+
+    private fun shadeSurface(
+        x: Float, y: Float, z: Float,
+        nx: Float, ny: Float, nz: Float,
+        pu: Float, pv: Float,
+        uScale: Float, vScale: Float,
+        ao: Float, rawFaceMask: Float, rawLimbTip: Float,
         isDetail: Boolean,
         metrics: BodyMetrics,
-        skin: Skin,
-        tint: FloatArray, accent: FloatArray,
-        warmBelly: FloatArray, cleanFace: FloatArray, deepBack: FloatArray,
-        inkTint: FloatArray, foldInk: FloatArray,
+        material: PartMaterial,
+        accent: FloatArray,
         out: FloatArray,
     ) {
+        val pigment = material.pigment
+        val tint = pigment.tint
+        val warmBelly = pigment.warmBelly
+        val cleanFace = pigment.cleanFace
+        val deepBack = pigment.deepBack
+        val inkTint = pigment.inkTint
+        val foldInk = pigment.foldInk
+        val pattern = material.pattern
+        val crisp = material.crispMaterial
+        // Isolate face glow/blush to the face part's own pigment so dark hair, hats or collars next to eyes stay clean.
+        val faceMask = if (pigment.hex == metrics.faceColorHex) rawFaceMask else 0f
+        val limbTip = if (crisp) rawLimbTip * 0.22f else rawLimbTip
         val hNorm = ((y - metrics.minY) / metrics.height).coerceIn(0f, 1f)
         val frontDot = nx * metrics.frontX + nz * metrics.frontZ
         val washLow = Noise.cloud(x * 1.9f + 2.3f, y * 1.9f - 1.1f, z * 1.9f + 4.7f)
@@ -746,14 +945,14 @@ internal object SkinPainter {
         val grain = 0.95f + 0.09f * Noise.value(x * 15f + 1.7f, y * 15f + 8.3f, z * 15f - 2.1f)
 
         // 1. Painted body: dark back, uneven warm pigment belly wash, luminous clean face.
-        val dorsal = if (metrics.isArchitectural) {
-            smoothstep(0.55f, 0.95f, hNorm) * 0.45f
+        val dorsal = if (metrics.isArchitectural || (isDetail && !metrics.isCreature)) {
+            smoothstep(0.55f, 0.95f, hNorm) * 0.28f
         } else {
             val topBack = smoothstep(0.08f, 0.72f, ny) * smoothstep(0.26f, 0.76f, hNorm)
             val rearBack = smoothstep(0.18f, 0.78f, -frontDot) * smoothstep(0.32f, 0.78f, hNorm) * 0.62f
-            max(topBack, rearBack)
+            max(topBack, rearBack) * if (crisp) 0.55f else 1f
         }
-        val belly = if (metrics.isArchitectural) {
+        val belly = if (metrics.isArchitectural || (isDetail && !metrics.isCreature) || crisp) {
             0f
         } else {
             val under = smoothstep(0.16f, -0.46f, ny) * smoothstep(0.82f, 0.16f, hNorm)
@@ -817,24 +1016,38 @@ internal object SkinPainter {
             }
         }
 
-        // 2. Warm and cool temperature shift across lit/front vs shaded/flank slopes.
+        // 2. Warm/cool temperature shift across lit vs shaded slopes, preserving cinnabar red and dark clarity (IW-72).
         val lightDot = nx * Painter.LIGHT[0] + ny * Painter.LIGHT[1] + nz * Painter.LIGHT[2]
         val warmAmt = (smoothstep(-0.10f, 0.75f, lightDot) * 0.65f + faceMask * 0.35f) * (0.75f + 0.5f * washMid)
         val coolAmt = smoothstep(0.25f, -0.65f, lightDot) * (1f - faceMask * 0.75f) * (0.75f + 0.5f * (1f - washMid))
-        r = (r + 0.048f * warmAmt - 0.032f * coolAmt).coerceIn(0f, 1f)
-        g = (g + 0.020f * warmAmt + 0.008f * coolAmt).coerceIn(0f, 1f)
-        b = (b - 0.026f * warmAmt + 0.044f * coolAmt).coerceIn(0f, 1f)
+        val darkScale = smoothstep(0.14f, 0.48f, pigment.value)
+        // On lit slopes: gently lift brightness with a light warm glint proportional to pigment value.
+        val litBoost = 1f + 0.065f * warmAmt
+        r = (r * litBoost + 0.022f * warmAmt * darkScale).coerceIn(0f, 1f)
+        g = (g * litBoost + 0.010f * warmAmt * darkScale).coerceIn(0f, 1f)
+        b = (b * litBoost - 0.012f * warmAmt * darkScale).coerceIn(0f, 1f)
+        // On shaded slopes: deepen toward the chroma-faithful deepBack, adding cool shift only off warm reds.
+        if (coolAmt > 0.001f) {
+            val shadeMix = coolAmt * (0.28f + 0.10f * pigment.warmRed)
+            r = mix(r, deepBack[0], shadeMix)
+            g = mix(g, deepBack[1], shadeMix)
+            b = mix(b, deepBack[2], shadeMix)
+            val coolTint = coolAmt * (1f - pigment.warmRed * 0.92f) * darkScale
+            r = (r - 0.018f * coolTint).coerceIn(0f, 1f)
+            g = (g + 0.005f * coolTint).coerceIn(0f, 1f)
+            b = (b + 0.026f * coolTint).coerceIn(0f, 1f)
+        }
 
         // 3. Deeper tone in folds, creases, and between limbs — strictly suppressed on the clean face.
         if (ao > 0.001f) {
-            val foldAmt = (ao * 0.56f * (1f - faceMask * 0.96f)).coerceIn(0f, 0.60f)
+            val foldAmt = (ao * (0.52f - 0.10f * pigment.warmRed) * (1f - faceMask * 0.96f)).coerceIn(0f, 0.56f)
             r = mix(r, foldInk[0], foldAmt)
             g = mix(g, foldInk[1], foldAmt)
             b = mix(b, foldInk[2], foldAmt)
         }
 
         // 4. Thin ink wash strictly at the very last part of paws/feet/tips (never muddy up the leg).
-        if (limbTip > 0.001f && !metrics.isArchitectural) {
+        if (limbTip > 0.001f && !metrics.isArchitectural && !(isDetail && !metrics.isCreature)) {
             val edgeNoise = (washLow - 0.5f) * 0.22f + (washMid - 0.5f) * 0.14f
             val inkAmt = smoothstep(0.28f, 0.92f, limbTip + edgeNoise) * if (isDetail) 0.34f else 0.40f
             r = mix(r, inkTint[0], inkAmt)
@@ -844,7 +1057,7 @@ internal object SkinPainter {
 
         // 5. Pattern: strong gold on the back, larger there and finer toward the edge,
         //    breaking off crisply like a drying brush, plus a few fine strokes leading to the eyes.
-        if (skin.pattern != SkinPattern.NONE) {
+        if (pattern != SkinPattern.NONE) {
             val mask: Float
             val edgeFactor: Float
             if (metrics.isArchitectural) {
@@ -877,10 +1090,11 @@ internal object SkinPainter {
                 mask = smoothstep(0.42f, 0.54f, cov + (dryStreak - 0.50f) * 0.58f)
             }
 
-            // Crisp vivid accent colour (only lightly modulated by fold AO so gold gleams cleanly).
-            val ar = (mix(accent[0], foldInk[0], ao * 0.16f * (1f - faceMask)) + 0.035f * warmAmt - 0.015f * coolAmt).coerceIn(0f, 1f)
-            val ag = (mix(accent[1], foldInk[1], ao * 0.16f * (1f - faceMask)) + 0.018f * warmAmt + 0.004f * coolAmt).coerceIn(0f, 1f)
-            val ab = (mix(accent[2], foldInk[2], ao * 0.16f * (1f - faceMask)) - 0.014f * warmAmt + 0.020f * coolAmt).coerceIn(0f, 1f)
+            // Crisp vivid accent colour (chroma-preserved in folds and shade so red/gold accents never muddy).
+            val aoAcc = ao * 0.14f * (1f - faceMask)
+            val ar = (accent[0] * (1f - aoAcc * 0.35f + 0.045f * warmAmt - 0.04f * coolAmt)).coerceIn(0f, 1f)
+            val ag = (accent[1] * (1f - aoAcc * 0.42f + 0.030f * warmAmt - 0.05f * coolAmt)).coerceIn(0f, 1f)
+            val ab = (accent[2] * (1f - aoAcc * 0.42f + 0.015f * warmAmt - 0.03f * coolAmt)).coerceIn(0f, 1f)
 
             if (mask > 0.01f) {
                 // Larger motifs on the back (0.76x frequency), finer toward the flanks and edges (1.42x frequency).
@@ -888,7 +1102,7 @@ internal object SkinPainter {
                 val wobbleU = (washMid - 0.5f) * 0.028f
                 val wobbleV = (washLow - 0.5f) * 0.034f
                 val pat = evaluatePattern(
-                    skin.pattern,
+                    pattern,
                     pu * uScale + wobbleU,
                     pv * vScale * vMod + wobbleV,
                     x, y, z, vScale * vMod,
@@ -934,31 +1148,32 @@ internal object SkinPainter {
         out[2] = (b * grain).coerceIn(0f, 1f)
     }
 
-    /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey like fog. */
-    private fun makeBellyPigment(tint: FloatArray): FloatArray {
-        val hsv = rgbToHsv(tint[0], tint[1], tint[2])
-        // Shift hue very slightly toward warm parchment/gold (at most 14 deg) while keeping body hue recognizable.
-        val h = shiftHueToward(hsv[0], 42f, 14f)
-        val s = (hsv[1] * 0.46f).coerceIn(0.12f, 0.48f)
-        val v = max(hsv[2] + 0.34f, 0.87f).coerceAtMost(0.96f)
+    /** Light warm tint of the body's own pigment in HSV space so cool blues/teals never turn grey and reds stay clean. */
+    private fun makeBellyPigment(tint: FloatArray, hsv: FloatArray, warmRed: Float): FloatArray {
+        val targetH = if (warmRed > 0.25f) 24f else 42f
+        val maxShift = if (warmRed > 0.25f) 10f else 14f
+        val h = shiftHueToward(hsv[0], targetH, maxShift)
+        val s = (hsv[1] * (0.46f + 0.14f * warmRed)).coerceIn(0.12f, 0.62f)
+        val darkScale = smoothstep(0.14f, 0.36f, hsv[2])
+        val v = mix(max(hsv[2] + 0.14f, 0.26f), max(hsv[2] + 0.34f, 0.87f), darkScale).coerceAtMost(0.96f)
         val rgb = hsvToRgb(h, s, v)
         return floatArrayOf(
-            (rgb[0] + 0.032f).coerceIn(0f, 1f),
-            (rgb[1] + 0.018f).coerceIn(0f, 1f),
-            (rgb[2] - 0.010f).coerceIn(0f, 1f),
+            (rgb[0] + 0.028f * darkScale).coerceIn(0f, 1f),
+            (rgb[1] + 0.016f * darkScale).coerceIn(0f, 1f),
+            (rgb[2] - 0.008f * darkScale).coerceIn(0f, 1f),
         )
     }
 
     /** Clean luminous face pigment lifted from the body's own hue without mud or grey. */
-    private fun makeFacePigment(tint: FloatArray): FloatArray {
-        val hsv = rgbToHsv(tint[0], tint[1], tint[2])
+    private fun makeFacePigment(tint: FloatArray, hsv: FloatArray): FloatArray {
         val h = shiftHueToward(hsv[0], 40f, 7f)
-        val s = (hsv[1] * 0.78f).coerceIn(0.18f, 0.76f)
-        val v = max(hsv[2] + 0.25f, 0.74f).coerceAtMost(0.95f)
+        val s = (hsv[1] * 0.78f).coerceIn(0.16f, 0.78f)
+        val darkScale = smoothstep(0.14f, 0.36f, hsv[2])
+        val v = mix(max(hsv[2] + 0.12f, 0.28f), max(hsv[2] + 0.24f, 0.74f), darkScale).coerceAtMost(0.95f)
         val rgb = hsvToRgb(h, s, v)
         return floatArrayOf(
-            (rgb[0] + 0.022f).coerceIn(0f, 1f),
-            (rgb[1] + 0.012f).coerceIn(0f, 1f),
+            (rgb[0] + 0.020f * darkScale).coerceIn(0f, 1f),
+            (rgb[1] + 0.010f * darkScale).coerceIn(0f, 1f),
             rgb[2].coerceIn(0f, 1f),
         )
     }
