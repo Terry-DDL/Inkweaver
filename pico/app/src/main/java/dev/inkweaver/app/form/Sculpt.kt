@@ -62,7 +62,7 @@ object Sculptor {
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
-        val joined = if (sharp) closeSmallGaps(parts) else parts
+        val joined = if (sharp || (!organic && parts.any { it is Box })) closeSmallGaps(parts) else parts
         val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ, eyes) else null
         var step = startStep(joined, limits, ctx)
 

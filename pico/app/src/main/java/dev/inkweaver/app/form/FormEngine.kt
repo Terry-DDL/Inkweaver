@@ -92,6 +92,7 @@ object FormEngine {
                     d.details, sculpture, own, cancel,
                     skinTint = faceTint(d), temper = d.nature.temper,
                     frontX = fx, frontZ = fz,
+                    isCreature = d.kind == DesignKind.CREATURE,
                 ),
             )
         }

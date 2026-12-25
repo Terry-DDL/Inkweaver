@@ -150,6 +150,137 @@ internal object Curve {
         out[lastO] = px[n - 1]; out[lastO + 1] = py[n - 1]; out[lastO + 2] = pz[n - 1]; out[lastO + 3] = pr[n - 1]
         return out
     }
+    /** True when [control] (x, y, z triples) has at least 4 points and its last point returns to its first. */
+    fun isClosed(control: FloatArray): Boolean {
+        val count = control.size / 3
+        if (count < 4) return false
+        return distance(control, 0, control, count - 1) < 0.04f
+    }
+
+    /**
+     * Samples a closed periodic centripetal Catmull-Rom loop through [control] at [segments] + 1 points
+     * (last point equal to first) with C1 tangent continuity across the seam (IW-72).
+     */
+    fun sampleClosed(control: FloatArray, segments: Int): FloatArray? {
+        val raw = control.size / 3
+        val p = FloatArray(control.size)
+        var n = 0
+        for (i in 0 until raw) {
+            if (n > 0 && distance(control, i, p, n - 1) < 1e-4f) continue
+            for (k in 0..2) p[n * 3 + k] = control[i * 3 + k]
+            n++
+        }
+        if (n >= 2 && distance(p, 0, p, n - 1) < 0.04f) n--
+        if (n < 3) return null
+
+        val fine = maxOf(200, n * 10)
+        val dense = FloatArray((fine + 1) * 3)
+        val length = FloatArray(fine + 1)
+        for (i in 0..fine) {
+            val u = i.toFloat() / fine * n
+            val s = minOf(u.toInt(), n - 1)
+            pointClosed(p, n, s, u - s, dense, i * 3)
+            if (i > 0) length[i] = length[i - 1] + distance(dense, i, dense, i - 1)
+        }
+        val out = FloatArray((segments + 1) * 3)
+        var at = 0
+        for (i in 0 until segments) {
+            val want = length[fine] * i / segments
+            while (at < fine - 1 && length[at + 1] < want) at++
+            val gap = length[at + 1] - length[at]
+            val t = if (gap > 0f) ((want - length[at]) / gap).coerceIn(0f, 1f) else 0f
+            for (k in 0..2) out[i * 3 + k] = dense[at * 3 + k] + (dense[at * 3 + 3 + k] - dense[at * 3 + k]) * t
+        }
+        for (k in 0..2) out[segments * 3 + k] = out[k]
+        return out
+    }
+
+    private fun pointClosed(p: FloatArray, n: Int, s: Int, t: Float, out: FloatArray, o: Int) {
+        val i0 = (s - 1 + n) % n
+        val i1 = s
+        val i2 = (s + 1) % n
+        val i3 = (s + 2) % n
+        val d0 = sqrt(distance(p, i0, p, i1).coerceAtLeast(1e-6f))
+        val d1 = sqrt(distance(p, i1, p, i2).coerceAtLeast(1e-6f))
+        val d2 = sqrt(distance(p, i2, p, i3).coerceAtLeast(1e-6f))
+        for (k in 0..2) {
+            val x0 = p[i0 * 3 + k]; val x1 = p[i1 * 3 + k]
+            val x2 = p[i2 * 3 + k]; val x3 = p[i3 * 3 + k]
+            val m1 = ((x1 - x0) / d0 - (x2 - x0) / (d0 + d1) + (x2 - x1) / d1) * d1
+            val m2 = ((x2 - x1) / d1 - (x3 - x1) / (d1 + d2) + (x3 - x2) / d2) * d1
+            val a = 2 * x1 - 2 * x2 + m1 + m2
+            val b = -3 * x1 + 3 * x2 - 2 * m1 - m2
+            out[o + k] = ((a * t + b) * t + m1) * t + x1
+        }
+    }
+
+    /**
+     * Seamless closed tube along a periodic [path] (first and last point identical): removes holonomy twist
+     * so ring `last` stitches directly to ring `0` with no kink and no internal end caps (IW-72).
+     */
+    fun tubeClosed(out: MeshBuffer, path: FloatArray, sides: Int, radius: (Float) -> Float) {
+        val segs = path.size / 3 - 1
+        if (segs < 3) return
+        val tx = FloatArray(segs); val ty = FloatArray(segs); val tz = FloatArray(segs)
+        val ux = FloatArray(segs); val uy = FloatArray(segs); val uz = FloatArray(segs)
+        val vx = FloatArray(segs); val vy = FloatArray(segs); val vz = FloatArray(segs)
+        for (i in 0 until segs) {
+            val a = ((i - 1 + segs) % segs) * 3
+            val b = ((i + 1) % segs) * 3
+            var ddx = path[b] - path[a]; var ddy = path[b + 1] - path[a + 1]; var ddz = path[b + 2] - path[a + 2]
+            val tl = sqrt(ddx * ddx + ddy * ddy + ddz * ddz).coerceAtLeast(1e-9f)
+            tx[i] = ddx / tl; ty[i] = ddy / tl; tz[i] = ddz / tl
+        }
+        // Initial frame at i = 0.
+        val ax = abs(tx[0]); val ay = abs(ty[0]); val az = abs(tz[0])
+        var cx = if (ax <= ay && ax <= az) 1f else 0f
+        var cy = if (cx == 0f && ay <= az) 1f else 0f
+        var cz = if (cx == 0f && cy == 0f) 1f else 0f
+        var along = cx * tx[0] + cy * ty[0] + cz * tz[0]
+        cx -= tx[0] * along; cy -= ty[0] * along; cz -= tz[0] * along
+        val cl0 = sqrt(cx * cx + cy * cy + cz * cz).coerceAtLeast(1e-6f)
+        ux[0] = cx / cl0; uy[0] = cy / cl0; uz[0] = cz / cl0
+        vx[0] = ty[0] * uz[0] - tz[0] * uy[0]; vy[0] = tz[0] * ux[0] - tx[0] * uz[0]; vz[0] = tx[0] * uy[0] - ty[0] * ux[0]
+        // Parallel-transport around the loop.
+        for (i in 1 until segs) {
+            val dot = ux[i - 1] * tx[i] + uy[i - 1] * ty[i] + uz[i - 1] * tz[i]
+            var nx = ux[i - 1] - tx[i] * dot; var ny = uy[i - 1] - ty[i] * dot; var nz = uz[i - 1] - tz[i] * dot
+            val nl = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f)
+            ux[i] = nx / nl; uy[i] = ny / nl; uz[i] = nz / nl
+            vx[i] = ty[i] * uz[i] - tz[i] * uy[i]; vy[i] = tz[i] * ux[i] - tx[i] * uz[i]; vz[i] = tx[i] * uy[i] - ty[i] * ux[i]
+        }
+        // Transport last frame once more onto tangent 0 to measure loop holonomy twist.
+        val dotEnd = ux[segs - 1] * tx[0] + uy[segs - 1] * ty[0] + uz[segs - 1] * tz[0]
+        var ex = ux[segs - 1] - tx[0] * dotEnd; var ey = uy[segs - 1] - ty[0] * dotEnd; var ez = uz[segs - 1] - tz[0] * dotEnd
+        val el = sqrt(ex * ex + ey * ey + ez * ez).coerceAtLeast(1e-6f)
+        ex /= el; ey /= el; ez /= el
+        val twist = kotlin.math.atan2(ex * vx[0] + ey * vy[0] + ez * vz[0], ex * ux[0] + ey * uy[0] + ez * uz[0])
+
+        val firstRing = out.vertexCount
+        for (i in 0 until segs) {
+            val corr = -twist * i / segs
+            val cc = cos(corr); val ss = sin(corr)
+            val rux = ux[i] * cc + vx[i] * ss; val ruy = uy[i] * cc + vy[i] * ss; val ruz = uz[i] * cc + vz[i] * ss
+            val rvx = -ux[i] * ss + vx[i] * cc; val rvy = -uy[i] * ss + vy[i] * cc; val rvz = -uz[i] * ss + vz[i] * cc
+            val x = path[i * 3]; val y = path[i * 3 + 1]; val z = path[i * 3 + 2]
+            val r = radius(i.toFloat() / segs)
+            for (s in 0 until sides) {
+                val angle = 2 * PI * s / sides
+                val c = cos(angle).toFloat() * r; val d = sin(angle).toFloat() * r
+                out.vertex(x + rux * c + rvx * d, y + ruy * c + rvy * d, z + ruz * c + rvz * d)
+            }
+        }
+        for (i in 0 until segs) {
+            val prev = firstRing + i * sides
+            val next = firstRing + ((i + 1) % segs) * sides
+            for (s in 0 until sides) {
+                val t = (s + 1) % sides
+                out.triangle(prev + s, prev + t, next + t)
+                out.triangle(prev + s, next + t, next + s)
+            }
+        }
+    }
+
     /**
      * Samples the curve through [control] (x, y, z triples) at [segments] + 1 points spaced evenly by length.
      * @return null when fewer than two distinct points remain.
