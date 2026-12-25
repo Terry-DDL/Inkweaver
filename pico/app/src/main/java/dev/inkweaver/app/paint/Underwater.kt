@@ -237,8 +237,9 @@ internal object Underwater {
     // --- coral gardens (fans, brain domes, tubes, tables, anemones; 0.3 to 2 m tall) ---
 
     /**
-     * A seeded miniature coral garden group on a dark reef base, combining branching/fan corals,
-     * meandering brain-coral domes, fluted tubes, ruffled table shelves, and waving anemones from 0.3 m to ~1.7 m.
+     * A seeded coral garden group on a dark reef mound with strong height hierarchy (0.3 m to ~2.0 m),
+     * tight overlapping forms, and ONE commanding hero coral leading each variant (0 = towering staghorn,
+     * 1 = towering cathedral sea-fan, 2 = monumental terraced pagoda table coral).
      */
     fun coral(b: ItemBuilder, variant: Int, seed: Long = 3001L + variant * 173L) = with(b) {
         val d = Dice(abs((seed * 6364136223L + variant * 3001L + 19L) % 2_000_000_000L) + 7L)
@@ -248,33 +249,34 @@ internal object Underwater {
         val cr = cos(rot); val sr = sin(rot)
         fun rx(x: Float, z: Float) = x * cr + z * sr
         fun rz(x: Float, z: Float) = -x * sr + z * cr
+        val heroMode = variant % 3 // 0 = towering staghorn, 1 = towering fan, 2 = towering table pagoda
 
-        // 1. Dark reef base + sculpted brain coral dome(s) + fluted tube cluster + terraced table shelves.
+        // 1. Tiered dark reef base + tightly overlapping brain dome, tubes, table shelves, and branching coral.
         solid(dark = -0.10f, shade = 0.78f, line = pick(0.45f, 0.40f, 0f, 0f)) {
-            // Craggy dark seabed rock plinth.
             val baseStart = vertexCount
-            ball(0f, 0.08f, 0f, 0.68f, 0.20f, 0.62f, pick(3, 3, 2, 2), pick(9, 7, 6, 5)) { up ->
+            ball(0f, 0.10f, 0f, 0.64f, 0.24f, 0.58f, pick(3, 3, 2, 2), pick(9, 7, 6, 5)) { up ->
                 mixed(0x132c38, 0x2a5660, 0.25f + 0.55f * up.coerceAtLeast(0f))
             }
             roughen(baseStart, 3.8f, 0.09f)
 
-            // Brain coral dome (meandering labyrinthine ridges and ink grooves, 0.32..0.55 m tall).
-            val bx = rx(-0.34f, 0.24f); val bz = rz(-0.34f, 0.24f)
-            val bRad = d.range(0.24f, 0.34f)
+            // Low nestled brain coral dome (0.30..0.46 m) tightly overlapping the foreground foot.
+            val bx = rx(-0.22f, 0.22f); val bz = rz(-0.22f, 0.22f)
+            val bRad = d.range(0.22f, 0.30f)
             val bRidge = if (variant % 2 == 0) 0xe6c87a else 0x72be9c
             val bGroove = if (variant % 2 == 0) 0x7d4c22 else 0x1b5248
-            addBrainDome(bx, 0.10f, bz, bRad, bRad * d.range(0.85f, 1.15f), pick(5, 4, 3, 2), pick(12, 9, 7, 5), bGroove, bRidge, seed)
+            addBrainDome(bx, 0.12f, bz, bRad, bRad * d.range(0.85f, 1.15f), pick(5, 4, 3, 2), pick(12, 9, 7, 5), bGroove, bRidge, seed)
 
-            // Fluted coral tube cluster (height 0.55..1.15 m).
-            val tx = rx(0.32f, 0.26f); val tz = rz(0.32f, 0.26f)
+            // Overlapping fluted tube cluster at varied staggered heights (0.38..1.28 m).
+            val tx = rx(0.22f, 0.18f); val tz = rz(0.22f, 0.18f)
             val tubeDeep = intArrayOf(0x54368c, 0xb05828, 0xa43a5c)[(variant + 1) % 3]
             val tubePale = intArrayOf(0xd4bcf4, 0xffe098, 0xffccd0)[(variant + 1) % 3]
             val tubeCount = pick(4, 3, 2, 2)
+            val tubeScale = if (heroMode == 2) 1.12f else 0.78f
             for (i in 0 until tubeCount) {
                 val a = i * 2.4f + rot
-                val off = if (i == 0) 0f else d.range(0.10f, 0.19f)
-                val th = (if (i == 0) d.range(0.82f, 1.12f) else d.range(0.45f, 0.78f))
-                val tw = d.range(0.052f, 0.075f)
+                val off = if (i == 0) 0f else d.range(0.08f, 0.16f)
+                val th = (when (i) { 0 -> d.range(0.88f, 1.14f); 1 -> d.range(0.54f, 0.76f); else -> d.range(0.32f, 0.50f) }) * tubeScale
+                val tw = d.range(0.052f, 0.074f)
                 val tRing = floatArrayOf(0f, 0.55f, 0.80f, 1.10f, 0.92f, 0.78f, 0f)
                 val tAt = floatArrayOf(0.70f, 0.76f, 0.99f, 1f, 0.84f, 0f, -0.05f)
                 val tSides = pick(7, 6, 5, 4)
@@ -282,7 +284,7 @@ internal object Underwater {
                     if (n < 2) color(0x1a1226)
                     else mixed(tubeDeep, tubePale, floatArrayOf(0f, 0f, 0.75f, 1f, 0.55f, 0.08f, 0f)[n])
                 }) { n, q ->
-                    val lean = 0.14f * th * tAt[n]
+                    val lean = 0.12f * th * tAt[n]
                     floatArrayOf(
                         tx + cos(a) * (off + lean) + cos(q) * tw * tRing[n],
                         0.12f + tAt[n] * th,
@@ -291,19 +293,24 @@ internal object Underwater {
                 }
             }
 
-            // Tiered ruffled table coral shelves (0.42..0.96 m).
-            val sx = rx(0.18f, -0.34f); val sz = rz(0.18f, -0.34f)
-            val shelfCount = pick(3, 2, 2, 1)
+            // Tiered ruffled table coral shelves (hero pagoda reaches ~1.68 m in heroMode == 2; low overlapping apron otherwise).
+            val sx = if (heroMode == 2) rx(0.02f, -0.06f) else rx(0.14f, -0.20f)
+            val sz = if (heroMode == 2) rz(0.02f, -0.06f) else rz(0.14f, -0.20f)
+            val shelfCount = if (heroMode == 2) pick(5, 4, 3, 2) else pick(3, 2, 2, 1)
             val shelfDeep = intArrayOf(0x1c6272, 0x267456, 0x864056)[variant % 3]
             val shelfMid = intArrayOf(0x5eb4b2, 0x94c686, 0xe09692)[variant % 3]
             val shelfRim = intArrayOf(0xeef4de, 0xf6f0c8, 0xfae6d6)[variant % 3]
-            val sSides = pick(10, 8, 6, 5)
+            val sSides = pick(9, 7, 6, 5)
+            if (heroMode == 2) {
+                color(shelfDeep, 0.70f)
+                tube(floatArrayOf(sx, 0.06f, sz, sx + 0.05f, 0.78f, sz, sx, 1.48f, sz), pick(4, 3, 2, 1), pick(6, 5, 4, 3)) { 0.16f - 0.07f * it }
+            }
             for (i in 0 until shelfCount) {
-                val sy = 0.34f + i * 0.24f
-                val size = (0.46f - i * 0.08f) * d.range(0.9f, 1.12f)
+                val sy = if (heroMode == 2) 0.30f + i * 0.32f else 0.28f + i * 0.20f
+                val size = (if (heroMode == 2) 0.56f - i * 0.05f else 0.42f - i * 0.07f) * d.range(0.92f, 1.12f)
                 val wave = d.range(0f, TURN)
-                val ox = sx + cos(rot + i * 2.1f) * 0.14f
-                val oz = sz + sin(rot + i * 2.1f) * 0.14f
+                val ox = sx + cos(rot + i * 2.1f) * (if (heroMode == 2) 0.18f else 0.12f)
+                val oz = sz + sin(rot + i * 2.1f) * (if (heroMode == 2) 0.18f else 0.12f)
                 val ring = floatArrayOf(0f, 0.55f, 1f, 0.90f, 0.35f, 0f)
                 val rise = floatArrayOf(0.02f, 0.05f, 0.15f, 0.08f, -0.04f, -0.08f)
                 lathe(ring.size, sSides, { n, s ->
@@ -320,8 +327,9 @@ internal object Underwater {
                 }
             }
 
-            // Tall branching staghorn centerpiece (reaching 1.30..1.75 m!).
+            // Branching staghorn coral: commanding 1.85..2.05 m hero when heroMode == 0, lower overlapping companion otherwise.
             val depth = pick(3, 2, 2, 1)
+            val stagScale = when (heroMode) { 0 -> 1.28f; 1 -> 0.72f; else -> 0.58f }
             fun grow(x: Float, y: Float, z: Float, turn: Float, up: Float, long: Float, thick: Float, lvl: Int) {
                 val out = cos(up) * long
                 val ex = x + cos(turn) * out; val ey = y + sin(up) * long; val ez = z + sin(turn) * out
@@ -338,24 +346,31 @@ internal object Underwater {
                 val first = d.range(0f, TURN)
                 for (n in 0 until twigs) {
                     val aim = if (lvl == 3) first + n * 1.57f + d.range(-0.3f, 0.3f) else turn + (n - 0.5f) * d.range(1.05f, 1.75f)
-                    val rise = (up + d.range(-0.28f, 0.22f) - if (lvl == 3) 0.36f else 0f).coerceIn(0.50f, 1.48f)
-                    grow(ex, ey - thick * 0.25f, ez, aim, rise, long * d.range(0.74f, 0.90f), thick * 0.68f, lvl - 1)
+                    val rise = (up + d.range(-0.24f, 0.24f) - if (lvl == 3) 0.30f else 0f).coerceIn(0.55f, 1.50f)
+                    grow(ex, ey - thick * 0.25f, ez, aim, rise, long * d.range(0.76f, 0.92f), thick * 0.68f, lvl - 1)
                 }
             }
-            val cx = rx(-0.08f, -0.06f); val cz = rz(-0.08f, -0.06f)
-            grow(cx, 0.08f, cz, rot + 0.4f, 1.42f, d.range(0.48f, 0.60f), 0.092f, 3)
+            val cx = if (heroMode == 0) rx(-0.04f, -0.04f) else rx(-0.26f, 0.08f)
+            val cz = if (heroMode == 0) rz(-0.04f, -0.04f) else rz(-0.26f, 0.08f)
+            grow(cx, 0.10f, cz, rot + 0.4f, 1.44f, d.range(0.50f, 0.60f) * stagScale, 0.092f * (0.75f + 0.25f * stagScale), 3)
         }
 
-        // 2. Delicate sea-fan lace backdrop + lush waving sea anemones nestled around the garden foot.
+        // 2. Overlapping sea-fan lace (towering 1.72..1.98 m cathedral hero when heroMode == 1) + anemones around the foot.
         if (level < 3) {
             val fol = FoliageBuilder()
-            val fx = rx(-0.34f, -0.22f); val fz = rz(-0.34f, -0.22f)
-            addFanLace(fol, d, fx, 0.16f, fz, rot + 0.6f, height = d.range(0.85f, 1.25f), rootHex = intArrayOf(0x9a3a64, 0xc27e2c, 0xc23e2c)[(variant + 2) % 3], tipHex = intArrayOf(0xf4acc4, 0xffe49c, 0xffb28a)[(variant + 2) % 3], depth = pick(4, 3, 2, 0))
+            val fanH = if (heroMode == 1) d.range(1.68f, 1.96f) else d.range(0.75f, 1.05f)
+            val fx = if (heroMode == 1) rx(0.02f, -0.08f) else rx(-0.20f, -0.18f)
+            val fz = if (heroMode == 1) rz(0.02f, -0.08f) else rz(-0.20f, -0.18f)
+            addFanLace(fol, d, fx, 0.18f, fz, rot + 0.5f, height = fanH, rootHex = intArrayOf(0x9a3a64, 0xc27e2c, 0xc23e2c)[(variant + 2) % 3], tipHex = intArrayOf(0xf4acc4, 0xffe49c, 0xffb28a)[(variant + 2) % 3], depth = pick(4, 3, 2, 0))
+            if (heroMode == 1 && level < 2) {
+                // Secondary overlapping daughter fan turned at an angle for lush depth.
+                addFanLace(fol, d, fx + rx(0.18f, 0.14f), 0.16f, fz + rz(0.18f, 0.14f), rot + 1.4f, height = fanH * 0.56f, rootHex = root, tipHex = tip, depth = pick(3, 2, 0, 0))
+            }
             val anemCount = pick(3, 2, 1, 0)
             for (k in 0 until anemCount) {
                 val a = rot + k * 2.1f + 0.8f
-                val r = d.range(0.32f, 0.52f)
-                addAnemoneCrown(fol, d, cos(a) * r, 0.15f, sin(a) * r, r = d.range(0.14f, 0.22f), tall = d.range(0.11f, 0.17f), paletteIdx = variant + k, tentacles = pick(14, 10, 7, 0))
+                val r = d.range(0.26f, 0.44f)
+                addAnemoneCrown(fol, d, cos(a) * r, 0.16f, sin(a) * r, r = d.range(0.14f, 0.22f), tall = d.range(0.11f, 0.17f), paletteIdx = variant + k, tentacles = pick(14, 10, 7, 0))
             }
             foliage(fol)
         }
@@ -485,12 +500,12 @@ internal object Underwater {
         }
     }
 
-    /** A tall flat lace of fine branches on a dark rocky foot, standing across the current. */
+    /** One towering hero sea-fan lace overlapped by shorter angled daughter fans and a nestled anemone. */
     fun seaFan(b: ItemBuilder, variant: Int, seed: Long = 3301L + variant * 149L) = with(b) {
         val d = Dice(abs((seed * 48271L + variant * 47L + 3301L) % 2_000_000_000L) + 11L)
         val root = intArrayOf(0x9a3c64, 0xc0822c, 0xc64430)[variant % 3]
         val tip = intArrayOf(0xf4acc6, 0xffe69c, 0xffb28a)[variant % 3]
-        val wide = floatArrayOf(1.05f, 1.20f, 0.88f)[variant % 3]
+        val wide = floatArrayOf(1.05f, 1.18f, 0.90f)[variant % 3]
         val levels = pick(4, 3, 3, 2)
         val stems = 4
         fun MeshBuffer.split(x: Float, y: Float, lean: Float, long: Float, thick: Float, level: Int) {
@@ -509,37 +524,44 @@ internal object Underwater {
             }
         }
         solid(dark = -0.1f, shade = 0.75f, line = pick(0.45f, 0f, 0f, 0f)) {
-            ball(0f, 0.05f, 0f, 0.32f, 0.12f, 0.26f, pick(3, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
+            ball(0f, 0.05f, 0f, 0.34f, 0.13f, 0.28f, pick(3, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
                 mixed(0x142c38, 0x2c5c62, 0.3f + 0.5f * up.coerceAtLeast(0f))
             }
+            // Commanding tall hero sea-fan spire (~1.65..1.90 m).
             for (i in 0 until stems) {
-                val lean = ((i + 0.5f) / stems - 0.5f) * 2.15f
-                split(0f, 0.02f, lean, floatArrayOf(0f, 0f, 0.68f, 0.56f, 0.46f)[levels] * (1 - 0.12f * abs(lean)), 0.036f, levels)
+                val lean = ((i + 0.5f) / stems - 0.5f) * 2.05f
+                split(0f, 0.04f, lean, floatArrayOf(0f, 0f, 0.78f, 0.66f, 0.55f)[levels] * (1 - 0.12f * abs(lean)), 0.040f, levels)
             }
         }
         if (level < 2) {
             val fol = FoliageBuilder()
-            addAnemoneCrown(fol, d, 0.24f, 0.10f, 0.16f, r = 0.14f, tall = 0.10f, paletteIdx = variant + 1, tentacles = pick(10, 7, 0, 0))
+            // Two staggered overlapping smaller daughter fans tucked in front/aside for depth and height contrast.
+            addFanLace(fol, d, -0.22f, 0.10f, 0.20f, 0.85f, height = d.range(0.78f, 1.02f), rootHex = intArrayOf(0xb8382c, 0x9a3a64, 0xc27e2c)[variant % 3], tipHex = intArrayOf(0xffb48a, 0xf6b8cc, 0xffe69c)[variant % 3], depth = pick(3, 2, 0, 0))
+            addFanLace(fol, d, 0.24f, 0.08f, -0.16f, -0.75f, height = d.range(0.45f, 0.64f), rootHex = root, tipHex = tip, depth = pick(3, 2, 0, 0))
+            addAnemoneCrown(fol, d, 0.20f, 0.10f, 0.22f, r = 0.15f, tall = 0.11f, paletteIdx = variant + 1, tentacles = pick(10, 7, 0, 0))
             foliage(fol)
         }
     }
 
-    /** Multi-tiered ruffled table coral shelves with a pale painted rim and brain coral companion. */
+    /** Multi-tiered asymmetric pagoda table coral: one broad leading canopy stepping down into overlapping low skirts. */
     fun plateCoral(b: ItemBuilder, variant: Int, seed: Long = 3607L + variant * 157L) = with(b) {
         val d = Dice(abs((seed * 48271L + variant * 59L + 3607L) % 2_000_000_000L) + 13L)
         val deep = intArrayOf(0x1b6476, 0x2a7658, 0x8a4258)[variant % 3]
         val fresh = intArrayOf(0x5eb8b4, 0x98c988, 0xe29894)[variant % 3]
         val rim = intArrayOf(0xecf2dc, 0xf4eec4, 0xfae6d6)[variant % 3]
-        val sides = pick(13, 10, 8, 6)
-        val plates = pick(4, 4, 3, 3)
+        val sides = pick(11, 9, 7, 5)
+        val plates = pick(5, 4, 3, 3)
+        val leadH = d.range(1.22f, 1.48f)
         solid(dark = -0.12f, line = pick(0.55f, 0.45f, 0f, 0f)) {
             color(deep, 0.68f)
-            tube(floatArrayOf(0f, -0.1f, 0f, 0.06f, 0.42f, 0.03f, 0f, 0.92f, 0f), pick(4, 3, 2, 1), pick(6, 5, 4, 3)) { 0.20f - 0.09f * it }
+            tube(floatArrayOf(0f, -0.08f, 0f, 0.08f, leadH * 0.52f, 0.04f, 0f, leadH * 0.94f, 0f), pick(4, 3, 2, 1), pick(6, 5, 4, 3)) { 0.22f - 0.10f * it }
             for (i in 0 until plates) {
-                val turn = i * 2.2f + d.range(-0.3f, 0.3f)
-                val size = (0.72f - i * 0.09f) * d.range(0.9f, 1.12f)
-                val off = 0.28f - i * 0.04f
-                val y = 0.22f + i * 0.22f
+                val frac = i.toFloat() / max(1, plates - 1)
+                val turn = i * 2.25f + d.range(-0.28f, 0.28f)
+                // Broad leading canopy near the upper-mid tier + smaller lower/upper overlapping shelves.
+                val size = (if (i == plates - 2) 0.78f else 0.62f - abs(frac - 0.65f) * 0.34f) * d.range(0.92f, 1.10f)
+                val off = 0.26f * (1f - 0.45f * frac)
+                val y = 0.20f + frac * (leadH - 0.22f)
                 val wave = d.range(0f, TURN)
                 val ring = floatArrayOf(0f, 0.55f, 1f, 0.92f, 0.4f, 0f)
                 val rise = floatArrayOf(0.02f, 0.05f, 0.17f, 0.10f, -0.03f, -0.07f)
@@ -554,7 +576,7 @@ internal object Underwater {
                 }
             }
             if (level < 2) {
-                addBrainDome(-0.34f, 0.06f, 0.30f, 0.22f, 0.20f, pick(5, 4, 3, 2), pick(12, 8, 6, 5), 0x744620, 0xe4c678, seed)
+                addBrainDome(-0.30f, 0.08f, 0.26f, 0.24f, 0.22f, pick(5, 4, 3, 2), pick(12, 8, 6, 5), 0x744620, 0xe4c678, seed)
             }
         }
     }

@@ -5,6 +5,7 @@ import dev.inkweaver.app.paint.FoliageBuilder.Companion.blend
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
 
@@ -13,64 +14,133 @@ internal object Desert {
     private const val TURN = 2 * PI.toFloat()
     private fun rgb(c: Int) = Painter.rgb(c)
 
-    /** Sand in the sun and in the shade, from the crest to the foot, where a dune takes the colour of the ground. */
-    val LIT = rgb(0xfaf0d8)
-    val DIM = rgb(0xc49c80)
+    /** Sand in the sun and in the shade, from the razor crest to the foot, where a dune takes the colour of the ground. */
+    val LIT = rgb(0xfdf4db)
+    val DIM = rgb(0x9f6d56)
+    private val LIT_MID = rgb(0xf4e3bb)
+    private val DIM_DEEP = rgb(0x885745)
     private val FOOT = rgb(0xead9b2)
-    private val FOOT_DIM = rgb(0xd9bf98)
-    private val WIND = rgb(0xc9a878)
-    private val INK = rgb(0x5a3c30)
+    private val FOOT_DIM = rgb(0xd4b68e)
+    private val RIPPLE_LIT = rgb(0xfff7e2)
+    private val WIND = rgb(0xc39968)
+    private val INK = rgb(0x4b2f24)
 
     // --- dunes ---
 
-    /** Where the crest runs and how high it is, from the front (0) to the back (1). */
-    private class Crest(val sway: Float, val phase: Float, val summit: Float, val height: Float, val lit: Float, val dim: Float, val across: Boolean) {
+    /** Where the razor S-crest runs and how high it is, from one horn (0) to the other (1). */
+    private class Crest(
+        val sway: Float,
+        val phase: Float,
+        val summit: Float,
+        val height: Float,
+        val lit: Float,
+        val dim: Float,
+        val yaw: Float,
+    ) {
+        private val cy = cos(yaw)
+        private val sy = sin(yaw)
+
         fun height(u: Float): Float {
-            val t = if (u < summit) u / summit else (1 - u) / (1 - summit)
-            return height * Painter.step(0f, 1f, t) * (0.94f + 0.06f * cos(u * 9f))
+            val t = if (u < summit) u / summit else (1f - u) / (1f - summit)
+            return height * Painter.step(0f, 1f, t) * (0.94f + 0.06f * cos(u * 8.2f + phase))
         }
 
-        /** The crest at [u], or a point [s] of the way down its lit (-1) or shaded (1) side. */
+        /** The sharp S-crest at [u], or a point [s] of the way down its sunlit windward (-1) or steep shaded lee (1) side. */
         fun at(u: Float, side: Float, s: Float, lift: Float = 0f): FloatArray {
             val h = height(u)
-            val along = 2f * (1 - 2 * u); val off = sway * sin(u * 5.6f + phase) * (1 - u * 0.4f) + side * s * h * if (side < 0) lit else dim
-            val y = h * (1 - s) * (1 - 0.42f * s) - 0.05f * s + lift
-            return if (across) floatArrayOf(along, y, -off) else floatArrayOf(off, y, along)
+            val along = 1.98f * (1f - 2f * u)
+            // Pronounced barchan / S-curve sweep along the razor crest line.
+            val sCurve = sway * sin((u - 0.5f) * 6.2f + phase) * (1f - 0.22f * abs(u - 0.5f))
+            val spread = if (side < 0f) lit * s.pow(0.90f) else dim * s.pow(1.08f)
+            val off = sCurve + side * spread * h
+            // Windward side (-1) swells smoothly convex; lee slip-face (+1) drops sharply concave below the razor crest.
+            val y = if (side < 0f) {
+                (h * (1f - s.pow(1.22f)) + lift).coerceAtLeast(0f)
+            } else {
+                (h * (1f - s).pow(1.58f) + lift).coerceAtLeast(0f)
+            }
+            var rx = off * cy + along * sy
+            var rz = -off * sy + along * cy
+            val r2 = rx * rx + rz * rz
+            val maxR = 2.12f
+            if (r2 > maxR * maxR) {
+                val k = maxR / kotlin.math.sqrt(r2)
+                rx *= k; rz *= k
+            }
+            return floatArrayOf(rx, y, rz)
         }
     }
 
-    private val CRESTS = listOf(
-        // The crest climbs toward the back in an S, so that both sides show.
-        Crest(0.42f, 0.6f, 0.6f, 0.92f, 1.75f, 1.5f, false),
-        // A long bent crest across the view, with its shaded side to the viewer.
-        Crest(0.34f, 2.2f, 0.46f, 0.78f, 1.9f, 1.55f, true),
-        Crest(-0.4f, 0.3f, 0.48f, 0.86f, 1.6f, 1.75f, false),
-    )
-
-    fun dune(b: ItemBuilder, variant: Int) = with(b) {
-        val crest = CRESTS[variant]
-        val rows = pick(18, 14, 10, 6); val down = pick(floatArrayOf(0f, 0.22f, 0.5f, 0.78f, 1f), floatArrayOf(0f, 0.3f, 0.65f, 1f), floatArrayOf(0f, 0.4f, 1f))
-        val d = Dice(8101L + variant * 17)
-        // Painted like the ground it rises from: its light is in the colours, so it keeps the tone of every mood.
+    fun dune(b: ItemBuilder, variant: Int, seed: Long = 8101L + variant * 17L) = with(b) {
+        val d = Dice(abs((seed * 48271L + variant * 131L + 8101L) % 2_000_000_000L) + 17L)
+        val sign = if (variant % 2 == 0) 1f else -1f
+        // Oblique 3/4 orientation so every dune displays its sweeping S-crest, sunlit windward ripples, and shaded lee face.
+        val baseYaw = when (variant % 3) {
+            0 -> d.range(0.42f, 0.68f)
+            1 -> d.range(-0.78f, -0.48f)
+            else -> d.range(0.75f, 1.02f)
+        }
+        val crest = Crest(
+            sway = sign * d.range(0.54f, 0.76f),
+            phase = d.range(-0.45f, 0.65f) + variant * 0.6f,
+            summit = d.range(0.42f, 0.60f),
+            height = d.range(0.86f, 1.08f),
+            lit = d.range(1.50f, 1.84f),
+            dim = d.range(0.96f, 1.24f),
+            yaw = baseYaw,
+        )
+        val rows = pick(24, 18, 12, 7)
+        val down = pick(
+            floatArrayOf(0f, 0.14f, 0.34f, 0.58f, 0.80f, 1f),
+            floatArrayOf(0f, 0.22f, 0.50f, 0.78f, 1f),
+            floatArrayOf(0f, 0.35f, 0.70f, 1f),
+            floatArrayOf(0f, 0.45f, 1f),
+        )
+        // Painted like the ground it rises from: sharp lit/shade split along the S-crest + rhythmic wind ripples.
         foliage(FoliageBuilder().apply {
             for (side in floatArrayOf(-1f, 1f)) {
-                val (top, foot) = if (side < 0) LIT to FOOT else DIM to FOOT_DIM
                 var last = IntArray(0)
                 for (n in 0..rows) {
+                    val u = n.toFloat() / rows
                     val now = IntArray(down.size) { k ->
-                        val p = crest.at(n.toFloat() / rows, side, down[k]); val low = down[k] * down[k]
-                        vertex(p[0], p[1], p[2], blend(top, foot, low), if (side < 0) 0.03f + 0.05f * low else 0.42f - 0.3f * low, 0.97f + 0.05f * Noise.value(p[0] * 2, p[1] * 3, p[2] * 2))
+                        val s = down[k]
+                        val p = crest.at(u, side, s)
+                        val low = s.pow(1.45f)
+                        val col = if (side < 0f) {
+                            val mid = blend(LIT, LIT_MID, Painter.step(0f, 0.55f, s))
+                            blend(mid, FOOT, low)
+                        } else {
+                            // Deepest shadow right beneath the razor slip-face lip, softening toward the sandy foot.
+                            val lipShade = blend(DIM_DEEP, DIM, Painter.step(0f, 0.45f, s))
+                            blend(lipShade, FOOT_DIM, low)
+                        }
+                        val ink = if (side < 0f) 0.02f + 0.05f * low else 0.56f - 0.38f * low
+                        vertex(p[0], p[1], p[2], col, ink, 0.97f + 0.04f * Noise.value(p[0] * 2f, p[1] * 3f, p[2] * 2f))
                     }
                     if (n > 0) for (k in 1 until down.size) { triangle(last[k - 1], now[k - 1], now[k]); triangle(last[k - 1], now[k], last[k]) }
                     last = now
                 }
             }
-            line(pick(24, 18, 12, 7), 0.02f, INK, 0.9f) { t -> crest.at(0.04f + 0.92f * t, 1f, 0f, 0.004f) }
-            // Fine lines that the wind has drawn along the lit side.
-            val lines = pick(9, 7, 4, 0)
-            for (i in 0 until lines) {
-                val s = 0.16f + 0.7f * (i + d.range(0f, 0.6f)) / lines; val from = d.range(0.16f, 0.4f); val to = from + d.range(0.26f, 0.48f)
-                line(pick(8, 6, 4), 0.013f, WIND, 0.42f) { t -> crest.at(Painter.mix(from, to, t), -1f, s + 0.05f * sin(t * 4 + i), 0.014f) }
+            // Crisp calligraphic umber ink line along the sharp S-shaped knife-edge crest.
+            line(pick(30, 22, 14, 8), 0.026f, INK, 0.94f) { t -> crest.at(0.03f + 0.94f * t, 1f, 0f, 0.006f) }
+
+            // Rhythmic parallel wind ripples sweeping across the sunlit windward slope (bright crest + warm shadow trough).
+            val rippleBands = pick(16, 11, 6, 0)
+            for (i in 0 until rippleBands) {
+                val sBase = 0.12f + 0.78f * (i + d.range(0f, 0.35f)) / max(1, rippleBands)
+                val from = d.range(0.10f, 0.34f)
+                val to = (from + d.range(0.32f, 0.56f)).coerceAtMost(0.92f)
+                val wavePh = i * 1.1f + d.range(0f, 2f)
+                // Shadow trough of the wind ripple.
+                line(pick(10, 7, 5), 0.017f, WIND, 0.46f) { t ->
+                    crest.at(Painter.mix(from, to, t), -1f, (sBase + 0.045f * sin(t * 5.2f + wavePh)).coerceIn(0.04f, 0.94f), 0.013f)
+                }
+                // Highlighted sunlit crest of the wind ripple right beside it.
+                if (level < 2 && i % 2 == 0) {
+                    line(pick(8, 6, 4), 0.011f, RIPPLE_LIT, 0.05f) { t ->
+                        crest.at(Painter.mix(from, to, t), -1f, (sBase - 0.025f + 0.045f * sin(t * 5.2f + wavePh)).coerceIn(0.03f, 0.92f), 0.015f)
+                    }
+                }
             }
         })
     }

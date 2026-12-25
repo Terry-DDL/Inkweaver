@@ -374,39 +374,55 @@ class ThingsPreviewTest {
             val vP = i % WorldKit.variants(WorldKind.PLATE_CORAL)
             val vS = i % WorldKit.variants(WorldKind.TUBE_SPONGE)
             val vK = i % WorldKit.variants(WorldKind.KELP)
-            val garden = placeAt(WorldKind.CORAL, vC, 1.15f, MoodPalette.SEA_NOON, x = -0.8f, z = 0.2f, seed = s) +
-                placeAt(WorldKind.SEA_FAN, vF, 1.15f, MoodPalette.SEA_NOON, x = 0.9f, z = -0.2f, seed = s + 11L) +
-                placeAt(WorldKind.PLATE_CORAL, vP, 1.05f, MoodPalette.SEA_NOON, x = 0.0f, z = 0.8f, seed = s + 23L) +
-                placeAt(WorldKind.TUBE_SPONGE, vS, 1.05f, MoodPalette.SEA_NOON, x = -1.6f, z = 0.8f, seed = s + 37L)
+            val garden = placeAt(WorldKind.CORAL, vC, 1.18f, MoodPalette.SEA_NOON, x = -0.35f, z = 0.05f, seed = s) +
+                placeAt(WorldKind.SEA_FAN, vF, 0.92f, MoodPalette.SEA_NOON, x = 0.42f, z = -0.35f, seed = s + 11L) +
+                placeAt(WorldKind.PLATE_CORAL, vP, 0.86f, MoodPalette.SEA_NOON, x = 0.18f, z = 0.52f, seed = s + 23L) +
+                placeAt(WorldKind.TUBE_SPONGE, vS, 0.82f, MoodPalette.SEA_NOON, x = -0.92f, z = 0.42f, seed = s + 37L)
             val gardenTris = garden.sumOf { it.triangles }
             assertTrue("Coral garden seed $s tris=$gardenTris > 8000", gardenTris <= 8000)
             garden + placeAt(WorldKind.KELP, vK, 1.0f, MoodPalette.SEA_NOON, x = 1.8f, z = -1.2f, seed = s + 53L)
         }
 
-        // 3. Desert: dunes & stratified rock formations
+        // 3. Desert: S-crested dunes with wind ripples & stratified desert rock (arches, towers, mesas)
+        val desertSeeds = longArrayOf(901L, 1002L, 1103L, 1204L)
         sheetFor("04_desert_dunes_rocks", MoodPalette.DESERT_NOON, dist = 16f, eyeY = 1.6f, lookY = 2.4f) { i ->
+            val s = desertSeeds[i]
             val vD = i % WorldKit.variants(WorldKind.DUNE)
             val vR = i % WorldKit.variants(WorldKind.ROCK)
-            placeAt(WorldKind.DUNE, vD, 2.6f, MoodPalette.DESERT_NOON, x = -1.8f, z = -1.5f) +
-                placeAt(WorldKind.ROCK, vR, 2.2f, MoodPalette.DESERT_NOON, x = 2.6f, z = 0.5f)
+            placeAt(WorldKind.DUNE, vD, 2.6f, MoodPalette.DESERT_NOON, x = -2.1f, z = -1.2f, seed = s) +
+                placeAt(WorldKind.ROCK, vR, 2.2f, MoodPalette.DESERT_NOON, x = 2.6f, z = 0.5f, seed = s + 19L)
         }
         sheetFor("04b_desert_peaks", MoodPalette.DESERT_NOON, dist = 34f, eyeY = 1.6f, lookY = 6.2f) { i ->
+            val s = desertSeeds[i]
             val v = i % WorldKit.variants(WorldKind.MOUNTAIN)
-            placeAt(WorldKind.MOUNTAIN, v, scale = 14f, palette = MoodPalette.DESERT_NOON)
+            val batches = placeAt(WorldKind.MOUNTAIN, v, scale = 14f, palette = MoodPalette.DESERT_NOON, seed = s)
+            val tris = batches.sumOf { it.triangles }
+            assertTrue("Desert peak seed $s char $v tris=$tris > 6000", tris <= 6000)
+            batches
         }
 
-        // 4. Rocks and trees near the person: scholar rock, pine, willow, plum
+        // 4. Rocks and trees near the person: scholar rock, pine, willow, plum (4 distinct seeds each, trees <= 5k tris)
+        val nearSeeds = longArrayOf(1301L, 1402L, 1503L, 1604L)
         sheetFor("05_near_scholar_rock", MoodPalette.DAWN, dist = 5.5f, eyeY = 1.6f, lookY = 1.2f) { i ->
-            placeAt(WorldKind.SCHOLAR_ROCK, i % WorldKit.variants(WorldKind.SCHOLAR_ROCK), 1.0f, MoodPalette.DAWN)
+            placeAt(WorldKind.SCHOLAR_ROCK, i % WorldKit.variants(WorldKind.SCHOLAR_ROCK), 1.0f, MoodPalette.DAWN, seed = nearSeeds[i])
         }
         sheetFor("06_near_pine", MoodPalette.DAWN, dist = 11.5f, eyeY = 1.6f, lookY = 2.7f) { i ->
-            placeAt(WorldKind.PINE, i % WorldKit.variants(WorldKind.PINE), 1.0f, MoodPalette.DAWN)
+            val batches = placeAt(WorldKind.PINE, i % WorldKit.variants(WorldKind.PINE), 1.0f, MoodPalette.DAWN, seed = nearSeeds[i])
+            val tris = batches.sumOf { it.triangles }
+            assertTrue("Pine seed ${nearSeeds[i]} tris=$tris > 5000", tris <= 5000)
+            batches
         }
         sheetFor("07_near_willow", MoodPalette.DAWN, dist = 10.5f, eyeY = 1.6f, lookY = 2.2f) { i ->
-            placeAt(WorldKind.WILLOW, i % WorldKit.variants(WorldKind.WILLOW), 1.0f, MoodPalette.DAWN)
+            val batches = placeAt(WorldKind.WILLOW, i % WorldKit.variants(WorldKind.WILLOW), 1.0f, MoodPalette.DAWN, seed = nearSeeds[i])
+            val tris = batches.sumOf { it.triangles }
+            assertTrue("Willow seed ${nearSeeds[i]} tris=$tris > 5000", tris <= 5000)
+            batches
         }
         sheetFor("08_near_plum", MoodPalette.DAWN, dist = 9.0f, eyeY = 1.6f, lookY = 2.0f) { i ->
-            placeAt(WorldKind.PLUM, i % WorldKit.variants(WorldKind.PLUM), 1.0f, MoodPalette.DAWN)
+            val batches = placeAt(WorldKind.PLUM, i % WorldKit.variants(WorldKind.PLUM), 1.0f, MoodPalette.DAWN, seed = nearSeeds[i])
+            val tris = batches.sumOf { it.triangles }
+            assertTrue("Plum seed ${nearSeeds[i]} tris=$tris > 5000", tris <= 5000)
+            batches
         }
     }
 }
