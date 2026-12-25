@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.SculptField
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -14,9 +15,23 @@ object Contours {
     /**
      * Vertices at the same place are joined first and share one normal, so hard edges leave no gap in the line.
      *
+     * Brush thickness responds to light, gravity, and joint concavity (IW-65): thick below and in the shade,
+     * thin or broken in the light, and suppressed inside concave joints and detail-body junctions so outlines
+     * never double at joints.
+     *
      * @param width scales the line. Fine pieces use less than 1, so that ink does not swallow them.
+     * @param field optional sculpture SDF; enables light-break retraction and joint/junction suppression.
+     * @param isDetail true when outlining a separate detail mesh attached to [field].
      */
-    fun of(positions: FloatArray, normals: FloatArray, indices: IntArray, viewer: FloatArray, width: Float = 1f): Contour {
+    fun of(
+        positions: FloatArray,
+        normals: FloatArray,
+        indices: IntArray,
+        viewer: FloatArray,
+        width: Float = 1f,
+        field: SculptField? = null,
+        isDetail: Boolean = false,
+    ): Contour {
         val weld = weld(positions)
         val count = weld.count
         val place = FloatArray(count * 3)
@@ -39,18 +54,68 @@ object Contours {
             val angle = atan2(n, ux * vx + uy * vy + uz * vz)
             sum[a] += nx / n * angle; sum[a + 1] += ny / n * angle; sum[a + 2] += nz / n * angle
         }
+
+        // Normalize smooth vertex normals first so we can measure local concavity at joints.
+        val unitN = FloatArray(count * 3)
         for (i in 0 until count) {
             val o = i * 3
             var n = if (length(sum[o], sum[o + 1], sum[o + 2]) > 0.05f) sum else spare
             var l = length(n[o], n[o + 1], n[o + 2])
             if (l < 1e-6f) { n = UP; l = 1f }
             val at = if (n === UP) 0 else o
+            unitN[o] = n[at] / l; unitN[o + 1] = n[at + 1] / l; unitN[o + 2] = n[at + 2] / l
+        }
+
+        // Concave creases have neighbouring vertices rising above the local tangent plane (`dot(p_j - p_i, n_i) > 0`).
+        val concaveSum = FloatArray(count)
+        val concaveDeg = IntArray(count)
+        for (t in indices.indices step 3) {
+            val v0 = weld.of[indices[t]]; val v1 = weld.of[indices[t + 1]]; val v2 = weld.of[indices[t + 2]]
+            if (v0 == v1 || v1 == v2 || v0 == v2) continue
+            addConcavity(v0, v1, place, unitN, concaveSum, concaveDeg)
+            addConcavity(v1, v2, place, unitN, concaveSum, concaveDeg)
+            addConcavity(v2, v0, place, unitN, concaveSum, concaveDeg)
+        }
+
+        val lx = Painter.LIGHT[0]; val ly = Painter.LIGHT[1]; val lz = Painter.LIGHT[2]
+        for (i in 0 until count) {
+            val o = i * 3
+            val nx = unitN[o]; val ny = unitN[o + 1]; val nz = unitN[o + 2]
             val x = place[o]; val y = place[o + 1]; val z = place[o + 2]
             val distance = length(viewer[0] - x, viewer[1] - y, viewer[2] - z)
-            // The brush presses and lifts slowly along the line.
-            val press = 0.55f + 0.9f * Noise.value(x * 1.7f + 9, y * 1.7f, z * 1.7f)
-            val w = max(distance, 1f) * WIDTH * width * press
-            place[o] = x + n[at] / l * w; place[o + 1] = y + n[at + 1] / l * w; place[o + 2] = z + n[at + 2] / l * w
+
+            // Thick below and in the shade; thin or broken in the light.
+            val lightDot = nx * lx + ny * ly + nz * lz
+            val below = smoothstep(0.20f, -0.62f, ny)
+            val shade = smoothstep(0.30f, -0.55f, lightDot)
+            val litTop = smoothstep(0.14f, 0.72f, lightDot) * smoothstep(-0.08f, 0.48f, ny)
+            val brush = Noise.value(x * 2.1f + 9f, y * 2.1f, z * 2.1f - 3f)
+            val heavy = max(below, shade)
+            var press = (0.58f + 0.92f * heavy + (brush - 0.5f) * 0.42f) * (1f - litTop * 0.86f)
+
+            // Never double at joints: suppress inside concave folds and where details enter the body.
+            val meanConcave = if (concaveDeg[i] > 0) concaveSum[i] / concaveDeg[i] else 0f
+            var jointKeep = 1f - smoothstep(0.055f, 0.22f, meanConcave)
+            if (field != null) {
+                if (isDetail) {
+                    val sdf = field.sample(x, y, z)
+                    jointKeep *= smoothstep(0.015f, 0.095f, sdf)
+                } else {
+                    val probe = 0.085f
+                    val occ = ((probe - field.sample(x + nx * probe, y + ny * probe, z + nz * probe)) / probe).coerceIn(0f, 1f)
+                    jointKeep *= (1f - smoothstep(0.32f, 0.72f, occ))
+                }
+            }
+            press *= jointKeep
+
+            val baseW = max(distance, 1f) * WIDTH * width
+            // For subjects (`field != null`), retract slightly inside the solid where the line breaks in light or at joints.
+            val w = if (field != null && (press < 0.16f || (litTop > 0.36f && brush < 0.62f))) {
+                -0.0006f
+            } else {
+                baseW * press.coerceAtLeast(0.05f)
+            }
+            place[o] = x + nx * w; place[o + 1] = y + ny * w; place[o + 2] = z + nz * w
         }
         val out = IntArray(indices.size)
         var m = 0
@@ -60,6 +125,24 @@ object Contours {
             out[m++] = a; out[m++] = c; out[m++] = b
         }
         return Contour(place, out.copyOf(m))
+    }
+
+    private fun addConcavity(a: Int, b: Int, place: FloatArray, unitN: FloatArray, sum: FloatArray, deg: IntArray) {
+        val ao = a * 3; val bo = b * 3
+        val dx = place[bo] - place[ao]; val dy = place[bo + 1] - place[ao + 1]; val dz = place[bo + 2] - place[ao + 2]
+        val len = length(dx, dy, dz)
+        if (len < 1e-5f) return
+        val inv = 1f / len
+        val ca = (dx * unitN[ao] + dy * unitN[ao + 1] + dz * unitN[ao + 2]) * inv
+        val cb = -(dx * unitN[bo] + dy * unitN[bo + 1] + dz * unitN[bo + 2]) * inv
+        if (ca > 0f) sum[a] += ca
+        if (cb > 0f) sum[b] += cb
+        deg[a]++; deg[b]++
+    }
+
+    private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
+        val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     internal fun area(p: FloatArray, a: Int, b: Int, c: Int): Float {

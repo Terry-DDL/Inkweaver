@@ -260,7 +260,7 @@ class PaintedWorld private constructor(
                     val m = s.mesh
                     out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush))
                     // Lines go into the same batch: each further subject then costs one draw call, not two.
-                    if (s.line > 0) contour(painter, out.of(s.texture, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line)
+                    if (s.line > 0) contour(painter, out.of(s.texture, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line, field = subject.sculpture?.field, isDetail = s.detail)
                 }
                 // Only one that travels needs a shadow of its own; the others' lie with the items' shadows.
                 val shadow = if (dry && travels(subject.design)) {
@@ -298,7 +298,7 @@ class PaintedWorld private constructor(
                     target.addMetric(m.positions, m.normals, m.indices, paint)
                 }
                 if (s.line > 0 && plan.contours(s)) {
-                    contour(painter, out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line)
+                    contour(painter, out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line, field = skinField, isDetail = s.detail)
                 }
             }
             val skinPicture = if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
