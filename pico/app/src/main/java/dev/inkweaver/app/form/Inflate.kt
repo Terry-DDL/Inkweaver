@@ -17,8 +17,13 @@ class SheetTransform internal constructor(private val scale: Float, private val 
     fun y(sheetY: Float) = (maxY - sheetY) * scale + 0.06f
 }
 
-/** The person's own drawing as a solid. [marks] are the ink lines resting on its front surface. */
-class InflatedDrawing(val body: FormMesh?, val marks: FormMesh?, val transform: SheetTransform)
+/** The person's own drawing as a solid. [marks] are the ink lines resting on its front surface, and [strokes] are the world-space polylines. */
+class InflatedDrawing(
+    val body: FormMesh?,
+    val marks: FormMesh?,
+    val transform: SheetTransform,
+    val strokes: List<FloatArray> = emptyList(),
+)
 
 /** Turns pen strokes into a rounded solid without any AI. */
 object Inflater {
@@ -84,7 +89,7 @@ object Inflater {
                 sheetGrid.solve(cancel)
                 val body = sheetGrid.mesh(PAPER)
                 val marks = marks(lines, outlines, sheetGrid, limits.inflatedTriangles - (body?.triangleCount ?: 0), cancel)
-                return InflatedDrawing(body, marks, transform)
+                return InflatedDrawing(body, marks, transform, lines)
             }
             step *= sqrt(count.toFloat() / bodyBudget) * 1.02f
         }
@@ -412,13 +417,21 @@ object Inflater {
 
         val out = MeshBuffer()
         out.color(INK)
-        for (m in kept) {
+        for ((mi, m) in kept.withIndex()) {
             cancel.check()
             val path = trace(m)
             val heights = FloatArray(m.segments + 1) { grid.height(path[it * 3], path[it * 3 + 1]) }
             settle(heights)
-            for (i in heights.indices) path[i * 3 + 2] = heights[i] + 0.015f
-            Curve.tube(out, path, MARK_SIDES) { MARK_RADIUS }
+            for (i in heights.indices) path[i * 3 + 2] = heights[i] + 0.014f
+            // Calligraphic brush thickness: gentle tapered entry/exit and organic press swell (no blunt stumps, IW-77).
+            val phase = mi * 1.73f
+            Curve.tube(out, path, MARK_SIDES) { u ->
+                val entry = min(1f, u / 0.10f)
+                val exit = min(1f, (1f - u) / 0.14f)
+                val taper = 0.42f + 0.58f * (entry * exit)
+                val press = 0.86f + 0.24f * kotlin.math.sin((u * 5.2f + phase).toDouble()).toFloat()
+                (MARK_RADIUS * taper * press).coerceIn(MARK_RADIUS * 0.34f, MARK_RADIUS * 1.08f)
+            }
         }
         return out.build(dropDegenerate = true)
     }

@@ -457,6 +457,51 @@ class EyeToEyeTest {
     }
 
     @Test
+    fun waitingDrawingShowsLivingInkPaperLightAndColorRunInFromStrokes() {
+        // Test both cat strokes and an unseen synthetic kite/diamond drawing.
+        val unseenDiamond = listOf(
+            floatArrayOf(200f, 100f, 340f, 240f, 200f, 380f, 60f, 240f, 200f, 100f),
+            floatArrayOf(200f, 120f, 200f, 360f),
+            floatArrayOf(85f, 240f, 315f, 240f),
+        )
+        val catStrokes = extractStrokes(dev.inkweaver.app.form.JsonReader(File("src/test/resources/ai/strokes-cat.json").readText()).read())
+        for ((label, st) in listOf("cat" to catStrokes, "unseen_diamond" to unseenDiamond)) {
+            val inflated = FormEngine.inflate(st, PaintLimits.FORM)!!
+            assertTrue("$label keeps world strokes", inflated.strokes.isNotEmpty())
+            val world = PaintedWorld.of(inflated, 11L, PaintLimits(), setting = Setting.LAND)
+            val pic = world.skinPicture
+            assertTrue("$label bakes drawing colour-run atlas", pic != null && pic.width == 512)
+            pic!!
+            val bodyBatch = world.batches.first { it.layer == PaintLayer.SCULPTURE && it.texture == PaintTexture.SKIN }
+
+            // 1. Waiting ink pass has both luminous backlit paper (>0.78 sRGB) and deep wet ink strokes (<0.45 sRGB).
+            var brightPaper = 0; var darkStroke = 0
+            for (v in 0 until bodyBatch.positions.size / 3) {
+                val r = WorldLight.linearToSrgb(bodyBatch.inkColors[v * 4])
+                val g = WorldLight.linearToSrgb(bodyBatch.inkColors[v * 4 + 1])
+                val b = WorldLight.linearToSrgb(bodyBatch.inkColors[v * 4 + 2])
+                val luma = r * 0.299f + g * 0.587f + b * 0.114f
+                if (luma > 0.78f) brightPaper++
+                if (luma < 0.48f) darkStroke++
+            }
+            assertTrue("$label waiting ink has backlit paper ($brightPaper) and dark strokes ($darkStroke)", brightPaper > 20 && darkStroke > 20)
+
+            // 2. Colour atlas shows chromatic mineral wash running in from strokes alongside warm paper light.
+            var chromaPx = 0; var paperPx = 0; var inkPx = 0
+            for (c in pic.pixels) {
+                val r = ((c shr 16) and 255) / 255f
+                val g = ((c shr 8) and 255) / 255f
+                val b = (c and 255) / 255f
+                val hi = max(r, max(g, b)); val lo = min(r, min(g, b))
+                if (hi - lo > 0.16f && hi > 0.35f) chromaPx++
+                if (hi > 0.88f && (hi - lo) < 0.15f) paperPx++
+                if (hi < 0.25f) inkPx++
+            }
+            assertTrue("$label colour atlas has mineral colour ($chromaPx), paper light ($paperPx), and ink ($inkPx)", chromaPx > 1500 && paperPx > 2000 && inkPx > 500)
+        }
+    }
+
+    @Test
     fun renderBeforeOrAfterSnapshotsWhenRequested() {
         val beforeDir = File("/tmp/iw77_before").takeIf { it.isDirectory }
         val afterDir = File("/tmp/iw77_after").takeIf { it.isDirectory }

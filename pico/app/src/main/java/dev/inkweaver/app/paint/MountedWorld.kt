@@ -48,6 +48,8 @@ internal class MountedWorld(
     private class Reflection(val ink: Entity, val inkMat: UnlitMaterial, val color: Entity, val colorMat: UnlitMaterial, val triangles: Int)
 
     private val contourBatches = prepared.batches
+    private val isRawDrawing = prepared.design == null
+    private var drawingBreathZ = 1f
     private val group = BatchGroup("KitWorld").also { PaintedBatchRenderer.setTransform(it.rootEntity, pos = origin) }
     private val swellRoot = Entity().apply {
         setName("SculptureSwellRoot")
@@ -436,7 +438,8 @@ internal class MountedWorld(
         val sm = life?.scaleMul ?: 1f
         val sq = (life?.squashY ?: 1f).coerceIn(0.6f, 1.45f)
         val xz = sm / kotlin.math.sqrt(sq)
-        val sc = if (sm == 1f && sq == 1f) scale else Vector3(scale.x * xz, scale.y * sm * sq, scale.z * xz)
+        val bz = if (isRawDrawing) drawingBreathZ else 1f
+        val sc = if (sm == 1f && sq == 1f && bz == 1f) scale else Vector3(scale.x * xz, scale.y * sm * sq, scale.z * xz * bz)
         // Compensate pivot offset when rolling so the body spins around its axle height (0, rollAxleY, 0) instead of y=0.
         var px = ox; var py = lift + oy; var pz = oz - behind
         if (kotlin.math.abs(rollSpin) > 0.01f) {
@@ -606,6 +609,7 @@ internal class MountedWorld(
         if (w <= 1e-4f) {
             if (!makingActive) return
             makingActive = false
+            if (isRawDrawing) { drawingBreathZ = 1f; placeSculpture() }
             if (!inHandover) for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
             for (b in group.batches) {
                 PaintedBatchRenderer.setTransform(b.inkEntity)
@@ -620,6 +624,11 @@ internal class MountedWorld(
             return
         }
         makingActive = true
+        if (isRawDrawing) {
+            // Subtle breathing thickness on the waiting ink drawing (IW-77).
+            drawingBreathZ = 1f + sin(elapsedSec * 1.45f) * 0.16f * w
+            placeSculpture()
+        }
         if (!inHandover) {
             for ((layer, entity) in sceneryRoots) {
                 val oy = WorldInMaking.layerOffsetY(layer, elapsedSec) * w
@@ -775,8 +784,12 @@ internal class MountedWorld(
         val alpha = if (dt <= 0f) 0f else 1f - exp(-TouchNumbers.CREATURE_TURN_RATE * dt)
         subjectTurn += (target - subjectTurn) * alpha
         if (kotlin.math.abs(subjectTurn) < 1e-4f) subjectTurn = 0f
+        if (isRawDrawing && !makingActive) {
+            // Gentle breathing thickness when the drawing stands on its own with no AI answer (IW-77).
+            drawingBreathZ = 1f + sin(timeSec * 1.35f) * 0.12f
+        }
         if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
-        if (floats || subjectTurn != 0f || target != 0f) placeSculpture()
+        if (floats || isRawDrawing || subjectTurn != 0f || target != 0f) placeSculpture()
 
         val schoolTouch = touch?.takeIf { it.target.kind == TouchKind.SCHOOL }
         if (!shortOfRoom || lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec || (timeSec - lastSchoolUpdateSec) >= SCHOOL_STEP_SEC || schoolTouch !== lastSchoolTouchRef) {
