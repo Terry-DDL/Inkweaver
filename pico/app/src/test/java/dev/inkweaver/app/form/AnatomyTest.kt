@@ -253,6 +253,15 @@ class AnatomyTest {
     }
 
     @Test
+    fun whiskersGoWithTheHead() {
+        for (side in floatArrayOf(-1f, 1f)) for (size in floatArrayOf(0.34f, 0.55f)) for (legs in intArrayOf(0, 4)) {
+            val d = read(animal(side, legs, -side, 0.9f, size, if (legs == 0) 0.25f else 0.5f, false))
+            val tips = d.details.filterIsInstance<Line>().map { it.points.last() }
+            assertEquals("whiskers to both sides", tips[0].z, -tips[1].z, 0.1f)
+        }
+    }
+
+    @Test
     fun aBeingThatFacesTheViewerStaysAsItIs() {
         for (text in listOf(person(), crab())) {
             val d = read(text, false)

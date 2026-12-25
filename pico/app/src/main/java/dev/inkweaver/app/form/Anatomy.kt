@@ -322,7 +322,14 @@ object Anatomy {
         val near = 0.4f * head.radius
         if (head.parts.isEmpty()) return pts.all { toHead(it) < near }
         if (d is Line) {
-            return (toHead(pts.first()) < near || toHead(pts.last()) < near) && pts.count(::mine) * 2 > pts.size
+            val first = toHead(pts.first()) < near
+            if (!first && toHead(pts.last()) >= near) return false
+            // A whisker or an antler may reach over the body; no longer than the head is wide, it is still the head's.
+            var length = 0f
+            for (i in 1 until pts.size) {
+                length += hypot(hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y), pts[i].z - pts[i - 1].z)
+            }
+            return pts.count(::mine) * 2 > pts.size || length < 2f * head.radius
         }
         return toHead(pts.first()) < near && mine(pts.first())
     }
