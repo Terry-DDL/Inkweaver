@@ -11,8 +11,8 @@ package dev.inkweaver.app.content
  *   [onWorldUploaded] confirms every mesh and texture is ready on GPU.
  * - Swelling, ink hold, and outward colour bloom clocks start ONLY after the fade completes,
  *   so even a slow build still shows the full [SWELL_SECONDS], [INK_HOLD_SECONDS], and [BLOOM_SECONDS].
- * - A standing world can change into another one: its colour drains back into ink ([Phase.DRAINING]), the two worlds change
- *   places in ink ([Phase.HANDING_OVER], [handover]), then the usual bloom runs for the new one.
+ * - A world waiting in ink changes into another one in ink ([Phase.HANDING_OVER], [handover]), then the usual bloom runs.
+ *   A world that stands in colour changes in colour ([inColour]): it never goes back to ink.
  * - [onReturn] works cleanly from any active phase (during building, fading, holding, blooming,
  *   or steady), reversing smoothly back to [Phase.PAPER] with a cancel signal for in-flight work.
  */
@@ -25,7 +25,6 @@ class EnterWorldTimeline {
         WAITING_INK,
         BLOOMING,
         STEADY,
-        DRAINING,
         HANDING_OVER,
         RETURNING,
     }
@@ -35,8 +34,9 @@ class EnterWorldTimeline {
         const val SWELL_SECONDS = 0.55f
         const val INK_HOLD_SECONDS = 1.00f
         const val BLOOM_SECONDS = 3.00f
-        const val DRAIN_SECONDS = 1.30f
         const val HANDOVER_SECONDS = 1.60f
+        /** The calm change of one being in all its colours into another. */
+        const val COLOUR_HANDOVER_SECONDS = 3.00f
         const val RETURN_SECONDS = 1.60f
         const val RETURN_DRAIN_SECONDS = 0.90f
         const val MAX_RETURN_STEP_SECONDS = 1f / 60f
@@ -67,8 +67,12 @@ class EnterWorldTimeline {
     var bloomProgress: Float = 0f
         private set
 
-    /** How far the next world has taken over, `0f..1f`. Only above `0f` while everything is ink. */
+    /** How far the next world has taken over, `0f..1f`. */
     var handover: Float = 0f
+        private set
+
+    /** True while [handover] changes one coloured world into another. */
+    var inColour: Boolean = false
         private set
 
     /** Seconds elapsed since [Phase.SWELL_AND_HOLD] began (0 while still building or fading). */
@@ -100,7 +104,7 @@ class EnterWorldTimeline {
 
     /** Between [onChange] and the bloom of the new world. */
     val isChanging: Boolean
-        get() = phase == Phase.DRAINING || phase == Phase.HANDING_OVER
+        get() = phase == Phase.HANDING_OVER
 
     val isActiveWorld: Boolean
         get() = phase != Phase.PAPER
@@ -123,6 +127,7 @@ class EnterWorldTimeline {
         makingElapsedSec = 0f
         bloomProgress = 0f
         handover = 0f
+        inColour = false
         swellScaleZ = 0.04f
         worldOpacity = 0f
         paperOpacity = 1f
@@ -142,7 +147,7 @@ class EnterWorldTimeline {
         return true
     }
 
-    /** Starts the change into a second world, which must be on the GPU already. Skips drain if already waiting in ink. */
+    /** Starts the change into a second world, which must be on the GPU already: in ink while waiting, else in colour. */
     fun onChange(forGeneration: Int): Boolean {
         if (forGeneration != generation) return false
         if (phase == Phase.WAITING_INK) {
@@ -154,7 +159,8 @@ class EnterWorldTimeline {
             return true
         }
         if (phase != Phase.STEADY) return false
-        phase = Phase.DRAINING
+        phase = Phase.HANDING_OVER
+        inColour = true
         changeElapsedSec = 0f
         return true
     }
@@ -177,6 +183,7 @@ class EnterWorldTimeline {
     fun abandonChange() {
         if (!isChanging) return
         handover = 0f
+        inColour = false
         mountedElapsedSec = INK_HOLD_SECONDS + bloomProgress * BLOOM_SECONDS
         phase = Phase.BLOOMING
     }
@@ -256,22 +263,15 @@ class EnterWorldTimeline {
                     phase = if (b >= 1f) Phase.STEADY else Phase.BLOOMING
                 }
             }
-            Phase.DRAINING -> {
-                changeElapsedSec += dt
-                bloomProgress = 1f - smoothstep(0f, DRAIN_SECONDS, changeElapsedSec)
-                if (changeElapsedSec >= DRAIN_SECONDS) {
-                    bloomProgress = 0f
-                    changeElapsedSec = 0f
-                    phase = Phase.HANDING_OVER
-                }
-            }
             Phase.HANDING_OVER -> {
                 changeElapsedSec += dt
-                handover = (changeElapsedSec / HANDOVER_SECONDS).coerceIn(0f, 1f)
+                val length = if (inColour) COLOUR_HANDOVER_SECONDS else HANDOVER_SECONDS
+                handover = (changeElapsedSec / length).coerceIn(0f, 1f)
                 if (handover >= 1f) {
                     handover = 0f
-                    mountedElapsedSec = INK_HOLD_SECONDS
-                    phase = Phase.BLOOMING
+                    mountedElapsedSec = if (inColour) INK_HOLD_SECONDS + BLOOM_SECONDS else INK_HOLD_SECONDS
+                    phase = if (inColour) Phase.STEADY else Phase.BLOOMING
+                    inColour = false
                 }
             }
             Phase.RETURNING -> {
@@ -296,6 +296,7 @@ class EnterWorldTimeline {
                     waitForAi = false
                     inkWaitProgress = 0f
                     handover = 0f
+                    inColour = false
                 }
             }
         }

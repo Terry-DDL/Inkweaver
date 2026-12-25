@@ -30,7 +30,7 @@ docker run --rm -p 8080:8080 \
 | `PORT` | `8080` (container) / `--port` | Listening port on `0.0.0.0`. |
 | `CLIENT_IP_HEADER` | `""` (empty) | Host-set proxy header (e.g. `Fly-Client-IP`). When empty, uses the TCP peer address and ignores `X-Forwarded-For`. |
 | `THINKING_LEVEL` | `medium` | `minimal`, `low`, `medium`, or `high` (`minimal` clamps to `low` for `gemini-3.8-flash`). |
-| `REQUEST_LIMIT` | `55` | Total seconds allowed per `/design` call across primary and fallback model. |
+| `REQUEST_LIMIT` | `115` | Total seconds allowed per `/design` call across primary and fallback model. |
 | `MAX_CONCURRENT` | `4` | Active requests allowed at once; extras receive `503 {"error":"busy"}` immediately (no queue). |
 | `MAX_PER_MINUTE` | `4` | Requests per caller per 60 s; extras receive `429 {"error":"rate_limit"}`. |
 | `MAX_PER_DAY_PER_CALLER` | `12` | Requests per caller per calendar day; extras receive `429 {"error":"caller_daily_limit"}`. |

@@ -159,6 +159,8 @@ class WorldSceneController {
     private var lastBloomProgress = -1f
     private var lastWorldOpacity = -1f
     private var lastHandover = 0f
+    private var colourChange = false
+    private var lastHead: FloatArray? = null
     private var worldVisible = false
 
     suspend fun prepareSharedAssets(context: Context): SharedAssets = environment.prepare(context)
@@ -220,8 +222,10 @@ class WorldSceneController {
         wireCreatureVoice(world)
         next = null
         world.standAlone()
+        // In ink after a change in ink, in all colours after one in colour.
+        val bloom = lastBloomProgress.coerceIn(0f, 1f)
         redraw()
-        applyState(bloomProgress = 0f, worldOpacity = 1f, swellScaleZ = 1f)
+        applyState(bloomProgress = bloom, worldOpacity = 1f, swellScaleZ = 1f)
         old?.let(::remove)
     }
 
@@ -278,7 +282,7 @@ class WorldSceneController {
     }
 
     /** [handover] runs from 0 to 1 while the bloom is at 0 and the next world takes over. See [InkHandover]. */
-    fun applyState(bloomProgress: Float, worldOpacity: Float, swellScaleZ: Float, handover: Float = 0f) {
+    fun applyState(bloomProgress: Float, worldOpacity: Float, swellScaleZ: Float, handover: Float = 0f, inColour: Boolean = false) {
         if (!environment.isReady) return
         val w = worldOpacity.coerceIn(0f, 1f)
         val p = bloomProgress.coerceIn(0f, 1f)
@@ -301,10 +305,15 @@ class WorldSceneController {
         if (h == 0f) standing?.swell(swellScaleZ)
         if (abs(p - lastBloomProgress) < 0.002f && abs(w - lastWorldOpacity) < 0.002f && h == lastHandover) return
         lastBloomProgress = p; lastWorldOpacity = w; lastHandover = h
+        colourChange = inColour && h > 0f
 
-        environment.apply(p, w, standing?.ground, h, next?.ground)
+        environment.apply(p, w, standing?.ground, h, next?.ground, inColour)
         if (h == 0f) {
             standing?.apply(p, w)
+        } else if (inColour) {
+            standing?.let { old -> next?.standWhere(old) }
+            standing?.leaveInColour(h, p, w)
+            next?.arriveInColour(h, p, w)
         } else {
             standing?.leave(h, w, swellScaleZ)
             next?.arrive(h, w, swellScaleZ)
@@ -385,11 +394,12 @@ class WorldSceneController {
         waitingInk: Boolean = false,
         makingElapsedSec: Float = 0f,
     ) {
+        lastHead = head
         environment.nearGround.advance(timeSec)
         if (lastWorldOpacity <= 0.01f) return
         drops.advance(timeSec, painting)
         val inHandover = lastHandover > 0f
-        if (waitingInk || inHandover) {
+        if (waitingInk || (inHandover && !colourChange)) {
             val weight = if (inHandover) WorldInMaking.gather(lastHandover) else 1f
             standing?.applyMaking(makingElapsedSec, weight, inHandover)
         } else {
@@ -402,6 +412,10 @@ class WorldSceneController {
         standing?.animate(timeSec, touch.active.takeIf { standsStill }, if (waitingInk) null else head, suppressReactions = waitingInk)
         if (inHandover) next?.animate(timeSec, suppressReactions = true)
     }
+
+    /** True while a touch is being answered or the person is within arm's reach of the subject. */
+    fun isPlayedWith(): Boolean =
+        touch.active != null || lastHead?.let { standing?.withinReach(it) } == true
 
     /** True only while one world stands whole and still: full bloom and opacity, no handover and no next world. */
     private fun worldStands(): Boolean =

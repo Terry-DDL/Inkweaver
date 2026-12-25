@@ -40,6 +40,7 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
     private var bloom = 0f
     private var opacity = 0f
     private var handover = 0f
+    private var inColour = false
     private var solidGround = false
 
     fun holds(key: NearGroundKey) = pictures.key == key
@@ -137,13 +138,14 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
 
     fun dropNext() = pictures.dropNext()
 
-    /** [handover] goes from 0 to 1 while all is ink and the next world takes over. */
-    fun apply(bloomProgress: Float, worldOpacity: Float, handover: Float, solidGround: Boolean = false) {
+    /** [handover] goes from 0 to 1 while the next world takes over, in ink or [inColour]. */
+    fun apply(bloomProgress: Float, worldOpacity: Float, handover: Float, solidGround: Boolean = false, inColour: Boolean = false) {
+        this.inColour = inColour
         bloom = bloomProgress
         opacity = worldOpacity
         this.handover = handover
         this.solidGround = solidGround
-        if (handover > 0f) pictures.cover()
+        if (handover > 0f) pictures.cover(inColour)
         show()
     }
 
@@ -167,6 +169,8 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
                 i == INNER_OPAQUE || i == OUTER_FEATHER -> if (useSplitOpaque) 1f else 0f
                 i == WHOLE && useSplitOpaque -> 0f
                 !changing -> weights[i] * shown
+                // The next colour lies in the ink layer, and the old colour goes off it.
+                inColour && pictures.hasNext -> if (i == INK) shown else weights[i] * shown * (1f - handover)
                 i == INK -> shown * if (pictures.hasNext) 1f else 1f - handover
                 i == WHOLE && pictures.hasNext -> handover * opacity
                 else -> 0f

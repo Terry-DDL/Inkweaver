@@ -26,6 +26,8 @@ internal data class TransitionFrame(
     val swellScaleZ: Float,
     val moverDeltaSec: Float = 0f,
     val handover: Float = 0f,
+    /** [handover] changes one coloured world into another. */
+    val inColour: Boolean = false,
     /** The AI is still at work on the drawing. */
     val painting: Boolean = false,
     /** True while the own world waits in pure ink for the AI (IW-49). */
@@ -78,6 +80,7 @@ internal class TransitionDriver(
         swellScaleZ = timeline.swellScaleZ,
         moverDeltaSec = dt,
         handover = timeline.handover,
+        inColour = timeline.inColour,
     )
 
     suspend fun CoroutineScope.runEnter(
@@ -143,6 +146,7 @@ internal class TransitionDriver(
                     timeline, scenes.second(snap.strokes), { scenes.answer(snap.strokes) }, second::drain,
                     log = { Log.i(TRANSITION_TAG, "$it since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs} $second") },
                     fallback = { scenes.local(snap.strokes) },
+                    playedWith = worldController::isPlayedWith,
                 )
                 completion = ai
                 launch { ai.ask() }
@@ -187,7 +191,7 @@ internal class TransitionDriver(
                     val prevPhase = timeline.phase
                     timeline.tick(dt)
                     worldSound.tick(dt)
-                    completion?.frame()
+                    completion?.frame(dt)
                     val steady = timeline.phase == EnterWorldTimeline.Phase.STEADY
                     val design = ready.design ?: completion?.shown
                     val waitingInk = timeline.isWaitingInk
