@@ -351,8 +351,19 @@ class WorldSceneController {
         PaintedBatchRenderer.setTransform(
             rootEntity,
             pos = walkOffset,
-            eulerDeg = EulerAngles(downDeg, -yawDeg, 0f),
+            eulerDeg = if (downDeg == 0f) EulerAngles(0f, -yawDeg, 0f) else turnThenTilt(-yawDeg, downDeg),
             scale = if (worldVisible) Vector3.ONE else Vector3(0.0001f),
+        )
+    }
+
+    /** A turn by [yawDeg] and then a tilt by [downDeg] about the stage's side, as the engine's angles (yaw outermost). */
+    private fun turnThenTilt(yawDeg: Float, downDeg: Float): EulerAngles {
+        val a = yawDeg * (PI.toFloat() / 180f); val d = downDeg * (PI.toFloat() / 180f)
+        val deg = 180f / PI.toFloat()
+        return EulerAngles(
+            kotlin.math.asin(sin(d) * cos(a)) * deg,
+            kotlin.math.atan2(sin(a), cos(d) * cos(a)) * deg,
+            kotlin.math.atan2(sin(d) * sin(a), cos(d)) * deg,
         )
     }
 
