@@ -20,6 +20,7 @@ import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
  * - `--es look_away true`
  * - `--es stress_cycles <int>`
  * - `--es touch creature|subject|school|old_tree|guqin|seabed` fires one touch of that kind once the world stands (IW-16A)
+ * - `--es life_fx coil|rear|flatten|spread|stretch|fly` with `--es life_fx_at <seconds>`: the subject takes that form (IW-50)
  * - `--es temper shy|friendly|calm` forces the living subject's temper, one switch per temper (IW-30)
  */
 class DebugWorldActivity : SpatialLaunchActivity() {
@@ -42,6 +43,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var temperOverride: String? = null
         @Volatile var lifeFxName: String? = null
         var walkScript = false
+        @Volatile var lifeFxAt = 0.2f
         @Volatile var walkPhase: Float? = null
         @Volatile var enterBench: Boolean = false
         @Volatile var launchRevision: Int = 0
@@ -74,6 +76,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         touchPos = intent?.getStringExtra("touch_pos")?.split(",")?.mapNotNull { it.trim().toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
         temperOverride = intent?.getStringExtra("temper")?.lowercase()
         lifeFxName = intent?.getStringExtra("life_fx")?.lowercase()
+        lifeFxAt = intent?.getStringExtra("life_fx_at")?.toFloatOrNull() ?: 0.2f
         walkScript = intent?.getStringExtra("walk_script")?.toBooleanStrictOrNull() ?: false
         walkPhase = intent?.getStringExtra("walk_phase")?.toFloatOrNull()
         enterBench = intent?.getStringExtra("enter_bench")?.toBooleanStrictOrNull() ?: false

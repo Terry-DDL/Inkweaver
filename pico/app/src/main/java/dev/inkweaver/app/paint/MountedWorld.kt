@@ -445,6 +445,13 @@ internal class MountedWorld(
         lifeFx.accumulateDrawn(addIfVisible)
     }
 
+    /** Debug only: the subject does one step now. */
+    fun playStep(step: dev.inkweaver.app.form.LifeStep): Boolean {
+        val living = life ?: return false
+        living.play(step)
+        return true
+    }
+
     /** Debug only: freezes the creature's [PartRig] at a specific walk/motion phase in `[0, 1)`. */
     fun setDebugWalkPhase(phase: Float?) { debugWalkPhase = phase }
 

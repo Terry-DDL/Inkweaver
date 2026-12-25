@@ -335,10 +335,10 @@ fun DebugWorldStage() {
                 moverTime += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             }
             lastNanos = now
-            if (!fxFired && moverTime > 0.2f) {
+            if (!fxFired && moverTime > DebugWorldActivity.lifeFxAt) {
                 DebugWorldActivity.lifeFxName?.let { fx ->
                     if (controller.triggerLifeFx(fx, moverTime)) {
-                        Log.i(TAG, "debug_life_fx $fx at=$moverTime")
+                        Log.i(TAG, "debug_life_fx $fx at=$moverTime wall=${System.currentTimeMillis()}")
                         fxFired = true
                     }
                 }
