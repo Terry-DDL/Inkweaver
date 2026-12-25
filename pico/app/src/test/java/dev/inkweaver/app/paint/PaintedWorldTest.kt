@@ -38,7 +38,7 @@ class PaintedWorldTest {
                 times.add((System.nanoTime() - t) / 1e6)
             }
             checkWorld(name, w)
-            assertEquals("$name skin", if (name.startsWith("drawing") || name == "land") 0 else 1, w.batches.count { it.texture == PaintTexture.SKIN })
+            assertEquals("$name skin", if (name == "land") 0 else 1, w.batches.count { it.texture == PaintTexture.SKIN })
             val median = times.sorted()[2]
             assertTrue("$name took $median ms", median < 1500)
             report.append("%-19s %6d triangles, %2d batches, %2d moving copies, %.0f ms with the form engine\n".format(name, w.triangles, w.batchCount, w.movers.sumOf { it.items.size }, median))
