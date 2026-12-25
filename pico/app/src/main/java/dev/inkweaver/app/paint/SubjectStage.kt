@@ -295,7 +295,7 @@ internal class SubjectStage(
 
     /** Obstacles about this subject's own home; the others are written in again as they move. */
     private val obstacles = ArrayList<Obstacle>().apply {
-        for (o in worldObstacles) add(Obstacle(o.x - prepared.homeX, o.z - prepared.homeZ, o.radius))
+        for (o in worldObstacles) add(o.from(prepared.homeX, prepared.homeZ))
     }
     private val fixed = obstacles.size
     private val rig = RigDrive(prepared.partRig, prepared.midX, prepared.midZ)

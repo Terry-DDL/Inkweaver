@@ -261,7 +261,7 @@ class Relationship(val bond: Bond, private val frame: Frame) {
         }
         fun cry() { if (!cried) { cried = true; call = true } }
         when (word) {
-            BondWord.SNIFF -> { pitch = 0.1f * a * sin(t * 17f); lean = 0.05f * a; tip = -0.03f * a }
+            BondWord.SNIFF -> hold(BondWord.SNIFF, a, p)
             BondWord.NUZZLE -> {
                 touching(ahead)
                 // A low one stretches its head up to the hand and looks up at the face.
@@ -339,19 +339,21 @@ class Relationship(val bond: Bond, private val frame: Frame) {
                     cry()
                 }
             }
-            BondWord.SIT -> { still = true; tip = 0.13f * a; height = 1f - 0.12f * a }
-            BondWord.LIE -> { still = true; height = 1f - 0.36f * a }
-            BondWord.GROOM -> { still = true; lookAside = 1.1f * a * side; pitch = (0.14f + 0.07f * sin(t * 9f)) * a; height = 1f - 0.08f * a }
-            BondWord.SCRATCH -> { still = true; flank = 0.14f * a * side + 0.04f * a * sin(t * 28f); height = 1f - 0.14f * a }
-            BondWord.YAWN -> {
+            BondWord.SIT, BondWord.LIE, BondWord.GROOM, BondWord.SCRATCH, BondWord.YAWN, BondWord.SLEEP -> {
                 still = true
-                val o = a * sin(p * PI.toFloat())
-                height = 1f + 0.14f * o; tip = 0.12f * o; lean = -0.04f * o; pitch = -0.1f * o
+                hold(word!!, a, p)
             }
-            BondWord.SLEEP -> { still = true; height = 1f - 0.34f * a + 0.03f * a * sin(t * 1.3f); pitch = 0.1f * a }
             null -> Unit
         }
         if (still && !contact) { velX = 0f; velZ = 0f }
+    }
+
+    private val pose = Pose()
+
+    private fun hold(word: BondWord, a: Float, p: Float) {
+        pose.clear()
+        pose.hold(word, a, t, p, side)
+        height = pose.height; tip = pose.tip; lean = pose.lean; spread = pose.spread; flank = pose.flank; pitch = pose.pitch; lookAside = pose.lookAside
     }
 
     private companion object {

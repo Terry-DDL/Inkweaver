@@ -69,6 +69,8 @@ data class MotionParams(
     val lean: Float = 0.35f,
     val squash: Float = 0.25f,
     val headingDeg: Float = 0f,
+    /** A body that pushes itself along in beats, or hangs and bobs: how strongly, 0 to 1 (IW-73). */
+    val pulse: Float = 0f,
 ) {
     /** Returns a copy with every number guaranteed finite and inside safe limits. */
     fun clamped(): MotionParams = MotionParams(
@@ -84,9 +86,14 @@ data class MotionParams(
         lean = finite(lean, 0.35f).coerceIn(0f, 1f),
         squash = finite(squash, 0.25f).coerceIn(0f, 1f),
         headingDeg = finite(headingDeg, 0f).coerceIn(-180f, 180f),
+        pulse = finite(pulse, 0f).coerceIn(0f, 1f),
     )
 
     companion object {
+        /** What floats and hardly swims with its spine, or pushes with all of itself at once, hangs there and beats. */
+        fun hanging(carry: MotionCarry, wave: Float, order: LegOrder, squash: Float): Float =
+            if (carry == MotionCarry.FLOAT && (wave < 0.35f || order == LegOrder.TOGETHER || squash >= 0.5f)) 0.6f else 0f
+
         private fun finite(v: Float, fallback: Float): Float = if (v.isFinite()) v else fallback
 
         /**
@@ -192,6 +199,7 @@ data class MotionParams(
                 lean = lean,
                 squash = squash,
                 headingDeg = 0f,
+                pulse = hanging(carry, wave, order, squash),
             ).clamped()
         }
     }
@@ -291,7 +299,11 @@ class LifePlan(
     val bond: Bond? = null,
     /** The longest measure of this being as it stands there, in metres; null leaves it the size of the drawing (IW-66). */
     val stature: Float? = null,
+    /** What it does by itself (IW-73); empty when the answer does not say. */
+    val own: List<OwnEntry> = emptyList(),
 ) {
+    fun effectiveOwn(): List<OwnEntry> = own.ifEmpty { OwnLives.derive(effectiveTemper()) }
+
     fun effectiveTemper(): LifeTemper = temper ?: LifeTemper.derive(mood, size, near + touch.flatten())
 
     /** True when any step translates the subject across the world. */

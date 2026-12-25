@@ -293,6 +293,7 @@ class SubjectActPlan private constructor(
         /** At most this many parts can light or take a colour; each is one more draw call. */
         const val MAX_SHELLS = 4
         private const val SHELL_GAP = 0.015f
+        private const val REPEATS = 5f
 
         /** The design's own rules, or those of its shape when it has neither rules nor steps for a touch. */
         fun of(design: FormDesign, meshes: List<FloatArray>, indices: List<IntArray>, outline: BooleanArray): SubjectActPlan? {
@@ -304,7 +305,11 @@ class SubjectActPlan private constructor(
             )
             val parts = SubjectParts(design)
             val own = design.life?.rules.orEmpty()
-            val asked = own.ifEmpty { if (design.life?.touch.isNullOrEmpty()) ShapeActs.of(design, body) else emptyList() }
+            val said = own.ifEmpty { if (design.life?.touch.isNullOrEmpty()) ShapeActs.of(design, body) else emptyList() }
+            // What is not alive has nothing else: it does its near things again and again while they stay (IW-73).
+            val asked = if (CreatureLife.isAlive(design)) said else said.map {
+                if (it.on == ActWhen.NEAR && it.every == 0f && !it.stay) it.copy(every = REPEATS) else it
+            }
             if (asked.isEmpty()) return null
             val byTag = HashMap<String, Array<FloatArray>>()
             val rules = ArrayList<ActRule>()

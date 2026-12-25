@@ -81,7 +81,9 @@ internal class CreatureLife(
 
     /** The obstacles as seen from its home. */
     private val obstacles = ArrayList(world)
-    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long)
+    private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long,
+        wet = ground == Ground.WATER || setting == Setting.WATER || setting == Setting.UNDERWATER,
+        meadow = ground == Ground.GRASS && setting != Setting.UNDERWATER)
     init {
         // Until the meshes are measured, the footprint stands for the surface.
         if (alive) player.span = radius
@@ -161,6 +163,7 @@ internal class CreatureLife(
     private var touchCallPending = false
     private var lastTouchEvent: Any? = null
 
+    val own get() = player.own
     val mood: String get() = plan.mood
     val voice: LifeVoice get() = plan.voice
     val size: Float get() = plan.size
@@ -254,7 +257,7 @@ internal class CreatureLife(
         if (grows && stands && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
         if (homeX != 0f || homeZ != 0f) {
             obstacles.clear()
-            for (o in world) obstacles.add(Obstacle(o.x - homeX, o.z - homeZ, o.radius))
+            for (o in world) obstacles.add(o.from(homeX, homeZ))
         }
         player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
