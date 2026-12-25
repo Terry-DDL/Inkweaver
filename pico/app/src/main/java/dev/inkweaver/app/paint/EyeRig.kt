@@ -226,8 +226,8 @@ internal class EyeRig private constructor(
     companion object {
         private const val MAX_YAW_RAD = (24.0 * PI / 180.0).toFloat()
         private const val MAX_PITCH_RAD = (16.0 * PI / 180.0).toFloat()
-        private const val UPPER_BLINK_RAD = (60.0 * PI / 180.0).toFloat()
-        private const val LOWER_BLINK_RAD = (16.0 * PI / 180.0).toFloat()
+        private const val UPPER_BLINK_RAD = (44.0 * PI / 180.0).toFloat()
+        private const val LOWER_BLINK_RAD = (14.0 * PI / 180.0).toFloat()
         private const val GAZE_RATE = 10f
         private const val BLINK_CLOSE_SEC = 0.065f
         private const val BLINK_HOLD_SEC = 0.035f

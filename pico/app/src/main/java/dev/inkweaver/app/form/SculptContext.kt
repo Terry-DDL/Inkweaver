@@ -5,7 +5,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-/** Purely geometric facial relief parameters for a forward-facing cranial ball (IW-72). */
+/** Purely geometric facial relief parameters for a forward-facing cranial ball (IW-72 / IW-81). */
 internal class FaceRelief(
     val e1x: Float, val e1y: Float, val e1z: Float,
     val e2x: Float, val e2y: Float, val e2z: Float,
@@ -14,6 +14,10 @@ internal class FaceRelief(
     val rx: Float, val ry: Float, val rz: Float,
     val ux: Float, val uy: Float, val uz: Float,
     val eyeSpread: Float,
+    val browTilt: Float = 0f,     // >0 proud/stern inner drop, <0 shy inner lift
+    val cheekLift: Float = 0f,    // >0 merry cheek fullness
+    val mouthPts: List<P3> = emptyList(),
+    val mouthR: Float = 0f,
 )
 
 /** Purely geometric body-wide context derived from part coordinates (no species logic). */
@@ -26,6 +30,7 @@ internal class OrganicContext(
     val parts: List<Part>,
     val faceTarget: Ball?,
     val faceRelief: FaceRelief?,
+    val mouthCurveCut: Pair<Ball, Line>? = null,
 ) {
     private val sideX: Float = -frontZ
     private val sideZ: Float = frontX
@@ -111,7 +116,14 @@ internal class OrganicContext(
     }
 
     companion object {
-        fun of(parts: List<Part>, frontX: Float, frontZ: Float, eyes: List<Eye>): OrganicContext {
+        fun of(
+            parts: List<Part>,
+            frontX: Float,
+            frontZ: Float,
+            eyes: List<Eye>,
+            lifeTemper: LifeTemper? = null,
+            details: List<Detail> = emptyList(),
+        ): OrganicContext {
             // Determine the body's main forward axis (weighted highest/frontmost mass vs overall centroid)
             // so mirrored limbs always orient paws along the body's forward travel direction cleanly.
             var cx = 0f; var cy = 0f; var cz = 0f; var wSum = 0f
@@ -232,17 +244,63 @@ internal class OrganicContext(
                                 var uy = rz * fwx - rx * fwz
                                 var uz = rx * fwy - ry * fwx
                                 if (uy < 0f) { ux = -ux; uy = -uy; uz = -uz }
+                                val tAng = lifeTemper?.anger ?: 0.2f
+                                val tFear = lifeTemper?.fear ?: 0.3f
+                                val tPlay = lifeTemper?.play ?: 0.3f
+                                val browTilt = (tAng - tFear * 0.85f).coerceIn(-0.8f, 0.9f)
+                                val cheekLift = (tPlay - tAng * 0.5f).coerceIn(0f, 1f)
+                                // Detect an explicit facial mouth line on this cranial ball so the skull forms a gentle lip/crease around it.
+                                val mouthLine = details.filterIsInstance<Line>().firstOrNull { ln ->
+                                    if (ln.mirror || ln.points.size !in 2..7) return@firstOrNull false
+                                    val pFirst = ln.points.first(); val pLast = ln.points.last()
+                                    val isClosed = sqrt((pFirst.x - pLast.x) * (pFirst.x - pLast.x) + (pFirst.y - pLast.y) * (pFirst.y - pLast.y) + (pFirst.z - pLast.z) * (pFirst.z - pLast.z)) < 0.04f
+                                    if (isClosed) return@firstOrNull false
+                                    val mid = ln.points[ln.points.size / 2]
+                                    val dy = mid.y - emy
+                                    val lat = abs((mid.x - emx) * rx + (mid.y - emy) * ry + (mid.z - emz) * rz)
+                                    val distH = sqrt((mid.x - bestBall.center.x) * (mid.x - bestBall.center.x) + (mid.y - bestBall.center.y) * (mid.y - bestBall.center.y) + (mid.z - bestBall.center.z) * (mid.z - bestBall.center.z))
+                                    dy < -eyeR * 0.6f && dy > -maxR * 1.4f && lat < spread * 0.45f && distH < maxR * 1.65f
+                                }
                                 faceTarget = bestBall
                                 faceRelief = FaceRelief(
                                     e1[0], e1[1], e1[2], e2[0], e2[1], e2[2], eyeR,
                                     fwx, fwy, fwz, rx, ry, rz, ux, uy, uz, spread,
+                                    browTilt = browTilt, cheekLift = cheekLift,
+                                    mouthPts = mouthLine?.points.orEmpty(),
+                                    mouthR = mouthLine?.radius ?: 0f,
                                 )
                             }
                         }
                     }
                 }
             }
-            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, minY, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief)
+            // Detect when a straight mouth `cut` sits directly beside an explicit curved facial mouth `Line`
+            // (e.g. a wide smiling creature) so the skull furrow follows the mouth curve cleanly without a double mouth (IW-81).
+            var mouthCurveCut: Pair<Ball, Line>? = null
+            if (flatEyes.size >= 2) {
+                val emx = flatEyes.map { it[0] }.average().toFloat()
+                val emy = flatEyes.map { it[1] }.average().toFloat()
+                val emz = flatEyes.map { it[2] }.average().toFloat()
+                val mouthLines = details.filterIsInstance<Line>().filter { ln ->
+                    !ln.mirror && ln.points.size in 3..7 && (ln.tag == "mouth" || run {
+                        val mid = ln.points[ln.points.size / 2]
+                        val dy = mid.y - emy
+                        dy < -0.10f && dy > -1.2f && sqrt((mid.x - emx) * (mid.x - emx) + (mid.z - emz) * (mid.z - emz)) < 1.0f
+                    })
+                }
+                for (p in parts) {
+                    if (p !is Ball || !p.cut || p.mirror) continue
+                    val flatMouthCut = p.radii.y < max(p.radii.x, p.radii.z) * 0.35f && p.center.y < emy
+                    if (!flatMouthCut) continue
+                    val match = mouthLines.firstOrNull { ln ->
+                        val mid = ln.points[ln.points.size / 2]
+                        val dx = mid.x - p.center.x; val dy = mid.y - p.center.y; val dz = mid.z - p.center.z
+                        sqrt(dx * dx + dy * dy + dz * dz) < max(p.radii.x, p.radii.z) * 0.95f
+                    }
+                    if (match != null) { mouthCurveCut = p to match; break }
+                }
+            }
+            return OrganicContext(fx, fz, bfx, bfz, cx, cy, cz, minY, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief, mouthCurveCut)
         }
     }
 }

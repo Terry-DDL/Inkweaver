@@ -49,6 +49,8 @@ internal object SkinUv {
         open fun distalFraction(px: Float, py: Float, pz: Float, coreX: Float, coreY: Float, coreZ: Float): Float = 0f
         /** True when [u] wraps periodically over [tiles] (all cylindrical/spherical shapes). */
         open val wrapsU: Boolean get() = true
+        /** True when [v] runs along a limb/shaft/spine axis (used for directional brush strokes, IW-81). */
+        open val isLimbAxis: Boolean get() = false
         /** True near a spherical pole or thin limb axis where triangle edges naturally wrap wide angles. */
         open fun nearSingularity(px: Float, py: Float, pz: Float): Boolean = false
     }
@@ -70,6 +72,7 @@ internal object SkinUv {
         override val centerY: Float = ay.average().toFloat()
         override val centerZ: Float = az.average().toFloat()
         override val partRadius: Float = ar.average().toFloat()
+        override val isLimbAxis: Boolean get() = true
 
         override fun distalFraction(px: Float, py: Float, pz: Float, coreX: Float, coreY: Float, coreZ: Float): Float {
             if (!isAppendage) return 0f

@@ -254,8 +254,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         var mainSkinBind: PartRig.SkinBinding? = null
         val pendingDetails = ArrayList<Pair<Int, PaintedBatch>>()
         val batchIndexByBatch = HashMap<PaintedBatch, Int>()
-        for ((b, order) in plan.opaque) {
-            cancel.check()
+        fun bindSculptureBatch(b: PaintedBatch, order: Int) {
             val dynamic = rigCandidate != null && b.layer == PaintLayer.SCULPTURE && b.subject == 0 && b.positions.isNotEmpty()
             val idx = preparedBatches.size
             batchIndexByBatch[b] = idx
@@ -273,12 +272,17 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 }
             }
         }
-        for ((idx, b) in pendingDetails) {
-            rigBindings[idx] = rigCandidate!!.bindDetailsByComponent(b.positions, b.indices, skinBind = mainSkinBind)
+        for ((b, order) in plan.opaque) {
+            cancel.check()
+            bindSculptureBatch(b, order)
         }
         val preparedFields = MeadowMount.prepareFields(plan.fields) { cancel.check() }
         for ((b, order) in plan.transparent) {
-            cancel.check(); preparedBatches += PaintedBatchRenderer.prepareModels(b, order)
+            cancel.check()
+            bindSculptureBatch(b, order)
+        }
+        for ((idx, b) in pendingDetails) {
+            rigBindings[idx] = rigCandidate!!.bindDetailsByComponent(b.positions, b.indices, skinBind = mainSkinBind)
         }
         // What a touch can move stays writable (IW-43).
         val acts = PreparedActs.of(world, rigSource, preparedBatches.map { it.batch })
@@ -326,6 +330,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } else null
         val sculpBody = if (world.ground == Ground.WATER) {
             world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.subject == 0 && !it.transparent && it.texture != PaintTexture.SOLID }
+                ?: world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.subject == 0 && it.texture != PaintTexture.SOLID }
         } else null
         val sea = if (world.palette.water != null) {
             cancel.check()

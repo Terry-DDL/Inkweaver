@@ -142,8 +142,10 @@ internal class MountedWorld(
             kotlin.math.abs(l.pitchDeg) + kotlin.math.abs(l.rollDeg) + kotlin.math.abs(l.rollSpinDeg) +
             kotlin.math.abs(l.scaleMul - 1f) + kotlin.math.abs(l.squashY - 1f) + kotlin.math.abs(subjectTurn)
     }
+    private val subjectGlowRgb = PaintedWorld.subjectGlowRgb(prepared.design)
+    private val subjectTranslucent = PaintedWorld.isTranslucentSubject(prepared.design)
     /** Painted world effects triggered by `LifePlayer.worldFx` (IW-34). */
-    private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius)
+    private val lifeFx = LifeFxLayer(group, swellRoot, drawOrderGroup, environment, prepared.palette, prepared.subjectRadius, subjectGlowRgb, subjectTranslucent)
     /** The further subjects of the drawing (IW-43). */
     private val others: List<SubjectStage> = prepared.others.mapIndexed { n, other ->
         SubjectStage(
@@ -162,6 +164,8 @@ internal class MountedWorld(
         playStep = { life?.play(it) },
         subjectPlace = { floatArrayOf(life?.offsetX ?: 0f, life?.offsetY ?: 0f, life?.offsetZ ?: 0f) },
         onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
+        subjectLightRgb = subjectGlowRgb,
+        translucentSubject = subjectTranslucent,
     )
     private var debugWalkPhase: Float? = null
     private var lastFollowX = 0f

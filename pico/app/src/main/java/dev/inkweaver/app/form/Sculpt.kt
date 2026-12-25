@@ -56,6 +56,8 @@ object Sculptor {
         frontX: Float = -1f,
         frontZ: Float = 0f,
         eyes: List<Eye> = emptyList(),
+        lifeTemper: LifeTemper? = null,
+        details: List<Detail> = emptyList(),
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
@@ -64,7 +66,7 @@ object Sculptor {
             !organic && parts.any { it is Box } -> closeSmallGaps(parts, 0.08f)
             else -> parts
         }
-        val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ, eyes) else null
+        val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ, eyes, lifeTemper, details) else null
         var step = startStep(joined, limits, ctx)
 
         // A small grid predicts the step that meets the triangle budget, so the full grid is rarely redone.
@@ -178,34 +180,69 @@ object Sculptor {
      */
     private fun shapes(parts: List<Part>, step: Float, ctx: OrganicContext?): Shapes {
         val thin = step * 0.87f
+        val strandThin = step * 1.15f
         val solids = ArrayList<Shape>()
         val cuts = ArrayList<Shape>()
+        val ordered = ArrayList<Pair<Shape, Boolean>>()
         for (p in parts) when (p) {
             is Limb -> {
                 if (ctx != null && p.nodes.size >= 4) {
-                    solids.add(OrganicLimb(p, thin, ctx))
+                    val minR = if (p.move == PartMove.WAVE) strandThin else thin
+                    val sh = OrganicLimb(p, minR, ctx)
+                    solids.add(sh); ordered.add(sh to false)
                 } else if (p.nodes.size >= 12) {
                     val curved = Curve.resampleLimb(p.nodes, p.move, isLeg = false, organic = false)
-                    solids.add(CurvedLimb(curved, thin, p.blend, p.mirror))
+                    val sh = CurvedLimb(curved, thin, p.blend, p.mirror)
+                    solids.add(sh); ordered.add(sh to false)
                 } else {
                     val last = p.nodes.size / 4 - 1
-                    if (last == 0) solids.add(Segment(p.nodes, 0, 0, thin, p.blend, p.mirror))
-                    for (i in 0 until last) solids.add(Segment(p.nodes, i * 4, i * 4 + 4, thin, p.blend, p.mirror))
+                    if (last == 0) {
+                        val sh = Segment(p.nodes, 0, 0, thin, p.blend, p.mirror)
+                        solids.add(sh); ordered.add(sh to false)
+                    }
+                    for (i in 0 until last) {
+                        val sh = Segment(p.nodes, i * 4, i * 4 + 4, thin, p.blend, p.mirror)
+                        solids.add(sh); ordered.add(sh to false)
+                    }
                 }
             }
             is Ball ->
-                if (p.cut) cuts.add(Ellipsoid(p.center, p.radii, 0f, 0f, p.mirror))
-                else if (ctx != null) {
+                if (p.cut) {
+                    val mCut = ctx?.mouthCurveCut
+                    if (mCut != null && p === mCut.first) {
+                        // Carve a subtle mouth crease directly along the curved mouth line so there is never a double mouth (IW-81).
+                        val ln = mCut.second
+                        val pts = ln.points
+                        val creaseR = max(p.radii.y * 0.72f, ln.radius * 0.85f)
+                        val nodes = FloatArray(pts.size * 4)
+                        for (i in pts.indices) {
+                            nodes[i * 4] = pts[i].x
+                            nodes[i * 4 + 1] = pts[i].y
+                            nodes[i * 4 + 2] = pts[i].z
+                            nodes[i * 4 + 3] = creaseR
+                        }
+                        val sh = CurvedLimb(nodes, creaseR * 0.7f, 0f, p.mirror)
+                        cuts.add(sh); ordered.add(sh to true)
+                    } else {
+                        val sh = Ellipsoid(p.center, p.radii, 0f, 0f, p.mirror)
+                        cuts.add(sh); ordered.add(sh to true)
+                    }
+                } else if (ctx != null) {
                     val minR = max(min(p.radii.x, min(p.radii.y, p.radii.z)), thin)
                     val capped = min(p.blend, max(minR * 0.46f, 0.03f))
                     val relief = if (p === ctx.faceTarget) ctx.faceRelief else null
-                    solids.add(Ellipsoid(p.center, p.radii, thin, capped, p.mirror, sculpted = true, face = relief))
+                    val sh = Ellipsoid(p.center, p.radii, thin, capped, p.mirror, sculpted = true, face = relief)
+                    solids.add(sh); ordered.add(sh to false)
                 } else {
-                    solids.add(Ellipsoid(p.center, p.radii, thin, p.blend, p.mirror))
+                    val sh = Ellipsoid(p.center, p.radii, thin, p.blend, p.mirror)
+                    solids.add(sh); ordered.add(sh to false)
                 }
-            is Box -> solids.add(RoundBox(p, thin))
+            is Box -> {
+                val sh = RoundBox(p, thin)
+                solids.add(sh); ordered.add(sh to false)
+            }
         }
-        return Shapes(solids, cuts)
+        return Shapes(solids, cuts, ordered)
     }
 
     // --- field ---
@@ -237,8 +274,7 @@ object Sculptor {
         val f = FloatArray(nx * ny * nz) { 1f }
         val field = SculptField(nx, ny, nz, ox, oy, step, zero, f)
 
-        for (q in s.solids + s.cuts) {
-            val cut = q in s.cuts
+        for ((q, cut) in s.ordered) {
             val pad = if (cut) step * 2 else q.pad(step)
             val zLo = q.lo[2]
             val zHi = q.hi[2]
