@@ -43,8 +43,8 @@ class AnythingTest {
     @Test
     fun everyBeingOfTheDeviceStandsUpAndAnswersAPerson() {
         val out = File("/tmp/iw75_preview").takeIf { it.isDirectory }
-        val errs = ArrayList<String>()
-        for ((name, strokes) in LocalDesignTest().drawings) {
+        val errs = java.util.Collections.synchronizedList(ArrayList<String>())
+        LocalDesignTest().drawings.toList().let { if (out == null) it.parallelStream() else it.stream() }.forEach { (name, strokes) ->
             val seen = walk(name, dev.inkweaver.app.form.LocalDesign.of(strokes, 3L)!!.design, out)
             println("LOCALWALK $name low=${"%.2f".format(seen.lowest)} high=${"%.2f".format(seen.highest)} moved=${"%.2f".format(seen.moved)} answered=${"%.2f".format(seen.answered)} words=${seen.words}")
             if (seen.lowest < -0.6f) errs += "$name sinks to ${seen.lowest}"
@@ -58,10 +58,10 @@ class AnythingTest {
         val files = File("src/test/resources/anything").listFiles { f -> f.extension == "json" }!!.sorted()
         val out = File("/tmp/iw70_preview").takeIf { it.isDirectory }
         val only = out?.let { File(it, "only").takeIf { f -> f.isFile }?.readText()?.trim() }
-        val errs = ArrayList<String>()
-        for (file in files) {
+        val errs = java.util.Collections.synchronizedList(ArrayList<String>())
+        files.toList().let { if (out == null) it.parallelStream() else it.stream() }.forEach each@{ file ->
             val name = file.nameWithoutExtension
-            if (only != null && !name.matches(Regex(only))) continue
+            if (only != null && !name.matches(Regex(only))) return@each
             val result = DesignParser.parse(file.readText())
             assertTrue("$name is not read", result is DesignResult.Success)
             val seen = walk(name, (result as DesignResult.Success).design, out)

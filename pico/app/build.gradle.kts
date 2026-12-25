@@ -38,6 +38,13 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        // Test classes run beside each other, and the long ones also share their own loops among the cores.
+        unitTests.all {
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 5)
+            it.maxHeapSize = "2g"
+        }
+    }
 }
 
 dependencies {

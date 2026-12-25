@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.cpuNanos
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
@@ -42,7 +43,7 @@ class FullWorldTest {
     fun everyDirectionHasSomethingNear() = designs.entries.parallelStream().forEach { (name, d) ->
         // IW-54/IW-61: composed worlds leave open space by design, so check the 360-degree gap rule on uncomposed worlds
         // and still check clear(first-view sightline) on every composed world.
-        for (seed in 0L..9L) {
+        (0L..9L).toList().parallelStream().forEach { seed ->
             val w = paint(d, seed)
             val still = w.batches.filter { it.layer != PaintLayer.RIDGES && it.layer != PaintLayer.SCULPTURE }
             clear("$name $seed", w, still)
@@ -129,7 +130,8 @@ class FullWorldTest {
 
     @Test
     fun fillingNeverTouchesTheDesign() {
-        for ((name, d) in designs) for (seed in 0L..9L) {
+        designs.entries.flatMap { e -> (0L..9L).map { e to it } }.parallelStream().forEach { (entry, seed) ->
+            val (name, d) = entry
             val w = FormEngine.build(d, seed, PaintLimits.FORM).world
             assertTrue(w.items.size <= PaintLimits.FORM.worldItems)
             val own = w.items.take(w.planned)
@@ -139,9 +141,9 @@ class FullWorldTest {
 
     @Test
     fun theNearGroundIsPaintedQuicklyAndFadesOut() {
-        for ((name, d) in designs) {
+        designs.entries.parallelStream().forEach { (name, d) ->
             val w = paint(d)
-            val start = System.nanoTime(); val g = w.paintGround(); val ms = (System.nanoTime() - start) / 1_000_000
+            val start = cpuNanos(); val g = w.paintGround(); val ms = (cpuNanos() - start) / 1_000_000
             assertTrue("$name took $ms ms", ms < 1500)
             assertEquals(2048 * 2048, g.color.size); assertEquals(g.color.size, g.ink.size)
             val solid = w.ground != Ground.WATER && w.ground != Ground.CLOUD
