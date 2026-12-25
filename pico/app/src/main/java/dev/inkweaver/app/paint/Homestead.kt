@@ -1,30 +1,45 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.paint.StandingBrush.STONE_BASE
+import dev.inkweaver.app.paint.StandingBrush.STONE_TOP
+import dev.inkweaver.app.paint.StandingBrush.WOOD_CEDAR
+import dev.inkweaver.app.paint.StandingBrush.WOOD_OCHRE
+import dev.inkweaver.app.paint.StandingBrush.WOOD_WALNUT
+import dev.inkweaver.app.paint.StandingBrush.eaveShadedBox
+import dev.inkweaver.app.paint.StandingBrush.shadedBox
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 
 /** What fishers and woodcutters leave about: thatched hut, woodpile, nets, driftwood, landing stage and stilts. */
 internal object Homestead {
     private const val TURN = 2 * PI.toFloat()
     private const val PLANK = 0x9a7650
-    private const val STRAW = 0xc9a35c
+    private const val STRAW = 0xd2ac60
 
-    /** A small house of clay and timber under a thick straw roof. The door is on the side of +z. */
+    /** A small house of clay and aged timber under a gently curved thick straw roof. The door is on the side of +z. */
     fun hut(b: ItemBuilder) = with(b) {
         solid {
-            color(STONE); box(0f, 0.02f, 0f, 1.12f, 0.12f, 0.92f)
-            color(0xe3d2b0); box(0f, 0.78f, 0f, 0.98f, 0.66f, 0.78f)
+            // Grounded stone skirt (clean on stilts; extends onto slopes in Placer).
+            shadedBox(0f, 0.03f, 0f, 1.12f, 0.11f, 0.92f, STONE_BASE, STONE_TOP)
+            // Clay walls cleanly lit below and dropping into crisp shadow right under the overhanging thatch eaves.
+            eaveShadedBox(0f, 0.12f, 1.44f, 0f, 0.98f, 0.78f, 0xebdcc0, 0x625544, shadowStart = 0.58f, footHex = 0xcbbca0)
         }
         solid(line = if (level < 2) 0.7f else 0f) {
-            color(0x7a4f33)
-            for (x in floatArrayOf(-0.98f, 0.98f)) for (z in floatArrayOf(-0.78f, 0.78f)) box(x, 0.8f, z, 0.055f, 0.7f, 0.055f)
-            box(0f, 1.42f, 0.79f, 1.02f, 0.05f, 0.05f)
-            color(0x5e3b28); box(-0.3f, 0.68f, 0.79f, 0.27f, 0.54f, 0.025f)
-            color(0xf6cf83); box(0.46f, 0.88f, 0.79f, 0.25f, 0.22f, 0.02f)
-            if (level < 2) { color(0x5e3b28); for (k in -1..1) { box(0.46f + k * 0.13f, 0.88f, 0.81f, 0.012f, 0.22f, 0.012f); box(0.46f, 0.88f + k * 0.12f, 0.81f, 0.25f, 0.012f, 0.012f) } }
+            for (x in floatArrayOf(-0.98f, 0.98f)) for (z in floatArrayOf(-0.78f, 0.78f)) {
+                shadedBox(x, 0.8f, z, 0.055f, 0.7f, 0.055f, WOOD_CEDAR, 0x352016)
+            }
+            shadedBox(0f, 1.42f, 0.79f, 1.02f, 0.05f, 0.05f, WOOD_WALNUT, 0x2e1c13)
+            shadedBox(-0.3f, 0.68f, 0.79f, 0.27f, 0.54f, 0.025f, WOOD_CEDAR, WOOD_WALNUT)
+            shadedBox(0.46f, 0.88f, 0.79f, 0.25f, 0.22f, 0.02f, 0xf6d388, 0xa87e42)
+            if (level < 2) {
+                color(WOOD_WALNUT)
+                for (k in -1..1) { box(0.46f + k * 0.13f, 0.88f, 0.81f, 0.012f, 0.22f, 0.012f); box(0.46f, 0.88f + k * 0.12f, 0.81f, 0.25f, 0.012f, 0.012f) }
+                color(WOOD_OCHRE); box(0.46f, 0.65f, 0.81f, 0.27f, 0.016f, 0.022f)
+            }
         }
-        // Two thick slopes of straw in courses, laid along x over a gable.
+        // Two thick concave-curved slopes of straw in brush-varied courses, with dark eave shadow beneath.
         val courses = pick(5, 4, 3, 2); val across = pick(12, 9, 6, 3)
         solid(dark = 0.05f) {
             for (side in floatArrayOf(1f, -1f)) {
@@ -33,28 +48,30 @@ internal object Homestead {
                     fun row(u: Float, lift: Float, tint: Int, gain: Float): Int {
                         val first = vertexCount
                         for (i in 0..across) {
-                            val x = -1.36f + 2.72f * i / across
-                            color(tint, gain * (0.9f + 0.2f * Noise.value(i * 1.7f, u * 9, side)))
-                            vertex(x * side, 2.32f - 0.98f * u + lift + 0.05f * cos(x * 1.1f), side * (1.2f * u))
+                            val x = -1.38f + 2.76f * i / across
+                            val brush = 0.78f + 0.38f * Noise.value(i * 2.1f, u * 12f, side)
+                            val eaveTurn = 0.11f * (x / 1.38f).pow(2) * u.pow(2.4f)
+                            color(tint, gain * brush)
+                            vertex(x * side, 2.34f - 1.02f * u.pow(0.76f) + lift + eaveTurn, side * (1.24f * u))
                         }
                         return first
                     }
-                    val top = row(u0, 0.03f, STRAW, 0.78f); val low = row(u1, 0.075f, STRAW, 1.12f); val edge = row(u1, -0.035f, 0x8a6a38, 0.9f)
+                    val top = row(u0, 0.03f, 0x876a36, 0.78f); val low = row(u1, 0.075f, STRAW, 1.14f); val edge = row(u1, -0.045f, 0x543e1f, 0.84f)
                     for (i in 0 until across) {
                         triangle(top + i, low + i, low + i + 1); triangle(top + i, low + i + 1, top + i + 1)
                         triangle(low + i, edge + i, edge + i + 1); triangle(low + i, edge + i + 1, low + i + 1)
                     }
                 }
-                // The underside, in the shade.
-                color(0x5a4326)
-                val a = vertex(-1.36f * side, 2.31f, 0f); val c = vertex(1.36f * side, 2.31f, 0f); val e = vertex(-1.36f * side, 1.31f, side * 1.2f); val f = vertex(1.36f * side, 1.31f, side * 1.2f)
+                // Deep shaded underside beneath the overhanging thatch eaves.
+                color(0x281b11)
+                val a = vertex(-1.38f * side, 2.31f, 0f); val c = vertex(1.38f * side, 2.31f, 0f); val e = vertex(-1.38f * side, 1.34f, side * 1.24f); val f = vertex(1.38f * side, 1.34f, side * 1.24f)
                 triangle(a, f, e); triangle(a, c, f)
             }
-            // The clay triangles under the ridge.
-            color(0xd9c6a0)
-            for (side in floatArrayOf(1f, -1f)) { val a = vertex(side * 0.97f, 1.4f, side * 0.78f); val c = vertex(side * 0.97f, 1.4f, -side * 0.78f); val t = vertex(side * 0.97f, 2.2f, 0f); triangle(a, c, t) }
+            // The clay triangles under the ridge, shaded under the overhanging thatch.
+            color(0x7c6e58)
+            for (side in floatArrayOf(1f, -1f)) { val a = vertex(side * 0.97f, 1.4f, side * 0.78f); val c = vertex(side * 0.97f, 1.4f, -side * 0.78f); val t = vertex(side * 0.97f, 2.22f, 0f); triangle(a, c, t) }
         }
-        solid(dark = 0.1f, line = 0.7f) { color(0xa8803f); tube(floatArrayOf(-1.42f, 2.42f, 0f, 0f, 2.36f, 0f, 1.42f, 2.42f, 0f), pick(8, 5, 3, 2), pick(7, 6, 5, 4)) { 0.1f } }
+        solid(dark = 0.1f, line = 0.7f) { color(0x8a6732); tube(floatArrayOf(-1.42f, 2.46f, 0f, 0f, 2.36f, 0f, 1.42f, 2.46f, 0f), pick(6, 4, 3, 2), pick(6, 5, 4, 4)) { 0.1f } }
     }
 
     fun woodpile(b: ItemBuilder) = with(b) {
