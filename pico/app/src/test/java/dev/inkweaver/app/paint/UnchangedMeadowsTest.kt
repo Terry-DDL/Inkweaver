@@ -24,18 +24,18 @@ import org.junit.Test
 class UnchangedMeadowsTest {
     // IW-30C split the subject's foot shadow into its own batch so a living subject can carry it. The dry-land sums
     // changed only because that batch re-bases its indices from 0; the vertices, colours and UVs are the same picture.
-    // Updated for IW-90 (iris-clear eye settling, bounded head relief, smooth subject skin light, limb-cap UVs).
+    // Updated for IW-92 (stronger tight contact shadow under feet including Ground.WATER, soft fade to zero at grid edge).
     private val before = mapOf(
-        "beast grass" to "89fcee2a", "beast snow" to "6f205b39", "beast water" to "6f6a7b2a", "beast air" to "efbeb54f",
-        "land grass" to "570a4b79", "land snow" to "01ed6f50", "land water" to "3f15bf6c", "land air" to "d276e772",
-        "drawing LAND" to "e255cccd", "drawing WATER" to "55bc2199", "drawing AIR" to "47e492e1",
+        "beast grass" to "636471d9", "beast snow" to "3b57f511", "beast water" to "e6f09c61", "beast air" to "cb328d00",
+        "land grass" to "ba18876b", "land snow" to "c1ea0c7d", "land water" to "9de981ed", "land air" to "070e08d4",
+        "drawing LAND" to "a78874c2", "drawing WATER" to "322546a2", "drawing AIR" to "96b1b908",
     )
 
-    /** Updated for IW-90 (iris-clear eye settling, bounded head relief, smooth subject skin light, limb-cap UVs). */
+    /** Updated for IW-92 (stronger contact shadow + merged IW-89 near ground). */
     private val besideTheDesert = mapOf(
-        "carp" to "76d1018e", "carp near" to "adfd695d", "grass dunes" to "d65f7992", "grass dunes near" to "14675f37",
-        "snow dunes" to "84309cf6", "snow dunes near" to "d2536ac9", "water dunes" to "c0c8f0d8", "water dunes near" to "487f4571",
-        "whale" to "65c2790e", "wreck" to "f556f336",
+        "carp" to "eca0e727", "carp near" to "939054e1", "grass dunes" to "b84ff082", "grass dunes near" to "769e5ce9",
+        "snow dunes" to "0fbe1c06", "snow dunes near" to "51248d55", "water dunes" to "18c5fbb9", "water dunes near" to "7bfe0537",
+        "whale" to "5e4a65c1", "wreck" to "d18fe052",
     )
 
     @Test

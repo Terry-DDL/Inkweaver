@@ -75,9 +75,10 @@ internal class SeaLight private constructor(private val group: BatchGroup, priva
 
     private val layers get() = listOfNotNull(caustics, surface) + shafts
 
-    /** At bloom [p] and opacity [w]. In ink the light is only hinted at. */
+    /** At bloom [p] and opacity [w]. Drops quadratically on return so no pale surface band lingers over the room. */
     fun apply(p: Float, w: Float) {
-        shown = w * (0.45f + 0.55f * p)
+        val fade = if (w < 0.08f) 0f else w * w
+        shown = fade * (0.45f + 0.55f * p)
         for (l in layers) {
             l.entity.components[ModelComponent::class.java]?.isVisible = shown > 0.005f
             l.material.setOpacity(shown * l.strength)

@@ -81,9 +81,6 @@ internal class MountedWorld(
     private var skin: TextureResource? = null
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
-    private var fireflies: PetalEmitter? = null
-    private var snowFall: PetalEmitter? = null
-    private val rainFalls = ArrayList<PetalEmitter>(2)
     private var weatherCurtain: WeatherCurtain? = null
     private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
     private val isStorm = prepared.palette == MoodPalette.STORM || prepared.palette == MoodPalette.DESERT_STORM
@@ -383,21 +380,18 @@ internal class MountedWorld(
         }
         if (isNight) {
             val ffQ = ArrayDeque<UploadTask>()
-            PetalEmitter.enqueueFireflies(ffQ, group) { fireflies = it }
             WeatherCurtain.enqueueFireflies(ffQ, group, drawOrderGroup) { weatherCurtain = it }
-            queue += optionalOrnament("fireflies", ffQ) { fireflies = null; weatherCurtain = null }
+            queue += optionalOrnament("fireflies", ffQ) { weatherCurtain = null }
         }
         if (isSnow) {
             val snQ = ArrayDeque<UploadTask>()
-            PetalEmitter.enqueueSnow(snQ, group) { snowFall = it }
             WeatherCurtain.enqueueSnow(snQ, group, drawOrderGroup) { weatherCurtain = it }
-            queue += optionalOrnament("snow", snQ) { snowFall = null; weatherCurtain = null }
+            queue += optionalOrnament("snow", snQ) { weatherCurtain = null }
         }
         if (isStorm) {
             val rnQ = ArrayDeque<UploadTask>()
-            PetalEmitter.enqueueRain(rnQ, group) { rainFalls += it }
             WeatherCurtain.enqueueRain(rnQ, group, drawOrderGroup) { weatherCurtain = it }
-            queue += optionalOrnament("rain", rnQ) { rainFalls.clear(); weatherCurtain = null }
+            queue += optionalOrnament("rain", rnQ) { weatherCurtain = null }
         }
         val fxQ = ArrayDeque<UploadTask>()
         lifeFx.enqueue(fxQ, prepared.batches.filter { it.batch.layer == PaintLayer.SCULPTURE && it.batch.subject == 0 })
@@ -699,9 +693,6 @@ internal class MountedWorld(
 
     fun letPetalsFall(fall: Boolean) {
         petals?.setEmitting(fall)
-        fireflies?.setEmitting(fall)
-        snowFall?.setEmitting(fall)
-        for (r in rainFalls) r.setEmitting(fall)
         weatherCurtain?.setVisible(fall, if (fall) 1f else 0f)
     }
 
@@ -1017,6 +1008,15 @@ internal class MountedWorld(
                 steerFlock(mover, flock, live, timeSec, dt, head)
             }
             followEachSchool(mover, live)
+            if (mover.kind.schooling) {
+                for (idx in live.indices) {
+                    val p = live[idx]
+                    // Scroll bottom sits around y=2.72 m, x=1.7..4.0 m, z=+0.7 m local; keep fish cleanly below it.
+                    if (p.x > 1.2f && p.z > -0.8f && p.z < 2.2f && p.y > 2.25f) {
+                        live[idx] = p.copy(y = 2.25f)
+                    }
+                }
+            }
             val ids = moverIds[mover]
             for (idx in live.indices) {
                 val p = live[idx]
@@ -1079,9 +1079,6 @@ internal class MountedWorld(
     fun release() {
         letPetalsFall(false)
         petals = null
-        fireflies = null
-        snowFall = null
-        rainFalls.clear()
         weatherCurtain = null
         fieldMetas.clear()
         airField.clear()
