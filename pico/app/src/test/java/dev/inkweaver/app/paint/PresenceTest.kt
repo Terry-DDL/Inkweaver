@@ -44,7 +44,6 @@ import org.junit.Test
  */
 class PresenceTest {
     private val dt = 1f / 60f
-    private val cell = 0.025f
     private val grid = 320
 
     private class Seen(
@@ -57,11 +56,15 @@ class PresenceTest {
         /** While the person walked straight through: the surface at its nearest, and the room left outside the body. */
         var passed = 99f
         var outside = 99f
+        /** True for a body with a size of its own: only the lens then limits how near it is (IW-66). */
+        var real = false
     }
 
     /** The outline as the person has it: across the line to them and up, filled. */
     private fun outline(meshes: List<IntArray>, poses: List<FloatArray>, life: CreatureLife, hx: Float, hz: Float): BooleanArray {
         val out = BooleanArray(grid * grid)
+        // The picture grows and shrinks with a body of its own size.
+        val cell = 0.025f * life.scale
         val c = cos(life.yaw); val s = sin(life.yaw)
         var lx = hx - life.offsetX; var lz = hz - life.offsetZ
         val l = hypot(lx, lz); lx /= l; lz /= l
@@ -120,6 +123,7 @@ class PresenceTest {
         val drive = RigDrive(PreparedPartRig(rig, binds))
         val seen = Seen(name, life.long, ArrayList(), ArrayList(), ArrayList(), 0f, 0f)
         val indices = meshes.map { it.indices }
+        seen.real = d.life?.stature != null
         fun poses() = binds.keys.map { drive.pose[it]!! }
 
         var far = 9.5f
@@ -128,7 +132,7 @@ class PresenceTest {
         fun step() {
             t += dt
             life.advance(t, head()); drive.update(dt, life)
-            seen.size = max(seen.size, life.scaleMul)
+            seen.size = max(seen.size, life.scaleMul / life.scale)
             seen.lift = max(seen.lift, life.offsetY - lastY); lastY = life.offsetY
         }
         fun apart() = hypot(head()[0] - life.offsetX, head()[2] - life.offsetZ)
@@ -153,7 +157,7 @@ class PresenceTest {
         fun judgeView() {
             val v = surface(head())
             // Close contact is meant to be nearer, but never into the lens.
-            if (life.contact) assertTrue("$name touches at ${v[0]}", v[0] >= 0.3f)
+            if (life.contact) assertTrue("$name touches at ${v[0]} ${life.word}", v[0] >= if (seen.real) 0.45f else 0.3f)
             else { seen.nearest = min(seen.nearest, v[0]); seen.wide = max(seen.wide, v[2]) }
         }
         val dumpLines = StringBuilder()
@@ -190,7 +194,15 @@ class PresenceTest {
             assertTrue("$name is ${life.stage}, not $stage", life.stage == stage || (stage == Stage.NEAR && life.stage == Stage.REACH))
         }
 
-        repeat(120) { step() }
+        /** A body of its own size walks up to them; then they step back to where it only just could notice them. */
+        fun settleIn() {
+            repeat(240) { step() }
+            if (!seen.real) return
+            var guard = 0
+            while (apart() < life.noticeEdge + 2.5f && guard++ < 1200) { far += dt; step() }
+            repeat(360) { step() }
+        }
+        if (seen.real) settleIn() else repeat(120) { step() }
         val rest = shot("rest")
         come({ 6.4f.coerceAtLeast(life.nearEdge + 0.5f) }, Stage.NOTICED)
         shot("noticed"); measure()
@@ -215,7 +227,7 @@ class PresenceTest {
             }
         }
         life.reset(); drive.rest(); far = 7f; lastY = 0f
-        repeat(120) { step() }
+        repeat(if (seen.real) 240 else 120) { step() }
         walk(-7f)
 
         if (dump != null) {
@@ -248,9 +260,9 @@ class PresenceTest {
             if (s.long && s.axisOff.any { it < 30f || it > 65f }) bad += "${s.name} axis off ${s.axisOff.map { it.toInt() }}"
             if (s.differs.any { it < 0.15f }) bad += "${s.name} outlines differ ${s.differs.map { "%.2f".format(it) }}"
             if (s.size > 1.121f) bad += "${s.name} size ${s.size}"
-            if (s.nearest < 1.5f) bad += "${s.name} came ${s.nearest} m near"
+            if (s.nearest < if (s.real) 0.45f else 1.5f) bad += "${s.name} came ${s.nearest} m near"
             if (s.wide > 70f) bad += "${s.name} fills ${s.wide} deg"
-            if (s.outside < 0.1f || s.passed < 0.3f) bad += "${s.name} walked into: ${s.outside} ${s.passed}"
+            if (s.outside < 0.1f && !s.real || s.passed < if (s.real) 0.45f else 0.3f) bad += "${s.name} walked into: ${s.outside} ${s.passed}"
         }
         println(
             "PRESENCE ${all.size} bodies, ${all.count { it.long }} long, worst face ${all.maxOf { it.faceOff.max() }} deg, " +
@@ -273,7 +285,12 @@ class PresenceTest {
     }
 
     @Test
-    fun twoHundredRandomBodiesAreSeenForWhatTheyDo() {
+    fun twoHundredRandomBodiesAreSeenForWhatTheyDo() = randomBodies(null)
+
+    @Test
+    fun twoHundredRandomBodiesAtTheirOwnSizeAreSeenForWhatTheyDo() = randomBodies(Random(66L))
+
+    private fun randomBodies(statures: Random?) {
         val rng = Random(59L)
         val coarse = FormLimits(sculptureTriangles = 1200, sculptureStep = 0.08f, fieldCells = 12_000, fieldSamples = 500_000)
         val all = (0 until 200).map { n ->
@@ -319,7 +336,14 @@ class PresenceTest {
             val d = FormDesign(
                 "r$n", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x8090a0, 0xd0a040, 0f), parts, eyes,
                 WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
-                life = LifePlan(size = rng.nextFloat(), temper = temper, bond = dev.inkweaver.app.form.randomBond(Random(6300L + n))),
+                life = rng.nextFloat().let { size ->
+                    val stature = statures?.let { dev.inkweaver.app.form.randomStature(it) }
+                    LifePlan(
+                        size = stature?.let { dev.inkweaver.app.form.LifeParser.sizeOf(it) } ?: size, temper = temper,
+                        bond = dev.inkweaver.app.form.randomBond(Random(6300L + n), own = stature != null), stature = stature,
+                        motion = stature?.let { dev.inkweaver.app.form.MotionParams() },
+                    )
+                },
             )
             watch("r$n(long=$long,head=$head,legs=$legs)", d, rng.nextFloat() * 2f * PI.toFloat(), coarse)
         }

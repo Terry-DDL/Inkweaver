@@ -29,6 +29,7 @@ object DebugWholeWay {
     @Volatile var walkYawDeg = 0f
     @Volatile var targetYawDeg = 0f
     @Volatile var gliding = false
+    @Volatile var downDeg = 0f
 }
 
 @Composable
@@ -93,7 +94,7 @@ internal fun rememberDebugWholeWay(
                 }
                 val wx = DebugWholeWay.walkX; val wy = DebugWholeWay.walkY; val wz = DebugWholeWay.walkZ
                 DebugWholeWay.headOverride = floatArrayOf(wx, wy, wz)
-                worldController.setWalkView(-wx, 1.65f - wy, 7f - wz, DebugWholeWay.walkYawDeg)
+                worldController.setWalkView(-wx, 1.65f - wy, 7f - wz, DebugWholeWay.walkYawDeg, DebugWholeWay.downDeg)
                 if (!movedPos && !movedYaw) DebugWholeWay.gliding = false
             }
             peakPlayers = maxOf(peakPlayers, worldSound.activePlayerCount)
@@ -227,6 +228,7 @@ internal fun rememberDebugWholeWay(
                     Log.i(WW_TAG, "ww_near players=${worldSound.activePlayerCount}")
                 }
                 cmd == "far" -> {
+                    DebugWholeWay.downDeg = 0f
                     DebugWholeWay.headOverride = null
                     DebugWholeWay.gliding = false
                     DebugWholeWay.walkX = 0f; DebugWholeWay.walkY = 1.65f; DebugWholeWay.walkZ = 7f
@@ -283,7 +285,20 @@ internal fun rememberDebugWholeWay(
                     DebugWholeWay.headOverride = floatArrayOf(DebugWholeWay.walkX, DebugWholeWay.walkY, DebugWholeWay.walkZ)
                     Log.i(HEAD_TAG, "look cmd=$cmd yaw=%.0f".format(DebugWholeWay.targetYawDeg))
                 }
+                // Turns the view to the body, wherever it went; "aim:down" looks at the ground under it.
+                cmd == "aim" || cmd == "aim:down" -> {
+                    val sp = worldController.subjectPlace()
+                    val dx = sp.x - DebugWholeWay.walkX; val dz = sp.z - DebugWholeWay.walkZ
+                    val at = if (cmd == "aim") 0.6f else 0f
+                    val down = kotlin.math.atan2(DebugWholeWay.walkY - at, kotlin.math.hypot(dx, dz)) * (180f / Math.PI.toFloat())
+                    DebugWholeWay.downDeg = if (cmd == "aim") (down - 8f).coerceAtLeast(0f) else down + 8f
+                    DebugWholeWay.targetYawDeg = kotlin.math.atan2(-dx, -dz) * (180f / Math.PI.toFloat())
+                    DebugWholeWay.walkYawDeg = DebugWholeWay.targetYawDeg
+                    DebugWholeWay.gliding = true
+                    Log.i(HEAD_TAG, "aim yaw=%.0f down=%.0f body=%.2f,%.2f,%.2f".format(DebugWholeWay.targetYawDeg, DebugWholeWay.downDeg, sp.x, sp.y, sp.z))
+                }
                 cmd == "return" -> {
+                    DebugWholeWay.downDeg = 0f
                     DebugWholeWay.headOverride = null
                     DebugWholeWay.gliding = false
                     DebugWholeWay.walkX = 0f; DebugWholeWay.walkY = 1.65f; DebugWholeWay.walkZ = 7f

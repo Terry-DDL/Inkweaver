@@ -35,8 +35,8 @@ internal class TouchColliders private constructor(
     }
 
     /** Moves the collider of [target] to ([x], [y], [z]) so a school's touch area stays over its fish. */
-    fun follow(target: TouchTarget, x: Float, y: Float, z: Float) {
-        for ((e, t) in entries) if (t === target) { PaintedBatchRenderer.setTransform(e, pos = Vector3(x, y, z)); return }
+    fun follow(target: TouchTarget, x: Float, y: Float, z: Float, scale: Float = 1f) {
+        for ((e, t) in entries) if (t === target) { PaintedBatchRenderer.setTransform(e, pos = Vector3(x, y, z), scale = Vector3(scale, scale, scale)); return }
     }
 
     fun release() {

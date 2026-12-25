@@ -383,7 +383,14 @@ class SkinHoldsTest {
                 "rand_$idx", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x8090a0, 0xd0a040, 0f),
                 parts, details,
                 WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
-                life = dev.inkweaver.app.form.LifePlan(size = 0.4f, bond = dev.inkweaver.app.form.randomBond(java.util.Random(idx.toLong()))),
+                // Every other one at a size of its own (IW-66).
+                life = (if (idx % 2 == 0) null else dev.inkweaver.app.form.randomStature(java.util.Random(66L + idx))).let { stature ->
+                    dev.inkweaver.app.form.LifePlan(
+                        size = stature?.let { dev.inkweaver.app.form.LifeParser.sizeOf(it) } ?: 0.4f, stature = stature,
+                        motion = stature?.let { dev.inkweaver.app.form.MotionParams() },
+                        bond = dev.inkweaver.app.form.randomBond(java.util.Random(idx.toLong()), own = stature != null),
+                    )
+                },
             )
             val res = replayRawRig("rand_$idx", d, limits = coarse, seed = idx + 1L, walkMode = idx % 4)
             worstBody = max(worstBody, res.rawBodyJump)
