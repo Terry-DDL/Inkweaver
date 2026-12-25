@@ -180,16 +180,22 @@ internal class ActStage(
     }
 
     /** Updates the subject's proximity zones and nearest-part triggers from [head] (in the sculpture's own metres). */
-    fun updateSubjectProximity(dt: Float, localHead: FloatArray?, subjectRadius: Float, localHands: List<FloatArray> = emptyList()) {
+    /**
+     * [localHead] is in the sculpture's own metres, which are [scale] metres in the room each: near and far are the
+     * person's, so a small being that walked out of a big drawing is not "far" from someone standing over it.
+     */
+    fun updateSubjectProximity(dt: Float, localHead: FloatArray?, subjectRadius: Float, scale: Float = 1f, localHands: List<FloatArray> = emptyList()) {
         val p = plan ?: return
-        subjectProx.radius = subjectRadius.coerceAtLeast(0.25f)
-        subjectProx.y = (subjectRadius * 0.5f).coerceIn(0.4f, 1.8f)
-        subjectProx.update(dt, localHead, localHands)
+        subjectProx.radius = (subjectRadius * scale).coerceAtLeast(0.25f)
+        subjectProx.y = (subjectRadius * scale * 0.5f).coerceIn(0.4f, 1.8f)
+        subjectProx.update(dt, localHead?.let { inRoom(it, scale) }, localHands.map { inRoom(it, scale) })
         val tag = if (localHead != null && subjectProx.zone.ordinal >= dev.inkweaver.app.touch.ProximityZone.NEAR.ordinal) {
             p.parts.nearest(localHead[0], localHead[1], localHead[2])
         } else ""
         player?.proximity(tag, subjectProx.zone, subjectProx.rushing)
     }
+
+    private fun inRoom(p: FloatArray, scale: Float) = floatArrayOf(p[0] * scale, p[1] * scale, p[2] * scale)
 
     /**
      * [rigChanged] is true when the walking pose of the sculpture was rewritten in this frame.

@@ -75,8 +75,8 @@ internal class CreatureLife(
         alive = isAlive(design),
         can = grounded(design, legCount),
         frontAngle = frontAngle,
-        faceOff = BodyFront.faceAngle(design)?.let { wrapAngle(it - frontAngle) } ?: 0f,
-        long = BodyFront.long(design, frontAngle),
+        faceOff = faceOf(design)?.let { wrapAngle(it - frontAngle) } ?: 0f,
+        long = BodyFront.long(design, frontAngle) && !showsItsSide(design),
     )
 
     /** The obstacles as seen from its home. */
@@ -333,6 +333,13 @@ internal class CreatureLife(
             material = SubjectMaterial.PAPER,
             alive = false,
         )
+
+        /** What is no animal and has no eyes turns the side it was drawn from to the person, not an end of it (IW-70). */
+        private fun showsItsSide(design: FormDesign): Boolean =
+            design.kind == DesignKind.ABSTRACT && BodyFront.faceAngle(design) == null
+
+        private fun faceOf(design: FormDesign): Float? =
+            if (showsItsSide(design)) (PI / 2).toFloat() else BodyFront.faceAngle(design)
 
         /** What the answer says it can do, without leaving the ground for what has nothing to leave it with (IW-57). */
         private fun grounded(design: FormDesign, legCount: Int): LifeCan {

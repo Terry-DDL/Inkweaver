@@ -97,6 +97,9 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
      * Feeds continuous proximity zone and nearest [part] (IW-47). `near` and `away` fire on zone edges for [part] (or
      * whole-thing rules); `touch` rules also fire once per [part] when entering [ProximityZone.REACH] (or rushing into
      * [ProximityZone.NEAR]) and re-arm only after leaving [ProximityZone.NEAR]/[ProximityZone.REACH].
+     *
+     * From a few steps off one cannot tell which part a person means, so the other parts' `near` and `away` rules follow
+     * in turn: no rule waits for a part that happens never to be the nearest (IW-70).
      */
     fun proximity(part: String, zone: ProximityZone, rush: Boolean = false) {
         val isNear = zone.ordinal >= ProximityZone.NEAR.ordinal
@@ -106,9 +109,11 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
             val matchPart = if (isNear) part else lastNearPart.ifEmpty { part }
             lastNearPart = if (isNear) part else ""
             if (!isNear) reachedParts.clear()
+            var later = 0
             for (i in rules.indices) {
                 val r = rules[i]
-                if (r.on == want && (r.part.isEmpty() || r.part == matchPart)) start(i)
+                if (r.on != want) continue
+                start(i, if (r.part.isEmpty() || r.part == matchPart) 0f else STAGGER_SEC * ++later)
             }
         }
         val enterTouch = zone == ProximityZone.REACH || (rush && zone == ProximityZone.NEAR)
@@ -118,7 +123,7 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
         }
     }
 
-    private fun start(i: Int) {
+    private fun start(i: Int, after: Float = 0f) {
         val run = runs[i]
         val r = rules[i]
         if (run.active && r.stay && !run.returning) {
@@ -126,7 +131,7 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
             return
         }
         if (run.active && !r.stay) return
-        if (run.waiting < 0f) run.waiting = if (r.on == ActWhen.TIME) 0f else r.delay
+        if (run.waiting < 0f) run.waiting = (if (r.on == ActWhen.TIME) 0f else r.delay) + after
         if (run.waiting == 0f) begin(i)
     }
 
@@ -206,6 +211,7 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
 
     companion object {
         const val DEBOUNCE_SEC = 0.15f
+        const val STAGGER_SEC = 0.45f
 
         fun isSpin(r: ActRule) = r.kind == ActKind.TURN && !r.stay && abs(r.amount) >= 360f && abs(r.amount) % 360f == 0f
 
