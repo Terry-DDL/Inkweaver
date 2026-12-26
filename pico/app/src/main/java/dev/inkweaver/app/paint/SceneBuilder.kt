@@ -265,7 +265,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 if (dynamic) PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true) else it
             }
             if (dynamic) {
-                if (b.texture == PaintTexture.GRAIN) {
+                if (b.texture == PaintTexture.GRAIN && !b.smoothSkin) {
                     pendingDetails += idx to b
                 } else {
                     // Body SKIN mesh and SOLID contour shell must share exact per-vertex smooth skin weights so ink outlines stay glued.

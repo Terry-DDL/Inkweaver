@@ -31,14 +31,15 @@ internal fun contour(
 /** Batches by texture and layer, in drawing order. */
 internal class Batches {
     /** [open] shapes are opaque and seen from both sides. [sways] keeps weeds apart from what stands still. */
-    private data class Key(val texture: PaintTexture, val layer: PaintLayer, val clear: Boolean, val open: Boolean, val sways: Boolean)
+    private data class Key(val texture: PaintTexture, val layer: PaintLayer, val clear: Boolean, val open: Boolean, val sways: Boolean, val smoothSkin: Boolean)
 
     private val all = LinkedHashMap<Key, BatchBuffer>()
 
-    fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false, open: Boolean = false, sways: Boolean = false) = all.getOrPut(Key(texture, layer, clear, open, sways)) {
-        val sheet = texture == PaintTexture.NEEDLES || texture == PaintTexture.WILLOW || texture == PaintTexture.MIST
-        BatchBuffer(texture, layer, sheet || clear, sheet || open, sways)
-    }
+    fun of(texture: PaintTexture, layer: PaintLayer, clear: Boolean = false, open: Boolean = false, sways: Boolean = false, smoothSkin: Boolean = false) =
+        all.getOrPut(Key(texture, layer, clear, open, sways, smoothSkin)) {
+            val sheet = texture == PaintTexture.NEEDLES || texture == PaintTexture.WILLOW || texture == PaintTexture.MIST
+            BatchBuffer(texture, layer, sheet || clear, sheet || open, sways, smoothSkin)
+        }
 
     /** How many vertices each buffer holds now, to find later what one item added. */
     fun counts(): Map<BatchBuffer, Int> = all.values.associateWith { it.vertexCount }

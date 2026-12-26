@@ -974,15 +974,21 @@ internal class PartRig private constructor(
                     }
                     else -> { rx = 0f; ry = 0f; rz = 0f }
                 }
-                // Spread lifts a side part outward and a middle part up at its free end; folded does the reverse.
-                val raise = if (seg == 0) open * 0.18f else 0f
+                // Spread opens/unfurls FLAP wings wide and fans distal segments apart; folded tucks them back in (IW-99c).
+                val raise = when {
+                    mc.role == Role.FLAP && seg == 0 -> open * 0.06f
+                    mc.role == Role.FLAP && seg > 0 -> -open * 0.17f
+                    seg == 0 -> open * 0.18f
+                    else -> 0f
+                }
                 val px = if (mc.sideSign != 0) -mc.sideSign * raise else 0f
+                val py = if (mc.role == Role.FLAP && mc.sideSign != 0) mc.sideSign * open * (0.14f + 0.17f * seg) else 0f
                 val pz = if (mc.sideSign == 0) sign(b.bx - b.ax) * raise * 0.6f else 0f
                 // Each piece trails a little more than the one before it; a side part hangs about x, a middle one about z.
                 val trail = 0.6f / mc.boneIndices.size + 0.1f * seg
                 val tx = if (mc.sideSign != 0) -mc.sideSign * swingUp * trail else 0f
                 val tz = if (mc.sideSign == 0) sign(b.bx - b.ax) * swingUp * trail else 0f
-                setPivotEuler(localMat, b.ax, b.ay, b.az, rx * gait + px + tx, ry * gait + swingSide * trail, rz * gait + pz + tz, 0f, 0f, 0f)
+                setPivotEuler(localMat, b.ax, b.ay, b.az, rx * gait + px + tx, ry * gait + py + swingSide * trail, rz * gait + pz + tz, 0f, 0f, 0f)
                 mulAffine(prevMat, localMat, outMat)
                 System.arraycopy(outMat, 0, boneMats, bi * 12, 12)
                 System.arraycopy(outMat, 0, prevMat, 0, 12)

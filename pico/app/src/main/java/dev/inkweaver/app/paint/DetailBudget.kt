@@ -22,6 +22,8 @@ internal class Solid(
     val detail: Boolean = false,
     val eyes: Boolean = false,
     val eyeParts: List<dev.inkweaver.app.form.EyePart> = emptyList(),
+    val translucency: FloatArray? = null,
+    val smoothSkin: Boolean = false,
 )
 
 internal class Placed(

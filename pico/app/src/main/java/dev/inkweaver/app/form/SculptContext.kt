@@ -119,6 +119,14 @@ internal class OrganicContext(
 
     fun isStandingLeg(p: Limb): Boolean = p in standingLegs
 
+    /** True when [p] is a structural leading wing arm (IW-99c). */
+    fun isWingArmLimb(p: Limb): Boolean = WingFin.isWingArmLimb(p, details)
+
+    /** True when [p] is an off-ground aquatic hydrofoil flipper or fluke (IW-99c). */
+    fun isHydrofoilFlipper(p: Limb): Boolean = WingFin.isHydrofoilFlipper(
+        p, material, effectiveLegCount, groundFloorY, coreX, coreZ, bodyFwdX, bodyFwdZ, details,
+    )
+
     /** Returns [trunkProfile] only for midline horizontal torso balls between the front and hind legs (IW-99a). */
     fun trunkProfileForBall(b: Ball): TrunkProfile? {
         val prof = trunkProfile ?: return null
@@ -447,7 +455,7 @@ internal class OrganicContext(
         val isTrunk = (nCount >= 3 || (nCount == 2 && standingLegs.isNotEmpty())) && hiR >= 0.28f && !p.mirror && hSpan > vSpan * 0.75f
         if (isTrunk || isStandingLeg(p)) return LimbEndKind.NONE
         if (p.move == PartMove.FLAP || p.move == PartMove.STEP) return LimbEndKind.NONE
-        if (hasAttachedFan(p)) return LimbEndKind.NONE
+        if (hasAttachedFan(p) || isHydrofoilFlipper(p)) return LimbEndKind.NONE
 
         // Respect anything the design already drew at the tip, and leave re-attaching limbs (handles, necks) alone.
         if (hasExplicitEndNear(p, lastX, lastY, lastZ, tipR)) return LimbEndKind.NONE
