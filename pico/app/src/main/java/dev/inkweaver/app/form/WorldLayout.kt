@@ -105,7 +105,7 @@ class WorldLayout private constructor(
                 val land = if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
                     Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
                 } else Land.FLAT
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items.map { stand(it, land) }, b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(b.items, land), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
             }
             for (p in world.place) {
                 cancel.check()
@@ -131,13 +131,59 @@ class WorldLayout private constructor(
             return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan)
         }
 
-        /** Sets an item on the ground. What flies or swims keeps its height above it. */
+        /**
+         * Sets every item on the ground. What flies or swims keeps its height above it. A building on a slope stands on
+         * a level terrace, and what rests on a thing, as a bird on a roof or a qin on its table, moves with that thing.
+         */
+        internal fun standAll(items: List<WorldItem>, land: Land): List<WorldItem> {
+            if (land.flat) return items
+            val stood = arrayOfNulls<WorldItem>(items.size)
+            fun settle(i: Int): WorldItem = stood[i] ?: run {
+                val item = items[i]
+                val under = items.indices.filter { it != i && restsOn(item, items[it]) }
+                    .maxWithOrNull(compareBy<Int> { items[it].y }.thenByDescending { hypot(items[it].x - item.x, items[it].z - item.z) })
+                val set = if (under == null) stand(item, land) else item.copy(y = item.y + settle(under).y - items[under].y)
+                set.also { stood[i] = it }
+            }
+            return items.indices.map(::settle)
+        }
+
+        /** Whether [item] is on [host], both at the heights they have on level ground. */
+        private fun restsOn(item: WorldItem, host: WorldItem): Boolean {
+            val together = item.kind == WorldKind.SONGBIRD || (!item.kind.airborne && item.piece > 0 && item.piece == host.piece)
+            if (!together || host.kind.airborne || hypot(item.x - host.x, item.z - host.z) >= host.core) return false
+            // On the floor of a building, or higher up than the thing below.
+            val floor = host.kind in TERRACED && item.kind !in TERRACED && item.y >= host.y
+            return floor || (item.y > 0f && item.y > host.y)
+        }
+
         private fun stand(item: WorldItem, land: Land): WorldItem {
             if (item.kind.airborne) return item
-            val wide = if (item.kind == WorldKind.ROCK || item.kind == WorldKind.MOUNTAIN || item.kind.core >= 1f) item.reach else item.core
-            val low = land.lowest(item.x, item.z, wide)
-            return if (low == 0f) item else item.copy(y = item.y + low)
+            val y = item.y + land.lowest(item.x, item.z, footing(item))
+            if (item.kind !in TERRACED) return item.copy(y = y)
+            // The terrace lies near the highest ground under the building, but never far above where it would sink to.
+            val top = max(land.height(item.x, item.z), around(item, land).max() - 0.10f * item.scale)
+            return item.copy(y = max(top.coerceAtMost(y + 1.15f * item.scale), y))
         }
+
+        /** How far out an item looks for the lowest ground. */
+        internal fun footing(item: WorldItem) =
+            if (item.kind == WorldKind.ROCK || item.kind == WorldKind.MOUNTAIN || item.kind.core >= 1f) item.reach else item.core
+
+        /** The ground in the middle of a building and around its plinth. */
+        internal fun around(item: WorldItem, land: Land): List<Float> {
+            val rad = item.core * 0.72f
+            return listOf(land.height(item.x, item.z)) + List(8) {
+                val a = it * PI.toFloat() / 4f
+                land.height(item.x + cos(a) * rad, item.z + sin(a) * rad)
+            }
+        }
+
+        /** Standing buildings whose stone plinth adapts to sloping ground as a level terrace (IW-93b). */
+        internal val TERRACED = setOf(
+            WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA,
+            WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN,
+        )
     }
 
     internal class Builder(val shadow: Shadow, val random: Random, val limit: Int) {
