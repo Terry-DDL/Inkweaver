@@ -164,6 +164,8 @@ fun HomeStage(
                         frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
                     },
                     sharedFailed = { sharedFailed },
+                    // The bar comes to full strength when the person looks down at it.
+                    atReturn = { controlsStrength > 0.95f },
                 ) { next ->
                     moverTimeSec += next.moverDeltaSec
                     frame = next

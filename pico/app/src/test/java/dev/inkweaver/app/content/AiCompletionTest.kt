@@ -243,6 +243,67 @@ class AiCompletionTest {
         asking.cancel()
     }
 
+    /** The own being stands at the deadline; [answer] comes afterwards. */
+    private fun late(
+        lateMs: Long = 60_000,
+        atReturn: () -> Boolean = { false },
+        check: suspend AiCompletion<String>.(Stage, CompletableDeferred<AiResult>, suspend (Int) -> Unit) -> Unit,
+    ) = runBlocking {
+        val stage = Stage().also { it.gate.complete(Unit) }
+        val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+        val answer = CompletableDeferred<AiResult>()
+        val own = parsed(resource("answer-cat.json"))
+        val ai = AiCompletion(timeline, stage, { answer.await() }, { it.removeFirst().run() }, {}, { own }, patienceMs = 50, lateMs = lateMs, leaving = atReturn)
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        timeline.onWorldUploaded(timeline.generation)
+        val frames: suspend (Int) -> Unit = { n -> repeat(n) { delay(1); timeline.tick(0.05f); ai.frame() } }
+        frames(400)
+        assertSame(own, ai.shown); assertEquals(Phase.STEADY, timeline.phase); assertFalse(ai.isPainting)
+        ai.check(stage, answer, frames)
+        asking.cancel()
+    }
+
+    @Test
+    fun aLateAnswerChangesTheOwnBeingIntoTheAiWorldOnce() = late { stage, answer, frames ->
+        answer.complete(AiResult.Designed(cat)); frames(300)
+        assertSame(cat, shown); assertEquals(2, stage.worlds); assertFalse(isPainting)
+        frames(100)
+        assertEquals("only once", 2, stage.worlds)
+    }
+
+    @Test
+    fun aLateAnswerDoesNotChangeTheWorldWhileThePersonReachesForReturn() {
+        var reaching = true
+        late(atReturn = { reaching }) { stage, answer, frames ->
+            // Longer than the change waits for a person who plays.
+            answer.complete(AiResult.Designed(cat)); frames(600)
+            assertFalse(stage.committed && shown === cat); assertTrue(shown !== cat)
+            reaching = false; frames(300)
+            assertSame(cat, shown)
+        }
+    }
+
+    @Test
+    fun anAnswerAfterTheLastMomentLeavesTheOwnBeing() = late(lateMs = 60) { stage, answer, frames ->
+        delay(100)
+        answer.complete(AiResult.Designed(cat)); frames(300)
+        assertTrue(shown !== cat); assertEquals(1, stage.worlds)
+    }
+
+    @Test
+    fun aFailureGivesTheOwnBeingWithoutWaitingForTheDeadline() = runBlocking {
+        for (reason in AiResult.Reason.entries) {
+            val stage = Stage().also { it.gate.complete(Unit) }
+            val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+            val ai = AiCompletion(timeline, stage, { AiResult.Unavailable(reason) }, { it.removeFirst().run() }, {}, { cat }, patienceMs = 600_000)
+            val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+            timeline.onWorldUploaded(timeline.generation)
+            withTimeoutOrNull(5_000) { while (ai.shown == null) { delay(1); timeline.tick(0.05f); ai.frame() } }
+            assertSame("$reason", cat, ai.shown)
+            asking.cancel()
+        }
+    }
+
     @Test
     fun aSilentAiGivesWayToTheOwnBeingAtTheDeadline() = endsWell({ awaitCancellation() }) { _, log ->
         assertSame(cat, shown)

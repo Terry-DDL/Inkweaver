@@ -117,6 +117,8 @@ internal class TransitionDriver(
         bounds: CanvasPanelBounds,
         onBuildFailed: () -> Unit,
         sharedFailed: () -> Boolean,
+        /** True while the person looks down at Return. */
+        atReturn: () -> Boolean,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         val enterStartMs = SystemClock.elapsedRealtime()
@@ -182,6 +184,8 @@ internal class TransitionDriver(
                     fallback = { scenes.local(snap.strokes) },
                     playedWith = worldController::isPlayedWith,
                     patienceMs = AiCompletion.patienceMs(SystemClock.elapsedRealtime() - enterStartMs),
+                    lateMs = AiCompletion.lateMs(SystemClock.elapsedRealtime() - enterStartMs),
+                    leaving = atReturn,
                 )
                 completion = ai
                 launch { ai.ask() }
