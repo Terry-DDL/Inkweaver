@@ -1,0 +1,367 @@
+package dev.inkweaver.app.form
+
+import kotlin.math.abs
+import kotlin.math.cbrt
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * Makes any creature answer with eyes one sound body (IW-160), by laws of shape alone. [settle] comes before [Anatomy]:
+ * the body onto the mirror plane, one chain for one body, nothing that touches nothing. [join] comes after it: eyes on
+ * the head and alike, nothing on the head larger than the head, and again nothing loose, for standing can pull parts
+ * apart. A sound answer comes back as the same object.
+ */
+object SoundBody {
+    fun settle(design: FormDesign): FormDesign = each(design) { attach(single(flatten(it))) }
+
+    fun join(design: FormDesign): FormDesign = each(design) { attach(face(it)) }
+
+    private fun each(design: FormDesign, repair: (FormDesign) -> FormDesign): FormDesign {
+        fun one(d: FormDesign) = if (d.kind == DesignKind.CREATURE && d.parts.any(::solid) && d.details.any { it is Eye }) repair(d) else d
+        val first = one(design)
+        val others = design.others.map(::one)
+        if (others.indices.all { others[it] === design.others[it] }) return first
+        return first.with(first.parts, first.details, others)
+    }
+
+    private fun FormDesign.with(parts: List<Part>, details: List<Detail>, others: List<FormDesign> = this.others) = FormDesign(
+        name, story, kind, viewDistance, skin, parts, details, world, nature, life, declaredLegs, others, atX, atZ, drawnLines,
+    )
+
+    private fun solid(p: Part) = !(p is Ball && p.cut)
+
+    /** A point of a solid's axis or surface with the clay around it. */
+    private class Spot(val x: Float, val y: Float, val z: Float, val r: Float)
+
+    /** Limbs along their chain, balls and boxes by their middle and their six ends. */
+    private fun spots(p: Part, side: Float): List<Spot> = when (p) {
+        is Limb -> {
+            val n = p.nodes
+            val out = ArrayList<Spot>()
+            out += Spot(n[0], n[1], n[2] * side, n[3])
+            var i = 4
+            while (i + 3 < n.size) {
+                val long = hypot(hypot(n[i] - n[i - 4], n[i + 1] - n[i - 3]), n[i + 2] - n[i - 2])
+                val steps = ceil(long / max(0.02f, min(n[i + 3], n[i - 1]))).toInt().coerceIn(1, 16)
+                for (k in 1..steps) {
+                    val t = k.toFloat() / steps
+                    fun at(j: Int) = n[i - 4 + j] + (n[i + j] - n[i - 4 + j]) * t
+                    out += Spot(at(0), at(1), at(2) * side, at(3))
+                }
+                i += 4
+            }
+            out
+        }
+        is Ball -> ends(p.center, p.radii, side)
+        is Box -> ends(p.center, p.half, side)
+    }
+
+    private fun ends(c: P3, r: P3, side: Float): List<Spot> {
+        val z = c.z * side
+        return listOf(
+            Spot(c.x, c.y, z, min(r.x, min(r.y, r.z))),
+            Spot(c.x - r.x, c.y, z, 0f), Spot(c.x + r.x, c.y, z, 0f), Spot(c.x, c.y - r.y, z, 0f),
+            Spot(c.x, c.y + r.y, z, 0f), Spot(c.x, c.y, z - r.z, 0f), Spot(c.x, c.y, z + r.z, 0f),
+        )
+    }
+
+    private fun sides(mirror: Boolean) = if (mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+
+    /** The eyes look along x more than along z: a being built from the side, whose pairs lie across z = 0. */
+    private fun sideways(design: FormDesign): Boolean {
+        if (design.life?.front == true) return false
+        var x = 0f; var z = 0f
+        for (e in design.details) if (e is Eye) for (s in sides(e.mirror)) { x += e.look.x; z += e.look.z * s }
+        return abs(x) > SIDEWAYS * abs(z)
+    }
+
+    /** Another chain is [a] reflected: the two are a pair written out, not the spine. */
+    private fun twinned(a: Limb, all: List<Part>) = all.any { b ->
+        b !== a && b is Limb && b.nodes.size == a.nodes.size && a.nodes.indices.step(4).all { i ->
+            abs(b.nodes[i] - a.nodes[i]) < 0.02f && abs(b.nodes[i + 1] - a.nodes[i + 1]) < 0.02f &&
+                abs(b.nodes[i + 2] + a.nodes[i + 2]) < 0.02f
+        }
+    }
+
+    /** A body that winds in depth is laid onto z = 0, and all that sits on it goes along, so that pairs stay pairs. */
+    private fun flatten(design: FormDesign): FormDesign {
+        if (!sideways(design)) return design
+        val middle = design.parts.filter { solid(it) && !it.mirror }
+        val spine = middle.flatMap { spots(it, 1f) }.filter { it.r > 0f }
+        if (spine.isEmpty()) return design
+        // The thick of the body, not its ears or the end of its tail, says where its middle is.
+        val thick = spine.maxOf { it.r } / 2
+        // A tail or a neck is spine however thin: every chain of the middle counts.
+        val core = spine.filter { it.r >= thick } +
+            middle.filter { it is Limb && it.move != PartMove.STEP && it.move != PartMove.FLAP && !twinned(it, middle) }
+                .flatMap { spots(it, 1f) }
+        fun under(x: Float, y: Float) = core.minBy { hypot(it.x - x, it.y - y) - it.r }
+        fun mid(x: Float, y: Float) = under(x, y).z
+        // Depth matters where a pair sits: if the body under every pair is on the plane, the answer is sound.
+        val pairs = design.parts.filter { it.mirror }.map { Anatomy.centre(it) } +
+            design.details.filter { it.mirror }.map { Anatomy.points(it)[0] }
+        if (pairs.none { p -> under(p.x, p.y).let { abs(it.z) > min(OFF_PLANE * it.r, OFF_MOST) } }) return design
+        /** A pair given about the body's middle comes to the plane; one given about the plane already stays. */
+        fun z(x: Float, y: Float, z: Float, mirror: Boolean): Float {
+            val m = mid(x, y)
+            return if (!mirror || abs(z - m) < abs(z)) z - m else z
+        }
+        val parts = design.parts.map { p ->
+            when (p) {
+                is Limb -> {
+                    val n = p.nodes.copyOf()
+                    for (i in n.indices step 4) n[i + 2] = z(n[i], n[i + 1], n[i + 2], p.mirror)
+                    Limb(n, p.blend, p.mirror, p.move, p.color, p.pattern).also { it.tag = p.tag }
+                }
+                is Ball -> p.moved(0f, 0f, z(p.center.x, p.center.y, p.center.z, p.mirror) - p.center.z)
+                is Box -> p.moved(0f, 0f, z(p.center.x, p.center.y, p.center.z, p.mirror) - p.center.z)
+            }
+        }
+        val details = design.details.map { d -> Anatomy.moved(d) { q -> P3(q.x, q.y, z(q.x, q.y, q.z, d.mirror)) } }
+        return design.with(parts, details)
+    }
+
+    /** A chain that runs inside a thicker one for most of its length is the same body drawn twice: it is left out. */
+    private fun single(design: FormDesign): FormDesign {
+        val chains = design.parts.filterIsInstance<Limb>().filter { !it.mirror }.sortedByDescending { Anatomy.volume(it) }
+        val gone = HashSet<Part>()
+        fun long(l: Limb) = (4 until l.nodes.size step 4).sumOf {
+            hypot(hypot(l.nodes[it] - l.nodes[it - 4], l.nodes[it + 1] - l.nodes[it - 3]), l.nodes[it + 2] - l.nodes[it - 2]).toDouble()
+        }
+        for ((i, outer) in chains.withIndex()) {
+            if (outer in gone) continue
+            for (inner in chains.drop(i + 1)) {
+                if (inner in gone || long(inner) < SECOND_BODY * long(outer)) continue
+                // A body is a long chain; a short fat one inside another shapes a chest or a rump.
+                if (long(inner) < SLENDER * (3 until inner.nodes.size step 4).maxOf { inner.nodes[it] }) continue
+                val of = spots(inner, 1f)
+                if (of.count { Anatomy.distance(outer, P3(it.x, it.y, it.z)) < 0f } >= INSIDE * of.size) gone += inner
+            }
+        }
+        return if (gone.isEmpty()) design else design.with(design.parts.filter { it !in gone }, design.details)
+    }
+
+    private fun depth(solids: List<Part>, x: Float, y: Float, z: Float): Float {
+        val q = P3(x, y, z)
+        var best = Float.MAX_VALUE
+        for (p in solids) best = min(best, Anatomy.distance(p, q))
+        return best
+    }
+
+    /** The direction out of the clay at [q]. */
+    private fun outward(solids: List<Part>, q: P3): P3 {
+        val e = 0.02f
+        val x = depth(solids, q.x + e, q.y, q.z) - depth(solids, q.x - e, q.y, q.z)
+        val y = depth(solids, q.x, q.y + e, q.z) - depth(solids, q.x, q.y - e, q.z)
+        val z = depth(solids, q.x, q.y, q.z + e) - depth(solids, q.x, q.y, q.z - e)
+        val l = sqrt(x * x + y * y + z * z)
+        return if (l < 1e-6f) P3(0f, 1f, 0f) else P3(x / l, y / l, z / l)
+    }
+
+    /** The radius of the clay an eye at [q] sits on. */
+    private fun girth(p: Part, q: P3): Float = when (p) {
+        is Ball -> cbrt(p.radii.x * p.radii.y * p.radii.z)
+        is Box -> cbrt(p.half.x * p.half.y * p.half.z)
+        is Limb -> spots(p, if (p.mirror && q.z * p.nodes[2] < 0f) -1f else 1f)
+            .minBy { hypot(hypot(it.x - q.x, it.y - q.y), it.z - q.z) }.r
+    }
+
+    /** Eyes on the head, alike and in proportion, both of a pair; nothing thin on the head longer than the head. */
+    private fun face(design: FormDesign): FormDesign {
+        val solids = design.parts.filter(::solid)
+        val eyes = design.details.filterIsInstance<Eye>()
+        if (eyes.isEmpty()) return design
+        // The head is the largest clay that holds an eye: a stalk or a lid under it is no measure.
+        val hosts = eyes.map { e ->
+            solids.filter { Anatomy.distance(it, e.center) < e.radius }.maxByOrNull { Anatomy.volume(it) }
+                ?: solids.minBy { Anatomy.distance(it, e.center) }
+        }
+        val head = hosts.maxBy { Anatomy.volume(it) }
+        val size = girth(head, eyes[0].center)
+        val trunk = cbrt(solids.maxOf { Anatomy.volume(it) } / 4.19f)
+        // An eye on a thin stalk is measured by the body too.
+        val most = MOST_EYE * max(size, STALKED * trunk)
+        val marks = design.details.filter { it is Line || it is Spike }
+        val mean = eyes.map { it.radius }.average().toFloat()
+        val alike = eyes.maxOf { it.radius } > UNLIKE * eyes.minOf { it.radius }
+        val lone = eyes.size == 1 && !eyes[0].mirror && sideways(design) && abs(eyes[0].center.z) > min(0.5f * eyes[0].radius, 0.3f * size)
+
+        var changed = false
+        val details = design.details.map { d ->
+            if (d !is Eye) return@map d
+            val radius = (if (alike) mean else d.radius).coerceIn(min(LEAST_EYE * size, most), most)
+            var c = d.center
+            val gap = depth(solids, c.x, c.y, c.z)
+            // Two eyes drawn level and at one depth are a pair: where one sits, both are meant as they are.
+            val paired = eyes.any { o ->
+                o !== d && abs(o.center.y - c.y) < 0.02f && abs(o.center.z - c.z) < 0.02f &&
+                    depth(solids, o.center.x, o.center.y, o.center.z) <= 0.7f * o.radius
+            }
+            val held = marks.any { m -> Anatomy.points(m).any { hypot(hypot(it.x - c.x, it.y - c.y), it.z - c.z) < 1.5f * radius } }
+            if (!held && !paired && gap > 0.7f * radius || !held && !paired && gap < -max(2f * radius, 0.6f * size)) {
+                val out = outward(solids, c)
+                val far = -0.3f * radius - gap
+                c = P3(c.x + out.x * far, c.y + out.y * far, c.z + out.z * far)
+            }
+            if (radius == d.radius && c === d.center && !lone) return@map d
+            changed = true
+            Eye(c, radius, d.look, d.color, d.mirror || lone).also { it.tag = d.tag }
+        }
+        val parts = design.parts.map { p ->
+            if (p !is Limb || p === head || p.move != null || p.nodes.size < 8) return@map p
+            val n = p.nodes
+            if ((0 until n.size / 4).any { n[it * 4 + 3] > THIN * size }) return@map p
+            val first = Anatomy.distance(head, P3(n[0], n[1], n[2]))
+            if (first > n[3]) return@map p
+            val far = (4 until n.size step 4).maxOf { hypot(hypot(n[it] - n[0], n[it + 1] - n[1]), n[it + 2] - n[2]) }
+            val k = LONGEST * size / far
+            if (k >= 1f) return@map p
+            changed = true
+            val made = FloatArray(n.size) { i -> if (i % 4 == 3) n[i] else n[i % 4] + (n[i] - n[i % 4]) * k }
+            Limb(made, p.blend, p.mirror, p.move, p.color, p.pattern).also { it.tag = p.tag }
+        }
+        val short = details.map { d ->
+            if (d !is Line && d !is Spike) return@map d
+            val points = Anatomy.points(d)
+            val root = points.first()
+            if (Anatomy.distance(head, root) > 0.25f * size) return@map d
+            // A mark that ends on the body lies along it: only what sticks out can be too long.
+            val tip = points.last()
+            if (depth(solids, tip.x, tip.y, tip.z) < MARK_TOUCH) return@map d
+            val far = points.maxOf { hypot(hypot(it.x - root.x, it.y - root.y), it.z - root.z) }
+            val k = LONGEST * size / far
+            if (k >= 1f) return@map d
+            changed = true
+            Anatomy.moved(d) { q -> P3(root.x + (q.x - root.x) * k, root.y + (q.y - root.y) * k, root.z + (q.z - root.z) * k) }
+        }
+        return if (changed) design.with(parts, short) else design
+    }
+
+    /** Whatever touches nothing is moved until it sits, what hangs together moving as one; far off, it is left out. */
+    private fun attach(design: FormDesign): FormDesign {
+        val parts = design.parts.toMutableList<Part?>()
+        val all = design.parts.indices.filter { solid(design.parts[it]) }
+        var changed = false
+        fun spotsOf(i: Int) = sides(parts[i]!!.mirror).map { spots(parts[i]!!, it) }
+        /** The gap from [i] to the clay of [to], for the worse of its two copies, and the point where it is least. */
+        fun gap(i: Int, to: List<Part>): Pair<Float, Spot> = spotsOf(i).map { side ->
+            var best = Float.MAX_VALUE
+            var at = side[0]
+            for (s in side) {
+                val d = depth(to, s.x, s.y, s.z) - s.r
+                if (d < best) { best = d; at = s }
+            }
+            best to at
+        }.maxBy { it.first }
+        // Both copies of a newcomer have to sit: what touches one side of it says nothing of the other.
+        fun meet(a: Int, b: Int) = gap(a, listOf(parts[b]!!)).first <= TOUCH ||
+            !parts[a]!!.mirror && gap(b, listOf(parts[a]!!)).first <= TOUCH
+        fun grow(from: MutableList<Int>, loose: MutableList<Int>) {
+            var k = 0
+            while (k < from.size) {
+                val more = loose.filter { meet(it, from[k]) }
+                from += more; loose -= more.toSet()
+                k++
+            }
+        }
+        val anchor = all.maxBy { Anatomy.volume(design.parts[it]) }
+        val body = mutableListOf(anchor)
+        val loose = (all - anchor).toMutableList()
+        grow(body, loose)
+        while (loose.isNotEmpty()) {
+            val to = body.map { parts[it]!! }
+            val (near, found) = loose.map { it to gap(it, to) }.minBy { it.second.first }
+            val cluster = mutableListOf(near)
+            loose -= near
+            grow(cluster, loose)
+            changed = true
+            if (found.first > TOO_FAR) { cluster.forEach { parts[it] = null }; continue }
+            var tries = 0
+            var left = found
+            while (left.first > TOUCH && tries++ < 4) {
+                val s = left.second
+                val out = outward(to, P3(s.x, s.y, s.z))
+                val far = left.first + SINK * Anatomy.volume(parts[near]!!).let { cbrt(it / 4.19f) }
+                // The point found may lie on the reflected copy, whose move in z is the other way round.
+                val flip = if (parts[near]!!.mirror && s.z * Anatomy.centre(parts[near]!!).z < 0f) -1f else 1f
+                for (i in cluster) parts[i] = parts[i]!!.moved(-out.x * far, -out.y * far, -out.z * far * flip)
+                left = gap(near, to)
+            }
+            body += cluster
+        }
+
+        val clay = body.map { parts[it]!! }
+        val marks = design.details.toMutableList<Detail?>()
+        fun thick(d: Detail) = when (d) {
+            is Eye -> d.radius
+            is Spike -> d.radius
+            is Line -> d.radius
+            is Orb -> d.radius
+            is Curl -> d.radius
+            is Fan -> d.width / 2
+        }
+        /** Points along the mark, so that a long line may sit anywhere on its way. */
+        fun along(d: Detail, side: Float): List<P3> {
+            val p = Anatomy.points(d).map { P3(it.x, it.y, it.z * side) }
+            if (d is Fan) return p
+            return p + p.zipWithNext { a, b -> P3((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2) }
+        }
+        val sitting = ArrayList<Detail>()
+        fun sits(d: Detail) = sides(d.mirror).all { side ->
+            along(d, side).any { q ->
+                depth(clay, q.x, q.y, q.z) - thick(d) <= MARK_TOUCH || sitting.any { o ->
+                    sides(o.mirror).any { s -> along(o, s).any { hypot(hypot(it.x - q.x, it.y - q.y), it.z - q.z) <= thick(o) + thick(d) + TOUCH } }
+                }
+            }
+        }
+        val floating = design.details.indices.toMutableList()
+        do {
+            val found = floating.filter { sits(design.details[it]) }
+            found.forEach { sitting += design.details[it] }
+            floating -= found.toSet()
+        } while (found.isNotEmpty())
+        for (i in floating) {
+            val d = design.details[i]
+            if (sits(d)) continue
+            changed = true
+            // Of a pair the worse side is brought home; in z its move is the other side's reflected.
+            val (side, q) = sides(d.mirror).map { side -> side to along(d, side).minBy { depth(clay, it.x, it.y, it.z) } }
+                .maxBy { depth(clay, it.second.x, it.second.y, it.second.z) }
+            val gap = depth(clay, q.x, q.y, q.z) - thick(d)
+            if (gap > TOO_FAR) { marks[i] = null; continue }
+            val out = outward(clay, q)
+            val far = gap + 0.5f * thick(d)
+            val moved = Anatomy.moved(d) { P3(it.x - out.x * far, it.y - out.y * far, it.z - out.z * far * side) }
+            marks[i] = moved
+            sitting += moved
+        }
+        return if (changed) design.with(parts.filterNotNull(), marks.filterNotNull()) else design
+    }
+
+    /** A side view's eyes often look half toward the viewer; a face toward the viewer has no lean along x. */
+    private const val SIDEWAYS = 0.3f
+    /** A body part this far off the plane, in its own radius, breaks the mirror. */
+    private const val OFF_PLANE = 0.5f
+    /** Nor this far in metres, however thick: the copy of a small eye would float. */
+    private const val OFF_MOST = 0.12f
+    /** A second body is at least this long beside the first, and this much of it lies inside. */
+    private const val SECOND_BODY = 0.6f
+    private const val INSIDE = 0.7f
+    /** Eyes that differ by more than this are made alike; an eye is between these shares of what it sits on. */
+    private const val UNLIKE = 1.25f
+    private const val LEAST_EYE = 0.1f
+    private const val MOST_EYE = 0.8f
+    /** A tongue, a horn or a whisker is thin beside the head, and reaches no further than three head widths. */
+    private const val THIN = 0.35f
+    private const val LONGEST = 6f
+    private const val TOUCH = 0.03f
+    /** A whisker or a curl may hover this much by intent. */
+    private const val MARK_TOUCH = 0.09f
+    private const val SLENDER = 6f
+    private const val STALKED = 0.35f
+    private const val SINK = 0.3f
+    private const val TOO_FAR = 1f
+}
