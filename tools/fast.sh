@@ -4,6 +4,7 @@
 #   tools/fast.sh look <answer.json> [options] out.png     one picture, the words of pico/look.sh
 #   tools/fast.sh jury <folder> out.png                    one jury sheet for a folder of answers
 #   tools/fast.sh jury --strange <seed> <count> <folder> out.png  disturbed answers, ranked
+#   tools/fast.sh jury --scrawl <seed> <count> <folder> out.png   disturbed & made-up drawings, ranked
 #   add --full to compile everything again
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HERE="$(pwd)"
