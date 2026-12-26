@@ -10,13 +10,14 @@ data class NearGroundKey(val source: Any, val seed: Long, val ground: GroundText
 internal object EnvironmentOrder {
     const val SKY_INK = 0
     const val SKY_COLOR = 1
-    const val CELESTIAL_INK = 2
-    const val CELESTIAL_COLOR = 3
-    const val GROUND_INK = 4
-    const val NEAR_INK = 5
-    const val FIRST_RING = 6
-    const val GROUND_COLOR = 11
-    const val NEAR_COLOR = 12
+    const val CLOUDS = 2
+    const val CELESTIAL_INK = 3
+    const val CELESTIAL_COLOR = 4
+    const val GROUND_INK = 5
+    const val NEAR_INK = 6
+    const val FIRST_RING = 7
+    const val GROUND_COLOR = 12
+    const val NEAR_COLOR = 13
     const val RIPPLE_INK = 15
     const val RIPPLE_COLOR = 16
     const val CAUSTICS = 17

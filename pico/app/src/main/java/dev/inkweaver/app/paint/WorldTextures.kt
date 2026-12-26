@@ -262,49 +262,6 @@ object WorldTextures {
         }
     }
 
-    /** IW-113 sample C: pure-white layered brushed cloud ribbons (flat soft underside, domed billows, tapered silk tails). */
-    fun buildBrushedCloudAlpha(w: Int = 256, h: Int = 256): Bitmap {
-        val px = IntArray(w * h)
-        // Three sweeping horizontal brush strokes stacked softly like Song-dynasty clouds.
-        val strokes = listOf(
-            floatArrayOf(-0.62f, 0.68f, -0.22f, 0.22f, 0.78f, 1.3f), // broad lower ribbon
-            floatArrayOf(-0.42f, 0.34f, 0.08f, 0.26f, 0.90f, 2.7f),  // fuller center billow
-            floatArrayOf(-0.18f, 0.56f, 0.34f, 0.16f, 0.68f, 4.1f),  // trailing upper wisp
-        )
-        for (y in 0 until h) {
-            val py = (1f - y.toFloat() / (h - 1)) * 2f - 1f
-            val rowOff = y * w
-            for (x in 0 until w) {
-                val pxf = (x.toFloat() / (w - 1)) * 2f - 1f
-                var al = 0f
-                for (st in strokes) {
-                    val x0 = st[0]; val x1 = st[1]; val baseY = st[2]; val ampY = st[3]; val weight = st[4]; val seed = st[5]
-                    val t = (pxf - x0) / (x1 - x0)
-                    if (t !in -0.05f..1.05f) continue
-                    val tc = t.coerceIn(0f, 1f)
-                    // Swept tapered horizontal profile (fuller near left-center, long silk tail right).
-                    val endFade = smoothstep(0f, 0.16f, tc) * smoothstep(1f, 0.58f, tc)
-                    val ridge = sin(tc * Math.PI.toFloat()) * (0.72f + 0.28f * sin(tc * 7.2f + seed))
-                    val brushTop = baseY + ampY * ridge * (0.65f + 0.35f * fb2(pxf * 2.2f + seed, 1.2f, 2, 3))
-                    val brushBot = baseY - ampY * 0.22f * ridge
-                    if (py in (brushBot - 0.10f)..(brushTop + 0.10f)) {
-                        val bottomSoft = smoothstep(brushBot - 0.09f, brushBot + 0.04f, py)
-                        val topSoft = smoothstep(brushTop + 0.08f, brushTop - 0.06f, py)
-                        // Subtle horizontal bristle flow along the cloud stroke (smooth, never scratchy).
-                        val streak = 0.80f + 0.20f * fb2(pxf * 1.4f + seed, py * 14f, 2, 9)
-                        val sAl = bottomSoft * topSoft * endFade * weight * streak
-                        if (sAl > al) al = sAl
-                    }
-                }
-                val ai = (al.coerceIn(0f, 0.92f) * 255f + 0.5f).toInt()
-                px[rowOff + x] = (ai shl 24) or 0x00FFFFFF
-            }
-        }
-        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply {
-            isPremultiplied = false
-        }
-    }
-
     /** Soft radial wet-edge watercolor ring texture used by the IW-82 pigment wave (unit radius = 1). */
     fun buildWetRingAlpha(w: Int = 128, h: Int = 128): Bitmap {
         val px = IntArray(w * h)

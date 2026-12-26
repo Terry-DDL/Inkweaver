@@ -85,4 +85,15 @@ class GroundAndWeatherTest {
         val b1 = (Noise.value(3.15f * 0.20f + shift, 5.2f, 2.05f * 0.20f) * 2f - 1f)
         assertTrue("Adjacent ripple bends jumped abruptly: $b0 vs $b1", abs(b1 - b0) < 0.25f)
     }
+
+    @Test
+    fun cloudsDrawStrictlyBehindCelestialDisc() {
+        assertTrue(EnvironmentOrder.SKY_COLOR < EnvironmentOrder.CLOUDS)
+        assertTrue(EnvironmentOrder.CLOUDS < EnvironmentOrder.CELESTIAL_INK)
+        assertTrue(EnvironmentOrder.CELESTIAL_INK < EnvironmentOrder.CELESTIAL_COLOR)
+        assertTrue(EnvironmentOrder.CELESTIAL_COLOR < EnvironmentOrder.GROUND_INK)
+        assertTrue(EnvironmentOrder.FIRST_RING + 4 < EnvironmentOrder.GROUND_COLOR)
+        assertTrue(EnvironmentOrder.GROUND_COLOR < EnvironmentOrder.NEAR_COLOR)
+        assertTrue(EnvironmentOrder.NEAR_COLOR < EnvironmentOrder.RIPPLE_INK)
+    }
 }

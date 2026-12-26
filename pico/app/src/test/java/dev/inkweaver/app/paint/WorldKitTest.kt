@@ -1,12 +1,15 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.Filler
+import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.SetPieces
+import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import org.junit.Assert.assertEquals
@@ -78,7 +81,7 @@ class WorldKitTest {
     fun everyRidgeStyleHasAnInterestingSkylineAllRound() {
         for (style in Ridge.entries) for (seed in 1L..12L) {
             val ranges = Ridges.build(style, MoodPalette.DAWN, seed)
-            assertEquals(3, ranges.size)
+            assertEquals(5, ranges.size)
             assertTrue("$style", ranges.sumOf { it.triangles } <= Ridges.TRIANGLES)
             ranges.forEach { checkBatch("$style ridge", it) }
             val distance = ranges.map { hypot(it.positions[0], it.positions[2]) }
@@ -98,6 +101,37 @@ class WorldKitTest {
                 assertTrue("$style $seed is flat at ${from * 5} degrees: $swing", swing > if (style == Ridge.DUNES) 0.03f else 0.055f)
             }
             if (seed == 7L) writePaintObj(File(preview, "ridge-${style.name.lowercase()}.obj"), ranges)
+        }
+    }
+
+    @Test
+    fun everyMoodHasFiveProgressivelyMistedRanges() {
+        val palettes = Mood.entries.map { MoodPalette.of(it) } + MoodPalette.of(Mood.DAWN, Setting.UNDERWATER)
+        for ((pIdx, palette) in palettes.withIndex()) {
+            val paper = Painter.rgb(palette.paper).map { Painter.linear(it) }
+            for (seed in listOf(3L, 17L, 42L)) {
+                val style = Ridge.entries[(pIdx + seed.toInt()) % Ridge.entries.size]
+                val ranges = Ridges.build(style, palette, seed)
+                assertEquals("${palette.mood} $style", 5, ranges.size)
+                assertTrue("${palette.mood} $style budget", ranges.sumOf { it.triangles } <= Ridges.TRIANGLES)
+                val meanDistToMist = ranges.map { batch ->
+                    var sum = 0.0; var n = 0
+                    for (i in batch.colors.indices step 4) {
+                        if (batch.colors[i + 3] > 0.5f) {
+                            sum += abs(batch.colors[i] - paper[0]) + abs(batch.colors[i + 1] - paper[1]) + abs(batch.colors[i + 2] - paper[2])
+                            n++
+                        }
+                    }
+                    assertTrue("opaque ridge vertices expected", n > 0)
+                    sum / n
+                }
+                for (i in 0 until meanDistToMist.size - 1) {
+                    assertTrue(
+                        "${palette.mood} $style seed=$seed range $i (${meanDistToMist[i]}) must be paler into mist than range ${i + 1} (${meanDistToMist[i + 1]})",
+                        meanDistToMist[i] < meanDistToMist[i + 1],
+                    )
+                }
+            }
         }
     }
 }

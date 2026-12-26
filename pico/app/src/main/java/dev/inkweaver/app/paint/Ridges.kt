@@ -11,12 +11,13 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * Three far ranges around the viewer. Each range is a crowd of single painted mountains that overlap like
- * layers of paper: an ink crest, an azurite top, malachite slopes with long brush strokes, and a foot that
- * dissolves into mist. The feet are transparent, so draw the batches in order, farthest first.
+ * Five far ranges around the viewer, each progressively paler into the mist. Each range is a crowd of single
+ * painted mountains that overlap like layers of paper: an ink crest, an azurite top, malachite slopes with
+ * long brush strokes, and a foot that dissolves into mist. The feet are transparent, so draw the batches in
+ * order, farthest first.
  */
 internal object Ridges {
-    /** Upper bound for all three ranges, before [detail] lowers it. */
+    /** Upper bound for all five ranges, before [detail] lowers it. */
     const val TRIANGLES = 16_000
 
     private class Range(val radius: Float, val height: Float, val strength: Float, val count: Int, val strokes: Int)
@@ -24,17 +25,7 @@ internal object Ridges {
     /** [spread] is half the width of a mountain relative to its height, [height] scales the range. */
     private class Look(val height: Float, val spread: Float, val crowd: Float, val ochre: Float, val fold: Float)
 
-    /** Debug-only sample switch for IW-113 (`orig` | `a` | `b` | `c`); always `orig` in production. */
-    @Volatile var sampleVariant: String = "orig"
-
     private val RANGES = listOf(
-        Range(150f, 50f, 0.56f, 10, 12),
-        Range(106f, 29f, 0.76f, 11, 16),
-        Range(68f, 14f, 0.97f, 11, 18),
-    )
-
-    // Sample A: more ranges behind each other, each progressively paler, exact original colours.
-    private val RANGES_A = listOf(
         Range(188f, 66f, 0.30f, 9, 10),
         Range(158f, 52f, 0.44f, 10, 12),
         Range(128f, 38f, 0.58f, 10, 14),
@@ -59,13 +50,10 @@ internal object Ridges {
         style: Ridge, palette: MoodPalette, seed: Long, detail: Float = 1f,
         cancel: CancelCheck = CancelCheck.NEVER,
         place: PlacePlan = PlacePlan.of(seed, palette.mood),
-    ): List<PaintedBatch> {
-        val activeRanges = if (sampleVariant == "a") RANGES_A else RANGES
-        return activeRanges.mapIndexedNotNull { n, range ->
-            val out = BatchBuffer(PaintTexture.GRAIN, PaintLayer.RIDGES, transparent = true)
-            RangePainter(out, range, look(style), style, palette, seed, Dice(seed * 31 + n * 977 + 5), detail, cancel, place, activeRanges.size).run()
-            out.build()
-        }
+    ): List<PaintedBatch> = RANGES.mapIndexedNotNull { n, range ->
+        val out = BatchBuffer(PaintTexture.GRAIN, PaintLayer.RIDGES, transparent = true)
+        RangePainter(out, range, look(style), style, palette, seed, Dice(seed * 31 + n * 977 + 5), detail, cancel, place).run()
+        out.build()
     }
 
     private class Mountain(
@@ -79,7 +67,6 @@ internal object Ridges {
     private class RangePainter(
         val out: BatchBuffer, val range: Range, val look: Look, val style: Ridge, palette: MoodPalette,
         val seed: Long, val dice: Dice, val detail: Float, val cancel: CancelCheck, val place: PlacePlan,
-        val rangeCount: Int = RANGES.size,
     ) {
         val paper = Painter.rgb(palette.paper)
         val inkPaper = Painter.rgb(palette.inkPaper)
@@ -94,14 +81,9 @@ internal object Ridges {
         // Under water the ranges are dim rocks, each paler than the one before it, without gold or bright crests.
         val sea = palette.water != null
         val strength = range.strength * if (sea) 0.6f else 1f
-        val isB = sampleVariant == "b" && !sea
         val foot = if (sea) floatArrayOf(0.24f, 0.46f, 0.46f) else OCHRE
         val middle = if (sea) floatArrayOf(0.15f, 0.40f, 0.43f) else MALACHITE
-        val peak = when {
-            sea -> floatArrayOf(0.09f, 0.29f, 0.44f)
-            isB -> floatArrayOf(0.04f, 0.26f, 0.50f) // deeper blue-green at the crest
-            else -> AZURITE
-        }
+        val peak = if (sea) floatArrayOf(0.09f, 0.29f, 0.44f) else AZURITE
         val sparkle = if (sea) 0.4f else 1f
 
         val count = max(5, (range.count * look.crowd).toInt())
@@ -109,7 +91,7 @@ internal object Ridges {
         val rows = if (detail > 0.7f) ROWS else ROWS_COARSE
 
         /** Whatever the strokes leave of the budget goes into the width of the mountains. */
-        val columns = max(8, ((TRIANGLES * detail / rangeCount / count - strokes * 5 - 10) / (2 * (rows.size - 1))).toInt())
+        val columns = max(8, ((TRIANGLES * detail / RANGES.size / count - strokes * 5 - 10) / (2 * (rows.size - 1))).toInt())
 
         fun run() {
             val mountains = ArrayList<Mountain>()
@@ -296,11 +278,7 @@ internal object Ridges {
             val light = fold(m, u, y) + (Noise.cloud(u * 4, high * 3, m.seed + 0.5f) - 0.5f) * 0.45f
             val sunRim = Painter.step(0.25f, 0.90f, cos(m.at - sunAz)) * Painter.step(0.55f, 0.95f, rise) * 0.24f * sparkle
             for (k in 0..2) {
-                val baseFoot = when {
-                    sea || style == Ridge.DUNES -> foot[k]
-                    isB -> Painter.mix(middle[k], foot[k], 0.52f) // warm breath of ochre at the foot
-                    else -> Painter.mix(middle[k], foot[k], 0.25f)
-                }
+                val baseFoot = if (sea || style == Ridge.DUNES) foot[k] else Painter.mix(middle[k], foot[k], 0.25f)
                 var c = Painter.mix(Painter.mix(baseFoot, middle[k], green), peak[k], blue)
                 c *= Painter.mix(1f, floatArrayOf(0.82f, 0.86f, 0.91f)[k], Painter.step(0.05f, -0.75f, light))
                 c = Painter.mix(c, min(1f, c * 1.18f + 0.08f), Painter.step(0.1f, 0.9f, light) * 0.52f * sparkle)
@@ -315,7 +293,7 @@ internal object Ridges {
 
         /** Clear above, gone at the foot with a generous feathered mist edge so hills melt into the ground (IW-64 PM #4). */
         fun mist(m: Mountain, u: Float, y: Float): Float {
-            val depth = if (isB) (0.28f * full + 0.54f * m.height) else (0.18f * full + 0.42f * m.height)
+            val depth = 0.18f * full + 0.42f * m.height
             val wisp = Noise.cloud(u * 2.3f + 5, y / full * 2, m.seed * 0.17f) - 0.5f
             return Painter.step(0f, 1f, y / depth + wisp * 0.55f * min(1f, y / depth))
         }

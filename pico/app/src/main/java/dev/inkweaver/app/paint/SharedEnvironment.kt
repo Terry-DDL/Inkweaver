@@ -88,7 +88,6 @@ internal class SharedEnvironment(
     private var needlesTex: TextureResource? = null
     private var willowTex: TextureResource? = null
     private var mistTex: TextureResource? = null
-    private var cloudBrushTex: TextureResource? = null
     private var wetRingTex: TextureResource? = null
     var heartGlowTex: TextureResource? = null; private set
     private var rippleColorTex: TextureResource? = null
@@ -204,10 +203,7 @@ internal class SharedEnvironment(
         queue += UploadTask("tex_grain") { grainTex = trackTex(WorldTextures.uploadBitmap(shared.grain, "inkweaver_grain")) }
         queue += UploadTask("tex_needles") { needlesTex = trackTex(WorldTextures.uploadBitmap(shared.needles, "inkweaver_needles", premultiplied = false)) }
         queue += UploadTask("tex_willow") { willowTex = trackTex(WorldTextures.uploadBitmap(shared.willow, "inkweaver_willow", premultiplied = false)) }
-        queue += UploadTask("tex_mist") {
-            mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "inkweaver_mist", premultiplied = false))
-            cloudBrushTex = trackTex(WorldTextures.uploadBitmap(WorldTextures.buildBrushedCloudAlpha(256, 256), "inkweaver_cloud_brush", premultiplied = false))
-        }
+        queue += UploadTask("tex_mist") { mistTex = trackTex(WorldTextures.uploadBitmap(shared.mist, "inkweaver_mist", premultiplied = false)) }
         queue += UploadTask("tex_wet_ring") { wetRingTex = trackTex(WorldTextures.uploadBitmap(shared.wetRing, "inkweaver_wet_ring", premultiplied = false)) }
         queue += UploadTask("tex_heart_glow") { heartGlowTex = trackTex(WorldTextures.uploadBitmap(shared.heartGlow, "inkweaver_heart_glow", premultiplied = false)) }
         queue += UploadTask("tex_ripple_c") { rippleColorTex = trackTex(WorldTextures.uploadBitmap(assets.ripples.color, "inkweaver_ripple_c", premultiplied = false)) }
@@ -227,11 +223,10 @@ internal class SharedEnvironment(
                 cloudLowTris = meshes[8].model.triangleIndices.size / 3
                 val highMesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[7], "inkweaver_clouds_high"))
                 val lowMesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[8], "inkweaver_clouds_low"))
-                val cTex = if (Ridges.sampleVariant == "c") cloudBrushTex else mistTex
-                cloudHighMat = trackMat(PaintedBatchRenderer.makeMaterial(cTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
-                cloudLowMat = trackMat(PaintedBatchRenderer.makeMaterial(cTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
-                cloudHighEnt = addEnt("CloudsHigh", highMesh, cloudHighMat!!, EnvironmentOrder.SKY_COLOR + 2)
-                cloudLowEnt = addEnt("CloudsLow", lowMesh, cloudLowMat!!, EnvironmentOrder.SKY_COLOR + 2)
+                cloudHighMat = trackMat(PaintedBatchRenderer.makeMaterial(mistTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
+                cloudLowMat = trackMat(PaintedBatchRenderer.makeMaterial(mistTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
+                cloudHighEnt = addEnt("CloudsHigh", highMesh, cloudHighMat!!, EnvironmentOrder.CLOUDS)
+                cloudLowEnt = addEnt("CloudsLow", lowMesh, cloudLowMat!!, EnvironmentOrder.CLOUDS)
             }
         }
         enqueueSky(queue, defaultSkyKey(), assets.defaultSky)
@@ -517,12 +512,12 @@ internal class SharedEnvironment(
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
         addIfVisible(skyInkEnt, skyTris)
         addIfVisible(skyColorEnt, skyTris)
+        addIfVisible(cloudHighEnt, cloudHighTris)
+        addIfVisible(cloudLowEnt, cloudLowTris)
         for (disc in listOfNotNull(celest, nextCelest)) {
             addIfVisible(disc.ink, disc.triangles)
             addIfVisible(disc.color, disc.triangles)
         }
-        addIfVisible(cloudHighEnt, cloudHighTris)
-        addIfVisible(cloudLowEnt, cloudLowTris)
         addIfVisible(groundInkEnt, groundDiscTris)
         addIfVisible(groundColorEnt, groundDiscTris)
         addIfVisible(groundColorOpaqueEnt, groundDiscTris)
