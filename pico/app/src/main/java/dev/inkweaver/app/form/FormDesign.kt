@@ -102,6 +102,9 @@ class Ball(
     override val color: Int? = null, override val pattern: SkinPattern? = null,
 ) : Part()
 
+/** A [Box.round] below zero: the box is an elliptic drum. */
+const val OVAL = -1f
+
 /**
  * Rounded box, optionally tapering toward the top in x/z ([taperX], [taperZ] in `0..1`, `1` to an edge or point) and
  * shifting its top centre ([shiftX], [shiftZ] in local metres). [half] is bottom half extents and [yaw] is in degrees.

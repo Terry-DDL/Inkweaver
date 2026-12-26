@@ -60,8 +60,11 @@ object DesignParser {
 
     fun parse(reply: String): DesignResult = parse(reply, stand = true)
 
+    /** The own being of a drawing, which is no AI's answer: it gets no eyes that were not drawn. */
+    internal fun parseOwn(reply: String): DesignResult = parse(reply, stand = true, answer = false)
+
     /** [stand] false leaves the answer as it came, without [Anatomy], so that a test can compare the two. */
-    internal fun parse(reply: String, stand: Boolean): DesignResult {
+    internal fun parse(reply: String, stand: Boolean, answer: Boolean = true): DesignResult {
         if (reply.length > MAX_CHARS) return DesignResult.Failure(DesignResult.Reason.TOO_LARGE)
         // Prose around the object may itself contain braces, so try a few starting points.
         var failure = DesignResult.Reason.NO_JSON
@@ -74,7 +77,8 @@ object DesignParser {
                 val root = reader.read() as Map<*, *>
                 if (root["parts"] is List<*> || root["details"] is List<*> || root["world"] is Map<*, *>) {
                     val read = Settings.enforce(design(root), rest(root["rest"]))
-                    val design = if (stand) Face.endear(SoundBody.join(Anatomy.standAll(SoundBody.settle(read)))) else read
+                    val stood = if (stand) Face.endear(SoundBody.join(Anatomy.standAll(SoundBody.settle(read)))) else read
+                    val design = if (stand && answer) SoundBody.awaken(stood) else stood
                     val empty = design.parts.all { it is Ball && it.cut } && design.details.isEmpty() && design.others.isEmpty() &&
                         design.world.scatter.isEmpty() && design.world.place.isEmpty()
                     return if (empty) DesignResult.Failure(DesignResult.Reason.EMPTY) else DesignResult.Success(design)

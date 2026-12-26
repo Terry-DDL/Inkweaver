@@ -102,7 +102,7 @@ class SettingsTest {
                 is Spike -> listOf(t.base.y, t.tip.y); is Line -> t.points.map { it.y }; is Fan -> t.tips.map { it.y } + t.root.y
             }
         }
-        assertEquals(6, after.details.size)
+        assertEquals(before.details.size, after.details.size)
         heights(before).zip(heights(after)).forEach { (a, b) -> assertEquals(d, b - a, 1e-4f) }
 
         val tall = parsed("""{"kind":"creature","parts":[{"k":"limb","p":[[0,-0.3,0,5],[1,13.8,0,5]]}],"world":{"setting":"underwater"}}""")

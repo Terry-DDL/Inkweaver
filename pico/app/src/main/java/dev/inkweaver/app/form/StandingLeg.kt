@@ -159,6 +159,8 @@ internal class StandingLeg private constructor(
                 colEndZ = raw0[pi + 2]
             }
         }
+        // A foot drawn as a part of its own stays where it is, so the leg ends where it was drawn (IW-165).
+        val drawnEndX = colEndX; val drawnEndZ = colEndZ
         // If the whole leg column leans sharply backward, pull its ground column forward under the hip/shoulder.
         val colDx = colEndX - firstX; val colDz = colEndZ - firstZ
         val colFwd = colDx * legFwdX + colDz * legFwdZ
@@ -177,6 +179,8 @@ internal class StandingLeg private constructor(
             colEndZ += legFwdZ * delta
         }
 
+        if (hasExplicitFoot) { colEndX = drawnEndX; colEndZ = drawnEndZ }
+
         fun colX(u: Float) = firstX + (colEndX - firstX) * u
         fun colZ(u: Float) = firstZ + (colEndZ - firstZ) * u
         val footEntryY = if (hasExplicitFoot) lastY0 else (lastY0 + tipR * 0.22f)
@@ -189,6 +193,7 @@ internal class StandingLeg private constructor(
 
         when (kind) {
             Kind.FRONT -> {
+                val nose = if (hasExplicitFoot) 0f else 0.015f
                 // Front leg: shoulder -> upper arm back to elbow -> straight vertical line under shoulder -> slim lower leg -> foot.
                 val elbowBack = legH * (0.045f + 0.085f * anat)
                 val foreR = max(tipR * 0.90f, hipR * (0.52f + 0.10f * (1f - slender)))
@@ -197,7 +202,7 @@ internal class StandingLeg private constructor(
                 setNode(1, colX(0.40f) - legFwdX * elbowBack, lastY0 + legH * 0.56f, colZ(0.40f) - legFwdZ * elbowBack, hipR * (0.64f + 0.10f * (1f - slender)))
                 setNode(2, colX(0.62f) + legFwdX * legH * 0.01f, lastY0 + legH * 0.36f, colZ(0.62f) + legFwdZ * legH * 0.01f, foreR)
                 setNode(3, colX(0.86f) + legFwdX * legH * 0.01f, lastY0 + legH * 0.15f, colZ(0.86f) + legFwdZ * legH * 0.01f, wristR)
-                setNode(4, colEndX + legFwdX * legH * 0.015f, footEntryY, colEndZ + legFwdZ * legH * 0.015f, tipR * 0.80f)
+                setNode(4, colEndX + legFwdX * legH * nose, footEntryY, colEndZ + legFwdZ * legH * nose, tipR * 0.80f)
 
             }
             Kind.HIND -> {

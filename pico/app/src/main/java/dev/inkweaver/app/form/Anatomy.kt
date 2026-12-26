@@ -446,9 +446,11 @@ object Anatomy {
             fun atFoot(p: P3) = hypot(hypot(p.x - old[0], p.y - old[1]), abs(p.z) - abs(old[2])) < near
             fun flip(p: P3) = P3(2f * pivot - p.x, p.y, p.z)
             for (k in out.indices) {
-                val b = out[k] as? Ball ?: continue
-                if (b !== head.torso && b !in head.parts && b.center.y < ground && atFoot(b.center)) {
-                    out[k] = Ball(flip(b.center), b.radii, b.cut, b.blend, b.mirror, b.color, b.pattern).also { it.tag = b.tag }
+                // Hooves drawn as boxes go along as paws drawn as balls do.
+                val b = out[k].takeIf { it is Ball || it is Box } ?: continue
+                val c = centre(b)
+                if (b !== head.torso && b !in head.parts && c.y < ground && atFoot(c)) {
+                    out[k] = b.moved(flip(c).x - c.x, 0f, 0f)
                 }
             }
             shown = shown.map { d ->
