@@ -288,6 +288,9 @@ internal class CreatureLife(
         walker.step(
             dt, offsetX, offsetZ, player.heading, scale, urgent, stand, (headYaw - behind).coerceIn(-NECK, NECK), aloft,
             stones = world, retreat = player.givingWay,
+            may = { nx, nz ->
+                player.mayStep(nx - homeX, nz - homeZ, lastHeadX - homeX, lastHeadZ - homeZ, walker.x - homeX, walker.z - homeZ)
+            },
         )
         offsetX = walker.x
         offsetZ = walker.z
@@ -319,9 +322,11 @@ internal class CreatureLife(
         }
         player.own?.worldSec = timeSec
         walker?.let {
-            player.headStartSec = it.clearSec(player.frame.across + PERSON, BRISK).coerceAtMost(MOST_AHEAD)
+            // Stepping out of the way it keeps its face to them: it may have to turn there first.
+            val turn = if (walked) kotlin.math.abs(wrapAngle(player.heading - it.heading)) else 0f
+            player.headStartSec = (it.clearSec(player.frame.across + PERSON, BRISK) + it.turnSec(turn)).coerceAtMost(MOST_AHEAD)
             // Only once it has stood somewhere.
-            if (walked) player.stands(it.x - homeX, it.z - homeZ, it.heading)
+            if (walked) player.stands(it.x - homeX, it.z - homeZ, it.heading, it.spec.legLength * scale)
         }
         player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)

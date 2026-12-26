@@ -33,8 +33,11 @@ internal fun Walker.cruise(d: Float, leg: Float, urgent: Int): Float {
     return min(froude, beat * Gait.mix(1.5f, 1.25f, running) * stroke * size / duty)
 }
 
+/** The farthest foot walks a turn no faster than it walks a way. */
+internal fun Walker.mostTurn(leg: Float, urgent: Int) = min(0.5f * cruise(0f, leg, urgent) / (round * size + 0.2f * leg), 2.6f)
+
 /** The body goes toward the goal as fast as its legs allow, calmly, and turns by stepping round. */
-internal fun Walker.follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: Float, leg: Float, urgent: Int, stand: Stand, aloft: Boolean, retreat: Boolean) {
+internal fun Walker.follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: Float, leg: Float, urgent: Int, stand: Stand, aloft: Boolean, retreat: Boolean, may: (Float, Float) -> Boolean) {
     if (dt <= 0f) return
     val dx = goalX - x
     val dz = goalZ - z
@@ -55,8 +58,7 @@ internal fun Walker.follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: F
     // Right behind there is no better side: it goes on round the way it turns.
     if (abs(err) > 2.8f && err * turn < 0f) err += if (turn > 0f) TURN else -TURN
     val cruise = cruise(d, leg, urgent)
-    // The farthest foot walks the turn no faster than it walks a way.
-    val mostTurn = min(0.5f * cruise(0f, leg, urgent) / (round * size + 0.2f * leg), 2.6f)
+    val mostTurn = mostTurn(leg, urgent)
     val quick = natural / leg
     val wantTurn = (err * 0.5f * quick).coerceIn(-mostTurn, mostTurn) * if (abs(err) < 0.02f && !going) 0f else 1f
     turn += ((wantTurn - turn) * quick * 1.5f).coerceIn(-0.8f * quick * mostTurn, 0.8f * quick * mostTurn) * dt
@@ -89,6 +91,7 @@ internal fun Walker.follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: F
         velX *= share; velZ *= share; turn *= share
     }
     val won = (velX - wasX) * cos(heading) + (velZ - wasZ) * sin(heading)
+    if (!may(x + velX * dt, z + velZ * dt)) { velX = 0f; velZ = 0f }
     lean.to((won / dt / G).coerceIn(-0.3f, 0.3f), quick, dt)
     x += velX * dt
     z += velZ * dt
