@@ -221,10 +221,6 @@ class Walker(val spec: BodySpec) {
     /** How far its two ends come up for a leg that cannot fold more. */
     internal val rise = FloatArray(2)
     internal val giving = Eased()
-    internal var lagHeading = 0f
-    internal var lagRate = 0f
-    internal var lagUp = 0f
-    internal var lagUpRate = 0f
 
     internal val feet = spec.legs.map { Foot(it) }
     internal val legHeight = if (feet.isEmpty()) 0.02f else
@@ -273,7 +269,6 @@ class Walker(val spec: BodySpec) {
         gear = 0; pace = 0f; pose = Stand.UP; poseAmount = 0f; tucked = 0f; headTurn = 0f; overReached = 0
         for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, aimX, aimZ, aimTurn, giving)) e.set(0f)
         for (spring in headUp) spring.set(0f)
-        lagRate = 0f; lagUp = 0f; lagUpRate = 0f
         running = 0f; hop = 0f
         for (f in feet) { f.run = 0f; f.fromPitch = 0f; f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f; f.knee.set(0f) }
     }
@@ -318,7 +313,7 @@ class Walker(val spec: BodySpec) {
         val goal = wrap(goalHeading)
         // Farther than any walk: it was put somewhere else.
         if (!started || hypot(goalX - x, goalZ - z) > max(6f, 60f * spec.legLength * k)) {
-            started = true; x = goalX; z = goalZ; heading = goal; size = k; lagHeading = heading; velX = 0f; velZ = 0f; turn = 0f
+            started = true; x = goalX; z = goalZ; heading = goal; size = k; velX = 0f; velZ = 0f; turn = 0f
             for (f in feet) { f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading); f.heading = heading; f.swinging = false; f.lift = 0f; f.pitch = 0f }
         }
         if (k != size) {

@@ -81,12 +81,35 @@ internal class TrunkProfile(
 /** Purely geometric limb-end role derived from design signals (`move`, thickness, ground, material, pairs, IW-99b). */
 internal enum class LimbEndKind { NONE, GRASP_HAND, GRASP_CLAW, HANG_THIN }
 
+/** The box round all parts that add to the body, mirrored copies included; null when there are none. */
+internal fun partBounds(parts: List<Part>): Bounds? {
+    var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+    var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+    var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+    fun add(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, mirror: Boolean) {
+        minX = min(minX, x - rx); maxX = max(maxX, x + rx)
+        minY = min(minY, y - ry); maxY = max(maxY, y + ry)
+        minZ = min(minZ, z - rz); maxZ = max(maxZ, z + rz)
+        if (mirror) { minZ = min(minZ, -z - rz); maxZ = max(maxZ, -z + rz) }
+    }
+    for (p in parts) when (p) {
+        is Ball -> if (!p.cut) add(p.center.x, p.center.y, p.center.z, p.radii.x, p.radii.y, p.radii.z, p.mirror)
+        is Limb -> for (i in 0 until p.nodes.size step 4) {
+            val r = p.nodes[i + 3]
+            add(p.nodes[i], p.nodes[i + 1], p.nodes[i + 2], r, r, r, p.mirror)
+        }
+        // A mirrored box counts on its own side only, as both users of this box always have.
+        is Box -> add(p.center.x, p.center.y, p.center.z, p.half.x, p.half.y, p.half.z, false)
+    }
+    return if (minX > maxX) null else Bounds(minX, minY, minZ, maxX, maxY, maxZ)
+}
+
 /** Purely geometric body-wide context derived from part coordinates (no species logic). */
 internal class OrganicContext(
     val frontX: Float, val frontZ: Float,
     val bodyFwdX: Float, val bodyFwdZ: Float,
     val coreX: Float, val coreY: Float, val coreZ: Float,
-    val bodyMaxY: Float, val bodyHeight: Float,
+    val bodyHeight: Float,
     val isUpright: Boolean,
     val parts: List<Part>,
     val faceTarget: Ball?,
@@ -518,42 +541,27 @@ internal class OrganicContext(
         ): OrganicContext {
             var cx = 0f; var cy = 0f; var cz = 0f; var wSum = 0f
             var headX = 0f; var headY = -Float.MAX_VALUE; var headZ = 0f
-            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
-            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
             for (p in parts) when (p) {
                 is Ball -> if (!p.cut) {
                     val r = (p.radii.x + p.radii.y + p.radii.z) / 3f
                     val w = r * r * r
                     cx += p.center.x * w; cy += p.center.y * w; cz += p.center.z * w; wSum += w
                     if (p.center.y > headY) { headY = p.center.y; headX = p.center.x; headZ = p.center.z }
-                    minX = min(minX, p.center.x - p.radii.x); maxX = max(maxX, p.center.x + p.radii.x)
-                    minY = min(minY, p.center.y - p.radii.y); maxY = max(maxY, p.center.y + p.radii.y)
-                    val zLo = if (p.mirror) min(p.center.z - p.radii.z, -p.center.z - p.radii.z) else p.center.z - p.radii.z
-                    val zHi = if (p.mirror) max(p.center.z + p.radii.z, -p.center.z + p.radii.z) else p.center.z + p.radii.z
-                    minZ = min(minZ, zLo); maxZ = max(maxZ, zHi)
                 }
                 is Limb -> {
                     var i = 0
                     while (i < p.nodes.size) {
                         val r = p.nodes[i + 3]; val w = r * r * r
                         cx += p.nodes[i] * w; cy += p.nodes[i + 1] * w; cz += p.nodes[i + 2] * w; wSum += w
-                        minX = min(minX, p.nodes[i] - r); maxX = max(maxX, p.nodes[i] + r)
-                        minY = min(minY, p.nodes[i + 1] - r); maxY = max(maxY, p.nodes[i + 1] + r)
-                        val z = p.nodes[i + 2]
-                        minZ = min(minZ, if (p.mirror) min(z - r, -z - r) else z - r)
-                        maxZ = max(maxZ, if (p.mirror) max(z + r, -z + r) else z + r)
                         i += 4
                     }
                 }
-                is Box -> {
-                    minX = min(minX, p.center.x - p.half.x); maxX = max(maxX, p.center.x + p.half.x)
-                    minY = min(minY, p.center.y - p.half.y); maxY = max(maxY, p.center.y + p.half.y)
-                    minZ = min(minZ, p.center.z - p.half.z); maxZ = max(maxZ, p.center.z + p.half.z)
-                }
+                is Box -> {}
             }
             if (wSum > 1e-6f) { cx /= wSum; cy /= wSum; cz /= wSum }
-            if (minY > maxY) { minY = 0f; maxY = 1f; minX = -0.5f; maxX = 0.5f; minZ = -0.5f; maxZ = 0.5f }
+            val box = partBounds(parts) ?: Bounds(-0.5f, 0f, -0.5f, 0.5f, 1f, 0.5f)
+            val minX = box.minX; val minY = box.minY; val minZ = box.minZ
+            val maxX = box.maxX; val maxY = box.maxY; val maxZ = box.maxZ
             val bodyHeight = (maxY - minY).coerceAtLeast(0.2f)
             val rawFl = sqrt(frontX * frontX + frontZ * frontZ)
             val fx: Float; val fz: Float
@@ -925,7 +933,7 @@ internal class OrganicContext(
             // Build a lightweight continuous dorsal "line of the back" spline across aligned trunk/waist/neck parts (IW-86).
             val backSpine = buildBackSpine(parts, cx, cy, cz, fx, fz, bfx, bfz, isUpright, faceTarget, trunkProfile)
             return OrganicContext(
-                fx, fz, bfx, bfz, cx, cy, cz, maxY, bodyHeight, isUpright, parts, faceTarget, faceRelief,
+                fx, fz, bfx, bfz, cx, cy, cz, bodyHeight, isUpright, parts, faceTarget, faceRelief,
                 mouthCurveCut, beakTipCuts, backSpine,
                 material = material,
                 groundFloorY = minY,

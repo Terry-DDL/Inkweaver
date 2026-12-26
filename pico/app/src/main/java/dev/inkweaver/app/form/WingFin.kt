@@ -49,47 +49,11 @@ class FoilEnv internal constructor(
             val life = design.effectiveLife()
             val mat = life.effectiveMaterial(design)
             val groundY = sculpture?.mesh?.bounds?.minY ?: 0f
-            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
-            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-            for (p in design.parts) {
-                if (p is Ball && p.cut) continue
-                when (p) {
-                    is Limb -> {
-                        var i = 0
-                        while (i + 3 < p.nodes.size) {
-                            val r = p.nodes[i + 3]
-                            minX = min(minX, p.nodes[i] - r); maxX = max(maxX, p.nodes[i] + r)
-                            minY = min(minY, p.nodes[i + 1] - r); maxY = max(maxY, p.nodes[i + 1] + r)
-                            minZ = min(minZ, p.nodes[i + 2] - r); maxZ = max(maxZ, p.nodes[i + 2] + r)
-                            if (p.mirror) {
-                                minZ = min(minZ, -p.nodes[i + 2] - r); maxZ = max(maxZ, -p.nodes[i + 2] + r)
-                            }
-                            i += 4
-                        }
-                    }
-                    is Ball -> {
-                        minX = min(minX, p.center.x - p.radii.x); maxX = max(maxX, p.center.x + p.radii.x)
-                        minY = min(minY, p.center.y - p.radii.y); maxY = max(maxY, p.center.y + p.radii.y)
-                        minZ = min(minZ, p.center.z - p.radii.z); maxZ = max(maxZ, p.center.z + p.radii.z)
-                        if (p.mirror) {
-                            minZ = min(minZ, -p.center.z - p.radii.z); maxZ = max(maxZ, -p.center.z + p.radii.z)
-                        }
-                    }
-                    is Box -> {
-                        minX = min(minX, p.center.x - p.half.x); maxX = max(maxX, p.center.x + p.half.x)
-                        minY = min(minY, p.center.y - p.half.y); maxY = max(maxY, p.center.y + p.half.y)
-                        minZ = min(minZ, p.center.z - p.half.z); maxZ = max(maxZ, p.center.z + p.half.z)
-                    }
-                }
-            }
-            if (minX > maxX) {
-                minX = -0.5f; maxX = 0.5f; minY = 0f; maxY = 1.5f; minZ = -0.5f; maxZ = 0.5f
-            }
-            val cx = (minX + maxX) * 0.5f
-            val cy = (minY + maxY) * 0.5f
-            val cz = (minZ + maxZ) * 0.5f
-            val bh = (maxY - minY).coerceAtLeast(0.4f)
+            val box = partBounds(design.parts) ?: Bounds(-0.5f, 0f, -0.5f, 0.5f, 1.5f, 0.5f)
+            val cx = (box.minX + box.maxX) * 0.5f
+            val cy = (box.minY + box.maxY) * 0.5f
+            val cz = (box.minZ + box.maxZ) * 0.5f
+            val bh = (box.maxY - box.minY).coerceAtLeast(0.4f)
             val effLegs = design.declaredLegs ?: run {
                 var c = 0
                 for (p in design.parts) if (p is Limb && (p.move == PartMove.STEP || LegGuard.isLeg(p))) {

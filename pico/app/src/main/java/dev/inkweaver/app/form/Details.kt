@@ -1718,7 +1718,7 @@ object DetailBuilder {
         return true
     }
 
-    private fun fieldNormal(field: SculptField, x: Float, y: Float, z: Float): P3 {
+    internal fun fieldNormal(field: SculptField, x: Float, y: Float, z: Float): P3 {
         val e = max(field.step, 0.02f)
         val gx = field.sample(x + e, y, z) - field.sample(x - e, y, z)
         val gy = field.sample(x, y + e, z) - field.sample(x, y - e, z)

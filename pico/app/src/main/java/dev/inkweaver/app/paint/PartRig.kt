@@ -118,7 +118,6 @@ internal class PartRig private constructor(
     private val bodyCenterZ: Float,
     val spineAxis: Int, // 0=X, 1=Y, 2=Z
     val groundY: Float,
-    val frontSign: Float,
     val defaultMotion: MotionParams,
     /** The turn of the head and the track of a long body, or null when the drawing has neither. */
     val bend: BodyBend?,
@@ -850,8 +849,8 @@ internal class PartRig private constructor(
             footLiftY = groundYOff + lift * sin(PI.toFloat() * u)
         }
         val travelRad = motion.headingDeg * (PI.toFloat() / 180f) + travel
-        val tx = frontSign * cos(travelRad)
-        val tz = frontSign * sin(travelRad)
+        val tx = cos(travelRad)
+        val tz = sin(travelRad)
         out[0] = leg.ankleX + dFoot * tx
         out[1] = leg.ankleY + footLiftY
         out[2] = leg.ankleZ + dFoot * tz
@@ -942,7 +941,7 @@ internal class PartRig private constructor(
             footTargetAt(legIdx, p, motion, duty, maxLegStride, maxLegLift, footScratch, bodyLiftY = bodyLiftY, travel = travel)
             if (tuck > 0f || splay > 0f) {
                 val reach = leg.len1 + leg.len2
-                footScratch[0] -= frontSign * tuck * reach * 0.08f
+                footScratch[0] -= tuck * reach * 0.08f
                 footScratch[1] += tuck * reach * 0.14f
                 footScratch[2] += leg.sideSign * splay * reach * 0.18f
             }
@@ -1589,7 +1588,7 @@ internal class PartRig private constructor(
                     resolveRole(it, anyExplicitLimbMove, roleGround) == Role.BODY
                 }
             }
-            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, 1f, motion, bend, form, frame, skeleton)
+            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, motion, bend, form, frame, skeleton)
         }
 
         /** The limbs a walker stands on, known before it is sculpted so that each gets a skin of its own (IW-114). */

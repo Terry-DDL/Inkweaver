@@ -233,7 +233,7 @@ internal object MouthBuilder {
         val p0 = P3(sampled[0], sampled[1], sampled[2])
         val pLast = P3(sampled[sampled.size - 3], sampled[sampled.size - 2], sampled[sampled.size - 1])
 
-        val n = fieldNormal(field, center.x, center.y, center.z)
+        val n = DetailBuilder.fieldNormal(field, center.x, center.y, center.z)
         val nDot = n.x * ff.fwdX + n.y * ff.fwdY + n.z * ff.fwdZ
         val fwd = if (nDot > 0.2f) {
             DetailBuilder.unit(P3(n.x * 0.68f + ff.fwdX * 0.32f, n.y * 0.68f + ff.fwdY * 0.32f, n.z * 0.68f + ff.fwdZ * 0.32f))
@@ -331,7 +331,7 @@ internal object MouthBuilder {
                 t += 0.025f
             }
             val hit = exitPt ?: continue
-            val n = fieldNormal(field, hit.x, hit.y, hit.z)
+            val n = DetailBuilder.fieldNormal(field, hit.x, hit.y, hit.z)
             val facing = n.x * fwd.x + n.y * fwd.y + n.z * fwd.z
             if (facing < 0.20f) continue
             val depth = probeInteriorDepth(field, hit, fwd, maxDist = 1.4f)
@@ -664,7 +664,7 @@ internal object MouthBuilder {
             repeat(3) {
                 val sd = field.sample(px, py, pz) - proudOffset
                 if (abs(sd) > 0.28f) return@repeat
-                val n = fieldNormal(field, px, py, pz)
+                val n = DetailBuilder.fieldNormal(field, px, py, pz)
                 px -= n.x * sd; py -= n.y * sd; pz -= n.z * sd
             }
             path[i] = px; path[i + 1] = py; path[i + 2] = pz
@@ -709,14 +709,6 @@ internal object MouthBuilder {
             d += 0.02f
         }
         return clear
-    }
-
-    private fun fieldNormal(field: SculptField, x: Float, y: Float, z: Float): P3 {
-        val e = max(field.step, 0.02f)
-        val gx = field.sample(x + e, y, z) - field.sample(x - e, y, z)
-        val gy = field.sample(x, y + e, z) - field.sample(x, y - e, z)
-        val gz = field.sample(x, y, z + e) - field.sample(x, y, z - e)
-        return DetailBuilder.unit(P3(gx, gy, gz))
     }
 
     private fun dist(a: P3, b: P3): Float {

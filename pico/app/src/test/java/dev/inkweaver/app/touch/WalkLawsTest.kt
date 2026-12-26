@@ -93,21 +93,16 @@ class WalkLawsTest {
         out.over = walker.overReached
         out.left = hypot(walker.x - g[0] * leg, walker.z - g[1] * leg) / leg
         out.beat = lifts.max() / t
-        film?.writeText("${b.name}, ${path.name}\n$n ${walker.spine.size / 3} $leg\n${b.spec.chains.joinToString(" ") { it.pieces.toString() }}\n" + lines.joinToString("\n"))
+        film?.writeText("${b.name}, ${path.name}\n$n ${walker.spine.size / 3} $leg\n\n" + lines.joinToString("\n"))
         return out
     }
 
-    /** Legs, trunk, head and what hangs, in the world. */
+    /** Legs, trunk and head, in the world. What hangs is posed by the rig, not by the walker. */
     private fun drawn(b: MadeUpBeings.Being, w: Walker, world: (FloatArray, Int, FloatArray, Int) -> Unit): FloatArray {
         val points = ArrayList<FloatArray>()
         for (k in w.joints.indices step 3) points += w.joints.copyOfRange(k, k + 3)
         for (k in w.spine.indices step 3) points += w.spine.copyOfRange(k, k + 3)
         points += b.spec.head!!.let { w.move(b.spec.headBone, it[0], it[1], it[2]) }
-        var bone = b.spec.firstChainBone
-        for (c in b.spec.chains) for (p in 0 until c.pieces) {
-            for (e in 0..1) points += w.move(bone, c.joints[(p + e) * 3], c.joints[(p + e) * 3 + 1], c.joints[(p + e) * 3 + 2])
-            bone++
-        }
         for (l in b.spec.legs.indices) {
             val a = b.spec.legs[l].ankle
             points += w.move(b.spec.firstLegBone + l * 3 + 2, a[0] + 0.18f * b.spec.legLength, 0.3f * a[1], a[2])

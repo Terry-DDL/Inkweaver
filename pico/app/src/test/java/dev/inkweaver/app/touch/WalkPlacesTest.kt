@@ -208,37 +208,4 @@ class WalkPlacesTest {
     }
 
     private fun elevation(x: Float, y: Float, z: Float) = kotlin.math.atan2(y, hypot(x, z))
-
-    @Test
-    fun whatHangsDragsOnTheGroundAndNotInIt() = beings { b, rng ->
-        val s = b.spec
-        // A tail longer than the body is high, lying on the ground at its end.
-        val pieces = 5
-        val low = 0.04f * s.legLength
-        val tail = FloatArray((pieces + 1) * 3) { i ->
-            val j = i / 3
-            when (i % 3) { 0 -> s.trunk[0] - j * 0.35f * s.legLength; 1 -> max(low, s.trunk[1] * (1f - j / 3f)); else -> 0f }
-        }
-        val spec = BodySpec(s.trunk, s.head, s.legs, listOf(BodySpec.Chain(0, tail)), s.pivotX, s.pivotZ, s.rearSlope)
-        val walker = Walker(spec)
-        walker.step(dt, 0f, 0f, 0f, b.size)
-        val leg = spec.legLength * b.size
-        val high = 0.1f * leg
-        val ground = { x: Float, z: Float -> high * sin(x / (2f * leg)) * cos(z / (2f * leg)) }
-        var under = 0f
-        var t = 0f
-        val long = 60f * natural(b) + 2f
-        val words = listOf(Stand.SIT, Stand.LIE, Stand.CROUCH, Stand.UP)
-        val word = words[rng.nextInt(words.size)]
-        while (t < long) {
-            val going = t < 0.5f * long
-            walker.step(dt, (if (going) t / long else 0.5f) * 20f * leg, 0f, 0f, b.size, stand = if (going) Stand.UP else word, ground = ground)
-            t += dt
-            for (p in 0 until pieces) {
-                val end = world(b, walker, walker.move(spec.firstChainBone + p, tail[p * 3 + 3], tail[p * 3 + 4], tail[p * 3 + 5]))
-                under = max(under, (ground(end[0], end[2]) - end[1]) / leg)
-            }
-        }
-        "tail %.3f of a leg in the ground, %s".format(under, word).takeIf { under > 0.05f }
-    }
 }
