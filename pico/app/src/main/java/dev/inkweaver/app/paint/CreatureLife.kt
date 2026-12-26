@@ -216,9 +216,10 @@ internal class CreatureLife(
     }
     private var beat = 0f
 
-    val rise: Float get() = player.rise
-    val peer: Float get() = player.peer
-    val curl: Float get() = player.curl
+    // In the air the flight shapes the body: it does not rear, curl or coil as it would on the ground.
+    val rise: Float get() = if (flight != null) 0f else player.rise
+    val peer: Float get() = if (flight != null) 0f else player.peer
+    val curl: Float get() = if (flight != null) 0f else player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadX = FAR
@@ -247,8 +248,8 @@ internal class CreatureLife(
     var headYaw = 0f; private set
     var speedNow = 0f; private set
     val long: Boolean get() = player.long
-    val tip: Float get() = player.tip
-    val lean: Float get() = player.lean
+    val tip: Float get() = if (flight != null) 0f else player.tip
+    val lean: Float get() = if (flight != null) 0f else player.lean
     val spread: Float get() = player.spread
     var worldFx: LifeAction? = null; private set
     var isActive = false; private set
@@ -257,8 +258,8 @@ internal class CreatureLife(
     val effTempo: Float get() = player.effTempo
     val duty: Float get() = player.duty
     val effStride: Float get() = player.effStride
-    val posture: Posture get() = player.posture
-    val postureAmount: Float get() = player.postureAmount
+    val posture: Posture get() = if (flight != null) Posture.DRAWN else player.posture
+    val postureAmount: Float get() = if (flight != null) 0f else player.postureAmount
     val altitude: Float get() = if (flight != null) offsetY else player.altitude
     val keepsAliveAtRest: Boolean get() = motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f
     val isAirborne: Boolean get() = flight != null || player.isAirborne

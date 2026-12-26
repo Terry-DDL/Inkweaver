@@ -159,8 +159,32 @@ internal class Flight(private val length: Float) {
             for (i in 0 until TRAIL) trail[i * 3 + 1] += ny - y
         }
         x = nx; y = ny; z = nz
+        if (looking) settle(1f - exp(-SETTLE * dt))
         val lx = trail[newest * 3] - x; val ly = trail[newest * 3 + 1] - y; val lz = trail[newest * 3 + 2] - z
         if (lx * lx + ly * ly + lz * lz >= step * step) push(x, y, z)
+    }
+
+    /**
+     * Hovering, the body comes to lie level behind the head in a crescent, so that its length is seen beside the
+     * face and not where the way down left it.
+     */
+    private fun settle(share: Float) {
+        val round = length / 2f
+        val fx = cos(heading); val fz = sin(heading)
+        var far = 0f
+        var ax = x; var ay = y; var az = z
+        for (n in 0 until points) {
+            val i = (newest - n + TRAIL) % TRAIL * 3
+            val bx = trail[i]; val by = trail[i + 1]; val bz = trail[i + 2]
+            far += sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az))
+            ax = bx; ay = by; az = bz
+            val a = min(far / round, PI.toFloat())
+            val back = round * sin(a)
+            val side = round * (1f - cos(a))
+            trail[i] += (x - fx * back - fz * side - bx) * share
+            trail[i + 1] += (y - by) * share
+            trail[i + 2] += (z - fz * back + fx * side - bz) * share
+        }
     }
 
     /** True where the head or the body behind it, one length of it, is about the person at [px], [pz]. */
@@ -216,5 +240,7 @@ internal class Flight(private val length: Float) {
         private const val HURRY = 0.9f
         private const val LOOK_SEC = 7f
         private const val WAVE_HZ = 0.4f
+        /** A second: how fast a hovering body settles. */
+        private const val SETTLE = 1f
     }
 }
