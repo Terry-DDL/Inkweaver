@@ -34,6 +34,7 @@ class DetailGroup(
     val mesh: FormMesh,
     val skinned: Boolean = false,
     val eyeParts: List<EyePart> = emptyList(),
+    val mouthParts: List<MouthPart> = emptyList(),
 )
 
 /** Builds the crisp separate pieces of a design. */
@@ -51,7 +52,7 @@ object DetailBuilder {
         Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(14f, 24f, 36f, 56f, 96f, 140f), 10, 3, 4),
     )
 
-    private class FaceFrame(
+    internal class FaceFrame(
         val eyeCenters: List<P3>,
         val eyeRadii: FloatArray,
         val midX: Float, val midY: Float, val midZ: Float,
@@ -80,19 +81,30 @@ object DetailBuilder {
         frontZ: Float = 0f,
         isCreature: Boolean = true,
         lifeTemper: LifeTemper = lifeTemperFrom(temper),
+        material: SubjectMaterial = SubjectMaterial.SOFT,
+        hasVoice: Boolean = true,
     ): List<DetailGroup> {
         val filtered = if (sculpture != null) filterOrnament(details, sculpture) else details
-        val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
-        val kept = fit(filtered, quality, limits.detailTriangles)
+        val faceFrame = buildFaceFrame(filtered, sculpture, frontX, frontZ)
+        val mouthReserve = if (isCreature && sculpture != null && faceFrame != null && limits.detailTriangles >= 600) 360 else 0
+        val detailBudget = (limits.detailTriangles - mouthReserve).coerceAtLeast(0)
+        val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q) } <= detailBudget } ?: QUALITIES.last()
+        val kept = fit(filtered, quality, detailBudget)
         val webbedFans = kept.filterIsInstance<Fan>().filter { it.web > 0.001f && it.tips.size >= 2 }
         val closedLoops = kept.filterIsInstance<Line>().filter { line ->
             line.points.size >= 4 && distP3(line.points.first(), line.points.last()) < 0.04f
         }
-        val faceFrame = buildFaceFrame(kept, sculpture, frontX, frontZ)
+        val builtMouth = if (mouthReserve > 0) {
+            MouthBuilder.build(
+                kept, sculpture, faceFrame, skinTint, lifeTemper, isCreature,
+                tubeSides = quality.tubeSides, material = material, hasVoice = hasVoice,
+            )
+        } else null
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         var webBuffer: MeshBuffer? = null
         for (d in kept) {
+            if (builtMouth != null && d === builtMouth.consumedLine) continue
             cancel.check()
             val key = d.color to (d is Eye)
             val out = groups.getOrPut(key) { MeshBuffer() }
@@ -125,7 +137,12 @@ object DetailBuilder {
             }
         }
         val webGroup = webBuffer?.build(dropDegenerate = true)?.let { DetailGroup(0xFFFFFF, eyes = false, it, skinned = true) }
-        return if (webGroup != null) result + webGroup else result
+        val mouthGroup = builtMouth?.group
+        return buildList {
+            addAll(result)
+            if (webGroup != null) add(webGroup)
+            if (mouthGroup != null) add(mouthGroup)
+        }
     }
 
     private fun reflectEyePartZ(p: EyePart): EyePart {

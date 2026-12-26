@@ -79,7 +79,8 @@ object FormEngine {
             val fa = BodyFront.angle(d)
             val fx = kotlin.math.cos(fa)
             val fz = kotlin.math.sin(fa)
-            val lifeTemper = d.effectiveLife().effectiveTemper()
+            val life = d.effectiveLife()
+            val lifeTemper = life.effectiveTemper()
             val sculpture = Sculptor.build(
                 d.parts, d.skin.tint, own, cancel,
                 organic = d.kind == DesignKind.CREATURE,
@@ -97,6 +98,8 @@ object FormEngine {
                     frontX = fx, frontZ = fz,
                     isCreature = d.kind == DesignKind.CREATURE,
                     lifeTemper = lifeTemper,
+                    material = life.effectiveMaterial(d),
+                    hasVoice = life.voice.family != VoiceFamily.NONE || d.nature.moves,
                 ),
             )
         }
