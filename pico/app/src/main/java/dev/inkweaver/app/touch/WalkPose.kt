@@ -143,7 +143,6 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
     }
     head(dt, quick)
     for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground, quick, dt)
-    hanging(dt, ground)
 }
 
 /**
@@ -326,63 +325,6 @@ internal fun Walker.head(dt: Float, quick: Float) {
     }
 }
 
-/** What hangs comes after, on a soft spring; what hangs down beside the legs swings against them. */
-internal fun Walker.hanging(dt: Float, ground: (Float, Float) -> Float) {
-    val moving = stepping.at
-    lagRate += (90f * wrap(heading - lagHeading) - 14f * lagRate) * dt
-    lagHeading = wrap(lagHeading + lagRate * dt)
-    val high = (dyRear.at + dyFront.at) * 0.5f
-    lagUpRate += (110f * (high - lagUp) - 14f * lagUpRate) * dt
-    lagUp += lagUpRate * dt
-    val swingSide = wrap(lagHeading - heading).coerceIn(-0.35f, 0.35f) + 0.05f * sin(1.7f * clock) - 0.8f * swayRear.at / spec.legLength
-    val swingUp = ((lagUp - high) / spec.legLength).coerceIn(-0.25f, 0.25f)
-    var bone = spec.firstChainBone
-    for (chain in spec.chains) {
-        val j = chain.joints
-        val at = posedPoint
-        moveInto(chain.parent, j[0], j[1], j[2], at)
-        val end = j.size - 3
-        val drop = j[1] - j[end + 1]
-        val fall = drop / hypot(hypot(j[0] - j[end], drop), j[2] - j[end + 2]).coerceAtLeast(1e-4f)
-        val m = chain.parent * 12
-        val hangs = if (chain.parent < spec.neckBone) smooth((fall - 0.5f) * 3f) * moving else 0f
-        val arm = 2.6f * hangs * (yawRear.at * sign(j[2] - spec.pivotZ)) * -1f
-        for (p in 0 until chain.pieces) {
-            val dx = j[p * 3 + 3] - j[p * 3]
-            val dy = j[p * 3 + 4] - j[p * 3 + 1]
-            val dz = j[p * 3 + 5] - j[p * 3 + 2]
-            val share = (p + 1f) / chain.pieces
-            val along = bones[m] * dx + bones[m + 1] * dy + bones[m + 2] * dz
-            val aside = bones[m + 6] * dx + bones[m + 7] * dy + bones[m + 8] * dz
-            val a = swingSide * share
-            var rx = along * cos(a) - aside * sin(a)
-            var ry = bones[m + 3] * dx + bones[m + 4] * dy + bones[m + 5] * dz
-            val rz = along * sin(a) + aside * cos(a)
-            val b = arm + if (arm > 0f) 0.5f * arm * p else 0f
-            val fx = rx * cos(b) - ry * sin(b)
-            ry = rx * sin(b) + ry * cos(b); rx = fx
-            ry += swingUp * share * hypot(rx, rz)
-            val scale = sqrt(dx * dx + dy * dy + dz * dz) / sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
-            rx *= scale
-            var rise = ry * scale
-            var flat = rz * scale
-            // It trails on the ground and does not go into it.
-            val px = (at[0] + rx - spec.pivotX) * size
-            val pz = (at[2] + flat - spec.pivotZ) * size
-            val floor = min(j[p * 3 + 4], 0.02f * spec.legLength) +
-                ground(x + px * cos(heading) - pz * sin(heading), z + px * sin(heading) + pz * cos(heading)) / size
-            if (at[1] + rise < floor) {
-                val long = sqrt(dx * dx + dy * dy + dz * dz)
-                rise = (floor - at[1]).coerceAtMost(long)
-                val lies = sqrt(max(long * long - rise * rise, 0f)) / hypot(rx, flat).coerceAtLeast(1e-5f)
-                rx *= lies; flat *= lies
-            }
-            place(bone, j, p * 3, at, 0, dx, dy, dz, 0f, 0f, 1f, rx, rise, flat, 0f, 0f, 1f)
-            at[0] += rx; at[1] += rise; at[2] += flat
-            bone++
-        }
-    }
-}
 
 internal fun Walker.legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean, ground: (Float, Float) -> Float, quick: Float, dt: Float) {
     val l = f.leg
