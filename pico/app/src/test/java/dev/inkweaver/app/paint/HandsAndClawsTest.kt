@@ -21,7 +21,6 @@ import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.WorldPlan
-import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -305,130 +304,6 @@ class HandsAndClawsTest {
         "unseen_hard_claw" to unseenMadeUpBeing(769L, UnseenArchetype.ANGLED_HARD_PINCERS),
         "unseen_hang_grasp" to unseenMadeUpBeing(811L, UnseenArchetype.MIXED_HANG_AND_GRASP),
     )
-
-    private fun partInQuestionFocus(
-        name: String,
-        d: FormDesign,
-        batches: List<PaintedBatch>,
-        frontAngle: Float,
-    ): FloatArray {
-        val fx = cos(frontAngle); val fz = sin(frontAngle)
-        val sx = -fz; val sz = fx
-        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
-        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-        for (b in batches) {
-            val p = b.positions
-            for (i in p.indices step 3) {
-                val x = p[i]; val y = p[i + 1]; val z = p[i + 2]
-                if (x < minX) minX = x; if (x > maxX) maxX = x
-                if (y < minY) minY = y; if (y > maxY) maxY = y
-                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
-            }
-        }
-        val cx = (minX + maxX) * 0.5f; val cz = (minZ + maxZ) * 0.5f
-        val h = (maxY - minY).coerceAtLeast(0.2f)
-
-        // Pick the exact distal tip of the part in question (hand, claw, hanging tip, or hard foot) on the near/front side.
-        var bestScore = -Float.MAX_VALUE
-        var bestPt: FloatArray? = null
-        val wantFoot = name == "beast" || name == "elephant"
-        val wantTailOrHang = name == "cat" || name == "octopus" || name == "jellyfish"
-        for (p in d.parts) {
-            if (p !is Limb || p.nodes.size < 8) continue
-            val lo = p.nodes.size - 4
-            val r0 = p.nodes[3]; val r1 = p.nodes[lo + 3]
-            val y0 = p.nodes[1]; val y1 = p.nodes[lo + 1]
-            val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
-            for (ms in sides) {
-                val ex = p.nodes[lo]; val ey = y1; val ez = p.nodes[lo + 2] * ms
-                val along = (ex - cx) * fx + (ez - cz) * fz
-                val lat = (ex - cx) * sx + (ez - cz) * sz
-                if (wantFoot) {
-                    if (ey > minY + 0.30f || y0 - ey < 0.25f) continue
-                    val score = along * 2f + lat * 0.8f
-                    if (score > bestScore) { bestScore = score; bestPt = floatArrayOf(ex + fx * r1 * 0.6f, maxOf(minY + 0.08f, ey), ez + fz * r1 * 0.6f) }
-                } else if (wantTailOrHang) {
-                    if (p.move == PartMove.STEP || p.move == PartMove.FLAP) continue
-                    if (ey <= minY + 0.20f && y0 - ey > 0.35f && p.move == null) continue
-                    // Skip cranial/ears near top
-                    if (name == "cat" && y0 > minY + h * 0.72f) continue
-                    val score = (if (p.move == PartMove.WAVE || p.move == PartMove.WAG) 3f else 0f) + lat * 1.2f - abs(along) * 0.2f + (if (r1 < 0.16f) 1f else -2f)
-                    if (score > bestScore) { bestScore = score; bestPt = floatArrayOf(ex, ey, ez) }
-                } else {
-                    // Grasping hand / claw / pincer tip
-                    if (p.move == PartMove.STEP || p.move == PartMove.FLAP) continue
-                    if (r0 > 0.28f && !p.mirror) continue
-                    if (ey <= minY + 0.22f) continue
-                    val score = (if (r1 >= r0 * 0.42f) 4f else -3f) + lat * 1.4f + along * 0.9f + (ey - minY) * 0.4f
-                    if (score > bestScore) { bestScore = score; bestPt = floatArrayOf(ex, ey, ez) }
-                }
-            }
-        }
-        return bestPt ?: floatArrayOf(cx, minY + h * 0.5f, cz)
-    }
-
-    private fun snapFourViews(name: String, d: FormDesign, tile: Int): Pair<List<ByteArray>, Int> {
-        val built = FormEngine.build(d, 7L, PaintLimits.FORM)
-        val world = PaintedWorld.of(built, d.skin, 7L)
-        val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-        val skinTex = world.skinPicture?.let { renderer.skinTexLinear(it) }
-        val fa = BodyFront.angle(d)
-        val sc = renderer.worldScaleOf(d, batches)
-        val focus = partInQuestionFocus(name, d, batches, fa)
-        val fullFront34 = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 35f, 8f, null, null, tile, tile)
-        val fullSide = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 90f, 6f, null, null, tile, tile)
-        val close34 = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 35f, 10f, 0.7f, focus, tile, tile)
-        val closeSide = renderer.renderSubject(batches, skinTex, world.palette, world.ground, fa, sc, 90f, 8f, 0.7f, focus, tile, tile)
-        val tris = built.sculpture?.mesh?.triangleCount ?: 0
-        return listOf(fullFront34, fullSide, close34, closeSide) to tris
-    }
-
-    @Test
-    fun renderBeforeOrAfterSheets() {
-        val beforeDir = File(System.getProperty("iw99b.before") ?: "/tmp/iw99b_before").takeIf { it.isDirectory }
-        val afterDir = File(System.getProperty("iw99b.after") ?: "/tmp/iw99b_after").takeIf { it.isDirectory }
-        val outDir = File(System.getProperty("iw99b.out") ?: "/tmp/iw99b_out").takeIf { it.isDirectory }
-        if (beforeDir == null && afterDir == null) return
-
-        val tile = 210
-        val isAfter = afterDir != null
-        val modeDir = afterDir ?: beforeDir!!
-        val subjects = sheetSubjects()
-        val triLog = StringBuilder()
-
-        for ((name, d) in subjects) {
-            val (views, tris) = snapFourViews(name, d, tile)
-            val tags = listOf("f34", "fs", "c34", "cs")
-            for (k in views.indices) {
-                File(modeDir, "${name}_${tags[k]}.rgb").writeBytes(views[k])
-                assertTrue(views[k].size == tile * tile * 3)
-            }
-            triLog.append("$name (${d.name}): $tris\n")
-        }
-        File(modeDir, "tris.txt").writeText(triLog.toString())
-
-        if (isAfter && beforeDir != null && outDir != null) {
-            fun writePairSheet(fileName: String, group: List<Pair<String, FormDesign>>) {
-                val rows = group.map { (n, _) ->
-                    listOf(
-                        File(beforeDir, "${n}_f34.rgb").readBytes(),
-                        File(afterDir, "${n}_f34.rgb").readBytes(),
-                        File(beforeDir, "${n}_fs.rgb").readBytes(),
-                        File(afterDir, "${n}_fs.rgb").readBytes(),
-                        File(beforeDir, "${n}_c34.rgb").readBytes(),
-                        File(afterDir, "${n}_c34.rgb").readBytes(),
-                        File(beforeDir, "${n}_cs.rgb").readBytes(),
-                        File(afterDir, "${n}_cs.rgb").readBytes(),
-                    )
-                }
-                renderer.stitchGrid(rows, tile, tile, File(outDir, fileName))
-            }
-            // Sheet 1: first 6 stored; Sheet 2: remaining 2 stored + 4 unseen (12 total, before beside after).
-            writePairSheet("sheet_1_stored.png", subjects.take(6))
-            writePairSheet("sheet_2_stored_and_unseen.png", subjects.drop(6))
-        }
-    }
 
     /** Measures actual mesh geometry around a limb tip in its local (D, T, N) basis (no peeking at SDF internals). */
     private fun measureDistalMesh(
