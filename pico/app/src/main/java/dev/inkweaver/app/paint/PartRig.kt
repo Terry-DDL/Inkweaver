@@ -592,6 +592,7 @@ internal class PartRig private constructor(
                     val sBend = sb.bend
                     if (ownBend != null && sBend != null) {
                         ownBend.head[dv] = sBend.head[sv]
+                        for (k in sBend.level.indices) ownBend.level[k][dv] = sBend.level[k][sv]
                         val pieces = sBend.share.size / sb.vertexCount
                         if (pieces > 0) System.arraycopy(sBend.share, sv * pieces, ownBend.share, dv * pieces, pieces)
                     }
@@ -638,6 +639,7 @@ internal class PartRig private constructor(
                     val sBend = sb.bend
                     if (ownBend != null && sBend != null) {
                         ownBend.head[dv] = sBend.head[bestSv]
+                        for (k in sBend.level.indices) ownBend.level[k][dv] = sBend.level[k][bestSv]
                         val pieces = if (sb.vertexCount > 0) sBend.share.size / sb.vertexCount else 0
                         if (pieces > 0) {
                             System.arraycopy(sBend.share, bestSv * pieces, ownBend.share, dv * pieces, pieces)

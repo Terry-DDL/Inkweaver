@@ -24,6 +24,8 @@ internal class BodyForm private constructor(
     private val front: Float,
     /** How long the body is for its height, 0 to 1. */
     private val long: Float,
+    /** It lies on the ground with its whole length: only its front third comes up. */
+    private val legless: Boolean,
     /** How far the masses of the body reach from the axis, up or down, and to a side. */
     high: Float,
     wide: Float,
@@ -149,7 +151,9 @@ internal class BodyForm private constructor(
             up[i] = if (i >= ANCHOR) slope[i].coerceIn(-room, MAX_SLOPE) else slope[i].coerceIn(-MAX_SLOPE, room)
             side[i] = heading[i]
         }
+        if (legless) for (i in 0 until FRONT) up[i] = 0f
         ease(up, mostSlopeStep)
+        if (legless) for (i in 0 until FRONT) up[i] = 0f
         ease(side, mostHeadingStep)
         for (i in 0 until PIECES) {
             // Turn about the body's side by the slope, then about the upright by the heading.
@@ -227,6 +231,8 @@ internal class BodyForm private constructor(
         const val PIECES = 8
         const val JOINTS = PIECES + 1
         private const val ANCHOR = 3
+        /** The first of the pieces that a legless body raises. */
+        private const val FRONT = 5
         private const val QUICK = 3.6f
         private const val DAMP = 0.85f
         private const val LIMB = 4.2f
@@ -286,7 +292,8 @@ internal class BodyForm private constructor(
             val length = if (long) 1f else ((ratio - 1.5f) / 2f).coerceIn(0f, 1f)
             val axis = (minY + maxY) * 0.5f
             val high = maxOf(limbRadius, massHigh - axis, axis - massLow)
-            return BodyForm(minX, maxX, axis, minOf(groundY, minY), 1f, length, high, maxOf(limbRadius, wide))
+            val legless = !CreatureLife.flies(design) && PartRig.walkingLegs(design).isEmpty()
+            return BodyForm(minX, maxX, axis, minOf(groundY, minY), 1f, length, legless, high, maxOf(limbRadius, wide))
         }
     }
 }
