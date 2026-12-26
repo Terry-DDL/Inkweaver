@@ -496,6 +496,8 @@ internal class Skeleton private constructor(
                     if (t in 0.3f..0.75f && size < sizeOfHead * 1.5f &&
                         hypot(hypot(c[0] - root[0] - t * x, c[1] - root[1] - t * y), c[2] - root[2] - t * z) < sizeOfHead
                     ) return neckBone(face)
+                    // Past the head, as seen from where the neck begins: a muzzle, a jaw or a tongue, however far out.
+                    if (t > 0.75f && size <= sizeOfHead * 1.5f && BodySpec.distance(c, head) < 3f * sizeOfHead) return headBone(face)
                 }
                 return TRUNK
             }
