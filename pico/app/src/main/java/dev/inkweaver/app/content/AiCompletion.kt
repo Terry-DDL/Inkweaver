@@ -8,6 +8,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** What [AiCompletion] needs from the stage. [S] is a prepared scene. */
@@ -69,17 +73,44 @@ internal class AiCompletion<S : Any>(
     var shown: FormDesign? = null
         private set
 
-    suspend fun ask() {
-        // The AI's world first. A late answer is not cancelled by this: only the waiting for it ends.
-        val prepared = withTimeoutOrNull(patienceMs) { recovering { fromAi(designer()) } }
-        if (prepared == null) log("ai_unavailable reason=${AiResult.Reason.TOO_SLOW}")
-        if (prepared == true && standsAfterAll()) return
-        // Then the person's own version, by the same way. It gets no deadline: nothing comes after it.
-        if (!over && (recovering { take(fallback()) } || recovering { takeOwn() }) && standsAfterAll()) return
-        if (over) return
-        asking = false
-        over = true
-        timeline.releaseWait(generation)
+    suspend fun ask(): Unit = coroutineScope {
+        var spare: Made<S>? = null
+        var building = false
+        // Building takes as long as a slow answer's last seconds: the own version is made beside them, ready to go up.
+        val ahead = launch {
+            delay(patienceMs - AHEAD_MS)
+            building = true
+            recovering { spare = ownBeing(); spare != null }
+        }
+        try {
+            // The AI's world first. A late answer is not cancelled by this: only the waiting for it ends.
+            val prepared = withTimeoutOrNull(patienceMs) { recovering { fromAi(designer()) } }
+            if (prepared == null) log("ai_unavailable reason=${AiResult.Reason.TOO_SLOW}")
+            if (prepared == true) {
+                ahead.cancelAndJoin()
+                spare?.let { second.free(it.scene) }
+                spare = null
+                if (standsAfterAll()) return@coroutineScope
+            }
+            // Then the person's own version, by the same way. It gets no deadline: nothing comes after it.
+            if (building) ahead.join() else ahead.cancel()
+            val ready = spare?.also { spare = null }
+            if (!over && (ready?.let { keep(it.design, it.scene) } == true || recovering { take(fallback()) } || recovering { takeOwn() }) &&
+                standsAfterAll()
+            ) return@coroutineScope
+            if (over) return@coroutineScope
+            asking = false
+            over = true
+            timeline.releaseWait(generation)
+        } finally {
+            ahead.cancel()
+            spare?.let { second.free(it.scene) }
+        }
+    }
+
+    private suspend fun ownBeing(): Made<S>? {
+        val design = fallback() ?: return null
+        return second.prepare(design)?.let { Made(design, it) }
     }
 
     private suspend fun fromAi(answer: AiResult): Boolean {
@@ -196,8 +227,10 @@ internal class AiCompletion<S : Any>(
 
         /** From Enter to a being that stands alive, at most. Below the 60 s of the bridge. */
         const val ENTRY_DEADLINE_MS = 45_000L
-        /** What building and changing to the own version takes of that. */
-        const val STANDING_UP_MS = 10_000L
+        /** What changing to an own version that is built takes of that. */
+        const val STANDING_UP_MS = 6_000L
+        /** This long before the patience ends the own version is built. It took up to 14 s on the emulator. */
+        const val AHEAD_MS = 20_000L
 
         /** What is left for the AI, [sinceEnterMs] after Enter. */
         fun patienceMs(sinceEnterMs: Long) = (ENTRY_DEADLINE_MS - STANDING_UP_MS - sinceEnterMs).coerceAtLeast(0L)

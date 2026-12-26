@@ -301,6 +301,38 @@ class AiCompletionTest {
     }
 
     @Test
+    fun theOwnBeingIsBuiltBesideASlowAnswerAndFreedWhenTheAnswerComes() = runBlocking {
+        for (answers in listOf(true, false)) {
+            val stage = Stage().also { it.gate.complete(Unit) }
+            val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+            val answer = CompletableDeferred<AiResult>()
+            var made = 0
+            val ai = AiCompletion(timeline, stage, { answer.await() }, { it.removeFirst().run() }, {}, { made++; cat }, patienceMs = 200)
+            val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+            delay(20)
+            assertEquals("built while the AI is still silent", listOf(1, 1, 0), listOf(made, stage.pictures, stage.worlds))
+            if (answers) answer.complete(AiResult.Designed(cat)) else delay(250)
+            timeline.onWorldUploaded(timeline.generation)
+            repeat(400) { timeline.tick(0.05f); ai.frame() }
+            assertSame(cat, ai.shown)
+            assertEquals("nothing built twice or left over", listOf(1, 0), listOf(made, stage.pictures))
+            asking.cancel()
+        }
+    }
+
+    @Test
+    fun cancellingFreesTheOwnBeingThatWasBuiltAhead() = runBlocking {
+        val stage = Stage().also { it.gate.complete(Unit) }
+        val timeline = EnterWorldTimeline().also { it.onEnter() }
+        val ai = AiCompletion(timeline, stage, { awaitCancellation() }, { it.removeFirst().run() }, {}, { cat }, patienceMs = 5_000)
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        delay(20)
+        assertEquals(1, stage.pictures)
+        ai.cancel(); asking.cancel(); asking.join()
+        assertEquals(0, stage.pictures)
+    }
+
+    @Test
     fun theDeadlineCountsFromEnterAndLeavesTimeToStandUp() {
         assertTrue(AiCompletion.ENTRY_DEADLINE_MS < 60_000)
         assertEquals(AiCompletion.ENTRY_DEADLINE_MS - AiCompletion.STANDING_UP_MS - 5_000, AiCompletion.patienceMs(5_000))
