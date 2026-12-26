@@ -897,7 +897,7 @@ internal class MountedWorld(
         // Run skinning/uploads every frame on capable headsets (avgFrameMs < 24 ms) and always while the body walks;
         // only fall back to ~28 Hz when idle and frame time is short of room (IW-76 3b).
         val shortOfRoom = avgFrameMs >= PACE_TRIGGER_MS
-        val bodyWalking = (life?.speedNow ?: 0f) > 0.02f
+        val bodyWalking = (life?.speedNow ?: 0f) > 0.02f || (life?.mouthOpen ?: 0f) > 1e-3f
         val rigDue = !shortOfRoom || bodyWalking || lastRigUpdateSec < 0f || timeSec < lastRigUpdateSec ||
             (timeSec - lastRigUpdateSec) >= RIG_STEP_SEC ||
             touch !== lastRigTouchRef || debugWalkPhase != null

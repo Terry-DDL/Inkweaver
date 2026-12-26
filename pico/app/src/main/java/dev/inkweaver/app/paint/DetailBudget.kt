@@ -22,6 +22,7 @@ internal class Solid(
     val detail: Boolean = false,
     val eyes: Boolean = false,
     val eyeParts: List<dev.inkweaver.app.form.EyePart> = emptyList(),
+    val mouthParts: List<dev.inkweaver.app.form.MouthPart> = emptyList(),
 )
 
 internal class Placed(

@@ -19,6 +19,8 @@ import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
 import dev.inkweaver.app.sound.SoundTuning
+import dev.inkweaver.app.sound.VoiceSounds
+import dev.inkweaver.app.touch.Character
 import dev.inkweaver.app.touch.CreatureNumbers
 import dev.inkweaver.app.touch.LifePlayer
 import dev.inkweaver.app.touch.MotionSoundEmitter
@@ -204,6 +206,12 @@ internal class CreatureLife(
     val noticeEdge: Float get() = player.noticeEdge
     /** Gain multiplier for the call returned by [advance] (`1.0` touch, `0.62` near, `0.50` idle). */
     var lastCallGainScale = 1f; private set
+    /** Live mouth openness in `0..1` driven by calls from [Mind], touch, and [VoiceSounds] (IW-99d). */
+    var mouthOpen = 0f; private set
+    private var callElapsedSec = -1f
+    private var callDurationSec = 0f
+    private var callStrength = 0f
+    private var callPulses = 1
 
     fun touch(@Suppress("UNUSED_PARAMETER") nowSec: Float, headX: Float, headZ: Float) {
         touchCallPending = true
@@ -240,6 +248,11 @@ internal class CreatureLife(
         touchCallPending = false
         lastTouchEvent = null
         lastCallGainScale = 1f
+        mouthOpen = 0f
+        callElapsedSec = -1f
+        callDurationSec = 0f
+        callStrength = 0f
+        callPulses = 1
     }
 
     /** The way its feet step, against its nose. */
@@ -289,29 +302,79 @@ internal class CreatureLife(
 
         // Calls: touch ALWAYS (prompt within 0.15s), near softly, idle rarely.
         val hasVoice = plan.voice.family != VoiceFamily.NONE
+        var called = false
         if (touchCallPending || player.callNow) {
             touchCallPending = false
             idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
             lastCallGainScale = 1f
-            return true
-        }
-        val distToHead = hypot(headX - offsetX, headZ - offsetZ)
-        val isNear = distToHead < 2.8f
-        if (isNear && !wasNear && hasVoice) {
-            wasNear = true
-            lastCallGainScale = SoundTuning.NEAR_CALL_GAIN
-            return true
-        }
-        if (!isNear) wasNear = false
-        if (hasVoice && player.atHome) {
-            idleCallTimer -= dt
-            if (idleCallTimer <= 0f) {
-                idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
-                lastCallGainScale = SoundTuning.IDLE_CALL_GAIN
-                return true
+            called = true
+        } else {
+            val distToHead = hypot(headX - offsetX, headZ - offsetZ)
+            val isNear = distToHead < 2.8f
+            if (isNear && !wasNear && hasVoice) {
+                wasNear = true
+                lastCallGainScale = SoundTuning.NEAR_CALL_GAIN
+                called = true
+            } else {
+                if (!isNear) wasNear = false
+                if (hasVoice && player.atHome) {
+                    idleCallTimer -= dt
+                    if (idleCallTimer <= 0f) {
+                        idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
+                        lastCallGainScale = SoundTuning.IDLE_CALL_GAIN
+                        called = true
+                    }
+                }
             }
         }
-        return false
+        if (called) beginMouthCall(lastCallGainScale)
+        advanceMouthCall(dt)
+        return called
+    }
+
+    private fun beginMouthCall(gainScale: Float) {
+        val cue = VoiceSounds.callCue(plan.voice, plan.size, gainScale)
+        val speed = (cue?.speed ?: 1f).coerceIn(0.6f, 1.8f)
+        val (baseSec, pulses) = when (plan.voice.family) {
+            VoiceFamily.CHIRP, VoiceFamily.SQUEAK -> 0.50f to 2
+            VoiceFamily.BARK -> 0.46f to 2
+            VoiceFamily.MEOW, VoiceFamily.HISS, VoiceFamily.NEIGH -> 0.72f to 1
+            VoiceFamily.ROAR, VoiceFamily.GROWL, VoiceFamily.MOO -> 0.94f to 1
+            else -> 0.58f to 1
+        }
+        val mindBoost = when {
+            player.mind.rushed -> 1.15f
+            player.mind.character == Character.BOLD -> 1.08f
+            player.mind.character == Character.SHY -> 0.84f
+            else -> 1.0f
+        }
+        callDurationSec = (baseSec / speed).coerceIn(0.32f, 1.35f)
+        callStrength = (gainScale * mindBoost).coerceIn(0.45f, 1.0f)
+        callPulses = pulses
+        callElapsedSec = 0f
+    }
+
+    private fun advanceMouthCall(dt: Float) {
+        if (callElapsedSec < 0f || callDurationSec <= 0f) {
+            mouthOpen = 0f
+            return
+        }
+        callElapsedSec += dt
+        if (callElapsedSec >= callDurationSec) {
+            callElapsedSec = -1f
+            mouthOpen = 0f
+            return
+        }
+        val u = (callElapsedSec / callDurationSec).coerceIn(0f, 1f)
+        val attack = ((u / 0.14f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
+        val release = (((1f - u) / 0.22f).coerceIn(0f, 1f)).let { it * it * (3f - 2f * it) }
+        val carrier = if (callPulses == 2) {
+            // Two crisp vocal syllables in a single call envelope.
+            0.52f + 0.48f * kotlin.math.abs(sin(u * 2f * PI.toFloat()))
+        } else {
+            0.82f + 0.18f * sin(u * PI.toFloat())
+        }
+        mouthOpen = (attack * release * carrier * callStrength).coerceIn(0f, 1f)
     }
 
     companion object {

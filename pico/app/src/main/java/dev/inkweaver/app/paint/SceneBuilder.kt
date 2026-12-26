@@ -299,7 +299,8 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         }
         val preparedPartRig = if (rigCandidate != null && rigBindings.isNotEmpty()) {
             val eyeRig = EyeRig.create(world.eyeBindings, batchIndexByBatch, rigBindings, rigCandidate.frame, seed)
-            PreparedPartRig(rigCandidate, rigBindings, eyeRig)
+            val mouthRig = MouthRig.create(world.mouthBindings, batchIndexByBatch, rigBindings, rigCandidate.frame)
+            PreparedPartRig(rigCandidate, rigBindings, eyeRig, mouthRig)
         } else null
         val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()

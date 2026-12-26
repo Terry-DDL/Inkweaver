@@ -120,6 +120,10 @@ class PaintedWorld private constructor(
     internal var eyeBindings: List<EyeBatchBinding> = emptyList()
         private set
 
+    /** Mouth mesh vertex ranges for runtime opening during calls (IW-99d). */
+    internal var mouthBindings: List<MouthBatchBinding> = emptyList()
+        private set
+
     /** Falling petals are particles and are not counted. */
     val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size } +
         fields.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + subjectShadows.sumOf { it.triangles }
@@ -157,8 +161,9 @@ class PaintedWorld private constructor(
                     else Pigment.Each(WorldTextures.skinColors(skinned, mesh.positions, mesh.normals))
                 s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark, subject = true), 1f)) }
                 for (d in s.details) {
+                    val isMouth = d.mouthParts.isNotEmpty()
                     val pigment = if (d.skinned) skinOf(d.mesh) else Pigment.Each(d.mesh.colors)
-                    own.add(Solid(d.mesh, PaintTexture.GRAIN, pigment, Brush(shade = if (d.eyes) 0.25f else 1f, subject = true), 0.8f))
+                    own.add(Solid(d.mesh, PaintTexture.GRAIN, pigment, Brush(shade = if (d.eyes || isMouth) 0.28f else 1f, subject = true), if (d.eyes || isMouth) 0f else 0.8f, detail = true, eyes = d.eyes, eyeParts = d.eyeParts, mouthParts = d.mouthParts))
                 }
                 s to own
             }
@@ -170,13 +175,14 @@ class PaintedWorld private constructor(
                 if (d.skinned) {
                     solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), bodyLine, detail = true))
                 } else {
-                    // Eyes have built-in dark eyelid rims and animate live (gaze & blink), so they skip static contour shells.
+                    val isMouth = d.mouthParts.isNotEmpty()
+                    // Eyes and mouths animate live (gaze, blink, calling), so they skip static contour shells.
                     solids.add(
                         Solid(
                             d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors),
-                            Brush(shade = if (d.eyes) 0.25f else if (translucent) 0.65f else 1f, subject = true),
-                            line = if (d.eyes || translucent) 0f else 0.8f,
-                            detail = true, eyes = d.eyes, eyeParts = d.eyeParts,
+                            Brush(shade = if (d.eyes || isMouth) 0.28f else if (translucent) 0.65f else 1f, subject = true),
+                            line = if (d.eyes || isMouth || translucent) 0f else 0.8f,
+                            detail = true, eyes = d.eyes, eyeParts = d.eyeParts, mouthParts = d.mouthParts,
                         ),
                     )
                 }
@@ -327,6 +333,7 @@ class PaintedWorld private constructor(
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
             val pendingEyes = ArrayList<Triple<BatchBuffer, Int, dev.inkweaver.app.form.EyePart>>()
+            val pendingMouths = ArrayList<Triple<BatchBuffer, Int, dev.inkweaver.app.form.MouthPart>>()
             var drawingPicture: SkinPicture? = null
             val translucentSubject = isTranslucentSubject(skinDesign)
             for ((idx, s) in solids.withIndex()) {
@@ -350,6 +357,10 @@ class PaintedWorld private constructor(
                         val baseVert = target.vertexCount
                         target.addPlain(m.positions, null, m.indices, paint)
                         for (ep in s.eyeParts) pendingEyes += Triple(target, baseVert, ep)
+                    } else if (s.mouthParts.isNotEmpty()) {
+                        val baseVert = target.vertexCount
+                        target.addPlain(m.positions, null, m.indices, paint)
+                        for (mp in s.mouthParts) pendingMouths += Triple(target, baseVert, mp)
                     } else {
                         target.addMetric(m.positions, m.normals, m.indices, paint)
                     }
@@ -410,10 +421,12 @@ class PaintedWorld private constructor(
             val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
+            val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
             return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture)
                 .also { w ->
                     w.itemRanges = ranges
                     w.eyeBindings = eyeSpecs
+                    w.mouthBindings = mouthSpecs
                     w.others = extraSubjects.map { it.first }
                     w.subjectShadows = extraSubjects.mapNotNull { it.third }
                     if (others.isNotEmpty()) w.firstReach = solids.maxOfOrNull { s ->
