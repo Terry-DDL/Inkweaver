@@ -26,45 +26,59 @@ object MoverAnimator {
         val phase = index * 1.9f
         return when (kind) {
             WorldKind.CRANE -> {
+                // Slow, serene soaring circle with long calm thermal glides rather than steady bobbing.
                 val r = hypot(base.x, base.z).coerceAtLeast(8f)
                 val a0 = atan2(base.z, base.x)
-                val a = a0 + timeSec * 0.08f
+                val a = a0 + timeSec * 0.052f
+                val thermal = sin(timeSec * 0.34f + phase) * 0.34f + sin(timeSec * 0.15f + phase * 1.4f) * 0.18f
                 InstancePose(
                     x = cos(a) * r,
-                    y = base.y + sin(timeSec * 0.7f + phase) * 0.55f,
+                    y = base.y + thermal,
                     z = sin(a) * r,
                     yawRad = -a,
                     scale = base.scale,
                 )
             }
             WorldKind.BUTTERFLY -> {
-                val dx = cos(timeSec * 0.9f + phase)
-                val dz = -sin(timeSec * 0.7f + phase)
+                val t1 = timeSec * 0.56f + phase
+                val t2 = timeSec * 0.42f + phase
+                val dx = cos(t1) * 0.56f
+                val dz = -sin(t2) * 0.42f
                 InstancePose(
-                    x = base.x + sin(timeSec * 0.9f + phase) * 0.6f,
-                    y = base.y + sin(timeSec * 1.6f + phase) * 0.35f,
-                    z = base.z + cos(timeSec * 0.7f + phase) * 0.6f,
+                    x = base.x + sin(t1) * 0.55f,
+                    y = base.y + sin(timeSec * 0.95f + phase) * 0.22f,
+                    z = base.z + cos(t2) * 0.55f,
                     yawRad = atan2(dx, dz),
                     scale = base.scale,
                 )
             }
             WorldKind.LANTERN -> InstancePose(
                 x = base.x,
-                y = base.y + sin(timeSec * 0.55f + phase) * 0.25f,
+                y = base.y + sin(timeSec * 0.34f + phase) * 0.22f,
                 z = base.z,
                 yawRad = base.yawRad,
                 scale = base.scale,
             )
-            WorldKind.DRAGONFLY -> base.copy(
-                x = base.x + sin(timeSec * 0.5f + phase) * 0.22f,
-                y = base.y + sin(timeSec * 1.3f + phase) * 0.05f,
-                z = base.z + cos(timeSec * 0.4f + phase) * 0.22f,
-                yawRad = base.yawRad + sin(timeSec * 0.3f + phase) * 0.6f,
-            )
+            // Hovers calmly, then glides gently to a neighbouring reed.
+            WorldKind.DRAGONFLY -> {
+                val u = sin(timeSec * 0.32f + phase)
+                val v = cos(timeSec * 0.26f + phase)
+                val look = sin(timeSec * 0.24f + phase)
+                base.copy(
+                    x = base.x + u * u * u * 0.24f,
+                    y = base.y + sin(timeSec * 0.72f + phase) * 0.04f,
+                    z = base.z + v * v * v * 0.24f,
+                    yawRad = base.yawRad + look * look * look * 0.55f,
+                )
+            }
             WorldKind.JELLYFISH -> base.copy(y = base.y + sin(timeSec * 0.42f + phase) * 0.28f)
             WorldKind.BUBBLES -> BubbleColumn.climb(base, index, timeSec)
-            // Sits, and looks to one side and back.
-            WorldKind.SONGBIRD -> base.copy(yawRad = base.yawRad + sin(timeSec * 0.45f + phase).let { it * it * it } * 0.5f)
+            // Sits still most of the time, seldom glancing to one side and back.
+            WorldKind.SONGBIRD -> {
+                val s = sin(timeSec * 0.38f + phase)
+                val s2 = s * s
+                base.copy(yawRad = base.yawRad + s2 * s2 * s * 0.55f)
+            }
             WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI -> swim(base, timeSec)
             else -> base
         }

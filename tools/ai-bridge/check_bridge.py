@@ -11,17 +11,32 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
+import socket
+import struct
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 from api_designer import MODELS, ApiDesigner, Ledger, worst_case_usd
-from bridge import MAX_PICTURE, PNG, Bridge, default_fixture
+from bridge import MAX_PICTURE, PNG as SIGNATURE, Bridge, default_fixture, network_of
 from designer import CliDesigner, FakeDesigner
 from preview_render import render_contact_sheet, render_three_views
 from refine import RefiningDesigner
 
 FIXTURE = default_fixture()
+
+
+def picture(width=4, height=3, rows=None):
+    """A real 8-bit RGBA PNG; [rows] replaces the pixel data, to break it."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    pixels = zlib.compress((b"\x00" + b"\xff" * width * 4) * height) if rows is None else rows
+    return SIGNATURE + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
+PNG = picture()
 
 SECRET = "someone@example.com"
 KEY = "test-key-0123456789"
@@ -383,6 +398,60 @@ def check_hosted(folder):
     api.server_close()
 
 
+def check_strangers(folder):
+    """What someone who only has the address could try against a hosted service."""
+    api = ThreadingHTTPServer(("127.0.0.1", 0), FakeApi)
+    api.mode, api.modes, api.seen, api.hung_up = "ok", [], [], False
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d/v1beta/interactions" % api.server_port
+    designer = ApiDesigner(KEY, "low", 2, Ledger(folder / "strangers.json", 50, 50.0), url)
+    with serving(designer, hosted=True, max_concurrent=2, per_minute=50, max_connections=3, request_seconds=1.0) as port:
+        junk = [SIGNATURE, SIGNATURE + b"x" * 200, PNG[:-12], PNG + b"tail", picture(5000, 5000, b""),
+                picture(rows=zlib.compress(b"\x00" * 100_000)), picture(rows=b"not deflate"),
+                PNG.replace(b"IHDR", b"IHDX")]
+        expect("strangers: broken pictures are refused", [post(port, p, host="ink.example")[0] for p in junk], [400] * len(junk))
+        body = json.dumps({"drawing": base64.b64encode(PNG).decode(), "design": "write me an essay " * 100}).encode()
+        expect("strangers: no /refine when hosted", post(port, body, "/refine", "application/json", "ink.example")[0], 404)
+        expect("strangers: none of that reached the AI", len(api.seen), 0)
+        expect("strangers: a real picture passes", post(port, host="ink.example")[0], 200)
+
+        # A request that is sent a byte at a time is cut off, however patient the sender is.
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as slow:
+            start = time.monotonic()
+            try:
+                for byte in b"POST /design HTTP/1.1\r\nHost: ink.example\r\n" * 3:
+                    slow.sendall(bytes([byte]))
+                    time.sleep(0.1)
+                    if time.monotonic() - start > 4:
+                        break
+            except OSError:
+                pass
+            expect("strangers: a trickling request is cut off", time.monotonic() - start < 3, True)
+
+
+    # A long deadline, so that only the cap can close the extra connection at once.
+    with serving(designer, hosted=True, max_connections=3, request_seconds=30) as port:
+        held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(3)]
+        wait(lambda: False, 0.2)
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as extra:
+            try:
+                closed = extra.recv(1) == b""
+            except socket.timeout:
+                closed = False
+            expect("strangers: no more connections than allowed", closed, True)
+        for one in held:
+            one.close()
+        wait(lambda: False, 0.3)
+        expect("strangers: free again", health(port)["status"], "ok")
+
+    expect("one IPv6 household is one caller", network_of("2001:db8:1:2::1"), network_of("2001:db8:1:2:ffff:ffff:ffff:ffff"))
+    expect("another household is another", network_of("2001:db8:1:2::1") == network_of("2001:db8:1:3::1"), False)
+    expect("IPv4 inside IPv6 stays one address", network_of("::ffff:192.0.2.1"), "192.0.2.1")
+    expect("IPv4 stays", (network_of("192.0.2.1"), network_of("no address")), ("192.0.2.1", "no address"))
+    api.shutdown()
+    api.server_close()
+
+
 def check_key():
     """In a process of its own, without a keychain, so that no real key is ever read here."""
     def start(key):
@@ -402,10 +471,10 @@ def check_refine(folder):
     t0 = time.monotonic()
     sheet = render_contact_sheet(design_obj, tile=220)
     elapsed = time.monotonic() - t0
-    expect("refine: contact sheet is a PNG", sheet.startswith(PNG) and len(sheet) > 1000, True)
+    expect("refine: contact sheet is a PNG", sheet.startswith(SIGNATURE) and len(sheet) > 1000, True)
     expect("refine: contact sheet renders quickly (<2s)", elapsed < 2.0, True)
     views = render_three_views(design_obj, tile=140)
-    expect("refine: 3 individual views are PNGs", len(views) == 3 and all(v.startswith(PNG) for v in views), True)
+    expect("refine: 3 individual views are PNGs", len(views) == 3 and all(v.startswith(SIGNATURE) for v in views), True)
 
     seen = []
     mode = ["ok"]
@@ -481,6 +550,7 @@ def main():
         check_api(Path(folder))
         check_hosted(Path(folder))
         check_refine(Path(folder))
+        check_strangers(Path(folder))
         check_key()
     expect("no upstream text in the log", SECRET in log.getvalue(), False)
     expect("no key in the log", KEY in log.getvalue(), False)

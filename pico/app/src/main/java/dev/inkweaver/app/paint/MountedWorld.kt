@@ -237,6 +237,45 @@ internal class MountedWorld(
         return started
     }
 
+    /** Read-only body state snapshot for debug verification (unused in release builds). */
+    fun debugBodySnapshot(): DebugBodySnapshot {
+        val ox = if (creatureMoves) life?.offsetX ?: 0f else 0f
+        val oy = if (creatureMoves) life?.offsetY ?: 0f else 0f
+        val oz = if (creatureMoves) life?.offsetZ ?: 0f else 0f
+        val yaw = if (creatureMoves && life != null) life.yaw else subjectTurn
+        val cy = kotlin.math.cos(yaw); val sy = kotlin.math.sin(yaw)
+        val sc = (life?.scale ?: 1f) * (life?.scaleMul ?: 1f) * sculptureScale.y
+        val rigRef = partRig?.rig
+        val legCount = rigRef?.legCount ?: 0
+        val feet = FloatArray(legCount * 3)
+        var minFootY = Float.POSITIVE_INFINITY
+        if (rigRef != null && legCount > 0) {
+            for (i in 0 until legCount) {
+                val pts = rigRef.posedLegPoints(i)
+                if (pts.size >= 3) {
+                    val fx = pts[pts.size - 3] * (life?.scale ?: 1f)
+                    val fy = pts[pts.size - 2] * (life?.scale ?: 1f)
+                    val fz = pts[pts.size - 1] * (life?.scale ?: 1f)
+                    val wx = ox + fx * cy + fz * sy
+                    val wy = oy + lift + fy
+                    val wz = oz - fx * sy + fz * cy
+                    feet[i * 3] = wx; feet[i * 3 + 1] = wy; feet[i * 3 + 2] = wz
+                    if (wy < minFootY) minFootY = wy
+                }
+            }
+        }
+        return DebugBodySnapshot(
+            x = ox,
+            y = oy + lift,
+            z = oz,
+            scale = sc,
+            radius = subjectRadius * (life?.scale ?: 1f),
+            minFootY = if (minFootY.isFinite()) minFootY else (oy + lift),
+            feetWorld = feet,
+            moving = creatureMoves,
+        )
+    }
+
     /** The living subject's current place in world-local metres, so the voice sounds from where it is. Null when still. */
     fun creaturePlace(): Vector3? = if (creatureMoves) life?.let { Vector3(it.offsetX, it.offsetY, it.offsetZ) } else null
 

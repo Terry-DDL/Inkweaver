@@ -53,7 +53,7 @@ class GateTest {
             for ((key, value) in numbers) {
                 val old = stored[name]?.get(key)
                 val limit = limits[key]
-                val worse = old != null && value > old * 1.1f + (SLACK[key] ?: 0f)
+                val worse = old != null && value > old * 1.1f + (GateMeasures.SLACK[key] ?: 0f)
                 val over = limit != null && value > limit
                 val says = "$name $key=${show(value)}" + (old?.let { " (stored ${show(it)})" } ?: "") + (limit?.let { " limit ${show(it)}" } ?: "")
                 val weight = if (limit == null) value - (old ?: 0f) else (value - limit) / maxOf(limit, 1f)
@@ -93,9 +93,5 @@ class GateTest {
 
     private companion object {
         val TIMES = setOf("bodyMs", "worldMs")
-        /** So much on top of 10 % is noise, or too small to be seen. */
-        val SLACK = mapOf("jerkCm" to 0.5f, "stepCm" to 0.5f, "brakePct" to 0.5f, "trembleHz" to 0.2f, "footSlide" to 0.05f,
-            "floatPct" to 1f, "sunkCm" to 1f, "inLensCm" to 2f, "tooCloseCm" to 5f, "wanderM" to 0.5f, "sizeOffPct" to 1f,
-            "bodyMs" to 100f, "worldMs" to 150f)
     }
 }

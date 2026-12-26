@@ -1,8 +1,22 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.compose.compiler)
 }
+
+// The address of the design service in a release build: -PinkweaverAiUrl=https://... or INKWEAVER_AI_URL.
+// Without one the release asks nobody. Debug builds always use the bridge of src/debug.
+val aiUrl = providers.gradleProperty("inkweaverAiUrl").orElse(providers.environmentVariable("INKWEAVER_AI_URL"))
+    .getOrElse("").trim().trimEnd('/')
+require(aiUrl.isEmpty() || runCatching { URI(aiUrl) }.getOrNull().let {
+    it != null && it.scheme == "https" && !it.host.isNullOrEmpty() && it.userInfo == null && it.query == null && it.fragment == null
+}) { "inkweaverAiUrl must be a plain https:// address" }
+
+// The owner's signing key stays outside the repository, for example in ~/.gradle/gradle.properties.
+fun signing(name: String): String? = providers.gradleProperty("inkweaver$name").orNull
+val storeFilePath = signing("StoreFile")
 
 android {
     namespace = "dev.inkweaver.app"
@@ -19,8 +33,20 @@ android {
         ndk { abiFilters.add("arm64-v8a") }
     }
 
+    signingConfigs {
+        if (storeFilePath != null) create("owner") {
+            storeFile = file(storeFilePath)
+            storePassword = signing("StorePassword")
+            keyAlias = signing("KeyAlias")
+            keyPassword = signing("KeyPassword")
+        }
+    }
+
     buildTypes {
         release {
+            // Null leaves the release unsigned.
+            signingConfig = signingConfigs.findByName("owner")
+            resValue("string", "ai_bridge_url", "\"$aiUrl\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -38,8 +64,14 @@ android {
     buildFeatures {
         compose = true
     }
-    // tools/gate.sh measures many bodies and their worlds in one test.
-    testOptions.unitTests.all { if (System.getenv("INKWEAVER_GATE") != null) it.maxHeapSize = "3g" }
+    testOptions {
+        // Test classes run beside each other, and the long ones also share their own loops among the cores.
+        unitTests.all {
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 5)
+            // tools/gate.sh measures many bodies and their worlds in one test.
+            it.maxHeapSize = if (System.getenv("INKWEAVER_GATE") != null) "3g" else "2g"
+        }
+    }
 }
 
 dependencies {

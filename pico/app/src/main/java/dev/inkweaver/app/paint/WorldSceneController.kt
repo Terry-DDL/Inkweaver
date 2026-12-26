@@ -23,6 +23,18 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** Read-only body state snapshot used exclusively by debug visitor logs (IW-111). */
+class DebugBodySnapshot(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val scale: Float,
+    val radius: Float,
+    val minFootY: Float,
+    val feetWorld: FloatArray,
+    val moving: Boolean,
+)
+
 /**
  * Shows the world that stands on the stage together with the shared sky and ground. For a short time it also holds the next
  * world, which is mounted out of view and takes the place of the first one while everything is ink.
@@ -398,6 +410,9 @@ class WorldSceneController {
         val p = standing?.creaturePlace()
         return if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
     }
+
+    /** Read-only live body & foot snapshot for debug telemetry (null when no world stands). */
+    fun debugBodySnapshot(): DebugBodySnapshot? = standing?.debugBodySnapshot()
 
     /**
      * Everything that moves by itself while the world stands. [painting] shows the sign that something is being painted.
