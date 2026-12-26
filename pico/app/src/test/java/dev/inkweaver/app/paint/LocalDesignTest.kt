@@ -243,4 +243,162 @@ class LocalDesignTest {
             assertNotNull("scribble $trial builds", FormEngine.build(d, 7L, PaintLimits.FORM).sculpture)
         }
     }
+
+    /** Law 5 (IW-177): rows of letters stay hollow open strokes, unbridged, facing front, with no eyes. */
+    @Test
+    fun lettersStayHollowUnbridgedAndFaceFront() {
+        val front = (PI / 2).toFloat()
+        repeat(6) { trial ->
+            val rng = Random(17710 + trial)
+            val h = 150 + rng.nextInt(70)
+            val w = (h * 0.58f).toInt()
+            val gap = (h * 0.34f).toInt()
+            val y0 = 160 + rng.nextInt(40)
+            val x0 = 150
+            // Three baseline-aligned glyphs: open L, closed O, stemmed P (wobbled each seed).
+            fun j() = rng.nextInt(-5, 6)
+            val lStroke = line(x0 + j(), y0 + j(), x0 + j(), y0 + h + j(), x0 + w + j(), y0 + h + j())
+            val ox = x0 + w + gap
+            val oStroke = ring(ox + w / 2, y0 + h / 2, w / 2, h / 2)
+            val px = ox + w + gap
+            val pStroke = line(px + j(), y0 + h + j(), px + j(), y0 + j(), px + w + j(), y0 + j(), px + w + j(), y0 + h / 2 + j(), px + j(), y0 + h / 2 + j())
+            val strokes = listOf(lStroke, oStroke, pStroke)
+            val cols = intArrayOf(0xc83e2b, 0x2a669c, 0x2f7d57)
+            val d = LocalDesign.of(strokes, 400L + trial, colors = cols)!!.design
+            assertEquals("trial $trial letters must not be filled with balls", 0, d.parts.count { it is Ball })
+            assertEquals("trial $trial letters must have no eyes", 0, d.details.count { it is Eye })
+            assertEquals("trial $trial letters must face front", front, dev.inkweaver.app.form.BodyFront.angle(d), 0.01f)
+            assertTrue("trial $trial letters must stay separate (3 islands)", solidIslands(d.parts) >= 3)
+            assertNotNull("trial $trial letters build", FormEngine.build(d, 7L, PaintLimits.FORM).sculpture)
+        }
+    }
+
+    /** Law 6 (IW-177): clearly separated shapes stay separate without connecting tubes or bars. */
+    @Test
+    fun separateThingsStaySeparateWithoutTubes() {
+        val front = (PI / 2).toFloat()
+        repeat(6) { trial ->
+            val rng = Random(17720 + trial)
+            val r1 = 80 + rng.nextInt(35)
+            val r2 = 55 + rng.nextInt(35)
+            // Mountain/house on bottom-left + sun far away on top-right.
+            val left = line(120, 440, 220, 250 + rng.nextInt(-25, 25), 360, 440, 120, 440)
+            val right = ring(680 + rng.nextInt(-30, 30), 150 + rng.nextInt(-20, 20), r2)
+            val ray = line(770, 140, 825, 115)
+            val cols = intArrayOf(0x2f7d57, 0xd4962a, 0xd4962a)
+            val d = LocalDesign.of(listOf(left, right, ray), 500L + trial, colors = cols)!!.design
+            assertTrue("trial $trial separate shapes must remain >= 2 islands", solidIslands(d.parts) >= 2)
+            assertEquals("trial $trial multi-object scene faces front", front, dev.inkweaver.app.form.BodyFront.angle(d), 0.01f)
+            assertNotNull("trial $trial builds", FormEngine.build(d, 7L, PaintLimits.FORM).sculpture)
+            // Also verify two side-by-side filled drawings with eyes on one stay separate.
+            val a = ring(220, 260, r1, (r1 * 0.85f).toInt())
+            val eye1 = ring(195, 235, 10)
+            val eye2 = ring(245, 235, 10)
+            val b = ring(720, 260, r2, r2)
+            val d2 = LocalDesign.of(listOf(a, eye1, eye2, b), 600L + trial)!!.design
+            assertTrue("trial $trial two side-by-side drawings stay >= 2 islands", solidIslands(d2.parts) >= 2)
+            assertNotNull("trial $trial pair builds", FormEngine.build(d2, 7L, PaintLimits.FORM).sculpture)
+        }
+    }
+
+    /** Law 7 (IW-177): broken, hatched, scribble-filled, tiny, oversized, single-stroke, spiral, zigzag scrawls build fast and clean. */
+    @Test
+    fun disturbedHandScrawlsBuildFastAndClean() {
+        val rng = Random(17730)
+        val cases = ArrayList<Pair<String, List<FloatArray>>>()
+        // Broken outline with 4 legs chopped into ~80 short strokes.
+        val bodyPts = ring(500, 240, 170, 90)
+        val broken = ArrayList<FloatArray>()
+        for (i in 0 until bodyPts.size - 4 step 4) {
+            broken += floatArrayOf(bodyPts[i], bodyPts[i + 1], bodyPts[i + 2], bodyPts[i + 3], bodyPts[i + 4], bodyPts[i + 5])
+        }
+        for (lx in intArrayOf(380, 440, 560, 620)) {
+            broken += line(lx, 325, lx, 385)
+            broken += line(lx, 392, lx, 460)
+        }
+        cases += "broken" to broken
+        // Tiny in corner (32 px).
+        cases += "tiny" to listOf(ring(26, 26, 14), line(26, 40, 26, 52))
+        // Oversized over edge (negative and >1500 coords).
+        cases += "oversize" to listOf(ring(400, 300, 950, 720), line(-300, 900, 1600, -250))
+        // Few points (1, 2, 3 points).
+        cases += "few1" to listOf(floatArrayOf(300f, 200f))
+        cases += "few3" to listOf(floatArrayOf(200f, 350f, 450f, 120f, 700f, 350f))
+        // Dense scribble fill.
+        val fill = ArrayList<FloatArray>()
+        fill += ring(500, 260, 180, 130)
+        repeat(4) { p ->
+            val pts = ArrayList<Float>()
+            for (r in 0..12) {
+                val y = 140f + r * 20f
+                val xA = if (r % 2 == 0) 320f else 680f
+                val xB = if (r % 2 == 0) 680f else 320f
+                pts += xA + rng.nextInt(-10, 11); pts += y + p * 3f
+                pts += xB + rng.nextInt(-10, 11); pts += y + p * 3f
+            }
+            fill += pts.toFloatArray()
+        }
+        cases += "scribble_fill" to fill
+        // Spiral & stacked zigzags.
+        cases += "spiral" to listOf(FloatArray(160) { k ->
+            val t = (k / 2) / 79f
+            val a = t * 7f * PI.toFloat()
+            val r = 10f + t * 180f
+            if (k % 2 == 0) 500f + r * cos(a) else 260f + r * sin(a)
+        })
+        cases += "zigzags" to listOf(
+            line(120, 180, 240, 110, 360, 180, 480, 110, 600, 180, 720, 110),
+            line(120, 360, 240, 290, 360, 360, 480, 290, 600, 360, 720, 290),
+        )
+
+        val palette = intArrayOf(0x1b1714, 0xc83e2b, 0x2a669c, 0x2f7d57, 0xd4962a)
+        for ((idx, pair) in cases.withIndex()) {
+            val (name, strokes) = pair
+            val cols = IntArray(strokes.size) { palette[(it + idx) % palette.size] }
+            val t0 = System.nanoTime()
+            val made = LocalDesign.of(strokes, 700L + idx, colors = cols)
+            assertNotNull("$name must succeed", made)
+            val built = FormEngine.build(made!!.design, 7L, PaintLimits.FORM)
+            val ms = (System.nanoTime() - t0) / 1_000_000L
+            assertNotNull("$name must build sculpture", built.sculpture)
+            assertTrue("$name must have finite mesh", built.sculpture!!.mesh.positions.all { it.isFinite() })
+            assertTrue("$name took ${ms}ms (limit 1500ms)", ms < 1500L)
+        }
+    }
+
+    private fun solidIslands(parts: List<dev.inkweaver.app.form.Part>): Int {
+        val samples = parts.mapNotNull { p ->
+            when (p) {
+                is Ball -> if (p.cut) null else listOf(floatArrayOf(p.center.x, p.center.y, p.center.z, maxOf(p.radii.x, p.radii.y, p.radii.z)))
+                is dev.inkweaver.app.form.Box -> listOf(floatArrayOf(p.center.x, p.center.y, p.center.z, maxOf(p.half.x, p.half.y, p.half.z)))
+                is Limb -> {
+                    val out = ArrayList<FloatArray>()
+                    val n = p.nodes
+                    for (k in n.indices step 4) {
+                        out += floatArrayOf(n[k], n[k + 1], n[k + 2], n[k + 3])
+                        if (k + 4 < n.size) {
+                            val mx = (n[k] + n[k + 4]) * 0.5f; val my = (n[k + 1] + n[k + 5]) * 0.5f; val mz = (n[k + 2] + n[k + 6]) * 0.5f
+                            out += floatArrayOf(mx, my, mz, (n[k + 3] + n[k + 7]) * 0.5f)
+                        }
+                    }
+                    out
+                }
+            }
+        }
+        if (samples.size <= 1) return samples.size
+        val parent = IntArray(samples.size) { it }
+        fun find(v: Int): Int { var x = v; while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }; return x }
+        for (i in samples.indices) for (j in i + 1 until samples.size) {
+            if (find(i) == find(j)) continue
+            val touch = samples[i].any { a ->
+                samples[j].any { b ->
+                    val dx = a[0] - b[0]; val dy = a[1] - b[1]; val dz = a[2] - b[2]
+                    val r = a[3] + b[3] + 0.08f
+                    dx * dx + dy * dy + dz * dz <= r * r
+                }
+            }
+            if (touch) parent[find(j)] = find(i)
+        }
+        return samples.indices.map { find(it) }.distinct().size
+    }
 }
