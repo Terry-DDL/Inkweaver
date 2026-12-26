@@ -10,12 +10,16 @@ import argparse
 import base64
 import datetime
 import hashlib
+import ipaddress
 import json
 import os
 import select
 import socket
+import struct
+import sys
 import threading
 import time
+import zlib
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -39,6 +43,50 @@ DEFAULT_HOSTED_PER_MINUTE = 4
 DEFAULT_HOSTED_PER_DAY_CALLER = 12
 DEFAULT_HOSTED_TOTAL_USD = 10.0
 DEFAULT_MAX_CALLER_ENTRIES = 10_000
+DEFAULT_HOSTED_CONNECTIONS = 32
+DEFAULT_REQUEST_SECONDS = 30.0  # To send a whole request. The app's picture is a few dozen KB.
+MAX_SIDE = 1024  # The app draws 768 by 640.
+PNG_CHANNELS = {0: 1, 2: 3, 4: 2, 6: 4}
+
+
+def whole_picture(png):
+    """True for a complete 8-bit PNG of a drawing's size. Anything else would only cost money upstream."""
+    if not png.startswith(PNG):
+        return False
+    at, shape, pixels = len(PNG), None, []
+    while at + 12 <= len(png):
+        size, kind = struct.unpack(">I4s", png[at:at + 8])
+        data = png[at + 8:at + 8 + size]
+        if len(data) != size or png[at + 8 + size:at + 12 + size] != struct.pack(">I", zlib.crc32(kind + data)):
+            return False
+        at += 12 + size
+        if shape is None:
+            if kind != b"IHDR" or size != 13:
+                return False
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", data)
+            if not (0 < width <= MAX_SIDE and 0 < height <= MAX_SIDE) or depth != 8 or colour not in PNG_CHANNELS or interlace:
+                return False
+            shape = height * (1 + width * PNG_CHANNELS[colour])
+        elif kind == b"IDAT":
+            pixels.append(data)
+        elif kind == b"IEND":
+            # One byte more than expected is enough to know it is too much, however far it would inflate.
+            try:
+                return at == len(png) and len(zlib.decompressobj().decompress(b"".join(pixels), shape + 1)) == shape
+            except zlib.error:
+                return False
+    return False
+
+
+def network_of(address):
+    """What the per-caller limits count: one IPv4 address, or one IPv6 /64, which a single household holds."""
+    try:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return address
+    if ip.version == 4:
+        return str(ip)
+    return str(ip.ipv4_mapped or ipaddress.ip_network("%s/64" % ip, strict=False))
 
 
 def default_fixture():
@@ -133,8 +181,12 @@ class Bridge(ThreadingHTTPServer):
         max_caller_entries=DEFAULT_MAX_CALLER_ENTRIES,
         client_ip_header="",
         paused=False,
+        max_connections=DEFAULT_HOSTED_CONNECTIONS,
+        request_seconds=DEFAULT_REQUEST_SECONDS,
     ):
         super().__init__((host, port), Handler)
+        self.connections = threading.BoundedSemaphore(max(1, int(max_connections)))
+        self.request_seconds = float(request_seconds)
         self.designer = designer
         self.keep = keep
         self.hosted = hosted
@@ -145,6 +197,30 @@ class Bridge(ThreadingHTTPServer):
         self.rate = RateLimiter(per_minute, per_day_caller, max_caller_entries)
         self._count_lock = threading.Lock()
         self._in_flight = 0
+
+    def process_request(self, request, client_address):
+        """Every open connection holds a thread, so a hosted service takes only so many."""
+        if not self.hosted:
+            super().process_request(request, client_address)
+        elif not self.connections.acquire(blocking=False):
+            self.shutdown_request(request)
+        else:
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                self.connections.release()
+                raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            if self.hosted:
+                self.connections.release()
+
+    def handle_error(self, request, client_address):
+        # The default report names the caller's address.
+        print("request failed: %s" % type(sys.exc_info()[1]).__name__, flush=True)
 
     def is_busy(self):
         with self._count_lock:
@@ -165,6 +241,29 @@ class Bridge(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 10  # Seconds a client may stall while it sends.
+
+    def setup(self):
+        super().setup()
+        self.deadline = None
+        if self.server.hosted:
+            # The socket timeout starts again with every byte; this one is for the request as a whole.
+            self.deadline = threading.Timer(self.server.request_seconds, self.stop_reading)
+            self.deadline.daemon = True
+            self.deadline.start()
+
+    def stop_reading(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RD)
+        except OSError:
+            pass
+
+    def received(self):
+        if self.deadline:
+            self.deadline.cancel()
+
+    def finish(self):
+        self.received()
+        super().finish()
 
     def log_message(self, *args):
         pass  # Never log request lines, headers, or caller addresses.
@@ -192,8 +291,8 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.headers.get(hdr, "").strip()
             if raw:
                 # For comma-separated proxy chains, the rightmost value is appended by the host proxy.
-                return raw.rsplit(",", 1)[-1].strip()
-        return self.client_address[0]
+                return network_of(raw.rsplit(",", 1)[-1].strip())
+        return network_of(self.client_address[0])
 
     def do_GET(self):
         if not self.allowed_host():
@@ -226,7 +325,8 @@ class Handler(BaseHTTPRequestHandler):
     def answer(self):
         if not self.allowed_host():
             raise DesignError(403, "forbidden")
-        if self.path == "/refine":
+        # The app never calls /refine, and its free text would be paid for beyond the reserved price.
+        if self.path == "/refine" and not self.server.hosted:
             return self.answer_refine()
         if self.path != "/design":
             raise DesignError(404, "not_found")
@@ -241,7 +341,8 @@ class Handler(BaseHTTPRequestHandler):
         if len(length) > 9 or int(length) > MAX_PICTURE:
             raise DesignError(413, "too_large")
         png = self.rfile.read(int(length))
-        if len(png) != int(length) or not png.startswith(PNG):
+        self.received()
+        if len(png) != int(length) or not png.startswith(PNG) or (self.server.hosted and not whole_picture(png)):
             raise DesignError(400, "not_a_png")
         refusal = self.server.rate.allow(self.caller_address())
         if refusal:
