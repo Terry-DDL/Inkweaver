@@ -585,7 +585,8 @@ object SoundBody {
         fun same(a: P3, b: P3, r: Float) = hypot(a.x - b.x, a.y - b.y) < r
         val tyres = discs.filter { d -> discs.none { it !== d && it.radii.x > d.radii.x && same(it.center, d.center, it.radii.x) } }
         val body = design.parts.filter { p -> solid(p) && !p.mirror }
-        val cuts = design.parts.filter { it is Ball && it.cut }
+        // A well carved round a wheel would leave air above it.
+        val wells = design.parts.filter { p -> p is Ball && p.cut && tyres.any { hypot(p.center.x - it.center.x, p.center.y - it.center.y) < 2f * it.radii.y } }
         var parts = design.parts
         var details = design.details
         for (t in tyres) {
@@ -594,7 +595,7 @@ object SoundBody {
             var y = c.y
             while (y < c.y + 3f * r) {
                 val q = P3(c.x, y, z)
-                if (body.any { Anatomy.distance(it, q) < 0f } && cuts.none { Anatomy.distance(it, q) < 0f }) break
+                if (body.any { Anatomy.distance(it, q) < 0f }) break
                 y += 0.01f
             }
             if (y >= c.y + 3f * r) continue
@@ -606,7 +607,7 @@ object SoundBody {
                 if (Anatomy.points(d).all(::carried)) Anatomy.moved(d) { P3(it.x, it.y + lift, it.z) } else d
             }
         }
-        return if (parts === design.parts) design else design.with(parts, details)
+        return if (parts === design.parts) design else design.with(parts.filter { it !in wells }, details)
     }
 
     /** A side view's eyes often look half toward the viewer; a face toward the viewer has no lean along x. */
@@ -650,5 +651,5 @@ object SoundBody {
     private const val BACK = 0.2f
     private const val DROOP = 0.4f
     /** A wheel reaches this share of its radius into the body. */
-    private const val HELD = 0.3f
+    private const val HELD = 0.2f
 }
