@@ -183,8 +183,8 @@ class WorldSceneController {
 
     fun buildSharedUploadQueue(assets: SharedAssets): ArrayDeque<UploadTask> = environment.buildUploadQueue(assets).also(drops::enqueue)
 
-    suspend fun prepareDrawingScene(strokes: List<InkStroke>, cancel: CancelCheck = CancelCheck.NEVER, setting: Setting = Setting.LAND): PreparedKitScene? =
-        scenes.drawing(strokes, cancel, setting)
+    suspend fun prepareDrawingScene(strokes: List<InkStroke>, cancel: CancelCheck = CancelCheck.NEVER, setting: Setting = Setting.LAND, body: Boolean = true): PreparedKitScene? =
+        scenes.drawing(strokes, cancel, setting, body)
 
     suspend fun prepareDesignScene(design: FormDesign, seed: Long = 101L, cancel: CancelCheck = CancelCheck.NEVER): PreparedKitScene? =
         scenes.design(design, seed, cancel)
