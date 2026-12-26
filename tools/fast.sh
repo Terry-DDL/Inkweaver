@@ -3,6 +3,7 @@
 #   tools/fast.sh walk|life|form|look [seed] [--keep] [--break]   laws over 40 made-up beings
 #   tools/fast.sh look <answer.json> [options] out.png     one picture, the words of pico/look.sh
 #   tools/fast.sh jury <folder> out.png                    one jury sheet for a folder of answers
+#   tools/fast.sh jury --strange <seed> <count> <folder> out.png  disturbed answers, ranked
 #   add --full to compile everything again
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HERE="$(pwd)"
@@ -90,14 +91,7 @@ CP="$OUT/base.jar:$LIB"
 
 RUN=("${JVM[@]}" -XX:+UseSerialGC -Xmx1500m -cp "$CP")
 if [ "$LANE" = jury ]; then
-  PASS=()
-  for a in "${ARGS[@]}"; do
-    case "$a" in
-      /*|--*) PASS+=("$a") ;;
-      *) PASS+=("$HERE/$a") ;;
-    esac
-  done
-  cd "$APP" && exec "${RUN[@]}" -Djava.awt.headless=true dev.inkweaver.app.fast.JuryKt "${PASS[@]}"
+  cd "$APP" && exec "${RUN[@]}" -Djava.awt.headless=true -Dfast.cwd="$HERE" dev.inkweaver.app.fast.JuryKt "${ARGS[@]}"
 fi
 case "${ARGS[0]}" in
   *.json)
