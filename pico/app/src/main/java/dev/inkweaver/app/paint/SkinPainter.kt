@@ -957,7 +957,9 @@ internal object SkinPainter {
 
             // 1. SDF Ambient Occlusion + part-junction crease darkening.
             var occ = 0f
-            if (field != null) {
+            // A vertex within the body is under another shell at rest and comes into sight when a leg swings: it is
+            // painted as open skin (IW-114).
+            if (field != null && field.sample(px, py, pz) >= -field.step) {
                 val d1 = 0.22f * aoScale; val d2 = 0.55f * aoScale; val d3 = 1.00f * aoScale
                 val o1 = ((d1 - field.sample(px + nx * d1, py + ny * d1, pz + nz * d1)) / d1).coerceIn(0f, 1f)
                 val o2 = ((d2 - field.sample(px + nx * d2, py + ny * d2, pz + nz * d2)) / d2).coerceIn(0f, 1f)

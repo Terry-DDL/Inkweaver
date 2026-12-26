@@ -31,6 +31,16 @@ internal abstract class Shape(val blend: Float, val mirror: Boolean) {
     }
 }
 
+/** One side of a shape that comes with its mirror image; [side] is -1 for the image (IW-114). */
+internal class OneSide(private val inner: Shape, private val side: Float) : Shape(inner.blend, false) {
+    init {
+        span(0, inner.lo[0], inner.hi[0]); span(1, inner.lo[1], inner.hi[1]); span(2, inner.lo[2] * side, inner.hi[2] * side)
+    }
+    override fun distance(x: Float, y: Float, z: Float) = inner.distance(x, y, z * side)
+    override fun blendAt(x: Float, y: Float, z: Float) = inner.blendAt(x, y, z * side)
+    override val maxBlend: Float get() = inner.maxBlend
+}
+
 /** Smooth Catmull-Rom capsule chain for non-organic curved limbs (e.g. hooks, ribbons, abstract coils, IW-72). */
 internal class CurvedLimb(n: FloatArray, minRadius: Float, blend: Float, mirror: Boolean) : Shape(blend, mirror) {
     private val segCount = max(1, n.size / 4 - 1)

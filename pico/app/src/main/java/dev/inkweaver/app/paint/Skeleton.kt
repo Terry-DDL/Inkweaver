@@ -5,6 +5,7 @@ import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.Box
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.LegShells
 import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.touch.BodySpec
 import dev.inkweaver.app.touch.Walker
@@ -106,8 +107,20 @@ internal class Skeleton private constructor(
         return x != y && ((x != TRUNK && parent(x) == y) || (y != TRUNK && parent(y) == x))
     }
 
-    /** The bones of every vertex of a skin, given in the body's own space. */
-    fun bind(canon: FloatArray): Weights {
+    val legCount: Int get() = legs.size
+
+    /** The leg whose hip is nearest (x, y, z) in the body's own space. */
+    fun legAt(x: Float, y: Float, z: Float): Int = legs.indices.minBy { i ->
+        val h = legs[i].hip
+        (h[0] - x) * (h[0] - x) + (h[1] - y) * (h[1] - y) + (h[2] - z) * (h[2] - z)
+    }
+
+    /**
+     * The bones of every vertex of a skin, given in the body's own space. [shell] says of each vertex which closed piece
+     * of a [LegShells] it is of: a leg's piece hangs on that leg's bones only, the trunk's on no
+     * leg's, so neither pulls at the other where they overlap.
+     */
+    fun bind(canon: FloatArray, shell: IntArray? = null, heads: FloatArray? = null): Weights {
         val count = canon.size / 3
         val bone = IntArray(count * SLOTS)
         val share = FloatArray(count * SLOTS)
@@ -134,6 +147,13 @@ internal class Skeleton private constructor(
                 val d = s.distance(x, y, z)
                 if (d < near[o]) near[o] = d
             }
+            val of = shell?.get(v) ?: LegShells.ANY
+            val firstLeg = trunkPieces + 2
+            if (of != LegShells.ANY) for (o in 0 until bones) {
+                val leg = if (o >= firstLeg && o < firstLeg + 3 * legs.size) (o - firstLeg) / 3 else LegShells.TRUNK
+                if (leg != of) near[o] = Float.MAX_VALUE
+            }
+            if (of >= 0) near[bones] = Float.MAX_VALUE
             var best = bones
             for (o in 0 until owners) if (near[o] < near[best]) best = o
             var other = -1
@@ -154,8 +174,43 @@ internal class Skeleton private constructor(
                 if (slot < SLOTS) { bone[v * SLOTS + slot] = piece; share[v * SLOTS + slot] = w * (1f - t); slot++ }
                 if (t > 0f && slot < SLOTS) { bone[v * SLOTS + slot] = next; share[v * SLOTS + slot] = w * t; slot++ }
             }
-            add(best, 1f - mix)
-            if (other >= 0 && mix > 0f) add(other, mix)
+            // Head, neck and trunk hand a vertex on by how near each is, never from one straight to another: the skin
+            // bends over the whole neck when the head turns (IW-114).
+            val core = intArrayOf(trunkPieces + 1, trunkPieces, bones)
+            val wide = NECK * BAND * max(0.04f, width[trunkPieces + 1])
+            val least = minOf(near[core[0]], near[core[1]], near[core[2]])
+            val neck = FloatArray(3) { i -> if (near[core[i]] == Float.MAX_VALUE) 0f else (1f - (near[core[i]] - least) / wide).coerceAtLeast(0f).let { it * it } }
+            val all = neck.sum()
+            if (best in core && all > 0f) {
+                val apart = if (other in core) 0f else mix
+                for (i in 0 until 3) if (neck[i] > 0f) add(core[i], neck[i] / all * (1f - apart))
+                if (other >= 0 && apart > 0f) add(other, apart)
+            } else {
+                add(best, 1f - mix)
+                if (other >= 0 && mix > 0f) add(other, mix)
+            }
+            // The haunch goes with the piece of trunk that carries the hip, or it would slide off the head of the leg
+            // when the neck or the next piece turns.
+            if (of == LegShells.TRUNK && heads != null) {
+                var hold = 0f
+                var piece = 0
+                for ((i, leg) in legs.withIndex()) {
+                    val h = leg.hip
+                    val d = sqrt((x - h[0]) * (x - h[0]) + (y - h[1]) * (y - h[1]) + (z - h[2]) * (z - h[2]))
+                    val w = (1f - (d - HELD * heads[i]) / (EASED * heads[i])).coerceIn(0f, 1f)
+                    if (w > hold) { hold = w; piece = leg.trunkPiece }
+                }
+                if (hold > 0f) {
+                    var at = -1
+                    for (k in 0 until SLOTS) {
+                        if (share[v * SLOTS + k] > 0f && bone[v * SLOTS + k] == piece) at = k
+                        share[v * SLOTS + k] *= 1f - hold
+                    }
+                    if (at < 0) at = (0 until SLOTS).minBy { share[v * SLOTS + it] }
+                    bone[v * SLOTS + at] = piece
+                    share[v * SLOTS + at] += hold
+                }
+            }
             var sum = 0f
             for (k in 0 until SLOTS) sum += share[v * SLOTS + k]
             for (k in 0 until SLOTS) share[v * SLOTS + k] /= sum
@@ -207,6 +262,10 @@ internal class Skeleton private constructor(
         const val SLOTS = 4
         private const val TRUNK = -1
         private const val BAND = 0.9f
+        private const val NECK = 2f
+        /** In radii of a leg's head: how far about the hip the haunch is rigid, and over how much more it eases off. */
+        private const val HELD = 1.6f
+        private const val EASED = 2f
         private const val JOINT = 0.15f
         /** Shares of a leg's length: how far behind the trunk something trails, and how far it may press down. */
         private const val TRAILS = 0.25f
@@ -387,7 +446,8 @@ internal class Skeleton private constructor(
                 if (best != TRUNK) return best
                 if (head != null) {
                     val d = BodySpec.distance(c, head)
-                    if (d < headSize + 0.7f * size && size < 1.4f * headSize) return headBone
+                    // What is larger than the head is no part of it, however near: a small-headed body would turn with its head.
+                    if (d < headSize + 0.7f * size && size <= 1.1f * headSize) return headBone
                     val dx = head[0] - neckFrom[0]; val dy = head[1] - neckFrom[1]; val dz = head[2] - neckFrom[2]
                     val t = ((c[0] - neckFrom[0]) * dx + (c[1] - neckFrom[1]) * dy + (c[2] - neckFrom[2]) * dz) / (dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-6f)
                     if (t > 0.3f && size < headSize * 1.5f) return if (t > 0.75f) headBone else neckBone

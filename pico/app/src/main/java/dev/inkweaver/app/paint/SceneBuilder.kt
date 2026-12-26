@@ -270,6 +270,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 } else {
                     // Body SKIN mesh and SOLID contour shell must share exact per-vertex smooth skin weights so ink outlines stay glued.
                     val sb = rigCandidate!!.bindSmooth(b.positions, indices = b.indices)
+                    sb.onSkin = b.contourBase
                     rigBindings[idx] = sb
                     if (b.texture == PaintTexture.SKIN) mainSkinBind = sb
                 }
@@ -299,7 +300,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         }
         val preparedPartRig = if (rigCandidate != null && rigBindings.isNotEmpty()) {
             val eyeRig = EyeRig.create(world.eyeBindings, batchIndexByBatch, rigBindings, rigCandidate.frame, seed)
-            PreparedPartRig(rigCandidate, rigBindings, eyeRig)
+            PreparedPartRig(rigCandidate, rigBindings, eyeRig, world.legShells[0])
         } else null
         val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()
@@ -419,6 +420,7 @@ private fun prepareSubject(
             val b = batches[i].batch
             if (b.texture != PaintTexture.GRAIN) {
                 val sb = rig.bindSmooth(b.positions, indices = b.indices)
+                sb.onSkin = b.contourBase
                 bindings[i] = sb
                 if (subSkin == null) subSkin = sb
             }
@@ -429,7 +431,7 @@ private fun prepareSubject(
                 bindings[i] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = subSkin)
             }
         }
-        PreparedPartRig(rig, bindings)
+        PreparedPartRig(rig, bindings, shells = world.legShells[number])
     }
     val plan = SubjectActPlan.of(
         design, meshes.map { it.positions }, meshes.map { it.indices },

@@ -31,6 +31,7 @@ class PreparedPartRig internal constructor(
     internal val rig: PartRig,
     internal val bindingsByBatchIndex: Map<Int, PartRig.SkinBinding>,
     internal val eyeRig: EyeRig? = null,
+    shells: dev.inkweaver.app.form.LegShells? = null,
 ) {
     /** For a walker: how each mesh hangs on the bones. Made here, while the scene is prepared, not at its first step. */
     internal val hung: Map<PartRig.SkinBinding, Skeleton.Weights> = HashMap<PartRig.SkinBinding, Skeleton.Weights>().also { made ->
@@ -38,7 +39,15 @@ class PreparedPartRig internal constructor(
         fun of(bind: PartRig.SkinBinding): Skeleton.Weights = made[bind] ?: run {
             val skin = bind.skin
             val piece = bind.pieceOf
-            if (skin == null || piece == null) skeleton.bind(bind.basePos) else {
+            if (skin == null || piece == null) skeleton.bind(bind.basePos, shells?.let { s ->
+                val leg = IntArray(s.legs.size) { k -> s.legs[k].let { l -> skeleton.legAt(rig.frame.toCanonX(l.hipX, l.hipZ), l.hipY, rig.frame.toCanonZ(l.hipX, l.hipZ)) } }
+                val of = s.of(bind.onSkin ?: bind.restDesignPos)
+                IntArray(of.size) { if (of[it] >= 0) leg[of[it]] else of[it] }
+            }, shells?.let { s ->
+                val radius = FloatArray(skeleton.legCount)
+                for (l in s.legs) radius[skeleton.legAt(rig.frame.toCanonX(l.hipX, l.hipZ), l.hipY, rig.frame.toCanonZ(l.hipX, l.hipZ))] = l.headRadius
+                radius
+            }) else {
                 // A detail goes in one piece with the patch of skin it sits on.
                 val from = of(skin)
                 val bone = IntArray(piece.size * Skeleton.SLOTS)
@@ -124,6 +133,8 @@ internal class PartRig private constructor(
         /** For details: the skin they sit on, and which of [detailAnchors] each vertex belongs to. */
         var skin: SkinBinding? = null
         var pieceOf: IntArray? = null
+        /** For a contour: where its vertices lie on the skin it is drawn round. */
+        var onSkin: FloatArray? = null
         private val edgeA: IntArray
         private val edgeB: IntArray
         private val edgeRest: FloatArray
@@ -1497,6 +1508,16 @@ internal class PartRig private constructor(
                 }
             }
             return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, 1f, motion, bend, form, frame, skeleton)
+        }
+
+        /** The limbs a walker stands on, known before it is sculpted so that each gets a skin of its own (IW-114). */
+        fun walkingLegs(design: FormDesign): List<Limb> {
+            if (design.kind != dev.inkweaver.app.form.DesignKind.CREATURE || !CreatureLife.isAlive(design)) return emptyList()
+            if (design.effectiveLife().effectiveMotion(design).carry != dev.inkweaver.app.form.MotionCarry.GROUND) return emptyList()
+            val limbs = design.parts.filterIsInstance<Limb>()
+            val groundY = limbs.minOfOrNull { l -> (0 until l.nodes.size / 4).minOf { l.nodes[it * 4 + 1] - l.nodes[it * 4 + 3] } } ?: return emptyList()
+            val explicit = limbs.any { it.move != null }
+            return limbs.filter { it.nodes.size >= 8 && resolveRole(it, explicit, groundY) == Role.STEP }.take(MAX_LEGS)
         }
 
         /**
