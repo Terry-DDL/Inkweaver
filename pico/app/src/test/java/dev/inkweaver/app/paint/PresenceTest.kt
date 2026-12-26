@@ -446,7 +446,9 @@ class PresenceTest {
                 val far = maxOf(5.6f, player.minHeadDist + 1.5f, player.comeDist(hx, hz) + 1.5f)
                 val going = player.speedNow > 0.15f || player.performing
                 // A turn takes a moment; a back that stays turned is one.
-                if (d > far || d < 0.8f || aside > 0.5f || backSec > 3f) {
+                // In a visit other rules hold the body; it is only not to be gone.
+                val alone = player.own?.active == true
+                if (d > 8f || alone && (d > far || d < 0.8f || aside > 0.5f || backSec > 3f)) {
                     bad += "being $n t=${t.toInt()} d=%.1f aside=%.2f back=%.2f going=$going".format(d, aside, back) +
                         " own=${player.own?.active} walk=${player.own?.walking} word=${player.own?.word} goal=%.1f,%.1f at=%.1f,%.1f head=%.1f,%.1f min=%.1f".format(player.own?.goalX, player.own?.goalZ, player.posX, player.posZ, hx, hz, player.comeDist(hx, hz))
                 }

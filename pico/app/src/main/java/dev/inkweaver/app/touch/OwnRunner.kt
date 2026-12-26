@@ -560,7 +560,7 @@ class OwnRunner(
         private const val MIDDLE = 0.4f
         const val CALM = 0.6f
         /** How briskly it comes back before the person. */
-        const val BACK_PACE = 1.6f
+        const val BACK_PACE = 2.2f
         /** Beyond this many choices ago, one act is as long left as another. */
         const val AGE_MOST = 6f
 
