@@ -12,7 +12,9 @@ private const val SINK = 1.2f
 private const val MORE = 1.1f
 
 /** One walking leg, one side of it: where it turns, how thick it is there, and the joints it runs along. */
-internal class ShellLeg(val limb: Limb, val side: Float, val nodes: FloatArray) {
+private class ShellLeg(val selected: WalkingLeg, val nodes: FloatArray) {
+    val limb get() = selected.limb
+    val side get() = selected.identity.side
     val hipX = nodes[0]; val hipY = nodes[1]; val hipZ = nodes[2] * side
     /** The thickness drawn at the hip, not that of the muscle shaped over it, so no haunch stands out of the body. */
     val radius = min(nodes[3], limb.nodes[3])
@@ -46,7 +48,7 @@ internal class ShellLeg(val limb: Limb, val side: Float, val nodes: FloatArray) 
  */
 internal fun Sculptor.shells(
     parts: List<Part>,
-    walking: List<Limb>,
+    walking: List<WalkingLeg>,
     first: Float,
     budget: Int,
     most: Int,
@@ -55,17 +57,21 @@ internal fun Sculptor.shells(
     sharp: Boolean,
     ctx: OrganicContext,
 ): Sculpture? {
-    val legs = walking.flatMap { limb ->
-        val nodes = StandingLeg.of(limb, limb.nodes, ctx, 0f).chain ?: limb.nodes
-        (if (limb.mirror) listOf(1f, -1f) else listOf(1f)).map { ShellLeg(limb, it, nodes) }
-    }.filter { it.nodes.size >= 8 }
+    val legs = walking.map { selected ->
+        val limb = selected.limb
+        ShellLeg(selected, StandingLeg.of(limb, limb.nodes, ctx, 0f).chain ?: limb.nodes)
+    }
     if (legs.isEmpty()) return null
 
     // What was drawn about the lower leg (a foot, a hoof, a shin guard) goes with that leg.
     val trunkParts = ArrayList<Part>()
     val worn = List(legs.size) { ArrayList<Part>() }
-    for (p in parts) {
-        if (walking.any { it === p }) continue
+    for ((i, p) in parts.withIndex()) {
+        val sides = walking.filter { it.identity.partIndex == i }
+        if (sides.isNotEmpty()) {
+            if (p.mirror && sides.size == 1) trunkParts.add(oneSide(p, -sides.single().identity.side))
+            continue
+        }
         if (p is Ball && p.cut) {
             trunkParts.add(p); worn.forEach { it.add(p) }
             continue
@@ -162,7 +168,7 @@ internal fun Sculptor.shells(
     return null
 }
 
-private fun oneSide(p: Part, m: Float): Part = when (p) {
+internal fun oneSide(p: Part, m: Float): Part = when (p) {
     is Ball -> Ball(P3(p.center.x, p.center.y, p.center.z * m), p.radii, p.cut, p.blend, false, p.color, p.pattern)
     is Box -> Box(P3(p.center.x, p.center.y, p.center.z * m), p.half, p.round, p.yaw * m, p.blend, false, p.taperX, p.taperZ, p.shiftX, p.shiftZ * m, p.color, p.pattern)
     is Limb -> Limb(FloatArray(p.nodes.size) { if (it % 4 == 2) p.nodes[it] * m else p.nodes[it] }, p.blend, false, p.move, p.color, p.pattern)
@@ -261,7 +267,7 @@ private fun joined(
     val mesh = FormMesh(positions, normals, colors, indices, Bounds(low(0), low(1), low(2), high(0), high(1), high(2)))
     val shells = LegShells(
         trunk,
-        legs.mapIndexed { i, l -> LegShell(heads[i][0], heads[i][1], heads[i][2], max(l.radius, step), fields[i]) },
+        legs.mapIndexed { i, l -> LegShell(l.selected.identity, heads[i][0], heads[i][1], heads[i][2], max(l.radius, step), fields[i]) },
         positions, shell, step,
     )
     return Sculpture(mesh, union, shells)

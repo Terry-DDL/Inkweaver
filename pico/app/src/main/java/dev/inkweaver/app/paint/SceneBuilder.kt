@@ -300,7 +300,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         }
         val preparedPartRig = if (rigCandidate != null && rigBindings.isNotEmpty()) {
             val eyeRig = EyeRig.create(world.eyeBindings, batchIndexByBatch, rigBindings, rigCandidate.frame, seed)
-            PreparedPartRig(rigCandidate, rigBindings, eyeRig, world.legShells[0])
+            PreparedPartRig(rigCandidate, rigBindings, eyeRig, world.legShells[0], world.movingFans[0].orEmpty())
         } else null
         val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()
@@ -431,7 +431,7 @@ private fun prepareSubject(
                 bindings[i] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = subSkin)
             }
         }
-        PreparedPartRig(rig, bindings, shells = world.legShells[number])
+        PreparedPartRig(rig, bindings, shells = world.legShells[number], fans = world.movingFans[number].orEmpty())
     }
     val plan = SubjectActPlan.of(
         design, meshes.map { it.positions }, meshes.map { it.indices },

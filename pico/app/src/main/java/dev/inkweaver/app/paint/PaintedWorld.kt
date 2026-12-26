@@ -88,6 +88,7 @@ class PaintedWorld private constructor(
     val skinPicture: SkinPicture? = null,
 ) {
     /** For each subject that is sculpted in shells (IW-114), by its number. */
+    internal var movingFans: Map<Int, List<dev.inkweaver.app.form.FanGeometry>> = emptyMap()
     internal var legShells: Map<Int, dev.inkweaver.app.form.LegShells> = emptyMap()
         private set
 
@@ -193,7 +194,11 @@ class PaintedWorld private constructor(
                 skinDesign = built.design,
                 skinField = built.sculpture?.field,
                 skinSpec = skin,
-            ).also { it.legShells = shells }
+            ).also { w ->
+                w.legShells = shells
+                w.movingFans = (listOf(built.details) + built.others.map { it.details })
+                    .mapIndexedNotNull { n, details -> details.flatMap { it.fans }.takeIf { it.isNotEmpty() }?.let { n to it } }.toMap()
+            }
         }
 
         /**

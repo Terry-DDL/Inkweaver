@@ -26,6 +26,8 @@ class EyePart(
     val lowerLidRange: IntRange,
 )
 
+class FanGeometry internal constructor(val fan: Fan, val side: Float, val points: FloatArray)
+
 /**
  * All details of one colour merged into one mesh. Eyes are kept apart from other pieces of the same
  * colour because they need a glossy material; their iris, pupil, highlight and lids are in the vertex colours.
@@ -36,6 +38,7 @@ class DetailGroup(
     val mesh: FormMesh,
     val skinned: Boolean = false,
     val eyeParts: List<EyePart> = emptyList(),
+    val fans: List<FanGeometry> = emptyList(),
 )
 
 /** Builds the crisp separate pieces of a design. */
@@ -114,6 +117,11 @@ object DetailBuilder {
         val effEyeFz = eyeFront?.z ?: frontZ
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
+        val fansByKey = HashMap<Pair<Int, Boolean>, ArrayList<FanGeometry>>()
+        val webFans = ArrayList<FanGeometry>()
+        fun recordFan(d: Fan, side: Float, out: MeshBuffer, first: Int, result: MutableList<FanGeometry>) {
+            result += FanGeometry(d, side, out.positions.data.copyOfRange(first * 3, out.vertexCount * 3))
+        }
         var webBuffer: MeshBuffer? = null
         for (d in kept) {
             cancel.check()
@@ -126,6 +134,7 @@ object DetailBuilder {
                 val t = out.indices.size
                 val part = emit(out, d, quality, sculpture, side, skinTint, temper, lifeTemper, effEyeFx, effEyeFz, isCreature, webbedFans, closedLoops, faceFrame, eyeCenters, person)
                 if (side < 0) out.reflectZ(v, t)
+                if (d is Fan && d.move != null) recordFan(d, side, out, v, fansByKey.getOrPut(key) { ArrayList() })
                 if (part != null) {
                     val recorded = if (side < 0) reflectEyePartZ(part) else part
                     eyePartsByKey.getOrPut(key) { ArrayList() }.add(recorded)
@@ -139,15 +148,16 @@ object DetailBuilder {
                     val t = wb.indices.size
                     Web.emit(wb, d, isRadialFan(d.root, d.tips), quality.webRings, quality.webCols)
                     if (side < 0) wb.reflectZ(v, t)
+                    if (d.move != null) recordFan(d, side, wb, v, webFans)
                 }
             }
         }
         val result = groups.mapNotNull { (key, buffer) ->
             buffer.build(dropDegenerate = true)?.let {
-                DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty())
+                DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty(), fans = fansByKey[key].orEmpty())
             }
         }
-        val webGroup = webBuffer?.build(dropDegenerate = true)?.let { DetailGroup(0xFFFFFF, eyes = false, it, skinned = true) }
+        val webGroup = webBuffer?.build(dropDegenerate = true)?.let { DetailGroup(0xFFFFFF, eyes = false, it, skinned = true, fans = webFans) }
         return if (webGroup != null) result + webGroup else result
     }
 

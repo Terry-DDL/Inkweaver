@@ -34,17 +34,26 @@ class BodySpec(
     val pivotZ: Float,
     /** How steeply the trunk may rise toward its front before what trails behind goes into the ground. */
     val rearSlope: Float = Float.MAX_VALUE,
+    val heads: List<Head> = if (head == null) emptyList()
+        else listOf(Head(head, trunk.copyOfRange(trunk.size - 3, trunk.size), trunk.size / 3 - 2)),
 ) {
+    /** [root] is the point where this neck joins its trunk piece. */
+    class Head(val center: FloatArray, val root: FloatArray, val trunkPiece: Int)
+
     /** [trunkPiece] carries the hip. [pole] is the way the knee bends. */
     class Leg(val trunkPiece: Int, val hip: FloatArray, val knee: FloatArray, val ankle: FloatArray, val pole: FloatArray) {
         var upper = distance(hip, knee)
             private set
         val lower = distance(knee, ankle)
+        internal val usable get() = upper.isFinite() && lower.isFinite() &&
+            upper >= MIN_SEGMENT && lower >= MIN_SEGMENT && pole.all(Float::isFinite)
 
         /** Moves the point the leg turns about to where its shell's round head is (IW-116). */
         fun turnAbout(x: Float, y: Float, z: Float) {
+            val newUpper = distance(floatArrayOf(x, y, z), knee)
+            if (!newUpper.isFinite() || newUpper < MIN_SEGMENT) return
             hip[0] = x; hip[1] = y; hip[2] = z
-            upper = distance(hip, knee)
+            upper = newUpper
         }
     }
 
@@ -56,14 +65,18 @@ class BodySpec(
     val trunkPieces = trunk.size / 3 - 1
     val neckBone = trunkPieces
     val headBone = trunkPieces + 1
-    val firstLegBone = trunkPieces + 2
+    val firstLegBone = trunkPieces + 2 * heads.size
     val firstChainBone = firstLegBone + 3 * legs.size
     val boneCount = firstChainBone + chains.sumOf { it.pieces }
 
     /** The length of a leg, the measure of every speed and step. */
-    val legLength = legs.map { it.upper + it.lower }.average().toFloat().coerceAtLeast(0.05f)
+    val legLength = if (legs.isEmpty()) 0.05f else legs.map { it.upper + it.lower }.average().toFloat().coerceAtLeast(0.05f)
+    internal val canWalk get() = legs.isNotEmpty() && legs.all { it.usable } && legLength.isFinite() &&
+        pivotX.isFinite() && pivotZ.isFinite() && trunk.all(Float::isFinite)
 
     companion object {
+        internal const val MIN_SEGMENT = 0.001f
+
         fun distance(a: FloatArray, b: FloatArray) = sqrt((a[0] - b[0]).pow(2) + (a[1] - b[1]).pow(2) + (a[2] - b[2]).pow(2))
     }
 }
@@ -94,6 +107,7 @@ internal class Eased(var at: Float = 0f) {
 private const val TUCK = 1.5f
 
 class Walker(val spec: BodySpec) {
+    private val canWalk = spec.canWalk
     internal class Foot(val leg: BodySpec.Leg) {
         var x = 0f
         var z = 0f
@@ -201,7 +215,7 @@ class Walker(val spec: BodySpec) {
     internal val yawFront = Eased()
     internal val lean = Eased()
     internal val bend = Eased()
-    internal val headUp = Eased()
+    internal val headUp = Array(spec.heads.size) { Eased() }
     /** How far the trunk comes down at once for a leg at its end. */
     internal var give = 0f
     /** How far its two ends come up for a leg that cannot fold more. */
@@ -213,6 +227,8 @@ class Walker(val spec: BodySpec) {
     internal var lagUpRate = 0f
 
     internal val feet = spec.legs.map { Foot(it) }
+    internal val legHeight = if (feet.isEmpty()) 0.02f else
+        spec.legs.map { it.hip[1] - it.ankle[1] }.average().toFloat().coerceAtLeast(0.02f)
     internal val gait = Gait(spec.legs, spec.pivotZ, spec.legLength, abs(spec.trunk[spec.trunk.size - 3] - spec.trunk[0]))
     /** 0 walking, 1 at a full run; stays 0 for a build that cannot. */
     internal var running = 0f
@@ -255,7 +271,8 @@ class Walker(val spec: BodySpec) {
     fun reset() {
         started = false; going = false; backing = false; speed = 0f; turn = 0f; velX = 0f; velZ = 0f; phase = 0f; rate = 0f
         gear = 0; pace = 0f; pose = Stand.UP; poseAmount = 0f; tucked = 0f; headTurn = 0f; overReached = 0
-        for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, headUp, aimX, aimZ, aimTurn, giving)) e.set(0f)
+        for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, aimX, aimZ, aimTurn, giving)) e.set(0f)
+        for (spring in headUp) spring.set(0f)
         lagRate = 0f; lagUp = 0f; lagUpRate = 0f
         running = 0f; hop = 0f
         for (f in feet) { f.run = 0f; f.fromPitch = 0f; f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f; f.knee.set(0f) }
@@ -283,9 +300,18 @@ class Walker(val spec: BodySpec) {
         /** It is getting out of somebody's way and keeps its face to them. */
         retreat: Boolean = false,
     ) {
+        if (!canWalk || !dt.isFinite() || !goalHeading.isFinite() || !headYaw.isFinite() ||
+            !goalX.isFinite() || !goalZ.isFinite() || !k.isFinite() || k <= 0f
+        ) return
+        val leg = spec.legLength * k
+        val scaled = leg * k
+        if (scaled <= 0f || !(G * scaled).isFinite() || !(G / scaled).isFinite() ||
+            !(G * leg).isFinite() || !(G / leg).isFinite() || !(k / size).isFinite()
+        ) return
+        val goal = wrap(goalHeading)
         // Farther than any walk: it was put somewhere else.
         if (!started || hypot(goalX - x, goalZ - z) > max(6f, 60f * spec.legLength * k)) {
-            started = true; x = goalX; z = goalZ; heading = goalHeading; size = k; lagHeading = heading; velX = 0f; velZ = 0f; turn = 0f
+            started = true; x = goalX; z = goalZ; heading = goal; size = k; lagHeading = heading; velX = 0f; velZ = 0f; turn = 0f
             for (f in feet) { f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading); f.heading = heading; f.swinging = false; f.lift = 0f; f.pitch = 0f }
         }
         if (k != size) {
@@ -305,11 +331,10 @@ class Walker(val spec: BodySpec) {
         tucked += ((if (aloft) 1f else 0f) - tucked).coerceIn(-fold, fold)
         hanging = tucked > 0f
         clock += h
-        val leg = spec.legLength * size
         // A long frame is walked in short ones, so that a dropped picture changes nothing.
         val parts = ceil(h / 0.012f).toInt().coerceAtLeast(1)
         repeat(parts) {
-            follow(h / parts, goalX, goalZ, goalHeading, leg, urgent, stand, aloft, retreat)
+            follow(h / parts, goalX, goalZ, goal, leg, urgent, stand, aloft, retreat)
             steps(h / parts, leg, aloft, urgent >= 2 && going, stones)
         }
 
@@ -330,12 +355,21 @@ class Walker(val spec: BodySpec) {
 
     /** Where a bone takes a drawn point. */
     fun move(bone: Int, px: Float, py: Float, pz: Float): FloatArray {
-        val r = turned(bone, px, py, pz)
-        val o = bone * 12
-        r[0] += bones[o + 9]; r[1] += bones[o + 10]; r[2] += bones[o + 11]
+        val r = FloatArray(3)
+        moveInto(bone, px, py, pz, r)
         return r
     }
 
+    internal fun moveInto(bone: Int, px: Float, py: Float, pz: Float, r: FloatArray) {
+        val o = bone * 12
+        r[0] = bones[o] * px + bones[o + 1] * py + bones[o + 2] * pz + bones[o + 9]
+        r[1] = bones[o + 3] * px + bones[o + 4] * py + bones[o + 5] * pz + bones[o + 10]
+        r[2] = bones[o + 6] * px + bones[o + 7] * py + bones[o + 8] * pz + bones[o + 11]
+    }
+
+    internal val ankles = Array(feet.size) { FloatArray(3) }
+    internal val low = FloatArray(2)
+    internal val posedPoint = FloatArray(3)
     internal val from = FloatArray(9)
     internal val to = FloatArray(9)
 

@@ -183,7 +183,7 @@ class LegShellsTest {
         val sc = sculpt(d, true)
         val shells = sc.shells ?: return 0f
         val legs = PartRig.walkingLegs(d)
-        val bare = sculpt(d, false, d.parts.filterNot { p -> legs.any { it === p } })
+        val bare = sculpt(d, false, d.parts.filterNot { p -> legs.any { it.limb === p } })
         val p = sc.mesh.positions
         val out = ArrayList<Float>()
         for (v in 0 until sc.mesh.vertexCount) {

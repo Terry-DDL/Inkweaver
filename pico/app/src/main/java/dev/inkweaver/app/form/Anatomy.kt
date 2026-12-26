@@ -159,6 +159,44 @@ object Anatomy {
         }
     }
 
+    internal data class FacePart(val part: Part, val side: Float)
+    internal class FaceAttachment(val center: P3, val radius: Float, val parts: Set<FacePart>)
+
+    /** The rig uses the standing correction's face groups, allowing reflected solids to carry separate faces. */
+    internal fun faceAttachments(design: FormDesign): List<FaceAttachment> {
+        if (design.details.none { it is Eye }) return emptyList()
+        val source = HashMap<Part, Set<FacePart>>()
+        val parts = design.parts.flatMap { part ->
+            val separate = part.mirror && abs(centre(part).z) > smallest(part) * 0.5f
+            if (separate) sides(true).map { side ->
+                oneSide(part, side).also { source[it] = setOf(FacePart(part, side)) }
+            } else {
+                source[part] = sides(part.mirror).map { FacePart(part, it) }.toSet()
+                listOf(part)
+            }
+        }
+        val eyes = design.details.filterIsInstance<Eye>().flatMap { eye ->
+            if (!eye.mirror) listOf(eye) else sides(true).map { side ->
+                val c = eye.center; val d = eye.look
+                Eye(P3(c.x, c.y, c.z * side), eye.radius, P3(d.x, d.y, d.z * side), eye.color, false)
+            }
+        }
+        return heads(design.with(parts, eyes)).map { head ->
+            val center = if (head.parts.isEmpty()) {
+                P3(
+                    head.eyes.map { it.center.x }.average().toFloat(),
+                    head.eyes.map { it.center.y }.average().toFloat(),
+                    head.eyes.map { it.center.z }.average().toFloat(),
+                )
+            } else {
+                val weight = head.parts.sumOf { volume(it).toDouble() }
+                val y = head.parts.sumOf { (centre(it).y * volume(it)).toDouble() } / weight
+                P3(head.x, y.toFloat(), head.z)
+            }
+            FaceAttachment(center, head.radius, head.parts.flatMap { source.getValue(it) }.toSet())
+        }
+    }
+
     private fun meet(a: Part, b: Part) =
         distance(a, centre(b)) < smallest(b) || distance(b, centre(a)) < smallest(a)
 

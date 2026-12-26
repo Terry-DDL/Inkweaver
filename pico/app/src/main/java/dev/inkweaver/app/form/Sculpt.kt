@@ -65,7 +65,7 @@ object Sculptor {
         details: List<Detail> = emptyList(),
         material: SubjectMaterial = SubjectMaterial.SOFT,
         declaredLegs: Int? = null,
-        walkingLegs: List<Limb> = emptyList(),
+        walkingLegs: List<WalkingLeg> = emptyList(),
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
@@ -86,7 +86,10 @@ object Sculptor {
             step = max(step, coarse * sqrt(triangles(rough) / (limits.sculptureTriangles * 0.92f)))
         }
         // closeSmallGaps keeps the order of the parts, so a leg is found again by its place.
-        val walking = walkingLegs.mapNotNull { leg -> joined.getOrNull(parts.indexOfFirst { it === leg }) as? Limb }
+        val walking = walkingLegs.mapNotNull { leg ->
+            val limb = joined.getOrNull(leg.identity.partIndex) as? Limb ?: return@mapNotNull null
+            WalkingLeg(leg.identity, limb)
+        }
         var tries = 0
         while (true) {
             val field = fill(joined, step, cancel, ctx)

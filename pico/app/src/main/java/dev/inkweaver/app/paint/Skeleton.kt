@@ -1,10 +1,11 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Anatomy
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.Box
-import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.LegIdentity
 import dev.inkweaver.app.form.LegShells
 import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.touch.BodySpec
@@ -16,7 +17,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /** The joints of one leg in the body's own space, and which way it bends; see [dev.inkweaver.app.form.StandingLeg]. */
-internal class LegJoints(val nodes: FloatArray, val bend: Float, val shaped: Boolean)
+internal class LegJoints(val identity: LegIdentity, val nodes: FloatArray, val bend: Float, val shaped: Boolean)
 
 /**
  * The bones of a design that stands on legs and how its skin hangs on them (IW-106), read from its parts alone. Skin
@@ -25,11 +26,16 @@ internal class LegJoints(val nodes: FloatArray, val bend: Float, val shaped: Boo
 internal class Skeleton private constructor(
     private val shapes: List<Shape>,
     private val trunk: FloatArray,
-    private val head: FloatArray?,
+    private val heads: List<BodySpec.Head>,
     private val legs: List<BodySpec.Leg>,
+    private val identities: List<LegIdentity>,
     private val chains: List<BodySpec.Chain>,
     private val trunkPieces: Int,
 ) {
+    class Appendage(val nodes: FloatArray, val detail: Boolean)
+
+    val firstChainBone get() = pivotFree.firstChainBone
+
     /** Up to [SLOTS] bones a vertex. */
     class Weights(val bone: IntArray, val share: FloatArray)
 
@@ -52,10 +58,11 @@ internal class Skeleton private constructor(
         }
     }
 
-    private val pivotFree = BodySpec(trunk, head, legs, chains, 0f, 0f)
+    private val pivotFree = spec(0f, 0f)
 
     /** The bones for a body that turns about ([pivotX], [pivotZ]) in its own space. */
-    fun spec(pivotX: Float, pivotZ: Float, rearSlope: Float = Float.MAX_VALUE) = BodySpec(trunk, head, legs, chains, pivotX, pivotZ, rearSlope)
+    fun spec(pivotX: Float, pivotZ: Float, rearSlope: Float = Float.MAX_VALUE) =
+        BodySpec(trunk, heads.firstOrNull()?.center, legs, chains, pivotX, pivotZ, rearSlope, heads)
 
     /** [BodySpec.rearSlope] of a body whose meshes, in its own space, are [meshes]. */
     fun rearSlope(meshes: List<FloatArray>): Float {
@@ -72,7 +79,7 @@ internal class Skeleton private constructor(
     /** The radius of the skin that was claimed at the knee of a leg. */
     fun kneeRadius(leg: Int): Float {
         val knee = legs[leg].knee
-        val upper = trunkPieces + 2 + 3 * leg
+        val upper = pivotFree.firstLegBone + 3 * leg
         return shapes.filter { it.owner == upper || it.owner == upper + 1 }.maxOf { -it.distance(knee[0], knee[1], knee[2]) }.coerceAtLeast(0.02f)
     }
 
@@ -83,8 +90,7 @@ internal class Skeleton private constructor(
         val spec = pivotFree
         fun parent(bone: Int): Int = when {
             bone < spec.neckBone -> TRUNK
-            bone == spec.neckBone -> TRUNK
-            bone == spec.headBone -> spec.neckBone
+            bone < spec.firstLegBone -> if ((bone - spec.neckBone) % 2 == 0) TRUNK else bone - 1
             bone < spec.firstChainBone -> {
                 val k = (bone - spec.firstLegBone) % 3
                 if (k == 0) TRUNK else bone - 1
@@ -109,11 +115,7 @@ internal class Skeleton private constructor(
 
     val legCount: Int get() = legs.size
 
-    /** The leg whose hip is nearest (x, y, z) in the body's own space. */
-    fun legAt(x: Float, y: Float, z: Float): Int = legs.indices.minBy { i ->
-        val h = legs[i].hip
-        (h[0] - x) * (h[0] - x) + (h[1] - y) * (h[1] - y) + (h[2] - z) * (h[2] - z)
-    }
+    fun legIndex(identity: LegIdentity): Int = identities.indexOf(identity)
 
     /** Makes leg [i] turn about (x, y, z), in the body's own space: the centre of its shell's head. */
     fun turnAbout(i: Int, x: Float, y: Float, z: Float) = legs[i].turnAbout(x, y, z)
@@ -151,7 +153,7 @@ internal class Skeleton private constructor(
                 if (d < near[o]) near[o] = d
             }
             val of = shell?.get(v) ?: LegShells.ANY
-            val firstLeg = trunkPieces + 2
+            val firstLeg = pivotFree.firstLegBone
             if (of != LegShells.ANY) for (o in 0 until bones) {
                 val leg = if (o >= firstLeg && o < firstLeg + 3 * legs.size) (o - firstLeg) / 3 else LegShells.TRUNK
                 if (leg != of) near[o] = Float.MAX_VALUE
@@ -199,6 +201,7 @@ internal class Skeleton private constructor(
                 var hold = 0f
                 var piece = 0
                 for ((i, leg) in legs.withIndex()) {
+                    if (heads[i] <= 0f) continue
                     val h = leg.hip
                     val d = sqrt((x - h[0]) * (x - h[0]) + (y - h[1]) * (y - h[1]) + (z - h[2]) * (z - h[2]))
                     val w = (1f - (d - HELD * heads[i]) / (EASED * heads[i])).coerceIn(0f, 1f)
@@ -279,25 +282,25 @@ internal class Skeleton private constructor(
          * [limbs] are the design's legs, [hanging] its other moving chains, both as joints x, y, z, radius in the
          * body's own space. Null when no leg has a length.
          */
-        fun of(design: FormDesign, frame: BodyFrame, limbs: List<LegJoints>, hanging: List<FloatArray>, isBody: (Limb) -> Boolean): Skeleton? {
-            val joints = limbs.filter { it.nodes.size >= 8 }
+        fun of(design: FormDesign, frame: BodyFrame, limbs: List<LegJoints>, hanging: List<Appendage>, isBody: (Limb) -> Boolean): Skeleton? {
+            val joints = limbs.filter { it.nodes.size >= 8 && it.nodes.all(Float::isFinite) }
             if (joints.isEmpty()) return null
             val legs = joints.map { it.nodes }
-            class Solid(val c: FloatArray, val r: FloatArray)
+            class Solid(val part: Anatomy.FacePart, val c: FloatArray, val r: FloatArray)
             val solids = ArrayList<Solid>()
-            val spines = ArrayList<FloatArray>()
+            val spines = ArrayList<Pair<Anatomy.FacePart, FloatArray>>()
             for (p in design.parts) {
                 val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
                 for (m in sides) when (p) {
                     is Ball -> if (!p.cut) solids += Solid(
-                        floatArrayOf(frame.toCanonX(p.center.x, p.center.z * m), p.center.y, frame.toCanonZ(p.center.x, p.center.z * m)),
+                        Anatomy.FacePart(p, m), floatArrayOf(frame.toCanonX(p.center.x, p.center.z * m), p.center.y, frame.toCanonZ(p.center.x, p.center.z * m)),
                         turnedSize(frame, p.radii.x, p.radii.y, p.radii.z),
                     )
                     is Box -> solids += Solid(
-                        floatArrayOf(frame.toCanonX(p.center.x, p.center.z * m), p.center.y, frame.toCanonZ(p.center.x, p.center.z * m)),
+                        Anatomy.FacePart(p, m), floatArrayOf(frame.toCanonX(p.center.x, p.center.z * m), p.center.y, frame.toCanonZ(p.center.x, p.center.z * m)),
                         turnedSize(frame, p.half.x, p.half.y, p.half.z),
                     )
-                    is Limb -> if (isBody(p) && p.nodes.size >= 8) spines += FloatArray(p.nodes.size) { i ->
+                    is Limb -> if (isBody(p) && p.nodes.size >= 8) spines += Anatomy.FacePart(p, m) to FloatArray(p.nodes.size) { i ->
                         val n = i - i % 4
                         when (i % 4) {
                             0 -> frame.toCanonX(p.nodes[n], p.nodes[n + 2] * m)
@@ -309,27 +312,12 @@ internal class Skeleton private constructor(
                 }
             }
 
-            // The head is what the eyes sit on; without eyes there is none of its own.
-            var head: FloatArray? = null
-            var headSize = 0f
-            val eyes = design.details.filterIsInstance<Eye>()
-            if (eyes.isNotEmpty()) {
-                var ex = 0f; var ey = 0f; var ez = 0f; var n = 0
-                for (e in eyes) for (m in if (e.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)) {
-                    ex += frame.toCanonX(e.center.x, e.center.z * m); ey += e.center.y; ez += frame.toCanonZ(e.center.x, e.center.z * m); n++
-                }
-                ex /= n; ey /= n; ez /= n
-                var best = Float.MAX_VALUE
-                for (s in solids) {
-                    val size = (s.r[0] + s.r[1] + s.r[2]) / 3f
-                    val d = sqrt((ex - s.c[0]) * (ex - s.c[0]) + (ey - s.c[1]) * (ey - s.c[1]) + (ez - s.c[2]) * (ez - s.c[2])) - size
-                    // Of the balls about the eyes, the largest.
-                    val score = max(d, 0f) - 0.5f * size
-                    if (score < best) { best = score; head = s.c.copyOf(); headSize = size }
-                }
-                if (head == null) { head = floatArrayOf(ex, ey, ez); headSize = 0.2f }
-                head[2] = 0f
+            val faces = Anatomy.faceAttachments(design)
+            val centers = faces.map {
+                val c = it.center
+                floatArrayOf(frame.toCanonX(c.x, c.z), c.y, frame.toCanonZ(c.x, c.z))
             }
+            val primaryHead = centers.firstOrNull()
 
             // Hips and shoulders are where the legs begin.
             val hips = legs.map { floatArrayOf(it[0], it[1], it[2]) }
@@ -340,10 +328,10 @@ internal class Skeleton private constructor(
             var sum = 0f; var weight = 0f
             for (s in solids) {
                 val w = s.r[0] * s.r[1] * s.r[2]
-                if (head != null && hypot(s.c[0] - head[0], s.c[1] - head[1]) < headSize) continue
+                if (faces.any { s.part in it.parts }) continue
                 sum += s.c[1] * w; weight += w
             }
-            for (l in spines) for (i in 0 until l.size / 4 - 1) {
+            for ((_, l) in spines) for (i in 0 until l.size / 4 - 1) {
                 val w = gap(l, i, i + 1) * l[i * 4 + 3] * l[i * 4 + 3]
                 sum += (l[i * 4 + 1] + l[i * 4 + 5]) * 0.5f * w; weight += w
             }
@@ -355,7 +343,7 @@ internal class Skeleton private constructor(
                 // Legs in one row: the trunk rises from the hips toward the head.
                 val x = (rearX + frontX) * 0.5f
                 rear = floatArrayOf(x, hipY, 0f)
-                val h = head ?: floatArrayOf(x, spineY + max(0.3f * legLength, spineY - hipY), 0f)
+                val h = primaryHead ?: floatArrayOf(x, spineY + max(0.3f * legLength, spineY - hipY), 0f)
                 front = floatArrayOf(x + 0.65f * (h[0] - x), hipY + max(0.65f * (h[1] - hipY), 0.2f * legLength), 0f)
             } else {
                 rear = floatArrayOf(rearX, spineY, 0f)
@@ -368,6 +356,17 @@ internal class Skeleton private constructor(
             for (x in hips.map { it[0] }.sorted()) if (x - last > 0.35f * legLength) { rows++; last = x }
             val pieces = max(rows - 1, if (length > 1.6f * legLength) 3 else 2).coerceIn(2, 8)
             val trunk = FloatArray((pieces + 1) * 3) { i -> rear[i % 3] + (front[i % 3] - rear[i % 3]) * (i / 3) / pieces }
+
+            val dx = front[0] - rear[0]
+            val dy = front[1] - rear[1]
+            val dz = front[2] - rear[2]
+            fun position(at: FloatArray) = (((at[0] - rear[0]) * dx + (at[1] - rear[1]) * dy + (at[2] - rear[2]) * dz) /
+                (dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
+
+            val heads = centers.map { center ->
+                val t = position(center)
+                BodySpec.Head(center, FloatArray(3) { rear[it] + t * (front[it] - rear[it]) }, (t * pieces).toInt().coerceAtMost(pieces - 1))
+            }
 
             val specLegs = joints.map { joint ->
                 val l = joint.nodes
@@ -396,19 +395,23 @@ internal class Skeleton private constructor(
                     val flat = abs(u[1]) < 0.7f
                     pole[0] = if (flat) 0f else ahead; pole[1] = if (flat) 1f else 0f; pole[2] = 0f
                 }
+                if (BodySpec.distance(hip, knee) < BodySpec.MIN_SEGMENT || BodySpec.distance(knee, ankle) < BodySpec.MIN_SEGMENT) {
+                    for (axis in 0..2) knee[axis] = (hip[axis] + ankle[axis]) * 0.5f
+                }
                 val piece = (((hip[0] - rear[0]) / (front[0] - rear[0]).let { if (abs(it) < 0.05f) 1e6f else it }) * pieces).toInt().coerceIn(0, pieces - 1)
                 BodySpec.Leg(if (upright) 0 else piece, hip, knee, ankle, pole)
             }
 
             val shapes = ArrayList<Shape>()
             val chains = ArrayList<BodySpec.Chain>()
-            val neckBone = pieces
-            val headBone = pieces + 1
-            var bone = pieces + 2 + 3 * legs.size
+            fun neckBone(i: Int) = pieces + 2 * i
+            fun headBone(i: Int) = neckBone(i) + 1
+            val firstLeg = pieces + 2 * heads.size
+            var bone = firstLeg + 3 * legs.size
             // The legs: each drawn segment goes to the bone on its side of the knee.
             for ((i, l) in legs.withIndex()) {
                 val leg = specLegs[i]
-                val first = pieces + 2 + 3 * i
+                val first = firstLeg + 3 * i
                 var kneeAt = 0
                 for (j in 1 until l.size / 4) if (hypot(hypot(l[j * 4] - leg.knee[0], l[j * 4 + 1] - leg.knee[1]), l[j * 4 + 2] - leg.knee[2]) < 1e-4f) kneeAt = j
                 for (j in 0 until l.size / 4 - 1) {
@@ -424,52 +427,70 @@ internal class Skeleton private constructor(
                 val a = leg.ankle
                 shapes += Shape(a[0], a[1], a[2], a[0], a[1], a[2], r, r, 1f, 1f, first + 2)
             }
-            for (c in hanging) {
+            for (appendage in hanging) {
+                val c = appendage.nodes
                 val n = c.size / 4
                 if (n < 2) continue
                 val at = floatArrayOf(c[0], c[1], c[2])
-                val onHead = head != null && BodySpec.distance(at, head) < headSize * 1.6f
-                val parent = if (onHead) headBone else (((c[0] - rear[0]) / (front[0] - rear[0]).let { if (abs(it) < 0.05f) 1e6f else it }) * pieces).toInt().coerceIn(0, pieces - 1)
+                val face = centers.indices.minByOrNull { BodySpec.distance(at, centers[it]) / faces[it].radius }
+                val parent = if (face != null && BodySpec.distance(at, centers[face]) < faces[face].radius * 1.6f) {
+                    headBone(face)
+                } else (position(at) * pieces).toInt().coerceAtMost(pieces - 1)
                 chains += BodySpec.Chain(parent, FloatArray(n * 3) { c[it / 3 * 4 + it % 3] })
-                for (j in 0 until n - 1) shapes += shape(c, j, j + 1, bone++)
+                for (j in 0 until n - 1) {
+                    if (!appendage.detail) shapes += shape(c, j, j + 1, bone)
+                    bone++
+                }
             }
             // What touches the end of a leg or of a hanging piece belongs to it; then the head and neck; the rest the trunk.
-            val ends = shapes.filter { it.owner >= pieces + 2 }
+            val ends = shapes.filter { it.owner >= firstLeg }
             val thickest = legs.maxOf { it[it.size - 1] }
-            val neckFrom = floatArrayOf(front[0], front[1], front[2])
-            fun owner(c: FloatArray, size: Float): Int {
+            fun owner(part: Anatomy.FacePart, c: FloatArray, size: Float): Int {
+                val owned = faces.indexOfFirst { part in it.parts }
+                if (owned >= 0) return headBone(owned)
                 var best = TRUNK
                 var bestD = Float.MAX_VALUE
                 for (e in ends) {
                     val d = e.distance(c[0], c[1], c[2])
-                    val isFoot = e.owner < pieces + 2 + 3 * legs.size && (e.owner - pieces - 2) % 3 == 2
+                    val isFoot = e.owner < firstLeg + 3 * legs.size && (e.owner - firstLeg) % 3 == 2
                     // Small things hug the whole limb, larger ones only its end.
                     val reach = if (size <= 2.2f * thickest) size else if (isFoot) 0.5f * size else 0f
                     if (d < reach && d < bestD) { bestD = d; best = e.owner }
                 }
                 if (best != TRUNK) return best
-                if (head != null) {
-                    val d = BodySpec.distance(c, head)
-                    // What is larger than the head is no part of it, however near: a small-headed body would turn with its head.
-                    if (d < headSize + 0.7f * size && size <= 1.1f * headSize) return headBone
-                    val dx = head[0] - neckFrom[0]; val dy = head[1] - neckFrom[1]; val dz = head[2] - neckFrom[2]
-                    val t = ((c[0] - neckFrom[0]) * dx + (c[1] - neckFrom[1]) * dy + (c[2] - neckFrom[2]) * dz) / (dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-6f)
-                    if (t > 0.3f && size < headSize * 1.5f) return if (t > 0.75f) headBone else neckBone
+                val face = faces.indices.minByOrNull { BodySpec.distance(c, centers[it]) / faces[it].radius }
+                if (face != null) {
+                    val sizeOfHead = faces[face].radius
+                    val head = centers[face]
+                    val root = heads[face].root
+                    if (size <= 1.1f * sizeOfHead && BodySpec.distance(c, head) < sizeOfHead + 0.7f * size) return headBone(face)
+                    val x = head[0] - root[0]; val y = head[1] - root[1]; val z = head[2] - root[2]
+                    val t = ((c[0] - root[0]) * x + (c[1] - root[1]) * y + (c[2] - root[2]) * z) /
+                        (x * x + y * y + z * z).coerceAtLeast(1e-6f)
+                    if (t in 0.3f..0.75f && size < sizeOfHead * 1.5f &&
+                        hypot(hypot(c[0] - root[0] - t * x, c[1] - root[1] - t * y), c[2] - root[2] - t * z) < sizeOfHead
+                    ) return neckBone(face)
                 }
                 return TRUNK
             }
             for (s in solids) {
-                val o = owner(s.c, (s.r[0] + s.r[1] + s.r[2]) / 3f)
+                val o = owner(s.part, s.c, (s.r[0] + s.r[1] + s.r[2]) / 3f)
                 shapes += Shape(s.c[0], s.c[1], s.c[2], s.c[0], s.c[1], s.c[2], s.r[0], s.r[0], s.r[1] / s.r[0].coerceAtLeast(1e-3f), s.r[2] / s.r[0].coerceAtLeast(1e-3f), o)
             }
-            for (l in spines) for (j in 0 until l.size / 4 - 1) {
+            for ((part, l) in spines) for (j in 0 until l.size / 4 - 1) {
                 val c = FloatArray(3) { (l[j * 4 + it] + l[j * 4 + 4 + it]) * 0.5f }
-                shapes += shape(l, j, j + 1, owner(c, max(l[j * 4 + 3], l[j * 4 + 7])))
+                shapes += shape(l, j, j + 1, owner(part, c, max(l[j * 4 + 3], l[j * 4 + 7])))
             }
-            // The neck itself claims skin even when no part was drawn for it.
-            if (head != null) shapes += Shape(head[0], head[1], head[2], head[0], head[1], head[2], headSize * 0.8f, headSize * 0.8f, 1f, 1f, headBone)
+            for ((i, head) in heads.withIndex()) {
+                val c = head.center
+                val r = head.root
+                val radius = faces[i].radius * 0.8f
+                shapes += Shape(c[0], c[1], c[2], c[0], c[1], c[2], radius, radius, 1f, 1f, headBone(i))
+                val neckRadius = radius * 0.55f
+                shapes += Shape(r[0], r[1], r[2], c[0], c[1], c[2], neckRadius, neckRadius, 1f, 1f, neckBone(i))
+            }
             if (shapes.none { it.owner == TRUNK }) shapes += Shape(rear[0], rear[1], rear[2], front[0], front[1], front[2], 0.2f, 0.2f, 1f, 1f, TRUNK)
-            return Skeleton(shapes, trunk, head, specLegs, chains, pieces)
+            return Skeleton(shapes, trunk, heads, specLegs, joints.map { it.identity }, chains, pieces)
         }
 
         private fun gap(l: FloatArray, i: Int, j: Int): Float {
