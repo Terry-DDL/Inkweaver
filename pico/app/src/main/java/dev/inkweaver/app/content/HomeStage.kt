@@ -315,7 +315,13 @@ private fun subjectLocalOf(content: SpatialViewContent?, controller: WorldSceneC
 private fun headInSubjectLocal(provider: HMDTrackingProvider, controller: WorldSceneController): FloatArray? {
     val pose = provider.latestData?.hmdPose ?: return null
     val local = controller.stageToSubjectLocal(pose.position) ?: return null
-    return floatArrayOf(local.x, local.y, local.z)
+    // Where the head is turned, over the ground: a point a metre along the view, taken into the same frame.
+    val q = pose.rotation
+    val at = pose.position
+    val ahead = controller.stageToSubjectLocal(
+        Vector3(at.x - 2f * (q.x * q.z + q.w * q.y), at.y, at.z - (1f - 2f * (q.x * q.x + q.y * q.y))),
+    ) ?: return floatArrayOf(local.x, local.y, local.z)
+    return floatArrayOf(local.x, local.y, local.z, ahead.x - local.x, ahead.z - local.z)
 }
 
 /** Keeps the Return/Reset bar softly dimmed when looking ahead and brings it to full strength when looking down. */

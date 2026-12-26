@@ -32,6 +32,7 @@ import dev.inkweaver.app.touch.MotionSoundEvent
 import dev.inkweaver.app.touch.Obstacle
 import dev.inkweaver.app.touch.Stand
 import dev.inkweaver.app.touch.Walker
+import kotlin.math.abs
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -143,6 +144,7 @@ internal class CreatureLife(
     init {
         // Until the meshes are measured, the footprint stands for the surface.
         if (alive) player.span = radius
+        player.legged = legCount > 0 || flyer
     }
     /** How far the drawn surface reaches from the middle (IW-62). */
     var span: Float
@@ -224,6 +226,7 @@ internal class CreatureLife(
         scale = k
         player.resize(k)
         player.span = drawnSpan * k
+        player.length = drawnLongest * k
         player.frame.scale = k
         player.frame.front = drawn[0] * k; player.frame.across = drawn[1] * k; player.frame.top = drawn[2] * k
     }
@@ -236,7 +239,9 @@ internal class CreatureLife(
             resize(goalScale)
             // A small one stands nearer than it would like to be approached, or it is hardly seen (IW-68).
             val room = if (stature < SMALL) player.relation.dare(player.minHeadDist) else player.relation.keep(player.minHeadDist, player.span)
-            val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f)
+            // A big one stands at least its own length off, or it would step back as soon as it is out.
+            val long = if (stature >= LifePlayer.BIG_STATURE) drawnLongest * goalScale + 0.3f else 0f
+            val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f, long)
             resize(1f)
             val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
             goalX = headX - headX / d * away
@@ -307,7 +312,8 @@ internal class CreatureLife(
             f.snout = max(0f, drawn[0] - it.eyeX) * k
             f.low = it.low * k
         }
-        f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ)
+        f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ,
+            head?.getOrNull(3) ?: 0f, head?.getOrNull(4) ?: 0f)
         offsetX = f.x - (nose[0] * cos(f.heading) - nose[2] * sin(f.heading)) * k
         offsetZ = f.z - (nose[0] * sin(f.heading) + nose[2] * cos(f.heading)) * k
         offsetY = max(dip - sink * k, f.y - nose[1] * k)
@@ -443,6 +449,42 @@ internal class CreatureLife(
 
     fun atHome(): Boolean = hypot(player.posX, player.posZ) < CreatureNumbers.REACH_EPS
 
+    /** The gesture in the walker's own terms: heights in drawing units, told by the body's own height. */
+    private fun show(walker: Walker) {
+        val kind = player.gesture
+        val e = player.gestureAmount
+        val tall = if (drawn[2] > 0f) drawn[2] else 2f * walker.spec.legLength
+        val swing = sin(player.gestureProgress * 6f * PI.toFloat())
+        var front = 0f
+        var rear = 0f
+        var side = 0f
+        var head = 0f
+        when (kind) {
+            LifeAction.CROUCH, LifeAction.FLATTEN -> { front = -tall / 3f * e; head = 0.5f * e }
+            LifeAction.LIE_DOWN -> { front = -tall / 3f * e; rear = -tall / 4f * e }
+            LifeAction.STRETCH -> { front = tall / 8f * e; rear = tall / 8f * e; head = -0.6f * e }
+            // Legs cannot stretch: it draws itself up by sitting back, chest out and head high.
+            LifeAction.SWELL, LifeAction.SPREAD -> { front = tall / 12f * e; rear = -tall / 5f * e; head = -0.8f * e }
+            LifeAction.NOD -> head = 0.8f * e * kotlin.math.abs(sin(player.gestureProgress * 2f * PI.toFloat()))
+            LifeAction.SWAY -> side = 0.16f * tall * e * sin(player.gestureProgress * 4f * PI.toFloat())
+            LifeAction.SHAKE -> side = 0.06f * tall * e * sin(player.gestureProgress * 12f * PI.toFloat())
+            LifeAction.HOP -> rear = tall / 8f * e * swing
+            else -> Unit
+        }
+        val low = player.bashful
+        walker.gestureFront = front - tall / 6f * low
+        walker.gestureRear = rear
+        // A sway turns the trunk about its rear end: the farthest part moves as far as the gesture says, not more, or a
+        // short trunk would whip a long beak or tail round.
+        val t = walker.spec.trunk
+        val span = abs(t[t.size - 3] - t[0])
+        walker.gestureSide = side * span / maxOf(span, drawnLongest, 1e-3f)
+        walker.gestureHead = head + 0.45f * low
+    }
+
+    /** How wide wings are held open for a gesture, 0 to 1. */
+    val wings: Float get() = if (flight == null && player.gesture == LifeAction.SPREAD) player.gestureAmount.coerceAtLeast(0f) else 0f
+
     /** The legs carry the body to where the motor is. It is never scaled or squashed and stays level on its feet. */
     private fun walk(walker: Walker, dt: Float) {
         val aloft = player.altitude > GROUNDED_ALTITUDE || player.hop > GROUNDED_HOP
@@ -456,6 +498,7 @@ internal class CreatureLife(
             word == BondWord.LIE || word == BondWord.SLEEP -> Stand.LIE
             word == BondWord.STALK || word == BondWord.POUNCE -> Stand.CROUCH
             player.posture == Posture.REAR && player.postureAmount > 0.3f -> Stand.REAR
+            player.gesture != null -> Stand.UP
             player.posture == Posture.FLAT && player.postureAmount > 0.3f -> Stand.LIE
             else -> Stand.UP
         }
@@ -467,6 +510,7 @@ internal class CreatureLife(
         // The head keeps looking where the motor looks, although the body may still be turning.
         val behind = wrapAngle(player.heading - walker.heading).coerceIn(-1f, 1f)
         walked = true
+        show(walker)
         walker.step(
             dt, offsetX, offsetZ, player.heading, scale, urgent, stand, (headYaw - behind).coerceIn(-NECK, NECK), aloft,
             stones = world, retreat = player.givingWay || player.pressed,

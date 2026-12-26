@@ -123,7 +123,9 @@ internal fun rememberDebugWholeWay(
                     DebugWholeWay.walkYawDeg += dyaw.coerceIn(-maxTurn, maxTurn)
                 }
                 val wx = DebugWholeWay.walkX; val wy = DebugWholeWay.walkY; val wz = DebugWholeWay.walkZ
-                DebugWholeWay.headOverride = floatArrayOf(wx, wy, wz)
+                // The visitor looks the way the view is turned.
+                val turned = DebugWholeWay.walkYawDeg * (Math.PI.toFloat() / 180f)
+                DebugWholeWay.headOverride = floatArrayOf(wx, wy, wz, -kotlin.math.sin(turned), -kotlin.math.cos(turned))
                 worldController.setWalkView(-wx, 1.65f - wy, 7f - wz, DebugWholeWay.walkYawDeg, DebugWholeWay.downDeg)
                 if (!movedPos && !movedYaw) DebugWholeWay.gliding = false
             }

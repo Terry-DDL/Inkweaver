@@ -293,6 +293,11 @@ class Walker(val spec: BodySpec) {
      * or chase. [headYaw] turns the head in the body's space, [ground] is the height of the drawn ground, [stones]
      * are places no foot is set on. With [aloft] the feet hang from the body.
      */
+    /** A gesture on top of the pose: how much higher the front and the back stand, a sway, and the neck bent down. */
+    var gestureFront = 0f
+    var gestureRear = 0f
+    var gestureSide = 0f
+    var gestureHead = 0f
     fun step(
         dt: Float, goalX: Float, goalZ: Float, goalHeading: Float, k: Float, urgent: Int = 0,
         stand: Stand = Stand.UP, headYaw: Float = 0f, aloft: Boolean = false,

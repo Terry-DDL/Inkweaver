@@ -422,7 +422,8 @@ private fun judgeHead(t: Float): FloatArray {
     fun ramp(from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
     val angle = 1.6f * ramp(20f, 28f)
     val far = 7f - 4.5f * ramp(3f, 9f) + 6.5f * ramp(36f, 43f)
-    return floatArrayOf(far * sin(angle), 1.6f, far * cos(angle))
+    // The view is carried round with them and always faces the home place, so that is where they look.
+    return floatArrayOf(far * sin(angle), 1.6f, far * cos(angle), -sin(angle), -cos(angle))
 }
 
 internal fun sampleDrawingStrokes(kind: String): List<InkStroke> {

@@ -220,7 +220,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             life.walker = walker
             pr.rig.poseAppendages(
                 phase, life.motion, allowFlap, flapWeight, weight,
-                form?.open ?: 0f, swingSide, swingUp, walker,
+                form?.open ?: 0f, swingSide, swingUp, walker, wide = life.wings,
             )
             val changed = walk(pr, walker)
             life.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)

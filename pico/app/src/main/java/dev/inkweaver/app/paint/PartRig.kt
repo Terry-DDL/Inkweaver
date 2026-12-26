@@ -1037,6 +1037,8 @@ internal class PartRig private constructor(
         p: Float, motion: MotionParams, allowFlap: Boolean, flapWeight: Float,
         gait: Float, open: Float, swingSide: Float, swingUp: Float,
         walker: dev.inkweaver.app.touch.Walker? = null,
+        /** A gesture's wide opening of the wings, 0 to 1. */
+        wide: Float = 0f,
     ) {
         // Non-leg chains (wings, fins, tentacles, tails, plumes, ribbons): follow parent spine bone cleanly.
         val tau = 2f * PI.toFloat()
@@ -1092,7 +1094,8 @@ internal class PartRig private constructor(
                     seg == 0 -> open * 0.18f
                     else -> 0f
                 }
-                val px = if (mc.sideSign != 0) -mc.sideSign * raise else 0f
+                val lifted = if (mc.role == Role.FLAP && seg == 0) 0.9f * wide else 0f
+                val px = if (mc.sideSign != 0) -mc.sideSign * (raise + lifted) else 0f
                 val py = if (mc.role == Role.FLAP && mc.sideSign != 0) mc.sideSign * open * (0.14f + 0.17f * seg) else 0f
                 val pz = if (mc.sideSign == 0) sign(b.bx - b.ax) * raise * 0.6f else 0f
                 // Each piece trails a little more than the one before it; a side part hangs about x, a middle one about z.

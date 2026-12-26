@@ -62,6 +62,8 @@ internal class Flight(private val length: Float) {
     private var frontX = 0f
     private var frontZ = 1f
     private var hurried = false
+    /** Seconds it still gives all its attention to somebody who has come up to it. */
+    private var heed = 0f
 
     private val step = length / 48f
     private val trail = FloatArray(TRAIL * 3)
@@ -73,7 +75,7 @@ internal class Flight(private val length: Float) {
         x = hx; y = hy; z = hz; heading = h
         points = 0; newest = 0
         for (i in TRAIL - 1 downTo 0) push(hx - cos(h) * step * i, hy, hz - sin(h) * step * i)
-        way = Way.CIRCLE; since = 0f; clock = 0f; speed = 0f; bank = 0f; known = false; closing = 0f; hurried = false
+        way = Way.CIRCLE; since = 0f; clock = 0f; speed = 0f; bank = 0f; known = false; closing = 0f; hurried = false; heed = 0f
         still = 0f; stir = 0f; visited = false; fronted = false
     }
 
@@ -83,8 +85,11 @@ internal class Flight(private val length: Float) {
         points = min(TRAIL, points + 1)
     }
 
-    /** [present]: somebody is there, their eyes at [px], [py], [pz]; else it circles about [homeX], [homeZ]. */
-    fun step(dt: Float, present: Boolean, px: Float, py: Float, pz: Float, homeX: Float, homeZ: Float) {
+    /**
+     * [present]: somebody is there, their eyes at [px], [py], [pz]; else it circles about [homeX], [homeZ]. Their head
+     * is turned toward [lookX], [lookZ]; both zero where that is not known.
+     */
+    fun step(dt: Float, present: Boolean, px: Float, py: Float, pz: Float, homeX: Float, homeZ: Float, lookX: Float = 0f, lookZ: Float = 0f) {
         if (dt <= 0f) return
         clock += dt; since += dt
         val ax = if (present) px else homeX
@@ -107,6 +112,18 @@ internal class Flight(private val length: Float) {
             frontX = fx / d; frontZ = fz / d
             fronted = true
         }
+        // It is there to be seen: its front is where they look. It follows a turn of the head softly, and while it
+        // holds before their eyes only a real turn away, not a glance.
+        val looked = hypot(lookX, lookZ)
+        if (present && looked > 1e-3f) {
+            val from = atan2(frontZ, frontX)
+            val off = CreatureLife.wrapAngle(atan2(lookZ, lookX) - from)
+            if (way != Way.LOOK || abs(off) > TURNED_AWAY) {
+                val to = from + off * (1f - exp(-FOLLOW * dt))
+                frontX = cos(to); frontZ = sin(to)
+                if (way == Way.LOOK) { way = Way.COME; since = 0f }
+            }
+        }
         personX = ax; personZ = az; personY = if (present) py.coerceIn(0.6f, 2.2f) else EYES
         known = present
 
@@ -119,7 +136,14 @@ internal class Flight(private val length: Float) {
         val ahead = max(1.5f + 1.1f * length, stand / 0.55f)
         val ring = 0.45f * ahead
 
+        heed = max(0f, heed - dt)
+        // Somebody walks up to it: whatever it was at, it looks at them and comes round in front of them.
+        if (present && closing in HEED..HURRY) {
+            if (way == Way.CIRCLE) { way = Way.COME; since = 0f; hurried = false }
+            heed = HEED_SEC
+        }
         if (present && closing > HURRY && away < stand + 2f && way != Way.CIRCLE) {
+            heed = 0f
             way = Way.CIRCLE; since = 0f; hurried = true
         }
         val lap = max(6f, (2f * PI.toFloat() * ring / cruise) * 0.75f)
@@ -130,13 +154,16 @@ internal class Flight(private val length: Float) {
             way = Way.CIRCLE; since = 0f
         }
 
+        // Where they do not see it, it makes straight and fast for its place before them.
+        val lost = present && looked > 1e-3f &&
+            abs(CreatureLife.wrapAngle(atan2(z - az, x - ax) - atan2(frontZ, frontX))) > IN_VIEW
         val tx: Float; var ty: Float; val tz: Float
         if (way == Way.CIRCLE) {
             val cx = if (present) ax + frontX * ahead else ax
             val cz = if (present) az + frontZ * ahead else az
             val round = if (present) ring else radius
             val a = atan2(z - cz, x - cx) + 0.7f
-            tx = cx + cos(a) * round; tz = cz + sin(a) * round
+            tx = if (lost) cx else cx + cos(a) * round; tz = if (lost) cz else cz + sin(a) * round
             val up = if (present) max(personY + RISE * ahead, hang + 0.4f) else max(high, personY + 0.5f + hang)
             ty = up + 0.2f * sin(clock * 0.7f)
         } else {
@@ -152,13 +179,14 @@ internal class Flight(private val length: Float) {
         if (way == Way.COME && flat < 0.45f && abs(ty - y) < 0.3f) { way = Way.LOOK; since = 0f; visited = true }
 
         val looking = way == Way.LOOK
-        val wantHeading = if (looking) atan2(az - z, ax - x) + 0.08f * sin(clock * 0.9f) else atan2(dz, dx)
+        val heeding = heed > 0f && way != Way.CIRCLE
+        val wantHeading = if (looking || heeding) atan2(az - z, ax - x) + 0.08f * sin(clock * 0.9f) else atan2(dz, dx)
         val most = max(1.2f, cruise / (0.3f * length + 0.3f))
         val turn = (CreatureLife.wrapAngle(wantHeading - heading) * 2.5f).coerceIn(-most, most)
         heading = CreatureLife.wrapAngle(heading + turn * dt)
         bank += ((if (looking) 0f else -turn * 0.3f).coerceIn(-0.4f, 0.4f) - bank) * (1f - exp(-3f * dt))
 
-        val wantSpeed = when (way) {
+        val wantSpeed = if (lost && way != Way.LOOK) max(1.5f * cruise, RETURN_SPEED) else when (way) {
             Way.CIRCLE -> cruise * if (hurried) 1.5f else 1f
             Way.COME -> min(cruise, 0.3f + flat * 0.8f)
             Way.LOOK -> 0f
@@ -166,7 +194,7 @@ internal class Flight(private val length: Float) {
         speed += (wantSpeed - speed).coerceIn(-2f * dt, 2f * dt)
         var mx = cos(heading) * speed * dt
         var mz = sin(heading) * speed * dt
-        if (looking && flat > 1e-3f) {
+        if ((looking || heeding) && flat > 1e-3f) {
             // Hovering, it keeps its place before them, and drifts after them when they go.
             val go = min(cruise, flat * 1.5f) * dt / flat
             mx += dx * go; mz += dz * go
@@ -186,7 +214,7 @@ internal class Flight(private val length: Float) {
         }
         val gone = sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y) + (nz - z) * (nz - z))
         val forward = (nx - x) * cos(heading) + (nz - z) * sin(heading)
-        if (looking || forward <= 0.3f * gone) {
+        if (looking || heeding || forward <= 0.3f * gone) {
             // Sideways or back: the whole path comes along, or the body would fold onto it.
             for (i in 0 until TRAIL) {
                 trail[i * 3] += nx - x; trail[i * 3 + 1] += ny - y; trail[i * 3 + 2] += nz - z
@@ -197,7 +225,7 @@ internal class Flight(private val length: Float) {
             for (i in 0 until TRAIL) trail[i * 3 + 1] += ny - y
         }
         x = nx; y = ny; z = nz
-        if (looking) settle(1f - exp(-SETTLE * dt))
+        if (looking || heeding) settle(1f - exp(-SETTLE * dt))
         val lx = trail[newest * 3] - x; val ly = trail[newest * 3 + 1] - y; val lz = trail[newest * 3 + 2] - z
         if (lx * lx + ly * ly + lz * lz >= step * step) push(x, y, z)
     }
@@ -278,7 +306,16 @@ internal class Flight(private val length: Float) {
         private const val EYES = 1.5f
         /** Metres a second: somebody coming faster than this is rushing at it. */
         private const val HURRY = 0.9f
+        /** And from this speed they are coming up to it; how long it heeds them. */
+        private const val HEED = 0.25f
+        private const val HEED_SEC = 6f
         private const val LOOK_SEC = 9f
+        /** How quickly its front follows their head, and how far they turn before it leaves their eyes for that. */
+        private const val FOLLOW = 1.5f
+        private const val TURNED_AWAY = 0.7f
+        /** Farther than this off where they look, it is out of their view; and how fast it then comes back. */
+        private const val IN_VIEW = 0.5f
+        private const val RETURN_SPEED = 4f
         /** Metres a second: slower than this, somebody is standing; after this long it comes. */
         private const val STILL = 0.2f
         private const val PATIENCE = 2.5f
