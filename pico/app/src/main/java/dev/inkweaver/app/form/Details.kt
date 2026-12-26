@@ -437,6 +437,12 @@ object DetailBuilder {
     ): P3? {
         val startSdf = field.sample(wx, wy, wz)
         if (startSdf <= -embed) return P3(wx, wy, wz)
+        val minX = field.originX + field.step
+        val maxX = field.originX + (field.nx - 2) * field.step
+        val minY = field.originY + field.step
+        val maxY = field.originY + (field.ny - 2) * field.step
+        val minZ = field.z(1)
+        val maxZ = field.z(field.nz - 2)
         fun dirAt(px: Float, py: Float, pz: Float, sdf: Float): P3 {
             if (sdf < 0.9f) {
                 val e = max(field.step, 0.02f)
@@ -456,7 +462,16 @@ object DetailBuilder {
                     }
                 }
             }
-            return P3(inTx, inTy, inTz)
+            // Outside the SDF grid: steer straight toward the clamped grid boundary blended with inward tangent.
+            val cx = px.coerceIn(minX, maxX) - px
+            val cy = py.coerceIn(minY, maxY) - py
+            val cz = pz.coerceIn(minZ, maxZ) - pz
+            val cl = sqrt(cx * cx + cy * cy + cz * cz)
+            return if (cl > 1e-4f) {
+                unit(P3(cx / cl * 0.78f + inTx * 0.22f, cy / cl * 0.78f + inTy * 0.22f, cz / cl * 0.78f + inTz * 0.22f))
+            } else {
+                P3(inTx, inTy, inTz)
+            }
         }
         val step = 0.012f
         val maxSteps = (maxDist / step).toInt().coerceAtLeast(1)

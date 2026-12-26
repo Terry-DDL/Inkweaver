@@ -71,7 +71,7 @@ class EyeToEyeTest {
     private fun linearToSrgbByte(v: Float): Int =
         (WorldLight.linearToSrgb(v) * 255f + 0.5f).toInt().coerceIn(0, 255)
 
-    private fun skinTexLinear(pic: SkinPicture): CreaturePreviewTest.TextureRgb {
+    internal fun skinTexLinear(pic: SkinPicture): CreaturePreviewTest.TextureRgb {
         val lin = FloatArray(pic.width * pic.height * 3)
         val px = pic.pixels
         for (i in px.indices) {
@@ -84,7 +84,7 @@ class EyeToEyeTest {
         return CreaturePreviewTest.TextureRgb(pic.width, pic.height, lin, clamp = true)
     }
 
-    private fun worldScaleOf(d: FormDesign, batches: List<PaintedBatch>): Float {
+    internal fun worldScaleOf(d: FormDesign, batches: List<PaintedBatch>): Float {
         val stature = d.effectiveLife().stature ?: return 1f
         var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
         var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
@@ -105,7 +105,7 @@ class EyeToEyeTest {
      * Exact PICO UnlitMaterial software rasterizer at a real world distance (`distMeters`),
      * with the mood's sky/ground backdrop, neutral GRAIN factor, and exact IEC sRGB transfer.
      */
-    private fun renderAtWorldDistance(
+    internal fun renderAtWorldDistance(
         batches: List<PaintedBatch>,
         skinTex: CreaturePreviewTest.TextureRgb?,
         palette: MoodPalette,
@@ -117,6 +117,8 @@ class EyeToEyeTest {
         w: Int,
         h: Int,
         inkPass: Boolean = false,
+        posOverride: Map<PaintedBatch, FloatArray>? = null,
+        yawOffsetDeg: Float = 14f,
     ): ByteArray {
         val rgb = ByteArray(w * h * 3)
         // Backdrop matching the world's sky/horizon/ground palette so brightness reads in true context.
@@ -175,8 +177,8 @@ class EyeToEyeTest {
             cy = (minY + maxY) * 0.5f
             cz = (minZ + maxZ) * 0.5f
         }
-        // Slight three-quarter turn (14 deg) from creature front so both shaded front face and sunward rim show.
-        val camAngle = frontAngle + 14f * PI.toFloat() / 180f
+        // Slight three-quarter turn from creature front so both shaded front face and sunward rim show.
+        val camAngle = frontAngle + yawOffsetDeg * PI.toFloat() / 180f
         val elevDeg = if (distMeters < 1.2f && (maxY - minY) < 1.5f) 24f else 10f
         val elev = elevDeg * PI.toFloat() / 180f
         val bodyDepth = max(maxX - minX, maxZ - minZ) * 0.35f
@@ -202,8 +204,8 @@ class EyeToEyeTest {
         val grainLinear = WorldLight.srgbToLinear(WorldLight.GRAIN_MEAN_SRGB)
 
         for (rawBatch in batches) {
-            val b = if (!inkPass && rawBatch.contourBase != null) Contours.batchAtDistance(rawBatch, distMeters) else rawBatch
-            val pos = b.positions
+            val b = if (!inkPass && rawBatch.contourBase != null && posOverride?.containsKey(rawBatch) != true) Contours.batchAtDistance(rawBatch, distMeters) else rawBatch
+            val pos = posOverride?.get(rawBatch) ?: b.positions
             val uvs = b.uvs
             val col = if (inkPass) b.inkColors else b.colors
             val idx = b.indices
@@ -284,7 +286,7 @@ class EyeToEyeTest {
         return rgb
     }
 
-    private fun headCenterOf(d: FormDesign): FloatArray? {
+    internal fun headCenterOf(d: FormDesign): FloatArray? {
         val eyes = d.details.filterIsInstance<dev.inkweaver.app.form.Eye>()
         if (eyes.isEmpty()) return null
         var x = 0f; var y = 0f; var z = 0f; var n = 0

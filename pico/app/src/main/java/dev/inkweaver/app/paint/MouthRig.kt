@@ -113,7 +113,7 @@ internal class MouthRig private constructor(
 
             // 2. Drawn lower lip: drops and hinges downward around jaw hinge, pinned at corners.
             if (m.lowerLipVerts.isNotEmpty()) {
-                val dropMax = curOpen * m.maxOpenHeight * 0.88f
+                val dropMax = curOpen * m.maxOpenHeight * 0.78f
                 val dst = bind.basePos
                 for (k in m.lowerLipVerts.indices) {
                     val w = m.lowerLipArch[k]
@@ -166,9 +166,10 @@ internal class MouthRig private constructor(
                 )
             }
 
-            // 6. Head SKIN (and SOLID contour): smooth aperture recess + lower jaw/beak hinge.
-            val recessMax = curOpen * minOf(m.pocketDepth * 0.86f, m.maxOpenHeight * 1.15f)
-            val partMax = curOpen * m.maxOpenHeight * 0.24f
+            // 6. Head SKIN (and SOLID contour): smooth aperture recess + lower/upper jaw hinge.
+            // Cap recess depth proportionally to aperture height so skin edges stay safely below the 1.6x stretch limit.
+            val recessMax = curOpen * minOf(m.pocketDepth * 0.68f, m.maxOpenHeight * 0.62f)
+            val partMax = curOpen * m.maxOpenHeight * 0.16f
             for (inf in m.skinInfluences) {
                 val sBind = bindings[inf.batchIndex] ?: continue
                 val dst = sBind.basePos
@@ -181,7 +182,7 @@ internal class MouthRig private constructor(
                     val r = k * 3
                     var px = rest[r]; var py = rest[r + 1]; var pz = rest[r + 2]
                     val wj = wjArr[k]
-                    if (wj > 1e-4f) {
+                    if (abs(wj) > 1e-4f) {
                         rotatePoint(px, py, pz, m.hx, m.hy, m.hz, m.rx, m.ry, m.rz, jawAngle * wj, scratch)
                         px = scratch[0]; py = scratch[1]; pz = scratch[2]
                     }
@@ -277,7 +278,7 @@ internal class MouthRig private constructor(
             if (mouthBindings.isEmpty()) return null
             val skinBatches = batchIndexByBatch.entries
                 .filter { (b, idx) -> (b.texture == PaintTexture.SKIN || b.texture == PaintTexture.SOLID) && rigBindings.containsKey(idx) }
-                .map { it.value }
+                .map { it.value to (it.key.texture == PaintTexture.SOLID) }
 
             val entries = ArrayList<MouthEntry>(mouthBindings.size)
             for (mb in mouthBindings) {
@@ -339,22 +340,22 @@ internal class MouthRig private constructor(
                         val dx = rest[k * 3] - cArr[0]; val dy = rest[k * 3 + 1] - cArr[1]; val dz = rest[k * 3 + 2] - cArr[2]
                         val lat = abs(dx * rx + dy * ry + dz * rz) / hw
                         val clamped = lat.coerceIn(0f, 1f)
-                        sqrt(max(0f, 1f - clamped * clamped))
+                        0.5f * (1f + cos(clamped * kotlin.math.PI.toFloat()))
                     }
                 }
 
-                // Precompute affected head SKIN / SOLID vertices around the mouth aperture and lower jaw.
+                // Precompute affected head SKIN / SOLID vertices around the mouth aperture and lower/upper jaw.
                 val skinInfluences = ArrayList<SkinInfluence>()
-                val pocketW = p.halfWidth * 1.15f
-                val pocketH = p.maxOpenHeight * 1.08f
-                val jawLatMax = p.halfWidth * (if (p.isSnout) 1.75f else 1.40f)
+                val pocketW = p.halfWidth * 1.28f
+                val pocketH = p.maxOpenHeight * 1.32f
+                val jawLatMax = p.halfWidth * (if (p.isSnout) 1.95f else 1.45f)
                 val jawDepthMax = max(p.maxOpenHeight * 2.2f, p.halfWidth * 1.25f)
                 val hingeDist = max(
                     0.06f,
                     (cArr[0] - hArr[0]) * f[0] + (cArr[1] - hArr[1]) * f[1] + (cArr[2] - hArr[2]) * f[2],
                 )
 
-                for (sIdx in skinBatches) {
+                for ((sIdx, isSolidContour) in skinBatches) {
                     val sBind = rigBindings[sIdx] ?: continue
                     val sp = sBind.basePos
                     val vList = ArrayList<Int>()
@@ -369,37 +370,47 @@ internal class MouthRig private constructor(
                         val lz = dx * f[0] + dy * f[1] + dz * f[2]
 
                         var wp = 0f
-                        if (lz in (-p.pocketDepth * 0.65f)..(p.halfWidth * 0.70f)) {
+                        if (!isSolidContour && lz in (-p.pocketDepth * 0.65f)..(p.halfWidth * 0.75f)) {
                             val nx = lx / pocketW
                             val ny = ly / pocketH
                             val r2 = nx * nx + ny * ny
                             if (r2 < 1f) {
-                                val t = 1f - r2
-                                wp = t * t
+                                val t = 1f - sqrt(r2)
+                                wp = t * t * (3f - 2f * t)
                             }
                         }
 
                         var wj = 0f
                         val hxD = px - hArr[0]; val hyD = py - hArr[1]; val hzD = pz - hArr[2]
                         val along = hxD * f[0] + hyD * f[1] + hzD * f[2]
-                        if (along > 0f && ly < p.maxOpenHeight * 0.14f && ly > -jawDepthMax && abs(lx) < jawLatMax) {
-                            val tAlong = (along / (hingeDist * 0.55f)).coerceIn(0f, 1f)
-                            val tLat = 1f - (abs(lx) / jawLatMax).coerceIn(0f, 1f)
-                            val tTop = ((p.maxOpenHeight * 0.14f - ly) / (p.maxOpenHeight * 0.34f)).coerceIn(0f, 1f)
-                            val tBot = ((ly + jawDepthMax) / (jawDepthMax * 0.45f)).coerceIn(0f, 1f)
+                        if (along > 0f && abs(lx) < jawLatMax) {
+                            val tAlong = (along / (hingeDist * 0.75f)).coerceIn(0f, 1f)
                             val sAlong = tAlong * tAlong * (3f - 2f * tAlong)
+                            val tLat = 1f - (abs(lx) / jawLatMax).coerceIn(0f, 1f)
                             val sLat = tLat * tLat * (3f - 2f * tLat)
-                            val sTop = tTop * tTop * (3f - 2f * tTop)
-                            val sBot = tBot * tBot * (3f - 2f * tBot)
-                            val jawGain = if (p.isSnout) 0.92f else 0.55f
-                            wj = sAlong * sLat * sTop * sBot * jawGain
+                            val jawGain = if (p.isSnout) 0.92f else 0.42f
+                            val topBand = max(p.maxOpenHeight * 0.95f, hingeDist * p.maxJawAngleRad * jawGain * 3.2f)
+                            if (ly < p.maxOpenHeight * 0.30f && ly > -jawDepthMax) {
+                                val tTop = ((p.maxOpenHeight * 0.30f - ly) / topBand).coerceIn(0f, 1f)
+                                val tBot = ((ly + jawDepthMax) / (jawDepthMax * 0.55f)).coerceIn(0f, 1f)
+                                val sTop = tTop * tTop * (3f - 2f * tTop)
+                                val sBot = tBot * tBot * (3f - 2f * tBot)
+                                wj = sAlong * sLat * sTop * sBot * jawGain
+                            } else if (p.isSnout && ly >= p.maxOpenHeight * 0.30f && ly < p.maxOpenHeight * 1.65f) {
+                                // Gentle upward upper-beak / upper-snout tilt when calling (negative angle lifts upward).
+                                val tLow = ((ly - p.maxOpenHeight * 0.30f) / (p.maxOpenHeight * 0.65f)).coerceIn(0f, 1f)
+                                val tHigh = ((p.maxOpenHeight * 1.65f - ly) / (p.maxOpenHeight * 0.70f)).coerceIn(0f, 1f)
+                                val sLow = tLow * tLow * (3f - 2f * tLow)
+                                val sHigh = tHigh * tHigh * (3f - 2f * tHigh)
+                                wj = -sAlong * sLat * sLow * sHigh * 0.24f
+                            }
                         }
 
-                        if (wp > 1e-3f || wj > 1e-3f) {
+                        if (wp > 1e-3f || abs(wj) > 1e-3f) {
                             vList += v
                             wpList += wp
                             wjList += wj
-                            sgList += if (ly >= 0f) 0.45f else -0.85f
+                            sgList += (ly / pocketH).coerceIn(-1f, 1f)
                         }
                     }
                     if (vList.isNotEmpty()) {

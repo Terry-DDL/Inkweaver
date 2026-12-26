@@ -354,30 +354,45 @@ internal object MouthBuilder {
         val center = bestHit ?: return null
 
         val isSnout = bestReach > er * 1.45f
-        val halfWidth = (bestHalfW * 0.82f).coerceIn(0.032f, 0.45f)
+        // For protruding tapered beaks/snouts, measure lateral room mid-way back from the tip so a narrow tip
+        // doesn't collapse the interior mouth cavity.
+        val midProbeBack = if (isSnout) min(bestReach * 0.50f, bestDepth * 0.42f) else min(0.10f, bestDepth * 0.30f)
         val probePt = P3(
-            center.x - fwd.x * min(0.10f, bestDepth * 0.30f),
-            center.y - fwd.y * min(0.10f, bestDepth * 0.30f),
-            center.z - fwd.z * min(0.10f, bestDepth * 0.30f),
+            center.x - fwd.x * midProbeBack,
+            center.y - fwd.y * midProbeBack,
+            center.z - fwd.z * midProbeBack,
         )
+        val midHalfW = probeHalfWidth(field, probePt, right, maxW = 0.85f)
+        val effHalfW = if (isSnout) max(bestHalfW, midHalfW * 0.85f) else bestHalfW
+        val halfWidth = (effHalfW * 0.82f).coerceIn(0.036f, 0.45f)
         val chinClear = probeDownClearance(field, probePt, up, maxD = 0.65f)
-        val pocketDepth = min(bestDepth * 0.44f, max(halfWidth * 0.92f, bestReach * 0.56f)).coerceIn(0.050f, 0.32f)
-        val retractDist = min(bestDepth * 0.16f, max(0.025f, pocketDepth * 0.30f)).coerceIn(0.022f, 0.065f)
-        val maxOpenHeight = min(
-            max(halfWidth * 0.58f, bestReach * 0.24f),
-            max(chinClear * 0.78f, 0.045f),
-        ).coerceIn(0.034f, 0.24f)
-        val hingeBack = if (isSnout) max(pocketDepth * 1.05f, min(bestReach * 0.70f, bestDepth * 0.65f)) else pocketDepth * 1.15f
+        val pocketDepth = if (isSnout) {
+            min(bestDepth * 0.54f, max(halfWidth * 1.15f, bestReach * 0.68f)).coerceIn(0.065f, 0.38f)
+        } else {
+            min(bestDepth * 0.44f, halfWidth * 0.92f).coerceIn(0.050f, 0.32f)
+        }
+        val retractDist = min(bestDepth * 0.16f, max(0.022f, pocketDepth * 0.24f)).coerceIn(0.020f, 0.058f)
+        val maxJawAngleRad = ((if (isSnout) 28f else 22f) * PI / 180.0).toFloat()
+        val snoutLeverOpen = if (isSnout) pocketDepth * sin(maxJawAngleRad) * 1.15f else 0f
+        val maxOpenHeight = if (isSnout) {
+            max(snoutLeverOpen, min(halfWidth * 0.62f, max(chinClear * 0.85f, 0.055f))).coerceIn(0.055f, 0.26f)
+        } else {
+            min(halfWidth * 0.58f, max(chinClear * 0.78f, 0.045f)).coerceIn(0.038f, 0.24f)
+        }
+        val hingeBack = if (isSnout) max(pocketDepth * 1.10f, min(bestReach * 0.78f, bestDepth * 0.68f)) else pocketDepth * 1.15f
         val hinge = P3(
-            center.x - fwd.x * hingeBack - up.x * (maxOpenHeight * 0.08f),
-            center.y - fwd.y * hingeBack - up.y * (maxOpenHeight * 0.08f),
-            center.z - fwd.z * hingeBack - up.z * (maxOpenHeight * 0.08f),
+            center.x - fwd.x * hingeBack - up.x * (maxOpenHeight * 0.06f),
+            center.y - fwd.y * hingeBack - up.y * (maxOpenHeight * 0.06f),
+            center.z - fwd.z * hingeBack - up.z * (maxOpenHeight * 0.06f),
         )
-        val hasTongue = halfWidth >= MIN_TONGUE_HALF_WIDTH && pocketDepth >= MIN_TONGUE_DEPTH && maxOpenHeight >= MIN_TONGUE_OPEN_H
+        // Tongue only where the actual interior width (near tip & mid-mouth) has room (slender beaks stay tongue-free).
+        val tipRoomW = bestHalfW * 0.82f
+        val hasTongue = tipRoomW >= MIN_TONGUE_HALF_WIDTH && halfWidth >= MIN_TONGUE_HALF_WIDTH &&
+            pocketDepth >= MIN_TONGUE_DEPTH && maxOpenHeight >= MIN_TONGUE_OPEN_H
         return Site(
             center = center, hinge = hinge, fwd = fwd, right = right, up = up,
             halfWidth = halfWidth, maxOpenHeight = maxOpenHeight, pocketDepth = pocketDepth,
-            retractDist = retractDist, maxJawAngleRad = ((if (isSnout) 25f else 22f) * PI / 180.0).toFloat(),
+            retractDist = retractDist, maxJawAngleRad = maxJawAngleRad,
             isSnout = isSnout, drawnLine = null, drawnPath = null, lipRadius = 0f, hasTongue = hasTongue,
         )
     }
@@ -417,10 +432,11 @@ internal object MouthBuilder {
         val cols = 7
         val rows = 5 // row 0 = lower-back throat edge, row 2 = deep throat center, row 4 = upper front lip rim
         val grid = IntArray((rows + 1) * (cols + 1))
+        val hasDrawn = s.drawnLine != null
         val backZ = -s.retractDist - s.pocketDepth * 0.62f
-        val frontZ = -s.retractDist - 0.008f
-        val safeW = s.halfWidth * 0.90f
-        val upH = s.maxOpenHeight * 0.34f
+        val frontZ = -s.retractDist - if (hasDrawn) 0.010f else 0.022f
+        val safeW = s.halfWidth * (if (hasDrawn) 0.90f else 0.84f)
+        val upH = s.maxOpenHeight * (if (hasDrawn) 0.30f else 0.22f)
         val downThroatH = s.maxOpenHeight * 0.84f
 
         for (r in 0..rows) {
