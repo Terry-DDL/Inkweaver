@@ -50,6 +50,29 @@ class SoundBodyTest {
         assertTrue("${bad.size} of $SEEDS unsound:\n${bad.take(15).joinToString("\n")}", bad.isEmpty())
     }
 
+    /** One, three or five eyes strewn over a made-up head leave two; four alike in a row are a many-eyed being. */
+    @Test fun aHeadHasTwoEyesOrIsManyEyed() {
+        val seed = System.nanoTime() and 0xffffff
+        val random = Random(seed)
+        val bad = ArrayList<String>()
+        repeat(SEEDS) { n ->
+            fun f(a: Float, b: Float) = a + random.nextFloat() * (b - a)
+            val head = f(0.3f, 0.6f)
+            val count = intArrayOf(1, 3, 4, 5)[random.nextInt(4)]
+            val eye = head * f(0.12f, 0.2f)
+            val eyes = (0 until count).joinToString(",") { i ->
+                val x = head * (-0.6f + 1.2f * (i + 0.5f) / count)
+                val y = 1.5f + if (count == 4) 0f else head * f(-0.2f, 0.4f)
+                """{"k":"eye","c":[$x,$y,${head * 0.8f}],"r":$eye,"d":[0,0,1]}"""
+            }
+            val text = """{"kind":"creature","parts":[{"k":"ball","c":[0,0.6,0],"s":[0.5,0.5,0.4]},
+                {"k":"ball","c":[0,1.5,0],"s":[$head,$head,$head]}],"details":[$eyes]}"""
+            val left = SoundBody.join(raw(text)).details.filterIsInstance<Eye>().sumOf { (if (it.mirror) 2 else 1).toInt() }
+            if (left != if (count == 4) 4 else 2) bad += "head $n: $count eyes left $left"
+        }
+        assertTrue("seed $seed\n" + bad.take(10).joinToString("\n"), bad.isEmpty())
+    }
+
     private fun FormDesign.with(parts: List<Part>, details: List<Detail>) =
         FormDesign(name, story, kind, viewDistance, skin, parts, details, world, nature, life, declaredLegs, others, atX, atZ)
 
