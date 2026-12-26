@@ -567,7 +567,8 @@ internal class MountedWorld(
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        val yawDeg = (if (creatureMoves && life != null) life.yaw else subjectTurn) * 180f / PI.toFloat() + (thing?.yawDeg ?: 0f)
+        val yawDeg = (if (creatureMoves && life != null) life.yaw else subjectTurn) * 180f / PI.toFloat() + (thing?.yawDeg ?: 0f) +
+            acts.turn * 180f / PI.toFloat()
         val ox = (if (creatureMoves) life?.offsetX ?: 0f else 0f) + (thing?.x ?: 0f)
         val oy = (if (creatureMoves) life?.offsetY ?: 0f else 0f) + (thing?.y ?: 0f)
         val oz = (if (creatureMoves) life?.offsetZ ?: 0f else 0f) + (thing?.z ?: 0f)
