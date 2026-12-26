@@ -102,13 +102,41 @@ internal class CreatureLife(
         get() = player.span
         set(value) { if (alive) { drawnSpan = value; player.span = value * scale } }
     /** The farthest of the drawn surface forward, to the side and up (IW-63), and its [longest] measure (IW-66). */
-    fun measured(front: Float, across: Float, top: Float, longest: Float = 0f) {
+    fun measured(front: Float, across: Float, top: Float, longest: Float = 0f, around: FloatArray? = null) {
+        player.frame.around = around
         drawn[0] = front; drawn[1] = across; drawn[2] = top
         if (longest > 0f) drawnLongest = longest
         player.frame.front = front * scale; player.frame.across = across * scale; player.frame.top = top * scale
     }
+    /** Visitor in the rendered shape's coordinates, for measuring hand clearance from its posed skin. */
+    fun measureGap(bindings: Collection<PartRig.SkinBinding>, pivotX: Float, pivotZ: Float) {
+        val dx = lastHeadX - offsetX
+        val dz = lastHeadZ - offsetZ
+        if (!player.friendly || hypot(dx, dz) > span + 1f) {
+            player.posedGap = Float.NaN
+            return
+        }
+        val squash = squashY.coerceIn(0.6f, 1.45f)
+        val width = scaleMul / kotlin.math.sqrt(squash)
+        val c = cos(yaw); val s = sin(yaw)
+        val x = (c * dx - s * dz) / width + pivotX
+        val z = (s * dx + c * dz) / width + pivotZ
+        val high = (lastHeadY - offsetY) / (scaleMul * squash)
+        var nearest = Float.POSITIVE_INFINITY
+        for (binding in bindings) {
+            val posed = binding.outPos
+            for (i in posed.indices step 3) {
+                if (posed[i + 1] > high) continue
+                val px = posed[i] - x; val pz = posed[i + 2] - z
+                nearest = minOf(nearest, px * px + pz * pz)
+            }
+        }
+        player.posedGap = kotlin.math.sqrt(nearest) * width
+    }
+
     /** A body that walks on legs: it goes where the motor wants, but only as its legs carry it (IW-106). */
     var walker: Walker? = null
+    private var walked = false
     private var drawnSpan = radius
     private var drawnLongest = 2f * radius
     private val drawn = FloatArray(3)
@@ -134,6 +162,7 @@ internal class CreatureLife(
         scale = k
         player.resize(k)
         player.span = drawnSpan * k
+        player.frame.scale = k
         player.frame.front = drawn[0] * k; player.frame.across = drawn[1] * k; player.frame.top = drawn[2] * k
     }
 
@@ -166,6 +195,8 @@ internal class CreatureLife(
     val trust: Float get() = player.relation.trust
     val word get() = player.relation.word
     val situation get() = player.relation.situation
+    /** It lives in the air, from its way out of the drawing on: it never takes to its legs. */
+    val flies: Boolean get() = flyer
     /** The path its head flies and its body follows; null on the ground. */
     var flight: Flight? = null; private set
     /** The head at rest in the frame whose +x is the front, in drawing units; the rig knows it from the spine. */
@@ -207,6 +238,7 @@ internal class CreatureLife(
         pitchDeg = f.bank * cos(frontAngle) * RAD_TO_DEG
         rollDeg = f.bank * sin(frontAngle) * RAD_TO_DEG
         rollSpinDeg = 0f
+        tiltX = 0f; tiltZ = 0f
         scaleMul = k
         squashY = 1f
         headYaw = 0f
@@ -222,6 +254,7 @@ internal class CreatureLife(
     val curl: Float get() = if (flight != null) 0f else player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
+    private var lastHeadY = 1.65f
     private var lastHeadX = FAR
     private var lastHeadZ = 0f
     private var idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -241,6 +274,11 @@ internal class CreatureLife(
     var yaw = 0f; private set
     var pitchDeg = 0f; private set
     var rollDeg = 0f; private set
+    /** How far [pitchDeg] and [rollDeg] tip it without meaning to, in radians; a head on a neck stays level against it. */
+    var tiltX = 0f; private set
+    var tiltZ = 0f; private set
+    /** The most the drawing's body may tip without meaning to ([BodyBend.room]). */
+    var tiltRoom = Float.MAX_VALUE
     var rollSpinDeg = 0f; private set
     var scaleMul = 1f; private set
     var squashY = 1f; private set
@@ -296,11 +334,12 @@ internal class CreatureLife(
         player.reset()
         walker?.reset()
         flight = null; beat = 0f
+        walked = false
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
         obstacles.clear(); obstacles.addAll(world)
         offsetX = 0f; offsetY = 0f; offsetZ = 0f
-        yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f; headYaw = 0f
+        yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f; headYaw = 0f; tiltX = 0f; tiltZ = 0f
         worldFx = null; lastSec = Float.NaN
         isActive = false
         idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -320,9 +359,8 @@ internal class CreatureLife(
         val aloft = player.altitude > GROUNDED_ALTITUDE || player.hop > GROUNDED_HOP
         val word = player.relation.word
         // Somebody it could not get away from in time: it ducks.
-        val pressed = player.givingWay && hypot(lastHeadX - walker.x, lastHeadZ - walker.z) < span + DUCK_ROOM
         val stand = when {
-            pressed -> Stand.CROUCH
+            player.pressed -> Stand.CROUCH
             // On its way out it stays on its feet, whatever it was about to act.
             player.givingWay -> Stand.UP
             word == BondWord.SIT || word == BondWord.GROOM || word == BondWord.SCRATCH -> Stand.SIT
@@ -339,16 +377,23 @@ internal class CreatureLife(
         }
         // The head keeps looking where the motor looks, although the body may still be turning.
         val behind = wrapAngle(player.heading - walker.heading).coerceIn(-1f, 1f)
+        walked = true
         walker.step(
-            dt, offsetX, offsetZ, player.heading, scale, urgent, stand, headYaw - behind, aloft,
-            stones = world, retreat = player.givingWay,
+            dt, offsetX, offsetZ, player.heading, scale, urgent, stand, (headYaw - behind).coerceIn(-NECK, NECK), aloft,
+            stones = world, retreat = player.givingWay || player.pressed,
+            may = { nx, nz ->
+                player.mayStep(
+                    nx - homeX, nz - homeZ, lastHeadX - homeX, lastHeadZ - homeZ,
+                    walker.x - homeX, walker.z - homeZ, yielding = player.clearingVisitor,
+                )
+            },
         )
         offsetX = walker.x
         offsetZ = walker.z
         // Only what is over the threshold lifts it: switched on whole, the height would be a jump of one frame.
         offsetY = max(0f, player.altitude - GROUNDED_ALTITUDE) + max(0f, player.hop - GROUNDED_HOP)
         yaw = wrapAngle(frontAngle - walker.heading)
-        pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f
+        pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; tiltX = 0f; tiltZ = 0f
         scaleMul = scale
         squashY = 1f
         speedNow = walker.speed
@@ -366,6 +411,7 @@ internal class CreatureLife(
         val headZ = head?.getOrNull(2) ?: 0f
 
         lastHeadX = headX; lastHeadZ = headZ
+        lastHeadY = head?.getOrNull(1) ?: 1.65f
         val prevX = offsetX; val prevZ = offsetZ
         if (grows && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
         if (homeX != 0f || homeZ != 0f) {
@@ -373,7 +419,14 @@ internal class CreatureLife(
             for (o in world) obstacles.add(o.from(homeX, homeZ))
         }
         player.own?.worldSec = timeSec
-        walker?.let { player.headStartSec = it.startAndStopSec(BRISK) }
+        walker?.let {
+            // Stepping out of the way it keeps its face to them: it may have to turn there first.
+            val turn = if (walked) kotlin.math.abs(wrapAngle(player.heading - it.heading)) else 0f
+            val width = player.frame.across + PERSON
+            player.headStartSec = (it.clearSec(width, BRISK) + it.turnSec(turn)).coerceAtMost(player.noticeEdge / BRISK)
+            // Only once it has stood somewhere.
+            if (walked) player.stands(it.x - homeX, it.z - homeZ, it.heading, it.spec.legLength * scale)
+        }
         player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow
@@ -389,6 +442,13 @@ internal class CreatureLife(
         pitchDeg = (player.pitchRad + player.flankRad * cos(frontAngle)) * RAD_TO_DEG
         rollDeg = (player.rollRad + player.flankRad * sin(frontAngle)) * RAD_TO_DEG
         rollSpinDeg = player.rollSpinRad * RAD_TO_DEG
+        // What it may not tip is taken off the whole body.
+        val far = hypot(player.carriedPitch, player.carriedRoll)
+        val keep = if (far > tiltRoom) tiltRoom / far else 1f
+        tiltX = player.carriedPitch * keep
+        tiltZ = player.carriedRoll * keep
+        pitchDeg -= player.carriedPitch * (1f - keep) * RAD_TO_DEG
+        rollDeg -= player.carriedRoll * (1f - keep) * RAD_TO_DEG
         scaleMul = player.scaleMul * scale
         squashY = player.squashY
         worldFx = player.worldFx
@@ -426,9 +486,11 @@ internal class CreatureLife(
     }
 
     companion object {
-        /** A person's easy walk, m/s, and how close to the outline they are before a body that cannot leave ducks. */
+        /** A person's easy walk, in m/s. */
         private const val BRISK = 1.2f
-        private const val DUCK_ROOM = 0.6f
+        /** Half the breadth of a person and how far a neck turns. */
+        private const val PERSON = 0.3f
+        private const val NECK = 1.2f
         /** So high in the air or in a hop, in metres, a walker still has its feet on the ground. */
         private const val GROUNDED_ALTITUDE = 0.05f
         private const val GROUNDED_HOP = 0.12f

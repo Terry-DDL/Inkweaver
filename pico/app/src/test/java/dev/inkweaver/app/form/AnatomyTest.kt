@@ -1,6 +1,8 @@
 package dev.inkweaver.app.form
 
 import dev.inkweaver.app.paint.BodyBend
+import kotlin.math.cos
+import kotlin.math.sin
 import dev.inkweaver.app.paint.CreatureLife
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
@@ -191,6 +193,59 @@ class AnatomyTest {
             assertEquals(b.name, before.details.size, after.details.size)
             for (p in after.parts) if (p is Limb) assertTrue(b.name, p.nodes.all { it.isFinite() })
         }
+    }
+
+    /** Banks and dives a body as a flyer does and looks at the line up through every eye, as a person sees it. */
+    @Test
+    fun aHeadStaysLevelWhileItsBodyTips() {
+        val rng = Random(seed)
+        // Half of what one joint of a neck bends.
+        val half = 0.218f
+        val bad = ArrayList<String>()
+        var checked = 0
+        for (b in madeUp().take(120)) {
+            val design = read(b.second)
+            val front = if (rng.nextBoolean()) 1f else -1f
+            val bend = BodyBend.create(design, front) ?: continue
+            val frame = BodyFrame(if (front > 0f) 0f else Math.PI.toFloat())
+            val points = ArrayList<Float>()
+            for (e in design.details.filterIsInstance<Eye>()) for (side in if (e.mirror) listOf(1f, -1f) else listOf(1f)) {
+                for (up in listOf(0f, 0.02f)) {
+                    val x = e.center.x; val z = e.center.z * side
+                    points += frame.toCanonX(x, z); points += e.center.y + up; points += frame.toCanonZ(x, z)
+                }
+            }
+            if (points.isEmpty()) continue
+            checked++
+            val rest = points.toFloatArray()
+            val binding = bend.bind(rest)
+            var x = 0f; var z = 0f; var wantX = 0f; var wantZ = 0f
+            var over = 0f; var longest = 0f
+            val dt = 1f / 72
+            for (t in 0 until 1440) {
+                if (t % (72 + rng.nextInt(72)) == 0) { wantX = (rng.nextFloat() - 0.5f) * 0.54f; wantZ = (rng.nextFloat() - 0.5f) * 0.68f }
+                x += (wantX - x) * 8f * dt; z += (wantZ - z) * 8f * dt
+                // The body tips as far as it asks to, at most its room.
+                val keep = minOf(1f, bend.room / maxOf(1e-6f, hypot(x, z)))
+                val bx = x * keep; val bz = z * keep
+                bend.update(dt, 0f, 0f, 0f, 0f, 0f, tiltX = bx, tiltZ = bz)
+                val now = rest.copyOf()
+                bend.apply(binding, now)
+                frame.toDesignInPlace(now)
+                var lean = 0f
+                for (p in now.indices step 6) {
+                    val ux = now[p + 3] - now[p]; val uy = now[p + 4] - now[p + 1]; val uz = now[p + 5] - now[p + 2]
+                    // The body tips about its z axis, then about its x axis.
+                    val ax = ux * cos(bz) - uy * sin(bz); val ay = ux * sin(bz) + uy * cos(bz)
+                    val wy = ay * cos(bx) - uz * sin(bx); val wz = ay * sin(bx) + uz * cos(bx)
+                    lean = maxOf(lean, atan2(hypot(ax, wz), wy))
+                }
+                over = if (lean > half) over + dt else 0f
+                longest = maxOf(longest, over)
+            }
+            if (longest > 0.5f) bad += "${b.first}: leaned for %.1f s".format(longest)
+        }
+        assertTrue("seed $seed, ${bad.size} of $checked\n" + bad.take(12).joinToString("\n"), bad.isEmpty() && checked > 60)
     }
 
     @Test

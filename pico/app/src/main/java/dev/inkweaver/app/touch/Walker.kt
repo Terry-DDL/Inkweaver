@@ -299,6 +299,8 @@ class Walker(val spec: BodySpec) {
         ground: (Float, Float) -> Float = FLAT, stones: List<Obstacle> = emptyList(),
         /** It is getting out of somebody's way and keeps its face to them. */
         retreat: Boolean = false,
+        /** Whether its middle may go to a place in the world. */
+        may: (Float, Float) -> Boolean = ANYWHERE,
     ) {
         if (!canWalk || !dt.isFinite() || !goalHeading.isFinite() || !headYaw.isFinite() ||
             !goalX.isFinite() || !goalZ.isFinite() || !k.isFinite() || k <= 0f
@@ -334,12 +336,12 @@ class Walker(val spec: BodySpec) {
         // A long frame is walked in short ones, so that a dropped picture changes nothing.
         val parts = ceil(h / 0.012f).toInt().coerceAtLeast(1)
         repeat(parts) {
-            follow(h / parts, goalX, goalZ, goal, leg, urgent, stand, aloft, retreat)
+            follow(h / parts, goalX, goalZ, goal, leg, urgent, stand, aloft, retreat, may)
             steps(h / parts, leg, aloft, urgent >= 2 && going, stones)
         }
 
         // Pose words come and go over a moment; to go anywhere it stands up first.
-        val want = if (going || aloft) Stand.UP else stand
+        val want = if (aloft || (going && !(retreat && stand == Stand.CROUCH))) Stand.UP else stand
         if (want != pose && poseAmount < 0.02f) pose = want
         val to = if (want == pose && pose != Stand.UP) 1f else 0f
         poseAmount += (to - poseAmount).coerceIn(-1.2f * h, 1.2f * h)
@@ -352,6 +354,21 @@ class Walker(val spec: BodySpec) {
         val leg = spec.legLength * size
         return 2f * shortest(leg) + min(pace, BACK[1] * sqrt(G * leg)) / (G * 0.25f)
     }
+
+    /** How long it takes to get [width] m aside at a brisk walk of [pace] m/s, from standing to standing. */
+    fun clearSec(width: Float, pace: Float): Float {
+        val leg = spec.legLength * size
+        // A sideways step has to transfer the load between feet before taking the next stroke.
+        val swing = 1f - gait.duty(1f, 1f)
+        val sideways = minOf(pace, BACK[1] * sqrt(G * leg), cruise(width, leg, urgent = 1) * swing)
+        return startAndStopSec(pace) + width / sideways.coerceAtLeast(0.1f)
+    }
+
+    /** How long it takes to turn by [angle] rad on the spot when it hurries. */
+    fun turnSec(angle: Float): Float = if (angle <= 0f) 0f else angle / mostTurn(spec.legLength * size, 1)
+
+    /** How far the neck has turned the head off the body, against the way headings count. */
+    val neckTurn: Float get() = headTurn
 
     /** Where a bone takes a drawn point. */
     fun move(bone: Int, px: Float, py: Float, pz: Float): FloatArray {
@@ -391,6 +408,7 @@ class Walker(val spec: BodySpec) {
         /** A foot this near to its place, in leg lengths, stands well. */
         const val SETTLED = 0.08f
         val FLAT: (Float, Float) -> Float = { _, _ -> 0f }
+        val ANYWHERE: (Float, Float) -> Boolean = { _, _ -> true }
         fun smooth(v: Float) = v.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
         fun wrap(a: Float): Float {
             val two = (2.0 * PI).toFloat()

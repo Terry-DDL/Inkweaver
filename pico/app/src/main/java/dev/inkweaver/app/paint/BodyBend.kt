@@ -25,7 +25,8 @@ import kotlin.math.sqrt
 /**
  * Two movements laid over the posed skin of any drawing (IW-45, IW-58): the head turns as one rigid piece with
  * everything on it, bending only at a soft neck, and the free length of a really long body follows its leader by
- * angle, each piece a little later than the one before. Nothing remembers places. It reads only geometry.
+ * angle, each piece a little later than the one before. Where the whole body is tilted, every head that has a place of
+ * its own turns back on its neck and stays level. Nothing remembers places. It reads only geometry.
  */
 internal class BodyBend private constructor(
     private val frame: BodyFrame,
@@ -41,9 +42,28 @@ internal class BodyBend private constructor(
     private val stiff: Int,
     /** How far the body reaches out from the chain. */
     private val girth: Float,
+    /** The heads that are carried level: one, or each of several that stand apart. */
+    private val necks: List<Neck>,
+    /**
+     * How far the whole body may tip without meaning to, in radians. A face with no head of its own (sunk into the
+     * trunk) cannot be turned back, so such a body tips no farther than a face may lean.
+     */
+    val room: Float,
 ) {
-    /** [head] is each vertex's share of the head turn, [share] its weight on every piece of the chain. */
-    class Binding(val head: FloatArray, val share: FloatArray)
+    /**
+     * [head] is each vertex's share of the head turn, [share] its weight on every piece of the chain, [level] its share
+     * in the levelling of every head.
+     */
+    class Binding(val head: FloatArray, val share: FloatArray, val level: Array<FloatArray>)
+
+    /** Where one head sits on its body (canonical space), how soft its neck is and how far that bends, in radians. */
+    private class Neck(
+        val head: List<Capsule>, val x: Float, val y: Float, val z: Float, val width: Float, val most: Float, val reach: Float,
+    ) {
+        /** The tilt it has taken back so far, about the design's x and z axes. */
+        var tiltX = 0f
+        var tiltZ = 0f
+    }
 
     /** A round-ended piece from [a] to [b]; a ball or box is one with equal ends and three radii. */
     private class Capsule(val a: P3, val b: P3, val rx: Float, val ry: Float, val rz: Float) {
@@ -99,24 +119,38 @@ internal class BodyBend private constructor(
         headYaw = 0f; lastYaw = Float.NaN; bent = false; active = false
         angle.fill(0f); heading.fill(0f); climb.fill(0f)
         air = null
+        for (n in necks) { n.tiltX = 0f; n.tiltZ = 0f }
         restChain.copyInto(chain)
     }
 
     /**
      * The body is turned by [yaw] about the up axis. Where it stands and how fast it moves do not matter: a chain
      * that follows by angle works forward, backward and sideways. [trackScale] below 1 straightens it.
+     * [tiltX] and [tiltZ] are how far the whole body is tipped about the design's axes without meaning it, in radians.
      */
-    fun update(dt: Float, x: Float, z: Float, yaw: Float, speed: Float, turnHead: Float, trackScale: Float = 1f) {
+    fun update(
+        dt: Float, x: Float, z: Float, yaw: Float, speed: Float, turnHead: Float, trackScale: Float = 1f,
+        tiltX: Float = 0f, tiltZ: Float = 0f,
+    ) {
         val step = dt.coerceIn(0f, 0.05f)
         if (head.isNotEmpty()) {
             val want = turnHead.coerceIn(-maxHeadYaw, maxHeadYaw)
             val most = min(MAX_HEAD_RATE, HEAD_SPEED / headReach) * step
             headYaw += (want - headYaw).coerceIn(-most, most)
         }
+        var levelled = false
+        for (n in necks) {
+            val far = hypot(tiltX, tiltZ)
+            val keep = if (far > n.most) n.most / far else 1f
+            val most = min(MAX_HEAD_RATE, HEAD_SPEED / n.reach) * step
+            n.tiltX += (tiltX * keep - n.tiltX).coerceIn(-most, most)
+            n.tiltZ += (tiltZ * keep - n.tiltZ).coerceIn(-most, most)
+            if (abs(n.tiltX) + abs(n.tiltZ) > 0.001f) levelled = true
+        }
         val flying = air
         if (flying != null && pieces > 0) wind(step, flying, trackScale.coerceIn(0f, 1f))
         else if (pieces > stiff + 1) follow(step, yaw, trackScale.coerceIn(0f, 1f))
-        active = bent || abs(headYaw) > 0.001f
+        active = bent || levelled || abs(headYaw) > 0.001f
     }
 
     private fun follow(dt: Float, yaw: Float, scale: Float) {
@@ -202,6 +236,7 @@ internal class BodyBend private constructor(
         val n = positions.size / 3
         val turn = FloatArray(n)
         val share = FloatArray(n * pieces)
+        val level = Array(necks.size) { FloatArray(n) }
         for (v in 0 until n) {
             val x = positions[v * 3]; val y = positions[v * 3 + 1]; val z = positions[v * 3 + 2]
             if (head.isNotEmpty()) {
@@ -209,6 +244,18 @@ internal class BodyBend private constructor(
                 var d = Float.MAX_VALUE
                 for (c in head) d = min(d, c.distance(dx, y, dz))
                 turn[v] = 1f - smooth((d - ON_HEAD) / neckWidth)
+            }
+            for ((k, neck) in necks.withIndex()) {
+                val dx = frame.toDesignX(x, z); val dz = frame.toDesignZ(x, z)
+                var d = Float.MAX_VALUE
+                for (c in neck.head) d = min(d, c.distance(dx, y, dz))
+                level[k][v] = 1f - smooth((d - ON_HEAD) / neck.width)
+            }
+            // Where the soft necks of two heads reach the same skin, the nearer head carries it, never both on top.
+            if (necks.size > 1) {
+                var squares = 0f
+                for (k in necks.indices) squares += level[k][v] * level[k][v]
+                if (squares > 0f) for (k in necks.indices) level[k][v] *= level[k][v] * level[k][v] / squares
             }
             var total = 0f
             for (i in 0 until pieces) {
@@ -225,7 +272,7 @@ internal class BodyBend private constructor(
             }
             for (i in 0 until pieces) share[v * pieces + i] /= total
         }
-        return Binding(turn, share)
+        return Binding(turn, share, level)
     }
 
     /** Moves the places in [positions], which already carry the walking pose. */
@@ -242,6 +289,23 @@ internal class BodyBend private constructor(
                 x = pivotX + dx * hc + dz * hs
                 z = pivotZ - dx * hs + dz * hc
             }
+            var y = positions[o + 1]
+            for ((k, neck) in necks.withIndex()) {
+                val u = binding.level[k][v]
+                if (u <= 0f) continue
+                // The design's x and z axes as they lie in canonical space; the turn is back, against the tilt.
+                val ax = -u * (neck.tiltX * frame.toCanonX(1f, 0f) + neck.tiltZ * frame.toCanonX(0f, 1f))
+                val az = -u * (neck.tiltX * frame.toCanonZ(1f, 0f) + neck.tiltZ * frame.toCanonZ(0f, 1f))
+                val a = hypot(ax, az)
+                if (a < 1e-5f) continue
+                val nx = ax / a; val nz = az / a
+                val c1 = cos(a); val s1 = sin(a)
+                val dx = x - neck.x; val dy = y - neck.y; val dz = z - neck.z
+                val along = (nx * dx + nz * dz) * (1f - c1)
+                x = neck.x + dx * c1 - nz * dy * s1 + nx * along
+                y = neck.y + dy * c1 + (nz * dx - nx * dz) * s1
+                z = neck.z + dz * c1 + nx * dy * s1 + nz * along
+            }
             if (bent) {
                 var sx = 0f; var sz = 0f; var sy = 0f
                 for (i in 0 until pieces) {
@@ -256,7 +320,7 @@ internal class BodyBend private constructor(
                 x += sx; z += sz
                 positions[o + 1] += sy
             }
-            positions[o] = x; positions[o + 2] = z
+            positions[o] = x; positions[o + 1] = y; positions[o + 2] = z
         }
     }
 
@@ -363,36 +427,57 @@ internal class BodyBend private constructor(
                 if (length < LONG * girth && !flies) chain = FloatArray(0)
             }
 
-            val head = ArrayList<Capsule>(parts)
             var pivotX = 0f; var pivotZ = 0f
             var width = 1f; var reach = 1f; var most = 0f
+            val head = ArrayList<Capsule>()
+            val necks = ArrayList<Neck>()
             if (parts.isNotEmpty()) {
-                val volume = parts.sumOf { it.volume.toDouble() }.toFloat()
-                var hx = 0f; var hy = 0f; var hz = 0f
-                var bx = 0f; var by = 0f; var bz = 0f; var rest = 0f
-                for (s in solids) {
-                    val v = s.volume
-                    val x = (s.a.x + s.b.x) / 2; val y = (s.a.y + s.b.y) / 2; val z = (s.a.z + s.b.z) / 2
-                    if (s in parts) { hx += x * v / volume; hy += y * v / volume; hz += z * v / volume }
-                    else { bx += x * v; by += y * v; bz += z * v; rest += v }
+                val neck = neck(design, frame, solids, parts)
+                pivotX = neck.x; pivotZ = neck.z; width = neck.width; most = neck.most; reach = neck.reach
+                head += neck.head
+                necks += neck
+            } else {
+                // No one head: each eye that sits on a part of its own marks one, and parts that two share are one.
+                val heads = ArrayList<List<Capsule>>()
+                for (e in eyes) {
+                    var own = headSolids(solids, listOf(e))
+                    if (own.isEmpty() || buriedShare(own, solids) > MAX_BURIED) continue
+                    for (other in heads.filter { o -> o.any { it in own } }) { own = (own + other).distinct(); heads.remove(other) }
+                    heads += own
                 }
-                val radius = Math.cbrt((volume / 4.19f).toDouble()).toFloat()
-                val ux = hx - bx / rest; val uy = hy - by / rest; val uz = hz - bz / rest
-                val u = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-4f)
-                val px = hx - ux / u * radius; val pz = hz - uz / u * radius
-                pivotX = frame.toCanonX(px, pz); pivotZ = frame.toCanonZ(px, pz)
-                width = (NECK * radius).coerceAtLeast(0.15f)
-                // A wide neck can take a wider turn than a short one.
-                // Each joint of a neck turns about 25 degrees; a head without a neck has the one.
-                val joints = design.parts.filterIsInstance<Limb>().maxOfOrNull { neckJoints(it, parts, solids) } ?: 0
-                most = min(min(MAX_HEAD_YAW, max(1, joints) * NECK_JOINT), width / (radius * 2.2f))
-                head += onHead(design, parts, solids)
-                reach = head.maxOf { s ->
-                    maxOf(hypot(s.a.x - px, s.a.z - pz), hypot(s.b.x - px, s.b.z - pz)) + max(s.rx, s.rz)
-                }.coerceAtLeast(0.2f)
+                for (own in heads) necks += neck(design, frame, solids, own)
             }
-            if (head.isEmpty() && chain.isEmpty()) return null
-            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth)
+            val sunk = eyes.any { e -> necks.none { n -> n.head.any { it.distance(e.x, e.y, e.z) < 0.08f } } }
+            if (necks.isEmpty() && chain.isEmpty() && !sunk) return null
+            val room = if (sunk) NECK_JOINT / 2 else Float.MAX_VALUE
+            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth, necks, room)
+        }
+
+        /** The neck under the head made of [parts]: it turns about the place where the head meets the body. */
+        private fun neck(design: FormDesign, frame: BodyFrame, solids: List<Capsule>, parts: List<Capsule>): Neck {
+            val volume = parts.sumOf { it.volume.toDouble() }.toFloat()
+            var hx = 0f; var hy = 0f; var hz = 0f
+            var bx = 0f; var by = 0f; var bz = 0f; var rest = 0f
+            for (s in solids) {
+                val v = s.volume
+                val x = (s.a.x + s.b.x) / 2; val y = (s.a.y + s.b.y) / 2; val z = (s.a.z + s.b.z) / 2
+                if (s in parts) { hx += x * v / volume; hy += y * v / volume; hz += z * v / volume }
+                else { bx += x * v; by += y * v; bz += z * v; rest += v }
+            }
+            val radius = Math.cbrt((volume / 4.19f).toDouble()).toFloat()
+            val ux = hx - bx / rest; val uy = hy - by / rest; val uz = hz - bz / rest
+            val u = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-4f)
+            val px = hx - ux / u * radius; val py = hy - uy / u * radius; val pz = hz - uz / u * radius
+            val width = (NECK * radius).coerceAtLeast(0.15f)
+            // A wide neck can take a wider turn than a short one.
+            // Each joint of a neck turns about 25 degrees; a head without a neck has the one.
+            val joints = design.parts.filterIsInstance<Limb>().maxOfOrNull { neckJoints(it, parts, solids) } ?: 0
+            val most = min(min(MAX_HEAD_YAW, max(1, joints) * NECK_JOINT), width / (radius * 2.2f))
+            val head = parts + onHead(design, parts, solids)
+            val reach = head.maxOf { s ->
+                maxOf(hypot(s.a.x - px, s.a.z - pz), hypot(s.b.x - px, s.b.z - pz)) + max(s.rx, s.rz)
+            }.coerceAtLeast(0.2f)
+            return Neck(head, frame.toCanonX(px, pz), py, frame.toCanonZ(px, pz), width, most, reach)
         }
 
         private fun sides(mirror: Boolean) = if (mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
@@ -428,8 +513,9 @@ internal class BodyBend private constructor(
             for (e in eyes) {
                 val near = solids.filter { it.distance(e.x, e.y, e.z) < 0.08f }
                 val small = near.filter { it !== torso }
-                // An eye deep inside the torso alone belongs to no separate head.
-                small.minByOrNull { it.distance(e.x, e.y, e.z) }?.let { found += it }
+                // An eye deep inside the torso alone belongs to no separate head. An eye lies on the surface of its
+                // head: a piece it is sunk deep into (more body behind a chin) is not the one.
+                small.minByOrNull { abs(it.distance(e.x, e.y, e.z)) }?.let { found += it }
             }
             if (found.isEmpty()) return emptyList()
             // Eyes apart on their own stalks are no one head: nothing could turn them as one piece.

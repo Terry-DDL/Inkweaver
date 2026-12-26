@@ -241,8 +241,10 @@ internal fun Walker.trunk() {
         val duty = gait.duty(pace, 1f)
         // The back rounds as the hind legs come forward under it and stretches as they push off behind.
         flex = 0.07f * min(abs(span), spec.legLength) * running * stepping.at * cos(TURN * (phase - from - (1f - duty) + 0.07f))
-        // Walking, chest and pelvis go up and down against each other.
-        nod = 0.014f * spec.legLength * (1f - running) * stepping.at * sin(2f * TURN * (phase - from))
+        // The chest and pelvis nod as they travel. When the feet only turn the body, the cycle can restart
+        // on a different foot, so the carrying pose above supplies the sway without a travelling nod.
+        val travelling = (hypot(aimX.at, aimZ.at) / (0.36f * sqrt(G * spec.legLength * size))).coerceIn(0f, 1f)
+        nod = 0.014f * spec.legLength * (1f - running) * stepping.at * travelling * sin(2f * TURN * (phase - from))
     }
     fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at + rise[0] - nod, dyFront.at + rise[1] + nod, share(j)) - give + hop +
         flex * sin(PI.toFloat() * share(j)) + if (j == n) breath else 0f
@@ -276,6 +278,9 @@ internal fun Walker.trunk() {
     }
 }
 
+/** How far one neck bends up or down, in radians: about 25 degrees. */
+private const val NECK_BEND = 0.436f
+
 /** The head stays quiet in space while the body walks under it: the neck takes up what the chest does. */
 internal fun Walker.head(dt: Float, quick: Float) {
     val lead = bend.at * 0.8f
@@ -290,9 +295,11 @@ internal fun Walker.head(dt: Float, quick: Float) {
         val dy = head[1] - chest[1]
         val dz = head[2] - chest[2]
         var rx = dx * cos(lead) - (dz - 0.6f * (now[2] - chest[2])) * sin(lead)
-        var ry = head[1] + up - now[1]
         var rz = dx * sin(lead) + (dz - 0.6f * (now[2] - chest[2])) * cos(lead)
         val len = BodySpec.distance(head, chest)
+        // The head stays behind a chest that rises or drops only as far as a neck bends: it never hangs from it.
+        val most = len * sin(NECK_BEND)
+        var ry = dy + (up - (now[1] - chest[1])).coerceIn(-most, most)
         val scale = len / sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
         rx *= scale; ry *= scale; rz *= scale
         val neck = spec.neckBone + 2 * i

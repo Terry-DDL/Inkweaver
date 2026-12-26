@@ -11,6 +11,7 @@ private const val SWING = 11f
 private const val SWING_DAMP = 0.35f
 private const val MOST_SWING = 0.25f
 private const val SWING_RATE = 0.6f
+private const val SECTORS = 24
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
 internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
@@ -54,6 +55,18 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         }
         most
     } ?: FloatArray(3)
+
+    /** How far it reaches in each direction, counted from the front (IW-115). */
+    private val around = prepared?.let { pr ->
+        val cx = pr.rig.frame.toCanonX(pivotX, pivotZ); val cz = pr.rig.frame.toCanonZ(pivotX, pivotZ)
+        val most = FloatArray(SECTORS)
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices step 3) {
+            val x = b.basePos[i] - cx; val z = b.basePos[i + 2] - cz
+            val at = Math.floorMod(Math.round(kotlin.math.atan2(z, x) / (2f * Math.PI.toFloat()) * SECTORS), SECTORS)
+            most[at] = maxOf(most[at], kotlin.math.hypot(x, z))
+        }
+        most
+    }
 
     /** For a body that walks on legs: its walker and how each mesh hangs on the bones. */
     private val walker = prepared?.rig?.skeleton?.let { s ->
@@ -135,7 +148,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         val pr = prepared ?: return false
         if (pose.isEmpty() || !dt.isFinite()) return false
         life?.span = span
-        life?.measured(extent[0], extent[1], extent[2], longest)
+        life?.measured(extent[0], extent[1], extent[2], longest, around)
         val size = life?.scale ?: 1f
         val usableSize = size.isFinite() && size > 0f
         val k = if (usableSize) size else 1f
@@ -163,13 +176,15 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         flapWeight = if (flapWeight < flapTarget) minOf(flapTarget, flapWeight + flapStep) else maxOf(flapTarget, flapWeight - flapStep)
         val form = pr.rig.form?.takeIf { life != null }
         form?.update(dt, life!!.posture, life.postureAmount, life.altitude, life.peer)
-        val walkingPose = walker != null && life != null && life.flight == null && phaseOverride == null && usableSize
+        val walkingPose = walker != null && life != null && !life.flies && phaseOverride == null && usableSize
         val bend = pr.rig.bend?.takeIf { life != null && !walkingPose }
         // A curled body keeps its head and spine where the curl put them (no double bend).
         val uncurled = 1f - (form?.curled ?: 0f)
         if (bend != null) bend.air = life?.takeIf { it.flight != null }
         if (bend != null) life?.let { bend.noseInto(it.nose) }
-        bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
+        life?.tiltRoom = bend?.room ?: Float.MAX_VALUE
+        bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled,
+            tiltX = life.tiltX * uncurled, tiltZ = life.tiltZ * uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         if (life != null && !walkingPose) {
@@ -179,7 +194,11 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (!walkingPose && !eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
+        if (!walkingPose && !eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) {
+            val changed = still()
+            life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
+            return changed
+        }
         val rawPhase = phaseOverride ?: life?.cyclePhase ?: 0f
         val phase = if (phaseOverride != null || !hasRigPhase) {
             rigPhase = rawPhase
@@ -202,7 +221,9 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
                 phase, life.motion, allowFlap, flapWeight, weight,
                 form?.open ?: 0f, swingSide, swingUp, walker,
             )
-            return walk(pr, walker)
+            val changed = walk(pr, walker)
+            life.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
+            return changed
         }
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
@@ -259,6 +280,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
         }
         posed = true
+        life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
         return true
     }
 
