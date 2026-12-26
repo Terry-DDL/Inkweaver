@@ -2,12 +2,24 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.Eye
+import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.FormLimits
 import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.LocalDesign
+import dev.inkweaver.app.form.WorldPlan
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.util.zip.Inflater as ZipInflater
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -496,6 +508,470 @@ class LocalDesignTest {
                 assertTrue("trial $trial ($legs legs) space between legs $k and ${k + 1} filled into lump (sdf=$gapSdf)", gapSdf > 0f)
             }
         }
+    }
+
+    /** IW-185: every drawn stroke longer than a tenth of the drawing is seen in the built sculpture (48 real + 50 random). */
+    @Test
+    fun everyLongDrawnStrokeIsSeenInFigure() {
+        val limits = FormLimits(
+            sculptureTriangles = PaintLimits.FORM.sculptureTriangles,
+            detailTriangles = PaintLimits.FORM.detailTriangles,
+            sculptureStep = PaintLimits.FORM.sculptureStep,
+            fieldCells = PaintLimits.FORM.fieldCells,
+            fieldSamples = PaintLimits.FORM.fieldSamples,
+            worldItems = 0,
+        )
+        fun subjectOnly(d: FormDesign): FormDesign {
+            val w = d.world
+            return FormDesign(
+                d.name, d.story, d.kind, d.viewDistance, d.skin, d.parts, d.details,
+                WorldPlan(w.mood, w.ground, w.ridge, w.light, emptyList(), emptyList(), w.setting),
+                d.nature, d.life, declaredLegs = d.declaredLegs, others = d.others, drawnLines = d.drawnLines,
+            )
+        }
+        fun verifyDrawing(label: String, strokes: List<FloatArray>, seed: Long, colors: IntArray? = null): List<String> {
+            val failures = ArrayList<String>()
+            val made = LocalDesign.of(strokes, seed, colors = colors)
+            if (made == null) return listOf("$label: LocalDesign returned null")
+            val sc = FormEngine.build(subjectOnly(made.design), 7L, limits).sculpture
+                ?: return listOf("$label: sculpture null")
+            val field = sc.field
+            val pos = sc.mesh.positions
+            var rawMinX = Float.MAX_VALUE; var rawMaxX = -Float.MAX_VALUE
+            var rawMinY = Float.MAX_VALUE; var rawMaxY = -Float.MAX_VALUE
+            for (s in strokes) for (k in s.indices step 2) {
+                if (s[k] < rawMinX) rawMinX = s[k]; if (s[k] > rawMaxX) rawMaxX = s[k]
+                if (s[k + 1] < rawMinY) rawMinY = s[k + 1]; if (s[k + 1] > rawMaxY) rawMaxY = s[k + 1]
+            }
+            val scale = min(4.4f / max(rawMaxX - rawMinX, 40f), 3.6f / max(rawMaxY - rawMinY, 40f))
+            val midX = (rawMinX + rawMaxX) * 0.5f
+            fun wx(sx: Float) = (sx - midX) * scale
+            fun wy(sy: Float) = (rawMaxY - sy) * scale
+            val drawW = (rawMaxX - rawMinX) * scale
+            val drawH = (rawMaxY - rawMinY) * scale
+            val tenth = max(drawW, drawH) * 0.10f
+            val meshMaxY = (1 until pos.size step 3).maxOf { pos[it] }
+            val meshMinY = (1 until pos.size step 3).minOf { pos[it] }
+            // Top alignment catches bottom slices (like bellyLine chopping legs/branch); bottom alignment catches top shifts.
+            val topShift = meshMaxY - wy(rawMinY)
+            val botShift = meshMinY - wy(rawMaxY)
+            val shiftY = if (abs(topShift - botShift) < 0.35f) (topShift + botShift) * 0.5f else topShift
+
+            for ((si, s) in strokes.withIndex()) {
+                if (s.size < 4) continue
+                val segLens = FloatArray(s.size / 2 - 1) { k ->
+                    hypot((s[(k + 1) * 2] - s[k * 2]) * scale, (s[(k + 1) * 2 + 1] - s[k * 2 + 1]) * scale)
+                }
+                val len = segLens.sum()
+                if (len <= tenth) continue
+                val samples = 9
+                var hits = 0
+                for (m in 0 until samples) {
+                    val target = len * (m + 0.5f) / samples
+                    var cur = 0f
+                    var px = wx(s[0]); var py = wy(s[1])
+                    for (k in segLens.indices) {
+                        if (cur + segLens[k] >= target || k == segLens.lastIndex) {
+                            val u = if (segLens[k] > 1e-5f) ((target - cur) / segLens[k]).coerceIn(0f, 1f) else 0f
+                            px = wx(s[k * 2] + (s[(k + 1) * 2] - s[k * 2]) * u)
+                            py = wy(s[k * 2 + 1] + (s[(k + 1) * 2 + 1] - s[k * 2 + 1]) * u)
+                            break
+                        }
+                        cur += segLens[k]
+                    }
+                    var bestSdf = Float.MAX_VALUE
+                    for (kz in -4..4) {
+                        val v = field.sample(px, py + shiftY, kz * 0.08f)
+                        if (v < bestSdf) bestSdf = v
+                    }
+                    if (bestSdf < 0.16f) hits++
+                }
+                if (hits < 5) {
+                    failures += "$label stroke#$si (len=${"%.2f".format(len)} > tenth=${"%.2f".format(tenth)}, seen=$hits/$samples)"
+                }
+            }
+            return failures
+        }
+
+        // 1. All 48 real drawings in rough/ and rough2/.
+        val resourceDir = listOf(File("src/test/resources"), File("pico/app/src/test/resources")).first { it.isDirectory }
+        val realFiles = listOf("rough", "rough2").flatMap { dir ->
+            File(resourceDir, dir).listFiles { f -> f.isFile && f.name.endsWith(".png") }!!.sortedBy { it.name }
+                .map { "$dir/${it.nameWithoutExtension}" to it }
+        }
+        assertEquals("expected 48 real drawings", 48, realFiles.size)
+        val realFailures = realFiles.parallelStream().flatMap { (label, file) ->
+            val (w, h, argb) = decodePng(file)
+            val (strokes, colors) = traceDrawingPixels(w, h, argb)
+            val hasColor = colors.any { c ->
+                val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+                max(r, max(g, b)) - min(r, min(g, b)) > 45
+            }
+            val seed = file.nameWithoutExtension.hashCode().toLong() and 0xFFFFFFL
+            verifyDrawing(label, strokes, seed, if (hasColor) colors else null).stream()
+        }.toList()
+        assertTrue("48 real drawings missed strokes:\n${realFailures.joinToString("\n")}", realFailures.isEmpty())
+
+        // 2. 50 random drawings across 10 varied structural families (different seed each).
+        val randomCases = (0 until 50).map { trial ->
+            val rng = Random(185200 + trial * 131)
+            val strokes = ArrayList<FloatArray>()
+            when (trial % 10) {
+                0 -> { // Creature on short legs over a long horizontal/tilted perch + optional twig (generalizes rough2/20).
+                    val cx = 480 + rng.nextInt(-60, 61); val cy = 220 + rng.nextInt(-30, 31)
+                    val rx = 70 + rng.nextInt(55); val ry = 50 + rng.nextInt(35)
+                    strokes += ring(cx, cy, rx, ry)
+                    val perchY = cy + ry + 35 + rng.nextInt(45)
+                    val tilt = rng.nextInt(-30, 31)
+                    strokes += line(cx - 260 - rng.nextInt(80), perchY - tilt, cx + 260 + rng.nextInt(80), perchY + tilt)
+                    val nLegs = 2 + rng.nextInt(3)
+                    for (k in 0 until nLegs) {
+                        val lx = cx - rx / 2 + rx * k / max(1, nLegs - 1)
+                        strokes += line(lx, cy + ry - 5, lx + rng.nextInt(-10, 11), perchY)
+                    }
+                    if (rng.nextBoolean()) strokes += line(cx - rx - 50, perchY, cx - rx - 105, perchY - 70)
+                    if (rng.nextBoolean()) strokes += line(cx + rx - 5, cy - 5, cx + rx + 70, cy + rng.nextInt(-25, 25))
+                }
+                1 -> { // Multi-legged creature with antennae/wings/tail.
+                    val cx = 500; val cy = 210; val rx = 110 + rng.nextInt(90); val ry = 55 + rng.nextInt(40)
+                    strokes += ring(cx, cy, rx, ry)
+                    val nLegs = 2 + rng.nextInt(7)
+                    for (k in 0 until nLegs) {
+                        val lx = cx - rx * 7 / 10 + (rx * 14 / 10) * k / max(1, nLegs - 1)
+                        strokes += line(lx, cy + ry - 5, lx + rng.nextInt(-20, 21), cy + ry + 110 + rng.nextInt(60))
+                    }
+                    strokes += line(cx - rx, cy, cx - rx - 110, cy - 60 + rng.nextInt(80))
+                    strokes += line(cx + rx, cy - 10, cx + rx + 90, cy - 70)
+                }
+                2 -> { // Gapped multi-segment body + radiating strokes.
+                    val cx = 500; val cy = 250; val rx = 120 + rng.nextInt(60); val ry = 80 + rng.nextInt(50)
+                    val segs = 4 + rng.nextInt(4)
+                    for (k in 0 until segs) {
+                        val a0 = (k + 0.06f) / segs * 2f * PI.toFloat()
+                        val a1 = (k + 0.94f) / segs * 2f * PI.toFloat()
+                        strokes += FloatArray(20) { i ->
+                            val a = a0 + (a1 - a0) * (i / 2) / 9f
+                            if (i % 2 == 0) cx + rx * cos(a) else cy + ry * sin(a)
+                        }
+                    }
+                    repeat(3 + rng.nextInt(4)) {
+                        val a = rng.nextFloat() * 2f * PI.toFloat()
+                        strokes += line(
+                            (cx + rx * cos(a)).toInt(), (cy + ry * sin(a)).toInt(),
+                            (cx + (rx + 120) * cos(a)).toInt(), (cy + (ry + 120) * sin(a)).toInt(),
+                        )
+                    }
+                }
+                3 -> { // Open-line stick figure / tree / branching structure.
+                    val bx = 480 + rng.nextInt(-40, 41)
+                    strokes += line(bx, 440, bx + rng.nextInt(-25, 26), 140)
+                    repeat(4 + rng.nextInt(5)) { k ->
+                        val sy = 160 + k * 40
+                        val dir = if (k % 2 == 0) -1 else 1
+                        strokes += line(bx, sy, bx + dir * (100 + rng.nextInt(110)), sy - 50 + rng.nextInt(80))
+                    }
+                }
+                4 -> { // Multi-object separated scene (2..3 shapes + lines).
+                    strokes += ring(230, 260 + rng.nextInt(-40, 41), 80 + rng.nextInt(35))
+                    strokes += line(520, 410, 640, 210, 770, 410, 520, 410)
+                    strokes += line(140, 430, 420, 430 + rng.nextInt(-25, 26))
+                    strokes += line(680, 120, 840, 160 + rng.nextInt(-30, 31))
+                }
+                5 -> { // Upright letter-like glyphs + underline bar.
+                    val h = 150 + rng.nextInt(50); val w = 85; val y0 = 150
+                    strokes += line(180, y0, 180, y0 + h, 180 + w, y0 + h)
+                    strokes += ring(360, y0 + h / 2, w / 2, h / 2)
+                    strokes += line(470, y0 + h, 470, y0, 470 + w, y0 + h, 470 + w, y0)
+                    strokes += line(160, y0 + h + 55, 580, y0 + h + 55)
+                }
+                6 -> { // Long waving body with fins/whiskers.
+                    strokes += wave(120, 860, 260, 45 + rng.nextInt(40))
+                    strokes += line(240, 250, 170, 140)
+                    strokes += line(480, 260, 520, 390)
+                    strokes += line(720, 250, 810, 150)
+                }
+                7 -> { // Crossing scribble with 8..14 long strokes.
+                    val n = 8 + rng.nextInt(7)
+                    repeat(n) {
+                        strokes += line(
+                            rng.nextInt(100, 900), rng.nextInt(80, 440),
+                            rng.nextInt(100, 900), rng.nextInt(80, 440),
+                            rng.nextInt(100, 900), rng.nextInt(80, 440),
+                        )
+                    }
+                }
+                8 -> { // Two filled wheels/islands joined by straight 2-point chords.
+                    val r1 = 65 + rng.nextInt(30); val r2 = 65 + rng.nextInt(30)
+                    strokes += ring(260, 330, r1)
+                    strokes += ring(700, 330, r2)
+                    strokes += floatArrayOf(260f, 330f, 700f, 330f) // pure 2-point chord!
+                    strokes += floatArrayOf(260f, 330f, 470f, 170f)
+                    strokes += floatArrayOf(470f, 170f, 700f, 330f)
+                    strokes += line(430, 165, 520, 150)
+                }
+                else -> { // Angular house/boat with tall mast/chimney/base.
+                    val x0 = 260 + rng.nextInt(-30, 31); val x1 = 680 + rng.nextInt(-30, 31)
+                    strokes += line(x0, 360, x1, 360, x1 - 40, 440, x0 + 40, 440, x0, 360)
+                    strokes += line((x0 + x1) / 2, 360, (x0 + x1) / 2, 110)
+                    strokes += line((x0 + x1) / 2, 120, x1 - 20, 310, (x0 + x1) / 2, 310)
+                    strokes += line(x0 - 110, 455, x1 + 110, 455)
+                }
+            }
+            "rand#$trial(fam=${trial % 10})" to strokes
+        }
+        val randFailures = randomCases.parallelStream().flatMap { (label, strokes) ->
+            verifyDrawing(label, strokes, 185900L + label.hashCode()).stream()
+        }.toList()
+        assertTrue("50 random drawings missed strokes:\n${randFailures.joinToString("\n")}", randFailures.isEmpty())
+    }
+
+    /** Pure-JVM 8-bit non-interlaced PNG decoder (grayscale / RGB / GA / RGBA) without javax.imageio. */
+    private fun decodePng(file: File): Triple<Int, Int, IntArray> {
+        val bytes = file.readBytes()
+        val buf = ByteBuffer.wrap(bytes)
+        buf.position(8) // skip 8-byte PNG signature
+        var w = 0; var h = 0; var colorType = 0
+        val idat = ByteArrayOutputStream()
+        while (buf.remaining() >= 12) {
+            val len = buf.int
+            val type = String(bytes, buf.position(), 4, Charsets.US_ASCII)
+            buf.position(buf.position() + 4)
+            when (type) {
+                "IHDR" -> {
+                    w = buf.int; h = buf.int
+                    buf.get() // bitDepth (8)
+                    colorType = buf.get().toInt() and 0xFF
+                    buf.position(buf.position() + len - 10)
+                }
+                "IDAT" -> {
+                    idat.write(bytes, buf.position(), len)
+                    buf.position(buf.position() + len)
+                }
+                else -> buf.position(buf.position() + len)
+            }
+            buf.int // CRC
+            if (type == "IEND") break
+        }
+        val bpp = when (colorType) { 0 -> 1; 2 -> 3; 4 -> 2; 6 -> 4; else -> error("unsupported PNG colorType=$colorType") }
+        val stride = w * bpp
+        val raw = ByteArray(h * (1 + stride))
+        val inf = ZipInflater()
+        inf.setInput(idat.toByteArray())
+        var off = 0
+        while (!inf.finished() && off < raw.size) {
+            val n = inf.inflate(raw, off, raw.size - off)
+            if (n <= 0) break
+            off += n
+        }
+        inf.end()
+        val prev = ByteArray(stride)
+        val cur = ByteArray(stride)
+        val argb = IntArray(w * h)
+        fun paeth(a: Int, b: Int, c: Int): Int {
+            val p = a + b - c
+            val pa = abs(p - a); val pb = abs(p - b); val pc = abs(p - c)
+            return when { pa <= pb && pa <= pc -> a; pb <= pc -> b; else -> c }
+        }
+        for (y in 0 until h) {
+            val rowOff = y * (1 + stride)
+            val filter = raw[rowOff].toInt() and 0xFF
+            for (i in 0 until stride) {
+                val x = raw[rowOff + 1 + i].toInt() and 0xFF
+                val a = if (i >= bpp) cur[i - bpp].toInt() and 0xFF else 0
+                val b = prev[i].toInt() and 0xFF
+                val c = if (i >= bpp) prev[i - bpp].toInt() and 0xFF else 0
+                cur[i] = when (filter) {
+                    0 -> x
+                    1 -> x + a
+                    2 -> x + b
+                    3 -> x + ((a + b) ushr 1)
+                    4 -> x + paeth(a, b, c)
+                    else -> x
+                }.toByte()
+            }
+            for (x in 0 until w) {
+                val p = x * bpp
+                argb[y * w + x] = when (colorType) {
+                    0 -> { val v = cur[p].toInt() and 0xFF; (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
+                    2 -> (0xFF shl 24) or ((cur[p].toInt() and 0xFF) shl 16) or ((cur[p + 1].toInt() and 0xFF) shl 8) or (cur[p + 2].toInt() and 0xFF)
+                    4 -> { val v = cur[p].toInt() and 0xFF; val a = cur[p + 1].toInt() and 0xFF; (a shl 24) or (v shl 16) or (v shl 8) or v }
+                    else -> ((cur[p + 3].toInt() and 0xFF) shl 24) or ((cur[p].toInt() and 0xFF) shl 16) or ((cur[p + 1].toInt() and 0xFF) shl 8) or (cur[p + 2].toInt() and 0xFF)
+                }
+            }
+            System.arraycopy(cur, 0, prev, 0, stride)
+        }
+        return Triple(w, h, argb)
+    }
+
+    /** Traces dark ink lines from decoded ARGB pixels into polylines, matching Jury.tracePngStrokes. */
+    private fun traceDrawingPixels(imgW: Int, imgH: Int, pixels: IntArray): Pair<List<FloatArray>, IntArray> {
+        val maxSide = 180
+        val scale = max(1f, max(imgW, imgH).toFloat() / maxSide)
+        val gw = max(4, ceil(imgW / scale).toInt())
+        val gh = max(4, ceil(imgH / scale).toInt())
+        val minLum = FloatArray(gw * gh) { 255f }
+        val darkRgb = IntArray(gw * gh) { 0x1b1714 }
+        for (py in 0 until imgH) {
+            val gy = min(gh - 1, (py / scale).toInt())
+            for (px in 0 until imgW) {
+                val gx = min(gw - 1, (px / scale).toInt())
+                val argb = pixels[py * imgW + px]
+                val a = (argb ushr 24) and 0xFF
+                val r = ((argb shr 16) and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+                val g = ((argb shr 8) and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+                val b = (argb and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+                val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                val cell = gy * gw + gx
+                if (lum < minLum[cell]) {
+                    minLum[cell] = lum
+                    darkRgb[cell] = (r.roundToInt().coerceIn(0, 255) shl 16) or
+                        (g.roundToInt().coerceIn(0, 255) shl 8) or b.roundToInt().coerceIn(0, 255)
+                }
+            }
+        }
+        var thresh = 200f
+        var mask = BooleanArray(gw * gh) { minLum[it] < thresh }
+        if (mask.count { it } < 12) {
+            thresh = 235f
+            mask = BooleanArray(gw * gh) { minLum[it] < thresh }
+        }
+        if (mask.none { it }) return emptyList<FloatArray>() to IntArray(0)
+        val drop = BooleanArray(gw * gh)
+        for (iter in 0 until 28) {
+            var changed = false
+            for (step in 0..1) {
+                drop.fill(false)
+                for (y in 1 until gh - 1) for (x in 1 until gw - 1) {
+                    val c = y * gw + x
+                    if (!mask[c]) continue
+                    val p2 = if (mask[(y - 1) * gw + x]) 1 else 0
+                    val p3 = if (mask[(y - 1) * gw + x + 1]) 1 else 0
+                    val p4 = if (mask[y * gw + x + 1]) 1 else 0
+                    val p5 = if (mask[(y + 1) * gw + x + 1]) 1 else 0
+                    val p6 = if (mask[(y + 1) * gw + x]) 1 else 0
+                    val p7 = if (mask[(y + 1) * gw + x - 1]) 1 else 0
+                    val p8 = if (mask[y * gw + x - 1]) 1 else 0
+                    val p9 = if (mask[(y - 1) * gw + x - 1]) 1 else 0
+                    val b = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9
+                    if (b !in 2..6) continue
+                    val a = (if (p2 == 0 && p3 == 1) 1 else 0) + (if (p3 == 0 && p4 == 1) 1 else 0) +
+                        (if (p4 == 0 && p5 == 1) 1 else 0) + (if (p5 == 0 && p6 == 1) 1 else 0) +
+                        (if (p6 == 0 && p7 == 1) 1 else 0) + (if (p7 == 0 && p8 == 1) 1 else 0) +
+                        (if (p8 == 0 && p9 == 1) 1 else 0) + (if (p9 == 0 && p2 == 1) 1 else 0)
+                    if (a != 1) continue
+                    val cond = if (step == 0) (p2 * p4 * p6 == 0 && p4 * p6 * p8 == 0) else (p2 * p4 * p8 == 0 && p2 * p6 * p8 == 0)
+                    if (cond) drop[c] = true
+                }
+                for (k in mask.indices) if (drop[k]) { mask[k] = false; changed = true }
+            }
+            if (!changed) break
+        }
+        val dxs = intArrayOf(0, 1, 1, 1, 0, -1, -1, -1)
+        val dys = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
+        val deg = IntArray(gw * gh)
+        for (y in 1 until gh - 1) for (x in 1 until gw - 1) {
+            val c = y * gw + x
+            if (!mask[c]) continue
+            var n = 0
+            for (k in 0 until 8) if (mask[(y + dys[k]) * gw + (x + dxs[k])]) n++
+            deg[c] = n
+        }
+        val visitedEdge = HashSet<Long>()
+        fun edgeKey(a: Int, b: Int) = if (a < b) (a.toLong() shl 32) or b.toLong() else (b.toLong() shl 32) or a.toLong()
+        val rawPaths = ArrayList<IntArray>()
+        fun walk(start: Int, firstNext: Int) {
+            val pts = ArrayList<Int>(32)
+            pts += start; pts += firstNext
+            var prev = start; var cur = firstNext
+            visitedEdge += edgeKey(prev, cur)
+            while (true) {
+                if (cur == start && pts.size > 2) break
+                val cx = cur % gw; val cy = cur / gw
+                val pdx = cx - (prev % gw); val pdy = cy - (prev / gw)
+                var best = -1; var bestDot = -2f
+                for (k in 0 until 8) {
+                    val nx = cx + dxs[k]; val ny = cy + dys[k]
+                    if (nx !in 1 until gw - 1 || ny !in 1 until gh - 1) continue
+                    val nb = ny * gw + nx
+                    if (!mask[nb] || edgeKey(cur, nb) in visitedEdge) continue
+                    val dot = (dxs[k] * pdx + dys[k] * pdy) / (hypot(dxs[k].toFloat(), dys[k].toFloat()) * hypot(pdx.toFloat(), pdy.toFloat()).coerceAtLeast(1f))
+                    if (dot > bestDot) { bestDot = dot; best = nb }
+                }
+                if (best < 0) break
+                visitedEdge += edgeKey(cur, best)
+                pts += best; prev = cur; cur = best
+                if (deg[cur] != 2 && cur != start && pts.size > 3 && bestDot < 0.5f) break
+            }
+            rawPaths += pts.toIntArray()
+        }
+        for (pass in 0..2) {
+            for (y in 1 until gh - 1) for (x in 1 until gw - 1) {
+                val c = y * gw + x
+                if (!mask[c]) continue
+                val ok = when (pass) { 0 -> deg[c] == 1; 1 -> deg[c] >= 3; else -> deg[c] == 2 }
+                if (!ok) continue
+                for (k in 0 until 8) {
+                    val nb = (y + dys[k]) * gw + (x + dxs[k])
+                    if (mask[nb] && edgeKey(c, nb) !in visitedEdge) walk(c, nb)
+                }
+            }
+        }
+        fun rdp(path: IntArray): IntArray {
+            if (path.size <= 3) return path
+            val keep = BooleanArray(path.size)
+            keep[0] = true; keep[path.lastIndex] = true
+            val stack = ArrayDeque<Pair<Int, Int>>()
+            if (path.first() == path.last() && path.size > 4) {
+                val mid = path.size / 2; keep[mid] = true
+                stack.add(0 to mid); stack.add(mid to path.lastIndex)
+            } else stack.add(0 to path.lastIndex)
+            while (stack.isNotEmpty()) {
+                val (a, b) = stack.removeLast()
+                val ax = (path[a] % gw).toFloat(); val ay = (path[a] / gw).toFloat()
+                val bx = (path[b] % gw).toFloat(); val by = (path[b] / gw).toFloat()
+                val dx = bx - ax; val dy = by - ay; val len = hypot(dx, dy)
+                var bestI = -1; var bestD = 1.15f
+                for (i in a + 1 until b) {
+                    val px = (path[i] % gw).toFloat() - ax; val py = (path[i] / gw).toFloat() - ay
+                    val d = if (len < 1e-4f) hypot(px, py) else abs(px * dy - py * dx) / len
+                    if (d > bestD) { bestD = d; bestI = i }
+                }
+                if (bestI >= 0) { keep[bestI] = true; stack.add(a to bestI); stack.add(bestI to b) }
+            }
+            return (path.indices).filter { keep[it] }.map { path[it] }.toIntArray()
+        }
+        val strokes = ArrayList<FloatArray>()
+        val colors = ArrayList<Int>()
+        for (path in rawPaths) {
+            if (path.size < 3) continue
+            val simp = rdp(path)
+            if (simp.size < 2) continue
+            val arr = FloatArray(simp.size * 2)
+            var rS = 0L; var gS = 0L; var bS = 0L
+            for (i in simp.indices) {
+                val cell = simp[i]
+                arr[i * 2] = (cell % gw + 0.5f) * scale
+                arr[i * 2 + 1] = (cell / gw + 0.5f) * scale
+                val c = darkRgb[cell]
+                rS += (c shr 16) and 0xFF; gS += (c shr 8) and 0xFF; bS += c and 0xFF
+            }
+            val n = simp.size
+            strokes += arr
+            colors += ((rS / n).toInt() shl 16) or ((gS / n).toInt() shl 8) or (bS / n).toInt()
+        }
+        if (strokes.isEmpty()) {
+            var sx = 0f; var sy = 0f; var n = 0
+            for (py in 0 until imgH) for (px in 0 until imgW) {
+                val argb = pixels[py * imgW + px]
+                val a = (argb ushr 24) and 0xFF
+                val r = ((argb shr 16) and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+                val g = ((argb shr 8) and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+                val b = (argb and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+                if (0.299f * r + 0.587f * g + 0.114f * b < thresh) { sx += px; sy += py; n++ }
+            }
+            if (n > 0) { strokes += floatArrayOf(sx / n, sy / n); colors += 0x1b1714 }
+        }
+        return strokes to colors.toIntArray()
     }
 
     private fun solidIslands(parts: List<dev.inkweaver.app.form.Part>): Int {

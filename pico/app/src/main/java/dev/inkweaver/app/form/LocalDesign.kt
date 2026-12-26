@@ -268,8 +268,10 @@ object LocalDesign {
             colorJson: String = "",
             simpTol: Float = 0.042f,
             resampleStep: Float = 0.30f,
+            maxLimbs: Int = MAX_LIMBS,
+            maxSegs: Int = MAX_TOTAL_SEGMENTS,
         ) {
-            if (limbs >= MAX_LIMBS || totalSegments >= MAX_TOTAL_SEGMENTS || points.size < 4) return
+            if (limbs >= maxLimbs || totalSegments >= maxSegs || points.size < 4) return
             var p = resample(simplify(points, simpTol), resampleStep)
             val count = p.size / 2
             if (count < 2) return
@@ -281,7 +283,7 @@ object LocalDesign {
             }
             var start = 0
             do {
-                val remainingSegs = MAX_TOTAL_SEGMENTS - totalSegments
+                val remainingSegs = maxSegs - totalSegments
                 if (remainingSegs <= 0) break
                 val end = min(count, start + min(NODES, remainingSegs + 1))
                 if (end - start < 2) break
@@ -313,7 +315,7 @@ object LocalDesign {
                 limbs++
                 totalSegments += (end - start - 1)
                 start = end - 1
-            } while (end < count && limbs < MAX_LIMBS && totalSegments < MAX_TOTAL_SEGMENTS)
+            } while (end < count && limbs < maxLimbs && totalSegments < maxSegs)
         }
 
         val legStrokes = ArrayList<Pair<Int, FloatArray>>()
@@ -504,6 +506,69 @@ object LocalDesign {
             }
         }
 
+        // Guarantee every drawn stroke longer than a tenth of the drawing is visible in the figure.
+        run {
+            val eyeSetKeep = eyes.toSet()
+            val minKeepLen = max(width, height) * 0.095f
+            val recoveryR = (whole * 0.022f).coerceIn(0.056f, 0.084f)
+            val recMaxLimbs = MAX_LIMBS + 16
+            val recMaxSegs = MAX_TOTAL_SEGMENTS + 48
+            fun uncoveredBySolids(line: FloatArray): List<FloatArray> {
+                val dense = resample(line, 0.08f)
+                val count = dense.size / 2
+                if (count < 2) return emptyList()
+                val miss = BooleanArray(count) { i ->
+                    val px = dense[i * 2]; val py = dense[i * 2 + 1]
+                    var near = false
+                    for (seg in solids) {
+                        for (sp in seg) {
+                            val dx = sp[0] - px; val dy = sp[1] - py
+                            val rad = sp[3] + 0.06f
+                            if (dx * dx + dy * dy <= rad * rad) { near = true; break }
+                        }
+                        if (near) break
+                    }
+                    !near
+                }
+                val runs = ArrayList<FloatArray>()
+                var i = 0
+                while (i < count) {
+                    if (!miss[i]) { i++; continue }
+                    var j = i
+                    while (j < count && miss[j]) j++
+                    val a = max(0, i - 1)
+                    val b = min(count - 1, j)
+                    if (b > a) {
+                        val sub = FloatArray((b - a + 1) * 2) { k -> dense[(a + k / 2) * 2 + k % 2] }
+                        runs += sub
+                    }
+                    i = j
+                }
+                return runs
+            }
+            for (si in lines.indices.sortedByDescending { lines[it].length }) {
+                if (limbs >= recMaxLimbs || totalSegments >= recMaxSegs) break
+                if (si in eyeSetKeep) continue
+                val s = lines[si]
+                if (s.length < minKeepLen) continue
+                val runs = uncoveredBySolids(s.line)
+                if (runs.isEmpty()) continue
+                val minRun = max(0.14f, s.length * 0.25f)
+                val move = if (scribble) "wave" else if (majorClusterCount >= 2 || si in glyphStrokes) null else "sway"
+                val tol = if (scribble) 0.14f else 0.065f
+                val step = if (scribble) 0.65f else 0.42f
+                for (run in runs) {
+                    if (lengthOf(run) < minRun) continue
+                    val anchored = if (discs.isNotEmpty() && si !in glyphStrokes) anchorToBody(run, discs) else run
+                    addLimb(
+                        anchored, recoveryR, (recoveryR * 0.78f).coerceAtLeast(0.052f), move, clusterId[si],
+                        blend = 0.15f, colorJson = partColorJson(si), simpTol = tol, resampleStep = step,
+                        maxLimbs = recMaxLimbs, maxSegs = recMaxSegs,
+                    )
+                }
+            }
+        }
+
         // What touched in the drawing touches in the figure: bridge every disconnected solid inside the SAME
         // non-glyph cluster, while separate clusters (separate drawings, letters) stay separate without tubes.
         for ((from, to) in bridges(solids, solidCluster, glyphClusters, cancel)) {
@@ -575,14 +640,22 @@ object LocalDesign {
 
         val measure = measure(lines, grid, discs, max(paperW, paperH) / 1000f, width, height, legs, eyes.size)
         val asObject = multiCluster || hasGlyphs
-        val json = write(measure, seed, parts, details, palette, discs.isEmpty(), scribble, front, asObject)
+        val bellyRaised = discs.isNotEmpty() && legs == 0 && run {
+            val maxVol = discs.maxOf { it.r * it.r * it.rz }
+            val bodyDiscs = discs.filter { it.r * it.r * it.rz >= 0.25f * maxVol }
+            val under = bodyDiscs.minOf { it.y - it.r }
+            val avgR = bodyDiscs.map { it.r }.average().toFloat()
+            val cutY = under + 0.25f * avgR
+            val lowSolid = solids.minOfOrNull { seg -> seg.minOf { it[1] - it[3] } } ?: under
+            lowSolid < under - 0.06f || solids.any { seg -> seg.any { it[1] < cutY - 0.06f && it[3] < avgR * 0.65f } }
+        }
+        val json = write(measure, seed, parts, details, palette, discs.isEmpty(), scribble, front, asObject, bellyRaised)
         val result = DesignParser.parseOwn(json) as? DesignResult.Success ?: return null
         val seated = seatEyesOnSurface(result.design)
-        val finalDesign = SoundBody.join(seated)
         val withLines = FormDesign(
-            finalDesign.name, finalDesign.story, finalDesign.kind, finalDesign.viewDistance, finalDesign.skin,
-            finalDesign.parts, finalDesign.details.filterNot { it is Line }, finalDesign.world, finalDesign.nature,
-            finalDesign.life, finalDesign.declaredLegs, finalDesign.others, finalDesign.atX, finalDesign.atZ,
+            seated.name, seated.story, seated.kind, seated.viewDistance, seated.skin,
+            seated.parts, seated.details.filterNot { it is Line }, seated.world, seated.nature,
+            seated.life, seated.declaredLegs, seated.others, seated.atX, seated.atZ,
             drawnLines = drawnLines,
         )
         return Made(withLines, measure)
@@ -1611,10 +1684,12 @@ object LocalDesign {
 
     /** Extracts contiguous sub-polylines of [line] that lie outside the filled interior discs. */
     private fun exteriorRuns(line: FloatArray, grid: RegionGrid, discs: List<Disc>): List<FloatArray> {
-        val count = line.size / 2
+        if (line.size < 4) return emptyList()
+        val sampled = resample(line, 0.08f)
+        val count = sampled.size / 2
         if (count < 2) return emptyList()
         val ext = BooleanArray(count) { i ->
-            val x = line[i * 2]; val y = line[i * 2 + 1]
+            val x = sampled[i * 2]; val y = sampled[i * 2 + 1]
             !grid.isInside(x, y) && minDistToDiscs(discs, x, y) > 0.045f
         }
         val runs = ArrayList<FloatArray>()
@@ -1627,7 +1702,7 @@ object LocalDesign {
             val a = max(0, i - 1)
             val b = min(count - 1, j)
             if (b > a) {
-                val sub = FloatArray((b - a + 1) * 2) { k -> line[(a + k / 2) * 2 + k % 2] }
+                val sub = FloatArray((b - a + 1) * 2) { k -> sampled[(a + k / 2) * 2 + k % 2] }
                 if (lengthOf(sub) >= 0.12f) runs += sub
             }
             i = j
@@ -1671,7 +1746,7 @@ object LocalDesign {
         val x = ordered[0]; val y = ordered[1]
         val joint = discs.minByOrNull { hypot(it.x - x, it.y - y) - it.r } ?: return ordered
         val far = hypot(joint.x - x, joint.y - y)
-        if (far > joint.r + 0.35f) return ordered
+        if (far > joint.r + 0.12f) return ordered
         val pull = min(far, max(0.08f, far - joint.r * 0.65f))
         if (pull <= 0.01f || far < 1e-4f) return ordered
         val t = (pull / far).coerceIn(0f, 1f)
@@ -2000,6 +2075,7 @@ object LocalDesign {
         scribble: Boolean,
         front: Boolean,
         asObject: Boolean,
+        bellyRaised: Boolean,
     ): String {
         val pick = mixSeed(seed)
         val small = m.paper < 0.25f
@@ -2018,6 +2094,7 @@ object LocalDesign {
         val motion = when {
             asObject -> """"carry":"float","wave":0.06,"spring":0.16,"squash":0.08,"pulse":0.18"""
             m.legs > 0 -> """"carry":"ground","wave":0.08,"order":"alternate","spring":0.1,"squash":0.22"""
+            bellyRaised -> """"carry":"float","wave":0.22,"spring":0.18,"squash":0.24,"pulse":0.32"""
             m.long > 0.35f -> """"carry":"ground","wave":0.6,"wave_axis":"side","spring":0.2,"squash":0.2,"stride":0.5"""
             m.round > 0.35f -> """"carry":"ground","wave":0,"order":"together","spring":0.75,"squash":0.55,"stride":0.45"""
             else -> """"carry":"float","wave":0.3,"spring":0.2,"squash":0.4,"pulse":0.5"""
