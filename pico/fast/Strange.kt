@@ -455,7 +455,10 @@ private fun processStrange(
         )
         return StrangeOut(idx, entrySeed, base.label, mutLabel, tiles, metrics, false, causeNote)
     } catch (t: Throwable) {
-        val err = shortError(t)
+        val frame = t.stackTrace.firstOrNull { it.className.startsWith("dev.inkweaver.") }
+        val where = frame?.let { " at ${it.fileName}:${it.lineNumber}" }.orEmpty()
+        println("  CRASH s$entrySeed (${base.label} [$mutLabel]): ${t.javaClass.simpleName}: ${t.message}$where")
+        val err = shortError(t) + where
         for (c in 0 until 3) if (tiles[c] == null) tiles[c] = labelTile("CRASH", w, h, true)
         val metrics = StrangeMetrics(
             score = 10000f,
