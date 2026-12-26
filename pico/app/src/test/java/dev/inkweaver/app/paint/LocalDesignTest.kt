@@ -1,9 +1,12 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.LocalDesign
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -123,6 +126,121 @@ class LocalDesignTest {
             val strokes = List(1 + r.nextInt(6)) { line(*IntArray(2 * (1 + r.nextInt(5))) { i -> r.nextInt(if (i % 2 == 0) 1000 else 520) }) }
             val made = LocalDesign.of(strokes, it.toLong())!!
             assertTrue(FormEngine.build(made.design, 1L, PaintLimits.FORM).sculpture != null)
+        }
+    }
+
+    /** Law 1: multi-segment gapped outlines fill into one soft body; single lines stay slim, never sausages. */
+    @Test
+    fun gappedOutlineFillsAndKeepsLimbsSlim() {
+        val rng = Random(16601)
+        repeat(8) { trial ->
+            val segs = 4 + rng.nextInt(7) // 4..10 segments around an oval with small hand gaps
+            val rx = 140 + rng.nextInt(90)
+            val ry = 70 + rng.nextInt(60)
+            val strokes = ArrayList<FloatArray>()
+            val gapFrac = 0.06f + rng.nextFloat() * 0.08f
+            for (k in 0 until segs) {
+                val a0 = (k + gapFrac * 0.5f) / segs * 2f * PI.toFloat()
+                val a1 = (k + 1f - gapFrac * 0.5f) / segs * 2f * PI.toFloat()
+                strokes += FloatArray(20) { i ->
+                    val t = (i / 2) / 9f
+                    val a = a0 + (a1 - a0) * t
+                    if (i % 2 == 0) 500f + rx * cos(a) else 240f + ry * sin(a)
+                }
+            }
+            val legCount = 2 + rng.nextInt(5)
+            for (k in 0 until legCount) {
+                val lx = 500 - rx * 7 / 10 + (rx * 14 / 10) * k / maxOf(1, legCount - 1)
+                strokes += line(lx, 240 + ry - 8, lx + rng.nextInt(-18, 19), 240 + ry + 130)
+            }
+            strokes += line(500 - rx, 230, 500 - rx - 110, 170)
+            val made = LocalDesign.of(strokes, 100L + trial)!!
+            val d = made.design
+            val balls = d.parts.filterIsInstance<Ball>()
+            val limbs = d.parts.filterIsInstance<Limb>()
+            assertTrue("trial $trial should fill interior (balls=${balls.size})", balls.size >= 3)
+            val maxLimbR = limbs.flatMap { l -> (3 until l.nodes.size step 4).map { l.nodes[it] } }.maxOrNull() ?: 0f
+            assertTrue("trial $trial appendages must stay slim (maxLimbR=$maxLimbR)", maxLimbR <= 0.13f)
+            assertTrue("trial $trial keeps drawn ink lines", d.drawnLines.isNotEmpty())
+        }
+    }
+
+    /** Law 2: eyes only for small round marks in upper/head regions; none on angular cutouts or lower marks. */
+    @Test
+    fun eyesFollowStrictHeadAndShapeRules() {
+        // Polygonal outline with square interior cutout and lower circles -> 0 eyes.
+        val boxyWithCutout = listOf(
+            line(300, 220, 700, 220, 700, 440, 300, 440, 300, 220),
+            line(280, 220, 500, 100, 720, 220),
+            line(360, 280, 420, 280, 420, 340, 360, 340, 360, 280),
+            line(560, 280, 620, 280, 620, 340, 560, 340, 560, 280),
+        )
+        assertEquals("angular cutouts must not become eyes", 0, LocalDesign.of(boxyWithCutout, 11L)!!.design.details.count { it is Eye })
+
+        // Rounded body with two lower circles (below mid-height) -> 0 eyes.
+        val lowCircles = listOf(
+            ring(500, 260, 210, 120),
+            ring(390, 340, 22),
+            ring(610, 340, 22),
+        )
+        assertEquals("lower marks must not become eyes", 0, LocalDesign.of(lowCircles, 12L)!!.design.details.count { it is Eye })
+
+        // Smooth body with a clean upper symmetric pair -> 2 eyes of equal radius, seated on surface.
+        val rng = Random(16602)
+        repeat(6) { trial ->
+            val r = 150 + rng.nextInt(50)
+            val dx = 35 + rng.nextInt(25)
+            val eR = 11 + rng.nextInt(6)
+            val strokes = listOf(
+                ring(500, 260, r, (r * 0.9f).toInt()),
+                ring(500 - dx, 260 - r / 3, eR),
+                ring(500 + dx, 260 - r / 3, eR + 2),
+            )
+            val d = LocalDesign.of(strokes, 200L + trial)!!.design
+            val eyes = d.details.filterIsInstance<Eye>()
+            assertEquals("trial $trial should have 2 eyes", 2, eyes.size)
+            assertTrue("trial $trial pair must share size", abs(eyes[0].radius - eyes[1].radius) < 0.005f)
+            val field = FormEngine.build(d, 7L, PaintLimits.FORM).sculpture!!.field
+            for (e in eyes) {
+                val v = field.sample(e.center.x, e.center.y, e.center.z)
+                assertTrue("trial $trial eye must not be buried (sdf=$v)", v > -e.radius * 0.55f)
+                assertTrue("trial $trial eye must sit on surface (sdf=$v)", v < e.radius * 1.1f)
+            }
+        }
+    }
+
+    /** Law 3: friendly, light mineral colours spread across sequential seeds, never one dark brick red. */
+    @Test
+    fun paletteIsLightFriendlyAndSeedVaried() {
+        val base = listOf(ring(500, 260, 160))
+        val tints = (1..24).map { i ->
+            val stem = i.toString().padStart(2, '0')
+            LocalDesign.of(base, stem.hashCode().toLong() and 0xFFFFFFL)!!.design.skin.tint
+        }
+        assertTrue("sequential seeds must vary across >= 5 pigments (got ${tints.toSet().size})", tints.toSet().size >= 5)
+        for (c in tints) {
+            val r = ((c shr 16) and 0xFF) / 255f
+            val g = ((c shr 8) and 0xFF) / 255f
+            val b = (c and 0xFF) / 255f
+            val lum = 0.299f * r + 0.587f * g + 0.114f * b
+            assertTrue("pigment #${c.toString(16)} must stay light and friendly (lum=$lum)", lum >= 0.45f)
+            assertTrue("pigment #${c.toString(16)} must not be dark brick red", !(r > 0.70f && g < 0.40f && b < 0.30f))
+        }
+    }
+
+    /** Law 4: random crossing scribbles become connected ribbon figures with no loose balls and no eyes. */
+    @Test
+    fun scribblesBecomeConnectedRibbons() {
+        repeat(6) { trial ->
+            val rng = Random(16640 + trial)
+            val strokes = List(16 + rng.nextInt(12)) {
+                line(*IntArray(10) { i -> if (i % 2 == 0) rng.nextInt(80, 920) else rng.nextInt(60, 460) })
+            }
+            val d = LocalDesign.of(strokes, 300L + trial)!!.design
+            assertEquals("scribble $trial must have no balls", 0, d.parts.count { it is Ball })
+            assertEquals("scribble $trial must have no eyes", 0, d.details.count { it is Eye })
+            assertTrue("scribble $trial must have ribbon limbs", d.parts.count { it is Limb } >= 4)
+            assertNotNull("scribble $trial builds", FormEngine.build(d, 7L, PaintLimits.FORM).sculpture)
         }
     }
 }

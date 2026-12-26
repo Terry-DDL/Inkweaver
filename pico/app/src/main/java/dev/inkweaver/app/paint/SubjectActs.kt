@@ -490,10 +490,26 @@ class SubjectActPlan private constructor(
     /** Where rule [n] lets out its steam, when that is not the top of what it acts on: the mouth of a spout. */
     private val mouths: Map<Int, FloatArray>,
 ) {
+    /**
+     * Movements a rigid design does not make: what turns on an axle stays on it and does not slide off, and ink with
+     * no face moves only as one whole. Their lights, sounds and drops stay.
+     */
+    var held: Set<Int> = emptySet()
+        private set
+
+    private fun hold(design: FormDesign): SubjectActPlan {
+        if (!CreatureLife.rigid(design)) return this
+        val turning = rules.filter { it.kind == ActKind.TURN }.map { it.target }.toSet()
+        held = rules.indices.filter {
+            design.kind != DesignKind.OBJECT || rules[it].kind == ActKind.SLIDE && rules[it].target in turning
+        }.toSet()
+        return this
+    }
+
     /** Changes [points], the current places of mesh [mesh], by the value of every rule. [from] maps a shell's vertices. */
     fun deform(mesh: Int, points: FloatArray, value: (Int) -> Float, from: IntArray? = null) {
         for (i in rules.indices) {
-            if (!ActMotion.moves(rules[i].kind)) continue
+            if (!ActMotion.moves(rules[i].kind) || i in held) continue
             val v = value(i)
             if (v == 0f) continue
             val w = weights[i][mesh]
@@ -526,6 +542,29 @@ class SubjectActPlan private constructor(
         const val MAX_SHELLS = 4
         private const val SHELL_GAP = 0.015f
         private const val REPEATS = 5f
+
+        /**
+         * What goes right round turns about the axle it was made round: the middle of its own solids. The skin's box
+         * lies off it where something cuts into the part.
+         */
+        private fun axled(design: FormDesign, rule: ActRule): ActBox? {
+            if (rule.kind != ActKind.TURN || abs(rule.amount) < 360f) return null
+            val boxes = design.parts.filter { it.tag == rule.target }.flatMap { part ->
+                val (c, r) = when (part) {
+                    is Ball -> if (part.cut) return@flatMap emptyList<ActBox>() else part.center to part.radii
+                    is Box -> part.center to part.half
+                    is Limb -> return null
+                }
+                (if (part.mirror) listOf(c.z, -c.z) else listOf(c.z)).map { z ->
+                    ActBox(c.x - r.x, c.y - r.y, z - r.z, c.x + r.x, c.y + r.y, z + r.z)
+                }
+            }
+            if (boxes.isEmpty()) return null
+            return ActBox(
+                boxes.minOf { it.minX }, boxes.minOf { it.minY }, boxes.minOf { it.minZ },
+                boxes.maxOf { it.maxX }, boxes.maxOf { it.maxY }, boxes.maxOf { it.maxZ },
+            )
+        }
 
         /** The design's own rules, or those of its shape when it has neither rules nor steps for a touch. */
         fun of(design: FormDesign, meshes: List<FloatArray>, indices: List<IntArray>, outline: BooleanArray): SubjectActPlan? {
@@ -565,7 +604,7 @@ class SubjectActPlan private constructor(
                 // The box of what moves; a part that the surface swallowed whole cannot act.
                 val inside = meshes.indices.mapNotNull { ActBox.of(meshes[it], weight = w[it]) }
                 if (inside.isEmpty()) continue
-                val box = ActBox(
+                val box = axled(design, rule) ?: ActBox(
                     inside.minOf { it.minX }, inside.minOf { it.minY }, inside.minOf { it.minZ },
                     inside.maxOf { it.maxX }, inside.maxOf { it.maxY }, inside.maxOf { it.maxZ },
                 )
@@ -625,7 +664,7 @@ class SubjectActPlan private constructor(
                 }
                 if (any) made++
             }
-            return SubjectActPlan(rules, parts, motions, weights, shells, body, doorways, panes, lidGaps, mouths)
+            return SubjectActPlan(rules, parts, motions, weights, shells, body, doorways, panes, lidGaps, mouths).hold(design)
         }
 
         /** The dark under a cap that lifts: its mouth lies on top of what stays, under where the cap sat. */

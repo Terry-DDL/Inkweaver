@@ -83,13 +83,4 @@ class PersonFigureTest {
         val top = (1 until p.size step 3).maxOf { p[it] }
         assertTrue("the head dropped to $top", top > 2.9f)
     }
-
-    @Test
-    fun aFaceWithoutEyeballsLooksOut() {
-        val mask = """{"name":"n","story":"s","kind":"object","parts":[{"k":"ball","c":[0,1.5,0],"s":[1.3,1.0,0.5]}],"details":[
-            {"k":"line","p":[[-0.6,1.7,0.45],[-0.4,1.8,0.48],[-0.2,1.7,0.5]],"r":0.03},
-            {"k":"line","p":[[0.2,1.7,0.5],[0.4,1.8,0.48],[0.6,1.7,0.45]],"r":0.03},
-            {"k":"line","p":[[-0.4,1.1,0.45],[0,0.95,0.5],[0.4,1.1,0.45]],"r":0.03}]}"""
-        assertEquals((Math.PI / 2).toFloat(), BodyFront.angle(parsed(mask)), 1e-4f)
-    }
 }

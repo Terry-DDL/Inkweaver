@@ -6,6 +6,7 @@ import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.ActRule
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -98,15 +99,28 @@ class ActMotion(val rule: ActRule, val box: ActBox, bodyX: Float, bodyY: Float, 
         side = s
     }
 
+    /** True inside the drum that the part fills when it spins about its middle. */
+    private fun swept(x: Float, y: Float, z: Float): Boolean {
+        if (side != 0) return false
+        val a = axis
+        val u = (a + 1) % 3; val v = (a + 2) % 3
+        val d = floatArrayOf(x - box.cx, y - box.cy, z - box.cz)
+        val radius = 0.5f * maxOf(box.size(u), box.size(v))
+        return abs(d[a]) <= 0.5f * box.size(a) + 0.3f * radius && hypot(d[u], d[v]) <= radius
+    }
+
     val pivotX = box.cx + if (along == 0) side * box.size(0) * 0.5f else 0f
     val pivotY = box.cy + if (along == 1) side * box.size(1) * 0.5f else 0f
     val pivotZ = box.cz + if (along == 2) side * box.size(2) * 0.5f else 0f
     private val reach = (box.size(along) * if (side == 0) 0.5f else 1f).coerceAtLeast(0.05f)
 
     /** Moves the point at [o] of [p] by value [v], times the share [w] that it belongs to the thing. */
-    fun apply(p: FloatArray, o: Int, v: Float, w: Float) {
-        if (v == 0f || w <= 0f) return
+    fun apply(p: FloatArray, o: Int, v: Float, share: Float) {
+        if (v == 0f) return
         val x = p[o]; val y = p[o + 1]; val z = p[o + 2]
+        // What goes right round sweeps a drum about its axle: hubs, spokes and caps inside it are one with it.
+        val w = if (spins && swept(x, y, z)) 1f else share
+        if (w <= 0f) return
         var nx = x; var ny = y; var nz = z
         when (rule.kind) {
             ActKind.TURN, ActKind.BEND, ActKind.SHAKE -> {

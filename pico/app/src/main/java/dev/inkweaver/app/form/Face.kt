@@ -85,29 +85,6 @@ object Face {
         return (base + 0.3f * (max(t.curiosity, t.play) - 0.5f) - 0.6f * max(0f, t.anger - 0.3f)).coerceIn(0f, 1f)
     }
 
-    /**
-     * A face drawn without eyeballs on the largest round thing (a mask, a sun, a smiling ball): a mark above the middle
-     * on each side and a mouth across below, all on its +z side. Such a face looks out to the viewer however wide it is.
-     */
-    fun looksOut(design: FormDesign): Boolean {
-        if (design.details.any { it is Eye }) return false
-        val ball = design.parts.filter { !(it is Ball && it.cut) }.maxByOrNull { volume(it) } as? Ball ?: return false
-        val c = ball.center; val r = ball.radii
-        var left = false; var right = false; var mouth = false
-        for (d in design.details) {
-            if (d !is Line || d.points.any { it.z - c.z < 0.5f * r.z }) continue
-            val x0 = (d.points.minOf { it.x } - c.x) / r.x; val x1 = (d.points.maxOf { it.x } - c.x) / r.x
-            val y = (d.points.map { it.y }.average().toFloat() - c.y) / r.y
-            if (y in 0.05f..0.7f && x1 - x0 < 0.7f) {
-                if (x1 < -0.1f && x0 > -1f) left = true
-                if (x0 > 0.1f && x1 < 1f) right = true
-            } else if (y in -0.8f..-0.2f && x0 < -0.1f && x1 > 0.1f) {
-                mouth = true
-            }
-        }
-        return left && right && mouth
-    }
-
     /** [design] with a neck that carries its head and, unless it is a person, the proportions of a face to care for. */
     fun endear(design: FormDesign): FormDesign {
         val others = design.others.map(::one)

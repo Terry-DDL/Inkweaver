@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.BondWord
@@ -96,6 +97,7 @@ internal class CreatureLife(
     long: Boolean = false,
     /** It flies, so it lives in the air (IW-130). */
     private val flyer: Boolean = false,
+    private val rigid: Boolean = false,
     answerOnNear: Boolean = false,
     /** Where its eyes are and how large its head is, in the drawing's frame; what flies looks at them with it. */
     private val look: BodyBend.Face? = null,
@@ -127,6 +129,7 @@ internal class CreatureLife(
         faceOff = faceOf(design)?.let { wrapAngle(it - frontAngle) } ?: 0f,
         long = BodyFront.long(design, frontAngle) && !showsItsSide(design),
         flyer = flies(design, legCount),
+        rigid = rigid(design),
         answerOnNear = design.kind == DesignKind.OBJECT && design.effectiveLife().bond == null && design.effectiveLife().near.isEmpty() && design.effectiveLife().touch.isNotEmpty(),
         look = if (flies(design, legCount)) BodyBend.face(design, BodyFrame(frontAngle)) else null,
         manners = mannersOf(
@@ -333,9 +336,9 @@ internal class CreatureLife(
     private var chainless = false
 
     // In the air the flight shapes the body: it does not rear, curl or coil as it would on the ground.
-    val rise: Float get() = if (flight != null) 0f else player.rise
+    val rise: Float get() = if (rigid || flight != null) 0f else player.rise
     val peer: Float get() = if (flight != null) 0f else player.peer
-    val curl: Float get() = if (flight != null) 0f else player.curl
+    val curl: Float get() = if (rigid || flight != null) 0f else player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadY = 1.65f
@@ -370,9 +373,9 @@ internal class CreatureLife(
     var headYaw = 0f; private set
     var speedNow = 0f; private set
     val long: Boolean get() = player.long
-    val tip: Float get() = if (flight != null) 0f else player.tip
-    val lean: Float get() = if (flight != null) 0f else player.lean
-    val spread: Float get() = player.spread
+    val tip: Float get() = if (rigid) 0f else if (flight != null) 0f else player.tip
+    val lean: Float get() = if (rigid) 0f else if (flight != null) 0f else player.lean
+    val spread: Float get() = if (rigid) 0f else player.spread
     var worldFx: LifeAction? = null; private set
     var isActive = false; private set
     val cyclePhase: Float get() = if (flight != null) beat else player.cyclePhase
@@ -588,6 +591,9 @@ internal class CreatureLife(
         squashY = player.squashY
         worldFx = player.worldFx
         if (flyer && (flight != null || (if (grows) walkSec >= WALK_SEC else stands))) fly(dt, head) else walker?.let { walk(it, dt) }
+        if (rigid) { pitchDeg = 0f; rollDeg = 0f; squashY = 1f; tiltX = 0f; tiltZ = 0f }
+        // What has wheels of its own rolls on them; a thing that is one wheel still rolls as a whole.
+        if (rigid && plan.rules.any { it.kind == ActKind.TURN && it.target.isNotEmpty() }) rollSpinDeg = 0f
 
         if (onMotionSound != null) {
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
@@ -741,6 +747,13 @@ internal class CreatureLife(
             return (design.effectiveLife().can != null && grounded(design, legCount).fly >= 0.5f) ||
                 (world.setting == Setting.AIR && design.effectiveLife().effectiveMotion(design).carry == MotionCarry.FLOAT)
         }
+
+        /**
+         * A made thing, or ink with no face, has no body that could bend: it stays level and in one piece, whatever it
+         * is told to do. Its own rules still move its parts.
+         */
+        fun rigid(design: FormDesign): Boolean = design.kind == DesignKind.OBJECT ||
+            design.kind == DesignKind.ABSTRACT && BodyFront.faceAngle(design) == null
 
         /** A creature or ink spirit, or anything the answer says walks, swims, flies or rolls. */
         fun isAlive(design: FormDesign): Boolean =

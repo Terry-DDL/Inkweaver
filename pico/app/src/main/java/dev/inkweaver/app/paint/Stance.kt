@@ -12,6 +12,8 @@ import kotlin.math.sqrt
  */
 internal class Stance private constructor(
     private val back: Float, private val length: Float, private val ground: Float, private val height: Float, halfWidth: Float,
+    /** Without legs the rear stays on the ground: what tips or rears moves the front third only. */
+    private val legless: Boolean,
 ) {
     /** A short high body tips less, a wide one curves less: the skin is never strained by more than it can take. */
     private val tipShare = (TIP_ROOM * length / height.coerceAtLeast(0.05f)).coerceAtMost(1f)
@@ -103,10 +105,11 @@ internal class Stance private constructor(
         val u = (px - back) / length
         val up = (py - ground).coerceAtLeast(0f)
         var x = px + lean * up
-        var y = py + up * tip * (2f * smooth(u) - 1f)
+        val front = smooth((u - FRONT_FROM) / (1f - FRONT_FROM))
+        var y = py + up * tip * if (legless) front else 2f * smooth(u) - 1f
         var z = pz * (1f + spread)
         // The front third comes up like a neck, the head staying level so that the face is seen; feet stay down.
-        val w = rise * smooth((u - RISE_FROM) / (RISE_FULL - RISE_FROM))
+        val w = rise * if (legless) front else smooth((u - RISE_FROM) / (RISE_FULL - RISE_FROM))
         if (w != 0f) {
             y += w * smooth(up / (height * RISE_FEET))
             x -= w * RISE_DRAWS_BACK
@@ -126,6 +129,7 @@ internal class Stance private constructor(
 
     companion object {
         private const val PIVOT = 0.5f
+        private const val FRONT_FROM = 0.62f
         private const val STEP = 0.02f
         private const val RISE_FROM = 0.35f
         private const val RISE_FULL = 1f
@@ -150,7 +154,7 @@ internal class Stance private constructor(
             return t * t * (3f - 2f * t)
         }
 
-        fun of(meshes: List<FloatArray>, ground: Float): Stance? {
+        fun of(meshes: List<FloatArray>, ground: Float, legless: Boolean): Stance? {
             var lo = Float.MAX_VALUE; var hi = -Float.MAX_VALUE
             var top = ground
             var wide = 0f
@@ -161,7 +165,7 @@ internal class Stance private constructor(
                 wide += abs(m[i + 2]); count++
             }
             // Twice the mean distance from the middle is about the half width of the trunk, whatever sticks far out.
-            return if (hi - lo < 0.05f) null else Stance(lo, hi - lo, ground, top - ground, 2f * wide / count)
+            return if (hi - lo < 0.05f) null else Stance(lo, hi - lo, ground, top - ground, 2f * wide / count, legless)
         }
     }
 }

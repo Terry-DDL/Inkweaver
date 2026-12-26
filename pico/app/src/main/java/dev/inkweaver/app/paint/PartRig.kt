@@ -38,6 +38,54 @@ class PreparedPartRig internal constructor(
     fans: List<dev.inkweaver.app.form.FanGeometry> = emptyList(),
     internal val mouthRig: MouthRig? = null,
 ) {
+    init {
+        outlinesFollow(bindingsByBatchIndex.values)
+    }
+
+    /**
+     * An outline shell is cut into other pieces and smoothed another way than what lies under it. Hung on its own it
+     * parts from a thin wing or fin as that bends and shows through as black, so each vertex of it hangs just as the
+     * vertex it outlines.
+     */
+    private fun outlinesFollow(binds: Collection<PartRig.SkinBinding>) {
+        data class Point(val x: Float, val y: Float, val z: Float)
+        fun point(p: FloatArray, v: Int) = Point(p[v * 3], p[v * 3 + 1], p[v * 3 + 2])
+        val places = HashMap<Point, Pair<PartRig.SkinBinding, Int>>()
+        for (under in binds) if (under.onSkin == null) {
+            for (v in 0 until under.vertexCount) places.putIfAbsent(point(under.restDesignPos, v), under to v)
+        }
+        for (line in binds) {
+            val on = line.onSkin ?: continue
+            val anchors = line.detailAnchors.toMutableList()
+            val taken = HashMap<PartRig.DetailAnchor, Int>()
+            for (dv in 0 until line.vertexCount) {
+                val (under, v) = places[point(on, dv)] ?: continue
+                for (k in 0 until 4) { line.joints[dv * 4 + k] = under.joints[v * 4 + k]; line.weights[dv * 4 + k] = under.weights[v * 4 + k] }
+                val bent = under.bend
+                val own = line.bend
+                if (own != null && bent != null) {
+                    own.head[dv] = bent.head[v]
+                    for (k in bent.level.indices) own.level[k][dv] = bent.level[k][v]
+                    val pieces = bent.share.size / under.vertexCount
+                    if (pieces > 0) System.arraycopy(bent.share, v * pieces, own.share, dv * pieces, pieces)
+                }
+                val formed = under.form
+                val form = line.form
+                if (form != null && formed != null) {
+                    form.segment[dv] = formed.segment[v]
+                    form.along[dv] = formed.along[v]
+                }
+                val mine = line.pieceOf
+                val theirs = under.pieceOf
+                if (mine != null && theirs != null) {
+                    val anchor = under.detailAnchors[theirs[v]]
+                    mine[dv] = taken.getOrPut(anchor) { anchors += anchor; anchors.size - 1 }
+                }
+            }
+            line.detailAnchors = anchors
+        }
+    }
+
     /** For a walker: how each mesh hangs on the bones. Made here, while the scene is prepared, not at its first step. */
     internal val hung: Map<PartRig.SkinBinding, Skeleton.Weights> = HashMap<PartRig.SkinBinding, Skeleton.Weights>().also { made ->
         val skeleton = rig.skeleton ?: return@also
@@ -592,6 +640,7 @@ internal class PartRig private constructor(
                     val sBend = sb.bend
                     if (ownBend != null && sBend != null) {
                         ownBend.head[dv] = sBend.head[sv]
+                        for (k in sBend.level.indices) ownBend.level[k][dv] = sBend.level[k][sv]
                         val pieces = sBend.share.size / sb.vertexCount
                         if (pieces > 0) System.arraycopy(sBend.share, sv * pieces, ownBend.share, dv * pieces, pieces)
                     }
@@ -638,6 +687,7 @@ internal class PartRig private constructor(
                     val sBend = sb.bend
                     if (ownBend != null && sBend != null) {
                         ownBend.head[dv] = sBend.head[bestSv]
+                        for (k in sBend.level.indices) ownBend.level[k][dv] = sBend.level[k][bestSv]
                         val pieces = if (sb.vertexCount > 0) sBend.share.size / sb.vertexCount else 0
                         if (pieces > 0) {
                             System.arraycopy(sBend.share, bestSv * pieces, ownBend.share, dv * pieces, pieces)
@@ -1576,10 +1626,13 @@ internal class PartRig private constructor(
                 mCounter++
             }
 
+            // Ink with no face moves as one whole. A made thing keeps the movements of its own parts, and no more.
+            val rigid = CreatureLife.rigid(design)
+            if (rigid && design.kind == dev.inkweaver.app.form.DesignKind.ABSTRACT) return null
             val needsSpineOnly = motion.wave > 0.05f || motion.carry == MotionCarry.FLOAT
             val alive = CreatureLife.isAlive(design)
-            val bend = if (alive) BodyBend.createCanonical(design, frame) else null
-            val form = if (alive) BodyForm.createCanonical(design, frame, groundY, long = (bend?.joints ?: 0) > 0) else null
+            val bend = if (alive && !rigid) BodyBend.createCanonical(design, frame) else null
+            val form = if (alive && !rigid) BodyForm.createCanonical(design, frame, groundY, long = (bend?.joints ?: 0) > 0) else null
             if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly && bend == null && form == null) return null
             val skeleton = if (walking.isEmpty()) null else {
                 val hanging = motionChains.map { Skeleton.Appendage(it.nodes, detail = it.fan != null) }

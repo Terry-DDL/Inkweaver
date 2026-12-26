@@ -1,6 +1,7 @@
 package dev.inkweaver.app.form
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -64,7 +65,7 @@ object BodyFront {
      * - Otherwise (no long axis, or eyes sit in the middle facing across the wide axis, like a crab), [faceAngle] decides.
      */
     fun angle(design: FormDesign): Float {
-        if (design.life?.front == true || Face.looksOut(design)) return (PI / 2).toFloat()
+        if (drawnFront(design)) return VIEWER
         val (cx, cz, axX, axZ, aspect, halfLong) = bodyAxis(design)
         val face = faceAngle(design, cx, cz)
         val eyes = design.details.filterIsInstance<Eye>()
@@ -103,6 +104,94 @@ object BodyFront {
         return face ?: snapCardinal(atan2(axZ, axX))
     }
 
+    /** A front drawn across the picture plane faces +z, while a profile keeps its body heading. */
+    internal fun drawnFront(design: FormDesign): Boolean {
+        if (design.life?.front == true || frontEyePair(design)) return true
+        if (design.kind != DesignKind.OBJECT || hasEyes(design)) return false
+        return planarSolid(design) || incisedFace(design)
+    }
+
+    private val VIEWER = (PI / 2).toFloat()
+
+    private fun frontEyePair(design: FormDesign): Boolean {
+        val eyes = design.details.filterIsInstance<Eye>()
+        if (eyes.size != 2 || eyes.any { it.mirror || it.look.z <= abs(it.look.x) }) return false
+        val (a, b) = eyes.map { it.center }
+        val wide = abs(a.x - b.x)
+        if (wide <= 2f * maxOf(abs(a.z - b.z), abs(a.y - b.y))) return false
+        // Both eyes must belong to the same broad surface, even if that surface sits at one end of a long body.
+        return design.parts.any { part ->
+            if (part.mirror) return@any false
+            val (centre, half) = when (part) {
+                is Ball -> if (part.cut) return@any false else part.center to part.radii
+                is Box -> part.center to boxHalf(part)
+                is Limb -> return@any false
+            }
+            half.x >= 1.5f * half.z && listOf(a, b).all {
+                abs(it.x - centre.x) <= half.x && abs(it.y - centre.y) <= half.y &&
+                    it.z >= centre.z && it.z <= centre.z + 1.5f * half.z
+            }
+        }
+    }
+
+    private fun boxHalf(part: Box): P3 {
+        val yaw = part.yaw * PI.toFloat() / 180f
+        val c = abs(cos(yaw))
+        val s = abs(sin(yaw))
+        return P3(c * part.half.x + s * part.half.z + abs(part.shiftX), part.half.y,
+            s * part.half.x + c * part.half.z + abs(part.shiftZ))
+    }
+
+    private fun planarSolid(design: FormDesign): Boolean {
+        val lo = FloatArray(3) { Float.POSITIVE_INFINITY }
+        val hi = FloatArray(3) { Float.NEGATIVE_INFINITY }
+        fun take(axis: Int, centre: Float, radius: Float) {
+            lo[axis] = minOf(lo[axis], centre - radius)
+            hi[axis] = maxOf(hi[axis], centre + radius)
+        }
+        for (part in design.parts) {
+            if (part.mirror) return false
+            when (part) {
+                is Limb -> for (i in part.nodes.indices step 4) for (axis in 0..2) {
+                    take(axis, part.nodes[i + axis], part.nodes[i + 3])
+                }
+                is Ball -> if (!part.cut) {
+                    take(0, part.center.x, part.radii.x)
+                    take(1, part.center.y, part.radii.y)
+                    take(2, part.center.z, part.radii.z)
+                }
+                is Box -> {
+                    val half = boxHalf(part)
+                    take(0, part.center.x, half.x)
+                    take(1, part.center.y, half.y)
+                    take(2, part.center.z, half.z)
+                }
+            }
+        }
+        val width = hi[0] - lo[0]
+        val height = hi[1] - lo[1]
+        return width > 0f && height > 0f && hi[2] - lo[2] <= 0.15f * minOf(width, height)
+    }
+
+    private fun incisedFace(design: FormDesign): Boolean {
+        val marks = design.details.filterIsInstance<Line>().filter { !it.mirror && it.points.size >= 3 }
+        // A recessed mouth below two marks at eye level can describe a face without Eye details.
+        return design.parts.filterIsInstance<Ball>().any { mouth ->
+            if (!mouth.cut || mouth.mirror || mouth.center.z <= 0f || mouth.radii.x <= mouth.radii.y) return@any false
+            val c = mouth.center
+            val above = marks.map { it.points[it.points.size / 2] }.filter {
+                it.y > c.y + mouth.radii.y && it.y - c.y <= 2f * mouth.radii.x &&
+                    abs(it.z - c.z) <= mouth.radii.z
+            }
+            above.any { left ->
+                left.x < c.x && above.any { right ->
+                    right.x > c.x && abs(left.y - right.y) <= mouth.radii.y &&
+                        right.x - left.x in mouth.radii.x..(3f * mouth.radii.x)
+                }
+            }
+        }
+    }
+
     /** True when the trunk is clearly longer along [front] than it is wide (IW-59). */
     fun long(design: FormDesign, front: Float): Boolean {
         val c = cos(front); val s = sin(front)
@@ -137,6 +226,7 @@ object BodyFront {
     }
 
     fun faceAngle(design: FormDesign): Float? {
+        if (frontEyePair(design)) return VIEWER
         val (cx, cz) = bodyAxis(design)
         return faceAngle(design, cx, cz)
     }

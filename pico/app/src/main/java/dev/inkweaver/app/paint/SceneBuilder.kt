@@ -289,6 +289,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         }
         for ((idx, b) in pendingDetails) {
             rigBindings[idx] = rigCandidate!!.bindDetailsByComponent(b.positions, b.indices, skinBind = mainSkinBind)
+                .also { it.onSkin = b.contourBase }
         }
         // What a touch can move stays writable (IW-43).
         val acts = PreparedActs.of(world, rigSource, preparedBatches.map { it.batch })
@@ -431,7 +432,7 @@ private fun prepareSubject(
         for (i in own) {
             val b = batches[i].batch
             if (b.texture == PaintTexture.GRAIN) {
-                bindings[i] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = subSkin)
+                bindings[i] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = subSkin).also { it.onSkin = b.contourBase }
             }
         }
         PreparedPartRig(rig, bindings, shells = world.legShells[number], fans = world.movingFans[number].orEmpty())

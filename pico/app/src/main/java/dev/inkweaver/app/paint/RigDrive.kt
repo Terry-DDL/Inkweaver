@@ -32,7 +32,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     private var hasRigPhase = false
     private var posed = false
     private val localHeadCanon = FloatArray(3)
-    private val stance = prepared?.let { Stance.of(it.bindingsByBatchIndex.values.map { b -> b.basePos }, it.rig.groundY) }
+    private val stance = prepared?.let { Stance.of(it.bindingsByBatchIndex.values.map { b -> b.basePos }, it.rig.groundY, it.rig.legCount == 0) }
 
     /** The farthest point of the skin and its details from the middle it turns about, seen from above. */
     private val span = prepared?.let { pr ->
@@ -278,6 +278,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
                 if (life.long && skin != null) stance.carry(bind.outPos, skin.outPos, bind.pieceOf!!, bind.detailAnchors)
             }
             for (bind in all) if (!life.long || bind.skin == null) stance.apply(bind.outPos)
+            for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
+        }
+        val own = pr.rig.bend
+        if (life != null && own != null) {
+            val all = pr.bindingsByBatchIndex.values
+            for (bind in all) pr.rig.frame.toCanonInPlace(bind.outPos)
+            own.hold(all, pr.rig.groundY)
             for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
         }
         posed = true
