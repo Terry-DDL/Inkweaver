@@ -91,7 +91,8 @@ internal class MouthRig private constructor(
             }
             val bind = bindings[m.batchIndex] ?: continue
             val reveal = smoothstep(0f, 0.28f, curOpen)
-            val fwdShift = reveal * (m.retractDist + 0.005f)
+            val upperShift = reveal * (m.retractDist * 0.78f)
+            val lowerShift = reveal * (m.retractDist * 0.86f)
             val jawAngle = curOpen * m.maxJawAngleRad
 
             // 1. Drawn upper lip: lifts softly along +up, pinned at corners.
@@ -131,13 +132,13 @@ internal class MouthRig private constructor(
                 }
             }
 
-            // 3. Dark upper palate + throat back: rigid forward slide + subtle upward tilt (zero edge stretch).
+            // 3. Dark upper palate + throat back: rigid forward slide capped strictly inside closed head margin (zero forehead poke-through).
             if (m.cavityUpperVerts.isNotEmpty()) {
-                val upTilt = -jawAngle * 0.14f
+                val upTilt = if (m.isSnout) -jawAngle * 0.04f else 0f
                 transformRigid(
                     bind.basePos, m.cavityUpperVerts, m.restCavityUpper,
                     m.hx, m.hy, m.hz, m.rx, m.ry, m.rz, upTilt,
-                    m.fx * fwdShift, m.fy * fwdShift, m.fz * fwdShift,
+                    m.fx * upperShift, m.fy * upperShift, m.fz * upperShift,
                 )
             }
 
@@ -147,15 +148,15 @@ internal class MouthRig private constructor(
                 transformRigid(
                     bind.basePos, m.cavityLowerVerts, m.restCavityLower,
                     m.hx, m.hy, m.hz, m.rx, m.ry, m.rz, jawAngle * 0.85f,
-                    m.fx * fwdShift - m.ux * floorDrop,
-                    m.fy * fwdShift - m.uy * floorDrop,
-                    m.fz * fwdShift - m.uz * floorDrop,
+                    m.fx * lowerShift - m.ux * floorDrop,
+                    m.fy * lowerShift - m.uy * floorDrop,
+                    m.fz * lowerShift - m.uz * floorDrop,
                 )
             }
 
             // 5. Sculpted tongue: rigid forward slide + lower jaw hinge (lifts gently above dark floor).
             if (m.tongueVerts.isNotEmpty()) {
-                val tongueShift = reveal * (m.retractDist + 0.010f)
+                val tongueShift = reveal * (m.retractDist * 0.94f)
                 val tongueDrop = if (m.isSnout) 0f else curOpen * m.maxOpenHeight * 0.14f
                 transformRigid(
                     bind.basePos, m.tongueVerts, m.restTongue,

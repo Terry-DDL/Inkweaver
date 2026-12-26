@@ -90,6 +90,8 @@ internal object MouthBuilder {
         val drawnPath: FloatArray?,
         val lipRadius: Float,
         val hasTongue: Boolean,
+        val anchor: P3,
+        val restMargin: Float,
     )
 
     fun build(
@@ -256,7 +258,10 @@ internal object MouthBuilder {
         val chinClear = probeDownClearance(field, P3(center.x - fwd.x * min(0.06f, skullDepth * 0.25f), center.y - fwd.y * min(0.06f, skullDepth * 0.25f), center.z - fwd.z * min(0.06f, skullDepth * 0.25f)), up, maxD = 0.6f)
 
         val pocketDepth = min(skullDepth * 0.42f, halfWidth * 0.88f).coerceIn(0.048f, 0.26f)
-        val retractDist = min(skullDepth * 0.16f, max(0.028f, pocketDepth * 0.34f)).coerceIn(0.024f, 0.065f)
+        val (anchor, anchorSdf) = findDeepestAnchor(field, center, fwd, min(skullDepth * 0.55f, pocketDepth * 0.90f))
+        val rawRetract = min(skullDepth * 0.14f, max(0.020f, pocketDepth * 0.24f)).coerceIn(0.018f, 0.038f)
+        val retractDist = min(rawRetract, (-anchorSdf * 0.62f).coerceAtLeast(0.012f)).coerceIn(0.012f, 0.038f)
+        val restMargin = min(retractDist + 0.008f, (-anchorSdf * 0.88f).coerceAtLeast(0.014f)).coerceAtLeast(0.014f)
         val maxOpenHeight = min(halfWidth * 0.56f, max(chinClear * 0.68f, halfWidth * 0.34f)).coerceIn(0.036f, 0.22f)
         val hinge = P3(
             center.x - fwd.x * (pocketDepth * 1.15f) - up.x * (maxOpenHeight * 0.10f),
@@ -269,6 +274,7 @@ internal object MouthBuilder {
             halfWidth = halfWidth, maxOpenHeight = maxOpenHeight, pocketDepth = pocketDepth,
             retractDist = retractDist, maxJawAngleRad = (23f * PI / 180.0).toFloat(),
             isSnout = false, drawnLine = d, drawnPath = sampled, lipRadius = baseR, hasTongue = hasTongue,
+            anchor = anchor, restMargin = restMargin,
         )
     }
 
@@ -371,7 +377,10 @@ internal object MouthBuilder {
         } else {
             min(bestDepth * 0.44f, halfWidth * 0.92f).coerceIn(0.050f, 0.32f)
         }
-        val retractDist = min(bestDepth * 0.16f, max(0.022f, pocketDepth * 0.24f)).coerceIn(0.020f, 0.058f)
+        val (anchor, anchorSdf) = findDeepestAnchor(field, center, fwd, min(bestDepth * 0.55f, pocketDepth * 0.90f))
+        val rawRetract = min(bestDepth * 0.14f, max(0.018f, pocketDepth * 0.20f)).coerceIn(0.016f, 0.036f)
+        val retractDist = min(rawRetract, (-anchorSdf * 0.62f).coerceAtLeast(0.012f)).coerceIn(0.012f, 0.036f)
+        val restMargin = min(retractDist + 0.008f, (-anchorSdf * 0.88f).coerceAtLeast(0.014f)).coerceAtLeast(0.014f)
         val maxJawAngleRad = ((if (isSnout) 28f else 22f) * PI / 180.0).toFloat()
         val snoutLeverOpen = if (isSnout) pocketDepth * sin(maxJawAngleRad) * 1.15f else 0f
         val maxOpenHeight = if (isSnout) {
@@ -394,6 +403,7 @@ internal object MouthBuilder {
             halfWidth = halfWidth, maxOpenHeight = maxOpenHeight, pocketDepth = pocketDepth,
             retractDist = retractDist, maxJawAngleRad = maxJawAngleRad,
             isSnout = isSnout, drawnLine = null, drawnPath = null, lipRadius = 0f, hasTongue = hasTongue,
+            anchor = anchor, restMargin = restMargin,
         )
     }
 
@@ -435,9 +445,9 @@ internal object MouthBuilder {
         val hasDrawn = s.drawnLine != null
         val backZ = -s.retractDist - s.pocketDepth * 0.62f
         val frontZ = -s.retractDist - if (hasDrawn) 0.010f else 0.022f
-        val safeW = s.halfWidth * (if (hasDrawn) 0.90f else 0.84f)
-        val upH = s.maxOpenHeight * (if (hasDrawn) 0.30f else 0.22f)
-        val downThroatH = s.maxOpenHeight * 0.84f
+        val safeW = s.halfWidth * (if (hasDrawn) 0.88f else 0.80f)
+        val upH = s.maxOpenHeight * (if (hasDrawn) 0.20f else 0.08f)
+        val downThroatH = s.maxOpenHeight * 0.80f
 
         for (r in 0..rows) {
             val v = r.toFloat() / rows // 0 = bottom of throat back, 0.5 = deep throat apex, 1 = front upper lip edge
@@ -464,7 +474,7 @@ internal object MouthBuilder {
                 val lx = u * safeW * (if (isBackWall) 0.84f else (0.84f + 0.16f * ((v - 0.5f) * 2f)))
                 val ly = localYBase * (0.28f + 0.72f * arch)
                 val lz = localZ - (1f - arch) * s.pocketDepth * 0.14f
-                val p = pullStrictlyInside(toWorld(s, lx, ly, lz), s, field, margin = 0.014f)
+                val p = pullStrictlyInside(toWorld(s, lx, ly, lz), s, field, margin = s.restMargin)
                 grid[r * (cols + 1) + c] = out.vertex(p.x, p.y, p.z)
             }
         }
@@ -507,7 +517,7 @@ internal object MouthBuilder {
                 val lx = u * safeW * (0.82f + 0.18f * v)
                 val ly = -floorCup * arch * (0.4f + 0.6f * (1f - v)) - 0.008f
                 val lz = localZ - (1f - arch) * s.pocketDepth * 0.12f
-                val p = pullStrictlyInside(toWorld(s, lx, ly, lz), s, field, margin = 0.014f)
+                val p = pullStrictlyInside(toWorld(s, lx, ly, lz), s, field, margin = s.restMargin)
                 grid[r * (cols + 1) + c] = out.vertex(p.x, p.y, p.z)
             }
         }
@@ -556,7 +566,7 @@ internal object MouthBuilder {
                 val lx = u * halfW * widthEnv
                 val ly = -s.maxOpenHeight * 0.18f + thick * round * tipTaper * groove
                 val lz = localZ - (1f - round) * (tipZ - backZ) * 0.12f * v
-                val p = pullStrictlyInside(toWorld(s, lx, ly, lz), s, field, margin = 0.016f)
+                val p = pullStrictlyInside(toWorld(s, lx, ly, lz), s, field, margin = s.restMargin)
                 topGrid[r * (cols + 1) + c] = out.vertex(p.x, p.y, p.z)
             }
         }
@@ -579,7 +589,7 @@ internal object MouthBuilder {
             val lx = u * halfW * 0.48f
             val ly = -s.maxOpenHeight * 0.22f - thick * 0.22f
             val lz = tipZ - 0.010f
-            val p = pullStrictlyInside(toWorld(s, lx, ly, lz), s, field, margin = 0.016f)
+            val p = pullStrictlyInside(toWorld(s, lx, ly, lz), s, field, margin = s.restMargin)
             out.vertex(p.x, p.y, p.z)
         }
         for (c in 0 until cols) {
@@ -593,23 +603,53 @@ internal object MouthBuilder {
         return start until out.vertexCount
     }
 
+    /** Finds the deepest interior point along `-fwd` behind the mouth surface so rest retraction never exceeds skull thickness. */
+    private fun findDeepestAnchor(field: SculptField, surface: P3, fwd: P3, maxDist: Float): Pair<P3, Float> {
+        var bestPt = P3(surface.x - fwd.x * 0.04f, surface.y - fwd.y * 0.04f, surface.z - fwd.z * 0.04f)
+        var bestSdf = field.sample(bestPt.x, bestPt.y, bestPt.z)
+        var d = 0.02f
+        val end = max(0.06f, maxDist)
+        while (d <= end) {
+            val px = surface.x - fwd.x * d
+            val py = surface.y - fwd.y * d
+            val pz = surface.z - fwd.z * d
+            val s = field.sample(px, py, pz)
+            if (s < bestSdf) {
+                bestSdf = s
+                bestPt = P3(px, py, pz)
+            }
+            d += 0.015f
+        }
+        return bestPt to bestSdf
+    }
+
     /** Ensures every closed-mouth interior vertex sits strictly inside the head SDF (`field <= -margin`). */
     private fun pullStrictlyInside(p: P3, s: Site, field: SculptField, margin: Float): P3 {
         var px = p.x; var py = p.y; var pz = p.z
         var sd = field.sample(px, py, pz)
         if (sd <= -margin) return p
-        // Nudge toward the recessed center behind the mouth until strictly inside the skull SDF.
-        val anchorX = s.center.x - s.fwd.x * (s.retractDist + s.pocketDepth * 0.35f)
-        val anchorY = s.center.y - s.fwd.y * (s.retractDist + s.pocketDepth * 0.35f)
-        val anchorZ = s.center.z - s.fwd.z * (s.retractDist + s.pocketDepth * 0.35f)
-        repeat(8) {
-            if (sd <= -margin) return P3(px, py, pz)
-            px = px * 0.72f + anchorX * 0.28f
-            py = py * 0.72f + anchorY * 0.28f
-            pz = pz * 0.72f + anchorZ * 0.28f
-            sd = field.sample(px, py, pz)
+        val ax = s.anchor.x; val ay = s.anchor.y; val az = s.anchor.z
+        // Binary search along segment p -> anchor so we stay as close to ideal geometry as possible while hitting -margin.
+        var lo = 0f
+        var hi = 1f
+        if (field.sample(ax, ay, az) > -margin) {
+            repeat(12) {
+                if (sd <= -margin) return P3(px, py, pz)
+                px = px * 0.76f + ax * 0.24f
+                py = py * 0.76f + ay * 0.24f
+                pz = pz * 0.76f + az * 0.24f
+                sd = field.sample(px, py, pz)
+            }
+            return P3(px, py, pz)
         }
-        return P3(px, py, pz)
+        repeat(10) {
+            val mid = (lo + hi) * 0.5f
+            val mx = p.x + (ax - p.x) * mid
+            val my = p.y + (ay - p.y) * mid
+            val mz = p.z + (az - p.z) * mid
+            if (field.sample(mx, my, mz) <= -margin) hi = mid else lo = mid
+        }
+        return P3(p.x + (ax - p.x) * hi, p.y + (ay - p.y) * hi, p.z + (az - p.z) * hi)
     }
 
     private fun toWorld(s: Site, lx: Float, ly: Float, lz: Float): P3 = P3(

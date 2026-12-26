@@ -463,7 +463,7 @@ class MouthsAndRootsTest {
             val dy = mouthBind.basePos[cavV * 3 + 1] - restSnapshot[cavV * 3 + 1]
             val dz = mouthBind.basePos[cavV * 3 + 2] - restSnapshot[cavV * 3 + 2]
             val moveDist = sqrt(dx * dx + dy * dy + dz * dz)
-            assertTrue("${c.label} dark cavity did not move on open ($moveDist)", moveDist > 0.015f)
+            assertTrue("${c.label} dark cavity did not move on open ($moveDist)", moveDist > 0.008f)
 
             // 2. Verify opening mouth itself never trips PartRig's emergency brake (at rest or walking).
             rig.poseAt(0f, active = false)
@@ -559,10 +559,105 @@ class MouthsAndRootsTest {
     }
 
     @Test
+    fun everyHeadAttachmentComponentRootsInsideHeadAcrossUnseenSeeds() {
+        val cases = UNSEEN_SEEDS.mapIndexed { idx, seed ->
+            SubjectCase("unseen_0${idx + 1}", randomUnseenCreature(seed, variant = idx))
+        } + (0 until 8).map { k ->
+            val seed = 810_000L + k * 6151L
+            SubjectCase("randRoot_$k", randomUnseenCreature(seed))
+        }
+        val failures = ArrayList<String>()
+        for (c in cases) {
+            val built = FormEngine.build(c.design, 7L, PaintLimits.FORM)
+            val sc = built.sculpture!!
+            for (g in built.details) {
+                if (g.eyes || g.mouthParts.isNotEmpty() || g.skinned) continue
+                val pos = g.mesh.positions
+                val idx = g.mesh.indices
+                val vc = pos.size / 3
+                val parent = IntArray(vc) { it }
+                fun find(a: Int): Int {
+                    var x = a
+                    while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x] }
+                    return x
+                }
+                fun unite(a: Int, b: Int) {
+                    val ra = find(a); val rb = find(b)
+                    if (ra != rb) parent[ra] = rb
+                }
+                for (t in idx.indices step 3) {
+                    unite(idx[t], idx[t + 1])
+                    unite(idx[t + 1], idx[t + 2])
+                }
+                val compMinSdf = HashMap<Int, Float>()
+                val compMinPos = HashMap<Int, FloatArray>()
+                for (v in 0 until vc) {
+                    val r = find(v)
+                    val x = pos[v * 3]; val y = pos[v * 3 + 1]; val z = pos[v * 3 + 2]
+                    val s = sc.field.sample(x, y, z)
+                    val prev = compMinSdf[r]
+                    if (prev == null || s < prev) {
+                        compMinSdf[r] = s
+                        compMinPos[r] = floatArrayOf(x, y, z)
+                    }
+                }
+                for ((r, minSdf) in compMinSdf) {
+                    if (minSdf > -0.010f) {
+                        val p = compMinPos[r]!!
+                        failures += "${c.label} comp@$r minSdf=$minSdf at (${p[0]}, ${p[1]}, ${p[2]})"
+                    }
+                }
+            }
+        }
+        assertTrue("Floating head attachments found:\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
+    @Test
+    fun openMouthCavityDoesNotPokeThroughSolidUpperHeadSkin() {
+        val cases = loadAllTwelve() + (0 until 8).map { k ->
+            val seed = 910_000L + k * 7331L
+            SubjectCase("randOpen_$k", randomUnseenCreature(seed))
+        }
+        val failures = ArrayList<String>()
+        for (c in cases) {
+            val built = FormEngine.build(c.design, 7L, PaintLimits.FORM)
+            val sc = built.sculpture!!
+            val (world, rig, pair) = buildRiggedWorld(c.design)
+            val (bindings, mouthRig) = pair
+            mouthRig.update(1.0f, bindings)
+            val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+            val mb = world.mouthBindings.first()
+            val part = mb.part
+            val mouthBatchIdx = batches.indexOf(mb.batch)
+            val mouthBind = bindings[mouthBatchIdx]!!
+            mouthBind.copyCanonRestToOut()
+            rig.frame.toDesignInPlace(mouthBind.outPos)
+            val out = mouthBind.outPos
+            var maxOutSdf = -Float.MAX_VALUE
+            var worstLy = 0f
+            for (v in part.cavityUpperRange) {
+                val vi = mb.vertexOffset + v
+                val px = out[vi * 3]; val py = out[vi * 3 + 1]; val pz = out[vi * 3 + 2]
+                val s = sc.field.sample(px, py, pz)
+                if (s > maxOutSdf) {
+                    maxOutSdf = s
+                    worstLy = (px - part.center.x) * part.up.x + (py - part.center.y) * part.up.y + (pz - part.center.z) * part.up.z
+                }
+            }
+            val limit = if (part.isSnout) 0.008f else 0.003f
+            if (maxOutSdf > limit) {
+                failures += "${c.label} (isSnout=${part.isSnout}, hasDrawn=${part.hasDrawnLine}, retract=${part.retractDist}) cavityUpper pokes outside head: maxSdf=$maxOutSdf at ly=$worstLy"
+            }
+        }
+        assertTrue("Open cavityUpper protrudes through head skin:\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
+    @Test
     fun captureBeforeOrComposeAfterSheetWhenRequested() {
-        val beforeDir = File("/tmp/iw99d_before").takeIf { it.isDirectory }
-        val afterDir = File("/tmp/iw99d_after").takeIf { it.isDirectory }
-        val outDir = File("/tmp/iw99d_out").takeIf { it.isDirectory }
+        val mode = System.getProperty("iw99d.mode") ?: ""
+        val beforeDir = File(System.getProperty("iw99d.beforeDir") ?: "/tmp/iw99d_before").takeIf { it.isDirectory }
+        val afterDir = if (mode == "before") null else File(System.getProperty("iw99d.afterDir") ?: "/tmp/iw99d_after").takeIf { it.isDirectory }
+        val outDir = if (mode == "before") null else File(System.getProperty("iw99d.outDir") ?: "/tmp/iw99d_out").takeIf { it.isDirectory }
         if (beforeDir == null && afterDir == null) return
 
         val eyeHelper = EyeToEyeTest()
