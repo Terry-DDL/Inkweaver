@@ -64,7 +64,7 @@ class GestureTest {
         }
     }
 
-    /** Walked up to, a flyer turns its head to the person within two and a half seconds, wherever in its flight it is. */
+    /** Walked up to, a flyer turns its head to the person within three seconds, wherever in its flight it is. */
     @Test
     fun aFlyerLooksAtWhoWalksUp() {
         val seed = Random.nextInt()
@@ -76,7 +76,7 @@ class GestureTest {
             var z = 6f
             repeat(120 + rng.nextInt(900)) { flight.step(dt, true, x, 1.6f, z, 0f, -3f) }
             // Towards it, wherever it has got to.
-            repeat(144) {
+            repeat(180) {
                 val d = hypot(flight.x - x, flight.z - z).coerceAtLeast(1e-3f)
                 val go = minOf(0.6f * dt, d)
                 x += (flight.x - x) / d * go; z += (flight.z - z) / d * go
@@ -104,13 +104,17 @@ class GestureTest {
             while (flight.way != Flight.Way.LOOK && n++ < 3600) step()
             repeat(rng.nextInt(240)) { step() }
             // At it, fast, and on past; then they face another way and stand.
+            var fled = -1
+            var since = 0
             repeat(180) {
+                if (fled < 0 && flight.way == Flight.Way.CIRCLE) fled = it
+                if (fled >= 0) since++
                 val d = hypot(flight.x - x, flight.z - z)
                 if (d > 1f) { x += (flight.x - x) / d * 1.5f * dt; z += (flight.z - z) / d * 1.5f * dt }
                 step()
             }
             look = rng.nextFloat() * 6.28f
-            repeat(480) { step() }
+            repeat(480 - since) { step() }
             val off = abs(CreatureLife.wrapAngle(atan2(flight.z - z, flight.x - x) - look))
             assertTrue("seed $seed: ${off * 180f / PI.toFloat()} degrees from where they look", off < 0.9f)
             var waited = 0

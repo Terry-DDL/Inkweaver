@@ -315,7 +315,7 @@ internal class Flight(private val length: Float) {
         private const val TURNED_AWAY = 0.7f
         /** Farther than this off where they look, it is out of their view; and how fast it then comes back. */
         private const val IN_VIEW = 0.5f
-        private const val RETURN_SPEED = 3f
+        private const val RETURN_SPEED = 4f
         /** Metres a second: slower than this, somebody is standing; after this long it comes. */
         private const val STILL = 0.2f
         private const val PATIENCE = 2.5f
