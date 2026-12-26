@@ -59,6 +59,7 @@ class SkinHoldsTest {
         val totalFrames: Int,
         val minBrake: Float,
         val restErr: Float,
+        val jerk: Float = 0f,
     )
 
     /** Owner's own way of walking from replay/Replay2.kt. */
@@ -193,7 +194,13 @@ class SkinHoldsTest {
 
     /** Replays full `RigDrive` (layers r+b+f, coloured body + details) and dumps `r2` shots if `SKIN_DUMP` is set. */
     private fun replayFull(name: String, d: FormDesign, dumpDir: File? = null): Metrics {
-        val sc = Sculptor.build(d.parts, 0xffffff)!!
+        // Sculpted as the app does it: a walker's legs in shells of their own (IW-114).
+        val way = BodyFront.angle(d)
+        val sc = Sculptor.build(
+            d.parts, 0xffffff, organic = true, frontX = cos(way), frontZ = sin(way),
+            eyes = d.details.filterIsInstance<dev.inkweaver.app.form.Eye>(), details = d.details,
+            walkingLegs = PartRig.walkingLegs(d),
+        )!!
         val groups = DetailBuilder.build(d.details, sc)
         var gy = 9f
         var maxR = 0.2f
@@ -212,7 +219,7 @@ class SkinHoldsTest {
         detailBinds.forEachIndexed { idx, db -> binds[idx + 1] = db }
         val isFlap = flapMask(rig, skinBind)
         val life = CreatureLife(d, maxR * 0.85f, emptyList(), 1L, legCount = rig.legCount, frontAngle = fa)
-        val drive = RigDrive(PreparedPartRig(rig, binds))
+        val drive = RigDrive(PreparedPartRig(rig, binds, shells = sc.shells))
         val restOut = drive.pose[0]!!
         var restErr = 0f
         for (i in restOut.indices) restErr = max(restErr, abs(restOut[i] - sc.mesh.positions[i]))
@@ -235,6 +242,9 @@ class SkinHoldsTest {
         val prev = sc.mesh.positions.copyOf()
         var maxBody = 0f; var maxFlap = 0f; var j6 = 0
         var badBody = 0f; var badDet = 0f; var drift = 0f
+        // The farthest any place moves in a frame over what a standing or walking body may (IW-147).
+        var jerk = 0f
+        var swung = false
         while (t < 55f) {
             t += dt; frames++
             val h = floatArrayOf(0f, 1.65f, walkZ(t))
@@ -254,6 +264,9 @@ class SkinHoldsTest {
                 }
                 v++; i += 3
             }
+            val may = WalkingStep.may(drive, life, swung, dt)
+            swung = WalkingStep.swinging(drive)
+            jerk = max(jerk, stepBody / may)
             if (stepBody > 0.06f) j6++
             System.arraycopy(skinBind.outPos, 0, prev, 0, prev.size)
             if (shotOut != null && k < shots.size && t >= shots[k]) {
@@ -267,7 +280,7 @@ class SkinHoldsTest {
             }
         }
         shotOut?.close()
-        return Metrics(name, fa * 57.3f, face?.times(57.3f), maxBody, maxFlap, j6, badBody, badDet, drift, drive.brakeFrames, frames, drive.minBrakeScale, restErr)
+        return Metrics(name, fa * 57.3f, face?.times(57.3f), maxBody, maxFlap, j6, badBody, badDet, drift, drive.brakeFrames, frames, drive.minBrakeScale, restErr, jerk)
     }
 
     @Test
@@ -305,7 +318,8 @@ class SkinHoldsTest {
                     "badBody=${"%.2f".format(full.rawBadBody * 100)}% badDet=${"%.2f".format(full.rawBadDetail * 100)}% drift=${"%.4f".format(full.detailDrift)} " +
                     "brake=${full.brakeFrames}/${full.totalFrames} minBrake=${"%.2f".format(full.minBrake)} restErr=${"%.4f".format(full.restErr)}",
             )
-            if (full.rawBodyJump > 0.06f) errs += "$name fullBody=${full.rawBodyJump}"
+            // It walks on its legs now, it does not glide: the limit is that of a walking leg (IW-147).
+            if (full.jerk > 1f) errs += "$name fullJerk=${full.jerk}"
             if (full.rawFlapJump > 0.15f) errs += "$name fullFlap=${full.rawFlapJump}"
             if (full.rawBadBody > 0.005f) errs += "$name fullBadBody=${full.rawBadBody * 100}%"
             if (full.rawBadDetail > 0.005f) errs += "$name fullBadDet=${full.rawBadDetail * 100}%"
