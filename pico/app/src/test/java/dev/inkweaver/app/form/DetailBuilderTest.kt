@@ -118,4 +118,55 @@ class DetailBuilderTest {
         for (g in groups) checkMesh("colour ${g.color}", g.mesh, 15_000)
         assertTrue(abs(groups[0].mesh.bounds.maxZ + groups[0].mesh.bounds.minZ) < 1e-6f)
     }
+
+    @Test
+    fun headAttachmentsSitWithRootsInsideHeadAcrossRandomSeeds() {
+        val rng = java.util.Random(99107L)
+        for (trial in 0 until 8) {
+            val headR = 0.35f + rng.nextFloat() * 0.25f
+            val sc = Sculptor.build(
+                listOf(Ball(P3(0f, 1.0f, 0f), P3(headR, headR * 0.95f, headR), false, 0.1f, false)),
+                0x886644,
+                FormLimits(),
+                organic = true,
+            )!!
+            val gap = 0.05f + rng.nextFloat() * 0.08f
+            val mirror = trial % 2 == 0
+            val earFan = Fan(
+                P3(0f, 1.0f + headR + gap, if (mirror) headR * 0.35f else 0f),
+                listOf(
+                    P3(-0.12f, 1.0f + headR + 0.55f, if (mirror) headR * 0.55f else 0f),
+                    P3(0.10f, 1.0f + headR + 0.62f, if (mirror) headR * 0.45f else 0f),
+                ),
+                width = 0.14f, color = 0x332211, mirror = mirror,
+            )
+            val whisker = Line(
+                listOf(
+                    P3(headR + gap, 0.92f, 0.15f),
+                    P3(headR + 0.45f, 0.96f, 0.22f),
+                    P3(headR + 0.80f, 0.88f, 0.28f),
+                ),
+                radius = 0.020f, color = 0x443322, mirror = mirror,
+            )
+            val crestSpike = Spike(
+                P3(0f, 1.0f + headR + gap, 0f),
+                P3(-0.08f, 1.0f + headR + 0.55f, 0f),
+                radius = 0.05f, color = 0x554433, mirror = false,
+            )
+            val groups = DetailBuilder.build(listOf(earFan, whisker, crestSpike), sc, isCreature = true)
+            assertEquals(3, groups.size)
+            for (g in groups) {
+                val pos = g.mesh.positions
+                var minSdf = Float.MAX_VALUE
+                for (i in pos.indices step 3) {
+                    val s = sc.field.sample(pos[i], pos[i + 1], pos[i + 2])
+                    if (s < minSdf) minSdf = s
+                }
+                assertTrue(
+                    "trial $trial color ${g.color.toString(16)} should root inside head (minSdf=$minSdf)",
+                    minSdf <= -0.015f,
+                )
+            }
+        }
+    }
 }

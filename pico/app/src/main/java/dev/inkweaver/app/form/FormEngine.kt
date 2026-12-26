@@ -103,6 +103,8 @@ object FormEngine {
                     lifeTemper = lifeTemper,
                     person = Face.person(d),
                     foilEnv = foilEnv,
+                    material = life.effectiveMaterial(d),
+                    hasVoice = life.voice.family != VoiceFamily.NONE || d.nature.moves,
                 ),
             )
         }

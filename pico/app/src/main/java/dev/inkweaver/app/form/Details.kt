@@ -40,6 +40,7 @@ class DetailGroup(
     val translucency: FloatArray? = null,
     /** When true, binds per-vertex smoothly to [PartRig] bones so membranes and fan-only wings/fins bend and fan out cleanly. */
     val smoothSkin: Boolean = false,
+    val mouthParts: List<MouthPart> = emptyList(),
 )
 
 /** Builds the crisp separate pieces of a design. */
@@ -57,7 +58,7 @@ object DetailBuilder {
         Quality(5, 5, 4, 22, 7, 10, 6, floatArrayOf(14f, 24f, 36f, 56f, 96f, 140f), 10, 3, 4),
     )
 
-    private class FaceFrame(
+    internal class FaceFrame(
         val eyeCenters: List<P3>,
         val eyeRadii: FloatArray,
         val midX: Float, val midY: Float, val midZ: Float,
@@ -89,13 +90,18 @@ object DetailBuilder {
         /** Only a being upright like a person has white around its iris and drawn brows (IW-107). */
         person: Boolean = false,
         foilEnv: FoilEnv? = null,
+        material: SubjectMaterial = SubjectMaterial.SOFT,
+        hasVoice: Boolean = true,
     ): List<DetailGroup> {
         val filtered = if (sculpture != null) filterOrnament(details, sculpture) else details
         val allFans = filtered.filterIsInstance<Fan>()
         val radialFlags = allFans.associateWith { isRadialFan(it.root, it.tips) }
         val fanLayers = if (foilEnv != null && allFans.isNotEmpty()) WingFin.planFanLayers(allFans, foilEnv, radialFlags) else emptyMap()
-        val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q, fanLayers) } <= limits.detailTriangles } ?: QUALITIES.last()
-        val kept = fit(filtered, quality, limits.detailTriangles, fanLayers)
+        val preFaceFrame = buildFaceFrame(filtered, sculpture, frontX, frontZ)
+        val mouthReserve = if (isCreature && sculpture != null && preFaceFrame != null && limits.detailTriangles >= 600) 360 else 0
+        val detailBudget = (limits.detailTriangles - mouthReserve).coerceAtLeast(0)
+        val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q, fanLayers) } <= detailBudget } ?: QUALITIES.last()
+        val kept = fit(filtered, quality, detailBudget, fanLayers)
         val webbedFans = kept.filterIsInstance<Fan>().filter { it.web > 0.001f && it.tips.size >= 2 && fanLayers[it] == null }
         val closedLoops = kept.filterIsInstance<Line>().filter { line ->
             line.points.size >= 4 && distP3(line.points.first(), line.points.last()) < 0.04f
@@ -120,12 +126,19 @@ object DetailBuilder {
         val faceFrame = if (eyeCenters.isEmpty()) rawFaceFrame else buildFaceFrame(kept, sculpture, frontX, frontZ, eyeCenters)
         val effEyeFx = eyeFront?.x ?: frontX
         val effEyeFz = eyeFront?.z ?: frontZ
+        val builtMouth = if (mouthReserve > 0) {
+            MouthBuilder.build(
+                kept, sculpture, faceFrame, skinTint, lifeTemper, isCreature,
+                tubeSides = quality.tubeSides, material = material, hasVoice = hasVoice,
+            )
+        } else null
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         var webBuffer: MeshBuffer? = null
         var smoothFoilBuffer: MeshBuffer? = null
         var translucentFoilBuffer: MeshBuffer? = null
         for (d in kept) {
+            if (builtMouth != null && d === builtMouth.consumedLine) continue
             cancel.check()
             val foilInfo = if (d is Fan) fanLayers[d] else null
             if (d is Fan && foilInfo != null && foilEnv != null) {
@@ -217,6 +230,7 @@ object DetailBuilder {
         webBuffer?.build(dropDegenerate = true)?.let {
             result += DetailGroup(0xFFFFFF, eyes = false, it, skinned = true)
         }
+        builtMouth?.group?.let { result += it }
         return result
     }
 
@@ -364,7 +378,10 @@ object DetailBuilder {
                 val angles = FloatArray(q.ballRings - 1) { 180f * (it + 1) / q.ballRings }
                 ball(out, d.center, d.radius, Y, angles, q.ballSides) {}
             }
-            is Spike -> spike(out, d, q.coneSides)
+            is Spike -> {
+                val seated = if (isCreature && sculpture != null) seatSpikeRoot(d, sculpture, side) else d
+                spike(out, seated, q.coneSides)
+            }
             is Line -> emitLine(out, d, q, sculpture, side, isCreature, webbedFans, closedLoops, faceFrame, lifeTemper)
             is Curl -> curl(out, d, q, sculpture, side)
             is Fan -> {
@@ -373,8 +390,13 @@ object DetailBuilder {
                 val ribW = if (webbed) max(0.032f, d.width * 0.24f) else d.width
                 val domeAxis = if (radial && webbed) Web.radialArchAxis(d.root, d.tips) else null
                 val ordered = if (radial && webbed) Web.sortRadialTips(d.root, d.tips) else d.tips
+                val (fanRoot, rooted) = if (isCreature && !webbed && sculpture != null) {
+                    seatFanRoot(d.root, ordered, ribW, sculpture, side)
+                } else {
+                    d.root to false
+                }
                 ordered.forEachIndexed { i, tip ->
-                    blade(out, d.root, tip, ribW, i % 2 == 1, q.bladeSteps, radial, domeAxis)
+                    blade(out, fanRoot, tip, ribW, i % 2 == 1, q.bladeSteps, radial, domeAxis, rooted = rooted)
                 }
             }
         }
@@ -455,58 +477,204 @@ object DetailBuilder {
                 }
                 return
             }
+            val pts2 = mutableListOf(a, b)
+            val rootEnd = if (sculpture != null) seatCreatureStrandRoot(pts2, d.radius, sculpture, side) else -1
+            val ra = pts2[0]; val rb = pts2[1]
             // A thin hair that leaves the face sideways is fine and curved, like a whisker, not a rod.
-            val len = distP3(a, b)
-            val whisker = faceFrame != null && d.radius <= 0.035f && len > 0.12f && abs(b.y - a.y) < 0.5f * len
-            val bow = if (whisker) 0.09f * len else 0f
-            val adj = floatArrayOf(a.x, a.y, a.z, (a.x + b.x) / 2, (a.y + b.y) / 2 + bow, (a.z + b.z) / 2, b.x, b.y - bow, b.z)
+            val len = distP3(ra, rb)
+            val whisker = faceFrame != null && d.radius <= 0.035f && len > 0.12f && abs(rb.y - ra.y) < 0.5f * len
             val thick = if (whisker) d.radius * 0.6f else d.radius
-            Curve.sample(if (whisker) adj else floatArrayOf(a.x, a.y, a.z, b.x, b.y, b.z), steps)?.let { path ->
-                Curve.tube(out, path, q.tubeSides) { u -> thick * (1 - 0.72f * u) }
+            val adj = if (whisker) {
+                val bow = 0.09f * len
+                if (rootEnd == 1) {
+                    floatArrayOf(ra.x, ra.y - bow, ra.z, (ra.x + rb.x) / 2, (ra.y + rb.y) / 2 + bow, (ra.z + rb.z) / 2, rb.x, rb.y, rb.z)
+                } else {
+                    floatArrayOf(ra.x, ra.y, ra.z, (ra.x + rb.x) / 2, (ra.y + rb.y) / 2 + bow, (ra.z + rb.z) / 2, rb.x, rb.y - bow, rb.z)
+                }
+            } else {
+                floatArrayOf(ra.x, ra.y, ra.z, rb.x, rb.y, rb.z)
+            }
+            Curve.sample(adj, steps)?.let { path ->
+                when (rootEnd) {
+                    0 -> Curve.tube(out, path, q.tubeSides) { u -> rootedStrandRadius(thick, u) }
+                    1 -> Curve.tube(out, path, q.tubeSides) { u -> rootedStrandRadius(thick, 1f - u) }
+                    else -> Curve.tube(out, path, q.tubeSides) { u -> thick * (1f - 0.72f * u) }
+                }
             }
             return
         }
 
         // Multi-point open curve: keep even thickness for non-creatures (kite string, kite tail, pedals, cords)
         // and for creature lines anchored at both ends (brows, smiles, collars, straps).
-        // Fasten hanging creature strands cleanly into the body/bell above when their root sits just inside a carved hollow.
+        // Seat single-ended creature strands (whiskers, barbels, filaments, hanging strands) into the skull/body with a root (IW-99d).
         val field = sculpture?.field
         val pts = d.points.toMutableList()
-        if (isCreature && field != null && pts.size >= 3) {
-            val p0 = pts.first()
-            val pLast = pts.last()
-            val s0 = field.sample(p0.x, p0.y, p0.z * side)
-            if (p0.y > pLast.y + 0.35f && s0 in 0.004f..0.28f) {
-                val p1 = pts[1]
-                val rx = p0.x - p1.x; val ry = max(0.35f, p0.y - p1.y); val rz = p0.z - p1.z
-                val rl = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
-                val dx = rx / rl; val dy = ry / rl; val dz = rz / rl
-                for (st in 1..28) {
-                    val t = st * 0.012f
-                    val qx = p0.x + dx * t; val qy = p0.y + dy * t; val qz = p0.z + dz * t
-                    if (field.sample(qx, qy, qz * side) <= -0.01f) {
-                        pts[0] = P3(qx + dx * 0.015f, qy + dy * 0.015f, qz + dz * 0.015f)
-                        break
-                    }
-                }
-            }
-        }
+        val rootEnd = if (isCreature && sculpture != null && pts.size >= 3) {
+            seatCreatureStrandRoot(pts, d.radius, sculpture, side)
+        } else -1
         val adjControl = FloatArray(pts.size * 3) { pts[it / 3].axis(it % 3) }
         val anchorTol = max(d.radius * 3.5f, 0.14f)
         val startSdf = field?.sample(pts.first().x, pts.first().y, pts.first().z * side) ?: 1f
         val endSdf = field?.sample(pts.last().x, pts.last().y, pts.last().z * side) ?: 1f
         val bothAnchored = startSdf < anchorTol && endSdf < anchorTol
-        val evenThickness = !isCreature || bothAnchored
+        val evenThickness = !isCreature || (bothAnchored && rootEnd < 0)
         val baseR = if (!isCreature) max(d.radius, 0.015f) else d.radius
         Curve.sample(adjControl, steps)?.let { path ->
             if (evenThickness) {
                 Curve.tube(out, path, q.tubeSides) { baseR }
+            } else if (rootEnd == 0) {
+                Curve.tube(out, path, q.tubeSides) { u -> rootedStrandRadius(baseR, u) }
+            } else if (rootEnd == pts.lastIndex) {
+                Curve.tube(out, path, q.tubeSides) { u -> rootedStrandRadius(baseR, 1f - u) }
             } else if (endSdf + 0.04f < startSdf) {
                 Curve.tube(out, path, q.tubeSides) { u -> baseR * (0.34f + 0.66f * u) }
             } else {
                 Curve.tube(out, path, q.tubeSides) { u -> baseR * (1f - 0.66f * u) }
             }
         }
+    }
+
+    /** Tapered profile for a rooted strand (whisker/barbel/filament): flared root seat tapering to a crisp tip. */
+    private fun rootedStrandRadius(baseR: Float, uFromRoot: Float): Float {
+        val flare = 1f + 0.34f * (1f - (uFromRoot / 0.16f).coerceIn(0f, 1f))
+        return baseR * (1f - 0.74f * uFromRoot) * flare
+    }
+
+    /**
+     * Marches from `(wx, wy, wz)` inward into [sculpture] until `field <= -embed` (within `maxDist`).
+     * Handles roots starting outside the narrow SDF pad (`field == 1f`) or skimming curved surfaces by
+     * falling back to the nearest vertex on [sculpture]'s extracted mesh and stepping strictly inward (IW-99d).
+     */
+    private fun marchIntoSurface(
+        wx: Float, wy: Float, wz: Float,
+        inTx: Float, inTy: Float, inTz: Float,
+        sculpture: Sculpture,
+        embed: Float,
+        maxDist: Float,
+        normalWeight: Float = 0.68f,
+    ): P3? {
+        val field = sculpture.field
+        val startSdf = field.sample(wx, wy, wz)
+        if (startSdf <= -embed) return P3(wx, wy, wz)
+
+        fun nearestMeshPoint(px: Float, py: Float, pz: Float, limit: Float): FloatArray? {
+            val mp = sculpture.mesh.positions
+            val mn = sculpture.mesh.normals
+            var bestIdx = -1
+            var bestD2 = limit * limit
+            for (i in mp.indices step 3) {
+                val dx = mp[i] - px; val dy = mp[i + 1] - py; val dz = mp[i + 2] - pz
+                val d2 = dx * dx + dy * dy + dz * dz
+                if (d2 < bestD2) { bestD2 = d2; bestIdx = i }
+            }
+            if (bestIdx < 0) return null
+            return floatArrayOf(mp[bestIdx], mp[bestIdx + 1], mp[bestIdx + 2], mn[bestIdx], mn[bestIdx + 1], mn[bestIdx + 2])
+        }
+
+        // First try smooth SDF-gradient march when already inside the filled SDF band.
+        if (startSdf < 0.9f) {
+            val step = 0.012f
+            val maxSteps = (maxDist / step).toInt().coerceAtLeast(1)
+            var qx = wx; var qy = wy; var qz = wz
+            var curSdf = startSdf
+            for (st in 1..maxSteps) {
+                if (curSdf >= 0.9f) break
+                val e = max(field.step, 0.02f)
+                val gx = field.sample(qx + e, qy, qz) - field.sample(qx - e, qy, qz)
+                val gy = field.sample(qx, qy + e, qz) - field.sample(qx, qy - e, qz)
+                val gz = field.sample(qx, qy, qz + e) - field.sample(qx, qy, qz - e)
+                val gl = sqrt(gx * gx + gy * gy + gz * gz)
+                val dir = if (gl > 1e-4f) {
+                    val inNx = -gx / gl; val inNy = -gy / gl; val inNz = -gz / gl
+                    val dot = inNx * inTx + inNy * inTy + inNz * inTz
+                    if (dot > -0.20f) {
+                        val tw = 1f - normalWeight
+                        unit(P3(inNx * normalWeight + inTx * tw, inNy * normalWeight + inTy * tw, inNz * normalWeight + inTz * tw))
+                    } else {
+                        P3(inNx, inNy, inNz)
+                    }
+                } else {
+                    P3(inTx, inTy, inTz)
+                }
+                qx += dir.x * step; qy += dir.y * step; qz += dir.z * step
+                curSdf = field.sample(qx, qy, qz)
+                if (curSdf <= -embed) return P3(qx, qy, qz)
+            }
+        }
+
+        // Fallback (outside narrow SDF pad or tangential skim): snap to nearest mesh vertex within maxDist
+        // and march straight along its inward normal until strictly embedded inside the sculpture SDF.
+        val hit = nearestMeshPoint(wx, wy, wz, maxDist) ?: return null
+        val vx = hit[0]; val vy = hit[1]; val vz = hit[2]
+        val fn = fieldNormal(field, vx, vy, vz)
+        val nDot = fn.x * hit[3] + fn.y * hit[4] + fn.z * hit[5]
+        val outN = if (nDot > 0.25f) fn else unit(P3(hit[3], hit[4], hit[5]))
+        var bestX = vx; var bestY = vy; var bestZ = vz
+        var bestSdf = field.sample(vx, vy, vz)
+        val maxIn = max(embed * 2.4f, 0.09f)
+        val inStep = 0.008f
+        var d = inStep
+        while (d <= maxIn) {
+            val px = vx - outN.x * d; val py = vy - outN.y * d; val pz = vz - outN.z * d
+            val s = field.sample(px, py, pz)
+            if (s < bestSdf) { bestSdf = s; bestX = px; bestY = py; bestZ = pz }
+            if (s <= -embed) return P3(px, py, pz)
+            d += inStep
+        }
+        return if (bestSdf <= -0.012f) P3(bestX, bestY, bestZ) else null
+    }
+
+    /**
+     * Seats the body-facing end of a single-ended creature strand (whisker, barbel, feeler, hanging strand)
+     * inside the sculpture SDF so it grows from a root rather than floating off the head/body (IW-99d).
+     * Returns the rooted endpoint index (`0` or `pts.lastIndex`), or `-1` when both ends are anchored or far away.
+     */
+    private fun seatCreatureStrandRoot(pts: MutableList<P3>, radius: Float, sculpture: Sculpture, side: Float): Int {
+        val field = sculpture.field
+        val p0 = pts.first()
+        val pLast = pts.last()
+        val s0 = field.sample(p0.x, p0.y, p0.z * side)
+        val s1 = field.sample(pLast.x, pLast.y, pLast.z * side)
+        val bothTol = 0.015f
+        if (s0 <= bothTol && s1 <= bothTol) return -1
+        val embed = max(radius * 1.4f, 0.028f).coerceAtMost(0.085f)
+        val order = if (s1 + 0.05f < s0) intArrayOf(pts.lastIndex, 0) else intArrayOf(0, pts.lastIndex)
+        for (rootIdx in order) {
+            val root = pts[rootIdx]
+            val nbr = pts[if (rootIdx == 0) 1 else pts.lastIndex - 1]
+            val wx = root.x; val wy = root.y; val wz = root.z * side
+            val tx = wx - nbr.x; val ty = wy - nbr.y; val tz = wz - nbr.z * side
+            val tl = sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(1e-5f)
+            val seated = marchIntoSurface(wx, wy, wz, tx / tl, ty / tl, tz / tl, sculpture, embed, maxDist = 0.38f, normalWeight = 0.68f)
+            if (seated != null) {
+                pts[rootIdx] = P3(seated.x, seated.y, seated.z * side)
+                return rootIdx
+            }
+        }
+        return -1
+    }
+
+    /** Seats an unwebbed creature fan (ear, crest, mane, tuft) into the sculpture SDF with a recessed root (IW-99d). */
+    private fun seatFanRoot(root: P3, tips: List<P3>, width: Float, sculpture: Sculpture, side: Float): Pair<P3, Boolean> {
+        val wx = root.x; val wy = root.y; val wz = root.z * side
+        val embed = (width * 0.30f).coerceIn(0.036f, 0.11f)
+        var ox = 0f; var oy = 0f; var oz = 0f
+        for (t in tips) { ox += t.x - root.x; oy += t.y - root.y; oz += (t.z - root.z) * side }
+        val ol = sqrt(ox * ox + oy * oy + oz * oz).coerceAtLeast(1e-5f)
+        val seated = marchIntoSurface(wx, wy, wz, -ox / ol, -oy / ol, -oz / ol, sculpture, embed, maxDist = 0.44f, normalWeight = 0.70f)
+        return if (seated != null) P3(seated.x, seated.y, seated.z * side) to true else root to false
+    }
+
+    /** Seats a creature spike (horn, crest spine, ear cone) into the sculpture SDF with a recessed root (IW-99d). */
+    private fun seatSpikeRoot(d: Spike, sculpture: Sculpture, side: Float): Spike {
+        val wx = d.base.x; val wy = d.base.y; val wz = d.base.z * side
+        val embed = max(d.radius * 0.55f, 0.032f).coerceAtMost(0.10f)
+        val tx = wx - d.tip.x; val ty = wy - d.tip.y; val tz = wz - d.tip.z * side
+        val tl = sqrt(tx * tx + ty * ty + tz * tz).coerceAtLeast(1e-5f)
+        val seated = marchIntoSurface(wx, wy, wz, tx / tl, ty / tl, tz / tl, sculpture, embed, maxDist = 0.40f, normalWeight = 0.60f)
+        return if (seated != null) {
+            Spike(P3(seated.x, seated.y, seated.z * side), d.tip, d.radius * 1.12f, d.color, d.mirror)
+        } else d
     }
 
     /**
@@ -1626,7 +1794,7 @@ object DetailBuilder {
     /** Bowed leaf from root to tip. Radial fans orient width tangentially so canopies open flat and full. */
     private fun blade(
         out: MeshBuffer, root: P3, tip: P3, width: Float, odd: Boolean, steps: Int,
-        radial: Boolean = false, domeAxis: P3? = null,
+        radial: Boolean = false, domeAxis: P3? = null, rooted: Boolean = false,
     ) {
         val d = P3(tip.x - root.x, tip.y - root.y, tip.z - root.z)
         val length = sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
@@ -1648,13 +1816,16 @@ object DetailBuilder {
         val first = out.vertexCount
         for (k in 0 until steps) {
             val u = k.toFloat() / steps
-            val h = width * 0.5f * sin(min(1f, u * 0.93f + 0.07f) * PI).toFloat().pow(0.7f)
+            val leafShape = sin(min(1f, u * 0.93f + 0.07f) * PI).toFloat().pow(0.7f)
+            val rootFullness = if (rooted) 0.54f * (1f - (u / 0.24f).coerceIn(0f, 1f)) else 0f
+            val h = width * 0.5f * max(leafShape, rootFullness)
             val arch = sin(u * PI).toFloat() * length * 0.13f
             val x = root.x + d.x * u + archDir.x * arch
             val y = root.y + d.y * u + archDir.y * arch
             val z = root.z + d.z * u + archDir.z * arch
+            val ridgeBoost = if (rooted) 1f + 0.45f * (1f - (u / 0.25f).coerceIn(0f, 1f)) else 1f
             for (sheet in 0..1) {
-                val ridge = h * (if (sheet == 0) 0.3f else 0.1f) * lift
+                val ridge = h * (if (sheet == 0) 0.3f else 0.1f) * lift * ridgeBoost
                 out.vertex(x - bow.x * h, y - bow.y * h, z - bow.z * h)
                 out.vertex(x + face.x * ridge, y + face.y * ridge, z + face.z * ridge)
                 out.vertex(x + bow.x * h, y + bow.y * h, z + bow.z * h)

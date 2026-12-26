@@ -519,7 +519,7 @@ class WingsAndFinsTest {
             var checkedFeathers = 0
             var stubbyFeathers = 0
             for (g in built.details) {
-                if (g.eyes || g.translucency != null) continue
+                if (g.eyes || g.translucency != null || g.mouthParts.isNotEmpty()) continue
                 val pos = g.mesh.positions
                 val idx = g.mesh.indices
                 val vc = pos.size / 3
@@ -582,7 +582,7 @@ class WingsAndFinsTest {
                 for (tip in f.tips) {
                     var bestDist = Float.MAX_VALUE
                     for (g in built.details) {
-                        if (g.eyes || g.translucency != null) continue
+                        if (g.eyes || g.translucency != null || g.mouthParts.isNotEmpty()) continue
                         val p = g.mesh.positions
                         for (i in p.indices step 3) {
                             val dx = p[i] - tip.x; val dy = p[i + 1] - tip.y; val dz = p[i + 2] - tip.z

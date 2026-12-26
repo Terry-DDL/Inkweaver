@@ -213,6 +213,7 @@ object Face {
         if (!mouth) {
             val corner = -0.42f + 0.1f * k
             added += Line(listOf(skin(-0.42f, corner, 0f), skin(0f, -0.45f, 0f), skin(0.42f, corner, 0f)), size * 0.06f, NOSE, false)
+                .also { it.tag = "mouth" }
         }
         return design.with(design.parts + muzzle, details + added, design.others)
     }
