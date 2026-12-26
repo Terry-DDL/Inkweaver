@@ -124,6 +124,6 @@ internal object WorldKit {
             WorldKind.BUNDLE -> Caravan.bundle(b)
             WorldKind.CAMPFIRE -> Caravan.campfire(b)
         }
-        return b.build(kind.reach)
+        return b.build(kind.reach, kind.height)
     }
 }
