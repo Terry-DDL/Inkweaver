@@ -56,29 +56,26 @@ internal class SkyResult(
 
 /**
  * Coloured Chinese painting (青绿设色) cloud-sea and summit-above-clouds geometry for `Setting.AIR` samples (IW-141).
- * Reuses [HillMist], [WorldKit] rocks/pines/clouds, [Placer], and [PetalFall] (`ParticleComponent`).
+ * Reuses [HillMist], [WorldKit] rocks/pines/mountains/clouds, [Placer], and [PetalFall] (`ParticleComponent`).
  */
 internal object SkyPlan {
     private const val TURN = 2f * PI.toFloat()
     private const val VIEWER_X = 0f
     private const val VIEWER_Z = 7f
-    private const val VIEWER_EYE_Y = 1.6f
-    private val VIEWER = floatArrayOf(VIEWER_X, VIEWER_EYE_Y, VIEWER_Z)
     private val BUILDINGS = setOf(WorldKind.PAGODA, WorldKind.PAVILION, WorldKind.HOUSE)
     private val TREES = setOf(WorldKind.PINE, WorldKind.PLUM, WorldKind.OLD_TREE, WorldKind.WILLOW, WorldKind.POPLAR, WorldKind.BAMBOO)
 
-    // Mineral pigments shared with Chinese blue-green landscape painting.
-    private val AZURITE_DEEP = Painter.rgb(0x1b4e6e)
-    private val AZURITE = Painter.rgb(0x28678c)
-    private val MALACHITE_DEEP = Painter.rgb(0x236752)
-    private val MALACHITE = Painter.rgb(0x3f8c66)
-    private val MOSS_BRIGHT = Painter.rgb(0x6fa15e)
-    private val MOSS_SUN = Painter.rgb(0x8eb267)
-    private val OCHRE = Painter.rgb(0xd4be94)
-    private val CLIFF_STONE = Painter.rgb(0xb6b2a2)
-    private val VALLEY_DEEP = Painter.rgb(0x29566a)
-    private val VALLEY_MIST = Painter.rgb(0x4b7d84)
-    private val LINE_INK = floatArrayOf(0.10f, 0.14f, 0.18f)
+    // Mineral pigments shared with Chinese blue-green landscape painting (青绿山水).
+    private val AZURITE_DEEP = Painter.rgb(0x164566)
+    private val AZURITE = Painter.rgb(0x246288)
+    private val MALACHITE_DEEP = Painter.rgb(0x1e5c48)
+    private val MALACHITE = Painter.rgb(0x3a8762)
+    private val MOSS_SUN = Painter.rgb(0x88ae5e)
+    private val OCHRE = Painter.rgb(0xd4bc8e)
+    private val CLIFF_STONE = Painter.rgb(0xb2ae9c)
+    private val CLOUD_BELLY = Painter.rgb(0x6e91a2)
+    private val VALLEY_DEEP = Painter.rgb(0x1d4b60)
+    private val VALLEY_MIST = Painter.rgb(0x3c6f78)
 
     fun isActive(ground: Ground, sample: AirSample = AirSample.active): Boolean =
         ground == Ground.CLOUD && sample != AirSample.TODAY
@@ -92,10 +89,10 @@ internal object SkyPlan {
         val distViewer = hypot(item.x - VIEWER_X, item.z - VIEWER_Z)
         return when (sample) {
             AirSample.SEA_OF_CLOUDS -> when {
-                item.kind in TREES -> item.copy(y = item.y - 1.15f * item.scale)
-                item.kind == WorldKind.ROCK -> item.copy(y = item.y - 0.18f * item.scale)
-                item.kind == WorldKind.MOUNTAIN -> item.copy(y = item.y - 0.55f)
-                item.kind in BUILDINGS -> item.copy(y = item.y + 0.15f)
+                item.kind in TREES -> item.copy(y = item.y - 1.25f * item.scale)
+                item.kind == WorldKind.ROCK -> item.copy(y = item.y - 0.16f * item.scale)
+                item.kind == WorldKind.MOUNTAIN -> item.copy(y = item.y - 0.60f)
+                item.kind in BUILDINGS -> item.copy(y = item.y + 0.20f)
                 else -> item
             }
             AirSample.PEAK_ABOVE_CLOUDS -> {
@@ -115,13 +112,13 @@ internal object SkyPlan {
     /** Organic radius of the green mountain top around the viewer at `(0, 7)` for Direction B. */
     internal fun summitRimRadius(angle: Float, seed: Long): Float {
         val phase = (seed and 0xfffL) * 0.013f
-        val wave = 0.34f * sin(angle * 3f + phase) + 0.22f * cos(angle * 5f - phase * 1.3f) + 0.12f * sin(angle * 7f + phase * 0.7f)
-        // Gently compact straight ahead toward -z (angle ≈ -PI/2) so the cliff drop and sunken cloud sea open clearly in front.
-        val frontPull = -0.32f * max(0f, -sin(angle))
-        return (3.65f + wave + frontPull).coerceIn(2.85f, 4.35f)
+        val wave = 0.32f * sin(angle * 3f + phase) + 0.20f * cos(angle * 5f - phase * 1.3f) + 0.10f * sin(angle * 7f + phase * 0.7f)
+        // Compact gently straight ahead toward -z (angle ≈ -PI/2) so the rocky cliff drop opens generously over the cloud sea.
+        val frontPull = -0.52f * max(0f, -sin(angle))
+        return (3.60f + wave + frontPull).coerceIn(2.65f, 4.25f)
     }
 
-    /** Height of the sculpted mountain peak around `(0, 7)` in Direction B. Flat mossy cap inside the rim, steep crags outside. */
+    /** Height of the sculpted mountain peak around `(0, 7)` in Direction B. Level mossy cap inside rim, steep crags outside. */
     internal fun summitHeight(x: Float, z: Float, seed: Long): Float {
         val dx = x - VIEWER_X
         val dz = z - VIEWER_Z
@@ -131,18 +128,30 @@ internal object SkyPlan {
         val shift = (seed and 0x7ffL) * 0.037f
         val micro = (Noise.value(x * 0.65f + shift, 1.4f, z * 0.65f) - 0.5f) * 0.14f
         if (r <= rim * 0.72f) {
-            // Level walkable summit meadow directly under the person's feet.
             return (micro * 0.28f).coerceIn(-0.04f, 0.05f)
         }
         if (r <= rim) {
             val t = Painter.step(rim * 0.72f, rim, r)
-            val lip = 0.08f * sin(t * PI.toFloat())
-            return (lip + micro * (0.4f + 0.6f * t) - 0.14f * t * t).coerceIn(-0.22f, 0.16f)
+            val lip = 0.09f * sin(t * PI.toFloat())
+            return (lip + micro * (0.4f + 0.6f * t) - 0.16f * t * t).coerceIn(-0.24f, 0.16f)
         }
-        val out = (r - rim) / 4.8f
-        val crag = (Noise.value(x * 0.42f + shift, 3.7f, z * 0.42f) - 0.5f) * 0.95f
-        val ledge = 0.24f * sin(out * 9.5f + a * 2f)
-        return (-0.14f - 6.6f * out.pow(1.28f) + (crag + ledge) * Painter.step(0f, 0.45f, out)).coerceIn(-7.2f, 0.12f)
+        val out = (r - rim) / 4.6f
+        val crag = (Noise.value(x * 0.44f + shift, 3.7f, z * 0.44f) - 0.5f) * 0.90f
+        val ledge = 0.22f * sin(out * 9.5f + a * 2f)
+        return (-0.16f - 6.8f * out.pow(1.26f) + (crag + ledge) * Painter.step(0f, 0.42f, out)).coerceIn(-7.4f, 0.12f)
+    }
+
+    /** Sweeping layered cloud-bank density field in `[0, 1]` with curved overlapping bands and misty channels. */
+    private fun cloudBankField(x: Float, z: Float, shift: Float): Float {
+        val warpX = Noise.cloud(x * 0.08f + shift, 1.3f, z * 0.09f) * 3.2f
+        val warpZ = Noise.cloud(x * 0.08f - 4.1f, 3.7f + shift, z * 0.09f) * 2.8f
+        val wx = x + warpX
+        val wz = z + warpZ
+        // Repeating curved cloud-bank waves so multiple sunlit banks and shaded troughs always appear across depth.
+        val bands = 0.5f + 0.5f * sin(wz * 0.64f + Noise.cloud(wx * 0.11f, 2.5f + shift, wz * 0.11f) * 2.8f)
+        val macro = Noise.cloud(wx * 0.105f + shift, 2.1f, wz * 0.115f)
+        val puff = Noise.cloud((x - warpZ * 0.35f) * 0.20f, 5.4f + shift, (z + warpX * 0.35f) * 0.21f)
+        return (bands * 0.44f + macro * 0.34f + puff * 0.22f).coerceIn(0f, 1f)
     }
 
     /** Continuous 3D elevation of the rolling cloud-sea deck at `(x, z)`. */
@@ -150,23 +159,20 @@ internal object SkyPlan {
         val shift = (seed and 0xfffL) * 0.071f + 13.7f
         val r = hypot(x, z)
         val rViewer = hypot(x - VIEWER_X, z - VIEWER_Z)
-        val warpX = Noise.cloud(x * 0.045f + shift, 1.3f, z * 0.052f) * 6.5f
-        val warpZ = Noise.cloud(x * 0.045f - 4.1f, 3.7f + shift, z * 0.052f) * 6.0f
-        val swell = Noise.cloud((x + warpX) * 0.055f + shift, 2.1f, (z + warpZ) * 0.068f)
-        val billow = Noise.cloud((x - warpZ * 0.4f) * 0.12f, 5.4f + shift, (z + warpX * 0.4f) * 0.13f)
-        val wave = (swell * 0.65f + billow * 0.35f) - 0.48f
+        val field = cloudBankField(x, z, shift)
+        val wave = (field - 0.44f) * 2.0f
         val farFade = 1f - Painter.step(64f, 102f, r) * 0.55f
         return when (sample) {
             AirSample.SEA_OF_CLOUDS -> {
-                // Keep a soft trough right around the viewer so the camera floats comfortably above rolling cloud crests.
-                val viewerDip = (1f - Painter.step(2.0f, 9.5f, rViewer)) * 0.42f
-                val midRise = Painter.step(11f, 38f, r) * 0.62f * (1f - Painter.step(56f, 96f, r))
-                0.28f + midRise - viewerDip + wave * (1.25f + 0.55f * Painter.step(10f, 34f, r)) * farFade
+                // Float comfortably above rolling cloud crests (~2.4 m below eye near viewer), rising gently into midground banks.
+                val nearDrop = (1f - Painter.step(3.0f, 18.0f, rViewer)) * 0.85f
+                val midRise = Painter.step(12f, 38f, r) * 0.85f * (1f - Painter.step(56f, 96f, r))
+                -0.12f + midRise - nearDrop + wave * (0.90f + 0.40f * Painter.step(8f, 30f, r)) * farFade
             }
             AirSample.PEAK_ABOVE_CLOUDS -> {
-                // Sea of clouds sits clearly below the mountain summit, gently swelling outward toward the far ranges.
-                val farClimb = Painter.step(18f, 64f, r) * 1.15f
-                -1.65f + farClimb + wave * (1.35f + 0.45f * Painter.step(14f, 42f, r)) * farFade
+                // Sea of clouds sits clearly below the mountain summit, swelling outward toward distant peaks.
+                val farClimb = Painter.step(18f, 64f, r) * 1.10f
+                -1.72f + farClimb + wave * (0.98f + 0.38f * Painter.step(12f, 38f, r)) * farFade
             }
             AirSample.TODAY -> 0f
         }
@@ -192,10 +198,10 @@ internal object SkyPlan {
         underOut += HillMist.band(58f, seed + 11L, painter, palette)
         underOut += HillMist.band(38f, seed + 29L, painter, palette)
 
-        // 2. Continuous undulating 3D sea-of-clouds deck covering r = 0..108 m (hides the flat snowy ground disc cleanly).
+        // 2. Continuous undulating 3D sea-of-clouds deck covering r = 0..108 m.
         buildCloudSeaDeck(palette, sun, seed, sample, cancel)?.let { underOut += it }
 
-        // 3. Layered 3D rolling cloud banks (soft-edged sculpted billowing domes + painted MIST ribbons).
+        // 3. Layered 3D rolling cloud banks (soft-edged sculpted billows + painted MIST cloud-edge banks).
         val (bankMeshes, bankMistUnder, bankMistOver) = buildRollingBanks(world, palette, sun, seed, sample, dice, cancel)
         bankMeshes?.let { underOut += it }
         bankMistUnder?.let { underOut += it }
@@ -204,25 +210,24 @@ internal object SkyPlan {
         // 4. Direction-specific landscape craft.
         when (sample) {
             AirSample.SEA_OF_CLOUDS -> {
-                addSeaEmergents(world, painter, palette, seed, dice, opaqueOut, cancel)
+                addSeaEmergents(world, painter, palette, seed, dice, opaqueOut, overOut, cancel)
             }
             AirSample.PEAK_ABOVE_CLOUDS -> {
-                buildSummitPeak(painter, palette, sun, seed, opaqueOut, cancel)
+                buildSummitPeak(palette, sun, seed, opaqueOut, cancel)
                 addSummitRocksAndPines(world, painter, palette, seed, dice, opaqueOut, cancel)
                 addBuildingIslets(world, painter, palette, opaqueOut, cancel)
             }
             AirSample.TODAY -> Unit
         }
 
-        // 5. Split opaque vs transparent foliage produced by WorldKit rocks/pines added above.
+        // 5. Split opaque vs transparent foliage produced by WorldKit rocks/pines/mountains added above.
         val builtExtras = opaqueOut.build()
         val extraOpaque = builtExtras.filter { !it.transparent }
         val extraTransparent = builtExtras.filter { it.transparent }
-        // Keep summit/emergent foliage drawn after the sunken cloud sea so cliff pines never sort behind clouds.
         val finalOver = extraTransparent + overOut
 
         // 6. Slowly drifting thin mist ribbons using the SDK's ParticleComponent (via PetalFall / PetalEmitter).
-        val mistDrift = buildMistDrift(painter, palette, sample)
+        val mistDrift = buildMistDrift(palette, sample)
 
         return SkyResult(
             opaqueBatches = extraOpaque,
@@ -234,7 +239,7 @@ internal object SkyPlan {
 
     /**
      * Undulating 3D sea of clouds painted in the manner of coloured Chinese painting:
-     * warm sunlit silk-ivory crests, celadon-mist undersides, and hazy azurite-malachite mountain valley depths in the gaps.
+     * luminous sunlit silk-ivory crests, celadon-slate rolling flanks, and deep misty blue-green mountain valleys in troughs.
      */
     private fun buildCloudSeaDeck(
         palette: MoodPalette,
@@ -243,8 +248,8 @@ internal object SkyPlan {
         sample: AirSample,
         cancel: CancelCheck,
     ): PaintedBatch? {
-        val segU = 60
-        val segR = 24
+        val segU = 72
+        val segR = 28
         val maxR = 108f
         val shift = (seed and 0xfffL) * 0.071f + 13.7f
         val paper = Painter.rgb(palette.paper)
@@ -257,11 +262,11 @@ internal object SkyPlan {
         val sx = sun[0] / sunHoriz
         val sz = sun[2] / sunHoriz
 
-        val crest = FloatArray(3) { Painter.mix(paper[it], 1f, 0.74f) * Painter.mix(0.92f, 1.0f, tone[it]) }
-        val warmRim = FloatArray(3) { Painter.mix(crest[it], Painter.mix(sunCol[it], 1f, 0.62f), 0.26f).coerceIn(0f, 1f) }
-        val flank = FloatArray(3) { Painter.mix(top[it], paper[it], 0.54f) * tone[it] }
-        val valleyDeep = FloatArray(3) { Painter.mix(VALLEY_DEEP[it] * tone[it], paper[it], 0.24f) }
-        val valleyMid = FloatArray(3) { Painter.mix(VALLEY_MIST[it] * tone[it], paper[it], 0.34f) }
+        val crest = FloatArray(3) { Painter.mix(paper[it], 1f, 0.86f) * Painter.mix(0.92f, 1.0f, tone[it]) }
+        val warmRim = FloatArray(3) { Painter.mix(crest[it], Painter.mix(sunCol[it], 1f, 0.56f), 0.30f).coerceIn(0f, 1f) }
+        val flank = FloatArray(3) { Painter.mix(CLOUD_BELLY[it] * tone[it], Painter.mix(top[it], paper[it], 0.35f), 0.45f) }
+        val valleyDeep = FloatArray(3) { Painter.mix(VALLEY_DEEP[it] * tone[it], paper[it], 0.16f) }
+        val valleyMid = FloatArray(3) { Painter.mix(VALLEY_MIST[it] * tone[it], paper[it], 0.26f) }
 
         val verts = (segR + 1) * (segU + 1)
         val pos = FloatArray(verts * 3)
@@ -274,10 +279,9 @@ internal object SkyPlan {
         for (ir in 0..segR) {
             if (ir % 6 == 0) cancel.check()
             val t = ir.toFloat() / segR
-            // Denser rings in foreground & midground where billows curve steeply.
-            val r = maxR * (0.28f * t + 0.72f * t * t)
+            val r = maxR * (0.24f * t + 0.76f * t * t)
             val outerFade = 1f - Painter.step(74f, maxR, r)
-            val distMist = Painter.step(30f, 96f, r) * 0.62f
+            val distMist = Painter.step(40f, 102f, r) * 0.52f
             for (iu in 0..segU) {
                 val a = iu.toFloat() / segU * TURN
                 val x = cos(a) * r
@@ -286,28 +290,22 @@ internal object SkyPlan {
                 pos[vi * 3] = x; pos[vi * 3 + 1] = y; pos[vi * 3 + 2] = z
                 uvs[vi * 2] = x * 0.14f; uvs[vi * 2 + 1] = z * 0.14f
 
-                // Compute sunlit slope and sweeping S-curve cloud-bank density.
-                val eps = 1.6f
+                val eps = 1.4f
                 val ySun = cloudDeckY(x + sx * eps, z + sz * eps, seed, sample)
-                val litSlope = ((y - ySun) * 1.15f + 0.52f).coerceIn(0f, 1f)
-                val warpX = Noise.cloud(x * 0.045f + shift, 1.3f, z * 0.052f) * 6.5f
-                val warpZ = Noise.cloud(x * 0.045f - 4.1f, 3.7f + shift, z * 0.052f) * 6.0f
-                val macro = Noise.cloud((x + warpX) * 0.055f + shift, 2.1f, (z + warpZ) * 0.068f)
-                val detail = Noise.cloud((x - warpZ * 0.45f) * 0.13f, 5.4f + shift, (z + warpX * 0.45f) * 0.14f)
-                val density = (macro * 0.64f + detail * 0.36f).coerceIn(0f, 1f)
+                val litSlope = ((y - ySun) * 1.45f + 0.50f).coerceIn(0f, 1f)
+                val density = cloudBankField(x, z, shift)
 
-                val bank = Painter.step(0.32f, 0.62f, density)
-                val highCrest = Painter.step(0.54f, 0.80f, density * 0.68f + litSlope * 0.32f)
-                val ridgeInGap = Painter.step(0.28f, 0.72f, Noise.value(x * 0.09f + shift, 8.2f, z * 0.09f))
+                // Crisp separation between sunlit billowing cloud banks and narrower misty mountain-valley troughs.
+                val bank = Painter.step(0.28f, 0.56f, density)
+                val highCrest = Painter.step(0.50f, 0.76f, density * 0.64f + litSlope * 0.36f)
+                val ridgeInGap = Painter.step(0.28f, 0.72f, Noise.value(x * 0.11f + shift, 8.2f, z * 0.11f))
 
-                // Near the viewer in A, keep a slightly softer open feel; in B, rich contrasting banks below the cliff.
-                val gapStrength = if (sample == AirSample.PEAK_ABOVE_CLOUDS) 0.94f else 0.88f
-                val bankAlpha = Painter.mix(gapStrength, 0.99f, bank) * outerFade
-                val inkDark = ((1f - bank) * 0.34f + (1f - highCrest) * 0.10f) * (1f - distMist * 0.65f)
+                val bankAlpha = Painter.mix(0.92f, 1.0f, bank) * outerFade
+                val inkDark = ((1f - bank) * 0.44f + (1f - highCrest) * 0.14f) * (1f - distMist * 0.65f)
                 for (k in 0..2) {
                     val vCol = Painter.mix(valleyDeep[k], valleyMid[k], ridgeInGap)
-                    val cloudBody = Painter.mix(flank[k], crest[k], Painter.step(0.34f, 0.76f, density * 0.58f + litSlope * 0.42f))
-                    val sunLift = Painter.mix(cloudBody, warmRim[k], highCrest * 0.58f)
+                    val cloudBody = Painter.mix(flank[k], crest[k], Painter.step(0.30f, 0.74f, density * 0.52f + litSlope * 0.48f))
+                    val sunLift = Painter.mix(cloudBody, warmRim[k], highCrest * 0.65f)
                     val mixed = Painter.mix(vCol, sunLift, bank)
                     val hazy = Painter.mix(mixed, paper[k], distMist)
                     col[vi * 4 + k] = Painter.linear(hazy)
@@ -327,7 +325,6 @@ internal object SkyPlan {
                 val b = a + 1
                 val c = a + stride
                 val d = c + 1
-                // Upward-facing CCW winding.
                 buf.triangle(a, b, c)
                 buf.triangle(b, d, c)
             }
@@ -337,7 +334,7 @@ internal object SkyPlan {
 
     /**
      * Builds layered 3D pillowy cloud banks with feathered edges (`GRAIN`, transparent) plus soft painted `MIST` wisp
-     * ribbons sweeping across the cloud banks and tightly wrapping every grounded item's lower trunk/base.
+     * banks sweeping across foreground, midground, and tightly wrapping every grounded item's lower trunk/base.
      */
     private fun buildRollingBanks(
         world: WorldLayout,
@@ -361,58 +358,54 @@ internal object SkyPlan {
         val sx = sun[0] / sunHoriz
         val sz = sun[2] / sunHoriz
 
-        val domeTop = FloatArray(3) { Painter.mix(paper[it], 1f, 0.80f) * Painter.mix(0.92f, 1.0f, tone[it]) }
-        val domeWarm = FloatArray(3) { Painter.mix(domeTop[it], Painter.mix(sunCol[it], 1f, 0.60f), 0.24f) }
-        val domeShade = FloatArray(3) { Painter.mix(top[it], paper[it], 0.56f) * tone[it] }
+        val domeTop = FloatArray(3) { Painter.mix(paper[it], 1f, 0.88f) * Painter.mix(0.92f, 1.0f, tone[it]) }
+        val domeWarm = FloatArray(3) { Painter.mix(domeTop[it], Painter.mix(sunCol[it], 1f, 0.54f), 0.30f) }
+        val domeShade = FloatArray(3) { Painter.mix(CLOUD_BELLY[it] * tone[it], Painter.mix(top[it], paper[it], 0.36f), 0.42f) }
 
-        // Helper to emit one soft-edged sculpted 3D cloud pillow dome (alpha fades to 0 smoothly at skirt).
         fun addCloudDome(cx: Float, cy: Float, cz: Float, rx: Float, ry: Float, rz: Float, yaw: Float, peakAlpha: Float) {
             val segU = 14
             val segV = 4
             val cYaw = cos(yaw); val sYaw = sin(yaw)
             val dist = hypot(cx - VIEWER_X, cz - VIEWER_Z)
-            val haze = Painter.step(28f, 92f, dist) * 0.58f
+            val haze = Painter.step(34f, 96f, dist) * 0.50f
             val base = domes.vertexCount
             val pTmp = FloatArray(3)
             val cTmp = FloatArray(4)
             val iTmp = FloatArray(4)
             val single = Paint(cTmp, iTmp)
 
-            // Apex vertex.
             pTmp[0] = cx; pTmp[1] = cy + ry; pTmp[2] = cz
             for (k in 0..2) {
                 val c = Painter.mix(domeWarm[k], paper[k], haze)
                 cTmp[k] = Painter.linear(c)
-                iTmp[k] = Painter.linear(Painter.mix(inkPaper[k], 1f, 0.25f))
+                iTmp[k] = Painter.linear(Painter.mix(inkPaper[k], 1f, 0.28f))
             }
             cTmp[3] = peakAlpha; iTmp[3] = peakAlpha
             val apex = domes.vertex(pTmp, 0, cx * 0.15f, cz * 0.15f, single)
 
             for (iv in 1..segV) {
-                val v = iv.toFloat() / segV // 0 at apex, 1 at skirt rim
+                val v = iv.toFloat() / segV
                 val elev = (1f - v) * (PI.toFloat() * 0.5f)
                 val sinR = cos(elev)
                 val cosY = sin(elev)
-                // Smooth feathered alpha vanishing to 0 at skirt rim so zero polygon edge ever shows.
-                val ringAlpha = peakAlpha * (1f - v).pow(1.45f)
+                val ringAlpha = peakAlpha * (1f - v).pow(1.4f)
                 for (iu in 0 until segU) {
                     val u = iu.toFloat() / segU * TURN
-                    val lobe = 1f + 0.18f * sin(u * 2f + cx * 0.3f) + 0.11f * cos(u * 3f - cz * 0.25f)
+                    val lobe = 1f + 0.22f * sin(u * 2f + cx * 0.3f) + 0.14f * cos(u * 3f - cz * 0.25f)
                     val lx = cos(u) * rx * sinR * lobe
                     val lz = sin(u) * rz * sinR * lobe
                     val wx = cx + lx * cYaw - lz * sYaw
                     val wz = cz + lx * sYaw + lz * cYaw
-                    val wy = cy + ry * cosY * (0.86f + 0.14f * lobe)
+                    val wy = cy + ry * cosY * (0.84f + 0.16f * lobe)
                     pTmp[0] = wx; pTmp[1] = wy; pTmp[2] = wz
 
-                    // Sunlit flank shading.
                     val nx = (wx - cx) / max(rx, 0.1f)
                     val nz = (wz - cz) / max(rz, 0.1f)
-                    val lit = ((nx * sx + nz * sz) * 0.45f + cosY * 0.55f + 0.32f).coerceIn(0f, 1f)
-                    val inkTone = (1f - lit) * 0.18f
+                    val lit = ((nx * sx + nz * sz) * 0.42f + cosY * 0.68f + 0.18f).coerceIn(0f, 1f)
+                    val inkTone = (1f - lit) * 0.26f
                     for (k in 0..2) {
-                        val body = Painter.mix(domeShade[k], domeTop[k], lit)
-                        val warm = Painter.mix(body, domeWarm[k], (lit * cosY).coerceIn(0f, 1f) * 0.45f)
+                        val body = Painter.mix(domeShade[k], domeTop[k], Painter.step(0.18f, 0.82f, lit))
+                        val warm = Painter.mix(body, domeWarm[k], (lit * cosY).coerceIn(0f, 1f) * 0.55f)
                         cTmp[k] = Painter.linear(Painter.mix(warm, paper[k], haze))
                         iTmp[k] = Painter.linear(Painter.mix(inkPaper[k] * 0.98f, Painter.INK[k], inkTone))
                     }
@@ -432,7 +425,6 @@ internal object SkyPlan {
             }
         }
 
-        // Helper to emit a soft painted MIST ribbon facing the viewer (reusing PaintTexture.MIST wisps).
         fun addMistWisp(target: BatchBuffer, cx: Float, cy: Float, cz: Float, width: Float, height: Float, alpha: Float, warm: Float) {
             val dx = VIEWER_X - cx
             val dz = VIEWER_Z - cz
@@ -440,7 +432,7 @@ internal object SkyPlan {
             val tx = -dz / dist * (width * 0.5f)
             val tz = dx / dist * (width * 0.5f)
             val hh = height * 0.5f
-            val haze = Painter.step(18f, 88f, dist) * 0.65f
+            val haze = Painter.step(26f, 92f, dist) * 0.55f
             val pos = floatArrayOf(
                 cx - tx, cy - hh, cz - tz,
                 cx + tx, cy - hh, cz + tz,
@@ -453,9 +445,9 @@ internal object SkyPlan {
             for (v in 0..3) {
                 val isTop = v >= 2
                 for (k in 0..2) {
-                    val tint = if (isTop) Painter.mix(domeTop[k], domeWarm[k], warm) else Painter.mix(domeShade[k], domeTop[k], 0.42f)
+                    val tint = if (isTop) Painter.mix(domeTop[k], domeWarm[k], warm) else Painter.mix(domeShade[k], domeTop[k], 0.26f)
                     col[v * 4 + k] = Painter.linear(Painter.mix(tint, paper[k], haze))
-                    ink[v * 4 + k] = Painter.linear(Painter.mix(inkPaper[k], 1f, if (isTop) 0.42f else 0.16f))
+                    ink[v * 4 + k] = Painter.linear(Painter.mix(inkPaper[k], if (isTop) 1f else Painter.INK[k], if (isTop) 0.42f else 0.14f))
                 }
                 col[v * 4 + 3] = alpha
                 ink[v * 4 + 3] = alpha
@@ -463,19 +455,17 @@ internal object SkyPlan {
             target.addPlain(pos, uv, intArrayOf(0, 1, 2, 0, 2, 3), Paint(col, ink))
         }
 
-        // A. Rolling layered cloud-bank domes arranged in three natural depth tiers around the world.
+        // A. Rolling layered 3D cloud-bank domes arranged in three natural depth tiers around the world.
         val tiers = when (sample) {
             AirSample.SEA_OF_CLOUDS -> listOf(
-                // Near banks (avoid overlapping the viewer's immediate feet), mid rolling sea, far billowing horizon.
-                Triple(10, 10.5f..21.0f, 0.72f..1.35f),
-                Triple(11, 22.0f..40.0f, 1.35f..2.30f),
-                Triple(9, 42.0f..68.0f, 1.90f..3.10f),
+                Triple(14, 4.8f..17.5f, 0.85f..1.55f),
+                Triple(12, 18.5f..38.0f, 1.50f..2.60f),
+                Triple(9, 40.0f..68.0f, 2.20f..3.50f),
             )
             AirSample.PEAK_ABOVE_CLOUDS -> listOf(
-                // Sunken cloud billows lapping below the cliff rim and swirling across the gulf.
-                Triple(9, 7.5f..18.5f, 0.85f..1.45f),
-                Triple(11, 20.0f..39.0f, 1.35f..2.25f),
-                Triple(9, 42.0f..68.0f, 1.85f..3.00f),
+                Triple(10, 7.2f..18.5f, 0.95f..1.60f),
+                Triple(12, 19.5f..39.0f, 1.50f..2.50f),
+                Triple(9, 41.0f..68.0f, 2.10f..3.30f),
             )
             AirSample.TODAY -> emptyList()
         }
@@ -484,31 +474,30 @@ internal object SkyPlan {
             cancel.check()
             val (count, radRange, hRange) = tier
             for (n in 0 until count) {
-                val a = startAngle + (n + dice.range(-0.24f, 0.24f)) * TURN / count + tierIdx * 0.55f
+                val a = startAngle + (n + dice.range(-0.22f, 0.22f)) * TURN / count + tierIdx * 0.55f
                 val r = dice.range(radRange.start, radRange.endInclusive)
                 val cx = cos(a) * r
                 val cz = sin(a) * r
                 val dViewer = hypot(cx - VIEWER_X, cz - VIEWER_Z)
-                // Keep immediate viewer pocket open in A, and let sunken clouds hug the cliff walls cleanly in B.
-                if (sample == AirSample.SEA_OF_CLOUDS && dViewer < 4.4f) continue
-                if (sample == AirSample.PEAK_ABOVE_CLOUDS && dViewer < 4.9f) continue
+                if (sample == AirSample.SEA_OF_CLOUDS && dViewer < 2.6f) continue
+                if (sample == AirSample.PEAK_ABOVE_CLOUDS && dViewer < 4.8f) continue
 
                 val deckY = cloudDeckY(cx, cz, seed, sample)
                 val ry = dice.range(hRange.start, hRange.endInclusive)
-                val rx = ry * dice.range(4.4f, 6.8f)
-                val rz = ry * dice.range(2.6f, 4.1f)
-                val yaw = a + PI.toFloat() * 0.5f + dice.range(-0.35f, 0.35f)
-                val baseY = deckY - ry * 0.22f
-                addCloudDome(cx, baseY, cz, rx, ry, rz, yaw, peakAlpha = if (tierIdx == 0) 0.84f else 0.90f)
+                val rx = ry * dice.range(3.6f, 5.4f)
+                val rz = ry * dice.range(2.2f, 3.5f)
+                val yaw = a + PI.toFloat() * 0.5f + dice.range(-0.30f, 0.30f)
+                val baseY = deckY - ry * 0.25f
+                addCloudDome(cx, baseY, cz, rx, ry, rz, yaw, peakAlpha = if (tierIdx == 0) 0.90f else 0.94f)
 
-                // Soft painted MIST wisp feathering the upper rim of each cloud bank.
-                val wispY = baseY + ry * 0.56f
+                // Soft painted MIST bank feathering the sunlit top edge and shaded foot of each rolling cloud bank.
+                val wispY = baseY + ry * 0.52f
                 val wispTarget = if (tierIdx == 0 && sample == AirSample.SEA_OF_CLOUDS) mistOver else mistUnder
-                addMistWisp(wispTarget, cx, wispY, cz, width = rx * 2.15f, height = ry * 2.1f, alpha = 0.62f, warm = 0.55f)
+                addMistWisp(wispTarget, cx, wispY, cz, width = rx * 2.1f, height = ry * 1.95f, alpha = 0.70f, warm = 0.60f)
                 if (tierIdx <= 1) {
                     val ox = dice.range(-rx * 0.45f, rx * 0.45f)
                     val oz = dice.range(-rz * 0.35f, rz * 0.35f)
-                    addMistWisp(mistUnder, cx + ox, wispY - ry * 0.18f, cz + oz, width = rx * 1.75f, height = ry * 1.7f, alpha = 0.48f, warm = 0.25f)
+                    addMistWisp(mistUnder, cx + ox, wispY - ry * 0.22f, cz + oz, width = rx * 1.75f, height = ry * 1.55f, alpha = 0.56f, warm = 0.22f)
                 }
             }
         }
@@ -521,9 +510,9 @@ internal object SkyPlan {
             if (sample == AirSample.PEAK_ABOVE_CLOUDS && dViewer < 5.0f) continue
             val deckY = cloudDeckY(item.x, item.z, seed, sample)
             val wrapY = when {
-                item.kind == WorldKind.MOUNTAIN -> deckY + 1.4f
+                item.kind == WorldKind.MOUNTAIN -> deckY + 1.5f
                 item.kind in BUILDINGS -> deckY + if (sample == AirSample.SEA_OF_CLOUDS) 1.05f else 0.75f
-                item.kind in TREES -> deckY + if (sample == AirSample.SEA_OF_CLOUDS) 1.15f else 0.65f
+                item.kind in TREES -> deckY + if (sample == AirSample.SEA_OF_CLOUDS) 1.20f else 0.65f
                 else -> deckY + 0.45f
             }
             val span = when {
@@ -533,46 +522,64 @@ internal object SkyPlan {
                 else -> 4.8f * item.scale
             }.coerceIn(4.5f, 22f)
             val tall = (span * 0.28f).coerceIn(1.4f, 4.6f)
-            // Place one soft wisp slightly toward the viewer to veil the trunk foot cleanly, and one just behind it.
             val inv = 1f / dViewer.coerceAtLeast(1f)
             val fx = (VIEWER_X - item.x) * inv
             val fz = (VIEWER_Z - item.z) * inv
             val pull = min(1.4f, span * 0.18f)
             val target = if (dViewer < 28f && item.kind in TREES && sample == AirSample.SEA_OF_CLOUDS) mistOver else mistUnder
-            addMistWisp(target, item.x + fx * pull, wrapY, item.z + fz * pull, width = span, height = tall, alpha = 0.76f, warm = 0.50f)
-            addMistWisp(mistUnder, item.x - fx * pull * 0.7f, wrapY + tall * 0.16f, item.z - fz * pull * 0.7f, width = span * 1.25f, height = tall * 1.15f, alpha = 0.58f, warm = 0.30f)
+            addMistWisp(target, item.x + fx * pull, wrapY, item.z + fz * pull, width = span, height = tall, alpha = 0.78f, warm = 0.55f)
+            addMistWisp(mistUnder, item.x - fx * pull * 0.7f, wrapY + tall * 0.16f, item.z - fz * pull * 0.7f, width = span * 1.25f, height = tall * 1.15f, alpha = 0.60f, warm = 0.25f)
         }
 
-        // C. In Direction B, ring the lower cliff skirt below the viewer's green summit with soft lapping clouds.
+        // C. Staggered layered cloud-bank curtains across the entire foreground & midground so edges read as soft painted banks.
+        val rows = if (sample == AirSample.SEA_OF_CLOUDS) {
+            listOf(
+                Triple(4.2f, 7, 1.15f),
+                Triple(7.8f, 8, 1.55f),
+                Triple(13.0f, 8, 2.10f),
+                Triple(21.0f, 8, 2.75f),
+                Triple(31.0f, 8, 3.30f),
+            )
+        } else {
+            listOf(
+                Triple(7.8f, 6, 1.60f),
+                Triple(14.5f, 7, 2.25f),
+                Triple(24.0f, 8, 2.95f),
+            )
+        }
+        for ((rowIdx, row) in rows.withIndex()) {
+            val (dist, count, tall) = row
+            for (n in 0 until count) {
+                val a = (n + 0.5f + (rowIdx % 2) * 0.45f) * TURN / count + dice.range(-0.18f, 0.18f)
+                val r = dist * dice.range(0.88f, 1.14f)
+                val cx = VIEWER_X + cos(a) * r
+                val cz = VIEWER_Z + sin(a) * r
+                val cy = cloudDeckY(cx, cz, seed, sample) + tall * dice.range(0.18f, 0.42f)
+                val width = tall * dice.range(3.6f, 5.2f)
+                val target = if (rowIdx <= 1 && sample == AirSample.SEA_OF_CLOUDS) mistOver else mistUnder
+                addMistWisp(target, cx, cy, cz, width = width, height = tall, alpha = if (rowIdx == 0) 0.68f else 0.74f, warm = 0.62f)
+            }
+        }
+
+        // D. In Direction B, ring the lower cliff skirt below the viewer's green summit with soft lapping clouds.
         if (sample == AirSample.PEAK_ABOVE_CLOUDS) {
             val ringCount = 10
             for (n in 0 until ringCount) {
                 val a = n * TURN / ringCount + dice.range(-0.18f, 0.18f)
-                val rCliff = summitRimRadius(a, seed) + dice.range(2.6f, 4.4f)
+                val rCliff = summitRimRadius(a, seed) + dice.range(2.4f, 4.0f)
                 val cx = VIEWER_X + cos(a) * rCliff
                 val cz = VIEWER_Z + sin(a) * rCliff
-                val cy = cloudDeckY(cx, cz, seed, sample) + dice.range(0.10f, 0.55f)
-                addMistWisp(mistUnder, cx, cy, cz, width = dice.range(6.5f, 10.5f), height = dice.range(1.6f, 2.5f), alpha = 0.72f, warm = 0.55f)
+                val cy = cloudDeckY(cx, cz, seed, sample) + dice.range(0.15f, 0.60f)
+                addMistWisp(mistUnder, cx, cy, cz, width = dice.range(6.2f, 9.8f), height = dice.range(1.6f, 2.4f), alpha = 0.76f, warm = 0.55f)
             }
-        }
-
-        // D. Foreground thin translucent mist ribbons hovering low in the sightline for atmospheric depth.
-        val nearCount = 8
-        for (n in 0 until nearCount) {
-            val a = -PI.toFloat() * 0.5f + (n - (nearCount - 1) * 0.5f) * 0.42f + dice.range(-0.12f, 0.12f)
-            val dist = dice.range(if (sample == AirSample.SEA_OF_CLOUDS) 5.5f else 6.8f, 17.5f)
-            val cx = VIEWER_X + cos(a) * dist
-            val cz = VIEWER_Z + sin(a) * dist
-            val cy = cloudDeckY(cx, cz, seed, sample) + if (sample == AirSample.SEA_OF_CLOUDS) dice.range(0.45f, 1.05f) else dice.range(0.25f, 0.85f)
-            addMistWisp(mistOver, cx, cy, cz, width = dice.range(5.2f, 8.8f), height = dice.range(1.05f, 1.75f), alpha = 0.42f, warm = 0.60f)
         }
 
         return Triple(domes.build(), mistUnder.build(), mistOver.build())
     }
 
     /**
-     * Direction A: adds seeded emerging crag tips and pine crowns rising out of open stretches of the cloud sea so
-     * peaks and tree tops emerge across the horizon for any seed or design.
+     * Direction A: adds seeded emerging blue-green peaks and pine crowns rising out of open stretches of the cloud sea
+     * so peaks and tree tops emerge across the view for any seed or design, each collared in painted mist.
      */
     private fun addSeaEmergents(
         world: WorldLayout,
@@ -581,43 +588,91 @@ internal object SkyPlan {
         seed: Long,
         dice: Dice,
         out: Batches,
+        overOut: MutableList<PaintedBatch>,
         cancel: CancelCheck,
     ) {
-        val count = 6
+        val count = 8
         val baseAngle = dice.range(0f, TURN)
+        val mistCollar = BatchBuffer(PaintTexture.MIST, PaintLayer.NEAR, transparent = true, twoSided = true)
+        val paper = Painter.rgb(palette.paper)
+        val top = Painter.rgb(palette.top)
+        val tone = Painter.rgb(palette.tone)
+        val inkPaper = Painter.rgb(palette.inkPaper)
+        val ivory = FloatArray(3) { Painter.mix(paper[it], 1f, 0.85f) * tone[it] }
+        val shade = FloatArray(3) { Painter.mix(CLOUD_BELLY[it] * tone[it], top[it], 0.4f) }
+
         for (n in 0 until count) {
             cancel.check()
-            val a = baseAngle + n * TURN / count + dice.range(-0.22f, 0.22f)
-            val r = dice.range(17f, 34f)
+            val a = baseAngle + n * TURN / count + dice.range(-0.20f, 0.20f)
+            val r = dice.range(13.5f, 30.0f)
             val x = cos(a) * r
             val z = sin(a) * r
-            if (world.items.any { !it.kind.airborne && hypot(it.x - x, it.z - z) < 5.5f }) continue
+            val dViewer = hypot(x - VIEWER_X, z - VIEWER_Z)
+            if (dViewer < 8.0f) continue
+            if (world.items.any { !it.kind.airborne && hypot(it.x - x, it.z - z) < 4.8f }) continue
             val deckY = cloudDeckY(x, z, seed, AirSample.SEA_OF_CLOUDS)
-            val isPeak = n % 2 == 0
-            val kind = if (isPeak) WorldKind.ROCK else WorldKind.PINE
-            val scale = if (isPeak) dice.range(1.6f, 2.8f) else dice.range(0.95f, 1.35f)
-            val y = if (isPeak) deckY - 0.35f * scale else deckY - 1.65f * scale
+            val kind = when (n % 3) {
+                0 -> WorldKind.MOUNTAIN
+                1 -> WorldKind.PINE
+                else -> WorldKind.ROCK
+            }
+            val scale = when (kind) {
+                WorldKind.MOUNTAIN -> dice.range(4.2f, 6.4f)
+                WorldKind.PINE -> dice.range(0.90f, 1.30f)
+                else -> dice.range(1.7f, 2.7f)
+            }
+            val y = when (kind) {
+                WorldKind.MOUNTAIN -> deckY - scale * 0.42f
+                WorldKind.PINE -> deckY - 1.75f * scale
+                else -> deckY - 0.28f * scale
+            }
             val item = WorldItem(kind, x, y, z, dice.range(0f, TURN), scale)
-            val detail = if (isPeak) 1 else 2
+            val detail = if (kind == WorldKind.MOUNTAIN) 2 else 1
             val variant = n % WorldKit.variants(kind)
             Placer(Placed(item, variant, r), painter, palette, out).add(WorldKit.build(kind, variant, detail))
+
+            // Soft painted mist collar hugging the emergent peak or tree-top waist.
+            val dx = VIEWER_X - x; val dz = VIEWER_Z - z
+            val dist = hypot(dx, dz).coerceAtLeast(1f)
+            val w = (if (kind == WorldKind.MOUNTAIN) scale * 1.45f else 5.8f * scale).coerceIn(4.8f, 11.5f)
+            val h = (w * 0.28f).coerceIn(1.3f, 2.8f)
+            val tx = -dz / dist * (w * 0.5f); val tz = dx / dist * (w * 0.5f)
+            val cx = x + dx / dist * 0.8f; val cz = z + dz / dist * 0.8f
+            val cy = deckY + h * 0.35f
+            val pos = floatArrayOf(
+                cx - tx, cy - h * 0.5f, cz - tz,
+                cx + tx, cy - h * 0.5f, cz + tz,
+                cx + tx, cy + h * 0.5f, cz + tz,
+                cx - tx, cy + h * 0.5f, cz - tz,
+            )
+            val uv = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
+            val col = FloatArray(16); val ink = FloatArray(16)
+            for (v in 0..3) {
+                val isTop = v >= 2
+                for (k in 0..2) {
+                    col[v * 4 + k] = Painter.linear(if (isTop) ivory[k] else shade[k])
+                    ink[v * 4 + k] = Painter.linear(Painter.mix(inkPaper[k], 1f, if (isTop) 0.4f else 0.15f))
+                }
+                col[v * 4 + 3] = 0.74f; ink[v * 4 + 3] = 0.74f
+            }
+            mistCollar.addPlain(pos, uv, intArrayOf(0, 1, 2, 0, 2, 3), Paint(col, ink))
         }
+        mistCollar.build()?.let { overOut += it }
     }
 
     /**
-     * Direction B: sculpted green mountain top centered under the viewer `(0, 0, 7.0)` with mossy meadow cap,
-     * stepped ochre/malachite/azurite shan-shui cliff walls dropping below the cloud sea, and crisp ink cliff creases.
+     * Direction B: sculpted green mountain top centered under the viewer `(0, 0, 7.0)` with mossy meadow cap
+     * and stepped ochre/malachite/azurite shan-shui cliff walls dropping below the sunken cloud sea.
      */
     private fun buildSummitPeak(
-        painter: Painter,
         palette: MoodPalette,
         sun: FloatArray,
         seed: Long,
         out: Batches,
         cancel: CancelCheck,
     ) {
-        val segU = 40
-        val segR = 12
+        val segU = 44
+        val segR = 14
         val maxOut = 8.4f
         val tone = Painter.rgb(palette.tone)
         val paper = Painter.rgb(palette.paper)
@@ -634,7 +689,7 @@ internal object SkyPlan {
         val uv = FloatArray(verts * 2)
 
         fun shadeVertex(idx: Int, x: Float, y: Float, z: Float, isCliff: Float, rimFrac: Float) {
-            val eps = 0.22f
+            val eps = 0.20f
             val hx = summitHeight(x + eps, z, seed) - summitHeight(x - eps, z, seed)
             val hz = summitHeight(x, z + eps, seed) - summitHeight(x, z - eps, seed)
             var nx = -hx; var ny = 2f * eps; var nz = -hz
@@ -643,35 +698,35 @@ internal object SkyPlan {
 
             val ndl = (nx * lx + ny * ly + nz * lz).coerceIn(0f, 1f)
             val light = 0.62f + 0.44f * ndl
-            val patch = Noise.value(x * 0.55f + shift, 2.3f, z * 0.55f)
+            val patch = Noise.value(x * 0.65f + shift, 2.3f, z * 0.65f)
+            val fine = Noise.value(x * 1.9f - shift, 5.1f, z * 1.9f)
             val strata = Noise.value(x * 0.9f, y * 1.4f + shift, z * 0.9f)
 
-            // Green mossy summit plateau on top -> weathered ochre-stone rim -> blue-green azurite/malachite cliff face.
-            val mossR = Painter.mix(MALACHITE_DEEP[0], MOSS_SUN[0], Painter.step(0.25f, 0.80f, patch * 0.65f + ndl * 0.35f))
-            val mossG = Painter.mix(MALACHITE_DEEP[1], MOSS_SUN[1], Painter.step(0.25f, 0.80f, patch * 0.65f + ndl * 0.35f))
-            val mossB = Painter.mix(MALACHITE_DEEP[2], MOSS_SUN[2], Painter.step(0.25f, 0.80f, patch * 0.65f + ndl * 0.35f))
+            val mossMix = Painter.step(0.20f, 0.82f, patch * 0.55f + fine * 0.25f + ndl * 0.20f)
+            val mossR = Painter.mix(MALACHITE_DEEP[0], MOSS_SUN[0], mossMix)
+            val mossG = Painter.mix(MALACHITE_DEEP[1], MOSS_SUN[1], mossMix)
+            val mossB = Painter.mix(MALACHITE_DEEP[2], MOSS_SUN[2], mossMix)
 
-            val rimStone = Painter.step(0.74f, 1.02f, rimFrac) * (1f - Painter.step(1.05f, 1.45f, rimFrac))
+            val rimStone = Painter.step(0.76f, 1.02f, rimFrac) * (1f - Painter.step(1.06f, 1.45f, rimFrac))
             val stoneR = Painter.mix(CLIFF_STONE[0], OCHRE[0], strata)
             val stoneG = Painter.mix(CLIFF_STONE[1], OCHRE[1], strata)
             val stoneB = Painter.mix(CLIFF_STONE[2], OCHRE[2], strata)
 
-            val depthT = Painter.step(-0.3f, -4.8f, y)
+            val depthT = Painter.step(-0.3f, -4.6f, y)
             val cliffR = Painter.mix(Painter.mix(MALACHITE[0], AZURITE[0], depthT), AZURITE_DEEP[0], depthT * 0.55f)
             val cliffG = Painter.mix(Painter.mix(MALACHITE[1], AZURITE[1], depthT), AZURITE_DEEP[1], depthT * 0.55f)
             val cliffB = Painter.mix(Painter.mix(MALACHITE[2], AZURITE[2], depthT), AZURITE_DEEP[2], depthT * 0.55f)
 
-            val baseR = Painter.mix(Painter.mix(mossR, stoneR, rimStone * 0.65f), Painter.mix(cliffR, stoneR, 0.25f * (1f - depthT)), isCliff)
-            val baseG = Painter.mix(Painter.mix(mossG, stoneG, rimStone * 0.65f), Painter.mix(cliffG, stoneG, 0.25f * (1f - depthT)), isCliff)
-            val baseB = Painter.mix(Painter.mix(mossB, stoneB, rimStone * 0.65f), Painter.mix(cliffB, stoneB, 0.25f * (1f - depthT)), isCliff)
+            val baseR = Painter.mix(Painter.mix(mossR, stoneR, rimStone * 0.58f), Painter.mix(cliffR, stoneR, 0.22f * (1f - depthT)), isCliff)
+            val baseG = Painter.mix(Painter.mix(mossG, stoneG, rimStone * 0.58f), Painter.mix(cliffG, stoneG, 0.22f * (1f - depthT)), isCliff)
+            val baseB = Painter.mix(Painter.mix(mossB, stoneB, rimStone * 0.58f), Painter.mix(cliffB, stoneB, 0.22f * (1f - depthT)), isCliff)
 
-            // Soften deep cliff foot slightly into lower cloud-sea mist.
             val footMist = Painter.step(-2.4f, -6.2f, y) * 0.55f
             val rLit = Painter.mix((baseR * tone[0] * light).coerceIn(0f, 1f), paper[0], footMist)
             val gLit = Painter.mix((baseG * tone[1] * light).coerceIn(0f, 1f), paper[1], footMist)
             val bLit = Painter.mix((baseB * tone[2] * light).coerceIn(0f, 1f), paper[2], footMist)
 
-            val inkDark = (0.16f + 0.34f * isCliff + 0.22f * (1f - ndl)) * (1f - footMist * 0.7f)
+            val inkDark = (0.18f + 0.34f * isCliff + 0.22f * (1f - ndl)) * (1f - footMist * 0.7f)
             col[idx * 4] = Painter.linear(rLit)
             col[idx * 4 + 1] = Painter.linear(gLit)
             col[idx * 4 + 2] = Painter.linear(bLit)
@@ -682,7 +737,6 @@ internal object SkyPlan {
             ink[idx * 4 + 3] = 1f
         }
 
-        // Center vertex right under viewer's feet.
         val cy0 = summitHeight(VIEWER_X, VIEWER_Z, seed)
         pos[0] = VIEWER_X; pos[1] = cy0; pos[2] = VIEWER_Z
         uv[0] = VIEWER_X * 0.35f; uv[1] = VIEWER_Z * 0.35f
@@ -695,13 +749,12 @@ internal object SkyPlan {
             for (iu in 0 until segU) {
                 val a = iu.toFloat() / segU * TURN
                 val rim = summitRimRadius(a, seed)
-                // Put extra radial resolution right across the summit rim (t = 0..0.55) and cliff plunge (t = 0.55..1.0).
-                val r = if (t <= 0.55f) rim * (t / 0.55f) else rim + (maxOut - rim) * ((t - 0.55f) / 0.45f)
+                val r = if (t <= 0.56f) rim * (t / 0.56f) else rim + (maxOut - rim) * ((t - 0.56f) / 0.44f)
                 val x = VIEWER_X + cos(a) * r
                 val z = VIEWER_Z + sin(a) * r
                 val y = summitHeight(x, z, seed)
                 val rimFrac = r / rim
-                val isCliff = Painter.step(0.92f, 1.18f, rimFrac)
+                val isCliff = Painter.step(0.90f, 1.15f, rimFrac)
                 pos[vi * 3] = x; pos[vi * 3 + 1] = y; pos[vi * 3 + 2] = z
                 uv[vi * 2] = x * 0.35f + y * 0.18f; uv[vi * 2 + 1] = z * 0.35f - y * 0.18f
                 shadeVertex(vi, x, y, z, isCliff, rimFrac)
@@ -723,34 +776,11 @@ internal object SkyPlan {
                 buf.triangle(r0 + iu, r1 + next, r1 + iu)
             }
         }
-
-        // Subtle dark ink rim stroke tracing the front cliff edge in Chinese outline style.
-        val lineBuf = out.of(PaintTexture.SOLID, PaintLayer.NEAR, clear = false, open = true)
-        val rimStep = 32
-        val linePos = FloatArray(rimStep * 2 * 3)
-        val lineIdx = IntArray((rimStep - 1) * 6)
-        for (k in 0 until rimStep) {
-            val a = -PI.toFloat() * 0.92f + k.toFloat() / (rimStep - 1) * (PI.toFloat() * 0.84f)
-            val rim = summitRimRadius(a, seed) * 1.02f
-            val x = VIEWER_X + cos(a) * rim
-            val z = VIEWER_Z + sin(a) * rim
-            val y = summitHeight(x, z, seed) + 0.03f
-            val nx = cos(a) * 0.045f
-            val nz = sin(a) * 0.045f
-            linePos[k * 6] = x; linePos[k * 6 + 1] = y + 0.02f; linePos[k * 6 + 2] = z
-            linePos[k * 6 + 3] = x + nx; linePos[k * 6 + 4] = y - 0.06f; linePos[k * 6 + 5] = z + nz
-            if (k < rimStep - 1) {
-                val p0 = k * 2
-                lineIdx[k * 6] = p0; lineIdx[k * 6 + 1] = p0 + 1; lineIdx[k * 6 + 2] = p0 + 3
-                lineIdx[k * 6 + 3] = p0; lineIdx[k * 6 + 4] = p0 + 3; lineIdx[k * 6 + 5] = p0 + 2
-            }
-        }
-        lineBuf.addPlain(linePos, null, lineIdx, painter.line(linePos, LINE_INK, VIEWER))
     }
 
     /**
-     * Direction B: places angular cliffside rocks and wind-bent pines right along the left/right edges of the
-     * viewer's summit peak, keeping the center overlook toward the subject and cloud sea wide open.
+     * Direction B: places angular cliffside rocks and gnarled cliff pines along the lower-left and lower-right rocky
+     * shoulders of the viewer's mountain top, leaving the dawn sun, subject, and central cloud-sea vista unobstructed.
      */
     private fun addSummitRocksAndPines(
         world: WorldLayout,
@@ -761,45 +791,41 @@ internal object SkyPlan {
         out: Batches,
         cancel: CancelCheck,
     ) {
-        // Angles relative to viewer `(0, 7)`: `-PI/2` is straight forward (`-z`).
-        // Left flank (`-130°..-112°`) and right flank (`-68°..-50°`) frame the view naturally in shan shui style.
         val rockSpecs = listOf(
-            Triple(-122f, 0.94f, 0.56f),
-            Triple(-108f, 1.00f, 0.42f),
-            Triple(-62f, 0.95f, 0.50f),
-            Triple(-44f, 0.92f, 0.64f),
-            Triple(145f, 0.96f, 0.62f),
+            Triple(-128f, 0.96f, 0.52f),
+            Triple(-112f, 1.00f, 0.36f),
+            Triple(-64f, 0.98f, 0.44f),
+            Triple(-48f, 0.94f, 0.56f),
+            Triple(145f, 0.96f, 0.60f),
         )
         for ((idx, spec) in rockSpecs.withIndex()) {
-            cancel.check()
-            val a = (spec.first + dice.range(-5f, 5f)) * (PI.toFloat() / 180f)
-            val r = summitRimRadius(a, seed) * spec.second
-            val x = VIEWER_X + cos(a) * r
-            val z = VIEWER_Z + sin(a) * r
-            val scale = spec.third * dice.range(0.92f, 1.12f)
-            val y = summitHeight(x, z, seed) - 0.14f * scale
-            val item = WorldItem(WorldKind.ROCK, x, y, z, dice.range(0f, TURN), scale)
-            val variant = idx % WorldKit.variants(WorldKind.ROCK)
-            Placer(Placed(item, variant, r), painter, palette, out).add(WorldKit.build(WorldKind.ROCK, variant, 1))
-        }
-
-        // Two gnarled cliff pines rooted on the left & right rocky shoulders of our summit, framing the overlook.
-        val pineSpecs = listOf(
-            // Left cliff pine leaning gently inward from the cliff shoulder.
-            Triple(-128f, 1.05f, 0.72f),
-            // Smaller right-hand cliff pine clinging lower on the opposite crag.
-            Triple(-52f, 1.08f, 0.58f),
-        )
-        for ((idx, spec) in pineSpecs.withIndex()) {
             cancel.check()
             val a = (spec.first + dice.range(-4f, 4f)) * (PI.toFloat() / 180f)
             val r = summitRimRadius(a, seed) * spec.second
             val x = VIEWER_X + cos(a) * r
             val z = VIEWER_Z + sin(a) * r
+            val scale = spec.third * dice.range(0.92f, 1.10f)
+            val y = summitHeight(x, z, seed) - 0.16f * scale
+            val item = WorldItem(WorldKind.ROCK, x, y, z, dice.range(0f, TURN), scale)
+            val variant = idx % WorldKit.variants(WorldKind.ROCK)
+            Placer(Placed(item, variant, r), painter, palette, out).add(WorldKit.build(WorldKind.ROCK, variant, 1))
+        }
+
+        // Gnarled cliff pines clinging on the outer left & right rocky shoulders so they frame the overlook without hiding the sun or sky.
+        val pineSpecs = listOf(
+            Triple(-131f, 1.07f, 0.50f),
+            Triple(-44f, 1.10f, 0.44f),
+        )
+        for ((idx, spec) in pineSpecs.withIndex()) {
+            cancel.check()
+            val a = (spec.first + dice.range(-3f, 3f)) * (PI.toFloat() / 180f)
+            val r = summitRimRadius(a, seed) * spec.second
+            val x = VIEWER_X + cos(a) * r
+            val z = VIEWER_Z + sin(a) * r
             if (world.items.any { !it.kind.airborne && hypot(it.x - x, it.z - z) < 2.2f }) continue
-            val scale = spec.third * dice.range(0.94f, 1.08f)
-            val y = summitHeight(x, z, seed) - 0.25f
-            val yaw = if (idx == 0) 0.45f else -2.65f
+            val scale = spec.third * dice.range(0.95f, 1.06f)
+            val y = summitHeight(x, z, seed) - 0.50f
+            val yaw = if (idx == 0) 0.55f else -2.55f
             val item = WorldItem(WorldKind.PINE, x, y, z, yaw, scale)
             val variant = idx % WorldKit.variants(WorldKind.PINE)
             Placer(Placed(item, variant, r), painter, palette, out).add(WorldKit.build(WorldKind.PINE, variant, 1))
@@ -832,18 +858,16 @@ internal object SkyPlan {
 
     /**
      * Builds slow-drifting thin mist ribbon data fed to the SDK's `ParticleComponent` via [PetalEmitter.enqueueMist].
-     * Reuses [PetalFall] so no new particle infrastructure is duplicated.
      */
-    private fun buildMistDrift(painter: Painter, palette: MoodPalette, sample: AirSample): PetalFall {
+    private fun buildMistDrift(palette: MoodPalette, sample: AirSample): PetalFall {
         val tone = Painter.rgb(palette.tone)
         val paper = Painter.rgb(palette.paper)
         val top = Painter.rgb(palette.top)
-        val pale = FloatArray(3) { Painter.mix(paper[it], 1f, 0.78f) * tone[it] }
-        val cool = FloatArray(3) { Painter.mix(top[it], paper[it], 0.60f) * tone[it] }
+        val pale = FloatArray(3) { Painter.mix(paper[it], 1f, 0.82f) * tone[it] }
+        val cool = FloatArray(3) { Painter.mix(top[it], paper[it], 0.58f) * tone[it] }
         fun rgbHex(c: FloatArray) = (0..2).fold(0) { acc, k -> (acc shl 8) or (c[k].coerceIn(0f, 1f) * 255f + 0.5f).toInt() }
 
-        // Wide, gently tapered translucent horizontal mist ribbon (2 triangles, white base tinted by ParticleComponent).
-        val hw = 0.85f
+        val hw = 0.90f
         val hh = 0.14f
         val pos = floatArrayOf(
             -hw, 0f, 0f,
@@ -854,7 +878,7 @@ internal object SkyPlan {
         val uv = floatArrayOf(0f, 0.5f, 0.5f, 1f, 1f, 0.5f, 0.5f, 0f)
         val col = floatArrayOf(
             1f, 1f, 1f, 0.04f,
-            1f, 1f, 1f, 0.34f,
+            1f, 1f, 1f, 0.36f,
             1f, 1f, 1f, 0.04f,
             1f, 1f, 1f, 0.24f,
         )
@@ -876,7 +900,7 @@ internal object SkyPlan {
             transparent = true,
             twoSided = true,
         )
-        val boxY = if (sample == AirSample.SEA_OF_CLOUDS) 0.75f else -0.85f
+        val boxY = if (sample == AirSample.SEA_OF_CLOUDS) 0.72f else -0.92f
         return PetalFall(
             petal = batch,
             colors = intArrayOf(rgbHex(pale), rgbHex(cool)),

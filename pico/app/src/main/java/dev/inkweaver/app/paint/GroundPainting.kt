@@ -309,11 +309,11 @@ internal class GroundPainting(
         val paper = rgb(palette.paper)
         val top = rgb(palette.top)
         val sunCol = rgb(palette.sun)
-        val ivory = FloatArray(3) { Painter.mix(paper[it], 1f, 0.76f) * tone[it] }
-        val warm = FloatArray(3) { Painter.mix(ivory[it], Painter.mix(sunCol[it], 1f, 0.58f), 0.24f) }
-        val celadon = FloatArray(3) { Painter.mix(top[it], paper[it], 0.52f) * tone[it] }
-        val valleyDeep = FloatArray(3) { Painter.mix(rgb(0x285569)[it] * tone[it], paper[it], 0.24f) }
-        val valleyMist = FloatArray(3) { Painter.mix(rgb(0x4b7d82)[it] * tone[it], paper[it], 0.34f) }
+        val ivory = FloatArray(3) { Painter.mix(paper[it], 1f, 0.86f) * tone[it] }
+        val warm = FloatArray(3) { Painter.mix(ivory[it], Painter.mix(sunCol[it], 1f, 0.54f), 0.28f) }
+        val celadon = FloatArray(3) { Painter.mix(rgb(0x6e91a2)[it] * tone[it], Painter.mix(top[it], paper[it], 0.36f), 0.44f) }
+        val valleyDeep = FloatArray(3) { Painter.mix(rgb(0x1d4b60)[it] * tone[it], paper[it], 0.16f) }
+        val valleyMist = FloatArray(3) { Painter.mix(rgb(0x3c6f78)[it] * tone[it], paper[it], 0.26f) }
         val toSun = layout.plan.lightDir
         val level = hypot(toSun[0], toSun[2]).coerceAtLeast(1e-6f)
         val sunX = toSun[0] / level * 1.5f
