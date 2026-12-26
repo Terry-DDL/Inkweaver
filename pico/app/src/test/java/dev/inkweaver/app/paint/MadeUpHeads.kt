@@ -1,51 +1,6 @@
 package dev.inkweaver.app.paint
 
-import dev.inkweaver.app.form.BodyFront
-import dev.inkweaver.app.form.DesignParser
-import dev.inkweaver.app.form.DesignResult
-import dev.inkweaver.app.form.Eye
-import dev.inkweaver.app.form.FormDesign
-import dev.inkweaver.app.form.FormEngine
-import java.io.File
 import kotlin.random.Random
-import org.junit.Test
-
-/**
- * Made-up heads from a new seed at each run, seen from the front, three-quarter and the side (IW-107).
- * Renders only when the folder `/tmp/iw107a_out` exists; a `cat.json` in it comes last, `seed.txt` repeats a run.
- */
-class DearFaceSheetTest {
-    private val renderer = LivingThingsTest()
-
-    @Test
-    fun sheet() {
-        val dir = File("/tmp/iw107a_out").takeIf { it.isDirectory } ?: return
-        val seed = File(dir, "seed.txt").takeIf { it.isFile }?.readText()?.trim()?.toLong() ?: (System.nanoTime() and 0xffffff)
-        File(dir, "seed.txt").writeText("$seed")
-        println("DEARFACE seed=$seed")
-        val rng = Random(seed)
-        val texts = List(6) { madeUpHead(rng) } + listOfNotNull(File(dir, "cat.json").takeIf { it.isFile }?.readText())
-        val tile = 260
-        val rows = texts.map { text ->
-            val d = (DesignParser.parse(text) as DesignResult.Success).design
-            listOf(0f, 35f, 90f).map { snap(d, it, tile) }
-        }
-        renderer.stitchGrid(rows, tile, tile, File(dir, "sheet.png"))
-    }
-
-    private fun snap(d: FormDesign, yaw: Float, tile: Int): ByteArray {
-        val built = FormEngine.build(d, 7L, PaintLimits.FORM)
-        val world = PaintedWorld.of(built, d.skin, 7L)
-        val batches = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-        val skin = world.skinPicture?.let { renderer.skinTexLinear(it) }
-        val eyes = d.details.filterIsInstance<Eye>()
-        val focus = renderer.headCenterOf(d)?.also { if (eyes.any { it.mirror }) it[2] = 0f }
-        return renderer.renderSubject(
-            batches, skin, world.palette, world.ground, BodyFront.angle(d), renderer.worldScaleOf(d, batches),
-            yaw, 4f, 1.7f, focus, tile, tile,
-        )
-    }
-}
 
 /** A head that nobody drew, on a body with 0 to 6 legs: any size, temper, eye colour, neck or none, crooked. */
 internal fun madeUpHead(rng: Random): String {
