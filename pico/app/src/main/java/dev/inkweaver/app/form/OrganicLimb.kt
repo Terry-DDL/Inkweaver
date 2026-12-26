@@ -84,8 +84,10 @@ internal class OrganicLimb(
     private val hockX: Float; private val hockY: Float; private val hockZ: Float
     private val hockR: Float
 
-    // Optional planted flat-soled foot with width-driven 2, 3, or 5 toes (IW-99a).
+    // Optional planted flat-soled foot with width-driven 2, 3, or 5 toes (IW-99a) + hard claws/nails (IW-99b).
     private val hasPaw: Boolean
+    private val pawHardClaws: Boolean
+    private val clawMinR: Float
     private val pawCx: Float; private val pawCy: Float; private val pawCz: Float
     private val ankleX: Float; private val ankleY: Float; private val ankleZ: Float; private val ankleR: Float
     private val pawFx: Float; private val pawFz: Float
@@ -96,13 +98,19 @@ internal class OrganicLimb(
     private val soleY: Float
     private val trimSoleOnly: Boolean
 
-    // Optional mitten hand + thumb for paired free-ended upper limbs of upright beings (IW-72).
+    // Optional grasping hand (palm + thumb + gently bent fingers, with claws on hard material) or hard pincer claw (IW-99b).
     private val hasHand: Boolean
     private val handX: Float; private val handY: Float; private val handZ: Float
     private val handDx: Float; private val handDy: Float; private val handDz: Float
     private val handTx: Float; private val handTy: Float; private val handTz: Float
     private val handNx: Float; private val handNy: Float; private val handNz: Float
     private val handR: Float
+    private val palmCx: Float; private val palmCy: Float; private val palmCz: Float
+    private val palmRd: Float; private val palmRt: Float; private val palmRn: Float
+    private val palmBlend: Float
+    private val digitPalmBlend: Float
+    private val digitSegs: FloatArray
+    private val digitChains: IntArray
 
     init {
         val raw0 = p.nodes.copyOf()
@@ -197,6 +205,10 @@ internal class OrganicLimb(
                     workingNodes[ankleIdx] = max(minRadius, workingNodes[ankleIdx] * 0.86f)
                 }
             }
+            if (ctx.isHardMaterial && !hasExplicitFoot) {
+                val tipROff = (rawCount - 1) * 4 + 3
+                workingNodes[tipROff] = min(workingNodes[tipROff], max(minRadius * 0.90f, hipR * 0.48f))
+            }
         } else if (isTrunk && rawCount in 2..4 && trunkLegged) {
             // Subdivide short horizontal trunks into 7 smooth stations so chest depth, flank tuck, and back wave curve cleanly.
             val subN = 7
@@ -234,6 +246,36 @@ internal class OrganicLimb(
         hasHock = builtHock
         hockX = thX; hockY = thY; hockZ = thZ; hockR = thR
 
+        val endKind = if (!isTrunk && !isStandingLeg) ctx.limbEndKind(p, minRadius) else LimbEndKind.NONE
+
+        // Subdivide short hanging limbs so they keep full root volume and grow smoothly thin toward the tip (IW-99b).
+        if (endKind == LimbEndKind.HANG_THIN && workingNodes.size / 4 in 2..3) {
+            val wCount = workingNodes.size / 4
+            val subN = 5
+            val cum = FloatArray(wCount)
+            for (i in 1 until wCount) {
+                val ddx = workingNodes[i * 4] - workingNodes[(i - 1) * 4]
+                val ddy = workingNodes[i * 4 + 1] - workingNodes[(i - 1) * 4 + 1]
+                val ddz = workingNodes[i * 4 + 2] - workingNodes[(i - 1) * 4 + 2]
+                cum[i] = cum[i - 1] + sqrt(ddx * ddx + ddy * ddy + ddz * ddz)
+            }
+            val tot = cum[wCount - 1].coerceAtLeast(1e-4f)
+            val sub = FloatArray(subN * 4)
+            var seg = 0
+            for (k in 0 until subN) {
+                val target = tot * k / (subN - 1).toFloat()
+                while (seg < wCount - 2 && cum[seg + 1] < target) seg++
+                val span = (cum[seg + 1] - cum[seg]).coerceAtLeast(1e-5f)
+                val u = ((target - cum[seg]) / span).coerceIn(0f, 1f)
+                val a = seg * 4; val b = (seg + 1) * 4
+                sub[k * 4] = workingNodes[a] + (workingNodes[b] - workingNodes[a]) * u
+                sub[k * 4 + 1] = workingNodes[a + 1] + (workingNodes[b + 1] - workingNodes[a + 1]) * u
+                sub[k * 4 + 2] = workingNodes[a + 2] + (workingNodes[b + 2] - workingNodes[a + 2]) * u
+                sub[k * 4 + 3] = workingNodes[a + 3] + (workingNodes[b + 3] - workingNodes[a + 3]) * u
+            }
+            workingNodes = sub
+        }
+
         // Resample curved limbs (skip on our already-articulated 5-station standing legs so joints stay crisp!).
         val n = if (shapedStandingChain) {
             workingNodes
@@ -247,6 +289,35 @@ internal class OrganicLimb(
         val lastIdx = (count - 1) * 4
         val startDot = (n[0] - n[lastIdx]) * ctx.bodyFwdX + (n[2] - n[lastIdx + 2]) * ctx.bodyFwdZ
         headAtStart = startDot >= 0f
+
+        // What only hangs grows thin toward its free tip while keeping grid-safe continuity (IW-99b).
+        if (endKind == LimbEndKind.HANG_THIN && count >= 2) {
+            val nodeS = FloatArray(count)
+            var lenSum = 0f
+            for (i in 1 until count) {
+                val ddx = n[i * 4] - n[(i - 1) * 4]
+                val ddy = n[i * 4 + 1] - n[(i - 1) * 4 + 1]
+                val ddz = n[i * 4 + 2] - n[(i - 1) * 4 + 2]
+                lenSum += sqrt(ddx * ddx + ddy * ddy + ddz * ddz)
+                nodeS[i] = lenSum
+            }
+            val invTot = 1f / lenSum.coerceAtLeast(1e-4f)
+            val floorR = if (p.move == PartMove.WAVE) minRadius * 0.80f else minRadius * 0.86f
+            val baseR = max(n[3], floorR)
+            val targetTipR = min(max(n[lastIdx + 3], floorR), max(floorR, min(baseR * 0.22f, 0.032f)))
+            for (i in 1 until count) {
+                val s = nodeS[i] * invTot
+                if (s > 0.14f) {
+                    val u = ((s - 0.14f) / 0.86f).coerceIn(0f, 1f)
+                    val taper = u * (0.48f + 0.52f * u)
+                    val envR = baseR * (1f - taper) + targetTipR * taper
+                    n[i * 4 + 3] = max(floorR, min(n[i * 4 + 3], envR))
+                }
+            }
+        } else if (endKind == LimbEndKind.GRASP_HAND && count >= 2) {
+            // Subtle wrist cinch before the palm flares out so the hand reads cleanly.
+            n[lastIdx + 3] = max(minRadius, n[lastIdx + 3] * 0.88f)
+        }
 
         // Apply subtle dorsal centerline wave directly onto horizontal legged trunks so the spine flows organically.
         if (isTrunk && trunkLegged && count >= 3) {
@@ -399,6 +470,8 @@ internal class OrganicLimb(
         // Sculpted flat-soled foot (wider on ground than above, split into 2, 3, or 5 toes by width) when none is drawn.
         val addPaw = isStandingLeg && !isMultiOrShellLeg && !hasExplicitFoot && tipR >= 0.055f
         hasPaw = addPaw
+        pawHardClaws = addPaw && ctx.isHardMaterial
+        clawMinR = minRadius * 0.78f
         trimSoleOnly = !addPaw && isStandingLeg && (isMultiOrShellLeg || lastY0 - tipR < 0.02f)
         pawR = tipR
         pawSlender = slender
@@ -416,7 +489,7 @@ internal class OrganicLimb(
                 footWidth >= max(0.20f, minRadius * 8.5f) -> 3
                 else -> 2
             }
-            val pawReach = tipR * 2.35f
+            val pawReach = tipR * (if (pawHardClaws) 2.70f else 2.35f)
             loX = min(loX, pawCx - pawReach); hiX = max(hiX, pawCx + pawReach)
             loY = min(loY, soleY - tipR * 0.35f); hiY = max(hiY, pawCy + tipR * 1.15f)
             loZ = min(loZ, pawCz - pawReach); hiZ = max(hiZ, pawCz + pawReach)
@@ -425,44 +498,203 @@ internal class OrganicLimb(
             toeCount = 0
         }
 
-        // General mitten hand + thumb for paired free-ended upper limbs on upright beings (IW-72).
-        val addHand = !isTrunk && !isStandingLeg && !addPaw && rawCount in 2..4 &&
-            p.move != PartMove.WAVE && p.move != PartMove.WAG && p.move != PartMove.FLAP &&
-            lastY0 > 0.35f && tipR >= raw0[3] * 0.45f && tipR in 0.055f..0.16f && raw0[3] <= 0.22f &&
-            ctx.isUpright &&
-            ctx.isFreeTip(p, n[lastIdx], lastY0, n[lastIdx + 2], tipR) &&
-            ctx.hasPairedUpperLimb(p, raw0[0], raw0[1], raw0[2]) &&
-            !ctx.hasExplicitToesNear(p, n[lastIdx], lastY0, n[lastIdx + 2], tipR)
-        hasHand = addHand
-        handX = n[lastIdx]; handY = lastY0; handZ = n[lastIdx + 2]; handR = tipR
-        if (addHand) {
+        // General grasping hand (palm + thumb + resting-bent fingers + claws on hard material) or hard pincer claw (IW-99b).
+        val addGraspHand = endKind == LimbEndKind.GRASP_HAND
+        val addGraspClaw = endKind == LimbEndKind.GRASP_CLAW
+        hasHand = addGraspHand || addGraspClaw
+        handX = n[lastIdx]; handY = n[lastIdx + 1]; handZ = n[lastIdx + 2]; handR = tipR
+        if (hasHand) {
             val ls = segCount - 1
             val hdx = tx[ls]; val hdy = ty[ls]; val hdz = tz[ls]
-            var hnx = ctx.frontX - (ctx.frontX * hdx + ctx.frontZ * hdz) * hdx
-            var hny = -(ctx.frontX * hdx + ctx.frontZ * hdz) * hdy
-            var hnz = ctx.frontZ - (ctx.frontX * hdx + ctx.frontZ * hdz) * hdz
-            var hnl = sqrt(hnx * hnx + hny * hny + hnz * hnz)
-            if (hnl < 1e-3f) {
-                hnx = ux[ls]; hny = uy[ls]; hnz = uz[ls]
-                hnl = sqrt(hnx * hnx + hny * hny + hnz * hnz).coerceAtLeast(1e-5f)
+            // Palm normal N: faces inward toward body midline and forward along body front (mirror-symmetric on z=0).
+            val refCoreZ = if (p.mirror) 0f else ctx.coreZ
+            val toCx0 = ctx.coreX - handX; val toCz0 = refCoreZ - handZ
+            val toCLen = sqrt(toCx0 * toCx0 + toCz0 * toCz0)
+            val toCx = if (toCLen > 1e-4f) toCx0 / toCLen else 0f
+            val toCz = if (toCLen > 1e-4f) toCz0 / toCLen else 0f
+            val fwdX = legFwdX; val fwdZ = legFwdZ
+            var pnx = toCx * 0.65f + fwdX * 0.55f
+            var pny = -0.18f * (1f - abs(hdy))
+            var pnz = toCz * 0.65f + fwdZ * 0.55f
+            val dotPN = pnx * hdx + pny * hdy + pnz * hdz
+            pnx -= dotPN * hdx; pny -= dotPN * hdy; pnz -= dotPN * hdz
+            var pnl = sqrt(pnx * pnx + pny * pny + pnz * pnz)
+            if (pnl < 1e-3f) {
+                pnx = ux[ls]; pny = uy[ls]; pnz = uz[ls]
+                pnl = sqrt(pnx * pnx + pny * pny + pnz * pnz).coerceAtLeast(1e-5f)
             }
-            hnx /= hnl; hny /= hnl; hnz /= hnl
-            var htx = hny * hdz - hnz * hdy
-            var hty = hnz * hdx - hnx * hdz
-            var htz = hnx * hdy - hny * hdx
-            val toMidDot = htx * (ctx.coreX - handX) + hty * 0.35f + htz * (ctx.coreZ - handZ)
-            if (toMidDot < 0f) { htx = -htx; hty = -hty; htz = -htz }
+            pnx /= pnl; pny /= pnl; pnz /= pnl
+            // Knuckle breadth / thumb axis T = cross(N, D), oriented toward top / front / medial thumb side.
+            var ptx = pny * hdz - pnz * hdy
+            var pty = pnz * hdx - pnx * hdz
+            var ptz = pnx * hdy - pny * hdx
+            val ptl = sqrt(ptx * ptx + pty * pty + ptz * ptz).coerceAtLeast(1e-5f)
+            ptx /= ptl; pty /= ptl; ptz /= ptl
+            val thumbPref = ptx * (fwdX * 0.50f + toCx * 0.35f) + pty * 0.78f + ptz * (fwdZ * 0.50f + toCz * 0.35f)
+            if (thumbPref < 0f) { ptx = -ptx; pty = -pty; ptz = -ptz }
+
             handDx = hdx; handDy = hdy; handDz = hdz
-            handTx = htx; handTy = hty; handTz = htz
-            handNx = hnx; handNy = hny; handNz = hnz
-            val handReach = tipR * 2.1f
-            loX = min(loX, handX - handReach); hiX = max(hiX, handX + handReach)
-            loY = min(loY, handY - handReach); hiY = max(hiY, handY + handReach)
-            loZ = min(loZ, handZ - handReach); hiZ = max(hiZ, handZ + handReach)
+            handTx = ptx; handTy = pty; handTz = ptz
+            handNx = pnx; handNy = pny; handNz = pnz
+
+            val r = handR
+            val segList = ArrayList<Float>(128)
+            val chainStarts = ArrayList<Int>(8)
+            fun addSeg(
+                x0: Float, y0: Float, z0: Float, r0: Float,
+                x1: Float, y1: Float, z1: Float, r1: Float,
+                jBlend: Float,
+            ) {
+                val sdx = x1 - x0; val sdy = y1 - y0; val sdz = z1 - z0
+                val l2 = sdx * sdx + sdy * sdy + sdz * sdz
+                segList.add(x0); segList.add(y0); segList.add(z0); segList.add(r0)
+                segList.add(sdx); segList.add(sdy); segList.add(sdz); segList.add(1f / max(l2, 1e-6f))
+                segList.add(r1); segList.add(jBlend)
+                val pad = max(r0, r1) + jBlend + r * 0.16f
+                loX = min(loX, min(x0, x1) - pad); hiX = max(hiX, max(x0, x1) + pad)
+                loY = min(loY, min(y0, y1) - pad); hiY = max(hiY, max(y0, y1) + pad)
+                loZ = min(loZ, min(z0, z1) - pad); hiZ = max(hiZ, max(z0, z1) + pad)
+            }
+            fun pt(dOff: Float, tOff: Float, nOff: Float): FloatArray = floatArrayOf(
+                handX + hdx * dOff + ptx * tOff + pnx * nOff,
+                handY + hdy * dOff + pty * tOff + pny * nOff,
+                handZ + hdz * dOff + ptz * tOff + pnz * nOff,
+            )
+
+            if (addGraspClaw) {
+                // Stout hard-material grasping palm/chela splitting into two opposing curved pincer jaws with an open gap.
+                val pc = pt(r * 0.54f, 0f, r * 0.04f)
+                palmCx = pc[0]; palmCy = pc[1]; palmCz = pc[2]
+                palmRd = r * 0.88f; palmRt = r * 1.04f; palmRn = r * 0.60f
+                palmBlend = r * 0.22f
+                digitPalmBlend = r * 0.10f
+
+                val tipMin = max(minRadius * 0.78f, r * 0.10f)
+                // Outer fixed jaw (-T side, stronger, arcs outward then hooks inward leaving a clean open bite gap)
+                chainStarts.add(segList.size / 10)
+                val o0 = pt(r * 0.98f, -r * 0.54f, r * 0.04f)
+                val o1 = pt(r * 1.88f, -r * 0.86f, r * 0.20f)
+                val o2 = pt(r * 2.58f, -r * 0.38f, r * 0.42f)
+                addSeg(o0[0], o0[1], o0[2], r * 0.42f, o1[0], o1[1], o1[2], r * 0.28f, r * 0.13f)
+                addSeg(o1[0], o1[1], o1[2], r * 0.28f, o2[0], o2[1], o2[2], tipMin, r * 0.11f)
+
+                // Inner movable jaw (+T side, slightly shorter, opposes outer jaw with crisp open V-cleft)
+                chainStarts.add(segList.size / 10)
+                val m0 = pt(r * 0.88f, r * 0.50f, r * 0.06f)
+                val m1 = pt(r * 1.68f, r * 0.78f, r * 0.22f)
+                val m2 = pt(r * 2.32f, r * 0.36f, r * 0.42f)
+                addSeg(m0[0], m0[1], m0[2], r * 0.36f, m1[0], m1[1], m1[2], r * 0.24f, r * 0.11f)
+                addSeg(m1[0], m1[1], m1[2], r * 0.24f, m2[0], m2[1], m2[2], tipMin, r * 0.09f)
+                chainStarts.add(segList.size / 10)
+            } else {
+                // Palm + opposable thumb + width-driven fingers that bend gently toward the palm at rest (+ hard claws if hard).
+                val pc = pt(r * 0.68f, 0f, r * 0.05f)
+                palmCx = pc[0]; palmCy = pc[1]; palmCz = pc[2]
+                palmRd = r * 0.84f; palmRt = r * 1.06f; palmRn = r * 0.46f
+                palmBlend = r * 0.20f
+
+                val knuckleSpan = r * 1.98f
+                val fMinR = max(minRadius * 0.96f, r * 0.20f)
+                val fingerCount = when {
+                    knuckleSpan >= fMinR * 7.6f -> 4
+                    knuckleSpan >= fMinR * 4.8f -> 3
+                    else -> 2
+                }
+                val fR0 = max(
+                    minRadius * 0.96f,
+                    min(r * (if (fingerCount == 4) 0.215f else if (fingerCount == 3) 0.255f else 0.29f), knuckleSpan / (fingerCount * 2.30f)),
+                )
+                val fR1 = max(minRadius * 0.90f, fR0 * 0.87f)
+                val fR2 = max(minRadius * 0.84f, fR0 * 0.75f)
+                digitPalmBlend = min(fR0 * 0.18f, r * 0.042f)
+                val hardClaws = ctx.isHardMaterial
+
+                // Opposable thumb on +T side, gently bent inward toward palm.
+                chainStarts.add(segList.size / 10)
+                val tr0 = max(minRadius * 1.00f, r * 0.30f)
+                val tr1 = max(minRadius * 0.92f, tr0 * 0.84f)
+                val tr2 = max(minRadius * 0.84f, tr0 * 0.72f)
+                val th0 = pt(r * 0.30f, palmRt * 0.66f, r * 0.14f)
+                val th1 = pt(r * 0.86f, palmRt * 1.12f, r * 0.36f)
+                val th2 = pt(r * 1.30f, palmRt * 1.14f, r * 0.66f)
+                addSeg(th0[0], th0[1], th0[2], tr0, th1[0], th1[1], th1[2], tr1, tr1 * 0.26f)
+                addSeg(th1[0], th1[1], th1[2], tr1, th2[0], th2[1], th2[2], tr2, tr1 * 0.22f)
+                if (hardClaws) {
+                    val tc0 = floatArrayOf(th2[0] - pnx * tr2 * 0.14f, th2[1] - pny * tr2 * 0.14f, th2[2] - pnz * tr2 * 0.14f)
+                    val tc1 = pt(r * 1.60f, palmRt * 0.92f, r * 0.98f)
+                    addSeg(tc0[0], tc0[1], tc0[2], tr2 * 0.84f, tc1[0], tc1[1], tc1[2], max(minRadius * 0.76f, tr2 * 0.25f), tr2 * 0.16f)
+                }
+
+                // Articulated fingers with gentle fan separation and natural resting curl cascade toward +N.
+                for (fi in 0 until fingerCount) {
+                    chainStarts.add(segList.size / 10)
+                    val u = if (fingerCount == 1) 0f else 1f - 2f * fi / (fingerCount - 1f)
+                    val splay = u * 0.14f
+                    val lenArch = 1.04f - 0.18f * (u - 0.12f) * (u - 0.12f)
+                    val fLen = r * (1.46f * lenArch)
+                    val cascade = 0.84f + 0.32f * (1f - u) * 0.5f
+                    val ang1 = 0.30f * cascade
+                    val ang2 = 0.76f * cascade
+                    val k0 = pt(r * 0.68f + palmRd * 0.76f - abs(u) * r * 0.10f, u * palmRt * 0.86f, r * 0.08f)
+
+                    var d1x = hdx * cos(ang1) + pnx * sin(ang1) + ptx * sin(splay) * 0.65f
+                    var d1y = hdy * cos(ang1) + pny * sin(ang1) + pty * sin(splay) * 0.65f
+                    var d1z = hdz * cos(ang1) + pnz * sin(ang1) + ptz * sin(splay) * 0.65f
+                    val l1 = sqrt(d1x * d1x + d1y * d1y + d1z * d1z).coerceAtLeast(1e-5f)
+                    d1x /= l1; d1y /= l1; d1z /= l1
+                    val k1x = k0[0] + d1x * fLen * 0.56f
+                    val k1y = k0[1] + d1y * fLen * 0.56f
+                    val k1z = k0[2] + d1z * fLen * 0.56f
+
+                    var d2x = hdx * cos(ang2) + pnx * sin(ang2) + ptx * sin(splay) * 0.45f
+                    var d2y = hdy * cos(ang2) + pny * sin(ang2) + pty * sin(splay) * 0.45f
+                    var d2z = hdz * cos(ang2) + pnz * sin(ang2) + ptz * sin(splay) * 0.45f
+                    val l2 = sqrt(d2x * d2x + d2y * d2y + d2z * d2z).coerceAtLeast(1e-5f)
+                    d2x /= l2; d2y /= l2; d2z /= l2
+                    val k2x = k1x + d2x * fLen * 0.44f
+                    val k2y = k1y + d2y * fLen * 0.44f
+                    val k2z = k1z + d2z * fLen * 0.44f
+
+                    addSeg(k0[0], k0[1], k0[2], fR0, k1x, k1y, k1z, fR1, fR1 * 0.24f)
+                    addSeg(k1x, k1y, k1z, fR1, k2x, k2y, k2z, fR2, fR1 * 0.22f)
+
+                    if (hardClaws) {
+                        val angC = ang2 + 0.48f
+                        var dcx = hdx * cos(angC) + pnx * sin(angC) + ptx * sin(splay) * 0.25f
+                        var dcy = hdy * cos(angC) + pny * sin(angC) + pty * sin(splay) * 0.25f
+                        var dcz = hdz * cos(angC) + pnz * sin(angC) + ptz * sin(splay) * 0.25f
+                        val lc = sqrt(dcx * dcx + dcy * dcy + dcz * dcz).coerceAtLeast(1e-5f)
+                        dcx /= lc; dcy /= lc; dcz /= lc
+                        val cLen = r * 0.54f
+                        val c0x = k2x - pnx * fR2 * 0.14f
+                        val c0y = k2y - pny * fR2 * 0.14f
+                        val c0z = k2z - pnz * fR2 * 0.14f
+                        addSeg(
+                            c0x, c0y, c0z, fR2 * 0.84f,
+                            c0x + dcx * cLen, c0y + dcy * cLen, c0z + dcz * cLen, max(minRadius * 0.76f, fR2 * 0.25f),
+                            fR2 * 0.16f,
+                        )
+                    }
+                }
+                chainStarts.add(segList.size / 10)
+            }
+
+            val palmPad = max(palmRd, max(palmRt, palmRn)) + palmBlend
+            loX = min(loX, palmCx - palmPad); hiX = max(hiX, palmCx + palmPad)
+            loY = min(loY, palmCy - palmPad); hiY = max(hiY, palmCy + palmPad)
+            loZ = min(loZ, palmCz - palmPad); hiZ = max(hiZ, palmCz + palmPad)
+
+            digitSegs = FloatArray(segList.size) { segList[it] }
+            digitChains = IntArray(chainStarts.size) { chainStarts[it] }
         } else {
             handDx = 0f; handDy = 1f; handDz = 0f
             handTx = 1f; handTy = 0f; handTz = 0f
             handNx = 0f; handNy = 0f; handNz = 1f
+            palmCx = 0f; palmCy = 0f; palmCz = 0f
+            palmRd = 0.05f; palmRt = 0.05f; palmRn = 0.05f
+            palmBlend = 0.02f; digitPalmBlend = 0.02f
+            digitSegs = FloatArray(0)
+            digitChains = IntArray(1)
         }
 
         span(0, loX, hiX); span(1, loY, hiY); span(2, loZ, hiZ)
@@ -603,6 +835,7 @@ internal class OrganicLimb(
             val toeBaseY = soleY + toeR0 * 0.78f
             val toeTipY = soleY + toeR1 * 0.72f
             val halfSpan = max(1f, (toeCount - 1) * 0.5f)
+            var toesD = Float.MAX_VALUE
             for (ti in 0 until toeCount) {
                 val u = (ti - (toeCount - 1) * 0.5f) / halfSpan
                 val ang = u * maxAng
@@ -618,9 +851,23 @@ internal class OrganicLimb(
                 val tpx = x - bX; val tpy = y - toeBaseY; val tpz = z - bZ
                 val th = ((tpx * tdx + tpy * tdy + tpz * tdz) / max(tdx * tdx + tdy * tdy + tdz * tdz, 1e-6f)).coerceIn(0f, 1f)
                 val tqx = tpx - tdx * th; val tqy = tpy - tdy * th; val tqz = tpz - tdz * th
-                val toeD = sqrt(tqx * tqx + tqy * tqy + tqz * tqz) - (toeR0 + (toeR1 - toeR0) * th)
-                d = smoothMin(d, toeD, toeBlend)
+                var toeD = sqrt(tqx * tqx + tqy * tqy + tqz * tqz) - (toeR0 + (toeR1 - toeR0) * th)
+                if (pawHardClaws) {
+                    val cLen = toeR1 * 1.75f
+                    val cR0 = toeR1 * 0.72f
+                    val cR1 = max(clawMinR, toeR1 * 0.24f)
+                    val c0y = toeTipY + toeR1 * 0.12f
+                    val c1y = max(soleY + cR1 * 0.60f, toeTipY - toeR1 * 0.36f)
+                    val cdx = dfx * cLen; val cdy = c1y - c0y; val cdz = dfz * cLen
+                    val cpx = x - eX; val cpy = y - c0y; val cpz = z - eZ
+                    val ch = ((cpx * cdx + cpy * cdy + cpz * cdz) / max(cdx * cdx + cdy * cdy + cdz * cdz, 1e-6f)).coerceIn(0f, 1f)
+                    val cqx = cpx - cdx * ch; val cqy = cpy - cdy * ch; val cqz = cpz - cdz * ch
+                    val clawD = sqrt(cqx * cqx + cqy * cqy + cqz * cqz) - (cR0 + (cR1 - cR0) * ch)
+                    toeD = smoothMin(toeD, clawD, toeR1 * 0.16f)
+                }
+                if (toeD < toesD) toesD = toeD
             }
+            if (toeCount > 0) d = smoothMin(d, toesD, toeBlend)
             // Ground the sole cleanly flat on the earth plane.
             d = smoothMax(d, soleY - y, 0.012f)
         } else if (trimSoleOnly) {
@@ -628,32 +875,34 @@ internal class OrganicLimb(
         }
 
         if (hasHand) {
-            val r = handR
-            val pcx = handX + handDx * r * 0.62f
-            val pcy = handY + handDy * r * 0.62f
-            val pcz = handZ + handDz * r * 0.62f
-            val rx = x - pcx; val ry = y - pcy; val rz = z - pcz
-            val pd = (rx * handDx + ry * handDy + rz * handDz) / (r * 1.18f)
-            val pt = (rx * handTx + ry * handTy + rz * handTz) / (r * 0.94f)
-            val pn = (rx * handNx + ry * handNy + rz * handNz) / (r * 0.54f)
+            val rx = x - palmCx; val ry = y - palmCy; val rz = z - palmCz
+            val pd = (rx * handDx + ry * handDy + rz * handDz) / palmRd
+            val pt = (rx * handTx + ry * handTy + rz * handTz) / palmRt
+            val pn = (rx * handNx + ry * handNy + rz * handNz) / palmRn
             val k = sqrt(pd * pd + pt * pt + pn * pn)
-            val gd = pd / (r * 1.18f); val gt = pt / (r * 0.94f); val gn = pn / (r * 0.54f)
+            val gd = pd / palmRd; val gt = pt / palmRt; val gn = pn / palmRn
             val g = sqrt(gd * gd + gt * gt + gn * gn)
-            val palmD = if (g < 1e-6f) -r * 0.54f else k * (k - 1f) / g
-            d = smoothMin(d, palmD, r * 0.22f)
+            val palmD = if (g < 1e-6f) -palmRn else k * (k - 1f) / g
+            d = smoothMin(d, palmD, palmBlend)
 
-            val bx = handX + handDx * r * 0.10f + handTx * r * 0.46f
-            val by = handY + handDy * r * 0.10f + handTy * r * 0.46f
-            val bz = handZ + handDz * r * 0.10f + handTz * r * 0.46f
-            val ex = handX + handDx * r * 1.02f + handTx * r * 1.24f + handNx * r * 0.14f
-            val ey = handY + handDy * r * 1.02f + handTy * r * 1.24f + handNy * r * 0.14f
-            val ez = handZ + handDz * r * 1.02f + handTz * r * 1.24f + handNz * r * 0.14f
-            val tdx = ex - bx; val tdy = ey - by; val tdz = ez - bz
-            val tpx = x - bx; val tpy = y - by; val tpz = z - bz
-            val th = ((tpx * tdx + tpy * tdy + tpz * tdz) / max(tdx * tdx + tdy * tdy + tdz * tdz, 1e-6f)).coerceIn(0f, 1f)
-            val tqx = tpx - tdx * th; val tqy = tpy - tdy * th; val tqz = tpz - tdz * th
-            val thumbD = sqrt(tqx * tqx + tqy * tqy + tqz * tqz) - (r * 0.40f + (r * 0.27f - r * 0.40f) * th)
-            d = smoothMin(d, thumbD, r * 0.16f)
+            var digitsD = Float.MAX_VALUE
+            val cCount = digitChains.size - 1
+            for (c in 0 until cCount) {
+                var chainD = Float.MAX_VALUE
+                val s0 = digitChains[c]; val s1 = digitChains[c + 1]
+                for (si in s0 until s1) {
+                    val o = si * 10
+                    val tpx = x - digitSegs[o]; val tpy = y - digitSegs[o + 1]; val tpz = z - digitSegs[o + 2]
+                    val sdx = digitSegs[o + 4]; val sdy = digitSegs[o + 5]; val sdz = digitSegs[o + 6]
+                    val th = ((tpx * sdx + tpy * sdy + tpz * sdz) * digitSegs[o + 7]).coerceIn(0f, 1f)
+                    val tqx = tpx - sdx * th; val tqy = tpy - sdy * th; val tqz = tpz - sdz * th
+                    val segR = digitSegs[o + 3] + (digitSegs[o + 8] - digitSegs[o + 3]) * th
+                    val segD = sqrt(tqx * tqx + tqy * tqy + tqz * tqz) - segR
+                    chainD = if (si == s0) segD else smoothMin(chainD, segD, digitSegs[o + 9])
+                }
+                if (chainD < digitsD) digitsD = chainD
+            }
+            if (cCount > 0) d = smoothMin(d, digitsD, digitPalmBlend)
         }
         return d
     }
