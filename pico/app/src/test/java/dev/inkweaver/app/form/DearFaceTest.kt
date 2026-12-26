@@ -72,7 +72,12 @@ class DearFaceTest {
             // From the side a muzzle stands where the drawing alone had a round wall.
             if (design.parts.count { it is Ball } > 1 && design.parts.any(Face::isSoftMuzzle)) {
                 val muzzle = design.parts.first(Face::isSoftMuzzle) as Ball
-                val was = FormEngine.build(read(text, stand = false), 7L)
+                // The same being without it: standing may have raised the head from where it was drawn.
+                val bare = design.parts.filterNot(Face::isSoftMuzzle)
+                val was = FormEngine.build(
+                    FormDesign(design.name, design.story, design.kind, design.viewDistance, design.skin, bare, design.details,
+                        design.world, design.nature, design.life, design.declaredLegs), 7L,
+                )
                 val more = reach(built, muzzle.center.y, head.center.x) - reach(was, muzzle.center.y, head.center.x)
                 assertTrue("$say: muzzle stands out by $more", more > 0.02f)
             }

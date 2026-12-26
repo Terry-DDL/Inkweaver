@@ -34,6 +34,9 @@ object Face {
         val eyeY = eyes.map { it.y }.average().toFloat()
         if (eyeY < low + 0.62f * height) return false
         var legs = 0; var arms = 0
+        val thickest = solids.maxOf { p ->
+            if (p is Limb) (0 until p.nodes.size / 4).maxOf { p.nodes[it * 4 + 3] } else extent(p).second.x
+        }
         for (p in solids) {
             if (p !is Limb || p.nodes.size < 8) continue
             val ys = FloatArray(p.nodes.size / 4) { p.nodes[it * 4 + 1] }
@@ -43,11 +46,24 @@ object Face {
                 val foot = if (ys.first() < ys.last()) 0 else p.nodes.size - 4
                 if (abs(p.nodes[foot] - eyeX) > 0.3f * height) return false
                 legs += count
-            } else if (ys.max() < eyeY && ys.max() > low + 0.35f * height && ys.max() - ys.min() > 0.08f * height) {
+            } else if (ys.max() < eyeY && ys.max() > low + 0.35f * height && ys.max() - ys.min() > 0.08f * height &&
+                // An arm is thinner than the body and does not run into the head: a raised trunk or a neck is none.
+                (0 until p.nodes.size / 4).maxOf { p.nodes[it * 4 + 3] } < 0.6f * thickest && !intoHead(p, solids, eyes)
+            ) {
                 arms += count
             }
         }
         return legs == 2 && arms >= 2
+    }
+
+    /** An end of [p] lies inside a ball that carries an eye. */
+    private fun intoHead(p: Limb, solids: List<Part>, eyes: List<P3>): Boolean = solids.filterIsInstance<Ball>().any { b ->
+        fun inside(x: Float, y: Float, z: Float, much: Float): Boolean {
+            val dx = (x - b.center.x) / b.radii.x; val dy = (y - b.center.y) / b.radii.y; val dz = (z - b.center.z) / b.radii.z
+            return dx * dx + dy * dy + dz * dz < much * much
+        }
+        eyes.any { inside(it.x, it.y, it.z, 1.3f) } &&
+            listOf(0, p.nodes.size - 4).any { inside(p.nodes[it], p.nodes[it + 1], p.nodes[it + 2], 1f) }
     }
 
     /** 0 for a proud or wild being, 1 for one that is all friendliness and curiosity. */

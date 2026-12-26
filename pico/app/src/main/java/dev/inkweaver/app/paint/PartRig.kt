@@ -1609,7 +1609,8 @@ internal class PartRig private constructor(
             val limb = selected.limb
             val leg = StandingLeg.of(limb, limb.nodes, context, 0f)
             val chain = leg.chain?.takeIf(::usableLeg)
-            return LegJoints(selected.identity, canonNodes(chain ?: limb.nodes, selected.identity.side, frame), leg.bend, chain != null)
+            // One of many legs has no side its knee must bend to: the rig takes the joint where the skin has it.
+            return LegJoints(selected.identity, canonNodes(chain ?: limb.nodes, selected.identity.side, frame), leg.bend, chain != null && leg.bend != 0f)
         }
 
         private fun appendageSide(root: Float, tip: Float): Int =

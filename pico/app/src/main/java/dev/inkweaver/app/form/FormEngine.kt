@@ -92,6 +92,7 @@ object FormEngine {
                 material = life.effectiveMaterial(d),
                 declaredLegs = d.declaredLegs,
                 walkingLegs = dev.inkweaver.app.paint.PartRig.walkingLegs(d),
+                floor = Anatomy.bellyLine(d),
             )
             BuiltSubject(
                 d, sculpture,

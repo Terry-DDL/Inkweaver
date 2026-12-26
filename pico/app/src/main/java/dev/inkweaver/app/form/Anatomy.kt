@@ -31,6 +31,13 @@ object Anatomy {
     /** [design] as a living thing would stand; the same object when nothing had to change. */
     fun stand(design: FormDesign): FormDesign {
         if (design.kind != DesignKind.CREATURE || design.parts.isEmpty() || design.life?.front == true) return design
+        if (design.details.none { it is Eye }) return design
+        val turned = face(design)
+        return if (bellyLine(turned) != null) rest(turned) else balance(turned)
+    }
+
+    /** The head looks along the front, the joints and feet bend as a standing animal's do. */
+    private fun face(design: FormDesign): FormDesign {
         val heads = heads(design)
         if (heads.isEmpty()) return design
         val sideways = heads.filter { abs(it.x - it.bodyX) > OFF_CENTRE * it.bodyHalf && sideBuilt(design, it) }
@@ -469,6 +476,356 @@ object Anatomy {
         }
         return (if (changed) out else parts) to shown
     }
+
+    /** One drawn leg on the ground plan: how far along the front and across it its foot stands. */
+    private class Foot(val part: Int, val along: Float, val across: Float, val r: Float, val x: Float, val y: Float, val z: Float)
+
+    private class Mass(var along: Float = 0f, var across: Float = 0f, var y: Float = 0f, var weight: Float = 0f) {
+        fun add(a: Float, s: Float, h: Float, w: Float) { along += a * w; across += s * w; y += h * w; weight += w }
+    }
+
+    /** The middle of the weight of all that the legs carry: trunk, neck, head, and a tail that balances them. */
+    private fun weight(parts: List<Part>, legs: Set<Part>, fx: Float, fz: Float): Mass {
+        val m = Mass()
+        for (p in parts) {
+            if (p in legs || (p is Ball && p.cut) || (p is Limb && p.move == PartMove.FLAP)) continue
+            fun add(x: Float, y: Float, z: Float, w: Float) {
+                val zz = if (p.mirror) 0f else z
+                m.add(x * fx + zz * fz, zz * fx - x * fz, y, w * if (p.mirror) 2f else 1f)
+            }
+            if (p !is Limb) {
+                val c = centre(p)
+                add(c.x, c.y, c.z, volume(p) / if (p.mirror) 2f else 1f)
+                continue
+            }
+            val n = nodes(p)
+            for (i in 1 until n.size) {
+                val a = n[i - 1]; val b = n[i]
+                val r = (a[3] + b[3]) / 2
+                add((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, 3.14f * r * r * span(a, b))
+            }
+            for (e in listOf(n.first(), n.last())) add(e[0], e[1], e[2], 2.09f * e[3] * e[3] * e[3])
+        }
+        if (m.weight > 0f) { m.along /= m.weight; m.across /= m.weight; m.y /= m.weight }
+        return m
+    }
+
+    private fun context(design: FormDesign): OrganicContext {
+        val angle = BodyFront.angle(design)
+        return OrganicContext.of(
+            design.parts, cos(angle), sin(angle), design.details.filterIsInstance<Eye>(), details = design.details,
+            declaredLegs = design.declaredLegs,
+        )
+    }
+
+    /**
+     * Brings the middle of the weight over the feet (IW-125). A body on two legs or one raises its trunk about the
+     * hips; what is then still outside is met by the legs, which reach under it. Nothing is added.
+     */
+    private fun balance(design: FormDesign): FormDesign {
+        // Only a drawing from the side can lean forward or back: one facing the viewer is left as it is.
+        if (heads(design).none { abs(it.x - it.bodyX) > OFF_CENTRE * it.bodyHalf && sideBuilt(design, it) }) return design
+        val ctx = context(design)
+        val legs: Set<Part> = ctx.standingLegs
+        if (legs.isEmpty()) return design
+        val angle = BodyFront.angle(design)
+        val fx = cos(angle); val fz = sin(angle)
+        var made = design
+        val at = design.parts.indices.filter { design.parts[it] in legs }
+
+        /** The lower end of each leg, and how far from it a toe of its foot may lie. */
+        val ends = at.associateWith { i ->
+            val n = nodes(design.parts[i] as Limb)
+            val end = if (n.first()[1] < n.last()[1]) n.first() else n.last()
+            end to TOES * (n.maxOf { it[1] } - end[1])
+        }
+        fun onFoot(p: P3, i: Int): Boolean {
+            val (end, long) = ends.getValue(i)
+            return p.y <= end[1] + 2f * end[3] && hypot(p.x - end[0], abs(p.z) - abs(end[2])) < long
+        }
+        /** Toes, claws and paws drawn as parts of their own, each with its leg. */
+        val soles = design.parts.indices.filter { it !in at }.mapNotNull { k ->
+            val p = design.parts[k]
+            if (p is Ball && p.cut) return@mapNotNull null
+            val own = if (p is Limb) nodes(p).map { P3(it[0], it[1], it[2]) } else listOf(centre(p))
+            at.firstOrNull { i -> own.all { onFoot(it, i) } }?.let { k to it }
+        }.toMap()
+        val bearing: Set<Part> = legs + soles.keys.map { design.parts[it] }
+
+        // All that is drawn of a foot on the ground bears: toes as much as the ankle behind them.
+        val feet = at.flatMap { i ->
+            val leg = design.parts[i] as Limb
+            val (end, _) = ends.getValue(i)
+            val toes = design.details.filter { it !is Eye }.flatMap(::points).filter { onFoot(it, i) }
+                .map { floatArrayOf(it.x, it.y, abs(it.z) * if (end[2] < 0f) -1f else 1f, 0f) }
+            val drawn = soles.filter { it.value == i }.keys.flatMap { k ->
+                val p = design.parts[k]
+                if (p is Limb) nodes(p) else listOf(centre(p).let { floatArrayOf(it.x, it.y, it.z, smallest(p)) })
+            }
+            (nodes(leg).filter { it[1] - it[3] <= end[1] } + toes + drawn).flatMap { e ->
+                sides(leg.mirror).map { s ->
+                    val z = e[2] * s
+                    Foot(i, e[0] * fx + z * fz, z * fx - e[0] * fz, e[3], e[0], e[1], z)
+                }
+            }
+        }
+        var mass = weight(made.parts, bearing, fx, fz)
+        if (mass.weight <= 0f) return design
+
+        val count = at.sumOf { (if ((design.parts[it] as Limb).mirror) 2 else 1).toInt() }
+        if (count <= 2 && !ctx.isUpright && mass.along > feet.maxOf { it.along + it.r }) {
+            val hips = at.map { i -> nodes(design.parts[i] as Limb).maxBy { it[1] } }
+            made = raise(made, bearing, hips, fx, fz, feet.maxOf { it.along + INSIDE * it.r }, feet.minOf { it.y - it.r })
+            mass = weight(made.parts, bearing, fx, fz)
+        }
+
+        /** How far the feet must go for [c] to come between them. */
+        fun reach(c: Float, of: (Foot) -> Float): Float {
+            val low = feet.minOf { of(it) - it.r }; val high = feet.maxOf { of(it) + it.r }
+            val r = feet.map { it.r }.average().toFloat()
+            // One row has no length to lend: it goes under the weight itself, not to the rim of its feet.
+            val mid = (feet.maxOf(of) + feet.minOf(of)) / 2
+            if (feet.maxOf(of) - feet.minOf(of) <= ROW && abs(c - mid) > INSIDE * r) return c - mid
+            return when {
+                c > high -> c - high + (1f - INSIDE) * r
+                c < low -> c - low - (1f - INSIDE) * r
+                else -> 0f
+            }
+        }
+        val ahead = reach(mass.along) { it.along }
+        // A mirrored pair stays a pair; only a single leg can step aside.
+        val aside = if (at.all { (design.parts[it] as Limb).mirror }) 0f else reach(mass.across) { it.across }
+        if (ahead == 0f && aside == 0f) return made
+
+        val parts = made.parts.toMutableList()
+        var details = made.details
+        val front = feet.maxOf { it.along }; val back = feet.minOf { it.along }
+        for (i in at) {
+            val mine = feet.filter { it.part == i }
+            val leg = parts[i] as Limb
+            val a = if (mine.any { if (ahead > 0f) it.along > front - ROW else it.along < back + ROW }) ahead else 0f
+            val s = if (leg.mirror) 0f else aside
+            if (a == 0f && s == 0f) continue
+            val dx = a * fx - s * fz; val dz = if (leg.mirror) 0f else a * fz + s * fx
+            fun move(p: P3) = P3(p.x + dx, p.y, p.z + dz)
+            val n = leg.nodes.copyOf()
+            for (k in n.indices step 4) { n[k] += dx; n[k + 2] += dz }
+            parts[i] = Limb(n, leg.blend, leg.mirror, leg.move, leg.color, leg.pattern).also { it.tag = leg.tag }
+            // Claws, toes and paws go with the foot.
+            for (k in soles.filter { it.value == i }.keys) parts[k] = shifted(parts[k], dx, dz)
+            details = details.map { d -> if (d !is Eye && points(d).all { onFoot(it, i) }) moved(d, ::move) else d }
+        }
+        return made.with(parts, details)
+    }
+
+    private fun shifted(p: Part, dx: Float, dz: Float): Part = when (p) {
+        is Limb -> {
+            val n = p.nodes.copyOf()
+            for (k in n.indices step 4) { n[k] += dx; n[k + 2] += dz }
+            Limb(n, p.blend, p.mirror, p.move, p.color, p.pattern)
+        }
+        is Ball -> Ball(P3(p.center.x + dx, p.center.y, p.center.z + dz), p.radii, p.cut, p.blend, p.mirror, p.color, p.pattern)
+        is Box -> Box(P3(p.center.x + dx, p.center.y, p.center.z + dz), p.half, p.round, p.yaw, p.blend, p.mirror, p.taperX, p.taperZ, p.shiftX, p.shiftZ, p.color, p.pattern)
+    }.also { it.tag = p.tag }
+
+    /** Turns all that the legs carry about the hips until its weight is no further ahead than [most]. The head stays level. */
+    private fun raise(
+        design: FormDesign, legs: Set<Part>, hips: List<FloatArray>, fx: Float, fz: Float, most: Float, ground: Float,
+    ): FormDesign {
+        val pa = hips.map { it[0] * fx + (it[2]) * fz }.average().toFloat()
+        val py = hips.map { it[1] }.average().toFloat()
+        val heads = heads(design).filter { it.parts.isNotEmpty() }
+        val floor = ground + LOW_END * (py - ground)
+
+        fun turned(angle: Float): FormDesign {
+            val c = cos(angle); val s = sin(angle)
+            fun turn(p: P3, mirror: Boolean): P3 {
+                val z = if (mirror) 0f else p.z
+                val a = p.x * fx + z * fz - pa; val h = p.y - py
+                val along = a * c - h * s - a
+                return P3(p.x + along * fx, py + a * s + h * c, p.z + if (mirror) 0f else along * fz)
+            }
+            val shift = heads.map { head ->
+                var x = 0f; var y = 0f; var z = 0f; var w = 0f
+                for (p in head.parts) { val q = centre(p); val v = volume(p); x += q.x * v; y += q.y * v; z += q.z * v; w += v }
+                val from = P3(x / w, y / w, if (head.parts.all { it.mirror }) 0f else z / w)
+                val to = turn(from, false)
+                P3(to.x - from.x, to.y - from.y, to.z - from.z)
+            }
+            fun plus(p: P3, d: P3) = P3(p.x + d.x, p.y + d.y, p.z + d.z)
+            val parts = design.parts.map { p ->
+                if (p in legs) return@map p
+                val on = heads.indexOfFirst { p in it.parts }
+                fun go(q: P3, r: Float): P3 {
+                    val h = if (on >= 0) on else heads.indexOfFirst { g -> g.parts.any { distance(it, q) < 0f } }
+                    val to = if (h >= 0) plus(q, shift[h]) else turn(q, p.mirror)
+                    // A tail or a low rump comes to lie on the ground, never under it.
+                    return if (to.y < ground + r && to.y < q.y) P3(to.x, min(q.y, ground + r), to.z) else to
+                }
+                when (p) {
+                    is Limb -> {
+                        val n = p.nodes.copyOf()
+                        for (k in n.indices step 4) {
+                            val q = go(P3(n[k], n[k + 1], n[k + 2]), n[k + 3]); n[k] = q.x; n[k + 1] = q.y; n[k + 2] = q.z
+                        }
+                        Limb(n, p.blend, p.mirror, p.move, p.color, p.pattern)
+                    }
+                    is Ball -> Ball(go(p.center, p.radii.y), p.radii, p.cut, p.blend, p.mirror, p.color, p.pattern)
+                    is Box -> Box(go(p.center, p.half.y), p.half, p.round, p.yaw, p.blend, p.mirror, p.taperX, p.taperZ, p.shiftX, p.shiftZ, p.color, p.pattern)
+                }.also { it.tag = p.tag }
+            }
+            val details = design.details.map { d ->
+                val h = heads.indexOfFirst { onFace(d, it) }
+                // What is drawn on the ground stays there.
+                if (h < 0 && points(d).all { it.y <= floor }) d
+                else moved(d) { q -> if (h >= 0) plus(q, shift[h]) else turn(q, d.mirror) }
+            }
+            return design.with(parts, details)
+        }
+
+        val ahead = if (heads.any { (it.x - it.bodyX) > 0f }) 1f else -1f
+        var made = design
+        var angle = 0f
+        while (angle < STEEPEST) {
+            angle += RAISE_STEP
+            // The trunk rises no further than its hind end can go down.
+            val next = turned(angle)
+            val sunk = next.parts.indices.any { i ->
+                val p = next.parts[i]
+                p !in legs && p is Limb && p.move != PartMove.WAG && p.move != PartMove.FLAP &&
+                    nodes(p).any { it[1] - it[3] < floor && it[3] > 0.5f * hips[0][3] } &&
+                    nodes(design.parts[i] as Limb).all { it[1] - it[3] >= floor }
+            }
+            // Nor so far that a head would no longer stand at the front end, where one looks for it.
+            val behind = heads(next).any { (it.x - it.bodyX) * ahead <= OFF_CENTRE * it.bodyHalf }
+            if (sunk || behind) break
+            made = next
+            if (weight(next.parts, legs, fx, fz).along <= most) break
+        }
+        return made
+    }
+
+    private fun moved(d: Detail, at: (P3) -> P3): Detail = when (d) {
+        is Eye -> Eye(at(d.center), d.radius, d.look, d.color, d.mirror)
+        is Spike -> Spike(at(d.base), at(d.tip), d.radius, d.color, d.mirror)
+        is Line -> Line(d.points.map(at), d.radius, d.color, d.mirror)
+        is Fan -> Fan(at(d.root), d.tips.map(at), d.width, d.color, d.mirror, d.move, d.web)
+        is Curl -> Curl(at(d.center), d.radius, d.yaw, d.roll, d.color, d.mirror)
+        is Orb -> Orb(at(d.center), d.radius, d.color, d.mirror)
+    }.also { it.tag = d.tag }
+
+    /** The parts that lie on the ground when nothing stands: the body and what is nearly as large, none of it upright. */
+    private fun belly(design: FormDesign): List<Part> {
+        val heads = heads(design).flatMap { it.parts }.toSet()
+        val solids = solids(design)
+        val body = solids.filter { it !in heads && !(it is Limb && (it.move == PartMove.FLAP || it.move == PartMove.WAG)) }
+            .ifEmpty { solids }
+        if (body.isEmpty()) return body
+        val largest = body.maxOf { volume(it) }
+        return body.filter { p ->
+            if (volume(p) < BODY_SHARE * largest) return@filter false
+            if (p !is Limb) return@filter true
+            val n = nodes(p)
+            val flat = hypot(n.maxOf { it[0] } - n.minOf { it[0] }, n.maxOf { it[2] } - n.minOf { it[2] })
+            flat >= n.maxOf { it[1] } - n.minOf { it[1] }
+        }
+    }
+
+    private fun thickness(p: Part) = when (p) {
+        is Ball -> p.radii.y
+        is Box -> p.half.y
+        is Limb -> nodes(p).map { it[3] }.average().toFloat()
+    }
+
+    /**
+     * The height at which the underside of a creature without legs is flat, because it rests on it; null for one
+     * that has legs, flies or swims, or has nothing lying level.
+     */
+    fun bellyLine(design: FormDesign): Float? {
+        if (design.kind != DesignKind.CREATURE || design.life?.front == true) return null
+        val life = design.effectiveLife()
+        if (life.effectiveMotion(design).carry == MotionCarry.FLOAT) return null
+        if (life.effectiveMaterial(design).let { it == SubjectMaterial.AIR || it == SubjectMaterial.WATER }) return null
+        if (design.parts.any { it is Limb && it.move == PartMove.STEP }) return null
+        if (context(design).effectiveLegCount > 0) return null
+        val body = belly(design)
+        if (body.isEmpty()) return null
+        val under = body.minOf { p -> if (p is Limb) nodes(p).minOf { it[1] - it[3] } else centre(p).y - thickness(p) }
+        return under + SINK * body.map(::thickness).average().toFloat()
+    }
+
+    /** Lays the belly along the ground along its length; the front lifts out of it in a curve. */
+    private fun rest(design: FormDesign): FormDesign {
+        val line = bellyLine(design) ?: return design
+        val body = belly(design).toSet()
+        val base = line - SINK * body.map(::thickness).average().toFloat()
+        val angle = BodyFront.angle(design)
+        val fx = cos(angle); val fz = sin(angle)
+        fun along(x: Float, z: Float) = x * fx + z * fz
+        val spots = body.flatMap { p -> nodes(p).map { it to (if (p is Limb) it[3] else thickness(p)) } }
+        val rear = spots.minOf { along(it.first[0], it.first[2]) }
+        val long = (spots.maxOf { along(it.first[0], it.first[2]) } - rear).coerceAtLeast(0.01f)
+        // An end thinner than half the thickest of the body is a tail or a tip, not belly: it only goes along.
+        val thick = spots.maxOf { it.second } / 2
+        fun down(x: Float, y: Float, z: Float, r: Float): Float {
+            val u = (((along(x, z) - rear) / long - LIFTS) / (1f - LIFTS)).coerceIn(0f, 1f)
+            return y.coerceIn(base + r, base + r + u * u * long) - y
+        }
+        /** How far each place of the body goes, for what sits on it. */
+        val drops = spots.filter { it.second >= thick }.map { (n, r) -> Triple(n[0], n[2], down(n[0], n[1], n[2], r)) }
+        fun drop(x: Float, z: Float) = drops.minBy { hypot(it.first - x, abs(it.second) - abs(z)) }.third
+        if (drops.all { abs(it.third) < 0.01f }) return design
+
+        val heads = heads(design).filter { it.parts.isNotEmpty() }
+        val fall = heads.map { drop(it.x, it.z) }
+        fun headAt(q: P3) = heads.indexOfFirst { g -> g.parts.any { distance(it, q) < 0f } }
+        val parts = design.parts.map { p ->
+            val on = heads.indexOfFirst { p in it.parts }
+            fun y(x: Float, y: Float, z: Float, r: Float): Float {
+                if (p in body && r >= thick) return y + down(x, y, z, r)
+                val h = if (on >= 0) on else headAt(P3(x, y, z))
+                // Nothing that lay above the ground goes under it.
+                return max(y + if (h >= 0) fall[h] else drop(x, z), min(y, line + (1f - SINK) * r))
+            }
+            when (p) {
+                is Limb -> {
+                    val n = p.nodes.copyOf()
+                    for (k in n.indices step 4) n[k + 1] = y(n[k], n[k + 1], n[k + 2], n[k + 3])
+                    Limb(n, p.blend, p.mirror, p.move, p.color, p.pattern)
+                }
+                is Ball -> Ball(
+                    P3(p.center.x, y(p.center.x, p.center.y, p.center.z, p.radii.y), p.center.z),
+                    p.radii, p.cut, p.blend, p.mirror, p.color, p.pattern,
+                )
+                is Box -> Box(
+                    P3(p.center.x, y(p.center.x, p.center.y, p.center.z, p.half.y), p.center.z),
+                    p.half, p.round, p.yaw, p.blend, p.mirror, p.taperX, p.taperZ, p.shiftX, p.shiftZ, p.color, p.pattern,
+                )
+            }.also { it.tag = p.tag }
+        }
+        val details = design.details.map { d ->
+            val h = heads.indexOfFirst { onFace(d, it) }
+            moved(d) { q -> P3(q.x, q.y + if (h >= 0) fall[h] else drop(q.x, q.z), q.z) }
+        }
+        return design.with(parts, details)
+    }
+
+    /** The weight aims this far into the outer foot, in foot radii, not onto its rim. */
+    private const val INSIDE = 0.5f
+    /** A toe reaches from its ankle less than half the length of the leg. */
+    private const val TOES = 0.45f
+    /** Feet this near each other along the body stand in one row, as [OrganicContext] counts rows. */
+    private const val ROW = 0.22f
+    /** A trunk rises in small turns and never past 60 degrees: beyond that it is a standing body, not a tipped one. */
+    private const val RAISE_STEP = 0.035f
+    private const val STEEPEST = 1.05f
+    /** The hind end comes down to a quarter of the hips' height at most. */
+    private const val LOW_END = 0.25f
+    /** A resting body presses a quarter of its half height flat, which makes a belly two thirds as wide as itself. */
+    private const val SINK = 0.25f
+    private const val BODY_SHARE = 0.25f
+    /** The rear part of a resting body lies flat; the lift begins past this share of its length. */
+    private const val LIFTS = 0.6f
 
     /** A head this far from the middle, in half lengths of the trunk, stands at that end of it. */
     private const val OFF_CENTRE = 0.3f
