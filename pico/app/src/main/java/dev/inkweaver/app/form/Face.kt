@@ -46,7 +46,7 @@ object Face {
                 val foot = if (ys.first() < ys.last()) 0 else p.nodes.size - 4
                 if (abs(p.nodes[foot] - eyeX) > 0.3f * height) return false
                 legs += count
-            } else if (ys.max() < eyeY && ys.max() > low + 0.35f * height && ys.max() - ys.min() > 0.08f * height &&
+            } else if (ys.min() < eyeY - 0.08f * height && ys.max() > low + 0.35f * height && span(p) > 0.08f * height &&
                 // An arm is thinner than the body and does not run into the head: a raised trunk or a neck is none.
                 (0 until p.nodes.size / 4).maxOf { p.nodes[it * 4 + 3] } < 0.6f * thickest && !intoHead(p, solids, eyes)
             ) {
@@ -54,6 +54,12 @@ object Face {
             }
         }
         return legs == 2 && arms >= 2
+    }
+
+    /** From one end of [p] to the other: an arm held level is as long as a hanging one. */
+    private fun span(p: Limb): Float {
+        val n = p.nodes; val last = n.size - 4
+        return hypot(hypot(n[last] - n[0], n[last + 1] - n[1]), n[last + 2] - n[2])
     }
 
     /** An end of [p] lies inside a ball that carries an eye. */
@@ -79,6 +85,29 @@ object Face {
         return (base + 0.3f * (max(t.curiosity, t.play) - 0.5f) - 0.6f * max(0f, t.anger - 0.3f)).coerceIn(0f, 1f)
     }
 
+    /**
+     * A face drawn without eyeballs on the largest round thing (a mask, a sun, a smiling ball): a mark above the middle
+     * on each side and a mouth across below, all on its +z side. Such a face looks out to the viewer however wide it is.
+     */
+    fun looksOut(design: FormDesign): Boolean {
+        if (design.details.any { it is Eye }) return false
+        val ball = design.parts.filter { !(it is Ball && it.cut) }.maxByOrNull { volume(it) } as? Ball ?: return false
+        val c = ball.center; val r = ball.radii
+        var left = false; var right = false; var mouth = false
+        for (d in design.details) {
+            if (d !is Line || d.points.any { it.z - c.z < 0.5f * r.z }) continue
+            val x0 = (d.points.minOf { it.x } - c.x) / r.x; val x1 = (d.points.maxOf { it.x } - c.x) / r.x
+            val y = (d.points.map { it.y }.average().toFloat() - c.y) / r.y
+            if (y in 0.05f..0.7f && x1 - x0 < 0.7f) {
+                if (x1 < -0.1f && x0 > -1f) left = true
+                if (x0 > 0.1f && x1 < 1f) right = true
+            } else if (y in -0.8f..-0.2f && x0 < -0.1f && x1 > 0.1f) {
+                mouth = true
+            }
+        }
+        return left && right && mouth
+    }
+
     /** [design] with a neck that carries its head and, unless it is a person, the proportions of a face to care for. */
     fun endear(design: FormDesign): FormDesign {
         val others = design.others.map(::one)
@@ -92,7 +121,7 @@ object Face {
         val head = headOf(design) ?: return design
         val person = person(design)
         val necked = necks(design, head, person)
-        return if (person) necked else proportion(unbrowed(necked), head)
+        return if (person) figure(necked, head) else proportion(unbrowed(necked), head)
     }
 
     /** The single ball that holds the eyes: the one they sit closest into. */
@@ -108,6 +137,256 @@ object Face {
         val balls = design.parts.filterIsInstance<Ball>().filter { !it.cut && !it.mirror && reach(it) < 1.4f }
         return balls.minByOrNull { abs(reach(it) - 1f) }
     }
+
+    /**
+     * A person as a painted figure of clay (IW-170), by proportion alone: one round head of a quarter of the height on a
+     * short neck, two like eyes, a small mouth, nothing else across the face, hair round the head, mittens with a thumb,
+     * shoes. A face with a snout or a beak is not such a figure and stays as it is.
+     */
+    private fun figure(design: FormDesign, head: Ball): FormDesign {
+        val c = head.center; val o = head.radii
+        if (max(o.x, max(o.y, o.z)) > ROUNDISH * min(o.x, min(o.y, o.z))) return design
+        val eyes = design.details.filterIsInstance<Eye>()
+        if (eyePoints(design).size != 2) return design
+        var fx = 0f; var fz = 0f
+        for (e in eyes) for (s in sides(e.mirror)) { fx += e.look.x; fz += e.look.z * s }
+        val fl = hypot(fx, fz)
+        if (fl < 1.2f) return design
+        fx /= fl; fz /= fl
+        val sx = fz; val sz = -fx
+
+        val solids = design.parts.filter { !(it is Ball && it.cut) }
+        val low = solids.minOf { extent(it).let { (m, r) -> m.y - r.y } }
+        val tall = c.y + o.y - low
+        val r = tall / 8f
+        // Across, up and forward.
+        val wide = 1.02f * r; val high = r; val deep = 0.95f * r
+        val rx = hypot(wide * sx, deep * fx); val rz = hypot(wide * sz, deep * fz)
+        val n = P3(c.x, c.y + o.y - high, c.z)
+        val kx = rx / o.x; val ky = high / o.y; val kz = rz / o.z
+        val oldWide = hypot(o.x * sx, o.z * sz); val oldDeep = hypot(o.x * fx, o.z * fz)
+        fun at(p: P3) = P3(n.x + (p.x - c.x) * kx, n.y + (p.y - c.y) * ky, n.z + (p.z - c.z) * kz)
+        fun far(p: P3) = hypot(hypot((p.x - c.x) / o.x, (p.y - c.y) / o.y), (p.z - c.z) / o.z)
+        fun across(p: P3) = ((p.x - c.x) * sx + (p.z - c.z) * sz) / oldWide
+        fun ahead(p: P3) = ((p.x - c.x) * fx + (p.z - c.z) * fz) / oldDeep
+        fun up(p: P3) = (p.y - c.y) / o.y
+
+        val limbs = design.parts.filterIsInstance<Limb>().filter { it.nodes.size >= 8 }
+        fun node(l: Limb, i: Int) = P3(l.nodes[i], l.nodes[i + 1], l.nodes[i + 2])
+        fun ends(l: Limb) = listOf(0, l.nodes.size - 4)
+        // The trunk is what hangs below the head: a great head of hair is larger but sits higher.
+        val trunk = solids.filter { it !== head && extent(it).first.y < c.y - o.y }.maxByOrNull { volume(it) } ?: return design
+        val necks = limbs.filter { l ->
+            l !== trunk && !l.mirror && ends(l).any { inside(head, l.nodes, it) } &&
+                ends(l).any { !inside(head, l.nodes, it) && holds(trunk, l.nodes, it) }
+        }
+        val legs = limbs.filter { l -> l !== trunk && l !in necks && ends(l).any { l.nodes[it + 1] < low + 0.12f * tall } }
+        val arms = limbs.filter { l ->
+            l !== trunk && l !in necks && l !in legs && ends(l).any { holds(trunk, l.nodes, it) } &&
+                ends(l).none { inside(head, l.nodes, it) }
+        }
+        // Only an upright body is such a figure: what lies along the ground keeps its own head.
+        if (extent(trunk).second.let { it.y < 0.8f * max(it.x, it.z) }) return design
+        val neckGap = 0.3f * r
+        val shoulder = n.y - high - neckGap
+        /** How far an arm comes down so that its root is under the shoulder line. */
+        fun drop(l: Limb): Float {
+            val root = ends(l).first { holds(trunk, l.nodes, it) }
+            return max(0f, l.nodes[root + 1] + l.nodes[root + 3] - shoulder)
+        }
+        /** Each arm's far end, the way it points there and its thickness. */
+        class Wrist(val at: P3, val to: P3, val r: Float, val mirror: Boolean)
+        val wrists = arms.map { l ->
+            val body = extent(trunk).first
+            fun away(i: Int) = hypot(hypot(l.nodes[i] - body.x, l.nodes[i + 1] - body.y), l.nodes[i + 2] - body.z)
+            val end = ends(l).maxBy { away(it) }
+            val before = if (end == 0) 4 else end - 4
+            val a = node(l, end); val b = node(l, before)
+            val len = hypot(hypot(a.x - b.x, a.y - b.y), a.z - b.z).coerceAtLeast(1e-4f)
+            Wrist(P3(a.x, a.y - drop(l), a.z), P3((a.x - b.x) / len, (a.y - b.y) / len, (a.z - b.z) / len), l.nodes[end + 3], l.mirror)
+        }
+        fun near(p: P3, q: P3, much: Float) = hypot(hypot(p.x - q.x, p.y - q.y), p.z - q.z) < much
+        val oldHands = design.parts.filter { p ->
+            p is Ball && p !== head && p !== trunk && !p.cut && max(p.radii.x, p.radii.y) < 0.6f * r &&
+                wrists.any { near(p.center, it.at, 2.5f * it.r + 0.04f) }
+        }.toSet()
+
+        val on = design.parts.filter { p ->
+            p !== head && p !== trunk && p !in oldHands && p !is Limb &&
+                extent(p).first.let { far(it) < 2f && up(it) > -1.1f }
+        }
+        fun skin(p: Part) = (p.color ?: design.skin.tint) == (head.color ?: design.skin.tint)
+        fun size(p: Part) = extent(p).second.let { max(it.x, max(it.y, it.z)) }
+        val bare = on.filter { it is Ball && !it.cut && skin(it) }
+        // A large part that stands out of the lower face is a snout.
+        val snout = bare.any {
+            val m = extent(it).first
+            ahead(m) > 0.6f && up(m) < 0.2f && size(it) > 0.4f * oldWide && ahead(m) + size(it) / oldDeep > 1.45f
+        }
+        if (snout || design.details.any { it is Spike && ahead(it.base) > 0.6f && up(it.base) < 0.2f && far(it.base) < 1.6f }) return design
+        fun nose(p: Part) = extent(p).first.let { m -> abs(across(m)) < 0.3f && ahead(m) > 0.7f && up(m) in -0.6f..0.2f } && size(p) < 0.45f * oldWide
+        val hair = on.filter { p ->
+            p is Ball && !p.cut && !skin(p) && size(p) > 0.6f * oldWide && extent(p).first.let { up(it) > -0.2f && ahead(it) < 0.35f && abs(across(it)) < 0.5f }
+        }.maxByOrNull { size(it) }
+
+        /** A point of the new head's front, [a] across and [h] up in shares of it, [out] before the skin. */
+        fun face(a: Float, h: Float, out: Float = 0f): P3 {
+            val f = deep * sqrt(max(0f, 1f - a * a - h * h)) + out
+            return P3(n.x + fx * f + sx * a * wide, n.y + h * high, n.z + fz * f + sz * a * wide)
+        }
+
+        val parts = ArrayList<Part>()
+        for (p in design.parts) {
+            when {
+                p === head -> parts += Ball(n, P3(rx, high, rz), false, CRISP, head.mirror, head.color, head.pattern).also { it.tag = p.tag }
+                p in necks || p in oldHands -> {}
+                p === trunk -> parts += lowered(p, shoulder, SHOULDERS * r)
+                // Nor do the arms' roots rise over the shoulders and hide the neck: each arm comes down whole.
+                p is Limb && p in arms -> {
+                    val made = p.nodes.copyOf()
+                    for (i in made.indices step 4) {
+                        made[i + 1] -= drop(p)
+                        // Where it leaves the body an arm is no thicker than half a head.
+                        made[i + 3] = min(made[i + 3], 0.45f * r)
+                    }
+                    parts += Limb(made, p.blend, p.mirror, p.move, p.color, p.pattern).also { it.tag = p.tag }
+                }
+                p is Ball && p.cut && far(p.center) < 1.6f -> {}
+                p === hair -> {
+                    val h = p as Ball
+                    parts += Ball(
+                        P3(n.x - fx * 0.2f * deep, n.y + 0.22f * high, n.z - fz * 0.2f * deep), P3(1.1f * rx, 0.95f * high, 1.02f * rz),
+                        false, CRISP, false, h.color, h.pattern,
+                    ).also { it.tag = h.tag }
+                }
+                p in on && p in bare && nose(p) -> parts += Ball(
+                    face(0f, -0.16f), P3(0.13f * r, 0.12f * r, 0.13f * r), false, CRISP, false, p.color, p.pattern,
+                ).also { it.tag = p.tag }
+                // Jaw and cheeks: the one round head has them.
+                p in on && p in bare && far(extent(p).first) < 1.05f -> {}
+                p in on -> parts += when (p) {
+                    is Ball -> Ball(at(p.center), P3(p.radii.x * kx, p.radii.y * ky, p.radii.z * kz), p.cut, p.blend, p.mirror, p.color, p.pattern)
+                    is Box -> Box(
+                        at(p.center), P3(p.half.x * kx, p.half.y * ky, p.half.z * kz), p.round, p.yaw, p.blend, p.mirror,
+                        p.taperX, p.taperZ, p.shiftX * kx, p.shiftZ * kz, p.color, p.pattern,
+                    )
+                    is Limb -> p
+                }.also { it.tag = p.tag }
+                p is Limb && p !in arms && p !in legs && ends(p).all { far(node(p, it)) < 1.8f && up(node(p, it)) > -0.9f } -> {
+                    val made = p.nodes.copyOf()
+                    for (i in made.indices step 4) {
+                        val q = at(node(p, i))
+                        made[i] = q.x; made[i + 1] = q.y; made[i + 2] = q.z; made[i + 3] = p.nodes[i + 3] * ky
+                    }
+                    parts += Limb(made, p.blend, p.mirror, p.move, p.color, p.pattern).also { it.tag = p.tag }
+                }
+                else -> parts += p
+            }
+        }
+        val below = extent(lowered(trunk, shoulder, SHOULDERS * r)).first
+        val neck = necks.firstOrNull()
+        parts += Limb(
+            floatArrayOf(
+                0.6f * n.x + 0.4f * below.x, shoulder - 0.45f * r, 0.6f * n.z + 0.4f * below.z, 0.32f * r,
+                n.x, n.y - 0.6f * high, n.z, 0.27f * r,
+            ),
+            CRISP, false, neck?.move, head.color, head.pattern,
+        ).also { if (neck != null) it.tag = neck.tag }
+        for (w in wrists) {
+            val hr = max(1.35f * w.r, 0.22f * r)
+            // The thumb stands up from the palm, square to the way the arm points.
+            var ux = -w.to.y * w.to.x; var uy = 1f - w.to.y * w.to.y; var uz = -w.to.y * w.to.z
+            val ul = hypot(hypot(ux, uy), uz)
+            if (ul < 0.2f) { ux = fx; uy = 0f; uz = fz } else { ux /= ul; uy /= ul; uz /= ul }
+            fun hand(along: Float, over: Float) = P3(
+                w.at.x + (w.to.x * along + ux * over) * hr, w.at.y + (w.to.y * along + uy * over) * hr,
+                w.at.z + (w.to.z * along + uz * over) * hr,
+            )
+            parts += Ball(hand(0.6f, 0f), P3(hr, hr, 0.8f * hr), false, 0.04f, w.mirror, head.color, head.pattern)
+            parts += Ball(hand(0.45f, 0.95f), P3(0.48f * hr, 0.48f * hr, 0.48f * hr), false, CRISP, w.mirror, head.color, head.pattern)
+        }
+        for (l in legs) {
+            val end = ends(l).minBy { l.nodes[it + 1] }
+            val foot = node(l, end); val t = l.nodes[end + 3]
+            if (solids.any { it !is Limb && near(extent(it).first, foot, 3f * t + 0.05f) }) continue
+            parts += Ball(
+                P3(foot.x + fx * t, max(low + t, foot.y), foot.z + fz * t),
+                P3(hypot(1.4f * t * sx, 2f * t * fx), t, hypot(1.4f * t * sz, 2f * t * fz)), false, 0.04f, l.mirror, SHOE,
+            )
+        }
+
+        val level = 0.04f
+        val radius = 0.17f * r
+        var brows = false; var mouth: Line? = null
+        val details = ArrayList<Detail>()
+        for (d in design.details) {
+            if (d is Eye) continue
+            val points = Anatomy.points(d)
+            if (points.none { far(it) < 1.6f && up(it) > -1.1f }) {
+                // A cuff or a band goes down with the arm it sits on.
+                val arm = arms.firstOrNull { l ->
+                    points.all { q -> (l.nodes.indices step 4).any { near(q, node(l, it), 2.5f * l.nodes[it + 3]) } }
+                }
+                details += if (arm == null) d else Anatomy.moved(d) { q -> P3(q.x, q.y - drop(arm), q.z) }
+                continue
+            }
+            val m = P3(points.map { it.x }.average().toFloat(), points.map { it.y }.average().toFloat(), points.map { it.z }.average().toFloat())
+            val facing = points.any { ahead(it) > 0.4f && up(it) in -0.95f..0.5f && abs(across(it)) < 0.95f }
+            if (!facing) { details += Anatomy.moved(d, ::at); continue }
+            if (d is Line && up(m) < -0.15f && abs(across(m)) < 0.3f) mouth = mouth ?: d
+            else if (d is Line && d.points.size in 2..5 && up(m) in 0.05f..0.55f && abs(across(m)) > 0.1f) brows = true
+        }
+        val first = eyes.first()
+        for (side in floatArrayOf(-1f, 1f)) {
+            val spot = face(side * 0.36f, level, -0.4f * radius)
+            details += Eye(spot, radius, P3(fx, 0f, fz), first.color, false).also { it.tag = first.tag }
+            if (brows) {
+                val y = level + 0.27f
+                details += Line(
+                    listOf(face(side * 0.24f, y, 0.01f * r), face(side * 0.36f, y + 0.04f, 0.01f * r), face(side * 0.48f, y, 0.01f * r)),
+                    0.028f * r, BROW, false,
+                )
+            }
+        }
+        mouth?.let { l ->
+            details += Line(
+                listOf(face(-0.24f, -0.37f, 0.01f * r), face(0f, -0.45f, 0.01f * r), face(0.24f, -0.37f, 0.01f * r)),
+                0.042f * r, l.color, false,
+            ).also { it.tag = "mouth" }
+        }
+        return design.with(parts, details, design.others)
+    }
+
+    /** [p] with nothing reaching above [top], its top no thicker than [most], so that a neck shows over the shoulders. */
+    private fun lowered(p: Part, top: Float, most: Float): Part = when (p) {
+        is Limb -> {
+            val n = p.nodes.copyOf()
+            val high = (n.indices step 4).maxBy { n[it + 1] }
+            n[high + 3] = min(n[high + 3], most)
+            for (i in n.indices step 4) n[i + 1] = min(n[i + 1], top - n[i + 3])
+            Limb(n, min(p.blend, 0.05f), p.mirror, p.move, p.color, p.pattern).also { it.tag = p.tag }
+        }
+        is Ball -> extent(p).let { (m, r) ->
+            val over = max(0f, m.y + r.y - top) / 2f
+            Ball(P3(m.x, m.y - over, m.z), P3(r.x, r.y - over, r.z), p.cut, min(p.blend, 0.05f), p.mirror, p.color, p.pattern).also { it.tag = p.tag }
+        }
+        is Box -> {
+            val over = max(0f, p.center.y + p.half.y - top) / 2f
+            Box(
+                P3(p.center.x, p.center.y - over, p.center.z), P3(p.half.x, p.half.y - over, p.half.z), p.round, p.yaw,
+                min(p.blend, 0.05f), p.mirror, p.taperX, p.taperZ, p.shiftX, p.shiftZ, p.color, p.pattern,
+            ).also { it.tag = p.tag }
+        }
+    }
+
+    /** How thick the trunk is at the shoulders, in head radii. */
+    private const val SHOULDERS = 0.7f
+    /** A ball longer than this in one direction than another is no round head. */
+    private const val ROUNDISH = 1.7f
+    /** So little smoothing that neck, nose and thumb stay shapes of their own. */
+    private const val CRISP = 0.025f
+    private const val BROW = 0x4a3326
+    private const val SHOE = 0x2c2430
 
     /** A neck runs from the head into a larger part; it is as thick as the weight it carries asks for. */
     private fun necks(design: FormDesign, head: Ball, person: Boolean): FormDesign {
