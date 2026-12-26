@@ -31,6 +31,56 @@ data class OwnBody(val legs: Int = 0, val grounded: Boolean = true, val leap: Fl
 }
 
 /**
+ * Where it lives before the person (IW-186): between [near] and [far] metres from them and not far off the way they
+ * look. It takes up a new way of looking only after they have held it for a moment.
+ */
+class Forestage {
+    var near = 2.5f
+    var far = 5f
+    /** The way it lies from the person, in radians; NaN until it is known where they look. */
+    var way = Float.NaN; private set
+    private var turnedSec = 0f
+    var x = 0f; private set
+    var z = 0f; private set
+
+    fun reset() { way = Float.NaN; turnedSec = 0f }
+
+    fun look(dt: Float, lookX: Float, lookZ: Float) {
+        if (lookX == 0f && lookZ == 0f) return
+        val now = atan2(lookZ, lookX)
+        if (way.isNaN()) way = now
+        turnedSec = if (abs(off(now)) > TURNED) turnedSec + dt else 0f
+        if (turnedSec > MOMENT) { way = now; turnedSec = 0f }
+    }
+
+    private fun off(angle: Float): Float = LifePlayer.wrapAngle(angle - way)
+
+    fun holds(px: Float, pz: Float, headX: Float, headZ: Float): Boolean =
+        hypot(px - headX, pz - headZ) in near - SLACK..far + SLACK && abs(off(atan2(pz - headZ, px - headX))) <= HALF + SLACK_RAD
+
+    /** Puts into [x], [z] the place before the person nearest to ([px], [pz]). */
+    fun keep(px: Float, pz: Float, headX: Float, headZ: Float) {
+        val d = hypot(px - headX, pz - headZ)
+        place(d.coerceIn(near, far), if (d > 1e-3f) off(atan2(pz - headZ, px - headX)).coerceIn(-HALF, HALF) else 0f, headX, headZ)
+    }
+
+    /** Puts into [x], [z] the place [d] metres from the person, [turn] radians off the middle. */
+    fun place(d: Float, turn: Float, headX: Float, headZ: Float) {
+        x = headX + cos(way + turn) * d
+        z = headZ + sin(way + turn) * d
+    }
+
+    companion object {
+        /** Half its breadth, 23 degrees: with the slack, 25. */
+        const val HALF = 0.4f
+        private const val SLACK_RAD = 0.04f
+        private const val SLACK = 0.4f
+        private const val TURNED = 0.35f
+        private const val MOMENT = 1.5f
+    }
+}
+
+/**
  * The life a being has for itself (IW-73): it picks one of its [entries] or of the things any body like it does, finds that kind of place among the [world]'s
  * things as they really stand (read afresh each time, as seen from its home), goes there and does the words. A slow
  * clock from its temper makes it hungry for play or tired, so that the third minute differs from the first. It only
@@ -58,9 +108,11 @@ class OwnRunner(
     /** Which way the person looks over the ground; both zero where that is not known. */
     var lookX = 0f
     var lookZ = 0f
+    /** While set, everything it goes to lies before the person (IW-186). */
+    var front: Forestage? = null
     /** The person has stood so long that it stays by them. */
     // Someone beyond where it goes cannot be kept by: it has its own life then.
-    private val keeping get() = company > 0f && stoodSec > COMPANY_AFTER && hypot(stoodX, stoodZ) < OWN_RANGE
+    private val keeping get() = front == null && company > 0f && stoodSec > COMPANY_AFTER && hypot(stoodX, stoodZ) < OWN_RANGE
     var active = false; private set
     var walking = false; private set
     /** On the way to the place, before the first word there. */
@@ -166,6 +218,14 @@ class OwnRunner(
         if (backIn < -LOOK_BACK_SEC) backIn = 5f + rng.nextFloat() * 6f
         lookBack = backIn < 0f
         walking = false
+        // Out of their sight, what it was at is left and it comes back before them.
+        val stage = front
+        if (stage != null && !stage.holds(x, z, headX, headZ)) {
+            pace = maxOf(pace, BACK_PACE)
+            if (!going || !stage.holds(goalX, goalZ, headX, headZ)) {
+                going = false; word = null; flyer = null; index = words.size; pause = 0f; faceTo = Float.NaN
+            }
+        }
         if (going || word != null) busy += dt
         flyer?.let { follow(it) }
         if (going) {
@@ -283,6 +343,12 @@ class OwnRunner(
     private fun find(at: OwnPlace, x: Float, z: Float, footprint: Float, headX: Float, headZ: Float, keep: Float): FloatArray? {
         pending = null
         fun spot(px: Float, pz: Float, tx: Float = px, tz: Float = pz, r: Float = 0f): FloatArray? {
+            front?.let {
+                // A thing is taken only where it can be seen at it; a mere place is moved there.
+                if (r > 0f && !it.holds(px, pz, headX, headZ)) return null
+                it.keep(px, pz, headX, headZ)
+                return floatArrayOf(it.x, it.z, if (r > 0f) tx else it.x, if (r > 0f) tz else it.z, r)
+            }
             var k = (OWN_RANGE / hypot(px, pz).coerceAtLeast(OWN_RANGE))
             var gx = px * k; var gz = pz * k
             // Too near the person: as near to the place as it may come.
@@ -322,7 +388,10 @@ class OwnRunner(
                 val a = rng.nextFloat() * 2f * PI.toFloat()
                 val by = if (lookX == 0f && lookZ == 0f) a else atan2(lookZ, lookX) + (a / PI.toFloat() - 1f) * MIDDLE
                 val r = reach * (0.45f + 0.55f * rng.nextFloat())
-                val found = (if (keeping) spot(headX + cos(by) * company * 0.9f, headZ + sin(by) * company * 0.9f) else spot(cos(a) * r, sin(a) * r)) ?: return@repeat
+                val found = front?.let { s ->
+                    s.place(s.near + (s.far - s.near) * rng.nextFloat(), (a / PI.toFloat() - 1f) * Forestage.HALF, headX, headZ)
+                    floatArrayOf(s.x, s.z, s.x, s.z, 0f)
+                } ?: (if (keeping) spot(headX + cos(by) * company * 0.9f, headZ + sin(by) * company * 0.9f) else spot(cos(a) * r, sin(a) * r)) ?: return@repeat
                 val free = world.filter { it.solid && it.kind != null }.minOfOrNull { hypot(it.x - found[0], it.z - found[1]) - it.radius } ?: 9f
                 val score = minOf(free, 4f) + 0.3f * hypot(found[0] - x, found[1] - z)
                 if (score > room) { room = score; best = found }
@@ -342,7 +411,7 @@ class OwnRunner(
             OwnPlace.ROCK -> (nearest(FAR) { it in ROCKS } ?: nearest(FAR, anyThing))?.let { beside(it, x, z) }
             OwnPlace.HIGH -> (nearest(FAR) { it in ROCKS } ?: nearest(FAR, anyThing))?.let { beside(it, x, z) }
             OwnPlace.SHADE -> (nearest(FAR) { it.height >= 1.5f && !it.airborne } ?: nearest(FAR, anyThing))?.let { beside(it, it.x + 1f, it.z - 1f) }
-            OwnPlace.FLYER -> nearest(FAR) { it in FLYERS }?.let { o ->
+            OwnPlace.FLYER -> nearest(FAR) { it in FLYERS }?.takeIf { front?.holds(it.x, it.z, headX, headZ) != false }?.let { o ->
                 pending = o
                 spot(o.x, o.z, o.x, o.z)
             }
@@ -366,6 +435,8 @@ class OwnRunner(
 
     private fun walk(dt: Float, x: Float, z: Float, headX: Float, headZ: Float, keep: Float) {
         walkSec += dt
+        // Coming back round them is not being stuck.
+        if (front?.holds(x, z, headX, headZ) == false && walkSec < WALK_MOST) stuckSec = 0f
         val left = hypot(goalX - x, goalZ - z)
         if (left < bestLeft - 0.05f) { bestLeft = left; stuckSec = 0f } else stuckSec += dt
         // Somebody stands there now.
@@ -488,6 +559,8 @@ class OwnRunner(
         /** How far off the middle of the view someone still stands well in it, in radians. */
         private const val MIDDLE = 0.4f
         const val CALM = 0.6f
+        /** How briskly it comes back before the person. */
+        const val BACK_PACE = 1.6f
         /** Beyond this many choices ago, one act is as long left as another. */
         const val AGE_MOST = 6f
 
