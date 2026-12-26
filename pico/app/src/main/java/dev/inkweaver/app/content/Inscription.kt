@@ -123,9 +123,12 @@ internal class Inscription(val entity: Entity, private val scale: Float) {
     }
 }
 
-/** @param name the name to show now, or null. */
+/**
+ * @param name the name to show now, or null.
+ * @param inPanel what every panel of the stage has to hold besides its own content.
+ */
 @Composable
-internal fun rememberInscription(name: String?): Inscription {
+internal fun rememberInscription(name: String?, inPanel: @Composable () -> Unit): Inscription {
     val isVertical = name?.let(InscriptionText::isCjk) == true
     val letters = remember(name) { name?.let(InscriptionText::letters).orEmpty() }
     val title = remember(name) { name?.let(InscriptionText::horizontalTitle).orEmpty() }
@@ -137,6 +140,7 @@ internal fun rememberInscription(name: String?): Inscription {
     ).coerceAtLeast(0.05f)
     val scale = (if (isVertical) Inscription.HEIGHT_M else Inscription.HORIZ_WIDTH_M) / meters
     val panel = attachmentPanelComponent(size = panelSize(panelW.dp, panelH.dp)) {
+        inPanel()
         if (isVertical) VerticalScroll(letters) else HorizontalScroll(title)
     }
     val inscription = remember(isVertical) {

@@ -20,12 +20,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.SortAsUIElementComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.container.SpatialViewContent
 import com.pico.spatial.core.ecs.ViewCoordinateSpace
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
-import kotlin.math.abs
 import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
@@ -49,8 +49,6 @@ private const val TAG = "InkweaverFreeInk"
 private const val CONTROLS_PANEL_WIDTH_DP = 360f
 private const val CONTROLS_PANEL_HEIGHT_DP = 76f
 private const val CONTROLS_PANEL_WIDTH_M = 0.34f
-private val CONTROLS_BAR_POS = Vector3(0f, 0.28f, -1.08f)
-private val CONTROLS_BAR_TILT = EulerAngles(-44f, 0f, 0f)
 
 /**
  * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [EnteredControlsBar],
@@ -70,7 +68,7 @@ fun HomeStage(
     var proxyActive by remember { mutableStateOf(false) }
     var isReturning by remember { mutableStateOf(false) }
     var canvasBounds by remember { mutableStateOf(CanvasPanelBounds()) }
-    var controlsStrength by remember { mutableFloatStateOf(0.32f) }
+    val barFollow = remember { BarFollow() }
 
     val timeline = remember { EnterWorldTimeline() }
     val worldController = remember { WorldSceneController() }
@@ -84,7 +82,6 @@ fun HomeStage(
     val paperDeskProp = remember { PaperDeskProp() }
     val scenes = remember { EntryScenes(worldController, AiDesigner.of(context), worldSound::onWorldCommitted) }
     val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes, worldSound) }
-    val inscription = rememberInscription(frame.title)
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val paperBrushes = rememberInkPaperBrushes()
@@ -164,8 +161,7 @@ fun HomeStage(
                         frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
                     },
                     sharedFailed = { sharedFailed },
-                    // The bar comes to full strength when the person looks down at it.
-                    atReturn = { controlsStrength > 0.95f },
+                    atReturn = { headView(hmdTracking)?.let(barFollow::isAimedAt) == true },
                 ) { next ->
                     moverTimeSec += next.moverDeltaSec
                     frame = next
@@ -183,6 +179,13 @@ fun HomeStage(
         }
     }
 
+    // The system's back leads to the paper, as the button does; on the paper it is left to the system.
+    val returnOnBack = @Composable {
+        SystemBack(enabled = isEntered) { isEntered = false; Log.i(TAG, "Return to paper by back key") }
+    }
+    returnOnBack()
+    val inscription = rememberInscription(frame.title, inPanel = returnOnBack)
+
     val converter = LocalPhysicalLengthConverter.current
     val paperBaseScale = ContractToWorldTransform.PAPER_PANEL_WIDTH_M /
         converter.dpToLength(ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.dp, LengthUnit.Meters).coerceAtLeast(0.05f)
@@ -192,6 +195,7 @@ fun HomeStage(
     val paperPanel = attachmentPanelComponent(
         size = panelSize(ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.dp, ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.dp),
     ) {
+        returnOnBack()
         FloatingFreeInkSheet(
             inkState = inkState,
             brushes = paperBrushes,
@@ -201,10 +205,10 @@ fun HomeStage(
         )
     }
     val controlsPanel = attachmentPanelComponent(size = panelSize(CONTROLS_PANEL_WIDTH_DP.dp, CONTROLS_PANEL_HEIGHT_DP.dp)) {
+        returnOnBack()
         EnteredControlsBar(
             onReturn = { isEntered = false; Log.i(TAG, "Return to paper: rev=${inkState.revision} strokes=${inkState.strokes.size}") },
             onReset = { inkState.reset(); entrySnapshot = null; isEntered = false; Log.i(TAG, "Reset from entered view to blank paper") },
-            strength = controlsStrength,
         )
     }
 
@@ -212,7 +216,31 @@ fun HomeStage(
         Entity().apply { setName("InkPaperEntity"); components[AttachmentPanelComponent::class.java] = paperPanel }
     }
     val enteredControlsEntity = remember {
-        Entity().apply { setName("InkEnteredControlsEntity"); components[AttachmentPanelComponent::class.java] = controlsPanel }
+        Entity().apply {
+            setName("InkEnteredControlsEntity")
+            components[AttachmentPanelComponent::class.java] = controlsPanel
+            // Drawn as interface, over the grass and whoever stands near.
+            components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f)
+        }
+    }
+
+    // The bar is there from Enter on, also while the world and the AI are still coming.
+    LaunchedEffect(isEntered) {
+        val transform = enteredControlsEntity.components[TransformComponent::class.java] ?: return@LaunchedEffect
+        if (!isEntered) {
+            transform.setPosition(Vector3(0f, -10f, 5f))
+            transform.setScaleVector(Vector3(0.001f))
+            return@LaunchedEffect
+        }
+        var last = 0L
+        while (isActive) {
+            val now = withFrameNanos { it }
+            val pose = barFollow.step(headView(hmdTracking), if (last == 0L) 0f else (now - last) / 1e9f)
+            last = now
+            transform.setPosition(Vector3(pose.x, pose.y, pose.z))
+            transform.setEulerAngles(EulerAngles(pose.pitchDeg, pose.yawDeg, 0f))
+            transform.setScaleVector(Vector3(controlsBaseScale))
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -292,21 +320,6 @@ fun HomeStage(
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
                 worldController.animate(moverTimeSec, frame.painting, head, frame.waitingInk, frame.makingElapsedSec)
             }
-            val showControls = isEntered && w >= 0.99f
-            if (showControls) {
-                val targetStrength = headLookDownStrength(hmdTracking)
-                if (abs(targetStrength - controlsStrength) > 0.02f) controlsStrength = targetStrength
-            }
-            enteredControlsEntity.components[TransformComponent::class.java]?.apply {
-                if (showControls) {
-                    setPosition(CONTROLS_BAR_POS)
-                    setEulerAngles(CONTROLS_BAR_TILT)
-                    setScaleVector(Vector3(controlsBaseScale))
-                } else {
-                    setPosition(Vector3(0f, -10f, 5f))
-                    setScaleVector(Vector3(0.001f))
-                }
-            }
         },
     )
 }
@@ -333,10 +346,10 @@ private fun headInSubjectLocal(provider: HMDTrackingProvider, controller: WorldS
     return floatArrayOf(local.x, local.y, local.z, ahead.x - local.x, ahead.z - local.z)
 }
 
-/** Keeps the Return/Reset bar softly dimmed when looking ahead and brings it to full strength when looking down. */
-private fun headLookDownStrength(provider: HMDTrackingProvider): Float {
-    val q = provider.latestData?.hmdPose?.rotation ?: return 0.32f
-    val fy = -(2f * (q.y * q.z - q.w * q.x))
-    val down = (((-fy) - 0.15f) / 0.32f).coerceIn(0f, 1f)
-    return 0.32f + 0.68f * down
+/** The person's head in stage metres, or null without head data. */
+private fun headView(provider: HMDTrackingProvider): HeadView? {
+    val pose = provider.latestData?.hmdPose ?: return null
+    val p = pose.position
+    val q = pose.rotation
+    return HeadView.of(p.x, p.y, p.z, q.x, q.y, q.z, q.w)
 }
