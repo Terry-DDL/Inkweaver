@@ -152,7 +152,7 @@ internal class CreatureLife(
         // Until the meshes are measured, the footprint stands for the surface.
         if (alive) player.span = radius
         player.thing = rigid
-        if (standsAcross && !rigid && !flyer) player.across = if (cos(frontAngle) >= 0f) PI.toFloat() / 2 else -PI.toFloat() / 2
+        if (standsAcross && !rigid && !flyer) player.across = if (cos(frontAngle) >= 0f) ACROSS_TURN else -ACROSS_TURN
         player.legged = legCount > 0 || flyer
     }
     /** How far the drawn surface reaches from the middle (IW-62). */
@@ -418,6 +418,8 @@ internal class CreatureLife(
     var headYaw = 0f; private set
     var speedNow = 0f; private set
     val long: Boolean get() = player.long
+    /** It rests with its body across and turns only its head to the person. */
+    val restsAcross: Boolean get() = !player.across.isNaN()
     val tip: Float get() = if (rigid) 0f else if (flight != null) 0f else player.tip
     val lean: Float get() = if (rigid) 0f else if (flight != null) 0f else player.lean
     val spread: Float get() = if (rigid) 0f else player.spread
@@ -765,6 +767,8 @@ internal class CreatureLife(
         /** How many times longer than wide a body is to rest across: without legs, and with them. */
         private const val LEGLESS_ACROSS = 2f
         private const val ACROSS = 3f
+        /** How far off the line to the person such a body rests: across, and still within what its neck can turn back. */
+        private const val ACROSS_TURN = 1.15f
         private const val HOME_NEAR = 1.6f
         private const val SMALL = 1.5f
         private const val HOME_PER_METRE = 0.35f

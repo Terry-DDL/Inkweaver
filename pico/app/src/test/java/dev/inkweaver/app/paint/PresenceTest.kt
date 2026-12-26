@@ -59,6 +59,7 @@ class PresenceTest {
         /** How near the surface came to the head through its own steps, and how wide the outline got, in degrees. */
         var nearest = 99f
         var wide = 0f
+        var across = false
         /** While the person walked straight through: how near the surface came to the upright of their body. */
         var passed = 99f
         /** Whether it walks on legs, which answer by standing and stepping rather than by the whole shape. */
@@ -145,7 +146,8 @@ class PresenceTest {
         groups.forEachIndexed { i, g -> binds[i + 1] = rig.bindDetailsByComponent(g.mesh.positions, g.mesh.indices, skinBind = skin) }
         val life = CreatureLife(d, rad * 0.85f, emptyList(), 1L, legCount = rig.legCount, frontAngle = front)
         val drive = RigDrive(PreparedPartRig(rig, binds))
-        val seen = Seen(name, life.long, ArrayList(), ArrayList(), ArrayList(), 0f, 0f)
+        val seen = Seen(name, life.long && !life.restsAcross, ArrayList(), ArrayList(), ArrayList(), 0f, 0f)
+        seen.across = life.restsAcross
         seen.legged = rig.skeleton != null
         val hasHead = drive.walking?.spec?.head != null
         val indices = meshes.map { it.indices }
@@ -341,7 +343,8 @@ class PresenceTest {
     private fun judge(all: List<Seen>) {
         val bad = ArrayList<String>()
         for (s in all) {
-            if (s.faceOff.any { it > 15f }) bad += "${s.name} face off ${s.faceOff.map { it.toInt() }}"
+            // One that rests across has only its neck to turn: it looks at them, not squarely.
+            if (s.faceOff.any { it > if (s.across) 45f else 15f }) bad += "${s.name} face off ${s.faceOff.map { it.toInt() }}"
             // It comes with its front, not aslant (IW-105).
             if (s.long && s.axisOff.any { it > 30f }) bad += "${s.name} axis off ${s.axisOff.map { it.toInt() }}"
             if (!s.legged && s.differs.any { it < 0.15f }) bad += "${s.name} outlines differ ${s.differs.map { "%.2f".format(it) }}"

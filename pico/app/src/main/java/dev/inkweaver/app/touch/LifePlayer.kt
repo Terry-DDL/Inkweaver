@@ -1144,9 +1144,11 @@ class LifePlayer(
         // Busy with its own life, it looks at what it does, and back at them only now and then.
         val busy = own?.active == true
         val person = !busy || own!!.lookBack
-        val rel = if (alive && engaged && person) wrapAngle(toward - heading) else 0f
+        // One that rests across has only its head to show that it heeds them, near or far.
+        val heeds = alive && person && (engaged || !across.isNaN())
+        val rel = if (heeds) wrapAngle(toward - heading) else 0f
         val reach = if (long) FRONT_REACH else HEAD_REACH
-        val target = (if (alive && engaged && person) wrapAngle(rel - faceOff).coerceIn(-reach, reach) else 0f) + relation.lookAside + glance +
+        val target = (if (heeds) wrapAngle(rel - faceOff).coerceIn(-reach, reach) else 0f) + relation.lookAside + glance +
             (if (busy) own!!.pose.lookAside else 0f)
         val near = if (relation.contact) CONTACT_LOOK else reach
         val step = (target.coerceIn(-near, near) - lookYaw) * (1f - exp(-8f * dt))
