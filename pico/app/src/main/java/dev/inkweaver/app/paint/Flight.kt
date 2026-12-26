@@ -85,8 +85,11 @@ internal class Flight(private val length: Float) {
         points = min(TRAIL, points + 1)
     }
 
-    /** [present]: somebody is there, their eyes at [px], [py], [pz]; else it circles about [homeX], [homeZ]. */
-    fun step(dt: Float, present: Boolean, px: Float, py: Float, pz: Float, homeX: Float, homeZ: Float) {
+    /**
+     * [present]: somebody is there, their eyes at [px], [py], [pz]; else it circles about [homeX], [homeZ]. Their head
+     * is turned toward [lookX], [lookZ]; both zero where that is not known.
+     */
+    fun step(dt: Float, present: Boolean, px: Float, py: Float, pz: Float, homeX: Float, homeZ: Float, lookX: Float = 0f, lookZ: Float = 0f) {
         if (dt <= 0f) return
         clock += dt; since += dt
         val ax = if (present) px else homeX
@@ -108,6 +111,18 @@ internal class Flight(private val length: Float) {
             val d = hypot(fx, fz).coerceAtLeast(1e-3f)
             frontX = fx / d; frontZ = fz / d
             fronted = true
+        }
+        // It is there to be seen: its front is where they look. It follows a turn of the head softly, and while it
+        // holds before their eyes only a real turn away, not a glance.
+        val looked = hypot(lookX, lookZ)
+        if (present && looked > 1e-3f) {
+            val from = atan2(frontZ, frontX)
+            val off = CreatureLife.wrapAngle(atan2(lookZ, lookX) - from)
+            if (way != Way.LOOK || abs(off) > TURNED_AWAY) {
+                val to = from + off * (1f - exp(-FOLLOW * dt))
+                frontX = cos(to); frontZ = sin(to)
+                if (way == Way.LOOK) { way = Way.COME; since = 0f }
+            }
         }
         personX = ax; personZ = az; personY = if (present) py.coerceIn(0.6f, 2.2f) else EYES
         known = present
@@ -139,13 +154,16 @@ internal class Flight(private val length: Float) {
             way = Way.CIRCLE; since = 0f
         }
 
+        // Where they do not see it, it makes straight and fast for its place before them.
+        val lost = present && looked > 1e-3f &&
+            abs(CreatureLife.wrapAngle(atan2(z - az, x - ax) - atan2(frontZ, frontX))) > IN_VIEW
         val tx: Float; var ty: Float; val tz: Float
         if (way == Way.CIRCLE) {
             val cx = if (present) ax + frontX * ahead else ax
             val cz = if (present) az + frontZ * ahead else az
             val round = if (present) ring else radius
             val a = atan2(z - cz, x - cx) + 0.7f
-            tx = cx + cos(a) * round; tz = cz + sin(a) * round
+            tx = if (lost) cx else cx + cos(a) * round; tz = if (lost) cz else cz + sin(a) * round
             val up = if (present) max(personY + RISE * ahead, hang + 0.4f) else max(high, personY + 0.5f + hang)
             ty = up + 0.2f * sin(clock * 0.7f)
         } else {
@@ -168,7 +186,7 @@ internal class Flight(private val length: Float) {
         heading = CreatureLife.wrapAngle(heading + turn * dt)
         bank += ((if (looking) 0f else -turn * 0.3f).coerceIn(-0.4f, 0.4f) - bank) * (1f - exp(-3f * dt))
 
-        val wantSpeed = when (way) {
+        val wantSpeed = if (lost && way != Way.LOOK) max(1.5f * cruise, RETURN_SPEED) else when (way) {
             Way.CIRCLE -> cruise * if (hurried) 1.5f else 1f
             Way.COME -> min(cruise, 0.3f + flat * 0.8f)
             Way.LOOK -> 0f
@@ -292,6 +310,12 @@ internal class Flight(private val length: Float) {
         private const val HEED = 0.25f
         private const val HEED_SEC = 6f
         private const val LOOK_SEC = 9f
+        /** How quickly its front follows their head, and how far they turn before it leaves their eyes for that. */
+        private const val FOLLOW = 1.5f
+        private const val TURNED_AWAY = 0.7f
+        /** Farther than this off where they look, it is out of their view; and how fast it then comes back. */
+        private const val IN_VIEW = 0.5f
+        private const val RETURN_SPEED = 3f
         /** Metres a second: slower than this, somebody is standing; after this long it comes. */
         private const val STILL = 0.2f
         private const val PATIENCE = 2.5f

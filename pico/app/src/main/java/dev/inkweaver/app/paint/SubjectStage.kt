@@ -112,7 +112,7 @@ internal class SubjectStage(
 
     fun animate(timeSec: Float, dt: Float, head: FloatArray?, standing: Boolean, onMotion: (MotionSoundEvent, CreatureLife) -> Unit) {
         // The motor works about its own home.
-        val own = head?.let { floatArrayOf(it[0] - prepared.homeX, it[1], it[2] - prepared.homeZ) }
+        val own = head?.copyOf()?.also { it[0] -= prepared.homeX; it[2] -= prepared.homeZ }
         lastHeadX = own?.get(0) ?: CreatureLife.FAR
         lastHeadZ = own?.get(2) ?: 0f
         life.stands = standing

@@ -312,7 +312,8 @@ internal class CreatureLife(
             f.snout = max(0f, drawn[0] - it.eyeX) * k
             f.low = it.low * k
         }
-        f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ)
+        f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ,
+            head?.getOrNull(3) ?: 0f, head?.getOrNull(4) ?: 0f)
         offsetX = f.x - (nose[0] * cos(f.heading) - nose[2] * sin(f.heading)) * k
         offsetZ = f.z - (nose[0] * sin(f.heading) + nose[2] * cos(f.heading)) * k
         offsetY = max(dip - sink * k, f.y - nose[1] * k)

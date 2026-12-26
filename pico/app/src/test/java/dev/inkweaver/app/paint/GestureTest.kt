@@ -88,5 +88,36 @@ class GestureTest {
         }
     }
 
+    /** Rushed at, it flies off; whichever way they then look, it is there within eight seconds and comes down to them. */
+    @Test
+    fun aFlyerComesBackToWhereTheyLook() {
+        val seed = Random.nextInt()
+        val rng = Random(seed)
+        repeat(30) {
+            val flight = Flight(2f + rng.nextFloat() * 4f)
+            flight.start(rng.nextFloat() * 2f - 1f, 2.5f, -3f - rng.nextFloat() * 2f, rng.nextFloat() * 6f)
+            var x = 0f
+            var z = 6f
+            var look = -PI.toFloat() / 2f
+            fun step() = flight.step(dt, true, x, 1.6f, z, 0f, -3f, kotlin.math.cos(look), kotlin.math.sin(look))
+            var n = 0
+            while (flight.way != Flight.Way.LOOK && n++ < 3600) step()
+            repeat(rng.nextInt(240)) { step() }
+            // At it, fast, and on past; then they face another way and stand.
+            repeat(180) {
+                val d = hypot(flight.x - x, flight.z - z)
+                if (d > 1f) { x += (flight.x - x) / d * 1.5f * dt; z += (flight.z - z) / d * 1.5f * dt }
+                step()
+            }
+            look = rng.nextFloat() * 6.28f
+            repeat(480) { step() }
+            val off = abs(CreatureLife.wrapAngle(atan2(flight.z - z, flight.x - x) - look))
+            assertTrue("seed $seed: ${off * 180f / PI.toFloat()} degrees from where they look", off < 0.9f)
+            var waited = 0
+            while (flight.way != Flight.Way.LOOK && waited++ < 2400) step()
+            assertTrue("seed $seed: never came down", flight.way == Flight.Way.LOOK)
+        }
+    }
+
     private fun abs(a: Float) = kotlin.math.abs(a)
 }
