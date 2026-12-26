@@ -309,6 +309,13 @@ class Walker(val spec: BodySpec) {
         return 2f * shortest(leg) + min(pace, BACK[1] * sqrt(G * leg)) / (G * 0.25f)
     }
 
+    /** How long it takes to get [width] m aside at a brisk walk of [pace] m/s, from standing to standing. */
+    fun clearSec(width: Float, pace: Float): Float =
+        startAndStopSec(pace) + width / min(pace, BACK[1] * sqrt(G * spec.legLength * size)).coerceAtLeast(0.1f)
+
+    /** How far the neck has turned the head off the body, against the way headings count. */
+    val neckTurn: Float get() = headTurn
+
     /** Where a bone takes a drawn point. */
     fun move(bone: Int, px: Float, py: Float, pz: Float): FloatArray {
         val r = turned(bone, px, py, pz)

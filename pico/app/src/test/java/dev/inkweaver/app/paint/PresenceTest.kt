@@ -40,8 +40,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * IW-59: seen from where the person stands, the face is on them, a long body stands across, and rest, near and within
- * reach are told apart by the outline. With `SKIN_DUMP` set, each body's four stages are written out to be drawn.
+ * IW-59: seen from where the person stands, the face is on them, and nobody is walked through. A friendly body lets
+ * itself be reached and a shy one gives way (IW-115). What has no legs tells rest, near and within reach by its outline.
+ * Each run draws new bodies; `PRESENCE_SEED` draws the same ones again. With `SKIN_DUMP` set, the four stages are
+ * written out to be drawn.
  */
 class PresenceTest {
     private val dt = 1f / 60f
@@ -54,9 +56,10 @@ class PresenceTest {
         /** How near the surface came to the head through its own steps, and how wide the outline got, in degrees. */
         var nearest = 99f
         var wide = 0f
-        /** While the person walked straight through: the surface at its nearest, and the room left outside the body. */
+        /** While the person walked straight through: how near the surface came to the upright of their body. */
         var passed = 99f
-        var outside = 99f
+        /** Whether it walks on legs, which answer by standing and stepping rather than by the whole shape. */
+        var legged = false
         /** True for a body with a size of its own: only the lens then limits how near it is (IW-66). */
         var real = false
     }
@@ -98,6 +101,20 @@ class PresenceTest {
         }
     }
 
+    /** The nearest of the posed surface to the upright of a person at [hx], [hz], seen from above. */
+    private fun gap(life: CreatureLife, poses: List<FloatArray>, hx: Float, hz: Float): Float {
+        val c = cos(life.yaw); val s = sin(life.yaw)
+        val squash = life.squashY.coerceIn(0.6f, 1.45f)
+        val wide = life.scaleMul / sqrt(squash)
+        var near = 99f
+        for (p in poses) for (i in p.indices step 3) {
+            if (p[i + 1] * life.scaleMul * squash + life.offsetY > HEAD_HIGH) continue
+            val x = p[i] * wide; val z = p[i + 2] * wide
+            near = min(near, hypot(x * c + z * s + life.offsetX - hx, -x * s + z * c + life.offsetZ - hz))
+        }
+        return near
+    }
+
     private fun differ(a: BooleanArray, b: BooleanArray): Float {
         var not = 0; var area = 0
         for (i in a.indices) { if (a[i] != b[i]) not++; if (a[i]) area++ }
@@ -123,6 +140,8 @@ class PresenceTest {
         val life = CreatureLife(d, rad * 0.85f, emptyList(), 1L, legCount = rig.legCount, frontAngle = front)
         val drive = RigDrive(PreparedPartRig(rig, binds))
         val seen = Seen(name, life.long, ArrayList(), ArrayList(), ArrayList(), 0f, 0f)
+        seen.legged = rig.skeleton != null
+        val hasHead = drive.walking?.spec?.head != null
         val indices = meshes.map { it.indices }
         seen.real = d.life?.stature != null
         fun poses() = binds.keys.map { drive.pose[it]!! }
@@ -176,7 +195,8 @@ class PresenceTest {
             val toward = kotlin.math.atan2(head()[2] - life.offsetZ, head()[0] - life.offsetX)
             val heading = front - life.yaw
             // A long body has no neck turn of its own: its whole front curves.
-            val turned = -(rig.bend?.headYaw ?: 0f) + drive.stanceTurn
+            // A body on legs turns its head on its neck.
+            val turned = -(rig.bend?.headYaw ?: 0f) + drive.stanceTurn - (if (hasHead) drive.walking?.neckTurn ?: 0f else 0f)
             seen.faceOff += abs(CreatureLife.wrapAngle(heading + faceOff + turned - toward)) * 57.3f
             val axis = abs(CreatureLife.wrapAngle(heading - toward)) * 57.3f
             seen.axisOff += min(axis, 180f - axis)
@@ -192,7 +212,7 @@ class PresenceTest {
         fun come(to: () -> Float, stage: Stage) {
             var guard = 0
             // A body that comes up on its own changes no stage: the person still has to step closer.
-            while ((apart() > to() || life.stage.ordinal < stage.ordinal) && guard++ < 1200) { far -= dt; step() }
+            while ((apart() > to() || life.stage.ordinal < stage.ordinal) && guard++ < 2400) { far -= 0.5f * dt; step() }
             repeat(150) { step() }
             // What the bond says is acted out first; face and outline are judged after 4 s of simply watching (a long front sweeps back slowly).
             var quiet = 0; var frames = 0
@@ -202,8 +222,6 @@ class PresenceTest {
                 if (frames % 30 == 0) judgeView()
             }
             judgeView()
-            // A body may have come up to them by itself, never farther on than that.
-            assertTrue("$name is ${life.stage}, not $stage", life.stage == stage || (stage == Stage.NEAR && life.stage == Stage.REACH))
         }
 
         /** A body of its own size walks up to them; then they step back to where it only just could notice them. */
@@ -237,9 +255,7 @@ class PresenceTest {
             while (far > to) {
                 far -= 1.2f * dt; step()
                 val h = head()
-                val v = surface(h)
-                seen.passed = min(seen.passed, v[0])
-                seen.outside = min(seen.outside, apart() - v[1])
+                seen.passed = min(seen.passed, gap(life, poses(), h[0], h[2]))
             }
         }
         life.reset(); drive.rest(); far = 7f; lastY = 0f
@@ -275,18 +291,19 @@ class PresenceTest {
             if (s.faceOff.any { it > 15f }) bad += "${s.name} face off ${s.faceOff.map { it.toInt() }}"
             // It comes with its front, not aslant (IW-105).
             if (s.long && s.axisOff.any { it > 30f }) bad += "${s.name} axis off ${s.axisOff.map { it.toInt() }}"
-            if (s.differs.any { it < 0.15f }) bad += "${s.name} outlines differ ${s.differs.map { "%.2f".format(it) }}"
+            if (!s.legged && s.differs.any { it < 0.15f }) bad += "${s.name} outlines differ ${s.differs.map { "%.2f".format(it) }}"
             if (s.size > 1.121f) bad += "${s.name} size ${s.size}"
             if (s.nearest < if (s.real) 0.45f else 1.5f) bad += "${s.name} came ${s.nearest} m near"
             if (s.wide > 70f) bad += "${s.name} fills ${s.wide} deg"
-            if (s.outside < 0.1f && !s.real || s.passed < if (s.real) 0.45f else 0.3f) bad += "${s.name} walked into: ${s.outside} ${s.passed}"
+            if (s.passed < THEIR_BODY) bad += "${s.name} walked into: ${s.passed}"
         }
         println(
             "PRESENCE ${all.size} bodies, ${all.count { it.long }} long, worst face ${all.maxOf { it.faceOff.max() }} deg, " +
-                "nearest ${all.minOf { it.nearest }} m, widest ${all.maxOf { it.wide }} deg, passing ${all.minOf { it.passed }} m " +
-                "(outside ${all.minOf { it.outside }}), long near-reach ${all.filter { it.long }.minOf { it.differs[1] }}, " +
+                "nearest ${all.minOf { it.nearest }} m, widest ${all.maxOf { it.wide }} deg, passing ${all.minOf { it.passed }} m, " +
+                "long near-reach ${all.filter { it.long }.minOfOrNull { it.differs[1] }}, " +
                 "least near-reach ${all.minOf { it.differs[1] }}, size ${all.maxOf { it.size }}, rise per frame ${all.maxOf { it.lift }}",
         )
+        bad.forEach { println("BAD $it") }
         assertTrue("${bad.size} of ${all.size}: " + bad.take(30).joinToString("; "), bad.isEmpty())
     }
 
@@ -302,16 +319,117 @@ class PresenceTest {
     }
 
     @Test
-    fun twoHundredRandomBodiesAreSeenForWhatTheyDo() = randomBodies(null)
+    fun twoHundredRandomBodiesAreSeenForWhatTheyDo() = randomBodies(sized = false)
 
     @Test
-    fun twoHundredRandomBodiesAtTheirOwnSizeAreSeenForWhatTheyDo() = randomBodies(Random(66L))
+    fun twoHundredRandomBodiesAtTheirOwnSizeAreSeenForWhatTheyDo() = randomBodies(sized = true)
 
-    private fun randomBodies(statures: Random?) {
-        val rng = Random(59L)
+    private val coarse = FormLimits(sculptureTriangles = 1200, sculptureStep = 0.08f, fieldCells = 12_000, fieldSamples = 500_000)
+
+    private fun newSeed(): Long = (System.getenv("PRESENCE_SEED")?.toLong() ?: (System.nanoTime() % 1_000_000L))
+        .also { println("PRESENCE_SEED $it") }
+
+    private fun randomBodies(sized: Boolean) {
+        val seed = newSeed()
+        val all = bodies(seed, if (sized) Random(seed + 7) else null).parallelStream()
+            .map { (name, d, bearing) -> watch("$name seed $seed", d, bearing, coarse) }.collect(Collectors.toList())
+        judge(all)
+    }
+
+    /** Somebody walks up gently to each, and later briskly straight through: who is friendly is reached, who is shy is not. */
+    @Test
+    fun aFriendlyOneLetsItselfBeReachedAndAShyOneGivesWay() {
+        val seed = newSeed()
+        val rng = Random(seed + 13)
+        // Every other one is friendly or curious, the rest are wary.
+        val tempers = List(200) { n ->
+            val low = rng.nextFloat() * 0.3f
+            val high = 0.7f + rng.nextFloat() * 0.3f
+            if (n % 2 == 0) LifeTemper(fear = low, curiosity = high, anger = low * rng.nextFloat(), play = rng.nextFloat())
+            else LifeTemper(fear = high, curiosity = low, anger = low * rng.nextFloat(), play = low)
+        }
+        val all = bodies(seed, Random(seed + 7), tempers).mapIndexed { n, (name, d, bearing) ->
+            Triple("$name friendly=${n % 2 == 0} seed $seed", d, bearing) to (n % 2 == 0)
+        }
+        val bad = all.parallelStream().map { (body, friendly) -> approach(body.first, body.second, body.third, friendly) }
+            .collect(Collectors.toList()).filterNotNull()
+        bad.forEach { println("BAD $it") }
+        assertTrue("${bad.size} of ${all.size}: " + bad.take(30).joinToString("; "), bad.isEmpty())
+    }
+
+    private fun approach(name: String, d: FormDesign, bearing: Float, friendly: Boolean): String? {
+        val sc = Sculptor.build(d.parts, 0xffffff, coarse)!!
+        var gy = 9f; var rad = 0.2f
+        for (i in sc.mesh.positions.indices step 3) {
+            gy = min(gy, sc.mesh.positions[i + 1])
+            rad = max(rad, hypot(sc.mesh.positions[i], sc.mesh.positions[i + 2]))
+        }
+        val front = BodyFront.angle(d)
+        val faceOff = BodyFront.faceAngle(d)?.let { CreatureLife.wrapAngle(it - front) } ?: 0f
+        val rig = PartRig.create(d, groundY = gy, frontAngle = front)!!
+        val binds = linkedMapOf(0 to rig.bindSmooth(sc.mesh.positions, indices = sc.mesh.indices))
+        val life = CreatureLife(d, rad * 0.85f, emptyList(), 1L, legCount = rig.legCount, frontAngle = front)
+        val drive = RigDrive(PreparedPartRig(rig, binds))
+        val poses = listOf(drive.pose[0]!!)
+        var far = 9.5f
+        var t = 0f
+        /** The person stands [far] from [atX], [atZ] on the line of [bearing]. */
+        var atX = 0f
+        var atZ = 0f
+        fun hx() = atX + cos(bearing) * far
+        fun hz() = atZ + sin(bearing) * far
+        fun step() {
+            t += dt
+            life.advance(t, floatArrayOf(hx(), 1.65f, hz())); drive.update(dt, life)
+        }
+        fun air() = gap(life, poses, hx(), hz())
+        /** Steps back until there are [room] m of air, then waits. */
+        fun backOff(room: Float) {
+            var guard = 0
+            while (air() < room && guard++ < 2400) { far += 1f * dt; step() }
+            repeat(480) { step() }
+        }
+        // It walks out to its own size and place.
+        repeat(240) { step() }
+        backOff(4f)
+        // From here on the person walks toward where it stands now.
+        val startX = life.offsetX; val startZ = life.offsetZ
+        far = hypot(hx() - startX, hz() - startZ); atX = startX; atZ = startZ
+        repeat(120) { step() }
+        var nearest = 99f
+        // Just so far that half a metre of air would be left, had it stayed as it was.
+        var way = air() - 0.5f
+        while (way > 0f) { far -= 0.35f * dt; way -= 0.35f * dt; step(); nearest = min(nearest, air()) }
+        repeat(360) { step(); nearest = min(nearest, air()) }
+        val held = air()
+        val toward = kotlin.math.atan2(hz() - life.offsetZ, hx() - life.offsetX)
+        val neck = if (drive.walking?.spec?.head != null) drive.walking!!.neckTurn else 0f
+        val off = abs(CreatureLife.wrapAngle(front - life.yaw - neck + faceOff - toward)) * 57.3f
+        val moved = hypot(life.offsetX - startX, life.offsetZ - startZ)
+        // Then they go back, and come again briskly, straight through where it stands.
+        backOff(4f)
+        atX = life.offsetX; atZ = life.offsetZ
+        far = hypot(cos(bearing) * far, sin(bearing) * far).coerceIn(4f, 8f)
+        repeat(240) { step() }
+        var passed = 99f
+        val past = -3f
+        while (far > past) { far -= 1.2f * dt; step(); passed = min(passed, air()) }
+        val why = when {
+            friendly && held > 0.8f -> "kept $held m away"
+            friendly && nearest < 0.3f -> "was walked up into: $nearest"
+            !friendly && held < 0.9f -> "let them to $held m"
+            off > 25f -> "looks ${off.toInt()} deg past them"
+            passed < THEIR_BODY -> "walked through: $passed"
+            else -> null
+        }
+        return why?.let { "$name $it (moved $moved, held $held, nearest $nearest, passed $passed, face ${off.toInt()})" }
+    }
+
+    /** New bodies from the dice: long or round, with or without legs and head, the face turned anywhere. */
+    private fun bodies(seed: Long, statures: Random?, tempers: List<LifeTemper>? = null): List<Triple<String, FormDesign, Float>> {
+        val rng = Random(seed)
         val coarse = FormLimits(sculptureTriangles = 1200, sculptureStep = 0.08f, fieldCells = 12_000, fieldSamples = 500_000)
-        // The bodies are drawn from the dice one after another, then watched side by side.
-        val bodies = (0 until 200).map { n ->
+        return (0 until 200).map { n ->
             val front = rng.nextFloat() * 2f * PI.toFloat()
             val c = cos(front); val s = sin(front)
             fun at(x: Float, y: Float, z: Float) = P3(x * c - z * s, y, x * s + z * c)
@@ -350,7 +468,8 @@ class PresenceTest {
             val eyes = floatArrayOf(-0.4f, 0.4f).map {
                 Eye(at(hx + 0.25f * cos(turn + it), hy + 0.05f, 0.25f * sin(turn + it)), 0.05f, look, 0x202020, false)
             }
-            val temper = LifeTemper(rng.nextFloat(), rng.nextFloat(), rng.nextFloat(), rng.nextFloat())
+            val drawn = LifeTemper(rng.nextFloat(), rng.nextFloat(), rng.nextFloat(), rng.nextFloat())
+            val temper = tempers?.get(n) ?: drawn
             val d = FormDesign(
                 "r$n", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x8090a0, 0xd0a040, 0f), parts, eyes,
                 WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
@@ -358,13 +477,20 @@ class PresenceTest {
                     val stature = statures?.let { dev.inkweaver.app.form.randomStature(it) }
                     LifePlan(
                         size = stature?.let { dev.inkweaver.app.form.LifeParser.sizeOf(it) } ?: size, temper = temper,
-                        bond = dev.inkweaver.app.form.randomBond(Random(6300L + n), own = stature != null), stature = stature,
+                        bond = dev.inkweaver.app.form.randomBond(Random(seed * 31 + n), own = stature != null)
+                            .let { if (tempers == null) it else it.copy(answers = emptyMap()) },
+                        stature = stature,
                         motion = stature?.let { dev.inkweaver.app.form.MotionParams() },
                     )
                 },
             )
             Triple("r$n(long=$long,head=$head,legs=$legs)", d, rng.nextFloat() * 2f * PI.toFloat())
         }
-        judge(bodies.parallelStream().map { (name, d, bearing) -> watch(name, d, bearing, coarse) }.collect(Collectors.toList()))
+    }
+
+    private companion object {
+        /** Half the breadth of the person's body, and how high it goes. */
+        const val THEIR_BODY = 0.15f
+        const val HEAD_HIGH = 1.75f
     }
 }

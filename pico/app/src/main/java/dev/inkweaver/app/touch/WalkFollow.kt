@@ -40,7 +40,8 @@ internal fun Walker.follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: F
     val dz = goalZ - z
     val d = hypot(dx, dz)
     val natural = sqrt(G * leg)
-    if (d > (if (stand == Stand.UP || retreat) 0.6f else 2f) * leg) going = true
+    // Out of somebody's way, even a short way counts.
+    if (d > (if (retreat) 0.15f else if (stand == Stand.UP) 0.6f else 2f) * leg) going = true
     if (d < 0.05f * leg) going = false
     val way = atan2(dz, dx)
     val length = max(abs(spec.trunk[spec.trunk.size - 3] - spec.trunk[0]), spec.legLength) * size

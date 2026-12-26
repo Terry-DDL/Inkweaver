@@ -18,6 +18,22 @@ class Frame {
     var front = 0f
     var across = 0f
     var top = 0f
+    /** How far the drawn surface reaches in each direction from the front, at the drawing's size; [scale] times that now. */
+    var around: FloatArray? = null
+    var scale = 1f
+    /** The reach at [angle] from the front, or NaN while nobody measured it. */
+    fun reach(angle: Float): Float {
+        val a = around ?: return Float.NaN
+        val at = Math.floorMod(Math.round(angle / (2.0 * PI) * a.size).toInt(), a.size)
+        return scale * maxOf(a[at], a[(at + 1) % a.size], a[(at + a.size - 1) % a.size])
+    }
+    /** How far the drawn surface reaches along [angle] from the front, however far to the side that part lies. */
+    fun support(angle: Float): Float {
+        val a = around ?: return Float.NaN
+        var most = 0f
+        for (i in a.indices) most = maxOf(most, a[i] * cos(angle - (i * 2.0 * PI / a.size).toFloat()))
+        return scale * most
+    }
     /** The radius of its footprint. */
     var radius = 0f
     /** True when it stands there at a size of its own, not at that of the drawing (IW-66). */
@@ -109,7 +125,7 @@ class Relationship(val bond: Bond, private val frame: Frame) {
      */
     fun advance(
         dt: Float, x: Float, z: Float, heading: Float, headX: Float, headZ: Float, approach: Float, walking: Float,
-        floorAt: Float, span: Float, notice: Float, busy: Boolean,
+        floorAt: Float, standAt: Float, span: Float, notice: Float, busy: Boolean,
     ) {
         val wasTouching = contact
         quiet()
@@ -130,11 +146,11 @@ class Relationship(val bond: Bond, private val frame: Frame) {
 
         notice(dt, x, z, heading, headX, headZ, d, dareAt, keepAt, approach, walking, notice)
 
-        // The law of distance: it yields when the person comes into its room and comes after them when they go.
+        // The law of distance: it yields when the person comes into the room its temper keeps and comes after them when they go.
         var away = 0f
         // Only while they come: once they stand, it stands too.
-        if (there && approach > COMING && lag < keepAt) {
-            away = bond.space.give * minOf(GIVE_MOST, approach * 0.7f + (keepAt - lag) * 0.3f)
+        if (there && approach > COMING && lag < standAt) {
+            away = bond.space.give * minOf(GIVE_MOST, approach * 0.7f + (standAt - lag) * 0.3f)
         }
         goneSec = if (approach < -GOING) goneSec + dt else 0f
         val stops = maxOf(keepAt, dareAt + OUTSIDE * frame.gauge)

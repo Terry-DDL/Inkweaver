@@ -96,13 +96,15 @@ internal class CreatureLife(
         get() = player.span
         set(value) { if (alive) { drawnSpan = value; player.span = value * scale } }
     /** The farthest of the drawn surface forward, to the side and up (IW-63), and its [longest] measure (IW-66). */
-    fun measured(front: Float, across: Float, top: Float, longest: Float = 0f) {
+    fun measured(front: Float, across: Float, top: Float, longest: Float = 0f, around: FloatArray? = null) {
+        player.frame.around = around
         drawn[0] = front; drawn[1] = across; drawn[2] = top
         if (longest > 0f) drawnLongest = longest
         player.frame.front = front * scale; player.frame.across = across * scale; player.frame.top = top * scale
     }
     /** A body that walks on legs: it goes where the motor wants, but only as its legs carry it (IW-106). */
     var walker: Walker? = null
+    private var walked = false
     private var drawnSpan = radius
     private var drawnLongest = 2f * radius
     private val drawn = FloatArray(3)
@@ -124,6 +126,7 @@ internal class CreatureLife(
         scale = k
         player.resize(k)
         player.span = drawnSpan * k
+        player.frame.scale = k
         player.frame.front = drawn[0] * k; player.frame.across = drawn[1] * k; player.frame.top = drawn[2] * k
     }
 
@@ -234,6 +237,7 @@ internal class CreatureLife(
     fun reset() {
         player.reset()
         walker?.reset()
+        walked = false
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
         obstacles.clear(); obstacles.addAll(world)
@@ -277,8 +281,9 @@ internal class CreatureLife(
         }
         // The head keeps looking where the motor looks, although the body may still be turning.
         val behind = wrapAngle(player.heading - walker.heading).coerceIn(-1f, 1f)
+        walked = true
         walker.step(
-            dt, offsetX, offsetZ, player.heading, scale, urgent, stand, headYaw - behind, aloft,
+            dt, offsetX, offsetZ, player.heading, scale, urgent, stand, (headYaw - behind).coerceIn(-NECK, NECK), aloft,
             stones = world, retreat = player.givingWay,
         )
         offsetX = walker.x
@@ -310,7 +315,11 @@ internal class CreatureLife(
             for (o in world) obstacles.add(o.from(homeX, homeZ))
         }
         player.own?.worldSec = timeSec
-        walker?.let { player.headStartSec = it.startAndStopSec(BRISK) }
+        walker?.let {
+            player.headStartSec = it.clearSec(player.frame.across + PERSON, BRISK).coerceAtMost(MOST_AHEAD)
+            // Only once it has stood somewhere.
+            if (walked) player.stands(it.x - homeX, it.z - homeZ, it.heading)
+        }
         player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow
@@ -365,6 +374,10 @@ internal class CreatureLife(
         /** A person's easy walk, m/s, and how close to the outline they are before a body that cannot leave ducks. */
         private const val BRISK = 1.2f
         private const val DUCK_ROOM = 0.6f
+        /** Half the breadth of a person, the longest a body looks ahead of them, and how far a neck turns. */
+        private const val PERSON = 0.3f
+        private const val MOST_AHEAD = 4f
+        private const val NECK = 1.2f
         const val FAR = 7f
         const val WALK_SEC = 3f
         private const val HOME_NEAR = 1.6f

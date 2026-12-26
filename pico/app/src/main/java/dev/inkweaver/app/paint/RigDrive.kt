@@ -11,6 +11,7 @@ private const val SWING = 11f
 private const val SWING_DAMP = 0.35f
 private const val MOST_SWING = 0.25f
 private const val SWING_RATE = 0.6f
+private const val SECTORS = 24
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
 internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
@@ -54,6 +55,18 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         }
         most
     } ?: FloatArray(3)
+
+    /** How far it reaches in each direction, counted from the front (IW-115). */
+    private val around = prepared?.let { pr ->
+        val cx = pr.rig.frame.toCanonX(pivotX, pivotZ); val cz = pr.rig.frame.toCanonZ(pivotX, pivotZ)
+        val most = FloatArray(SECTORS)
+        for (b in pr.bindingsByBatchIndex.values) for (i in b.basePos.indices step 3) {
+            val x = b.basePos[i] - cx; val z = b.basePos[i + 2] - cz
+            val at = Math.floorMod(Math.round(kotlin.math.atan2(z, x) / (2f * Math.PI.toFloat()) * SECTORS), SECTORS)
+            most[at] = maxOf(most[at], kotlin.math.hypot(x, z))
+        }
+        most
+    }
 
     /** For a body that walks on legs: its walker and how each mesh hangs on the bones. */
     private val walker = prepared?.rig?.skeleton?.let { s ->
@@ -134,7 +147,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         val pr = prepared ?: return false
         if (pose.isEmpty()) return false
         life?.span = span
-        life?.measured(extent[0], extent[1], extent[2], longest)
+        life?.measured(extent[0], extent[1], extent[2], longest, around)
         val k = life?.scale ?: 1f
         if (life != null) {
             trackX += (life.offsetX - atX) / k; trackZ += (life.offsetZ - atZ) / k
