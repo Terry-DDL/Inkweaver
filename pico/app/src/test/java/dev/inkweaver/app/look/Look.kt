@@ -5,8 +5,10 @@ import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
+import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.FormLimits
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.Mood
@@ -34,12 +36,15 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlin.system.exitProcess
 
 private const val USE = """look.sh <answer.json> [--from person|front|three|side] [--at metres] [--times 0,2,4] [--being]
@@ -90,60 +95,292 @@ private fun withWorld(d: FormDesign, o: Map<String, String>): FormDesign {
     return FormDesign(d.name, d.story, d.kind, d.viewDistance, d.skin, d.parts, d.details, plan, d.nature, d.life)
 }
 
+/** Subject-only build limits: identical clay/skin/detail quality, zero background world items. */
+val SUBJECT_FORM_LIMITS = FormLimits(
+    sculptureTriangles = PaintLimits.FORM.sculptureTriangles,
+    detailTriangles = PaintLimits.FORM.detailTriangles,
+    sculptureStep = PaintLimits.FORM.sculptureStep,
+    fieldCells = PaintLimits.FORM.fieldCells,
+    fieldSamples = PaintLimits.FORM.fieldSamples,
+    worldItems = 0,
+)
+
+/** Subject-only paint limits: skips grass/plant fields while keeping subject painting identical. */
+val SUBJECT_PAINT_LIMITS = PaintLimits(fields = 0)
+
+/** Copies [d] without background scatter/placed items so building only the being stays fast. */
+fun subjectOnlyDesign(d: FormDesign): FormDesign {
+    val w = d.world
+    val plan = WorldPlan(w.mood, w.ground, w.ridge, w.light, emptyList(), emptyList(), w.setting)
+    return FormDesign(
+        d.name, d.story, d.kind, d.viewDistance, d.skin, d.parts, d.details, plan, d.nature, d.life,
+        declaredLegs = d.declaredLegs, others = d.others, drawnLines = d.drawnLines,
+    )
+}
+
+/** Real-world scale of [d] once out of the drawing, matching [CreatureLife]. */
+fun worldScaleOf(d: FormDesign, batches: List<PaintedBatch>): Float {
+    val life = d.effectiveLife()
+    val stature = life.stature ?: return 1f
+    var x0 = 1e9f; var x1 = -1e9f; var y0 = 1e9f; var y1 = -1e9f; var z0 = 1e9f; var z1 = -1e9f
+    for (b in batches) for (k in b.positions.indices step 3) {
+        x0 = min(x0, b.positions[k]); x1 = max(x1, b.positions[k])
+        y0 = min(y0, b.positions[k + 1]); y1 = max(y1, b.positions[k + 1])
+        z0 = min(z0, b.positions[k + 2]); z1 = max(z1, b.positions[k + 2])
+    }
+    val longest = max(x1 - x0, max(y1 - y0, z1 - z0)).coerceAtLeast(0.1f)
+    val flyer = (life.can?.fly ?: 0f) > 0.3f || life.effectiveMotion(d).carry == dev.inkweaver.app.form.MotionCarry.FLOAT
+    return (stature / longest).coerceIn(0.05f, if (flyer) 6f else 3f)
+}
+
+/** Eye-pair midpoint of [d], or the front-most 72% point along [frontAngle] when there are no eyes. */
+fun faceCenterOf(d: FormDesign, batches: List<PaintedBatch>, frontAngle: Float): FloatArray {
+    val eyes = d.details.filterIsInstance<Eye>()
+    if (eyes.isNotEmpty()) {
+        var x = 0f; var y = 0f; var z = 0f; var n = 0
+        for (e in eyes) {
+            x += e.center.x; y += e.center.y; z += e.center.z; n++
+            if (e.mirror) { x += e.center.x; y += e.center.y; z -= e.center.z; n++ }
+        }
+        return floatArrayOf(x / n, y / n, z / n)
+    }
+    val fx = cos(frontAngle); val fz = sin(frontAngle)
+    var x0 = 1e9f; var x1 = -1e9f; var y0 = 1e9f; var y1 = -1e9f; var z0 = 1e9f; var z1 = -1e9f
+    var maxFwd = -1e9f
+    for (b in batches) for (k in b.positions.indices step 3) {
+        val x = b.positions[k]; val y = b.positions[k + 1]; val z = b.positions[k + 2]
+        x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y); z0 = min(z0, z); z1 = max(z1, z)
+        maxFwd = max(maxFwd, x * fx + z * fz)
+    }
+    val cx = (x0 + x1) * 0.5f; val cy = (y0 + y1) * 0.5f; val cz = (z0 + z1) * 0.5f
+    val shift = (maxFwd - (cx * fx + cz * fz)).coerceAtLeast(0f) * 0.72f
+    return floatArrayOf(cx + fx * shift, cy, cz + fz * shift)
+}
+
+/**
+ * The real posing and life motor for one painted subject, shared by [LookKt] and the jury sheet.
+ */
+internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, seed: Long) {
+    val mine: List<PaintedBatch> = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+    val x0: Float; val x1: Float; val y0: Float; val y1: Float; val z0: Float; val z1: Float
+    val midX: Float; val midY: Float; val midZ: Float
+    val front: Float = BodyFront.angle(design)
+    val reach: Float = world.sculptureReach
+    val worldScale: Float
+    val rig: PartRig?
+    val binds = LinkedHashMap<Int, PartRig.SkinBinding>()
+    val drive: RigDrive
+    val life: CreatureLife
+    val plan: SubjectActPlan?
+    val player: ActPlayer?
+    val prox = ProximityState()
+    val skin: ((Float, Float, FloatArray) -> Unit)? = skinSampler(world)
+
+    init {
+        require(mine.isNotEmpty()) { "no body" }
+        var lx0 = 1e9f; var lx1 = -1e9f; var ly0 = 1e9f; var ly1 = -1e9f; var lz0 = 1e9f; var lz1 = -1e9f
+        for (b in mine) for (k in b.positions.indices step 3) {
+            lx0 = min(lx0, b.positions[k]); lx1 = max(lx1, b.positions[k])
+            ly0 = min(ly0, b.positions[k + 1]); ly1 = max(ly1, b.positions[k + 1])
+            lz0 = min(lz0, b.positions[k + 2]); lz1 = max(lz1, b.positions[k + 2])
+        }
+        x0 = lx0; x1 = lx1; y0 = ly0; y1 = ly1; z0 = lz0; z1 = lz1
+        midX = (x0 + x1) / 2; midY = (y0 + y1) / 2; midZ = (z0 + z1) / 2
+        worldScale = worldScaleOf(design, mine)
+
+        val rigs = design.effectiveLife().let { it.moves || it.motion != null } || design.nature.moves || design.kind == DesignKind.CREATURE
+        rig = if (rigs) PartRig.create(design, groundY = y0, frontAngle = front) else null
+        if (rig != null) {
+            var skinBind: PartRig.SkinBinding? = null
+            mine.forEachIndexed { n, b ->
+                if (b.texture != PaintTexture.GRAIN || b.smoothSkin) {
+                    val sb = rig.bindSmooth(b.positions, indices = b.indices)
+                    sb.onSkin = b.contourBase
+                    binds[n] = sb
+                    if (b.texture == PaintTexture.SKIN) skinBind = sb
+                }
+            }
+            mine.forEachIndexed { n, b ->
+                if (b.texture == PaintTexture.GRAIN && !b.smoothSkin) {
+                    binds[n] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = skinBind)
+                }
+            }
+        }
+        val prepared = if (rig != null && binds.isNotEmpty()) {
+            PreparedPartRig(rig, binds, shells = world.legShells[0], fans = world.movingFans[0].orEmpty())
+        } else null
+        drive = RigDrive(prepared, midX, midZ)
+        life = CreatureLife(design, reach, world.worldItems.map { Obstacle(it.x, it.z, it.core) }, seed, legCount = rig?.legCount ?: 0, frontAngle = front)
+        plan = SubjectActPlan.of(design, mine.map { it.positions }, mine.map { it.indices }, BooleanArray(mine.size) { mine[it].texture == PaintTexture.SOLID })
+        player = plan?.let { p ->
+            ActPlayer(p.rules) { rule ->
+                val step = rule.step
+                if (rule.kind == ActKind.STEP && step != null) life.play(LifeStep(step, strength = 0.7f, secs = maxOf(0.6f, rule.secs)))
+            }
+        }
+    }
+
+    fun step(dt: Float, t: Float, eye: FloatArray) {
+        life.advance(t, eye)
+        val c = cos(-life.yaw); val s = sin(-life.yaw); val k = life.scale
+        val dx = eye[0] - life.offsetX - midX; val dz = eye[2] - life.offsetZ - midZ
+        val local = floatArrayOf(midX + (dx * c + dz * s) / k, (eye[1] - life.offsetY) / k, midZ + (dz * c - dx * s) / k)
+        drive.update(dt, life, localHead = local)
+        if (plan != null && player != null) {
+            prox.radius = (reach * k).coerceAtLeast(0.25f)
+            prox.y = (reach * k * 0.5f).coerceIn(0.4f, 1.8f)
+            prox.x = midX * k; prox.z = midZ * k
+            prox.update(dt, floatArrayOf(local[0] * k, local[1] * k, local[2] * k))
+            val tag = if (prox.zone.ordinal >= ProximityZone.NEAR.ordinal) plan.parts.nearest(local[0], local[1], local[2]) else ""
+            player.proximity(tag, prox.zone, prox.rushing)
+            player.advance(dt)
+        }
+    }
+
+    /** Current world-space posed batches, including distance-adaptive outlines. */
+    fun posedBatches(away: Float): List<PaintedBatch> {
+        val cy = cos(life.yaw); val sy = sin(life.yaw)
+        val pitch = life.pitchDeg * PI.toFloat() / 180f
+        val roll = (life.rollDeg + life.rollSpinDeg) * PI.toFloat() / 180f
+        val cr = cos(roll); val sr = sin(roll)
+        val cp = cos(pitch); val sp = sin(pitch)
+        val squash = life.squashY.coerceIn(0.6f, 1.45f)
+        val wide = life.scaleMul / sqrt(squash)
+        val spin = life.rollSpinDeg * PI.toFloat() / 180f
+        val axle = max(0.25f, midY)
+        val shiftX = axle * sin(spin) * cy; val shiftY = axle * (1f - cos(spin)); val shiftZ = -axle * sin(spin) * sy
+        return mine.mapIndexed { n, b ->
+            val pose = (binds[n]?.outPos ?: b.positions).copyOf()
+            if (plan != null && player != null && player.visible) plan.deform(n, pose, player::value)
+            if (b.contourBase != null) {
+                val far = Contours.batchAtDistance(b, away).positions
+                for (k in pose.indices) pose[k] += far[k] - b.positions[k]
+            }
+            for (k in pose.indices step 3) {
+                val px = (pose[k] - midX) * wide; val py = pose[k + 1] * life.scaleMul * squash; val pz = (pose[k + 2] - midZ) * wide
+                val rx = px * cr - py * sr; val ry = px * sr + py * cr
+                val qy = ry * cp - pz * sp; val qz = ry * sp + pz * cp
+                pose[k] = shiftX + midX + life.offsetX + rx * cy + qz * sy
+                pose[k + 1] = shiftY + life.offsetY + qy
+                pose[k + 2] = shiftZ + midZ + life.offsetZ + qz * cy - rx * sy
+            }
+            with(b) { PaintedBatch(texture, layer, pose, uvs, colors, inkColors, indices, transparent, twoSided) }
+        }
+    }
+
+    /** Current local posed positions for batch [n] (no world offset/rotation, optional squash/deform). */
+    fun localPositions(n: Int): FloatArray {
+        val base = binds[n]?.outPos ?: mine[n].positions
+        if (plan != null && player != null && player.visible) {
+            val copy = base.copyOf()
+            plan.deform(n, copy, player::value)
+            return copy
+        }
+        return base
+    }
+}
+
+/**
+ * Computes `(eye, target)` looking from azimuth [yawRad] and elevation [elevRad] so [batches] fill about [fill]
+ * (default two thirds) of a [width] x [height] viewport, whatever the being's size.
+ */
+fun frameTwoThirds(
+    batches: List<PaintedBatch>,
+    yawRad: Float,
+    elevRad: Float,
+    fovDeg: Float,
+    width: Int,
+    height: Int,
+    fill: Float = 0.67f,
+): Pair<FloatArray, FloatArray> {
+    val src = batches.filter { it.contourBase == null }.ifEmpty { batches }
+    val ce = cos(elevRad); val se = sin(elevRad)
+    val dx = cos(yawRad) * ce; val dy = se; val dz = sin(yawRad) * ce
+    // Forward is (-dx, -dy, -dz) from eye toward target; right and up match Renderer's camera basis.
+    val fx = -dx; val fy = -dy; val fz = -dz
+    val rl = sqrt(fx * fx + fz * fz).coerceAtLeast(1e-6f)
+    val rx = -fz / rl; val rz = fx / rl
+    val ux = -rz * fy; val uy = rz * fx - rx * fz; val uz = rx * fy
+
+    var minR = 1e9f; var maxR = -1e9f; var minU = 1e9f; var maxU = -1e9f; var minD = 1e9f; var maxD = -1e9f
+    for (b in src) {
+        val p = b.positions
+        for (i in p.indices step 3) {
+            val x = p[i]; val y = p[i + 1]; val z = p[i + 2]
+            if (!x.isFinite() || !y.isFinite() || !z.isFinite()) continue
+            val pr = x * rx + z * rz
+            val pu = x * ux + y * uy + z * uz
+            val pd = x * dx + y * dy + z * dz
+            if (pr < minR) minR = pr; if (pr > maxR) maxR = pr
+            if (pu < minU) minU = pu; if (pu > maxU) maxU = pu
+            if (pd < minD) minD = pd; if (pd > maxD) maxD = pd
+        }
+    }
+    if (minR > maxR) return floatArrayOf(0f, 1.6f, 5f) to floatArrayOf(0f, 1f, 0f)
+    val cr = (minR + maxR) * 0.5f; val cu = (minU + maxU) * 0.5f; val cd = (minD + maxD) * 0.5f
+    val tx = rx * cr + ux * cu + dx * cd
+    val ty = uy * cu + dy * cd
+    val tz = rz * cr + uz * cu + dz * cd
+
+    val halfV = tan(fovDeg * PI.toFloat() / 360f)
+    val halfH = halfV * (width.toFloat() / height.toFloat())
+    val limH = fill * halfH
+    val limV = fill * halfV
+    var away = 0.2f
+    for (b in src) {
+        val p = b.positions
+        for (i in p.indices step 3) {
+            val x = p[i] - tx; val y = p[i + 1] - ty; val z = p[i + 2] - tz
+            if (!x.isFinite() || !y.isFinite() || !z.isFinite()) continue
+            val pr = abs(x * rx + z * rz)
+            val pu = abs(x * ux + y * uy + z * uz)
+            val pd = x * dx + y * dy + z * dz
+            val need = pd + max(pr / limH, pu / limV)
+            if (need > away) away = need
+        }
+    }
+    val eye = floatArrayOf(tx + dx * away, ty + dy * away, tz + dz * away)
+    return eye to floatArrayOf(tx, ty, tz)
+}
+
+/** Renders [batches] cleanly on warm Xuan paper using [Renderer]. */
+fun renderBeing(
+    batches: List<PaintedBatch>,
+    skin: ((Float, Float, FloatArray) -> Unit)?,
+    eye: FloatArray,
+    target: FloatArray,
+    fovDeg: Float,
+    width: Int,
+    height: Int,
+    paperHex: Int = 0xece5d4,
+): Picture {
+    val render = Renderer(width, height, eye, target, fovDeg)
+    Painter.rgb(paperHex).let { render.sky(it, it, it) }
+    for (b in batches.filter { !it.transparent } + batches.filter { it.transparent }) {
+        render.draw(b, if (b.texture == PaintTexture.SKIN && skin != null) skin else sheetTexture(b.texture))
+    }
+    return render.picture()
+}
+
 private fun frames(d: FormDesign, o: Map<String, String>): Picture {
     val seed = o["seed"]?.toLong() ?: 7L
     val (width, height) = (o["size"] ?: "640x480").split("x").map { it.toInt() }
     val being = "being" in o
     val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
-    val mine = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
-    require(mine.isNotEmpty()) { "no body" }
-
-    var x0 = 1e9f; var x1 = -1e9f; var y0 = 1e9f; var y1 = -1e9f; var z0 = 1e9f; var z1 = -1e9f
-    for (b in mine) for (k in b.positions.indices step 3) {
-        x0 = minOf(x0, b.positions[k]); x1 = maxOf(x1, b.positions[k])
-        y0 = minOf(y0, b.positions[k + 1]); y1 = maxOf(y1, b.positions[k + 1])
-        z0 = minOf(z0, b.positions[k + 2]); z1 = maxOf(z1, b.positions[k + 2])
-    }
-    val midX = (x0 + x1) / 2; val midY = (y0 + y1) / 2; val midZ = (z0 + z1) / 2
-    val front = BodyFront.angle(d)
-    val reach = world.sculptureReach
+    val stage = SubjectStage(d, world, seed)
+    val midX = stage.midX; val midY = stage.midY; val midZ = stage.midZ
+    val front = stage.front; val reach = stage.reach
 
     // Where the person stands: at the start of the app, or [at] metres from the middle of the being, never inside it.
     val from = o["from"] ?: "person"
     val turn = when (from) { "front" -> 0f; "three" -> 35f; "side" -> 90f; "person" -> null; else -> error("--from $from") }
     val angle = if (turn == null) (PI / 2).toFloat() else front + turn * PI.toFloat() / 180f
     val at = o["at"]?.toFloat()
-    val away = max(at ?: if (turn == null) 7f - midZ else reach * 2f + 1.5f, max(x1 - x0, z1 - z0) / 2 + 0.15f)
+    val away = max(at ?: if (turn == null) 7f - midZ else reach * 2f + 1.5f, max(stage.x1 - stage.x0, stage.z1 - stage.z0) / 2 + 0.15f)
     val eye = if (turn == null && at == null) floatArrayOf(0f, 1.6f, 7f)
     else floatArrayOf(midX + cos(angle) * away, if (away < 1.5f) midY + 0.25f else 1.6f, midZ + sin(angle) * away)
 
-    // The real motor, as the stage runs it, with the person standing still where the eye is.
-    val rigs = d.effectiveLife().let { it.moves || it.motion != null } || d.nature.moves || d.kind == DesignKind.CREATURE
-    val rig = if (rigs) PartRig.create(d, groundY = y0, frontAngle = front) else null
-    val binds = LinkedHashMap<Int, PartRig.SkinBinding>()
-    if (rig != null) {
-        var skin: PartRig.SkinBinding? = null
-        mine.forEachIndexed { n, b ->
-            if (b.texture != PaintTexture.GRAIN) {
-                binds[n] = rig.bindSmooth(b.positions, indices = b.indices)
-                if (b.texture == PaintTexture.SKIN) skin = binds[n]
-            }
-        }
-        mine.forEachIndexed { n, b -> if (b.texture == PaintTexture.GRAIN) binds[n] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = skin) }
-    }
-    val drive = RigDrive(if (rig != null && binds.isNotEmpty()) PreparedPartRig(rig, binds) else null, midX, midZ)
-    val life = CreatureLife(d, reach, world.worldItems.map { Obstacle(it.x, it.z, it.core) }, seed, legCount = rig?.legCount ?: 0, frontAngle = front)
-    val plan = SubjectActPlan.of(d, mine.map { it.positions }, mine.map { it.indices }, BooleanArray(mine.size) { mine[it].texture == PaintTexture.SOLID })
-    val player = plan?.let { p ->
-        ActPlayer(p.rules) { rule ->
-            val step = rule.step
-            if (rule.kind == ActKind.STEP && step != null) life.play(LifeStep(step, strength = 0.7f, secs = maxOf(0.6f, rule.secs)))
-        }
-    }
-    val prox = ProximityState()
-
     val ground = if (being) null else ground(world)
-    val skin = skinSampler(world)
     val around = if (being) emptyList() else surroundings(world)
 
     val times = (o["times"] ?: "0").split(",").map { it.toFloat() }.sorted()
@@ -154,49 +391,12 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
     for (moment in times) {
         while (first || t < moment - dt / 2) {
             if (!first) t += dt
-            val step = dt
             first = false
-            life.advance(t, eye)
-            val c = cos(-life.yaw); val s = sin(-life.yaw); val k = life.scale
-            val dx = eye[0] - life.offsetX - midX; val dz = eye[2] - life.offsetZ - midZ
-            val local = floatArrayOf(midX + (dx * c + dz * s) / k, (eye[1] - life.offsetY) / k, midZ + (dz * c - dx * s) / k)
-            drive.update(step, life, localHead = local)
-            if (plan != null) {
-                prox.radius = (reach * k).coerceAtLeast(0.25f)
-                prox.y = (reach * k * 0.5f).coerceIn(0.4f, 1.8f)
-                prox.x = midX * k; prox.z = midZ * k
-                prox.update(step, floatArrayOf(local[0] * k, local[1] * k, local[2] * k))
-                val tag = if (prox.zone.ordinal >= ProximityZone.NEAR.ordinal) plan.parts.nearest(local[0], local[1], local[2]) else ""
-                player!!.proximity(tag, prox.zone, prox.rushing)
-                player.advance(step)
-            }
+            stage.step(dt, t, eye)
         }
-
-        // The body as it stands in the world at this moment.
-        val cy = cos(life.yaw); val sy = sin(life.yaw)
-        val pitch = life.pitchDeg * PI.toFloat() / 180f
-        val roll = (life.rollDeg + life.rollSpinDeg) * PI.toFloat() / 180f
+        val posed = stage.posedBatches(away)
+        val life = stage.life
         val squash = life.squashY.coerceIn(0.6f, 1.45f)
-        val wide = life.scaleMul / sqrt(squash)
-        val posed = mine.mapIndexed { n, b ->
-            val pose = (binds[n]?.outPos ?: b.positions).copyOf()
-            if (plan != null && player!!.visible) plan.deform(n, pose, player::value)
-            // Outlines are as wide as the distance asks; their shift from rest goes along with the pose.
-            if (b.contourBase != null) {
-                val far = Contours.batchAtDistance(b, away).positions
-                for (k in pose.indices) pose[k] += far[k] - b.positions[k]
-            }
-            for (k in pose.indices step 3) {
-                val px = (pose[k] - midX) * wide; val py = pose[k + 1] * life.scaleMul * squash; val pz = (pose[k + 2] - midZ) * wide
-                val rx = px * cos(roll) - py * sin(roll); val ry = px * sin(roll) + py * cos(roll)
-                val qy = ry * cos(pitch) - pz * sin(pitch); val qz = ry * sin(pitch) + pz * cos(pitch)
-                pose[k] = midX + life.offsetX + rx * cy + qz * sy
-                pose[k + 1] = life.offsetY + qy
-                pose[k + 2] = midZ + life.offsetZ + qz * cy - rx * sy
-            }
-            with(b) { PaintedBatch(texture, layer, pose, uvs, colors, inkColors, indices, transparent, twoSided) }
-        }
-
         val target = floatArrayOf(midX + life.offsetX, life.offsetY + midY * life.scaleMul * squash, midZ + life.offsetZ)
         val render = Renderer(width, height, eye, target, if (away < 1.5f) 70f else 55f)
         val palette = world.palette
@@ -205,7 +405,7 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         ground?.let { (mesh, texture) -> render.draw(mesh, texture) }
         val all = around + posed
         for (b in all.filter { !it.transparent } + all.filter { it.transparent }) {
-            render.draw(b, if (b.texture == PaintTexture.SKIN && skin != null) skin else sheetTexture(b.texture))
+            render.draw(b, if (b.texture == PaintTexture.SKIN && stage.skin != null) stage.skin else sheetTexture(b.texture))
         }
         pictures += render.picture()
     }

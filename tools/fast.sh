@@ -2,6 +2,7 @@
 # The fast lanes: compile and run without Gradle, Android or the line (docs/fast-loop.md).
 #   tools/fast.sh walk|life|form|look [seed] [--keep] [--break]   laws over 40 made-up beings
 #   tools/fast.sh look <answer.json> [options] out.png     one picture, the words of pico/look.sh
+#   tools/fast.sh jury <folder> out.png                    one jury sheet for a folder of answers
 #   add --full to compile everything again
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HERE="$(pwd)"
@@ -9,7 +10,7 @@ APP="$ROOT/pico/app"
 OUT="$ROOT/pico/build/fast"
 mkdir -p "$OUT"
 LANE="$1"; shift
-case "$LANE" in walk|life|form|look) ;; *) sed -n '2,5p' "$0"; exit 2 ;; esac
+case "$LANE" in walk|life|form|look|jury) ;; *) sed -n '2,6p' "$0"; exit 2 ;; esac
 FULL=""; ARGS=()
 for a in "$@"; do if [ "$a" = --full ]; then FULL=1; else ARGS+=("$a"); fi; done
 
@@ -88,6 +89,16 @@ CP="$OUT/base.jar:$LIB"
 [ "${#CHANGED[@]}" -eq 0 ] || CP="$OUT/patch:$CP"
 
 RUN=("${JVM[@]}" -XX:+UseSerialGC -Xmx1500m -cp "$CP")
+if [ "$LANE" = jury ]; then
+  PASS=()
+  for a in "${ARGS[@]}"; do
+    case "$a" in
+      /*|--*) PASS+=("$a") ;;
+      *) PASS+=("$HERE/$a") ;;
+    esac
+  done
+  cd "$APP" && exec "${RUN[@]}" -Djava.awt.headless=true dev.inkweaver.app.fast.JuryKt "${PASS[@]}"
+fi
 case "${ARGS[0]}" in
   *.json)
     PASS=()
