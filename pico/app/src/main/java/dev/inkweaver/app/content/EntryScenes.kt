@@ -21,10 +21,10 @@ internal class EntryScenes(
     private val designer: AiDesigner,
     private val onWorldCommitted: (SoundPlan) -> Unit = {},
 ) {
-    /** The AI's world when its answer is known already, otherwise the person's own. */
+    /** The AI's world when its answer is known already, otherwise the person's own world to wait in, with nobody in it yet. */
     suspend fun first(strokes: List<InkStroke>): PreparedKitScene? {
         val known = designer.remembered(StrokeToFormAdapter.toFormStrokes(strokes))
-        return known?.let { completed(it, strokes) } ?: own(strokes)
+        return known?.let { completed(it, strokes) } ?: worlds.prepareDrawingScene(strokes, cancel(), body = false)
     }
 
     suspend fun own(strokes: List<InkStroke>): PreparedKitScene? = worlds.prepareDrawingScene(strokes, cancel())

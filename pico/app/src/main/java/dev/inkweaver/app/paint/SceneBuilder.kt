@@ -13,6 +13,7 @@ import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.InflatedDrawing
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
@@ -173,6 +174,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         strokes: List<InkStroke>,
         cancel: CancelCheck = CancelCheck.NEVER,
         setting: Setting = Setting.LAND,
+        body: Boolean = true,
     ): PreparedKitScene? {
         var built: PreparedKitScene? = null
         return deliverOrRecycle({ built?.recycleUnusedBitmaps() }) {
@@ -186,7 +188,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                     val drawing = FormEngine.inflate(formStrokes, PaintLimits.FORM, cancel) ?: return@runWorldBuildSafely null
                     cancel.check()
                     prepareFromWorld(
-                        PaintedWorld.of(drawing, seed, PaintLimits(), cancel, setting = setting),
+                        PaintedWorld.of(if (body) drawing else InflatedDrawing(null, null, drawing.transform, drawing.strokes), seed, PaintLimits(), cancel, setting = setting),
                         skin = null,
                         source = strokes,
                         seed = seed,

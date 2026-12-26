@@ -49,7 +49,9 @@ private class ShellLeg(val selected: WalkingLeg, val nodes: FloatArray) {
 internal fun Sculptor.shells(
     parts: List<Part>,
     walking: List<WalkingLeg>,
-    first: Float,
+    /** The one skin of all [parts], and its values as they were poured. */
+    skin: SculptField,
+    poured: FloatArray,
     budget: Int,
     most: Int,
     color: Int,
@@ -66,14 +68,18 @@ internal fun Sculptor.shells(
     // What was drawn about the lower leg (a foot, a hoof, a shin guard) goes with that leg.
     val trunkParts = ArrayList<Part>()
     val worn = List(legs.size) { ArrayList<Part>() }
-    for ((i, p) in parts.withIndex()) {
-        val sides = walking.filter { it.identity.partIndex == i }
+    // Which mirrored parts each leg wears, and whether it wears or lacks anything its mirror image does not.
+    val pairs = List(legs.size) { ArrayList<Int>() }
+    val lopsided = BooleanArray(legs.size)
+    for ((n, p) in parts.withIndex()) {
+        val sides = walking.filter { it.identity.partIndex == n }
         if (sides.isNotEmpty()) {
             if (p.mirror && sides.size == 1) trunkParts.add(oneSide(p, -sides.single().identity.side))
             continue
         }
         if (p is Ball && p.cut) {
             trunkParts.add(p); worn.forEach { it.add(p) }
+            if (!p.mirror && p.center.z != 0f) lopsided.fill(true)
             continue
         }
         fun owner(m: Float): Int {
@@ -102,14 +108,20 @@ internal fun Sculptor.shells(
         if (own < 0 && image < 0) { trunkParts.add(p); continue }
         for ((m, to) in if (p.mirror) listOf(1f to own, -1f to image) else listOf(1f to own)) {
             val one = if (p.mirror) oneSide(p, m) else p
-            if (to < 0) trunkParts.add(one) else worn[to].add(one)
+            if (to < 0) trunkParts.add(one) else {
+                worn[to].add(one)
+                if (p.mirror) pairs[to].add(n) else lopsided[to] = true
+            }
         }
     }
     if (trunkParts.none { it !is Ball || !it.cut }) return null
 
-    var step = first
+    // What is shaped to the front is a mirror image only where the front lies along x.
+    val straight = ctx.frontZ == 0f && ctx.bodyFwdZ == 0f
+    var step = skin.step
     repeat(6) {
-        val bare = fill(shapes(trunkParts, step, ctx), step, cancel)
+        val bareShapes = shapes(trunkParts, step, ctx)
+        val bare = fill(bareShapes, step, cancel)
         val swell = ArrayList<Shape>()
         // Where each leg turns: inside the trunk if the trunk is thick enough there.
         val heads = legs.map { sunk(bare, it, max(it.radius, step), step) }
@@ -134,13 +146,25 @@ internal fun Sculptor.shells(
             }
             swell.add(Ellipsoid(P3(x, y, z), P3(over, over, over), step, slope, false))
         }
-        fun swelled(of: List<Part>): SculptField {
-            val s = shapes(of, step, ctx)
-            return fill(Shapes(s.solids + swell, s.cuts, s.ordered.filter { !it.second } + swell.map { it to false } + s.ordered.filter { it.second }), step, cancel)
+        val added = swell.map { it to false }
+        // [s] with the haunches: added to what was [made] of it already, unless a cut or a wider grid forbids that.
+        fun swelled(s: Shapes, made: SculptField?, values: FloatArray?): SculptField {
+            val all = Shapes(s.solids + swell, s.cuts, s.ordered.filter { !it.second } + added + s.ordered.filter { it.second })
+            if (made == null || values == null || s.cuts.isNotEmpty() || !Grid(all, step).holds(made)) return fill(all, step, cancel)
+            val field = SculptField(made.nx, made.ny, made.nz, made.originX, made.originY, step, made.zeroLayer, values.copyOf())
+            pour(field, added, cancel)
+            return field
         }
-        val trunk = swelled(trunkParts)
+        val trunk = swelled(bareShapes, bare, bare.values)
         closeDiagonals(trunk, cancel)
+        var last: SculptField? = null
         val fields = legs.mapIndexed { i, leg ->
+            // The other side of a pair is the same clay seen in the mirror, where head and what is worn agree.
+            val other = last?.takeIf {
+                leg.side < 0 && legs[i - 1].limb === leg.limb && !lopsided[i] && !lopsided[i - 1] && pairs[i] == pairs[i - 1] &&
+                    (straight || pairs[i].isEmpty()) &&
+                    heads[i][0] == heads[i - 1][0] && heads[i][1] == heads[i - 1][1] && heads[i][2] == -heads[i - 1][2]
+            }
             val r = max(leg.radius, step)
             val whole = shapes(listOf(leg.limb), step, ctx, spined = false)
             val dressed = shapes(worn[i], step, ctx, spined = false)
@@ -150,8 +174,11 @@ internal fun Sculptor.shells(
             // The neck of the leg, from the sunk head to where it was drawn to begin.
             val neck = CurvedLimb(floatArrayOf(x, y, z, r, leg.hipX, leg.hipY, leg.hipZ, r), step, 0.001f, false)
             val solids = limb + dressed.solids + head + neck
-            val field = fill(Shapes(solids, dressed.cuts, solids.map { it to false } + dressed.cuts.map { it to true }), step, cancel)
-            roundHead(field, leg, heads[i], r)
+            val own = Shapes(solids, dressed.cuts, solids.map { it to false } + dressed.cuts.map { it to true })
+            val field = if (other != null) mirrored(other, Grid(own, step), step) else {
+                fill(own, step, cancel).also { roundHead(it, leg, heads[i], r) }
+            }
+            last = if (leg.side > 0) SculptField(field.nx, field.ny, field.nz, field.originX, field.originY, step, field.zeroLayer, field.values.copyOf()) else null
             closeDiagonals(field, cancel)
             field
         }
@@ -159,13 +186,28 @@ internal fun Sculptor.shells(
         val allowed = min(budget * MORE, most.toFloat())
         if (total <= allowed) {
             val meshes = (listOf(trunk) + fields).map { surface(it, color, cancel, sharp, organic = true) ?: return null }
-            val union = swelled(parts)
+            val union = swelled(shapes(parts, step, ctx), skin.takeIf { step == it.step }, poured)
             closeDiagonals(union, cancel)
             return joined(meshes, union, trunk, legs, heads, fields, step)
         }
         step *= sqrt(total / allowed) * 1.02f
     }
     return null
+}
+
+private fun Grid.holds(f: SculptField) =
+    nx == f.nx && ny == f.ny && nz == f.nz && zero == f.zeroLayer && ox == f.originX && oy == f.originY
+
+/** [of] seen in the mirror, on the [grid] of the mirrored shapes. Layers that only one of the two has are empty. */
+private fun mirrored(of: SculptField, grid: Grid, step: Float): SculptField {
+    check(grid.nx == of.nx && grid.ny == of.ny && grid.ox == of.originX && grid.oy == of.originY)
+    val layer = of.nx * of.ny
+    val values = FloatArray(layer * grid.nz) { 1f }
+    for (k in 0 until grid.nz) {
+        val from = of.zeroLayer + grid.zero - k
+        if (from in 0 until of.nz) of.values.copyInto(values, k * layer, from * layer, (from + 1) * layer)
+    }
+    return SculptField(grid.nx, grid.ny, grid.nz, grid.ox, grid.oy, step, grid.zero, values)
 }
 
 internal fun oneSide(p: Part, m: Float): Part = when (p) {
