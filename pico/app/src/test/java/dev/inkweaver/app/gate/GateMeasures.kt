@@ -9,17 +9,23 @@ import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.FormMesh
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.paint.Batches
 import dev.inkweaver.app.paint.CreatureLife
 import dev.inkweaver.app.paint.FrontFacesTest
 import dev.inkweaver.app.paint.FullWorldTest
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PaintedWorld
+import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.paint.PartRig
 import dev.inkweaver.app.paint.PlacePlan
+import dev.inkweaver.app.paint.Placed
+import dev.inkweaver.app.paint.Placer
 import dev.inkweaver.app.paint.PreparedPartRig
 import dev.inkweaver.app.paint.RigDrive
+import dev.inkweaver.app.paint.WorldKit
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -126,7 +132,7 @@ internal object GateMeasures {
 
     /** Heights of each kind of thing about its own foot, at scale 1. */
     private val heights = java.util.concurrent.ConcurrentHashMap<WorldKind, FloatArray>()
-    private val floats = setOf(WorldKind.CLOUD, WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.BOAT, WorldKind.LOTUS, WorldKind.LANTERN,
+    private val floats = setOf(WorldKind.CLOUD, WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY, WorldKind.BOAT, WorldKind.LOTUS, WorldKind.LANTERN,
         WorldKind.BUBBLES, WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI, WorldKind.JELLYFISH)
 
     private fun heightOf(kind: WorldKind) = heights.getOrPut(kind) {
@@ -135,11 +141,43 @@ internal object GateMeasures {
         floatArrayOf(lo, hi)
     }
 
+    /** Drawn vertical span `[bottom, top]` of [item] in [w], reading its placed mesh rather than the flat template. */
+    private fun placedSpan(w: PaintedWorld, item: WorldItem, flat: FloatArray): FloatArray {
+        val ranges = w.itemRanges[item]
+        if (!ranges.isNullOrEmpty()) {
+            var lo = Float.POSITIVE_INFINITY; var hi = Float.NEGATIVE_INFINITY
+            for (r in ranges) for (v in r.from until r.to) {
+                val y = r.batch.positions[v * 3 + 1]
+                if (y < lo) lo = y; if (y > hi) hi = y
+            }
+            if (lo <= hi) return floatArrayOf(lo, hi)
+        }
+        val lo = item.y + flat[0] * item.scale
+        val hi = item.y + flat[1] * item.scale
+        // Beyond ACT_RING, itemRanges is empty: check the placed mesh if the flat template appears above the ground.
+        if (!w.land.flat && !WorldKit.moves(item.kind) && lo > w.land.height(item.x, item.z) + 0.2f) {
+            val out = Batches()
+            Placer(Placed(item, 0, 0f), Painter(w.palette), w.palette, out, composed = true)
+                .add(WorldKit.build(item.kind, 0, WorldKit.COARSEST))
+            var plo = Float.POSITIVE_INFINITY; var phi = Float.NEGATIVE_INFINITY
+            for (b in out.build()) for (i in 1 until b.positions.size step 3) {
+                val y = b.positions[i]
+                if (y < plo) plo = y; if (y > phi) phi = y
+            }
+            if (plo <= phi) return floatArrayOf(plo, phi)
+        }
+        return floatArrayOf(lo, hi)
+    }
+
     fun world(b: GateBuild, out: Numbers) {
         val w = b.world
-        var air = 0; var buried = 0
-        for (item in w.worldItems) {
-            val (lo, hi) = heightOf(item.kind)
+        var buried = 0
+        var air = 0
+        val spans = arrayOfNulls<FloatArray>(w.worldItems.size)
+        val grounded = BooleanArray(w.worldItems.size)
+        for ((index, item) in w.worldItems.withIndex()) {
+            val flat = heightOf(item.kind)
+            val (lo, hi) = flat
             if (hi < lo) continue
             val ground = w.land.height(item.x, item.z)
             val top = item.y + hi * item.scale
@@ -148,8 +186,21 @@ internal object GateMeasures {
                 top >= w.land.height(item.x + cos(it * PI.toFloat() / 4) * item.core, item.z + sin(it * PI.toFloat() / 4) * item.core) + 0.02f
             }
             if (hi > 0.05f && shows < 3) buried++
-            // Members of a set piece may stand on each other.
-            if (item.piece == 0 && item.kind !in floats && item.y + lo * item.scale > ground + 0.2f) air++
+            if (item.kind !in floats) {
+                val span = placedSpan(w, item, flat)
+                spans[index] = span
+                val bottom = span[0]
+                val carrier = w.worldCarriers[index]
+                val support = carrier?.let { spans[it] }
+                grounded[index] = if (carrier == null) {
+                    bottom <= ground + 0.2f
+                } else {
+                    grounded[carrier] && support != null &&
+                        hypot(item.x - w.worldItems[carrier].x, item.z - w.worldItems[carrier].z) < w.worldItems[carrier].core &&
+                        support[0] <= bottom + 0.05f && bottom <= support[1] + 0.2f
+                }
+                if (!grounded[index]) air++
+            }
         }
         out["inAir"] = air.toFloat()
         out["buried"] = buried.toFloat()

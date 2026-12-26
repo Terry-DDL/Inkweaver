@@ -115,6 +115,7 @@ class PaintedWorld private constructor(
 
     /** The standing items the touch layer may make into targets, in layout order (IW-16A). */
     internal val worldItems: List<WorldItem> get() = layout.items
+    internal val worldCarriers: Map<Int, Int> get() = layout.carriers
 
     /** Eye mesh vertex ranges for runtime gaze tracking and blinking (IW-65). */
     internal var eyeBindings: List<EyeBatchBinding> = emptyList()

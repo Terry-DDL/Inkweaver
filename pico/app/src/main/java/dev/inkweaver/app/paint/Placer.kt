@@ -110,14 +110,15 @@ internal class Placer(
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
         }
         val sea = palette.water != null
+        val seaLight = if (sea) Painter.refractSeaLight(painter.light) else painter.light
         for (leaf in mesh.foliage) {
             val positions = place(leaf.positions)
-            val (litColors, litInks) = if (p.item.kind == WorldKind.CAMPFIRE) {
-                leaf.colors to leaf.inks
-            } else {
-                StandingBrush.shadeFoliageByLight(
+            val (litColors, litInks) = when {
+                p.item.kind == WorldKind.CAMPFIRE -> leaf.colors to leaf.inks
+                sea -> Underwater.shadeFoliageByLight(leaf.colors, leaf.inks, positions, p.item.x, p.item.y, p.item.z, seaLight)
+                else -> StandingBrush.shadeFoliageByLight(
                     leaf.colors, leaf.inks, positions,
-                    p.item.x, p.item.y, p.item.z, painter.light, sea,
+                    p.item.x, p.item.y, p.item.z, painter.light, sea = false,
                 )
             }
             val paint = painter.plain(litColors, litInks, air = painter.air(positions, CENTER))

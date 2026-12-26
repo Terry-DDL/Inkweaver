@@ -50,6 +50,8 @@ class WorldLayout private constructor(
     val land: Land = Land.FLAT,
     /** Where the weight and the light of this place are. Made once, here, for everything that needs it (IW-88). */
     internal val plan: PlacePlan,
+    /** Item index to the earlier item it stands on. */
+    internal val carriers: Map<Int, Int>,
 ) {
     companion object {
         /** The viewer walks between these radii. No item reaches into the ring. */
@@ -108,7 +110,7 @@ class WorldLayout private constructor(
                     Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
                 } else Land.FLAT
                 if (!sea && !land.flat) Filler.perchBirds(b)
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, stand(b.items, land, b.carriers), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, stand(b.items, land, b.carriers), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan, b.carriers)
             }
             for (p in world.place) {
                 cancel.check()
@@ -131,10 +133,10 @@ class WorldLayout private constructor(
             val planned = b.items.size
             val filler = Filler(b, world, cancel)
             filler.fill()
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, stand(b.items, Land.FLAT, b.carriers), b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan)
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, stand(b.items, Land.FLAT, b.carriers), b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan, carriers = b.carriers)
         }
 
-        private val terraced = setOf(
+        internal val TERRACED = setOf(
             WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA,
             WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN,
         )
@@ -158,7 +160,7 @@ class WorldLayout private constructor(
             val wide = if (item.kind == WorldKind.ROCK || item.kind == WorldKind.MOUNTAIN || item.kind.core >= 1f) item.reach else item.core
             val low = land.lowest(item.x, item.z, wide)
             val base = item.y + low
-            if (item.kind !in terraced) return if (low == 0f) item else item.copy(y = base)
+            if (item.kind !in TERRACED) return if (low == 0f) item else item.copy(y = base)
             val center = land.height(item.x, item.z)
             val radius = item.core * 0.72f
             var high = center

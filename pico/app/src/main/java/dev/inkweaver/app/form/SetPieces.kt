@@ -25,6 +25,9 @@ internal object SetPieces {
     /** The deck of the stilts, and the floor of a pavilion that stands on it. */
     internal const val DECK = 0.6f
     private const val FLOOR = DECK + 0.32f
+    private const val CLAM_SCALE = 1.5f
+    /** The clam's centre surface at scale 1. */
+    internal const val CLAM_MANTLE = 0.2f
 
     private fun piece(name: String, vararg props: Prop, path: Boolean = false) = SetPiece(name, path, props.toList())
 
@@ -85,7 +88,7 @@ internal object SetPieces {
         piece("arch", Prop(REEF_ARCH, 0f, -0.2f, 1.25f), Prop(CORAL, -1.35f, 0.75f, 1.1f), Prop(SEA_FAN, 1.45f, 0.75f, 1.1f, 0.2f), Prop(SEAWEED, 2.45f, -0.3f, 1.2f), Prop(PLATE_CORAL, -2.35f, 0.1f, 1.1f), Prop(TUBE_SPONGE, 0.6f, 0.6f, 0.9f)),
         piece("columns", Prop(COLUMN, -1.1f, -0.5f, 1.3f), Prop(COLUMN, 0.45f, -0.9f, 1.5f, 1f), Prop(COLUMN, 0.75f, 0.6f, 1.2f, 0.4f), Prop(JAR, -0.55f, 0.75f, 1.1f), Prop(JAR, 2.05f, -0.2f, 1f, 2f), Prop(SEAWEED, -1.95f, 0.2f, 1.1f), Prop(TUBE_SPONGE, 1.75f, 0.75f)),
         piece("coral wall", Prop(ROCK, 0f, -1f, 1.15f), Prop(PLATE_CORAL, -1.15f, -0.1f, 1.5f), Prop(PLATE_CORAL, 1.05f, -0.2f, 1.35f, 2f), Prop(SEA_FAN, 0f, 0.05f, 1.35f, 0.1f), Prop(CORAL, -0.65f, 0.8f, 1.2f), Prop(CORAL, 1.75f, 0.55f, 1.15f, 3f), Prop(TUBE_SPONGE, 0.6f, 0.8f, 1.2f), Prop(SEA_FAN, -2.05f, -0.3f, 1.15f, 0.3f)),
-        piece("clam", Prop(GIANT_CLAM, 0f, 0.2f, 1.5f), Prop(TUBE_SPONGE, 1.25f, -0.45f, 1.3f), Prop(CORAL, -1.35f, -0.35f, 1.2f), Prop(SEAWEED, 0.35f, -0.95f, 1.25f), Prop(STARFISH, 0.95f, 0.8f, 1.2f)),
+        piece("clam", Prop(GIANT_CLAM, 0f, 0.2f, CLAM_SCALE), Prop(TUBE_SPONGE, 1.25f, -0.45f, 1.3f), Prop(CORAL, -1.35f, -0.35f, 1.2f), Prop(SEAWEED, 0.35f, -0.95f, 1.25f), Prop(STARFISH, 0f, 0.2f, 0.7f, y = CLAM_MANTLE * CLAM_SCALE, on = 0)),
         piece("kelp forest", Prop(KELP, -1.35f, -0.4f, 1.15f), Prop(KELP, 0.05f, -1.05f, 1.35f, 0.2f), Prop(KELP, 1.25f, -0.5f, 1.05f, -0.2f), Prop(KELP, 0.35f, 0.35f, 0.75f, 0.1f), Prop(SEAWEED, -0.7f, 0.55f, 1.2f), Prop(SEAWEED, 1.7f, 0.45f, 1.1f, 0.3f), Prop(ROCK, -0.45f, -0.15f, 0.4f)),
         piece("sponge rocks", Prop(ROCK, -0.4f, -0.5f, 0.85f), Prop(TUBE_SPONGE, 0.95f, 0.1f, 1.5f), Prop(TUBE_SPONGE, -1.45f, 0.5f, 1.2f, 2f), Prop(SEA_FAN, 0.35f, 0.65f, 1.05f), Prop(SEAWEED, 1.55f, -0.7f, 1.3f)),
     )
