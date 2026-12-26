@@ -35,7 +35,8 @@ class OwnLifeTest {
         for (file in files) {
             val name = file.nameWithoutExtension
             val design = (DesignParser.parse(file.readText()) as DesignResult.Success).design
-            if (live(name, design, errs)) beings++
+            // What flies lives in the air and goes its own round there (FlightTest).
+            if (!CreatureLife.flies(design) && live(name, design, errs)) beings++
         }
         assertTrue("only $beings have a life", beings >= 12)
         assertTrue(errs.joinToString("; "), errs.isEmpty())

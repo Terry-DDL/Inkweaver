@@ -33,6 +33,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /**
  * Drives any living or answering subject across the standing world (IW-30/IW-33/IW-39/IW-40): delegates to the single
@@ -56,6 +57,8 @@ internal class CreatureLife(
     val frontAngle: Float = atan2(0f, if (frontX >= 0f) 1f else -1f),
     faceOff: Float = 0f,
     long: Boolean = false,
+    /** It flies, so it lives in the air (IW-130). */
+    private val flyer: Boolean = false,
 ) {
     constructor(
         design: FormDesign,
@@ -67,7 +70,8 @@ internal class CreatureLife(
         frontAngle: Float = atan2(0f, if (frontX >= 0f) 1f else -1f),
     ) : this(
         plan = design.effectiveLife(),
-        motion = design.effectiveLife().effectiveMotion(design),
+        // What flies is borne by the air, whatever it has to stand on.
+        motion = design.effectiveLife().effectiveMotion(design).let { if (flies(design, legCount)) it.copy(carry = MotionCarry.FLOAT) else it },
         radius = radius,
         world = obstacles,
         seed = seed,
@@ -81,6 +85,7 @@ internal class CreatureLife(
         frontAngle = frontAngle,
         faceOff = faceOf(design)?.let { wrapAngle(it - frontAngle) } ?: 0f,
         long = BodyFront.long(design, frontAngle) && !showsItsSide(design),
+        flyer = flies(design, legCount),
     )
 
     /** The obstacles as seen from its home. */
@@ -140,7 +145,9 @@ internal class CreatureLife(
     var scale = 1f; private set
     /** Life has begun: the world stands and the colours are in. */
     var stands = true
-    private val grows = alive && plan.stature != null
+    /** Its size once out; a long flyer is never smaller than makes it impressive. */
+    private val stature = if (flyer && long) (plan.stature ?: LONG_FLYER).coerceIn(3f, 6f) else plan.stature
+    private val grows = alive && stature != null
     private var walkSec = 0f
     /** Still on its way out of the drawing. */
     internal val emerging get() = grows && walkSec > 0f && walkSec < WALK_SEC
@@ -162,12 +169,12 @@ internal class CreatureLife(
     /** One smooth move out of the drawing: it comes to its own size on the way to its place before the person. */
     private fun walkOut(dt: Float, headX: Float, headZ: Float) {
         if (walkSec == 0f) {
-            goalScale = (plan.stature!! / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, 3f)
+            goalScale = (stature!! / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, if (flyer) 6f else 3f)
             // Where it will stand: far enough for its own size, near enough to be well seen.
             resize(goalScale)
             // A small one stands nearer than it would like to be approached, or it is hardly seen (IW-68).
-            val room = if (plan.stature < SMALL) player.relation.dare(player.minHeadDist) else player.relation.keep(player.minHeadDist, player.span)
-            val away = maxOf(HOME_NEAR + HOME_PER_METRE * plan.stature, room + 0.2f)
+            val room = if (stature < SMALL) player.relation.dare(player.minHeadDist) else player.relation.keep(player.minHeadDist, player.span)
+            val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f)
             resize(1f)
             val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
             goalX = headX - headX / d * away
@@ -188,9 +195,63 @@ internal class CreatureLife(
     val trust: Float get() = player.relation.trust
     val word get() = player.relation.word
     val situation get() = player.relation.situation
-    val rise: Float get() = player.rise
-    val peer: Float get() = player.peer
-    val curl: Float get() = player.curl
+    /** It lives in the air, from its way out of the drawing on: it never takes to its legs. */
+    val flies: Boolean get() = flyer
+    /** The path its head flies and its body follows; null on the ground. */
+    var flight: Flight? = null; private set
+    /** The head at rest in the frame whose +x is the front, in drawing units; the rig knows it from the spine. */
+    val nose = floatArrayOf(Float.NaN, 0f, 0f)
+    private val spot = FloatArray(3)
+
+    /**
+     * Where the body is [s] drawing units behind the head, in that same frame and units, from the head: (-s, 0, 0) on a
+     * straight level flight. It never goes below the ground the body left.
+     */
+    fun behind(s: Float, out: FloatArray) {
+        val f = flight ?: run { out[0] = -s; out[1] = 0f; out[2] = 0f; return }
+        val k = scaleMul.coerceAtLeast(0.05f)
+        f.behind(s * k, spot)
+        val dx = spot[0] - f.x; val dz = spot[2] - f.z
+        out[0] = (dx * cos(f.heading) + dz * sin(f.heading)) / k
+        out[1] = max(spot[1] - f.y, -offsetY) / k
+        out[2] = (-dx * sin(f.heading) + dz * cos(f.heading)) / k
+    }
+
+    /** From the walk out of the drawing straight into the air, without a jump: the flight takes the head from where it is. */
+    private fun fly(dt: Float, head: FloatArray?) {
+        val k = (player.scaleMul * scale).coerceAtLeast(0.05f)
+        if (nose[0].isNaN()) { nose[0] = drawn[0]; nose[1] = drawn[2] * 0.6f }
+        val f = flight ?: Flight(drawnLongest * scale).also {
+            val h = player.heading
+            it.start(
+                offsetX + (nose[0] * cos(h) - nose[2] * sin(h)) * k, nose[1] * k,
+                offsetZ + (nose[0] * sin(h) + nose[2] * cos(h)) * k, h,
+            )
+            flight = it
+        }
+        f.hang = nose[1] * k
+        f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ)
+        offsetX = f.x - (nose[0] * cos(f.heading) - nose[2] * sin(f.heading)) * k
+        offsetZ = f.z - (nose[0] * sin(f.heading) + nose[2] * cos(f.heading)) * k
+        offsetY = max(0f, f.y - nose[1] * k)
+        yaw = wrapAngle(frontAngle - f.heading)
+        pitchDeg = f.bank * cos(frontAngle) * RAD_TO_DEG
+        rollDeg = f.bank * sin(frontAngle) * RAD_TO_DEG
+        rollSpinDeg = 0f
+        tiltX = 0f; tiltZ = 0f
+        scaleMul = k
+        squashY = 1f
+        headYaw = 0f
+        speedNow = f.speed
+        isActive = true
+        beat = (beat + dt * BEATS * effTempo / sqrt(max(1f, drawnLongest * scale))) % 1f
+    }
+    private var beat = 0f
+
+    // In the air the flight shapes the body: it does not rear, curl or coil as it would on the ground.
+    val rise: Float get() = if (flight != null) 0f else player.rise
+    val peer: Float get() = if (flight != null) 0f else player.peer
+    val curl: Float get() = if (flight != null) 0f else player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadY = 1.65f
@@ -225,21 +286,21 @@ internal class CreatureLife(
     var headYaw = 0f; private set
     var speedNow = 0f; private set
     val long: Boolean get() = player.long
-    val tip: Float get() = player.tip
-    val lean: Float get() = player.lean
+    val tip: Float get() = if (flight != null) 0f else player.tip
+    val lean: Float get() = if (flight != null) 0f else player.lean
     val spread: Float get() = player.spread
     var worldFx: LifeAction? = null; private set
     var isActive = false; private set
-    val cyclePhase: Float get() = player.cyclePhase
+    val cyclePhase: Float get() = if (flight != null) beat else player.cyclePhase
     val effSpring: Float get() = player.effSpring
     val effTempo: Float get() = player.effTempo
     val duty: Float get() = player.duty
     val effStride: Float get() = player.effStride
-    val posture: Posture get() = player.posture
-    val postureAmount: Float get() = player.postureAmount
-    val altitude: Float get() = player.altitude
+    val posture: Posture get() = if (flight != null) Posture.DRAWN else player.posture
+    val postureAmount: Float get() = if (flight != null) 0f else player.postureAmount
+    val altitude: Float get() = if (flight != null) offsetY else player.altitude
     val keepsAliveAtRest: Boolean get() = motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f
-    val isAirborne: Boolean get() = player.isAirborne
+    val isAirborne: Boolean get() = flight != null || player.isAirborne
     /** How near the person is, as the body takes it (IW-57). */
     val stage get() = player.mind.stage
     val reachEdge: Float get() = player.reachEdge
@@ -272,6 +333,7 @@ internal class CreatureLife(
     fun reset() {
         player.reset()
         walker?.reset()
+        flight = null; beat = 0f
         walked = false
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
@@ -373,6 +435,7 @@ internal class CreatureLife(
         headYaw = -player.lookYaw
         offsetX = homeX + player.posX
         offsetZ = homeZ + player.posZ
+        // In the air the flight says where it is, not the ground motor.
         offsetY = player.offsetY
         yaw = wrapAngle(frontAngle - player.heading)
         // A flank leans about the way the body faces, whichever way it was drawn.
@@ -389,7 +452,7 @@ internal class CreatureLife(
         scaleMul = player.scaleMul * scale
         squashY = player.squashY
         worldFx = player.worldFx
-        walker?.let { walk(it, dt) }
+        if (flyer && (flight != null || (if (grows) walkSec >= WALK_SEC else stands))) fly(dt, head) else walker?.let { walk(it, dt) }
 
         if (onMotionSound != null) {
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
@@ -436,6 +499,8 @@ internal class CreatureLife(
         private const val HOME_NEAR = 1.6f
         private const val SMALL = 1.5f
         private const val HOME_PER_METRE = 0.35f
+        private const val LONG_FLYER = 4f
+        private const val BEATS = 1.6f
         const val RAD_TO_DEG = 180f / PI.toFloat()
 
         fun forRawDrawing(radius: Float): CreatureLife = CreatureLife(
@@ -474,6 +539,17 @@ internal class CreatureLife(
             val floats = motion.carry == MotionCarry.FLOAT
             val can = design.effectiveLife().can ?: LifeCan.derive(motion, wings, legs = legCount > 0)
             return can.copy(fly = if (wings || floats) can.fly else 0f, dive = if (floats) can.dive else 0f)
+        }
+
+        /**
+         * The answer says it can fly and it is no water animal, or it floats in an air setting: it lives in the air.
+         * Wings alone do not say so: a walker with wings stays a walker unless its answer lets it fly.
+         */
+        fun flies(design: FormDesign, legCount: Int = 0): Boolean {
+            val world = design.world
+            if (!isAlive(design) || world.ground == Ground.WATER || world.setting == Setting.WATER || world.setting == Setting.UNDERWATER) return false
+            return (design.effectiveLife().can != null && grounded(design, legCount).fly >= 0.5f) ||
+                (world.setting == Setting.AIR && design.effectiveLife().effectiveMotion(design).carry == MotionCarry.FLOAT)
         }
 
         /** A creature or ink spirit, or anything the answer says walks, swims, flies or rolls. */
