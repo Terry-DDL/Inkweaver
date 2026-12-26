@@ -248,7 +248,7 @@ object BodyFront {
     }
 
     /** True when the trunk is clearly longer along [front] than it is wide (IW-59). */
-    fun long(design: FormDesign, front: Float): Boolean {
+    fun long(design: FormDesign, front: Float, times: Float = LONG_ASPECT): Boolean {
         val c = cos(front); val s = sin(front)
         var a0 = Float.MAX_VALUE; var a1 = -Float.MAX_VALUE; var w0 = Float.MAX_VALUE; var w1 = -Float.MAX_VALUE
         fun take(x: Float, z: Float, rx: Float, rz: Float) {
@@ -264,7 +264,7 @@ object BodyFront {
             is Ball -> if (!p.cut) take(p.center.x, p.center.z * side, p.radii.x, p.radii.z)
             is Box -> take(p.center.x, p.center.z * side, p.half.x, p.half.z)
         }
-        return a1 > a0 && a1 - a0 >= LONG_ASPECT * (w1 - w0)
+        return a1 > a0 && a1 - a0 >= times * (w1 - w0)
     }
 
     private const val LONG_ASPECT = 1.4f

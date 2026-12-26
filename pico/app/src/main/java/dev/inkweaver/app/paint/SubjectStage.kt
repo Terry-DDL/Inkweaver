@@ -85,6 +85,7 @@ internal class SubjectStage(
     val reach get() = prepared.reach * life.scale
 
     init {
+        life.firstSeen = true
         place()
     }
 

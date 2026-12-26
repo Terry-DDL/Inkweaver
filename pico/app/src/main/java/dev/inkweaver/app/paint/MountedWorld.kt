@@ -136,6 +136,7 @@ internal class MountedWorld(
         val fa = subjectTarget?.frontAngle ?: dev.inkweaver.app.form.BodyFront.angle(it)
         CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f, legCount = partRig?.rig?.legCount ?: 0, frontAngle = fa)
     } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
+    init { life?.let { it.firstSeen = prepared.design != null; it.comesNearer = true } }
     /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
     val creatureMoves: Boolean = life?.canMove == true
     private val subjectRadius = prepared.subjectRadius

@@ -233,6 +233,12 @@ class LifePlayer(
     var posZ = 0f; private set
     var offsetY = 0f; private set
     var heading = initialHeading; private set
+    /** A made thing: it never turns its front or its end to the person, it rests with its drawn side to them. */
+    var thing = false
+    /** How far off the person's way a very long body rests, so that it stands across; NaN for all others. */
+    var across = Float.NaN
+    /** Stands so from the start, before anything has moved it. */
+    fun show(at: Float) { heading = wrapAngle(at) }
     /** How the front stands against the back (+ up in front), leans forward (+) and how wide it makes itself (IW-59). */
     var tip = 0f; private set
     var lean = 0f; private set
@@ -499,11 +505,11 @@ class LifePlayer(
         fly(dt, headX, headZ, engaged)
         look(dt, engaged, toward)
         val prevX = posX; val prevZ = posZ
-        if (carried) {
+        if (carried && !thing && across.isNaN()) {
             val way = wrapAngle(atan2(carryZ, carryX) - headingOffsetRad)
             val turn = turnMax * 2f * dt
             heading = wrapAngle(heading + wrapAngle(way - heading).coerceIn(-turn, turn))
-        } else {
+        } else if (!carried) {
             // Keep the breadth already presented to the visitor while getting off their line.
             if (!bodyX.isNaN() && passSide != 0f) { goalOn = false; faceOn = false }
             steer(dt, headX, headZ)
@@ -1126,12 +1132,23 @@ class LifePlayer(
 
     /** Head and eyes first; the body follows only as far as they cannot, and stops once it is well inside that. */
     private fun look(dt: Float, engaged: Boolean, toward: Float) {
+        if (thing) {
+            // Between side and three-quarter, whichever is nearer; never edge-on.
+            if (!goalOn && !faceOn && spin == 0f) {
+                val side = initialHeading + toward - PI.toFloat() / 2
+                val turn = if (wrapAngle(heading - side) < 0f) -SIDE_VIEW else SIDE_VIEW
+                faceOn = true; watching = true; faceTo = wrapAngle(side + turn)
+            }
+            return
+        }
         // Busy with its own life, it looks at what it does, and back at them only now and then.
         val busy = own?.active == true
         val person = !busy || own!!.lookBack
-        val rel = if (alive && engaged && person) wrapAngle(toward - heading) else 0f
+        // One that rests across has only its head to show that it heeds them, near or far.
+        val heeds = alive && person && (engaged || !across.isNaN())
+        val rel = if (heeds) wrapAngle(toward - heading) else 0f
         val reach = if (long) FRONT_REACH else HEAD_REACH
-        val target = (if (alive && engaged && person) wrapAngle(rel - faceOff).coerceIn(-reach, reach) else 0f) + relation.lookAside + glance +
+        val target = (if (heeds) wrapAngle(rel - faceOff).coerceIn(-reach, reach) else 0f) + relation.lookAside + glance +
             (if (busy) own!!.pose.lookAside else 0f)
         val near = if (relation.contact) CONTACT_LOOK else reach
         val step = (target.coerceIn(-near, near) - lookYaw) * (1f - exp(-8f * dt))
@@ -1139,7 +1156,7 @@ class LifePlayer(
         gazeMoving = abs(target - lookYaw) > 0.02f
         // It comes to them with its front, not aslant; the face says where the front of the look is.
         // Share a face drawn off the axis between a long trunk and its gaze.
-        val off = if (long) 0.5f * faceOff else faceOff
+        val off = if (!across.isNaN()) across else if (long) 0.5f * faceOff else faceOff
         val error = wrapAngle(rel - off)
         // The whole front turns to them once and stays; only when they have gone well round it turns again.
         // A long body has less room: a little too far and it would stand end-on or flat.
@@ -1508,6 +1525,8 @@ class LifePlayer(
     }
 
     companion object {
+        /** How far a resting thing is turned from the side it was drawn from, in radians. */
+        private const val SIDE_VIEW = 0.45f
         /** A wind-up the other way, the rise, the hold and the soft way back. */
         fun envelope(p: Float): Float {
             fun soft(a: Float, b: Float): Float {

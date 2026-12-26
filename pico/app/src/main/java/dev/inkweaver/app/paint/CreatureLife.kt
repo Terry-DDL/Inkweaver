@@ -102,6 +102,8 @@ internal class CreatureLife(
     /** Where its eyes are and how large its head is, in the drawing's frame; what flies looks at them with it. */
     private val look: BodyBend.Face? = null,
     manners: Manners = Manners(),
+    /** So long that head-on it would be a knot: it rests with its body across. */
+    standsAcross: Boolean = false,
 ) {
     constructor(
         design: FormDesign,
@@ -136,6 +138,8 @@ internal class CreatureLife(
             design.effectiveLife().effectiveTemper(), hasWings(design), legCount, BodyFront.long(design, frontAngle),
             design.world.ground == Ground.WATER || design.world.setting == Setting.WATER, design.effectiveLife().size,
         ),
+        // Only one drawn from the side has a side to stand across with.
+        standsAcross = abs(cos(frontAngle)) > 0.7f && BodyFront.long(design, frontAngle, if (legCount == 0) LEGLESS_ACROSS else ACROSS),
     )
 
     /** The obstacles as seen from its home. */
@@ -147,6 +151,8 @@ internal class CreatureLife(
     init {
         // Until the meshes are measured, the footprint stands for the surface.
         if (alive) player.span = radius
+        player.thing = rigid
+        if (standsAcross && !rigid && !flyer) player.across = if (cos(frontAngle) >= 0f) ACROSS_TURN else -ACROSS_TURN
         player.legged = legCount > 0 || flyer
     }
     /** How far the drawn surface reaches from the middle (IW-62). */
@@ -212,6 +218,35 @@ internal class CreatureLife(
     var scale = 1f; private set
     /** Life has begun: the world stands and the colours are in. */
     var stands = true
+
+    /** A being of a world just opened: it is first seen standing as it was drawn. */
+    var firstSeen = false
+    /** It may stand nearer than it was drawn, to be seen large enough; only the one the world was made for does. */
+    var comesNearer = false
+    private var seenSec = 0f
+    private var shown = false
+    /** Just set down elsewhere; whoever follows its path starts afresh. */
+    var placed = false
+    /** True while it still stands as drawn. */
+    val holding: Boolean get() = firstSeen && seenSec < HOLD_SEC
+    /** Its head has turned, and it may set out. */
+    private val setsOut: Boolean get() = !firstSeen || seenSec >= HOLD_SEC + HEAD_FIRST_SEC
+
+    /** The picture plane of the drawing is turned to the person, a little aside so that depth shows. */
+    private fun showAsDrawn(headX: Float, headZ: Float) {
+        shown = true
+        val far = hypot(headX - homeX, headZ - homeZ)
+        val wanted = max(NEAREST_FIRST, max(drawnLongest, drawn[2]) * DIST_PER_SIZE)
+        if (comesNearer && alive && far > wanted) {
+            val k = 1f - wanted / far
+            startAt(homeX + (headX - homeX) * k, homeZ + (headZ - homeZ) * k)
+        }
+        val turn = if (cos(frontAngle) < -0.1f) -DEPTH_TURN else DEPTH_TURN
+        player.show(frontAngle - atan2(headX - homeX, headZ - homeZ) + turn)
+        // It is put there, it does not walk or trail there.
+        walker?.reset(); walked = false
+        placed = true
+    }
     /** Its size once out; a long flyer is never smaller than makes it impressive. */
     private val stature = if (flyer && long) (plan.stature ?: LONG_FLYER).coerceIn(3f, 6f) else plan.stature
     private val grows = alive && stature != null
@@ -222,6 +257,8 @@ internal class CreatureLife(
     private var homeX = 0f
     private var homeZ = 0f
     private var goalX = 0f
+    private var fromX = 0f
+    private var fromZ = 0f
     private var goalZ = 0f
     private var goalScale = 1f
 
@@ -237,6 +274,7 @@ internal class CreatureLife(
     /** One smooth move out of the drawing: it comes to its own size on the way to its place before the person. */
     private fun walkOut(dt: Float, headX: Float, headZ: Float) {
         if (walkSec == 0f) {
+            fromX = homeX; fromZ = homeZ
             goalScale = (stature!! / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, if (flyer) 6f else 3f)
             // Where it will stand: far enough for its own size, near enough to be well seen.
             resize(goalScale)
@@ -253,7 +291,7 @@ internal class CreatureLife(
         walkSec = minOf(WALK_SEC, walkSec + dt)
         val p = walkSec / WALK_SEC
         val s = p * p * (3f - 2f * p)
-        val x = goalX * s; val z = goalZ * s
+        val x = fromX + (goalX - fromX) * s; val z = fromZ + (goalZ - fromZ) * s
         player.carry(x - homeX, z - homeZ)
         homeX = x; homeZ = z
         resize(Math.pow(goalScale.toDouble(), s.toDouble()).toFloat())
@@ -317,10 +355,15 @@ internal class CreatureLife(
         }
         f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ,
             head?.getOrNull(3) ?: 0f, head?.getOrNull(4) ?: 0f)
-        offsetX = f.x - (nose[0] * cos(f.heading) - nose[2] * sin(f.heading)) * k
-        offsetZ = f.z - (nose[0] * sin(f.heading) + nose[2] * cos(f.heading)) * k
+        // A made thing that hangs still in the air turns its drawn side back to the person.
+        val still = rigid && head != null && f.speed < STILL_IN_AIR
+        val way = if (still) wrapAngle(frontAngle - atan2(head!![0] - f.x, head[2] - f.z) + DEPTH_TURN - f.heading) else 0f
+        aside += wrapAngle(way - aside).coerceIn(-ASIDE_RATE * dt, ASIDE_RATE * dt)
+        val shown = wrapAngle(f.heading + aside)
+        offsetX = f.x - (nose[0] * cos(shown) - nose[2] * sin(shown)) * k
+        offsetZ = f.z - (nose[0] * sin(shown) + nose[2] * cos(shown)) * k
         offsetY = max(dip - sink * k, f.y - nose[1] * k)
-        yaw = wrapAngle(frontAngle - f.heading)
+        yaw = wrapAngle(frontAngle - shown)
         pitchDeg = f.bank * cos(frontAngle) * RAD_TO_DEG
         rollDeg = f.bank * sin(frontAngle) * RAD_TO_DEG
         rollSpinDeg = 0f
@@ -333,6 +376,8 @@ internal class CreatureLife(
         beat = (beat + dt * BEATS * effTempo / sqrt(max(1f, drawnLongest * scale))) % 1f
     }
     private var beat = 0f
+    /** How far a hanging thing is turned from the way it flew. */
+    private var aside = 0f
     private var chainless = false
 
     // In the air the flight shapes the body: it does not rear, curl or coil as it would on the ground.
@@ -373,6 +418,8 @@ internal class CreatureLife(
     var headYaw = 0f; private set
     var speedNow = 0f; private set
     val long: Boolean get() = player.long
+    /** It rests with its body across and turns only its head to the person. */
+    val restsAcross: Boolean get() = !player.across.isNaN()
     val tip: Float get() = if (rigid) 0f else if (flight != null) 0f else player.tip
     val lean: Float get() = if (rigid) 0f else if (flight != null) 0f else player.lean
     val spread: Float get() = if (rigid) 0f else player.spread
@@ -403,6 +450,7 @@ internal class CreatureLife(
     private var callPulses = 1
 
     fun touch(@Suppress("UNUSED_PARAMETER") nowSec: Float, headX: Float, headZ: Float) {
+        endHold()
         touchCallPending = true
         player.triggerTouch(headX, headZ)
     }
@@ -410,13 +458,20 @@ internal class CreatureLife(
     fun forwardTouch(event: Any?, @Suppress("UNUSED_PARAMETER") atSec: Float, head: FloatArray?) {
         if (event != null && event !== lastTouchEvent) {
             lastTouchEvent = event
+            endHold()
             touchCallPending = true
         }
         player.forwardTouch(event, head?.getOrNull(0) ?: FAR, head?.getOrNull(2) ?: 0f)
     }
 
     /** One body step asked for by a rule (IW-43). */
-    fun play(step: LifeStep) = player.play(listOf(step), lastHeadX, lastHeadZ)
+    fun play(step: LifeStep) {
+        endHold()
+        player.play(listOf(step), lastHeadX, lastHeadZ)
+    }
+
+    /** Whoever touches it has seen it. */
+    private fun endHold() { seenSec = max(seenSec, HOLD_SEC + HEAD_FIRST_SEC) }
 
     /** Takes [x], [z] as the place where it is at home, before it is first seen. */
     fun startAt(x: Float, z: Float) {
@@ -426,8 +481,9 @@ internal class CreatureLife(
     fun reset() {
         player.reset()
         walker?.reset()
-        flight = null; beat = 0f; dip = 0f
+        flight = null; beat = 0f; dip = 0f; aside = 0f
         walked = false
+        seenSec = 0f; shown = false
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
         obstacles.clear(); obstacles.addAll(world)
@@ -549,7 +605,11 @@ internal class CreatureLife(
         lastHeadX = headX; lastHeadZ = headZ
         lastHeadY = head?.getOrNull(1) ?: 1.65f
         val prevX = offsetX; val prevZ = offsetZ
-        if (grows && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
+        // The first frame only measures the meshes; it is shown from the second on.
+        if (firstSeen && !shown && head != null && dt > 0f && seenSec == 0f) showAsDrawn(headX, headZ)
+        if (firstSeen && stands && head != null) seenSec += dt
+        val held = holding
+        if (grows && setsOut && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
         if (homeX != 0f || homeZ != 0f) {
             obstacles.clear()
             for (o in world) obstacles.add(o.from(homeX, homeZ))
@@ -565,7 +625,7 @@ internal class CreatureLife(
         }
         player.lookX = head?.getOrNull(3) ?: 0f
         player.lookZ = head?.getOrNull(4) ?: 0f
-        player.advance(dt, headX - homeX, headZ - homeZ)
+        if (!held) player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow
         isActive = moved > 1e-4f || player.isMoving || (keepsAliveAtRest && canMove)
@@ -590,7 +650,9 @@ internal class CreatureLife(
         scaleMul = player.scaleMul * scale
         squashY = player.squashY
         worldFx = player.worldFx
-        if (flyer && (flight != null || (if (grows) walkSec >= WALK_SEC else stands))) fly(dt, head) else walker?.let { walk(it, dt) }
+        if (flyer && (flight != null || (if (grows) walkSec >= WALK_SEC else stands && setsOut))) fly(dt, head) else walker?.let { walk(it, dt) }
+        // It breathes while it stands to be looked at.
+        if (held && alive && !rigid) squashY = 1f + BREATH * sin(timeSec * 2f * PI.toFloat() / BREATH_SEC)
         if (rigid) { pitchDeg = 0f; rollDeg = 0f; squashY = 1f; tiltX = 0f; tiltZ = 0f }
         // What has wheels of its own rolls on them; a thing that is one wheel still rolls as a whole.
         if (rigid && plan.rules.any { it.kind == ActKind.TURN && it.target.isNotEmpty() }) rollSpinDeg = 0f
@@ -689,6 +751,24 @@ internal class CreatureLife(
         private const val GROUNDED_HOP = 0.12f
         const val FAR = 7f
         const val WALK_SEC = 3f
+        /** How long it stands as drawn, and how long its head then turns before it sets out. */
+        const val HOLD_SEC = 4f
+        private const val HEAD_FIRST_SEC = 1f
+        /** About 15 degrees: enough for depth, little enough that the outline stays. */
+        private const val DEPTH_TURN = 0.26f
+        /** At this many times its longer side it fills about two fifths of a view a right angle wide. */
+        private const val DIST_PER_SIZE = 1.2f
+        /** Clear of the person and of the bar by their feet. */
+        private const val NEAREST_FIRST = 2.6f
+        private const val STILL_IN_AIR = 0.3f
+        private const val ASIDE_RATE = 1f
+        private const val BREATH = 0.012f
+        private const val BREATH_SEC = 3.5f
+        /** How many times longer than wide a body is to rest across: without legs, and with them. */
+        private const val LEGLESS_ACROSS = 2f
+        private const val ACROSS = 3f
+        /** How far off the line to the person such a body rests: across, and still within what its neck can turn back. */
+        private const val ACROSS_TURN = 1.15f
         private const val HOME_NEAR = 1.6f
         private const val SMALL = 1.5f
         private const val HOME_PER_METRE = 0.35f
