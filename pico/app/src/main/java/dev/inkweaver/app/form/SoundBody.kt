@@ -53,7 +53,7 @@ object SoundBody {
     }
 
     fun join(design: FormDesign): FormDesign = each(design, { paired(wheels(it)) }) {
-        if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(paired(it)))))
+        if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(paired(coated(it))))))
     }
 
     /** A creature that still has no eye gets its pair last, so that nothing is shaped or moved for their sake. */
@@ -212,6 +212,51 @@ object SoundBody {
         is Box -> cbrt(p.half.x * p.half.y * p.half.z)
         is Limb -> spots(p, if (p.mirror && q.z * p.nodes[2] < 0f) -1f else 1f)
             .minBy { hypot(hypot(it.x - q.x, it.y - q.y), it.z - q.z) }.r
+    }
+
+    /**
+     * A four-legged being's head wears its body's coat: a bare human skin on it is a slip. On a dark coat the eyes are
+     * light, so that the face can be read.
+     */
+    private fun coated(design: FormDesign): FormDesign {
+        val solids = design.parts.filter(::solid)
+        val eyes = design.details.filterIsInstance<Eye>()
+        if (eyes.isEmpty() || solids.isEmpty()) return design
+        val body = solids.filter { !(it is Limb && (it.move == PartMove.STEP || it.move == PartMove.FLAP)) }
+            .maxByOrNull { Anatomy.volume(it) } ?: return design
+        fun holds(p: Part) = eyes.any { Anatomy.distance(p, it.center) < it.radius }
+        val head = solids.filter { it !== body && it is Ball && holds(it) }.maxByOrNull { Anatomy.volume(it) }
+        fun colour(p: Part) = p.color ?: design.skin.tint
+        val legs = solids.sumOf { (if (it is Limb && it.move == PartMove.STEP) (if (it.mirror) 2 else 1) else 0).toInt() }
+        var parts = design.parts
+        if (head != null && legs >= 4 && bare(colour(head)) && !bare(colour(body)) && !Face.person(design)) {
+            val was = colour(head)
+            val near = Anatomy.centre(head)
+            val reach = 2f * cbrt(Anatomy.volume(head) / 4.19f)
+            // Ears, nose and lids of the same skin go with it.
+            parts = parts.map { p ->
+                if (p is Limb && p !== head || !solid(p) || colour(p) != was || apart(Anatomy.centre(p), near) > reach) return@map p
+                p as? Ball ?: return@map p
+                Ball(p.center, p.radii, false, p.blend, p.mirror, colour(body), body.pattern).also { it.tag = p.tag }
+            }
+        }
+        val coat = if (parts === design.parts) colour(head ?: body) else colour(body)
+        var details = design.details
+        if (light(coat) < DARK_COAT && eyes.any { light(it.color) < LIT_EYE }) {
+            details = details.map { d ->
+                if (d !is Eye || light(d.color) >= LIT_EYE) d
+                else Eye(d.center, d.radius, d.look, AMBER, d.mirror).also { it.tag = d.tag }
+            }
+        }
+        return if (parts === design.parts && details === design.details) design else design.with(parts, details)
+    }
+
+    private fun light(color: Int) = 0.3f * (color shr 16 and 255) + 0.6f * (color shr 8 and 255) + 0.1f * (color and 255)
+
+    /** A human skin tone: light, red over green over blue, none of them far behind. */
+    private fun bare(color: Int): Boolean {
+        val r = color shr 16 and 255; val g = color shr 8 and 255; val b = color and 255
+        return r > 170 && g > 0.68f * r && g < 0.9f * r && b > 0.5f * r && b < 0.93f * g
     }
 
     /** One eye as it is seen: a mirrored mark is two of them. */
@@ -874,6 +919,10 @@ object SoundBody {
     private const val MANY_LIMBS = 5
     /** A body is at least this share of its head's radius and its length over this, and grows by no more than this. */
     /** Two eyes of one head are at least this far apart, in metres, so that a face fits between them. */
+    /** A coat darker than this takes eyes at least as light as [LIT_EYE]. */
+    private const val DARK_COAT = 60f
+    private const val LIT_EYE = 100f
+    private const val AMBER = 0xd9a441
     private const val APART = 0.15f
     private const val HOLDS = 0.4f
     private const val SLIMMEST = 40f
