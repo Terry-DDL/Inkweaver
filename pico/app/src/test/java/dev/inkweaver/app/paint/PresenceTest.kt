@@ -365,8 +365,10 @@ class PresenceTest {
     @Test
     fun storedBodiesAreSeenForWhatTheyDo() {
         val dump = System.getenv("SKIN_DUMP")?.let { File(it) }
-        val all = listOf("shelled", "cat", "bird", "fish", "winged", "long").parallelStream().map { name ->
-            val d = (DesignParser.parse(File("src/test/resources/ai/answer-$name.json").readText()) as DesignResult.Success).design
+        // What flies goes round over the person, not up to them on the ground (FlightTest).
+        val all = listOf("shelled", "cat", "bird", "fish", "winged", "long").map { name ->
+            name to (DesignParser.parse(File("src/test/resources/ai/answer-$name.json").readText()) as DesignResult.Success).design
+        }.filterNot { CreatureLife.flies(it.second) }.parallelStream().map { (name, d) ->
             watch(name, d, (PI / 2).toFloat(), dump = dump)
         }.collect(Collectors.toList())
         for (s in all) println("SEEN ${s.name} long=${s.long} face=${s.faceOff.map { it.toInt() }} axis=${s.axisOff.map { it.toInt() }} differs=${s.differs}")

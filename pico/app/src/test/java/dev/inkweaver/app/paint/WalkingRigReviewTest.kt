@@ -67,7 +67,7 @@ class WalkingRigReviewTest {
             limb(P3(0.35f, 1f, -0.17f), P3(0.45f, 1.7f, -0.35f), PartMove.SWAY),
             limb(P3(0.75f, 0.8f, 0f), P3(1.45f, 0.9f, -0.2f), PartMove.WAVE),
         )
-        val design = being(parts, listOf(fan), LifePlan(can = LifeCan(fly = 1f)))
+        val design = being(parts, listOf(fan), LifePlan(can = LifeCan(fly = 0.4f)))
         val rig = rig(design)
         val detailGroups = DetailBuilder.build(design.details, null)
         val binds = detailGroups.map { rig.bindSmooth(it.mesh.positions, indices = it.mesh.indices) }
