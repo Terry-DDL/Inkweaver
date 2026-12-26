@@ -7,6 +7,7 @@ import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchReaction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.cos
@@ -14,6 +15,7 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class DrawingFrontAndRingsTest {
+    // Heading fixtures for the full parser pipeline, including settling, standing, joining and awakening.
     @Test
     fun firstDrawingSetKeepsItsHeadings() = headings(
         "rough", 180, 0, 0, 90, 180, 90, 0, 180, 180, 180, 90, 0,
@@ -62,6 +64,86 @@ class DrawingFrontAndRingsTest {
     }
 
     @Test
+    fun aFrontDrawnClayChainKeepsItsEyesNearTheFaceOfTheSculpture() {
+        val design = fixture("rough2/15")
+        val eyes = design.details.filterIsInstance<Eye>().sortedBy { it.center.x }
+        val built = FormEngine.build(design, 173, PaintLimits.FORM)
+        val sculpted = built.details.flatMap { it.eyeParts }.sortedBy { it.center.x }
+        assertEquals(2, sculpted.size)
+        for ((eye, mesh) in eyes.zip(sculpted)) {
+            assertTrue("eye keeps the drawing-side gaze", mesh.look.z > 0.9f)
+            assertTrue("eye stays within one authored radius of its socket opening",
+                mesh.center.z >= eye.center.z - eye.radius)
+        }
+    }
+
+    @Test
+    fun faceBearingClayKeepsItsWidthAcrossDifferentBodyScales() {
+        val random = Random(17315)
+        repeat(4) {
+            val r = random.nextDouble(0.30, 0.62)
+            val x = random.nextDouble(-0.7, 0.7)
+            val y = 1.4 + 2 * r
+            val z = random.nextDouble(-0.25, 0.25)
+            val nodes = listOf(
+                listOf(x, y - 2 * r, z, r), listOf(x, y, z, r),
+                listOf(x, y + r, z, r), listOf(x, y + 2 * r, z, r * 0.4),
+            ).joinToString(",")
+            val eyes = listOf(x - r * 0.5, x + r * 0.5).joinToString(",") {
+                """{"k":"eye","c":[$it,$y,${z + r * 0.75}],"r":${r * 0.17},"d":[0,0,1]}"""
+            }
+            val fringe = """{"k":"fan","o":[$x,${y - r},$z],"tips":[[${x - r},${y - 2 * r},$z],
+                [${x + r},${y - 2 * r},$z]],"w":$r,"web":0.8}"""
+            val design = parse("""{"kind":"creature","legs":0,"parts":[{"k":"limb","p":[$nodes]}],"details":[$eyes,$fringe]}""")
+            val field = checkNotNull(FormEngine.build(design, 173, PaintLimits.FORM).sculpture).field
+            for (side in listOf(-1, 1)) {
+                val width = (x + side * r * 0.8).toFloat()
+                assertTrue("solid clay supports the face on side $side at scale $r",
+                    field.sample(width, y.toFloat(), z.toFloat()) < -field.step)
+            }
+        }
+    }
+
+    @Test
+    fun theJoinedClayOutlineCoversTheHoleInTheSculpture() {
+        val design = fixture("rough2/05")
+        val field = checkNotNull(FormEngine.build(design, 173, PaintLimits.FORM).sculpture).field
+        for (x in listOf(-0.08f, 0.04f, 0.16f)) {
+            assertTrue("the former opening has clay at x=$x", field.sample(x, 1.60f, 0f) < -field.step)
+        }
+    }
+
+    @Test
+    fun narrowSolidRingsFillAcrossScalesAndOrientations() {
+        val random = Random(173)
+        repeat(12) { i ->
+            val size = random.nextDouble(0.32, 1.3)
+            val phase = random.nextDouble(-PI, PI)
+            val tilt = random.nextDouble(-PI, PI)
+            val centre = P3(0.2f, 3f, 0.4f)
+            fun ring(thickness: Double, closed: Boolean, extra: String = "", life: String = ""): FormDesign {
+                val steps = if (closed) 16 else 9
+                val nodes = (0..steps).joinToString(",") { j ->
+                    val angle = phase + 2 * PI * (j % 16) / 16
+                    val x = centre.x + size * cos(angle)
+                    val y = centre.y + size * sin(angle) * cos(tilt)
+                    val z = centre.z + size * sin(angle) * sin(tilt)
+                    listOf(x, y, z, thickness * size).toString()
+                }
+                val kind = if (i % 2 == 0) "object" else "abstract"
+                return parse("""{"kind":"$kind","parts":[{"k":"limb","p":[$nodes]}$extra]$life}""")
+            }
+            fun solidAtCentre(d: FormDesign) = d.parts.any { (it !is Ball || !it.cut) && Anatomy.distance(it, centre) < 0f }
+            assertTrue("narrow closed ring $i", solidAtCentre(ring(0.65, true)))
+            assertFalse("wide closed ring $i", solidAtCentre(ring(0.25, true)))
+            assertFalse("open arc $i", solidAtCentre(ring(0.65, false)))
+            assertFalse("rolling rim $i", solidAtCentre(ring(0.65, true, life = ""","life":{"motion":{"carry":"roll"}}""")))
+            assertFalse("carved recess $i", solidAtCentre(ring(0.65, true,
+                extra = """,{"k":"cut","c":[0.2,3,0.4],"s":[0.1,0.1,0.1]}""")))
+        }
+    }
+
+    @Test
     fun drawingSetRingsKeepTheirSeamsAndThickness() {
         for ((id, radius, count) in listOf(Triple("05", 0.031f, 2), Triple("12", 0.076f, 2), Triple("12", 0.034f, 2))) {
             val rims = fixture("rough2/$id").details.filterIsInstance<Line>().filter { it.radius == radius }
@@ -92,7 +174,7 @@ class DrawingFrontAndRingsTest {
                 val limb = points.joinToString(",") { (it + r).toString() }
                 val design = parse("""{"kind":"object","parts":[{"k":"limb","p":[$limb]}],"details":[{"k":"line","r":$r,"p":[$line]}]}""")
                 val detail = design.details.filterIsInstance<Line>().single()
-                val nodes = (design.parts.single() as Limb).nodes
+                val nodes = design.parts.filterIsInstance<Limb>().single().nodes
                 val description = "$count points over $sweep degrees with radius $r"
                 assertEquals(description, closes, detail.points.first().coordinates() == detail.points.last().coordinates())
                 assertEquals(description, closes, nodes.take(3) == nodes.takeLast(4).take(3))

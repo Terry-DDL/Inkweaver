@@ -129,6 +129,7 @@ internal class OrganicContext(
     val details: List<Detail> = emptyList(),
     val flatEyes: List<FloatArray> = emptyList(),
     val cranialBalls: Set<Ball> = emptySet(),
+    private val frontFaceLimb: Limb? = null,
 ) {
     private val sideX: Float = -bodyFwdZ
     private val sideZ: Float = bodyFwdX
@@ -142,8 +143,8 @@ internal class OrganicContext(
 
     fun isStandingLeg(p: Limb): Boolean = p in standingLegs
 
-    /** True when [p] is a structural leading wing arm (IW-99c). */
-    fun isWingArmLimb(p: Limb): Boolean = WingFin.isWingArmLimb(p, details)
+    /** A fan attached to a face-bearing body can flare from its side without turning the body into a wing spar. */
+    fun isWingArmLimb(p: Limb): Boolean = p !== frontFaceLimb && WingFin.isWingArmLimb(p, details)
 
     /** True when [p] is an off-ground aquatic hydrofoil flipper or fluke (IW-99c). */
     fun isHydrofoilFlipper(p: Limb): Boolean = WingFin.isHydrofoilFlipper(
@@ -450,6 +451,7 @@ internal class OrganicContext(
      * material, pairs, explicit drawn ends, IW-99b).
      */
     fun limbEndKind(p: Limb, minRadius: Float): LimbEndKind {
+        if (p === frontFaceLimb) return LimbEndKind.NONE
         val nCount = p.nodes.size / 4
         if (nCount < 2) return LimbEndKind.NONE
         val lo = (nCount - 1) * 4
@@ -946,6 +948,7 @@ internal class OrganicContext(
                 details = details,
                 flatEyes = flatEyes,
                 cranialBalls = cranialBalls,
+                frontFaceLimb = BodyFront.frontFaceLimb(parts, eyes),
             )
         }
 

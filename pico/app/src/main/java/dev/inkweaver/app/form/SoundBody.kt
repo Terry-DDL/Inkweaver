@@ -53,7 +53,7 @@ object SoundBody {
     }
 
     fun join(design: FormDesign): FormDesign = each(design, { wheels(it) }) {
-        if (it.details.none { d -> d is Eye }) it else attach(whiskers(face(it)))
+        if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(it))))
     }
 
     /** A creature that still has no eye gets its pair last, so that nothing is shaped or moved for their sake. */
