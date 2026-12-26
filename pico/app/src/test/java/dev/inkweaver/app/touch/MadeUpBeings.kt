@@ -90,6 +90,7 @@ object MadeUpBeings {
         Path("turn on the spot") { t -> floatArrayOf(0f, 0f, if (t < 3f) 0f else if (t < 40f) 2.6f else -0.5f, 0f) },
         Path("small steps") { t -> floatArrayOf(0.9f * (t / 25f).toInt(), 0f, 0f, 0f) },
         Path("faster and stop") { t -> floatArrayOf(if (t < 3f) 0f else 20f, 0f, 0f, if (t < 14f) 0f else if (t < 26f) 1f else 2f) },
+        Path("flee") { t -> floatArrayOf(if (t < 3f) 0f else 24f, 0f, 0f, 2f) },
         Path("following") { t ->
             val s = (t / 20f).toInt()
             val rng = Random(s)
