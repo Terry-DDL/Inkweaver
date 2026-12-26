@@ -22,7 +22,6 @@ import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.WorldPlan
-import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -230,106 +229,6 @@ class FeetAndLegsTest {
             world = WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
             life = LifePlan(material = mat, stature = stature, front = (yawDeg == 90f)),
         )
-    }
-
-    internal fun sheetSubjects(): List<Pair<String, FormDesign>> = listOf(
-        // 6 known subjects from the brief
-        "cat" to renderer.loadDesign("src/test/resources/ai/answer-cat.json"),
-        "dog" to renderer.loadDesign("src/test/resources/anything/a03.json"),
-        "elephant" to renderer.loadDesign("src/test/resources/anything/a04.json"),
-        "bird" to renderer.loadDesign("src/test/resources/ai/answer-bird.json"),
-        "person" to renderer.loadDesign("src/test/resources/anything/a09.json"),
-        "crab" to renderer.loadDesign("src/test/resources/motion/crab.json"),
-        // 6 made-up beings from random seeds (half of the sheet: 0..12 legs, thick/thin, unequal, varied angles)
-        "rand_101" to randomMadeUpBeing(101L),
-        "rand_204" to randomMadeUpBeing(204L),
-        "rand_319" to randomMadeUpBeing(319L),
-        "rand_427" to randomMadeUpBeing(427L),
-        "rand_553" to randomMadeUpBeing(553L),
-        "rand_688" to randomMadeUpBeing(688L),
-    )
-
-    private fun lowerBodyFocus(
-        d: FormDesign,
-        batches: List<PaintedBatch>,
-        frontAngle: Float,
-        worldScale: Float,
-        forFront: Boolean,
-    ): FloatArray {
-        val fx = cos(frontAngle); val fz = sin(frontAngle)
-        // Side view uses yaw = frontAngle + 90 deg, so camera sits along (+sx, +sz) = (-sin(fa), cos(fa)).
-        val sx = -fz; val sz = fx
-        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
-        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
-        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-        for (b in batches) {
-            val p = b.positions
-            for (i in p.indices step 3) {
-                val x = p[i]; val y = p[i + 1]; val z = p[i + 2]
-                if (x < minX) minX = x; if (x > maxX) maxX = x
-                if (y < minY) minY = y; if (y > maxY) maxY = y
-                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
-            }
-        }
-        val cx = (minX + maxX) * 0.5f
-        val cz = (minZ + maxZ) * 0.5f
-        var maxMeshAlong = -Float.MAX_VALUE
-        var maxMeshNearLat = -Float.MAX_VALUE
-        for (b in batches) {
-            val p = b.positions
-            for (i in p.indices step 3) {
-                val dx = p[i] - cx; val dz = p[i + 2] - cz
-                val a = dx * fx + dz * fz
-                val l = dx * sx + dz * sz
-                if (a > maxMeshAlong) maxMeshAlong = a
-                if (l > maxMeshNearLat) maxMeshNearLat = l
-            }
-        }
-        val h = (maxY - minY).coerceAtLeast(0.2f)
-        val rad = sqrt((maxX - minX) * (maxX - minX) + h * h + (maxZ - minZ) * (maxZ - minZ)) * 0.5f
-        val distDesign = (0.7f / worldScale.coerceAtLeast(0.05f)).coerceIn(rad * 0.42f, rad * 4.5f)
-        val halfVis = distDesign * 0.384f
-        val focusY = minY + minOf(h * 0.22f, halfVis * 0.65f)
-        var bestAlong = if (forFront) -Float.MAX_VALUE else Float.MAX_VALUE
-        var minAlong = Float.MAX_VALUE; var maxAlong = -Float.MAX_VALUE
-        var nearLegLat = 0f
-        var found = false
-        for (p in d.parts) {
-            if (p !is Limb || p.nodes.size < 8) continue
-            if (p.move == PartMove.WAG || p.move == PartMove.FLAP || p.move == PartMove.WAVE) continue
-            val lo = p.nodes.size - 4
-            val fy = p.nodes[1]; val ly = p.nodes[lo + 1]
-            if (ly > minY + 0.30f || fy - ly < 0.28f) continue
-            val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
-            for (ms in sides) {
-                val tx = p.nodes[lo]; val tz = p.nodes[lo + 2] * ms
-                val along = (tx - cx) * fx + (tz - cz) * fz
-                val lat = (tx - cx) * sx + (tz - cz) * sz
-                if (along < minAlong) minAlong = along
-                if (along > maxAlong) maxAlong = along
-                if (lat > nearLegLat) nearLegLat = lat
-                if ((forFront && along > bestAlong) || (!forFront && along < bestAlong)) {
-                    bestAlong = along; found = true
-                }
-            }
-        }
-        if (found) {
-            val along = if (forFront) {
-                // Keep camera cleanly outside any protruding nose/trunk while focusing on the front legs.
-                maxOf(bestAlong, maxMeshAlong - distDesign * 0.55f)
-            } else if ((maxAlong - minAlong) <= halfVis * 1.35f) {
-                (minAlong + maxAlong) * 0.5f
-            } else {
-                bestAlong
-            }
-            // Place side focus at the near-side leg plane so the 0.7 m camera never clips inside wide bodies or splayed legs.
-            val lat = if (forFront) 0f else nearLegLat.coerceAtLeast(0f)
-            return floatArrayOf(cx + fx * along + sx * lat, focusY, cz + fz * along + sz * lat)
-        }
-        // Lying or legless subject: focus on the near outer surface so the 0.7 m camera never enters the mesh.
-        val along = if (forFront) maxMeshAlong * 0.85f else 0f
-        val lat = if (forFront) 0f else maxMeshNearLat * 0.85f
-        return floatArrayOf(cx + fx * along + sx * lat, focusY, cz + fz * along + sz * lat)
     }
 
     @Test

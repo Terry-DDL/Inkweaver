@@ -21,7 +21,6 @@ import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.WorldPlan
-import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos

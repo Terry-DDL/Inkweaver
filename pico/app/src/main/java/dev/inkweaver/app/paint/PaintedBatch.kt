@@ -47,11 +47,13 @@ class PaintedBatch(
     val contourTrueSize: Float = 0f,
     val contourBase: FloatArray? = null,
     val contourExtrude: FloatArray? = null,
+    /** When true, binds per-vertex smoothly to [PartRig] bones instead of rigidly per component (IW-99c). */
+    val smoothSkin: Boolean = false,
 ) {
     val triangles: Int get() = indices.size / 3
 
     fun ownedBy(subject: Int) = PaintedBatch(
         texture, layer, positions, uvs, colors, inkColors, indices, transparent, twoSided, sways, subject,
-        contourRefDist, contourTrueSize, contourBase, contourExtrude,
+        contourRefDist, contourTrueSize, contourBase, contourExtrude, smoothSkin,
     )
 }

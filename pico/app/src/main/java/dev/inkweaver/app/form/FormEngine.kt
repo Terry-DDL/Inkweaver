@@ -94,6 +94,7 @@ object FormEngine {
                 walkingLegs = dev.inkweaver.app.paint.PartRig.walkingLegs(d),
                 floor = Anatomy.bellyLine(d),
             )
+            val foilEnv = if (d.kind == DesignKind.CREATURE) FoilEnv.from(d, fx, fz, sculpture) else null
             BuiltSubject(
                 d, sculpture,
                 DetailBuilder.build(
@@ -103,6 +104,9 @@ object FormEngine {
                     isCreature = d.kind == DesignKind.CREATURE,
                     lifeTemper = lifeTemper,
                     person = Face.person(d),
+                    foilEnv = foilEnv,
+                    material = life.effectiveMaterial(d),
+                    hasVoice = life.voice.family != VoiceFamily.NONE || d.nature.moves,
                 ),
             )
         }
