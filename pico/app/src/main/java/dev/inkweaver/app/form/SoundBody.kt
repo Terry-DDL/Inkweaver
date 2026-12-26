@@ -52,8 +52,49 @@ object SoundBody {
         return if (changed) stood.with(moved, stood.details) else stood
     }
 
-    fun join(design: FormDesign): FormDesign = each(design, { wheels(it) }) {
-        if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(it))))
+    fun join(design: FormDesign): FormDesign = each(design, { setDown(wheels(it)) }) {
+        setDown(if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(it)))))
+    }
+
+    /**
+     * The lowest point of what stands or rolls is the ground (IW-175), wherever the answer drew it. What flies, swims
+     * or floats by its own answer, or lives in air or water, stays where it was drawn.
+     */
+    internal fun setDown(design: FormDesign): FormDesign {
+        val world = design.world
+        if (world.setting == Setting.AIR || world.setting == Setting.WATER || world.setting == Setting.UNDERWATER ||
+            world.ground == Ground.WATER
+        ) return design
+        val life = design.effectiveLife()
+        val carry = life.effectiveMotion(design).carry
+        if (carry != MotionCarry.ROLL && (carry == MotionCarry.FLOAT || (life.can?.fly ?: 0f) >= 0.5f ||
+                design.nature.gait == Gait.FLY || design.nature.gait == Gait.SWIM)
+        ) return design
+        val low = lowest(design)
+        if (!low.isFinite() || abs(low) < TOUCH / 3f) return design
+        return design.with(design.parts.map { it.moved(0f, -low, 0f) }, design.details.map { d -> Anatomy.moved(d) { P3(it.x, it.y - low, it.z) } })
+    }
+
+    /** The underside of the lowest solid or mark. */
+    internal fun lowest(design: FormDesign): Float {
+        var low = Float.POSITIVE_INFINITY
+        for (p in design.parts) if (solid(p)) low = min(low, when (p) {
+            is Ball -> p.center.y - p.radii.y
+            is Box -> p.center.y - p.half.y
+            is Limb -> (p.nodes.indices step 4).minOf { p.nodes[it + 1] - p.nodes[it + 3] }
+        })
+        for (d in design.details) {
+            val r = when (d) {
+                is Eye -> d.radius
+                is Spike -> 0f
+                is Line -> d.radius
+                is Curl -> d.radius
+                is Orb -> d.radius
+                is Fan -> 0f
+            }
+            for (q in Anatomy.points(d)) low = min(low, q.y - r)
+        }
+        return low
     }
 
     /** A creature that still has no eye gets its pair last, so that nothing is shaped or moved for their sake. */
