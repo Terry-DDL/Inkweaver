@@ -527,6 +527,29 @@ class SubjectActPlan private constructor(
         private const val SHELL_GAP = 0.015f
         private const val REPEATS = 5f
 
+        /**
+         * What goes right round turns about the axle it was made round: the middle of its own solids. The skin's box
+         * lies off it where something cuts into the part.
+         */
+        private fun axled(design: FormDesign, rule: ActRule): ActBox? {
+            if (rule.kind != ActKind.TURN || abs(rule.amount) < 360f) return null
+            val boxes = design.parts.filter { it.tag == rule.target }.flatMap { part ->
+                val (c, r) = when (part) {
+                    is Ball -> if (part.cut) return@flatMap emptyList<ActBox>() else part.center to part.radii
+                    is Box -> part.center to part.half
+                    is Limb -> return null
+                }
+                (if (part.mirror) listOf(c.z, -c.z) else listOf(c.z)).map { z ->
+                    ActBox(c.x - r.x, c.y - r.y, z - r.z, c.x + r.x, c.y + r.y, z + r.z)
+                }
+            }
+            if (boxes.isEmpty()) return null
+            return ActBox(
+                boxes.minOf { it.minX }, boxes.minOf { it.minY }, boxes.minOf { it.minZ },
+                boxes.maxOf { it.maxX }, boxes.maxOf { it.maxY }, boxes.maxOf { it.maxZ },
+            )
+        }
+
         /** The design's own rules, or those of its shape when it has neither rules nor steps for a touch. */
         fun of(design: FormDesign, meshes: List<FloatArray>, indices: List<IntArray>, outline: BooleanArray): SubjectActPlan? {
             val boxes = meshes.mapNotNull { ActBox.of(it) }
@@ -546,8 +569,18 @@ class SubjectActPlan private constructor(
                 }
             }
             // What is not alive has nothing else: it does its near things again and again while they stay (IW-73).
-            val asked = if (CreatureLife.isAlive(design)) said else said.map {
+            val repeated = if (CreatureLife.isAlive(design)) said else said.map {
                 if (it.on == ActWhen.NEAR && it.every == 0f && !it.stay) it.copy(every = REPEATS) else it
+            }
+            // A made thing does not bend, and what turns on an axle stays on it; ink with no face moves as one whole.
+            val turning = repeated.filter { it.kind == ActKind.TURN }.map { it.target }.toSet()
+            val asked = if (!CreatureLife.rigid(design)) repeated else repeated.filter {
+                when (it.kind) {
+                    ActKind.BEND -> false
+                    ActKind.SLIDE -> design.kind == DesignKind.OBJECT && it.target !in turning
+                    ActKind.TURN, ActKind.SWELL, ActKind.SHAKE -> design.kind == DesignKind.OBJECT
+                    else -> true
+                }
             }
             if (asked.isEmpty()) return null
             val byTag = HashMap<String, Array<FloatArray>>()
@@ -565,7 +598,7 @@ class SubjectActPlan private constructor(
                 // The box of what moves; a part that the surface swallowed whole cannot act.
                 val inside = meshes.indices.mapNotNull { ActBox.of(meshes[it], weight = w[it]) }
                 if (inside.isEmpty()) continue
-                val box = ActBox(
+                val box = axled(design, rule) ?: ActBox(
                     inside.minOf { it.minX }, inside.minOf { it.minY }, inside.minOf { it.minZ },
                     inside.maxOf { it.maxX }, inside.maxOf { it.maxY }, inside.maxOf { it.maxZ },
                 )

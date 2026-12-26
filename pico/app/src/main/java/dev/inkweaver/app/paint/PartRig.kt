@@ -1578,6 +1578,7 @@ internal class PartRig private constructor(
                 mCounter++
             }
 
+            if (CreatureLife.rigid(design)) return null
             val needsSpineOnly = motion.wave > 0.05f || motion.carry == MotionCarry.FLOAT
             val alive = CreatureLife.isAlive(design)
             val bend = if (alive) BodyBend.createCanonical(design, frame) else null
