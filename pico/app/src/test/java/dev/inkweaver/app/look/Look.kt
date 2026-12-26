@@ -202,7 +202,7 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
             }
             mine.forEachIndexed { n, b ->
                 if (b.texture == PaintTexture.GRAIN && !b.smoothSkin) {
-                    binds[n] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = skinBind)
+                    binds[n] = rig.bindDetailsByComponent(b.positions, b.indices, skinBind = skinBind).also { it.onSkin = b.contourBase }
                 }
             }
         }
@@ -253,7 +253,7 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
             val pose = (binds[n]?.outPos ?: b.positions).copyOf()
             if (plan != null && player != null && player.visible) plan.deform(n, pose, player::value)
             if (b.contourBase != null) {
-                val far = Contours.batchAtDistance(b, away).positions
+                val far = if (binds[n] != null) b.positions else Contours.batchAtDistance(b, away).positions
                 for (k in pose.indices) pose[k] += far[k] - b.positions[k]
             }
             for (k in pose.indices step 3) {

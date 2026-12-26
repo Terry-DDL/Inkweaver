@@ -38,6 +38,54 @@ class PreparedPartRig internal constructor(
     fans: List<dev.inkweaver.app.form.FanGeometry> = emptyList(),
     internal val mouthRig: MouthRig? = null,
 ) {
+    init {
+        outlinesFollow(bindingsByBatchIndex.values)
+    }
+
+    /**
+     * An outline shell is cut into other pieces and smoothed another way than what lies under it. Hung on its own it
+     * parts from a thin wing or fin as that bends and shows through as black, so each vertex of it hangs just as the
+     * vertex it outlines.
+     */
+    private fun outlinesFollow(binds: Collection<PartRig.SkinBinding>) {
+        data class Point(val x: Float, val y: Float, val z: Float)
+        fun point(p: FloatArray, v: Int) = Point(p[v * 3], p[v * 3 + 1], p[v * 3 + 2])
+        val places = HashMap<Point, Pair<PartRig.SkinBinding, Int>>()
+        for (under in binds) if (under.onSkin == null) {
+            for (v in 0 until under.vertexCount) places.putIfAbsent(point(under.restDesignPos, v), under to v)
+        }
+        for (line in binds) {
+            val on = line.onSkin ?: continue
+            val anchors = line.detailAnchors.toMutableList()
+            val taken = HashMap<PartRig.DetailAnchor, Int>()
+            for (dv in 0 until line.vertexCount) {
+                val (under, v) = places[point(on, dv)] ?: continue
+                for (k in 0 until 4) { line.joints[dv * 4 + k] = under.joints[v * 4 + k]; line.weights[dv * 4 + k] = under.weights[v * 4 + k] }
+                val bent = under.bend
+                val own = line.bend
+                if (own != null && bent != null) {
+                    own.head[dv] = bent.head[v]
+                    for (k in bent.level.indices) own.level[k][dv] = bent.level[k][v]
+                    val pieces = bent.share.size / under.vertexCount
+                    if (pieces > 0) System.arraycopy(bent.share, v * pieces, own.share, dv * pieces, pieces)
+                }
+                val formed = under.form
+                val form = line.form
+                if (form != null && formed != null) {
+                    form.segment[dv] = formed.segment[v]
+                    form.along[dv] = formed.along[v]
+                }
+                val mine = line.pieceOf
+                val theirs = under.pieceOf
+                if (mine != null && theirs != null) {
+                    val anchor = under.detailAnchors[theirs[v]]
+                    mine[dv] = taken.getOrPut(anchor) { anchors += anchor; anchors.size - 1 }
+                }
+            }
+            line.detailAnchors = anchors
+        }
+    }
+
     /** For a walker: how each mesh hangs on the bones. Made here, while the scene is prepared, not at its first step. */
     internal val hung: Map<PartRig.SkinBinding, Skeleton.Weights> = HashMap<PartRig.SkinBinding, Skeleton.Weights>().also { made ->
         val skeleton = rig.skeleton ?: return@also
