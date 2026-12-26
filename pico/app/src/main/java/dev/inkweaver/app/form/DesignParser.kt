@@ -74,7 +74,7 @@ object DesignParser {
                 val root = reader.read() as Map<*, *>
                 if (root["parts"] is List<*> || root["details"] is List<*> || root["world"] is Map<*, *>) {
                     val read = Settings.enforce(design(root), rest(root["rest"]))
-                    val design = if (stand) Anatomy.standAll(read) else read
+                    val design = if (stand) Face.endear(Anatomy.standAll(read)) else read
                     val empty = design.parts.all { it is Ball && it.cut } && design.details.isEmpty() && design.others.isEmpty() &&
                         design.world.scatter.isEmpty() && design.world.place.isEmpty()
                     return if (empty) DesignResult.Failure(DesignResult.Reason.EMPTY) else DesignResult.Success(design)

@@ -424,7 +424,7 @@ internal class OrganicContext(
                             if (notFlatHead && eyesOnHead && !nearBox && !wideSlab) {
                             var hasSnout = false
                             for (p in parts) {
-                                if (p === bestBall) continue
+                                if (p === bestBall || Face.isSoftMuzzle(p)) continue
                                 when (p) {
                                     is Ball -> if (!p.cut) {
                                         val along = (p.center.x - bestBall.center.x) * fwx + (p.center.y - bestBall.center.y) * fwy + (p.center.z - bestBall.center.z) * fwz
