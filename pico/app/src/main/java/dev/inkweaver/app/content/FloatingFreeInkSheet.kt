@@ -280,9 +280,20 @@ private fun EnterSealButton(hasStrokes: Boolean, onClick: () -> Unit) {
         animationSpec = infiniteRepeatable(tween(1150), RepeatMode.Reverse),
         label = "breath",
     )
+    val density = LocalDensity.current.density.coerceAtLeast(0.5f)
+    var sealLogged by remember { mutableStateOf(false) }
     val sealShape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
+            .onGloballyPositioned { coords ->
+                if (!sealLogged && coords.size.width > 0 && coords.size.height > 0) {
+                    sealLogged = true
+                    val p = coords.positionInRoot()
+                    val cxDp = (p.x + coords.size.width * 0.5f) / density
+                    val cyDp = (p.y + coords.size.height * 0.5f) / density
+                    logDebugSealPlacement(cxDp, cyDp, ContractToWorldTransform.PAPER_PANEL_WIDTH_DP, ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP)
+                }
+            }
             .graphicsLayer {
                 val k = if (hasStrokes) breath else 1f
                 scaleX = k; scaleY = k

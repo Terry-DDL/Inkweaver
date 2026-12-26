@@ -35,6 +35,25 @@ object DebugWholeWay {
     @Volatile var injectedFault = "none" // none | feet | scale | stuck
 }
 
+/** Logs the live Enter seal placement in panel dp, world metres, and normalized screen coords (debug only). */
+internal fun logDebugSealPlacement(cxDp: Float, cyDp: Float, panelW: Float, panelH: Float) {
+    val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
+    val eye = ContractToWorldTransform.REFERENCE_EYE_WORLD
+    val wx = c.x + (cxDp / panelW - 0.5f) * ContractToWorldTransform.PAPER_PANEL_WIDTH_M
+    val wy = c.y - (cyDp / panelH - 0.5f) * ContractToWorldTransform.PAPER_PANEL_HEIGHT_M
+    val wz = c.z
+    val dz = (eye.z - wz).coerceAtLeast(0.05f)
+    val tanHalfFov = 0.673f // PICO emulator symmetric projection ratio
+    val u = (0.5f + ((wx - eye.x) / dz) * 0.5f / tanHalfFov).coerceIn(0f, 1f)
+    val v = (0.5f - ((wy - eye.y) / dz) * 0.5f / tanHalfFov).coerceIn(0f, 1f)
+    Log.i(
+        VIS_TAG,
+        "seal_panel=%.1f,%.1f seal_world=%.3f,%.3f,%.3f seal_screen=%.4f,%.4f".format(
+            java.util.Locale.US, cxDp, cyDp, wx, wy, wz, u, v,
+        ),
+    )
+}
+
 @Composable
 internal fun rememberDebugWholeWay(
     inkState: FreeInkState,
@@ -66,6 +85,8 @@ internal fun rememberDebugWholeWay(
         var prevFeet: FloatArray? = null
         var maxFootSlide = 0f
         var maxGapWindowMs = 0L
+        var stuckAnchorX = Float.NaN
+        var stuckAnchorZ = Float.NaN
         var aiReadyLogged = false
         val startNs = System.nanoTime()
         val frames = ArrayList<Long>(512)
@@ -166,24 +187,31 @@ internal fun rememberDebugWholeWay(
                     val fault = DebugWholeWay.injectedFault
                     val repScale = if (fault == "scale" && (n - startNs) > 3_000_000_000L) snap.scale * 1.18f else snap.scale
                     val repSlide = if (fault == "feet" && (n - startNs) > 2_000_000_000L) maxFootSlide + 0.035f else maxFootSlide
-                    val repGap = if (fault == "stuck" && (n - startNs) > 2_000_000_000L) maxOf(maxGapWindowMs, 1450L) else maxGapWindowMs
+                    val repGap = maxGapWindowMs
                     maxGapWindowMs = 0L
+                    // Dedicated `stuck` fault: freeze reported body position so it stays still even when the person approaches 0.5 m.
+                    if (fault == "stuck" && stuckAnchorX.isNaN()) {
+                        stuckAnchorX = snap.x; stuckAnchorZ = snap.z
+                    }
+                    val bx = if (fault == "stuck") stuckAnchorX else snap.x
+                    val bz = if (fault == "stuck") stuckAnchorZ else snap.z
 
                     val activeHead = DebugWholeWay.headOverride ?: rawHmdHead()
                     val hx = activeHead?.get(0) ?: DebugWholeWay.walkX
                     val hy = activeHead?.get(1) ?: DebugWholeWay.walkY
                     val hz = activeHead?.get(2) ?: DebugWholeWay.walkZ
-                    val dist = kotlin.math.hypot(hx - snap.x, hz - snap.z)
-                    val hasNan = !snap.x.isFinite() || !snap.y.isFinite() || !snap.z.isFinite() ||
+                    val dist = kotlin.math.hypot(hx - bx, hz - bz)
+                    val hasNan = !bx.isFinite() || !snap.y.isFinite() || !bz.isFinite() ||
                         !repScale.isFinite() || !snap.minFootY.isFinite() || !repSlide.isFinite() || !dist.isFinite()
+                    val hasLimbs = snap.feetWorld.isNotEmpty()
                     val tSec = (n - startNs) / 1e9f
                     Log.i(
                         VIS_TAG,
-                        "vis t=%.2f step=%s body=%.3f,%.3f,%.3f scale=%.4f foot_y=%.4f foot_slide=%.4f dist=%.3f head=%.2f,%.2f,%.2f down=%.1f radius=%.3f gap_ms=%d nan=%s moving=%s".format(
+                        "vis t=%.2f step=%s body=%.3f,%.3f,%.3f scale=%.4f foot_y=%.4f foot_slide=%.4f dist=%.3f head=%.2f,%.2f,%.2f down=%.1f radius=%.3f gap_ms=%d nan=%s moving=%s limbs=%s".format(
                             java.util.Locale.US,
-                            tSec, DebugWholeWay.visitStep, snap.x, snap.y, snap.z,
+                            tSec, DebugWholeWay.visitStep, bx, snap.y, bz,
                             repScale, snap.minFootY, repSlide, dist, hx, hy, hz,
-                            DebugWholeWay.downDeg, snap.radius, repGap, hasNan, snap.moving,
+                            DebugWholeWay.downDeg, snap.radius, repGap, hasNan, snap.moving, hasLimbs,
                         ),
                     )
                 }

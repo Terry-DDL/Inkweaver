@@ -33,7 +33,6 @@ REQUIRED_STEPS = ["wait", "near", "round", "squat", "fast", "stop", "away", "ret
 # Sheet touch plane on the 2048x2048 PICO emulator (calibrated from real captures).
 SHEET_X0, SHEET_X1 = 740, 1290
 SHEET_Y0, SHEET_Y1 = 930, 1110
-ENTER_SEAL_XY = (1495, 1495)
 
 
 def adb(device, *args, timeout=25):
@@ -237,30 +236,46 @@ VIS_RE = re.compile(
     r"scale=(?P<scale>[-\d.]+|NaN|Infinity)\s+foot_y=(?P<fy>[-\d.]+|NaN|Infinity)\s+"
     r"foot_slide=(?P<slide>[-\d.]+|NaN|Infinity)\s+dist=(?P<dist>[-\d.]+|NaN|Infinity)\s+"
     r"head=(?P<hx>[-\d.]+),(?P<hy>[-\d.]+),(?P<hz>[-\d.]+)\s+down=(?P<down>[-\d.]+)\s+"
-    r"radius=(?P<rad>[-\d.]+)\s+gap_ms=(?P<gap>\d+)\s+nan=(?P<nan>\w+)\s+moving=(?P<mov>\w+)"
+    r"radius=(?P<rad>[-\d.]+)\s+gap_ms=(?P<gap>\d+)\s+nan=(?P<nan>\w+)\s+moving=(?P<mov>\w+)(?:\s+limbs=(?P<limbs>\w+))?"
 )
+SEAL_RE = re.compile(r"seal_screen=([\d.]+),([\d.]+)")
 
 
-def evaluate_logs(full_log: str, reached_steps: set, break_mode: str):
+def read_seal_tap_xy(device: str):
+    """Reads the live Enter seal screen coordinate logged by the debug app and maps it to display px."""
+    lg = adb(device, "logcat", "-d", "-s", "InkweaverVisitor:I", timeout=15).stdout
+    matches = SEAL_RE.findall(lg)
+    if not matches:
+        return None
+    u, v = float(matches[-1][0]), float(matches[-1][1])
+    sz = adb(device, "shell", "wm", "size", timeout=10).stdout
+    m = re.search(r"(\d+)x(\d+)", sz)
+    dw, dh = (int(m.group(1)), int(m.group(2))) if m else (2160, 2158)
+    return (int(round(u * dw)), int(round(v * dh)), u, v, dw, dh)
+
+
+def evaluate_logs(full_log: str, reached_steps: set, break_mode: str, enter_method: str = "seal_tap", world_elapsed_s: float = 0.0):
     samples = []
     for line in full_log.splitlines():
         m = VIS_RE.search(line)
         if m:
-            d = m.groupdict()
-            samples.append(d)
+            samples.append(m.groupdict())
 
     reasons = []
     exceptions = len(re.findall(r"(FATAL EXCEPTION.*dev\.inkweaver|AndroidRuntime:.*dev\.inkweaver|SIGSEGV.*inkweaver|E Inkweaver)", full_log))
     if exceptions > 0:
         reasons.append(f"exceptions={exceptions}")
 
+    if enter_method != "seal_tap":
+        reasons.append(f"whole_way_fallback (enter={enter_method})")
+
     missing = [s for s in REQUIRED_STEPS if s not in reached_steps]
     if missing:
         reasons.append(f"unreached_steps={','.join(missing)}")
 
     if not samples:
-        reasons.append("no_telemetry_samples")
-        return False, reasons, dict(samples=0, max_slide=0.0, min_foot_y=0.0, min_dist=0.0, scale_delta=0.0, max_gap_ms=0, exceptions=exceptions, missing=missing)
+        reasons.append("blind (no_telemetry_samples)")
+        return False, reasons, dict(samples=0, max_slide=0.0, min_foot_y=0.0, min_dist=99.0, max_move=0.0, scale_delta=0.0, max_gap_ms=0, exceptions=exceptions, missing=missing)
 
     max_slide = 0.0
     min_foot_y = 99.0
@@ -269,11 +284,17 @@ def evaluate_logs(full_log: str, reached_steps: set, break_mode: str):
     scales_standing = []
     max_gap_ms = 0
     nan_count = 0
+    any_limbs = False
+    xs = []; zs = []
 
     for s in samples:
         if s["nan"] == "true":
             nan_count += 1
             continue
+        bx = float(s["bx"]); bz = float(s["bz"])
+        xs.append(bx); zs.append(bz)
+        if s.get("limbs") == "true":
+            any_limbs = True
         fy = float(s["fy"]); by = float(s["by"]); slide = float(s["slide"]); dist = float(s["dist"])
         sc = float(s["scale"]); gap = int(s["gap"])
         max_slide = max(max_slide, slide)
@@ -286,9 +307,17 @@ def evaluate_logs(full_log: str, reached_steps: set, break_mode: str):
                 scales_standing.append(sc)
 
     scale_delta = (max(scales_standing) - min(scales_standing)) if len(scales_standing) >= 2 else 0.0
+    max_move = max((math.hypot(x - xs[0], z - zs[0]) for x, z in zip(xs, zs)), default=0.0) if xs else 0.0
 
+    min_expected = max(1, int(world_elapsed_s / 2.0)) if world_elapsed_s > 0 else 1
+    if len(samples) < min_expected:
+        reasons.append(f"blind (samples={len(samples)}<{min_expected} for {world_elapsed_s:.0f}s)")
     if nan_count > 0:
         reasons.append(f"nan_samples={nan_count}")
+    if min_dist > 1.0:
+        reasons.append(f"never_came_near (min_dist={min_dist:.3f}m>1.0m)")
+    if any_limbs and max_move < 0.05:
+        reasons.append(f"never_moved / stuck_no_motion (move={max_move:.3f}m)")
     if max_slide > 0.01:
         reasons.append(f"foot_slide={max_slide:.4f}m>0.01m")
     if min_foot_y < -0.05 or min_body_y < -0.05:
@@ -306,6 +335,7 @@ def evaluate_logs(full_log: str, reached_steps: set, break_mode: str):
         max_slide=max_slide,
         min_foot_y=min_foot_y,
         min_dist=min_dist,
+        max_move=max_move,
         scale_delta=scale_delta,
         max_gap_ms=max_gap_ms,
         exceptions=exceptions,
@@ -374,15 +404,22 @@ def main():
                 snap("02_drawing_mid.png")
         snap("03_drawing_done.png")
 
-        # Tap the carved vermilion Enter seal directly; confirm entry started via logcat.
-        adb(a.device, "shell", "input", "tap", str(ENTER_SEAL_XY[0]), str(ENTER_SEAL_XY[1]))
-        entered = wait_for_log(a.device, "Enter spatial artwork", timeout=3)
-        enter_method = "seal_tap"
+        # Find Enter seal directly from the app's own debug log (never a hardcoded pixel number).
+        seal = read_seal_tap_xy(a.device)
+        if seal is not None:
+            sx, sy, u, v, dw, dh = seal
+            print(f"seal_from_app=({sx},{sy}) norm=({u:.4f},{v:.4f}) display={dw}x{dh}", flush=True)
+            adb(a.device, "shell", "input", "tap", str(sx), str(sy))
+            entered = wait_for_log(a.device, "Enter spatial artwork", timeout=5)
+            enter_method = "seal_tap" if entered else "whole_way_fallback"
+        else:
+            entered = False
+            enter_method = "seal_missing_fallback"
         if not entered:
             send_cmd(a.device, "enter:0")
             entered = wait_for_log(a.device, "Enter spatial artwork", timeout=8)
-            enter_method = "whole_way_fallback"
         print(f"enter_method={enter_method} entered={entered}", flush=True)
+        t_world_start = time.monotonic()
 
         # Wait for own world & AI handover (bounded so whole visit stays well under 4 min).
         wait_for_log(a.device, "ww_ai_ready", timeout=38)
@@ -414,8 +451,9 @@ def main():
         send_cmd(a.device, "step:reenter"); send_cmd(a.device, "enter:1"); wait_for_log(a.device, "enter_to_solid_ms", timeout=28); time.sleep(0.6)
         reached.add("reenter"); snap("12_reenter.png")
 
+        world_elapsed_s = time.monotonic() - t_world_start
         full_log = adb(a.device, "logcat", "-d", "-s", "InkweaverVisitor:I", "InkweaverFreeInk:I", "AndroidRuntime:E", "DEBUG:F", timeout=20).stdout
-        passed, reasons, stats = evaluate_logs(full_log, reached, a.break_mode)
+        passed, reasons, stats = evaluate_logs(full_log, reached, a.break_mode, enter_method=enter_method, world_elapsed_s=world_elapsed_s)
         elapsed = time.monotonic() - t_start
 
         sheet_path = out_dir / f"visitor_{a.seed}_sheet.png"
@@ -424,9 +462,9 @@ def main():
         verdict = "PASS" if passed else "FAIL"
         summary = [
             f"VERDICT: {verdict}",
-            f"seed={a.seed} break={a.break_mode} enter={enter_method} elapsed_s={elapsed:.1f}",
+            f"seed={a.seed} break={a.break_mode} enter={enter_method} elapsed_s={elapsed:.1f} world_s={world_elapsed_s:.1f}",
             f"design: mood={design['world']['mood']} ground={design['world']['ground']} parts={len(design['parts'])} strokes={len(strokes)}",
-            f"samples={stats['samples']} max_foot_slide_m={stats['max_slide']:.4f} min_foot_y_m={stats['min_foot_y']:.4f} min_dist_m={stats['min_dist']:.3f} scale_delta={stats['scale_delta']:.4f} max_gap_ms={stats['max_gap_ms']} exceptions={stats['exceptions']}",
+            f"samples={stats['samples']} max_foot_slide_m={stats['max_slide']:.4f} min_foot_y_m={stats['min_foot_y']:.4f} min_dist_m={stats['min_dist']:.3f} max_move_m={stats['max_move']:.3f} scale_delta={stats['scale_delta']:.4f} max_gap_ms={stats['max_gap_ms']} exceptions={stats['exceptions']}",
             f"reached={','.join(sorted(reached))}",
             f"reasons={'; '.join(reasons) if reasons else 'none'}",
             f"sheet={sheet_path.name}",
