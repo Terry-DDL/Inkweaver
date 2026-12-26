@@ -14,10 +14,17 @@ class BodyBendHoldsTest {
     private fun run(d: FormDesign, seed: Long, limits: FormLimits = FormLimits()): Result? {
         val sculpt = Sculptor.build(d.parts, 0xffffff, limits) ?: return null
         val frame = BodyFrame(BodyFront.angle(d))
-        val bend = BodyBend.createCanonical(d, frame) ?: return null
+        val alone = BodyBend.createCanonical(d, frame) ?: return null
         val meshes = listOf(sculpt.mesh) + DetailBuilder.build(d.details, sculpt).map { it.mesh }
         val rest = meshes.map { m -> m.positions.copyOf().also { frame.toCanonInPlace(it) } }
-        val binds = rest.map { bend.bind(it) }
+        // Bound as the app does it: a drawn detail goes in one piece with the patch of skin it sits on.
+        val rig = PartRig.create(d, groundY = sculpt.mesh.bounds.minY, frontAngle = BodyFront.angle(d))
+        val own = rig?.bend
+        val bend = own ?: alone
+        val binds = if (own == null) rest.map { alone.bind(it) } else {
+            val skin = rig.bindSmooth(sculpt.mesh.positions, indices = sculpt.mesh.indices)
+            listOf(skin.bend!!) + meshes.drop(1).map { rig.bindDetailsByComponent(it.positions, it.indices, skinBind = skin).bend!! }
+        }
         val prev = rest.map { it.copyOf() }
         val rng = Random(seed)
         var yaw = 0f; var turn = 0f; var look = 0f
