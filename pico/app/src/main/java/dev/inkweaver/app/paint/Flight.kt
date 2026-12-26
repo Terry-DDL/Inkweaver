@@ -293,7 +293,7 @@ internal class Flight(private val length: Float) {
         /** And from this speed they are coming up to it; how long it heeds them, and how fast it turns to them. */
         private const val HEED = 0.25f
         private const val HEED_SEC = 6f
-        private const val HEED_TURN = 4f
+        private const val HEED_TURN = 3f
         private const val LOOK_SEC = 9f
         /** Metres a second: slower than this, somebody is standing; after this long it comes. */
         private const val STILL = 0.2f

@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.touch.LifePlayer
 import dev.inkweaver.app.touch.Manners
 import kotlin.math.PI
@@ -38,20 +39,20 @@ class GestureTest {
         assertTrue("a jump of $jump", jump < 0.12f)
     }
 
-    /** A big one somebody crowds steps back until they see all of it, its head low meanwhile. */
+    /** A big wary one somebody crowds steps back until they see all of it, its head low meanwhile. */
     @Test
     fun aBigOneStepsBackFromWhoeverComesNearerThanItIsLong() {
         val seed = Random.nextInt()
         val rng = Random(seed)
         repeat(20) {
             val length = 2f + rng.nextFloat() * 1.5f
-            val player = LifePlayer(LifePlan(stature = 2f + rng.nextFloat()), radius = 0.5f, obstacles = emptyList())
+            val player = LifePlayer(LifePlan(stature = 2f + rng.nextFloat(), temper = LifeTemper(fear = 1f, curiosity = 0f, anger = 0f, play = 0f)), radius = 0.5f, obstacles = emptyList())
             player.length = length
             var z = 8f
             var low = 0f
             repeat(900) {
-                z = maxOf(player.posZ + 0.6f * length, z - 0.5f * dt)
-                if (hypot(player.posX, player.posZ - z) > length * 0.6f) z = minOf(z, 8f)
+                // Suddenly there, nearer than it is long; then they stand.
+                z = 0.7f * length
                 player.advance(dt, 0f, z)
                 low = maxOf(low, player.bashful)
             }

@@ -826,18 +826,21 @@ class LifePlayer(
         val near = if (big && alive && dist < length) 1f else 0f
         bashful += (near - bashful) * (1f - exp(-BASHFUL_RATE * dt))
         if (bashful > 0.01f) { targetPitch += 0.2f * bashful; targetTip -= 0.1f * bashful }
-        if (step == null || step.action !in BODY_STEPS) {
-            gesture = null; gestureAmount = 0f; gestureProgress = 0f
-            return
+        val made = step?.takeIf { it.action in BODY_STEPS }
+        if (made != null) {
+            gesture = made.action
+            gestureProgress = (stepSec / made.secs).coerceIn(0f, 1f)
         }
-        gesture = step.action
-        gestureProgress = (stepSec / step.secs).coerceIn(0f, 1f)
-        gestureAmount = envelope(gestureProgress)
+        // Cut short, it still comes back softly and never in one frame.
+        val want = if (made != null) envelope(gestureProgress) else 0f
+        gestureAmount += (want - gestureAmount).coerceIn(-GESTURE_RATE * dt, GESTURE_RATE * dt)
+        if (made == null && abs(gestureAmount) < 0.001f) { gesture = null; gestureAmount = 0f; gestureProgress = 0f }
+        if (made == null) return
         val e = gestureAmount
-        when (step.action) {
+        when (made.action) {
             LifeAction.CROUCH, LifeAction.LIE_DOWN, LifeAction.FLATTEN -> { targetTip = -0.3f * e; targetPitch = 0.3f * e }
             LifeAction.REAR -> targetTip = 0.3f * e
-            LifeAction.NOD -> targetPitch = 0.45f * e * abs(sin(gestureProgress * step.times * PI.toFloat()))
+            LifeAction.NOD -> targetPitch = 0.45f * e * abs(sin(gestureProgress * made.times * PI.toFloat()))
             else -> Unit
         }
     }
@@ -1200,9 +1203,10 @@ class LifePlayer(
         val dx = atX - headX; val dz = atZ - headZ
         val d = hypot(dx, dz)
         val stand = standOff(headX, headZ)
-        // A big one keeps its own length, so that all of it can be seen.
-        val crowded = big && d < length
-        val keep = if (!alive) minHeadDist else if (big) maxOf(stand, length) else if (relation.contact) relation.floor else stand
+        // A big one keeps its own length, so that all of it can be seen; a friendly one still lets itself be reached.
+        val wide = big && !friendly && !long
+        val crowded = wide && d < length
+        val keep = if (!alive) minHeadDist else if (wide) maxOf(stand, length) else if (relation.contact) relation.floor else stand
         // Who comes gently to a friendly one is let in. Who comes briskly may not stop: it sets off in time.
         val brisk = ((approach - (if (friendly) GENTLE else SHY_GENTLE)) / BRISKER).coerceIn(0f, 1f)
         val gentle = friendly && !relation.contact && brisk == 0f && !crowded
@@ -1452,6 +1456,8 @@ class LifePlayer(
             val wind = -0.2f * sin(PI.toFloat() * (p / 0.18f).coerceIn(0f, 1f))
             return wind + soft(0.14f, 0.38f) * (1f - soft(0.72f, 1f))
         }
+        /** The quickest a gesture grows or goes, in wholes a second. */
+        private const val GESTURE_RATE = 3f
         private const val QUIET_SEC = 1.5f
         /** From this height on it counts as big and gives a person room to see all of it. */
         const val BIG_STATURE = 1.8f
