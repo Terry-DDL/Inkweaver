@@ -46,6 +46,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var composeOverride: Composition? = null
         @Volatile var lifeFxName: String? = null
         var walkScript = false
+        /** `walk_script=judge`: walks up, stands, walks round and leaves. */
+        var judgeScript = false
         @Volatile var approachDist: Float = 0f
         @Volatile var lifeFxAt = 0.2f
         @Volatile var walkPhase: Float? = null
@@ -85,7 +87,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         composeOverride = Composition.parse(intent?.getStringExtra("compose"))
         lifeFxName = intent?.getStringExtra("life_fx")?.lowercase()
         lifeFxAt = intent?.getStringExtra("life_fx_at")?.toFloatOrNull() ?: 0.2f
-        walkScript = intent?.getStringExtra("walk_script")?.toBooleanStrictOrNull() ?: false
+        judgeScript = intent?.getStringExtra("walk_script") == "judge"
+        walkScript = judgeScript || intent?.getStringExtra("walk_script")?.toBooleanStrictOrNull() ?: false
         approachDist = intent?.getStringExtra("approach")?.toFloatOrNull() ?: 0f
         walkPhase = intent?.getStringExtra("walk_phase")?.toFloatOrNull()
         enterBench = intent?.getStringExtra("enter_bench")?.toBooleanStrictOrNull() ?: false
