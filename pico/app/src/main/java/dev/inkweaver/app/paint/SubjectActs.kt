@@ -65,9 +65,10 @@ class SubjectParts(design: FormDesign) {
     fun weights(positions: FloatArray, tag: String): FloatArray {
         val n = positions.size / 3
         if (tag.isEmpty()) return FloatArray(n) { 1f }
+        val byRef = tag.startsWith("@")
         val own: List<Shape>
         val rest: List<Shape>
-        if (tag.startsWith("@")) {
+        if (byRef) {
             val refs = tag.substring(1).split(',').toHashSet()
             own = shapes.filter { it.ref in refs }
             rest = shapes.filter { it.ref !in refs }
@@ -77,10 +78,10 @@ class SubjectParts(design: FormDesign) {
         }
         return FloatArray(n) { v ->
             val x = positions[v * 3]; val y = positions[v * 3 + 1]; val z = positions[v * 3 + 2]
-            val mine = own.minOfOrNull { it.distance(x, y, z) } ?: Float.MAX_VALUE
+            val mine = own.minOfOrNull { val d = it.distance(x, y, z); if (byRef) abs(d) else d } ?: Float.MAX_VALUE
             if (mine > SOFT) 0f
             else {
-                val other = rest.minOfOrNull { it.distance(x, y, z) } ?: Float.MAX_VALUE
+                val other = rest.minOfOrNull { val d = it.distance(x, y, z); if (byRef) abs(d) else d } ?: Float.MAX_VALUE
                 ((other - mine) / SOFT + 0.5f).coerceIn(0f, 1f)
             }
         }
@@ -253,28 +254,35 @@ object ShapeActs {
             }.map { it.index }
         }
 
-        // 1. Flat panels recessed inside carved cavities: lower/ground-reaching leaves swing open, upper ones light up.
+        // 1. Flat panels recessed inside carved cavities: ground-reaching leaves swing open, upper apertures light up.
         val recessed = nonCutParts.mapNotNull { (idx, p) ->
             val b = p as? Box ?: return@mapNotNull null
             val h = floatArrayOf(b.half.x, b.half.y, b.half.z)
             val sorted = h.copyOf().apply { sort() }
             if (sorted[1] < 0.04f || sorted[0] >= 0.40f * sorted[1]) return@mapNotNull null
+            val thin = if (b.half.z <= b.half.x && b.half.z <= b.half.y) 2 else if (b.half.x <= b.half.y) 0 else 1
+            // Never treat horizontal foundation slabs or steps at ground level as recessed openings.
+            if (thin == 1 && (b.center.y - b.half.y) <= body.minY + 0.15f) return@mapNotNull null
             val inCut = cuts.any { c ->
-                abs(b.center.x - c.center.x) <= c.radii.x + b.half.x + 0.12f &&
-                    abs(b.center.y - c.center.y) <= c.radii.y + b.half.y + 0.12f &&
-                    abs(b.center.z - c.center.z) <= c.radii.z + b.half.z + 0.18f
+                b.half.x <= c.radii.x + 0.08f &&
+                    b.half.y <= c.radii.y + 0.08f &&
+                    b.half.z <= c.radii.z + 0.08f &&
+                    abs(b.center.x - c.center.x) <= c.radii.x * 0.65f + 0.08f &&
+                    abs(b.center.y - c.center.y) <= c.radii.y * 0.65f + 0.08f &&
+                    abs(b.center.z - c.center.z) <= c.radii.z + b.half.z + 0.14f
             }
             if (!inCut) return@mapNotNull null
-            val thin = if (b.half.z <= b.half.x && b.half.z <= b.half.y) 2 else if (b.half.x <= b.half.y) 0 else 1
             Triple(idx, b, thin)
         }
+        // Mark all recessed panels used so none can ever fall through into the spinning-wheel rule.
+        for ((idx, _, _) in recessed) usedParts += idx
+        val floorBand = body.minY + minOf(0.32f, 0.12f * bodyH)
         val openingLeaves = recessed.filter { (_, b, thin) ->
-            thin == 1 || (b.center.y - b.half.y) <= body.minY + 0.25f * bodyH
+            thin == 1 || (b.center.y - b.half.y) <= floorBand
         }
         val apertures = recessed.filter { it !in openingLeaves }
         for ((idx, b, thin) in openingLeaves.take(2)) {
             val attached = boxAttachedDetails(b)
-            usedParts += idx
             usedDetails += attached
             val ref = "@" + (listOf("p$idx") + attached.map { "d$it" }).joinToString(",")
             val (axis, hinge, amount) = when (thin) {
@@ -287,12 +295,11 @@ object ShapeActs {
         if (apertures.isNotEmpty()) {
             if (apertures.size <= 2) {
                 for ((idx, _, _) in apertures) {
-                    usedParts += idx
                     out += ActRule(ActWhen.NEAR, ActKind.LIGHT, target = "@p$idx", amount = 1f, speed = 0.9f, stay = true, color = 0xffd27a)
                     lightCount++
                 }
             } else {
-                val refs = apertures.map { (idx, _, _) -> usedParts += idx; "p$idx" }.joinToString(",")
+                val refs = apertures.joinToString(",") { (idx, _, _) -> "p$idx" }
                 out += ActRule(ActWhen.NEAR, ActKind.LIGHT, target = "@$refs", amount = 1f, speed = 0.9f, stay = true, color = 0xffd27a)
                 lightCount++
             }
@@ -346,7 +353,7 @@ object ShapeActs {
         }
         if (spout != null) {
             usedParts += spout.index
-            out += ActRule(ActWhen.NEAR, ActKind.STEP, target = "@p${spout.index}", step = LifeAction.MIST, amount = 0.9f, secs = 2.0f, every = 3.0f)
+            out += ActRule(ActWhen.NEAR, ActKind.STEP, target = "@p${spout.index}", step = LifeAction.MIST, amount = 0.9f, secs = 2.2f, every = 2.5f)
         } else {
             val flue = nonCutParts.firstOrNull { (idx, p) ->
                 idx !in usedParts && p is Box &&
@@ -365,7 +372,7 @@ object ShapeActs {
                 val emitIdx = cap?.index ?: flue.index
                 usedParts += flue.index
                 cap?.let { usedParts += it.index }
-                out += ActRule(ActWhen.NEAR, ActKind.STEP, target = "@p$emitIdx", step = LifeAction.MIST, amount = 0.85f, secs = 2.0f, every = 3.4f)
+                out += ActRule(ActWhen.NEAR, ActKind.STEP, target = "@p$emitIdx", step = LifeAction.MIST, amount = 0.85f, secs = 2.2f, every = 2.6f)
             }
         }
 
@@ -399,16 +406,9 @@ object ShapeActs {
         // 4. Flat radial discs (wheels, rotors, gears) spin around their thin axis on approach.
         for ((idx, p) in nonCutParts) {
             if (idx in usedParts) continue
-            val half = when (p) {
-                is Ball -> p.radii
-                is Box -> p.half
-                else -> continue
-            }
-            val center = when (p) {
-                is Ball -> p.center
-                is Box -> p.center
-                else -> continue
-            }
+            val b = p as? Ball ?: continue
+            val half = b.radii
+            val center = b.center
             val sorted = floatArrayOf(half.x, half.y, half.z).apply { sort() }
             if (sorted[2] < 0.15f || sorted[1] < 0.72f * sorted[2] || sorted[0] > 0.40f * sorted[2]) continue
             val thin = if (half.x <= half.y && half.x <= half.z) 0 else if (half.y <= half.z) 1 else 2
@@ -577,8 +577,10 @@ class SubjectActPlan private constructor(
                 rules += rule.copy(after = after)
                 // The whole thing turns and swells about its own foot.
                 motions += ActMotion(rule, box, body.cx, if (rule.target.isEmpty()) body.minY else body.cy, body.cz)
-                // A part that spins cannot hand over softly: a vertex half in it would turn half as far and tear the surface.
-                weights += if (ActPlayer.isSpin(rule)) Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } } else w
+                // A spinning part or rigid object leaf/lid cannot hand over softly without tearing or stretching.
+                val rigid = ActPlayer.isSpin(rule) ||
+                    (rule.target.startsWith("@") && (rule.kind == ActKind.TURN || rule.kind == ActKind.SLIDE))
+                weights += if (rigid) Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } } else w
             }
             if (rules.isEmpty()) return null
             joinSpins(rules, motions, weights)

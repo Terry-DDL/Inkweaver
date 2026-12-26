@@ -173,7 +173,15 @@ internal class MountedWorld(
     private val acts = ActStage(
         group, swellRoot, drawOrderGroup, environment, prepared.acts, prepared.batches, prepared.fields, lifeFx, rigPose,
         playStep = { life?.play(it) },
-        subjectPlace = { floatArrayOf(life?.offsetX ?: 0f, life?.offsetY ?: 0f, life?.offsetZ ?: 0f) },
+        subjectPlace = {
+            floatArrayOf(
+                if (creatureMoves) life?.offsetX ?: 0f else 0f,
+                if (creatureMoves) life?.offsetY ?: 0f else 0f,
+                if (creatureMoves) life?.offsetZ ?: 0f else 0f,
+                if (creatureMoves && life != null) life.yaw else subjectTurn,
+                life?.scale ?: 1f,
+            )
+        },
         onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
         subjectLightRgb = subjectGlowRgb,
         translucentSubject = subjectTranslucent,

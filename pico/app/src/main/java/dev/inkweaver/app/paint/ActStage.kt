@@ -133,8 +133,7 @@ internal class ActStage(
             val rule = p.rules[s.rule]
             val rgb = if (rule.kind == ActKind.COLOR || rule.color != LIGHT_RGB) rule.color else subjectLightRgb
             val mesh = upload(s.positions, FloatArray(s.positions.size / 3 * 2), s.indices, rgb, PaintTexture.SOLID, "inkweaver_act_shell_$n")
-            val culling = if (rule.kind == ActKind.LIGHT) MaterialCullingMode.BACK else MaterialCullingMode.NONE
-            val material = material(PaintTexture.SOLID, culling)
+            val material = material(PaintTexture.SOLID, MaterialCullingMode.NONE)
             shells += Shell(s, mesh, material, entity("ActShell_$n", mesh, material, swellRoot))
         }
         var glowCount = 0
@@ -349,16 +348,22 @@ internal class ActStage(
             val strength = player!!.value(g.rule) * rule.amount
             val on = strength > 0.01f
             g.entity.components[ModelComponent::class.java]?.isVisible = on
-            g.material.setOpacity(if (on) strength.coerceIn(0f, 1f) * (if (translucentSubject) 0.35f else 0.68f) else 0f)
+            g.material.setOpacity(if (on) strength.coerceIn(0f, 1f) * (if (translucentSubject) 0.35f else 0.78f) else 0f)
             if (!on) continue
             val c = plan.centre(g.rule)
             val dx = c[0] - (bc?.get(0) ?: 0f)
             val dz = c[2] - (bc?.get(2) ?: 0f)
-            val d = hypot(dx, dz)
-            val nx = if (d > 0.05f) dx / d else 0f
-            val nz = if (d > 0.05f) dz / d else 1f
-            val push = if (plan.rules[g.rule].target.isEmpty()) 0.35f else 0.22f
-            val sc = (plan.size(g.rule) * 2.5f).coerceIn(0.48f, 1.55f) * (0.85f + 0.22f * strength.coerceIn(0f, 1f))
+            val adx = kotlin.math.abs(dx)
+            val adz = kotlin.math.abs(dz)
+            val nx: Float
+            val nz: Float
+            when {
+                adx < 0.05f && adz < 0.05f -> { nx = 0f; nz = 1f }
+                adz >= adx * 0.7f -> { nx = 0f; nz = if (dz >= 0f) 1f else -1f }
+                else -> { nx = if (dx >= 0f) 1f else -1f; nz = 0f }
+            }
+            val push = if (rule.target.isEmpty()) 0.32f else (plan.size(g.rule) * 0.55f).coerceIn(0.14f, 0.22f)
+            val sc = (plan.size(g.rule) * 2.8f).coerceIn(0.55f, 1.55f) * (0.85f + 0.22f * strength.coerceIn(0f, 1f))
             val yaw = kotlin.math.atan2(nx, nz) * 180f / PI.toFloat()
             PaintedBatchRenderer.setTransform(
                 g.entity,
@@ -575,7 +580,13 @@ internal class ActStage(
         }
         val c = if (rule.kind == ActKind.STEP && step == LifeAction.MIST) p.top(i) else p.centre(i)
         val at = subjectPlace()
-        fire(rule, at[0] + c[0], at[1] + c[1], at[2] + c[2], p.size(i))
+        val yaw = if (at.size > 3) at[3] else 0f
+        val sc = if (at.size > 4) at[4] else 1f
+        val cy = cos(yaw); val sy = sin(yaw)
+        val wx = at[0] + (c[0] * cy + c[2] * sy) * sc
+        val wy = at[1] + c[1] * sc
+        val wz = at[2] + (c[2] * cy - c[0] * sy) * sc
+        fire(rule, wx, wy, wz, p.size(i) * sc)
     }
 
     private fun fire(rule: ActRule, x: Float, y: Float, z: Float, radius: Float) {
