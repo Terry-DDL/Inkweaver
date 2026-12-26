@@ -657,7 +657,8 @@ internal object SkinPainter {
                     }
                     hasMouthLine = true
                     mouthX = bx; mouthY = by; mouthZ = bz
-                    mouthHalfW = max(cutLatR * 0.92f, maxEyeR * 1.65f).coerceIn(0.09f, eyeSpread * 0.65f)
+                    val maxHalfWidth = eyeSpread * 0.65f
+                    mouthHalfW = max(cutLatR * 0.92f, maxEyeR * 1.65f).coerceIn(min(0.09f, maxHalfWidth), maxHalfWidth)
                 } else if (hasNose && noseProj < max(eyeSpread * 1.05f, faceR * 1.1f)) {
                     // Snoutless / blunt-muzzle creature without an explicit mouth line or long protruding beak/trunk.
                     val targetY = eyeMidY - max(eyeSpread * 0.52f, maxEyeR * 2.0f)
