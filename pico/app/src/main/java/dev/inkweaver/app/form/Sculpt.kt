@@ -66,6 +66,8 @@ object Sculptor {
         material: SubjectMaterial = SubjectMaterial.SOFT,
         declaredLegs: Int? = null,
         walkingLegs: List<WalkingLeg> = emptyList(),
+        // Nothing is left below this height: the flat belly of what rests on the ground.
+        floor: Float? = null,
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
@@ -83,6 +85,7 @@ object Sculptor {
         val coarse = step * cbrt(Grid(shapes(joined, step, ctx), step).cells / COARSE_CELLS).toFloat()
         if (coarse > step * 1.2f) {
             val rough = fill(joined, coarse, cancel, ctx)
+            flatten(rough, floor)
             step = max(step, coarse * sqrt(triangles(rough) / (limits.sculptureTriangles * 0.92f)))
         }
         // closeSmallGaps keeps the order of the parts, so a leg is found again by its place.
@@ -93,6 +96,7 @@ object Sculptor {
         var tries = 0
         while (true) {
             val field = fill(joined, step, cancel, ctx)
+            flatten(field, floor)
             closeDiagonals(field, cancel)
             val count = triangles(field)
             if (count <= limits.sculptureTriangles) {
@@ -303,6 +307,18 @@ object Sculptor {
             val over = max(Grid(s, step).cells / limits.fieldCells, if (tries++ < 8) work / limits.fieldSamples else 0.0)
             if (over <= 1) return step
             step *= cbrt(over).toFloat() * 1.02f
+        }
+    }
+
+    private fun flatten(field: SculptField, floor: Float?) {
+        if (floor == null) return
+        for (k in 0 until field.nz) for (j in 0 until field.ny) {
+            val under = floor - (field.originY + j * field.step)
+            if (under <= -field.step) continue
+            for (i in 0 until field.nx) {
+                val at = field.index(i, j, k)
+                if (under > field.values[at]) field.values[at] = under
+            }
         }
     }
 
