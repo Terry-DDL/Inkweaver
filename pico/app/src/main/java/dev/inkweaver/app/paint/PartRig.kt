@@ -1,11 +1,17 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.StandingLeg
+import dev.inkweaver.app.form.OrganicContext
+import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.Box
 import dev.inkweaver.app.form.Fan
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.LegGuard
+import dev.inkweaver.app.form.LegIdentity
+import dev.inkweaver.app.form.LegShells
 import dev.inkweaver.app.form.Limb
+import dev.inkweaver.app.form.WalkingLeg
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.PartMove
@@ -28,7 +34,70 @@ class PreparedPartRig internal constructor(
     internal val rig: PartRig,
     internal val bindingsByBatchIndex: Map<Int, PartRig.SkinBinding>,
     internal val eyeRig: EyeRig? = null,
-)
+    shells: LegShells? = null,
+    fans: List<dev.inkweaver.app.form.FanGeometry> = emptyList(),
+) {
+    /** For a walker: how each mesh hangs on the bones. Made here, while the scene is prepared, not at its first step. */
+    internal val hung: Map<PartRig.SkinBinding, Skeleton.Weights> = HashMap<PartRig.SkinBinding, Skeleton.Weights>().also { made ->
+        val skeleton = rig.skeleton ?: return@also
+        data class Point(val x: Float, val y: Float, val z: Float)
+        fun point(points: FloatArray, i: Int) = Point(points[i] + 0f, points[i + 1] + 0f, points[i + 2] + 0f)
+        val fanBones = HashMap<Point, Int>()
+        for (geometry in fans) {
+            val bone = rig.fanBone(skeleton, geometry.fan, geometry.side) ?: continue
+            for (i in geometry.points.indices step 3) fanBones.putIfAbsent(point(geometry.points, i), bone)
+        }
+        // Skin and bones turn a leg about the same point: the centre of its head, which lies inside the trunk.
+        val shellRadii = FloatArray(skeleton.legCount)
+        val legOf = shells?.legs?.map { shell ->
+            val leg = skeleton.legIndex(shell.identity)
+            if (leg >= 0) {
+                skeleton.turnAbout(leg, rig.frame.toCanonX(shell.hipX, shell.hipZ), shell.hipY, rig.frame.toCanonZ(shell.hipX, shell.hipZ))
+                shellRadii[leg] = shell.headRadius
+            }
+            leg
+        }
+        fun of(bind: PartRig.SkinBinding): Skeleton.Weights = made[bind] ?: run {
+            val skin = bind.skin
+            val piece = bind.pieceOf
+            if (skin == null || piece == null) {
+                val ownership = shells?.of(bind.onSkin ?: bind.restDesignPos)
+                if (ownership != null && legOf != null) for (i in ownership.indices) {
+                    val shell = ownership[i]
+                    if (shell >= 0) ownership[i] = legOf[shell].takeIf { it >= 0 } ?: LegShells.TRUNK
+                }
+                skeleton.bind(bind.basePos, ownership, shellRadii.takeIf { ownership != null })
+            } else {
+                // A detail goes in one piece with the patch of skin it sits on.
+                val from = of(skin)
+                val bone = IntArray(piece.size * Skeleton.SLOTS)
+                val share = FloatArray(piece.size * Skeleton.SLOTS)
+                for (v in piece.indices) {
+                    val at = bind.detailAnchors[piece[v]].skinVertex * Skeleton.SLOTS
+                    from.bone.copyInto(bone, v * Skeleton.SLOTS, at, at + Skeleton.SLOTS)
+                    from.share.copyInto(share, v * Skeleton.SLOTS, at, at + Skeleton.SLOTS)
+                }
+                Skeleton.Weights(bone, share)
+            }
+        }.also { weights ->
+            if (fanBones.isNotEmpty()) {
+                val points = bind.onSkin ?: bind.restDesignPos
+                for (i in points.indices step 3) {
+                    val bone = fanBones[point(points, i)] ?: continue
+                    val at = i / 3 * Skeleton.SLOTS
+                    weights.bone[at] = bone
+                    weights.share.fill(0f, at, at + Skeleton.SLOTS)
+                    weights.share[at] = 1f
+                }
+            }
+            made[bind] = weights
+        }
+        bindingsByBatchIndex.values.forEach { of(it) }
+    }
+
+    /** See [dev.inkweaver.app.touch.BodySpec.rearSlope]. */
+    internal val rearSlope = rig.skeleton?.rearSlope(bindingsByBatchIndex.values.map { it.basePos }) ?: Float.MAX_VALUE
+}
 
 /**
  * Single parametric procedural skeleton + dual-quaternion skinning (DQS) for any design (IW-35/IW-39).
@@ -56,6 +125,8 @@ internal class PartRig private constructor(
     val form: BodyForm?,
     /** Maps design-space coordinates into canonical `+x`-front space and back (IW-56). */
     val frame: dev.inkweaver.app.form.BodyFrame = dev.inkweaver.app.form.BodyFrame.IDENTITY,
+    /** The rigid bones of a living body that walks on legs (IW-106); it then takes the place of the layers above. */
+    val skeleton: Skeleton? = null,
 ) {
     enum class Role { BODY, STEP, FLAP, WAG, SWAY, WAVE }
 
@@ -94,6 +165,8 @@ internal class PartRig private constructor(
         /** For details: the skin they sit on, and which of [detailAnchors] each vertex belongs to. */
         var skin: SkinBinding? = null
         var pieceOf: IntArray? = null
+        /** For a contour: where its vertices lie on the skin it is drawn round. */
+        var onSkin: FloatArray? = null
         private val edgeA: IntArray
         private val edgeB: IntArray
         private val edgeRest: FloatArray
@@ -318,6 +391,9 @@ internal class PartRig private constructor(
         val boneIndices: IntArray,
         val sideSign: Int,
         val phaseOffset: Float,
+        val nodes: FloatArray,
+        val fan: Fan? = null,
+        val fanSide: Float = 1f,
     )
 
     val hasLegs: Boolean get() = legChains.isNotEmpty()
@@ -937,11 +1013,45 @@ internal class PartRig private constructor(
             }
         }
 
+        poseAppendages(p, motion, allowFlap, flapWeight, gait, open, swingSide, swingUp)
+
+        // Convert every bone affine 3x4 matrix to a unit dual quaternion and blend with identity by [w].
+        for (i in bones.indices) {
+            val q = i * 8
+            matrixToDualQuat(boneMats, i * 12, boneDq, q)
+            if (w < 0.999f) {
+                var qw = boneDq[q]; var qx = boneDq[q + 1]; var qy = boneDq[q + 2]; var qz = boneDq[q + 3]
+                var dw = boneDq[q + 4]; var dx = boneDq[q + 5]; var dy = boneDq[q + 6]; var dz = boneDq[q + 7]
+                if (qw < 0f) { qw = -qw; qx = -qx; qy = -qy; qz = -qz; dw = -dw; dx = -dx; dy = -dy; dz = -dz }
+                val rw = (1f - w) + w * qw; val rx = w * qx; val ry = w * qy; val rz = w * qz
+                val inv = 1f / sqrt(rw * rw + rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-8f)
+                boneDq[q] = rw * inv; boneDq[q + 1] = rx * inv; boneDq[q + 2] = ry * inv; boneDq[q + 3] = rz * inv
+                boneDq[q + 4] = w * dw * inv; boneDq[q + 5] = w * dx * inv; boneDq[q + 6] = w * dy * inv; boneDq[q + 7] = w * dz * inv
+            }
+        }
+    }
+
+    /** Poses the same moving parts on either the ordinary spine or the walker's posed body. */
+    internal fun poseAppendages(
+        p: Float, motion: MotionParams, allowFlap: Boolean, flapWeight: Float,
+        gait: Float, open: Float, swingSide: Float, swingUp: Float,
+        walker: dev.inkweaver.app.touch.Walker? = null,
+    ) {
         // Non-leg chains (wings, fins, tentacles, tails, plumes, ribbons): follow parent spine bone cleanly.
+        val tau = 2f * PI.toFloat()
         val waveGain = 0.7f + 0.6f * motion.wave
         val waveFreq = motion.waveLen.coerceIn(0.4f, 3.0f)
-        for (mc in motionChains) {
-            System.arraycopy(boneMats, mc.parentSpineIdx * 12, prevMat, 0, 12)
+        var walkBone = walker?.spec?.firstChainBone ?: 0
+        for ((chainIndex, mc) in motionChains.withIndex()) {
+            if (walker == null) {
+                System.arraycopy(boneMats, mc.parentSpineIdx * 12, prevMat, 0, 12)
+            } else {
+                val parent = walker.spec.chains[chainIndex].parent * 12
+                for (r in 0 until 3) {
+                    walker.bones.copyInto(prevMat, r * 4, parent + r * 3, parent + r * 3 + 3)
+                    prevMat[r * 4 + 3] = walker.bones[parent + 9 + r]
+                }
+            }
             for ((seg, bi) in mc.boneIndices.withIndex()) {
                 val b = bones[bi]
                 val rx: Float; val ry: Float; val rz: Float
@@ -984,25 +1094,28 @@ internal class PartRig private constructor(
                 val tz = if (mc.sideSign == 0) sign(b.bx - b.ax) * swingUp * trail else 0f
                 setPivotEuler(localMat, b.ax, b.ay, b.az, rx * gait + px + tx, ry * gait + swingSide * trail, rz * gait + pz + tz, 0f, 0f, 0f)
                 mulAffine(prevMat, localMat, outMat)
-                System.arraycopy(outMat, 0, boneMats, bi * 12, 12)
+                if (walker == null) {
+                    System.arraycopy(outMat, 0, boneMats, bi * 12, 12)
+                } else {
+                    val at = walkBone++ * 12
+                    for (r in 0 until 3) {
+                        outMat.copyInto(walker.bones, at + r * 3, r * 4, r * 4 + 3)
+                        walker.bones[at + 9 + r] = outMat[r * 4 + 3]
+                    }
+                }
                 System.arraycopy(outMat, 0, prevMat, 0, 12)
             }
         }
 
-        // Convert every bone affine 3x4 matrix to a unit dual quaternion and blend with identity by [w].
-        for (i in bones.indices) {
-            val q = i * 8
-            matrixToDualQuat(boneMats, i * 12, boneDq, q)
-            if (w < 0.999f) {
-                var qw = boneDq[q]; var qx = boneDq[q + 1]; var qy = boneDq[q + 2]; var qz = boneDq[q + 3]
-                var dw = boneDq[q + 4]; var dx = boneDq[q + 5]; var dy = boneDq[q + 6]; var dz = boneDq[q + 7]
-                if (qw < 0f) { qw = -qw; qx = -qx; qy = -qy; qz = -qz; dw = -dw; dx = -dx; dy = -dy; dz = -dz }
-                val rw = (1f - w) + w * qw; val rx = w * qx; val ry = w * qy; val rz = w * qz
-                val inv = 1f / sqrt(rw * rw + rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-8f)
-                boneDq[q] = rw * inv; boneDq[q + 1] = rx * inv; boneDq[q + 2] = ry * inv; boneDq[q + 3] = rz * inv
-                boneDq[q + 4] = w * dw * inv; boneDq[q + 5] = w * dx * inv; boneDq[q + 6] = w * dy * inv; boneDq[q + 7] = w * dz * inv
-            }
+    }
+
+    internal fun fanBone(walker: Skeleton, fan: Fan, side: Float): Int? {
+        var first = walker.firstChainBone
+        for (chain in motionChains) {
+            if (chain.fan === fan && chain.fanSide == side) return first
+            first += chain.boneIndices.size
         }
+        return null
     }
 
     /** Returns posed 3D positions `(x, y, z, ...)` of all spine bone joints (length = `(spineCount + 1) * 3`). */
@@ -1153,7 +1266,10 @@ internal class PartRig private constructor(
             val motion = design.effectiveLife().effectiveMotion(design)
             val bones = ArrayList<Bone>()
             val bodyIdx = ArrayList<Int>()
-            val legLimbs = ArrayList<Pair<Limb, Float>>() // limb + design mirror z sign (+1 or -1)
+            val designGround = limbGround(design)
+            val walking = walkingLegs(design, designGround)
+            val roleGround = if (walking.isNotEmpty()) designGround ?: groundY else groundY
+            val legLimbs = ArrayList<Pair<Limb, Float>>()
             val motionChains = ArrayList<MotionChain>()
 
             val anyExplicitLimbMove = design.parts.any { it is Limb && it.move != null }
@@ -1172,7 +1288,7 @@ internal class PartRig private constructor(
                     is Limb -> {
                         val n = p.nodes.size / 4
                         if (n < 2) continue
-                        val role = resolveRole(p, anyExplicitLimbMove, groundY)
+                        val role = resolveRole(p, anyExplicitLimbMove, roleGround)
                         if (role == Role.BODY) {
                             for (ms in mSides) {
                                 var lMinX = Float.MAX_VALUE; var lMaxX = -Float.MAX_VALUE
@@ -1203,7 +1319,7 @@ internal class PartRig private constructor(
                                     partInfos += floatArrayOf(lMinX, lMaxX, lMinY, lMaxY, lMinZ, lMaxZ, lcx / lVol, lcy / lVol, lcz / lVol, lVol)
                                 }
                             }
-                        } else if (role == Role.STEP) {
+                        } else if (role == Role.STEP && usableLeg(p.nodes)) {
                             for (ms in mSides) legLimbs += p to ms
                         }
                     }
@@ -1293,7 +1409,7 @@ internal class PartRig private constructor(
             }
 
             // Pass 2: leg chains (0..40) in canonical `+x`-front space, sorted front-to-back and grouped into rows.
-            val cappedLegs = legLimbs.take(MAX_LEGS)
+            val cappedLegs = if (walking.isEmpty()) legLimbs.take(MAX_LEGS) else walking.map { it.limb to it.identity.side }
             fun canonHipX(pair: Pair<Limb, Float>) = frame.toCanonX(pair.first.nodes[0], pair.first.nodes[2] * pair.second)
             fun canonHipZ(pair: Pair<Limb, Float>) = frame.toCanonZ(pair.first.nodes[0], pair.first.nodes[2] * pair.second)
             val sortedLegs = cappedLegs.sortedWith(
@@ -1392,21 +1508,22 @@ internal class PartRig private constructor(
                 )
             }
 
-            // Pass 3: non-leg PartMove chains on Limbs (`FLAP`, `WAG`, `SWAY`, `WAVE`) in canonical space.
             val limbFlapSides = HashSet<Int>()
+            // Pass 3: non-leg PartMove chains on Limbs (`FLAP`, `WAG`, `SWAY`, `WAVE`) in canonical space.
             var mCounter = 0
             for (p in design.parts) {
                 if (p !is Limb) continue
                 val n = p.nodes.size / 4
                 if (n < 2) continue
-                val role = resolveRole(p, anyExplicitLimbMove, groundY)
+                val role = resolveRole(p, anyExplicitLimbMove, roleGround)
                 if (role == Role.BODY || role == Role.STEP) continue
                 val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
                 for (sz in sides) {
                     val bIds = IntArray(n - 1)
                     val rx0 = frame.toCanonX(p.nodes[0], p.nodes[2] * sz)
                     val rz0 = frame.toCanonZ(p.nodes[0], p.nodes[2] * sz)
-                    val side = if (rz0 > 0.04f) 1 else if (rz0 < -0.04f) -1 else 0
+                    val tip = p.nodes.size - 4
+                    val side = appendageSide(rz0, frame.toCanonZ(p.nodes[tip], p.nodes[tip + 2] * sz))
                     if (role == Role.FLAP) limbFlapSides += side
                     val parentSpine = nearestSpineIndex(rx0, p.nodes[1], rz0)
                     var parent = parentSpine
@@ -1419,7 +1536,7 @@ internal class PartRig private constructor(
                         bIds[i] = bi
                         parent = bi
                     }
-                    motionChains += MotionChain(role, parentSpine, bIds, side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.35f)
+                    motionChains += MotionChain(role, parentSpine, bIds, side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.35f, nodes = canonNodes(p.nodes, sz, frame))
                 }
                 mCounter++
             }
@@ -1441,12 +1558,11 @@ internal class PartRig private constructor(
                 for (sz in sides) {
                     val ax = frame.toCanonX(d.root.x, d.root.z * sz); val az = frame.toCanonZ(d.root.x, d.root.z * sz)
                     val bx = frame.toCanonX(tx, tz * sz); val bz = frame.toCanonZ(tx, tz * sz)
-                    val side = if (az > 0.04f) 1 else if (az < -0.04f) -1 else 0
-                    // Fan details are rigidly anchored to the body/wing skin; skip duplicate FLAP bones when a Limb wing already owns this side.
-                    if (role == Role.FLAP && side in limbFlapSides) continue
+                    val side = appendageSide(az, bz)
+                    if (walking.isEmpty() && role == Role.FLAP && side in limbFlapSides) continue
                     val parentSpine = nearestSpineIndex(ax, d.root.y, az)
                     val bi = addBone(role, 0, parentSpine, ax, d.root.y, az, bx, ty, bz, side = side, r = d.width.coerceAtLeast(0.08f))
-                    motionChains += MotionChain(role, parentSpine, intArrayOf(bi), side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.25f)
+                    motionChains += MotionChain(role, parentSpine, intArrayOf(bi), side, phaseOffset = if (role == Role.FLAP) 0f else mCounter * 0.25f, nodes = floatArrayOf(ax, d.root.y, az, d.width, bx, ty, bz, d.width), fan = d, fanSide = sz)
                 }
                 mCounter++
             }
@@ -1456,7 +1572,73 @@ internal class PartRig private constructor(
             val bend = if (alive) BodyBend.createCanonical(design, frame) else null
             val form = if (alive) BodyForm.createCanonical(design, frame, groundY, long = (bend?.joints ?: 0) > 0) else null
             if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly && bend == null && form == null) return null
-            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, 1f, motion, bend, form, frame)
+            val skeleton = if (walking.isEmpty()) null else {
+                val hanging = motionChains.map { Skeleton.Appendage(it.nodes, detail = it.fan != null) }
+                val context = sculptContext(design, frontAngle)
+                Skeleton.of(design, frame, walking.map { legJoints(it, frame, context) }, hanging) {
+                    resolveRole(it, anyExplicitLimbMove, roleGround) == Role.BODY
+                }
+            }
+            return PartRig(bones, bodyIdx.toIntArray(), legChains, motionChains, bodyCx, bodyCy, bodyCz, spineAxis, groundY, 1f, motion, bend, form, frame, skeleton)
+        }
+
+        /** The limbs a walker stands on, known before it is sculpted so that each gets a skin of its own (IW-114). */
+        fun walkingLegs(design: FormDesign): List<WalkingLeg> = walkingLegs(design, limbGround(design))
+
+        private fun limbGround(design: FormDesign): Float? = design.parts.filterIsInstance<Limb>()
+            .filter { it.nodes.size >= 4 && it.nodes.size % 4 == 0 && it.nodes.all(Float::isFinite) }
+            .minOfOrNull { l -> (0 until l.nodes.size / 4).minOf { l.nodes[it * 4 + 1] - l.nodes[it * 4 + 3] } }
+
+        private fun walkingLegs(design: FormDesign, groundY: Float?): List<WalkingLeg> {
+            if (groundY == null || design.kind != dev.inkweaver.app.form.DesignKind.CREATURE || !CreatureLife.isAlive(design)) return emptyList()
+            if (design.effectiveLife().effectiveMotion(design).carry != MotionCarry.GROUND) return emptyList()
+            val explicit = design.parts.any { it is Limb && it.move != null }
+            return buildList {
+                for ((i, part) in design.parts.withIndex()) {
+                    if (part !is Limb || !usableLeg(part.nodes) || resolveRole(part, explicit, groundY) != Role.STEP) continue
+                    add(WalkingLeg(LegIdentity(i, 1f), part))
+                    if (size == MAX_LEGS) break
+                    if (part.mirror) add(WalkingLeg(LegIdentity(i, -1f), part))
+                    if (size == MAX_LEGS) break
+                }
+            }
+        }
+
+        /** The joints of one standing leg, shaped by the same rule as its skin. */
+        internal fun legJoints(selected: WalkingLeg, frame: dev.inkweaver.app.form.BodyFrame, context: OrganicContext): LegJoints {
+            val limb = selected.limb
+            val leg = StandingLeg.of(limb, limb.nodes, context, 0f)
+            val chain = leg.chain?.takeIf(::usableLeg)
+            return LegJoints(selected.identity, canonNodes(chain ?: limb.nodes, selected.identity.side, frame), leg.bend, chain != null)
+        }
+
+        private fun appendageSide(root: Float, tip: Float): Int =
+            when {
+                abs(root) > 0.04f -> sign(root).toInt()
+                abs(tip) > 0.04f -> sign(tip).toInt()
+                else -> 0
+            }
+
+        private fun usableLeg(nodes: FloatArray): Boolean {
+            if (nodes.size < 8 || nodes.size % 4 != 0 || !nodes.all(Float::isFinite)) return false
+            val last = nodes.size - 4
+            val span = dist3(nodes[0], nodes[1], nodes[2], nodes[last], nodes[last + 1], nodes[last + 2])
+            return span.isFinite() && span >= 2f * dev.inkweaver.app.touch.BodySpec.MIN_SEGMENT
+        }
+
+        /** What the sculptor reads from the whole design to shape a leg. */
+        internal fun sculptContext(design: FormDesign, frontAngle: Float) = OrganicContext.of(
+            design.parts, cos(frontAngle), sin(frontAngle), design.details.filterIsInstance<Eye>(),
+            details = design.details, material = design.effectiveLife().effectiveMaterial(design), declaredLegs = design.declaredLegs,
+        )
+
+        private fun canonNodes(nodes: FloatArray, side: Float, frame: dev.inkweaver.app.form.BodyFrame) = FloatArray(nodes.size) { i ->
+            val n = i - i % 4
+            when (i % 4) {
+                0 -> frame.toCanonX(nodes[n], nodes[n + 2] * side)
+                2 -> frame.toCanonZ(nodes[n], nodes[n + 2] * side)
+                else -> nodes[i]
+            }
         }
 
         /**

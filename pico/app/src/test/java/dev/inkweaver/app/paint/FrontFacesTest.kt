@@ -239,7 +239,9 @@ class FrontFacesTest {
                 if (a != b) parent[b] = a; if (a != c) parent[c] = a
             }
             val comps = (0 until vc).map { find(it) }.toSet().size
-            assertTrue("$name forms 1 connected body, got $comps", comps == 1)
+            // A walker's legs are closed pieces of their own that reach into the trunk (IW-114).
+            val pieces = 1 + (built.sculpture!!.shells?.legs?.size ?: 0)
+            assertTrue("$name forms its trunk and legs, $pieces pieces, got $comps", comps == pieces)
         }
         // Verify octopus arm root fillet is smooth and soft near the body while tips stay separate (in raw sculpt space).
         val octo = renderer.loadDesign("src/test/resources/anything/a01.json")

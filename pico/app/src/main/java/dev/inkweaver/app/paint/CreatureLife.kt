@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.BodyFront
+import dev.inkweaver.app.form.BondWord
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Gait
@@ -24,6 +25,8 @@ import dev.inkweaver.app.touch.LifePlayer
 import dev.inkweaver.app.touch.MotionSoundEmitter
 import dev.inkweaver.app.touch.MotionSoundEvent
 import dev.inkweaver.app.touch.Obstacle
+import dev.inkweaver.app.touch.Stand
+import dev.inkweaver.app.touch.Walker
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -98,6 +101,8 @@ internal class CreatureLife(
         if (longest > 0f) drawnLongest = longest
         player.frame.front = front * scale; player.frame.across = across * scale; player.frame.top = top * scale
     }
+    /** A body that walks on legs: it goes where the motor wants, but only as its legs carry it (IW-106). */
+    var walker: Walker? = null
     private var drawnSpan = radius
     private var drawnLongest = 2f * radius
     private val drawn = FloatArray(3)
@@ -228,6 +233,7 @@ internal class CreatureLife(
 
     fun reset() {
         player.reset()
+        walker?.reset()
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
         obstacles.clear(); obstacles.addAll(world)
@@ -247,6 +253,45 @@ internal class CreatureLife(
 
     fun atHome(): Boolean = hypot(player.posX, player.posZ) < CreatureNumbers.REACH_EPS
 
+    /** The legs carry the body to where the motor is. It is never scaled or squashed and stays level on its feet. */
+    private fun walk(walker: Walker, dt: Float) {
+        val aloft = player.altitude > 0.05f || player.hop > 0.12f
+        val word = player.relation.word
+        // Somebody it could not get away from in time: it ducks.
+        val pressed = player.givingWay && hypot(lastHeadX - walker.x, lastHeadZ - walker.z) < span + DUCK_ROOM
+        val stand = when {
+            pressed -> Stand.CROUCH
+            // On its way out it stays on its feet, whatever it was about to act.
+            player.givingWay -> Stand.UP
+            word == BondWord.SIT || word == BondWord.GROOM || word == BondWord.SCRATCH -> Stand.SIT
+            word == BondWord.LIE || word == BondWord.SLEEP -> Stand.LIE
+            word == BondWord.STALK || word == BondWord.POUNCE -> Stand.CROUCH
+            player.posture == Posture.REAR && player.postureAmount > 0.3f -> Stand.REAR
+            player.posture == Posture.FLAT && player.postureAmount > 0.3f -> Stand.LIE
+            else -> Stand.UP
+        }
+        val urgent = when {
+            word == BondWord.LUNGE -> 2
+            player.givingWay || (player.performing && player.speedNow > 1.2f) -> 1
+            else -> 0
+        }
+        // The head keeps looking where the motor looks, although the body may still be turning.
+        val behind = wrapAngle(player.heading - walker.heading).coerceIn(-1f, 1f)
+        walker.step(
+            dt, offsetX, offsetZ, player.heading, scale, urgent, stand, headYaw - behind, aloft,
+            stones = world, retreat = player.givingWay,
+        )
+        offsetX = walker.x
+        offsetZ = walker.z
+        offsetY = if (aloft) offsetY else 0f
+        yaw = wrapAngle(frontAngle - walker.heading)
+        pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f
+        scaleMul = scale
+        squashY = 1f
+        speedNow = walker.speed
+        isActive = true
+    }
+
     fun advance(
         timeSec: Float,
         head: FloatArray?,
@@ -259,12 +304,13 @@ internal class CreatureLife(
 
         lastHeadX = headX; lastHeadZ = headZ
         val prevX = offsetX; val prevZ = offsetZ
-        if (grows && stands && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
+        if (grows && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
         if (homeX != 0f || homeZ != 0f) {
             obstacles.clear()
             for (o in world) obstacles.add(o.from(homeX, homeZ))
         }
         player.own?.worldSec = timeSec
+        walker?.let { player.headStartSec = it.startAndStopSec(BRISK) }
         player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow
@@ -282,6 +328,7 @@ internal class CreatureLife(
         scaleMul = player.scaleMul * scale
         squashY = player.squashY
         worldFx = player.worldFx
+        walker?.let { walk(it, dt) }
 
         if (onMotionSound != null) {
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
@@ -315,6 +362,9 @@ internal class CreatureLife(
     }
 
     companion object {
+        /** A person's easy walk, m/s, and how close to the outline they are before a body that cannot leave ducks. */
+        private const val BRISK = 1.2f
+        private const val DUCK_ROOM = 0.6f
         const val FAR = 7f
         const val WALK_SEC = 3f
         private const val HOME_NEAR = 1.6f

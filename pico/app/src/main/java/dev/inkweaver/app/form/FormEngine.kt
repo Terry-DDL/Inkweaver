@@ -79,7 +79,8 @@ object FormEngine {
             val fa = BodyFront.angle(d)
             val fx = kotlin.math.cos(fa)
             val fz = kotlin.math.sin(fa)
-            val lifeTemper = d.effectiveLife().effectiveTemper()
+            val life = d.effectiveLife()
+            val lifeTemper = life.effectiveTemper()
             val sculpture = Sculptor.build(
                 d.parts, d.skin.tint, own, cancel,
                 organic = d.kind == DesignKind.CREATURE,
@@ -88,6 +89,9 @@ object FormEngine {
                 eyes = d.details.filterIsInstance<Eye>(),
                 lifeTemper = lifeTemper,
                 details = d.details,
+                material = life.effectiveMaterial(d),
+                declaredLegs = d.declaredLegs,
+                walkingLegs = dev.inkweaver.app.paint.PartRig.walkingLegs(d),
             )
             BuiltSubject(
                 d, sculpture,
@@ -97,6 +101,7 @@ object FormEngine {
                     frontX = fx, frontZ = fz,
                     isCreature = d.kind == DesignKind.CREATURE,
                     lifeTemper = lifeTemper,
+                    person = Face.person(d),
                 ),
             )
         }

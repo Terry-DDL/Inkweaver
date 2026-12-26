@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.touch.Walker
 import dev.inkweaver.app.form.MotionCarry
 
 private const val EASE_SEC = 0.30f
@@ -12,7 +13,7 @@ private const val MOST_SWING = 0.25f
 private const val SWING_RATE = 0.6f
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
-internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 0f, pivotZ: Float = 0f) {
+internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
     /** The posed places of each skinned batch. */
     val pose: Map<Int, FloatArray> =
         prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
@@ -53,6 +54,26 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         }
         most
     } ?: FloatArray(3)
+
+    /** For a body that walks on legs: its walker and how each mesh hangs on the bones. */
+    private val walker = prepared?.rig?.skeleton?.let { s ->
+        val frame = prepared.rig.frame
+        val spec = s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ), prepared.rearSlope)
+        if (spec.canWalk) Walker(spec) else null
+    }
+    /** The walker of a body on legs, for measuring. */
+    val walking get() = walker
+    /** The bones the walker posed, over every mesh. Nothing is scaled, bent or braked. */
+    private fun walk(pr: PreparedPartRig, walker: Walker): Boolean {
+        val skeleton = pr.rig.skeleton!!
+        val floor = minOf(0f, pr.rig.groundY)
+        for (bind in pr.bindingsByBatchIndex.values) {
+            skeleton.skin(walker, pr.hung.getValue(bind), bind.basePos, bind.outPos, floor)
+            pr.rig.frame.toDesignInPlace(bind.outPos)
+        }
+        posed = true
+        return true
+    }
 
     /** How far the front of a long body is turned by now, in radians of `atan2(z, x)`. */
     val stanceTurn: Float get() = stance?.turn ?: 0f
@@ -112,10 +133,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
     /** True when [pose] was rewritten in this call. */
     fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null, localHead: FloatArray? = null): Boolean {
         val pr = prepared ?: return false
-        if (pose.isEmpty()) return false
+        if (pose.isEmpty() || !dt.isFinite()) return false
         life?.span = span
         life?.measured(extent[0], extent[1], extent[2], longest)
-        val k = life?.scale ?: 1f
+        val size = life?.scale ?: 1f
+        val usableSize = size.isFinite() && size > 0f
+        val k = if (usableSize) size else 1f
+        if (!usableSize) life?.walker = null
         if (life != null) {
             trackX += (life.offsetX - atX) / k; trackZ += (life.offsetZ - atZ) / k
             atX = life.offsetX; atZ = life.offsetZ
@@ -139,20 +163,21 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         flapWeight = if (flapWeight < flapTarget) minOf(flapTarget, flapWeight + flapStep) else maxOf(flapTarget, flapWeight - flapStep)
         val form = pr.rig.form?.takeIf { life != null }
         form?.update(dt, life!!.posture, life.postureAmount, life.altitude, life.peer)
-        val bend = pr.rig.bend?.takeIf { life != null }
+        val walkingPose = walker != null && life != null && phaseOverride == null && usableSize
+        val bend = pr.rig.bend?.takeIf { life != null && !walkingPose }
         // A curled body keeps its head and spine where the curl put them (no double bend).
         val uncurled = 1f - (form?.curled ?: 0f)
         bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
-        if (life != null) {
+        if (life != null && !walkingPose) {
             val turn = if (life.long) -life.headYaw * uncurled else 0f
             val spread = life.spread * (1f - 0.35f * flapWeight)
             stance?.update(dt, life.tip, life.lean, spread, turn, life.rise * uncurled, life.curl * uncurled)
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (!eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
+        if (!walkingPose && !eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
         val rawPhase = phaseOverride ?: life?.cyclePhase ?: 0f
         val phase = if (phaseOverride != null || !hasRigPhase) {
             rigPhase = rawPhase
@@ -167,8 +192,16 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             rigPhase = ((rigPhase + delta.coerceIn(-maxStepPhase, maxStepPhase)) % 1f + 1f) % 1f
             rigPhase
         }
-        if (life != null) swingLoose(dt, life)
+        if (life != null) swingLoose(dt, life, k)
         val allowFlap = flapWeight > 1e-3f
+        if (walkingPose && walker != null && life != null) {
+            life.walker = walker
+            pr.rig.poseAppendages(
+                phase, life.motion, allowFlap, flapWeight, weight,
+                form?.open ?: 0f, swingSide, swingUp, walker,
+            )
+            return walk(pr, walker)
+        }
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
         } else if (life != null) {
@@ -231,9 +264,9 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
      * Follow-through (IW-68): tails, ears, feelers, fins and crests that move of themselves arrive late where the body
      * turns or rises, and swing out past it. One underdamped spring; it knows nothing of what hangs on it.
      */
-    private fun swingLoose(dt: Float, life: CreatureLife) {
+    private fun swingLoose(dt: Float, life: CreatureLife, size: Float) {
         val step = dt.coerceIn(0f, 0.05f)
-        val lift = life.offsetY / life.scale
+        val lift = life.offsetY / size
         if (lagYaw.isNaN()) { lagYaw = life.yaw; lagLift = lift }
         turnSpeed += (SWING * SWING * CreatureLife.wrapAngle(life.yaw - lagYaw) - 2f * SWING_DAMP * SWING * turnSpeed) * step
         lagYaw = CreatureLife.wrapAngle(lagYaw + turnSpeed * step)

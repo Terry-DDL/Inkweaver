@@ -26,6 +26,8 @@ class EyePart(
     val lowerLidRange: IntRange,
 )
 
+class FanGeometry internal constructor(val fan: Fan, val side: Float, val points: FloatArray)
+
 /**
  * All details of one colour merged into one mesh. Eyes are kept apart from other pieces of the same
  * colour because they need a glossy material; their iris, pupil, highlight and lids are in the vertex colours.
@@ -36,6 +38,7 @@ class DetailGroup(
     val mesh: FormMesh,
     val skinned: Boolean = false,
     val eyeParts: List<EyePart> = emptyList(),
+    val fans: List<FanGeometry> = emptyList(),
 )
 
 /** Builds the crisp separate pieces of a design. */
@@ -82,6 +85,8 @@ object DetailBuilder {
         frontZ: Float = 0f,
         isCreature: Boolean = true,
         lifeTemper: LifeTemper = lifeTemperFrom(temper),
+        /** Only a being upright like a person has white around its iris and drawn brows (IW-107). */
+        person: Boolean = false,
     ): List<DetailGroup> {
         val filtered = if (sculpture != null) filterOrnament(details, sculpture) else details
         val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
@@ -112,6 +117,11 @@ object DetailBuilder {
         val effEyeFz = eyeFront?.z ?: frontZ
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
+        val fansByKey = HashMap<Pair<Int, Boolean>, ArrayList<FanGeometry>>()
+        val webFans = ArrayList<FanGeometry>()
+        fun recordFan(d: Fan, side: Float, out: MeshBuffer, first: Int, result: MutableList<FanGeometry>) {
+            result += FanGeometry(d, side, out.positions.data.copyOfRange(first * 3, out.vertexCount * 3))
+        }
         var webBuffer: MeshBuffer? = null
         for (d in kept) {
             cancel.check()
@@ -122,8 +132,9 @@ object DetailBuilder {
                 // The second copy is an exact reflection, so mirrored pieces always match.
                 val v = out.vertexCount
                 val t = out.indices.size
-                val part = emit(out, d, quality, sculpture, side, skinTint, temper, lifeTemper, effEyeFx, effEyeFz, isCreature, webbedFans, closedLoops, faceFrame, eyeCenters)
+                val part = emit(out, d, quality, sculpture, side, skinTint, temper, lifeTemper, effEyeFx, effEyeFz, isCreature, webbedFans, closedLoops, faceFrame, eyeCenters, person)
                 if (side < 0) out.reflectZ(v, t)
+                if (d is Fan && d.move != null) recordFan(d, side, out, v, fansByKey.getOrPut(key) { ArrayList() })
                 if (part != null) {
                     val recorded = if (side < 0) reflectEyePartZ(part) else part
                     eyePartsByKey.getOrPut(key) { ArrayList() }.add(recorded)
@@ -137,15 +148,16 @@ object DetailBuilder {
                     val t = wb.indices.size
                     Web.emit(wb, d, isRadialFan(d.root, d.tips), quality.webRings, quality.webCols)
                     if (side < 0) wb.reflectZ(v, t)
+                    if (d.move != null) recordFan(d, side, wb, v, webFans)
                 }
             }
         }
         val result = groups.mapNotNull { (key, buffer) ->
             buffer.build(dropDegenerate = true)?.let {
-                DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty())
+                DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty(), fans = fansByKey[key].orEmpty())
             }
         }
-        val webGroup = webBuffer?.build(dropDegenerate = true)?.let { DetailGroup(0xFFFFFF, eyes = false, it, skinned = true) }
+        val webGroup = webBuffer?.build(dropDegenerate = true)?.let { DetailGroup(0xFFFFFF, eyes = false, it, skinned = true, fans = webFans) }
         return if (webGroup != null) result + webGroup else result
     }
 
@@ -275,12 +287,12 @@ object DetailBuilder {
         out: MeshBuffer, d: Detail, q: Quality, sculpture: Sculpture?, side: Float,
         skinTint: Int, temper: Temper, lifeTemper: LifeTemper, frontX: Float, frontZ: Float,
         isCreature: Boolean, webbedFans: List<Fan>, closedLoops: List<Line>, faceFrame: FaceFrame?,
-        eyeCenters: Map<Pair<Eye, Float>, P3> = emptyMap(),
+        eyeCenters: Map<Pair<Eye, Float>, P3> = emptyMap(), person: Boolean,
     ): EyePart? {
         when (d) {
             is Eye -> {
                 val c = eyeCenters[d to side] ?: if (sculpture == null) d.center else settle(d, sculpture, side)
-                return eye(out, d, c, q, skinTint, temper, lifeTemper, side, frontX, frontZ * side, faceFrame)
+                return eye(out, d, c, q, skinTint, temper, lifeTemper, side, frontX, frontZ * side, faceFrame, person)
             }
             is Orb -> {
                 val angles = FloatArray(q.ballRings - 1) { 180f * (it + 1) / q.ballRings }
@@ -377,9 +389,14 @@ object DetailBuilder {
                 }
                 return
             }
-            val adj = floatArrayOf(a.x, a.y, a.z, b.x, b.y, b.z)
-            Curve.sample(adj, steps)?.let { path ->
-                Curve.tube(out, path, q.tubeSides) { u -> d.radius * (1 - 0.72f * u) }
+            // A thin hair that leaves the face sideways is fine and curved, like a whisker, not a rod.
+            val len = distP3(a, b)
+            val whisker = faceFrame != null && d.radius <= 0.035f && len > 0.12f && abs(b.y - a.y) < 0.5f * len
+            val bow = if (whisker) 0.09f * len else 0f
+            val adj = floatArrayOf(a.x, a.y, a.z, (a.x + b.x) / 2, (a.y + b.y) / 2 + bow, (a.z + b.z) / 2, b.x, b.y - bow, b.z)
+            val thick = if (whisker) d.radius * 0.6f else d.radius
+            Curve.sample(if (whisker) adj else floatArrayOf(a.x, a.y, a.z, b.x, b.y, b.z), steps)?.let { path ->
+                Curve.tube(out, path, q.tubeSides) { u -> thick * (1 - 0.72f * u) }
             }
             return
         }
@@ -934,7 +951,7 @@ object DetailBuilder {
      */
     private fun eye(
         out: MeshBuffer, d: Eye, center: P3, q: Quality, skinTint: Int, temper: Temper,
-        lifeTemper: LifeTemper, side: Float, frontX: Float, frontZ: Float, faceFrame: FaceFrame?,
+        lifeTemper: LifeTemper, side: Float, frontX: Float, frontZ: Float, faceFrame: FaceFrame?, person: Boolean,
     ): EyePart {
         val origLook = unit(d.look)
         val hasFront = frontX * frontX + frontZ * frontZ > 0.25f
@@ -974,8 +991,14 @@ object DetailBuilder {
         val skinG = ((skinTint shr 8) and 255) / 255f
         val skinB = (skinTint and 255) / 255f
 
-        val pupilRx = (0.28f - 0.11f * proud + 0.08f * shy + 0.02f * merry).coerceIn(0.16f, 0.37f)
-        val pupilRy = (0.32f + 0.11f * proud + 0.05f * shy + 0.01f * merry).coerceIn(0.28f, 0.44f)
+        // An animal's iris fills the opening; its pupil is wide in calm and narrow in fright. A person's stays small.
+        val iris = if (person) 0.72f else 0.95f
+        val pupilRx = if (person) (0.28f - 0.11f * proud + 0.08f * shy + 0.02f * merry).coerceIn(0.16f, 0.37f) else
+            (0.56f - 0.30f * shy - 0.22f * proud).coerceIn(0.24f, 0.56f)
+        val pupilRy = if (person) (0.32f + 0.11f * proud + 0.05f * shy + 0.01f * merry).coerceIn(0.28f, 0.44f) else
+            (0.58f - 0.06f * shy).coerceIn(0.50f, 0.58f)
+        // Deeper than the pigment alone, so that a large iris glows and does not glare.
+        val deep = if (person) 1f else 0.72f
 
         fun paintEyeballVertex(angleDeg: Float, phi: Float) {
             val radAngle = (angleDeg * PI / 180.0).toFloat()
@@ -992,20 +1015,21 @@ object DetailBuilder {
             val rimShade = 1f - smoothStep(0.68f, 1.05f, sinA) * 0.32f
             val topLidShade = 1f - smoothStep(0.06f, 0.52f, ly) * (0.42f + 0.14f * proud)
             val tearGlint = (1f - smoothStep(0.05f, 0.18f, abs(ly + 0.56f))) * (1f - smoothStep(0.18f, 0.48f, abs(lx))) * 0.14f
-            var cr = (0.96f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
-            var cg = (0.94f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
-            var cb = (0.91f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
+            var cr = (0.91f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
+            var cg = (0.87f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
+            var cb = (0.83f * rimShade * topLidShade + tearGlint).coerceIn(0f, 1f)
+            if (!person) { cr = 0.075f; cg = 0.055f; cb = 0.050f }
 
             // Jewel-clear iris (~46 deg radius) framed by upper lid resting directly across its top rim (no staring halo!).
-            val irisMask = 1f - smoothStep(0.68f, 0.76f, dist)
+            val irisMask = 1f - smoothStep(iris - 0.04f, iris + 0.04f, dist)
             if (irisMask > 0.001f) {
-                val limbal = smoothStep(0.55f, 0.72f, dist)
+                val limbal = smoothStep(iris - 0.17f, iris, dist)
                 val innerGlow = 1f - smoothStep(0.24f, 0.56f, dist)
                 val stria = 0.90f + 0.18f * sin(phi * 13f + cos(phi * 5f))
                 val irisShade = (0.86f + 0.30f * innerGlow) * stria * (0.68f + 0.32f * topLidShade)
-                var ir = (irBase * irisShade + innerGlow * 0.08f).coerceIn(0f, 1f)
-                var ig = (igBase * irisShade + innerGlow * 0.06f).coerceIn(0f, 1f)
-                var ib = (ibBase * irisShade + innerGlow * 0.04f).coerceIn(0f, 1f)
+                var ir = (irBase * deep * irisShade + innerGlow * 0.08f).coerceIn(0f, 1f)
+                var ig = (igBase * deep * irisShade + innerGlow * 0.06f).coerceIn(0f, 1f)
+                var ib = (ibBase * deep * irisShade + innerGlow * 0.04f).coerceIn(0f, 1f)
                 // Luminous wet crescent bounce in lower-opposite iris for moist depth.
                 val bounceD = sqrt((gx - 0.14f) * (gx - 0.14f) + (gy + 0.24f) * (gy + 0.24f))
                 val bounce = (1f - smoothStep(0.04f, 0.28f, bounceD)) * (0.40f + 0.12f * merry)

@@ -87,6 +87,11 @@ class PaintedWorld private constructor(
     /** Baked per-subject painted body and dry-brush pattern atlas, or null for drawings/landscapes (IW-65). */
     val skinPicture: SkinPicture? = null,
 ) {
+    /** For each subject that is sculpted in shells (IW-114), by its number. */
+    internal var movingFans: Map<Int, List<dev.inkweaver.app.form.FanGeometry>> = emptyMap()
+    internal var legShells: Map<Int, dev.inkweaver.app.form.LegShells> = emptyMap()
+        private set
+
     /**
      * The ground within 16 m of the middle in fine strokes, to lay over the large ground picture just above its height. Takes
      * a second and 32 MB, so call it once in the background and let go of the arrays after the upload.
@@ -181,13 +186,19 @@ class PaintedWorld private constructor(
                     )
                 }
             }
+            val shells = (listOf(built.sculpture) + built.others.map { it.sculpture })
+                .mapIndexedNotNull { n, sculpture -> sculpture?.shells?.let { n to it } }.toMap()
             return assemble(
                 solids, built.world, seed, limits, cancel, others,
                 skinShapes = built.design?.let { SkinUv.shapesFor(it) },
                 skinDesign = built.design,
                 skinField = built.sculpture?.field,
                 skinSpec = skin,
-            )
+            ).also { w ->
+                w.legShells = shells
+                w.movingFans = (listOf(built.details) + built.others.map { it.details })
+                    .mapIndexedNotNull { n, details -> details.flatMap { it.fans }.takeIf { it.isNotEmpty() }?.let { n to it } }.toMap()
+            }
         }
 
         /**

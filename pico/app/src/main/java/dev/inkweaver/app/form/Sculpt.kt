@@ -37,7 +37,12 @@ class SculptField internal constructor(
     }
 }
 
-class Sculpture(val mesh: FormMesh, val field: SculptField)
+class Sculpture(
+    val mesh: FormMesh,
+    val field: SculptField,
+    /** The shells of a walker, whose [mesh] is the trunk and each leg by itself; null for one skin (IW-114). */
+    val shells: LegShells? = null,
+)
 
 /** Fuses parts with a smooth-union distance field and extracts the surface with surface nets. */
 object Sculptor {
@@ -58,6 +63,9 @@ object Sculptor {
         eyes: List<Eye> = emptyList(),
         lifeTemper: LifeTemper? = null,
         details: List<Detail> = emptyList(),
+        material: SubjectMaterial = SubjectMaterial.SOFT,
+        declaredLegs: Int? = null,
+        walkingLegs: List<WalkingLeg> = emptyList(),
     ): Sculpture? {
         if (parts.none { it !is Ball || !it.cut }) return null
         val sharp = parts.any { it is Box && it.hasTaper }
@@ -66,7 +74,9 @@ object Sculptor {
             !organic && parts.any { it is Box } -> closeSmallGaps(parts, 0.08f)
             else -> parts
         }
-        val ctx = if (organic) OrganicContext.of(joined, frontX, frontZ, eyes, lifeTemper, details) else null
+        val ctx = if (organic) {
+            OrganicContext.of(joined, frontX, frontZ, eyes, lifeTemper, details, material, declaredLegs)
+        } else null
         var step = startStep(joined, limits, ctx)
 
         // A small grid predicts the step that meets the triangle budget, so the full grid is rarely redone.
@@ -75,12 +85,20 @@ object Sculptor {
             val rough = fill(joined, coarse, cancel, ctx)
             step = max(step, coarse * sqrt(triangles(rough) / (limits.sculptureTriangles * 0.92f)))
         }
+        // closeSmallGaps keeps the order of the parts, so a leg is found again by its place.
+        val walking = walkingLegs.mapNotNull { leg ->
+            val limb = joined.getOrNull(leg.identity.partIndex) as? Limb ?: return@mapNotNull null
+            WalkingLeg(leg.identity, limb)
+        }
         var tries = 0
         while (true) {
             val field = fill(joined, step, cancel, ctx)
             closeDiagonals(field, cancel)
             val count = triangles(field)
             if (count <= limits.sculptureTriangles) {
+                if (ctx != null && walking.isNotEmpty()) {
+                    shells(joined, walking, step, count, limits.sculptureTriangles, color, cancel, sharp, ctx)?.let { return it }
+                }
                 return surface(field, color, cancel, sharp, organic)?.let { Sculpture(it, field) }
             }
             tries++
@@ -178,7 +196,7 @@ object Sculptor {
      * Solids the grid cannot hold are thickened. No point is farther than sqrt(3)/2 = 0.866 steps from a
      * grid point, so a limb of this radius always covers an unbroken row of them, at any place and angle.
      */
-    private fun shapes(parts: List<Part>, step: Float, ctx: OrganicContext?): Shapes {
+    internal fun shapes(parts: List<Part>, step: Float, ctx: OrganicContext?, spined: Boolean = true): Shapes {
         val thin = step * 0.87f
         val strandThin = step * 1.15f
         val solids = ArrayList<Shape>()
@@ -188,7 +206,7 @@ object Sculptor {
             is Limb -> {
                 if (ctx != null && p.nodes.size >= 4) {
                     val minR = if (p.move == PartMove.WAVE) strandThin else thin
-                    val sh = OrganicLimb(p, minR, ctx)
+                    val sh = OrganicLimb(p, minR, ctx, girdled = spined)
                     solids.add(sh); ordered.add(sh to false)
                 } else if (p.nodes.size >= 12) {
                     val curved = Curve.resampleLimb(p.nodes, p.move, isLeg = false, organic = false)
@@ -246,7 +264,8 @@ object Sculptor {
                         min(p.blend, max(minR * 0.46f, 0.03f))
                     }
                     val relief = if (p === ctx.faceTarget) ctx.faceRelief else null
-                    val sh = Ellipsoid(p.center, p.radii, thin, organicBlend, p.mirror, sculpted = true, face = relief)
+                    val trunkProf = if (!p.mirror && p !== ctx.faceTarget && isStructural) ctx.trunkProfileForBall(p) else null
+                    val sh = Ellipsoid(p.center, p.radii, thin, organicBlend, p.mirror, sculpted = true, face = relief, trunk = trunkProf)
                     solids.add(sh); ordered.add(sh to false)
                 } else {
                     val sh = Ellipsoid(p.center, p.radii, thin, p.blend, p.mirror)
@@ -258,7 +277,7 @@ object Sculptor {
             }
         }
         // Continuous dorsal line of the back unifying torso/waist/neck within existing bounding envelope (IW-86).
-        val spine = ctx?.backSpine
+        val spine = if (spined) ctx?.backSpine else null
         if (spine != null) {
             val sh = CurvedLimb(spine, thin, blend = 0.22f, mirror = false)
             solids.add(sh); ordered.add(sh to false)
@@ -287,8 +306,10 @@ object Sculptor {
         }
     }
 
-    private fun fill(parts: List<Part>, step: Float, cancel: CancelCheck, ctx: OrganicContext?): SculptField {
-        val s = shapes(parts, step, ctx)
+    private fun fill(parts: List<Part>, step: Float, cancel: CancelCheck, ctx: OrganicContext?): SculptField =
+        fill(shapes(parts, step, ctx), step, cancel)
+
+    internal fun fill(s: Shapes, step: Float, cancel: CancelCheck): SculptField {
         val grid = Grid(s, step)
         val ox = grid.ox; val oy = grid.oy; val zero = grid.zero
         val nx = grid.nx; val ny = grid.ny; val nz = grid.nz
@@ -346,7 +367,7 @@ object Sculptor {
      * sheets of the surface can share an edge and the mesh is not closed. Filling stays within the box
      * around the solid, so it ends.
      */
-    private fun closeDiagonals(field: SculptField, cancel: CancelCheck) {
+    internal fun closeDiagonals(field: SculptField, cancel: CancelCheck) {
         val f = field.values
         val nx = field.nx
         val up = nx * field.ny
@@ -377,7 +398,7 @@ object Sculptor {
     // --- surface nets ---
 
     /** Every grid edge that crosses the surface becomes one quad. */
-    private fun triangles(field: SculptField): Int {
+    internal fun triangles(field: SculptField): Int {
         val f = field.values
         val nx = field.nx
         val up = nx * field.ny
@@ -395,7 +416,7 @@ object Sculptor {
         return quads * 2
     }
 
-    private fun surface(field: SculptField, color: Int, cancel: CancelCheck, sharp: Boolean, organic: Boolean = false): FormMesh? {
+    internal fun surface(field: SculptField, color: Int, cancel: CancelCheck, sharp: Boolean, organic: Boolean = false): FormMesh? {
         val f = field.values
         val nx = field.nx; val ny = field.ny; val nz = field.nz
         val up = nx * ny
