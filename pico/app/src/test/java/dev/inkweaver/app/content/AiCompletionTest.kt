@@ -180,79 +180,39 @@ class AiCompletionTest {
         assertEquals(Phase.STEADY, timeline.phase); assertFalse(stage.committed)
     }
 
-    private val dog = parsed(resource("answer-cat.json"))
-
-    /** An entry that waits in ink, with a stand-in that comes when [due] is completed. */
-    private inner class Late(val stage: Stage = Stage().also { it.gate.complete(Unit) }) {
+    @Test
+    fun aSlowAnswerShowsNothingButTheWaitingInkUntilItComes() = runBlocking {
+        val stage = Stage().also { it.gate.complete(Unit) }
         val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
         val answer = CompletableDeferred<AiResult>()
-        val due = CompletableDeferred<Unit>()
-        var playing = false
-        val log = ArrayList<String>()
-        val ai = AiCompletion(timeline, stage, { answer.await() }, { it.removeFirst().run() }, log::add, { cat }, { due.await() }, { playing })
-        var lowest = 1f
-
-        fun frames(n: Int) = repeat(n) { timeline.tick(0.05f); ai.frame(0.05f) }
-    }
-
-    private fun late(block: Late.() -> Unit) = runBlocking {
-        val l = Late()
-        val asking = launch(Dispatchers.Unconfined) { l.ai.ask() }
-        l.timeline.onWorldUploaded(l.timeline.generation)
-        l.block()
+        var made = 0
+        val ai = AiCompletion(timeline, stage, { answer.await() }, { it.removeFirst().run() }, {}, { made++; cat })
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        timeline.onWorldUploaded(timeline.generation)
+        repeat(900) { timeline.tick(0.05f); ai.frame() }
+        assertEquals("no being of the device, no second world", listOf(0, 0, 0), listOf(made, stage.pictures, stage.worlds))
+        assertTrue(timeline.isWaitingInk)
+        answer.complete(AiResult.Designed(cat))
+        repeat(400) { timeline.tick(0.05f); ai.frame() }
+        assertSame(cat, ai.shown); assertEquals(0, made)
         asking.cancel()
     }
 
     @Test
-    fun aLateAnswerTakesThePlaceOfTheStandInInColour() = late {
-        due.complete(Unit); frames(280)
-        assertSame(cat, ai.shown); assertEquals(Phase.STEADY, timeline.phase)
-        assertTrue("the request goes on", ai.isPainting)
-        answer.complete(AiResult.Designed(dog))
-        repeat(200) { frames(1); lowest = minOf(lowest, timeline.bloomProgress) }
-        assertSame(dog, ai.shown); assertEquals(1f, lowest, 0f); assertFalse(ai.isPainting)
-        assertEquals(listOf("ai_stand_in", "ai_change_start", "ai_answered", "ai_change_start"), log)
-        assertEquals(0, stage.pictures)
-    }
-
-    @Test
-    fun aLateAnswerDuringTheFirstChangeFollowsIt() = late {
-        frames(30); due.complete(Unit); frames(10)
-        assertTrue(timeline.isChanging)
-        answer.complete(AiResult.Designed(dog)); frames(520)
-        assertSame(dog, ai.shown); assertEquals(0, stage.pictures); assertEquals(Phase.STEADY, timeline.phase)
-    }
-
-    @Test
-    fun aLateAnswerBeforeTheStandInIsInViewReplacesIt() = late {
-        due.complete(Unit); frames(1)
-        answer.complete(AiResult.Designed(dog)); frames(320)
-        assertSame(dog, ai.shown); assertEquals(0, stage.pictures)
-        assertEquals(1, log.count { it == "ai_change_start" })
-    }
-
-    @Test
     fun theChangeWaitsForAQuietMomentButNotForEver() {
-        late {
-            due.complete(Unit); frames(280); playing = true
-            answer.complete(AiResult.Designed(dog)); frames(150)
-            assertSame(cat, ai.shown); assertFalse(timeline.isChanging)
-            playing = false; frames(160)
-            assertSame(dog, ai.shown)
+        for (quietAfter in listOf(150, Int.MAX_VALUE)) runBlocking {
+            val stage = Stage().also { it.gate.complete(Unit) }
+            val timeline = EnterWorldTimeline().also { it.onEnter() }
+            var frame = 0
+            val ai = AiCompletion(timeline, stage, { AiResult.Designed(cat) }, { it.removeFirst().run() }, {}, playedWith = { frame < quietAfter })
+            timeline.onWorldUploaded(timeline.generation)
+            while (timeline.phase != Phase.STEADY) timeline.tick(0.05f)
+            ai.ask()
+            fun frames(n: Int) = repeat(n) { frame++; timeline.tick(0.05f); ai.frame(0.05f) }
+            frames(150)
+            assertNull(ai.shown); assertFalse(timeline.isChanging)
+            frames(200)
+            assertSame(cat, ai.shown)
         }
-        late {
-            due.complete(Unit); frames(280); playing = true
-            answer.complete(AiResult.Designed(dog)); frames(190)
-            assertSame(cat, ai.shown); frames(160)
-            assertSame(dog, ai.shown)
-        }
-    }
-
-    @Test
-    fun aLateFailureKeepsTheStandIn() = late {
-        due.complete(Unit); frames(200)
-        answer.complete(AiResult.Unavailable(AiResult.Reason.TOO_SLOW)); frames(200)
-        assertSame(cat, ai.shown); assertFalse(ai.isPainting)
-        assertEquals(1, log.count { it == "ai_change_start" })
     }
 }

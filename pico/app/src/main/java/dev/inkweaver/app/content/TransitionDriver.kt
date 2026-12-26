@@ -3,6 +3,7 @@ package dev.inkweaver.app.content
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.withFrameNanos
+import dev.inkweaver.app.ai.AiResult
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
@@ -116,8 +117,10 @@ internal class TransitionDriver(
             uploadQueue.clear()
         }
         var completion: AiCompletion<PreparedKitScene>? = null
+        var request: Deferred<Result<AiResult>>? = null
         val handleFailure: () -> Unit = {
             freeUnshown()
+            request?.cancel()
             worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
             timeline.onReturn()
@@ -143,6 +146,8 @@ internal class TransitionDriver(
                 null
             }
             var mountedFirst = false
+            // Asked at once: the answer is on its way while the first world is still built. A fault waits for its turn.
+            request = async { runCatching { scenes.answer(snap.strokes) } }
             var nearPainting: Job? = null
             val uploads = UploadMeter()
             fun mount(scene: PreparedKitScene) {
@@ -154,7 +159,7 @@ internal class TransitionDriver(
                 if (scene.design != null) return
                 val second = UploadMeter()
                 val ai = AiCompletion(
-                    timeline, scenes.second(snap.strokes), { scenes.answer(snap.strokes) }, second::drain,
+                    timeline, scenes.second(snap.strokes), { request!!.await().getOrThrow() }, second::drain,
                     log = { Log.i(TRANSITION_TAG, "$it since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs} $second") },
                     fallback = { scenes.local(snap.strokes) },
                     playedWith = worldController::isPlayedWith,

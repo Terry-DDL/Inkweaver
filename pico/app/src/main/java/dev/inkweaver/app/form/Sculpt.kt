@@ -1,5 +1,8 @@
 package dev.inkweaver.app.form
 
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.function.IntConsumer
+import java.util.stream.IntStream
 import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.ceil
@@ -13,7 +16,7 @@ class SculptField internal constructor(
     val nx: Int, val ny: Int, val nz: Int,
     val originX: Float, val originY: Float, val step: Float,
     /** Grid layer that lies exactly on z = 0, which keeps mirrored designs symmetrical. */
-    private val zeroLayer: Int,
+    internal val zeroLayer: Int,
     internal val values: FloatArray,
 ) {
     internal fun index(i: Int, j: Int, k: Int) = i + nx * (j + ny * k)
@@ -46,6 +49,10 @@ class Sculpture(
 
 /** Fuses parts with a smooth-union distance field and extracts the surface with surface nets. */
 object Sculptor {
+    /** A shape over fewer grid points than this is not worth sharing out. */
+    private const val SHARE_FROM = 4_000L
+    private const val SHARED_AT_ONCE = 16
+
     /**
      * @param organic when true (living creatures), applies universal anatomical sculpting: tight intra-limb joints,
      *   proportion-capped blends, muscle-to-tendon limb profiles, laterally refined trunks, grounded paws/toes, and
@@ -96,12 +103,14 @@ object Sculptor {
         var tries = 0
         while (true) {
             val field = fill(joined, step, cancel, ctx)
+            // The shells blend the whole body once more: kept as it was before the corners are filled.
+            val poured = if (ctx != null && walking.isNotEmpty()) field.values.copyOf() else null
             flatten(field, floor)
             closeDiagonals(field, cancel)
             val count = triangles(field)
             if (count <= limits.sculptureTriangles) {
                 if (ctx != null && walking.isNotEmpty()) {
-                    shells(joined, walking, step, count, limits.sculptureTriangles, color, cancel, sharp, ctx)?.let { return it }
+                    shells(joined, walking, field, poured!!, count, limits.sculptureTriangles, color, cancel, sharp, ctx)?.let { return it }
                 }
                 return surface(field, color, cancel, sharp, organic)?.let { Sculpture(it, field) }
             }
@@ -327,13 +336,24 @@ object Sculptor {
 
     internal fun fill(s: Shapes, step: Float, cancel: CancelCheck): SculptField {
         val grid = Grid(s, step)
-        val ox = grid.ox; val oy = grid.oy; val zero = grid.zero
-        val nx = grid.nx; val ny = grid.ny; val nz = grid.nz
-        val f = FloatArray(nx * ny * nz) { 1f }
-        val field = SculptField(nx, ny, nz, ox, oy, step, zero, f)
+        val f = FloatArray(grid.nx * grid.ny * grid.nz) { 1f }
+        val field = SculptField(grid.nx, grid.ny, grid.nz, grid.ox, grid.oy, step, grid.zero, f)
+        pour(field, s.ordered, cancel)
+        return field
+    }
 
-        for ((q, cut) in s.ordered) {
+    /**
+     * Blends [shapes] into what [field] holds already, in their order. The layers of one shape do not touch each
+     * other, so they are shared among the processors; the call ends when all of them are done.
+     */
+    internal fun pour(field: SculptField, shapes: List<Pair<Shape, Boolean>>, cancel: CancelCheck) {
+        val f = field.values
+        val step = field.step
+        val ox = field.originX; val oy = field.originY; val zero = field.zeroLayer
+        val nx = field.nx; val ny = field.ny; val nz = field.nz
+        for ((q, cut) in shapes) {
             val pad = if (cut) step * 2 else q.pad(step)
+            val most = max(q.maxBlend, 1e-4f)
             val zLo = q.lo[2]
             val zHi = q.hi[2]
             // A part and its mirror image are fused in one pass, so blending order cannot break symmetry.
@@ -351,8 +371,7 @@ object Sculptor {
                 val k0 = max(0, ceil((range.first - pad) / step).toInt() + zero)
                 val k1 = min(nz - 1, floor((range.second + pad) / step).toInt() + zero)
                 val flip = if (n == 1) -1f else 1f
-                for (k in k0..k1) {
-                    cancel.check()
+                val layer = IntConsumer { k ->
                     val z = field.z(k) * flip
                     for (j in j0..j1) {
                         val y = oy + j * step
@@ -364,18 +383,31 @@ object Sculptor {
                                 if (together) d = min(d, q.distance(x, y, -z))
                                 if (-d > f[at]) f[at] = -d
                             } else {
+                                val mirrored = if (together) q.distance(x, y, -z) else d
+                                // Too far to change what is there, however soft the joint: its blend need not be asked.
+                                if (min(d, mirrored) - (if (together) most * 0.25f else 0f) - f[at] >= most) {
+                                    at++
+                                    continue
+                                }
                                 val b0 = q.blendAt(x, y, z)
                                 val blend = max(if (together) max(b0, q.blendAt(x, y, -z)) else b0, 1e-4f)
-                                if (together) d = smoothMin(d, q.distance(x, y, -z), blend)
+                                if (together) d = smoothMin(d, mirrored, blend)
                                 f[at] = smoothMin(f[at], d, blend)
                             }
                             at++
                         }
                     }
                 }
+                val shared = (k1 - k0 + 1L) * (j1 - j0 + 1) * (i1 - i0 + 1) >= SHARE_FROM
+                // Cancelling is asked on the calling thread only, for a few layers ahead of their work.
+                for (from in k0..k1 step SHARED_AT_ONCE) {
+                    val to = min(k1, from + SHARED_AT_ONCE - 1)
+                    for (k in from..to) cancel.check()
+                    if (shared) IntStream.rangeClosed(from, to).parallel().forEach(layer)
+                    else for (k in from..to) layer.accept(k)
+                }
             }
         }
-        return field
     }
 
     /**
@@ -394,21 +426,70 @@ object Sculptor {
             if (sa) f[if (f[b] <= f[c]) b else c] = inside else f[if (f[a] <= f[d]) a else d] = inside
             return true
         }
-        do {
-            var changed = false
-            for (k in 0 until field.nz - 1) {
-                cancel.check()
-                for (j in 0 until field.ny - 1) {
-                    var n = field.index(0, j, k)
-                    for (i in 0 until nx - 1) {
-                        if (fix(n, n + 1, n + nx, n + nx + 1)) changed = true
-                        if (fix(n, n + 1, n + up, n + up + 1)) changed = true
-                        if (fix(n, n + nx, n + up, n + up + nx)) changed = true
-                        n++
+        // Looks at every face of layer [k] that could be such a one, until [seen] says that it has what it needs.
+        fun cells(k: Int, seen: (Int) -> Boolean) {
+            for (j in 0 until field.ny - 1) {
+                var n = field.index(0, j, k)
+                var here = insideAt(field, n)
+                for (i in 0 until nx - 1) {
+                    var next = insideAt(field, n + 1)
+                    // Only a cell with corners on both sides can have such a face.
+                    if (here + next != 0 && here + next != 8) {
+                        if (seen(n)) return
+                        next = insideAt(field, n + 1)
                     }
+                    here = next
+                    n++
                 }
             }
+        }
+        fun open(a: Int, b: Int, c: Int, d: Int): Boolean {
+            val sa = f[a] < 0f
+            return sa == (f[d] < 0f) && (f[b] < 0f) == (f[c] < 0f) && sa != (f[b] < 0f)
+        }
+        val layers = field.nz - 1
+        val due = BooleanArray(layers)
+        do {
+            var changed = false
+            // Most layers have no such face: they are found all at once, and only the others are gone through in turn.
+            for (k in 0 until layers) cancel.check()
+            eachLayer(layers, f.size) { k ->
+                var any = false
+                cells(k) { n ->
+                    any = open(n, n + 1, n + nx, n + nx + 1) || open(n, n + 1, n + up, n + up + 1) || open(n, n + nx, n + up, n + up + nx)
+                    any
+                }
+                due[k] = any
+            }
+            var below = false
+            for (k in 0 until layers) {
+                var fixed = false
+                // A corner filled in the layer below may have made a face here.
+                if (due[k] || below) cells(k) { n ->
+                    if (fix(n, n + 1, n + nx, n + nx + 1)) fixed = true
+                    if (fix(n, n + 1, n + up, n + up + 1)) fixed = true
+                    if (fix(n, n + nx, n + up, n + up + nx)) fixed = true
+                    false
+                }
+                below = fixed
+                if (fixed) changed = true
+            }
         } while (changed)
+    }
+
+    /** How many of the four corners at the low-x end of the cell at [n] are inside. */
+    private fun insideAt(field: SculptField, n: Int): Int {
+        val f = field.values
+        val nx = field.nx
+        val up = nx * field.ny
+        return (if (f[n] < 0f) 1 else 0) + (if (f[n + nx] < 0f) 1 else 0) +
+            (if (f[n + up] < 0f) 1 else 0) + (if (f[n + up + nx] < 0f) 1 else 0)
+    }
+
+    /** Runs [layer] for 0 until [count], shared among the processors where there is work of [size] points. */
+    private fun eachLayer(count: Int, size: Int, layer: IntConsumer) {
+        if (size < SHARE_FROM) for (k in 0 until count) layer.accept(k)
+        else IntStream.range(0, count).parallel().forEach(layer)
     }
 
     // --- surface nets ---
@@ -418,18 +499,23 @@ object Sculptor {
         val f = field.values
         val nx = field.nx
         val up = nx * field.ny
-        var quads = 0
-        for (k in 1 until field.nz - 1) for (j in 1 until field.ny - 1) {
+        val quads = AtomicInteger()
+        eachLayer(field.nz - 2, f.size) { layer ->
+            val k = layer + 1
+            var here = 0
+            for (j in 1 until field.ny - 1) {
             var n = field.index(1, j, k)
             for (i in 1 until nx - 1) {
                 val s = f[n] < 0f
-                if (s != (f[n + 1] < 0f)) quads++
-                if (s != (f[n + nx] < 0f)) quads++
-                if (s != (f[n + up] < 0f)) quads++
+                if (s != (f[n + 1] < 0f)) here++
+                if (s != (f[n + nx] < 0f)) here++
+                if (s != (f[n + up] < 0f)) here++
                 n++
             }
+            }
+            quads.addAndGet(here)
         }
-        return quads * 2
+        return quads.get() * 2
     }
 
     internal fun surface(field: SculptField, color: Int, cancel: CancelCheck, sharp: Boolean, organic: Boolean = false): FormMesh? {
@@ -446,15 +532,20 @@ object Sculptor {
         val qefLambda = if (sharp) QEF_LAMBDA else ORGANIC_QEF_LAMBDA
         for (k in 0 until nz - 1) {
             cancel.check()
-            for (j in 0 until ny - 1) for (i in 0 until nx - 1) {
+            for (j in 0 until ny - 1) {
+              var here = insideAt(field, field.index(0, j, k))
+              for (i in 0 until nx - 1) {
                 val n = field.index(i, j, k)
+                val next = insideAt(field, n + 1)
+                val inside = here + next
+                here = next
+                if (inside == 0 || inside == 8) continue
                 var mask = 0
                 for (c in 0..7) {
                     val v = f[n + (c and 1) + (c shr 1 and 1) * nx + (c shr 2) * up]
                     g[c] = v
                     if (v < 0f) mask = mask or (1 shl c)
                 }
-                if (mask == 0 || mask == 255) continue
                 var x = 0f; var y = 0f; var z = 0f; var count = 0
                 for (e in 0 until 12) {
                     val a = EDGE_A[e]; val b = EDGE_B[e]
@@ -533,6 +624,7 @@ object Sculptor {
                     field.z(k) + vz * step,
                 )
             }
+              }
         }
         fun quad(a: Int, b: Int, c: Int, d: Int, inside: Boolean) {
             if (inside) {
