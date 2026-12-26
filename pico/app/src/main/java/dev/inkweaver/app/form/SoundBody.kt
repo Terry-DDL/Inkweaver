@@ -18,7 +18,7 @@ import kotlin.math.sqrt
  * apart. A sound answer comes back as the same object.
  */
 object SoundBody {
-    fun settle(design: FormDesign): FormDesign = each(design, { rounded(it) }) {
+    fun settle(design: FormDesign): FormDesign = each(ClosedRings.close(design), { rounded(it) }) {
         val laid = stalks(grounded(it))
         if (laid.details.none { d -> d is Eye }) laid else attach(stalks(single(flatten(grounded(it)))))
     }
