@@ -20,8 +20,6 @@ class SeenAliveTest {
 
     private class Being(val life: CreatureLife, val drive: RigDrive, val skin: PartRig.SkinBinding)
 
-    private val STILL = 0.12f
-
     private fun design(body: String, stature: Float, bond: String): FormDesign {
         val text = File("src/test/resources/ai/answer-$body.json").readText()
         val block = "\"stature\":$stature,\"bond\":" + File("src/test/resources/bond/$bond.json").readText()
@@ -47,11 +45,7 @@ class SeenAliveTest {
         return Being(life, RigDrive(PreparedPartRig(rig, binds)), skin)
     }
 
-    /**
-     * The worst frame of a walk out, as the farthest any place of the skin moves over what it may. Standing feet hold
-     * it to [STILL]. A swinging foot goes a whole stride, at most 2.3 leg lengths (Alexander), along the way of least
-     * jerk (peak 1.875 times the mean) in the time a leg of its length in the world takes to swing, never under 0.09 s.
-     */
+    /** The worst frame of a walk out, as the farthest any place of the skin moves over what it may ([WalkingStep]). */
     private fun walkOutJump(b: Being): Float {
         val prev = b.skin.outPos.copyOf()
         var most = 0f
@@ -68,15 +62,8 @@ class SeenAliveTest {
                 step = max(step, sqrt(x * x + y * y + z * z))
             }
             p.copyInto(prev)
-            val walker = b.drive.walking
-            val swinging = walker != null && walker.spec.legs.indices.any { !walker.planted(it) }
-            var may = STILL
-            if (walker != null && (swinging || swung)) {
-                val leg = walker.spec.legLength
-                val swing = max(0.8f * sqrt(leg * b.life.scale / 9.81f), 0.09f)
-                may = max(STILL, 1.875f * 2.3f * leg * dt / swing)
-            }
-            swung = swinging
+            val may = WalkingStep.may(b.drive, b.life, swung, dt)
+            swung = WalkingStep.swinging(b.drive)
             most = max(most, step / may)
         }
         return most
