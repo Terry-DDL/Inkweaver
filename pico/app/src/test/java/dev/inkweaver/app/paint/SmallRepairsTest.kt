@@ -84,4 +84,105 @@ class SmallRepairsTest {
         }
         assertTrue("seed $seed: only $moved of the places were on a slope", moved > 30)
     }
+
+    @Test
+    fun nothingStandsInTheAirOnRandomSlopes() {
+        val seed = System.nanoTime()
+        val random = Random(seed)
+        fun range(from: Float, to: Float) = from + (to - from) * random.nextFloat()
+        val floats = setOf(
+            WorldKind.CLOUD, WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY, WorldKind.BOAT, WorldKind.LOTUS,
+            WorldKind.LANTERN, WorldKind.BUBBLES, WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI, WorldKind.JELLYFISH,
+        )
+        val dryGrounds = listOf(dev.inkweaver.app.form.Ground.GRASS, dev.inkweaver.app.form.Ground.SAND, dev.inkweaver.app.form.Ground.SNOW)
+        var slopedBuildings = 0
+        var slopedSetPieces = 0
+
+        // 1. Random worlds with placed buildings (every terraced kind, near and far) on random sloped land.
+        repeat(40) {
+            val groundKind = dryGrounds.random(random)
+            val way = Composition.entries.random(random)
+            val wSeed = random.nextLong(1_000_000)
+            val building = WorldLayout.TERRACED.random(random)
+            val dist = range(11f, 38f)
+            val angle = range(0f, 2f * PI.toFloat())
+            val bx = cos(angle) * dist
+            val bz = sin(angle) * dist
+            val bs = range(0.75f, 1.5f)
+            val plan = dev.inkweaver.app.form.WorldPlan(
+                dev.inkweaver.app.form.Mood.entries.random(random), groundKind, dev.inkweaver.app.form.Ridge.HILLS,
+                dev.inkweaver.app.form.SkyLight.SUN, emptyList(),
+                listOf(dev.inkweaver.app.form.Placement(building, bx, bz, bs)),
+                space = way,
+            )
+            val design = dev.inkweaver.app.form.FormDesign(
+                "slope", "", dev.inkweaver.app.form.DesignKind.OBJECT, null,
+                dev.inkweaver.app.form.Skin(dev.inkweaver.app.form.SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f),
+                listOf(dev.inkweaver.app.form.Ball(dev.inkweaver.app.form.P3(0f, 0.5f, 0f), dev.inkweaver.app.form.P3(0.4f, 0.4f, 0.4f), cut = false, blend = 0.1f, mirror = false)), emptyList(), plan,
+            )
+            val built = dev.inkweaver.app.form.FormEngine.build(design, wSeed, PaintLimits.FORM)
+            val world = PaintedWorld.of(built, design.skin, wSeed)
+            val numbers = dev.inkweaver.app.gate.Numbers()
+            dev.inkweaver.app.gate.GateMeasures.world(dev.inkweaver.app.gate.GateBuild(design, built, lazyOf(world), 0f, 0f), numbers)
+            assertEquals("seed $seed world $wSeed ($way $groundKind $building): gate inAir", 0f, numbers["inAir"] ?: -1f, 0f)
+            for (item in world.worldItems) {
+                if (item.kind in floats) continue
+                val gCenter = world.land.height(item.x, item.z)
+                val gFoot = minOf(gCenter, (0 until 8).minOf {
+                    world.land.height(item.x + cos(it * PI.toFloat() / 4) * item.core * 0.5f, item.z + sin(it * PI.toFloat() / 4) * item.core * 0.5f)
+                })
+                val drawnLo = world.itemRanges[item]?.minOfOrNull { r ->
+                    var lo = Float.POSITIVE_INFINITY
+                    for (v in r.from until r.to) lo = minOf(lo, r.batch.positions[v * 3 + 1])
+                    lo
+                } ?: drawn(item, world.land).min()
+                assertTrue(
+                    "seed $seed world $wSeed ($way $groundKind): ${item.kind} at (${item.x}, ${item.y}, ${item.z}) floats: drawnLo=$drawnLo > gFoot=$gFoot",
+                    drawnLo <= gFoot + 0.05f,
+                )
+                if (item.kind in WorldLayout.TERRACED && abs(gCenter) > 0.2f) slopedBuildings++
+            }
+        }
+        assertTrue("seed $seed: too few sloped buildings tested ($slopedBuildings)", slopedBuildings >= 15)
+
+        // 2. Every dry SetPiece placed on random slopes: ground-level props stay on the ground; raised props stay on their carrier.
+        repeat(60) {
+            val groundKind = dryGrounds.random(random)
+            val way = Composition.entries.random(random)
+            val land = Land(way, Land.LEVEL, false, random.nextLong(1_000_000))
+            val plan = dev.inkweaver.app.form.WorldPlan(
+                dev.inkweaver.app.form.Mood.DAWN, groundKind, dev.inkweaver.app.form.Ridge.HILLS,
+                dev.inkweaver.app.form.SkyLight.SUN, emptyList(), emptyList(),
+            )
+            val sp = dev.inkweaver.app.form.SetPieces.of(plan).random(random)
+            val cx = range(-24f, 24f); val cz = range(-32f, 8f); val size = range(0.85f, 1.25f)
+            val rot = range(0f, 2f * PI.toFloat()); val c = cos(rot); val s = sin(rot)
+            val orig = sp.props.map { p ->
+                WorldItem(p.kind, cx + (p.x * c + p.z * s) * size, p.y * size, cz + (p.z * c - p.x * s) * size, p.turn + rot, p.scale * size, piece = 1)
+            }
+            val stood = WorldLayout.standAll(orig, land)
+            val spans = stood.map { item -> drawn(item, land).let { it.min() to it.max() } }
+            for (i in stood.indices) {
+                val item = stood[i]
+                if (item.kind in floats) continue
+                val (bot, _) = spans[i]
+                val g = land.height(item.x, item.z)
+                if (orig[i].y <= 0f) {
+                    assertTrue(
+                        "seed $seed: ${sp.name} ground prop ${item.kind} floats at (${item.x},${item.z}): bot=$bot g=$g",
+                        bot <= g + 0.05f,
+                    )
+                } else {
+                    val supported = stood.indices.any { j ->
+                        j != i && stood[j].kind !in floats &&
+                            kotlin.math.hypot(item.x - stood[j].x, item.z - stood[j].z) < stood[j].core &&
+                            spans[j].first <= bot + 0.05f && bot <= spans[j].second + 0.15f
+                    }
+                    assertTrue("seed $seed: ${sp.name} raised prop ${item.kind} unsupported at (${item.x},${item.z})", supported)
+                }
+            }
+            if (abs(land.height(cx, cz)) > 0.25f) slopedSetPieces++
+        }
+        assertTrue("seed $seed: too few sloped set pieces tested ($slopedSetPieces)", slopedSetPieces >= 20)
+    }
 }

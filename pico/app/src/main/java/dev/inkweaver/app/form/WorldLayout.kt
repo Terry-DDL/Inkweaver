@@ -152,9 +152,8 @@ class WorldLayout private constructor(
         private fun restsOn(item: WorldItem, host: WorldItem): Boolean {
             val together = item.kind == WorldKind.SONGBIRD || (!item.kind.airborne && item.piece > 0 && item.piece == host.piece)
             if (!together || host.kind.airborne || hypot(item.x - host.x, item.z - host.z) >= host.core) return false
-            // On the floor of a building, or higher up than the thing below.
-            val floor = host.kind in TERRACED && item.kind !in TERRACED && item.y >= host.y
-            return floor || (item.y > 0f && item.y > host.y)
+            // Strictly above level ground and above the host: ground-level neighbours stand on the slope themselves.
+            return item.y > 0f && item.y > host.y
         }
 
         private fun stand(item: WorldItem, land: Land): WorldItem {
