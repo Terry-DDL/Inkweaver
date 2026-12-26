@@ -11,6 +11,7 @@ import dev.inkweaver.app.form.LifeCan
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.form.LifeVoice
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
@@ -25,6 +26,7 @@ import dev.inkweaver.app.sound.VoiceSounds
 import dev.inkweaver.app.touch.Character
 import dev.inkweaver.app.touch.CreatureNumbers
 import dev.inkweaver.app.touch.LifePlayer
+import dev.inkweaver.app.touch.Manners
 import dev.inkweaver.app.touch.MotionSoundEmitter
 import dev.inkweaver.app.touch.MotionSoundEvent
 import dev.inkweaver.app.touch.Obstacle
@@ -38,6 +40,36 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.sqrt
+
+/**
+ * What a being does at each moment of a visit when its answer does not say: chosen from what its body can show and its
+ * temper, never from its name. The four lists differ, so walking up, standing, walking round and leaving each get their
+ * own answer.
+ */
+internal fun mannersOf(temper: LifeTemper, wings: Boolean, legs: Int, long: Boolean, wet: Boolean, bulk: Float): Manners {
+    val light = 1f - bulk.coerceIn(0f, 1f)
+    fun step(a: LifeAction, secs: Float = 1.8f, times: Int = 2) = LifeStep(a, strength = 1f, secs = secs, times = times)
+    // Each with how plainly this body shows it; a part that few bodies have speaks first.
+    val shown = mutableListOf(
+        1f + temper.curiosity to listOf(step(LifeAction.NOD)),
+        0.5f + 2f * temper.fear to listOf(step(LifeAction.CROUCH)),
+        0.9f to listOf(step(LifeAction.STRETCH)),
+        0.6f to listOf(step(LifeAction.SWAY, 2.4f)),
+    )
+    if (wings) shown += 3f to listOf(step(LifeAction.SPREAD, 2f))
+    if (legs >= 5) shown += 2.8f to listOf(step(LifeAction.SHAKE, 1.6f, 4))
+    if (wet) shown += 2.5f to listOf(step(LifeAction.WATER_RING, 0.1f), step(LifeAction.SWELL, 2f))
+    if (long && legs <= 2) shown += 2.4f to listOf(step(LifeAction.COIL, 2.2f))
+    if (legs in 1..4) {
+        shown += 0.8f + temper.anger to listOf(step(LifeAction.REAR))
+        shown += 2f * temper.play * light to listOf(step(LifeAction.HOP, 1.6f, 3))
+    }
+    if (legs <= 4) shown += 1.6f * temper.play * light to listOf(step(LifeAction.SPIN))
+    val ranked = shown.sortedByDescending { it.first }.map { it.second }
+    val used = ranked.take(3).map { it.last().action }
+    val last = if (LifeAction.NOD in used) LifeAction.SWAY else LifeAction.NOD
+    return Manners(ranked[0], ranked[1], ranked[2], listOf(LifeStep(LifeAction.CALL), step(last)))
+}
 
 /**
  * Drives any living or answering subject across the standing world (IW-30/IW-33/IW-39/IW-40): delegates to the single
@@ -66,6 +98,7 @@ internal class CreatureLife(
     answerOnNear: Boolean = false,
     /** Where its eyes are and how large its head is, in the drawing's frame; what flies looks at them with it. */
     private val look: BodyBend.Face? = null,
+    manners: Manners = Manners(),
 ) {
     constructor(
         design: FormDesign,
@@ -95,6 +128,10 @@ internal class CreatureLife(
         flyer = flies(design, legCount),
         answerOnNear = design.kind == DesignKind.OBJECT && design.effectiveLife().bond == null && design.effectiveLife().near.isEmpty() && design.effectiveLife().touch.isNotEmpty(),
         look = if (flies(design, legCount)) BodyBend.face(design, BodyFrame(frontAngle)) else null,
+        manners = mannersOf(
+            design.effectiveLife().effectiveTemper(), hasWings(design), legCount, BodyFront.long(design, frontAngle),
+            design.world.ground == Ground.WATER || design.world.setting == Setting.WATER, design.effectiveLife().size,
+        ),
     )
 
     /** The obstacles as seen from its home. */
@@ -102,7 +139,7 @@ internal class CreatureLife(
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long,
         wet = ground == Ground.WATER || setting == Setting.WATER || setting == Setting.UNDERWATER,
         meadow = ground == Ground.GRASS && setting != Setting.UNDERWATER,
-        answerOnNear = answerOnNear)
+        answerOnNear = answerOnNear, manners = manners)
     init {
         // Until the meshes are measured, the footprint stands for the surface.
         if (alive) player.span = radius
@@ -635,11 +672,14 @@ internal class CreatureLife(
         private fun faceOf(design: FormDesign): Float? =
             if (showsItsSide(design)) (PI / 2).toFloat() else BodyFront.faceAngle(design)
 
+        private fun hasWings(design: FormDesign): Boolean =
+            design.parts.any { it is Limb && it.move == PartMove.FLAP } ||
+                design.details.any { it is dev.inkweaver.app.form.Fan && it.move == PartMove.FLAP }
+
         /** What the answer says it can do, without leaving the ground for what has nothing to leave it with (IW-57). */
         private fun grounded(design: FormDesign, legCount: Int): LifeCan {
             val motion = design.effectiveLife().effectiveMotion(design)
-            val wings = design.parts.any { it is Limb && it.move == PartMove.FLAP } ||
-                design.details.any { it is dev.inkweaver.app.form.Fan && it.move == PartMove.FLAP }
+            val wings = hasWings(design)
             val floats = motion.carry == MotionCarry.FLOAT
             val can = design.effectiveLife().can ?: LifeCan.derive(motion, wings, legs = legCount > 0)
             return can.copy(fly = if (wings || floats) can.fly else 0f, dive = if (floats) can.dive else 0f)

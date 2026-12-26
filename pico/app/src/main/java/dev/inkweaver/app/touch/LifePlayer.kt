@@ -37,6 +37,14 @@ import kotlin.random.Random
  * - A stroll never leads so near the person that it would be noticed by the stroll itself.
  * - A touch shows within 0.15 s, every time.
  */
+/** The body's own answers to the four moments of a visit, for what the drawing's answer leaves unsaid. */
+class Manners(
+    val greet: List<LifeStep> = emptyList(),
+    val stay: List<LifeStep> = emptyList(),
+    val round: List<LifeStep> = emptyList(),
+    val farewell: List<LifeStep> = emptyList(),
+)
+
 class LifePlayer(
     private val plan: LifePlan,
     radius: Float,
@@ -56,6 +64,7 @@ class LifePlayer(
     meadow: Boolean = false,
     /** An object with `life.touch` steps and no bond answers automatically when approached (IW-133). */
     private val answerOnNear: Boolean = false,
+    private val manners: Manners = Manners(),
 ) {
     val motion: MotionParams = motion.clamped()
     val mind = Mind(plan.effectiveTemper())
@@ -249,6 +258,16 @@ class LifePlayer(
     private var queuedHeadZ = 0f
     private var touchCursor = 0
     private var nearAnswered = false
+    private val greetSteps = plan.near.filter { it.action in BODY_STEPS }.ifEmpty { manners.greet }
+    private val staySteps = plan.trick.ifEmpty { manners.stay }
+    /** The moment waiting for the body to be free, and for how much longer. */
+    private var due: List<LifeStep> = emptyList()
+    private var dueSec = 0f
+    private var greeted = false
+    private var stayed = false
+    private var wentRound = false
+    /** How far round it the person has walked, in radians, either way. */
+    private var arc = 0f
     private var lastTouchEvent: Any? = null
     private var clockSec = 0f
     private var targetX = 0f
@@ -373,6 +392,7 @@ class LifePlayer(
         activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f
         queuedTouch = false
         nearAnswered = false
+        due = emptyList(); greeted = false; stayed = false; wentRound = false; arc = 0f
         lastTouchEvent = null
         bodyX = Float.NaN; passSide = 0f; pressed = false; clearingVisitor = false; posedGap = Float.NaN
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = 0f; baseCrouchY = 0f
@@ -431,7 +451,7 @@ class LifePlayer(
         } else {
             baseCrouchY = 0f
             targetY = 0f
-            if (alive && mind.stage != Stage.ALONE) live(headX, headZ, toward) else rest(dt, headX, headZ, engaged)
+            if (alive && mind.stage != Stage.ALONE) live(dt, headX, headZ, toward) else rest(dt, headX, headZ, engaged)
         }
 
         act(dt)
@@ -623,6 +643,13 @@ class LifePlayer(
         headVelX += ((if (jumped) 0f else (headX - lastHeadAtX) / dt) - headVelX) * k
         headVelZ += ((if (jumped) 0f else (headZ - lastHeadAtZ) / dt) - headVelZ) * k
         stillSec = if (headSpeed < 0.15f) stillSec + dt else 0f
+        if (!jumped && mind.stage != Stage.ALONE) {
+            // Only the person's own steps count, not the turning of the body under them.
+            var turned = atan2(headZ - atZ, headX - atX) - atan2(lastHeadAtZ - atZ, lastHeadAtX - atX)
+            if (turned > PI.toFloat()) turned -= 2f * PI.toFloat()
+            if (turned < -PI.toFloat()) turned += 2f * PI.toFloat()
+            arc += turned
+        }
         lastDist = dist; lastHeadAtX = headX; lastHeadAtZ = headZ
         if (alive && mind.feel(dt, dist, approach, headSpeed, reachEdge, nearEdge, noticeEdge)) enter(headX, headZ)
     }
@@ -632,17 +659,24 @@ class LifePlayer(
         shuffle = 0f
         val startled = mind.rushed
         when (mind.stage) {
-            Stage.ALONE -> nearAnswered = false
+            Stage.ALONE -> {
+                nearAnswered = false
+                greeted = false; stayed = false; wentRound = false; arc = 0f
+            }
             Stage.LEAVING -> {
                 nearAnswered = false
                 nodSec = NOD_SEC
                 // Nobody left to surprise.
-                if (activeSteps === plan.trick) { activeSteps = emptyList(); stepIdx = -1 }
+                if (activeSteps === staySteps) { activeSteps = emptyList(); stepIdx = -1 }
+                due = emptyList()
+                if (greeted) owe(manners.farewell)
+                greeted = false; stayed = false; wentRound = false; arc = 0f
             }
             Stage.NOTICED -> noticeSec = NOTICE_SEC
             Stage.NEAR -> {
                 noticeSec = NOTICE_SEC
                 if (startled) joltSec = JOLT_SEC
+                if (!greeted) { greeted = true; arc = 0f; owe(greetSteps) }
                 for (s in plan.near) {
                     if (s.action == LifeAction.CALL) callNow = true
                     if (s.action in CUES) worldFx = s.action
@@ -712,7 +746,7 @@ class LifePlayer(
     }
 
     /** What the body does while the person is about: one thing for each stage, held. */
-    private fun live(headX: Float, headZ: Float, toward: Float) {
+    private fun live(dt: Float, headX: Float, headZ: Float, toward: Float) {
         // Someone who only stands there is got used to.
         val fresh = 1f - ((stillSec - CALM_AFTER) / CALM_OVER).coerceIn(0f, 1f) * 0.75f
         // A pose is an answer (IW-68): it comes with the stage and goes again, and the body stands as it was drawn.
@@ -764,11 +798,36 @@ class LifePlayer(
                 if (nodSec > 0f) targetPitch = 0.32f * sin(PI.toFloat() * (1f - nodSec / NOD_SEC))
             }
         }
-        // Rarely, to someone who stays: the surprise the answer invented.
-        if (mind.stage == Stage.REACH && mind.age > TRICK_AFTER && trickRest <= 0f && plan.trick.isNotEmpty()) {
-            trickRest = TRICK_GAP_SEC
-            startList(plan.trick, headX, headZ)
+        visit(dt, headX, headZ)
+    }
+
+    private fun owe(steps: List<LifeStep>) {
+        if (steps.isEmpty()) return
+        due = steps
+        dueSec = DUE_SEC
+    }
+
+    /** Once each to a visitor: what is done when they stand a while, and when they walk round. */
+    private fun visit(dt: Float, headX: Float, headZ: Float) {
+        if (!alive) return
+        val close = mind.stage == Stage.NEAR || mind.stage == Stage.REACH
+        val free = activeSteps.isEmpty() && relation.word == null && !flying
+        if (greeted && close && free && due.isEmpty()) {
+            if (!wentRound && abs(arc) > ROUND_RAD) {
+                wentRound = true
+                owe(manners.round)
+            } else if (!stayed && stillSec > STAY_SEC && trickRest <= 0f && staySteps.isNotEmpty()) {
+                stayed = true
+                trickRest = TRICK_GAP_SEC
+                owe(staySteps)
+            }
         }
+        if (due.isEmpty()) return
+        dueSec -= dt
+        if (free) {
+            startList(due, headX, headZ)
+            due = emptyList()
+        } else if (dueSec <= 0f) due = emptyList()
     }
 
     /** One form of the whole body, told by its outline and not by its size. */
@@ -1345,7 +1404,14 @@ class LifePlayer(
         private const val FLAP_RATE = 1.3f
         private const val FLAT_SINK = 0.3f
         private const val TRICK_GAP_SEC = 60f
-        private const val TRICK_AFTER = 10f
+        private const val STAY_SEC = 5f
+        private const val ROUND_RAD = 1.2f
+        private const val DUE_SEC = 6f
+        private val BODY_STEPS = setOf(
+            LifeAction.CROUCH, LifeAction.STRETCH, LifeAction.HOP, LifeAction.SHAKE, LifeAction.NOD, LifeAction.SWAY,
+            LifeAction.SPIN, LifeAction.SWELL, LifeAction.SHRINK, LifeAction.LIE_DOWN, LifeAction.REAR, LifeAction.COIL,
+            LifeAction.FLATTEN, LifeAction.SPREAD,
+        )
         private const val FORM_SEC = 2.4f
         private const val ANSWER_POSE_SEC = 2.2f
         /** Taller than this it stands over the person, and lowers its front to them. */

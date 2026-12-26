@@ -392,7 +392,7 @@ fun DebugWorldStage() {
                 } else if (DebugWorldActivity.walkScript && head != null) {
                     // The camera cannot walk, so the world is carried under it: what is seen is what the walker would see.
                     val home = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))!!.z
-                    head = scriptedHead(moverTime)
+                    head = if (DebugWorldActivity.judgeScript) judgeHead(moverTime) else scriptedHead(moverTime)
                     val far = hypot(head[0], head[2])
                     val angle = atan2(head[0], head[2])
                     PaintedBatchRenderer.setTransform(
@@ -414,6 +414,14 @@ private fun scriptedHead(t: Float): FloatArray {
     fun ramp(from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
     val angle = 1.4f * sin(2f * PI.toFloat() * ramp(8f, 18f))
     val far = 7f - 4.5f * ramp(18f, 28f) + 4f * ramp(30f, 34f) - 4.5f * ramp(36f, 37.5f)
+    return floatArrayOf(far * sin(angle), 1.6f, far * cos(angle))
+}
+
+/** Walks up until 9 s, stands until 20 s, walks a quarter round until 28 s, stands, and leaves from 36 s. */
+private fun judgeHead(t: Float): FloatArray {
+    fun ramp(from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
+    val angle = 1.6f * ramp(20f, 28f)
+    val far = 7f - 4.5f * ramp(3f, 9f) + 6.5f * ramp(36f, 43f)
     return floatArrayOf(far * sin(angle), 1.6f, far * cos(angle))
 }
 
