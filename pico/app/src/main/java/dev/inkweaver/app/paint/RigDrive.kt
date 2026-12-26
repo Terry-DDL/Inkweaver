@@ -209,6 +209,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
                 dt, motion.wave, motion.waveLen, motion.waveAxis == WaveAxis.UP, life.speedNow / k,
                 maxOf(life.rise, if (posture == Posture.REAR) life.postureAmount else 0f),
                 maxOf(life.curl, if (posture == Posture.COIL) life.postureAmount else 0f),
+                life.can.creep, life.can.rear, life.can.coil,
             )
         }
         val shaped = !winds && form?.active == true

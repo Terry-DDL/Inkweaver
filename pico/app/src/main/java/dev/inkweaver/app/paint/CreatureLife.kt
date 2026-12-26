@@ -396,6 +396,8 @@ internal class CreatureLife(
     private var lastTouchEvent: Any? = null
 
     val own get() = player.own
+    /** What the answer says this body is able to do (IW-50). */
+    val can get() = player.can
     val mood: String get() = plan.mood
     val voice: LifeVoice get() = plan.voice
     val size: Float get() = plan.size
@@ -819,10 +821,10 @@ internal class CreatureLife(
         /** What the answer says it can do, without leaving the ground for what has nothing to leave it with (IW-57). */
         private fun grounded(design: FormDesign, legCount: Int): LifeCan {
             val motion = design.effectiveLife().effectiveMotion(design)
-            val wings = hasWings(design)
             val floats = motion.carry == MotionCarry.FLOAT
-            val can = design.effectiveLife().can ?: LifeCan.derive(motion, wings, legs = legCount > 0)
-            return can.copy(fly = if (wings || floats) can.fly else 0f, dive = if (floats) can.dive else 0f)
+            // Whether it flies is the answer's to say, wings or none (IW-187).
+            val can = design.effectiveLife().can ?: LifeCan.derive(motion, hasWings(design), legs = legCount > 0)
+            return can.copy(dive = if (floats) can.dive else 0f)
         }
 
         /**

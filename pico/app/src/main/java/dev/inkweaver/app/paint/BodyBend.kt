@@ -128,6 +128,7 @@ internal class BodyBend private constructor(
     private var stir = 0f
     private var lift = 0f
     private var roll = 0f
+    private var aloft = 0f
     private val length = (0 until pieces).sumOf { pieceLength(it).toDouble() }.toFloat()
     /** The way from head to tail as drawn, seen from above; a body drawn upright runs back from its front. */
     private val along = if (pieces == 0) 0f else {
@@ -177,32 +178,44 @@ internal class BodyBend private constructor(
      * Lays the whole body into its living shape, after [update]: a wave running from head to tail, the front rising in
      * one soft curve over more than half the length, curves when it coils. [wave] is how much it asks to wave and
      * [waves] how many waves lie on it, [upward] a wave up and down instead of across, [speed] in drawing units a second,
-     * [rear] and [coil] 0 to 1. No curve is tighter than three times its thickness.
+     * [rear] and [coil] how far it rears or coils just now. [canCreep], [canRear] and [canCoil] say what it is able to:
+     * how strongly it winds when it goes, how high it comes up, and how much it lies in curves at rest. All 0 to 1.
+     * No pose is held still: the wave goes on in every one. No curve is tighter than three times its thickness.
      */
-    fun weave(dt: Float, wave: Float, waves: Float, upward: Boolean, speed: Float, rear: Float, coil: Float) {
+    fun weave(
+        dt: Float, wave: Float, waves: Float, upward: Boolean, speed: Float, rear: Float, coil: Float,
+        canCreep: Float = 0.5f, canRear: Float = 0.5f, canCoil: Float = 0f,
+    ) {
         if (pieces < 3) return
         val step = dt.coerceIn(0f, 0.05f)
-        val flying = air != null
         winds = true; bent = true; active = true
         lived += step
         val loose = smooth((lived - AS_DRAWN_SEC) / FLOW_SEC)
         val going = smooth(speed / (GOING * length))
         stir += (going - stir) * min(1f, 2f * step)
-        lift += (rear.coerceIn(0f, 1f) - lift).coerceIn(-step, step)
-        roll += (coil.coerceIn(0f, 1f) - roll).coerceIn(-0.6f * step, 0.6f * step)
+        // From the ground into the air and back over a moment.
+        aloft += ((if (air != null) 1f else 0f) - aloft).coerceIn(-0.6f * step, 0.6f * step)
+        // At rest it comes up and lies in curves of its own accord, more and less, never held.
+        val idle = (1f - stir) * (0.65f + 0.35f * sin(IDLE_TURN * lived))
+        val wantRear = max(rear.coerceIn(0f, 1f) * (0.5f + canRear), REST_REAR * canRear * idle)
+        val wantCoil = max(coil.coerceIn(0f, 1f), REST_COIL * canCoil * idle)
+        lift += (wantRear - lift).coerceIn(-step, step)
+        roll += (wantCoil - roll).coerceIn(-0.6f * step, 0.6f * step)
         beat = (beat + step * (REST_HZ + (GOING_HZ - REST_HZ) * stir)) % 1f
         val tau = 2f * Math.PI.toFloat()
-        // The smallest radius is six mean radii; a sine of this many waves may then swing this far.
-        val radius = BEND_RADIUS_LIVING * thick
-        val n = waves.coerceIn(0.8f, if (flying) 1.1f else 1.4f)
+        // A thin body keeps a wider curve than its thickness asks for, or it looks broken; a sine of this many
+        // waves may then swing this far.
+        val radius = max(BEND_RADIUS_LIVING * thick, (ROUND_OF_LENGTH + (AIR_ROUND - ROUND_OF_LENGTH) * aloft) * length)
+        val n = waves.coerceIn(0.6f, 2f - 0.9f * aloft)
         val most = min(MOST_SWAY, length / (tau * n * radius))
         val strength = wave.coerceIn(0f, 1f)
-        var across = min(most, (0.3f + 0.3f * strength) * (1f + stir))
+        var across = min(most, (0.3f + 0.3f * strength) * (1f + stir * (0.3f + canCreep.coerceIn(0f, 1f))))
         // A little up and down on the ground, too: breathing, and seen from the side.
         var high = min(0.5f * most, 0.1f + 0.1f * strength)
         if (upward) { high = across; across *= 0.25f }
         // In the air the flown path already sways it across; the large curves go up and down.
-        if (flying) { across = 0f; high = min(0.9f, most) }
+        across *= 1f - aloft
+        high += (min(0.9f, most) - high) * aloft
         // The front rises as high as it was drawn, spread over the front of the body, and higher when it rears.
         var low = Float.MAX_VALUE
         var top = -Float.MAX_VALUE
@@ -212,10 +225,10 @@ internal class BodyBend private constructor(
         }
         val tall = min(MOST_HIGH * length, top - low + lift * REAR_OF_LENGTH * length).coerceAtLeast(0f)
         val front = FRONT_OF_LENGTH * length
-        val rise = if (flying) 0f else minOf(MOST_PITCH, tall * (Math.PI.toFloat() / 2f) / front, front / (Math.PI.toFloat() * radius))
+        val rise = (1f - aloft) * minOf(MOST_PITCH, 2f * tall / front, front / (Math.PI.toFloat() * radius))
         val round = min(MOST_ROUND, length / radius)
         var climbing = 0f
-        if (flying) {
+        if (air != null) {
             for (i in 0 until pieces) climbing += atan2(climb[i], pieceLength(i))
             climbing /= pieces
         }
@@ -238,8 +251,8 @@ internal class BodyBend private constructor(
             val grown = 0.25f + 0.75f * smooth(u / 0.35f)
             val at = tau * (n * u - beat)
             var yaw = along + turned + across * grown * sin(at) + roll * round * (u - 0.35f)
-            var pitch = climbing + high * grown * cos(at) -
-                if (u < FRONT_OF_LENGTH) rise * sin(Math.PI.toFloat() * u / FRONT_OF_LENGTH) else 0f
+            var pitch = climbing * aloft + high * grown * cos(at) -
+                if (u < FRONT_OF_LENGTH) sin(Math.PI.toFloat() * u / FRONT_OF_LENGTH).let { rise * it * it } else 0f
             if (inHead[i]) { yaw = drawn + turned; pitch = atan2(dy, max(flat, 1e-4f)) }
             var ux = (1f - loose) * rx + loose * cos(pitch) * cos(yaw)
             var uy = (1f - loose) * dy + loose * sin(pitch)
@@ -261,7 +274,8 @@ internal class BodyBend private constructor(
             px = ux; py = uy; pz = uz
             next[o + 3] = next[o] + ux * len; next[o + 4] = next[o + 1] + uy * len; next[o + 5] = next[o + 2] + uz * len
         }
-        // It stays where it was drawn: the same middle, and on the ground the same lowest place.
+        // On the ground it stays where it was drawn: the same middle and lowest place. In the air the flight puts
+        // the head somewhere, so the head stays where it was drawn and the rest winds behind it.
         var mx = 0f; var my = 0f; var mz = 0f
         var bottom = Float.MAX_VALUE
         for (j in 0..pieces) {
@@ -269,7 +283,8 @@ internal class BodyBend private constructor(
             bottom = min(bottom, next[j * 3 + 1])
         }
         mx /= pieces + 1; mz /= pieces + 1
-        my = if (flying) my / (pieces + 1) else low - bottom
+        my = (low - bottom) * (1f - aloft) + restChain[1] * aloft
+        mx += (restChain[0] - mx) * aloft; mz += (restChain[2] - mz) * aloft
         for (j in 0..pieces) { chain[j * 3] = next[j * 3] + mx; chain[j * 3 + 1] = next[j * 3 + 1] + my; chain[j * 3 + 2] = next[j * 3 + 2] + mz }
         frames(chain, along + heading[0], liveFrames)
         for (i in 0 until pieces) {
@@ -293,7 +308,7 @@ internal class BodyBend private constructor(
         headYaw = 0f; lastYaw = Float.NaN; bent = false; active = false
         angle.fill(0f); heading.fill(0f); climb.fill(0f)
         air = null
-        winds = false; lived = 0f; beat = 0f; stir = 0f; lift = 0f; roll = 0f
+        winds = false; lived = 0f; beat = 0f; stir = 0f; lift = 0f; roll = 0f; aloft = 0f
         laid.indices.forEach { laid[it] = restChain[it] }
         for (n in necks) { n.tiltX = 0f; n.tiltZ = 0f }
         for (q in held) { q.fill(0f); q[0] = 1f }
@@ -665,6 +680,13 @@ internal class BodyBend private constructor(
         private const val FLOW_SEC = 3f
         /** In mean radii: three times its thickness. */
         private const val BEND_RADIUS_LIVING = 6f
+        private const val ROUND_OF_LENGTH = 0.11f
+        /** In the air its curves are large ones. */
+        private const val AIR_ROUND = 0.25f
+        private const val REST_REAR = 0.5f
+        private const val REST_COIL = 0.4f
+        /** Radians a second: how slowly its rest changes. */
+        private const val IDLE_TURN = 0.45f
         private const val REST_HZ = 0.3f
         private const val GOING_HZ = 0.8f
         /** Its own lengths a second at which it creeps with all its strength. */
