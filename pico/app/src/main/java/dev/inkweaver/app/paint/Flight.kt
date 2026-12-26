@@ -32,12 +32,26 @@ internal class Flight(private val length: Float) {
     private val cruise = 0.6f + 0.25f * length
     private val radius = 1.2f + 0.7f * length
     private val high = 1.9f + 0.3f * length
-    private val stand = 1.3f + 0.2f * length
+    /** How far in front of the person the head's end stops to look at them; from the size of the face. */
+    var stand = 1.3f + 0.2f * length; private set
     /** So near to the person no part of it comes at their height. */
     val room = 0.6f + 0.08f * length
 
     /** How far the body and its legs reach down below the head; it passes over people that much higher. */
     var hang = 0f
+    /** Metres: how high the eyes are over the head's end and how far ahead of it. */
+    var eyeUp = 0f
+    var eyeAhead = 0f
+    /** Metres: the height or breadth of the head, whichever is more, and how far the snout is ahead of the eyes. */
+    var face = 0f
+    var snout = 0f
+    /** Metres: the lowest the head's end may come, and the lowest drawn point above the body's own ground. */
+    var floor = 0f
+    var low = 0f
+    private var still = 0f
+    private var stir = 0f
+    private var visited = false
+    private var fronted = false
     private var clock = 0f
     private var since = 0f
     private var personX = 0f
@@ -60,6 +74,7 @@ internal class Flight(private val length: Float) {
         points = 0; newest = 0
         for (i in TRAIL - 1 downTo 0) push(hx - cos(h) * step * i, hy, hz - sin(h) * step * i)
         way = Way.CIRCLE; since = 0f; clock = 0f; speed = 0f; bank = 0f; known = false; closing = 0f; hurried = false
+        still = 0f; stir = 0f; visited = false; fronted = false
     }
 
     private fun push(a: Float, b: Float, c: Float) {
@@ -80,43 +95,64 @@ internal class Flight(private val length: Float) {
             // A jump of the tracked head is not a walk.
             val walked = if (hypot(px - personX, pz - personZ) > 1f) 0f else towards / dt
             closing += (walked - closing) * (1f - exp(-4f * dt))
+            val moved = hypot(px - personX, pz - personZ)
+            stir += ((if (moved > 1f) 0f else moved / dt) - stir) * (1f - exp(-3f * dt))
+        }
+        still = if (present && stir < STILL) still + dt else 0f
+        // In front of them: on the side of its drawing, where they were looking when it left the paper.
+        if (present && !fronted) {
+            var fx = homeX - px; var fz = homeZ - pz
+            if (hypot(fx, fz) < 0.5f) { fx = x - px; fz = z - pz }
+            val d = hypot(fx, fz).coerceAtLeast(1e-3f)
+            frontX = fx / d; frontZ = fz / d
+            fronted = true
         }
         personX = ax; personZ = az; personY = if (present) py.coerceIn(0.6f, 2.2f) else EYES
         known = present
 
+        // Where its eyes can be: at theirs, or as low as its own shape lets them.
+        val lookY = max(floor, personY - eyeUp)
+        val eyes = maxOf(NEAREST, FACE_FAR * face, snout + 0.8f, (lookY + eyeUp - personY) / LEVEL)
+        stand = max(eyes + eyeAhead, room + 0.2f)
+        // The ring it flies is all in front of them, seen from about 14 to 33 degrees up.
+        // Its near side is no nearer than where it stops to look.
+        val ahead = max(1.5f + 1.1f * length, stand / 0.55f)
+        val ring = 0.45f * ahead
+
         if (present && closing > HURRY && away < stand + 2f && way != Way.CIRCLE) {
             way = Way.CIRCLE; since = 0f; hurried = true
         }
-        val lap = max(6f, (2f * PI.toFloat() * radius / cruise) * 0.75f)
-        if (way == Way.CIRCLE && since > lap && present && closing < HURRY / 2) {
+        val lap = max(6f, (2f * PI.toFloat() * ring / cruise) * 0.75f)
+        val rest = if (visited) lap else 1f
+        if (way == Way.CIRCLE && present && closing < HURRY / 2 && since > rest && (still > PATIENCE || since > 2f * lap)) {
             way = Way.COME; since = 0f; hurried = false
-            // In front of them: on the side of its drawing, where they were looking.
-            var fx = homeX - ax; var fz = homeZ - az
-            if (hypot(fx, fz) < 0.5f) { fx = x - ax; fz = z - az }
-            val d = hypot(fx, fz).coerceAtLeast(1e-3f)
-            frontX = fx / d; frontZ = fz / d
         } else if (way == Way.LOOK && since > LOOK_SEC) {
             way = Way.CIRCLE; since = 0f
         }
 
         val tx: Float; var ty: Float; val tz: Float
         if (way == Way.CIRCLE) {
-            val a = atan2(z - az, x - ax) + 0.7f
-            tx = ax + cos(a) * radius; tz = az + sin(a) * radius
-            ty = max(high, personY + 0.5f + hang) + 0.2f * sin(clock * 0.7f)
+            val cx = if (present) ax + frontX * ahead else ax
+            val cz = if (present) az + frontZ * ahead else az
+            val round = if (present) ring else radius
+            val a = atan2(z - cz, x - cx) + 0.7f
+            tx = cx + cos(a) * round; tz = cz + sin(a) * round
+            val up = if (present) max(personY + RISE * ahead, hang + 0.4f) else max(high, personY + 0.5f + hang)
+            ty = up + 0.2f * sin(clock * 0.7f)
         } else {
             tx = ax + frontX * stand; tz = az + frontZ * stand
-            ty = personY
+            // There, it moves its head a little.
+            ty = lookY + 0.04f * sin(clock * 1.7f)
         }
         // Somebody under or in it: all of it goes up over them.
         val crowded = present && crowds(px, pz)
         if (crowded) ty = max(ty, personY + 0.6f + hang)
         val dx = tx - x; val dz = tz - z
         val flat = hypot(dx, dz)
-        if (way == Way.COME && flat < 0.45f && abs(ty - y) < 0.3f) { way = Way.LOOK; since = 0f }
+        if (way == Way.COME && flat < 0.45f && abs(ty - y) < 0.3f) { way = Way.LOOK; since = 0f; visited = true }
 
         val looking = way == Way.LOOK
-        val wantHeading = if (looking) atan2(az - z, ax - x) else atan2(dz, dx)
+        val wantHeading = if (looking) atan2(az - z, ax - x) + 0.08f * sin(clock * 0.9f) else atan2(dz, dx)
         val most = max(1.2f, cruise / (0.3f * length + 0.3f))
         val turn = (CreatureLife.wrapAngle(wantHeading - heading) * 2.5f).coerceIn(-most, most)
         heading = CreatureLife.wrapAngle(heading + turn * dt)
@@ -138,9 +174,11 @@ internal class Flight(private val length: Float) {
         val climb = if (hurried || crowded) 1.8f else 0.9f
         val my = ((ty - y) * 1.5f).coerceIn(-climb, climb) * dt
         var nx = x + mx; val ny = y + my; var nz = z + mz
-        if (present && ny < personY + 0.6f) {
+        // Rushed at, it also starts back, as far as it stands to look, until all of it is over their heads.
+        val startled = hurried && ny < personY + 0.6f + hang
+        if (present && (startled || ny < personY + 0.6f)) {
             val d = hypot(nx - ax, nz - az)
-            val least = room + 0.2f
+            val least = if (startled) stand else room + 0.2f
             if (d < least && d > 1e-3f) {
                 val out = min(least - d, 3f * dt) / d
                 nx += (nx - ax) * out; nz += (nz - az) * out
@@ -171,6 +209,8 @@ internal class Flight(private val length: Float) {
     private fun settle(share: Float) {
         val round = length / 2f
         val fx = cos(heading); val fz = sin(heading)
+        // Behind and above the face, and high enough that nothing under it is in the ground.
+        val lift = max(0f, hang - y - low) + 0.15f * length
         var far = 0f
         var ax = x; var ay = y; var az = z
         for (n in 0 until points) {
@@ -182,7 +222,7 @@ internal class Flight(private val length: Float) {
             val back = round * sin(a)
             val side = round * (1f - cos(a))
             trail[i] += (x - fx * back - fz * side - bx) * share
-            trail[i + 1] += (y - by) * share
+            trail[i + 1] += (y + lift * min(1f, far / (0.4f * length)) - by) * share
             trail[i + 2] += (z - fz * back + fx * side - bz) * share
         }
     }
@@ -238,7 +278,16 @@ internal class Flight(private val length: Float) {
         private const val EYES = 1.5f
         /** Metres a second: somebody coming faster than this is rushing at it. */
         private const val HURRY = 0.9f
-        private const val LOOK_SEC = 7f
+        private const val LOOK_SEC = 9f
+        /** Metres a second: slower than this, somebody is standing; after this long it comes. */
+        private const val STILL = 0.2f
+        private const val PATIENCE = 2.5f
+        /** Head and neck fill about a third of the view this many face sizes off. */
+        private const val FACE_FAR = 2.8f
+        private const val NEAREST = 1.2f
+        /** The tangent of 15 degrees, about level, and of 20, well up in the view. */
+        private const val LEVEL = 0.27f
+        private const val RISE = 0.36f
         private const val WAVE_HZ = 0.4f
         /** A second: how fast a hovering body settles. */
         private const val SETTLE = 1f

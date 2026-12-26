@@ -120,6 +120,70 @@ class FlightTest {
         assertTrue(CreatureLife.flies((DesignParser.parse(text) as DesignResult.Success).design))
     }
 
+    /** Somebody stands still: the eyes come down to theirs, in front of them, and stay. */
+    @Test
+    fun itLooksSomebodyInTheEyes() {
+        val seed = System.getenv("INKWEAVER_GATE_SEED")?.toIntOrNull() ?: MadeUpBeings.seed()
+        val rng = Random(seed)
+        repeat(6) { n -> meet("seed $seed flyer $n", flyer(rng)) }
+        meet("dragon", (DesignParser.parse(java.io.File("src/test/resources/ai/answer-dragon.json").readText()) as DesignResult.Success).design)
+    }
+
+    private fun meet(name: String, d: FormDesign) {
+        val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+        val skin = built.sculpture!!.mesh
+        val front = BodyFront.angle(d)
+        val rig = PartRig.create(d, groundY = skin.bounds.minY, frontAngle = front)!!
+        val drive = RigDrive(PreparedPartRig(rig, mapOf(0 to rig.bindSmooth(skin.positions, indices = skin.indices)), shells = built.sculpture.shells), 0f, 0f)
+        val life = CreatureLife(d, 1.5f, emptyList(), 1L, legCount = rig.legCount, frontAngle = front)
+        // The skin where each eye is.
+        val at = d.details.filterIsInstance<dev.inkweaver.app.form.Eye>().flatMap { e ->
+            (if (e.mirror) listOf(1f, -1f) else listOf(1f)).map { side ->
+                (0 until skin.positions.size / 3).minBy { v ->
+                    val p = skin.positions
+                    hypot(hypot(p[v * 3] - e.center.x, p[v * 3 + 1] - e.center.y), p[v * 3 + 2] - e.center.z * side)
+                }
+            }
+        }
+        var stayed = 0; var longest = 0; var came = 0f; var lowest = 9f; var closest = 99f
+        var up = 0; var seen = 0; var all = 0
+        for (frame in 1..2400) {
+            val t = frame / 30f
+            life.advance(t, floatArrayOf(0f, EYE, 7f))
+            drive.update(1f / 30f, life)
+            val f = life.flight ?: continue
+            val p = drive.pose[0]!!
+            val c = cos(life.yaw); val s = sin(life.yaw)
+            fun world(v: Int): FloatArray {
+                val x = p[v * 3] * life.scaleMul; val z = p[v * 3 + 2] * life.scaleMul
+                return floatArrayOf(life.offsetX + x * c + z * s, life.offsetY + p[v * 3 + 1] * life.scaleMul, life.offsetZ - x * s + z * c)
+            }
+            val eyes = FloatArray(3)
+            for (v in at) world(v).forEachIndexed { i, a -> eyes[i] += a / at.size }
+            val flat = hypot(eyes[0], eyes[2] - 7f)
+            // Level with them, or as low as a head that high over its own feet can come, and then little above.
+            val level = kotlin.math.abs(eyes[1] - EYE) < maxOf(0.25f, 0.29f * flat)
+            val look = f.way == dev.inkweaver.app.paint.Flight.Way.LOOK
+            if (look && level) { if (stayed++ == 0 && came == 0f) came = t; longest = maxOf(longest, stayed) } else stayed = 0
+            if (look) {
+                for (v in p.indices.step(33)) { val w = world(v / 3); lowest = minOf(lowest, w[1]); if (w[1] < 1.7f) closest = minOf(closest, hypot(w[0], w[2] - 7f)) }
+            } else if (f.way == dev.inkweaver.app.paint.Flight.Way.CIRCLE && came > 0f && t > came + 25f) {
+                // Round again, after its visit and its way back up.
+                val high = Math.toDegrees(kotlin.math.atan2((f.y - EYE).toDouble(), hypot(f.x, f.z - 7f).toDouble()))
+                all++
+                if (high in 7.0..40.0) up++
+                if (f.z < 7f) seen++
+            }
+        }
+        val said = "$name: came after $came, looked ${longest / 30f} s, lowest $lowest closest $closest, circling up $up in front $seen of $all"
+        println(said)
+        assertTrue("too late, $said", came > 0f && came < 25f)
+        assertTrue("did not stay, $said", longest >= 6 * 30)
+        assertTrue("into the ground, $said", lowest > -0.1f)
+        assertTrue("into the person, $said", closest > 0.3f)
+        if (all > 60) assertTrue("not where it is seen, $said", up > 0.7f * all && seen > 0.8f * all)
+    }
+
     private fun watch(name: String, d: FormDesign) {
         assertTrue(name, CreatureLife.flies(d))
         val built = FormEngine.build(d, 7L, PaintLimits.FORM)
@@ -195,6 +259,7 @@ class FlightTest {
     private companion object {
         /** Of its own length: the wave and the body's own shape about the spine. */
         const val TAIL_OFF = 0.2f
+        const val EYE = 1.65f
         const val SLICES = 10
         /** Radians between two slices of a tenth of the body each, over what was drawn. */
         const val KINK = 0.45f

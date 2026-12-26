@@ -60,6 +60,9 @@ internal class BodyBend private constructor(
      */
     class Binding(val head: FloatArray, val share: FloatArray, val level: Array<FloatArray>)
 
+    /** Where the eyes are and how large the head is, and the lowest points of the head and of everything. */
+    class Face(val eyeX: Float, val eyeY: Float, val size: Float, val headLow: Float, val low: Float)
+
     /** Where one head sits on its body (canonical space), how soft its neck is and how far that bends, in radians. */
     private class Neck(
         val head: List<Capsule>, val x: Float, val y: Float, val z: Float, val width: Float, val most: Float, val reach: Float,
@@ -397,6 +400,8 @@ internal class BodyBend private constructor(
         private const val NECK = 1f
         private const val LONG = 4f
         private const val MAX_HEAD_SHARE = 0.35f
+        /** A face with no head of its own is about this share of the whole height. */
+        private const val SUNK_FACE = 0.4f
         private const val MAX_BURIED = 0.5f
 
         private fun smooth(v: Float): Float {
@@ -407,6 +412,29 @@ internal class BodyBend private constructor(
         /** Null when the drawing has neither eyes nor anything long. [front] is +1 or -1 along x. */
         fun create(design: FormDesign, front: Float): BodyBend? =
             createCanonical(design, BodyFrame(if (front >= 0f) 0f else Math.PI.toFloat()))
+
+        /** Null for what has no eyes. A face sunk into the body has no head of its own: a part of the body stands for it. */
+        fun face(design: FormDesign, frame: BodyFrame): Face? {
+            val solids = solids(design)
+            val eyes = ArrayList<P3>()
+            for (e in design.details.filterIsInstance<Eye>()) for (side in sides(e.mirror)) eyes += P3(e.center.x, e.center.y, e.center.z * side)
+            if (solids.isEmpty() || eyes.isEmpty()) return null
+            val low = solids.minOf { min(it.a.y, it.b.y) - it.ry }
+            val eyeX = eyes.map { frame.toCanonX(it.x, it.z) }.average().toFloat()
+            val eyeY = eyes.map { it.y }.average().toFloat()
+            var head = headSolids(solids, eyes)
+            if (buriedShare(head, solids) > MAX_BURIED) head = emptyList()
+            val whole = solids.maxOf { max(it.a.y, it.b.y) + it.ry } - low
+            if (head.isEmpty()) return Face(eyeX, eyeY, SUNK_FACE * whole, max(low, eyeY - SUNK_FACE * whole / 2), low)
+            val bottom = head.minOf { min(it.a.y, it.b.y) - it.ry }
+            val top = head.maxOf { max(it.a.y, it.b.y) + it.ry }
+            var left = Float.MAX_VALUE; var right = -Float.MAX_VALUE
+            for (c in head) for (p in arrayOf(c.a, c.b)) {
+                val z = frame.toCanonZ(p.x, p.z)
+                left = min(left, z - c.rz); right = max(right, z + c.rz)
+            }
+            return Face(eyeX, eyeY, max(top - bottom, right - left), bottom, low)
+        }
 
         /** Builds in canonical `+x`-front space using [frame] (IW-56). */
         fun createCanonical(design: FormDesign, frame: BodyFrame): BodyBend? {

@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.BodyFront
+import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.BondWord
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
@@ -33,6 +34,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -62,6 +64,8 @@ internal class CreatureLife(
     /** It flies, so it lives in the air (IW-130). */
     private val flyer: Boolean = false,
     answerOnNear: Boolean = false,
+    /** Where its eyes are and how large its head is, in the drawing's frame; what flies looks at them with it. */
+    private val look: BodyBend.Face? = null,
 ) {
     constructor(
         design: FormDesign,
@@ -90,6 +94,7 @@ internal class CreatureLife(
         long = BodyFront.long(design, frontAngle) && !showsItsSide(design),
         flyer = flies(design, legCount),
         answerOnNear = design.kind == DesignKind.OBJECT && design.effectiveLife().bond == null && design.effectiveLife().near.isEmpty() && design.effectiveLife().touch.isNotEmpty(),
+        look = if (flies(design, legCount)) BodyBend.face(design, BodyFrame(frontAngle)) else null,
     )
 
     /** The obstacles as seen from its home. */
@@ -115,6 +120,7 @@ internal class CreatureLife(
     }
     /** Visitor in the rendered shape's coordinates, for measuring hand clearance from its posed skin. */
     fun measureGap(bindings: Collection<PartRig.SkinBinding>, pivotX: Float, pivotZ: Float) {
+        if (flight != null) keepAboveGround(bindings)
         val dx = lastHeadX - offsetX
         val dz = lastHeadZ - offsetZ
         if (!player.friendly || hypot(dx, dz) > span + 1f) {
@@ -138,6 +144,20 @@ internal class CreatureLife(
         }
         player.posedGap = kotlin.math.sqrt(nearest) * width
     }
+
+    /**
+     * A head comes down as far as the posed skin lets it: what still reaches into the ground, because the spine
+     * cannot bend it up, holds the whole of it that much higher.
+     */
+    private fun keepAboveGround(bindings: Collection<PartRig.SkinBinding>) {
+        var lowest = Float.POSITIVE_INFINITY
+        for (binding in bindings) for (i in 1 until binding.outPos.size step 3) lowest = minOf(lowest, binding.outPos[i])
+        if (!lowest.isFinite()) return
+        val under = offsetY + lowest * scaleMul * squashY
+        dip = if (under < 0f) dip - under else maxOf(0f, dip - minOf(under, DIP_EASE))
+        if (under < 0f) offsetY -= under
+    }
+    private var dip = 0f
 
     /** A body that walks on legs: it goes where the motor wants, but only as its legs carry it (IW-106). */
     var walker: Walker? = null
@@ -215,17 +235,24 @@ internal class CreatureLife(
     fun behind(s: Float, out: FloatArray) {
         val f = flight ?: run { out[0] = -s; out[1] = 0f; out[2] = 0f; return }
         val k = scaleMul.coerceAtLeast(0.05f)
+        // Never into the ground: where the head is low, what is behind it stays up.
+        val need = -(offsetY + (look?.low ?: 0f) * k)
+        val share = (s * k / f.face.coerceAtLeast(0.2f)).coerceIn(0f, 1f)
+        val least = if (need > 0f) need * share * share * (3f - 2f * share) else min(0f, -offsetY)
         f.behind(s * k, spot)
         val dx = spot[0] - f.x; val dz = spot[2] - f.z
         out[0] = (dx * cos(f.heading) + dz * sin(f.heading)) / k
-        out[1] = max(spot[1] - f.y, -offsetY) / k
+        out[1] = max(spot[1] - f.y, least) / k
         out[2] = (-dx * sin(f.heading) + dz * cos(f.heading)) / k
     }
 
     /** From the walk out of the drawing straight into the air, without a jump: the flight takes the head from where it is. */
     private fun fly(dt: Float, head: FloatArray?) {
         val k = (player.scaleMul * scale).coerceAtLeast(0.05f)
-        if (nose[0].isNaN()) { nose[0] = drawn[0]; nose[1] = drawn[2] * 0.6f }
+        // The rig gives the head end of the spine to a long body only; a long body can lift the rest of itself.
+        if (nose[0].isNaN()) { nose[0] = drawn[0]; nose[1] = drawn[2] * 0.6f; chainless = true }
+        // The head may come down until it, or without a spine to lift the rest until anything, touches the ground.
+        val sink = look?.let { if (chainless) it.low else it.headLow } ?: 0f
         val f = flight ?: Flight(drawnLongest * scale).also {
             val h = player.heading
             it.start(
@@ -235,10 +262,18 @@ internal class CreatureLife(
             flight = it
         }
         f.hang = nose[1] * k
+        f.floor = (nose[1] - sink) * k + dip
+        look?.let {
+            f.eyeUp = (it.eyeY - nose[1]) * k
+            f.eyeAhead = (it.eyeX - nose[0]) * k
+            f.face = it.size * k
+            f.snout = max(0f, drawn[0] - it.eyeX) * k
+            f.low = it.low * k
+        }
         f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ)
         offsetX = f.x - (nose[0] * cos(f.heading) - nose[2] * sin(f.heading)) * k
         offsetZ = f.z - (nose[0] * sin(f.heading) + nose[2] * cos(f.heading)) * k
-        offsetY = max(0f, f.y - nose[1] * k)
+        offsetY = max(dip - sink * k, f.y - nose[1] * k)
         yaw = wrapAngle(frontAngle - f.heading)
         pitchDeg = f.bank * cos(frontAngle) * RAD_TO_DEG
         rollDeg = f.bank * sin(frontAngle) * RAD_TO_DEG
@@ -252,6 +287,7 @@ internal class CreatureLife(
         beat = (beat + dt * BEATS * effTempo / sqrt(max(1f, drawnLongest * scale))) % 1f
     }
     private var beat = 0f
+    private var chainless = false
 
     // In the air the flight shapes the body: it does not rear, curl or coil as it would on the ground.
     val rise: Float get() = if (flight != null) 0f else player.rise
@@ -344,7 +380,7 @@ internal class CreatureLife(
     fun reset() {
         player.reset()
         walker?.reset()
-        flight = null; beat = 0f
+        flight = null; beat = 0f; dip = 0f
         walked = false
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
@@ -557,6 +593,8 @@ internal class CreatureLife(
         /** Half the breadth of a person and how far a neck turns. */
         private const val PERSON = 0.3f
         private const val NECK = 1.2f
+        /** Metres a frame: how fast it comes down again once nothing reaches into the ground. */
+        private const val DIP_EASE = 0.003f
         /** So high in the air or in a hop, in metres, a walker still has its feet on the ground. */
         private const val GROUNDED_ALTITUDE = 0.05f
         private const val GROUNDED_HOP = 0.12f
