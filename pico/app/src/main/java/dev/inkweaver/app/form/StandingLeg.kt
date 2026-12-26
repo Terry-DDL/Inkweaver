@@ -34,6 +34,9 @@ internal class StandingLeg private constructor(
     }
 
     companion object {
+        /** How far the knee of one of many legs stands out, in leg heights: an angle of some 40 degrees at the joint. */
+        private const val OUT = 0.16f
+
         /** An upright trunk has its legs in one row under a body that rises; every other trunk is level. */
         fun uprightTrunk(ctx: OrganicContext) = !ctx.hasFrontAndHindRows && ctx.isUpright
 
@@ -74,8 +77,12 @@ internal class StandingLeg private constructor(
                 else -> Kind.HIND
             }
             val leg = StandingLeg(kind, legFwdX, legFwdZ, legH, slender, anat, hasExplicitFoot)
-            if (leg.bend == 0f || ctx.hasSeparateUpperLegAbove(p, firstX, firstY, firstZ, hipR)) return leg
-            leg.shape(raw, minRadius)
+            if (kind == Kind.OTHER || ctx.hasSeparateUpperLegAbove(p, firstX, firstY, firstZ, hipR)) return leg
+            if (kind == Kind.MANY) {
+                val side = if (p.mirror) firstZ else (firstX - ctx.coreX) * -legFwdZ + (firstZ - ctx.coreZ) * legFwdX
+                val fore = ((hipAlong - ctx.legMidAlong) / legH).coerceIn(-1f, 1f)
+                leg.arch(raw, minRadius, if (side < 0f) -1f else 1f, p.mirror, fore)
+            } else leg.shape(raw, minRadius)
             return leg
         }
 
@@ -83,6 +90,51 @@ internal class StandingLeg private constructor(
             val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
             return t * t * (3f - 2f * t)
         }
+    }
+
+    /**
+     * One of many legs: thick at the hip, thinner to the foot, the knee out beyond the straight line from hip to
+     * foot, hip and foot where they were drawn. The front legs' knees lean forward, the hind ones' back. A leg drawn
+     * bent further than that keeps its drawn line.
+     */
+    private fun arch(raw: FloatArray, minRadius: Float, side: Float, mirror: Boolean, fore: Float) {
+        val n = raw.size / 4
+        val end = (n - 1) * 4
+        val tipR = raw[end + 3]
+        val hipR = max(raw[3], tipR * 1.35f)
+        fun straight(a: Int, t: Float) = raw[a] + (raw[end + a] - raw[a]) * t
+        var drawn = 0f
+        for (i in 1 until n - 1) {
+            val t = ((raw[1] - raw[i * 4 + 1]) / height).coerceIn(0f, 1f)
+            val dx = raw[i * 4] - straight(0, t); val dz = raw[i * 4 + 2] - straight(2, t)
+            drawn = max(drawn, sqrt(dx * dx + dz * dz))
+        }
+        val own = drawn > OUT * height
+        val outX = if (mirror) 0f else -fwdZ * side
+        val outZ = if (mirror) side else fwdX * side
+        val share = floatArrayOf(0f, 0.34f, 0.62f, 0.84f, 1f)
+        val out = floatArrayOf(0f, OUT * 1.2f, OUT * 1.1f, OUT * 0.5f, 0f)
+        val forward = floatArrayOf(0f, OUT * 0.6f, OUT * 0.7f, OUT * 0.35f, 0f)
+        val radius = floatArrayOf(hipR, hipR * 0.8f, (hipR + tipR) * 0.38f, tipR * 0.75f, tipR * 0.8f)
+        val chain = FloatArray(5 * 4)
+        for (j in 0 until 5) {
+            val o = j * 4
+            if (own) {
+                // Along the drawn nodes, at the same share of the way.
+                val at = share[j] * (n - 1)
+                val i = at.toInt().coerceAtMost(n - 2)
+                for (a in 0 until 3) chain[o + a] = raw[i * 4 + a] + (raw[i * 4 + 4 + a] - raw[i * 4 + a]) * (at - i)
+            } else {
+                for (a in 0 until 3) chain[o + a] = straight(a, share[j])
+                chain[o] += outX * out[j] * height
+                chain[o + 2] += outZ * out[j] * height
+                val lean = fore * forward[j] * height
+                chain[o] += fwdX * lean
+                if (!mirror) chain[o + 2] += fwdZ * lean
+            }
+            chain[o + 3] = max(radius[j], minRadius)
+        }
+        this.chain = chain
     }
 
     private fun shape(raw0: FloatArray, minRadius: Float) {
