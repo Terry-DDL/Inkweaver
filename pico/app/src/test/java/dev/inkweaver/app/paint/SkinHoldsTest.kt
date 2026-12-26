@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import java.util.stream.Collectors
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
@@ -283,8 +284,8 @@ class SkinHoldsTest {
     @Test
     fun storedFixturesRawRigAndDetailsHoldWithoutLimiter() {
         val dump = (System.getProperty("skin.dump") ?: System.getenv("SKIN_DUMP"))?.let { File(it) }
-        val errs = ArrayList<String>(); val names = listOf("shelled", "cat", "bird", "fish", "winged", "long")
-        for (name in names) {
+        val errs = java.util.Collections.synchronizedList(ArrayList<String>()); val names = listOf("shelled", "cat", "bird", "fish", "winged", "long")
+        names.parallelStream().forEach { name ->
             val d = (DesignParser.parse(File("src/test/resources/ai/answer-$name.json").readText()) as DesignResult.Success).design
             val raw = replayRawRig(name, d)
             println(
@@ -315,13 +316,15 @@ class SkinHoldsTest {
         assertTrue(errs.joinToString("; "), errs.isEmpty())
     }
 
+    private class Body(val idx: Int, val design: FormDesign, val what: String)
+
     @Test
     fun twoHundredRandomBodiesRawRigAndDetailsHold() {
         val rng = Random(58L)
         val coarse = FormLimits(sculptureTriangles = 1200, sculptureStep = 0.08f, fieldCells = 12_000, fieldSamples = 500_000)
         var worstBody = 0f; var worstFlap = 0f; var worstEdge = 0f; var worstDrift = 0f
         val fails = ArrayList<String>()
-        for (idx in 0 until 200) {
+        val bodies = (0 until 200).map { idx ->
             val front = rng.nextFloat() * (2f * PI.toFloat()) - PI.toFloat()
             val c = cos(front); val s = sin(front)
             fun rot(x: Float, y: Float, z: Float) = P3(x * c - z * s, y, x * s + z * c)
@@ -392,13 +395,18 @@ class SkinHoldsTest {
                     )
                 },
             )
-            val res = replayRawRig("rand_$idx", d, limits = coarse, seed = idx + 1L, walkMode = idx % 4)
+            Body(idx, d, "legs=$legs,long=$isLong,flat=$isFlat")
+        }
+        // Drawn from the dice one after another above, replayed side by side here.
+        val replayed = bodies.parallelStream().map { it to replayRawRig("rand_${it.idx}", it.design, limits = coarse, seed = it.idx + 1L, walkMode = it.idx % 4) }
+            .collect(Collectors.toList())
+        for ((body, res) in replayed) {
             worstBody = max(worstBody, res.rawBodyJump)
             worstFlap = max(worstFlap, res.rawFlapJump)
             worstEdge = max(worstEdge, max(res.rawBadBody, res.rawBadDetail))
             worstDrift = max(worstDrift, res.detailDrift)
             if (res.rawBodyJump > 0.06f || res.rawFlapJump > 0.15f || max(res.rawBadBody, res.rawBadDetail) > 0.005f || res.detailDrift > 0.02f) {
-                fails += "rand_$idx(legs=$legs,long=$isLong,flat=$isFlat): body=${"%.3f".format(res.rawBodyJump)} flap=${"%.3f".format(res.rawFlapJump)} bad=${"%.2f".format(max(res.rawBadBody, res.rawBadDetail)*100)}% drift=${"%.4f".format(res.detailDrift)}"
+                fails += "rand_${body.idx}(${body.what}): body=${"%.3f".format(res.rawBodyJump)} flap=${"%.3f".format(res.rawFlapJump)} bad=${"%.2f".format(max(res.rawBadBody, res.rawBadDetail)*100)}% drift=${"%.4f".format(res.detailDrift)}"
             }
         }
         println("RANDOM_200_RAW fails=${fails.size}/200 worstBody=${"%.3f".format(worstBody)} worstFlap=${"%.3f".format(worstFlap)} worstEdge=${"%.2f".format(worstEdge * 100)}% worstDrift=${"%.4f".format(worstDrift)}")

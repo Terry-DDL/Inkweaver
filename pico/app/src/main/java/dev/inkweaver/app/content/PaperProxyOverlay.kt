@@ -8,10 +8,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -29,6 +32,7 @@ import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.WorldSkyGround
 import dev.inkweaver.app.paint.WorldTextures
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -157,36 +161,41 @@ internal class PaperProxyOverlay {
         phase: EnterWorldTimeline.Phase,
         inkWaitProgress: Float,
         paintingHoldAlpha: Float = 0f,
+        waitElapsedSec: Float = 0f,
     ) {
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         val showProxy = proxyActive && paperOpacity > 0.005f
+        val lift = (1f - paperOpacity) * 0.36f + worldOpacity * 0.16f
+        val proxyZ = c.z - lift
         proxyEntity?.let { ent ->
             ent.components[ModelComponent::class.java]?.isVisible = showProxy
             proxyMat?.setOpacity(if (showProxy) paperOpacity else 0f)
             if (showProxy) {
+                // Smooth continuous forward drift into the waiting world (-Z is forward in world space).
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(c.x, c.y, c.z - worldOpacity * 0.45f),
-                    scale = Vector3(1f - 0.14f * worldOpacity),
+                    pos = Vector3(c.x, c.y + lift * 0.16f, proxyZ),
+                    scale = Vector3(1f + 0.08f * lift),
                 )
             }
         }
 
-        val waitVisible = showProxy &&
-            phase == EnterWorldTimeline.Phase.ENTERING_BUILD &&
-            inkWaitProgress > 0.01f &&
-            worldOpacity <= 0.01f
+        // Ink wash begins immediately on press, breathes gently throughout even slow builds (never freezes at t=2.2s), and fades cleanly with paperOpacity during FADING_IN.
+        val waitActive = showProxy &&
+            (phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN) &&
+            (inkWaitProgress > 0.005f || waitElapsedSec > 0.005f)
         waitEntity?.let { ent ->
-            val wa = if (waitVisible) {
-                0.28f + 0.62f * sin(inkWaitProgress.coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f)
-            } else 0f
+            val pulse = 0.5f - 0.5f * cos((waitElapsedSec.coerceAtLeast(inkWaitProgress * 2.2f)) * 2.6f)
+            val swell = (0.36f + 0.58f * pulse)
+            val wa = if (waitActive) (swell * paperOpacity).coerceIn(0f, 0.92f) else 0f
             ent.components[ModelComponent::class.java]?.isVisible = wa > 0.01f
             waitMat?.setOpacity(wa)
             if (wa > 0.01f) {
+                val washLift = (0.04f + 0.10f * pulse)
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(c.x, c.y, c.z + 0.004f),
-                    scale = Vector3.ONE,
+                    pos = Vector3(c.x, c.y + lift * 0.16f + washLift * 0.22f, proxyZ + 0.012f - washLift * 0.35f),
+                    scale = Vector3(1f + 0.08f * lift + 0.11f * pulse),
                 )
             }
         }
@@ -219,6 +228,14 @@ internal class PaperProxyOverlay {
         paintingEntity = null
     }
 
+    private fun renderInkLayerImage(strokes: List<InkStroke>, w: Int, h: Int): ImageBitmap {
+        val iw = w.coerceAtLeast(1)
+        val ih = h.coerceAtLeast(1)
+        val raw = SumiInkEngine.renderStrokesToPixels(iw, ih, strokes, FreeInkCanvasMetrics(iw.toFloat(), ih.toFloat()))
+        for (i in raw.indices) raw[i] = premultiplyArgb(raw[i])
+        return Bitmap.createBitmap(raw, iw, ih, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+
     private fun renderProxyBitmap(
         brushes: InkPaperBrushes,
         strokes: List<InkStroke>,
@@ -228,6 +245,7 @@ internal class PaperProxyOverlay {
     ): Bitmap {
         val imageBitmap = ImageBitmap(w, h)
         val metrics = FreeInkCanvasMetrics(bounds.width, bounds.height)
+        val inkLayer = renderInkLayerImage(strokes, bounds.width.toInt(), bounds.height.toInt())
         CanvasDrawScope().draw(
             density = Density(1f),
             layoutDirection = LayoutDirection.Ltr,
@@ -237,9 +255,13 @@ internal class PaperProxyOverlay {
             drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)
             translate(left = bounds.left, top = bounds.top) {
                 drawMarginAndSeal(metrics)
-                for (stroke in strokes) {
-                    drawInkStroke(stroke = stroke, metrics = metrics, sumiBrush = brushes.sumiBrush)
-                }
+                drawImage(
+                    image = inkLayer,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(inkLayer.width, inkLayer.height),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(bounds.width.toInt().coerceAtLeast(1), bounds.height.toInt().coerceAtLeast(1)),
+                )
             }
         }
         return imageBitmap.asAndroidBitmap()
@@ -257,7 +279,10 @@ internal class PaperProxyOverlay {
         val imageBitmap = ImageBitmap(w, h)
         val sx = w.toFloat() / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP
         val sy = h.toFloat() / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
+        val lw = (bounds.width * sx).toInt().coerceAtLeast(1)
+        val lh = (bounds.height * sy).toInt().coerceAtLeast(1)
         val metrics = FreeInkCanvasMetrics(bounds.width * sx, bounds.height * sy)
+        val inkLayer = renderInkLayerImage(strokes, lw, lh)
         fun argb(hex: Int, alpha: Float) = Color(((hex shr 16) and 0xFF) / 255f, ((hex shr 8) and 0xFF) / 255f, (hex and 0xFF) / 255f, alpha)
         CanvasDrawScope().draw(
             density = Density(1f),
@@ -310,8 +335,14 @@ internal class PaperProxyOverlay {
                         color = argb(spec.bodyAccent, 0.26f),
                         style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
-                    drawInkStroke(stroke = stroke, metrics = metrics, sumiBrush = brushes.sumiBrush)
                 }
+                drawImage(
+                    image = inkLayer,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(inkLayer.width, inkLayer.height),
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(lw, lh),
+                )
             }
         }
         return imageBitmap.asAndroidBitmap()
