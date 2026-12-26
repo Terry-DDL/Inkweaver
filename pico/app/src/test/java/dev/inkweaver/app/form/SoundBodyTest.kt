@@ -7,6 +7,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,7 +32,7 @@ class SoundBodyTest {
         assertTrue("changed: $changed", changed.isEmpty())
     }
 
-    /** 200 answers disturbed as an AI disturbs them: after the pass all is one piece and the eyes are a sound pair. */
+    /** 200 answers disturbed as an AI disturbs them: after the pass all is one piece and there are two eyes or more. */
     @Test fun disturbedAnswersComeOutSound() {
         val bases = good().map { it.first to raw(it.second) }.filter { (_, d) ->
             d.kind == DesignKind.CREATURE && d.details.any { it is Eye } && d.parts.isNotEmpty() && faults(Anatomy.standAll(d)).isEmpty()
@@ -50,25 +51,84 @@ class SoundBodyTest {
         assertTrue("${bad.size} of $SEEDS unsound:\n${bad.take(15).joinToString("\n")}", bad.isEmpty())
     }
 
-    /** One, three or five eyes strewn over a made-up head leave two; four alike in a row are a many-eyed being. */
-    @Test fun aHeadHasTwoEyesOrIsManyEyed() {
+    private fun whole(text: String) = (DesignParser.parse(text) as DesignResult.Success).design
+
+    private fun eyes(d: FormDesign) = d.details.filterIsInstance<Eye>().sumOf { (if (it.mirror) 2 else 1).toInt() }
+
+    /** The six drawings of IW-178 that were meant as they are: a cyclops, three eyes, feelers, friends, a claw. */
+    @Test fun whatWasDrawnStays() {
+        val cases = (1..6).map { File("src/test/resources/intent/0$it.json").readText() }
+        val made = cases.map(::whole)
+        assertEquals("one eye", 1, eyes(made[0]))
+        assertEquals("three eyes", 3, eyes(made[1]))
+        fun feelers(d: FormDesign) = d.parts.filterIsInstance<Limb>().filter { it.color != null }.map { it.color to it.nodes.toList() }
+        assertEquals("unequal feelers", feelers(raw(cases[2])).map { it.first }, feelers(made[2]).map { it.first })
+        assertTrue("eyes of the faceless", made[3].details.filterIsInstance<Eye>().all { it.radius < 0.1f })
+        assertEquals("friends' eyes", 4, eyes(made[4]))
+        assertEquals("friends' bodies", 4, made[4].parts.size)
+        val apart = made[4].parts.map { Anatomy.centre(it).x }
+        assertTrue("friends apart: $apart", apart.max() - apart.min() > 2.4f)
+        // Standing may make the claw's end a part of its own: whatever is out there stays large.
+        val claw = made[5].parts.maxOf { p ->
+            when (p) {
+                is Ball -> if (p.center.x < -0.9f) maxOf(p.radii.x, p.radii.y, p.radii.z) else 0f
+                is Box -> if (p.center.x < -0.9f) maxOf(p.half.x, p.half.y, p.half.z) else 0f
+                is Limb -> (0 until p.nodes.size step 4).maxOf { if (p.nodes[it] < -0.9f) p.nodes[it + 3] else 0f }
+            }
+        }
+        assertTrue("claw $claw", claw > 0.25f)
+    }
+
+    /** Made-up heads: any number of eyes drawn at the front stays; a lone eye on one flank of a side view gets two. */
+    @Test fun aLoneFlankEyeGetsItsPartnerAndNoOtherEyeDoes() {
         val seed = System.nanoTime() and 0xffffff
         val random = Random(seed)
         val bad = ArrayList<String>()
         repeat(SEEDS) { n ->
             fun f(a: Float, b: Float) = a + random.nextFloat() * (b - a)
             val head = f(0.3f, 0.6f)
+            val r = head * f(0.12f, 0.2f)
             val count = intArrayOf(1, 3, 4, 5)[random.nextInt(4)]
-            val eye = head * f(0.12f, 0.2f)
-            val eyes = (0 until count).joinToString(",") { i ->
+            val front = (0 until count).joinToString(",") { i ->
                 val x = head * (-0.6f + 1.2f * (i + 0.5f) / count)
-                val y = 1.5f + if (count == 4) 0f else head * f(-0.2f, 0.4f)
-                """{"k":"eye","c":[$x,$y,${head * 0.8f}],"r":$eye,"d":[0,0,1]}"""
+                """{"k":"eye","c":[$x,${1.5f + head * f(-0.2f, 0.4f)},${head * 0.8f}],"r":$r,"d":[0,0,1]}"""
             }
-            val text = """{"kind":"creature","parts":[{"k":"ball","c":[0,0.6,0],"s":[0.5,0.5,0.4]},
-                {"k":"ball","c":[0,1.5,0],"s":[$head,$head,$head]}],"details":[$eyes]}"""
-            val left = SoundBody.join(raw(text)).details.filterIsInstance<Eye>().sumOf { (if (it.mirror) 2 else 1).toInt() }
-            if (left != if (count == 4) 4 else 2) bad += "head $n: $count eyes left $left"
+            val seen = eyes(SoundBody.join(raw("""{"kind":"creature","parts":[{"k":"ball","c":[0,0.6,0],"s":[0.5,0.5,0.4]},
+                {"k":"ball","c":[0,1.5,0],"s":[$head,$head,$head]}],"details":[$front]}""")))
+            if (seen != count) bad += "front $n: $count eyes became $seen"
+            val flank = head * f(0.7f, 0.9f) * if (random.nextBoolean()) 1f else -1f
+            val x = f(1.0f, 1.6f)
+            val side = eyes(SoundBody.join(raw("""{"kind":"creature","parts":[{"k":"ball","c":[0,0.8,0],"s":[0.9,0.4,0.35]},
+                {"k":"ball","c":[$x,1.3,0],"s":[$head,$head,$head]}],
+                "details":[{"k":"eye","c":[${x + head * 0.4f},1.35,$flank],"r":$r,"d":[0.7,0,${if (flank > 0) 0.7f else -0.7f}]}]}""")))
+            if (side != 2) bad += "side $n: flank eye left $side"
+        }
+        assertTrue("seed $seed\n" + bad.take(10).joinToString("\n"), bad.isEmpty())
+    }
+
+    /** Made-up snails that lost a stalk (one eye on a stalk, one left in the air) get both; no wire neck stays. */
+    @Test fun aLostEyeStalkReturnsAndNoNeckIsAWire() {
+        val seed = System.nanoTime() and 0xffffff
+        val random = Random(seed)
+        val bad = ArrayList<String>()
+        repeat(SEEDS) { n ->
+            fun f(a: Float, b: Float) = a + random.nextFloat() * (b - a)
+            val long = f(0.8f, 1.4f)
+            val thin = f(0.02f, 0.03f)
+            val top = 0.3f + f(0.4f, 0.7f)
+            val x = long * f(0.5f, 0.7f)
+            val r = thin * f(1.3f, 1.9f)
+            val snail = """{"kind":"creature","parts":[{"k":"ball","c":[0,0.3,0],"s":[$long,0.3,0.3]},
+                {"k":"limb","p":[[$x,0.45,0.1,$thin],[$x,$top,0.15,$thin]]},{"k":"ball","c":[$x,$top,0.15],"s":[$r,$r,$r]}],
+                "details":[{"k":"eye","c":[$x,$top,0.19],"r":$r,"d":[0,0,1]},{"k":"eye","c":[$x,${top + 0.4f},-0.4],"r":$r,"d":[0,0,1]}]}"""
+            val made = SoundBody.settle(raw(snail))
+            val stalks = made.parts.filterIsInstance<Limb>()
+            if (stalks.size != 1 || !stalks[0].mirror || eyes(made) != 2) bad += "snail $n: ${stalks.size} stalks, ${eyes(made)} eyes"
+            val wire = f(0.002f, 0.008f)
+            val necked = SoundBody.settle(raw("""{"kind":"creature","parts":[{"k":"ball","c":[0,0.6,0],"s":[0.8,0.5,0.4]},
+                {"k":"limb","p":[[0,0.6,0,$wire],[0,2,0,$wire]]},{"k":"ball","c":[0,2,0],"s":[0.4,0.4,0.4]}],"details":[]}"""))
+            val neck = necked.parts.filterIsInstance<Limb>().single().nodes[3]
+            if (neck < 0.03f) bad += "neck $n: $neck"
         }
         assertTrue("seed $seed\n" + bad.take(10).joinToString("\n"), bad.isEmpty())
     }
@@ -193,7 +253,6 @@ class SoundBodyTest {
 
         val eyes = d.details.filterIsInstance<Eye>()
         if (eyes.sumOf { (if (it.mirror) 2 else 1).toInt() } < 2) out += "one eye"
-        if (eyes.isNotEmpty() && eyes.maxOf { it.radius } > 1.6f * eyes.minOf { it.radius }) out += "eyes unlike ${eyes.map { it.radius }}"
         return out
     }
 
