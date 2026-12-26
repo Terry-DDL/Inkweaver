@@ -181,7 +181,8 @@ internal class Skeleton private constructor(
             val least = minOf(near[core[0]], near[core[1]], near[core[2]])
             val neck = FloatArray(3) { i -> if (near[core[i]] == Float.MAX_VALUE) 0f else (1f - (near[core[i]] - least) / wide).coerceAtLeast(0f).let { it * it } }
             val all = neck.sum()
-            if (best in core && all > 0f) {
+            // One skin stays as it was: only a walker in shells has its neck to itself.
+            if (of != LegShells.ANY && best in core && all > 0f) {
                 val apart = if (other in core) 0f else mix
                 for (i in 0 until 3) if (neck[i] > 0f) add(core[i], neck[i] / all * (1f - apart))
                 if (other >= 0 && apart > 0f) add(other, apart)

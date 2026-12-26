@@ -94,7 +94,7 @@ object Sculptor {
             val count = triangles(field)
             if (count <= limits.sculptureTriangles) {
                 if (ctx != null && walking.isNotEmpty()) {
-                    shells(joined, walking, step, count, color, cancel, sharp, ctx)?.let { return it }
+                    shells(joined, walking, step, count, limits.sculptureTriangles, color, cancel, sharp, ctx)?.let { return it }
                 }
                 return surface(field, color, cancel, sharp, organic)?.let { Sculpture(it, field) }
             }

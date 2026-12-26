@@ -12,7 +12,8 @@ private const val MORE = 1.1f
 /** One walking leg, one side of it: where it turns, how thick it is there, and the joints it runs along. */
 internal class ShellLeg(val limb: Limb, val side: Float, val nodes: FloatArray) {
     val hipX = nodes[0]; val hipY = nodes[1]; val hipZ = nodes[2] * side
-    val radius = nodes[3]
+    /** The thickness drawn at the hip, not that of the muscle shaped over it, so no haunch stands out of the body. */
+    val radius = min(nodes[3], limb.nodes[3])
     val length = (1 until nodes.size / 4).sumOf { i ->
         val a = i * 4 - 4; val b = i * 4
         sqrt((nodes[b] - nodes[a]).let { it * it } + (nodes[b + 1] - nodes[a + 1]).let { it * it } + (nodes[b + 2] - nodes[a + 2]).let { it * it }).toDouble()
@@ -46,6 +47,7 @@ internal fun Sculptor.shells(
     walking: List<Limb>,
     first: Float,
     budget: Int,
+    most: Int,
     color: Int,
     cancel: CancelCheck,
     sharp: Boolean,
@@ -115,7 +117,7 @@ internal fun Sculptor.shells(
                 )
                 swell.add(CurvedLimb(join, step, r * 0.5f, false))
             }
-            swell.add(Ellipsoid(P3(leg.hipX, leg.hipY, leg.hipZ), P3(over, over, over), step, min(r * 0.6f, 0.2f), false))
+            swell.add(Ellipsoid(P3(leg.hipX, leg.hipY, leg.hipZ), P3(over, over, over), step, min(r * 1.6f, 0.3f), false))
         }
         fun swelled(of: List<Part>): SculptField {
             val s = shapes(of, step, ctx)
@@ -136,13 +138,14 @@ internal fun Sculptor.shells(
             field
         }
         val total = triangles(trunk) + fields.sumOf { triangles(it) }
-        if (total <= budget * MORE) {
+        val allowed = min(budget * MORE, most.toFloat())
+        if (total <= allowed) {
             val meshes = (listOf(trunk) + fields).map { surface(it, color, cancel, sharp, organic = true) ?: return null }
             val union = swelled(parts)
             closeDiagonals(union, cancel)
             return joined(meshes, union, trunk, legs, fields, step)
         }
-        step *= sqrt(total / (budget * MORE)) * 1.02f
+        step *= sqrt(total / allowed) * 1.02f
     }
     return null
 }
