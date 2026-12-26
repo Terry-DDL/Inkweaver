@@ -212,7 +212,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                     val t0 = SystemClock.elapsedRealtime()
                     val builtWorld = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
                     cancel.check()
-                    prepareFromWorld(PaintedWorld.of(builtWorld, design.skin, seed, PaintLimits(), cancel), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
+                    prepareFromWorld(PaintedWorld.of(builtWorld, design.skin, seed, PaintLimits(), cancel, forMotion = true), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
                         .also { built = it }
                 }
             }
@@ -236,15 +236,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         )
         val preparedBatches = ArrayList<PreparedBatchModels>(world.batches.size)
         val rigSource = source as? FormDesign
-        val rigCandidate = if (rigSource != null && (
-                rigSource.effectiveLife().moves ||
-                    rigSource.effectiveLife().motion != null ||
-                    rigSource.parts.any { it is dev.inkweaver.app.form.Limb && it.move != null } ||
-                    rigSource.details.any { it is dev.inkweaver.app.form.Fan && it.move != null } ||
-                    rigSource.nature.moves ||
-                    rigSource.kind == dev.inkweaver.app.form.DesignKind.CREATURE
-                )
-        ) {
+        val rigCandidate = if (rigSource != null && Contours.hasMotionRig(rigSource)) {
             val sculpMinY = world.batches
                 .filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
                 .minOfOrNull { b ->

@@ -1,8 +1,13 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.DesignKind
+import dev.inkweaver.app.form.Fan
+import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.SculptField
 import kotlin.math.atan2
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -28,6 +33,18 @@ object Contours {
     /** Maximum outline width as a fraction of a subject's true world size (never as thick as a finger). */
     const val MAX_SIZE_FRAC = 0.0042f
 
+    private const val MAX_DISTANCE_SCALE = 1.95f
+
+    internal fun hasMotionRig(design: FormDesign): Boolean =
+        design.effectiveLife().let { it.moves || it.motion != null } ||
+            design.parts.any { it is Limb && it.move != null } ||
+            design.details.any { it is Fan && it.move != null } ||
+            design.nature.moves || design.kind == DesignKind.CREATURE
+
+    /** The ink already painted on the skin moves with it through folds without exposing a second surface. */
+    internal fun useHull(design: FormDesign?, forMotion: Boolean): Boolean =
+        !forMotion || design == null || CreatureLife.rigid(design) || !hasMotionRig(design)
+
     /** Target world outline width in metres for a viewing distance and body size. */
     fun worldWidth(distMeters: Float, trueSize: Float, scale: Float = 1f): Float {
         val d = distMeters.coerceIn(0.55f, 8.0f)
@@ -40,7 +57,7 @@ object Contours {
         if (refDist <= 0.05f) return 1f
         val base = worldWidth(refDist, trueSize).coerceAtLeast(1e-5f)
         val now = worldWidth(distMeters, trueSize)
-        return (now / base).coerceIn(0.32f, 1.95f)
+        return (now / base).coerceIn(0.32f, MAX_DISTANCE_SCALE)
     }
 
     /** Returns a copy of [batch] with its contour shell scaled for [distMeters], or [batch] unchanged if not a dynamic contour. */
@@ -120,12 +137,22 @@ object Contours {
         // Concave creases have neighbouring vertices rising above the local tangent plane (`dot(p_j - p_i, n_i) > 0`).
         val concaveSum = FloatArray(count)
         val concaveDeg = IntArray(count)
+        val room = if (field != null || refDistance != null) FloatArray(count) { Float.POSITIVE_INFINITY } else null
         for (t in indices.indices step 3) {
             val v0 = weld.of[indices[t]]; val v1 = weld.of[indices[t + 1]]; val v2 = weld.of[indices[t + 2]]
             if (v0 == v1 || v1 == v2 || v0 == v2) continue
             addConcavity(v0, v1, place, unitN, concaveSum, concaveDeg)
             addConcavity(v1, v2, place, unitN, concaveSum, concaveDeg)
             addConcavity(v2, v0, place, unitN, concaveSum, concaveDeg)
+            if (room != null) {
+                val longest = maxOf(edgeLength(place, v0, v1), edgeLength(place, v1, v2), edgeLength(place, v2, v0))
+                if (longest <= 1e-6f) continue
+                // A quarter of the smallest altitude leaves room for both sides of the triangle to move.
+                val clearance = area(place, v0, v1, v2) / (2f * longest)
+                limit(v0, v1, place, unitN, clearance, room)
+                limit(v1, v2, place, unitN, clearance, room)
+                limit(v2, v0, place, unitN, clearance, room)
+            }
         }
 
         val lx = light[0]; val ly = light[1]; val lz = light[2]
@@ -172,7 +199,12 @@ object Contours {
             // For subjects (`field != null`), retract slightly inside the solid where the line breaks in light or at joints.
             val broken = field != null && (press < 0.16f || (litTop > 0.36f && brush < 0.62f))
             retracted[i] = broken
-            val w = if (broken) -0.0006f else baseW * press.coerceAtLeast(0.05f)
+            val limit = (room?.get(i) ?: Float.POSITIVE_INFINITY) / if (trackDynamic) MAX_DISTANCE_SCALE else 1f
+            val w = when {
+                broken && trackDynamic -> 0f
+                broken -> -min(0.0006f, limit)
+                else -> min(baseW * press.coerceAtLeast(0.05f), limit)
+            }
             val ex = nx * w; val ey = ny * w; val ez = nz * w
             if (extrudeVecs != null) {
                 extrudeVecs[o] = ex; extrudeVecs[o + 1] = ey; extrudeVecs[o + 2] = ez
@@ -189,6 +221,21 @@ object Contours {
             out[m++] = a; out[m++] = c; out[m++] = b
         }
         return Contour(place, out.copyOf(m), baseCopy, extrudeVecs, refDistance ?: 0f, trueSize)
+    }
+
+    private fun edgeLength(p: FloatArray, a: Int, b: Int): Float {
+        val x = a * 3
+        val y = b * 3
+        return length(p[x] - p[y], p[x + 1] - p[y + 1], p[x + 2] - p[y + 2])
+    }
+
+    private fun limit(a: Int, b: Int, place: FloatArray, normals: FloatArray, clearance: Float, room: FloatArray) {
+        val turn = edgeLength(normals, a, b)
+        // Chord length over normal change estimates the local bend radius.
+        val radius = edgeLength(place, a, b) / turn.coerceAtLeast(1e-4f)
+        val step = min(clearance, radius * 0.25f)
+        room[a] = min(room[a], step)
+        room[b] = min(room[b], step)
     }
 
     private fun addConcavity(a: Int, b: Int, place: FloatArray, unitN: FloatArray, sum: FloatArray, deg: IntArray) {

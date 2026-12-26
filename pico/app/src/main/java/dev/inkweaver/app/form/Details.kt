@@ -44,6 +44,7 @@ class DetailGroup(
     /** When true, binds per-vertex smoothly to [PartRig] bones so membranes and fan-only wings/fins bend and fan out cleanly. */
     val smoothSkin: Boolean = false,
     val mouthParts: List<MouthPart> = emptyList(),
+    val containsFoil: Boolean = false,
 )
 
 /** Builds the crisp separate pieces of a design. */
@@ -136,6 +137,7 @@ object DetailBuilder {
             )
         } else null
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
+        val foilGroups = HashSet<MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         val fansByKey = HashMap<Pair<Int, Boolean>, ArrayList<FanGeometry>>()
         val webFans = ArrayList<FanGeometry>()
@@ -160,6 +162,7 @@ object DetailBuilder {
                     groups.getOrPut(d.color to false) { MeshBuffer() }
                 }
                 val transTarget = translucentFoilBuffer ?: MeshBuffer().also { translucentFoilBuffer = it }
+                foilGroups += opaqueTarget
                 opaqueTarget.color(d.color)
                 transTarget.color(d.color)
                 for (side in if (d.mirror) MIRRORED else SINGLE) {
@@ -219,6 +222,7 @@ object DetailBuilder {
                 if (currentTris + est > limits.detailTriangles) continue
                 val col = p.color ?: foilEnv.skinTint
                 val opaqueTarget = groups.getOrPut(col to false) { MeshBuffer() }
+                foilGroups += opaqueTarget
                 val transTarget = translucentFoilBuffer ?: MeshBuffer().also { translucentFoilBuffer = it }
                 for (side in if (p.mirror) MIRRORED else SINGLE) {
                     val v0 = opaqueTarget.vertexCount; val t0 = opaqueTarget.indices.size
@@ -235,7 +239,7 @@ object DetailBuilder {
         val result = ArrayList<DetailGroup>()
         for ((key, buffer) in groups) {
             buffer.build(dropDegenerate = true)?.let {
-                result += DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty(), fans = fansByKey[key].orEmpty())
+                result += DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty(), fans = fansByKey[key].orEmpty(), containsFoil = buffer in foilGroups)
             }
         }
         smoothFoilBuffer?.build(dropDegenerate = true)?.let {

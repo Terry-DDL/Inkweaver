@@ -20,6 +20,7 @@ import dev.inkweaver.app.touch.ActPlayer
 import dev.inkweaver.app.paint.Contours
 import dev.inkweaver.app.paint.CreatureLife
 import dev.inkweaver.app.touch.Obstacle
+import dev.inkweaver.app.paint.MouthRig
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PaintTexture
@@ -207,7 +208,9 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
             }
         }
         val prepared = if (rig != null && binds.isNotEmpty()) {
-            PreparedPartRig(rig, binds, shells = world.legShells[0], fans = world.movingFans[0].orEmpty())
+            val batchIndices = mine.withIndex().associate { (index, batch) -> batch to index }
+            val mouthRig = MouthRig.create(world.mouthBindings, batchIndices, binds, rig.frame)
+            PreparedPartRig(rig, binds, shells = world.legShells[0], fans = world.movingFans[0].orEmpty(), mouthRig = mouthRig)
         } else null
         drive = RigDrive(prepared, midX, midZ)
         life = CreatureLife(design, reach, world.worldItems.map { Obstacle(it.x, it.z, it.core) }, seed, legCount = rig?.legCount ?: 0, frontAngle = front)

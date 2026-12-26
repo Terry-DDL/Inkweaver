@@ -533,7 +533,7 @@ internal class BodyBend private constructor(
             val low = solids.minOf { min(it.a.y, it.b.y) - it.ry }
             val eyeX = eyes.map { frame.toCanonX(it.x, it.z) }.average().toFloat()
             val eyeY = eyes.map { it.y }.average().toFloat()
-            var head = headSolids(solids, eyes)
+            var head = headSolids(solids, solids.groupBy { it.of }.values, eyes)
             if (buriedShare(head, solids) > MAX_BURIED) head = emptyList()
             val whole = solids.maxOf { max(it.a.y, it.b.y) + it.ry } - low
             if (head.isEmpty()) return Face(eyeX, eyeY, SUNK_FACE * whole, max(low, eyeY - SUNK_FACE * whole / 2), low)
@@ -578,7 +578,8 @@ internal class BodyBend private constructor(
             val face = if (eyes.isNotEmpty()) eyes else listOf(
                 P3(frame.toDesignX(chain[0], chain[2]), chain[1], frame.toDesignZ(chain[0], chain[2])),
             )
-            var parts = headSolids(solids, face)
+            val groups = CapsuleGroups(solids)
+            var parts = headSolids(solids, groups.byPart.values, face)
             val buried = buriedShare(parts, solids)
             if (buried > MAX_BURIED) parts = emptyList()
 
@@ -630,7 +631,7 @@ internal class BodyBend private constructor(
                 thick = max(thick, total / (chain.size / 3))
             }
             if (parts.isNotEmpty()) {
-                val neck = neck(design, frame, solids, parts)
+                val neck = neck(design, frame, solids, groups, parts)
                 pivotX = neck.x; pivotZ = neck.z; width = neck.width; most = neck.most; reach = neck.reach
                 head += neck.head
                 necks += neck
@@ -638,12 +639,12 @@ internal class BodyBend private constructor(
                 // No one head: each eye that sits on a part of its own marks one, and parts that two share are one.
                 val heads = ArrayList<List<Capsule>>()
                 for (e in eyes) {
-                    var own = headSolids(solids, listOf(e))
+                    var own = headSolids(solids, groups.byPart.values, listOf(e))
                     if (own.isEmpty() || buriedShare(own, solids) > MAX_BURIED) continue
                     for (other in heads.filter { o -> o.any { it in own } }) { own = (own + other).distinct(); heads.remove(other) }
                     heads += own
                 }
-                for (own in heads) necks += neck(design, frame, solids, own)
+                for (own in heads) necks += neck(design, frame, solids, groups, own)
             }
             val sunk = eyes.any { e -> necks.none { n -> n.head.any { it.distance(e.x, e.y, e.z) < 0.08f } } }
             if (necks.isEmpty() && chain.isEmpty() && !sunk) return null
@@ -652,7 +653,7 @@ internal class BodyBend private constructor(
         }
 
         /** The neck under the head made of [parts]: it turns about the place where the head meets the body. */
-        private fun neck(design: FormDesign, frame: BodyFrame, solids: List<Capsule>, parts: List<Capsule>): Neck {
+        private fun neck(design: FormDesign, frame: BodyFrame, solids: List<Capsule>, groups: CapsuleGroups, parts: List<Capsule>): Neck {
             val volume = parts.sumOf { it.volume.toDouble() }.toFloat()
             var hx = 0f; var hy = 0f; var hz = 0f
             var bx = 0f; var by = 0f; var bz = 0f; var rest = 0f
@@ -671,7 +672,7 @@ internal class BodyBend private constructor(
             // Each joint of a neck turns about 25 degrees; a head without a neck has the one.
             val joints = design.parts.filterIsInstance<Limb>().maxOfOrNull { neckJoints(it, parts, solids) } ?: 0
             val most = min(min(MAX_HEAD_YAW, max(1, joints) * NECK_JOINT), width / (radius * 2.2f))
-            val whole = parts + grownFrom(design, parts, solids)
+            val whole = parts + grownFrom(parts, solids, groups)
             val head = whole + onHead(design, whole, solids.filter { it !in whole })
             val reach = head.maxOf { s ->
                 maxOf(hypot(s.a.x - px, s.a.z - pz), hypot(s.b.x - px, s.b.z - pz)) + max(s.rx, s.rz)
@@ -712,12 +713,12 @@ internal class BodyBend private constructor(
          * The solids that hold the eyes and the smaller ones standing on them. Empty when that is the body itself:
          * the largest solid, or more than half of everything.
          */
-        private fun headSolids(solids: List<Capsule>, eyes: List<P3>): List<Capsule> {
+        private fun headSolids(solids: List<Capsule>, groups: Collection<List<Capsule>>, eyes: List<P3>): List<Capsule> {
             if (solids.size < 2) return emptyList()
             // The trunk is the largest solid. A lump with the eyes on it that a whole part outweighs is a head on a long
             // body, however much larger it is than each single piece of that body.
             val biggest = solids.maxBy { it.volume }
-            val heaviest = solids.groupBy { it.of }.values.maxBy { own -> own.sumOf { it.volume.toDouble() } }
+            val heaviest = groups.maxBy { own -> own.sumOf { it.volume.toDouble() } }
             val long = biggest !in heaviest && eyes.any { biggest.distance(it.x, it.y, it.z) < 0.08f } &&
                 heaviest.sumOf { it.volume.toDouble() } > biggest.volume
             val torso = if (long) heaviest else listOf(biggest)
@@ -790,29 +791,54 @@ internal class BodyBend private constructor(
             return if (all == 0) 1f else inside.toFloat() / all
         }
 
+        private class CapsuleGroups(solids: List<Capsule>) {
+            val byPart = solids.groupBy { it.of }
+            private val contacts = HashMap<Pair<Int, Int>, Int>()
+
+            fun touches(a: Int, b: Int): Boolean {
+                val lo = min(a, b)
+                val hi = max(a, b)
+                val directions = contacts.getOrPut(lo to hi) {
+                    var found = 0
+                    for (u in byPart.getValue(lo)) for (v in byPart.getValue(hi)) {
+                        if (found and 1 == 0 && touch(u, v)) found = found or 1
+                        if (found and 2 == 0 && touch(v, u)) found = found or 2
+                        if (found == 3) return@getOrPut found
+                    }
+                    found
+                }
+                return directions and (if (a == lo) 1 else 2) != 0
+            }
+        }
+
         /**
          * The limbs and lumps that grow out of the head and end free of the rest: horns, ears, a muzzle, a knob on a
          * stalk, however many joints they have. A neck does not: one of its ends lies in the body.
          */
-        private fun grownFrom(design: FormDesign, head: List<Capsule>, solids: List<Capsule>): List<Capsule> {
-            val biggest = solids.filter { it !in head }.maxByOrNull { it.volume }
-            val groups = ArrayList<List<Capsule>>()
-            for (p in design.parts) for (side in sides(p.mirror)) {
-                val own = solids(listOf(p), side)
-                if (own.isNotEmpty() && own.none { it in head || it === biggest }) groups += own
-            }
-            val held = ArrayList(head)
-            val out = ArrayList<Capsule>()
-            fun within(list: List<Capsule>, p: P3) = list.any { it.distance(p.x, p.y, p.z) < ON_HEAD }
-            do {
-                val more = groups.filter { own ->
-                    val ends = listOf(own.first().a, own.last().b)
-                    // Rooted on what is held, and no end of it in any other part.
-                    val others = solids.filter { c -> c !in held && c !in own && groups.none { g -> c in g && g.any { s -> own.any { touch(it, s) } } } }
-                    ends.any { within(held, it) } && ends.none { within(others, it) && !within(held, it) }
+        private fun grownFrom(head: List<Capsule>, solids: List<Capsule>, groups: CapsuleGroups): List<Capsule> {
+            val held = head.toHashSet()
+            val largest = solids.filterNot { it in held }.maxByOrNull { it.volume }
+            val candidates = groups.byPart.filterValues { group -> group.none { it in held || it === largest } }.keys.toMutableSet()
+            val endContacts = candidates.associateWith { id ->
+                val own = groups.byPart.getValue(id)
+                listOf(own.first().a, own.last().b).map { end ->
+                    solids.filter { it.of != id && it.distance(end.x, end.y, end.z) < ON_HEAD }
                 }
-                for (own in more) { held += own; out += own }
-                groups.removeAll(more)
+            }
+            val out = ArrayList<Capsule>()
+            do {
+                val more = candidates.filter { id ->
+                    val ends = endContacts.getValue(id)
+                    ends.any { at -> at.any { it in held } } && ends.none { at ->
+                        at.none { it in held } && at.any { it.of !in candidates || !groups.touches(id, it.of) }
+                    }
+                }
+                for (id in more) {
+                    val own = groups.byPart.getValue(id)
+                    held += own
+                    out += own
+                }
+                candidates.removeAll(more.toSet())
             } while (more.isNotEmpty())
             return out
         }

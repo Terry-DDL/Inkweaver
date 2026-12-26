@@ -154,9 +154,14 @@ class PaintedWorld private constructor(
         fun of(
             built: BuiltForm, skin: Skin, seed: Long,
             limits: PaintLimits = PaintLimits(), cancel: CancelCheck = CancelCheck.NEVER,
+        ): PaintedWorld = of(built, skin, seed, limits, cancel, forMotion = false)
+
+        internal fun of(
+            built: BuiltForm, skin: Skin, seed: Long, limits: PaintLimits, cancel: CancelCheck, forMotion: Boolean,
         ): PaintedWorld {
             val solids = ArrayList<Solid>()
             val others = built.others.map { s ->
+                val useHull = Contours.useHull(s.design, forMotion)
                 val own = ArrayList<Solid>()
                 // The skin picture is the first subject's, so a further one carries its pattern on its own vertices.
                 val skinned = s.design.skin
@@ -164,7 +169,7 @@ class PaintedWorld private constructor(
                     if (s.design.parts.isNotEmpty()) Pigment.Each(SkinPainter.paintVertexColors(s.design, mesh, s.sculpture?.field, cancel, seed))
                     else if (skinned.pattern == SkinPattern.NONE) Pigment.Flat(skinned.tint)
                     else Pigment.Each(WorldTextures.skinColors(skinned, mesh.positions, mesh.normals))
-                s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark, subject = true), 1f)) }
+                s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark, subject = true), if (useHull) 1f else 0f)) }
                 for (d in s.details) {
                     val isMouth = d.mouthParts.isNotEmpty()
                     val pigment = if (d.skinned) skinOf(d.mesh) else Pigment.Each(d.mesh.colors)
@@ -172,7 +177,7 @@ class PaintedWorld private constructor(
                         Solid(
                             d.mesh, PaintTexture.GRAIN, pigment,
                             Brush(shade = if (d.eyes) 0.25f else if (isMouth) 0.28f else 1f, subject = true),
-                            line = if (d.eyes || isMouth || d.translucency != null) 0f else 0.8f,
+                            line = if (!useHull || d.eyes || isMouth || d.skinned || d.smoothSkin || d.containsFoil || d.translucency != null) 0f else 0.8f,
                             detail = true,
                             eyes = d.eyes,
                             eyeParts = d.eyeParts,
@@ -185,21 +190,22 @@ class PaintedWorld private constructor(
                 s to own
             }
             val translucent = isTranslucentSubject(built.design)
-            val bodyLine = if (translucent) 0f else 1f
+            val useHull = Contours.useHull(built.design, forMotion)
+            val bodyLine = if (translucent || !useHull) 0f else 1f
             val bodyShade = if (translucent) 0.55f else 1f
             built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), bodyLine)) }
             for (d in built.details) {
                 if (d.skinned) {
-                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), bodyLine, detail = true))
+                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), 0f, detail = true))
                 } else {
                     val isFoilClear = d.translucency != null
                     val isMouth = d.mouthParts.isNotEmpty()
-                    // Eyes, mouths (gaze, blink, calling), and gossamer backlit wing/fin edges skip static contour shells.
+                    // Thin foils can expose an inverted hull when they fold. Eyes and animated mouths also carry their own ink.
                     solids.add(
                         Solid(
                             d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors),
                             Brush(shade = if (d.eyes) 0.25f else if (isMouth) 0.28f else if (translucent || isFoilClear) 0.68f else 1f, subject = true),
-                            line = if (d.eyes || isMouth || translucent || isFoilClear) 0f else 0.8f,
+                            line = if (!useHull || d.eyes || isMouth || translucent || isFoilClear || d.smoothSkin || d.containsFoil) 0f else 0.8f,
                             detail = true, eyes = d.eyes, eyeParts = d.eyeParts,
                             translucency = d.translucency,
                             smoothSkin = d.smoothSkin,
