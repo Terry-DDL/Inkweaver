@@ -1,5 +1,6 @@
 package dev.inkweaver.app.debug
 
+import dev.inkweaver.app.form.Face
 import dev.inkweaver.app.form.Composition
 import android.content.Intent
 import android.os.Bundle
@@ -63,6 +64,9 @@ class DebugWorldActivity : SpatialLaunchActivity() {
     }
 
     private fun applyIntent(intent: Intent?) {
+        // IW-131: --es face a|b|c draws one of the new faces; anything else is today's.
+        val face = intent?.getStringExtra("face")?.uppercase()
+        Face.style = Face.Style.entries.firstOrNull { it.name == face } ?: Face.Style.TODAY
         designName = intent?.getStringExtra("design")?.lowercase()
         designFile = intent?.getStringExtra("design_file")
         drawingName = intent?.getStringExtra("drawing")?.lowercase()
