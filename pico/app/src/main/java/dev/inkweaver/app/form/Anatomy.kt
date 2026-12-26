@@ -705,7 +705,7 @@ object Anatomy {
         return made
     }
 
-    private fun moved(d: Detail, at: (P3) -> P3): Detail = when (d) {
+    internal fun moved(d: Detail, at: (P3) -> P3): Detail = when (d) {
         is Eye -> Eye(at(d.center), d.radius, d.look, d.color, d.mirror)
         is Spike -> Spike(at(d.base), at(d.tip), d.radius, d.color, d.mirror)
         is Line -> Line(d.points.map(at), d.radius, d.color, d.mirror)
@@ -849,7 +849,7 @@ object Anatomy {
 
     private fun span(a: FloatArray, b: FloatArray) = hypot(hypot(b[0] - a[0], b[1] - a[1]), b[2] - a[2])
 
-    private fun centre(p: Part): P3 = when (p) {
+    internal fun centre(p: Part): P3 = when (p) {
         is Ball -> p.center
         is Box -> p.center
         is Limb -> {
@@ -864,7 +864,7 @@ object Anatomy {
         is Limb -> nodes(p).minOf { it[3] }
     }
 
-    private fun volume(p: Part): Float = when (p) {
+    internal fun volume(p: Part): Float = when (p) {
         is Ball -> 4.19f * p.radii.x * p.radii.y * p.radii.z
         is Box -> 8f * p.half.x * p.half.y * p.half.z
         is Limb -> {
@@ -879,7 +879,7 @@ object Anatomy {
     } * (if (p.mirror) 2f else 1f)
 
     /** Signed distance to the surface of the nearer copy, near enough for ellipsoids. */
-    private fun distance(p: Part, q: P3): Float = sides(p.mirror).minOf { side ->
+    internal fun distance(p: Part, q: P3): Float = sides(p.mirror).minOf { side ->
         val z = q.z * side
         when (p) {
             is Ball -> ellipsoid(q.x - p.center.x, q.y - p.center.y, z - p.center.z, p.radii)
@@ -907,7 +907,7 @@ object Anatomy {
         return if (k < 1e-4f) -min(r.x, min(r.y, r.z)) else sqrt(x * x + y * y + z * z) * (1f - 1f / k)
     }
 
-    private fun points(d: Detail): List<P3> = when (d) {
+    internal fun points(d: Detail): List<P3> = when (d) {
         is Eye -> listOf(d.center)
         is Spike -> listOf(d.base, d.tip)
         is Line -> d.points
