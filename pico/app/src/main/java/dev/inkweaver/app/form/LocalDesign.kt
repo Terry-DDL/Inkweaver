@@ -266,7 +266,7 @@ object LocalDesign {
         cancel.check()
 
         val measure = measure(lines, rings.map { it.second }, max(paperW, paperH) / 1000f, width, height, legs, eyes.size)
-        val result = DesignParser.parse(write(measure, seed, parts, details, palette, discs.isEmpty(), denseScribble)) as? DesignResult.Success ?: return null
+        val result = DesignParser.parseOwn(write(measure, seed, parts, details, palette, discs.isEmpty(), denseScribble)) as? DesignResult.Success ?: return null
         val d = result.design
         val withLines = FormDesign(
             d.name, d.story, d.kind, d.viewDistance, d.skin,

@@ -308,6 +308,7 @@ internal class Ellipsoid(
 internal class RoundBox(b: Box, minRadius: Float) : Shape(b.blend, b.mirror) {
     private val c = b.center
     private val hx = max(b.half.x, minRadius); private val hy = max(b.half.y, minRadius); private val hz = max(b.half.z, minRadius)
+    private val oval = b.round < 0f
     private val r = min(b.round, min(hx, min(hy, hz)))
     private val co = cos(b.yaw * PI / 180).toFloat()
     private val si = sin(b.yaw * PI / 180).toFloat()
@@ -358,6 +359,17 @@ internal class RoundBox(b: Box, minRadius: Float) : Shape(b.blend, b.mirror) {
         val lx = px * co - pz * si
         val ly = y - c.y
         val lz = px * si + pz * co
+        if (oval) {
+            // An elliptic drum with flat ends, tapered as the box would be.
+            val u = ((ly + hy) / (2f * hy)).coerceIn(0f, 1f)
+            val wx = max(hx * (1f - tx * u), 1e-3f); val wz = max(hz * (1f - tz * u), 1e-3f)
+            val ex = (lx - sx * u) / wx; val ez = (lz - sz * u) / wz
+            val edge = min(0.04f, min(hx, min(hy, hz)))
+            val qs = (sqrt(ex * ex + ez * ez) - 1f) * min(wx, wz) + edge
+            val qy = abs(ly) - hy + edge
+            val ox = max(qs, 0f); val oy = max(qy, 0f)
+            return sqrt(ox * ox + oy * oy) + min(max(qs, qy), 0f) - edge
+        }
         if (!tapered) {
             val qx = abs(lx) - hx + r
             val qy = abs(ly) - hy + r
