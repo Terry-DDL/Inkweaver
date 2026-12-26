@@ -272,13 +272,22 @@ class PaintedWorld private constructor(
             val foot = Footprint(if (rich || wet) solids.map { it.mesh } else emptyList())
             // Split the subject's foot shadow into its own batch so a living subject carries it (IW-30C); at rest identical.
             val standing = others.filterNot { travels(it.first.design) }.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } }
-            val shadowResult = if (dry) ContactShadows.of(
-                foot, world.items, world.ground, palette, splitSubject = true,
-                still = if (standing.isEmpty()) null else Footprint(standing),
-                land = world.land,
-                meshes = solids.map { it.mesh },
-                light = sun,
-            ) else ContactShadows.Result(null, null)
+            val shadowResult = when {
+                dry -> ContactShadows.of(
+                    foot, world.items, world.ground, palette, splitSubject = true,
+                    still = if (standing.isEmpty()) null else Footprint(standing),
+                    land = world.land,
+                    meshes = solids.map { it.mesh },
+                    light = sun,
+                )
+                wet -> ContactShadows.of(
+                    foot, emptyList(), world.ground, palette, splitSubject = true,
+                    land = world.land,
+                    meshes = solids.map { it.mesh },
+                    light = sun,
+                )
+                else -> ContactShadows.Result(null, null)
+            }
             val shadows = shadowResult.items
             val subjectShadow = shadowResult.subject
             val extraSubjects = others.mapIndexed { n, (subject, own) ->
@@ -368,7 +377,7 @@ class PaintedWorld private constructor(
                 cancel.check()
                 val near = p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
-                Placer(p, painter, palette, out, composed = world.composition != null).add(plan.mesh(p))
+                Placer(p, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p))
                 if (before != null) for ((buffer, now) in out.counts()) {
                     val was = before[buffer] ?: 0
                     if (now > was) added += Triple(p.item, buffer, was until now)

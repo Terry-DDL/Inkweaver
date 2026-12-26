@@ -14,7 +14,9 @@ import os
 import sys
 import wave
 
-LOOPS = {'meadow.wav', 'lake.wav', 'snow.wav', 'sand.wav', 'deep_water.wav'}
+LOOPS = {'meadow.wav', 'lake.wav', 'snow.wav', 'sand.wav', 'deep_water.wav',
+         'chimes.wav', 'sea.wav', 'waves.wav', 'storm.wav', 'rain.wav', 'night.wav', 'night_air.wav', 'snowfall.wav',
+         'leaves.wav', 'reeds.wav'}
 
 
 def read(path):
@@ -71,5 +73,9 @@ if __name__ == '__main__':
         ok, text = check(os.path.join(d, name))
         all_ok = all_ok and ok
         print(text)
+    total = sum(os.path.getsize(os.path.join(d, n)) for n in os.listdir(d))
+    print(f'all audio {total / 1e6:.2f} MB')
+    if total > 16_000_000:
+        print('  WARN: over 16 MB'); all_ok = False
     print('ALL OK' if all_ok else 'PROBLEMS FOUND')
     sys.exit(0 if all_ok else 1)

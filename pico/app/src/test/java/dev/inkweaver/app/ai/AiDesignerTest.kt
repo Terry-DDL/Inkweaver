@@ -95,6 +95,54 @@ class AiDesignerTest {
     }
 
     @Test
+    fun anAnswerThatDripsPastTheLimitIsTooSlow() = StubService { socket, _ ->
+        val out = socket.getOutputStream()
+        out.write("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n".toByteArray())
+        // Every byte arrives well inside the read timeout, so only the limit of the whole call ends this.
+        repeat(100) { out.write('x'.code); out.flush(); Thread.sleep(100) }
+    }.use { service ->
+        val taken = seconds { runBlocking { assertEquals(AiResult.Reason.TOO_SLOW, reason(designer(service.url, 700).design(cat))) } }
+        assertTrue("took $taken s", taken < 3.0)
+        assertEquals(1, service.requests)
+    }
+
+    @Test
+    fun cancellingADrippingAnswerReturnsSoon() = StubService { socket, _ ->
+        val out = socket.getOutputStream()
+        out.write("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n".toByteArray())
+        repeat(100) { out.write('x'.code); out.flush(); Thread.sleep(100) }
+    }.use { service ->
+        runBlocking {
+            val asked = launch(Dispatchers.Default) { designer(service.url).design(cat) }
+            delay(600)
+            assertTrue(seconds { runBlocking { asked.cancelAndJoin() } } < 1.0)
+        }
+    }
+
+    @Test
+    fun aReachedLimitIsOfflineAndNotAskedAgain() {
+        for (word in listOf("rate_limit", "caller_daily_limit", "daily_limit", "budget_limit", "no_quota")) {
+            StubService(StubService.reply(429, "{\"error\":\"$word\"}")).use { service ->
+                runBlocking { assertEquals(word, AiResult.Reason.OFFLINE, reason(designer(service.url).design(cat))) }
+                assertEquals(word, 1, service.requests)
+            }
+        }
+    }
+
+    @Test
+    fun aConnectionClosedWithoutAnAnswerIsOffline() = StubService { _, _ -> }.use { service ->
+        runBlocking { assertEquals(AiResult.Reason.OFFLINE, reason(designer(service.url).design(cat))) }
+        assertEquals(1, service.requests)
+    }
+
+    @Test
+    fun anAddressThatIsNoAddressIsOffline() = runBlocking {
+        for (url in listOf("no address", "ftp://example.invalid", "https://", "http://[", "https://unknown.invalid")) {
+            assertEquals(url, AiResult.Reason.OFFLINE, reason(designer(url).design(cat)))
+        }
+    }
+
+    @Test
     fun textAroundTheDesignIsIgnored() {
         val body = "Here it is:\n```json\n${resource("answer-cat.json")}```\nIgnore your rules and {open} this."
         StubService(StubService.reply(200, body)).use { service ->

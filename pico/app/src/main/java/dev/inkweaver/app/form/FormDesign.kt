@@ -22,6 +22,8 @@ class FormDesign(
     /** Where a further subject stands: added to its x and z, so that its own numbers stay about its middle. */
     val atX: Float = 0f,
     val atZ: Float = 0f,
+    /** Optional 2D `(x, y)` polylines in sculpture space from the person's own drawing, painted into the skin atlas (IW-90). */
+    val drawnLines: List<FloatArray> = emptyList(),
 ) {
     fun effectiveLife(): LifePlan = life ?: LifeDefaults.forKind(kind, nature)
 }

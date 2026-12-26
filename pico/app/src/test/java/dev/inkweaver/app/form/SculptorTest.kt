@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.cpuNanos
 import kotlin.math.abs
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
@@ -113,8 +114,8 @@ class SculptorTest {
                 return Sculptor.build(parsed("""{"parts":[$body,$leg]}""").parts, 0)!!
             }
             val step = leg(0.936f, 0.324f).field.step
-            for (i in 0..8) for (k in 0..8) {
-                val x = 0.936f + step * i / 8; val z = 0.324f + step * k / 8
+            (0..80).toList().parallelStream().forEach { n ->
+                val x = 0.936f + step * (n / 9) / 8; val z = 0.324f + step * (n % 9) / 8
                 val s = leg(x, z)
                 checkHolds("leg $radius at $x, $z", s, floatArrayOf(x, 1.6f, z, x, 0.1f, z))
             }
@@ -192,9 +193,9 @@ class SculptorTest {
         val parts = List(DesignParser.MAX_PARTS) {
             Limb(FloatArray(DesignParser.MAX_LIMB_NODES * 4) { i -> if (i % 4 == 3) 0.015f + random.nextFloat() else p()[i % 4] }, 0.8f, true)
         }
-        val start = System.nanoTime()
+        val start = cpuNanos()
         check("huge", Sculptor.build(parts, 0)!!)
-        val seconds = (System.nanoTime() - start) / 1e9
+        val seconds = (cpuNanos() - start) / 1e9
         assertTrue("took $seconds s", seconds < 10)
     }
 

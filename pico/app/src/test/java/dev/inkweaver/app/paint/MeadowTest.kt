@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.cpuNanos
 import dev.inkweaver.app.form.FIXTURES
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
@@ -145,9 +146,9 @@ class MeadowTest {
             val full = FormDesign(d.name, d.story, d.kind, null, d.skin, d.parts, d.details, WorldPlan(d.world.mood, ground, d.world.ridge, d.world.light, kinds.map { Scatter(it.first, it.second) }, place, null))
             // The sculpture at its default size, which is larger than the app asks for.
             val form = FormEngine.build(full, 7)
-            val start = System.nanoTime()
+            val start = cpuNanos()
             val w = PaintedWorld.of(form, d.skin, 7)
-            val ms = (System.nanoTime() - start) / 1_000_000
+            val ms = (cpuNanos() - start) / 1_000_000
             checkWorld("crowd $n $ground", w)
             assertTrue("crowd $n took $ms ms", ms < 1500)
             assertEquals(form.world.items.count { WorldKit.moves(it.kind) }, w.movers.sumOf { it.items.size })

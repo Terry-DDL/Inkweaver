@@ -15,7 +15,7 @@ Inkweaver is a spatial painting app for PICO headsets, built in native Kotlin wi
 
 **Inkweaver has not been run on a headset.** All testing so far is the emulator and offline unit and geometry checks. Frame rate and comfort on real hardware are unknown.
 
-Nothing is deployed: a build from this repository needs the local AI service (`tools/ai-bridge`, see [docs/ai-designer.md](docs/ai-designer.md)), and a release build has no service address. There is no licence file yet.
+Nothing is deployed: a debug build uses the local AI service (`tools/ai-bridge`, see [docs/ai-designer.md](docs/ai-designer.md)); a release build asks only the `https` address given at build time ([docs/release.md](docs/release.md)). What is in the app from others is listed in [docs/third-party.md](docs/third-party.md), and a first run on hardware can follow [docs/headset-test.md](docs/headset-test.md). There is no licence file yet.
 
 ## Build and run
 

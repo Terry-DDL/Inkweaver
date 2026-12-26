@@ -60,6 +60,10 @@ class EnterWorldTimeline {
     var inkWaitProgress: Float = 0f
         private set
 
+    /** Total seconds spent waiting in [Phase.ENTERING_BUILD] so slow builds keep a gentle living wash breath. */
+    var waitElapsedSec: Float = 0f
+        private set
+
     /** `0.04f` = flat on paper plane, `1f` = full 3D solid depth. */
     var swellScaleZ: Float = 0.04f
         private set
@@ -119,7 +123,6 @@ class EnterWorldTimeline {
         get() = phase != Phase.PAPER
 
     private var fadeElapsedSec = 0f
-    private var waitElapsedSec = 0f
     private var changeElapsedSec = 0f
     private var returnElapsedSec = 0f
     private var returnStartWorldOpacity = 0f
@@ -296,7 +299,8 @@ class EnterWorldTimeline {
                     dev.inkweaver.app.paint.Metamorphosis.returnPaintingAlpha(returnElapsedSec)
                 } else 0f
 
-                val backK = smoothstep(0.55f, 1.85f, returnElapsedSec)
+                // Fade the world out completely before the room & resting miniature card appear (zero lingering sea/streak bands).
+                val backK = smoothstep(0.30f, 1.15f, returnElapsedSec)
                 swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
                 worldOpacity = returnStartWorldOpacity * (1f - backK)
                 paperOpacity = 1f - worldOpacity

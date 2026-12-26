@@ -11,7 +11,9 @@ import dev.inkweaver.app.paint.runEnterWithGuard
 import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.sound.WorldSound
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -40,6 +42,8 @@ internal data class TransitionFrame(
     val paintingHoldAlpha: Float = 0f,
     /** The name of the completed drawing, once its world stands in all its colours. */
     val title: String? = null,
+    /** Total seconds spent waiting in `ENTERING_BUILD` (keeps the ink wash gently breathing on slow builds). */
+    val waitElapsedSec: Float = 0f,
 )
 
 /** Drains uploads a little in each frame and remembers the longest step. */
@@ -80,6 +84,7 @@ internal class TransitionDriver(
         worldOpacity = timeline.worldOpacity,
         paperOpacity = timeline.paperOpacity,
         inkWaitProgress = timeline.inkWaitProgress,
+        waitElapsedSec = timeline.waitElapsedSec,
         bloomProgress = timeline.bloomProgress,
         swellScaleZ = timeline.swellScaleZ,
         moverDeltaSec = dt,
@@ -131,13 +136,13 @@ internal class TransitionDriver(
             while (!worldController.isSharedReady) withFrameNanos { }
             val (cachedHit, stale) = sceneCache.takeIfMatches(snap.sourceRevision)
             stale?.recycleUnusedBitmaps()
-            prepared = cachedHit?.also { cacheHit = true }
-                ?: scenes.first(snap.strokes)
-            var ready = prepared ?: run {
-                handleFailure()
-                return@runEnterWithGuard false
+            var ready: PreparedKitScene? = cachedHit?.also { cacheHit = true; prepared = it }
+            var firstJob: Deferred<PreparedKitScene?>? = if (ready == null) {
+                async { scenes.first(snap.strokes) }
+            } else {
+                null
             }
-            if (!isActive) return@runEnterWithGuard false
+            var mountedFirst = false
             var nearPainting: Job? = null
             val uploads = UploadMeter()
             fun mount(scene: PreparedKitScene) {
@@ -157,38 +162,57 @@ internal class TransitionDriver(
                 completion = ai
                 launch { ai.ask() }
             }
-            mount(ready)
+            if (ready != null) {
+                if (!isActive) return@runEnterWithGuard false
+                mount(ready)
+                mountedFirst = true
+            }
 
-            val uploadStartMs = SystemClock.elapsedRealtime()
-            var lastNanos = 0L
+            var uploadStartMs = SystemClock.elapsedRealtime()
+            var lastNanos = System.nanoTime()
             var uploadedLogged = false; var completeLogged = false; var sunChimed = false
             while (isActive) {
                 val now = withFrameNanos { it }
-                if (nearPainting?.isCompleted == true) {
+                if (!mountedFirst && firstJob?.isCompleted == true) {
+                    val built = firstJob.await()
+                    firstJob = null
+                    if (built == null) {
+                        handleFailure()
+                        return@runEnterWithGuard false
+                    }
+                    prepared = built
+                    ready = built
+                    uploadStartMs = SystemClock.elapsedRealtime()
+                    mount(built)
+                    mountedFirst = true
+                }
+                val activeReady = ready
+                if (mountedFirst && activeReady != null && nearPainting?.isCompleted == true) {
                     nearPainting = null
                     // A failed painting is logged and leaves nothing to upload: the large ground is enough.
-                    worldController.enqueueNearGround(uploadQueue, ready.nearGround)
+                    worldController.enqueueNearGround(uploadQueue, activeReady.nearGround)
                 }
-                if (uploadQueue.isNotEmpty()) {
+                if (mountedFirst && activeReady != null && uploadQueue.isNotEmpty()) {
                     val drain = { uploads.drain(uploadQueue) }
                     // Only the person's own world may lead back to the paper.
-                    if (ready.design == null) drain() else if (runWorldBuildSafely("ai_first", { Log.w(TRANSITION_TAG, it) }, block = drain) == null) {
+                    if (activeReady.design == null) drain() else if (runWorldBuildSafely("ai_first", { Log.w(TRANSITION_TAG, it) }, block = drain) == null) {
                         nearPainting?.cancel()
                         freeUnshown()
-                        ready = scenes.own(snap.strokes).also { prepared = it } ?: run {
+                        val own = scenes.own(snap.strokes).also { prepared = it } ?: run {
                             handleFailure()
                             return@runEnterWithGuard false
                         }
-                        mount(ready)
+                        ready = own
+                        mount(own)
                     }
                 }
-                if (uploadQueue.isEmpty() && !timeline.isUploaded && timeline.onWorldUploaded(gen) && !uploadedLogged) {
+                if (mountedFirst && activeReady != null && uploadQueue.isEmpty() && !timeline.isUploaded && timeline.onWorldUploaded(gen) && !uploadedLogged) {
                     uploadedLogged = true
                     val nowMs = SystemClock.elapsedRealtime()
                     Log.i(
                         TRANSITION_TAG,
-                        "enter_to_solid_ms=${nowMs - enterStartMs} build_ms=${ready.buildMs} " +
-                            "upload_ms=${nowMs - uploadStartMs} cache_hit=$cacheHit sculp_tris=${ready.totalTris} " +
+                        "enter_to_solid_ms=${nowMs - enterStartMs} build_ms=${activeReady.buildMs} " +
+                            "upload_ms=${nowMs - uploadStartMs} cache_hit=$cacheHit sculp_tris=${activeReady.totalTris} " +
                             "$uploads",
                     )
                 }
@@ -199,7 +223,7 @@ internal class TransitionDriver(
                     worldSound.tick(dt)
                     completion?.frame(dt)
                     val steady = timeline.phase == EnterWorldTimeline.Phase.STEADY
-                    val design = ready.design ?: completion?.shown
+                    val design = activeReady?.design ?: completion?.shown
                     val waitingInk = timeline.isWaitingInk
                     onFrame(
                         snapshotFrame(dt).copy(
@@ -209,9 +233,6 @@ internal class TransitionDriver(
                             title = design?.name.takeIf { steady },
                         ),
                     )
-                    if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.SWELL_AND_HOLD) {
-                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.GUQIN_PLUCK)
-                    }
                     if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.BLOOMING) {
                         completeLogged = false
                         sunChimed = false
@@ -224,7 +245,7 @@ internal class TransitionDriver(
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.BLOOMING && !sunChimed && timeline.bloomProgress >= 0.82f) {
                         sunChimed = true
-                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.CHIME)
+                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.SUN)
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.STEADY && !completeLogged) {
                         completeLogged = true

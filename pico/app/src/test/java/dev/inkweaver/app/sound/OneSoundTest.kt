@@ -68,7 +68,6 @@ class OneSoundTest {
     private class TestBackend : SoundBackend {
         val entities = ArrayList<FakeEnt>()
         override fun loadAsset(name: String, assetPath: String): SoundAssetHandle = FakeHandle(name)
-        override fun createGroup(name: String, members: List<SoundAssetHandle>): SoundAssetHandle = FakeHandle(name)
         override fun createAmbientEntity(name: String): SoundEntityHandle = FakeEnt().also { entities += it }
         override fun createPointEntity(name: String, pos: Vec3, gain: Float): SoundEntityHandle = FakeEnt().also { entities += it }
         override fun createEventEntity(name: String): SoundEntityHandle = FakeEnt().also { entities += it }

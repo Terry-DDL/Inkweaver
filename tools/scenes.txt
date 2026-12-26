@@ -1,0 +1,13 @@
+# Example list for tools/shots.sh: twelve scenes, one turn of about ten minutes.
+cat-dawn     answer=../pico/app/src/test/resources/ai/answer-cat.json mood=dawn ground=grass @6
+cat-person   answer=../pico/app/src/test/resources/ai/answer-cat.json mood=dawn ground=grass side=1.5 @6
+beast        design=beast
+bird         design=bird
+fish         design=fish
+land         design=land
+carp         design=carp
+whale        design=whale
+wreck        design=wreck
+night        design=beast mood=night
+snow         design=bird mood=snow ground=snow
+touch        design=beast touch=creature @3 @6

@@ -1,137 +1,179 @@
 #!/usr/bin/env python3
-"""Render the listenable demos for the handoff folder.
+"""Render what a person would hear, so that it can be judged by ear without the headset.
 
-The app ships short seamless loops; these demos play them for 30 to 40 seconds
-so a person can judge them by ear, and lay the events over a bed for the story
-mix. They are plain mono WAV at 48 kHz that open with a double click. They are
-demos, not shipped assets, so they are written outside the asset folder.
+    python3 tools/sound/mixes.py <asset_dir> <out_dir>                the same two-minute walk as <out_dir>/after.wav
+    python3 tools/sound/mixes.py <asset_dir> <out_dir> --first-kit    the walk with the files of the first kit,
+                                                                      as <out_dir>/before.wav
 
-    python3 tools/sound/mixes.py <asset_dir> <out_dir>
+The walk: paper, waiting, the change, a meadow, a being comes near, night, rain, the sea, the way back. Each new world
+also gets a short file of its own. Volumes and fade times follow SoundTuning.kt; distance and direction are not
+modelled. The files are demos, not shipped assets.
 """
 
-import math
+import glob
 import os
+import random
 import sys
-import wave
 
-OUT_RATE = 48000
+from dsp import read_wav, resample, write_wav
 
-
-def read(path):
-    with wave.open(path, 'rb') as w:
-        rate = w.getframerate()
-        raw = w.readframes(w.getnframes())
-    buf = [int.from_bytes(raw[i:i + 2], 'little', signed=True) / 32768.0
-           for i in range(0, len(raw), 2)]
-    return rate, buf
+RATE = 24000
+AMBIENT, MIDDLE, POINT = 0.28, 0.20, 0.50 * 0.3
+VOLUME = {'brush': 0.35, 'enter': 0.55, 'bloom': 0.50, 'sun': 0.38, 'return': 0.45, 'bubble': 0.35, 'chime': 0.40,
+          'guqin_pluck': 0.60, 'guqin': 0.55, 'far_bird': 0.34, 'drop': 0.30, 'gust': 0.34, 'frog': 0.28,
+          'thunder': 0.50, 'voice': 0.45, 'fx': 0.30, 'creature': 0.45}
+# The whole mix is raised by this much, the same before and after, so that it is comfortable on a computer.
+MASTER = 2.0
 
 
-def resample(buf, src, dst):
-    if src == dst:
-        return list(buf)
-    n = int(len(buf) * dst / src)
-    out = []
-    for i in range(n):
-        x = i * src / dst
-        a = int(x)
-        b = min(a + 1, len(buf) - 1)
-        f = x - a
-        out.append(buf[a] * (1 - f) + buf[b] * f)
-    return out
+class Mix:
+    def __init__(self, assets, seconds, first_kit):
+        self.assets, self.first_kit = assets, first_kit
+        self.buf = [0.0] * int(seconds * RATE)
+        self.rng = random.Random(9)
+        self.cache = {}
+
+    def load(self, name):
+        if name not in self.cache:
+            rate, buf = read_wav(os.path.join(self.assets, name + '.wav'))
+            self.cache[name] = resample(buf, rate, RATE)
+        return self.cache[name]
+
+    def variant(self, name):
+        if os.path.exists(os.path.join(self.assets, name + '.wav')):
+            return self.load(name)
+        found = sorted(glob.glob(os.path.join(self.assets, name + '_[0-9].wav')))
+        return self.load(os.path.basename(self.rng.choice(found))[:-4])
+
+    def add(self, at, samples, gain):
+        start = int(at * RATE)
+        for i, s in enumerate(samples[:max(0, len(self.buf) - start)]):
+            self.buf[start + i] += s * gain
+
+    def play(self, at, name, speed=1.0, gain=1.0):
+        key = next((k for k in sorted(VOLUME, key=len, reverse=True) if name.startswith(k)), 'fx')
+        samples = self.variant(name)
+        if speed != 1.0:
+            samples = resample(samples, RATE, int(round(RATE / speed)))
+        self.add(at, samples, VOLUME[key] * gain)
+
+    def loop(self, start, end, name, volume, fade_in, fade_out):
+        src = self.load(name)
+        n = int((end - start + fade_out) * RATE)
+        out = []
+        for i in range(n):
+            t = i / RATE
+            g = min(1.0, t / fade_in) * min(1.0, max(0.0, (end - start + fade_out - t) / fade_out))
+            out.append(src[i % len(src)] * g * g)
+        self.add(start, out, volume)
+
+    def save(self, path):
+        write_wav(path, [max(-0.99, min(0.99, s * MASTER)) for s in self.buf], RATE)
 
 
-def loop_for(buf, seconds):
-    want = int(seconds * OUT_RATE)
-    out = []
-    while len(out) < want:
-        out.extend(buf)
-    return out[:want]
+def walk(mix):
+    old = mix.first_kit
+    for i, at in enumerate((1.0, 2.3, 3.4, 5.0)):  # paper: brush strokes
+        mix.play(at, f'brush_{i % 3 + 1}')
+    mix.play(7.0, 'enter')  # waiting while the ink spreads
+    if old:
+        mix.play(11.0, 'guqin_pluck')
+    mix.play(12.1, 'bloom')  # the change
+    if not old:
+        mix.play(12.1, 'guqin_pluck')
+    mix.play(17.8, 'chime' if old else 'sun')
+
+    # A meadow.
+    mix.loop(12.1, 46, 'meadow', AMBIENT, 2.6 if old else 5.5, 1.6)
+    if not old:
+        mix.loop(13.7, 46, 'leaves', MIDDLE, 3.5, 1.6)
+        mix.play(24, 'far_bird')
+        mix.play(28, 'guqin_1')
+        mix.play(36, 'gust')
+    # A being comes near: asks twice, then is touched.
+    for at, speed, gain in ((32.0, 1.0, 0.8), (38.0, 1.0, 0.8), (38.45, 1.13, 0.9)):
+        mix.play(at, 'voice_cat', 1.0 if old else speed, 1.0 if old else gain)
+    for k in range(6):
+        mix.play(30.0 + k * 0.62, 'fx_soft', 1.1, 0.7)
+    mix.play(40.5, 'chime')
+
+    # Night.
+    if old:
+        mix.loop(46, 66, 'meadow', AMBIENT, 1.6, 1.6)
+    else:
+        mix.loop(46, 66, 'night_air', AMBIENT, 1.6, 1.6)
+        mix.loop(46, 66, 'night', MIDDLE, 3.5, 1.6)
+        mix.play(52, 'frog')
+        mix.play(56, 'drop')
+        mix.play(59, 'guqin_3')
+        mix.play(63, 'frog')
+
+    # Rain.
+    if old:
+        mix.loop(66, 86, 'meadow', AMBIENT, 1.6, 1.6)
+    else:
+        mix.loop(66, 86, 'storm', AMBIENT, 1.6, 1.6)
+        mix.loop(66, 86, 'rain', MIDDLE, 1.6, 1.6)
+        mix.play(72, 'thunder')
+        mix.play(81, 'gust')
+
+    # The sea.
+    mix.loop(86, 108, 'lake' if old else 'sea', AMBIENT, 1.6, 1.9)
+    if not old:
+        mix.loop(86, 108, 'waves', MIDDLE, 3.5, 0.9)
+        mix.play(93, 'far_bird')
+        mix.play(101, 'gust')
+
+    mix.play(108, 'return')  # the way back to paper
+    mix.play(116, 'brush_2')
 
 
-def mix(into, start, samples, gain=1.0):
-    end = start + len(samples)
-    if end > len(into):
-        into.extend([0.0] * (end - len(into)))
-    for i, s in enumerate(samples):
-        into[start + i] += s * gain
+# name -> (bed, middle, single sounds as (second, file))
+WORLDS = {
+    'rain_storm': ('storm', 'rain', ((5, 'thunder'), (13, 'gust'))),
+    'night': ('night_air', 'night', ((4, 'frog'), (8, 'drop'), (11, 'guqin_4'), (17, 'frog'))),
+    'open_sea': ('sea', 'waves', ((6, 'far_bird'), (13, 'gust'))),
+    'falling_snow': ('snowfall', None, ()),
+    'meadow': ('meadow', 'leaves', ((4, 'far_bird'), (9, 'guqin_2'), (16, 'gust'))),
+    'lake_reeds': ('lake', 'reeds', ((4, 'drop'), (9, 'far_bird'), (13, 'guqin_1'))),
+}
 
 
-def soft_clip(buf, ceiling=0.95):
-    return [ceiling * math.tanh(s / ceiling) for s in buf]
+def voices(mix):
+    """One being after another, each calm, curious, afraid and angry."""
+    feelings = (((0.0, 0.95, 0.85),), ((0.0, 1.0, 0.8), (0.45, 1.13, 0.9)),
+                ((0.0, 1.18, 0.65), (0.2, 1.25, 0.5), (0.43, 1.21, 0.4)), ((0.0, 0.84, 1.2),))
+    at = 0.5
+    for family in ('voice_cow', 'voice_bird', 'voice_roar', 'voice_squeak', 'voice_hiss'):
+        for calls in feelings:
+            for delay, speed, gain in calls:
+                mix.play(at + delay, family, speed, gain)
+            if len(calls) == 1 and calls[0][1] < 0.9:  # anger has a growl under it
+                mix.play(at, 'voice_growl', 0.75, 0.6)
+            at += 2.3
+        at += 1.0
 
 
-def write(path, buf):
-    buf = soft_clip(buf)
-    data = bytearray()
-    for s in buf:
-        v = int(max(-1.0, min(1.0, s)) * 32767)
-        data += int(v).to_bytes(2, 'little', signed=True)
-    with wave.open(path, 'wb') as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(OUT_RATE)
-        w.writeframes(bytes(data))
-
-
-def load(asset_dir, name):
-    rate, buf = read(os.path.join(asset_dir, name))
-    return resample(buf, rate, OUT_RATE)
-
-
-def bed(asset_dir, loop_name, seconds, gain):
-    return [s * gain for s in loop_for(load(asset_dir, loop_name), seconds)]
-
-
-def main(asset_dir, out_dir):
+def main(assets, out_dir, first_kit):
     os.makedirs(out_dir, exist_ok=True)
-
-    # Early deliverables: the guqin phrase, and 30 s of meadow.
-    write(os.path.join(out_dir, 'guqin.wav'), load(asset_dir, 'guqin.wav'))
-    write(os.path.join(out_dir, 'meadow.wav'),
-          bed(asset_dir, 'meadow.wav', 30, 0.9))
-
-    # One 30 to 40 s mix per ground, the loop with its point sounds over it.
-    grounds = {
-        'mix_meadow.wav': ('meadow.wav', 35, [('creature.wav', 8.0, 0.4),
-                                              ('chime.wav', 20.0, 0.25)]),
-        'mix_lake.wav': ('lake.wav', 35, [('bubble.wav', 12.0, 0.3),
-                                          ('bubble.wav', 24.0, 0.3)]),
-        'mix_sea.wav': ('deep_water.wav', 35, [('bubble.wav', 9.0, 0.4),
-                                               ('creature.wav', 22.0, 0.3)]),
-        'mix_snow.wav': ('snow.wav', 35, []),
-        'mix_sand.wav': ('sand.wav', 35, []),
-    }
-    for out_name, (loop_name, secs, events) in grounds.items():
-        buf = bed(asset_dir, loop_name, secs, 0.85)
-        for ev, at, g in events:
-            mix(buf, int(at * OUT_RATE), load(asset_dir, ev), g)
-        write(os.path.join(out_dir, out_name), buf)
-
-    # The whole story: brush, Enter, bloom, meadow, Return.
-    story = bed(asset_dir, 'meadow.wav', 22, 0.0)  # start silent, fill in later
-    t = 0.5
-    for v in (1, 2, 3):
-        mix(story, int(t * OUT_RATE), load(asset_dir, f'brush_{v}.wav'), 0.8)
-        t += 0.8
-    mix(story, int(t * OUT_RATE), load(asset_dir, 'enter.wav'), 0.9)
-    t += 1.6
-    # The meadow fades in as the world appears.
-    meadow = loop_for(load(asset_dir, 'meadow.wav'), 14)
-    fade = int(1.5 * OUT_RATE)
-    for i in range(len(meadow)):
-        g = min(1.0, i / fade) * 0.7
-        meadow[i] *= g
-    mix(story, int(t * OUT_RATE), meadow, 1.0)
-    mix(story, int((t + 0.3) * OUT_RATE), load(asset_dir, 'bloom.wav'), 0.85)
-    # Return near the end.
-    mix(story, int((t + 11.0) * OUT_RATE), load(asset_dir, 'return.wav'), 0.85)
-    write(os.path.join(out_dir, 'mix_story.wav'), story)
+    story = Mix(assets, 120, first_kit)
+    walk(story)
+    story.save(os.path.join(out_dir, 'before.wav' if first_kit else 'after.wav'))
+    if first_kit:
+        return
+    for name, (bed, middle, singles) in WORLDS.items():
+        mix = Mix(assets, 22, False)
+        mix.loop(0, 20, bed, AMBIENT, 2.0, 2.0)
+        if middle:
+            mix.loop(1.6, 20, middle, MIDDLE, 3.5, 1.6)
+        for at, file in singles:
+            mix.play(at, file)
+        mix.save(os.path.join(out_dir, f'world_{name}.wav'))
+    calls = Mix(assets, 52, False)
+    voices(calls)
+    calls.save(os.path.join(out_dir, 'voices.wav'))
 
 
 if __name__ == '__main__':
-    asset = sys.argv[1] if len(sys.argv) > 1 else 'pico/app/src/main/assets/audio'
-    out = sys.argv[2] if len(sys.argv) > 2 else 'handoff-mixes'
-    main(asset, out)
-    for name in sorted(os.listdir(out)):
-        if name.endswith('.wav'):
-            print(name, f'{os.path.getsize(os.path.join(out, name)) / 1024:.1f} KiB')
+    args = [a for a in sys.argv[1:] if a != '--first-kit']
+    main(args[0], args[1], '--first-kit' in sys.argv[1:])

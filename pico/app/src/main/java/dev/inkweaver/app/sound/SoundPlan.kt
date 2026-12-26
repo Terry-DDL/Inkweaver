@@ -1,6 +1,8 @@
 package dev.inkweaver.app.sound
 
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.LifePlan
+import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.paint.PaintedWorld
@@ -11,23 +13,37 @@ import kotlin.math.max
  * What is heard in a painted world. Pure data: it names the sound files but plays nothing. The PICO Spatial SDK plays
  * them (see `docs/sound-design.md`). The same world always gives the same plan, so a scene sounds the same each time.
  *
- * The plan has one [ambient] loop all around the listener, and up to [MAX_POINTS] quiet [points] that belong to things
- * in the picture, each with a place and a gain. Event sounds are named once in [SoundEvent].
+ * The plan has an [ambient] bed and a [middle] layer all around the listener, up to [MAX_POINTS] quiet [points] that
+ * belong to things in the picture, and the [rare] single sounds of the place. All of it comes from the setting, ground,
+ * mood and things of the world. Event sounds are named once in [SoundEvent].
  */
-class SoundPlan internal constructor(val ambient: AmbientLoop, val points: List<PointSound>) {
+class SoundPlan internal constructor(
+    /** The bed: wind or water all around. */
+    val ambient: AmbientLoop,
+    val points: List<PointSound>,
+    /** A second, quieter layer of another length that drifts against the bed. */
+    val middle: MiddleLoop = MiddleLoop.NONE,
+    /** Single sounds that come now and then; empty where the world is still. */
+    val rare: List<SoundEvent> = emptyList(),
+    /** Material and temper of the drawn being, for its voice. */
+    val traits: VoiceTraits = VoiceTraits(),
+) {
     companion object {
-        /** At most this many point sounds, so the mix stays quiet and the SDK stays well under its instance limit. */
-        const val MAX_POINTS = 4
+        /** At most this many point sounds: with the two layers they leave room for calls and single sounds. */
+        const val MAX_POINTS = 2
 
         /** The listener stands here at first; point gains fall off with distance from it. */
         private const val HOME_Z = 7f
         private const val NEAR = 6f
         private const val FAR = 22f
 
-        fun of(world: PaintedWorld): SoundPlan {
-            val ambient = AmbientLoop.of(world.setting, world.ground)
+        fun of(world: PaintedWorld, life: LifePlan? = null): SoundPlan {
             val points = pickPoints(world)
-            return SoundPlan(ambient, points)
+            val reeds = world.fields.any { PointVoice.ofField(it.name) == PointVoice.REED_WATER }
+            val openSea = world.setting == Setting.WATER && !reeds
+            return Scape.of(world.setting, world.ground, world.mood, openSea).let {
+                SoundPlan(it.ambient, points, it.middle, it.rare, VoiceTraits(life?.material, life?.temper))
+            }
         }
 
         /**
@@ -81,26 +97,73 @@ class SoundPlan internal constructor(val ambient: AmbientLoop, val points: List<
     }
 }
 
-/** The loop that surrounds the listener. One per kind of ground, played through the SDK's ambient audio. */
+/** The bed that surrounds the listener. */
 enum class AmbientLoop(val file: String) {
     MEADOW("audio/meadow.wav"),
     LAKE("audio/lake.wav"),
     SNOW("audio/snow.wav"),
     SAND("audio/sand.wav"),
     DEEP_WATER("audio/deep_water.wav"),
+    SEA("audio/sea.wav"),
+    STORM("audio/storm.wav"),
+    NIGHT_AIR("audio/night_air.wav"),
+    SNOWFALL("audio/snowfall.wav"),
     /** Among clouds the air is still. There is no loop; the plan names it so the caller can stay silent on purpose. */
     SILENCE("");
 
     val silent: Boolean get() = file.isEmpty()
+}
 
+/** The layer over the bed. */
+enum class MiddleLoop(val file: String) {
+    LEAVES("audio/leaves.wav"),
+    REEDS("audio/reeds.wav"),
+    WAVES("audio/waves.wav"),
+    RAIN("audio/rain.wav"),
+    NIGHT("audio/night.wav"),
+    NONE("");
+
+    val silent: Boolean get() = file.isEmpty()
+}
+
+/** Which layers a kind of place has. Pure rules over setting, ground and mood, so any drawing gets one. */
+internal class Scape(val ambient: AmbientLoop, val middle: MiddleLoop, val rare: List<SoundEvent>) {
     companion object {
-        fun of(setting: Setting?, ground: Ground): AmbientLoop = when {
-            setting == Setting.UNDERWATER -> DEEP_WATER
-            ground == Ground.WATER -> LAKE
-            ground == Ground.SNOW -> SNOW
-            ground == Ground.SAND -> SAND
-            ground == Ground.GRASS -> MEADOW
-            else -> SILENCE // CLOUD, or anything new, is silent until a sound is chosen for it.
+        fun of(setting: Setting?, ground: Ground, mood: Mood, openSea: Boolean): Scape {
+            val night = mood == Mood.NIGHT
+            val water = ground == Ground.WATER
+            return when {
+                setting == Setting.UNDERWATER ->
+                    Scape(AmbientLoop.DEEP_WATER, MiddleLoop.NONE, listOf(SoundEvent.BUBBLE))
+                mood == Mood.STORM ->
+                    Scape(AmbientLoop.STORM, MiddleLoop.RAIN, listOf(SoundEvent.THUNDER, SoundEvent.GUST))
+                // Falling snow swallows everything.
+                mood == Mood.SNOW -> Scape(AmbientLoop.SNOWFALL, MiddleLoop.NONE, emptyList())
+                ground == Ground.SNOW ->
+                    Scape(AmbientLoop.SNOW, MiddleLoop.NONE, listOf(SoundEvent.GUST))
+                ground == Ground.CLOUD ->
+                    Scape(AmbientLoop.SILENCE, MiddleLoop.NONE, listOf(SoundEvent.GUST, SoundEvent.GUQIN_PHRASE))
+                openSea -> Scape(
+                    AmbientLoop.SEA, MiddleLoop.WAVES,
+                    if (night) listOf(SoundEvent.DROP, SoundEvent.GUQIN_PHRASE) else listOf(SoundEvent.FAR_BIRD, SoundEvent.GUST),
+                )
+                night -> Scape(
+                    if (water) AmbientLoop.LAKE else AmbientLoop.NIGHT_AIR,
+                    MiddleLoop.NIGHT,
+                    if (ground == Ground.SAND) listOf(SoundEvent.GUST, SoundEvent.GUQIN_PHRASE)
+                    else listOf(SoundEvent.FROG, SoundEvent.DROP, SoundEvent.GUQIN_PHRASE),
+                )
+                water -> Scape(
+                    AmbientLoop.LAKE, MiddleLoop.REEDS,
+                    listOf(SoundEvent.DROP, SoundEvent.FAR_BIRD, SoundEvent.GUQIN_PHRASE),
+                )
+                ground == Ground.SAND ->
+                    Scape(AmbientLoop.SAND, MiddleLoop.NONE, listOf(SoundEvent.GUST, SoundEvent.GUQIN_PHRASE))
+                else -> Scape(
+                    AmbientLoop.MEADOW, MiddleLoop.LEAVES,
+                    listOf(SoundEvent.FAR_BIRD, SoundEvent.GUST, SoundEvent.GUQIN_PHRASE),
+                )
+            }
         }
     }
 }
@@ -115,8 +178,8 @@ class PointSound(val file: PointFile, val x: Float, val y: Float, val z: Float, 
 enum class PointFile(val file: String) {
     WATER("audio/lake.wav"),
     DEEP("audio/deep_water.wav"),
-    RUSTLE("audio/meadow.wav"),
-    CHIME("audio/chime.wav"),
+    RUSTLE("audio/leaves.wav"),
+    CHIME("audio/chimes.wav"),
 }
 
 /** Maps a thing in the world to the point sound it makes, and how loud it is at most. */

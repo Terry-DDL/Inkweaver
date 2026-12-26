@@ -89,6 +89,17 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     }
 
     /** Whether the person is close. Edges fire NEAR and AWAY. */
+    private var pastimes = 0
+
+    /** Does one of the things it does for a person near or after a while, and nothing while something still runs (IW-95). */
+    fun pastime(): Boolean {
+        if (busy) return false
+        val own = rules.indices.filter { (rules[it].on == ActWhen.NEAR || rules[it].on == ActWhen.TIME) && !rules[it].stay }
+        if (own.isEmpty()) return false
+        start(own[pastimes++ % own.size])
+        return true
+    }
+
     fun near(isNear: Boolean) {
         if (isNear == wasNear) return
         wasNear = isNear
@@ -227,6 +238,7 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
         lastNearPart = ""
         reachedParts.clear()
         lastTouch = -10f
+        pastimes = 0
     }
 
     companion object {
