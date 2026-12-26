@@ -279,6 +279,8 @@ class Walker(val spec: BodySpec) {
                 f.x = x + (f.x - x) * s; f.z = z + (f.z - z) * s; f.fromX = x + (f.fromX - x) * s; f.fromZ = z + (f.fromZ - z) * s
                 f.toX = x + (f.toX - x) * s; f.toZ = z + (f.toZ - z) * s
             }
+            // Its motion too is the same in its own space.
+            velX *= s; velZ *= s; speed *= s; aimX.set(aimX.at * s); aimZ.set(aimZ.at * s)
             size = k
         }
         val h = dt.coerceIn(0f, 0.05f)
