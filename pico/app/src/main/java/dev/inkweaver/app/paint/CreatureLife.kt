@@ -822,8 +822,10 @@ internal class CreatureLife(
         private fun grounded(design: FormDesign, legCount: Int): LifeCan {
             val motion = design.effectiveLife().effectiveMotion(design)
             val floats = motion.carry == MotionCarry.FLOAT
-            // Whether it flies is the answer's to say, wings or none (IW-187).
-            val can = design.effectiveLife().can ?: LifeCan.derive(motion, hasWings(design), legs = legCount > 0)
+            val wings = hasWings(design)
+            // Whether it flies is the answer's to say, wings or none (IW-187); a guess needs something to fly with.
+            val can = design.effectiveLife().can
+                ?: LifeCan.derive(motion, wings, legs = legCount > 0).let { it.copy(fly = if (wings || floats) it.fly else 0f) }
             return can.copy(dive = if (floats) can.dive else 0f)
         }
 

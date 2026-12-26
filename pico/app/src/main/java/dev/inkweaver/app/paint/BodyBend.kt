@@ -22,6 +22,7 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -172,7 +173,13 @@ internal class BodyBend private constructor(
     }
 
     /** Whether this body can live with its whole length: a long one whose chain nothing holds. */
-    fun canWind(legs: Int, flying: Boolean): Boolean = pieces > 2 && stiff == 0 && (legs == 0 || flying)
+    fun canWind(legs: Int, flying: Boolean): Boolean = pieces > 2 && stiff == 0 && (legs == 0 || flying) && !tangled
+
+    /** A line that folds back on itself over and over is a tangle and no spine: unrolled it would sprawl anywhere. */
+    private val tangled = pieces > 0 && (0..2).sumOf { axis ->
+        val across = (0..pieces).maxOf { restChain[it * 3 + axis] } - (0..pieces).minOf { restChain[it * 3 + axis] }
+        (across * across).toDouble()
+    } < (FOLDED * length).toDouble().pow(2)
 
     /**
      * Lays the whole body into its living shape, after [update]: a wave running from head to tail, the front rising in
@@ -223,7 +230,7 @@ internal class BodyBend private constructor(
             low = min(low, restChain[j * 3 + 1])
             if (j <= pieces / 2) top = max(top, restChain[j * 3 + 1])
         }
-        val tall = min(MOST_HIGH * length, top - low + lift * REAR_OF_LENGTH * length).coerceAtLeast(0f)
+        val tall = (min(MOST_HIGH * length, top - low) + lift * REAR_OF_LENGTH * length).coerceAtLeast(0f)
         val front = FRONT_OF_LENGTH * length
         val rise = (1f - aloft) * minOf(MOST_PITCH, 2f * tall / front, front / (Math.PI.toFloat() * radius))
         val round = min(MOST_ROUND, length / radius)
@@ -680,10 +687,12 @@ internal class BodyBend private constructor(
         private const val FLOW_SEC = 3f
         /** In mean radii: three times its thickness. */
         private const val BEND_RADIUS_LIVING = 6f
+        /** A circle reaches this share of its length across and a little more. */
+        private const val FOLDED = 0.35f
         private const val ROUND_OF_LENGTH = 0.11f
         /** In the air its curves are large ones. */
         private const val AIR_ROUND = 0.25f
-        private const val REST_REAR = 0.5f
+        private const val REST_REAR = 0.3f
         private const val REST_COIL = 0.4f
         /** Radians a second: how slowly its rest changes. */
         private const val IDLE_TURN = 0.45f
