@@ -1165,7 +1165,7 @@ private fun computeScrawlMetrics(
         flags += "black ${blackPct}%"
         score += 30f + (blackPct - 30) * 1.2f
     }
-    if (covF < 2 || cov3 < 2) {
+    if (covF < 1 || cov3 < 1) {
         flags += "emptyView"
         score += 80f
     }

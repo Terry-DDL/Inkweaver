@@ -298,6 +298,47 @@ class LocalDesignTest {
             val d2 = LocalDesign.of(listOf(a, eye1, eye2, b), 600L + trial)!!.design
             assertTrue("trial $trial two side-by-side drawings stay >= 2 islands", solidIslands(d2.parts) >= 2)
             assertNotNull("trial $trial pair builds", FormEngine.build(d2, 7L, PaintLimits.FORM).sculpture)
+            // Also verify a line plus a separate standalone single-point dot stays 2 islands (dot is not dropped).
+            val seg = line(120, 390 + rng.nextInt(-30, 30), 480, 220 + rng.nextInt(-30, 30))
+            val dot = floatArrayOf(710f + rng.nextInt(-30, 30), 130f + rng.nextInt(-25, 25))
+            val d3 = LocalDesign.of(listOf(seg, dot), 650L + trial, colors = intArrayOf(0x2a669c, 0xc83e2b))!!.design
+            assertTrue("trial $trial line + standalone dot must stay >= 2 islands", solidIslands(d3.parts) >= 2)
+            assertNotNull("trial $trial line + dot builds", FormEngine.build(d3, 7L, PaintLimits.FORM).sculpture)
+        }
+    }
+
+    /** Law 5b (IW-177): hand-tremor jitter on curved/stemmed letters never causes a glyph to be filled. */
+    @Test
+    fun jitteredLettersStayHollowAndSeparate() {
+        fun jitter(src: FloatArray, rng: Random, amp: Float): FloatArray =
+            FloatArray(src.size) { i -> src[i] + (rng.nextFloat() * 2f - 1f) * amp }
+        val front = (PI / 2).toFloat()
+        repeat(8) { trial ->
+            val rng = Random(27850 + trial)
+            val h = 180 + rng.nextInt(40)
+            val w = (h * 0.56f).toInt()
+            val gap = (h * 0.35f).toInt()
+            val y0 = 170
+            val x0 = 140
+            // Dense vertex strokes with 3.5 px hand jitter (mimics real traced strokes).
+            fun denseLine(vararg pts: Int): FloatArray {
+                val out = ArrayList<Float>()
+                for (i in 0 until pts.size / 2 - 1) for (k in 0..24) {
+                    out += pts[i * 2] + (pts[i * 2 + 2] - pts[i * 2]) * k / 24f
+                    out += pts[i * 2 + 1] + (pts[i * 2 + 3] - pts[i * 2 + 1]) * k / 24f
+                }
+                return jitter(out.toFloatArray(), rng, 3.5f)
+            }
+            val lStroke = denseLine(x0, y0, x0, y0 + h, x0 + w, y0 + h)
+            val ox = x0 + w + gap
+            val oStroke = jitter(ring(ox + w / 2, y0 + h / 2, w / 2, h / 2), rng, 3.5f)
+            val px = ox + w + gap
+            val pStroke = denseLine(px, y0 + h, px, y0, px + w, y0, px + w, y0 + h / 2, px, y0 + h / 2)
+            val d = LocalDesign.of(listOf(lStroke, oStroke, pStroke), 800L + trial)!!.design
+            assertEquals("trial $trial jittered letters must not be filled", 0, d.parts.count { it is Ball })
+            assertEquals("trial $trial jittered letters must have no eyes", 0, d.details.count { it is Eye })
+            assertEquals("trial $trial jittered letters must face front", front, dev.inkweaver.app.form.BodyFront.angle(d), 0.01f)
+            assertTrue("trial $trial jittered letters stay >= 3 islands", solidIslands(d.parts) >= 3)
         }
     }
 
