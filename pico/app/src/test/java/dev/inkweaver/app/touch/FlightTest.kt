@@ -114,6 +114,12 @@ class FlightTest {
 
     private fun length(v: FloatArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
 
+    @Test
+    fun theStoredDragonFlies() {
+        val text = java.io.File("src/test/resources/ai/answer-dragon.json").readText()
+        assertTrue(CreatureLife.flies((DesignParser.parse(text) as DesignResult.Success).design))
+    }
+
     private fun watch(name: String, d: FormDesign) {
         assertTrue(name, CreatureLife.flies(d))
         val built = FormEngine.build(d, 7L, PaintLimits.FORM)
