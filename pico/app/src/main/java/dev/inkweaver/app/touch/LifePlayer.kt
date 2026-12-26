@@ -65,6 +65,8 @@ class LifePlayer(
     /** An object with `life.touch` steps and no bond answers automatically when approached (IW-133). */
     private val answerOnNear: Boolean = false,
     private val manners: Manners = Manners(),
+    /** How many legs it stands on, for what it can do by itself (IW-148). */
+    legs: Int = 0,
 ) {
     val motion: MotionParams = motion.clamped()
     val mind = Mind(plan.effectiveTemper())
@@ -165,7 +167,8 @@ class LifePlayer(
     private var paced = 0f
     private var pulsed = 0f
     /** What it does for itself while it may (IW-73); only in a world whose things are known. */
-    val own: OwnRunner? = if (alive && obstacles.any { it.kind != null }) OwnRunner(plan.effectiveOwn(), plan.effectiveTemper(), obstacles, wet, meadow, seed, company()) else null
+    val own: OwnRunner? = if (alive && obstacles.any { it.kind != null }) OwnRunner(plan.effectiveOwn(), plan.effectiveTemper(), obstacles, wet, meadow, seed, company(),
+        OwnBody(legs, this.motion.carry == MotionCarry.GROUND, can?.leap ?: this.motion.spring)) else null
     val can: LifeCan = can ?: plan.can ?: LifeCan.derive(this.motion, wings = false, legs = this.motion.carry == MotionCarry.GROUND)
 
     /** The form the body is taking and how fully, for the skin to follow (IW-50). */
@@ -713,7 +716,9 @@ class LifePlayer(
     private fun ownTurn(dt: Float, dist: Float, headX: Float, headZ: Float): Boolean {
         val own = own ?: return false
         val coming = dist < noticeEdge + 2f && (approach > OWN_STARTLED || headSpeed > OWN_STARTLED)
-        val used = when (mind.stage) {
+        // Who has stood so long is no visit that needs an answer (IW-148).
+        val stands = stillSec > USED_REACH
+        val used = stands || when (mind.stage) {
             Stage.ALONE -> true
             Stage.NOTICED -> stillSec > USED_FAR
             Stage.NEAR -> stillSec > USED_NEAR
@@ -727,7 +732,7 @@ class LifePlayer(
         }
         // A moment for them in between: it goes on with what it was at afterwards. Whoever is within its reach has all of it.
         if (relation.word != null || relation.contact || hypot(giveX, giveZ) > OWN_PUSHED ||
-            friendly && dist < standOff(headX, headZ) + WITHIN_REACH
+            friendly && !stands && dist < standOff(headX, headZ) + WITHIN_REACH
         ) {
             own.suspend()
             own.rest(dt, headX, headZ)

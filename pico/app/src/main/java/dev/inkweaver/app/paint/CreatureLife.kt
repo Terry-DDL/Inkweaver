@@ -139,7 +139,7 @@ internal class CreatureLife(
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long,
         wet = ground == Ground.WATER || setting == Setting.WATER || setting == Setting.UNDERWATER,
         meadow = ground == Ground.GRASS && setting != Setting.UNDERWATER,
-        answerOnNear = answerOnNear, manners = manners)
+        answerOnNear = answerOnNear, manners = manners, legs = legCount)
     init {
         // Until the meshes are measured, the footprint stands for the surface.
         if (alive) player.span = radius
