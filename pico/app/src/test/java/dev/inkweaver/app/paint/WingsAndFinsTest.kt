@@ -572,6 +572,170 @@ class WingsAndFinsTest {
     }
 
     @Test
+    fun sweptBackMultiLayerWingsKeepOutwardSlenderFeathers() {
+        // Build unseen swept-back multi-layer wings at rotated yaws (primary + shorter covert fan + leading wing limb).
+        fun sweptMultiLayerFlyer(seed: Long, yawDeg: Float): FormDesign {
+            val rng = Random(seed)
+            val yaw = (yawDeg * PI / 180.0).toFloat()
+            val cy = cos(yaw); val sy = sin(yaw)
+            fun rotX(cx: Float, cz: Float) = cx * cy - cz * sy
+            fun rotZ(cx: Float, cz: Float) = cx * sy + cz * cy
+            fun pt(cx: Float, y: Float, cz: Float) = P3(rotX(cx, cz), y, rotZ(cx, cz))
+            val bodyY = 1.35f + rng.nextFloat() * 0.2f
+            val parts = ArrayList<Part>()
+            val details = ArrayList<Detail>()
+            parts += Limb(
+                floatArrayOf(
+                    rotX(-0.9f, 0f), bodyY + 0.12f, rotZ(-0.9f, 0f), 0.34f,
+                    rotX(0.0f, 0f), bodyY, rotZ(0.0f, 0f), 0.42f,
+                    rotX(0.85f, 0f), bodyY + 0.05f, rotZ(0.85f, 0f), 0.24f,
+                ),
+                0.22f, false,
+            )
+            parts += Ball(pt(-1.25f, bodyY + 0.45f, 0f), P3(0.30f, 0.28f, 0.24f), false, 0.12f, false)
+            val eyeLook = P3(rotX(-1f, 0f), 0f, rotZ(-1f, 0f))
+            for (es in floatArrayOf(-1f, 1f)) {
+                details += Eye(pt(-1.38f, bodyY + 0.52f, es * 0.20f), 0.05f, eyeLook, 0x201810, false)
+            }
+            for (side in floatArrayOf(-1f, 1f)) {
+                // Swept-back raised leading arm (+X is backward when head is at -X!).
+                parts += Limb(
+                    floatArrayOf(
+                        rotX(-0.35f, side * 0.24f), bodyY + 0.12f, rotZ(-0.35f, side * 0.24f), 0.16f,
+                        rotX(0.05f, side * 0.58f), bodyY + 0.72f, rotZ(0.05f, side * 0.58f), 0.11f,
+                        rotX(0.55f, side * 0.96f), bodyY + 1.35f, rotZ(0.55f, side * 0.96f), 0.05f,
+                    ),
+                    0.12f, false, PartMove.FLAP,
+                )
+                // Primary swept-back fan (longer, outer tip is further backward in X than inner tip!).
+                details += Fan(
+                    pt(-0.30f, bodyY + 0.16f, side * 0.26f),
+                    listOf(
+                        pt(0.65f, bodyY + 1.48f, side * 1.04f),
+                        pt(0.72f, bodyY + 1.12f, side * 1.06f),
+                        pt(0.64f, bodyY + 0.72f, side * 0.96f),
+                        pt(0.46f, bodyY + 0.38f, side * 0.76f),
+                        pt(0.22f, bodyY + 0.12f, side * 0.52f),
+                    ),
+                    0.24f, 0x2a5c88, mirror = false, move = PartMove.FLAP, web = 0f,
+                )
+                // Shorter upper covert fan over the same leading arm.
+                details += Fan(
+                    pt(-0.34f, bodyY + 0.14f, side * 0.28f),
+                    listOf(
+                        pt(0.28f, bodyY + 1.02f, side * 0.84f),
+                        pt(0.30f, bodyY + 0.72f, side * 0.82f),
+                        pt(0.18f, bodyY + 0.44f, side * 0.68f),
+                        pt(0.04f, bodyY + 0.22f, side * 0.50f),
+                    ),
+                    0.17f, 0xc86432, mirror = false, move = PartMove.FLAP, web = 0f,
+                )
+            }
+            return FormDesign(
+                name = "Unseen-SweptMultiLayer-$seed",
+                story = "Swept-back multi-layer feathered flyer.",
+                kind = DesignKind.CREATURE,
+                viewDistance = 7f,
+                declaredLegs = 0,
+                skin = Skin(SkinPattern.FEATHERS, 0x2a5c88, 0xe0b44c, 0.04f),
+                parts = parts,
+                details = details,
+                world = WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.AIR),
+                life = LifePlan(material = SubjectMaterial.AIR, stature = 2.4f),
+            )
+        }
+
+        val cases = listOf(
+            "winged" to renderer.loadDesign("src/test/resources/ai/answer-winged.json"),
+            "swallow" to renderer.loadDesign("src/test/resources/ai/answer-bird.json"),
+            "swept_0" to sweptMultiLayerFlyer(101L, 0f),
+            "swept_65" to sweptMultiLayerFlyer(107L, 65f),
+            "swept_m130" to sweptMultiLayerFlyer(113L, -130f),
+        )
+        for ((label, d) in cases) {
+            val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+            // Decompose non-eye opaque detail meshes into connected components and check every feather-sized component.
+            var checkedFeathers = 0
+            var stubbyFeathers = 0
+            for (g in built.details) {
+                if (g.eyes || g.translucency != null) continue
+                val pos = g.mesh.positions
+                val idx = g.mesh.indices
+                val vc = pos.size / 3
+                val parent = IntArray(vc) { it }
+                fun find(x: Int): Int {
+                    var r = x; while (parent[r] != r) r = parent[r]
+                    var c = x; while (c != r) { val n = parent[c]; parent[c] = r; c = n }
+                    return r
+                }
+                fun union(a: Int, b: Int) { val ra = find(a); val rb = find(b); if (ra != rb) parent[ra] = rb }
+                for (t in idx.indices step 3) {
+                    union(idx[t], idx[t + 1]); union(idx[t + 1], idx[t + 2])
+                }
+                val comps = HashMap<Int, ArrayList<Int>>()
+                for (v in 0 until vc) comps.getOrPut(find(v)) { ArrayList() }.add(v)
+                for (verts in comps.values) {
+                    // Single sculpted feathers have 20..36 vertices (4 vertices per ring * (steps+1), steps in 3..6).
+                    if (verts.size !in 16..36) continue
+                    // Measure actual 3D length (max pairwise distance) and cross-axis width perpendicular to length axis.
+                    var bestD2 = 0f; var aIdx = verts[0]; var bIdx = verts[0]
+                    for (i in verts.indices) {
+                        val vi = verts[i] * 3
+                        for (j in i + 1 until verts.size) {
+                            val vj = verts[j] * 3
+                            val dx = pos[vj] - pos[vi]; val dy = pos[vj + 1] - pos[vi + 1]; val dz = pos[vj + 2] - pos[vi + 2]
+                            val d2 = dx * dx + dy * dy + dz * dz
+                            if (d2 > bestD2) { bestD2 = d2; aIdx = verts[i]; bIdx = verts[j] }
+                        }
+                    }
+                    val len = sqrt(bestD2)
+                    if (len < 0.16f) continue
+                    val ax = pos[aIdx * 3]; val ay = pos[aIdx * 3 + 1]; val az = pos[aIdx * 3 + 2]
+                    val ux = (pos[bIdx * 3] - ax) / len; val uy = (pos[bIdx * 3 + 1] - ay) / len; val uz = (pos[bIdx * 3 + 2] - az) / len
+                    // Find max perpendicular spread across the blade (vane width).
+                    var maxPerp = 0f
+                    for (i in verts.indices) {
+                        val vi = verts[i] * 3
+                        val rx = pos[vi] - ax; val ry = pos[vi + 1] - ay; val rz = pos[vi + 2] - az
+                        val proj = rx * ux + ry * uy + rz * uz
+                        val px = rx - proj * ux; val py = ry - proj * uy; val pz = rz - proj * uz
+                        for (j in i + 1 until verts.size) {
+                            val vj = verts[j] * 3
+                            val rx2 = pos[vj] - ax; val ry2 = pos[vj + 1] - ay; val rz2 = pos[vj + 2] - az
+                            val proj2 = rx2 * ux + ry2 * uy + rz2 * uz
+                            val px2 = rx2 - proj2 * ux; val py2 = ry2 - proj2 * uy; val pz2 = rz2 - proj2 * uz
+                            val w = sqrt((px2 - px) * (px2 - px) + (py2 - py) * (py2 - py) + (pz2 - pz) * (pz2 - pz))
+                            if (w > maxPerp) maxPerp = w
+                        }
+                    }
+                    checkedFeathers++
+                    if (maxPerp > len * 0.48f) stubbyFeathers++
+                }
+            }
+            assertTrue("$label checked feathers ($checkedFeathers) >= 8", checkedFeathers >= 8)
+            assertTrue("$label has no stubby/squashed feathers (stubby=$stubbyFeathers / $checkedFeathers)", stubbyFeathers == 0)
+
+            // Also verify every wing fan tip is closely reached by the detail geometry (catches reversed/inverted tip ordering).
+            val wingFans = d.details.filterIsInstance<Fan>().filter { it.move == PartMove.FLAP || it.mirror }
+            for (f in wingFans) {
+                for (tip in f.tips) {
+                    var bestDist = Float.MAX_VALUE
+                    for (g in built.details) {
+                        if (g.eyes || g.translucency != null) continue
+                        val p = g.mesh.positions
+                        for (i in p.indices step 3) {
+                            val dx = p[i] - tip.x; val dy = p[i + 1] - tip.y; val dz = p[i + 2] - tip.z
+                            val dd = sqrt(dx * dx + dy * dy + dz * dz)
+                            if (dd < bestDist) bestDist = dd
+                        }
+                    }
+                    assertTrue("$label wing fan tip $tip reached closely by feathers (bestDist=$bestDist)", bestDist <= 0.22f)
+                }
+            }
+        }
+    }
+
+    @Test
     fun allStoredAndUnseenBeingsKeepTriangleParityAndHoldInPartRig() {
         val baselineMaxTotal = mapOf(
             "winged" to 38_000,

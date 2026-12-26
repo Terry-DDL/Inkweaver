@@ -436,7 +436,7 @@ internal object WingFin {
         env: FoilEnv,
         bladeSteps: Int,
     ) {
-        val orderedRaw = orderTipsFrontToBack(fan.root, fan.tips, env)
+        val orderedRaw = orderTipsFrontToBack(fan.root, fan.tips, env, info.leadingLimb, info.leadingLimbMirrorSign)
         val isTail = isBilateralTail(fan.root, orderedRaw, info.paired, env)
         val count = clampFeatherCount(orderedRaw.size, info)
         val tips = resampleTips(orderedRaw, count)
@@ -467,6 +467,8 @@ internal object WingFin {
             val curve: (Float) -> P3 = { u -> quadBezier(fan.root, wristPt, outerPt, u) }
             curve
         }
+        val armSpan = dist(armCurve(0f), armCurve(1f)).coerceAtLeast(0.12f)
+        val reachScale = (span / armSpan).coerceIn(0.28f, 1.0f)
 
         // Synthesize solid leading arm in front only when the design did not already draw a leading Limb.
         if (info.layerIndex == 0 && info.leadingLimb == null && !isTail) {
@@ -479,34 +481,55 @@ internal object WingFin {
         // Layer depth offset so shorter covert fans sit crisply ABOVE longer primaries without z-fighting.
         val layerLift = info.layerIndex * (0.018f + fan.width * 0.045f)
         val shingleStep = 0.0055f + fan.width * 0.012f
+        val armBlend = if (info.leadingLimb != null) 0.78f else 0.72f
+        fun rootAlongArm(u: Float): P3 {
+            val ap = armCurve(u)
+            return P3(
+                fan.root.x + (ap.x - fan.root.x) * armBlend,
+                fan.root.y + (ap.y - fan.root.y) * armBlend,
+                fan.root.z + (ap.z - fan.root.z) * armBlend,
+            )
+        }
 
         for (i in 0 until count) {
             val t = if (count <= 1) 0f else i.toFloat() / (count - 1)
             val tipPt = tips[i]
-            // Root feathers along the leading arm so wings read as an arm carrying overlapping feathers (and fan out on arm bones!).
+            val tipDist = dist(fan.root, tipPt)
+            if (tipDist < 0.04f) continue
+            // Root feathers along the leading arm behind their tips (never past or squashing shorter coverts).
             val featherRoot = if (!isTail) {
-                val armU = (0.86f * (1f - t).pow(0.82f) + 0.06f).coerceIn(0.05f, 0.92f)
-                val ap = armCurve(armU)
-                val blend = if (info.leadingLimb != null) 0.78f else 0.72f
-                P3(
-                    fan.root.x + (ap.x - fan.root.x) * blend,
-                    fan.root.y + (ap.y - fan.root.y) * blend,
-                    fan.root.z + (ap.z - fan.root.z) * blend,
-                )
+                val baseArmU = (0.76f * (1f - t).pow(0.80f) + 0.05f).coerceIn(0.04f, 0.86f)
+                var armU = (baseArmU * reachScale).coerceIn(0.04f, 0.86f)
+                val tipDir = unit(P3(tipPt.x - fan.root.x, tipPt.y - fan.root.y, tipPt.z - fan.root.z))
+                val minBladeLen = min(tipDist * 0.82f, max(fan.width * 2.55f, tipDist * 0.48f))
+                var cand = rootAlongArm(armU)
+                var iter = 0
+                while (iter < 8 && armU > 0.04f) {
+                    val dTip = dist(cand, tipPt)
+                    val fwdAlign = (tipPt.x - cand.x) * tipDir.x + (tipPt.y - cand.y) * tipDir.y + (tipPt.z - cand.z) * tipDir.z
+                    if (dTip >= minBladeLen && fwdAlign >= minBladeLen * 0.55f) break
+                    armU = (armU * 0.68f).coerceAtLeast(0.04f)
+                    cand = rootAlongArm(armU)
+                    iter++
+                }
+                val finalD = dist(cand, tipPt)
+                val finalAlign = (tipPt.x - cand.x) * tipDir.x + (tipPt.y - cand.y) * tipDir.y + (tipPt.z - cand.z) * tipDir.z
+                if (finalD < minBladeLen * 0.85f || finalAlign < minBladeLen * 0.45f) fan.root else cand
             } else {
                 fan.root
             }
             val fLen = dist(featherRoot, tipPt)
             if (fLen < 0.04f) continue
-            // Ensure adjacent feathers overlap cleanly into a rich shingled fan (no wooden gaps).
+            // Ensure adjacent feathers overlap cleanly into a rich shingled fan while keeping slender feather proportions.
             val neighborDist = if (count > 1) {
                 val ni = if (i < count - 1) i + 1 else i - 1
                 dist(tips[i], tips[ni])
             } else fan.width
-            val featherW = max(fan.width * (0.76f + 0.26f * (1f - t * 0.30f)), neighborDist * 1.16f).coerceIn(0.07f, fan.width * 1.62f)
+            val maxW = min(fan.width * 1.48f, max(0.065f, fLen * 0.34f))
+            val featherW = max(fan.width * (0.70f + 0.24f * (1f - t * 0.28f)), neighborDist * 1.08f).coerceIn(0.065f, maxW)
             val depthOff = layerLift + (count - 1 - i) * shingleStep
-            val rollRad = if (isTail) (if (i % 2 == 0) 0.14f else -0.14f) else 0.20f
-            val fColor = if (info.layerIndex > 0) mixColor(fan.color, env.skinTint, 0.22f * min(info.layerIndex, 2)) else fan.color
+            val rollRad = if (isTail) (if (i % 2 == 0) 0.14f else -0.14f) else 0.18f
+            val fColor = if (info.layerIndex > 0) mixColor(fan.color, env.skinTint, 0.20f * min(info.layerIndex, 2)) else fan.color
             emitSingleFeather(
                 opaqueOut = opaqueOut,
                 translucentOut = if (info.layerIndex == 0) translucentOut else null,
@@ -516,7 +539,7 @@ internal object WingFin {
                 width = featherW,
                 depthOffset = depthOff,
                 shingleRoll = rollRad,
-                archGain = if (isTail) 0.08f else 0.11f,
+                archGain = if (isTail) 0.08f else 0.10f,
                 baseColor = fColor,
                 steps = steps,
             )
@@ -529,18 +552,20 @@ internal object WingFin {
             val covLift = 0.022f + fan.width * 0.055f
             for (i in 0 until covCount) {
                 val t = if (covCount <= 1) 0f else i.toFloat() / (covCount - 1)
-                val armU = (0.76f * (1f - t).pow(0.85f) + 0.05f).coerceIn(0.04f, 0.84f)
-                val cRoot = armCurve(armU)
+                val armU = (0.64f * (1f - t).pow(0.85f) + 0.05f).coerceIn(0.04f, 0.72f)
+                val cRoot = rootAlongArm(armU)
                 val tipIdx = (t * (count - 1)).toInt().coerceIn(0, count - 1)
                 val pTip = tips[tipIdx]
-                val cLenFrac = 0.44f + 0.12f * sin(t * PI).toFloat()
+                val cLenFrac = 0.46f + 0.12f * sin(t * PI).toFloat()
                 val cTip = P3(
                     cRoot.x + (pTip.x - cRoot.x) * cLenFrac,
                     cRoot.y + (pTip.y - cRoot.y) * cLenFrac,
                     cRoot.z + (pTip.z - cRoot.z) * cLenFrac,
                 )
-                if (dist(cRoot, cTip) < 0.04f) continue
-                val covW = (fan.width * 0.85f).coerceIn(0.06f, span * 0.28f)
+                val cLen = dist(cRoot, cTip)
+                if (cLen < 0.05f) continue
+                val covMaxW = min(span * 0.26f, max(0.055f, cLen * 0.34f))
+                val covW = (fan.width * 0.80f).coerceIn(0.055f, covMaxW)
                 emitSingleFeather(
                     opaqueOut = opaqueOut,
                     translucentOut = null,
@@ -549,7 +574,7 @@ internal object WingFin {
                     sheetN = sheetN,
                     width = covW,
                     depthOffset = covLift + (covCount - 1 - i) * (shingleStep * 0.8f),
-                    shingleRoll = 0.16f,
+                    shingleRoll = 0.15f,
                     archGain = 0.09f,
                     baseColor = covColor,
                     steps = 4,
@@ -596,17 +621,17 @@ internal object WingFin {
         val r0 = (baseColor shr 16 and 255) / 255f
         val g0 = (baseColor shr 8 and 255) / 255f
         val b0 = (baseColor and 255) / 255f
-        // Warm luminous backlit tint for thin outer margins and tips.
-        val edgeR = min(1f, r0 * 1.18f + 0.14f)
-        val edgeG = min(1f, g0 * 1.16f + 0.12f)
-        val edgeB = min(1f, b0 * 1.08f + 0.06f)
+        // Warm luminous backlit tint for thin outer margins and tips (preserves hue saturation).
+        val edgeR = min(1f, r0 * 1.18f + 0.05f)
+        val edgeG = min(1f, g0 * 1.16f + 0.04f)
+        val edgeB = min(1f, b0 * 1.12f + 0.03f)
 
         val first = opaqueOut.vertexCount
         val ringPts = Array(steps + 1) { FloatArray(6) } // store (center, trailEdge) for translucent fringe
         for (k in 0..steps) {
             val u = k.toFloat() / steps
-            // Full oval feather vane profile: firm overlapping base -> wide mid-vane -> soft tapered tip.
-            val envW = sin(min(1f, u * 0.88f + 0.10f) * PI).toFloat().pow(0.50f)
+            // Graceful tapered feather vane profile: tucked quill -> broad overlapping mid-vane -> crisp slender tip.
+            val envW = (sin(min(1f, u * 0.94f + 0.055f) * PI).toFloat().coerceAtLeast(0.002f)).pow(0.62f)
             val leadW = width * 0.36f * envW
             val trailW = width * 0.64f * envW
             val arch = sin(u * PI).toFloat() * len * archGain
@@ -677,18 +702,19 @@ internal object WingFin {
         // Emit thin translucent backlit barb fringe along the distal trailing edge & outer tip of primary feathers.
         if (translucentOut != null && steps >= 4) {
             val fringeStart = max(1, steps / 2)
-            val extW = width * 0.24f
-            val tipExt = len * 0.08f
+            val extW = width * 0.14f
+            val tipExt = len * 0.085f
             val fStart = translucentOut.vertexCount
             val fCount = steps - fringeStart + 1
             for (j in 0 until fCount) {
                 val k = fringeStart + j
-                val u = k.toFloat() / steps
-                val fade = sin(((j.toFloat() / max(1, fCount - 1)) * 0.85f + 0.12f) * PI).toFloat()
+                val jf = j.toFloat() / max(1, fCount - 1)
+                val fade = sin(jf * PI).toFloat()
+                val tipBlend = smoothStep(0.35f, 1.0f, jf)
                 val inX = ringPts[k][3]; val inY = ringPts[k][4]; val inZ = ringPts[k][5]
-                val outX = inX - vane.x * (extW * fade) + dir.x * (tipExt * u)
-                val outY = inY - vane.y * (extW * fade) + dir.y * (tipExt * u)
-                val outZ = inZ - vane.z * (extW * fade) + dir.z * (tipExt * u)
+                val outX = inX - vane.x * (extW * fade) + dir.x * (tipExt * tipBlend)
+                val outY = inY - vane.y * (extW * fade) + dir.y * (tipExt * tipBlend)
+                val outZ = inZ - vane.z * (extW * fade) + dir.z * (tipExt * tipBlend)
                 val halfT = 0.0014f
                 // Top & bottom double-sided gossamer fringe with rising thinness toward outer edge.
                 translucentOut.color(r0, g0, b0)
@@ -729,7 +755,7 @@ internal object WingFin {
         env: FoilEnv,
         bladeSteps: Int,
     ) {
-        val orderedRaw = orderTipsFrontToBack(fan.root, fan.tips, env)
+        val orderedRaw = orderTipsFrontToBack(fan.root, fan.tips, env, info.leadingLimb, info.leadingLimbMirrorSign)
         val isTail = isBilateralTail(fan.root, orderedRaw, info.paired, env)
         val count = clampRayCount(orderedRaw.size, info)
         val tips = resampleTips(orderedRaw, count)
@@ -795,7 +821,7 @@ internal object WingFin {
         env: FoilEnv,
         bladeSteps: Int,
     ) {
-        val orderedRaw = orderTipsFrontToBack(fan.root, fan.tips, env)
+        val orderedRaw = orderTipsFrontToBack(fan.root, fan.tips, env, info.leadingLimb, info.leadingLimbMirrorSign)
         val count = max(3, min(8, orderedRaw.size))
         val tips = resampleTips(orderedRaw, count)
         val steps = max(4, min(6, bladeSteps - 5))
@@ -841,7 +867,7 @@ internal object WingFin {
             emitRayTube(opaqueOut, rayPaths[i], sheetN, ribBaseR, ribTipR, ribColor)
         }
 
-        val sag = (0.14f + (1f - fan.web.coerceIn(0f, 1f)) * 0.18f).coerceIn(0.12f, 0.30f)
+        val sag = (0.11f + (1f - fan.web.coerceIn(0f, 1f)) * 0.14f).coerceIn(0.10f, 0.24f)
         emitTranslucentWebBetweenRays(
             out = translucentOut,
             root = fan.root,
@@ -852,7 +878,7 @@ internal object WingFin {
             sagFactor = sag,
             rootThick = (ribBaseR * 0.55f).coerceIn(0.005f, 0.012f),
             edgeThick = 0.0016f,
-            rootThin = 0.08f,
+            rootThin = 0.05f,
             edgeThin = 0.78f,
             rings = 5,
             cols = 4,
@@ -1011,10 +1037,10 @@ internal object WingFin {
         val ar = (accentColor shr 16 and 255) / 255f
         val ag = (accentColor shr 8 and 255) / 255f
         val ab = (accentColor and 255) / 255f
-        // Luminous sunlit edge pigment blending base hue toward lifted accent/warm light.
-        val er = min(1f, r0 * 0.65f + ar * 0.35f + 0.16f)
-        val eg = min(1f, g0 * 0.65f + ag * 0.35f + 0.14f)
-        val eb = min(1f, b0 * 0.65f + ab * 0.35f + 0.10f)
+        // Luminous sunlit edge pigment keeping base hue rich while lifting toward warm transmitted light.
+        val er = min(1f, r0 * 0.80f + ar * 0.20f + 0.07f)
+        val eg = min(1f, g0 * 0.80f + ag * 0.20f + 0.06f)
+        val eb = min(1f, b0 * 0.80f + ab * 0.20f + 0.04f)
 
         val stride = cols + 1
         for (sec in 0 until rayPaths.size - 1) {
@@ -1198,14 +1224,34 @@ internal object WingFin {
         else -> max(3, min(7, rawTips))
     }
 
-    /** Orders tips from leading (front/upper) to trailing (rear/lower) while keeping sequential fan flow intact. */
-    private fun orderTipsFrontToBack(root: P3, tips: List<P3>, env: FoilEnv): List<P3> {
+    /** Orders tips from leading (arm/front/upper) to trailing (rear/lower) using unit directions so swept-back wings stay upright. */
+    private fun orderTipsFrontToBack(
+        root: P3,
+        tips: List<P3>,
+        env: FoilEnv,
+        leadingLimb: Limb? = null,
+        leadingLimbMirrorSign: Float = 1f,
+    ): List<P3> {
         if (tips.size <= 1) return tips
         val first = tips.first(); val last = tips.last()
-        val f0 = (first.x - root.x) * env.frontX + (first.z - root.z) * env.frontZ + (first.y - root.y) * 0.25f
-        val f1 = (last.x - root.x) * env.frontX + (last.z - root.z) * env.frontZ + (last.y - root.y) * 0.25f
-        // Check if tips are already cleanly ordered along one arc; if reversed, flip so index 0 is leading edge.
-        return if (f1 > f0 + 0.08f) tips.reversed() else tips
+        val u0 = unit(P3(first.x - root.x, first.y - root.y, first.z - root.z))
+        val u1 = unit(P3(last.x - root.x, last.y - root.y, last.z - root.z))
+        if (leadingLimb != null && leadingLimb.nodes.size >= 8) {
+            val lo = leadingLimb.nodes.size - 4
+            val lDir = unit(
+                P3(
+                    leadingLimb.nodes[lo] - leadingLimb.nodes[0],
+                    leadingLimb.nodes[lo + 1] - leadingLimb.nodes[1],
+                    (leadingLimb.nodes[lo + 2] - leadingLimb.nodes[2]) * leadingLimbMirrorSign,
+                ),
+            )
+            val a0 = u0.x * lDir.x + u0.y * lDir.y + u0.z * lDir.z
+            val a1 = u1.x * lDir.x + u1.y * lDir.y + u1.z * lDir.z
+            return if (a1 > a0 + 0.05f) tips.reversed() else tips
+        }
+        val f0 = u0.x * env.frontX + u0.z * env.frontZ + u0.y * 0.45f
+        val f1 = u1.x * env.frontX + u1.z * env.frontZ + u1.y * 0.45f
+        return if (f1 > f0 + 0.05f) tips.reversed() else tips
     }
 
     private fun resampleTips(tips: List<P3>, targetCount: Int): List<P3> {
@@ -1256,10 +1302,9 @@ internal object WingFin {
     }
 
     private fun findLeadingLimb(fan: Fan, env: FoilEnv): Pair<Limb?, Float> {
-        val ordered = orderTipsFrontToBack(fan.root, fan.tips, env)
-        val leadTip = ordered.first()
         val fSpan = maxTipDist(fan.root, fan.tips).coerceAtLeast(0.15f)
-        val fDir = unit(P3(leadTip.x - fan.root.x, leadTip.y - fan.root.y, leadTip.z - fan.root.z))
+        val dirFirst = unit(P3(fan.tips.first().x - fan.root.x, fan.tips.first().y - fan.root.y, fan.tips.first().z - fan.root.z))
+        val dirLast = unit(P3(fan.tips.last().x - fan.root.x, fan.tips.last().y - fan.root.y, fan.tips.last().z - fan.root.z))
         var best: Limb? = null
         var bestSign = 1f
         var bestScore = -Float.MAX_VALUE
@@ -1278,7 +1323,10 @@ internal object WingFin {
                 val lLen = sqrt(lVec.x * lVec.x + lVec.y * lVec.y + lVec.z * lVec.z)
                 if (lLen < fSpan * 0.34f) continue
                 val lDir = P3(lVec.x / lLen, lVec.y / lLen, lVec.z / lLen)
-                val align = lDir.x * fDir.x + lDir.y * fDir.y + lDir.z * fDir.z
+                val align = max(
+                    lDir.x * dirFirst.x + lDir.y * dirFirst.y + lDir.z * dirFirst.z,
+                    lDir.x * dirLast.x + lDir.y * dirLast.y + lDir.z * dirLast.z,
+                )
                 if (align < 0.42f) continue
                 val score = align * 2f - dRoot + (if (p.move == PartMove.FLAP) 1f else 0f)
                 if (score > bestScore) { bestScore = score; best = p; bestSign = ms }
