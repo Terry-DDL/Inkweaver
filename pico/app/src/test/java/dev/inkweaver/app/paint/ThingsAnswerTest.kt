@@ -40,7 +40,9 @@ class ThingsAnswerTest {
         assertEquals("only the door should turn (never foundation or windows)", 1, plan.rules.count { it.on == ActWhen.NEAR && it.kind == ActKind.TURN })
         assertEquals("both windows and both porch lanterns should light", 4, plan.rules.count { it.on == ActWhen.NEAR && it.kind == ActKind.LIGHT })
         assertTrue("expected NEAR MIST rule for chimney", plan.rules.any { it.on == ActWhen.NEAR && it.kind == ActKind.STEP && it.step == LifeAction.MIST })
-        assertEquals("expected light shells for all 4 lights", 4, plan.shells.map { it.rule }.distinct().size)
+        assertEquals("expected something that glows for all 4 lights", 4, (plan.shells.map { it.rule } + plan.panes.map { it.rule }).distinct().size)
+        assertEquals("both windows light as whole panes", 2, plan.panes.size)
+        val door = plan.doorways.single()
 
         var mistFired = 0
         val player = ActPlayer(plan.rules) { if (it.step == LifeAction.MIST) mistFired++ }
@@ -73,6 +75,12 @@ class ThingsAnswerTest {
                     if (abs(rx) > 0.55f) maxWindowMove = maxOf(maxWindowMove, move)
                     v += 3
                 }
+            }
+            val leaf = door.leaf.positions.copyOf()
+            for (i in 0 until leaf.size / 3) {
+                plan.motions[door.rule].apply(leaf, i * 3, player.value(door.rule), 1f)
+                maxMoved = maxOf(maxMoved, abs(leaf[i * 3 + 2] - door.leaf.positions[i * 3 + 2]))
+                maxOutwardZ = maxOf(maxOutwardZ, leaf[i * 3 + 2] - door.leaf.positions[i * 3 + 2])
             }
             for ((i, r) in plan.rules.withIndex()) if (r.kind == ActKind.LIGHT) maxLight = maxOf(maxLight, player.value(i))
         }

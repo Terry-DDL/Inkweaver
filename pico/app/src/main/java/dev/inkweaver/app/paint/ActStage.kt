@@ -54,6 +54,20 @@ internal class ActStage(
 
     private class SubjectGlow(val rule: Int, val entity: Entity, val material: UnlitMaterial)
 
+    /** A mesh of its own: a leaf that turns, a dark inside, light on the ground, a pane, the mouth under a lid. */
+    private class Extra(val rule: Int, val mesh: MeshResource, val material: UnlitMaterial, val entity: Entity, val of: FlatMesh) {
+        val points = of.positions.copyOf()
+    }
+
+    private val leaves = ArrayList<Extra>()
+    private val insides = ArrayList<Extra>()
+    private val lights = ArrayList<Extra>()
+    private val gaps = ArrayList<Pair<LidGap, Extra>>()
+
+    /** Turned (radians) so that a spout is towards the person while they are near; added to the subject's own yaw. */
+    var turn = 0f
+        private set
+
     private class Lamp(val entity: Entity, val material: UnlitMaterial, var owner: Any? = null)
 
     /** One item or one plant copy of the scenery that has been touched or entered proximity. */
@@ -135,6 +149,17 @@ internal class ActStage(
             val mesh = upload(s.positions, FloatArray(s.positions.size / 3 * 2), s.indices, rgb, PaintTexture.SOLID, "inkweaver_act_shell_$n")
             val material = material(PaintTexture.SOLID, MaterialCullingMode.NONE)
             shells += Shell(s, mesh, material, entity("ActShell_$n", mesh, material, swellRoot))
+        }
+        for ((n, d) in p.doorways.withIndex()) queue += UploadTask("act_door_$n") {
+            insides += extra("ActInside_$n", d.rule, d.inside, solid = true)
+            leaves += extra("ActLeaf_$n", d.rule, d.leaf, solid = true)
+            d.spill?.let { lights += extra("ActSpill_$n", d.rule, it, solid = false) }
+        }
+        for ((n, pane) in p.panes.withIndex()) queue += UploadTask("act_pane_$n") {
+            lights += extra("ActPane_$n", pane.rule, pane.mesh, solid = false)
+        }
+        for ((n, g) in p.lidGaps.withIndex()) queue += UploadTask("act_gap_$n") {
+            gaps += g to extra("ActGap_$n", g.rule, g.mesh, solid = true)
         }
         var glowCount = 0
         for ((i, rule) in p.rules.withIndex()) {
@@ -230,6 +255,7 @@ internal class ActStage(
             }
         }
         player?.advance(dt)
+        heed(dt, head)
         drawSubject(rigChanged)
         val toDrop = ArrayList<Any>()
         for ((key, actor) in actors) {
@@ -342,6 +368,7 @@ internal class ActStage(
             plan.deform(shell.of.mesh, shell.points, player::value, shell.of.source)
             shell.mesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(shell.points); true }
         }
+        drawExtras()
         val bc = plan?.bodyCentre
         for (g in subjectGlows) {
             val rule = plan!!.rules[g.rule]
@@ -373,6 +400,65 @@ internal class ActStage(
             )
         }
     }
+
+    private fun drawExtras() {
+        val p = plan ?: return
+        for (e in insides) show(e, player!!.value(e.rule) > 0.002f)
+        for (e in leaves) {
+            val v = player!!.value(e.rule)
+            // The leaf is there from the start, so nothing pops when it begins to move.
+            show(e, true)
+            e.of.positions.copyInto(e.points)
+            if (v != 0f) for (i in 0 until e.points.size / 3) p.motions[e.rule].apply(e.points, i * 3, v, 1f)
+            e.mesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(e.points); true }
+        }
+        for (e in lights) {
+            val strength = player!!.value(e.rule).coerceIn(0f, 1f)
+            show(e, strength > 0.01f)
+            e.material.setOpacity(strength)
+        }
+        for ((g, e) in gaps) {
+            val high = player!!.value(g.rule) * p.rules[g.rule].amount
+            show(e, high > 0.005f)
+            PaintedBatchRenderer.setTransform(e.entity, pos = Vector3(g.x, g.bottom, g.z), scale = Vector3(1f, high + 0.02f, 1f))
+        }
+    }
+
+    private fun show(e: Extra, on: Boolean) {
+        e.entity.components[ModelComponent::class.java]?.isVisible = on
+    }
+
+    private fun extra(name: String, rule: Int, of: FlatMesh, solid: Boolean): Extra {
+        val colors = FloatArray(of.colors.size) { if (it % 4 == 3) of.colors[it] else Painter.linear(of.colors[it]) }
+        val batch = PaintedBatch(
+            PaintTexture.SOLID, PaintLayer.SCULPTURE, of.positions, FloatArray(of.positions.size / 3 * 2), colors, colors,
+            of.indices, transparent = !solid,
+        )
+        val order = EnvironmentOrder.LIGHT_SHAFTS - 2
+        val prep = PaintedBatchRenderer.prepareModels(batch, order)
+        val mesh = PaintedBatchRenderer.uploadBatchRawMesh(
+            PreparedBatchModels(prep.batch, prep.bounds, prep.order, isDynamic = true), isInk = false, name = "inkweaver_$name",
+        ).also { group.meshes += it }
+        val material = PaintedBatchRenderer.makeMaterial(
+            null, null, if (solid) BlendingMode.OPAQUE else BlendingMode.TRANSPARENT, MaterialCullingMode.NONE,
+            depthWrite = solid, opacity = if (solid) 1f else 0f,
+        ).also { group.materials += it }
+        return Extra(rule, mesh, material, entity(name, mesh, material, swellRoot), of)
+    }
+
+    /** A spout is shown in profile: a little aside from pointing at the person, so that it can be seen. */
+    private fun heed(dt: Float, head: FloatArray?) {
+        val spout = plan?.spoutAngle ?: return
+        var want = 0f
+        if (head != null && subjectProx.zone.ordinal >= dev.inkweaver.app.touch.ProximityZone.NEAR.ordinal) {
+            val at = subjectPlace()
+            val yaw = if (at.size > 3) at[3] else 0f
+            want = wrap(kotlin.math.atan2(head[0] - at[0], head[2] - at[2]) + SPOUT_ASIDE - spout - yaw)
+        }
+        turn = wrap(turn + wrap(want - turn).coerceIn(-TURN_RATE * dt, TURN_RATE * dt))
+    }
+
+    private fun wrap(a: Float) = kotlin.math.atan2(sin(a), cos(a))
 
     private fun drawActor(key: Any, actor: Actor) {
         val visible = actor.player.visible || actor.wake.visible
@@ -580,7 +666,7 @@ internal class ActStage(
         }
         val c = if (rule.kind == ActKind.STEP && step == LifeAction.MIST) p.top(i) else p.centre(i)
         val at = subjectPlace()
-        val yaw = if (at.size > 3) at[3] else 0f
+        val yaw = (if (at.size > 3) at[3] else 0f) + turn
         val sc = if (at.size > 4) at[4] else 1f
         val cy = cos(yaw); val sy = sin(yaw)
         val wx = at[0] + (c[0] * cy + c[2] * sy) * sc
@@ -611,6 +697,8 @@ internal class ActStage(
         /** A touch farther than this from everything finds nothing. */
         const val REACH = 2f
         const val PLANT_WINS = 0.25f
+        const val SPOUT_ASIDE = 0.9f
+        const val TURN_RATE = 1.6f
 
         val WORLD_WORDS = setOf(
             LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE, LifeAction.WATER_RING,

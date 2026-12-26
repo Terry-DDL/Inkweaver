@@ -22,6 +22,7 @@ import dev.inkweaver.app.form.Part
 import dev.inkweaver.app.form.Spike
 import dev.inkweaver.app.touch.ActPlayer
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -255,25 +256,7 @@ object ShapeActs {
         }
 
         // 1. Flat panels recessed inside carved cavities: ground-reaching leaves swing open, upper apertures light up.
-        val recessed = nonCutParts.mapNotNull { (idx, p) ->
-            val b = p as? Box ?: return@mapNotNull null
-            val h = floatArrayOf(b.half.x, b.half.y, b.half.z)
-            val sorted = h.copyOf().apply { sort() }
-            if (sorted[1] < 0.04f || sorted[0] >= 0.40f * sorted[1]) return@mapNotNull null
-            val thin = if (b.half.z <= b.half.x && b.half.z <= b.half.y) 2 else if (b.half.x <= b.half.y) 0 else 1
-            // Never treat horizontal foundation slabs or steps at ground level as recessed openings.
-            if (thin == 1 && (b.center.y - b.half.y) <= body.minY + 0.15f) return@mapNotNull null
-            val inCut = cuts.any { c ->
-                b.half.x <= c.radii.x + 0.08f &&
-                    b.half.y <= c.radii.y + 0.08f &&
-                    b.half.z <= c.radii.z + 0.08f &&
-                    abs(b.center.x - c.center.x) <= c.radii.x * 0.65f + 0.08f &&
-                    abs(b.center.y - c.center.y) <= c.radii.y * 0.65f + 0.08f &&
-                    abs(b.center.z - c.center.z) <= c.radii.z + b.half.z + 0.14f
-            }
-            if (!inCut) return@mapNotNull null
-            Triple(idx, b, thin)
-        }
+        val recessed = Openings.recessed(design, body).map { Triple(it.index, it.box, it.thin) }
         // Mark all recessed panels used so none can ever fall through into the spinning-wheel rule.
         for ((idx, _, _) in recessed) usedParts += idx
         val floorBand = body.minY + minOf(0.32f, 0.12f * bodyH)
@@ -286,8 +269,8 @@ object ShapeActs {
             usedDetails += attached
             val ref = "@" + (listOf("p$idx") + attached.map { "d$it" }).joinToString(",")
             val (axis, hinge, amount) = when (thin) {
-                2 -> Triple(ActAxis.Y, ActHinge.LEFT, if (b.center.z >= body.cz) -78f else 78f)
-                0 -> Triple(ActAxis.Y, ActHinge.START, if (b.center.x >= body.cx) 78f else -78f)
+                2 -> Triple(ActAxis.Y, ActHinge.LEFT, if (b.center.z >= body.cz) -84f else 84f)
+                0 -> Triple(ActAxis.Y, ActHinge.START, if ((b.center.x >= body.cx) == (b.center.z > body.cz)) 84f else -84f)
                 else -> Triple(ActAxis.X, ActHinge.START, -68f)
             }
             out += ActRule(ActWhen.NEAR, ActKind.TURN, target = ref, amount = amount, speed = 0.85f, stay = true, axis = axis, hinge = hinge)
@@ -500,6 +483,11 @@ class SubjectActPlan private constructor(
     private val weights: List<Array<FloatArray>>,
     val shells: List<ActShell>,
     private val bodyBox: ActBox,
+    val doorways: List<Doorway>,
+    val panes: List<Pane>,
+    val lidGaps: List<LidGap>,
+    /** Where rule [n] lets out its steam, when that is not the top of what it acts on: the mouth of a spout. */
+    private val mouths: Map<Int, FloatArray>,
 ) {
     /** Changes [points], the current places of mesh [mesh], by the value of every rule. [from] maps a shell's vertices. */
     fun deform(mesh: Int, points: FloatArray, value: (Int) -> Float, from: IntArray? = null) {
@@ -522,7 +510,10 @@ class SubjectActPlan private constructor(
     fun centre(i: Int): FloatArray = motions[i].box.let { floatArrayOf(it.cx, it.cy, it.cz) }
 
     /** The top centre of what rule [i] acts on, for rising steam/smoke plumes. */
-    fun top(i: Int): FloatArray = motions[i].box.let { floatArrayOf(it.cx, it.maxY, it.cz) }
+    fun top(i: Int): FloatArray = mouths[i] ?: motions[i].box.let { floatArrayOf(it.cx, it.maxY, it.cz) }
+
+    /** The way the spout points, seen from the middle (radians about the upright, 0 is +z); null without a spout. */
+    val spoutAngle: Float? get() = mouths.values.firstOrNull()?.let { atan2(it[0] - bodyBox.cx, it[2] - bodyBox.cz) }
 
     fun size(i: Int): Float = motions[i].box.radius
 
@@ -563,6 +554,11 @@ class SubjectActPlan private constructor(
             val motions = ArrayList<ActMotion>()
             val weights = ArrayList<Array<FloatArray>>()
             val kept = HashMap<Int, Int>()
+            val panels = Openings.recessed(design, body).associateBy { it.index }
+            val doorways = ArrayList<Doorway>()
+            val panes = ArrayList<Pane>()
+            val lidGaps = ArrayList<LidGap>()
+            val mouths = HashMap<Int, FloatArray>()
             for ((index, rule) in asked.withIndex()) {
                 val w = byTag.getOrPut(rule.target) { Array(meshes.size) { parts.weights(meshes[it], rule.target) } }
                 // The box of what moves; a part that the surface swallowed whole cannot act.
@@ -572,15 +568,38 @@ class SubjectActPlan private constructor(
                     inside.minOf { it.minX }, inside.minOf { it.minY }, inside.minOf { it.minZ },
                     inside.maxOf { it.maxX }, inside.maxOf { it.maxY }, inside.maxOf { it.maxZ },
                 )
+                val refs = if (rule.target.startsWith("@")) rule.target.substring(1).split(',') else emptyList()
+                // What turns out of a hole is drawn as a leaf of its own; the fused surface stays closed behind it.
+                val leaf = if (rule.kind != ActKind.TURN || ActPlayer.isSpin(rule)) null else {
+                    val named = if (refs.isNotEmpty()) refs.filter { it.startsWith("p") }.map { it.drop(1).toInt() }
+                    else design.parts.indices.filter { rule.target.isNotEmpty() && design.parts[it].tag == rule.target }
+                    named.firstNotNullOfOrNull { panels[it] }
+                }
                 val after = if (rule.on == ActWhen.AFTER) kept[rule.after] ?: continue else rule.after
                 kept[index] = rules.size
                 rules += rule.copy(after = after)
                 // The whole thing turns and swells about its own foot.
-                motions += ActMotion(rule, box, body.cx, if (rule.target.isEmpty()) body.minY else body.cy, body.cz)
+                val at = rules.size - 1
+                motions += ActMotion(rule, leaf?.let { Openings.leafBox(it) } ?: box, body.cx, if (rule.target.isEmpty()) body.minY else body.cy, body.cz)
+                if (leaf != null) doorways += Openings.doorway(at, leaf, design, body.minY)
+                if (design.kind == DesignKind.OBJECT && rule.kind == ActKind.SLIDE && rule.axis == ActAxis.Y && rule.amount > 0f && refs.size == 1) {
+                    lidGap(at, refs[0], design, box)?.let { lidGaps += it }
+                }
+                if (rule.kind == ActKind.STEP && rule.step == LifeAction.MIST && refs.size == 1) {
+                    val limb = if (refs[0].startsWith("p")) design.parts.getOrNull(refs[0].drop(1).toInt()) as? Limb else null
+                    if (limb != null) limb.nodes.let { n -> mouths[at] = floatArrayOf(n[n.size - 4], n[n.size - 3], n[n.size - 2]) }
+                }
                 // A spinning part or rigid object leaf/lid cannot hand over softly without tearing or stretching.
                 val rigid = ActPlayer.isSpin(rule) ||
                     (rule.target.startsWith("@") && (rule.kind == ActKind.TURN || rule.kind == ActKind.SLIDE))
-                weights += if (rigid) Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } } else w
+                if (leaf != null) {
+                    // Only what hangs on the leaf (a knob, a wreath) still moves in the fused surface.
+                    val hung = refs.filter { it.startsWith("d") }
+                    weights += Array(w.size) { m ->
+                        if (hung.isEmpty()) FloatArray(w[m].size) else parts.weights(meshes[m], "@" + hung.joinToString(","))
+                            .also { h -> for (i in h.indices) h[i] = if (h[i] >= 0.5f) 1f else 0f }
+                    }
+                } else weights += if (rigid) Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } } else w
             }
             if (rules.isEmpty()) return null
             joinSpins(rules, motions, weights)
@@ -588,6 +607,14 @@ class SubjectActPlan private constructor(
             var made = 0
             for ((i, rule) in rules.withIndex()) {
                 if ((rule.kind != ActKind.LIGHT && rule.kind != ActKind.COLOR) || made >= MAX_SHELLS) continue
+                // A pane lights up to its frame: its own shape, not a patch cut from the surface.
+                val refs = if (rule.target.startsWith("@")) rule.target.substring(1).split(',') else emptyList()
+                val glazed = refs.mapNotNull { r -> if (r.startsWith("p")) panels[r.drop(1).toInt()] else null }
+                if (glazed.isNotEmpty() && glazed.size == refs.size) {
+                    panes += Openings.pane(i, glazed)
+                    made++
+                    continue
+                }
                 var any = false
                 for (m in meshes.indices) {
                     if (outline[m]) continue
@@ -597,7 +624,19 @@ class SubjectActPlan private constructor(
                 }
                 if (any) made++
             }
-            return SubjectActPlan(rules, parts, motions, weights, shells, body)
+            return SubjectActPlan(rules, parts, motions, weights, shells, body, doorways, panes, lidGaps, mouths)
+        }
+
+        /** The dark under a cap that lifts: as wide as the cap's own foot, standing where the cap sat. */
+        private fun lidGap(rule: Int, ref: String, design: FormDesign, box: ActBox): LidGap? {
+            val n = ref.drop(1).toIntOrNull() ?: return null
+            val cap: Any? = if (ref.startsWith("d")) design.details.getOrNull(n) else design.parts.getOrNull(n)
+            return when (cap) {
+                is Orb -> Openings.lidGap(rule, cap.center.x, cap.center.y - cap.radius, cap.center.z, cap.radius * 0.95f)
+                is Ball -> Openings.lidGap(rule, cap.center.x, cap.center.y - cap.radii.y, cap.center.z, minOf(cap.radii.x, cap.radii.z) * 0.95f)
+                is Box -> Openings.lidGap(rule, cap.center.x, cap.center.y - cap.half.y, cap.center.z, minOf(cap.half.x, cap.half.z) * 0.95f)
+                else -> null
+            }
         }
 
         /**
