@@ -13,12 +13,22 @@ import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.sound.WorldSound
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val TRANSITION_TAG = "InkweaverFreeInk"
+
+/** Waits for the shared assets. False when they will never come. */
+internal suspend fun awaitShared(ready: () -> Boolean, failed: () -> Boolean, nextFrame: suspend () -> Unit): Boolean {
+    while (!ready()) {
+        if (failed()) return false
+        nextFrame()
+    }
+    return true
+}
 
 /** UI-facing transition values emitted by [TransitionDriver] each frame. */
 internal data class TransitionFrame(
@@ -81,6 +91,12 @@ internal class TransitionDriver(
     private val scenes: EntryScenes,
     private val worldSound: WorldSound,
 ) {
+    private val requestScope = CoroutineScope(SupervisorJob())
+    private val requests = LatestRequest<AiResult>(requestScope)
+
+    /** When the stage closes. */
+    fun dispose() = requestScope.cancel()
+
     private fun snapshotFrame(dt: Float = 0f) = TransitionFrame(
         worldOpacity = timeline.worldOpacity,
         paperOpacity = timeline.paperOpacity,
@@ -100,6 +116,7 @@ internal class TransitionDriver(
         brushes: InkPaperBrushes,
         bounds: CanvasPanelBounds,
         onBuildFailed: () -> Unit,
+        sharedFailed: () -> Boolean,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         val enterStartMs = SystemClock.elapsedRealtime()
@@ -108,19 +125,16 @@ internal class TransitionDriver(
         val gen = timeline.generation
         onFrame(snapshotFrame())
 
-        var prepared: PreparedKitScene? = null
+        val unshown = Owned<PreparedKitScene>()
         var uploadQueue = ArrayDeque<UploadTask>()
         var cacheHit = false
         val freeUnshown: () -> Unit = {
-            prepared?.recycleUnusedBitmaps()
-            prepared = null
+            unshown.free()
             uploadQueue.clear()
         }
         var completion: AiCompletion<PreparedKitScene>? = null
-        var request: Deferred<Result<AiResult>>? = null
         val handleFailure: () -> Unit = {
             freeUnshown()
-            request?.cancel()
             worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
             timeline.onReturn()
@@ -136,18 +150,22 @@ internal class TransitionDriver(
             onCancel = { freeUnshown(); completion?.cancel() },
         ) {
             paperProxy.uploadSnapshot(brushes, snap.strokes, bounds)
-            while (!worldController.isSharedReady) withFrameNanos { }
+            if (!awaitShared({ worldController.isSharedReady }, sharedFailed) { withFrameNanos { } }) {
+                handleFailure()
+                return@runEnterWithGuard false
+            }
             val (cachedHit, stale) = sceneCache.takeIfMatches(snap.sourceRevision)
             stale?.recycleUnusedBitmaps()
-            var ready: PreparedKitScene? = cachedHit?.also { cacheHit = true; prepared = it }
+            var ready: PreparedKitScene? = cachedHit?.also { cacheHit = true; unshown.scene = it }
             var firstJob: Deferred<PreparedKitScene?>? = if (ready == null) {
-                async { scenes.first(snap.strokes) }
+                // A fault is a build that gave nothing: the drawing goes back to the paper.
+                with(unshown) { build { runWorldBuildSafely("first", { Log.w(TRANSITION_TAG, it) }) { scenes.first(snap.strokes) } } }
             } else {
                 null
             }
             var mountedFirst = false
             // Asked at once: the answer is on its way while the first world is still built. A fault waits for its turn.
-            request = async { runCatching { scenes.answer(snap.strokes) } }
+            val request = requests.ask(snap.sourceRevision) { scenes.answer(snap.strokes) }
             var nearPainting: Job? = null
             val uploads = UploadMeter()
             fun mount(scene: PreparedKitScene) {
@@ -159,10 +177,11 @@ internal class TransitionDriver(
                 if (scene.design != null) return
                 val second = UploadMeter()
                 val ai = AiCompletion(
-                    timeline, scenes.second(snap.strokes), { request!!.await().getOrThrow() }, second::drain,
+                    timeline, scenes.second(snap.strokes), { request.await().getOrThrow() }, second::drain,
                     log = { Log.i(TRANSITION_TAG, "$it since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs} $second") },
                     fallback = { scenes.local(snap.strokes) },
                     playedWith = worldController::isPlayedWith,
+                    patienceMs = AiCompletion.patienceMs(SystemClock.elapsedRealtime() - enterStartMs),
                 )
                 completion = ai
                 launch { ai.ask() }
@@ -185,7 +204,6 @@ internal class TransitionDriver(
                         handleFailure()
                         return@runEnterWithGuard false
                     }
-                    prepared = built
                     ready = built
                     uploadStartMs = SystemClock.elapsedRealtime()
                     mount(built)
@@ -203,7 +221,7 @@ internal class TransitionDriver(
                     if (activeReady.design == null) drain() else if (runWorldBuildSafely("ai_first", { Log.w(TRANSITION_TAG, it) }, block = drain) == null) {
                         nearPainting?.cancel()
                         freeUnshown()
-                        val own = scenes.own(snap.strokes).also { prepared = it } ?: run {
+                        val own = scenes.own(snap.strokes).also { unshown.scene = it } ?: run {
                             handleFailure()
                             return@runEnterWithGuard false
                         }

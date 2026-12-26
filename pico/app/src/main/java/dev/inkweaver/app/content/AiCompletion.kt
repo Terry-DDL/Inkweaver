@@ -4,6 +4,11 @@ import dev.inkweaver.app.ai.AiResult
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.paint.UploadTask
 import dev.inkweaver.app.paint.runWorldBuildSafely
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What [AiCompletion] needs from the stage. [S] is a prepared scene. */
 internal interface SecondWorld<S : Any> {
@@ -17,13 +22,16 @@ internal interface SecondWorld<S : Any> {
     fun drop()
     /** Frees a scene that was not uploaded completely. */
     fun free(scene: S)
+    /** The person's own inflated drawing, for when no design can be built at all. */
+    suspend fun prepareOwn(): S? = null
 }
 
 /**
  * Completes one entered drawing: asks the AI, prepares its world, and changes over when both are ready. Until the answer
- * comes, nothing stands in: the person sees the waiting world of ink. Only when there is no answer to show does the being
- * made on the device come on stage. Run [ask] beside the frame loop and call [frame] once a frame, both on the main thread.
- * Every fault ends here with one log line, and the person's own world stays. It never leads back to the paper.
+ * comes, nothing stands in: the person sees the waiting world of ink. When there is no answer to show, because the AI
+ * failed in whatever way or used up [patienceMs], the being made on the device comes on stage in the same way. Run [ask]
+ * beside the frame loop and call [frame] once a frame, both on the main thread.
+ * Every fault ends here with a log line. It never leads back to the paper.
  */
 internal class AiCompletion<S : Any>(
     private val timeline: EnterWorldTimeline,
@@ -35,10 +43,13 @@ internal class AiCompletion<S : Any>(
     private val fallback: suspend () -> FormDesign? = { null },
     /** True while the person is playing with what stands there, which a change should not interrupt. */
     private val playedWith: () -> Boolean = { false },
+    /** How long the answer and the building of its world may take together. */
+    private val patienceMs: Long = patienceMs(0),
 ) {
     private enum class Step { IDLE, READY, MOUNTING, CHANGING }
 
-    private class Made<S>(val design: FormDesign, val scene: S)
+    /** [design] is null for the person's own inflated drawing. */
+    private class Made<S>(val design: FormDesign?, val scene: S)
 
     private val generation = timeline.generation
     private var step = Step.IDLE
@@ -48,6 +59,8 @@ internal class AiCompletion<S : Any>(
     private var asking = true
     private var over = false
     private var waitedSec = 0f
+    /** Completed by [frame]: true when the prepared world stands, false when it failed on the way. */
+    private var stood = CompletableDeferred<Boolean>()
 
     /** The AI has not failed, and its world is not in view yet. */
     val isPainting: Boolean get() = !over && (asking || step == Step.READY || step == Step.MOUNTING)
@@ -57,36 +70,59 @@ internal class AiCompletion<S : Any>(
         private set
 
     suspend fun ask() {
-        guarded("ai_prepare") {
-            val answer = designer()
-            // Cancelled while the request was out.
-            if (over) return@guarded
-            val shows = when (answer) {
-                is AiResult.Unavailable -> {
-                    log("ai_unavailable reason=${answer.reason}")
-                    take(fallback())
-                }
-                is AiResult.Designed -> {
-                    log("ai_answered")
-                    take(answer.design) || run {
-                        log("ai_unavailable reason=NOT_BUILT")
-                        take(fallback())
-                    }
-                }
+        // The AI's world first. A late answer is not cancelled by this: only the waiting for it ends.
+        val prepared = withTimeoutOrNull(patienceMs) { recovering { fromAi(designer()) } }
+        if (prepared == null) log("ai_unavailable reason=${AiResult.Reason.TOO_SLOW}")
+        if (prepared == true && standsAfterAll()) return
+        // Then the person's own version, by the same way. It gets no deadline: nothing comes after it.
+        if (!over && (recovering { take(fallback()) } || recovering { takeOwn() }) && standsAfterAll()) return
+        if (over) return
+        asking = false
+        over = true
+        timeline.releaseWait(generation)
+    }
+
+    private suspend fun fromAi(answer: AiResult): Boolean {
+        // Cancelled while the request was out.
+        if (over) return true
+        return when (answer) {
+            is AiResult.Unavailable -> {
+                log("ai_unavailable reason=${answer.reason}")
+                false
             }
-            asking = false
-            if (!shows && !over) {
-                timeline.releaseWait(generation)
-                over = true
+            is AiResult.Designed -> {
+                log("ai_answered")
+                take(answer.design).also { if (!it) log("ai_unavailable reason=NOT_BUILT") }
             }
         }
     }
+
+    /** Waits until [frame] has put the prepared world on stage. False means that it failed there. */
+    private suspend fun standsAfterAll(): Boolean {
+        if (over) return true
+        asking = false
+        val done = stood.await()
+        if (!done) {
+            stood = CompletableDeferred()
+            asking = true
+        }
+        return done
+    }
+
+    /** A fault of the AI's side counts as nothing to show. Cancelling goes through. */
+    private suspend fun recovering(block: suspend () -> Boolean): Boolean =
+        runWorldBuildSafely("ai_prepare", log) { block() } ?: false
 
     /** Prepares the world of [design]. False means there is nothing to show and another may be tried. */
     private suspend fun take(design: FormDesign?): Boolean {
         if (over) return true
         if (design == null) return false
-        val built = second.prepare(design)
+        return keep(design, second.prepare(design))
+    }
+
+    private suspend fun takeOwn(): Boolean = over || keep(null, second.prepareOwn())
+
+    private fun keep(design: FormDesign?, built: S?): Boolean {
         // Too late: the stage was cancelled in the meantime.
         if (over) {
             built?.let(second::free)
@@ -101,7 +137,15 @@ internal class AiCompletion<S : Any>(
     /** Call it after the timeline has ticked, with the time of this frame, and before the stage draws. */
     fun frame(dtSec: Float = 0.05f) {
         if (over) return
-        guarded("ai_change") {
+        runWorldBuildSafely("ai_change", log, onFailure = {
+            freeScenes()
+            step = Step.IDLE
+            timeline.abandonChange()
+            // A fault in here must not reach the first world either.
+            runWorldBuildSafely("ai_drop", log) { second.drop() }
+            // [ask] tries the next way, or ends the wait.
+            stood.complete(false)
+        }) {
             when (step) {
                 Step.READY -> when (timeline.phase) {
                     EnterWorldTimeline.Phase.WAITING_INK -> mount()
@@ -121,6 +165,7 @@ internal class AiCompletion<S : Any>(
                     shown = coming?.design
                     coming = null
                     step = Step.IDLE
+                    stood.complete(true)
                 }
                 Step.IDLE -> Unit
             }
@@ -136,17 +181,7 @@ internal class AiCompletion<S : Any>(
     fun cancel() {
         freeScenes()
         over = true
-    }
-
-    private inline fun guarded(stage: String, block: () -> Unit) {
-        runWorldBuildSafely(stage, log, onFailure = {
-            over = true
-            freeScenes()
-            timeline.releaseWait(generation)
-            timeline.abandonChange()
-            // A fault in here must not reach the first world either.
-            runWorldBuildSafely("ai_drop", log) { second.drop() }
-        }, block)
+        stood.complete(true)
     }
 
     private fun freeScenes() {
@@ -158,5 +193,29 @@ internal class AiCompletion<S : Any>(
 
     companion object {
         const val MOST_WAIT_FOR_QUIET_SECONDS = 10f
+
+        /** From Enter to a being that stands alive, at most. Below the 60 s of the bridge. */
+        const val ENTRY_DEADLINE_MS = 45_000L
+        /** What building and changing to the own version takes of that. */
+        const val STANDING_UP_MS = 10_000L
+
+        /** What is left for the AI, [sinceEnterMs] after Enter. */
+        fun patienceMs(sinceEnterMs: Long) = (ENTRY_DEADLINE_MS - STANDING_UP_MS - sinceEnterMs).coerceAtLeast(0L)
+    }
+}
+
+/**
+ * The requests to the AI, which live as long as the stage and not as long as one entry: an answer that comes after its
+ * entry gave up is still received and remembered. Only another drawing stops the one before it.
+ */
+internal class LatestRequest<T>(private val scope: CoroutineScope) {
+    private var key: Any? = null
+    private var out: Deferred<Result<T>>? = null
+
+    /** A fault is in the result and never reaches [scope]. */
+    fun ask(key: Any, block: suspend () -> T): Deferred<Result<T>> {
+        out?.takeIf { it.isActive }?.let { if (this.key == key) return it else it.cancel() }
+        this.key = key
+        return scope.async { runCatching { block() } }.also { out = it }
     }
 }
