@@ -72,6 +72,30 @@ class SoundBodyTest {
         assertTrue("seed $seed\n" + bad.take(10).joinToString("\n"), bad.isEmpty())
     }
 
+    /** Made-up heads much thicker than their eyes were set for, on wire necks: the eyes show and the neck is clay. */
+    @Test fun aSwallowedEyeComesOutAndNoNeckIsAWire() {
+        val seed = System.nanoTime() and 0xffffff
+        val random = Random(seed)
+        val bad = ArrayList<String>()
+        repeat(SEEDS) { n ->
+            fun f(a: Float, b: Float) = a + random.nextFloat() * (b - a)
+            val head = f(0.4f, 0.7f)
+            val eye = head * f(0.1f, 0.15f)
+            // Where the eyes sat on a head half as thick: deep inside this one.
+            val x = head * f(0.2f, 0.3f); val y = 2f + head * f(-0.1f, 0.2f); val z = head * f(0.3f, 0.45f)
+            val wire = f(0.002f, 0.01f)
+            val text = """{"kind":"creature","parts":[{"k":"ball","c":[0,0.6,0],"s":[0.8,0.5,0.4]},
+                {"k":"limb","p":[[0,0.6,0,$wire],[0,2,0,$wire]]},{"k":"ball","c":[0,2,0],"s":[$head,$head,$head]}],
+                "details":[{"k":"eye","c":[-$x,$y,$z],"r":$eye,"d":[0,0,1]},{"k":"eye","c":[$x,$y,$z],"r":$eye,"d":[0,0,1]}]}"""
+            val made = SoundBody.join(SoundBody.settle(raw(text)))
+            val solids = made.parts.filter { !(it is Ball && it.cut) }
+            val sunk = made.details.filterIsInstance<Eye>().count { e -> solids.minOf { Anatomy.distance(it, e.center) } < -e.radius }
+            val neck = made.parts.filterIsInstance<Limb>().maxOf { l -> (3 until l.nodes.size step 4).maxOf { l.nodes[it] } }
+            if (sunk > 0 || neck < 0.03f) bad += "head $n: $sunk eyes sunk, neck $neck"
+        }
+        assertTrue("seed $seed\n" + bad.take(10).joinToString("\n"), bad.isEmpty())
+    }
+
     private fun FormDesign.with(parts: List<Part>, details: List<Detail>) =
         FormDesign(name, story, kind, viewDistance, skin, parts, details, world, nature, life, declaredLegs, others, atX, atZ)
 
