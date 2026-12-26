@@ -23,8 +23,8 @@ object LocalDesign {
     class Made(val design: FormDesign, val measure: Measure)
 
     private const val MAX_BALLS = 26
-    private const val MAX_LIMBS = 20
-    private const val MAX_TOTAL_SEGMENTS = 86
+    private const val MAX_LIMBS = 28
+    private const val MAX_TOTAL_SEGMENTS = 120
     private const val MAX_DRAWN_SEGMENTS = 48
     private const val NODES = 14
 
@@ -317,6 +317,7 @@ object LocalDesign {
         }
 
         val legStrokes = ArrayList<Pair<Int, FloatArray>>()
+        val appendageRuns = ArrayList<Pair<Int, FloatArray>>()
         val cornerRuns = ArrayList<Pair<Int, FloatArray>>()
 
         if (scribble) {
@@ -395,15 +396,15 @@ object LocalDesign {
                     )
                 }
             } else if (nonGlyph.isNotEmpty()) {
-                // Keep crisp corners on filled outlines only where boundary strokes extend beyond the smooth discs.
-                val rimR = (bodyScale * 0.14f).coerceIn(0.056f, 0.074f)
+                // Classify legs, true exterior appendages, and optional rim touch-ups first so legs and major
+                // appendages are always emitted before tiny boundary fragments can consume the limb budget.
+                val extThreshold = max(0.11f, grid.step * 2.4f)
                 for (si in nonGlyph.sortedByDescending { lines[it].length }) {
                     if (si in eyeSet) continue
                     val s = lines[si]
                     if (s.length < 0.06f) continue
                     val extRuns = exteriorRuns(s.line, grid, discs)
                     if (extRuns.isEmpty()) {
-                        // Defer optional corner touch-ups until after legs and exterior appendages are emitted.
                         for (cornerRun in uncoveredBoundaryRuns(s.line, grid, discs)) {
                             cornerRuns += si to cornerRun
                         }
@@ -412,6 +413,13 @@ object LocalDesign {
                     for (run in extRuns) {
                         val runLen = lengthOf(run)
                         if (runLen < 0.06f) continue
+                        val peakDist = maxDistToDiscs(discs, run)
+                        val midIdx = (run.size / 4) * 2
+                        val touchesInterior = isNearInside(grid, run[midIdx], run[midIdx + 1])
+                        if (peakDist <= extThreshold && touchesInterior) {
+                            cornerRuns += si to run
+                            continue
+                        }
                         val last = run.size - 2
                         val top = if (run[1] >= run[last + 1]) 0 else last
                         val foot = last - top
@@ -419,16 +427,12 @@ object LocalDesign {
                         val topDist = minDistToDiscs(discs, run[top], run[top + 1])
                         val isLeg = majorClusterCount <= 1 && drop > 0.24f && run[foot + 1] < ground + max(0.32f, height * 0.22f) &&
                             abs(run[top] - run[foot]) < drop * 1.15f && run[top + 1] <= bodyY + max(0.35f, height * 0.25f) &&
-                            legStrokes.size < 8 && (topDist < 0.30f || lines.indices.any { it != si && touches(lines[it].line, run[top], run[top + 1]) })
+                            legStrokes.size < 12 && (topDist < 0.30f || lines.indices.any { it != si && touches(lines[it].line, run[top], run[top + 1]) })
                         if (isLeg) {
                             val ordered = if (top == 0) run else reverseLine(run)
                             legStrokes += si to ordered
                         } else {
-                            val anchored = anchorToBody(run, discs)
-                            val r0 = min(bodyScale * 0.18f, runLen * 0.14f + 0.054f).coerceIn(0.056f, 0.096f)
-                            val r1 = (r0 * 0.72f).coerceIn(0.052f, 0.072f)
-                            val move = if (majorClusterCount >= 2) null else "sway"
-                            addLimb(anchored, r0, r1, move, clusterId[si], blend = 0.15f, colorJson = partColorJson(si))
+                            appendageRuns += si to run
                         }
                     }
                 }
@@ -441,7 +445,7 @@ object LocalDesign {
         val hasGlyphs = glyphClusters.isNotEmpty()
         val front = facesFront(preMeasure, width, height, multiCluster, discs.isEmpty(), hasGlyphs)
 
-        // Slim proportional legs anchored inside the body; on side profiles, alternate gently across z.
+        // 1. Emit slim proportional legs first so every drawn leg stays separate and never loses budget to rim stubs.
         val legTopR = (bodyScale * 0.21f).coerceIn(0.066f, 0.108f)
         val legFootR = (legTopR * 0.72f).coerceIn(0.056f, 0.078f)
         for ((k, pair) in legStrokes.sortedBy { it.second[0] }.withIndex()) {
@@ -459,12 +463,22 @@ object LocalDesign {
             addLimb(leg, legTopR, legFootR, "step", clusterId[strokeIdx], z0 = z, blend = 0.15f, colorJson = partColorJson(strokeIdx))
         }
 
-        // Spend a small optional limb allowance on corner rims along filled body boundaries.
-        if (cornerRuns.isNotEmpty() && limbs < 14) {
+        // 2. Emit true exterior appendages longest-first so major branches, arms, wings and tails always survive.
+        for ((si, run) in appendageRuns.sortedByDescending { lengthOf(it.second) }) {
+            val runLen = lengthOf(run)
+            val anchored = anchorToBody(run, discs)
+            val r0 = min(bodyScale * 0.18f, runLen * 0.14f + 0.054f).coerceIn(0.056f, 0.096f)
+            val r1 = (r0 * 0.72f).coerceIn(0.052f, 0.072f)
+            val move = if (majorClusterCount >= 2) null else "sway"
+            addLimb(anchored, r0, r1, move, clusterId[si], blend = 0.15f, colorJson = partColorJson(si))
+        }
+
+        // 3. Spend remaining optional limb allowance on corner rims along filled body boundaries.
+        if (cornerRuns.isNotEmpty() && limbs < 22) {
             val rimR = (bodyScale * 0.14f).coerceIn(0.056f, 0.074f)
             var addedRims = 0
-            for ((si, cornerRun) in cornerRuns) {
-                if (addedRims >= 4 || limbs >= 14) break
+            for ((si, cornerRun) in cornerRuns.sortedByDescending { lengthOf(it.second) }) {
+                if (addedRims >= 4 || limbs >= 22) break
                 val before = limbs
                 addLimb(cornerRun, rimR, rimR, null, clusterId[si], blend = 0.15f, colorJson = partColorJson(si))
                 if (limbs > before) addedRims++
@@ -980,7 +994,27 @@ object LocalDesign {
                 cY1[a] + pad >= cY0[b] && cY1[b] + pad >= cY0[a]
         }
 
-        for (ep in endpoints) {
+        val bridgedEnds = HashSet<Int>()
+        val closedBridges = ArrayList<FloatArray>()
+        val junctionTol = max(sealDist * 1.5f, 0.11f)
+        fun isLimbTip(ep: Endpoint): Boolean {
+            val s = lines[ep.strokeIdx]
+            val p = s.line
+            val ox = if (ep.atStart) p[p.size - 2] else p[0]
+            val oy = if (ep.atStart) p[p.size - 1] else p[1]
+            val chord = hypot(ep.x - ox, ep.y - oy)
+            if (chord / max(s.length, 1e-4f) <= 0.62f) return false
+            val outward = (ep.x - ox) * ep.tx + (ep.y - oy) * ep.ty
+            if (outward <= chord * 0.25f) return false
+            val epCluster = clusterId[ep.strokeIdx]
+            for (j in wallIndices) {
+                if (j == ep.strokeIdx || clusterId[j] != epCluster) continue
+                if (pointToStrokeDist(ox, oy, lines[j].line).first <= junctionTol) return true
+            }
+            return false
+        }
+
+        for ((epIdx, ep) in endpoints.withIndex()) {
             cancel.check()
             val s = lines[ep.strokeIdx]
             val epCluster = clusterId[ep.strokeIdx]
@@ -992,21 +1026,25 @@ object LocalDesign {
                 if (d < nearestOtherD) { nearestOtherD = d; nearestOtherX = qx; nearestOtherY = qy }
             }
             if (nearestOtherD <= sealDist) {
+                bridgedEnds += epIdx
                 if (nearestOtherD > step * 0.35f && nearestOtherX.isFinite()) {
                     rasterizeSeg(ep.x, ep.y, nearestOtherX, nearestOtherY)
+                    closedBridges += floatArrayOf(ep.x, ep.y, nearestOtherX, nearestOtherY)
                 }
                 continue
             }
             if (s.length < 0.14f) continue
             // Never bridge a downward-pointing ground-level tip across to a neighbouring limb.
             if (ep.ty < -0.45f && ep.y < lowBand) continue
+            val epIsLimb = isLimbTip(ep)
 
             val maxGap = min(gapLimit, s.length * 0.85f)
             var bestD = maxGap
             var bestX = Float.NaN; var bestY = Float.NaN
+            var bestOtherIdx = -1
 
             // 1. Check other open endpoints (same cluster, or overlapping halves of one nearly-closed outline).
-            for (other in endpoints) {
+            for ((otherIdx, other) in endpoints.withIndex()) {
                 if (other === ep) continue
                 val sameCluster = clusterId[other.strokeIdx] == epCluster
                 if (!sameCluster && !clustersCanClose(epCluster, clusterId[other.strokeIdx])) continue
@@ -1019,12 +1057,16 @@ object LocalDesign {
                 val sameDir = ep.tx * other.tx + ep.ty * other.ty
                 val aimedA = ep.tx * ux + ep.ty * uy
                 val aimedB = -(other.tx * ux + other.ty * uy)
-                val ok = if (sameCluster) {
-                    sameDir < 0.55f && aimedA > -0.05f && aimedB > -0.05f
+                if (sameDir > 0.35f) continue
+                val ok = if (epIsLimb && isLimbTip(other)) {
+                    // Two free limb tips never close across the space between them unless aiming straight head-on.
+                    sameDir < -0.15f && aimedA > 0.45f && aimedB > 0.45f
+                } else if (sameCluster) {
+                    sameDir < 0.35f && aimedA > -0.05f && aimedB > -0.05f
                 } else {
-                    sameDir < 0.45f && aimedA > 0.15f && aimedB > 0.15f
+                    sameDir < 0.35f && aimedA > 0.15f && aimedB > 0.15f
                 }
-                if (ok) { bestD = d; bestX = other.x; bestY = other.y }
+                if (ok) { bestD = d; bestX = other.x; bestY = other.y; bestOtherIdx = otherIdx }
             }
 
             // 2. Check nearest interior point on another wall stroke (same cluster, or overlapping outline half).
@@ -1042,14 +1084,19 @@ object LocalDesign {
                 if (otherTouchesSame && chordRatio > 0.78f && d > 0.08f) continue
                 val ux = (qx - ep.x) / d; val uy = (qy - ep.y) / d
                 val aimed = ep.tx * ux + ep.ty * uy
-                if (aimed > (if (sameCluster) 0.05f else 0.20f)) { bestD = d; bestX = qx; bestY = qy }
+                if (epIsLimb && aimed < 0.50f && isStrokeParallelAt(lines[j].line, qx, qy, ep.tx, ep.ty)) continue
+                if (aimed > (if (sameCluster) 0.05f else 0.20f)) { bestD = d; bestX = qx; bestY = qy; bestOtherIdx = -1 }
             }
 
-            if (bestX.isFinite()) rasterizeSeg(ep.x, ep.y, bestX, bestY)
+            if (bestX.isFinite()) {
+                rasterizeSeg(ep.x, ep.y, bestX, bestY)
+                closedBridges += floatArrayOf(ep.x, ep.y, bestX, bestY)
+                bridgedEnds += epIdx
+                if (bestOtherIdx >= 0) bridgedEnds += bestOtherIdx
+            }
         }
 
-        // 4-connected BFS flood-fill from border to mark all exterior cells, plus morphological closing (r = 3 cells)
-        // so hand-drawn outline gaps up to ~6 cells close into a solid interior without closing narrow limb gaps.
+        // 4-connected BFS flood-fill from border to mark all exterior cells.
         val outside = BooleanArray(nx * ny)
         val queue = IntArray(nx * ny)
         var head = 0; var tail = 0
@@ -1067,13 +1114,112 @@ object LocalDesign {
             if (cy < ny - 1) push(c + nx)
         }
 
-        // Scale-aware morphological closing:
-        // Pass 1 (r = 3 cells): closes small hand gaps in any outline without bridging between separate limbs.
-        // Pass 2 (r = 6..7 cells): closes wider outline openings only when the enclosed body is much larger than the gap.
-        fun morphologicalFill(closeR: Int, minAreaFrac: Float, minSpanOverGap: Float) {
+        // Build a wall mask for morphological closing that excludes open hanging limb tails (lines that only meet
+        // the body at one end and point out into open space), so space between limbs never fuses into an interior,
+        // while gapped outline arcs whose ends face another wall across the gap still close cleanly.
+        val wideR = (min(nx, ny) * 0.11f).toInt().coerceIn(5, 7)
+        val gapReach = max(gapLimit * 1.45f, wideR * step * 2.5f)
+        val morphWall = BooleanArray(nx * ny)
+        fun rasterizeMorph(ax: Float, ay: Float, bx: Float, by: Float) {
+            val dist = hypot(bx - ax, by - ay)
+            val steps = max(1, ceil(dist / (step * 0.42f)).toInt())
+            for (k in 0..steps) {
+                val t = k / steps.toFloat()
+                val gx = ((ax + (bx - ax) * t - x0) / step).toInt().coerceIn(1, nx - 2)
+                val gy = ((ay + (by - ay) * t - y0) / step).toInt().coerceIn(1, ny - 2)
+                morphWall[gx + nx * gy] = true
+            }
+        }
+        val endIdxOf = HashMap<Long, Int>(endpoints.size * 2)
+        for ((epIdx, ep) in endpoints.withIndex()) {
+            endIdxOf[(ep.strokeIdx.toLong() shl 1) or (if (ep.atStart) 0L else 1L)] = epIdx
+        }
+        fun touchesOtherWall(si: Int, x: Float, y: Float): Boolean {
+            val cid = clusterId[si]
+            for (j in wallIndices) {
+                if (j == si || clusterId[j] != cid) continue
+                if (pointToStrokeDist(x, y, lines[j].line).first <= junctionTol) return true
+            }
+            return false
+        }
+        fun isOutlineGapEnd(si: Int, ep: Endpoint, tailDy: Float): Boolean {
+            // A downward-pointing foot tip at the bottom of the drawing points into ground space, not an outline gap.
+            if (ep.y < lowBand && tailDy < -0.55f && ep.ty < -0.25f) return false
+            // 1. Another non-parallel open endpoint nearby (e.g. a 90-deg corner or opposing gap of a broken outline).
+            for (other in endpoints) {
+                if (other === ep) continue
+                val d = hypot(other.x - ep.x, other.y - ep.y)
+                if (d <= sealDist || d > gapReach) continue
+                val sameDir = ep.tx * other.tx + ep.ty * other.ty
+                if (sameDir < 0.35f) return true
+            }
+            // 2. Another wall segment lying ahead of this endpoint across a closing gap.
+            for (j in wallIndices) {
+                if (j == si) continue
+                val (d, qx, qy) = pointToStrokeDist(ep.x, ep.y, lines[j].line)
+                if (d <= sealDist || d > gapReach) continue
+                val aim = ((qx - ep.x) * ep.tx + (qy - ep.y) * ep.ty) / d
+                if (aim > 0.30f) return true
+            }
+            return false
+        }
+        for (i in wallIndices) {
+            val s = lines[i]
+            val p = s.line
+            val pts = p.size / 2
+            if (pts < 2) continue
+            var startPt = 0
+            var endPt = pts - 1
+            if (!s.closed) {
+                val startKey = (i.toLong() shl 1)
+                val endKey = startKey or 1L
+                val startEp = endIdxOf[startKey]?.takeIf { it !in bridgedEnds }?.let { endpoints[it] }
+                val endEp = endIdxOf[endKey]?.takeIf { it !in bridgedEnds }?.let { endpoints[it] }
+                if (startEp != null) {
+                    var arc = 0f
+                    var jIdx = -1
+                    for (k in 1 until pts) {
+                        arc += hypot(p[k * 2] - p[(k - 1) * 2], p[k * 2 + 1] - p[(k - 1) * 2 + 1])
+                        if (touchesOtherWall(i, p[k * 2], p[k * 2 + 1])) { jIdx = k; break }
+                    }
+                    if (jIdx > 0) {
+                        val dx = p[0] - p[jIdx * 2]; val dy = p[1] - p[jIdx * 2 + 1]
+                        val chord = hypot(dx, dy)
+                        val tailDy = dy / max(chord, 1e-4f)
+                        if (chord / max(arc, 1e-4f) > 0.58f && !isOutlineGapEnd(i, startEp, tailDy)) {
+                            startPt = jIdx
+                        }
+                    }
+                }
+                if (endEp != null && startPt < endPt) {
+                    var arc = 0f
+                    var jIdx = -1
+                    for (k in pts - 2 downTo startPt) {
+                        arc += hypot(p[k * 2] - p[(k + 1) * 2], p[k * 2 + 1] - p[(k + 1) * 2 + 1])
+                        if (touchesOtherWall(i, p[k * 2], p[k * 2 + 1])) { jIdx = k; break }
+                    }
+                    if (jIdx in startPt until pts - 1) {
+                        val dx = p[(pts - 1) * 2] - p[jIdx * 2]; val dy = p[(pts - 1) * 2 + 1] - p[jIdx * 2 + 1]
+                        val chord = hypot(dx, dy)
+                        val tailDy = dy / max(chord, 1e-4f)
+                        if (chord / max(arc, 1e-4f) > 0.58f && !isOutlineGapEnd(i, endEp, tailDy)) {
+                            endPt = jIdx
+                        }
+                    }
+                }
+            }
+            for (k in startPt until endPt) rasterizeMorph(p[k * 2], p[k * 2 + 1], p[(k + 1) * 2], p[(k + 1) * 2 + 1])
+            if (s.closed && p.size >= 4) rasterizeMorph(p[p.size - 2], p[p.size - 1], p[0], p[1])
+        }
+        for (b in closedBridges) rasterizeMorph(b[0], b[1], b[2], b[3])
+
+        // Scale-aware morphological closing on morphWall (body outlines without hanging limbs):
+        // Pass 1 (r = 3 cells): closes small hand gaps in outlines without filling V-notches between limbs.
+        // Pass 2 (r = 5..7 cells): closes wider outline openings only when the enclosed body is much larger than the gap.
+        fun morphologicalFill(closeR: Int, minAreaFrac: Float, minSpanOverGap: Float, minWallRatio: Float) {
             val closedWall = BooleanArray(nx * ny)
             for (y in 0 until ny) for (x in 0 until nx) {
-                if (!wall[x + nx * y]) continue
+                if (!morphWall[x + nx * y]) continue
                 val y0c = max(0, y - closeR); val y1c = min(ny - 1, y + closeR)
                 val x0c = max(0, x - closeR); val x1c = min(nx - 1, x + closeR)
                 for (yy in y0c..y1c) {
@@ -1107,13 +1253,14 @@ object LocalDesign {
                     morphInside[i] = true; depthBfs[i] = 0; queue[tail++] = i
                 }
             }
+            val maxGrow = closeR * 2
             while (head < tail) {
                 val c = queue[head++]
                 val d0 = depthBfs[c]
-                if (d0 >= closeR) continue
+                if (d0 >= maxGrow) continue
                 val cx = c % nx; val cy = c / nx
                 fun grow(nb: Int) {
-                    if (!wall[nb] && depthBfs[nb] < 0) {
+                    if (!wall[nb] && !outsideClosed[nb] && depthBfs[nb] < 0) {
                         morphInside[nb] = true; depthBfs[nb] = d0 + 1; queue[tail++] = nb
                     }
                 }
@@ -1122,41 +1269,44 @@ object LocalDesign {
                 if (cy > 0) grow(c - nx)
                 if (cy < ny - 1) grow(c + nx)
             }
-            if (minAreaFrac <= 0f && minSpanOverGap <= 0f) {
-                for (i in outside.indices) if (morphInside[i]) outside[i] = false
-                return
-            }
-            // Filter coarse-pass components: accept only genuine large body cavities, never small pockets between limbs.
+            // Filter every closed cavity component: require genuine wall enclosure and size, never open notches.
             val seen = BooleanArray(nx * ny)
             val cellsBuf = IntArray(nx * ny)
             val gapSpan = 2f * closeR * step
-            val minArea = minAreaFrac * width * height
+            val minArea = max(0.035f, minAreaFrac * width * height)
             for (i in morphInside.indices) {
                 if (!morphInside[i] || seen[i]) continue
                 var h2 = 0; var t2 = 0
                 seen[i] = true; cellsBuf[t2++] = i
                 var bx0 = nx; var bx1 = 0; var by0 = ny; var by1 = 0
+                var wallBorder = 0; var openBorder = 0
                 while (h2 < t2) {
                     val c = cellsBuf[h2++]
                     val cx = c % nx; val cy = c / nx
                     if (cx < bx0) bx0 = cx; if (cx > bx1) bx1 = cx
                     if (cy < by0) by0 = cy; if (cy > by1) by1 = cy
-                    fun vis(nb: Int) { if (morphInside[nb] && !seen[nb]) { seen[nb] = true; cellsBuf[t2++] = nb } }
-                    if (cx > 0) vis(c - 1)
-                    if (cx < nx - 1) vis(c + 1)
-                    if (cy > 0) vis(c - nx)
-                    if (cy < ny - 1) vis(c + nx)
+                    fun checkNb(nb: Int) {
+                        when {
+                            morphInside[nb] -> if (!seen[nb]) { seen[nb] = true; cellsBuf[t2++] = nb }
+                            wall[nb] -> wallBorder++
+                            outsideClosed[nb] -> openBorder++
+                        }
+                    }
+                    if (cx > 0) checkNb(c - 1)
+                    if (cx < nx - 1) checkNb(c + 1)
+                    if (cy > 0) checkNb(c - nx)
+                    if (cy < ny - 1) checkNb(c + nx)
                 }
                 val area = t2 * step * step
                 val span = max(bx1 - bx0 + 1, by1 - by0 + 1) * step
-                if (area >= minArea && span >= gapSpan * minSpanOverGap) {
+                val enclosed = openBorder == 0 || wallBorder >= openBorder * minWallRatio
+                if (area >= minArea && span >= gapSpan * minSpanOverGap && enclosed) {
                     for (k in 0 until t2) outside[cellsBuf[k]] = false
                 }
             }
         }
-        morphologicalFill(closeR = 3, minAreaFrac = 0f, minSpanOverGap = 0f)
-        val wideR = (min(nx, ny) * 0.11f).toInt().coerceIn(5, 7)
-        morphologicalFill(closeR = wideR, minAreaFrac = 0.105f, minSpanOverGap = 2.0f)
+        morphologicalFill(closeR = 3, minAreaFrac = 0f, minSpanOverGap = 0f, minWallRatio = 0.75f)
+        morphologicalFill(closeR = wideR, minAreaFrac = 0.105f, minSpanOverGap = 2.0f, minWallRatio = 1.2f)
 
         // Internal walls flanked on all sides by non-outside dissolve into the smooth interior body.
         val insideMask = BooleanArray(nx * ny)
@@ -1537,6 +1687,25 @@ object LocalDesign {
         return best
     }
 
+    private fun maxDistToDiscs(discs: List<Disc>, line: FloatArray): Float {
+        var best = -Float.MAX_VALUE
+        for (k in line.indices step 2) {
+            val v = minDistToDiscs(discs, line[k], line[k + 1])
+            if (v > best) best = v
+        }
+        return best
+    }
+
+    private fun isNearInside(grid: RegionGrid, x: Float, y: Float): Boolean {
+        val gx = grid.gx(x); val gy = grid.gy(y)
+        for (dy in -1..1) for (dx in -1..1) {
+            val nx2 = (gx + dx).coerceIn(0, grid.nx - 1)
+            val ny2 = (gy + dy).coerceIn(0, grid.ny - 1)
+            if (grid.insideMask[nx2 + grid.nx * ny2]) return true
+        }
+        return false
+    }
+
     private fun reverseLine(p: FloatArray): FloatArray {
         val count = p.size / 2
         return FloatArray(p.size) { p[(count - 1 - it / 2) * 2 + it % 2] }
@@ -1568,6 +1737,21 @@ object LocalDesign {
         val dx = ex - bx; val dy = ey - by
         val len = hypot(dx, dy).coerceAtLeast(1e-5f)
         return (dx / len) to (dy / len)
+    }
+
+    private fun isStrokeParallelAt(p: FloatArray, qx: Float, qy: Float, tx: Float, ty: Float): Boolean {
+        if (p.size < 4) return false
+        var bestD = Float.MAX_VALUE; var bestSeg = 0
+        for (i in 0 until p.size - 2 step 2) {
+            val ax = p[i]; val ay = p[i + 1]
+            val dx = p[i + 2] - ax; val dy = p[i + 3] - ay
+            val u = (((qx - ax) * dx + (qy - ay) * dy) / max(dx * dx + dy * dy, 1e-12f)).coerceIn(0f, 1f)
+            val d = hypot(qx - (ax + dx * u), qy - (ay + dy * u))
+            if (d < bestD) { bestD = d; bestSeg = i }
+        }
+        val dx = p[bestSeg + 2] - p[bestSeg]; val dy = p[bestSeg + 3] - p[bestSeg + 1]
+        val len = hypot(dx, dy)
+        return len > 1e-4f && abs((dx * tx + dy * ty) / len) > 0.65f
     }
 
     private fun pointToStrokeDist(x: Float, y: Float, p: FloatArray): Triple<Float, Float, Float> {

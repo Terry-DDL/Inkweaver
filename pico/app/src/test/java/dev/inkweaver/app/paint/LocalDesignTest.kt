@@ -407,6 +407,97 @@ class LocalDesignTest {
         }
     }
 
+    /** IW-185: thin legs that only meet at the body stay separate and never fuse into one interior lump. */
+    @Test
+    fun thinLegsStaySeparateAndUnfilled() {
+        val legCounts = intArrayOf(2, 4, 4, 6, 8, 10, 12, 4, 6, 8, 4, 6)
+        for (trial in legCounts.indices) {
+            val rng = Random(18501 + trial * 97)
+            val legs = legCounts[trial]
+            val rx = 150 + rng.nextInt(70)
+            val ry = 70 + rng.nextInt(45)
+            val cx = 500
+            val cy = 220
+            val strokes = ArrayList<FloatArray>()
+            // Body outline with a small hand gap on one side.
+            val segs = 4 + rng.nextInt(3)
+            for (k in 0 until segs) {
+                val a0 = (k + 0.04f) / segs * 2f * PI.toFloat()
+                val a1 = (k + 0.96f) / segs * 2f * PI.toFloat()
+                strokes += FloatArray(24) { i ->
+                    val a = a0 + (a1 - a0) * (i / 2) / 11f
+                    if (i % 2 == 0) cx + rx * cos(a) else cy + ry * sin(a)
+                }
+            }
+            // Add wide claws/ears/appendages to create extra boundary runs competing for limb budget.
+            strokes += line(cx - rx, cy - 10, cx - rx - 130, cy - 80, cx - rx - 170, cy - 30, cx - rx - 120, cy + 10, cx - rx - 130, cy - 80)
+            strokes += line(cx + rx, cy - 10, cx + rx + 130, cy - 80, cx + rx + 170, cy - 30, cx + rx + 120, cy + 10, cx + rx + 130, cy - 80)
+            strokes += line(cx - 35, cy - ry, cx - 50, cy - ry - 65, cx - 15, cy - ry - 5)
+            strokes += line(cx + 35, cy - ry, cx + 50, cy - ry - 65, cx + 15, cy - ry - 5)
+
+            // Hanging thin legs under the body (evenly spaced under the belly, with slight bend/splay).
+            val legLen = 155 + rng.nextInt(45)
+            val span = (rx * 1.45f).toInt()
+            val legXs = FloatArray(legs)
+            val footYs = FloatArray(legs)
+            for (k in 0 until legs) {
+                val u = if (legs == 1) 0f else -1f + 2f * k / (legs - 1f)
+                val xTop = cx + u * span * 0.5f
+                val xMid = xTop + u * (14 + rng.nextInt(14))
+                val xFoot = xMid + rng.nextInt(-8, 9)
+                val yTop = cy + ry - 4f
+                val yFoot = yTop + legLen + rng.nextInt(-10, 11)
+                strokes += line(xTop.toInt(), yTop.toInt(), xMid.toInt(), ((yTop + yFoot) * 0.5f).toInt(), xFoot.toInt(), yFoot.toInt())
+                legXs[k] = (xMid + xFoot) * 0.5f
+                footYs[k] = yFoot
+            }
+
+            // Compute exact SheetTransform matching LocalDesign so we measure on the real built field.
+            var rawMinX = Float.MAX_VALUE; var rawMaxX = -Float.MAX_VALUE
+            var rawMinY = Float.MAX_VALUE; var rawMaxY = -Float.MAX_VALUE
+            for (s in strokes) for (k in s.indices step 2) {
+                if (s[k] < rawMinX) rawMinX = s[k]; if (s[k] > rawMaxX) rawMaxX = s[k]
+                if (s[k + 1] < rawMinY) rawMinY = s[k + 1]; if (s[k + 1] > rawMaxY) rawMaxY = s[k + 1]
+            }
+            val scale = kotlin.math.min(4.4f / kotlin.math.max(rawMaxX - rawMinX, 40f), 3.6f / kotlin.math.max(rawMaxY - rawMinY, 40f))
+            val midSheetX = (rawMinX + rawMaxX) * 0.5f
+            fun wx(sx: Float) = (sx - midSheetX) * scale
+            fun wy(sy: Float) = (rawMaxY - sy) * scale
+
+            val made = LocalDesign.of(strokes, 1850L + trial)
+            assertNotNull("trial $trial must build LocalDesign", made)
+            val d = made!!.design
+            val sc = FormEngine.build(d, 7L, PaintLimits.FORM).sculpture
+            assertNotNull("trial $trial must build sculpture", sc)
+            val field = sc!!.field
+            // Align Y shift introduced by SoundBody.setDown.
+            val meshMaxY = (1 until sc.mesh.positions.size step 3).maxOf { sc.mesh.positions[it] }
+            val dy = meshMaxY - wy(rawMinY)
+
+            // 1. Body interior must be filled clay.
+            assertTrue("trial $trial ($legs legs) body interior must be filled", field.sample(wx(cx.toFloat()), wy(cy.toFloat()) + dy, 0f) < 0f)
+
+            // 2. Every drawn leg must exist as solid clay in its lower half.
+            val probeY = wy(cy + ry + legLen * 0.65f) + dy
+            for (k in 0 until legs) {
+                val lx = wx(legXs[k])
+                val bestSdf = (-4..4).minOf { zi ->
+                    (-2..2).minOf { xi -> field.sample(lx + xi * 0.06f, probeY, zi * 0.08f) }
+                }
+                assertTrue("trial $trial ($legs legs) leg $k missing at x=${"%.2f".format(lx)} y=${"%.2f".format(probeY)} (sdf=$bestSdf)", bestSdf < 0.02f)
+            }
+
+            // 3. Space between adjacent legs must stay open air whenever legs are spaced at least 0.30 world units apart.
+            for (k in 0 until legs - 1) {
+                val xA = wx(legXs[k]); val xB = wx(legXs[k + 1])
+                if (xB - xA < 0.32f) continue
+                val gapX = (xA + xB) * 0.5f
+                val gapSdf = (-2..2).minOf { zi -> field.sample(gapX, probeY, zi * 0.08f) }
+                assertTrue("trial $trial ($legs legs) space between legs $k and ${k + 1} filled into lump (sdf=$gapSdf)", gapSdf > 0f)
+            }
+        }
+    }
+
     private fun solidIslands(parts: List<dev.inkweaver.app.form.Part>): Int {
         val samples = parts.mapNotNull { p ->
             when (p) {
