@@ -52,6 +52,8 @@ internal class ActStage(
         val points = FloatArray(of.positions.size)
     }
 
+    private class SubjectGlow(val rule: Int, val entity: Entity, val material: UnlitMaterial)
+
     private class Lamp(val entity: Entity, val material: UnlitMaterial, var owner: Any? = null)
 
     /** One item or one plant copy of the scenery that has been touched or entered proximity. */
@@ -106,6 +108,7 @@ internal class ActStage(
     }
 
     private val shells = ArrayList<Shell>()
+    private val subjectGlows = ArrayList<SubjectGlow>()
     private val lamps = ArrayList<Lamp>()
     private val lampMeshes = HashMap<Int, MeshResource>()
     private val meshes = HashMap<Int, Pair<MeshResource, MeshResource>>()
@@ -128,11 +131,21 @@ internal class ActStage(
         val p = plan ?: return
         for ((n, s) in p.shells.withIndex()) queue += UploadTask("act_shell_$n") {
             val rule = p.rules[s.rule]
-            val rgb = if (rule.kind == ActKind.COLOR) rule.color else subjectLightRgb
+            val rgb = if (rule.kind == ActKind.COLOR || rule.color != LIGHT_RGB) rule.color else subjectLightRgb
             val mesh = upload(s.positions, FloatArray(s.positions.size / 3 * 2), s.indices, rgb, PaintTexture.SOLID, "inkweaver_act_shell_$n")
             val culling = if (rule.kind == ActKind.LIGHT) MaterialCullingMode.BACK else MaterialCullingMode.NONE
             val material = material(PaintTexture.SOLID, culling)
             shells += Shell(s, mesh, material, entity("ActShell_$n", mesh, material, swellRoot))
+        }
+        var glowCount = 0
+        for ((i, rule) in p.rules.withIndex()) {
+            if (rule.kind != ActKind.LIGHT || glowCount >= SubjectActPlan.MAX_SHELLS) continue
+            val idx = glowCount++
+            queue += UploadTask("act_glow_$idx") {
+                val rgb = if (rule.color != LIGHT_RGB) rule.color else subjectLightRgb
+                val mat = material(PaintTexture.MIST)
+                subjectGlows += SubjectGlow(i, entity("ActSubjectGlow_$idx", lampMesh(rgb), mat, swellRoot), mat)
+            }
         }
     }
 
@@ -315,8 +328,8 @@ internal class ActStage(
             shell.entity.components[ModelComponent::class.java]?.isVisible = strength > 0.01f
             val maxOp = when {
                 rule.kind == ActKind.COLOR -> 0.85f
-                translucentSubject -> 0.22f
-                else -> 0.30f
+                translucentSubject -> 0.26f
+                else -> 0.82f
             }
             shell.material.setOpacity(strength.coerceIn(0f, 1f) * maxOp)
             if (strength <= 0.01f) continue
@@ -329,6 +342,30 @@ internal class ActStage(
             }
             plan.deform(shell.of.mesh, shell.points, player::value, shell.of.source)
             shell.mesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(shell.points); true }
+        }
+        val bc = plan?.bodyCentre
+        for (g in subjectGlows) {
+            val rule = plan!!.rules[g.rule]
+            val strength = player!!.value(g.rule) * rule.amount
+            val on = strength > 0.01f
+            g.entity.components[ModelComponent::class.java]?.isVisible = on
+            g.material.setOpacity(if (on) strength.coerceIn(0f, 1f) * (if (translucentSubject) 0.35f else 0.68f) else 0f)
+            if (!on) continue
+            val c = plan.centre(g.rule)
+            val dx = c[0] - (bc?.get(0) ?: 0f)
+            val dz = c[2] - (bc?.get(2) ?: 0f)
+            val d = hypot(dx, dz)
+            val nx = if (d > 0.05f) dx / d else 0f
+            val nz = if (d > 0.05f) dz / d else 1f
+            val push = if (plan.rules[g.rule].target.isEmpty()) 0.35f else 0.22f
+            val sc = (plan.size(g.rule) * 2.5f).coerceIn(0.48f, 1.55f) * (0.85f + 0.22f * strength.coerceIn(0f, 1f))
+            val yaw = kotlin.math.atan2(nx, nz) * 180f / PI.toFloat()
+            PaintedBatchRenderer.setTransform(
+                g.entity,
+                pos = Vector3(c[0] + nx * push, c[1], c[2] + nz * push),
+                eulerDeg = EulerAngles(0f, yaw, 0f),
+                scale = Vector3(sc, sc, 1f),
+            )
         }
     }
 
@@ -536,7 +573,7 @@ internal class ActStage(
             playStep(LifeStep(step, far = if (step in FAR_WORDS) 2f else 0f, speed = rule.speed, strength = 0.7f, secs = maxOf(0.6f, rule.secs)))
             return
         }
-        val c = p.centre(i)
+        val c = if (rule.kind == ActKind.STEP && step == LifeAction.MIST) p.top(i) else p.centre(i)
         val at = subjectPlace()
         fire(rule, at[0] + c[0], at[1] + c[1], at[2] + c[2], p.size(i))
     }

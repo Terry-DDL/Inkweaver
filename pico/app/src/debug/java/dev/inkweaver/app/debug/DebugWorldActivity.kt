@@ -46,6 +46,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var composeOverride: Composition? = null
         @Volatile var lifeFxName: String? = null
         var walkScript = false
+        @Volatile var approachDist: Float = 0f
         @Volatile var lifeFxAt = 0.2f
         @Volatile var walkPhase: Float? = null
         @Volatile var enterBench: Boolean = false
@@ -85,6 +86,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         lifeFxName = intent?.getStringExtra("life_fx")?.lowercase()
         lifeFxAt = intent?.getStringExtra("life_fx_at")?.toFloatOrNull() ?: 0.2f
         walkScript = intent?.getStringExtra("walk_script")?.toBooleanStrictOrNull() ?: false
+        approachDist = intent?.getStringExtra("approach")?.toFloatOrNull() ?: 0f
         walkPhase = intent?.getStringExtra("walk_phase")?.toFloatOrNull()
         enterBench = intent?.getStringExtra("enter_bench")?.toBooleanStrictOrNull() ?: false
         launchRevision++

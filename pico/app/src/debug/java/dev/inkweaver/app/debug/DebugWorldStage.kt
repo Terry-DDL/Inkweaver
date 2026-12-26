@@ -375,7 +375,15 @@ fun DebugWorldStage() {
                 // No HMD here: stand the person at the home place in stage metres (0, 1.6, 0) and convert it the same way
                 // the real stage does, so a touched creature turns to face the camera (IW-16A).
                 var head = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))?.let { floatArrayOf(it.x, it.y, it.z) }
-                if (DebugWorldActivity.walkScript && head != null) {
+                val approachDist = DebugWorldActivity.approachDist
+                if (approachDist > 0f && head != null) {
+                    val home = head[2]
+                    val u = ((moverTime - 3.5f) / 3.5f).coerceIn(0f, 1f)
+                    val s = u * u * (3f - 2f * u)
+                    val far = home + (approachDist - home) * s
+                    head = floatArrayOf(0f, 1.6f, far)
+                    PaintedBatchRenderer.setTransform(controller.rootEntity, Vector3(0f, 0f, home - far))
+                } else if (DebugWorldActivity.walkScript && head != null) {
                     // The camera cannot walk, so the world is carried under it: what is seen is what the walker would see.
                     val home = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))!!.z
                     head = scriptedHead(moverTime)

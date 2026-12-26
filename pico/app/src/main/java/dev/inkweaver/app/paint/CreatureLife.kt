@@ -52,6 +52,7 @@ internal class CreatureLife(
     val frontAngle: Float = atan2(0f, if (frontX >= 0f) 1f else -1f),
     faceOff: Float = 0f,
     long: Boolean = false,
+    answerOnNear: Boolean = false,
 ) {
     constructor(
         design: FormDesign,
@@ -77,13 +78,15 @@ internal class CreatureLife(
         frontAngle = frontAngle,
         faceOff = faceOf(design)?.let { wrapAngle(it - frontAngle) } ?: 0f,
         long = BodyFront.long(design, frontAngle) && !showsItsSide(design),
+        answerOnNear = design.kind == DesignKind.OBJECT && design.effectiveLife().bond == null && design.effectiveLife().near.isEmpty() && design.effectiveLife().touch.isNotEmpty(),
     )
 
     /** The obstacles as seen from its home. */
     private val obstacles = ArrayList(world)
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long,
         wet = ground == Ground.WATER || setting == Setting.WATER || setting == Setting.UNDERWATER,
-        meadow = ground == Ground.GRASS && setting != Setting.UNDERWATER)
+        meadow = ground == Ground.GRASS && setting != Setting.UNDERWATER,
+        answerOnNear = answerOnNear)
     init {
         // Until the meshes are measured, the footprint stands for the surface.
         if (alive) player.span = radius
