@@ -320,7 +320,7 @@ internal class Flight(private val length: Float) {
         private const val STILL = 0.2f
         private const val PATIENCE = 2.5f
         /** Head and neck fill about a third of the view this many face sizes off. */
-        private const val FACE_FAR = 2.8f
+        private const val FACE_FAR = 2.1f
         private const val NEAREST = 1.2f
         /** The tangent of 15 degrees, about level, and of 20, well up in the view. */
         private const val LEVEL = 0.27f
