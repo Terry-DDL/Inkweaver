@@ -55,6 +55,9 @@ class OwnRunner(
     private var stoodX = 0f
     private var stoodZ = 0f
     private var stoodSec = 0f
+    /** Which way the person looks over the ground; both zero where that is not known. */
+    var lookX = 0f
+    var lookZ = 0f
     /** The person has stood so long that it stays by them. */
     // Someone beyond where it goes cannot be kept by: it has its own life then.
     private val keeping get() = company > 0f && stoodSec > COMPANY_AFTER && hypot(stoodX, stoodZ) < OWN_RANGE
@@ -292,6 +295,8 @@ class OwnRunner(
             k = hypot(gx, gz)
             // A place far from someone who waits is not taken.
             if (keeping && hypot(gx - headX, gz - headZ) > company + 0.05f) return null
+            // Who stays by them stays where they look.
+            if (keeping && !inFront(gx - headX, gz - headZ)) return null
             return if (k > OWN_RANGE + 0.5f) null else floatArrayOf(gx, gz, tx, tz, r)
         }
         /**
@@ -315,8 +320,9 @@ class OwnRunner(
             var room = -1f
             repeat(16) {
                 val a = rng.nextFloat() * 2f * PI.toFloat()
+                val by = if (lookX == 0f && lookZ == 0f) a else atan2(lookZ, lookX) + (a / PI.toFloat() - 1f) * MIDDLE
                 val r = reach * (0.45f + 0.55f * rng.nextFloat())
-                val found = (if (keeping) spot(headX + cos(a) * company * 0.9f, headZ + sin(a) * company * 0.9f) else spot(cos(a) * r, sin(a) * r)) ?: return@repeat
+                val found = (if (keeping) spot(headX + cos(by) * company * 0.9f, headZ + sin(by) * company * 0.9f) else spot(cos(a) * r, sin(a) * r)) ?: return@repeat
                 val free = world.filter { it.solid && it.kind != null }.minOfOrNull { hypot(it.x - found[0], it.z - found[1]) - it.radius } ?: 9f
                 val score = minOf(free, 4f) + 0.3f * hypot(found[0] - x, found[1] - z)
                 if (score > room) { room = score; best = found }
@@ -347,6 +353,9 @@ class OwnRunner(
             }
         }
     }
+
+    private fun inFront(dx: Float, dz: Float): Boolean =
+        (lookX == 0f && lookZ == 0f) || dx * lookX + dz * lookZ >= cos(MIDDLE) * hypot(dx, dz) * hypot(lookX, lookZ)
 
     /** What flies or swims is where the world shows it just now, and the being goes after it. */
     private fun follow(o: Obstacle) {
@@ -476,6 +485,8 @@ class OwnRunner(
     }
 
     private companion object {
+        /** How far off the middle of the view someone still stands well in it, in radians. */
+        private const val MIDDLE = 0.4f
         const val CALM = 0.6f
         /** Beyond this many choices ago, one act is as long left as another. */
         const val AGE_MOST = 6f

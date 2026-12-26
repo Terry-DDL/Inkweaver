@@ -4,6 +4,8 @@ import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.touch.Obstacle
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
@@ -24,6 +26,11 @@ class AsDrawnTest {
         it.firstSeen = true
         it.comesNearer = true
     }
+
+    private val things = listOf(
+        Obstacle(3f, -2f, 0.6f, WorldKind.PINE), Obstacle(-3f, 1f, 0.4f, WorldKind.ROCK),
+        Obstacle(1f, 3f, 0.3f, WorldKind.LOTUS),
+    )
 
     private val head = floatArrayOf(0f, 1.65f, 7f, 0f, -1f)
 
@@ -67,6 +74,33 @@ class AsDrawnTest {
             if (fastest > 0.05f) bad += "$name steps at $fastest"
         }
         assertTrue(walkers > 5)
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test fun whoComesToStandByThePersonStaysFarEnoughToBeSeenWholeAndInFront() {
+        val seeds = java.util.Random()
+        val bad = ArrayList<String>()
+        var came = 0
+        for ((name, d) in all.filter { !CreatureLife.rigid(it.second) && !CreatureLife.flies(it.second) }) {
+            val seed = seeds.nextLong()
+            val l = CreatureLife(d, 1f, things, seed, frontAngle = BodyFront.angle(d)).also { it.firstSeen = true; it.comesNearer = true }
+            var last = Float.NaN
+            var nearest = 99f
+            var gesture = -999
+            var when_ = ""
+            for (i in 0..(90 * 60)) {
+                l.advance(i / 60f, head)
+                val dist = hypot(head[0] - l.offsetX, head[2] - l.offsetZ)
+                // Only its own coming nearer counts, once it has gone to its place.
+                // What it does with them on purpose, sniffing or leaning, is another matter.
+                if (l.bondWord != null) gesture = i
+                if (i > 12 * 60 && i > gesture + 3 * 60 && dist < last - 0.002f && dist < nearest) { nearest = dist; when_ = "t=${i / 60f} person=${l.speedNow}" }
+                last = dist
+            }
+            if (nearest < 99f) came++
+            if (nearest < 2.7f) bad += "$name seed $seed came to $nearest $when_"
+        }
+        assertTrue(came > 5)
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
