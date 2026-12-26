@@ -113,7 +113,7 @@ internal object Reef {
                 ledges.add(floatArrayOf(buttPts[idx * 3], buttPts[idx * 3 + 1] + r, buttPts[idx * 3 + 2] + 0.14f, r))
             }
         }
-        addRockGrowth(d, ledges, harmony, scale = 1.25f)
+        growth { addRockGrowth(d, ledges, harmony, scale = 1.25f) }
     }
 
     /**
@@ -195,7 +195,7 @@ internal object Reef {
         Curve.sample(sSpur, 8)?.let { p ->
             ledges.add(floatArrayOf(p[4 * 3], p[4 * 3 + 1] + 0.16f, p[4 * 3 + 2] + 0.14f, 0.16f))
         }
-        addRockGrowth(d, ledges, harmony, scale = 1.05f)
+        growth { addRockGrowth(d, ledges, harmony, scale = 1.05f) }
     }
 
     /**
@@ -407,6 +407,6 @@ internal object Reef {
             ledges.add(floatArrayOf(-0.32f, 0.44f, 0.08f, 0.15f))
             ledges.add(floatArrayOf(0.28f, 0.42f, 0.06f, 0.15f))
         }
-        addRockGrowth(d, ledges, harmony, scale = 0.76f)
+        growth { addRockGrowth(d, ledges, harmony, scale = 0.76f) }
     }
 }
