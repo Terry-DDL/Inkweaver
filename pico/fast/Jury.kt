@@ -436,9 +436,9 @@ private fun ownThreeQuarterYaw(front: Float): Float {
     val fx = cos(front)
     val fz = sin(front)
     return when {
-        fz > 0.5f -> (PI / 2).toFloat() + 0.42f
-        fx >= 0f -> (PI / 2).toFloat() - 0.44f
-        else -> (PI / 2).toFloat() + 0.44f
+        fz > 0.5f -> (PI / 2).toFloat() + 0.48f
+        fx >= 0f -> (PI / 2).toFloat() - 0.50f
+        else -> (PI / 2).toFloat() + 0.50f
     }
 }
 
