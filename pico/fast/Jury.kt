@@ -104,6 +104,10 @@ fun main(args: Array<String>) {
         runStrange(args)
         return
     }
+    if (args.any { it == "--scrawl" }) {
+        runScrawl(args)
+        return
+    }
     var tileW = DEFAULT_W
     var tileH = DEFAULT_H
     var ownOnly = false
@@ -124,6 +128,7 @@ fun main(args: Array<String>) {
     if (plain.size != 2) {
         println("usage: tools/fast.sh jury <folder> <out.png> [--own] [--size 240x180]")
         println("       tools/fast.sh jury --strange <seed> <count> <folder> <out.png> [--size 128x96]")
+        println("       tools/fast.sh jury --scrawl <seed> <count> <folder> <out.png> [--size 128x96]")
         exitProcess(2)
     }
     val folder = resolveFastPath(plain[0])
@@ -444,7 +449,7 @@ private fun renderDrawingTile(img: BufferedImage, w: Int, h: Int): Picture {
     return bufferedToPicture(tile)
 }
 
-private fun ownThreeQuarterYaw(front: Float): Float {
+internal fun ownThreeQuarterYaw(front: Float): Float {
     val fx = cos(front)
     val fz = sin(front)
     return when {
@@ -454,7 +459,7 @@ private fun ownThreeQuarterYaw(front: Float): Float {
     }
 }
 
-private fun ownSideYaw(front: Float): Float =
+internal fun ownSideYaw(front: Float): Float =
     if (sin(front) > 0.5f) PI.toFloat() else (PI / 2).toFloat()
 
 private fun processOwnRow(index: Int, folder: File, stem: String, jsonFile: File?, w: Int, h: Int): RowOut {
@@ -706,6 +711,27 @@ internal fun tracePngStrokes(img: BufferedImage): Pair<List<FloatArray>, IntArra
         val col = ((rSum / n).toInt() shl 16) or ((gSum / n).toInt() shl 8) or (bSum / n).toInt()
         strokes += arr
         colors += col
+    }
+    if (strokes.isEmpty()) {
+        // Preserve isolated single-dot drawings (e.g. rough2/23) as a one-point stroke at the ink centroid.
+        var sx = 0f; var sy = 0f; var n = 0
+        var rSum = 0L; var gSum = 0L; var bSum = 0L
+        for (py in 0 until img.height) for (px in 0 until img.width) {
+            val argb = img.getRGB(px, py)
+            val a = (argb ushr 24) and 0xFF
+            val r = ((argb shr 16) and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+            val g = ((argb shr 8) and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+            val b = (argb and 0xFF) * a / 255f + 255f * (255 - a) / 255f
+            if (0.299f * r + 0.587f * g + 0.114f * b < thresh) {
+                sx += px; sy += py; n++
+                rSum += r.roundToInt(); gSum += g.roundToInt(); bSum += b.roundToInt()
+            }
+        }
+        if (n > 0) {
+            val col = ((rSum / n).toInt() shl 16) or ((gSum / n).toInt() shl 8) or (bSum / n).toInt()
+            strokes += floatArrayOf(sx / n, sy / n)
+            colors += col
+        }
     }
     return strokes to colors.toIntArray()
 }
