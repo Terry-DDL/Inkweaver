@@ -440,6 +440,8 @@ object SoundBody {
     /** A creature without an eye gets a pair on its front end: the end of the body that stands out and up most. */
     private fun eyed(design: FormDesign): FormDesign {
         if (design.details.any { it is Eye }) return design
+        // Five or more limbs (tentacles, a centipede's legs) are sculpted and walked by where the eyes are: left as drawn.
+        if (design.parts.filterIsInstance<Limb>().sumOf { (if (it.mirror) 2 else 1).toInt() } >= MANY_LIMBS) return design
         val solids = design.parts.filter(::solid)
         val trunk = trunkOf(solids)
         val clay = solids.filter { !(it is Limb && (it.move == PartMove.STEP || it.move == PartMove.FLAP)) }.ifEmpty { solids }
@@ -448,7 +450,8 @@ object SoundBody {
         val toes = design.parts.filterIsInstance<Limb>().filter(::footed).sumOf { l ->
             (l.nodes[foot(l)] - l.nodes[ankle(l)]).toDouble()
         }.toFloat()
-        val angle = if (abs(toes) > 0.1f * trunk) (if (toes > 0f) 0f else PI.toFloat()) else BodyFront.angle(design)
+        val body = BodyFront.angle(design)
+        val angle = if (abs(toes) > 0.1f * trunk && abs(sin(body)) < 0.2f) (if (toes > 0f) 0f else PI.toFloat()) else body
         val fx = cos(angle); val fz = sin(angle)
         val middle = all.map { it.x * fx + it.z * fz }.let { (it.min() + it.max()) / 2 }
         val thick = all.filter { it.r >= HEADLIKE * trunk }.ifEmpty { all }
@@ -595,7 +598,12 @@ object SoundBody {
             var y = c.y
             while (y < c.y + 3f * r) {
                 val q = P3(c.x, y, z)
-                if (body.any { Anatomy.distance(it, q) < 0f }) break
+                // A box is a box here, corners and all, not the ellipsoid inside it.
+                if (body.any {
+                        if (it !is Box) Anatomy.distance(it, q) < 0f
+                        else abs(q.x - it.center.x) < it.half.x && abs(q.y - it.center.y) < it.half.y && abs(q.z - it.center.z) < it.half.z
+                    }
+                ) break
                 y += 0.01f
             }
             if (y >= c.y + 3f * r) continue
@@ -643,6 +651,7 @@ object SoundBody {
     private const val STALK_EYE = 0.25f
     /** The front end is at least this thick beside the body; its eyes are this large beside it. */
     private const val HEADLIKE = 0.35f
+    private const val MANY_LIMBS = 5
     private const val EYE_OF_HEAD = 0.28f
     private const val DARK = 0x3a2a1c
     /** A whisker is this thin beside the head, is drawn this thick at most, leans this much along x and y. */
