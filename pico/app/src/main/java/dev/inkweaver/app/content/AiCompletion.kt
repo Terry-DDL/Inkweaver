@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
 
 /** What [AiCompletion] needs from the stage. [S] is a prepared scene. */
 internal interface SecondWorld<S : Any> {
@@ -49,6 +50,10 @@ internal class AiCompletion<S : Any>(
     private val playedWith: () -> Boolean = { false },
     /** How long the answer and the building of its world may take together. */
     private val patienceMs: Long = patienceMs(0),
+    /** How long after [ask] an answer that missed its deadline still changes the world. */
+    private val lateMs: Long = 0L,
+    /** True while the person reaches for Return: no standing world begins to change then, however long that lasts. */
+    private val leaving: () -> Boolean = { false },
 ) {
     private enum class Step { IDLE, READY, MOUNTING, CHANGING }
 
@@ -74,6 +79,7 @@ internal class AiCompletion<S : Any>(
         private set
 
     suspend fun ask(): Unit = coroutineScope {
+        val asked = TimeSource.Monotonic.markNow()
         var spare: Made<S>? = null
         var building = false
         // Building takes as long as a slow answer's last seconds: the own version is made beside them, ready to go up.
@@ -83,7 +89,7 @@ internal class AiCompletion<S : Any>(
             recovering { spare = ownBeing(); spare != null }
         }
         try {
-            // The AI's world first. A late answer is not cancelled by this: only the waiting for it ends.
+            // The AI's world first. A late answer is not cancelled by this: only the waiting for it ends, and begins again below.
             val prepared = withTimeoutOrNull(patienceMs) { recovering { fromAi(designer()) } }
             if (prepared == null) log("ai_unavailable reason=${AiResult.Reason.TOO_SLOW}")
             if (prepared == true) {
@@ -95,17 +101,33 @@ internal class AiCompletion<S : Any>(
             // Then the person's own version, by the same way. It gets no deadline: nothing comes after it.
             if (building) ahead.join() else ahead.cancel()
             val ready = spare?.also { spare = null }
-            if (!over && (ready?.let { keep(it.design, it.scene) } == true || recovering { take(fallback()) } || recovering { takeOwn() }) &&
+            val stands = !over &&
+                (ready?.let { keep(it.design, it.scene) } == true || recovering { take(fallback()) } || recovering { takeOwn() }) &&
                 standsAfterAll()
-            ) return@coroutineScope
             if (over) return@coroutineScope
-            asking = false
-            over = true
-            timeline.releaseWait(generation)
+            if (!stands) {
+                asking = false
+                timeline.releaseWait(generation)
+            }
+            // No answer and no failure in time: it may still come. A failure is final.
+            if (prepared == null) changeLate(lateMs - asked.elapsedNow().inWholeMilliseconds)
         } finally {
             ahead.cancel()
             spare?.let { second.free(it.scene) }
         }
+    }
+
+    /** The answer that missed the deadline changes what stands into the AI's world, once. */
+    private suspend fun changeLate(leftMs: Long) {
+        var answer: AiResult? = null
+        withTimeoutOrNull(leftMs) { recovering { answer = designer(); true } }
+        val late = answer ?: return
+        if (over) return
+        stood = CompletableDeferred()
+        waitedSec = 0f
+        log("ai_late")
+        if (recovering { fromAi(late) }) standsAfterAll()
+        asking = false
     }
 
     private suspend fun ownBeing(): Made<S>? {
@@ -186,7 +208,8 @@ internal class AiCompletion<S : Any>(
                 }
                 Step.MOUNTING -> {
                     if (queue.isNotEmpty()) drain(queue)
-                    if (queue.isEmpty() && timeline.onChange(generation)) {
+                    val held = timeline.phase == EnterWorldTimeline.Phase.STEADY && leaving()
+                    if (queue.isEmpty() && !held && timeline.onChange(generation)) {
                         step = Step.CHANGING
                         log("ai_change_start")
                     }
@@ -231,6 +254,11 @@ internal class AiCompletion<S : Any>(
         const val STANDING_UP_MS = 6_000L
         /** This long before the patience ends the own version is built. It took up to 14 s on the emulator. */
         const val AHEAD_MS = 20_000L
+
+        /** An answer that comes this long after Enter is still shown to a person who stayed. */
+        const val LAST_ANSWER_MS = 90_000L
+
+        fun lateMs(sinceEnterMs: Long) = (LAST_ANSWER_MS - sinceEnterMs).coerceAtLeast(0L)
 
         /** What is left for the AI, [sinceEnterMs] after Enter. */
         fun patienceMs(sinceEnterMs: Long) = (ENTRY_DEADLINE_MS - STANDING_UP_MS - sinceEnterMs).coerceAtLeast(0L)
