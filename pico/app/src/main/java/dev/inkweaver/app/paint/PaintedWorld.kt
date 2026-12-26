@@ -152,7 +152,7 @@ class PaintedWorld private constructor(
                 // The skin picture is the first subject's, so a further one carries its pattern on its own vertices.
                 val skinned = s.design.skin
                 fun skinOf(mesh: FormMesh) =
-                    if (s.design.parts.isNotEmpty()) Pigment.Each(SkinPainter.paintVertexColors(s.design, mesh, s.sculpture?.field, cancel))
+                    if (s.design.parts.isNotEmpty()) Pigment.Each(SkinPainter.paintVertexColors(s.design, mesh, s.sculpture?.field, cancel, seed))
                     else if (skinned.pattern == SkinPattern.NONE) Pigment.Flat(skinned.tint)
                     else Pigment.Each(WorldTextures.skinColors(skinned, mesh.positions, mesh.normals))
                 s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark, subject = true), 1f)) }
@@ -370,7 +370,7 @@ class PaintedWorld private constructor(
             }
             val skinPicture = drawingPicture ?: if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
                 cancel.check()
-                SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE, clear = translucentSubject), pendingSkin, skinDesign, skinField, skinShapes, skinSpec, cancel)
+                SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE, clear = translucentSubject), pendingSkin, skinDesign, skinField, skinShapes, skinSpec, cancel, seed)
             } else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
