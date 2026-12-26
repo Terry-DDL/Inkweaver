@@ -62,7 +62,7 @@ internal class ActStage(
     private val leaves = ArrayList<Extra>()
     private val insides = ArrayList<Extra>()
     private val lights = ArrayList<Extra>()
-    private val gaps = ArrayList<Pair<LidGap, Extra>>()
+    private val rims = ArrayList<Extra>()
 
     /** Turned (radians) so that a spout is towards the person while they are near; added to the subject's own yaw. */
     var turn = 0f
@@ -152,14 +152,16 @@ internal class ActStage(
         }
         for ((n, d) in p.doorways.withIndex()) queue += UploadTask("act_door_$n") {
             insides += extra("ActInside_$n", d.rule, d.inside, solid = true)
-            leaves += extra("ActLeaf_$n", d.rule, d.leaf, solid = true)
+            // A closed leaf is seen from the start: the drawing has its door before anything moves.
+            leaves += extra("ActLeaf_$n", d.rule, d.leaf, solid = true).also { show(it, true) }
             d.spill?.let { lights += extra("ActSpill_$n", d.rule, it, solid = false) }
         }
         for ((n, pane) in p.panes.withIndex()) queue += UploadTask("act_pane_$n") {
             lights += extra("ActPane_$n", pane.rule, pane.mesh, solid = false)
         }
         for ((n, g) in p.lidGaps.withIndex()) queue += UploadTask("act_gap_$n") {
-            gaps += g to extra("ActGap_$n", g.rule, g.mesh, solid = true)
+            insides += extra("ActMouth_$n", g.rule, g.mouth, solid = true)
+            rims += extra("ActRim_$n", g.rule, g.rim, solid = true)
         }
         var glowCount = 0
         for ((i, rule) in p.rules.withIndex()) {
@@ -406,7 +408,6 @@ internal class ActStage(
         for (e in insides) show(e, player!!.value(e.rule) > 0.002f)
         for (e in leaves) {
             val v = player!!.value(e.rule)
-            // The leaf is there from the start, so nothing pops when it begins to move.
             show(e, true)
             e.of.positions.copyInto(e.points)
             if (v != 0f) for (i in 0 until e.points.size / 3) p.motions[e.rule].apply(e.points, i * 3, v, 1f)
@@ -417,10 +418,10 @@ internal class ActStage(
             show(e, strength > 0.01f)
             e.material.setOpacity(strength)
         }
-        for ((g, e) in gaps) {
-            val high = player!!.value(g.rule) * p.rules[g.rule].amount
+        for (e in rims) {
+            val high = player!!.value(e.rule) * p.rules[e.rule].amount
             show(e, high > 0.005f)
-            PaintedBatchRenderer.setTransform(e.entity, pos = Vector3(g.x, g.bottom, g.z), scale = Vector3(1f, high + 0.02f, 1f))
+            PaintedBatchRenderer.setTransform(e.entity, pos = Vector3(0f, high, 0f))
         }
     }
 

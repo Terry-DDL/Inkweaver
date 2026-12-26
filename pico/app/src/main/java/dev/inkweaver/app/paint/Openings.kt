@@ -3,6 +3,8 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.Box
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.Line
+import dev.inkweaver.app.form.P3
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -17,11 +19,14 @@ class Doorway(val rule: Int, val inside: FlatMesh, val leaf: FlatMesh, val spill
 /** A pane that lights as a whole. */
 class Pane(val rule: Int, val mesh: FlatMesh)
 
-/** The dark mouth under a lifted cap: one unit high, its foot at ([x], [bottom], [z]); it grows with the lift. */
-class LidGap(val rule: Int, val x: Float, val bottom: Float, val z: Float, val mesh: FlatMesh)
+/** Under a lifted cap: the dark mouth where it sat, and a dark rim that rises with it. */
+class LidGap(val rule: Int, val mouth: FlatMesh, val rim: FlatMesh)
 
 /** A thin box set into a carved hole: a door, a window, a hatch. [thin] is the axis it looks along, [side] outward. */
-class Panel(val index: Int, val box: Box, val cut: Ball, val thin: Int, val side: Int)
+class Panel(val index: Int, val box: Box, val cut: Ball, val thin: Int, val side: Int) {
+    /** The drawn line that frames it, and how far that stands out from the panel's middle; null without one. */
+    var frame: List<P3>? = null
+}
 
 /**
  * The fused surface cannot be opened: a leaf that turns would only stretch it. So what opens or glows gets meshes of
@@ -45,7 +50,34 @@ object Openings {
                     abs(b.center.z - c.center.z) <= c.radii.z + b.half.z + 0.14f
             } ?: return@mapNotNull null
             val out = floatArrayOf(b.center.x - body.cx, b.center.y - body.cy, b.center.z - body.cz)[thin]
-            Panel(index, b, cut, thin, if (out >= 0f) 1 else -1)
+            Panel(index, b, cut, thin, if (out >= 0f) 1 else -1).also { it.frame = frameOf(design, it) }
+        }
+    }
+
+    /**
+     * A line drawn round the panel, lying flat just before it: what the person takes for the edge of the door or the
+     * pane, whatever size the carved hole is.
+     */
+    private fun frameOf(design: FormDesign, p: Panel): List<P3>? {
+        val au = if (p.thin == 0) 2 else 0
+        val av = if (p.thin == 1) 2 else 1
+        fun of(q: P3, a: Int) = when (a) { 0 -> q.x; 1 -> q.y; else -> q.z }
+        val c = p.box.center
+        val h = p.box.half
+        return design.details.filterIsInstance<Line>().flatMap { l ->
+            // Mirrored details are twins across z.
+            if (l.mirror) listOf(l.points, l.points.map { P3(it.x, it.y, -it.z) }) else listOf(l.points)
+        }.firstOrNull { pts ->
+            if (pts.size < 3) return@firstOrNull false
+            val depth = pts.map { (of(it, p.thin) - of(c, p.thin)) * p.side }
+            if (depth.max() - depth.min() > 0.05f || depth.min() < of(h, p.thin) - 0.02f || depth.max() > of(h, p.thin) + 0.3f) {
+                return@firstOrNull false
+            }
+            intArrayOf(au, av).all { a ->
+                val low = pts.minOf { of(it, a) }; val high = pts.maxOf { of(it, a) }
+                val half = of(h, a)
+                low <= of(c, a) - half * 0.8f && high >= of(c, a) + half * 0.8f && high - low <= half * 4f
+            }
         }
     }
 
@@ -66,7 +98,7 @@ object Openings {
 
     fun doorway(rule: Int, p: Panel, design: FormDesign, ground: Float): Doorway {
         val f = Frame(p)
-        val front = f.front + GAP
+        val front = f.front
         val hole = f.columns(1.25f)
         val inside = Mesh()
         // Dark at the rim, a soft warm light low in the middle: three rows of each column.
@@ -117,7 +149,7 @@ object Openings {
         val mesh = Mesh()
         for (p in panels) {
             val f = Frame(p)
-            val d = f.front + GAP
+            val d = f.front
             val shape = f.columns(1.25f)
             val edge = floatArrayOf(1f, 0.77f, 0.37f, 1f)
             val heart = floatArrayOf(1f, 0.92f, 0.66f, 1f)
@@ -132,17 +164,21 @@ object Openings {
         return Pane(rule, mesh.build())
     }
 
-    fun lidGap(rule: Int, x: Float, bottom: Float, z: Float, radius: Float): LidGap {
-        val mesh = Mesh()
+    fun lidGap(rule: Int, x: Float, bottom: Float, seat: Float, z: Float, radius: Float): LidGap {
         val dark = floatArrayOf(0.11f, 0.06f, 0.03f, 1f)
-        val rim = floatArrayOf(0.34f, 0.17f, 0.08f, 1f)
+        val edge = floatArrayOf(0.34f, 0.17f, 0.08f, 1f)
+        val mouth = Mesh()
+        val rim = Mesh()
+        val deep = radius * 0.3f
         for (i in 0 until ROUND) {
             val a = i * TAU / ROUND; val b = (i + 1) * TAU / ROUND
-            val ax = cos(a) * radius; val az = sin(a) * radius
-            val bx = cos(b) * radius; val bz = sin(b) * radius
-            mesh.quad(floatArrayOf(ax, 0f, az), rim, floatArrayOf(bx, 0f, bz), rim, floatArrayOf(bx, 1f, bz), dark, floatArrayOf(ax, 1f, az), dark)
+            fun on(t: Float, k: Float, y: Float) = floatArrayOf(x + cos(t) * radius * k, y, z + sin(t) * radius * k)
+            val heart = floatArrayOf(x, seat, z)
+            mouth.quad(heart, dark, on(a, 1.05f, seat), edge, on(b, 1.05f, seat), edge, heart, dark)
+            val low = bottom + radius * 0.25f
+            rim.quad(on(a, 0.7f, low - deep), dark, on(b, 0.7f, low - deep), dark, on(b, 0.75f, low), edge, on(a, 0.75f, low), edge)
         }
-        return LidGap(rule, x, bottom, z, mesh.build())
+        return LidGap(rule, mouth.build(), rim.build())
     }
 
     /** Light from the opening on whatever lies before it: the ground, and any step or slab below the sill. */
@@ -157,7 +193,7 @@ object Openings {
         val across = floatArrayOf(-1f, -0.6f, 0f, 0.6f, 1f)
         fun point(i: Int, j: Int): Pair<FloatArray, FloatArray> {
             val t = i / STEPS.toFloat()
-            val p = f.at(f.u0 + across[j] * f.hu * (1.15f + 1.3f * t), f.v0, f.front + GAP + reach * t)
+            val p = f.at(f.u0 + across[j] * f.hu * (1.15f + 1.3f * t), f.v0, f.front + reach * t)
             p[1] = height(p[0], p[2])
             val alpha = 0.8f * (1f - t) * (1f - t * 0.4f) * (if (abs(across[j]) >= 1f) 0f else 1f)
             return p to floatArrayOf(1f, 0.74f, 0.36f, alpha)
@@ -202,16 +238,31 @@ object Openings {
         private val half = floatArrayOf(box.half.x, box.half.y, box.half.z)
         private val cutC = floatArrayOf(p.cut.center.x, p.cut.center.y, p.cut.center.z)
         private val cutR = floatArrayOf(p.cut.radii.x, p.cut.radii.y, p.cut.radii.z)
-        val u0 = c[au]
-        val v0 = c[av]
-        val hu = half[au]
-        val hv = half[av]
+        private val ring = p.frame?.map { q -> floatArrayOf(q.x, q.y, q.z) }
         val hn = half[thin]
-        /** Depth of the panel's front face, measured outward from the panel's middle. */
-        val front = hn
+        val u0 = ring?.let { r -> (r.minOf { it[au] } + r.maxOf { it[au] }) * 0.5f } ?: c[au]
+        val v0 = ring?.let { r -> (r.minOf { it[av] } + r.maxOf { it[av] }) * 0.5f } ?: c[av]
+        val hu = ring?.let { r -> (r.maxOf { it[au] } - r.minOf { it[au] }) * 0.5f } ?: half[au]
+        val hv = ring?.let { r -> (r.maxOf { it[av] } - r.minOf { it[av] }) * 0.5f } ?: half[av]
+        /** Depth, outward from the panel's middle, at which what covers it is laid: just before the panel or its frame. */
+        val front = ring?.let { r -> (r[0][thin] - c[thin]) * side } ?: (hn + GAP)
 
         /** The hole's outline, no more than [grow] times the panel: columns from one side to the other. */
         fun columns(grow: Float): List<Column> {
+            if (ring != null) return (0..ACROSS).map { i ->
+                val u = u0 + hu * 0.999f * -cos(PI_F * i / ACROSS)
+                // Where the upright line at u crosses the frame, closed back to its start.
+                var low = Float.MAX_VALUE; var high = -Float.MAX_VALUE
+                for (k in ring.indices) {
+                    val a = ring[k]; val b = ring[(k + 1) % ring.size]
+                    if (u < minOf(a[au], b[au]) || u > maxOf(a[au], b[au])) continue
+                    val t = if (abs(b[au] - a[au]) < 1e-5f) null else (u - a[au]) / (b[au] - a[au])
+                    for (v in if (t == null) floatArrayOf(a[av], b[av]) else floatArrayOf(a[av] + (b[av] - a[av]) * t)) {
+                        low = minOf(low, v); high = maxOf(high, v)
+                    }
+                }
+                if (low > high) Column(u, v0, v0) else Column(u, low, high)
+            }
             val ru = cutR[au]; val rv = cutR[av]
             val left = maxOf(u0 - hu * grow, cutC[au] - ru)
             val right = minOf(u0 + hu * grow, cutC[au] + ru)

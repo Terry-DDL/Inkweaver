@@ -5,8 +5,10 @@ import dev.inkweaver.app.form.Box
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.Orb
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -88,6 +90,31 @@ class OpeningsTest {
     }
 
     @Test
+    fun aDrawnFrameIsTheEdgeOfThePane() {
+        val rng = Random(System.nanoTime())
+        repeat(6) { n ->
+            // A frame of any size round a small carved hole.
+            val fw = 0.22f + rng.nextFloat() * 0.16f
+            val fh = 0.2f + rng.nextFloat() * 0.14f
+            val json = """{"kind":"object","skin":{"pattern":"planks","tint":"#e6dcc2","accent":"#b88752"},"parts":[
+                {"k":"box","b":0.04,"c":[0,1,0],"s":[1.3,1,1],"r":0.03},
+                {"k":"cut","c":[0,1.1,1],"s":[0.22,0.2,0.16]},
+                {"k":"box","b":0.02,"c":[0,1.1,0.93],"s":[0.2,0.18,0.04],"r":0.02}
+            ],"details":[{"k":"line","r":0.03,"color":"#b5382a","p":[
+                [${f(-fw)},${f(1.1f - fh)},1.01],[${f(fw)},${f(1.1f - fh)},1.01],[${f(fw)},${f(1.1f + fh)},1.01],
+                [${f(-fw)},${f(1.1f + fh)},1.01],[${f(-fw)},${f(1.1f - fh)},1.01]]}],"world":{"setting":"land","ground":"grass"}}"""
+            val d = (DesignParser.parse(json) as DesignResult.Success).design
+            val world = PaintedWorld.of(FormEngine.build(d, 7L, PaintLimits.FORM), d.skin, 7L)
+            val pane = PreparedActs.of(world, d, world.batches).subject!!.panes.single().mesh.positions
+            for ((axis, half) in listOf(0 to fw, 1 to fh)) {
+                val values = (0 until pane.size / 3).map { pane[it * 3 + axis] }
+                assertEquals("case $n: the glow stops short of the frame", 2f * half, values.max() - values.min(), 0.02f)
+            }
+            assertTrue("case $n: the glow is behind the wall", (0 until pane.size / 3).all { pane[it * 3 + 2] > 1f })
+        }
+    }
+
+    @Test
     fun aLiftedLidHasADarkMouthAndASpoutASide() {
         val json = javaClass.classLoader!!.getResourceAsStream("motion/teapot.json")!!.bufferedReader().use { it.readText() }
         val d = (DesignParser.parse(json) as DesignResult.Success).design
@@ -95,6 +122,20 @@ class OpeningsTest {
         val plan = PreparedActs.of(world, d, world.batches).subject!!
         assertEquals("no dark under the lid", 1, plan.lidGaps.size)
         assertTrue("the spout has no side", plan.spoutAngle != null)
+        // Nothing of the pot is drawn up with the knob: what rises lies within the knob itself.
+        val knob = d.details.filterIsInstance<Orb>().first()
+        val acts = PreparedActs.of(world, d, world.batches)
+        for ((m, b) in acts.subjectBatches.withIndex()) {
+            val p = world.batches[b].positions
+            val moved = p.copyOf()
+            plan.deform(m, moved, { 1f })
+            for (v in 0 until p.size / 3) {
+                if (moved[v * 3 + 1] - p[v * 3 + 1] < 0.05f) continue
+                val far = hypot(hypot(p[v * 3] - knob.center.x, p[v * 3 + 2] - knob.center.z), p[v * 3 + 1] - knob.center.y)
+                assertTrue("the pot is dragged up: $far", far <= knob.radius * 1.3f)
+                assertTrue("a ring of the pot rises with the knob", p[v * 3 + 1] > knob.center.y - knob.radius * 1.3f)
+            }
+        }
         assertTrue("a box part is taken for a leaf", d.parts.none { it is Box } && plan.doorways.isEmpty())
     }
 

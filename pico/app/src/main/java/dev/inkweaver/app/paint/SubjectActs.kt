@@ -25,6 +25,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -269,8 +270,8 @@ object ShapeActs {
             usedDetails += attached
             val ref = "@" + (listOf("p$idx") + attached.map { "d$it" }).joinToString(",")
             val (axis, hinge, amount) = when (thin) {
-                2 -> Triple(ActAxis.Y, ActHinge.LEFT, if (b.center.z >= body.cz) -84f else 84f)
-                0 -> Triple(ActAxis.Y, ActHinge.START, if ((b.center.x >= body.cx) == (b.center.z > body.cz)) 84f else -84f)
+                2 -> Triple(ActAxis.Y, ActHinge.LEFT, if (b.center.z >= body.cz) -98f else 98f)
+                0 -> Triple(ActAxis.Y, ActHinge.START, if ((b.center.x >= body.cx) == (b.center.z > body.cz)) 98f else -98f)
                 else -> Triple(ActAxis.X, ActHinge.START, -68f)
             }
             out += ActRule(ActWhen.NEAR, ActKind.TURN, target = ref, amount = amount, speed = 0.85f, stay = true, axis = axis, hinge = hinge)
@@ -583,7 +584,7 @@ class SubjectActPlan private constructor(
                 motions += ActMotion(rule, leaf?.let { Openings.leafBox(it) } ?: box, body.cx, if (rule.target.isEmpty()) body.minY else body.cy, body.cz)
                 if (leaf != null) doorways += Openings.doorway(at, leaf, design, body.minY)
                 if (design.kind == DesignKind.OBJECT && rule.kind == ActKind.SLIDE && rule.axis == ActAxis.Y && rule.amount > 0f && refs.size == 1) {
-                    lidGap(at, refs[0], design, box)?.let { lidGaps += it }
+                    lidGap(at, refs[0], design, meshes, w)?.let { lidGaps += it }
                 }
                 if (rule.kind == ActKind.STEP && rule.step == LifeAction.MIST && refs.size == 1) {
                     val limb = if (refs[0].startsWith("p")) design.parts.getOrNull(refs[0].drop(1).toInt()) as? Limb else null
@@ -599,7 +600,7 @@ class SubjectActPlan private constructor(
                         if (hung.isEmpty()) FloatArray(w[m].size) else parts.weights(meshes[m], "@" + hung.joinToString(","))
                             .also { h -> for (i in h.indices) h[i] = if (h[i] >= 0.5f) 1f else 0f }
                     }
-                } else weights += if (rigid) Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } } else w
+                } else weights += if (rigid) ownPieces(rule, design, meshes, indices, Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } }) else w
             }
             if (rules.isEmpty()) return null
             joinSpins(rules, motions, weights)
@@ -627,16 +628,58 @@ class SubjectActPlan private constructor(
             return SubjectActPlan(rules, parts, motions, weights, shells, body, doorways, panes, lidGaps, mouths)
         }
 
-        /** The dark under a cap that lifts: as wide as the cap's own foot, standing where the cap sat. */
-        private fun lidGap(rule: Int, ref: String, design: FormDesign, box: ActBox): LidGap? {
+        /** The dark under a cap that lifts: its mouth lies on top of what stays, under where the cap sat. */
+        private fun lidGap(rule: Int, ref: String, design: FormDesign, meshes: List<FloatArray>, weight: Array<FloatArray>): LidGap? {
             val n = ref.drop(1).toIntOrNull() ?: return null
             val cap: Any? = if (ref.startsWith("d")) design.details.getOrNull(n) else design.parts.getOrNull(n)
-            return when (cap) {
-                is Orb -> Openings.lidGap(rule, cap.center.x, cap.center.y - cap.radius, cap.center.z, cap.radius * 0.95f)
-                is Ball -> Openings.lidGap(rule, cap.center.x, cap.center.y - cap.radii.y, cap.center.z, minOf(cap.radii.x, cap.radii.z) * 0.95f)
-                is Box -> Openings.lidGap(rule, cap.center.x, cap.center.y - cap.half.y, cap.center.z, minOf(cap.half.x, cap.half.z) * 0.95f)
-                else -> null
+            val (c, low, radius) = when (cap) {
+                is Orb -> Triple(cap.center, cap.radius, cap.radius)
+                is Ball -> Triple(cap.center, cap.radii.y, minOf(cap.radii.x, cap.radii.z))
+                is Box -> Triple(cap.center, cap.half.y, minOf(cap.half.x, cap.half.z))
+                else -> return null
             }
+            val bottom = c.y - low
+            var seat = bottom
+            for ((m, pts) in meshes.withIndex()) for (v in 0 until pts.size / 3) {
+                if (weight[m][v] >= 0.5f || hypot(pts[v * 3] - c.x, pts[v * 3 + 2] - c.z) > radius) continue
+                if (pts[v * 3 + 1] <= c.y) seat = maxOf(seat, pts[v * 3 + 1])
+            }
+            return Openings.lidGap(rule, c.x, bottom, seat + 0.008f, c.z, radius)
+        }
+
+        /**
+         * A knob is a closed piece of mesh of its own, set on the pot. Only such pieces rise: whatever of the pot lies
+         * near it would otherwise be drawn up into a tube.
+         */
+        private fun ownPieces(rule: ActRule, design: FormDesign, meshes: List<FloatArray>, indices: List<IntArray>, weight: Array<FloatArray>): Array<FloatArray> {
+            val orb = rule.target.takeIf { rule.kind == ActKind.SLIDE && it.startsWith("@d") }
+                ?.drop(2)?.toIntOrNull()?.let { design.details.getOrNull(it) as? Orb } ?: return weight
+            val own = Array(meshes.size) { m -> piecesWithin(meshes[m], indices[m], orb.center, orb.radius * 1.3f) }
+            return if (own.any { mesh -> mesh.any { it > 0f } }) own else weight
+        }
+
+        /** 1 for every vertex of a connected piece (seams welded by place) that stays within [reach] of [centre]. */
+        private fun piecesWithin(points: FloatArray, indices: IntArray, centre: P3, reach: Float): FloatArray {
+            val n = points.size / 3
+            val parent = IntArray(n) { it }
+            fun root(i: Int): Int {
+                var r = i
+                while (parent[r] != r) { parent[r] = parent[parent[r]]; r = parent[r] }
+                return r
+            }
+            fun join(a: Int, b: Int) { parent[root(a)] = root(b) }
+            val places = HashMap<Triple<Int, Int, Int>, Int>()
+            for (v in 0 until n) {
+                val key = Triple((points[v * 3] * 2000f).roundToInt(), (points[v * 3 + 1] * 2000f).roundToInt(), (points[v * 3 + 2] * 2000f).roundToInt())
+                join(v, places.getOrPut(key) { v })
+            }
+            for (t in 0 until indices.size / 3) { join(indices[t * 3], indices[t * 3 + 1]); join(indices[t * 3], indices[t * 3 + 2]) }
+            val outside = BooleanArray(n)
+            for (v in 0 until n) {
+                val dx = points[v * 3] - centre.x; val dy = points[v * 3 + 1] - centre.y; val dz = points[v * 3 + 2] - centre.z
+                if (dx * dx + dy * dy + dz * dz > reach * reach) outside[root(v)] = true
+            }
+            return FloatArray(n) { if (outside[root(it)]) 0f else 1f }
         }
 
         /**
