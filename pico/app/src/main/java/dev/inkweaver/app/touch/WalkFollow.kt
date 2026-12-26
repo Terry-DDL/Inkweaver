@@ -23,13 +23,14 @@ internal fun Walker.shortest(leg: Float) = max(0.8f * sqrt(leg / G), 0.09f)
 /** The speed for a way of [d]: calm for a short one, by the Froude number and by how fast these feet can step. */
 internal fun Walker.cruise(d: Float, leg: Float, urgent: Int): Float {
     val natural = sqrt(G * leg)
-    val gear = if (urgent >= 2) 2 else if (urgent == 1 || d > 12f * leg) 1 else 0
+    // Who cannot leave the ground goes no faster than its trot: more would only trip its feet.
+    val gear = if (urgent >= 2 && gait.runs) 2 else if (urgent >= 1 || d > 12f * leg) 1 else 0
     // Walk at v*v/gL = 0.13, trot at 0.7, run at 2; no foot steps more often than 3, 4 or 5 times a second.
-    val froude = floatArrayOf(0.36f, 0.85f, 1.4f)[gear] * natural
+    val froude = floatArrayOf(0.36f, 0.85f, 1.6f)[gear] * natural
     val often = min(floatArrayOf(3f, 4f, 5f)[gear], floatArrayOf(0.38f, 0.5f, 0.62f)[gear] * sqrt(G / leg))
     val duty = gait.duty(gear.toFloat(), 1f)
     val beat = min(often, (1f - duty) / shortest(leg))
-    return min(froude, beat * 1.5f * stroke * size / duty)
+    return min(froude, beat * Gait.mix(1.5f, 1.25f, running) * stroke * size / duty)
 }
 
 /** The body goes toward the goal as fast as its legs allow, calmly, and turns by stepping round. */
@@ -59,7 +60,7 @@ internal fun Walker.follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: F
     val wantTurn = (err * 0.5f * quick).coerceIn(-mostTurn, mostTurn) * if (abs(err) < 0.02f && !going) 0f else 1f
     turn += ((wantTurn - turn) * quick * 1.5f).coerceIn(-0.8f * quick * mostTurn, 0.8f * quick * mostTurn) * dt
     // Speed is won and lost by the push of the legs, a share of the weight, whatever the size.
-    val push = G * floatArrayOf(0.12f, 0.25f, 0.4f)[urgent.coerceIn(0, 2)]
+    val push = G * floatArrayOf(0.12f, 0.25f, 0.4f)[urgent.coerceIn(0, if (gait.runs) 2 else 0)]
     var wanted = if (going) min(cruise, sqrt(2f * 0.5f * push * d)) else 0f
     // Backing is slow, unless it has to get out of somebody's way.
     if (backing) wanted = min(wanted, BACK[urgent.coerceIn(0, 2)] * natural)
@@ -75,14 +76,15 @@ internal fun Walker.follow(dt: Float, goalX: Float, goalZ: Float, goalHeading: F
     // The body does not run away from a foot that still stands: it slows as the leg comes to its end.
     if (!aloft) {
         var share = 1f
-        val ease = 0.22f / quick
+        // Quick legs that leave the ground need less warning.
+        val ease = (0.22f - 0.13f * running) / quick
         for (f in feet) if (!f.swinging) {
             val now = off(f, x, z, heading)
             val away = (off(f, x + velX * dt, z + velZ * dt, heading + turn * dt) - now) / dt
             if (away > 0f) share = min(share, max(REACHED * f.free - now, 0f) / (ease * away))
         }
         // Even then it is braked, not nailed: the knee has a little left.
-        share = max(share, 1f - 10f * quick * dt)
+        share = max(share, 1f - Gait.mix(10f, 1.2f, running) * quick * dt)
         velX *= share; velZ *= share; turn *= share
     }
     val won = (velX - wasX) * cos(heading) + (velZ - wasZ) * sin(heading)

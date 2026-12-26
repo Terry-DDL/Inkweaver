@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -109,11 +110,17 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
     carry(dt, quick, spec.legLength, ankles, aloft)
     bend.to((turn / quick * 0.5f).coerceIn(-0.35f, 0.35f), 1.5f * quick, dt)
     give = 0f
-    rise.fill(0f)
+    val often = max(rate, 0.5f * sqrt(G / (leg * size)))
+    // Nobody bounces on the spot: the flight dies with the speed.
+    val flying = running * stepping.at * smooth((speed / sqrt(G * leg * size) - 0.35f) / 0.6f)
+    hop = if (flying == 0f) 0f
+    else (flying * G / (often * often) / size * Gait.mix(gait.bounce(phase, 1), gait.bounce(phase, 2), (pace - 1f).coerceIn(0f, 1f)))
+        .coerceIn(-0.08f * leg, 0.12f * leg)
     trunk()
     if (!aloft && pose != Stand.REAR) {
         // It begins to come down before a leg comes to its end, so that it never drops.
-        val soon = 0.4f / quick
+        // At a run a foot stands only a short time: it looks no farther ahead than that.
+        val soon = (0.4f - 0.28f * running) / quick
         val need = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it], 0f) } ?: 0f
         val next = feet.indices.maxOfOrNull { tooHigh(feet[it], ankles[it], soon) } ?: 0f
         give = max(need, giving.to(next, 8f * quick, dt)).let { if (it < 1e-4f * spec.legLength) 0f else it }
@@ -124,7 +131,7 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
     }
     head(dt, quick)
     for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground, quick, dt)
-    hanging(dt)
+    hanging(dt, ground)
 }
 
 /**
@@ -215,7 +222,19 @@ internal fun Walker.trunk() {
     var py = 0f
     var pz = 0f
     fun share(j: Int) = ((t[j * 3] - rearX) / span).coerceIn(0f, 1f)
-    fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at + rise[0], dyFront.at + rise[1], share(j)) - give + if (j == n) breath else 0f
+    var flex = 0f
+    var nod = 0f
+    if (gait.row.maxOrNull() == 1) {
+        val rear = gait.row.indexOfFirst { it == 0 }
+        val from = gait.offset(rear, pace)
+        val duty = gait.duty(pace, 1f)
+        // The back rounds as the hind legs come forward under it and stretches as they push off behind.
+        flex = 0.07f * min(abs(span), spec.legLength) * running * stepping.at * cos(TURN * (phase - from - (1f - duty) + 0.07f))
+        // Walking, chest and pelvis go up and down against each other.
+        nod = 0.014f * spec.legLength * (1f - running) * stepping.at * sin(2f * TURN * (phase - from))
+    }
+    fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at + rise[0] - nod, dyFront.at + rise[1] + nod, share(j)) - give + hop +
+        flex * sin(PI.toFloat() * share(j)) + if (j == n) breath else 0f
     fun aside(j: Int) = t[j * 3 + 2] + Gait.mix(swayRear.at, swayFront.at, share(j))
     for (j in 0..n) {
         if (j == 0) { px = t[0]; py = up(0); pz = aside(0) } else {
@@ -270,7 +289,7 @@ internal fun Walker.head(dt: Float, quick: Float) {
 }
 
 /** What hangs comes after, on a soft spring; what hangs down beside the legs swings against them. */
-internal fun Walker.hanging(dt: Float) {
+internal fun Walker.hanging(dt: Float, ground: (Float, Float) -> Float) {
     val moving = stepping.at
     lagRate += (90f * wrap(heading - lagHeading) - 14f * lagRate) * dt
     lagHeading = wrap(lagHeading + lagRate * dt)
@@ -302,8 +321,21 @@ internal fun Walker.hanging(dt: Float) {
             ry += swingUp * share * hypot(rx, rz)
             val scale = sqrt(dx * dx + dy * dy + dz * dz) / sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
             rx *= scale
-            place(bone, j, p * 3, at, 0, dx, dy, dz, 0f, 0f, 1f, rx, ry * scale, rz * scale, 0f, 0f, 1f)
-            at[0] += rx; at[1] += ry * scale; at[2] += rz * scale
+            var rise = ry * scale
+            var flat = rz * scale
+            // It trails on the ground and does not go into it.
+            val px = (at[0] + rx - spec.pivotX) * size
+            val pz = (at[2] + flat - spec.pivotZ) * size
+            val floor = min(j[p * 3 + 4], 0.02f * spec.legLength) +
+                ground(x + px * cos(heading) - pz * sin(heading), z + px * sin(heading) + pz * cos(heading)) / size
+            if (at[1] + rise < floor) {
+                val long = sqrt(dx * dx + dy * dy + dz * dz)
+                rise = (floor - at[1]).coerceAtMost(long)
+                val lies = sqrt(max(long * long - rise * rise, 0f)) / hypot(rx, flat).coerceAtLeast(1e-5f)
+                rx *= lies; flat *= lies
+            }
+            place(bone, j, p * 3, at, 0, dx, dy, dz, 0f, 0f, 1f, rx, rise, flat, 0f, 0f, 1f)
+            at[0] += rx; at[1] += rise; at[2] += flat
             bone++
         }
     }

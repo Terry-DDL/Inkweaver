@@ -1,5 +1,8 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.touch.Walker.Companion.ROLL
+import dev.inkweaver.app.touch.Walker.Companion.TOE
+import kotlin.math.sin
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -18,10 +21,10 @@ import dev.inkweaver.app.touch.Walker.Foot
 // When every foot lifts, where it comes down and how it gets there.
 
 /** Lifts, swings and sets down the feet. */
-internal fun Walker.steps(dt: Float, leg: Float, aloft: Boolean, stones: List<Obstacle>) {
+internal fun Walker.steps(dt: Float, leg: Float, aloft: Boolean, fleeing: Boolean, stones: List<Obstacle>) {
     if (aloft) {
         for (f in feet) {
-            f.swinging = false; f.lift = 0f; f.pitch = 0f; f.heading = heading; f.load = 1f
+            f.swinging = false; f.lift = 0f; f.pitch = 0f; f.fromPitch = 0f; f.heading = heading; f.load = 1f
             f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading)
         }
         return
@@ -32,13 +35,16 @@ internal fun Walker.steps(dt: Float, leg: Float, aloft: Boolean, stones: List<Ob
     val v = speed + 0.7f * abs(turn) * round * size
     val relative = speed / natural
     // Walk, trot, run, each with room before it goes back.
+    val fast = if (gait.runs) 0.9f else 1.1f
     gear = when {
-        relative > 1.1f || (gear == 2 && relative > 0.95f) -> 2
+        relative > fast || (fleeing && gait.runs && relative > 0.5f * fast) || (gear == 2 && relative > fast - 0.15f) -> 2
         relative > 0.5f || (gear >= 1 && relative > 0.4f) -> 1
         else -> 0
     }
     // One gait flows into the next over about one cycle.
     pace += (gear - pace).coerceIn(-max(rate, 0.3f * quick) * dt, max(rate, 0.3f * quick) * dt)
+    running = if (gait.runs) ((pace - 0.5f) / 1.5f).coerceIn(0f, 1f) else 0f
+    for (f in feet) f.run = running
     val duty = gait.duty(pace, relative / 0.36f)
     val swing = 1f - duty
     // Steps grow with speed as those of living beings do (Alexander: stride = 2.3 L Fr^0.3), as long as the leg allows.
@@ -59,11 +65,12 @@ internal fun Walker.steps(dt: Float, leg: Float, aloft: Boolean, stones: List<Ob
     for ((i, f) in feet.withIndex()) {
         val w = Gait.frac(phase - gait.offset(i, pace))
         if (!f.swinging) {
-            val far = off(f, x, z, heading) > 0.8f * f.free
+            // In a run a leg is stretched far back in every stride: that alone is no reason to leave its turn.
+            val far = off(f, x, z, heading) > Gait.mix(0.8f, 0.9f, running) * f.free
             val wants = astray(f) > SETTLED * spec.legLength || v > 0.05f * natural
             f.stood += rate * dt
             if (rate > 0f && wants && f.stood > 0.5f * duty && (w < 0.7f * swing || far) && mayLift(i)) {
-                f.swinging = true; f.s = 0f
+                f.swinging = true; f.s = 0f; f.fromPitch = f.pitch
                 owed = min(owed, gait.mustStand(pace))
                 f.fromX = f.x; f.fromZ = f.z; f.fromHeading = f.heading
             }
@@ -71,6 +78,13 @@ internal fun Walker.steps(dt: Float, leg: Float, aloft: Boolean, stones: List<Ob
         if (f.swinging) swing(f, dt, leg, duty, stones)
         // The weight goes over before a foot lifts and comes back after it lands.
         val stood = ((w - swing) / duty).coerceIn(0f, 1f)
+        if (!f.swinging) {
+            // The ankle rolls: at the end of the stand the heel comes up over the toe.
+            val late = if (w >= swing) smooth((stood - 0.65f) / 0.35f) else if (f.stood > 0.5f * duty) 1f else 0f
+            val want = if (rate == 0f) 0f else -ROLL * late * stepping.at
+            f.pitch += (want - f.pitch) * min(1f, max(10f * rate, 4f * quick) * dt)
+            f.lift = TOE * leg * sin(-f.pitch)
+        }
         val carries = if (f.swinging) 0f else if (rate == 0f) 1f else smooth(stood / 0.2f) * smooth((1f - stood) / 0.2f)
         f.load += (carries - f.load) * min(1f, max(8f * rate, 2f * quick) * dt)
     }
@@ -85,7 +99,7 @@ internal fun Walker.start() {
 /** A foot lifts only when enough others stand, and below a run never together with the one across from it. */
 internal fun Walker.mayLift(i: Int): Boolean {
     val across = gait.partner[i]
-    if (across >= 0 && pace < 1.2f && feet[across].swinging) return false
+    if (across >= 0 && pace < (if (gait.runs) 0.6f else 3f) && feet[across].swinging) return false
     return feet.count { !it.swinging } - 1 >= gait.mustStand(pace)
 }
 
@@ -142,8 +156,8 @@ internal fun Walker.swing(f: Foot, dt: Float, leg: Float, duty: Float, stones: L
     val q = p.pow(0.8f)
     val arc = 16f * q * q * (1f - q) * (1f - q)
     val far = (hypot(f.toX - f.fromX, f.toZ - f.fromZ) / leg).coerceAtMost(1f)
-    f.lift = (0.06f + 0.12f * far) * leg * arc
+    f.lift = (0.06f + 0.12f * far) * leg * arc + TOE * leg * sin(-f.fromPitch) * (1f - e)
     // The toe leaves last and the heel lands first; it never points lower than the foot is high.
-    f.pitch = -arc * (0.06f + 0.12f * far) * 3f * cos(PI.toFloat() * min(1f, 1.15f * p))
+    f.pitch = f.fromPitch * (1f - e) - arc * (0.06f + 0.12f * far) * 3f * cos(PI.toFloat() * min(1f, 1.15f * p))
     if (f.s >= 1f) { f.swinging = false; f.lift = 0f; f.pitch = 0f; f.stood = 0f }
 }
