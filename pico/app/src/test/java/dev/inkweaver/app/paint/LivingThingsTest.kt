@@ -503,8 +503,9 @@ class LivingThingsTest {
         }
 
         // Wood post and fur body have stronger gradient across the shaft/body than along the grain/hair.
+        // Wood is painted quietly (IW-145): two near tones, so its floor is lower than that of fur.
         val (wGx, wGy) = atlasDirectionalGradients(unseenWood)
-        assertTrue("wood grain has clear directional strokes (gx=$wGx gy=$wGy)", wGx > wGy * 1.35 && wGx > 0.008)
+        assertTrue("wood grain has clear directional strokes (gx=$wGx gy=$wGy)", wGx > wGy * 1.35 && wGx > 0.003)
         val (fGx, fGy) = atlasDirectionalGradients(unseenFur)
         assertTrue("fur coat has clear directional strokes (gx=$fGx gy=$fGy)", max(fGx, fGy) > min(fGx, fGy) * 1.15 && max(fGx, fGy) > 0.006)
         val (cGx, cGy) = atlasDirectionalGradients(unseenCloth)
