@@ -53,7 +53,16 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // The build for trying out (docs/release.md): the release code, not debuggable, so Android runs it at
+        // full speed. The debug key installs it over the debug build; the design service is the local bridge.
+        create("play") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            signingConfig = signingConfigs.getByName("debug")
+            resValue("string", "ai_bridge_url", "\"http://127.0.0.1:8787\"")
+        }
     }
+    sourceSets.getByName("play").java.srcDir("src/release/java")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
