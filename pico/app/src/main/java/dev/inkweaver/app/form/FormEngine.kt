@@ -92,6 +92,7 @@ object FormEngine {
                 material = life.effectiveMaterial(d),
                 declaredLegs = d.declaredLegs,
             )
+            val foilEnv = if (d.kind == DesignKind.CREATURE) FoilEnv.from(d, fx, fz, sculpture) else null
             BuiltSubject(
                 d, sculpture,
                 DetailBuilder.build(
@@ -100,6 +101,7 @@ object FormEngine {
                     frontX = fx, frontZ = fz,
                     isCreature = d.kind == DesignKind.CREATURE,
                     lifeTemper = lifeTemper,
+                    foilEnv = foilEnv,
                 ),
             )
         }

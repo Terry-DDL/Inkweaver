@@ -36,6 +36,10 @@ class DetailGroup(
     val mesh: FormMesh,
     val skinned: Boolean = false,
     val eyeParts: List<EyePart> = emptyList(),
+    /** Optional per-vertex thinness (`0` = solid, `1` = gossamer backlit edge) for translucent wing/fin foils (IW-99c). */
+    val translucency: FloatArray? = null,
+    /** When true, binds per-vertex smoothly to [PartRig] bones so membranes and fan-only wings/fins bend and fan out cleanly. */
+    val smoothSkin: Boolean = false,
 )
 
 /** Builds the crisp separate pieces of a design. */
@@ -82,11 +86,15 @@ object DetailBuilder {
         frontZ: Float = 0f,
         isCreature: Boolean = true,
         lifeTemper: LifeTemper = lifeTemperFrom(temper),
+        foilEnv: FoilEnv? = null,
     ): List<DetailGroup> {
         val filtered = if (sculpture != null) filterOrnament(details, sculpture) else details
-        val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q) } <= limits.detailTriangles } ?: QUALITIES.last()
-        val kept = fit(filtered, quality, limits.detailTriangles)
-        val webbedFans = kept.filterIsInstance<Fan>().filter { it.web > 0.001f && it.tips.size >= 2 }
+        val allFans = filtered.filterIsInstance<Fan>()
+        val radialFlags = allFans.associateWith { isRadialFan(it.root, it.tips) }
+        val fanLayers = if (foilEnv != null && allFans.isNotEmpty()) WingFin.planFanLayers(allFans, foilEnv, radialFlags) else emptyMap()
+        val quality = QUALITIES.firstOrNull { q -> filtered.sumOf { cost(it, q, fanLayers) } <= limits.detailTriangles } ?: QUALITIES.last()
+        val kept = fit(filtered, quality, limits.detailTriangles, fanLayers)
+        val webbedFans = kept.filterIsInstance<Fan>().filter { it.web > 0.001f && it.tips.size >= 2 && fanLayers[it] == null }
         val closedLoops = kept.filterIsInstance<Line>().filter { line ->
             line.points.size >= 4 && distP3(line.points.first(), line.points.last()) < 0.04f
         }
@@ -113,8 +121,33 @@ object DetailBuilder {
         val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
         val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
         var webBuffer: MeshBuffer? = null
+        var smoothFoilBuffer: MeshBuffer? = null
+        var translucentFoilBuffer: MeshBuffer? = null
         for (d in kept) {
             cancel.check()
+            val foilInfo = if (d is Fan) fanLayers[d] else null
+            if (d is Fan && foilInfo != null && foilEnv != null) {
+                // Fan-only movable wings/fins bind smoothly onto their existing Pass 4 PartRig bones; limb-backed feathers anchor per quill.
+                val useSmoothOpaque = d.move != null && foilInfo.leadingLimb == null
+                val opaqueTarget = if (useSmoothOpaque) {
+                    smoothFoilBuffer ?: MeshBuffer().also { smoothFoilBuffer = it }
+                } else {
+                    groups.getOrPut(d.color to false) { MeshBuffer() }
+                }
+                val transTarget = translucentFoilBuffer ?: MeshBuffer().also { translucentFoilBuffer = it }
+                opaqueTarget.color(d.color)
+                transTarget.color(d.color)
+                for (side in if (d.mirror) MIRRORED else SINGLE) {
+                    val v0 = opaqueTarget.vertexCount; val t0 = opaqueTarget.indices.size
+                    val tv0 = transTarget.vertexCount; val tt0 = transTarget.indices.size
+                    WingFin.emitFanFoil(opaqueTarget, transTarget, d, foilInfo, foilEnv, quality.bladeSteps)
+                    if (side < 0) {
+                        opaqueTarget.reflectZ(v0, t0)
+                        transTarget.reflectZ(tv0, tt0)
+                    }
+                }
+                continue
+            }
             val key = d.color to (d is Eye)
             val out = groups.getOrPut(key) { MeshBuffer() }
             out.color(d.color)
@@ -140,13 +173,49 @@ object DetailBuilder {
                 }
             }
         }
-        val result = groups.mapNotNull { (key, buffer) ->
-            buffer.build(dropDegenerate = true)?.let {
-                DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty())
+        // Synthesize layered feathers or rayed membranes along bare FLAP wing limbs that drew no Fan detail (IW-99c).
+        if (foilEnv != null) {
+            var currentTris = groups.values.sumOf { it.indices.size / 3 } +
+                (smoothFoilBuffer?.indices?.size ?: 0) / 3 +
+                (translucentFoilBuffer?.indices?.size ?: 0) / 3 +
+                (webBuffer?.indices?.size ?: 0) / 3
+            for (p in foilEnv.parts) {
+                if (p !is Limb) continue
+                val kind = WingFin.classifyBareLimb(p, foilEnv)
+                if (kind == FoilKind.NONE) continue
+                val est = (if (p.mirror) 2 else 1) * 760
+                if (currentTris + est > limits.detailTriangles) continue
+                val col = p.color ?: foilEnv.skinTint
+                val opaqueTarget = groups.getOrPut(col to false) { MeshBuffer() }
+                val transTarget = translucentFoilBuffer ?: MeshBuffer().also { translucentFoilBuffer = it }
+                for (side in if (p.mirror) MIRRORED else SINGLE) {
+                    val v0 = opaqueTarget.vertexCount; val t0 = opaqueTarget.indices.size
+                    val tv0 = transTarget.vertexCount; val tt0 = transTarget.indices.size
+                    WingFin.emitBareLimbFoil(opaqueTarget, transTarget, p, kind, foilEnv, quality.bladeSteps)
+                    if (side < 0) {
+                        opaqueTarget.reflectZ(v0, t0)
+                        transTarget.reflectZ(tv0, tt0)
+                    }
+                }
+                currentTris += est
             }
         }
-        val webGroup = webBuffer?.build(dropDegenerate = true)?.let { DetailGroup(0xFFFFFF, eyes = false, it, skinned = true) }
-        return if (webGroup != null) result + webGroup else result
+        val result = ArrayList<DetailGroup>()
+        for ((key, buffer) in groups) {
+            buffer.build(dropDegenerate = true)?.let {
+                result += DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty())
+            }
+        }
+        smoothFoilBuffer?.build(dropDegenerate = true)?.let {
+            result += DetailGroup(0xFFFFFF, eyes = false, it, smoothSkin = true)
+        }
+        translucentFoilBuffer?.buildWithThin(dropDegenerate = true)?.let { (mesh, thin) ->
+            result += DetailGroup(0xFFFFFF, eyes = false, mesh, translucency = thin ?: FloatArray(mesh.vertexCount) { 0.65f }, smoothSkin = true)
+        }
+        webBuffer?.build(dropDegenerate = true)?.let {
+            result += DetailGroup(0xFFFFFF, eyes = false, it, skinned = true)
+        }
+        return result
     }
 
     private fun reflectEyePartZ(p: EyePart): EyePart {
@@ -168,37 +237,44 @@ object DetailBuilder {
     }
 
     /** Drops the smallest pieces until the rest fit. Eyes go last, because a face needs them most. */
-    private fun fit(details: List<Detail>, q: Quality, budget: Int): List<Detail> {
-        var total = details.sumOf { cost(it, q) }
+    private fun fit(details: List<Detail>, q: Quality, budget: Int, fanLayers: Map<Fan, FanLayerInfo>): List<Detail> {
+        var total = details.sumOf { cost(it, q, fanLayers) }
         if (total <= budget) return details
         val drop = HashSet<Int>()
         for (i in details.indices.sortedWith(compareBy({ details[it] is Eye }, { size(details[it]) }))) {
             if (total <= budget) break
-            total -= cost(details[i], q)
+            total -= cost(details[i], q, fanLayers)
             drop.add(i)
         }
         return details.filterIndexed { i, _ -> i !in drop }
     }
 
     /** Upper bound on triangles, including the mirrored copy. */
-    private fun cost(d: Detail, q: Quality): Int = (if (d.mirror) 2 else 1) * when (d) {
-        is Eye -> {
-            val lidU = max(6, q.eyeSides / 2)
-            val upperTris = 2 * (2 * lidU * 3 + 2 * lidU + 6)
-            val lowerTris = 2 * (2 * lidU * 2 + 2 * lidU + 4)
-            2 * q.eyeSides * q.eyeAngles.size + 104 + upperTris + lowerTris
-        }
-        is Spike -> 2 * q.coneSides
-        is Line -> Curve.tubeTriangles(lineSteps(d, q), q.tubeSides)
+    private fun cost(d: Detail, q: Quality, fanLayers: Map<Fan, FanLayerInfo>): Int = when (d) {
         is Fan -> {
-            val bladeTris = d.tips.size * (8 * q.bladeSteps - 4)
-            if (d.web > 0.001f && d.tips.size >= 2) {
-                val sectors = if (isRadialFan(d.root, d.tips)) d.tips.size else d.tips.size - 1
-                bladeTris + sectors * (2 * q.webCols * (2 * q.webRings + 1))
-            } else bladeTris
+            val info = fanLayers[d]
+            if (info != null) WingFin.cost(d, info, q.bladeSteps)
+            else (if (d.mirror) 2 else 1) * run {
+                val bladeTris = d.tips.size * (8 * q.bladeSteps - 4)
+                if (d.web > 0.001f && d.tips.size >= 2) {
+                    val sectors = if (isRadialFan(d.root, d.tips)) d.tips.size else d.tips.size - 1
+                    bladeTris + sectors * (2 * q.webCols * (2 * q.webRings + 1))
+                } else bladeTris
+            }
         }
-        is Curl -> Curve.tubeTriangles(q.curlSteps, q.tubeSides)
-        is Orb -> 2 * q.ballSides * (q.ballRings - 1)
+        else -> (if (d.mirror) 2 else 1) * when (d) {
+            is Eye -> {
+                val lidU = max(6, q.eyeSides / 2)
+                val upperTris = 2 * (2 * lidU * 3 + 2 * lidU + 6)
+                val lowerTris = 2 * (2 * lidU * 2 + 2 * lidU + 4)
+                2 * q.eyeSides * q.eyeAngles.size + 104 + upperTris + lowerTris
+            }
+            is Spike -> 2 * q.coneSides
+            is Line -> Curve.tubeTriangles(lineSteps(d, q), q.tubeSides)
+            is Curl -> Curve.tubeTriangles(q.curlSteps, q.tubeSides)
+            is Orb -> 2 * q.ballSides * (q.ballRings - 1)
+            is Fan -> 0
+        }
     }
 
     private fun lineSteps(d: Line, q: Quality) = min(70, d.points.size * q.tubeStepsPerPoint)

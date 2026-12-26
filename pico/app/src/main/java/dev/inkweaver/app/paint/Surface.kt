@@ -9,6 +9,7 @@ import kotlin.math.sqrt
 internal class BatchBuffer(
     val texture: PaintTexture, val layer: PaintLayer,
     val transparent: Boolean = false, val twoSided: Boolean = false, val sways: Boolean = false,
+    val smoothSkin: Boolean = false,
 ) {
     private val positions = FloatList(4096)
     private val uvs = FloatList(4096)
@@ -43,6 +44,7 @@ internal class BatchBuffer(
         contourTrueSize = contourTrueSize,
         contourBase = contourBase?.let { it.data.copyOf(it.size) },
         contourExtrude = contourExtrude?.let { it.data.copyOf(it.size) },
+        smoothSkin = smoothSkin,
     )
 
     /**
