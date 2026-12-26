@@ -318,7 +318,8 @@ class SkinHoldsTest {
                     "badBody=${"%.2f".format(full.rawBadBody * 100)}% badDet=${"%.2f".format(full.rawBadDetail * 100)}% drift=${"%.4f".format(full.detailDrift)} " +
                     "brake=${full.brakeFrames}/${full.totalFrames} minBrake=${"%.2f".format(full.minBrake)} restErr=${"%.4f".format(full.restErr)}",
             )
-            if (full.rawBodyJump > 0.06f) errs += "$name fullBody=${full.rawBodyJump}"
+            // It walks on its legs now, it does not glide: the limit is that of a walking leg (IW-147).
+            if (full.jerk > 1f) errs += "$name fullJerk=${full.jerk}"
             if (full.rawFlapJump > 0.15f) errs += "$name fullFlap=${full.rawFlapJump}"
             if (full.rawBadBody > 0.005f) errs += "$name fullBadBody=${full.rawBadBody * 100}%"
             if (full.rawBadDetail > 0.005f) errs += "$name fullBadDet=${full.rawBadDetail * 100}%"
