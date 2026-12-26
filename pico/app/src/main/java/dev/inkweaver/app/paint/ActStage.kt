@@ -47,7 +47,10 @@ internal class ActStage(
     private val onFxSound: (LifeAction) -> Unit,
     private val subjectLightRgb: Int = LIGHT_RGB,
     private val translucentSubject: Boolean = false,
+    private val outlines: Map<Int, Contours.PoseClearance> = emptyMap(),
 ) {
+    private val outlineRevisions = IntArray(batches.size)
+    private val actedSkin = HashMap<FloatArray, FloatArray>()
     private class Shell(val of: ActShell, val mesh: MeshResource, val material: UnlitMaterial, val entity: Entity) {
         val points = FloatArray(of.positions.size)
     }
@@ -345,10 +348,20 @@ internal class ActStage(
         for ((n, i) in prepared.subjectBatches.withIndex()) {
             if (i !in meshes) continue
             val source = rigPose[i] ?: batches[i].batch.positions
-            if (!visible) { write(i, source); continue }
+            if (!visible) {
+                if (changed) outlines[i]?.pullIn()
+                write(i, source)
+                continue
+            }
             val out = work.getOrPut(i) { FloatArray(source.size) }
+            if (outlines.isNotEmpty() && i in rigPose) actedSkin[source] = out
             source.copyInto(out)
             plan!!.deform(n, out, player!!::value)
+        }
+        if (visible) for (i in prepared.subjectBatches) {
+            if (i !in meshes) continue
+            val out = work.getValue(i)
+            outlines[i]?.pullIn(out, actedSkin)
             write(i, out)
         }
         for (shell in shells) {
@@ -636,6 +649,20 @@ internal class ActStage(
         val (ink, color) = meshes[batch] ?: return
         ink.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(points); true }
         color.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(points); true }
+        val outline = outlines[batch] ?: return
+        if (outlineRevisions[batch] == outline.revision) return
+        val indices = outline.visibleIndices
+        val shortIndices = points.size / 3 <= 65536
+        fun update(mesh: MeshResource) = mesh.updateRawMeshIndicesBuffer { buffer ->
+            if (shortIndices) {
+                val shorts = buffer.asShortBuffer()
+                for (i in indices.indices) shorts.put(i, indices[i].toShort())
+            } else buffer.asIntBuffer().put(indices)
+            true
+        }
+        val inkUpdated = update(ink)
+        val colorUpdated = update(color)
+        if (inkUpdated && colorUpdated) outlineRevisions[batch] = outline.revision
     }
 
     /** Each batch with a moved item is written once a frame, however many of its items move. */

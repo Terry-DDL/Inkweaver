@@ -79,11 +79,11 @@ internal class BatchBuffer(
         for (t in indices.indices step 3) triangle(base + indices[t], base + indices[t + 1], base + indices[t + 2])
     }
 
-    /** Adds a distance-adaptive subject contour while preserving its un-extruded base & extrusion vectors (IW-77). */
+    /** Adds a subject contour while preserving the skin and the extrusion separately. */
     fun addContour(c: Contour, paint: Paint) {
         val bp = c.basePositions
         val ex = c.extrudeVectors
-        if (bp != null && ex != null && c.refDistance > 0.05f) {
+        if (bp != null && ex != null) {
             val cb = contourBase ?: FloatList(positions.size + bp.size).also {
                 // Backfill any prior vertices in this buffer with zero extrusion so indices stay aligned.
                 for (i in 0 until positions.size) it.add(positions.data[i])

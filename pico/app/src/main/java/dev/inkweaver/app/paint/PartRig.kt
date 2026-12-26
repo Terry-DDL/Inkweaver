@@ -38,28 +38,38 @@ class PreparedPartRig internal constructor(
     fans: List<dev.inkweaver.app.form.FanGeometry> = emptyList(),
     internal val mouthRig: MouthRig? = null,
 ) {
-    init {
-        outlinesFollow(bindingsByBatchIndex.values)
-    }
-
     /**
      * An outline shell is cut into other pieces and smoothed another way than what lies under it. Hung on its own it
      * parts from a thin wing or fin as that bends and shows through as black, so each vertex of it hangs just as the
      * vertex it outlines.
      */
-    private fun outlinesFollow(binds: Collection<PartRig.SkinBinding>) {
+    private fun outlinesFollow(binds: Collection<PartRig.SkinBinding>): Array<Contours.PoseClearance> {
+        val lines = binds.filter { it.onSkin != null }
+        if (lines.isEmpty()) return emptyArray()
         data class Point(val x: Float, val y: Float, val z: Float)
-        fun point(p: FloatArray, v: Int) = Point(p[v * 3], p[v * 3 + 1], p[v * 3 + 2])
+        fun point(p: FloatArray, v: Int) = Point(p[v * 3] + 0f, p[v * 3 + 1] + 0f, p[v * 3 + 2] + 0f)
         val places = HashMap<Point, Pair<PartRig.SkinBinding, Int>>()
         for (under in binds) if (under.onSkin == null) {
             for (v in 0 until under.vertexCount) places.putIfAbsent(point(under.restDesignPos, v), under to v)
         }
-        for (line in binds) {
+        val clearance = ArrayList<Contours.PoseClearance>(lines.size)
+        for (line in lines) {
             val on = line.onSkin ?: continue
+            val skin = arrayOfNulls<FloatArray>(line.vertexCount)
+            val offsets = IntArray(line.vertexCount)
             val anchors = line.detailAnchors.toMutableList()
             val taken = HashMap<PartRig.DetailAnchor, Int>()
             for (dv in 0 until line.vertexCount) {
                 val (under, v) = places[point(on, dv)] ?: continue
+                skin[dv] = under.outPos
+                offsets[dv] = v * 3
+                val from = hung[under]
+                val to = hung[line]
+                if (from != null && to != null) {
+                    val start = v * Skeleton.SLOTS
+                    from.bone.copyInto(to.bone, dv * Skeleton.SLOTS, start, start + Skeleton.SLOTS)
+                    from.share.copyInto(to.share, dv * Skeleton.SLOTS, start, start + Skeleton.SLOTS)
+                }
                 for (k in 0 until 4) { line.joints[dv * 4 + k] = under.joints[v * 4 + k]; line.weights[dv * 4 + k] = under.weights[v * 4 + k] }
                 val bent = under.bend
                 val own = line.bend
@@ -83,7 +93,13 @@ class PreparedPartRig internal constructor(
                 }
             }
             line.detailAnchors = anchors
+            line.edgeIndices?.let {
+                val check = Contours.PoseClearance(line.outPos, on, it, skin, offsets)
+                line.outline = check
+                clearance += check
+            }
         }
+        return clearance.toTypedArray()
     }
 
     /** For a walker: how each mesh hangs on the bones. Made here, while the scene is prepared, not at its first step. */
@@ -143,6 +159,8 @@ class PreparedPartRig internal constructor(
         }
         bindingsByBatchIndex.values.forEach { of(it) }
     }
+
+    internal val outlineClearance = outlinesFollow(bindingsByBatchIndex.values)
 
     /** See [dev.inkweaver.app.touch.BodySpec.rearSlope]. */
     internal val rearSlope = rig.skeleton?.rearSlope(bindingsByBatchIndex.values.map { it.basePos }) ?: Float.MAX_VALUE
@@ -204,7 +222,7 @@ internal class PartRig private constructor(
         val weights: FloatArray,
         val vertexCount: Int,
         val restDesignPos: FloatArray = basePos.copyOf(),
-        edgeIndices: IntArray? = null,
+        internal val edgeIndices: IntArray? = null,
     ) {
         val outPos = restDesignPos.copyOf()
         var bend: BodyBend.Binding? = null
@@ -215,6 +233,7 @@ internal class PartRig private constructor(
         var pieceOf: IntArray? = null
         /** For a contour: where its vertices lie on the skin it is drawn round. */
         var onSkin: FloatArray? = null
+        var outline: Contours.PoseClearance? = null
         private val edgeA: IntArray
         private val edgeB: IntArray
         private val edgeRest: FloatArray
@@ -488,7 +507,26 @@ internal class PartRig private constructor(
         for (v in 0 until vc) {
             computeWeightsInto(canon[v * 3], canon[v * 3 + 1], canon[v * 3 + 2], blendRadius, joints, weights, v * 4)
         }
-        if (indices != null) smoothWeights(joints, weights, indices)
+        if (indices != null) {
+            val weld = Contours.weld(positions)
+            if (weld.count == vc) {
+                smoothWeights(joints, weights, indices)
+            } else {
+                // UV charts split vertices for painting. All copies of one point must bend together.
+                val joinedJoints = IntArray(weld.count * 4)
+                val joinedWeights = FloatArray(weld.count * 4)
+                for (v in 0 until vc) {
+                    joints.copyInto(joinedJoints, weld.of[v] * 4, v * 4, v * 4 + 4)
+                    weights.copyInto(joinedWeights, weld.of[v] * 4, v * 4, v * 4 + 4)
+                }
+                smoothWeights(joinedJoints, joinedWeights, IntArray(indices.size) { weld.of[indices[it]] })
+                for (v in 0 until vc) {
+                    val start = weld.of[v] * 4
+                    joinedJoints.copyInto(joints, v * 4, start, start + 4)
+                    joinedWeights.copyInto(weights, v * 4, start, start + 4)
+                }
+            }
+        }
         return SkinBinding(canon, joints, weights, vc, restDesignPos = positions.copyOf(), edgeIndices = indices).also {
             it.bend = bend?.bind(canon)
             it.form = form?.bind(canon)
@@ -605,6 +643,13 @@ internal class PartRig private constructor(
         fun union(a: Int, b: Int) {
             val ra = find(a); val rb = find(b)
             if (ra != rb) parent[rb] = ra
+        }
+        val weld = Contours.weld(positions)
+        val firstAtPoint = IntArray(weld.count) { -1 }
+        for (v in 0 until vc) {
+            val point = weld.of[v]
+            val first = firstAtPoint[point]
+            if (first < 0) firstAtPoint[point] = v else union(first, v)
         }
         var t = 0
         while (t + 2 < indices.size) {

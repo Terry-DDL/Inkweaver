@@ -426,7 +426,7 @@ private fun prepareSubject(
                 val sb = rig.bindSmooth(b.positions, indices = b.indices)
                 sb.onSkin = b.contourBase
                 bindings[i] = sb
-                if (subSkin == null) subSkin = sb
+                if (subSkin == null && b.contourBase == null) subSkin = sb
             }
         }
         for (i in own) {
@@ -440,6 +440,7 @@ private fun prepareSubject(
     val plan = SubjectActPlan.of(
         design, meshes.map { it.positions }, meshes.map { it.indices },
         BooleanArray(own.size) { meshes[it].texture == PaintTexture.SOLID },
+        contourBases = meshes.map { it.contourBase },
     )
     val half = maxOf(box.size(0), box.size(2)) * 0.5f
     val radius = maxOf(TouchNumbers.MIN_RADIUS, box.radius * 0.85f)

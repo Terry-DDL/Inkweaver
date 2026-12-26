@@ -59,7 +59,9 @@ class Renderer(private val w: Int, private val h: Int, private val eye: FloatArr
     }
 
     /** [texture] gives linear r, g, b, a at u, v; without one the vertex colours stand alone. */
-    fun draw(b: PaintedBatch, texture: ((Float, Float, FloatArray) -> Unit)?) {
+    fun draw(b: PaintedBatch, texture: ((Float, Float, FloatArray) -> Unit)?) = draw(b, texture, 0f)
+
+    fun draw(b: PaintedBatch, texture: ((Float, Float, FloatArray) -> Unit)?, depthTolerance: Float) {
         val p = b.positions
         val n = p.size / 3
         val sx = FloatArray(n); val sy = FloatArray(n); val sz = FloatArray(n)
@@ -97,7 +99,7 @@ class Renderer(private val w: Int, private val h: Int, private val eye: FloatArr
                 if (a < -1e-5f || d < -1e-5f || e < -1e-5f) continue
                 val z = 1f / (a * q0 + d * q1 + e * q2)
                 val cell = py * w + px
-                if (z >= depth[cell]) continue
+                if (z * (1f + depthTolerance) >= depth[cell]) continue
                 a *= q0 * z; d *= q1 * z; e *= q2 * z
                 var cr = a * c[i0 * 4] + d * c[i1 * 4] + e * c[i2 * 4]
                 var cg = a * c[i0 * 4 + 1] + d * c[i1 * 4 + 1] + e * c[i2 * 4 + 1]

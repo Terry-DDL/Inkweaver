@@ -28,6 +28,7 @@ import dev.inkweaver.app.paint.PaintedWorld
 import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.paint.PartRig
 import dev.inkweaver.app.paint.PreparedPartRig
+import dev.inkweaver.app.paint.MouthRig
 import dev.inkweaver.app.touch.ProximityState
 import dev.inkweaver.app.touch.ProximityZone
 import dev.inkweaver.app.paint.RigDrive
@@ -207,11 +208,15 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
             }
         }
         val prepared = if (rig != null && binds.isNotEmpty()) {
-            PreparedPartRig(rig, binds, shells = world.legShells[0], fans = world.movingFans[0].orEmpty())
+            val mouth = MouthRig.create(world.mouthBindings, mine.withIndex().associate { (i, b) -> b to i }, binds, rig.frame)
+            PreparedPartRig(rig, binds, shells = world.legShells[0], fans = world.movingFans[0].orEmpty(), mouthRig = mouth)
         } else null
         drive = RigDrive(prepared, midX, midZ)
         life = CreatureLife(design, reach, world.worldItems.map { Obstacle(it.x, it.z, it.core) }, seed, legCount = rig?.legCount ?: 0, frontAngle = front)
-        plan = SubjectActPlan.of(design, mine.map { it.positions }, mine.map { it.indices }, BooleanArray(mine.size) { mine[it].texture == PaintTexture.SOLID })
+        plan = SubjectActPlan.of(
+            design, mine.map { it.positions }, mine.map { it.indices },
+            BooleanArray(mine.size) { mine[it].contourBase != null }, contourBases = mine.map { it.contourBase },
+        )
         player = plan?.let { p ->
             ActPlayer(p.rules) { rule ->
                 val step = rule.step
@@ -249,9 +254,14 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
         val spin = life.rollSpinDeg * PI.toFloat() / 180f
         val axle = max(0.25f, midY)
         val shiftX = axle * sin(spin) * cy; val shiftY = axle * (1f - cos(spin)); val shiftZ = -axle * sin(spin) * sy
+        val poses = mine.mapIndexed { n, b -> (binds[n]?.outPos ?: b.positions).copyOf() }
+        if (plan != null && player != null && player.visible) {
+            for (n in poses.indices) plan.deform(n, poses[n], player::value)
+            val acted = binds.map { (n, bind) -> bind.outPos to poses[n] }.toMap()
+            for ((n, line) in drive.outlines) line.pullIn(poses[n], acted)
+        }
         return mine.mapIndexed { n, b ->
-            val pose = (binds[n]?.outPos ?: b.positions).copyOf()
-            if (plan != null && player != null && player.visible) plan.deform(n, pose, player::value)
+            val pose = poses[n]
             if (b.contourBase != null) {
                 val far = if (binds[n] != null) b.positions else Contours.batchAtDistance(b, away).positions
                 for (k in pose.indices) pose[k] += far[k] - b.positions[k]
@@ -264,9 +274,11 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
                 pose[k + 1] = shiftY + life.offsetY + qy
                 pose[k + 2] = shiftZ + midZ + life.offsetZ + qz * cy - rx * sy
             }
-            with(b) { PaintedBatch(texture, layer, pose, uvs, colors, inkColors, indices, transparent, twoSided) }
+            val visible = drive.outlines[n]?.visibleIndices?.copyOf() ?: b.indices
+            with(b) { PaintedBatch(texture, layer, pose, uvs, colors, inkColors, visible, transparent, twoSided) }
         }
     }
+
 
     /** Current local posed positions for batch [n] (no world offset/rotation, optional squash/deform). */
     fun localPositions(n: Int): FloatArray {

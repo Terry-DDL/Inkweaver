@@ -44,6 +44,7 @@ class DetailGroup(
     /** When true, binds per-vertex smoothly to [PartRig] bones so membranes and fan-only wings/fins bend and fan out cleanly. */
     val smoothSkin: Boolean = false,
     val mouthParts: List<MouthPart> = emptyList(),
+    val sheet: Boolean = false,
 )
 
 /** Builds the crisp separate pieces of a design. */
@@ -135,9 +136,9 @@ object DetailBuilder {
                 tubeSides = quality.tubeSides, material = material, hasVoice = hasVoice,
             )
         } else null
-        val groups = LinkedHashMap<Pair<Int, Boolean>, MeshBuffer>()
-        val eyePartsByKey = HashMap<Pair<Int, Boolean>, ArrayList<EyePart>>()
-        val fansByKey = HashMap<Pair<Int, Boolean>, ArrayList<FanGeometry>>()
+        val groups = LinkedHashMap<Triple<Int, Boolean, Boolean>, MeshBuffer>()
+        val eyePartsByKey = HashMap<Triple<Int, Boolean, Boolean>, ArrayList<EyePart>>()
+        val fansByKey = HashMap<Triple<Int, Boolean, Boolean>, ArrayList<FanGeometry>>()
         val webFans = ArrayList<FanGeometry>()
         val smoothFans = ArrayList<FanGeometry>()
         val transFans = ArrayList<FanGeometry>()
@@ -152,12 +153,13 @@ object DetailBuilder {
             cancel.check()
             val foilInfo = if (d is Fan) fanLayers[d] else null
             if (d is Fan && foilInfo != null && foilEnv != null) {
+                val key = Triple(d.color, false, true)
                 // Fan-only movable wings/fins bind smoothly onto their existing Pass 4 PartRig bones; limb-backed feathers anchor per quill.
                 val useSmoothOpaque = d.move != null && foilInfo.leadingLimb == null
                 val opaqueTarget = if (useSmoothOpaque) {
                     smoothFoilBuffer ?: MeshBuffer().also { smoothFoilBuffer = it }
                 } else {
-                    groups.getOrPut(d.color to false) { MeshBuffer() }
+                    groups.getOrPut(key) { MeshBuffer() }
                 }
                 val transTarget = translucentFoilBuffer ?: MeshBuffer().also { translucentFoilBuffer = it }
                 opaqueTarget.color(d.color)
@@ -172,13 +174,13 @@ object DetailBuilder {
                     }
                     // A wing on a moving arm follows the arm; any other moving fan hangs on its own bone.
                     if (d.move != null && foilInfo.leadingLimb?.move == null) {
-                        recordFan(d, side, opaqueTarget, v0, if (useSmoothOpaque) smoothFans else fansByKey.getOrPut(d.color to false) { ArrayList() })
+                        recordFan(d, side, opaqueTarget, v0, if (useSmoothOpaque) smoothFans else fansByKey.getOrPut(key) { ArrayList() })
                         recordFan(d, side, transTarget, tv0, transFans)
                     }
                 }
                 continue
             }
-            val key = d.color to (d is Eye)
+            val key = Triple(d.color, d is Eye, d is Fan)
             val out = groups.getOrPut(key) { MeshBuffer() }
             out.color(d.color)
             for (side in if (d.mirror) MIRRORED else SINGLE) {
@@ -218,7 +220,7 @@ object DetailBuilder {
                 val est = (if (p.mirror) 2 else 1) * 760
                 if (currentTris + est > limits.detailTriangles) continue
                 val col = p.color ?: foilEnv.skinTint
-                val opaqueTarget = groups.getOrPut(col to false) { MeshBuffer() }
+                val opaqueTarget = groups.getOrPut(Triple(col, false, true)) { MeshBuffer() }
                 val transTarget = translucentFoilBuffer ?: MeshBuffer().also { translucentFoilBuffer = it }
                 for (side in if (p.mirror) MIRRORED else SINGLE) {
                     val v0 = opaqueTarget.vertexCount; val t0 = opaqueTarget.indices.size
@@ -235,17 +237,17 @@ object DetailBuilder {
         val result = ArrayList<DetailGroup>()
         for ((key, buffer) in groups) {
             buffer.build(dropDegenerate = true)?.let {
-                result += DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty(), fans = fansByKey[key].orEmpty())
+                result += DetailGroup(key.first, key.second, it, eyeParts = eyePartsByKey[key].orEmpty(), fans = fansByKey[key].orEmpty(), sheet = key.third)
             }
         }
         smoothFoilBuffer?.build(dropDegenerate = true)?.let {
-            result += DetailGroup(0xFFFFFF, eyes = false, it, smoothSkin = true, fans = smoothFans)
+            result += DetailGroup(0xFFFFFF, eyes = false, it, smoothSkin = true, fans = smoothFans, sheet = true)
         }
         translucentFoilBuffer?.buildWithThin(dropDegenerate = true)?.let { (mesh, thin) ->
             result += DetailGroup(0xFFFFFF, eyes = false, mesh, translucency = thin ?: FloatArray(mesh.vertexCount) { 0.65f }, smoothSkin = true, fans = transFans)
         }
         webBuffer?.build(dropDegenerate = true)?.let {
-            result += DetailGroup(0xFFFFFF, eyes = false, it, skinned = true, fans = webFans)
+            result += DetailGroup(0xFFFFFF, eyes = false, it, skinned = true, fans = webFans, sheet = true)
         }
         builtMouth?.group?.let { result += it }
         return result

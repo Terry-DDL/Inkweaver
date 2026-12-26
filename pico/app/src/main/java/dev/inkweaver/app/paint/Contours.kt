@@ -27,6 +27,7 @@ object Contours {
 
     /** Maximum outline width as a fraction of a subject's true world size (never as thick as a finger). */
     const val MAX_SIZE_FRAC = 0.0042f
+    private const val MAX_DISTANCE_SCALE = 1.95f
 
     /** Target world outline width in metres for a viewing distance and body size. */
     fun worldWidth(distMeters: Float, trueSize: Float, scale: Float = 1f): Float {
@@ -40,11 +41,12 @@ object Contours {
         if (refDist <= 0.05f) return 1f
         val base = worldWidth(refDist, trueSize).coerceAtLeast(1e-5f)
         val now = worldWidth(distMeters, trueSize)
-        return (now / base).coerceIn(0.32f, 1.95f)
+        return (now / base).coerceIn(0.32f, MAX_DISTANCE_SCALE)
     }
 
     /** Returns a copy of [batch] with its contour shell scaled for [distMeters], or [batch] unchanged if not a dynamic contour. */
     fun batchAtDistance(batch: PaintedBatch, distMeters: Float): PaintedBatch {
+        if (batch.contourRefDist <= 0.05f) return batch
         val base = batch.contourBase ?: return batch
         val ext = batch.contourExtrude ?: return batch
         val k = distanceScale(distMeters, batch.contourRefDist, batch.contourTrueSize)
@@ -54,6 +56,151 @@ object Contours {
             batch.indices, batch.transparent, batch.twoSided, batch.sways, batch.subject,
             batch.contourRefDist, batch.contourTrueSize, base, ext,
         )
+    }
+
+    internal class PoseClearance(
+        private val shell: FloatArray,
+        base: FloatArray,
+        private val triangles: IntArray,
+        private val skin: Array<FloatArray?>,
+        private val offsets: IntArray,
+    ) {
+        val visibleIndices = triangles.copyOf()
+        var revision = 0
+            private set
+        private val posed = FloatArray(base.size)
+        private val keep = FloatArray(skin.size)
+        private val hiddenFaces = BooleanArray(triangles.size / 3)
+        private val normal = FloatArray(3)
+        private val shellNormal = FloatArray(3)
+        private val restSide = FloatArray(triangles.size)
+        private val neighbours = IntArray(triangles.size) { -1 }
+        init {
+            val oppositeByEdge = HashMap<Long, Int>()
+            fun key(a: Int, b: Int): Long = (a.toLong() shl 32) or b.toLong()
+            for (at in triangles.indices step 3) for (k in 0..2) {
+                val a = triangles[at + k]
+                val b = triangles[at + (k + 1) % 3]
+                val opposite = triangles[at + (k + 2) % 3]
+                oppositeByEdge.putIfAbsent(key(a, b), opposite)
+            }
+            for (at in triangles.indices step 3) {
+                val a = triangles[at] * 3; val b = triangles[at + 1] * 3; val c = triangles[at + 2] * 3
+                cross(base, a, b, c, normal)
+                restSide[at] = side(base, a)
+                restSide[at + 1] = side(base, b)
+                restSide[at + 2] = side(base, c)
+                for (k in 0..2) {
+                    val from = triangles[at + k]
+                    val to = triangles[at + (k + 1) % 3]
+                    neighbours[at + k] = oppositeByEdge[key(to, from)] ?: -1
+                }
+            }
+        }
+
+        /** Check each posed face before moving any vertex, so neighbours agree on the smaller clearance. */
+        fun pullIn(positions: FloatArray = shell, actedSkin: Map<FloatArray, FloatArray>? = null) {
+            keep.fill(1f)
+            hiddenFaces.fill(false)
+            for (v in skin.indices) skin[v]?.let { source ->
+                val p = actedSkin?.get(source) ?: source
+                val a = offsets[v]; val b = v * 3
+                posed[b] = p[a]; posed[b + 1] = p[a + 1]; posed[b + 2] = p[a + 2]
+            }
+            for (t in triangles.indices step 3) {
+                val u = triangles[t]; val v = triangles[t + 1]; val w = triangles[t + 2]
+                if (skin[u] == null || skin[v] == null || skin[w] == null) continue
+                val a = u * 3; val b = v * 3; val c = w * 3
+                cross(posed, a, b, c, normal)
+                cross(positions, a, b, c, shellNormal)
+                val sameWinding = normal[0] * shellNormal[0] + normal[1] * shellNormal[1] + normal[2] * shellNormal[2]
+                val crossed = crossed(t, a, positions) || crossed(t + 1, b, positions) || crossed(t + 2, c, positions)
+                val folded = sameWinding <= 0f || crossed || inCrease(t, a, b, c, positions)
+                val fraction = if (folded) {
+                    0f
+                } else {
+                    val clearance = room(posed, a, b, c)
+                    val gapSquared = maxOf(distanceSquared(positions, posed, a), distanceSquared(positions, posed, b), distanceSquared(positions, posed, c))
+                    if (gapSquared <= clearance * clearance) 1f else clearance / sqrt(gapSquared)
+                }
+                hiddenFaces[t / 3] = fraction < 1f
+                keep[u] = minOf(keep[u], fraction)
+                keep[v] = minOf(keep[v], fraction)
+                keep[w] = minOf(keep[w], fraction)
+            }
+            for (v in keep.indices) {
+                val fraction = keep[v]
+                if (fraction == 1f) continue
+                for (i in v * 3 until v * 3 + 3) positions[i] = posed[i] + (positions[i] - posed[i]) * fraction
+            }
+            // Pulling a shared vertex inward can fold a neighbouring face that originally had room.
+            for (t in triangles.indices step 3) {
+                val u = triangles[t]; val v = triangles[t + 1]; val w = triangles[t + 2]
+                if (hiddenFaces[t / 3] || minOf(keep[u], keep[v], keep[w]) == 1f) continue
+                if (skin[u] == null || skin[v] == null || skin[w] == null) continue
+                val a = u * 3; val b = v * 3; val c = w * 3
+                cross(posed, a, b, c, normal)
+                cross(positions, a, b, c, shellNormal)
+                val sameWinding = normal[0] * shellNormal[0] + normal[1] * shellNormal[1] + normal[2] * shellNormal[2]
+                hiddenFaces[t / 3] = sameWinding <= 0f || crossed(t, a, positions) ||
+                    crossed(t + 1, b, positions) || crossed(t + 2, c, positions)
+            }
+            for (face in hiddenFaces.indices) {
+                val t = face * 3
+                val second = triangles[if (hiddenFaces[face]) t else t + 1]
+                val third = triangles[if (hiddenFaces[face]) t else t + 2]
+                if (visibleIndices[t + 1] != second || visibleIndices[t + 2] != third) {
+                    visibleIndices[t + 1] = second
+                    visibleIndices[t + 2] = third
+                    revision++
+                }
+            }
+        }
+
+        private fun crossed(corner: Int, vertex: Int, positions: FloatArray): Boolean {
+            val rest = restSide[corner]
+            val now = side(posed, vertex, positions)
+            return rest < 0f && now >= 0f || rest > 0f && now < 0f
+        }
+
+        /** The skin across an edge can rise in front of the hull without either face inverting. */
+        private fun inCrease(t: Int, a: Int, b: Int, c: Int, positions: FloatArray): Boolean {
+            // The hull reverses skin winding, so outward depth is negative.
+            val outerSide = minOf(0f, side(posed, a, positions), side(posed, b, positions), side(posed, c, positions))
+            for (edge in t until t + 3) {
+                val neighbour = neighbours[edge]
+                if (neighbour < 0 || skin[neighbour] == null) continue
+                val p = neighbour * 3
+                val side = normal[0] * (posed[p] - posed[a]) +
+                    normal[1] * (posed[p + 1] - posed[a + 1]) + normal[2] * (posed[p + 2] - posed[a + 2])
+                if (side < outerSide) return true
+            }
+            return false
+        }
+
+        private fun side(skin: FloatArray, i: Int, positions: FloatArray = shell) =
+            normal[0] * (positions[i] - skin[i]) + normal[1] * (positions[i + 1] - skin[i + 1]) + normal[2] * (positions[i + 2] - skin[i + 2])
+
+        private fun distanceSquared(a: FloatArray, b: FloatArray, i: Int): Float {
+            val x = a[i] - b[i]; val y = a[i + 1] - b[i + 1]; val z = a[i + 2] - b[i + 2]
+            return x * x + y * y + z * z
+        }
+
+        /** A quarter of the minimum altitude leaves space for both edges of a narrowing triangle. */
+        private fun room(p: FloatArray, a: Int, b: Int, c: Int): Float {
+            val longest = maxOf(edge(p, a, b), edge(p, b, c), edge(p, c, a))
+            return length(normal[0], normal[1], normal[2]) / (4f * longest.coerceAtLeast(1e-6f))
+        }
+
+        private fun edge(p: FloatArray, a: Int, b: Int) = length(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2])
+
+        private fun cross(p: FloatArray, a: Int, b: Int, c: Int, out: FloatArray) {
+            val ux = p[b] - p[a]; val uy = p[b + 1] - p[a + 1]; val uz = p[b + 2] - p[a + 2]
+            val vx = p[c] - p[a]; val vy = p[c + 1] - p[a + 1]; val vz = p[c + 2] - p[a + 2]
+            out[0] = uy * vz - uz * vy
+            out[1] = uz * vx - ux * vz
+            out[2] = ux * vy - uy * vx
+        }
     }
 
     /**
@@ -82,6 +229,7 @@ object Contours {
         worldScale: Float = 1f,
         trueSize: Float = 0f,
         light: FloatArray = Painter.LIGHT,
+        trackSkin: Boolean = false,
     ): Contour {
         val weld = weld(positions)
         val count = weld.count
@@ -120,19 +268,28 @@ object Contours {
         // Concave creases have neighbouring vertices rising above the local tangent plane (`dot(p_j - p_i, n_i) > 0`).
         val concaveSum = FloatArray(count)
         val concaveDeg = IntArray(count)
+        val room = if (field != null || refDistance != null || trackSkin) FloatArray(count) { Float.POSITIVE_INFINITY } else null
         for (t in indices.indices step 3) {
             val v0 = weld.of[indices[t]]; val v1 = weld.of[indices[t + 1]]; val v2 = weld.of[indices[t + 2]]
             if (v0 == v1 || v1 == v2 || v0 == v2) continue
             addConcavity(v0, v1, place, unitN, concaveSum, concaveDeg)
             addConcavity(v1, v2, place, unitN, concaveSum, concaveDeg)
             addConcavity(v2, v0, place, unitN, concaveSum, concaveDeg)
+            if (room != null) {
+                val longest = maxOf(edgeLength(place, v0, v1), edgeLength(place, v1, v2), edgeLength(place, v2, v0))
+                if (longest <= 1e-6f) continue
+                val clearance = area(place, v0, v1, v2) / (2f * longest)
+                limit(v0, v1, place, unitN, clearance, room)
+                limit(v1, v2, place, unitN, clearance, room)
+                limit(v2, v0, place, unitN, clearance, room)
+            }
         }
 
         val lx = light[0]; val ly = light[1]; val lz = light[2]
         val retracted = BooleanArray(count)
         val trackDynamic = refDistance != null && refDistance > 0.05f
-        val baseCopy = if (trackDynamic) place.copyOf() else null
-        val extrudeVecs = if (trackDynamic) FloatArray(count * 3) else null
+        val baseCopy = if (trackDynamic || trackSkin) place.copyOf() else null
+        val extrudeVecs = baseCopy?.let { FloatArray(it.size) }
         val invScale = 1f / worldScale.coerceAtLeast(0.05f)
         for (i in 0 until count) {
             val o = i * 3
@@ -172,7 +329,8 @@ object Contours {
             // For subjects (`field != null`), retract slightly inside the solid where the line breaks in light or at joints.
             val broken = field != null && (press < 0.16f || (litTop > 0.36f && brush < 0.62f))
             retracted[i] = broken
-            val w = if (broken) -0.0006f else baseW * press.coerceAtLeast(0.05f)
+            val limit = (room?.get(i) ?: Float.POSITIVE_INFINITY) / if (trackDynamic) MAX_DISTANCE_SCALE else 1f
+            val w = if (broken) -minOf(0.0006f, limit) else minOf(baseW * press.coerceAtLeast(0.05f), limit)
             val ex = nx * w; val ey = ny * w; val ez = nz * w
             if (extrudeVecs != null) {
                 extrudeVecs[o] = ex; extrudeVecs[o + 1] = ey; extrudeVecs[o + 2] = ez
@@ -189,6 +347,19 @@ object Contours {
             out[m++] = a; out[m++] = c; out[m++] = b
         }
         return Contour(place, out.copyOf(m), baseCopy, extrudeVecs, refDistance ?: 0f, trueSize)
+    }
+
+    private fun edgeLength(p: FloatArray, a: Int, b: Int): Float {
+        val x = a * 3; val y = b * 3
+        return length(p[x] - p[y], p[x + 1] - p[y + 1], p[x + 2] - p[y + 2])
+    }
+
+    private fun limit(a: Int, b: Int, place: FloatArray, normals: FloatArray, clearance: Float, room: FloatArray) {
+        // Chord length over normal change estimates the local bend radius.
+        val radius = edgeLength(place, a, b) / edgeLength(normals, a, b).coerceAtLeast(1e-4f)
+        val step = minOf(clearance, radius * 0.25f)
+        room[a] = minOf(room[a], step)
+        room[b] = minOf(room[b], step)
     }
 
     private fun addConcavity(a: Int, b: Int, place: FloatArray, unitN: FloatArray, sum: FloatArray, deg: IntArray) {
@@ -216,10 +387,10 @@ object Contours {
         return sqrt(x * x + y * y + z * z) / 2
     }
 
-    private class Weld(val of: IntArray, val count: Int)
+    internal class Weld(val of: IntArray, val count: Int)
 
     /** Gives vertices that share a position one number, with an open-addressing table. */
-    private fun weld(p: FloatArray): Weld {
+    internal fun weld(p: FloatArray): Weld {
         val n = p.size / 3
         var size = 16
         while (size < n * 2) size *= 2

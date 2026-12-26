@@ -74,9 +74,10 @@ internal class SubjectStage(
         playStep = { life.play(it) },
         subjectPlace = { floatArrayOf(prepared.atX + life.offsetX, life.offsetY, prepared.atZ + life.offsetZ) },
         onFxSound = onFxSound,
+        outlines = rig.outlines,
     )
     private val stepsAnswer = prepared.design.life?.touch.isNullOrEmpty().not()
-    private var rigChanged = false
+    private var rigChanged = rig.outlines.isNotEmpty()
     private var wasNear = false
 
     /** Where it is now, and how wide, for the others to go round. */

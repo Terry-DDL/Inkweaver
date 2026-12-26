@@ -44,6 +44,7 @@ class PreparedActs(
                 sculpture.map { batches[it].positions },
                 sculpture.map { batches[it].indices },
                 BooleanArray(sculpture.size) { batches[sculpture[it]].texture == PaintTexture.SOLID },
+                contourBases = sculpture.map { batches[it].contourBase },
             )
             val index = java.util.IdentityHashMap<PaintedBatch, Int>()
             for ((i, b) in batches.withIndex()) index[b] = i

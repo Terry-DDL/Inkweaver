@@ -172,7 +172,7 @@ class PaintedWorld private constructor(
                         Solid(
                             d.mesh, PaintTexture.GRAIN, pigment,
                             Brush(shade = if (d.eyes) 0.25f else if (isMouth) 0.28f else 1f, subject = true),
-                            line = if (d.eyes || isMouth || d.translucency != null) 0f else 0.8f,
+                            line = if (d.eyes || isMouth || d.sheet || d.translucency != null) 0f else 0.8f,
                             detail = true,
                             eyes = d.eyes,
                             eyeParts = d.eyeParts,
@@ -190,16 +190,16 @@ class PaintedWorld private constructor(
             built.sculpture?.let { solids.add(Solid(it.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), bodyLine)) }
             for (d in built.details) {
                 if (d.skinned) {
-                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), bodyLine, detail = true))
+                    solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), if (d.sheet) 0f else bodyLine, detail = true))
                 } else {
                     val isFoilClear = d.translucency != null
                     val isMouth = d.mouthParts.isNotEmpty()
-                    // Eyes, mouths (gaze, blink, calling), and gossamer backlit wing/fin edges skip static contour shells.
+                    // Eyes and mouths carry their own ink. Sheets can fold through a second surface.
                     solids.add(
                         Solid(
                             d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors),
                             Brush(shade = if (d.eyes) 0.25f else if (isMouth) 0.28f else if (translucent || isFoilClear) 0.68f else 1f, subject = true),
-                            line = if (d.eyes || isMouth || translucent || isFoilClear) 0f else 0.8f,
+                            line = if (d.eyes || isMouth || translucent || isFoilClear || d.sheet) 0f else 0.8f,
                             detail = true, eyes = d.eyes, eyeParts = d.eyeParts,
                             translucency = d.translucency,
                             smoothSkin = d.smoothSkin,
@@ -333,8 +333,12 @@ class PaintedWorld private constructor(
                     val isFoilClear = s.translucency != null
                     if (isFoilClear) applyFoilTranslucency(m.normals, s.translucency!!, paint, sun, WorldLight.rimTint(palette))
                     out.of(s.texture, PaintLayer.SCULPTURE, clear = isFoilClear, smoothSkin = s.smoothSkin).addMetric(m.positions, m.normals, m.indices, paint)
-                    // Lines go into the same batch: each further subject then costs one draw call, not two.
-                    if (s.line > 0) contour(painter, out.of(s.texture, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line, field = subject.sculpture?.field, isDetail = s.detail)
+                    if (s.line > 0) {
+                        val line = Contours.of(m.positions, m.normals, m.indices, HOME, s.line,
+                            field = subject.sculpture?.field, isDetail = s.detail, light = sun, trackSkin = true)
+                        out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE)
+                            .addContour(line, painter.line(line.positions, floatArrayOf(0.10f, 0.10f, 0.11f), HOME))
+                    }
                 }
                 // Only one that travels needs a shadow of its own; the others' lie with the items' shadows.
                 val shadow = if (dry && travels(subject.design)) {

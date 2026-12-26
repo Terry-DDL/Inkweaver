@@ -567,7 +567,10 @@ class SubjectActPlan private constructor(
         }
 
         /** The design's own rules, or those of its shape when it has neither rules nor steps for a touch. */
-        fun of(design: FormDesign, meshes: List<FloatArray>, indices: List<IntArray>, outline: BooleanArray): SubjectActPlan? {
+        fun of(
+            design: FormDesign, meshes: List<FloatArray>, indices: List<IntArray>, outline: BooleanArray,
+            contourBases: List<FloatArray?> = emptyList(),
+        ): SubjectActPlan? {
             val boxes = meshes.mapNotNull { ActBox.of(it) }
             if (boxes.isEmpty()) return null
             val body = ActBox(
@@ -600,7 +603,9 @@ class SubjectActPlan private constructor(
             val lidGaps = ArrayList<LidGap>()
             val mouths = HashMap<Int, FloatArray>()
             for ((index, rule) in asked.withIndex()) {
-                val w = byTag.getOrPut(rule.target) { Array(meshes.size) { parts.weights(meshes[it], rule.target) } }
+                val w = byTag.getOrPut(rule.target) {
+                    Array(meshes.size) { parts.weights(contourBases.getOrNull(it) ?: meshes[it], rule.target) }
+                }
                 // The box of what moves; a part that the surface swallowed whole cannot act.
                 val inside = meshes.indices.mapNotNull { ActBox.of(meshes[it], weight = w[it]) }
                 if (inside.isEmpty()) continue

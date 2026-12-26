@@ -169,7 +169,7 @@ internal class MountedWorld(
     /** The walking pose of the first sculpture; [acts] writes it to the meshes. */
     private val rig = RigDrive(partRig)
     private val rigPose = rig.pose
-    private var rigChanged = false
+    private var rigChanged = rig.outlines.isNotEmpty()
     /** The rules of the subject and the scenery (IW-43). */
     private val acts = ActStage(
         group, swellRoot, drawOrderGroup, environment, prepared.acts, prepared.batches, prepared.fields, lifeFx, rigPose,
@@ -186,6 +186,7 @@ internal class MountedWorld(
         onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
         subjectLightRgb = subjectGlowRgb,
         translucentSubject = subjectTranslucent,
+        outlines = rig.outlines,
     )
     /** What is not alive still gives way to the person's air and heeds them (IW-95). */
     private val thing: ThingAir? = prepared.design?.takeIf { it.kind == DesignKind.OBJECT && !CreatureLife.isAlive(it) }?.let { design ->

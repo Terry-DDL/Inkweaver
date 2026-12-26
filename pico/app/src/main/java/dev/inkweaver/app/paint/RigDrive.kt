@@ -18,6 +18,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     /** The posed places of each skinned batch. */
     val pose: Map<Int, FloatArray> =
         prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
+    private val contourClearance = prepared?.outlineClearance.orEmpty()
+    val outlines = prepared?.bindingsByBatchIndex.orEmpty().mapNotNull { (batch, bind) ->
+        bind.outline?.let { batch to it }
+    }.toMap()
+    init {
+        for (line in contourClearance) line.pullIn()
+    }
     private var weight = 0f
     private var hold = 0f
     private var flapWeight = 0f
@@ -84,6 +91,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             skeleton.skin(walker, pr.hung.getValue(bind), bind.basePos, bind.outPos, floor)
             pr.rig.frame.toDesignInPlace(bind.outPos)
         }
+        for (line in contourClearance) line.pullIn()
         posed = true
         return true
     }
@@ -288,6 +296,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             own.hold(all, pr.rig.groundY)
             for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
         }
+        for (line in contourClearance) line.pullIn()
         posed = true
         life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
         return true
@@ -341,6 +350,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         posed = false
         pr.rig.poseAt(0f, active = false)
         for (bind in pr.bindingsByBatchIndex.values) bind.copyRestToOut()
+        for (line in contourClearance) line.pullIn()
         return true
     }
 }
