@@ -1,9 +1,6 @@
 package dev.inkweaver.app.paint
 
-import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.WorldKind
-import dev.inkweaver.app.form.WorldLayout
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -57,12 +54,6 @@ private val SNOW_FOOT = Painter.rgb(0xeef4fa)
 /** Factors in linear light for something dark and near; blue stays longest, as under water. */
 private val DEEP = floatArrayOf(0.16f, 0.24f, 0.32f)
 
-/** Standing buildings whose stone foundation plinth adapts to sloping ground as a level terrace (IW-93b). */
-private val TERRACED_BUILDINGS = setOf(
-    WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA,
-    WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN,
-)
-
 /** Moves one item to its place, paints it and adds it to the batches of its layer. */
 internal class Placer(
     val p: Placed,
@@ -70,7 +61,6 @@ internal class Placer(
     val palette: MoodPalette,
     val out: Batches,
     composed: Boolean = false,
-    land: Land = Land.FLAT,
 ) {
     private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
     // Mist wisps are flat, so they face the middle of the ring.
@@ -81,30 +71,6 @@ internal class Placer(
     private val snowMountainFoot = p.item.kind == WorldKind.MOUNTAIN && palette == MoodPalette.SNOW
     private val c = cos(yaw)
     private val s = sin(yaw)
-    // On sloping hills, stand buildings on a level stone terrace instead of sinking them to land.lowest (IW-93b).
-    private val terraceLift: Float
-    private val skirtFloor: Float
-
-    init {
-        if (!land.flat && p.item.kind in TERRACED_BUILDINGS) {
-            val hCenter = land.height(p.item.x, p.item.z)
-            val rad = p.item.core * 0.72f
-            var hMax = hCenter
-            var hMin = hCenter
-            for (i in 0 until 8) {
-                val a = i * PI.toFloat() / 4f
-                val h = land.height(p.item.x + cos(a) * rad, p.item.z + sin(a) * rad)
-                if (h > hMax) hMax = h
-                if (h < hMin) hMin = h
-            }
-            val targetY = max(hCenter, hMax - 0.10f * p.item.scale).coerceAtMost(p.item.y + 1.15f * p.item.scale)
-            terraceLift = (targetY - p.item.y).coerceAtLeast(0f)
-            skirtFloor = min(p.item.y, hMin) - 0.12f * p.item.scale
-        } else {
-            terraceLift = 0f
-            skirtFloor = Float.POSITIVE_INFINITY
-        }
-    }
 
     fun add(mesh: ItemMesh) {
         for (piece in mesh.pieces) {
@@ -188,14 +154,12 @@ internal class Placer(
     private fun place(v: FloatArray): FloatArray {
         val out = FloatArray(v.size)
         val k = p.item.scale
+        val skirt = p.item.skirtFloor
         for (i in v.indices step 3) {
             out[i] = (v[i] * c + v[i + 2] * s) * k + p.item.x
             val localY = v[i + 1]
-            out[i + 1] = if (terraceLift > 0f) {
-                if (localY < -0.01f) min(localY * k + p.item.y, skirtFloor) else localY * k + p.item.y + terraceLift
-            } else {
-                localY * k + p.item.y
-            }
+            val y = localY * k + p.item.y
+            out[i + 1] = if (skirt != null && localY < -0.01f) min(y, skirt) else y
             out[i + 2] = (v[i + 2] * c - v[i] * s) * k + p.item.z
         }
         return out

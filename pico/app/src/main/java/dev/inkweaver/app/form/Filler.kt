@@ -73,6 +73,10 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
             val a = angle + range(-swing, swing); val r = from + n * (NEAR_EDGE - from) / PLACES
             val parts = parts(piece, cos(a) * r, sin(a) * r, number, size)
             if (b.items.size + parts.size > b.limit || !parts.all(b::fits)) continue
+            val first = b.items.size
+            for ((i, prop) in piece.props.withIndex()) {
+                prop.on?.let { b.carriers[first + i] = first + it }
+            }
             b.items.addAll(parts)
             if (piece.path && paths.size < MOST_PATHS) path(a, parts.minOf { hypot(it.x, it.z) - it.core })
             return true
@@ -246,7 +250,7 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
             b.school(WorldKind.KOI, 4, 3)
             return
         }
-        for (i in shuffled(b.items.filter { it.kind in PERCHES }).take(MOST_BIRDS)) perch(i)
+        perchBirds(b)
         if (world.ground == Ground.CLOUD) return
         if (world.ground == Ground.GRASS) repeat(6) { b.flyer(WorldKind.BUTTERFLY) }
         if (world.ground == Ground.SNOW) return
@@ -255,11 +259,6 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
             val item = WorldItem(WorldKind.DRAGONFLY, i.x + range(-0.5f, 0.5f), range(0.75f, 1.35f), i.z + range(-0.5f, 0.5f), range(0f, TURN), range(1.1f, 1.5f))
             if (b.fits(item)) b.items.add(item)
         }
-    }
-
-    private fun perch(on: WorldItem) {
-        val item = WorldItem(WorldKind.SONGBIRD, on.x, on.y + PERCHES.getValue(on.kind) * on.scale, on.z, range(0f, TURN), range(1.1f, 1.4f))
-        if (b.fits(item)) b.items.add(item)
     }
 
     companion object {
@@ -299,6 +298,20 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
         private const val MOST_DRAGONFLIES = 6
         /** Where a bird can sit: the height above the middle of the kind at scale 1. */
         internal val PERCHES = mapOf(WorldKind.STONE_LANTERN to 1.76f, WorldKind.HUT to 2.44f, WorldKind.GATE to 3.2f)
+
+        internal fun perchBirds(b: WorldLayout.Builder) {
+            val perches = b.items.withIndex().filter { it.value.kind in PERCHES }
+                .map { it to b.random.next() }.sortedBy { it.second }.take(MOST_BIRDS)
+            for ((perch, _) in perches) {
+                val (index, on) = perch
+                val height = on.y + PERCHES.getValue(on.kind) * on.scale
+                val item = WorldItem(WorldKind.SONGBIRD, on.x, height, on.z, b.random.next() * TURN, 1.1f + (1.4f - 1.1f) * b.random.next())
+                if (b.fits(item)) {
+                    b.carriers[b.items.size] = index
+                    b.items.add(item)
+                }
+            }
+        }
 
         private fun turn(a: Float): Float { val m = abs(a) % TURN; return min(m, TURN - m) }
     }

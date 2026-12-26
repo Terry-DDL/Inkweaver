@@ -2,8 +2,19 @@ package dev.inkweaver.app.form
 
 import dev.inkweaver.app.form.WorldKind.*
 
-/** One thing in a set piece. [x] is to the right as seen from the middle of the world, [z] toward the middle, in metres. */
-internal class Prop(val kind: WorldKind, val x: Float, val z: Float, val scale: Float = 1f, val turn: Float = 0f, val y: Float = 0f)
+/**
+ * One thing in a set piece, with a position in metres. [x] is to the right as seen from the middle,
+ * [z] toward the middle. [on] is the index of an earlier prop that carries this one.
+ */
+internal class Prop(
+    val kind: WorldKind,
+    val x: Float,
+    val z: Float,
+    val scale: Float = 1f,
+    val turn: Float = 0f,
+    val y: Float = 0f,
+    val on: Int? = null,
+)
 
 /** Things that belong together and are placed as one. With a [path], stepping stones lead to it. */
 internal class SetPiece(val name: String, val path: Boolean, val props: List<Prop>)
@@ -19,13 +30,13 @@ internal object SetPieces {
 
     /** The guqin on its table, with a seat in front, incense beside it and a tree and a rock behind. */
     private fun guqin(tree: WorldKind, flower: WorldKind) = piece(
-        "guqin", Prop(LOW_TABLE, 0f, 0.35f), Prop(GUQIN, 0f, 0.35f, y = TABLE), Prop(CUSHION, 0.05f, 1.1f, 1.1f),
+        "guqin", Prop(LOW_TABLE, 0f, 0.35f), Prop(GUQIN, 0f, 0.35f, y = TABLE, on = 0), Prop(CUSHION, 0.05f, 1.1f, 1.1f),
         Prop(INCENSE_BURNER, -1.15f, 0.45f, 1.6f), Prop(tree, -1.35f, -1.35f, 0.95f, 0.6f), Prop(SCHOLAR_ROCK, 1.55f, -0.7f, 0.85f),
         Prop(flower, 0.95f, -0.35f, 0.9f), Prop(flower, 2.15f, -0.1f, 0.8f, 2f), path = true,
     )
 
     private val TEA = piece(
-        "tea", Prop(LOW_TABLE, 0f, 0f), Prop(TEA_SET, 0.05f, 0f, 1.15f, 0.2f, TABLE), Prop(CUSHION, -1.2f, 0.1f), Prop(CUSHION, 1.2f, 0.05f, 1f, 1f),
+        "tea", Prop(LOW_TABLE, 0f, 0f), Prop(TEA_SET, 0.05f, 0f, 1.15f, 0.2f, TABLE, on = 0), Prop(CUSHION, -1.2f, 0.1f), Prop(CUSHION, 1.2f, 0.05f, 1f, 1f),
         Prop(STONE_LANTERN, 1.75f, -0.8f), Prop(YOUNG_BAMBOO, -1.4f, -0.95f, 1.25f), Prop(YOUNG_BAMBOO, -0.7f, -1.25f, 1.1f, 2f), Prop(FERN, 0.75f, -0.95f),
     )
 
@@ -80,12 +91,17 @@ internal object SetPieces {
     )
 
     private val WATER = listOf(
-        piece("pavilion on stilts", Prop(STILTS, 0f, 0f), Prop(PAVILION, 0f, 0f, 1f, 0f, DECK), Prop(LOW_TABLE, 0f, 0.1f, 0.9f, 0f, FLOOR), Prop(GUQIN, 0f, 0.1f, 0.9f, 0f, FLOOR + TABLE * 0.9f), Prop(LOTUS, -2.55f, 0.9f, 1.05f), Prop(LOTUS, 2.5f, 1.05f, 0.95f, 2f), Prop(IRIS, 2.45f, -0.5f, 1.2f)),
+        piece(
+            "pavilion on stilts", Prop(STILTS, 0f, 0f), Prop(PAVILION, 0f, 0f, y = DECK, on = 0),
+            Prop(LOW_TABLE, 0f, 0.1f, 0.9f, y = FLOOR, on = 1),
+            Prop(GUQIN, 0f, 0.1f, 0.9f, y = FLOOR + TABLE * 0.9f, on = 2),
+            Prop(LOTUS, -2.55f, 0.9f, 1.05f), Prop(LOTUS, 2.5f, 1.05f, 0.95f, 2f), Prop(IRIS, 2.45f, -0.5f, 1.2f),
+        ),
         piece("landing stage", Prop(JETTY, 0f, 0f, 1f, 0.15f), Prop(BOAT, 1.75f, 0.55f, 0.95f, 1.25f), Prop(STONE_LANTERN, -1.15f, -1.35f, 1.05f), Prop(ROCK, -1.35f, -1.35f, 0.5f), Prop(IRIS, -1.25f, 0.3f, 1.15f), Prop(LOTUS, -1.65f, 1.15f, 0.9f)),
         piece("boat among lotus", Prop(BOAT, 0f, 0f, 1.05f, 0.35f), Prop(LOTUS, -1.75f, 0.75f, 1.1f), Prop(LOTUS, 1.7f, 0.75f, 1f, 2f), Prop(LOTUS, 0.2f, 1.25f, 0.85f, 1f), Prop(LOTUS, 0.95f, -1.15f, 1.15f, 3f), Prop(REED, -1.55f, -0.9f, 1.3f), Prop(REED, 2.1f, -0.45f, 1.2f)),
         piece("fishing place", Prop(FISHING_NET, -0.9f, -0.5f, 1.15f, 0.2f), Prop(FISHING_NET, 1.4f, -0.9f, 1.05f, -0.35f), Prop(BOAT, 0.55f, 0.75f, 0.9f, -0.2f), Prop(REED, -1.95f, 0.35f, 1.3f), Prop(IRIS, 2.25f, 0.3f, 1.1f)),
         piece("water gate", Prop(GATE, 0f, 0f, 1.15f), Prop(LOTUS, -1.9f, 0.75f, 1f), Prop(LOTUS, 1.75f, 0.9f, 1.1f, 2f), Prop(IRIS, -2.1f, -0.35f, 1.1f), Prop(IRIS, 2.25f, -0.25f, 1.2f, 1f)),
-        piece("hut on stilts", Prop(STILTS, 0f, 0f, 1.05f), Prop(HUT, 0f, -0.15f, 0.92f, 0f, DECK * 1.05f - 0.02f), Prop(REED, -2.25f, 0.5f, 1.3f), Prop(LOTUS, 2.3f, 0.95f, 1f), Prop(BOAT, 1.15f, 1.95f, 0.75f, 0.15f)),
+        piece("hut on stilts", Prop(STILTS, 0f, 0f, 1.05f), Prop(HUT, 0f, -0.15f, 0.92f, y = DECK * 1.05f - 0.02f, on = 0), Prop(REED, -2.25f, 0.5f, 1.3f), Prop(LOTUS, 2.3f, 0.95f, 1f), Prop(BOAT, 1.15f, 1.95f, 0.75f, 0.15f)),
         piece("islet", Prop(ROCK, 0f, -0.1f, 0.95f), Prop(SCHOLAR_ROCK, 1.05f, -0.45f, 0.85f), Prop(IRIS, -1.25f, 0.55f, 1.2f), Prop(AZALEA, 0.35f, 0.95f), Prop(LOTUS, 1.55f, 0.85f, 0.9f)),
     )
 

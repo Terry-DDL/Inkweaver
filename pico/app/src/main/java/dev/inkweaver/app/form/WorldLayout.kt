@@ -21,6 +21,8 @@ data class WorldItem(
     val piece: Int = 0,
     /** Painted deep and dark, to stand in front of everything else (IW-53). */
     val dark: Boolean = false,
+    /** World height of the lower terrace skirt, when the foundation needs extending. */
+    val skirtFloor: Float? = null,
 ) {
     val reach: Float get() = kind.reach * scale
     val core: Float get() = kind.core * scale
@@ -105,7 +107,8 @@ class WorldLayout private constructor(
                 val land = if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
                     Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
                 } else Land.FLAT
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items.map { stand(it, land) }, b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
+                if (!sea && !land.flat) Filler.perchBirds(b)
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, stand(b.items, land, b.carriers), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
             }
             for (p in world.place) {
                 cancel.check()
@@ -128,20 +131,53 @@ class WorldLayout private constructor(
             val planned = b.items.size
             val filler = Filler(b, world, cancel)
             filler.fill()
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan)
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, stand(b.items, Land.FLAT, b.carriers), b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan)
         }
 
-        /** Sets an item on the ground. What flies or swims keeps its height above it. */
-        private fun stand(item: WorldItem, land: Land): WorldItem {
-            if (item.kind.airborne) return item
+        private val terraced = setOf(
+            WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA,
+            WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN,
+        )
+
+        /** Resolve each origin once. Carriers precede the items they support, including stacked props. */
+        internal fun stand(items: List<WorldItem>, land: Land, carriers: Map<Int, Int>): List<WorldItem> {
+            if (land.flat) return items
+            val placed = ArrayList<WorldItem>(items.size)
+            for ((index, item) in items.withIndex()) {
+                val carrier = carriers[index]
+                placed += when {
+                    carrier != null -> item.copy(y = placed[carrier].y + (item.y - items[carrier].y))
+                    item.kind.airborne -> item
+                    else -> standOnLand(item, land)
+                }
+            }
+            return placed
+        }
+
+        private fun standOnLand(item: WorldItem, land: Land): WorldItem {
             val wide = if (item.kind == WorldKind.ROCK || item.kind == WorldKind.MOUNTAIN || item.kind.core >= 1f) item.reach else item.core
             val low = land.lowest(item.x, item.z, wide)
-            return if (low == 0f) item else item.copy(y = item.y + low)
+            val base = item.y + low
+            if (item.kind !in terraced) return if (low == 0f) item else item.copy(y = base)
+            val center = land.height(item.x, item.z)
+            val radius = item.core * 0.72f
+            var high = center
+            var skirt = min(base, center)
+            for (i in 0 until 8) {
+                val a = i * PI.toFloat() / 4f
+                val height = land.height(item.x + cos(a) * radius, item.z + sin(a) * radius)
+                high = max(high, height)
+                skirt = min(skirt, height)
+            }
+            val y = max(center, high - 0.10f * item.scale).coerceIn(base, base + 1.15f * item.scale)
+            return item.copy(y = y, skirtFloor = if (y > base) skirt - 0.12f * item.scale else null)
         }
     }
 
     internal class Builder(val shadow: Shadow, val random: Random, val limit: Int) {
         val items = ArrayList<WorldItem>()
+        /** Item index to the earlier item it stands on. A set-piece number only allows overlap. */
+        val carriers = HashMap<Int, Int>()
         var dropped = 0
 
         fun place(p: Placement) {

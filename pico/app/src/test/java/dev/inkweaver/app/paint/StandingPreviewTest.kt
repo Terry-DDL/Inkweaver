@@ -8,6 +8,7 @@ import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.design
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -548,9 +549,10 @@ class StandingPreviewTest {
         for (kind in listOf(WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA, WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN)) {
             val scale = 0.85f
             val low = land.lowest(x, z, kind.reach * scale)
-            val item = WorldItem(kind, x, low, z, 0.3f, scale)
+            val raw = WorldItem(kind, x, 0f, z, 0.3f, scale)
+            val item = WorldLayout.stand(listOf(raw), land, emptyMap()).single()
             val out = Batches()
-            Placer(Placed(item, 0, 0f, 7L), painter, palette, out, composed = true, land = land).add(WorldKit.build(kind, 0, 0, 7L))
+            Placer(Placed(item, 0, 0f, 7L), painter, palette, out, composed = true).add(WorldKit.build(kind, 0, 0, 7L))
             val solid = out.build().first { it.texture == PaintTexture.GRAIN }
             var minY = Float.POSITIVE_INFINITY
             var maxY = Float.NEGATIVE_INFINITY
