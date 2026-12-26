@@ -14,6 +14,8 @@ import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.form.PartMove
 import dev.inkweaver.app.form.Spike
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -42,6 +44,8 @@ internal class BodyBend private constructor(
     private val stiff: Int,
     /** How far the body reaches out from the chain. */
     private val girth: Float,
+    /** The mean radius of the chain itself, without what stands out from it. */
+    private val thick: Float,
     /** The heads that are carried level: one, or each of several that stand apart. */
     private val necks: List<Neck>,
     /**
@@ -195,7 +199,7 @@ internal class BodyBend private constructor(
             path.behind(s, there)
             val dx = there[0] - here[0]; val dz = there[2] - here[2]
             // Against a straight flight, so the shape it was drawn with stays.
-            if (hypot(dx, dz) > length * 0.2f) wanted = CreatureLife.wrapAngle(Math.PI.toFloat() - kotlin.math.atan2(dz, dx))
+            if (hypot(dx, dz) > length * 0.2f) wanted = CreatureLife.wrapAngle(Math.PI.toFloat() - atan2(dz, dx))
             val bend = CreatureLife.wrapAngle(wanted - sum).coerceIn(-most, most)
             angle[i] += (bend - angle[i]) * ease
             sum += angle[i]
@@ -203,10 +207,45 @@ internal class BodyBend private constructor(
             climb[i] += (rise - climb[i]) * ease
             there.copyInto(here)
         }
+        oneCurve()
         lay()
         next.copyInto(chain)
         nextHeading.copyInto(heading)
         bent = true
+    }
+
+    /**
+     * A long body bends in one curve: in the air no piece turns against the one before it, up, down or sideways, more
+     * than its thickness allows, unless it was drawn so. What is left of a turn passes on down the spine.
+     */
+    private fun oneCurve() {
+        var sum = 0f
+        var x = 0f; var y = 0f; var z = 0f
+        var rx = 0f; var ry = 0f; var rz = 0f
+        for (i in 0 until pieces) {
+            val o = i * 3
+            val dx = restChain[o + 3] - restChain[o]; val dy = restChain[o + 4] - restChain[o + 1]; val dz = restChain[o + 5] - restChain[o + 2]
+            val flat = max(hypot(dx, dz), 1e-4f)
+            val length = max(hypot(flat, dy), 1e-4f)
+            val drawn = atan2(-dz, dx)
+            val turned = (sum + angle[i]).coerceIn(-MAX_BEND, MAX_BEND)
+            val up = atan2(dy + climb[i], flat)
+            var ux = cos(up) * cos(drawn + turned); var uy = sin(up); var uz = -cos(up) * sin(drawn + turned)
+            if (i > 0) {
+                val asDrawn = acos(((dx * rx + dy * ry + dz * rz) / length).coerceIn(-1f, 1f))
+                val most = max(asDrawn, min(AIR_JOINT, length / (BEND_RADIUS * thick)))
+                val turn = acos((ux * x + uy * y + uz * z).coerceIn(-1f, 1f))
+                if (turn > most && turn > 1e-4f) {
+                    val a = sin(turn - most) / sin(turn); val b = sin(most) / sin(turn)
+                    ux = a * x + b * ux; uy = a * y + b * uy; uz = a * z + b * uz
+                    angle[i] = CreatureLife.wrapAngle(atan2(-uz, ux) - drawn - sum)
+                    climb[i] = flat * uy / max(hypot(ux, uz), 0.2f) - dy
+                }
+            }
+            sum = (sum + angle[i]).coerceIn(-MAX_BEND, MAX_BEND)
+            x = ux; y = uy; z = uz
+            rx = dx / length; ry = dy / length; rz = dz / length
+        }
     }
 
     /** Puts the chain of the present angles into [next] and returns the farthest a joint moved. */
@@ -315,7 +354,11 @@ internal class BodyBend private constructor(
                     val dx = x - restChain[a]; val dz = z - restChain[a + 2]
                     sx += k * (chain[a] + dx * c[i] + dz * s[i] - x)
                     sz += k * (chain[a + 2] - dx * s[i] + dz * c[i] - z)
-                    sy += k * (chain[a + 1] - restChain[a + 1])
+                    // Its height passes evenly from one joint to the next, so that the skin has no steps.
+                    val ux = restChain[a + 3] - restChain[a]; val uy = restChain[a + 4] - restChain[a + 1]; val uz = restChain[a + 5] - restChain[a + 2]
+                    val t = ((dx * ux + (y - restChain[a + 1]) * uy + dz * uz) / max(ux * ux + uy * uy + uz * uz, 1e-8f)).coerceIn(0f, 1f)
+                    val low = chain[a + 1] - restChain[a + 1]
+                    sy += k * (low + (chain[a + 4] - restChain[a + 4] - low) * t)
                 }
                 x += sx; z += sz
                 positions[o + 1] += sy
@@ -336,6 +379,8 @@ internal class BodyBend private constructor(
         /** A flyer's joint may turn this much however thick it is, and climb this much of its length. */
         private const val AIR_JOINT = 0.16f
         private const val AIR_SLOPE = 0.7f
+        /** In thicknesses: the tightest curve of a flying body; its inner side keeps four fifths of its length. */
+        private const val BEND_RADIUS = 5f
         /** A spine so many times longer than thick follows its leader; in the air a stouter one winds as well. */
         private const val LONG_FOR_THICKNESS = 7f
         private const val LONG_IN_AIR = 4f
@@ -431,6 +476,20 @@ internal class BodyBend private constructor(
             var width = 1f; var reach = 1f; var most = 0f
             val head = ArrayList<Capsule>()
             val necks = ArrayList<Neck>()
+            var thick = 0.05f
+            if (chain.isNotEmpty()) {
+                // How far the nearest skin of a round part is from each joint of the chain.
+                var total = 0f
+                for (j in 0 until chain.size / 3) {
+                    var most = 0f
+                    for (c in solids) {
+                        val x = frame.toDesignX(chain[j * 3], chain[j * 3 + 2]); val z = frame.toDesignZ(chain[j * 3], chain[j * 3 + 2])
+                        most = max(most, -c.distance(x, chain[j * 3 + 1], z))
+                    }
+                    total += most
+                }
+                thick = max(thick, total / (chain.size / 3))
+            }
             if (parts.isNotEmpty()) {
                 val neck = neck(design, frame, solids, parts)
                 pivotX = neck.x; pivotZ = neck.z; width = neck.width; most = neck.most; reach = neck.reach
@@ -450,7 +509,7 @@ internal class BodyBend private constructor(
             val sunk = eyes.any { e -> necks.none { n -> n.head.any { it.distance(e.x, e.y, e.z) < 0.08f } } }
             if (necks.isEmpty() && chain.isEmpty() && !sunk) return null
             val room = if (sunk) NECK_JOINT / 2 else Float.MAX_VALUE
-            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth, necks, room)
+            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth, thick, necks, room)
         }
 
         /** The neck under the head made of [parts]: it turns about the place where the head meets the body. */

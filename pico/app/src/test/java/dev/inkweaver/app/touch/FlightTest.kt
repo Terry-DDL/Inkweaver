@@ -11,9 +11,11 @@ import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PartRig
 import dev.inkweaver.app.paint.PreparedPartRig
 import dev.inkweaver.app.paint.RigDrive
+import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,6 +53,66 @@ class FlightTest {
         val rng = Random(seed)
         repeat(6) { n -> watch("seed $seed flyer $n", flyer(rng)) }
     }
+
+    /** Up, down or sideways: the middle line of the skin never turns at one place as if it had a joint there. */
+    @Test
+    fun aLongBodyBendsInOneCurve() {
+        val seed = System.getenv("INKWEAVER_GATE_SEED")?.toIntOrNull() ?: MadeUpBeings.seed()
+        val rng = Random(seed)
+        repeat(6) { n -> bends("seed $seed serpent $n", serpent(rng)) }
+    }
+
+    private fun serpent(rng: Random): FormDesign {
+        fun f(a: Float, b: Float) = a + rng.nextFloat() * (b - a)
+        val half = f(1.5f, 2.1f)
+        val thick = f(0.1f, 0.22f)
+        val spine = (0..6).joinToString(",") { i -> "[${-half + 2 * half * i / 6f},${1f + f(-0.05f, 0.05f)},0,${thick * (0.5f + 0.5f * i / 6f)}]" }
+        val json = """{"name":"flyer","kind":"creature","parts":[{"k":"limb","p":[$spine]}],""" +
+            """"details":[{"k":"eye","c":[$half,${1f + thick},$thick],"r":${thick * 0.3f},"d":[0.6,0,0.8],"m":true,"color":"#302010"}],""" +
+            """"world":{"ground":"grass"},"life":{"motion":{"carry":"float","wave":0},"can":{"fly":1},"stature":${f(2f, 8f)}}}"""
+        return (DesignParser.parse(json) as DesignResult.Success).design
+    }
+
+    private fun bends(name: String, d: FormDesign) {
+        val built = FormEngine.build(d, 7L, PaintLimits.FORM)
+        val skin = built.sculpture!!.mesh
+        val front = BodyFront.angle(d)
+        val rig = PartRig.create(d, groundY = skin.bounds.minY, frontAngle = front)!!
+        val drive = RigDrive(PreparedPartRig(rig, mapOf(0 to rig.bindSmooth(skin.positions, indices = skin.indices)), shells = built.sculpture.shells), 0f, 0f)
+        val life = CreatureLife(d, 1.5f, emptyList(), 1L, legCount = rig.legCount, frontAngle = front)
+        // The skin in slices along the body, tail first.
+        val along = FloatArray(skin.positions.size / 3) { skin.positions[it * 3] * cos(front) + skin.positions[it * 3 + 2] * sin(front) }
+        val first = along.min(); val wide = (along.max() - first) / SLICES + 1e-4f
+        fun turns(p: FloatArray): FloatArray {
+            val c = Array(SLICES) { FloatArray(4) }
+            for (v in along.indices) {
+                val s = c[((along[v] - first) / wide).toInt()]
+                for (k in 0..2) s[k] += p[v * 3 + k]
+                s[3]++
+            }
+            for (s in c) for (k in 0..2) s[k] /= s[3]
+            return FloatArray(SLICES - 2) { i ->
+                val u = FloatArray(3) { c[i + 1][it] - c[i][it] }; val w = FloatArray(3) { c[i + 2][it] - c[i + 1][it] }
+                val dot = u[0] * w[0] + u[1] * w[1] + u[2] * w[2]
+                acos((dot / (length(u) * length(w))).coerceIn(-1f, 1f))
+            }
+        }
+        val drawn = turns(skin.positions)
+        var worst = 0f
+        for (frame in 1..1800) {
+            val t = frame / 30f
+            life.advance(t, floatArrayOf(0f, 1.6f, 7f))
+            drive.update(1f / 30f, life)
+            if (life.flight == null || frame % 3 != 0) continue
+            // The last slice before the head turns with the head.
+            val now = turns(drive.pose[0]!!)
+            for (i in 0 until now.size - 1) worst = maxOf(worst, now[i] - drawn[i])
+        }
+        println("$name: sharpest turn $worst")
+        assertTrue("a kink of $worst, $name", worst < KINK)
+    }
+
+    private fun length(v: FloatArray) = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
 
     private fun watch(name: String, d: FormDesign) {
         assertTrue(name, CreatureLife.flies(d))
@@ -127,5 +189,8 @@ class FlightTest {
     private companion object {
         /** Of its own length: the wave and the body's own shape about the spine. */
         const val TAIL_OFF = 0.2f
+        const val SLICES = 10
+        /** Radians between two slices of a tenth of the body each, over what was drawn. */
+        const val KINK = 0.45f
     }
 }
