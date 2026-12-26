@@ -70,6 +70,7 @@ android {
             it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 5)
             // tools/gate.sh measures many bodies and their worlds in one test.
             it.maxHeapSize = if (System.getenv("INKWEAVER_GATE") != null) "3g" else "2g"
+            it.inputs.property("seed", System.getenv("INKWEAVER_GATE_SEED") ?: "")
         }
     }
 }

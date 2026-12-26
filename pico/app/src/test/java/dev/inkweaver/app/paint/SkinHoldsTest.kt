@@ -275,7 +275,7 @@ class SkinHoldsTest {
         val cat = (DesignParser.parse(File("src/test/resources/ai/answer-cat.json").readText()) as DesignResult.Success).design
         assertEquals("cat walks along -x body axis", 180f, abs(BodyFront.angle(cat) * 57.3f), 1f)
         val catFace = BodyFront.faceAngle(cat)!! * 57.3f
-        assertTrue("cat face turns toward viewer (~133 deg), got $catFace", catFace in 100f..165f)
+        assertEquals("cat face looks where the body goes (IW-105)", 180f, abs(catFace), 1f)
 
         val crab = (DesignParser.parse(File("src/test/resources/ai/answer-shelled.json").readText()) as DesignResult.Success).design
         assertEquals("crab has wide eyes-centered shell so face decides (+z = 90 deg)", 90f, BodyFront.angle(crab) * 57.3f, 1f)

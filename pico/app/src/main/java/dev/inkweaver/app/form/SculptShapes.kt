@@ -31,6 +31,16 @@ internal abstract class Shape(val blend: Float, val mirror: Boolean) {
     }
 }
 
+/** One side of a shape that comes with its mirror image; [side] is -1 for the image (IW-114). */
+internal class OneSide(private val inner: Shape, private val side: Float) : Shape(inner.blend, false) {
+    init {
+        span(0, inner.lo[0], inner.hi[0]); span(1, inner.lo[1], inner.hi[1]); span(2, inner.lo[2] * side, inner.hi[2] * side)
+    }
+    override fun distance(x: Float, y: Float, z: Float) = inner.distance(x, y, z * side)
+    override fun blendAt(x: Float, y: Float, z: Float) = inner.blendAt(x, y, z * side)
+    override val maxBlend: Float get() = inner.maxBlend
+}
+
 /** Smooth Catmull-Rom capsule chain for non-organic curved limbs (e.g. hooks, ribbons, abstract coils, IW-72). */
 internal class CurvedLimb(n: FloatArray, minRadius: Float, blend: Float, mirror: Boolean) : Shape(blend, mirror) {
     private val segCount = max(1, n.size / 4 - 1)
@@ -95,29 +105,47 @@ internal class Ellipsoid(
     val c: P3, r: P3, minRadius: Float, blend: Float, mirror: Boolean,
     private val sculpted: Boolean = false,
     private val face: FaceRelief? = null,
+    private val trunk: TrunkProfile? = null,
 ) : Shape(blend, mirror) {
     private val rx = max(r.x, minRadius); private val ry = max(r.y, minRadius); private val rz = max(r.z, minRadius)
 
     init {
         val pad = if (face != null) face.eyeR * 0.9f else 0f
+        val yPad = if (trunk != null) ry * 0.24f else 0f
         span(0, c.x - rx - pad, c.x + rx + pad)
-        span(1, c.y - ry - pad, c.y + ry + pad)
+        span(1, c.y - ry - pad - yPad, c.y + ry + pad + yPad)
         span(2, c.z - rz - pad, c.z + rz + pad)
     }
 
     override fun distance(x: Float, y: Float, z: Float): Float {
-        val dy = y - c.y
+        val tp = trunk
+        var dy = y - c.y
+        var rxe = rx
+        var rye = ry
+        var rze = rz
+        if (tp != null) {
+            val sHead = tp.sHeadAt(x, z)
+            val wave = tp.dorsalWave(sHead) * 0.72f
+            dy -= wave * ry * 0.45f
+            val vScale = 1f + (tp.ventralFactor(sHead) - 1f) * 0.72f
+            val lScale = 1f + (tp.lateralFactor(sHead) - 0.91f) * 0.72f
+            rye *= if (dy < 0f) vScale else (1f + wave * 0.85f)
+            // Narrow lateral extent perpendicular to body forward while keeping axial length intact.
+            val latX = abs(tp.fwdZ); val latZ = abs(tp.fwdX)
+            rxe *= (1f + (lScale - 1f) * latX)
+            rze *= (1f + (lScale - 1f) * latZ)
+        }
         val taper = if (sculpted && dy < 0f) {
-            val dn = (-dy / ry).coerceIn(0f, 1f)
+            val dn = (-dy / rye).coerceIn(0f, 1f)
             1f - 0.11f * dn * dn
         } else 1f
-        val rxe = rx * taper
-        val rze = rz * taper
-        val u = (x - c.x) / rxe; val v = dy / ry; val w = (z - c.z) / rze
+        rxe *= taper
+        rze *= taper
+        val u = (x - c.x) / rxe; val v = dy / rye; val w = (z - c.z) / rze
         val k = sqrt(u * u + v * v + w * w)
-        val gx = u / rxe; val gy = v / ry; val gz = w / rze
+        val gx = u / rxe; val gy = v / rye; val gz = w / rze
         val g = sqrt(gx * gx + gy * gy + gz * gz)
-        var d = if (g < 1e-6f) -min(rxe, min(ry, rze)) else k * (k - 1f) / g
+        var d = if (g < 1e-6f) -min(rxe, min(rye, rze)) else k * (k - 1f) / g
 
         val f = face
         if (f != null) {

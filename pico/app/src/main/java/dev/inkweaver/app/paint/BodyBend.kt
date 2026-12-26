@@ -220,6 +220,7 @@ internal class BodyBend private constructor(
         private const val JOINTS = 16
         private const val JOIN_GAP = 0.08f
         private const val MAX_HEAD_YAW = 0.7f
+        private const val NECK_JOINT = 0.436f
         private const val MAX_HEAD_RATE = 1.6f
         /** The farthest the head's outermost point and a chain joint may travel, in metres a second. */
         private const val HEAD_SPEED = 1.1f
@@ -330,7 +331,9 @@ internal class BodyBend private constructor(
                 pivotX = frame.toCanonX(px, pz); pivotZ = frame.toCanonZ(px, pz)
                 width = (NECK * radius).coerceAtLeast(0.15f)
                 // A wide neck can take a wider turn than a short one.
-                most = min(MAX_HEAD_YAW, width / (radius * 2.2f))
+                // Each joint of a neck turns about 25 degrees; a head without a neck has the one.
+                val joints = design.parts.filterIsInstance<Limb>().maxOfOrNull { neckJoints(it, parts, solids) } ?: 0
+                most = min(min(MAX_HEAD_YAW, max(1, joints) * NECK_JOINT), width / (radius * 2.2f))
                 head += onHead(design, parts, solids)
                 reach = head.maxOf { s ->
                     maxOf(hypot(s.a.x - px, s.a.z - pz), hypot(s.b.x - px, s.b.z - pz)) + max(s.rx, s.rz)
@@ -398,6 +401,16 @@ internal class BodyBend private constructor(
             }
             val all = solids.sumOf { it.volume.toDouble() }.toFloat()
             return if (found.sumOf { it.volume.toDouble() }.toFloat() > all * MAX_HEAD_SHARE) emptyList() else found.toList()
+        }
+
+        /** The joints of [p] if it is a neck: it runs from inside the head into the rest of the body. */
+        private fun neckJoints(p: Limb, head: List<Capsule>, solids: List<Capsule>): Int {
+            val n = p.nodes
+            fun inside(list: List<Capsule>, i: Int) = list.any { it.distance(n[i], n[i + 1], n[i + 2]) < 0f }
+            val rest = solids.filter { c -> c !in head && !(c.a.x == n[0] && c.a.y == n[1]) && !(c.b.x == n[n.size - 4] && c.b.y == n[n.size - 3]) }
+            val a = 0; val b = n.size - 4
+            val runs = (inside(head, a) && inside(rest, b)) || (inside(head, b) && inside(rest, a))
+            return if (runs) n.size / 4 - 1 else 0
         }
 
         private fun touch(a: Capsule, b: Capsule): Boolean {

@@ -116,6 +116,8 @@ object LegGuard {
 
     internal fun isLeg(part: Part): Boolean {
         if (part !is Limb) return false
+        // What the design moves some other way, a tail that hangs to the ground say, is no leg.
+        if (part.move != null && part.move != PartMove.STEP) return false
         val n = part.nodes.size / 4
         if (n < 2) return false
         val startY = part.nodes[1]

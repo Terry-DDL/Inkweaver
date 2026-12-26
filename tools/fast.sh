@@ -31,7 +31,7 @@ JVM=(nice -n 10 "$JAVA" -XX:ActiveProcessorCount=2 -XX:+IgnoreUnrecognizedVMOpti
 sources() {
   (cd "$ROOT/pico" && {
     grep -rLE '^import (android|androidx|com\.pico)' app/src/main/java/dev/inkweaver/app/{form,touch,paint,geometry,sound,content} --include='*.kt' |
-      grep -vE '/(AiCompletion|EntryScenes|FreeInkSpatialMapping|StrokeToFormAdapter|ReturnPaintingSpec|WorldBuildGuard|NearGroundState|WorldCoordinates)\.kt$'
+      grep -vE '/(AiCompletion|EntryScenes|FreeInkSpatialMapping|StrokeToFormAdapter|ReturnPaintingSpec|WorldBuildGuard|NearGroundState|WorldCoordinates|SumiInkEngine)\.kt$'
     echo app/src/main/java/dev/inkweaver/app/paint/InstancePose.kt
     ls fast/*.kt
     for t in gate/GateMeasures look/Renderer look/Look paint/FrontFacesTest paint/FullWorldTest paint/PaintTestSupport paint/LivingThingsTest paint/LocalDesignTest paint/MeadowPreviewTest form/FormTestSupport form/FormFixturesTest CpuTime; do

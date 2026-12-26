@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.touch.Walker
 import dev.inkweaver.app.form.MotionCarry
 
 private const val EASE_SEC = 0.30f
@@ -12,7 +13,7 @@ private const val MOST_SWING = 0.25f
 private const val SWING_RATE = 0.6f
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
-internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 0f, pivotZ: Float = 0f) {
+internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
     /** The posed places of each skinned batch. */
     val pose: Map<Int, FloatArray> =
         prepared?.bindingsByBatchIndex.orEmpty().mapValues { (_, bind) -> bind.copyRestToOut(); bind.outPos }
@@ -53,6 +54,25 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
         }
         most
     } ?: FloatArray(3)
+
+    /** For a body that walks on legs: its walker and how each mesh hangs on the bones. */
+    private val walker = prepared?.rig?.skeleton?.let { s ->
+        val frame = prepared.rig.frame
+        Walker(s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ), prepared.rearSlope))
+    }
+    /** The walker of a body on legs, for measuring. */
+    val walking get() = walker
+    /** The bones the walker posed, over every mesh. Nothing is scaled, bent or braked. */
+    private fun walk(pr: PreparedPartRig, walker: Walker): Boolean {
+        val skeleton = pr.rig.skeleton!!
+        val floor = minOf(0f, pr.rig.groundY)
+        for (bind in pr.bindingsByBatchIndex.values) {
+            skeleton.skin(walker, pr.hung.getValue(bind), bind.basePos, bind.outPos, floor)
+            pr.rig.frame.toDesignInPlace(bind.outPos)
+        }
+        posed = true
+        return true
+    }
 
     /** How far the front of a long body is turned by now, in radians of `atan2(z, x)`. */
     val stanceTurn: Float get() = stance?.turn ?: 0f
@@ -126,6 +146,10 @@ internal class RigDrive(private val prepared: PreparedPartRig?, pivotX: Float = 
             localHeadCanon
         } else null
         val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
+        if (walker != null && life != null && phaseOverride == null) {
+            life.walker = walker
+            return walk(pr, walker)
+        }
         val target = when {
             phaseOverride != null -> 1f
             life != null && life.isActive -> 1f
