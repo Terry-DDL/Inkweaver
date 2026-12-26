@@ -238,20 +238,19 @@ VIS_RE = re.compile(
     r"head=(?P<hx>[-\d.]+),(?P<hy>[-\d.]+),(?P<hz>[-\d.]+)\s+down=(?P<down>[-\d.]+)\s+"
     r"radius=(?P<rad>[-\d.]+)\s+gap_ms=(?P<gap>\d+)\s+nan=(?P<nan>\w+)\s+moving=(?P<mov>\w+)(?:\s+limbs=(?P<limbs>\w+))?"
 )
-SEAL_RE = re.compile(r"seal_screen=([\d.]+),([\d.]+)")
+SEAL_RE = re.compile(r"seal_panel=([\d.]+),([\d.]+)")
+# `input tap` takes pixels of the app's panel, which has two of them to one dp.
+PANEL_PX_PER_DP = 2
 
 
 def read_seal_tap_xy(device: str):
-    """Reads the live Enter seal screen coordinate logged by the debug app and maps it to display px."""
+    """The Enter seal's place as the debug app logs it (panel dp), in the pixels a tap takes."""
     lg = adb(device, "logcat", "-d", "-s", "InkweaverVisitor:I", timeout=15).stdout
     matches = SEAL_RE.findall(lg)
     if not matches:
         return None
-    u, v = float(matches[-1][0]), float(matches[-1][1])
-    sz = adb(device, "shell", "wm", "size", timeout=10).stdout
-    m = re.search(r"(\d+)x(\d+)", sz)
-    dw, dh = (int(m.group(1)), int(m.group(2))) if m else (2160, 2158)
-    return (int(round(u * dw)), int(round(v * dh)), u, v, dw, dh)
+    x, y = float(matches[-1][0]), float(matches[-1][1])
+    return int(round(x * PANEL_PX_PER_DP)), int(round(y * PANEL_PX_PER_DP))
 
 
 def evaluate_logs(full_log: str, reached_steps: set, break_mode: str, enter_method: str = "seal_tap", world_elapsed_s: float = 0.0):
@@ -407,8 +406,8 @@ def main():
         # Find Enter seal directly from the app's own debug log (never a hardcoded pixel number).
         seal = read_seal_tap_xy(a.device)
         if seal is not None:
-            sx, sy, u, v, dw, dh = seal
-            print(f"seal_from_app=({sx},{sy}) norm=({u:.4f},{v:.4f}) display={dw}x{dh}", flush=True)
+            sx, sy = seal
+            print(f"seal_from_app=({sx},{sy}) panel px", flush=True)
             adb(a.device, "shell", "input", "tap", str(sx), str(sy))
             entered = wait_for_log(a.device, "Enter spatial artwork", timeout=5)
             enter_method = "seal_tap" if entered else "whole_way_fallback"
