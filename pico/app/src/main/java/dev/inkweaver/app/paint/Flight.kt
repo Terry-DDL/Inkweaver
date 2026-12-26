@@ -115,7 +115,8 @@ internal class Flight(private val length: Float) {
         val eyes = maxOf(NEAREST, FACE_FAR * face, snout + 0.8f, (lookY + eyeUp - personY) / LEVEL)
         stand = max(eyes + eyeAhead, room + 0.2f)
         // The ring it flies is all in front of them, seen from about 14 to 33 degrees up.
-        val ahead = max(1.5f + 1.1f * length, 1.6f * stand)
+        // Its near side is no nearer than where it stops to look.
+        val ahead = max(1.5f + 1.1f * length, stand / 0.55f)
         val ring = 0.45f * ahead
 
         if (present && closing > HURRY && away < stand + 2f && way != Way.CIRCLE) {
