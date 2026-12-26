@@ -430,6 +430,8 @@ class LifePlayer(
 
     /** Turns its front to the person once, [after] seconds from now: whoever set out has shown them its back. */
     fun lookBackOnce(after: Float) { lookIn = maxOf(after, 1e-3f) }
+    /** It has taken up a life of its own since it was first seen: how it rested then holds it no longer. */
+    private var ownBegun = false
     private var lookIn = -1f
     private var lookLeft = 0f
 
@@ -446,7 +448,7 @@ class LifePlayer(
         queuedTouch = false
         nearAnswered = false; madeRoom = false
         due = emptyList(); greeted = false; stayed = false; wentRound = false; arc = 0f
-        lookIn = -1f; lookLeft = 0f
+        lookIn = -1f; lookLeft = 0f; ownBegun = false
         visitSteps = null; quietSec = 0f; gesture = null; gestureAmount = 0f; gestureProgress = 0f; bashful = 0f
         lastTouchEvent = null
         bodyX = Float.NaN; passSide = 0f; pressed = false; clearingVisitor = false; posedGap = Float.NaN
@@ -509,6 +511,7 @@ class LifePlayer(
             baseCrouchY = 0f; targetY = 0f
             faceOn = true; watching = true; faceTo = wrapAngle(toward - frontOff)
         } else if (ownTurn(dt, dist, headX, headZ)) {
+            ownBegun = true
             baseCrouchY = 0f
         } else {
             baseCrouchY = 0f
@@ -1193,7 +1196,7 @@ class LifePlayer(
     /** How far off the person's way its body rests while it looks at them. */
     private val frontOff: Float
         // Share a face drawn off the axis between a long trunk and its gaze.
-        get() = if (!across.isNaN()) across else if (long) 0.5f * faceOff else faceOff
+        get() = if (!across.isNaN() && !ownBegun) across else if (long) 0.5f * faceOff else faceOff
 
     /** The one motor: the turn rate and the speed change only gradually, and the body goes where its nose points. */
     private fun steer(dt: Float, headX: Float, headZ: Float) {
