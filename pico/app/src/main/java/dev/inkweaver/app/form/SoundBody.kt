@@ -12,15 +12,15 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Makes any creature answer with eyes one sound body (IW-160), by laws of shape alone. [settle] comes before [Anatomy]:
- * the body onto the mirror plane, one chain for one body, nothing that touches nothing. [join] comes after it: eyes on
- * the head and alike, nothing on the head larger than the head, and again nothing loose, for standing can pull parts
- * apart. A sound answer comes back as the same object.
+ * Repairs in a creature's answer only what cannot be meant (IW-182): a part in the air, an eye off the head, a lone eye
+ * on one flank of a head seen from the side. What was drawn stays. [settle] comes before [Anatomy]: the body onto the
+ * mirror plane, one chain for one body, no wire that carries, nothing in the air. [join] comes after it, for standing can
+ * pull parts apart. A sound answer comes back as the same object.
  */
 object SoundBody {
     fun settle(design: FormDesign): FormDesign = each(ClosedRings.close(design), { rounded(it) }) {
         val laid = stalks(grounded(it))
-        if (laid.details.none { d -> d is Eye }) laid else attach(measured(stalks(single(flatten(grounded(it))))))
+        floored(if (laid.details.none { d -> d is Eye }) laid else attach(stalks(single(flatten(grounded(it))))))
     }
 
     /**
@@ -53,7 +53,7 @@ object SoundBody {
     }
 
     fun join(design: FormDesign): FormDesign = each(design, { setDown(paired(wheels(it))) }) {
-        setDown(if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(paired(coated(it)))))))
+        setDown(if (it.details.none { d -> d is Eye }) it else BodyFront.keepFrontSockets(attach(whiskers(face(paired(it))))))
     }
 
     /**
@@ -256,243 +256,33 @@ object SoundBody {
     }
 
     /**
-     * A four-legged being's head wears its body's coat: a bare human skin on it is a slip. On a dark coat the eyes are
-     * light, so that the face can be read.
+     * What was drawn stays: one eye, three eyes, eyes of different size. The one thing that cannot be meant is a lone
+     * eye on one flank of a head seen from the side, whose far flank was forgotten: it gets its partner there.
      */
-    private fun coated(design: FormDesign): FormDesign {
-        val solids = design.parts.filter(::solid)
+    private fun paired(design: FormDesign): FormDesign {
         val eyes = design.details.filterIsInstance<Eye>()
-        if (eyes.isEmpty() || solids.isEmpty()) return design
-        val body = solids.filter { !(it is Limb && (it.move == PartMove.STEP || it.move == PartMove.FLAP)) }
-            .maxByOrNull { Anatomy.volume(it) } ?: return design
-        fun holds(p: Part) = eyes.any { Anatomy.distance(p, it.center) < it.radius }
-        val head = solids.filter { it !== body && it is Ball && holds(it) }.maxByOrNull { Anatomy.volume(it) }
-        fun colour(p: Part) = p.color ?: design.skin.tint
-        val legs = solids.sumOf { (if (it is Limb && it.move == PartMove.STEP) (if (it.mirror) 2 else 1) else 0).toInt() }
-        var parts = design.parts
-        if (head != null && legs >= 4 && bare(colour(head)) && !bare(colour(body)) && !Face.person(design)) {
-            val was = colour(head)
-            val near = Anatomy.centre(head)
-            val reach = 2f * cbrt(Anatomy.volume(head) / 4.19f)
-            // Ears, nose and lids of the same skin go with it.
-            parts = parts.map { p ->
-                if (p is Limb && p !== head || !solid(p) || colour(p) != was || apart(Anatomy.centre(p), near) > reach) return@map p
-                p as? Ball ?: return@map p
-                Ball(p.center, p.radii, false, p.blend, p.mirror, colour(body), body.pattern).also { it.tag = p.tag }
+        val solids = design.parts.filter(::solid)
+        if (solids.isEmpty() || eyes.all { it.mirror }) return design
+        if (!sideways(design) && abs(cos(BodyFront.angle(design))) < ALONG_X) return design
+        val partners = eyes.filter { !it.mirror }.mapNotNull { e ->
+            val c = e.center
+            val host = solids.filter { Anatomy.distance(it, c) < e.radius }.maxByOrNull { Anatomy.volume(it) }
+                ?: return@mapNotNull null
+            val mid = if (host is Limb) spots(host, 1f).minBy { apart(P3(it.x, it.y, it.z), c) }.z
+            else if (host.mirror) 0f else Anatomy.centre(host).z
+            if (abs(c.z - mid) < FLANK * e.radius) return@mapNotNull null
+            val reach = max(3f * e.radius, 1.6f * girth(host, c))
+            if (eyes.any { o -> o !== e && sides(o.mirror).any { apart(P3(o.center.x, o.center.y, o.center.z * it), c) <= reach } }) {
+                return@mapNotNull null
             }
+            Eye(P3(c.x, c.y, 2f * mid - c.z), e.radius, P3(e.look.x, e.look.y, -e.look.z), e.color, false).also { it.tag = e.tag }
         }
-        val coat = if (parts === design.parts) colour(head ?: body) else colour(body)
-        var details = design.details
-        if (light(coat) < DARK_COAT && eyes.any { light(it.color) < LIT_EYE }) {
-            details = details.map { d ->
-                if (d !is Eye || light(d.color) >= LIT_EYE) d
-                else Eye(d.center, d.radius, d.look, AMBER, d.mirror).also { it.tag = d.tag }
-            }
-        }
-        return if (parts === design.parts && details === design.details) design else design.with(parts, details)
-    }
-
-    private fun light(color: Int) = 0.3f * (color shr 16 and 255) + 0.6f * (color shr 8 and 255) + 0.1f * (color and 255)
-
-    /** A human skin tone: light, red over green over blue, none of them far behind. */
-    private fun bare(color: Int): Boolean {
-        val r = color shr 16 and 255; val g = color shr 8 and 255; val b = color and 255
-        return r > 170 && g > 0.68f * r && g < 0.9f * r && b > 0.5f * r && b < 0.93f * g
-    }
-
-    /** One eye as it is seen: a mirrored mark is two of them. */
-    private class Seen(val of: Eye, val c: P3, val look: P3, val host: Part) {
-        val r get() = of.radius
+        return if (partners.isEmpty()) design else design.with(design.parts, design.details + partners)
     }
 
     private fun apart(a: P3, b: P3) = hypot(hypot(a.x - b.x, a.y - b.y), a.z - b.z)
 
-    /**
-     * One head has two eyes, alike and side by side. A lone one gets its partner; of three or more the best pair stays,
-     * unless four or more of one size in an even number make a many-eyed being. A closed eye, drawn as an arc, counts.
-     */
-    private fun paired(design: FormDesign): FormDesign {
-        val solids = design.parts.filter(::solid)
-        val eyes = design.details.filterIsInstance<Eye>()
-        if (eyes.isEmpty() || solids.isEmpty()) return design
-        val seen = eyes.flatMap { e ->
-            val c = e.center
-            val host = solids.filter { Anatomy.distance(it, c) < e.radius }.maxByOrNull { Anatomy.volume(it) }
-                ?: solids.minBy { Anatomy.distance(it, c) }
-            val one = Seen(e, c, e.look, host)
-            if (!e.mirror || abs(c.z) < 0.5f * e.radius) listOf(one)
-            else listOf(one, Seen(e, P3(c.x, c.y, -c.z), P3(e.look.x, e.look.y, -e.look.z), host))
-        }
-        // Eyes near each other, and the two of a mirrored mark, belong to one head.
-        val heads = ArrayList<MutableList<Seen>>()
-        for (e in seen) {
-            val near = heads.filter { h ->
-                h.any { o ->
-                    o.of === e.of || o.host === e.host ||
-                        abs(o.c.y - e.c.y) < min(o.r, e.r) && max(o.r, e.r) <= UNLIKE * min(o.r, e.r) ||
-                        apart(o.c, e.c) <= max(3f * max(o.r, e.r), 1.6f * max(girth(o.host, o.c), girth(e.host, e.c)))
-                }
-            }
-            val made = mutableListOf(e)
-            near.forEach { made += it }
-            heads.removeAll(near.toSet())
-            heads += made
-        }
-        val side = sideways(design)
-        val kept = ArrayList<Detail>()
-        var changed = false
-        for (head in heads) {
-            val host = head.maxBy { Anatomy.volume(it.host) }.host
-            val mid = if (host is Limb) spots(host, 1f).minBy { apart(P3(it.x, it.y, it.z), head[0].c) }.let { P3(it.x, it.y, it.z) }
-            else Anatomy.centre(host).let { P3(it.x, it.y, if (host.mirror) 0f else it.z) }
-            /** How far [p] is from the head's middle, across the face. */
-            fun across(p: P3) = if (side) p.z - mid.z else p.x - mid.x
-            val many = head.size >= 4 && head.size % 2 == 0 && head.maxOf { it.r } <= UNLIKE * head.minOf { it.r }
-            if (head.size == 2 || many) {
-                head.map { it.of }.distinct().forEach { kept += it }
-                continue
-            }
-            if (head.size == 1) {
-                val lone = head[0]
-                if (closedEye(design, lone)) { kept += lone.of; continue }
-                changed = true
-                val size = girth(host, lone.c)
-                val off = across(lone.c)
-                if (abs(off) >= 0.7f * lone.r) {
-                    val c = seated(solids, mid, mirrored(lone.c, side, mid), lone.r)
-                    kept += lone.of.takeUnless { it.mirror } ?: Eye(lone.c, lone.r, lone.look, lone.of.color, false).also { it.tag = lone.of.tag }
-                    kept += Eye(c, lone.r, turned(lone.look, side), lone.of.color, false).also { it.tag = lone.of.tag }
-                } else {
-                    // One in the middle of the face becomes two beside it, no larger than the face holds.
-                    val r = min(lone.r, 0.32f * size).coerceAtLeast(min(lone.r, LEAST_EYE * size))
-                    val step = max(max(1.15f * r, 0.35f * size), APART / 2)
-                    for (s in floatArrayOf(-1f, 1f)) {
-                        val at = if (side) P3(lone.c.x, lone.c.y, mid.z + s * step) else P3(mid.x + s * step, lone.c.y, lone.c.z)
-                        val to = if (side) P3(lone.look.x, lone.look.y, s * max(abs(lone.look.x), 0.5f))
-                        else P3(0.3f * s, lone.look.y, lone.look.z)
-                        kept += Eye(seated(solids, mid, at, r), r, to, lone.of.color, false).also { it.tag = lone.of.tag }
-                    }
-                }
-                continue
-            }
-            changed = true
-            val largest = head.maxOf { it.r }
-            val (a, b) = head.indices.flatMap { i -> (i + 1 until head.size).map { head[i] to head[it] } }.minBy { (a, b) ->
-                val r = (a.r + b.r) / 2
-                // Level, one size, one on each side; of equals the larger pair. Two on one spot are no pair.
-                (abs(a.c.y - b.c.y) + abs(a.r - b.r) + abs(across(a.c) + across(b.c)) / 2) / r - r / largest +
-                    if (apart(a.c, b.c) < max(r, APART)) 10f else 0f
-            }
-            if (a.of === b.of) kept += a.of
-            else for (e in listOf(a, b)) kept += Eye(e.c, e.r, e.look, e.of.color, false).also { it.tag = e.of.tag }
-        }
-        if (!changed) return design
-        return design.with(design.parts, design.details.filter { it !is Eye } + kept)
-    }
-
-    private fun mirrored(p: P3, side: Boolean, mid: P3) =
-        if (side) P3(p.x, p.y, 2f * mid.z - p.z) else P3(2f * mid.x - p.x, p.y, p.z)
-
-    private fun turned(look: P3, side: Boolean) = if (side) P3(look.x, look.y, -look.z) else P3(-look.x, look.y, look.z)
-
-    /** An arc drawn level with a lone eye is the other one, shut. */
-    private fun closedEye(design: FormDesign, open: Seen) = design.details.any { d ->
-        d is Line && d.points.size >= 3 && dark(d.color) && d.points.all {
-            abs(it.y - open.c.y) < 2.5f * open.r && apart(it, open.c) < 7f * open.r
-        } && d.points.maxOf { it.x } - d.points.minOf { it.x } + d.points.maxOf { it.z } - d.points.minOf { it.z } < 5f * open.r &&
-            d.points.all { apart(it, open.c) > open.r }
-    }
-
-    /** [p] brought to the skin along the ray from the head's middle, so that an eye is neither buried nor in the air. */
-    private fun seated(solids: List<Part>, mid: P3, p: P3, r: Float): P3 {
-        val x = p.x - mid.x; val y = p.y - mid.y; val z = p.z - mid.z
-        val l = sqrt(x * x + y * y + z * z)
-        if (l < 1e-4f) return p
-        fun at(far: Float) = P3(mid.x + x / l * far, mid.y + y / l * far, mid.z + z / l * far)
-        fun gap(q: P3) = depth(solids, q.x, q.y, q.z)
-        var far = l
-        while (gap(at(far)) < -0.4f * r && far < l + 3f) far += 0.01f
-        while (gap(at(far)) > 0f && far > 0.02f) far -= 0.01f
-        return at(far)
-    }
-
-    /**
-     * A body is no thinner than what it holds up and no thicker than lets it show: its cross-section follows its own
-     * length, the legs that carry it, the head on it and the limbs that have to stand out of it.
-     */
-    private fun measured(design: FormDesign): FormDesign {
-        val solids = design.parts.filter(::solid)
-        fun carried(p: Part) = p is Limb && (p.move == PartMove.STEP || p.move == PartMove.FLAP)
-        val body = solids.filter { !carried(it) && !it.mirror }.maxByOrNull { Anatomy.volume(it) } ?: return design
-        val limbs = solids.filterIsInstance<Limb>().filter { it !== body && it.nodes.size >= 8 }
-        val legs = limbs.filter { it.move == PartMove.STEP }
-        val eyes = design.details.filterIsInstance<Eye>()
-        val head = solids.filter { p -> p !== body && p is Ball && eyes.any { Anatomy.distance(p, it.center) < it.radius } }
-            .maxByOrNull { Anatomy.volume(it) } as Ball?
-        // What holds nothing up may be as flat or as round as it was drawn.
-        if (legs.isEmpty() && head == null) return design
-        val spots = spots(body, 1f).filter { it.r > 0f }
-        val thick: Float
-        val long: Float
-        if (body is Limb) {
-            thick = spots.maxOf { it.r }
-            long = spots.maxOf { a -> hypot(hypot(a.x - spots[0].x, a.y - spots[0].y), a.z - spots[0].z) }
-        } else {
-            val r = if (body is Ball) body.radii else (body as Box).half
-            val sorted = floatArrayOf(r.x, r.y, r.z).also { it.sort() }
-            thick = sorted[1]
-            long = 2f * sorted[2]
-        }
-        val root = legs.maxOfOrNull { l -> max(l.nodes[3], l.nodes[l.nodes.size - 1]) } ?: 0f
-        val face = head?.let { cbrt(it.radii.x * it.radii.y * it.radii.z) } ?: 0f
-        val least = max(max(min(root, 2f * thick + 0.05f), HOLDS * face), long / SLIMMEST)
-        var k = 1f
-        if (thick < least) k = min(least / thick, FATTEN)
-        else {
-            // Legs and neck stand out of the body by at least half of their length, together.
-            // A short neck is hidden by right; legs and arms are not.
-            val out = limbs.filter { l ->
-                l.move != PartMove.WAG && depth(listOf(body), l.nodes[0], l.nodes[1], l.nodes[2]) < l.nodes[3] &&
-                    (head == null || spots(l, 1f).none { Anatomy.distance(head, P3(it.x, it.y, it.z)) < 0f })
-            }.map { l -> spots(l, 1f) }
-            fun showing(k: Float): Float {
-                val slim = scaled(body, k)
-                var clear = 0; var all = 0
-                for (l in out) for (s in l) { all++; if (depth(listOf(slim), s.x, s.y, s.z) > 0f) clear++ }
-                val hidden = head != null && Anatomy.distance(slim, head.center) < -face
-                return if (hidden) 0f else if (out.size < 2) 1f else clear.toFloat() / all
-            }
-            // Thick for its length or for its head, and only then: a ball of a body with short legs is a sound one.
-            if (out.size >= 2 || head != null) {
-                if (showing(1f) < SWALLOWED) {
-                    while (showing(k) < SHOWS && k > SLIM_MOST && thick * k > least) k *= 0.92f
-                    if (showing(k) <= showing(1f)) k = 1f
-                }
-            }
-        }
-        if (k == 1f) return design
-        val slim = scaled(body, k)
-        return design.with(design.parts.map { if (it === body) slim else it }, design.details)
-    }
-
-    /** [p] with its cross-section [k] times as wide; its length stays. */
-    private fun scaled(p: Part, k: Float): Part = when (p) {
-        is Limb -> Limb(FloatArray(p.nodes.size) { if (it % 4 == 3) p.nodes[it] * k else p.nodes[it] }, p.blend, p.mirror, p.move, p.color, p.pattern)
-        is Ball -> Ball(p.center, cross(p.radii, k), p.cut, p.blend, p.mirror, p.color, p.pattern)
-        is Box -> Box(
-            p.center, cross(p.half, k), p.round, p.yaw, p.blend, p.mirror, p.taperX, p.taperZ, p.shiftX, p.shiftZ, p.color, p.pattern,
-        )
-    }.also { it.tag = p.tag }
-
-    private fun cross(r: P3, k: Float): P3 {
-        val longest = max(r.x, max(r.y, r.z))
-        // A round body has no length to keep.
-        val round = longest < 1.3f * min(r.x, min(r.y, r.z))
-        fun of(v: Float) = if (!round && v == longest) v else v * k
-        return P3(of(r.x), of(r.y), of(r.z))
-    }
-
-    /** Eyes on the head, alike and in proportion, both of a pair; nothing thin on the head longer than the head. */
+    /** An eye sits on the head, neither buried nor in the air, and is neither a speck nor larger than the head holds. */
     private fun face(design: FormDesign): FormDesign {
         val solids = design.parts.filter(::solid)
         val eyes = design.details.filterIsInstance<Eye>()
@@ -508,13 +298,11 @@ object SoundBody {
         // An eye on a thin stalk is measured by the body too.
         val most = MOST_EYE * max(size, STALKED * trunk)
         val marks = design.details.filter { it is Line || it is Spike }
-        val mean = eyes.map { it.radius }.average().toFloat()
-        val alike = eyes.maxOf { it.radius } > UNLIKE * eyes.minOf { it.radius }
 
         var changed = false
         val details = design.details.map { d ->
             if (d !is Eye) return@map d
-            val radius = (if (alike) mean else d.radius).coerceIn(min(LEAST_EYE * size, most), most)
+            val radius = d.radius.coerceIn(min(LEAST_EYE * size, most), most)
             var c = d.center
             val gap = depth(solids, c.x, c.y, c.z)
             // Two eyes drawn level and at one depth are a pair: where one sits, both are meant as they are.
@@ -532,34 +320,7 @@ object SoundBody {
             changed = true
             Eye(c, radius, d.look, d.color, d.mirror).also { it.tag = d.tag }
         }
-        val parts = design.parts.map { p ->
-            if (p !is Limb || p === head || p.move != null || p.nodes.size < 8) return@map p
-            val n = p.nodes
-            if ((0 until n.size / 4).any { n[it * 4 + 3] > THIN * size }) return@map p
-            val first = Anatomy.distance(head, P3(n[0], n[1], n[2]))
-            if (first > n[3]) return@map p
-            val far = (4 until n.size step 4).maxOf { hypot(hypot(n[it] - n[0], n[it + 1] - n[1]), n[it + 2] - n[2]) }
-            val k = LONGEST * size / far
-            if (k >= 1f) return@map p
-            changed = true
-            val made = FloatArray(n.size) { i -> if (i % 4 == 3) n[i] else n[i % 4] + (n[i] - n[i % 4]) * k }
-            Limb(made, p.blend, p.mirror, p.move, p.color, p.pattern).also { it.tag = p.tag }
-        }
-        val short = details.map { d ->
-            if (d !is Line && d !is Spike) return@map d
-            val points = Anatomy.points(d)
-            val root = points.first()
-            if (Anatomy.distance(head, root) > 0.25f * size) return@map d
-            // A mark that ends on the body lies along it: only what sticks out can be too long.
-            val tip = points.last()
-            if (depth(solids, tip.x, tip.y, tip.z) < MARK_TOUCH) return@map d
-            val far = points.maxOf { hypot(hypot(it.x - root.x, it.y - root.y), it.z - root.z) }
-            val k = LONGEST * size / far
-            if (k >= 1f) return@map d
-            changed = true
-            Anatomy.moved(d) { q -> P3(root.x + (q.x - root.x) * k, root.y + (q.y - root.y) * k, root.z + (q.z - root.z) * k) }
-        }
-        return if (changed) design.with(parts, short) else design
+        return if (changed) design.with(design.parts, details) else design
     }
 
     /** Whatever touches nothing is moved until it sits, what hangs together moving as one; far off, it is left out. */
@@ -603,6 +364,7 @@ object SoundBody {
             val cluster = mutableListOf(near)
             loose -= near
             grow(cluster, loose)
+            if (another(design, cluster, body, found.first)) { body += cluster; continue }
             changed = true
             if (found.first > TOO_FAR) { cluster.forEach { parts[it] = null }; continue }
             var tries = 0
@@ -667,6 +429,22 @@ object SoundBody {
         return if (changed) design.with(parts.filterNotNull(), marks.filterNotNull()) else design
     }
 
+    /**
+     * Whether what hangs apart is a second being and no part in the air: it stands beside the rest, not over or under
+     * it, has a face or a body of its own, and reaches the ground or is too far off to have slipped.
+     */
+    private fun another(design: FormDesign, cluster: List<Int>, body: List<Int>, gap: Float): Boolean {
+        fun all(of: List<Int>) = of.flatMap { i -> sides(design.parts[i].mirror).flatMap { spots(design.parts[i], it) } }
+        val own = all(cluster)
+        val rest = all(body)
+        val beside = own.minOf { it.x - it.r } > rest.maxOf { it.x + it.r } || own.maxOf { it.x + it.r } < rest.minOf { it.x - it.r }
+        if (!beside) return false
+        val face = design.details.any { d -> d is Eye && cluster.any { Anatomy.distance(design.parts[it], d.center) < d.radius } }
+        fun size(of: List<Int>) = of.maxOf { Anatomy.volume(design.parts[it]) }
+        if (!face && size(cluster) < OWN_BODY * size(body)) return false
+        return gap > TOO_FAR || own.minOf { it.y - it.r } <= min(own.minOf { it.y - it.r }, rest.minOf { it.y - it.r }) + MARK_TOUCH
+    }
+
     private fun floats(design: FormDesign): Set<String> = design.life?.rules.orEmpty().filter {
         it.kind == ActKind.SLIDE && it.axis == ActAxis.Y && it.amount > 0f || it.kind == ActKind.TURN && it.axis == ActAxis.Y ||
             it.step == LifeAction.FLY || it.step == LifeAction.CIRCLE || it.step == LifeAction.RISE
@@ -712,15 +490,18 @@ object SoundBody {
         val pair = thin.asSequence().flatMap { a -> thin.asSequence().map { b -> a to b } }.firstOrNull { (a, b) ->
             a !== b && long(a) >= long(b) && long(a) < 2f * long(b) && a.nodes[2] * b.nodes[2] < 0f &&
                 hypot(a.nodes[0] - b.nodes[0], a.nodes[1] - b.nodes[1]) < trunk
-        } ?: return design
+        } ?: return restalked(design, thin)
         val (a, b) = pair
         val reach = max(2.5f * a.nodes[a.nodes.size - 1], 0.12f)
         fun on(p: P3, l: Limb) = tip(l).let { hypot(hypot(p.x - it.x, p.y - it.y), p.z - it.z) } < reach
         val eyes = design.details.filterIsInstance<Eye>()
-        val onStalks = eyes.all { on(it.center, a) || on(it.center, b) }
-        val radius = if (onStalks) max(eyes.maxOfOrNull { it.radius } ?: 0f, STALK_EYE * trunk) else 0f
+        // Only stalks that carry the eyes are a pair to be made alike; an eye left in the air was a stalk's as well.
+        if (eyes.none { on(it.center, a) || on(it.center, b) } ||
+            eyes.any { !on(it.center, a) && !on(it.center, b) && depth(solids, it.center.x, it.center.y, it.center.z) <= it.radius }
+        ) return design
+        val radius = max(eyes.maxOf { it.radius }, STALK_EYE * trunk)
         val nodes = a.nodes.copyOf()
-        if (onStalks) nodes[nodes.size - 1] = max(nodes[nodes.size - 1], 0.6f * radius)
+        nodes[nodes.size - 1] = max(nodes[nodes.size - 1], 0.6f * radius)
         val made = Limb(nodes, a.blend, true, null, a.color, a.pattern).also { it.tag = a.tag }
         val parts = design.parts.mapNotNull { p ->
             when {
@@ -728,19 +509,101 @@ object SoundBody {
                 p === b -> null
                 p is Ball && !p.cut && on(p.center, b) -> null
                 // The eye takes the place of whatever small ball was drawn at the end.
-                p is Ball && !p.cut && !p.mirror && on(p.center, a) ->
-                    if (onStalks) null else Ball(p.center, p.radii, false, p.blend, true, p.color, p.pattern).also { it.tag = p.tag }
+                p is Ball && !p.cut && !p.mirror && on(p.center, a) -> null
                 else -> p
             }
         }
-        var details = design.details
-        if (onStalks) {
+        val end = tip(a)
+        val front = if (end.x >= solids.flatMap { spots(it, 1f) }.map { it.x }.average()) 1f else -1f
+        val eye = Eye(end, radius, P3(0.6f * front, 0.2f, if (end.z < 0f) -1f else 1f), eyes[0].color, true)
+        return design.with(parts, design.details.filter { it !is Eye } + eye)
+    }
+
+    /**
+     * One thin stalk with an eye at its end, and another eye left in the air: the other stalk was lost. The pair of
+     * stalks returns, each with its eye.
+     */
+    private fun restalked(design: FormDesign, thin: List<Limb>): FormDesign {
+        val solids = design.parts.filter(::solid)
+        val eyes = design.details.filterIsInstance<Eye>()
+        fun tip(l: Limb) = P3(l.nodes[l.nodes.size - 4], l.nodes[l.nodes.size - 3], l.nodes[l.nodes.size - 2])
+        for (a in thin) {
             val end = tip(a)
-            val front = if (end.x >= solids.flatMap { spots(it, 1f) }.map { it.x }.average()) 1f else -1f
-            val color = eyes.firstOrNull()?.color ?: DARK
-            details = details.filter { it !is Eye } + Eye(end, radius, P3(0.6f * front, 0.2f, if (end.z < 0f) -1f else 1f), color, true)
+            val reach = max(2.5f * a.nodes[a.nodes.size - 1], 0.12f)
+            // A stalk for an eye is thin and ends in a knob; a horn ends bare, and what ends in a head is a neck.
+            val thick = a.nodes[a.nodes.size - 1]
+            fun size(p: Part) = cbrt(Anatomy.volume(p) / 4.19f)
+            if (thick > NECKLESS * trunkOf(solids) || solids.none { it is Ball && size(it) <= KNOB * thick && apart(it.center, end) < reach } ||
+                solids.any { it is Ball && size(it) > KNOB * thick && Anatomy.distance(it, end) < 0f }
+            ) continue
+            val own = eyes.firstOrNull { apart(it.center, end) < reach } ?: continue
+            val lost = eyes.firstOrNull { e ->
+                apart(e.center, end) >= reach &&
+                    // The small clay drawn at its end does not hold it up.
+                    depth(solids.filter { it !is Ball || cbrt(Anatomy.volume(it) / 4.19f) > reach }, e.center.x, e.center.y, e.center.z) >
+                    e.radius
+            } ?: continue
+            // Stalks near the mirror plane stand apart by their own width.
+            val side = if (a.nodes[2] < 0f) -1f else 1f
+            val shift = side * max(abs(a.nodes[2]), 2f * a.nodes[3]) - a.nodes[2]
+            val radius = max(max(own.radius, lost.radius), STALK_EYE * trunkOf(solids))
+            val nodes = FloatArray(a.nodes.size) { if (it % 4 == 2) a.nodes[it] + shift else a.nodes[it] }
+            nodes[nodes.size - 1] = max(nodes[nodes.size - 1], 0.6f * radius)
+            val made = Limb(nodes, a.blend, true, null, a.color, a.pattern).also { it.tag = a.tag }
+            val parts = design.parts.mapNotNull { p ->
+                when {
+                    p === a -> made
+                    p !is Ball || p.cut -> p
+                    // What sat at the end of the lost stalk goes with it; the other end's is doubled.
+                    apart(p.center, lost.center) < reach &&
+                        depth(solids.filter { it !== p }, p.center.x, p.center.y, p.center.z) > 0f -> null
+                    !p.mirror && apart(p.center, end) < reach ->
+                        Ball(P3(p.center.x, p.center.y, p.center.z + shift), p.radii, false, p.blend, true, p.color, p.pattern)
+                            .also { it.tag = p.tag }
+                    else -> p
+                }
+            }
+            val eye = Eye(tip(made), radius, P3(own.look.x, own.look.y, side * max(abs(own.look.z), 0.5f)), own.color, true)
+                .also { it.tag = own.tag }
+            return design.with(parts, design.details.filter { it !is Eye } + eye)
         }
-        return design.with(parts, details)
+        return design
+    }
+
+    /**
+     * Nothing that carries a being is a mere wire: body, neck and legs are no thinner than a share of the whole being's
+     * size. Tails, tentacles, horns and feelers may taper to nothing.
+     */
+    private fun floored(design: FormDesign): FormDesign {
+        val solids = design.parts.filter(::solid)
+        if (solids.isEmpty()) return design
+        val all = solids.flatMap { p -> sides(p.mirror).flatMap { spots(p, it) } }
+        val extent = maxOf(
+            all.maxOf { it.x + it.r } - all.minOf { it.x - it.r },
+            all.maxOf { it.y + it.r } - all.minOf { it.y - it.r },
+            all.maxOf { it.z + it.r } - all.minOf { it.z - it.r },
+        )
+        fun carried(p: Part) = p is Limb && (p.move == PartMove.STEP || p.move == PartMove.FLAP || p.move == PartMove.WAG)
+        val body = solids.filter { !carried(it) && !it.mirror }.maxByOrNull { Anatomy.volume(it) } ?: return design
+        // The weight is shared: of more than four legs each may be thinner, its cross-section in proportion.
+        val legs = solids.sumOf { (if (it is Limb && it.move == PartMove.STEP) (if (it.mirror) 2 else 1) else 0).toInt() }
+        val legLeast = LEG_LEAST * sqrt(4f / max(4, legs))
+        var changed = false
+        val parts = design.parts.map { p ->
+            if (p !is Limb) return@map p
+            // A neck or a trunk has other clay on it in two places or more.
+            val holds = p === body || !p.mirror && p.move != PartMove.WAG && solids.count { q ->
+                q !== p && q !is Limb && Anatomy.distance(p, Anatomy.centre(q)) < cbrt(Anatomy.volume(q) / 4.19f)
+            } >= 2
+            val floor = extent * if (holds) NECK_LEAST else if (p.move == PartMove.STEP) legLeast else return@map p
+            val n = p.nodes
+            // Only a wire along its whole length is thickened: a slim ankle below a full thigh is drawn so.
+            if ((3 until n.size step 4).any { n[it] >= floor }) return@map p
+            changed = true
+            Limb(FloatArray(n.size) { if (it % 4 == 3) max(n[it], floor) else n[it] }, p.blend, p.mirror, p.move, p.color, p.pattern)
+                .also { it.tag = p.tag }
+        }
+        return if (changed) design.with(parts, design.details) else design
     }
 
     /** A creature without an eye gets a pair on its front end: the end of the body that stands out and up most. */
@@ -761,9 +624,7 @@ object SoundBody {
         val fx = cos(angle); val fz = sin(angle)
         val middle = all.map { it.x * fx + it.z * fz }.let { (it.min() + it.max()) / 2 }
         val thick = all.filter { it.r >= HEADLIKE * trunk }.ifEmpty { all }
-        val mouth = design.parts.filterIsInstance<Ball>().firstOrNull { it.cut }?.center
-        val head = if (mouth != null) thick.minBy { hypot(it.x - mouth.x, it.y - mouth.y) }
-        else thick.maxBy { it.x * fx + it.z * fz - middle + it.y + it.r }
+        val head = thick.maxBy { it.x * fx + it.z * fz - middle + it.y + it.r }
         // A short dark stroke high on the head is a closed eye: the face is there.
         val asleep = design.details.any { d ->
             d is Line && d.points.size >= 3 && dark(d.color) && d.points.all {
@@ -771,13 +632,14 @@ object SoundBody {
             }
         }
         if (asleep) return design
-        val r = EYE_OF_HEAD * head.r
+        // A face nobody drew is small and quiet: measured by the head, but never large beside the body, and set in.
+        val r = min(EYE_OF_HEAD * head.r, QUIET_EYE * trunk)
         fun on(x: Float, y: Float, z: Float): P3 {
             val l = sqrt(x * x + y * y + z * z)
             var q = P3(head.x, head.y, head.z)
             var far = 0f
             // Out along the ray until the skin, so that the eye is not buried by what else is there.
-            while (far < 3f * trunk && depth(solids, q.x, q.y, q.z) < -0.3f * r) {
+            while (far < 3f * trunk && depth(solids, q.x, q.y, q.z) < -QUIET_SET * r) {
                 far += 0.01f
                 q = P3(head.x + x / l * far, head.y + y / l * far, head.z + z / l * far)
             }
@@ -933,13 +795,10 @@ object SoundBody {
     /** A second body is at least this long beside the first, and this much of it lies inside. */
     private const val SECOND_BODY = 0.6f
     private const val INSIDE = 0.7f
-    /** Eyes that differ by more than this are made alike; an eye is between these shares of what it sits on. */
-    private const val UNLIKE = 1.25f
     private const val LEAST_EYE = 0.1f
     private const val MOST_EYE = 0.8f
     /** A tongue, a horn or a whisker is thin beside the head, and reaches no further than three head widths. */
     private const val THIN = 0.35f
-    private const val LONGEST = 6f
     private const val TOUCH = 0.03f
     /** A whisker or a curl may hover this much by intent. */
     private const val MARK_TOUCH = 0.09f
@@ -958,21 +817,20 @@ object SoundBody {
     /** The front end is at least this thick beside the body; its eyes are this large beside it. */
     private const val HEADLIKE = 0.35f
     private const val MANY_LIMBS = 5
-    /** A body is at least this share of its head's radius and its length over this, and grows by no more than this. */
-    /** Two eyes of one head are at least this far apart, in metres, so that a face fits between them. */
-    /** A coat darker than this takes eyes at least as light as [LIT_EYE]. */
-    private const val DARK_COAT = 60f
-    private const val LIT_EYE = 100f
-    private const val AMBER = 0xd9a441
-    private const val APART = 0.15f
-    private const val HOLDS = 0.4f
-    private const val SLIMMEST = 40f
-    private const val FATTEN = 2.5f
-    /** A body with less than this of its legs and neck out has swallowed them: it is slimmed until this much shows. */
-    private const val SWALLOWED = 0.25f
-    private const val SHOWS = 0.5f
-    private const val SLIM_MOST = 0.55f
     private const val EYE_OF_HEAD = 0.28f
+    private const val QUIET_EYE = 0.12f
+    private const val QUIET_SET = 0.6f
+    /** A stalk's end is this thin beside the body, and its knob this many times as large as that. */
+    private const val NECKLESS = 0.15f
+    private const val KNOB = 2f
+    /** The least radius of a body or neck and of a leg, as shares of the being's largest measure. */
+    private const val NECK_LEAST = 0.022f
+    private const val LEG_LEAST = 0.016f
+    /** A front this near to x is a side view; an eye this many radii off the middle is on a flank. */
+    private const val ALONG_X = 0.7f
+    private const val FLANK = 0.7f
+    /** A second being without a face has a body at least this large beside the first. */
+    private const val OWN_BODY = 0.5f
     private const val DARK = 0x3a2a1c
     /** A whisker is this thin beside the head, is drawn this thick at most, leans this much along x and y. */
     private const val HAIR = 0.08f
