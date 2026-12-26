@@ -1676,8 +1676,8 @@ class LifePlayer(
         private const val STAGE_FAR = 5f
         /** Farther than this nobody is there to be seen by. */
         private const val STAGE_LOST = 30f
-        /** At so many of its lengths away its longer side still fills a quarter of a view of 60 degrees. */
-        private const val SEEN_LENGTHS = 3.4f
+        /** At up to so many of its lengths away a small one is still more than a speck. */
+        private const val SEEN_LENGTHS = 2.5f
         /** Radians off facing them that still show face or side; a long body shows its side from so far on. */
         private const val SHOWN_TO = 1.4f
         private const val LONG_SHOWN_FROM = 0.8f
