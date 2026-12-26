@@ -6,6 +6,8 @@ import dev.inkweaver.app.sound.WorldSound
 
 private val NO_HEAD_OVERRIDE: () -> FloatArray? = { null }
 
+internal fun logDebugSealPlacement(cxDp: Float, cyDp: Float, panelW: Float, panelH: Float) = Unit
+
 @Composable
 @Suppress("UNUSED_PARAMETER")
 internal fun rememberDebugWholeWay(

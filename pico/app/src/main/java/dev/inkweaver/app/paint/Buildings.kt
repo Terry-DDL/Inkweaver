@@ -274,18 +274,45 @@ internal object Buildings {
         }
     }
 
-    /** Glows, so it keeps its own colours and takes no shadow. Centred on its own origin. */
+    /** Glows, so it keeps its own colours and takes no shadow. Ribbed silk body with a gently swaying tassel. */
     fun lantern(b: ItemBuilder) = with(b) {
+        val rings = pick(7, 5, 4, 3); val sides = pick(12, 10, 8, 6)
         solid(dark = -0.1f, shade = 0f, line = 0f) {
-            ball(0f, 0f, 0f, 0.2f, 0.25f, 0.2f, pick(8, 6, 5, 4), pick(12, 9, 7, 5)) { up ->
-                val warm = 1 - up * up
-                color(Painter.mix(0.80f, 1f, warm), Painter.mix(0.24f, 0.70f, warm), Painter.mix(0.10f, 0.30f, warm))
+            // Subtle melon-ribbed silk lantern shell with warm candle heart fading to deep lacquer-red poles.
+            lathe(
+                rings + 1,
+                sides,
+                { n, s ->
+                    val up = cos(PI.toFloat() * n / rings)
+                    val warm = (1f - up * up).let { it * it }
+                    val rib = if (s % 2 == 0) 0.94f else 1.0f
+                    color(
+                        Painter.mix(0.76f, 1.0f, warm) * rib,
+                        Painter.mix(0.20f, 0.76f, warm) * rib,
+                        Painter.mix(0.08f, 0.36f, warm) * rib,
+                    )
+                },
+            ) { n, a ->
+                val phi = PI.toFloat() * n / rings
+                val sinP = sin(phi); val cosP = cos(phi)
+                val flute = 1f + 0.045f * kotlin.math.abs(sin(a * (sides / 2)))
+                val r = 0.21f * sinP * flute
+                floatArrayOf(cos(a) * r, cosP * 0.255f, -sin(a) * r)
             }
-            color(0x8c2b1c)
-            column(0f, 0.225f, 0.275f, 0f, 0.085f, 0.075f, pick(8, 6, 5, 4))
-            column(0f, -0.275f, -0.225f, 0f, 0.075f, 0.085f, pick(8, 6, 5, 4))
-            color(0xd8a243)
-            column(0f, -0.5f, -0.275f, 0f, 0.035f, 0.015f, pick(6, 5, 4, 3))
+            // Flared lacquer wooden crown and base collar.
+            val capSides = pick(8, 6, 5, 4)
+            color(0x7c2418)
+            column(0f, 0.232f, 0.282f, 0f, 0.095f, 0.072f, capSides)
+            column(0f, -0.282f, -0.232f, 0f, 0.076f, 0.095f, capSides)
+            // Gently S-curved flowing silk tassel (replaces straight cone).
+            tube(
+                floatArrayOf(0f, -0.278f, 0f, 0.018f, -0.355f, 0.010f, -0.014f, -0.435f, -0.008f, 0.006f, -0.515f, 0.004f),
+                pick(3, 2, 2, 1),
+                pick(4, 4, 3, 3),
+            ) { t ->
+                color(if (t < 0.28f) 0xc43a24 else 0xdfa948)
+                0.014f + 0.016f * sin(t * PI.toFloat() * 0.85f)
+            }
         }
     }
 }

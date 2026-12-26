@@ -140,7 +140,7 @@ internal class Placer(
             val paint = painter.paint(positions, normals, pigment, CENTER, local, piece.brush)
             if (p.item.dark) deepen(paint)
             if (piece.clear) rim(positions, normals, paint, CENTER)
-            out.of(PaintTexture.GRAIN, layer, piece.clear, sways = sways).addMetric(positions, normals, m.indices, paint)
+            out.of(PaintTexture.GRAIN, layer, piece.clear, open = piece.open, sways = sways).addMetric(positions, normals, m.indices, paint)
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
         }
         val sea = palette.water != null

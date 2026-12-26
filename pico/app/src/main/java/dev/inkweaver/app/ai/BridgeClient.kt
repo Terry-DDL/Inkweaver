@@ -1,11 +1,13 @@
 package dev.inkweaver.app.ai
 
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -29,7 +31,14 @@ class BridgeClient(private val url: String, private val readTimeoutMs: Int = 125
 
     /** Cancelling closes the connection, which also stops the design at the bridge. */
     suspend fun ask(png: ByteArray): BridgeReply = withContext(Dispatchers.IO) {
-        val connection = URL("$url/design").openConnection() as HttpURLConnection
+        // A broken address or a fault of the platform's network code is one more way of being offline.
+        val connection = try {
+            URL("$url/design").openConnection() as HttpURLConnection
+        } catch (e: IOException) {
+            return@withContext BridgeReply.Failed(AiResult.Reason.OFFLINE)
+        } catch (e: RuntimeException) {
+            return@withContext BridgeReply.Failed(AiResult.Reason.OFFLINE)
+        }
         // Blocking reads ignore cancellation, so a second coroutine closes the connection under them.
         val closer = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -46,12 +55,15 @@ class BridgeClient(private val url: String, private val readTimeoutMs: Int = 125
         } catch (e: IOException) {
             ensureActive()
             BridgeReply.Failed(AiResult.Reason.OFFLINE)
+        } catch (e: RuntimeException) {
+            ensureActive()
+            BridgeReply.Failed(AiResult.Reason.OFFLINE)
         } finally {
             closer.cancel()
         }
     }
 
-    private fun exchange(connection: HttpURLConnection, png: ByteArray): BridgeReply {
+    private fun CoroutineScope.exchange(connection: HttpURLConnection, png: ByteArray): BridgeReply {
         connection.requestMethod = "POST"
         connection.connectTimeout = CONNECT_TIMEOUT_MS
         connection.readTimeout = readTimeoutMs
@@ -78,8 +90,17 @@ class BridgeClient(private val url: String, private val readTimeoutMs: Int = 125
     }
 
     /** [promised] is -1 when the service did not say how much it sends. */
-    private fun read(stream: InputStream, promised: Int): BridgeReply {
-        val bytes = stream.readNBytes(MAX_REPLY_BYTES + 1)
+    private fun CoroutineScope.read(stream: InputStream, promised: Int): BridgeReply {
+        // Read piece by piece: an answer that only trickles in must still end when the call is cancelled.
+        val received = ByteArrayOutputStream()
+        val piece = ByteArray(8 * 1024)
+        while (received.size() <= MAX_REPLY_BYTES) {
+            ensureActive()
+            val count = stream.read(piece)
+            if (count < 0) break
+            received.write(piece, 0, count)
+        }
+        val bytes = received.toByteArray()
         if (bytes.size > MAX_REPLY_BYTES) return BridgeReply.Failed(AiResult.Reason.UNUSABLE)
         // Not every platform reports a connection that broke halfway.
         if (bytes.size < promised) throw EOFException()
@@ -89,6 +110,7 @@ class BridgeClient(private val url: String, private val readTimeoutMs: Int = 125
     companion object {
         /** A rich design is about 12 KB. */
         const val MAX_REPLY_BYTES = 256 * 1024
-        private const val CONNECT_TIMEOUT_MS = 3_000
+        /** A TLS handshake over a weak network takes seconds. Two tries still end before the stand-in is due. */
+        private const val CONNECT_TIMEOUT_MS = 10_000
     }
 }

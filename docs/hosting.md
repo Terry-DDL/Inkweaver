@@ -20,7 +20,7 @@ docker run --rm -p 8080:8080 \
   inkweaver-ai-bridge
 ```
 
-`GET /health` costs nothing and returns `{"status": "ok", "busy": false}` (plus `"paused": true` when paused). `POST /design` keeps the exact contract in [ai-designer.md](ai-designer.md).
+`GET /health` costs nothing and returns `{"status": "ok", "busy": false}` (plus `"paused": true` when paused). `POST /design` keeps the exact contract in [ai-designer.md](ai-designer.md). A hosted service has no `/refine`.
 
 ## Settings
 
@@ -39,6 +39,19 @@ docker run --rm -p 8080:8080 \
 | `TOTAL_USD_LIMIT` | `10.0` | Cumulative spend cap across days; extras receive `429 {"error":"budget_limit"}`. |
 | `LEDGER_PATH` | `/data/gemini-usage.json` | Writable path for persistent usage counts. |
 | `SERVICE_PAUSED` | `0` | Set to `1`/`true` to return `503 {"error":"paused"}` for all `/design` calls while `/health` stays `200`. |
+
+## What a stranger can do with the address
+
+The address is readable from the APK, and no secret in the APK would change that. So assume anyone can call it.
+
+| Attempt | What stops it |
+|---|---|
+| Spend the budget | Per-caller minute and day limits (one IPv4 address, or one IPv6 `/64`), `DAILY_LIMIT`, `TOTAL_USD_LIMIT`. |
+| Send junk that is paid for and yields nothing | Only a complete 8-bit PNG of at most 1024 by 1024 pixels is sent upstream. |
+| Use it as a free text model | No `/refine`; the only input is a picture, and the instructions are fixed. |
+| Tie up the service | `MAX_CONCURRENT` designs, 32 open connections, 30 seconds to send a whole request. |
+
+**Still open without accounts:** someone with several addresses can use up the day's requests, so that others get the being made on the device (four addresses are enough with the defaults). Anyone can send their own picture and read the answer. Many addresses can occupy all 32 connections; a proxy or host firewall is the place to stop that. Set a spend limit at the model provider too, which is an account setting for the owner.
 
 ## Storage
 
