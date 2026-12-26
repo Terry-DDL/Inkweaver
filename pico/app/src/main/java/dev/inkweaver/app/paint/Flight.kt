@@ -174,9 +174,11 @@ internal class Flight(private val length: Float) {
         val climb = if (hurried || crowded) 1.8f else 0.9f
         val my = ((ty - y) * 1.5f).coerceIn(-climb, climb) * dt
         var nx = x + mx; val ny = y + my; var nz = z + mz
-        if (present && ny < personY + 0.6f) {
+        // Rushed at, it also starts back, as far as it stands to look, until all of it is over their heads.
+        val startled = hurried && ny < personY + 0.6f + hang
+        if (present && (startled || ny < personY + 0.6f)) {
             val d = hypot(nx - ax, nz - az)
-            val least = room + 0.2f
+            val least = if (startled) stand else room + 0.2f
             if (d < least && d > 1e-3f) {
                 val out = min(least - d, 3f * dt) / d
                 nx += (nx - ax) * out; nz += (nz - az) * out
@@ -220,7 +222,7 @@ internal class Flight(private val length: Float) {
             val back = round * sin(a)
             val side = round * (1f - cos(a))
             trail[i] += (x - fx * back - fz * side - bx) * share
-            trail[i + 1] += (y + lift * min(1f, far / (0.25f * length)) - by) * share
+            trail[i + 1] += (y + lift * min(1f, far / (0.4f * length)) - by) * share
             trail[i + 2] += (z - fz * back + fx * side - bz) * share
         }
     }

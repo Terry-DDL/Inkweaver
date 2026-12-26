@@ -34,6 +34,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -237,7 +238,7 @@ internal class CreatureLife(
         // Never into the ground: where the head is low, what is behind it stays up.
         val need = -(offsetY + (look?.low ?: 0f) * k)
         val share = (s * k / f.face.coerceAtLeast(0.2f)).coerceIn(0f, 1f)
-        val least = if (need > 0f) need * share * share * (3f - 2f * share) else need
+        val least = if (need > 0f) need * share * share * (3f - 2f * share) else min(0f, -offsetY)
         f.behind(s * k, spot)
         val dx = spot[0] - f.x; val dz = spot[2] - f.z
         out[0] = (dx * cos(f.heading) + dz * sin(f.heading)) / k
