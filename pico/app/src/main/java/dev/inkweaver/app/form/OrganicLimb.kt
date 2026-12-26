@@ -49,6 +49,7 @@ internal class OrganicLimb(
     private val rootR: Float
     private val endR: Float
     private val rootBlend: Float
+    private val digitReach: Float
     private val endBlend: Float
     private val endAttached: Boolean
     private val endX: Float; private val endY: Float; private val endZ: Float
@@ -700,6 +701,20 @@ internal class OrganicLimb(
         }
 
         span(0, loX, hiX); span(1, loY, hiY); span(2, loZ, hiZ)
+
+        // How far from the palm the fingers can be felt: their ends and thickness, and what their joints add.
+        var reach = 0f
+        var swelling = 0f
+        for (o in digitSegs.indices step 10) {
+            for ((end, radius) in listOf(0f to digitSegs[o + 3], 1f to digitSegs[o + 8])) {
+                val x = digitSegs[o] + digitSegs[o + 4] * end - palmCx
+                val y = digitSegs[o + 1] + digitSegs[o + 5] * end - palmCy
+                val z = digitSegs[o + 2] + digitSegs[o + 6] * end - palmCz
+                reach = max(reach, sqrt(x * x + y * y + z * z) + radius)
+            }
+            swelling += digitSegs[o + 9] * 0.25f
+        }
+        digitReach = reach + swelling
     }
 
     override fun distance(x: Float, y: Float, z: Float): Float {
@@ -709,6 +724,13 @@ internal class OrganicLimb(
             val h = ((px * dx[s] + py * dy[s] + pz * dz[s]) * invLen2[s]).coerceIn(0f, 1f)
             val qx = px - dx[s] * h; val qy = py - dy[s] * h; val qz = pz - dz[s] * h
             var r = ar[s] + (br[s] - ar[s]) * h
+
+            // A segment too far to change the blend is not shaped: no swelling or flattening below reaches further.
+            if (s > 0) {
+                val need = max(d + max(jointK[s], 0f), 0f)
+                val far = if (isTrunk) (need / 0.6f + r) * 1.25f else (need / 0.85f + r * 1.15f) * 1.06f
+                if (qx * qx + qy * qy + qz * qz > far * far) continue
+            }
 
             val qu = qx * ux[s] + qy * uy[s] + qz * uz[s]
             val qv = qx * vx[s] + qy * vy[s] + qz * vz[s]
@@ -838,7 +860,11 @@ internal class OrganicLimb(
             val toeTipY = soleY + toeR1 * 0.72f
             val halfSpan = max(1f, (toeCount - 1) * 0.5f)
             var toesD = Float.MAX_VALUE
-            for (ti in 0 until toeCount) {
+            // No toe or claw reaches three paw radii from the middle of their roots.
+            val toeFar = r * 3f + max(d + toeBlend, 0f)
+            val tox = x - pcx; val toy = y - toeBaseY; val toz = z - pcz
+            val toes = if (tox * tox + toy * toy + toz * toz > toeFar * toeFar) 0 else toeCount
+            for (ti in 0 until toes) {
                 val u = (ti - (toeCount - 1) * 0.5f) / halfSpan
                 val ang = u * maxAng
                 val ca = cos(ang); val sa = sin(ang)
@@ -869,7 +895,7 @@ internal class OrganicLimb(
                 }
                 if (toeD < toesD) toesD = toeD
             }
-            if (toeCount > 0) d = smoothMin(d, toesD, toeBlend)
+            if (toes > 0) d = smoothMin(d, toesD, toeBlend)
             // Ground the sole cleanly flat on the earth plane.
             d = smoothMax(d, soleY - y, 0.012f)
         } else if (trimSoleOnly) {
@@ -888,7 +914,8 @@ internal class OrganicLimb(
             d = smoothMin(d, palmD, palmBlend)
 
             var digitsD = Float.MAX_VALUE
-            val cCount = digitChains.size - 1
+            val digitsFar = digitReach + max(d + digitPalmBlend, 0f)
+            val cCount = if (rx * rx + ry * ry + rz * rz > digitsFar * digitsFar) 0 else digitChains.size - 1
             for (c in 0 until cCount) {
                 var chainD = Float.MAX_VALUE
                 val s0 = digitChains[c]; val s1 = digitChains[c + 1]
