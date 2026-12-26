@@ -4,9 +4,11 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -20,25 +22,65 @@ object LocalDesign {
 
     class Made(val design: FormDesign, val measure: Measure)
 
-    private const val CELL = 0.07f
-    private const val MAX_BALLS = 30
-    private const val MAX_LIMBS = 48
-    /** A closed round line is a ball: as deep as it is wide, up to this. */
-    private const val DEEPEST = 1.8f
+    private const val MAX_BALLS = 38
+    private const val MAX_LIMBS = 56
     private const val NODES = 14
     private val COARSE = FormLimits(inflatedTriangles = 1000, inflateStep = 0.2f)
 
-    private class Disc(val x: Float, val y: Float, val r: Float, val rz: Float)
+    private class Disc(val x: Float, val y: Float, val r: Float, val rz: Float, val comp: Int)
+
     private class Stroke(val line: FloatArray) {
         val x0 = (line.indices step 2).minOf { line[it] }
         val x1 = (line.indices step 2).maxOf { line[it] }
         val y0 = (1 until line.size step 2).minOf { line[it] }
         val y1 = (1 until line.size step 2).maxOf { line[it] }
-        val size = max(x1 - x0, y1 - y0)
+        val spanX = x1 - x0
+        val spanY = y1 - y0
+        val size = max(spanX, spanY)
         val midX = (x0 + x1) / 2
         val midY = (y0 + y1) / 2
         val length = lengthOf(line)
-        val closed = line.size >= 8 && gap(line) < max(0.12f, length * 0.14f) && length > 2.2f * size
+        val closed = line.size >= 8 && gap(line) < max(0.14f, length * 0.16f) && length > 2.0f * size
+    }
+
+    private class RegionGrid(
+        val x0: Float,
+        val y0: Float,
+        val step: Float,
+        val nx: Int,
+        val ny: Int,
+        val wall: BooleanArray,
+        val outside: BooleanArray,
+        val insideMask: BooleanArray,
+        val dist: FloatArray,
+        val comp: IntArray,
+        val compMaxDist: FloatArray,
+        val compArea: FloatArray,
+        val pocketCount: Int,
+    ) {
+        fun gx(x: Float): Int = ((x - x0) / step).toInt().coerceIn(0, nx - 1)
+        fun gy(y: Float): Int = ((y - y0) / step).toInt().coerceIn(0, ny - 1)
+        fun isInside(x: Float, y: Float): Boolean = insideMask[gx(x) + nx * gy(y)]
+        fun distAt(x: Float, y: Float): Float = dist[gx(x) + nx * gy(y)]
+        fun compAt(x: Float, y: Float): Int = comp[gx(x) + nx * gy(y)]
+
+        fun horizontalSpan(x: Float, y: Float, targetComp: Int): Pair<Float, Float> {
+            val cy = gy(y)
+            var lx = gx(x)
+            var rx = lx
+            while (lx > 0 && comp[lx - 1 + nx * cy] == targetComp) lx--
+            while (rx < nx - 1 && comp[rx + 1 + nx * cy] == targetComp) rx++
+            return (x0 + lx * step) to (x0 + rx * step)
+        }
+
+        fun verticalSpan(x: Float, y: Float, targetComp: Int): Pair<Float, Float> {
+            val cx = gx(x)
+            var ly = gy(y)
+            var ry = ly
+            while (ly > 0 && comp[cx + nx * (ly - 1)] == targetComp) ly--
+            while (ry < ny - 1 && comp[cx + nx * (ry + 1)] == targetComp) ry++
+            return (y0 + ly * step) to (y0 + ry * step)
+        }
     }
 
     /**
@@ -70,7 +112,6 @@ object LocalDesign {
             val span = all.max() - all.min()
             if (k == 0) paperW = span else paperH = span
         }
-        // A very busy sheet keeps its longest lines (with matching stroke colours).
         if (usable.size > 120) {
             val top = usable.indices.sortedByDescending { lengthOf(usable[it]) }.take(120)
             usable = top.map { usable[it] }
@@ -81,28 +122,36 @@ object LocalDesign {
         }
         cancel.check()
 
-        val outlines = Outlines.find(lines.map { it.line }, BooleanArray(lines.size) { lines[it].closed }, cancel)
-        val inOutline = outlines.flatMap { it.members.asList() }.toSet()
-        val rings = lines.indices.filter { lines[it].closed }.map { it to lines[it].line } + outlines.map { -1 to it.ring }
-        val width = max(lines.maxOf { it.x1 } - lines.minOf { it.x0 }, 0.3f)
-        val height = max(lines.maxOf { it.y1 } - lines.minOf { it.y0 }, 0.3f)
+        val minX = lines.minOf { it.x0 }; val maxX = lines.maxOf { it.x1 }
+        val minY = lines.minOf { it.y0 }; val maxY = lines.maxOf { it.y1 }
+        val width = max(maxX - minX, 0.3f)
+        val height = max(maxY - minY, 0.3f)
         val whole = hypot(width, height)
+        val ground = minY
 
-        // Small marks inside a shape are eyes when they are few; many of them are spots.
-        fun within(x: Float, y: Float, but: Int) = rings.any { (i, ring) -> i != but && inside(ring, x, y) }
-        val small = lines.indices.filter { i ->
+        // 1. Close outline gaps and flood-fill enclosed interiors on a uniform 2D grid (handles any segment count).
+        val dotCut = min(0.18f, whole * 0.075f)
+        val wallIndices = lines.indices.filter { i ->
             val s = lines[i]
-            s.size <= max(0.3f, whole * 0.13f) && (s.closed || s.length < 0.25f) && i !in inOutline && within(s.midX, s.midY, i)
-        }
-        val eyes = if (small.size in 1..5) {
-            val high = small.sortedByDescending { lines[it].midY }
-            val pair = high.indices.asSequence().flatMap { a -> (a + 1 until high.size).asSequence().map { high[a] to high[it] } }
-                .firstOrNull { (a, b) -> abs(lines[a].midY - lines[b].midY) < 0.3f && abs(lines[a].midX - lines[b].midX) > 0.12f }
-            pair?.toList() ?: high.take(1).filter { i -> lines[i].midY > lines.minOf { it.y0 } + height * 0.4f }
-        } else emptyList()
+            s.size > dotCut || s.length >= 0.24f || touchesAnyOtherStroke(lines, i, 0.06f)
+        }.ifEmpty { lines.indices.toList() }
+        val grid = buildRegionGrid(lines, wallIndices, minX, maxX, minY, maxY, width, height, whole, cancel)
 
-        val discs = fill(rings.filter { it.first !in eyes }.map { it.second }, cancel)
-        val denseScribble = lines.size >= 12 && discs.size <= 3
+        // 2. Detect tangled/coiled scribbles from structural segment crossings and length density
+        //    (invariant to stroke segmentation and never triggered by multi-pocket outlines).
+        val longCrossings = countCrossings(lines, minSeg = 0.18f, cancel = cancel)
+        val totalLen = lines.sumOf { it.length.toDouble() }.toFloat()
+        val perim = 2f * (width + height)
+        val scribble = longCrossings >= 12 || (longCrossings >= 6 && totalLen > 1.85f * perim)
+
+        // 3. Extract smooth overlapping discs for enclosed interior regions (none for a pure scribble).
+        val discs = if (scribble) emptyList() else fillGrid(grid, width, height, cancel)
+        val maxDiscR = discs.maxOfOrNull { it.r } ?: 0f
+        val bodyScale = max(maxDiscR, min(width, height) * 0.22f).coerceIn(0.18f, 0.68f)
+
+        // 4. Strict eye detection: only small isolated round marks inside a curved upper/end lobe; never on angular blocks.
+        val eyes = if (scribble || discs.isEmpty()) emptyList() else findEyes(lines, grid, discs, width, height, whole, ground)
+
         val palette = resolvePalette(usable, usableCols, seed)
         fun partColorJson(strokeIdx: Int): String {
             if (strokeIdx !in usableCols.indices) return ""
@@ -112,30 +161,33 @@ object LocalDesign {
             return if (colorDistance(clean, palette.tintHex) > 0.14f) ""","color":"${hex(clean)}"""" else ""
         }
         fun depth(x: Float, y: Float): Float {
-            var z = 0.11f
+            var z = 0.09f
             for (d in discs) {
                 val q = 1f - ((x - d.x) * (x - d.x) + (y - d.y) * (y - d.y)) / (d.r * d.r)
                 if (q > 0f) z = max(z, d.rz * sqrt(q))
             }
             return z
         }
-        /** True when the whole stroke lies well within the filled shape: a face, a stripe. */
-        fun onSkin(i: Int) = discs.isNotEmpty() && lines[i].line.let { p ->
-            (p.indices step 2).all { k -> discs.any { d -> hypot(p[k] - d.x, p[k + 1] - d.y) < d.r - 0.1f } }
-        }
 
         val parts = ArrayList<String>()
-        for (d in discs) parts += """{"k":"ball","b":0.24,"c":[${n(d.x)},${n(d.y)},0],"s":[${n(d.r)},${n(d.r)},${n(d.rz)}]}"""
-        val details = ArrayList<String>()
-        /** The solid parts as balls x, y, z, radius, to find what hangs in the air. */
-        val solids = discs.mapTo(ArrayList()) { listOf(floatArrayOf(it.x, it.y, 0f, it.r)) }
+        val solids = ArrayList<List<FloatArray>>()
         var limbs = 0
-        fun limb(points: FloatArray, from: Float, to: Float, move: String?, z: Float = 0f, blend: Float = 0.16f, colorJson: String = "") {
-            if (limbs >= MAX_LIMBS) return
-            // Points close together keep the smooth curve of a chain from swinging out beside a sharp corner.
-            var p = resample(simplify(points), 0.32f)
+
+        fun addLimb(
+            points: FloatArray,
+            from: Float,
+            to: Float,
+            move: String?,
+            z0: Float = 0f,
+            zWave: Float = 0f,
+            blend: Float = 0.15f,
+            colorJson: String = "",
+        ) {
+            if (limbs >= MAX_LIMBS || points.size < 4) return
+            var p = resample(simplify(points, 0.038f), 0.28f)
             val count = p.size / 2
-            // Only a leg runs downward. Every other chain starts at its lower end, so that none is taken for one.
+            if (count < 2) return
+            // Only a leg runs downward; every other chain starts at its lower end so none is taken for one.
             var a = from; var b = to
             if (move != "step" && p[1] > p[p.size - 1]) {
                 p = FloatArray(p.size) { p[(count - 1 - it / 2) * 2 + it % 2] }
@@ -145,100 +197,143 @@ object LocalDesign {
             do {
                 val end = min(count, start + NODES)
                 val nodes = (start until end).joinToString(",") { i ->
-                    val r = a + (b - a) * (i / max(1f, count - 1f))
+                    val t = i / max(1f, count - 1f)
+                    val r = a + (b - a) * t
+                    val z = z0 + if (zWave != 0f) sin(t * PI.toFloat()) * zWave else 0f
                     "[${n(p[i * 2])},${n(p[i * 2 + 1])},${n(z)},${n(r)}]"
                 }
                 val moves = if (move != null) ""","move":"$move"""" else ""
                 parts += """{"k":"limb","b":${n(blend)}$moves$colorJson,"p":[$nodes]}"""
                 solids += (start until end - 1).flatMap { i ->
-                    val r0 = a + (b - a) * (i / max(1f, count - 1f)); val r1 = a + (b - a) * ((i + 1) / max(1f, count - 1f))
-                    val steps = max(1, (hypot(p[i * 2 + 2] - p[i * 2], p[i * 2 + 3] - p[i * 2 + 1]) / 0.08f).toInt())
+                    val t0 = i / max(1f, count - 1f); val t1 = (i + 1) / max(1f, count - 1f)
+                    val r0 = a + (b - a) * t0; val r1 = a + (b - a) * t1
+                    val za = z0 + if (zWave != 0f) sin(t0 * PI.toFloat()) * zWave else 0f
+                    val zb = z0 + if (zWave != 0f) sin(t1 * PI.toFloat()) * zWave else 0f
+                    val steps = max(1, (hypot(p[i * 2 + 2] - p[i * 2], p[i * 2 + 3] - p[i * 2 + 1]) / 0.09f).toInt())
                     (0..steps).map { k ->
-                        val t = k / steps.toFloat()
-                        floatArrayOf(p[i * 2] + (p[i * 2 + 2] - p[i * 2]) * t, p[i * 2 + 1] + (p[i * 2 + 3] - p[i * 2 + 1]) * t, z, r0 + (r1 - r0) * t)
+                        val u = k / steps.toFloat()
+                        floatArrayOf(
+                            p[i * 2] + (p[i * 2 + 2] - p[i * 2]) * u,
+                            p[i * 2 + 1] + (p[i * 2 + 3] - p[i * 2 + 1]) * u,
+                            za + (zb - za) * u,
+                            r0 + (r1 - r0) * u,
+                        )
                     }
                 }
                 limbs++
                 start = end - 1
             } while (end < count && limbs < MAX_LIMBS)
         }
-        // Softly reinforce sharp/polygonal closed outlines so corners stay crisp without creating a bezel frame.
-        for (o in outlines) { limb(fromLowest(o.ring), 0.09f, 0.09f, null, blend = 0.20f) }
-        for (o in outlines) for (tail in o.tails) if (lengthOf(tail) > 0.15f) { limb(tail, 0.11f, 0.055f, "sway", blend = 0.16f) }
+
         val legStrokes = ArrayList<Pair<Int, FloatArray>>()
-        val bodyY = if (discs.isNotEmpty()) discs.first().y else lines.map { it.midY }.average().toFloat()
-        val ground = lines.minOf { it.y0 }
-        val interiorMarks = ArrayList<Int>()
-        // For dense scribbles with no closed discs, form a cohesive sculpted body from a central core + strongest strokes.
-        if (denseScribble) {
-            val scx = lines.map { it.midX }.average().toFloat()
-            val scy = lines.map { it.midY }.average().toFloat()
-            val coreR = (min(width, height) * 0.24f).coerceIn(0.22f, 0.52f)
-            parts += """{"k":"ball","b":0.24,"c":[${n(scx)},${n(scy)},0],"s":[${n(coreR * 1.15f)},${n(coreR)},${n(coreR * 0.85f)}]}"""
-            solids += listOf(floatArrayOf(scx, scy, 0f, coreR))
-        }
-        val scribbleLimbLimit = 16
-        var scribbleAdded = 0
-        for (i in lines.indices.sortedByDescending { lines[it].length }) {
-            val s = lines[i]
-            if (i in eyes || i in inOutline) continue
-            when {
-                onSkin(i) || (i in small && small.size > 5) -> interiorMarks += i
-                s.line.size == 2 || s.length < 0.12f -> {
-                    parts += """{"k":"ball","b":0.18${partColorJson(i)},"c":[${n(s.midX)},${n(s.midY)},0],"s":[0.22,0.22,0.22]}"""
-                    solids += listOf(floatArrayOf(s.midX, s.midY, 0f, 0.22f))
+
+        if (scribble) {
+            // Ribbon-like figure in the drawn form, held together with subtle depth weave, no loose meatballs.
+            val picked = lines.indices.filter { lines[it].length >= 0.14f }
+                .sortedByDescending { lines[it].length }
+                .take(16)
+                .ifEmpty { listOf(lines.indices.maxBy { lines[it].length }) }
+            val ribbonR = (whole * 0.022f).coerceIn(0.058f, 0.088f)
+            for ((idx, si) in picked.withIndex()) {
+                val zOff = ((idx % 3) - 1) * 0.06f
+                val zWave = if (idx % 2 == 0) 0.08f else -0.08f
+                addLimb(lines[si].line, ribbonR, ribbonR * 0.78f, "wave", z0 = zOff, zWave = zWave, blend = 0.14f, colorJson = partColorJson(si))
+            }
+        } else {
+            // Soft filled interior discs merge into one smooth body.
+            for (d in discs) {
+                parts += """{"k":"ball","b":0.22,"c":[${n(d.x)},${n(d.y)},0],"s":[${n(d.r)},${n(d.r)},${n(d.rz)}]}"""
+                solids += listOf(floatArrayOf(d.x, d.y, 0f, d.r))
+            }
+            val bodyY = if (discs.isNotEmpty()) discs.first().y else lines.map { it.midY }.average().toFloat()
+            val eyeSet = eyes.toSet()
+
+            if (lines.size == 1 && (lines[0].line.size == 2 || lines[0].length < 0.14f)) {
+                val s = lines[0]
+                parts += """{"k":"ball","b":0.18${partColorJson(0)},"c":[${n(s.midX)},${n(s.midY)},0],"s":[0.20,0.20,0.20]}"""
+                solids += listOf(floatArrayOf(s.midX, s.midY, 0f, 0.20f))
+            } else if (discs.isEmpty()) {
+                // Pure open-line drawing: slender, tapered curves rather than bloated sausages.
+                val primary = lines.indices.filter { lines[it].length >= 0.12f }.sortedByDescending { lines[it].length }
+                    .ifEmpty { listOf(0) }
+                val baseR = if (primary.size <= 3) (whole * 0.036f).coerceIn(0.075f, 0.12f) else (whole * 0.028f).coerceIn(0.062f, 0.095f)
+                for (si in primary) {
+                    val s = lines[si]
+                    val r0 = min(baseR, s.length * 0.16f + 0.048f).coerceIn(0.056f, baseR)
+                    addLimb(s.line, r0, (r0 * 0.56f).coerceAtLeast(0.048f), "wave", blend = 0.16f, colorJson = partColorJson(si))
                 }
-                s.closed -> { limb(fromLowest(s.line), 0.09f, 0.09f, null, blend = 0.20f, colorJson = partColorJson(i)) }
-                else -> {
-                    val p = s.line
-                    val last = p.size - 2
-                    val top = if (p[1] >= p[last + 1]) 0 else last
-                    val foot = last - top
-                    val drop = p[top + 1] - p[foot + 1]
-                    val leg = !denseScribble && drop > 0.35f && p[top + 1] > 0.45f && p[foot + 1] < ground + 0.3f && p[foot + 1] < 0.45f &&
-                        abs(p[top] - p[foot]) < drop && p[top + 1] <= bodyY + 0.4f && legStrokes.size < 8 &&
-                        lines.indices.any { it != i && touches(lines[it].line, p[top], p[top + 1]) }
-                    if (leg) {
-                        val ordered = if (top == 0) p else FloatArray(p.size) { p[(p.size / 2 - 1 - it / 2) * 2 + it % 2] }
-                        legStrokes += i to ordered
-                    } else if (denseScribble) {
-                        if (scribbleAdded < scribbleLimbLimit) {
-                            val zOff = ((scribbleAdded % 3) - 1) * 0.08f
-                            limb(p, 0.16f, 0.08f, "sway", z = zOff, blend = 0.20f, colorJson = partColorJson(i))
-                            scribbleAdded++
+            } else {
+                // Keep crisp corners on filled outlines only where boundary strokes extend beyond the smooth discs.
+                val rimR = (bodyScale * 0.14f).coerceIn(0.056f, 0.074f)
+                for (si in lines.indices.sortedByDescending { lines[it].length }) {
+                    if (si in eyeSet) continue
+                    val s = lines[si]
+                    if (s.length < 0.13f) continue
+                    val extRuns = exteriorRuns(s.line, grid, discs)
+                    if (extRuns.isEmpty()) {
+                        // Stroke lies along or inside the filled body: add a thin rim only on sharp protruding corners.
+                        for (cornerRun in uncoveredBoundaryRuns(s.line, grid, discs)) {
+                            addLimb(cornerRun, rimR, rimR, null, blend = 0.15f, colorJson = partColorJson(si))
                         }
-                    } else {
-                        val thick = if (lines.size < 4 && discs.isEmpty()) 0.26f else 0.16f
-                        limb(p, thick, thick * 0.46f, if (discs.isEmpty()) "wave" else "sway", blend = 0.18f, colorJson = partColorJson(i))
+                        continue
+                    }
+                    for (run in extRuns) {
+                        val runLen = lengthOf(run)
+                        if (runLen < 0.13f) continue
+                        val last = run.size - 2
+                        val top = if (run[1] >= run[last + 1]) 0 else last
+                        val foot = last - top
+                        val drop = run[top + 1] - run[foot + 1]
+                        val topDist = minDistToDiscs(discs, run[top], run[top + 1])
+                        val isLeg = drop > 0.24f && run[foot + 1] < ground + max(0.32f, height * 0.22f) &&
+                            abs(run[top] - run[foot]) < drop * 1.15f && run[top + 1] <= bodyY + max(0.35f, height * 0.25f) &&
+                            legStrokes.size < 8 && (topDist < 0.30f || lines.indices.any { it != si && touches(lines[it].line, run[top], run[top + 1]) })
+                        if (isLeg) {
+                            val ordered = if (top == 0) run else reverseLine(run)
+                            legStrokes += si to ordered
+                        } else {
+                            val anchored = anchorToBody(run, discs)
+                            val r0 = min(bodyScale * 0.18f, runLen * 0.13f + 0.054f).coerceIn(0.060f, 0.098f)
+                            val r1 = (r0 * 0.70f).coerceIn(0.056f, 0.072f)
+                            addLimb(anchored, r0, r1, "sway", blend = 0.15f, colorJson = partColorJson(si))
+                        }
                     }
                 }
             }
         }
-        // Seen from the side, legs stand in pairs: by turns on the near and the far side of the body.
+
         val legs = legStrokes.size
-        val preMeasure = measure(lines, rings.map { it.second }, 0f, width, height, legs, eyes.size)
-        val front = facesFront(preMeasure)
+        val preMeasure = measure(lines, grid, discs, 0f, width, height, legs, eyes.size)
+        val front = facesFront(preMeasure, width, height)
+
+        // Slim proportional legs anchored inside the body; on side profiles, alternate gently across z.
+        val legTopR = (bodyScale * 0.21f).coerceIn(0.066f, 0.108f)
+        val legFootR = (legTopR * 0.72f).coerceIn(0.056f, 0.078f)
         for ((k, pair) in legStrokes.sortedBy { it.second[0] }.withIndex()) {
             val (strokeIdx, drawn) = pair
             val x = drawn[0]; val y = drawn[1]
-            val z = if (front || legs < 2) 0f else (if (k % 2 == 0) 1f else -1f) * (depth(x, y) * 0.8f).coerceIn(0.18f, 0.4f)
-            // It starts inside the body, so that it is joined to it.
+            val z = if (front || legs < 2) 0f else (if (k % 2 == 0) 1f else -1f) * (depth(x, y) * 0.52f).coerceIn(0.09f, 0.22f)
             val joint = discs.minByOrNull { hypot(it.x - x, it.y - y) - it.r }
             val leg = if (joint == null) drawn else {
                 val far = hypot(joint.x - x, joint.y - y)
-                val t = ((far - joint.r * 0.5f) / max(far, 1e-3f)).coerceIn(0f, 1f)
-                floatArrayOf(x + (joint.x - x) * t, y + (joint.y - y) * t) + drawn
+                if (far > joint.r + 0.35f) drawn else {
+                    val t = ((far - joint.r * 0.55f) / max(far, 1e-3f)).coerceIn(0f, 1f)
+                    floatArrayOf(x + (joint.x - x) * t, y + (joint.y - y) * t) + drawn
+                }
             }
-            limb(leg, 0.17f, 0.11f, "step", z, blend = 0.18f, colorJson = partColorJson(strokeIdx))
+            addLimb(leg, legTopR, legFootR, "step", z0 = z, blend = 0.15f, colorJson = partColorJson(strokeIdx))
         }
-        // Nothing hangs in the air: what touches nothing gets a neck to the nearest thing that holds.
+
+        // Hold everything together: any disconnected solid gets a slim bridge to the nearest anchored solid.
+        val bridgeR = if (scribble) 0.056f else 0.066f
         for ((from, to) in bridges(solids, cancel)) {
             val (lo, hi) = if (from[1] <= to[1]) from to to else to to from
-            parts += """{"k":"limb","b":0.18,"p":[[${n(lo[0])},${n(lo[1])},${n(lo[2])},0.10],[${n(hi[0])},${n(hi[1])},${n(hi[2])},0.10]]}"""
+            parts += """{"k":"limb","b":0.16,"p":[[${n(lo[0])},${n(lo[1])},${n(lo[2])},${n(bridgeR)}],[${n(hi[0])},${n(hi[1])},${n(hi[2])},${n(bridgeR)}]]}"""
         }
-        // All non-eye drawn strokes are painted directly into the skin atlas as brush lines (no tubes, IW-90).
+
+        // Paint the person's non-eye strokes as fine ink lines onto the skin atlas.
         val eyeSet = eyes.toSet()
-        val drawnIndices = if (denseScribble) {
+        val drawnIndices = if (scribble) {
             lines.indices.filter { it !in eyeSet }.sortedByDescending { lines[it].length }.take(18)
         } else {
             lines.indices.filter { it !in eyeSet }
@@ -247,47 +342,807 @@ object LocalDesign {
             val p = simplify(lines[idx].line, 0.03f)
             if (p.size >= 4) p else null
         }
-        // Living eyes with harmonized jewel iris colour; side-view single eye mirrors cleanly to both sides (IW-86).
-        val eyeMidX = if (eyes.isNotEmpty()) eyes.map { lines[it].midX }.average().toFloat() else 0f
-        val bodyCenterX = if (discs.isNotEmpty()) discs.map { it.x }.average().toFloat() else lines.map { it.midX }.average().toFloat()
+
+        // Emit provisional eyes (uniform radius for pairs), then seat them onto the exact smooth-union surface below.
+        val details = ArrayList<String>()
         val eyeIrisHex = hex(palette.irisHex)
-        for ((eIdx, i) in eyes.withIndex()) {
-            val s = lines[i]
-            val r = (s.size * 0.48f).coerceIn(0.068f, 0.16f)
-            val ez = depth(s.midX, s.midY)
-            if (eyes.size == 1 && !front) {
-                val headDir = if (s.midX >= bodyCenterX) 1f else -1f
-                details += """{"k":"eye","m":1,"c":[${n(s.midX)},${n(s.midY)},${n(ez)}],"r":${n(r)},"d":[${n(headDir * 0.55f)},0.06,0.82],"color":"$eyeIrisHex"}"""
-            } else {
-                val side = if (eyes.size == 2) (if (s.midX < eyeMidX) -0.08f else 0.08f) else (if (eIdx == 0) -0.06f else 0.06f)
-                details += """{"k":"eye","c":[${n(s.midX)},${n(s.midY)},${n(ez)}],"r":${n(r)},"d":[${n(side)},0.04,1.0],"color":"$eyeIrisHex"}"""
+        val bodyCenterX = if (discs.isNotEmpty()) discs.map { it.x }.average().toFloat() else lines.map { it.midX }.average().toFloat()
+        if (eyes.isNotEmpty()) {
+            val meanSize = eyes.map { lines[it].size }.average().toFloat()
+            val eyeMidX = eyes.map { lines[it].midX }.average().toFloat()
+            val eyeMidY = eyes.map { lines[it].midY }.average().toFloat()
+            val snapY = eyes.size == 2 && abs(lines[eyes[0]].midY - lines[eyes[1]].midY) < 0.06f
+            val sharedR = (meanSize * 0.44f).coerceIn(0.056f, 0.115f)
+            for ((eIdx, i) in eyes.withIndex()) {
+                val s = lines[i]
+                val ey = if (snapY) eyeMidY else s.midY
+                val localD = depth(s.midX, ey)
+                val r = min(sharedR, max(0.052f, localD * 0.44f))
+                if (eyes.size == 1 && !front) {
+                    val headDir = if (s.midX >= bodyCenterX) 1f else -1f
+                    details += """{"k":"eye","m":1,"c":[${n(s.midX)},${n(ey)},${n(localD)}],"r":${n(r)},"d":[${n(headDir * 0.55f)},0.06,0.82],"color":"$eyeIrisHex"}"""
+                } else {
+                    val side = if (eyes.size == 2) (if (s.midX < eyeMidX) -0.08f else 0.08f) else (if (eIdx == 0) -0.06f else 0.06f)
+                    details += """{"k":"eye","c":[${n(s.midX)},${n(ey)},${n(localD)}],"r":${n(r)},"d":[${n(side)},0.04,1.0],"color":"$eyeIrisHex"}"""
+                }
             }
         }
         cancel.check()
 
-        val measure = measure(lines, rings.map { it.second }, max(paperW, paperH) / 1000f, width, height, legs, eyes.size)
-        val result = DesignParser.parseOwn(write(measure, seed, parts, details, palette, discs.isEmpty(), denseScribble)) as? DesignResult.Success ?: return null
-        val d = result.design
+        val measure = measure(lines, grid, discs, max(paperW, paperH) / 1000f, width, height, legs, eyes.size)
+        val json = write(measure, seed, parts, details, palette, discs.isEmpty(), scribble, front)
+        val result = DesignParser.parseOwn(json) as? DesignResult.Success ?: return null
+        val seated = seatEyesOnSurface(result.design)
+        val finalDesign = SoundBody.join(seated)
         val withLines = FormDesign(
-            d.name, d.story, d.kind, d.viewDistance, d.skin,
-            // A stand-in carries the person's own lines on its skin, so no mouth is added as a tube (IW-107).
-            d.parts, d.details.filterNot { it is Line }, d.world, d.nature, d.life, d.declaredLegs, d.others, d.atX, d.atZ,
+            finalDesign.name, finalDesign.story, finalDesign.kind, finalDesign.viewDistance, finalDesign.skin,
+            finalDesign.parts, finalDesign.details.filterNot { it is Line }, finalDesign.world, finalDesign.nature,
+            finalDesign.life, finalDesign.declaredLegs, finalDesign.others, finalDesign.atX, finalDesign.atZ,
             drawnLines = drawnLines,
         )
         return Made(withLines, measure)
     }
 
-    private fun measure(lines: List<Stroke>, rings: List<FloatArray>, paper: Float, w: Float, h: Float, legs: Int, eyes: Int): Measure {
+    /** Places every eye cleanly on the smooth-union surface of [design]'s solids so none is buried or floating. */
+    private fun seatEyesOnSurface(design: FormDesign): FormDesign {
+        if (design.details.none { it is Eye }) return design
+        val solids = design.parts.filter { !(it is Ball && it.cut) }
+        if (solids.isEmpty()) return design
+        val maxZ = solids.maxOf { p ->
+            when (p) {
+                is Ball -> abs(p.center.z) + p.radii.z
+                is Box -> abs(p.center.z) + p.half.z
+                is Limb -> (0 until p.nodes.size step 4).maxOf { abs(p.nodes[it + 2]) + p.nodes[it + 3] }
+            }
+        } + 0.6f
+
+        fun sdf(x: Float, y: Float, z: Float): Float {
+            var acc = Float.MAX_VALUE
+            val q = P3(x, y, z)
+            for (p in solids) {
+                val d = Anatomy.distance(p, q)
+                val k = p.blend.coerceAtLeast(1e-4f)
+                acc = if (acc == Float.MAX_VALUE) d else {
+                    val h = max(k - abs(acc - d), 0f) / k
+                    min(acc, d) - h * h * k * 0.25f
+                }
+            }
+            return acc
+        }
+
+        val adjusted = design.details.map { d ->
+            if (d !is Eye) return@map d
+            val ex = d.center.x; val ey = d.center.y
+            // March outward along +z from z = 0 to locate the outermost zero crossing of the clay surface.
+            var lo = 0f
+            var hi = maxZ
+            val step = 0.04f
+            var z = maxZ
+            var found = false
+            while (z >= 0f) {
+                if (sdf(ex, ey, z) <= 0f) {
+                    lo = z
+                    hi = min(maxZ, z + step)
+                    found = true
+                    break
+                }
+                z -= step
+            }
+            if (!found) return@map d
+            repeat(12) {
+                val mid = (lo + hi) * 0.5f
+                if (sdf(ex, ey, mid) <= 0f) lo = mid else hi = mid
+            }
+            val surfaceZ = (lo + hi) * 0.5f
+            Eye(P3(ex, ey, surfaceZ + d.radius * 0.14f), d.radius, d.look, d.color, d.mirror).also { it.tag = d.tag }
+        }
+        return FormDesign(
+            design.name, design.story, design.kind, design.viewDistance, design.skin,
+            design.parts, adjusted, design.world, design.nature, design.life,
+            design.declaredLegs, design.others, design.atX, design.atZ, design.drawnLines,
+        )
+    }
+
+    // ---------- Grid gap closing, flood-fill & soft interior fill ----------
+
+    private fun buildRegionGrid(
+        lines: List<Stroke>,
+        wallIndices: List<Int>,
+        minX: Float,
+        maxX: Float,
+        minY: Float,
+        maxY: Float,
+        width: Float,
+        height: Float,
+        whole: Float,
+        cancel: CancelCheck,
+    ): RegionGrid {
+        val step = max(0.036f, max(width, height) / 112f)
+        val pad = step * 3f
+        val x0 = minX - pad
+        val y0 = minY - pad
+        val nx = (ceil((maxX + pad - x0) / step).toInt() + 1).coerceIn(8, 130)
+        val ny = (ceil((maxY + pad - y0) / step).toInt() + 1).coerceIn(8, 130)
+        val wall = BooleanArray(nx * ny)
+
+        fun rasterizeSeg(ax: Float, ay: Float, bx: Float, by: Float) {
+            val dist = hypot(bx - ax, by - ay)
+            val steps = max(1, ceil(dist / (step * 0.42f)).toInt())
+            for (k in 0..steps) {
+                val t = k / steps.toFloat()
+                val gx = ((ax + (bx - ax) * t - x0) / step).toInt().coerceIn(1, nx - 2)
+                val gy = ((ay + (by - ay) * t - y0) / step).toInt().coerceIn(1, ny - 2)
+                wall[gx + nx * gy] = true
+            }
+        }
+
+        for (i in wallIndices) {
+            val p = lines[i].line
+            for (k in 0 until p.size - 2 step 2) rasterizeSeg(p[k], p[k + 1], p[k + 2], p[k + 3])
+            if (lines[i].closed && p.size >= 4) rasterizeSeg(p[p.size - 2], p[p.size - 1], p[0], p[1])
+        }
+
+        // Close small gaps between open endpoints that belong to an outline without bridging parallel hanging limbs.
+        val gapLimit = (whole * 0.14f).coerceIn(0.22f, 0.52f)
+        val sealDist = step * 1.75f
+        val lowBand = minY + height * 0.24f
+        class Endpoint(val strokeIdx: Int, val atStart: Boolean, val x: Float, val y: Float, val tx: Float, val ty: Float)
+        val endpoints = ArrayList<Endpoint>()
+        for (i in wallIndices) {
+            val s = lines[i]
+            if (s.closed || s.line.size < 4) continue
+            val p = s.line
+            val tStart = endpointTangent(p, atStart = true)
+            val tEnd = endpointTangent(p, atStart = false)
+            endpoints += Endpoint(i, true, p[0], p[1], tStart.first, tStart.second)
+            endpoints += Endpoint(i, false, p[p.size - 2], p[p.size - 1], tEnd.first, tEnd.second)
+        }
+
+        for (ep in endpoints) {
+            cancel.check()
+            val s = lines[ep.strokeIdx]
+            // First seal any 1-cell junction/raster gap (<= sealDist) so flood-fill cannot leak between adjacent cells.
+            var nearestOtherD = Float.MAX_VALUE
+            var nearestOtherX = Float.NaN; var nearestOtherY = Float.NaN
+            for (j in wallIndices) if (j != ep.strokeIdx) {
+                val (d, qx, qy) = pointToStrokeDist(ep.x, ep.y, lines[j].line)
+                if (d < nearestOtherD) { nearestOtherD = d; nearestOtherX = qx; nearestOtherY = qy }
+            }
+            if (nearestOtherD <= sealDist) {
+                if (nearestOtherD > step * 0.35f && nearestOtherX.isFinite()) {
+                    rasterizeSeg(ep.x, ep.y, nearestOtherX, nearestOtherY)
+                }
+                continue
+            }
+            if (s.length < 0.14f) continue
+            // Never bridge a downward-pointing ground-level tip across to a neighbouring limb.
+            if (ep.ty < -0.45f && ep.y < lowBand) continue
+
+            val maxGap = min(gapLimit, s.length * 0.85f)
+            var bestD = maxGap
+            var bestX = Float.NaN; var bestY = Float.NaN
+
+            // 1. Check other open endpoints (including the opposite end of the same stroke).
+            for (other in endpoints) {
+                if (other === ep) continue
+                if (other.ty < -0.45f && other.y < lowBand) continue
+                val d = hypot(other.x - ep.x, other.y - ep.y)
+                if (d >= bestD || d < 1e-4f) continue
+                if (other.strokeIdx == ep.strokeIdx && s.length < d * 2.1f) continue
+                val ux = (other.x - ep.x) / d; val uy = (other.y - ep.y) / d
+                val sameDir = ep.tx * other.tx + ep.ty * other.ty
+                val aimedA = ep.tx * ux + ep.ty * uy
+                val aimedB = -(other.tx * ux + other.ty * uy)
+                val ok = sameDir < 0.55f && aimedA > -0.05f && aimedB > -0.05f
+                if (ok) { bestD = d; bestX = other.x; bestY = other.y }
+            }
+
+            // 2. Check nearest interior point on another wall stroke (outline end stopping slightly short of a wall).
+            // Avoid curling a nearly straight single-sided protruding line back onto the same stroke it starts from.
+            val otherEndX = if (ep.atStart) s.line[s.line.size - 2] else s.line[0]
+            val otherEndY = if (ep.atStart) s.line[s.line.size - 1] else s.line[1]
+            val chordRatio = hypot(ep.x - otherEndX, ep.y - otherEndY) / max(s.length, 1e-4f)
+            for (j in wallIndices) {
+                if (j == ep.strokeIdx) continue
+                val (d, qx, qy) = pointToStrokeDist(ep.x, ep.y, lines[j].line)
+                if (d >= bestD || d < 1e-4f) continue
+                val otherTouchesSame = pointToStrokeDist(otherEndX, otherEndY, lines[j].line).first < 0.08f
+                if (otherTouchesSame && chordRatio > 0.78f && d > 0.08f) continue
+                val ux = (qx - ep.x) / d; val uy = (qy - ep.y) / d
+                val aimed = ep.tx * ux + ep.ty * uy
+                if (aimed > 0.05f) { bestD = d; bestX = qx; bestY = qy }
+            }
+
+            if (bestX.isFinite()) rasterizeSeg(ep.x, ep.y, bestX, bestY)
+        }
+
+        // 4-connected BFS flood-fill from border to mark all exterior cells, plus morphological closing (r = 3 cells)
+        // so hand-drawn outline gaps up to ~6 cells close into a solid interior without closing narrow limb gaps.
+        val outside = BooleanArray(nx * ny)
+        val queue = IntArray(nx * ny)
+        var head = 0; var tail = 0
+        fun push(idx: Int) {
+            if (!outside[idx] && !wall[idx]) { outside[idx] = true; queue[tail++] = idx }
+        }
+        for (x in 0 until nx) { push(x); push(x + nx * (ny - 1)) }
+        for (y in 0 until ny) { push(y * nx); push(nx - 1 + y * nx) }
+        while (head < tail) {
+            val c = queue[head++]
+            val cx = c % nx; val cy = c / nx
+            if (cx > 0) push(c - 1)
+            if (cx < nx - 1) push(c + 1)
+            if (cy > 0) push(c - nx)
+            if (cy < ny - 1) push(c + nx)
+        }
+
+        // Scale-aware morphological closing:
+        // Pass 1 (r = 3 cells): closes small hand gaps in any outline without bridging between separate limbs.
+        // Pass 2 (r = 6..7 cells): closes wider outline openings only when the enclosed body is much larger than the gap.
+        fun morphologicalFill(closeR: Int, minAreaFrac: Float, minSpanOverGap: Float) {
+            val closedWall = BooleanArray(nx * ny)
+            for (y in 0 until ny) for (x in 0 until nx) {
+                if (!wall[x + nx * y]) continue
+                val y0c = max(0, y - closeR); val y1c = min(ny - 1, y + closeR)
+                val x0c = max(0, x - closeR); val x1c = min(nx - 1, x + closeR)
+                for (yy in y0c..y1c) {
+                    val dy = yy - y
+                    for (xx in x0c..x1c) {
+                        val dx = xx - x
+                        if (dx * dx + dy * dy <= closeR * closeR + 1) closedWall[xx + nx * yy] = true
+                    }
+                }
+            }
+            val outsideClosed = BooleanArray(nx * ny)
+            head = 0; tail = 0
+            fun pushC(idx: Int) {
+                if (!outsideClosed[idx] && !closedWall[idx]) { outsideClosed[idx] = true; queue[tail++] = idx }
+            }
+            for (x in 0 until nx) { pushC(x); pushC(x + nx * (ny - 1)) }
+            for (y in 0 until ny) { pushC(y * nx); pushC(nx - 1 + y * nx) }
+            while (head < tail) {
+                val c = queue[head++]
+                val cx = c % nx; val cy = c / nx
+                if (cx > 0) pushC(c - 1)
+                if (cx < nx - 1) pushC(c + 1)
+                if (cy > 0) pushC(c - nx)
+                if (cy < ny - 1) pushC(c + nx)
+            }
+            val morphInside = BooleanArray(nx * ny)
+            val depthBfs = IntArray(nx * ny) { -1 }
+            head = 0; tail = 0
+            for (i in morphInside.indices) {
+                if (!outsideClosed[i] && !closedWall[i]) {
+                    morphInside[i] = true; depthBfs[i] = 0; queue[tail++] = i
+                }
+            }
+            while (head < tail) {
+                val c = queue[head++]
+                val d0 = depthBfs[c]
+                if (d0 >= closeR) continue
+                val cx = c % nx; val cy = c / nx
+                fun grow(nb: Int) {
+                    if (!wall[nb] && depthBfs[nb] < 0) {
+                        morphInside[nb] = true; depthBfs[nb] = d0 + 1; queue[tail++] = nb
+                    }
+                }
+                if (cx > 0) grow(c - 1)
+                if (cx < nx - 1) grow(c + 1)
+                if (cy > 0) grow(c - nx)
+                if (cy < ny - 1) grow(c + nx)
+            }
+            if (minAreaFrac <= 0f && minSpanOverGap <= 0f) {
+                for (i in outside.indices) if (morphInside[i]) outside[i] = false
+                return
+            }
+            // Filter coarse-pass components: accept only genuine large body cavities, never small pockets between limbs.
+            val seen = BooleanArray(nx * ny)
+            val cellsBuf = IntArray(nx * ny)
+            val gapSpan = 2f * closeR * step
+            val minArea = minAreaFrac * width * height
+            for (i in morphInside.indices) {
+                if (!morphInside[i] || seen[i]) continue
+                var h2 = 0; var t2 = 0
+                seen[i] = true; cellsBuf[t2++] = i
+                var bx0 = nx; var bx1 = 0; var by0 = ny; var by1 = 0
+                while (h2 < t2) {
+                    val c = cellsBuf[h2++]
+                    val cx = c % nx; val cy = c / nx
+                    if (cx < bx0) bx0 = cx; if (cx > bx1) bx1 = cx
+                    if (cy < by0) by0 = cy; if (cy > by1) by1 = cy
+                    fun vis(nb: Int) { if (morphInside[nb] && !seen[nb]) { seen[nb] = true; cellsBuf[t2++] = nb } }
+                    if (cx > 0) vis(c - 1)
+                    if (cx < nx - 1) vis(c + 1)
+                    if (cy > 0) vis(c - nx)
+                    if (cy < ny - 1) vis(c + nx)
+                }
+                val area = t2 * step * step
+                val span = max(bx1 - bx0 + 1, by1 - by0 + 1) * step
+                if (area >= minArea && span >= gapSpan * minSpanOverGap) {
+                    for (k in 0 until t2) outside[cellsBuf[k]] = false
+                }
+            }
+        }
+        morphologicalFill(closeR = 3, minAreaFrac = 0f, minSpanOverGap = 0f)
+        val wideR = (min(nx, ny) * 0.11f).toInt().coerceIn(5, 7)
+        morphologicalFill(closeR = wideR, minAreaFrac = 0.105f, minSpanOverGap = 2.0f)
+
+        // Internal walls flanked on all sides by non-outside dissolve into the smooth interior body.
+        val insideMask = BooleanArray(nx * ny)
+        for (y in 1 until ny - 1) for (x in 1 until nx - 1) {
+            val c = x + nx * y
+            if (outside[c]) continue
+            if (!wall[c]) {
+                insideMask[c] = true
+            } else if (!outside[c - 1] && !outside[c + 1] && !outside[c - nx] && !outside[c + nx]) {
+                insideMask[c] = true
+            }
+        }
+
+        // Two-pass Chamfer distance transform inside insideMask.
+        val dist = FloatArray(nx * ny) { if (insideMask[it]) 1e6f else 0f }
+        for (y in 1 until ny - 1) for (x in 1 until nx - 1) {
+            val c = x + nx * y
+            if (!insideMask[c]) continue
+            dist[c] = minOf(dist[c], dist[c - 1] + step, dist[c - nx] + step, dist[c - nx - 1] + step * 1.414f, dist[c - nx + 1] + step * 1.414f)
+        }
+        for (y in ny - 2 downTo 1) for (x in nx - 2 downTo 1) {
+            val c = x + nx * y
+            if (!insideMask[c]) continue
+            dist[c] = minOf(dist[c], dist[c + 1] + step, dist[c + nx] + step, dist[c + nx + 1] + step * 1.414f, dist[c + nx - 1] + step * 1.414f)
+        }
+
+        // Connected components of insideMask, plus raw pocket count (separated by walls) for scribble detection.
+        val comp = IntArray(nx * ny) { -1 }
+        val maxList = ArrayList<Float>()
+        val areaList = ArrayList<Float>()
+        for (i in insideMask.indices) {
+            if (!insideMask[i] || comp[i] >= 0) continue
+            val cid = maxList.size
+            var h2 = 0; var t2 = 0
+            comp[i] = cid; queue[t2++] = i
+            var maxD = 0f; var cells = 0
+            while (h2 < t2) {
+                val c = queue[h2++]
+                cells++
+                if (dist[c] > maxD) maxD = dist[c]
+                val cx = c % nx; val cy = c / nx
+                if (cx > 0 && insideMask[c - 1] && comp[c - 1] < 0) { comp[c - 1] = cid; queue[t2++] = c - 1 }
+                if (cx < nx - 1 && insideMask[c + 1] && comp[c + 1] < 0) { comp[c + 1] = cid; queue[t2++] = c + 1 }
+                if (cy > 0 && insideMask[c - nx] && comp[c - nx] < 0) { comp[c - nx] = cid; queue[t2++] = c - nx }
+                if (cy < ny - 1 && insideMask[c + nx] && comp[c + nx] < 0) { comp[c + nx] = cid; queue[t2++] = c + nx }
+            }
+            maxList += maxD
+            areaList += cells * step * step
+        }
+
+        val seenPocket = BooleanArray(nx * ny)
+        var pockets = 0
+        for (i in insideMask.indices) {
+            if (outside[i] || wall[i] || seenPocket[i]) continue
+            var h2 = 0; var t2 = 0
+            seenPocket[i] = true; queue[t2++] = i
+            var cells = 0
+            while (h2 < t2) {
+                val c = queue[h2++]
+                cells++
+                val cx = c % nx; val cy = c / nx
+                fun visit(nb: Int) { if (!outside[nb] && !wall[nb] && !seenPocket[nb]) { seenPocket[nb] = true; queue[t2++] = nb } }
+                if (cx > 0) visit(c - 1)
+                if (cx < nx - 1) visit(c + 1)
+                if (cy > 0) visit(c - nx)
+                if (cy < ny - 1) visit(c + nx)
+            }
+            if (cells >= 4) pockets++
+        }
+
+        return RegionGrid(
+            x0, y0, step, nx, ny, wall, outside, insideMask, dist, comp,
+            maxList.toFloatArray(), areaList.toFloatArray(), pockets,
+        )
+    }
+
+    /** Extracts overlapping soft discs covering every significant enclosed interior component. */
+    private fun fillGrid(grid: RegionGrid, width: Float, height: Float, cancel: CancelCheck): List<Disc> {
+        val minR = 0.085f
+        val minArea = 0.045f
+        val maxDepth = max(0.26f, min(width, height) * 0.27f)
+        val valid = BooleanArray(grid.compMaxDist.size) { grid.compMaxDist[it] >= minR && grid.compArea[it] >= minArea }
+        if (valid.none { it }) return emptyList()
+
+        val candidates = ArrayList<Int>()
+        for (i in grid.dist.indices) {
+            val cid = grid.comp[i]
+            if (cid >= 0 && valid[cid] && grid.dist[i] >= minR) candidates += i
+        }
+        candidates.sortByDescending { grid.dist[it] }
+
+        val covered = BooleanArray(grid.nx * grid.ny)
+        val found = ArrayList<Disc>()
+        for (i in candidates) {
+            if (found.size >= MAX_BALLS) break
+            if (covered[i]) continue
+            cancel.check()
+            val cx = grid.x0 + (i % grid.nx) * grid.step
+            val cy = grid.y0 + (i / grid.nx) * grid.step
+            val r = grid.dist[i]
+            val rz = min(r * 0.76f, maxDepth).coerceAtLeast(0.09f)
+            found += Disc(cx, cy, r, rz, grid.comp[i])
+            val reach = r * 0.68f
+            val gx0 = max(0, ((cx - reach - grid.x0) / grid.step).toInt())
+            val gx1 = min(grid.nx - 1, ((cx + reach - grid.x0) / grid.step).toInt())
+            val gy0 = max(0, ((cy - reach - grid.y0) / grid.step).toInt())
+            val gy1 = min(grid.ny - 1, ((cy + reach - grid.y0) / grid.step).toInt())
+            for (gy in gy0..gy1) for (gx in gx0..gx1) {
+                if (hypot(grid.x0 + gx * grid.step - cx, grid.y0 + gy * grid.step - cy) <= reach) {
+                    covered[gx + grid.nx * gy] = true
+                }
+            }
+        }
+        return found
+    }
+
+    // ---------- Strict eye detection (Law 2) ----------
+
+    private fun findEyes(
+        lines: List<Stroke>,
+        grid: RegionGrid,
+        discs: List<Disc>,
+        width: Float,
+        height: Float,
+        whole: Float,
+        ground: Float,
+    ): List<Int> {
+        val angularOuter = isPredominantlyAngular(lines, grid, whole)
+        val maxMark = max(0.30f, whole * 0.12f)
+        val candidates = ArrayList<Int>()
+        for (i in lines.indices) {
+            val s = lines[i]
+            if (s.size > maxMark || s.length > max(0.75f, s.size * 3.6f)) continue
+            if (s.size > 0.05f) {
+                val aspect = max(s.spanX, s.spanY) / max(min(s.spanX, s.spanY), 0.025f)
+                if (aspect > 2.3f) continue
+            }
+            // Must be a dot/short mark or a smooth closed oval/circle (never a triangle/square/diamond).
+            val roundMark = if (s.closed) {
+                val perim = s.length + gap(s.line)
+                val circ = 4f * PI.toFloat() * abs(area(s.line)) / max(perim * perim, 1e-4f)
+                circ >= 0.58f && countSharpCorners(s.line, 0.03f) < 3
+            } else {
+                s.size <= 0.17f && s.length <= 0.40f
+            }
+            if (!roundMark) continue
+
+            // Must sit strictly inside a filled region, away from the outer boundary and isolated from other strokes.
+            val cid = grid.compAt(s.midX, s.midY)
+            if (cid < 0) continue
+            val boundaryDist = grid.distAt(s.midX, s.midY)
+            if (boundaryDist < max(0.045f, s.size * 0.32f)) continue
+            if (touchesAnyOtherStroke(lines, i, 0.045f)) continue
+            // Must sit in the upper part of the whole drawing.
+            if (s.midY < ground + height * 0.43f) continue
+            candidates += i
+        }
+        if (candidates.isEmpty() || candidates.size > 6) return emptyList()
+
+        val high = candidates.sortedByDescending { lines[it].midY }
+
+        // 1. Look for one clean, symmetric, same-sized pair in the same head region.
+        var bestPair: Pair<Int, Int>? = null
+        var bestScore = Float.MAX_VALUE
+        for (aIdx in high.indices) {
+            val a = lines[high[aIdx]]
+            val compA = grid.compAt(a.midX, a.midY)
+            for (bIdx in aIdx + 1 until high.size) {
+                val b = lines[high[bIdx]]
+                if (grid.compAt(b.midX, b.midY) != compA) continue
+                val dx = abs(a.midX - b.midX)
+                val dy = abs(a.midY - b.midY)
+                if (dx < 0.09f || dx > width * 0.55f) continue
+                if (dy > max(0.12f, dx * 0.28f)) continue
+                val sMin = min(a.size, b.size); val sMax = max(a.size, b.size)
+                if (sMax > max(sMin * 1.85f, 0.07f)) continue
+                val midX = (a.midX + b.midX) * 0.5f
+                val midY = (a.midY + b.midY) * 0.5f
+                if (!segmentInsideComp(grid, a.midX, a.midY, b.midX, b.midY, compA)) continue
+                val (lx, rx) = grid.horizontalSpan(midX, midY, compA)
+                val localW = (rx - lx).coerceAtLeast(0.1f)
+                if (dx > localW * 0.68f) continue
+                val centerOff = abs(midX - (lx + rx) * 0.5f) / localW
+                if (centerOff > 0.28f) continue
+                val score = centerOff + dy / max(dx, 0.1f) - (midY - ground) / height * 0.35f
+                if (score < bestScore) { bestScore = score; bestPair = high[aIdx] to high[bIdx] }
+            }
+        }
+        if (bestPair != null) {
+            // If many marks exist, accept the pair only if it clearly sits near the top above the rest.
+            if (candidates.size > 4) {
+                val pairY = (lines[bestPair.first].midY + lines[bestPair.second].midY) * 0.5f
+                val othersAbove = candidates.count { it != bestPair.first && it != bestPair.second && lines[it].midY >= pairY - 0.05f }
+                if (othersAbove > 0) return emptyList()
+            }
+            return listOf(bestPair.first, bestPair.second)
+        }
+
+        // 2. Single side-profile eye: never on angular/polygonal outer shapes, and only in an upper/end head lobe.
+        if (angularOuter || candidates.size > 2) return emptyList()
+        val maxDiscR = discs.maxOf { it.r }
+        val compBoxX0 = FloatArray(grid.compMaxDist.size) { Float.MAX_VALUE }
+        val compBoxX1 = FloatArray(grid.compMaxDist.size) { -Float.MAX_VALUE }
+        for (d in discs) {
+            if (d.x - d.r < compBoxX0[d.comp]) compBoxX0[d.comp] = d.x - d.r
+            if (d.x + d.r > compBoxX1[d.comp]) compBoxX1[d.comp] = d.x + d.r
+        }
+        for (i in high) {
+            val s = lines[i]
+            val cid = grid.compAt(s.midX, s.midY)
+            val (ly, ry) = grid.verticalSpan(s.midX, s.midY, cid)
+            val localH = (ry - ly).coerceAtLeast(0.1f)
+            val localRelY = (s.midY - ly) / localH
+            if (localRelY < 0.42f) continue
+            val localR = grid.distAt(s.midX, s.midY)
+            val inSmallLobe = localR < maxDiscR * 0.72f || localH < height * 0.62f
+            val cx0 = compBoxX0[cid]; val cx1 = compBoxX1[cid]
+            val span = (cx1 - cx0).coerceAtLeast(0.1f)
+            val nearEnd = (s.midX - cx0) / span < 0.36f || (cx1 - s.midX) / span < 0.36f
+            val elongated = width > height * 1.15f
+            if (inSmallLobe || (elongated && nearEnd)) return listOf(i)
+        }
+        return emptyList()
+    }
+
+    /** True when the outer boundary strokes are predominantly straight line segments meeting at crisp corners. */
+    private fun isPredominantlyAngular(lines: List<Stroke>, grid: RegionGrid, whole: Float): Boolean {
+        var straightLen = 0f
+        var outerLen = 0f
+        var corners = 0
+        for (s in lines) {
+            if (s.length < max(0.28f, whole * 0.08f)) continue
+            // Measure only strokes that lie on or near the outer boundary.
+            val p = s.line
+            var onOuter = 0
+            val pts = p.size / 2
+            for (k in 0 until pts) {
+                val gx = grid.gx(p[k * 2]); val gy = grid.gy(p[k * 2 + 1])
+                val c = gx + grid.nx * gy
+                if (!grid.insideMask[c] || grid.dist[c] < grid.step * 2.2f) onOuter++
+            }
+            if (onOuter < pts * 0.45f) continue
+            val simp = simplify(p, 0.055f)
+            val segs = simp.size / 2 - 1
+            if (segs <= 0) continue
+            outerLen += s.length
+            // Long straight segments with sharp turns between them indicate polygonal / geometric contours.
+            for (k in 0 until segs) {
+                val dx = simp[(k + 1) * 2] - simp[k * 2]
+                val dy = simp[(k + 1) * 2 + 1] - simp[k * 2 + 1]
+                val segLen = hypot(dx, dy)
+                if (segLen >= max(0.32f, whole * 0.09f)) straightLen += segLen
+            }
+            corners += countSharpCorners(simp, 0.02f)
+        }
+        return outerLen > 0.5f && corners >= 4 && (straightLen / outerLen) >= 0.72f
+    }
+
+    private fun countSharpCorners(line: FloatArray, thinStep: Float): Int {
+        val p = if (thinStep > 0f) thin(line, thinStep) else line
+        var corners = 0
+        var k = 2
+        while (k + 3 < p.size) {
+            val ax = p[k] - p[k - 2]; val ay = p[k + 1] - p[k - 1]
+            val bx = p[k + 2] - p[k]; val by = p[k + 3] - p[k + 1]
+            val d = hypot(ax, ay) * hypot(bx, by)
+            if (d > 1e-6f && acos(((ax * bx + ay * by) / d).coerceIn(-1f, 1f)) > (PI * 0.34)) {
+                corners++
+                k += 4
+            } else k += 2
+        }
+        return corners
+    }
+
+    private fun touchesAnyOtherStroke(lines: List<Stroke>, idx: Int, margin: Float): Boolean {
+        val s = lines[idx]
+        for (j in lines.indices) {
+            if (j == idx) continue
+            val o = lines[j]
+            if (s.x1 + margin < o.x0 || o.x1 + margin < s.x0 || s.y1 + margin < o.y0 || o.y1 + margin < s.y0) continue
+            for (k in s.line.indices step 2) {
+                if (pointToStrokeDist(s.line[k], s.line[k + 1], o.line).first < margin) return true
+            }
+        }
+        return false
+    }
+
+    private fun segmentInsideComp(grid: RegionGrid, ax: Float, ay: Float, bx: Float, by: Float, cid: Int): Boolean {
+        val steps = max(2, ceil(hypot(bx - ax, by - ay) / grid.step).toInt())
+        for (k in 1 until steps) {
+            val t = k / steps.toFloat()
+            if (grid.compAt(ax + (bx - ax) * t, ay + (by - ay) * t) != cid) return false
+        }
+        return true
+    }
+
+    // ---------- Splitting strokes into exterior appendages vs interior/boundary contours ----------
+
+    /** Extracts contiguous sub-polylines of [line] that lie outside the filled interior discs. */
+    private fun exteriorRuns(line: FloatArray, grid: RegionGrid, discs: List<Disc>): List<FloatArray> {
+        val count = line.size / 2
+        if (count < 2) return emptyList()
+        val ext = BooleanArray(count) { i ->
+            val x = line[i * 2]; val y = line[i * 2 + 1]
+            !grid.isInside(x, y) && minDistToDiscs(discs, x, y) > 0.045f
+        }
+        val runs = ArrayList<FloatArray>()
+        var i = 0
+        while (i < count) {
+            if (!ext[i]) { i++; continue }
+            var j = i
+            while (j < count && ext[j]) j++
+            // Include one neighboring anchor point on each side if available so the branch meets the boundary cleanly.
+            val a = max(0, i - 1)
+            val b = min(count - 1, j)
+            if (b > a) {
+                val sub = FloatArray((b - a + 1) * 2) { k -> line[(a + k / 2) * 2 + k % 2] }
+                if (lengthOf(sub) >= 0.12f) runs += sub
+            }
+            i = j
+        }
+        return runs
+    }
+
+    /** Boundary runs where discs leave a sharp corner or narrow tip unfilled. */
+    private fun uncoveredBoundaryRuns(line: FloatArray, grid: RegionGrid, discs: List<Disc>): List<FloatArray> {
+        val count = line.size / 2
+        if (count < 3) return emptyList()
+        val need = BooleanArray(count) { i ->
+            val x = line[i * 2]; val y = line[i * 2 + 1]
+            val gx = grid.gx(x); val gy = grid.gy(y)
+            val onEdge = !grid.insideMask[gx + grid.nx * gy] || grid.dist[gx + grid.nx * gy] < grid.step * 1.5f
+            onEdge && minDistToDiscs(discs, x, y) > 0.032f
+        }
+        val runs = ArrayList<FloatArray>()
+        var i = 0
+        while (i < count) {
+            if (!need[i]) { i++; continue }
+            var j = i
+            while (j < count && need[j]) j++
+            val a = max(0, i - 1)
+            val b = min(count - 1, j)
+            if (b > a) {
+                val sub = FloatArray((b - a + 1) * 2) { k -> line[(a + k / 2) * 2 + k % 2] }
+                if (lengthOf(sub) >= 0.14f) runs += sub
+            }
+            i = j
+        }
+        return runs
+    }
+
+    /** Extends the body-facing end of an exterior branch slightly into the nearest disc so it fuses cleanly. */
+    private fun anchorToBody(run: FloatArray, discs: List<Disc>): FloatArray {
+        if (discs.isEmpty() || run.size < 4) return run
+        val d0 = minDistToDiscs(discs, run[0], run[1])
+        val d1 = minDistToDiscs(discs, run[run.size - 2], run[run.size - 1])
+        val ordered = if (d0 <= d1) run else reverseLine(run)
+        val x = ordered[0]; val y = ordered[1]
+        val joint = discs.minByOrNull { hypot(it.x - x, it.y - y) - it.r } ?: return ordered
+        val far = hypot(joint.x - x, joint.y - y)
+        if (far > joint.r + 0.35f) return ordered
+        val pull = min(far, max(0.08f, far - joint.r * 0.65f))
+        if (pull <= 0.01f || far < 1e-4f) return ordered
+        val t = (pull / far).coerceIn(0f, 1f)
+        return floatArrayOf(x + (joint.x - x) * t, y + (joint.y - y) * t) + ordered
+    }
+
+    private fun minDistToDiscs(discs: List<Disc>, x: Float, y: Float): Float {
+        var best = Float.MAX_VALUE
+        for (d in discs) {
+            val v = hypot(d.x - x, d.y - y) - d.r
+            if (v < best) best = v
+        }
+        return best
+    }
+
+    private fun reverseLine(p: FloatArray): FloatArray {
+        val count = p.size / 2
+        return FloatArray(p.size) { p[(count - 1 - it / 2) * 2 + it % 2] }
+    }
+
+    // ---------- Geometry helpers ----------
+
+    private fun endpointTangent(p: FloatArray, atStart: Boolean): Pair<Float, Float> {
+        val count = p.size / 2
+        val ex = if (atStart) p[0] else p[(count - 1) * 2]
+        val ey = if (atStart) p[1] else p[(count - 1) * 2 + 1]
+        var acc = 0f
+        var bx = ex; var by = ey
+        if (atStart) {
+            for (i in 1 until count) {
+                val nx = p[i * 2]; val ny = p[i * 2 + 1]
+                acc += hypot(nx - bx, ny - by)
+                bx = nx; by = ny
+                if (acc >= 0.20f) break
+            }
+        } else {
+            for (i in count - 2 downTo 0) {
+                val nx = p[i * 2]; val ny = p[i * 2 + 1]
+                acc += hypot(nx - bx, ny - by)
+                bx = nx; by = ny
+                if (acc >= 0.20f) break
+            }
+        }
+        val dx = ex - bx; val dy = ey - by
+        val len = hypot(dx, dy).coerceAtLeast(1e-5f)
+        return (dx / len) to (dy / len)
+    }
+
+    private fun pointToStrokeDist(x: Float, y: Float, p: FloatArray): Triple<Float, Float, Float> {
+        if (p.size == 2) return Triple(hypot(x - p[0], y - p[1]), p[0], p[1])
+        var bestD = Float.MAX_VALUE; var bx = p[0]; var by = p[1]
+        for (i in 0 until p.size - 2 step 2) {
+            val ax = p[i]; val ay = p[i + 1]
+            val dx = p[i + 2] - ax; val dy = p[i + 3] - ay
+            val u = (((x - ax) * dx + (y - ay) * dy) / max(dx * dx + dy * dy, 1e-12f)).coerceIn(0f, 1f)
+            val qx = ax + dx * u; val qy = ay + dy * u
+            val d = hypot(x - qx, y - qy)
+            if (d < bestD) { bestD = d; bx = qx; by = qy }
+        }
+        return Triple(bestD, bx, by)
+    }
+
+    /** Counts strict interior crossings of structural segments (length >= [minSeg], filtering pixel jitter). */
+    private fun countCrossings(lines: List<Stroke>, minSeg: Float, cancel: CancelCheck): Int {
+        val simp = lines.map { simplify(it.line, 0.06f) }
+        var total = 0
+        for (a in simp.indices) {
+            cancel.check()
+            val pa = simp[a]; val sa = lines[a]
+            val nA = pa.size / 2 - 1
+            if (nA <= 0) continue
+            for (b in a until simp.indices.last + 1) {
+                val pb = simp[b]; val sb = lines[b]
+                if (a != b && (sa.x1 < sb.x0 || sb.x1 < sa.x0 || sa.y1 < sb.y0 || sb.y1 < sa.y0)) continue
+                val nB = pb.size / 2 - 1
+                if (nB <= 0) continue
+                for (i in 0 until nA) {
+                    val ax = pa[i * 2]; val ay = pa[i * 2 + 1]; val bx = pa[i * 2 + 2]; val by = pa[i * 2 + 3]
+                    if (hypot(bx - ax, by - ay) < minSeg) continue
+                    val jStart = if (a == b) i + 3 else 0
+                    for (j in jStart until nB) {
+                        val cx = pb[j * 2]; val cy = pb[j * 2 + 1]; val dx = pb[j * 2 + 2]; val dy = pb[j * 2 + 3]
+                        if (hypot(dx - cx, dy - cy) < minSeg) continue
+                        if (max(ax, bx) < min(cx, dx) || max(cx, dx) < min(ax, bx) || max(ay, by) < min(cy, dy) || max(cy, dy) < min(ay, by)) continue
+                        val den = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx)
+                        if (abs(den) < 1e-8f) continue
+                        val u = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / den
+                        val v = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / den
+                        if (u > 0.14f && u < 0.86f && v > 0.14f && v < 0.86f) {
+                            total++
+                            if (total >= 24) return total
+                        }
+                    }
+                }
+            }
+        }
+        return total
+    }
+
+    private fun measure(
+        lines: List<Stroke>,
+        grid: RegionGrid,
+        discs: List<Disc>,
+        paper: Float,
+        w: Float,
+        h: Float,
+        legs: Int,
+        eyes: Int,
+    ): Measure {
         var corners = 0
         var length = 0f
         for (s in lines) {
             length += s.length
-            // A face or a spot says nothing about the character of the outline.
             if (s.size < 0.45f) continue
             val p = thin(s.line, 0.11f)
             var k = 2
             while (k + 5 < p.size) {
-                // The turn across one step, so that a corner cut in two still counts once and a gentle curve not at all.
                 val ax = p[k] - p[k - 2]; val ay = p[k + 1] - p[k - 1]
                 val bx = p[k + 4] - p[k + 2]; val by = p[k + 5] - p[k + 3]
                 val d = hypot(ax, ay) * hypot(bx, by)
@@ -297,27 +1152,34 @@ object LocalDesign {
                 } else k += 2
             }
         }
-        val round = rings.maxByOrNull { abs(area(it)) }?.let { ring ->
-            val around = lengthOf(ring) + gap(ring)
-            (4f * PI.toFloat() * abs(area(ring)) / max(around * around, 1e-3f)).coerceIn(0f, 1f)
-        } ?: 0f
+        val mainArea = grid.compArea.maxOrNull() ?: 0f
+        val mainR = grid.compMaxDist.maxOrNull() ?: 0f
+        val roundness = if (discs.isNotEmpty() && mainArea > 0.04f) {
+            // Ratio of inscribed circle area to total component area: 1 for a perfect circle, low for thin/star shapes.
+            (PI.toFloat() * mainR * mainR / mainArea).coerceIn(0f, 1f)
+        } else 0f
         return Measure(
             paper = paper.coerceIn(0f, 1f),
             long = ((max(w, h) / min(w, h) - 1.3f) / 2.2f).coerceIn(0f, 1f),
             sharp = (corners / max(length, 2f) * 1.6f).coerceIn(0f, 1f),
-            round = ((round - 0.45f) / 0.4f).coerceIn(0f, 1f),
+            round = ((roundness - 0.35f) / 0.50f).coerceIn(0f, 1f),
             legs = legs,
             eyes = eyes,
         )
     }
 
-    /** Drawn from the front it looks at the person; a side view keeps its profile. */
-    private fun facesFront(m: Measure) = m.long < 0.25f && (m.eyes == 2 || m.eyes == 0 && m.legs < 3)
+    /** Drawn from the front it looks at the person; a horizontal profile keeps its side view. */
+    private fun facesFront(m: Measure, w: Float, h: Float): Boolean = when {
+        m.eyes >= 2 -> true
+        m.eyes == 1 -> false
+        else -> m.legs < 3 && (w / h) < 1.90f
+    }
 
     /** The shortest ways, from ball to ball, that join all [solids] to the first and largest. */
     private fun bridges(solids: List<List<FloatArray>>, cancel: CancelCheck): List<Pair<FloatArray, FloatArray>> {
         if (solids.size < 2) return emptyList()
-        fun between(a: FloatArray, b: FloatArray) = sqrt((a[0] - b[0]).let { it * it } + (a[1] - b[1]).let { it * it } + (a[2] - b[2]).let { it * it }) - a[3] - b[3]
+        fun between(a: FloatArray, b: FloatArray) =
+            sqrt((a[0] - b[0]).let { it * it } + (a[1] - b[1]).let { it * it } + (a[2] - b[2]).let { it * it }) - a[3] - b[3]
         val first = solids.indices.maxBy { i -> solids[i].sumOf { (it[3] * it[3]).toDouble() } }
         class Way(var gap: Float, var from: FloatArray, var to: FloatArray)
         val open = solids.indices.filter { it != first }.associateWithTo(LinkedHashMap()) { Way(Float.MAX_VALUE, solids[it][0], solids[first][0]) }
@@ -335,7 +1197,7 @@ object LocalDesign {
         while (open.isNotEmpty()) {
             val next = open.minBy { it.value.gap }
             open.remove(next.key)
-            if (next.value.gap > 0.02f) found += next.value.from to next.value.to
+            if (next.value.gap > 0.015f) found += next.value.from to next.value.to
             reach(solids[next.key])
         }
         return found
@@ -360,9 +1222,17 @@ object LocalDesign {
 
     private class LocalPalette(val tintHex: Int, val accentHex: Int, val irisHex: Int)
 
+    /** SplitMix64 bit-mix so nearby or short-hash seeds spread evenly across the mineral palette. */
+    private fun mixSeed(seed: Long): Int {
+        var z = seed + -7046029254386353131L
+        z = (z xor (z ushr 30)) * -4658895280553007687L
+        z = (z xor (z ushr 27)) * -7723592293110778485L
+        z = z xor (z ushr 31)
+        return (z ushr 33).toInt() and 0x7fffffff
+    }
+
     private fun resolvePalette(strokes: List<FloatArray>, colors: List<Int>, seed: Long): LocalPalette {
-        val pick = (((seed ushr 7) % 1000).toInt() + 1000) % 1000
-        // Weighted stroke colours when the person supplied them; otherwise refined mineral ink-and-wash pigments.
+        val pick = mixSeed(seed)
         val weighted = HashMap<Int, Float>()
         for (i in strokes.indices) {
             val c = colors.getOrElse(i) { -1 }
@@ -381,36 +1251,30 @@ object LocalDesign {
         return LocalPalette(tHex, aHex, iHex)
     }
 
-    /** Keeps pure sumi ink or bright user pigments luminous and readable under painterly light. */
+    /** Keeps pure dark ink or user pigments light, luminous and readable under painterly light. */
     private fun refineUserColor(rgb: Int): Int {
         val r = ((rgb shr 16) and 0xFF) / 255f
         val g = ((rgb shr 8) and 0xFF) / 255f
         val b = (rgb and 0xFF) / 255f
         val lum = r * 0.299f + g * 0.587f + b * 0.114f
-        // Pure near-black sumi ink lifts gently into deep luminous indigo-ink so shading and highlights still read.
-        if (lum < 0.14f) return 0x3b4d63
+        if (lum < 0.18f) return 0x6a86a4
         return rgb and 0xFFFFFF
     }
 
     private fun partnerAccent(tint: Int): Int {
         val r = ((tint shr 16) and 0xFF) / 255f
         val g = ((tint shr 8) and 0xFF) / 255f
-        val b = (tint and 0xFF) / 255f
+        val b = (rgbBlue(tint)) / 255f
         val lum = r * 0.299f + g * 0.587f + b * 0.114f
-        return if (lum > 0.62f) {
-            // Pale pigment pairs with warm ochre-vermilion mineral accent.
-            0xc45838
-        } else {
-            // Mid/deep pigment pairs with luminous warm rice-paper gold accent.
-            0xeedbb4
-        }
+        return if (lum > 0.72f) 0x568b86 else 0xf6eed8
     }
+
+    private fun rgbBlue(rgb: Int): Int = rgb and 0xFF
 
     private fun partnerIris(tint: Int): Int {
         val r = ((tint shr 16) and 0xFF) / 255f
-        val g = ((tint shr 8) and 0xFF) / 255f
         val b = (tint and 0xFF) / 255f
-        return if (r > b + 0.18f) 0x2d7e6b else 0xd9962b
+        return if (r > b + 0.18f) 0x2d7e6b else 0xd4902a
     }
 
     private fun colorDistance(a: Int, b: Int): Float {
@@ -429,9 +1293,10 @@ object LocalDesign {
         details: List<String>,
         palette: LocalPalette,
         openOnly: Boolean,
-        denseScribble: Boolean,
+        scribble: Boolean,
+        front: Boolean,
     ): String {
-        val pick = (((seed ushr 7) % 1000).toInt() + 1000) % 1000
+        val pick = mixSeed(seed)
         val small = m.paper < 0.25f
         val fear = 0.15f + 0.65f * m.sharp + if (small) 0.15f else 0f
         val curiosity = 0.45f + 0.3f * m.long + if (small) 0.15f else 0f
@@ -460,29 +1325,16 @@ object LocalDesign {
         }
         val tint = hex(palette.tintHex)
         val accent = hex(palette.accentHex)
-        // Material coat & pattern follow the strokes themselves (never forcing scales onto an unpatterned line, IW-86).
         val material = when {
-            m.legs > 0 -> "soft"
-            denseScribble -> "paper"
-            m.sharp > 0.45f && openOnly -> "paper"
-            m.sharp > 0.45f -> "stone"
-            m.round > 0.50f -> "shell"
-            m.long > 0.40f -> "paper"
+            scribble || openOnly -> "paper"
+            m.round > 0.55f -> "shell"
             else -> "soft"
         }
-        val pattern = when {
-            denseScribble -> "clouds"
-            m.sharp > 0.45f -> "leiwen"
-            m.round > 0.50f -> "clouds"
-            m.legs > 0 -> "stripes"
-            m.long > 0.40f -> "clouds"
-            else -> "clouds"
-        }
-        val dark = if (material == "stone" || material == "paper") 0.03f else 0.04f
-        val front = facesFront(m)
+        // Keep the wash calm so the lighter belly and the person's own fine ink lines stay clear.
+        val pattern = if (scribble || openOnly) "none" else "clouds"
+        val dark = 0.03f
         val idle = if (m.round > 0.5f) "swell" else "sway"
         val touch = if (m.sharp > 0.45f) """{"do":"shrink"},{"do":"hop"}""" else """{"do":"swell"},{"do":"spin"}"""
-        // Short enough to stand whole in the inscription.
         val first = if (small) "Small" else listOf("Quiet", "Warm", "Young", "Kind")[pick % 4]
         val name = first + " " + when {
             m.sharp > 0.45f -> "Thorn"
@@ -504,13 +1356,15 @@ object LocalDesign {
             """"world":${WORLDS[(pick / SKINS.size) % WORLDS.size]}}"""
     }
 
-    /** Mineral pigments (tint, warm companion accent, contrasting jewel iris) when strokes carry no colour. */
+    /** Light, friendly mineral pigments from the paintings (tint, warm companion accent, iris). */
     private val SKINS = listOf(
-        Triple(0x2f748f, 0xeedcb8, 0xd9962b),
-        Triple(0x2e8c72, 0xf1e7cc, 0xd8882e),
-        Triple(0xc8553a, 0xf4cf7a, 0x2c7a68),
-        Triple(0x526b96, 0xecdab4, 0xd99a2b),
-        Triple(0xb8863c, 0xf4ebd2, 0x2f687a),
+        Triple(0x6ea894, 0xf6eed8, 0xd48e2a), // celadon jade & rice-paper cream
+        Triple(0x5f98be, 0xf4e5be, 0xd6932e), // clear azurite & warm parchment
+        Triple(0xd4a65e, 0xf9f2df, 0x2f7e6a), // warm golden ochre & ivory
+        Triple(0x7ca97c, 0xf5ecd6, 0xcf842c), // soft sage malachite & linen
+        Triple(0xd5c09b, 0x528b8a, 0x2d7568), // warm sand-paper & mineral teal
+        Triple(0x7892b8, 0xf5ebd4, 0xd69630), // gentle indigo mist & pearl cream
+        Triple(0xd9997c, 0xf8edd6, 0x2d7d6c), // soft apricot-wash & ivory
     )
 
     private val WORLDS = listOf(
@@ -526,57 +1380,6 @@ object LocalDesign {
     )
 
     private fun n(v: Float): String = String.format(Locale.ROOT, "%.3f", v)
-
-    /** Round discs that together cover the inside of every ring, the widest first. */
-    private fun fill(rings: List<FloatArray>, cancel: CancelCheck): List<Disc> {
-        if (rings.isEmpty()) return emptyList()
-        val x0 = rings.minOf { r -> (r.indices step 2).minOf { r[it] } } - CELL * 2
-        val y0 = rings.minOf { r -> (1 until r.size step 2).minOf { r[it] } } - CELL * 2
-        val nx = ((rings.maxOf { r -> (r.indices step 2).maxOf { r[it] } } - x0) / CELL).toInt() + 3
-        val ny = ((rings.maxOf { r -> (1 until r.size step 2).maxOf { r[it] } } - y0) / CELL).toInt() + 3
-        val d = FloatArray(nx * ny)
-        for (ring in rings) {
-            cancel.check()
-            for (y in 0 until ny) for (x in 0 until nx) {
-                if (d[x + nx * y] == 0f && inside(ring, x0 + x * CELL, y0 + y * CELL)) d[x + nx * y] = 1e6f
-            }
-        }
-        // Distance to the outline, in two sweeps.
-        for (pass in 0..1) for (k in 0 until nx * ny) {
-            val i = if (pass == 0) k else nx * ny - 1 - k
-            val x = i % nx; val y = i / nx
-            if (d[i] == 0f || x == 0 || y == 0 || x == nx - 1 || y == ny - 1) continue
-            val s = if (pass == 0) -1 else 1
-            d[i] = minOf(d[i], d[i + s] + CELL, d[i + s * nx] + CELL, minOf(d[i + s * nx + 1], d[i + s * nx - 1]) + CELL * 1.41f)
-        }
-        val found = ArrayList<Disc>()
-        val covered = BooleanArray(nx * ny)
-        for (i in d.indices.filter { d[it] >= 0.14f }.sortedByDescending { d[it] }) {
-            if (found.size >= MAX_BALLS) break
-            if (covered[i]) continue
-            val cx = x0 + (i % nx) * CELL; val cy = y0 + (i / nx) * CELL; val r = d[i]
-            found += Disc(cx, cy, r, min(r, DEEPEST))
-            val reach = r * 0.85f
-            for (y in max(0, ((cy - reach - y0) / CELL).toInt())..min(ny - 1, ((cy + reach - y0) / CELL).toInt())) {
-                for (x in max(0, ((cx - reach - x0) / CELL).toInt())..min(nx - 1, ((cx + reach - x0) / CELL).toInt())) {
-                    if (hypot(x0 + x * CELL - cx, y0 + y * CELL - cy) <= reach) covered[x + nx * y] = true
-                }
-            }
-        }
-        return found
-    }
-
-    private fun inside(ring: FloatArray, x: Float, y: Float): Boolean {
-        var odd = false
-        var j = ring.size - 2
-        for (i in 0 until ring.size - 1 step 2) {
-            if ((ring[i + 1] > y) != (ring[j + 1] > y) &&
-                x < (ring[j] - ring[i]) * (y - ring[i + 1]) / (ring[j + 1] - ring[i + 1]) + ring[i]
-            ) odd = !odd
-            j = i
-        }
-        return odd
-    }
 
     private fun area(ring: FloatArray): Float {
         var sum = 0f
@@ -596,13 +1399,6 @@ object LocalDesign {
         var sum = 0f
         for (i in 2 until line.size step 2) sum += hypot(line[i] - line[i - 2], line[i + 1] - line[i - 1])
         return sum
-    }
-
-    /** A closed line begun and ended at its lowest point. */
-    private fun fromLowest(ring: FloatArray): FloatArray {
-        val count = ring.size / 2
-        val low = (0 until count).minBy { ring[it * 2 + 1] }
-        return FloatArray((count + 1) * 2) { ring[(low + it / 2) % count * 2 + it % 2] }
     }
 
     /** Drops points that lie nearer than [step] to the one kept before. */

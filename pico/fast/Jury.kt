@@ -67,6 +67,7 @@ private const val LOOSE_MIN_CM = 2.0f
 private val HEADERS = arrayOf(
     "Drawing", "Own (no AI)", "Front", "3/4", "Side", "1.5m Face", "Worst Rear", "20s Free Life",
 )
+private val OWN_HEADERS = arrayOf("Drawing", "Own Front", "Own 3/4", "Own Side")
 
 private class RowOut(
     val index: Int,
@@ -94,6 +95,7 @@ private class EyeReport(val offCm: Float, val buriedCount: Int)
 fun main(args: Array<String>) {
     var tileW = DEFAULT_W
     var tileH = DEFAULT_H
+    var ownOnly = false
     val plain = ArrayList<String>()
     var i = 0
     while (i < args.size) {
@@ -102,12 +104,14 @@ fun main(args: Array<String>) {
             val parts = args[i++].split("x")
             tileW = parts[0].toInt()
             tileH = parts[1].toInt()
+        } else if (a == "--own") {
+            ownOnly = true
         } else if (!a.startsWith("--")) {
             plain += a
         }
     }
     if (plain.size != 2) {
-        println("usage: tools/fast.sh jury <folder> <out.png> [--size 240x180]")
+        println("usage: tools/fast.sh jury <folder> <out.png> [--own] [--size 240x180]")
         exitProcess(2)
     }
     val folder = File(plain[0])
@@ -120,7 +124,17 @@ fun main(args: Array<String>) {
         ?.sortedBy { it.name }
         ?.filterNot { isStrokeArrayFile(it) }
         .orEmpty()
-    if (jsonFiles.isEmpty()) {
+    val items: List<Pair<String, File?>> = if (jsonFiles.isNotEmpty()) {
+        jsonFiles.map { it.nameWithoutExtension to it }
+    } else if (ownOnly) {
+        folder.listFiles { f -> f.isFile && f.name.endsWith(".png") }
+            ?.sortedBy { it.name }
+            ?.map { it.nameWithoutExtension to null }
+            .orEmpty()
+    } else {
+        emptyList()
+    }
+    if (items.isEmpty()) {
         println("no answer JSON files in ${folder.path}")
         exitProcess(1)
     }
@@ -129,15 +143,18 @@ fun main(args: Array<String>) {
     val pool = ForkJoinPool(2)
     val rows: List<RowOut> = try {
         pool.submit<List<RowOut>> {
-            jsonFiles.indices.toList().parallelStream().map { idx ->
-                processRow(idx + 1, jsonFiles[idx], tileW, tileH)
+            items.indices.toList().parallelStream().map { idx ->
+                val (stem, jsonFile) = items[idx]
+                if (ownOnly) processOwnRow(idx + 1, folder, stem, jsonFile, tileW, tileH)
+                else processRow(idx + 1, jsonFile!!, tileW, tileH)
             }.toList()
         }.get()
     } finally {
         pool.shutdown()
     }
 
-    val sheet = composeSheet(rows, tileW, tileH)
+    val headers = if (ownOnly) OWN_HEADERS else HEADERS
+    val sheet = composeSheet(rows, headers, tileW, tileH)
     outFile.parentFile?.mkdirs()
     writePng(outFile, sheet)
     val secs = (System.currentTimeMillis() - started) / 1000.0
@@ -415,6 +432,50 @@ private fun renderDrawingTile(img: BufferedImage, w: Int, h: Int): Picture {
     return bufferedToPicture(tile)
 }
 
+private fun ownThreeQuarterYaw(front: Float): Float {
+    val fx = cos(front)
+    val fz = sin(front)
+    return when {
+        fz > 0.5f -> (PI / 2).toFloat() + 0.48f
+        fx >= 0f -> (PI / 2).toFloat() - 0.50f
+        else -> (PI / 2).toFloat() + 0.50f
+    }
+}
+
+private fun ownSideYaw(front: Float): Float =
+    if (sin(front) > 0.5f) PI.toFloat() else (PI / 2).toFloat()
+
+private fun processOwnRow(index: Int, folder: File, stem: String, jsonFile: File?, w: Int, h: Int): RowOut {
+    val tiles = arrayOfNulls<Picture>(OWN_HEADERS.size)
+    val alerts = ArrayList<String>()
+    var designName = stem
+    var crashed = false
+    if (jsonFile != null) {
+        runCatching {
+            val parsed = DesignParser.parse(jsonFile.readText())
+            if (parsed is DesignResult.Success && parsed.design.name.isNotBlank()) designName = parsed.design.name
+        }
+    }
+    val pngFile = File(folder, "$stem.png")
+    if (!pngFile.isFile) {
+        for (c in tiles.indices) tiles[c] = labelTile("no drawing", w, h, false)
+        return RowOut(index, stem, designName, tiles, alerts, false)
+    }
+    try {
+        val img = ImageIO.read(pngFile) ?: error("unreadable png")
+        tiles[0] = renderDrawingTile(img, w, h)
+        val views = buildOwnBeingViews(img, stem.hashCode().toLong() and 0xFFFFFFL, w, h, alerts)
+        tiles[1] = views[0]
+        tiles[2] = views[1]
+        tiles[3] = views[2]
+    } catch (t: Throwable) {
+        crashed = true
+        alerts += "own crash: ${shortError(t)}"
+        for (c in 1 until tiles.size) if (tiles[c] == null) tiles[c] = labelTile("own crash", w, h, true)
+    }
+    return RowOut(index, stem, designName, tiles, alerts, crashed)
+}
+
 private fun buildOwnBeingTile(img: BufferedImage, seed: Long, w: Int, h: Int): Picture {
     val (strokes, colors) = tracePngStrokes(img)
     if (strokes.isEmpty()) return labelTile("blank drawing", w, h, false)
@@ -432,7 +493,7 @@ private fun buildOwnBeingTile(img: BufferedImage, seed: Long, w: Int, h: Int): P
         val mine = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
         if (mine.isNotEmpty()) {
             val front = BodyFront.angle(clean)
-            return renderFramed(mine, skinSampler(world), front + 0.45f, 0.16f, 45f, w, h)
+            return renderFramed(mine, skinSampler(world), ownThreeQuarterYaw(front), 0.16f, 45f, w, h)
         }
     }
     val inflated = FormEngine.inflate(strokes, SUBJECT_FORM_LIMITS) ?: return labelTile("no form", w, h, false)
@@ -440,6 +501,66 @@ private fun buildOwnBeingTile(img: BufferedImage, seed: Long, w: Int, h: Int): P
     val mine = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
     if (mine.isEmpty()) return labelTile("no form", w, h, false)
     return renderFramed(mine, skinSampler(world), (PI / 2).toFloat() + 0.35f, 0.14f, 45f, w, h)
+}
+
+/** Returns [Front, 3/4, Side] renders for `--own` mode, plus still loose / eye diagnostics. */
+private fun buildOwnBeingViews(
+    img: BufferedImage,
+    seed: Long,
+    w: Int,
+    h: Int,
+    alerts: MutableList<String>,
+): Array<Picture> {
+    val (strokes, colors) = tracePngStrokes(img)
+    if (strokes.isEmpty()) return Array(3) { labelTile("blank drawing", w, h, false) }
+    val hasColor = colors.any { c ->
+        val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+        max(r, max(g, b)) - min(r, min(g, b)) > 45
+    }
+    val local = LocalDesign.of(strokes, seed, colors = if (hasColor) colors else null)?.design
+    if (local != null) {
+        val clean = subjectOnlyDesign(local)
+        val built = FormEngine.build(clean, seed, SUBJECT_FORM_LIMITS)
+        val world = PaintedWorld.of(built, clean.skin, seed, SUBJECT_PAINT_LIMITS)
+        val mine = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+        if (mine.isNotEmpty()) {
+            val stage = SubjectStage(clean, world, seed)
+            val restBatches = stage.mine
+            val front = stage.front
+            val ws = stage.worldScale
+            val bodyBatches = restBatches.indices.filter { restBatches[it].contourBase == null }
+            val components = extractComponents(restBatches, bodyBatches)
+            val rootIdx = findRootComponent(restBatches, components)
+            val bodyLongest = max(stage.x1 - stage.x0, max(stage.y1 - stage.y0, stage.z1 - stage.z0)).coerceAtLeast(0.1f)
+            val eyeGroups = findEyeGroups(clean, restBatches, bodyBatches)
+            val skinBatchIdx = restBatches.indexOfFirst { it.texture == PaintTexture.SKIN && it.contourBase == null }
+                .let { if (it >= 0) it else bodyBatches.first() }
+            val stillPositions = Array(restBatches.size) { restBatches[it].positions }
+            val stillLoose = measureLoose(stillPositions, components, rootIdx, ws, bodyLongest)
+            val stillEyes = measureEyesStill(stillPositions, skinBatchIdx, eyeGroups, built.sculpture?.field, ws)
+            if (stillLoose.count > 0) alerts += "loose still ${stillLoose.count} (${stillLoose.maxCm.roundToInt()}cm)"
+            val eyeIssues = ArrayList<String>()
+            if (stillEyes.offCm >= LOOSE_MIN_CM) eyeIssues += "still ${stillEyes.offCm.roundToInt()}cm"
+            if (stillEyes.buriedCount > 0) eyeIssues += "buried ${stillEyes.buriedCount}"
+            if (eyeIssues.isNotEmpty()) alerts += "eyes off head (${eyeIssues.joinToString(", ")})"
+            val skin = stage.skin
+            return arrayOf(
+                renderFramed(restBatches, skin, front, 0.08f, 45f, w, h),
+                renderFramed(restBatches, skin, ownThreeQuarterYaw(front), 0.16f, 45f, w, h),
+                renderFramed(restBatches, skin, ownSideYaw(front), 0.10f, 45f, w, h),
+            )
+        }
+    }
+    val inflated = FormEngine.inflate(strokes, SUBJECT_FORM_LIMITS) ?: return Array(3) { labelTile("no form", w, h, false) }
+    val world = PaintedWorld.of(inflated, seed, SUBJECT_PAINT_LIMITS)
+    val mine = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
+    if (mine.isEmpty()) return Array(3) { labelTile("no form", w, h, false) }
+    val skin = skinSampler(world)
+    return arrayOf(
+        renderFramed(mine, skin, (PI / 2).toFloat(), 0.08f, 45f, w, h),
+        renderFramed(mine, skin, (PI / 2).toFloat() + 0.35f, 0.14f, 45f, w, h),
+        renderFramed(mine, skin, PI.toFloat(), 0.10f, 45f, w, h),
+    )
 }
 
 /**
@@ -980,8 +1101,9 @@ private fun labelTile(text: String, w: Int, h: Int, danger: Boolean): Picture {
     return bufferedToPicture(img)
 }
 
-private fun composeSheet(rows: List<RowOut>, tileW: Int, tileH: Int): Picture {
-    val sheetW = MARGIN * 2 + COLS * tileW + (COLS - 1) * GAP
+private fun composeSheet(rows: List<RowOut>, headers: Array<String>, tileW: Int, tileH: Int): Picture {
+    val cols = headers.size
+    val sheetW = MARGIN * 2 + cols * tileW + (cols - 1) * GAP
     val rowH = tileH + CAPTION_H + ROW_GAP
     val sheetH = MARGIN * 2 + HEADER_H + rows.size * rowH
     val img = BufferedImage(sheetW, sheetH, BufferedImage.TYPE_INT_RGB)
@@ -996,9 +1118,9 @@ private fun composeSheet(rows: List<RowOut>, tileW: Int, tileH: Int): Picture {
     g.font = headFont
     g.color = Color(0x3a342c)
     val hFm = g.fontMetrics
-    for (c in 0 until COLS) {
+    for (c in 0 until cols) {
         val x = MARGIN + c * (tileW + GAP)
-        val label = HEADERS[c]
+        val label = headers[c]
         g.drawString(label, x + (tileW - hFm.stringWidth(label)) / 2, MARGIN + hFm.ascent + 2)
     }
     g.color = Color(0xd2c9b6)
@@ -1011,11 +1133,11 @@ private fun composeSheet(rows: List<RowOut>, tileW: Int, tileH: Int): Picture {
         val row = rows[rIdx]
         val y0 = MARGIN + HEADER_H + rIdx * rowH
 
-        for (c in 0 until COLS) {
+        for (c in 0 until cols) {
             val x0 = MARGIN + c * (tileW + GAP)
             val pic = row.tiles[c] ?: labelTile("—", tileW, tileH, false)
             blitPicture(img, pic, x0, y0)
-            g.color = if (row.crashed && c >= 2) Color(0xc81e1e) else Color(0xd0c7b4)
+            g.color = if (row.crashed && c >= 1) Color(0xc81e1e) else Color(0xd0c7b4)
             g.drawRect(x0, y0, tileW - 1, tileH - 1)
         }
 
