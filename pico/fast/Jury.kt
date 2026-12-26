@@ -58,11 +58,11 @@ private const val MARGIN = 10
 private const val HEADER_H = 26
 private const val CAPTION_H = 26
 private const val ROW_GAP = 6
-private const val SEED = 7L
-private const val DT = 1f / 30f
-private const val PAPER_HEX = 0xece5d4
+internal const val SEED = 7L
+internal const val DT = 1f / 30f
+internal const val PAPER_HEX = 0xece5d4
 private const val PAPER_LIGHT_HEX = 0xf7f3e8
-private const val LOOSE_MIN_CM = 2.0f
+internal const val LOOSE_MIN_CM = 2.0f
 
 private val HEADERS = arrayOf(
     "Drawing", "Own (no AI)", "Front", "3/4", "Side", "1.5m Face", "Worst Rear", "20s Free Life",
@@ -78,9 +78,9 @@ private class RowOut(
     val crashed: Boolean,
 )
 
-private class Component(val batchIdx: Int, val verts: IntArray)
+internal class Component(val batchIdx: Int, val verts: IntArray)
 
-private class EyeGroup(
+internal class EyeGroup(
     val batchIdx: Int,
     val verts: IntArray,
     val center: FloatArray,
@@ -88,11 +88,22 @@ private class EyeGroup(
     val radius: Float,
 )
 
-private class LooseReport(val count: Int, val maxCm: Float)
+internal class LooseReport(val count: Int, val maxCm: Float)
 
-private class EyeReport(val offCm: Float, val buriedCount: Int)
+internal class EyeReport(val offCm: Float, val buriedCount: Int)
+
+internal fun resolveFastPath(raw: String): File {
+    val f = File(raw)
+    if (f.isAbsolute) return f
+    val cwd = System.getProperty("fast.cwd")
+    return if (!cwd.isNullOrBlank()) File(cwd, raw) else f
+}
 
 fun main(args: Array<String>) {
+    if (args.any { it == "--strange" }) {
+        runStrange(args)
+        return
+    }
     var tileW = DEFAULT_W
     var tileH = DEFAULT_H
     var ownOnly = false
@@ -112,10 +123,11 @@ fun main(args: Array<String>) {
     }
     if (plain.size != 2) {
         println("usage: tools/fast.sh jury <folder> <out.png> [--own] [--size 240x180]")
+        println("       tools/fast.sh jury --strange <seed> <count> <folder> <out.png> [--size 128x96]")
         exitProcess(2)
     }
-    val folder = File(plain[0])
-    val outFile = File(plain[1])
+    val folder = resolveFastPath(plain[0])
+    val outFile = resolveFastPath(plain[1])
     if (!folder.isDirectory) {
         println("not a folder: ${folder.path}")
         exitProcess(2)
@@ -166,7 +178,7 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun isStrokeArrayFile(file: File): Boolean = runCatching {
+internal fun isStrokeArrayFile(file: File): Boolean = runCatching {
     val head = file.bufferedReader().use { r ->
         var ch = r.read()
         while (ch != -1 && ch.toChar().isWhitespace()) ch = r.read()
@@ -345,14 +357,14 @@ private fun processRow(index: Int, jsonFile: File, w: Int, h: Int): RowOut {
     return RowOut(index, stem, designName, tiles, alerts, crashed)
 }
 
-private fun shortError(t: Throwable): String {
+internal fun shortError(t: Throwable): String {
     val name = t.javaClass.simpleName
     val msg = t.message?.replace('\n', ' ')?.trim().orEmpty()
     val joined = if (msg.isEmpty()) name else "$name: $msg"
     return if (joined.length > 70) joined.take(67) + "..." else joined
 }
 
-private fun renderFramed(
+internal fun renderFramed(
     batches: List<PaintedBatch>,
     skin: ((Float, Float, FloatArray) -> Unit)?,
     yawRad: Float,
@@ -378,7 +390,7 @@ private fun renderFramed(
 }
 
 /** Places the camera 1.5 real-world metres before the face, looking straight at it. */
-private fun renderFaceAt150cm(stage: SubjectStage, w: Int, h: Int): Picture {
+internal fun renderFaceAt150cm(stage: SubjectStage, w: Int, h: Int): Picture {
     val batches = stage.mine
     val face = faceCenterOf(stage.design, batches, stage.front)
     val fx = cos(stage.front); val fz = sin(stage.front)
@@ -769,7 +781,7 @@ private fun rdpSimplify(path: IntArray, gw: Int, eps: Float): IntArray {
 
 // ---------- Machine checks: loose pieces (still & moving, in cm) and eyes not on the head ----------
 
-private fun extractComponents(batches: List<PaintedBatch>, indices: List<Int>): List<Component> {
+internal fun extractComponents(batches: List<PaintedBatch>, indices: List<Int>): List<Component> {
     val out = ArrayList<Component>()
     for (bIdx in indices) {
         val b = batches[bIdx]
@@ -796,7 +808,7 @@ private fun extractComponents(batches: List<PaintedBatch>, indices: List<Int>): 
     return out
 }
 
-private fun findRootComponent(batches: List<PaintedBatch>, components: List<Component>): Int {
+internal fun findRootComponent(batches: List<PaintedBatch>, components: List<Component>): Int {
     var bestSkin = -1; var bestSkinSize = -1
     var bestAny = 0; var bestAnySize = -1
     for (i in components.indices) {
@@ -812,7 +824,7 @@ private fun findRootComponent(batches: List<PaintedBatch>, components: List<Comp
  * Measures connected components that touch neither the main body nor any transitively attached piece.
  * Returns the count of loose pieces (>= [LOOSE_MIN_CM]) and the largest gap in real-world centimetres.
  */
-private fun measureLoose(
+internal fun measureLoose(
     positions: Array<FloatArray>,
     components: List<Component>,
     rootIdx: Int,
@@ -961,7 +973,7 @@ private fun measureLoose(
 }
 
 /** Expands declared eyes (including mirrored pairs) and binds each to its built mesh vertices. */
-private fun findEyeGroups(design: FormDesign, batches: List<PaintedBatch>, bodyBatches: List<Int>): List<EyeGroup> {
+internal fun findEyeGroups(design: FormDesign, batches: List<PaintedBatch>, bodyBatches: List<Int>): List<EyeGroup> {
     val declared = ArrayList<Triple<FloatArray, FloatArray, Float>>()
     for (e in design.details.filterIsInstance<Eye>()) {
         val len = sqrt(e.look.x * e.look.x + e.look.y * e.look.y + e.look.z * e.look.z).coerceAtLeast(1e-5f)
@@ -994,7 +1006,7 @@ private fun findEyeGroups(design: FormDesign, batches: List<PaintedBatch>, bodyB
     }
 }
 
-private fun measureEyesStill(
+internal fun measureEyesStill(
     positions: Array<FloatArray>,
     skinBatchIdx: Int,
     eyes: List<EyeGroup>,
@@ -1023,7 +1035,7 @@ private fun measureEyesStill(
     return EyeReport(maxOffCm, buried)
 }
 
-private fun measureEyesMoving(
+internal fun measureEyesMoving(
     positions: Array<FloatArray>,
     skinBatchIdx: Int,
     eyes: List<EyeGroup>,
@@ -1083,7 +1095,7 @@ private fun minEyeToSkinDist(positions: Array<FloatArray>, skin: FloatArray, eye
 
 // ---------- Sheet composition & labels ----------
 
-private fun labelTile(text: String, w: Int, h: Int, danger: Boolean): Picture {
+internal fun labelTile(text: String, w: Int, h: Int, danger: Boolean): Picture {
     val img = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
     val g = img.createGraphics()
     g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
@@ -1165,7 +1177,7 @@ private fun composeSheet(rows: List<RowOut>, headers: Array<String>, tileW: Int,
     return bufferedToPicture(img)
 }
 
-private fun blitPicture(dst: BufferedImage, src: Picture, x0: Int, y0: Int) {
+internal fun blitPicture(dst: BufferedImage, src: Picture, x0: Int, y0: Int) {
     val rgb = IntArray(src.w * src.h)
     val bytes = src.rgb
     for (i in rgb.indices) {
@@ -1177,7 +1189,7 @@ private fun blitPicture(dst: BufferedImage, src: Picture, x0: Int, y0: Int) {
     dst.setRGB(x0, y0, src.w, src.h, rgb, 0, src.w)
 }
 
-private fun bufferedToPicture(img: BufferedImage): Picture {
+internal fun bufferedToPicture(img: BufferedImage): Picture {
     val w = img.width; val h = img.height
     val rgb = IntArray(w * h)
     img.getRGB(0, 0, w, h, rgb, 0, w)
