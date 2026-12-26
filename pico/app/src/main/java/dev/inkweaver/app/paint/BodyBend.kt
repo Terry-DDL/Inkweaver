@@ -11,6 +11,7 @@ import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.Line
 import dev.inkweaver.app.form.Orb
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.form.Part
 import dev.inkweaver.app.form.PartMove
 import dev.inkweaver.app.form.Spike
 import kotlin.math.abs
@@ -74,6 +75,9 @@ internal class BodyBend private constructor(
 
     /** A round-ended piece from [a] to [b]; a ball or box is one with equal ends and three radii. */
     private class Capsule(val a: P3, val b: P3, val rx: Float, val ry: Float, val rz: Float) {
+        /** Which part of the drawing it is a piece of. */
+        var of = 0
+
         /** Signed distance to the surface, near enough for ellipsoids. */
         fun distance(x: Float, y: Float, z: Float): Float {
             val ux = b.x - a.x; val uy = b.y - a.y; val uz = b.z - a.z
@@ -127,6 +131,7 @@ internal class BodyBend private constructor(
         angle.fill(0f); heading.fill(0f); climb.fill(0f)
         air = null
         for (n in necks) { n.tiltX = 0f; n.tiltZ = 0f }
+        for (q in held) { q.fill(0f); q[0] = 1f }
         restChain.copyInto(chain)
     }
 
@@ -273,6 +278,108 @@ internal class BodyBend private constructor(
         return far + swung
     }
 
+    /** Each head's turn as found last, to start the next search from. */
+    private val held = Array(necks.size) { floatArrayOf(1f, 0f, 0f, 0f) }
+
+    /**
+     * What sits on a head goes with the head as one, whatever bent, raised or curled the body: clay and details alike,
+     * both sides of a pair. Each head is put back to its shape at rest (`basePos`), turned and moved as its posed skin
+     * (`outPos`, canonical) is on the whole; the neck passes over. No head goes into the ground.
+     */
+    fun hold(binds: Collection<PartRig.SkinBinding>, ground: Float) {
+        for (k in necks.indices) {
+            val from = DoubleArray(3); val to = DoubleArray(3)
+            var total = 0.0
+            var lowest = Float.MAX_VALUE
+            for (bind in binds) {
+                val w = bind.bend?.takeIf { bind.skin == null }?.level?.get(k) ?: continue
+                for (v in w.indices) {
+                    if (w[v] < CORE) continue
+                    total += 1.0
+                    for (a in 0..2) { from[a] += bind.basePos[v * 3 + a].toDouble(); to[a] += bind.outPos[v * 3 + a].toDouble() }
+                    lowest = min(lowest, bind.basePos[v * 3 + 1])
+                }
+            }
+            if (total < 4.0) continue
+            for (a in 0..2) { from[a] /= total; to[a] /= total }
+            // How the posed head lies against the resting one, taken together.
+            val m = DoubleArray(9)
+            for (bind in binds) {
+                val w = bind.bend?.takeIf { bind.skin == null }?.level?.get(k) ?: continue
+                for (v in w.indices) {
+                    if (w[v] < CORE) continue
+                    for (i in 0..2) for (j in 0..2) m[i * 3 + j] += (bind.outPos[v * 3 + i] - to[i]) * (bind.basePos[v * 3 + j] - from[j])
+                }
+            }
+            val r = turnOf(m, held[k])
+            var down = 0f
+            val floor = min(ground, lowest)
+            for (bind in binds) {
+                val w = bind.bend?.takeIf { bind.skin == null }?.level?.get(k) ?: continue
+                for (v in w.indices) {
+                    if (w[v] < CORE) continue
+                    val y = (to[1] + r[3] * (bind.basePos[v * 3] - from[0]) + r[4] * (bind.basePos[v * 3 + 1] - from[1]) +
+                        r[5] * (bind.basePos[v * 3 + 2] - from[2])).toFloat()
+                    down = max(down, floor - y)
+                }
+            }
+            to[1] += down.toDouble()
+            for (bind in binds) {
+                val level = bind.bend?.level?.get(k) ?: continue
+                // A detail goes by the place on the skin it sits on, so that the two never part.
+                val skin = bind.skin
+                val onSkin = skin?.bend?.level?.get(k)
+                val piece = bind.pieceOf
+                for (v in level.indices) {
+                    val w = if (onSkin != null && piece != null) onSkin[bind.detailAnchors[piece[v]].skinVertex] else level[v]
+                    if (w <= 0f) continue
+                    val o = v * 3
+                    val x = bind.basePos[o] - from[0]; val y = bind.basePos[o + 1] - from[1]; val z = bind.basePos[o + 2] - from[2]
+                    for (i in 0..2) {
+                        val there = (to[i] + r[i * 3] * x + r[i * 3 + 1] * y + r[i * 3 + 2] * z).toFloat()
+                        bind.outPos[o + i] += w * (there - bind.outPos[o + i])
+                    }
+                }
+            }
+        }
+    }
+
+    /** The turn nearest to [m] (rows first), found by steps from [q] (Müller and others, 2016). */
+    private fun turnOf(m: DoubleArray, q: FloatArray): DoubleArray {
+        var w = q[0].toDouble(); var x = q[1].toDouble(); var y = q[2].toDouble(); var z = q[3].toDouble()
+        val r = DoubleArray(9)
+        fun matrix() {
+            r[0] = 1 - 2 * (y * y + z * z); r[1] = 2 * (x * y - w * z); r[2] = 2 * (x * z + w * y)
+            r[3] = 2 * (x * y + w * z); r[4] = 1 - 2 * (x * x + z * z); r[5] = 2 * (y * z - w * x)
+            r[6] = 2 * (x * z - w * y); r[7] = 2 * (y * z + w * x); r[8] = 1 - 2 * (x * x + y * y)
+        }
+        for (step in 0 until TURN_STEPS) {
+            matrix()
+            var ox = 0.0; var oy = 0.0; var oz = 0.0; var along = 0.0
+            for (c in 0..2) {
+                ox += r[3 + c] * m[6 + c] - r[6 + c] * m[3 + c]
+                oy += r[6 + c] * m[c] - r[c] * m[6 + c]
+                oz += r[c] * m[3 + c] - r[3 + c] * m[c]
+                along += r[c] * m[c] + r[3 + c] * m[3 + c] + r[6 + c] * m[6 + c]
+            }
+            val scale = 1.0 / (kotlin.math.abs(along) + 1e-9)
+            ox *= scale; oy *= scale; oz *= scale
+            val a = kotlin.math.sqrt(ox * ox + oy * oy + oz * oz)
+            if (a < 1e-7) break
+            val s = kotlin.math.sin(a / 2) / a; val c = kotlin.math.cos(a / 2)
+            val bx = ox * s; val by = oy * s; val bz = oz * s
+            val nw = c * w - bx * x - by * y - bz * z
+            val nx = c * x + bx * w + by * z - bz * y
+            val ny = c * y - bx * z + by * w + bz * x
+            val nz = c * z + bx * y - by * x + bz * w
+            val n = kotlin.math.sqrt(nw * nw + nx * nx + ny * ny + nz * nz)
+            w = nw / n; x = nx / n; y = ny / n; z = nz / n
+        }
+        matrix()
+        q[0] = w.toFloat(); q[1] = x.toFloat(); q[2] = y.toFloat(); q[3] = z.toFloat()
+        return r
+    }
+
     /** [positions] are the places at rest, in canonical space. */
     fun bind(positions: FloatArray): Binding {
         val n = positions.size / 3
@@ -372,6 +479,9 @@ internal class BodyBend private constructor(
 
     companion object {
         private const val JOINTS = 16
+        /** Skin with at least this share of a head belongs to it wholly. */
+        private const val CORE = 0.9f
+        private const val TURN_STEPS = 24
         private const val JOIN_GAP = 0.08f
         private const val MAX_HEAD_YAW = 0.7f
         private const val NECK_JOINT = 0.436f
@@ -400,6 +510,7 @@ internal class BodyBend private constructor(
         private const val NECK = 1f
         private const val LONG = 4f
         private const val MAX_HEAD_SHARE = 0.35f
+        private const val MAX_LONG_HEAD_SHARE = 0.5f
         /** A face with no head of its own is about this share of the whole height. */
         private const val SUNK_FACE = 0.4f
         private const val MAX_BURIED = 0.5f
@@ -560,7 +671,8 @@ internal class BodyBend private constructor(
             // Each joint of a neck turns about 25 degrees; a head without a neck has the one.
             val joints = design.parts.filterIsInstance<Limb>().maxOfOrNull { neckJoints(it, parts, solids) } ?: 0
             val most = min(min(MAX_HEAD_YAW, max(1, joints) * NECK_JOINT), width / (radius * 2.2f))
-            val head = parts + onHead(design, parts, solids)
+            val whole = parts + grownFrom(design, parts, solids)
+            val head = whole + onHead(design, whole, solids.filter { it !in whole })
             val reach = head.maxOf { s ->
                 maxOf(hypot(s.a.x - px, s.a.z - pz), hypot(s.b.x - px, s.b.z - pz)) + max(s.rx, s.rz)
             }.coerceAtLeast(0.2f)
@@ -570,8 +682,15 @@ internal class BodyBend private constructor(
         private fun sides(mirror: Boolean) = if (mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
 
         private fun solids(design: FormDesign): List<Capsule> {
+            var n = 0
+            return design.parts.flatMap { p ->
+                sides(p.mirror).flatMap { side -> n++; solids(listOf(p), side).onEach { it.of = n } }
+            }
+        }
+
+        private fun solids(parts: List<Part>, side: Float): List<Capsule> {
             val out = ArrayList<Capsule>()
-            for (p in design.parts) for (side in sides(p.mirror)) when (p) {
+            for (p in parts) when (p) {
                 is Limb -> for (i in 0 until p.nodes.size - 4 step 4) {
                     val n = p.nodes
                     val r = max(n[i + 3], n[i + 7]).coerceAtLeast(0.02f)
@@ -595,11 +714,17 @@ internal class BodyBend private constructor(
          */
         private fun headSolids(solids: List<Capsule>, eyes: List<P3>): List<Capsule> {
             if (solids.size < 2) return emptyList()
-            val torso = solids.maxBy { it.volume }
+            // The trunk is the largest solid. A lump with the eyes on it that a whole part outweighs is a head on a long
+            // body, however much larger it is than each single piece of that body.
+            val biggest = solids.maxBy { it.volume }
+            val heaviest = solids.groupBy { it.of }.values.maxBy { own -> own.sumOf { it.volume.toDouble() } }
+            val long = biggest !in heaviest && eyes.any { biggest.distance(it.x, it.y, it.z) < 0.08f } &&
+                heaviest.sumOf { it.volume.toDouble() } > biggest.volume
+            val torso = if (long) heaviest else listOf(biggest)
             val found = LinkedHashSet<Capsule>()
             for (e in eyes) {
                 val near = solids.filter { it.distance(e.x, e.y, e.z) < 0.08f }
-                val small = near.filter { it !== torso }
+                val small = near.filter { it !in torso }
                 // An eye deep inside the torso alone belongs to no separate head. An eye lies on the surface of its
                 // head: a piece it is sunk deep into (more body behind a chin) is not the one.
                 small.minByOrNull { abs(it.distance(e.x, e.y, e.z)) }?.let { found += it }
@@ -614,18 +739,19 @@ internal class BodyBend private constructor(
             if (joined.size < found.size) return emptyList()
             val size = found.maxOf { it.volume }
             for (s in solids) {
-                if (s === torso || s in found || s.volume > size * 0.6f) continue
+                if (s in torso || s in found || s.volume > size * 0.6f) continue
             val mx = (s.a.x + s.b.x) / 2; val my = (s.a.y + s.b.y) / 2; val mz = (s.a.z + s.b.z) / 2
             val r = min(s.rx, min(s.ry, s.rz))
             val onMid = found.any { h -> h.distance(mx, my, mz) < r }
             val aOn = found.any { h -> h.distance(s.a.x, s.a.y, s.a.z) < 0.04f }
             val bOn = found.any { h -> h.distance(s.b.x, s.b.y, s.b.z) < 0.04f }
-            val onEndFree = (aOn && torso.distance(s.a.x, s.a.y, s.a.z) > 0.04f && torso.distance(s.b.x, s.b.y, s.b.z) > 0.15f) ||
-                (bOn && torso.distance(s.b.x, s.b.y, s.b.z) > 0.04f && torso.distance(s.a.x, s.a.y, s.a.z) > 0.15f)
+            fun off(p: P3) = torso.minOf { it.distance(p.x, p.y, p.z) }
+            val onEndFree = (aOn && off(s.a) > 0.04f && off(s.b) > 0.15f) || (bOn && off(s.b) > 0.04f && off(s.a) > 0.15f)
             if (onMid || onEndFree) found += s
             }
             val all = solids.sumOf { it.volume.toDouble() }.toFloat()
-            return if (found.sumOf { it.volume.toDouble() }.toFloat() > all * MAX_HEAD_SHARE) emptyList() else found.toList()
+            val most = all * if (long) MAX_LONG_HEAD_SHARE else MAX_HEAD_SHARE
+            return if (found.sumOf { it.volume.toDouble() }.toFloat() > most) emptyList() else found.toList()
         }
 
         /** The joints of [p] if it is a neck: it runs from inside the head into the rest of the body. */
@@ -665,12 +791,38 @@ internal class BodyBend private constructor(
         }
 
         /**
+         * The limbs and lumps that grow out of the head and end free of the rest: horns, ears, a muzzle, a knob on a
+         * stalk, however many joints they have. A neck does not: one of its ends lies in the body.
+         */
+        private fun grownFrom(design: FormDesign, head: List<Capsule>, solids: List<Capsule>): List<Capsule> {
+            val biggest = solids.filter { it !in head }.maxByOrNull { it.volume }
+            val groups = ArrayList<List<Capsule>>()
+            for (p in design.parts) for (side in sides(p.mirror)) {
+                val own = solids(listOf(p), side)
+                if (own.isNotEmpty() && own.none { it in head || it === biggest }) groups += own
+            }
+            val held = ArrayList(head)
+            val out = ArrayList<Capsule>()
+            fun within(list: List<Capsule>, p: P3) = list.any { it.distance(p.x, p.y, p.z) < ON_HEAD }
+            do {
+                val more = groups.filter { own ->
+                    val ends = listOf(own.first().a, own.last().b)
+                    // Rooted on what is held, and no end of it in any other part.
+                    val others = solids.filter { c -> c !in held && c !in own && groups.none { g -> c in g && g.any { s -> own.any { touch(it, s) } } } }
+                    ends.any { within(held, it) } && ends.none { within(others, it) && !within(held, it) }
+                }
+                for (own in more) { held += own; out += own }
+                groups.removeAll(more)
+            } while (more.isNotEmpty())
+            return out
+        }
+
+        /**
          * Every detail that stands on the head, so that it turns with it in one piece. What runs on from the head
          * along the rest of the body stays behind from where it is nearer to that than to the head.
          */
-        private fun onHead(design: FormDesign, head: List<Capsule>, solids: List<Capsule>): List<Capsule> {
+        private fun onHead(design: FormDesign, head: List<Capsule>, others: List<Capsule>): List<Capsule> {
             val out = ArrayList<Capsule>()
-            val others = solids.filter { it !in head }
             for (d in design.details) for (side in sides(d.mirror)) {
                 fun at(p: P3) = P3(p.x, p.y, p.z * side)
                 fun near(list: List<Capsule>, p: P3) = list.minOf { it.distance(p.x, p.y, p.z * side) }

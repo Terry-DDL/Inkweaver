@@ -23,6 +23,35 @@ object SoundBody {
         if (laid.details.none { d -> d is Eye }) laid else attach(stalks(single(flatten(grounded(it)))))
     }
 
+    /**
+     * Standing up may set a leg's end elsewhere. What was a hoof or paw of its own at that end goes along, so that a
+     * foot belongs to its leg.
+     */
+    fun shod(before: FormDesign, stood: FormDesign): FormDesign {
+        if (before === stood || before.parts.size != stood.parts.size) return stood
+        val moved = stood.parts.toMutableList()
+        var changed = false
+        for ((old, leg) in before.parts.zip(stood.parts)) {
+            if (old !is Limb || leg !is Limb || old === leg || leg.move != PartMove.STEP) continue
+            val a = old.nodes.size - 4; val b = leg.nodes.size - 4
+            val dx = leg.nodes[b] - old.nodes[a]; val dy = leg.nodes[b + 1] - old.nodes[a + 1]; val dz = leg.nodes[b + 2] - old.nodes[a + 2]
+            if (hypot(hypot(dx, dy), dz) < TOUCH) continue
+            val end = P3(old.nodes[a], old.nodes[a + 1], old.nodes[a + 2])
+            val thick = old.nodes[a + 3]
+            for ((i, p) in before.parts.withIndex()) {
+                if (p is Limb || !solid(p) || p.mirror != old.mirror) continue
+                val c = Anatomy.centre(p)
+                val now = Anatomy.centre(stood.parts[i])
+                if (hypot(hypot(now.x - c.x, now.y - c.y), now.z - c.z) > TOUCH) continue
+                val r = if (p is Ball) p.radii else (p as Box).half
+                if (c.y - r.y > end.y + thick || Anatomy.distance(p, end) > thick) continue
+                moved[i] = stood.parts[i].moved(dx, dy, dz)
+                changed = true
+            }
+        }
+        return if (changed) stood.with(moved, stood.details) else stood
+    }
+
     fun join(design: FormDesign): FormDesign = each(design, { wheels(it) }) {
         if (it.details.none { d -> d is Eye }) it else attach(whiskers(face(it)))
     }
