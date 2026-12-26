@@ -225,6 +225,7 @@ internal class CreatureLife(
     var comesNearer = false
     private var seenSec = 0f
     private var shown = false
+    private var lookedBack = false
     /** Just set down elsewhere; whoever follows its path starts afresh. */
     var placed = false
     /** True while it still stands as drawn. */
@@ -282,7 +283,7 @@ internal class CreatureLife(
             val room = if (stature < SMALL) player.relation.dare(player.minHeadDist) else player.relation.keep(player.minHeadDist, player.span)
             // A big one stands at least its own length off, or it would step back as soon as it is out.
             val long = if (stature >= LifePlayer.BIG_STATURE) drawnLongest * goalScale + 0.3f else 0f
-            val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f, long)
+            val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f, long, player.comeDist(headX, headZ))
             resize(1f)
             val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
             goalX = headX - headX / d * away
@@ -420,6 +421,8 @@ internal class CreatureLife(
     val long: Boolean get() = player.long
     /** It rests with its body across and turns only its head to the person. */
     val restsAcross: Boolean get() = !player.across.isNaN()
+    /** What it is doing with the person just now, if anything. */
+    internal val bondWord get() = player.relation.word
     val tip: Float get() = if (rigid) 0f else if (flight != null) 0f else player.tip
     val lean: Float get() = if (rigid) 0f else if (flight != null) 0f else player.lean
     val spread: Float get() = if (rigid) 0f else player.spread
@@ -483,7 +486,7 @@ internal class CreatureLife(
         walker?.reset()
         flight = null; beat = 0f; dip = 0f; aside = 0f
         walked = false
-        seenSec = 0f; shown = false
+        seenSec = 0f; shown = false; lookedBack = false
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
         obstacles.clear(); obstacles.addAll(world)
@@ -609,6 +612,11 @@ internal class CreatureLife(
         if (firstSeen && !shown && head != null && dt > 0f && seenSec == 0f) showAsDrawn(headX, headZ)
         if (firstSeen && stands && head != null) seenSec += dt
         val held = holding
+        // Once it has gone to its place it turns to them; what does not grow gets a moment to set out first.
+        if (firstSeen && !lookedBack && setsOut && (!grows || walkSec >= WALK_SEC)) {
+            lookedBack = true
+            player.lookBackOnce(if (grows) 0f else WALK_SEC)
+        }
         if (grows && setsOut && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
         if (homeX != 0f || homeZ != 0f) {
             obstacles.clear()
