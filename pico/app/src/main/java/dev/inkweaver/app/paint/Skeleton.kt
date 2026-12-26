@@ -46,6 +46,8 @@ internal class Skeleton private constructor(
     private class Shape(
         val ax: Float, val ay: Float, val az: Float, val bx: Float, val by: Float, val bz: Float,
         val ra: Float, val rb: Float, val sy: Float, val sz: Float, var owner: Int,
+        /** A hoof or paw of its own: it goes with its foot even where its skin is a piece apart from the leg's. */
+        val paw: Boolean = false,
     ) {
         fun distance(px: Float, py: Float, pz: Float): Float {
             val dx = bx - ax; val dy = by - ay; val dz = bz - az
@@ -132,6 +134,7 @@ internal class Skeleton private constructor(
         val bones = pivotFree.boneCount
         val owners = bones + 1 // the last one is the trunk
         val near = FloatArray(owners)
+        val paw = FloatArray(owners)
         val width = FloatArray(owners)
         val joins = Array(bones) { a -> BooleanArray(bones) { b -> joined(a, b) } }
         fun linked(a: Int, b: Int) = when {
@@ -147,16 +150,18 @@ internal class Skeleton private constructor(
         for (v in 0 until count) {
             val x = canon[v * 3]; val y = canon[v * 3 + 1]; val z = canon[v * 3 + 2]
             near.fill(Float.MAX_VALUE)
+            paw.fill(Float.MAX_VALUE)
             for (s in shapes) {
                 val o = if (s.owner == TRUNK) bones else s.owner
                 val d = s.distance(x, y, z)
                 if (d < near[o]) near[o] = d
+                if (s.paw && d < paw[o]) paw[o] = d
             }
             val of = shell?.get(v) ?: LegShells.ANY
             val firstLeg = pivotFree.firstLegBone
             if (of != LegShells.ANY) for (o in 0 until bones) {
                 val leg = if (o >= firstLeg && o < firstLeg + 3 * legs.size) (o - firstLeg) / 3 else LegShells.TRUNK
-                if (leg != of) near[o] = Float.MAX_VALUE
+                if (leg != of) near[o] = if (of == LegShells.TRUNK) paw[o] else Float.MAX_VALUE
             }
             if (of >= 0) near[bones] = Float.MAX_VALUE
             var best = bones
@@ -444,6 +449,27 @@ internal class Skeleton private constructor(
             }
             // What touches the end of a leg or of a hanging piece belongs to it; then the head and neck; the rest the trunk.
             val ends = shapes.filter { it.owner >= firstLeg }
+            // Where each leg was drawn to end: a leg that is stood up may end elsewhere, its hoof or paw does not move.
+            val drawn = joints.map { joint ->
+                val limb = design.parts.getOrNull(joint.identity.partIndex) as? Limb ?: return@map null
+                val n = limb.nodes
+                val z = n[n.size - 2] * joint.identity.side
+                floatArrayOf(frame.toCanonX(n[n.size - 4], z), n[n.size - 3], frame.toCanonZ(n[n.size - 4], z), n[n.size - 1])
+            }
+            val thickestEnd = legs.maxOf { it[it.size - 1] }
+            fun pawOf(c: FloatArray, r: FloatArray): Int {
+                if ((r[0] + r[1] + r[2]) / 3f > 2.2f * thickestEnd) return TRUNK
+                val reach = maxOf(r[0], r[1], r[2])
+                var best = TRUNK
+                var bestD = reach
+                for ((i, end) in drawn.withIndex()) {
+                    // It lies no higher than the leg's end and no farther from it than the two are thick.
+                    if (end == null || c[1] - r[1] > end[1] + end[3]) continue
+                    val d = BodySpec.distance(c, end) - end[3]
+                    if (d < bestD) { bestD = d; best = firstLeg + 3 * i + 2 }
+                }
+                return best
+            }
             val thickest = legs.maxOf { it[it.size - 1] }
             fun owner(part: Anatomy.FacePart, c: FloatArray, size: Float): Int {
                 val owned = faces.indexOfFirst { part in it.parts }
@@ -474,8 +500,11 @@ internal class Skeleton private constructor(
                 return TRUNK
             }
             for (s in solids) {
-                val o = owner(s.part, s.c, (s.r[0] + s.r[1] + s.r[2]) / 3f)
-                shapes += Shape(s.c[0], s.c[1], s.c[2], s.c[0], s.c[1], s.c[2], s.r[0], s.r[0], s.r[1] / s.r[0].coerceAtLeast(1e-3f), s.r[2] / s.r[0].coerceAtLeast(1e-3f), o)
+                val size = (s.r[0] + s.r[1] + s.r[2]) / 3f
+                val foot = if (faces.any { s.part in it.parts }) TRUNK else pawOf(s.c, s.r)
+                val o = if (foot != TRUNK) foot else owner(s.part, s.c, size)
+                val paw = o >= firstLeg && o < firstLeg + 3 * legs.size && (o - firstLeg) % 3 == 2
+                shapes += Shape(s.c[0], s.c[1], s.c[2], s.c[0], s.c[1], s.c[2], s.r[0], s.r[0], s.r[1] / s.r[0].coerceAtLeast(1e-3f), s.r[2] / s.r[0].coerceAtLeast(1e-3f), o, paw)
             }
             for ((part, l) in spines) for (j in 0 until l.size / 4 - 1) {
                 val c = FloatArray(3) { (l[j * 4 + it] + l[j * 4 + 4 + it]) * 0.5f }
