@@ -560,6 +560,8 @@ internal class CreatureLife(
             // Only once it has stood somewhere.
             if (walked) player.stands(it.x - homeX, it.z - homeZ, it.heading, it.spec.legLength * scale)
         }
+        player.lookX = head?.getOrNull(3) ?: 0f
+        player.lookZ = head?.getOrNull(4) ?: 0f
         player.advance(dt, headX - homeX, headZ - homeZ)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow

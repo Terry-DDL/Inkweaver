@@ -18,13 +18,14 @@ class RoomTest {
         val seed = System.nanoTime()
         val rng = Random(seed)
         fun f(a: Float, b: Float) = a + rng.nextFloat() * (b - a)
-        repeat(60) { n ->
+        repeat(80) { n ->
             val long = rng.nextBoolean()
-            val top = f(1.6f, 3.2f)
+            val top = f(LifePlayer.BIG_STATURE, 3.2f)
             val front = if (long) f(1.2f, 2.2f) else f(0.5f, 1.2f)
             val across = f(0.3f, 0.6f) * front
             val plan = LifePlan(
-                stature = maxOf(top, 2f * front, LifePlayer.BIG_STATURE),
+                // Half of them as large as they were drawn, without a stature of their own.
+                stature = if (n % 2 == 0) maxOf(top, 2f * front, LifePlayer.BIG_STATURE) else null,
                 temper = LifeTemper(f(0f, 1f), f(0f, 1f), f(0f, 1f), f(0f, 1f)),
                 near = listOf(dev.inkweaver.app.form.LifeStep(dev.inkweaver.app.form.LifeAction.CALL)),
             )
@@ -44,6 +45,9 @@ class RoomTest {
             val near = f(0f, 1f)
             val hx = player.posX + cos(from) * near
             val hz = player.posZ + sin(from) * near
+            // They look any way at all.
+            val gaze = f(-3.14f, 3.14f)
+            player.lookX = cos(gaze); player.lookZ = sin(gaze)
             var answered = false
             repeat(120) { player.advance(dt, hx, hz); answered = answered || player.callNow }
             repeat(60) { player.advance(dt, hx, hz); answered = answered || player.callNow }
@@ -52,12 +56,14 @@ class RoomTest {
             val d = hypot(dx, dz)
             val off = LifePlayer.wrapAngle(atan2(dz, dx) - player.heading)
             val reach = player.frame.reach(off)
+            val aside = LifePlayer.wrapAngle(atan2(-dz, -dx) - gaze)
             // Head height and half the body within 30 degrees of level, from eyes at 1.65 m.
             val gap = d - reach
             val say = "seed $seed being $n long=$long top=$top front=$front across=$across: d=$d gap=$gap off=$off"
             assertTrue("head cut off, $say", top - 1.65f <= 0.577f * gap + 0.25f)
             assertTrue("less than half of it, $say", 1.65f - 0.5f * top <= 0.577f * gap + 0.25f)
             assertTrue("face turned away, $say", abs(off) < if (long) 2.2f else 0.9f)
+            assertTrue("out of their view by $aside, $say", abs(aside) < 0.7f)
             assertTrue("no answer, $say", answered)
         }
     }

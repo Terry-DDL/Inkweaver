@@ -121,7 +121,8 @@ class LifePlayer(
      * its height and the breadth it shows; 0 for what is not big.
      */
     private fun viewGap(): Float {
-        if (!big) return 0f
+        // By what was measured, whether or not the design gave it a stature.
+        if (!alive || maxOf(frame.top, 2f * frame.front) < BIG_STATURE) return 0f
         // A long body watches standing across: half its length is beside its flank, and its head at the end of it.
         val side = if (long) VIEW_FIT * frame.front - frame.across else VIEW_FIT * frame.across
         return maxOf(VIEW_FIT * (frame.top - EYE), VIEW_FIT * 0.5f * frame.top, side, room)
@@ -132,6 +133,9 @@ class LifePlayer(
         viewGap().let { if (it > 0f) skinReach(headX - atX, headZ - atZ) + it else 0f }
 
     private var madeRoom = false
+    /** Which way the person looks over the ground; both zero where that is not known. */
+    var lookX = 0f
+    var lookZ = 0f
 
     private val drawnRadius = radius
     private var footprint = radius
@@ -769,7 +773,7 @@ class LifePlayer(
             return false
         }
         // A moment for them in between: it goes on with what it was at afterwards. Whoever is within its reach has all of it.
-        if (relation.word != null || relation.contact || hypot(giveX, giveZ) > OWN_PUSHED || dist < viewDist(headX, headZ) - ROOM_SLACK ||
+        if (relation.word != null || relation.contact || hypot(giveX, giveZ) > OWN_PUSHED || madeRoom || dist < viewDist(headX, headZ) - ROOM_SLACK ||
             friendly && !stands && dist < standOff(headX, headZ) + WITHIN_REACH
         ) {
             own.suspend()
@@ -1141,6 +1145,8 @@ class LifePlayer(
         // A long body has less room: a little too far and it would stand end-on or flat.
         offSec = if (abs(error) > if (long) LONG_STARTS else BODY_STARTS) offSec + dt else 0f
         if (offSec > BODY_LATE) bodyFollows = true else if (abs(error) < BODY_STOPS) bodyFollows = false
+        // While it makes room to be seen it keeps its face to them.
+        if (madeRoom && !goalOn && !faceOn) { faceOn = true; watching = true; faceTo = wrapAngle(toward - off) }
         if (!relation.faceTo.isNaN() && !goalOn && !faceOn) {
             // Passing beside them it shows its flank, not its face.
             faceOn = true; watching = true; faceTo = wrapAngle(relation.faceTo - headingOffsetRad)
@@ -1214,7 +1220,9 @@ class LifePlayer(
             if (o.solid && d < o.radius + footprint * 0.6f && d < hypot(fromX - o.x, fromZ - o.z)) return false
         }
         val out = hypot(nx, nz)
-        return out <= maxOf(leashLimit, viewDist(headX, headZ) + GIVE_GROUND) || out < hypot(fromX, fromZ)
+        val view = viewDist(headX, headZ)
+        // A big one may go as far out as it takes to stand before them.
+        return out <= maxOf(leashLimit, if (view > 0f) hypot(headX, headZ) + view + GIVE_GROUND else 0f) || out < hypot(fromX, fromZ)
     }
 
     private val leashLimit: Float get() = (if (own != null) OWN_LEASH else LEASH) + 0.5f
@@ -1238,12 +1246,20 @@ class LifePlayer(
         // Who comes gently to a friendly one is let in. Who comes briskly may not stop: it sets off in time.
         val brisk = ((approach - (if (friendly) GENTLE else SHY_GENTLE)) / BRISKER).coerceIn(0f, 1f)
         val gentle = friendly && !relation.contact && brisk == 0f && !crowded
-        val short = if (gentle && !posedGap.isNaN()) PERSON_RADIUS - posedGap
+        var short = if (gentle && !posedGap.isNaN()) PERSON_RADIUS - posedGap
             else keep + (if (relation.contact) 0f else minOf(headStartSec, MAX_BACK_UP_SEC) * brisk * approach.coerceIn(0f, 1.5f)) - d
         val passing = alive && inTheWay(headX, headZ)
         clearingVisitor = passing || (alive && short > 0f)
         pressed = false
         if (view > 0f && short > SUDDEN) madeRoom = true
+        // Room that is made where they do not look is no use: it goes round them to where they do.
+        var round = 0f
+        if (madeRoom && (lookX != 0f || lookZ != 0f)) {
+            round = wrapAngle(atan2(lookZ, lookX) - atan2(dz, dx))
+            if (abs(round) < IN_FRONT) round = 0f
+            short = hypot((view - d).coerceAtLeast(0f), round * maxOf(d, view))
+            clearingVisitor = passing || short > 0f
+        }
         // With the room made, it answers who came so near.
         if (madeRoom && short <= ROOM_SLACK && activeSteps.isEmpty()) {
             madeRoom = false
@@ -1270,6 +1286,18 @@ class LifePlayer(
             giveSide = passSide
             remaining = (passDistance - ((posX - atX) * asideX + (posZ - atZ) * asideZ)).coerceAtLeast(0f)
             wantVx = asideX * GIVE_SPEED; wantVz = asideZ * GIVE_SPEED
+        } else if (round != 0f) {
+            passSide = 0f
+            val at = if (d > 1e-3f) atan2(dz, dx) else atan2(lookZ, lookX)
+            val out = (view - d).coerceAtLeast(0f)
+            // Out first, then round: close to them a sideways step would only carry it into them.
+            val along = round * maxOf(d, view) * (d / view).coerceAtMost(1f).let { it * it }
+            val vx = cos(at) * out - sin(at) * along
+            val vz = sin(at) * out + cos(at) * along
+            val way = hypot(vx, vz)
+            val pace = (GIVE_URGE * way).coerceAtMost(GIVE_SPEED)
+            remaining = way
+            wantVx = vx / way * pace; wantVz = vz / way * pace
         } else if (alive && short > 0f && (approach > 0f || !gentle || crowded)) {
             passSide = 0f
             val back = if (d > 1e-3f) atan2(dz, dx) else heading + PI.toFloat()
@@ -1577,6 +1605,8 @@ class LifePlayer(
         /** So much nearer than its place it does not mind; so much nearer is no small shifting. */
         private const val ROOM_SLACK = 0.25f
         private const val SUDDEN = 0.8f
+        /** Radians off where they look that still count as before them. */
+        private const val IN_FRONT = 0.2f
         /** How long they stand still before it goes back to its own life, far off and nearer. */
         private const val USED_FAR = 4f
         private const val USED_NEAR = 8f
