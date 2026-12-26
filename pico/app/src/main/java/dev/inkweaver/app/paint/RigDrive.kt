@@ -163,10 +163,12 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         flapWeight = if (flapWeight < flapTarget) minOf(flapTarget, flapWeight + flapStep) else maxOf(flapTarget, flapWeight - flapStep)
         val form = pr.rig.form?.takeIf { life != null }
         form?.update(dt, life!!.posture, life.postureAmount, life.altitude, life.peer)
-        val walkingPose = walker != null && life != null && phaseOverride == null && usableSize
+        val walkingPose = walker != null && life != null && life.flight == null && phaseOverride == null && usableSize
         val bend = pr.rig.bend?.takeIf { life != null && !walkingPose }
         // A curled body keeps its head and spine where the curl put them (no double bend).
         val uncurled = 1f - (form?.curled ?: 0f)
+        if (bend != null) bend.air = life?.takeIf { it.flight != null }
+        if (bend != null) life?.let { bend.noseInto(it.nose) }
         bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)

@@ -81,13 +81,24 @@ internal class BodyBend private constructor(
     private var lastYaw = Float.NaN
     private var bent = false
     private val next = FloatArray(restChain.size)
+    /** The flight whose path the body follows, height and all (IW-130); null on the ground. */
+    var air: CreatureLife? = null
+    private val climb = FloatArray(pieces)
+    private val here = FloatArray(3)
+    private val there = FloatArray(3)
+
+    /** The head end of the spine at rest. */
+    fun noseInto(out: FloatArray) {
+        if (pieces > 0) restChain.copyInto(out, 0, 0, 3)
+    }
 
     /** True while the result differs from the pose it is laid over. */
     var active = false; private set
 
     fun reset() {
         headYaw = 0f; lastYaw = Float.NaN; bent = false; active = false
-        angle.fill(0f); heading.fill(0f)
+        angle.fill(0f); heading.fill(0f); climb.fill(0f)
+        air = null
         restChain.copyInto(chain)
     }
 
@@ -102,7 +113,9 @@ internal class BodyBend private constructor(
             val most = min(MAX_HEAD_RATE, HEAD_SPEED / headReach) * step
             headYaw += (want - headYaw).coerceIn(-most, most)
         }
-        if (pieces > stiff + 1) follow(step, yaw, trackScale.coerceIn(0f, 1f))
+        val flying = air
+        if (flying != null && pieces > 0) wind(step, flying, trackScale.coerceIn(0f, 1f))
+        else if (pieces > stiff + 1) follow(step, yaw, trackScale.coerceIn(0f, 1f))
         active = bent || abs(headYaw) > 0.001f
     }
 
@@ -133,6 +146,35 @@ internal class BodyBend private constructor(
         bent = heading.any { abs(it) > 0.001f }
     }
 
+    /** Each piece takes the direction of the flown path where it is: the body goes where the head went. */
+    private fun wind(dt: Float, path: CreatureLife, scale: Float) {
+        val ease = 1f - exp(-FOLLOW_RATE * dt)
+        var s = 0f
+        var sum = 0f
+        var wanted = 0f
+        val most = max(maxJoint, AIR_JOINT) * scale
+        path.behind(0f, here)
+        for (i in 0 until pieces) {
+            val o = i * 3
+            val length = hypot(hypot(restChain[o + 3] - restChain[o], restChain[o + 4] - restChain[o + 1]), restChain[o + 5] - restChain[o + 2])
+            s += length
+            path.behind(s, there)
+            val dx = there[0] - here[0]; val dz = there[2] - here[2]
+            // Against a straight flight, so the shape it was drawn with stays.
+            if (hypot(dx, dz) > length * 0.2f) wanted = CreatureLife.wrapAngle(Math.PI.toFloat() - kotlin.math.atan2(dz, dx))
+            val bend = CreatureLife.wrapAngle(wanted - sum).coerceIn(-most, most)
+            angle[i] += (bend - angle[i]) * ease
+            sum += angle[i]
+            val rise = (there[1] - here[1]).coerceIn(-length * AIR_SLOPE, length * AIR_SLOPE)
+            climb[i] += (rise - climb[i]) * ease
+            there.copyInto(here)
+        }
+        lay()
+        next.copyInto(chain)
+        nextHeading.copyInto(heading)
+        bent = true
+    }
+
     /** Puts the chain of the present angles into [next] and returns the farthest a joint moved. */
     private fun lay(): Float {
         restChain.copyInto(next, 0, 0, 3)
@@ -148,7 +190,7 @@ internal class BodyBend private constructor(
             val o = i * 3
             val dx = restChain[o + 3] - restChain[o]; val dz = restChain[o + 5] - restChain[o + 2]
             next[o + 3] = next[o] + dx * c + dz * s
-            next[o + 4] = next[o + 1] + restChain[o + 4] - restChain[o + 1]
+            next[o + 4] = next[o + 1] + restChain[o + 4] - restChain[o + 1] + climb[i]
             next[o + 5] = next[o + 2] - dx * s + dz * c
             far = max(far, hypot(next[o + 3] - chain[o + 3], next[o + 5] - chain[o + 5]))
         }
@@ -201,7 +243,7 @@ internal class BodyBend private constructor(
                 z = pivotZ - dx * hs + dz * hc
             }
             if (bent) {
-                var sx = 0f; var sz = 0f
+                var sx = 0f; var sz = 0f; var sy = 0f
                 for (i in 0 until pieces) {
                     val k = binding.share[v * pieces + i]
                     if (k < 1e-5f) continue
@@ -209,8 +251,10 @@ internal class BodyBend private constructor(
                     val dx = x - restChain[a]; val dz = z - restChain[a + 2]
                     sx += k * (chain[a] + dx * c[i] + dz * s[i] - x)
                     sz += k * (chain[a + 2] - dx * s[i] + dz * c[i] - z)
+                    sy += k * (chain[a + 1] - restChain[a + 1])
                 }
                 x += sx; z += sz
+                positions[o + 1] += sy
             }
             positions[o] = x; positions[o + 2] = z
         }
@@ -225,6 +269,12 @@ internal class BodyBend private constructor(
         /** The farthest the head's outermost point and a chain joint may travel, in metres a second. */
         private const val HEAD_SPEED = 1.1f
         private const val CHAIN_SPEED = 0.9f
+        /** A flyer's joint may turn this much however thick it is, and climb this much of its length. */
+        private const val AIR_JOINT = 0.16f
+        private const val AIR_SLOPE = 0.7f
+        /** A spine so many times longer than thick follows its leader; in the air a stouter one winds as well. */
+        private const val LONG_FOR_THICKNESS = 7f
+        private const val LONG_IN_AIR = 4f
         /** About 20 degrees. */
         private const val MAX_JOINT = 0.35f
         private const val MAX_BEND = 1.6f
@@ -262,7 +312,8 @@ internal class BodyBend private constructor(
                 minY = min(minY, p.y - s.ry); maxY = max(maxY, p.y + s.ry)
             }
             val span = max(maxX - minX, maxY - minY)
-            var chain = longestChain(design, span, frame)
+            val flies = CreatureLife.flies(design)
+            var chain = longestChain(design, span, frame, if (flies) LONG_IN_AIR else LONG_FOR_THICKNESS)
             val eyes = ArrayList<P3>()
             for (e in design.details.filterIsInstance<Eye>()) for (side in sides(e.mirror)) eyes += P3(e.center.x, e.center.y, e.center.z * side)
             if (eyes.isEmpty() && chain.isEmpty()) return null
@@ -295,7 +346,8 @@ internal class BodyBend private constructor(
                     }
                     stiff = max(stiff, at)
                 }
-                if (stiff > (chain.size / 3 - 1) / 3) chain = FloatArray(0)
+                // In the air nothing stands on them: the whole spine is free.
+                if (flies) stiff = 0 else if (stiff > (chain.size / 3 - 1) / 3) chain = FloatArray(0)
             }
 
             var girth = 0.1f
@@ -308,7 +360,7 @@ internal class BodyBend private constructor(
             if (chain.isNotEmpty()) {
                 var length = 0f
                 for (j in 0 until chain.size / 3 - 1) length += hypot(hypot(chain[j * 3 + 3] - chain[j * 3], chain[j * 3 + 4] - chain[j * 3 + 1]), chain[j * 3 + 5] - chain[j * 3 + 2])
-                if (length < LONG * girth) chain = FloatArray(0)
+                if (length < LONG * girth && !flies) chain = FloatArray(0)
             }
 
             val head = ArrayList<Capsule>(parts)
@@ -501,7 +553,7 @@ internal class BodyBend private constructor(
          * The longest way through the joined limbs, resampled to equal pieces, when it is long for its thickness and
          * makes up most of the drawing; else empty. Legs, wings and mirrored limbs do not belong to a spine.
          */
-        private fun longestChain(design: FormDesign, span: Float, frame: dev.inkweaver.app.form.BodyFrame): FloatArray {
+        private fun longestChain(design: FormDesign, span: Float, frame: dev.inkweaver.app.form.BodyFrame, slender: Float): FloatArray {
             val nodes = ArrayList<FloatArray>()
             val links = ArrayList<ArrayList<Int>>()
             val ends = ArrayList<Pair<Int, IntRange>>()
@@ -554,7 +606,7 @@ internal class BodyBend private constructor(
                 best = generateSequence(b) { from[it].takeIf { p -> p >= 0 } }.toList()
             }
             val thick = if (best.isEmpty()) 0f else best.map { nodes[it][3] }.average().toFloat()
-            if (length < 1.4f || length < 7f * thick || length < 0.8f * span) return FloatArray(0)
+            if (length < 1.4f || length < slender * thick || length < (if (slender < LONG_FOR_THICKNESS) 0.6f else 0.8f) * span) return FloatArray(0)
             val out = FloatArray(JOINTS * 3)
             var seg = 0
             var before = 0f
