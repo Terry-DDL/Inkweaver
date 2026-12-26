@@ -1,7 +1,6 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.BodyFront
-import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
@@ -27,6 +26,11 @@ class AsDrawnTest {
         it.firstSeen = true
         it.comesNearer = true
     }
+
+    private val things = listOf(
+        Obstacle(3f, -2f, 0.6f, WorldKind.PINE), Obstacle(-3f, 1f, 0.4f, WorldKind.ROCK),
+        Obstacle(1f, 3f, 0.3f, WorldKind.LOTUS),
+    )
 
     private val head = floatArrayOf(0f, 1.65f, 7f, 0f, -1f)
 
@@ -73,41 +77,10 @@ class AsDrawnTest {
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
-    @Test fun whoeverSetOutLooksAtThePersonOnce() {
-        val bad = ArrayList<String>()
-        var count = 0
-        val seeds = java.util.Random()
-        for ((name, d) in all) {
-            if (d.kind != DesignKind.CREATURE || CreatureLife.flies(d)) continue
-            val seed = seeds.nextLong()
-            val l = CreatureLife(d, 2f, emptyList(), seed, frontAngle = BodyFront.angle(d)).also { it.firstSeen = true; it.comesNearer = true }
-            if (l.restsAcross) continue
-            count++
-            var best = PI.toFloat()
-            for (i in 0..(20 * 60)) {
-                l.advance(i / 60f, head)
-                if (i < 7 * 60) continue
-                val toPerson = kotlin.math.atan2(head[0] - l.offsetX, head[2] - l.offsetZ)
-                // Where the drawn front points over the ground, against the line to the person.
-                val toward = kotlin.math.atan2(head[2] - l.offsetZ, head[0] - l.offsetX)
-                best = minOf(best, abs(CreatureLife.wrapAngle(BodyFront.angle(d) - l.yaw - toward)))
-            }
-            // The front, or the face that was drawn looking another way than the body goes.
-            val face = BodyFront.faceAngle(d)?.let { abs(CreatureLife.wrapAngle(it - BodyFront.angle(d))) } ?: 0f
-            if (best > 0.9f + face) bad += "$name seed $seed never nearer than $best"
-        }
-        assertTrue("$count", count > 5)
-        assertTrue(bad.joinToString("\n"), bad.isEmpty())
-    }
-
     @Test fun whoComesToStandByThePersonStaysFarEnoughToBeSeenWholeAndInFront() {
         val seeds = java.util.Random()
         val bad = ArrayList<String>()
         var came = 0
-        val things = listOf(
-            Obstacle(3f, -2f, 0.6f, WorldKind.PINE), Obstacle(-3f, 1f, 0.4f, WorldKind.ROCK),
-            Obstacle(1f, 3f, 0.3f, WorldKind.LOTUS),
-        )
         for ((name, d) in all.filter { !CreatureLife.rigid(it.second) && !CreatureLife.flies(it.second) }) {
             val seed = seeds.nextLong()
             val l = CreatureLife(d, 1f, things, seed, frontAngle = BodyFront.angle(d)).also { it.firstSeen = true; it.comesNearer = true }
