@@ -225,8 +225,8 @@ internal class SharedEnvironment(
                 val lowMesh = trackMesh(PaintedBatchRenderer.uploadMesh(meshes[8], "inkweaver_clouds_low"))
                 cloudHighMat = trackMat(PaintedBatchRenderer.makeMaterial(mistTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
                 cloudLowMat = trackMat(PaintedBatchRenderer.makeMaterial(mistTex, clampSampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f))
-                cloudHighEnt = addEnt("CloudsHigh", highMesh, cloudHighMat!!, EnvironmentOrder.SKY_COLOR + 2)
-                cloudLowEnt = addEnt("CloudsLow", lowMesh, cloudLowMat!!, EnvironmentOrder.SKY_COLOR + 2)
+                cloudHighEnt = addEnt("CloudsHigh", highMesh, cloudHighMat!!, EnvironmentOrder.CLOUDS)
+                cloudLowEnt = addEnt("CloudsLow", lowMesh, cloudLowMat!!, EnvironmentOrder.CLOUDS)
             }
         }
         enqueueSky(queue, defaultSkyKey(), assets.defaultSky)
@@ -512,12 +512,12 @@ internal class SharedEnvironment(
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
         addIfVisible(skyInkEnt, skyTris)
         addIfVisible(skyColorEnt, skyTris)
+        addIfVisible(cloudHighEnt, cloudHighTris)
+        addIfVisible(cloudLowEnt, cloudLowTris)
         for (disc in listOfNotNull(celest, nextCelest)) {
             addIfVisible(disc.ink, disc.triangles)
             addIfVisible(disc.color, disc.triangles)
         }
-        addIfVisible(cloudHighEnt, cloudHighTris)
-        addIfVisible(cloudLowEnt, cloudLowTris)
         addIfVisible(groundInkEnt, groundDiscTris)
         addIfVisible(groundColorEnt, groundDiscTris)
         addIfVisible(groundColorOpaqueEnt, groundDiscTris)

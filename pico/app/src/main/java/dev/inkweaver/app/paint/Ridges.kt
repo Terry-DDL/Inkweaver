@@ -11,12 +11,13 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * Three far ranges around the viewer. Each range is a crowd of single painted mountains that overlap like
- * layers of paper: an ink crest, an azurite top, malachite slopes with long brush strokes, and a foot that
- * dissolves into mist. The feet are transparent, so draw the batches in order, farthest first.
+ * Five far ranges around the viewer, each progressively paler into the mist. Each range is a crowd of single
+ * painted mountains that overlap like layers of paper: an ink crest, an azurite top, malachite slopes with
+ * long brush strokes, and a foot that dissolves into mist. The feet are transparent, so draw the batches in
+ * order, farthest first.
  */
 internal object Ridges {
-    /** Upper bound for all three ranges, before [detail] lowers it. */
+    /** Upper bound for all five ranges, before [detail] lowers it. */
     const val TRIANGLES = 16_000
 
     private class Range(val radius: Float, val height: Float, val strength: Float, val count: Int, val strokes: Int)
@@ -25,9 +26,11 @@ internal object Ridges {
     private class Look(val height: Float, val spread: Float, val crowd: Float, val ochre: Float, val fold: Float)
 
     private val RANGES = listOf(
-        Range(150f, 50f, 0.56f, 10, 12),
-        Range(106f, 29f, 0.76f, 11, 16),
-        Range(68f, 14f, 0.97f, 11, 18),
+        Range(188f, 66f, 0.30f, 9, 10),
+        Range(158f, 52f, 0.44f, 10, 12),
+        Range(128f, 38f, 0.58f, 10, 14),
+        Range(98f, 25f, 0.76f, 11, 16),
+        Range(66f, 14f, 0.96f, 11, 18),
     )
 
     private fun look(style: Ridge) = when (style) {

@@ -128,7 +128,8 @@ internal fun checkWorld(label: String, w: PaintedWorld, limit: Int = w.limit) {
     assertTrue("$label ${w.fields.size} fields", w.fields.size <= 16)
     assertTrue("$label ${w.fields.sumOf { it.triangles }} triangles in fields", w.fields.sumOf { it.triangles } <= if (w.rich) 60_000 else 35_000)
     if (w.rich) assertTrue("$label without fields", w.triangles - w.fields.sumOf { it.triangles } <= 125_000)
-    assertEquals("$label ridges", 3, w.batches.count { it.layer == PaintLayer.RIDGES })
+    val expectedRidges = if (w.setting != Setting.UNDERWATER && w.ground == Ground.SAND) 3 else 5
+    assertEquals("$label ridges", expectedRidges, w.batches.count { it.layer == PaintLayer.RIDGES })
     for (f in w.fields) {
         assertTrue("$label ${f.name} is empty", f.count > 0 && f.copies.size % PaintedField.STRIDE == 0)
         assertTrue("$label ${f.name}", f.copies.all { it.isFinite() })
