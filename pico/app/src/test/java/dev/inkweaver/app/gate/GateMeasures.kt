@@ -91,7 +91,7 @@ internal object GateMeasures {
         return ix.indices.count { !edges.contains((next(it) shl 32) or ix[it].toLong()) }
     }
 
-    /** Pieces of the body beyond the first, and pieces of details that reach neither the body nor another attached one. */
+    /** Shells of the skin and pieces of details that reach neither the biggest shell nor another attached piece. */
     private fun loose(skin: FormMesh, b: GateBuild, near: Float): Int {
         val taken = HashSet<Long>()
         fun key(x: Int, y: Int, z: Int) = ((x + 4096L) shl 26) or ((y + 4096L) shl 13) or (z + 4096L)
@@ -102,8 +102,11 @@ internal object GateMeasures {
             for (i in -1..1) for (j in -1..1) for (k in -1..1) if (key(x + i, y + j, z + k) in taken) return true
             return false
         }
-        for (v in 0 until skin.vertexCount) add(skin.positions, v)
+        // A walker's legs are shells of their own (IW-114): a shell of the skin is loose only if it reaches no other.
+        val shells = pieces(skin).sortedByDescending { it.size }
+        for (v in shells.firstOrNull().orEmpty()) add(skin.positions, v)
         var waiting = ArrayList<Pair<FloatArray, List<Int>>>()
+        for (shell in shells.drop(1)) waiting.add(skin.positions to shell)
         for (group in b.built.details) if (!group.eyes) for (piece in pieces(group.mesh)) waiting.add(group.mesh.positions to piece)
         while (true) {
             val (attached, apart) = waiting.partition { (p, vs) -> vs.any { touches(p, it) } }
@@ -111,7 +114,7 @@ internal object GateMeasures {
             for ((p, vs) in attached) for (v in vs) add(p, v)
             waiting = ArrayList(apart)
         }
-        return pieces(skin).size - 1 + waiting.size
+        return waiting.size
     }
 
     private fun pieces(m: FormMesh): List<List<Int>> {
