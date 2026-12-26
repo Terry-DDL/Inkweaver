@@ -84,8 +84,10 @@ internal fun Walker.pose(low: FloatArray, dt: Float, quick: Float) {
         Stand.REAR -> low[1] += min(0.55f * max(long, height), spec.rearSlope * long) * amount
         Stand.UP -> {}
     }
+    low[0] += gestureRear
+    low[1] += gestureFront
     // A leg folds only so far: the posture ends there.
-    for (f in feet) if (poseAmount > 0f && !raised(f)) {
+    for (f in feet) if ((poseAmount > 0f || gestureFront < 0f || gestureRear < 0f) && !raised(f)) {
         val least = lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2])) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.08f * f.length
         val end = if (f.leg.hip[0] <= 0.5f * (t[0] + t[t.size - 3])) 0 else 1
         low[end] = max(low[end], min(least, 0f))
@@ -248,7 +250,7 @@ internal fun Walker.trunk() {
     }
     fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at + rise[0] - nod, dyFront.at + rise[1] + nod, share(j)) - give + hop +
         flex * sin(PI.toFloat() * share(j)) + if (j == n) breath else 0f
-    fun aside(j: Int) = t[j * 3 + 2] + Gait.mix(swayRear.at, swayFront.at, share(j))
+    fun aside(j: Int) = t[j * 3 + 2] + Gait.mix(swayRear.at, swayFront.at, share(j)) + gestureSide * share(j)
     for (j in 0..n) {
         if (j == 0) { px = t[0]; py = up(0); pz = aside(0) } else {
             val rx = t[j * 3] - t[j * 3 - 3]
@@ -300,6 +302,10 @@ internal fun Walker.head(dt: Float, quick: Float) {
         // The head stays behind a chest that rises or drops only as far as a neck bends: it never hangs from it.
         val most = len * sin(NECK_BEND)
         var ry = dy + (up - (now[1] - chest[1])).coerceIn(-most, most)
+        // A gesture bends the neck, down when positive.
+        val nx = rx * cos(gestureHead) + ry * sin(gestureHead)
+        ry = ry * cos(gestureHead) - rx * sin(gestureHead)
+        rx = nx
         val scale = len / sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
         rx *= scale; ry *= scale; rz *= scale
         val neck = spec.neckBone + 2 * i

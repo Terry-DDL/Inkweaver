@@ -168,6 +168,20 @@ class LifePlayer(
     val own: OwnRunner? = if (alive && obstacles.any { it.kind != null }) OwnRunner(plan.effectiveOwn(), plan.effectiveTemper(), obstacles, wet, meadow, seed, company()) else null
     val can: LifeCan = can ?: plan.can ?: LifeCan.derive(this.motion, wings = false, legs = this.motion.carry == MotionCarry.GROUND)
 
+    /** The gesture of a visit's moment now being made: large, held, and gone again. */
+    var gesture: LifeAction? = null; private set
+    /** How far into it, -0.2 (the wind-up, the other way) to 1 (held). */
+    var gestureAmount = 0f; private set
+    /** How far through it, 0 to 1. */
+    var gestureProgress = 0f; private set
+    /** Its own longest measure in metres, as it stands there; 0 while unknown. */
+    var length = 0f
+    /** 0 to 1: somebody is nearer than it is long, and it makes itself low. */
+    var bashful = 0f; private set
+    private var visitSteps: List<LifeStep>? = null
+    private var quietSec = 0f
+    private val big: Boolean get() = frame.real && stature != null && stature >= BIG_STATURE && length > 0f
+
     /** The form the body is taking and how fully, for the skin to follow (IW-50). */
     var posture = Posture.DRAWN; private set
     var postureAmount = 0f; private set
@@ -393,6 +407,7 @@ class LifePlayer(
         queuedTouch = false
         nearAnswered = false
         due = emptyList(); greeted = false; stayed = false; wentRound = false; arc = 0f
+        visitSteps = null; quietSec = 0f; gesture = null; gestureAmount = 0f; gestureProgress = 0f; bashful = 0f
         lastTouchEvent = null
         bodyX = Float.NaN; passSide = 0f; pressed = false; clearingVisitor = false; posedGap = Float.NaN
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = 0f; baseCrouchY = 0f
@@ -454,6 +469,7 @@ class LifePlayer(
             if (alive && mind.stage != Stage.ALONE) live(dt, headX, headZ, toward) else rest(dt, headX, headZ, engaged)
         }
 
+        gestures(dt, dist)
         act(dt)
         fly(dt, headX, headZ, engaged)
         look(dt, engaged, toward)
@@ -667,9 +683,11 @@ class LifePlayer(
                 nearAnswered = false
                 nodSec = NOD_SEC
                 // Nobody left to surprise.
-                if (activeSteps === staySteps) { activeSteps = emptyList(); stepIdx = -1 }
+                if (activeSteps === staySteps || activeSteps === visitSteps) { activeSteps = emptyList(); stepIdx = -1 }
                 due = emptyList()
                 if (greeted) owe(manners.farewell)
+                // A farewell cannot wait: they are going.
+                quietSec = QUIET_SEC + 1f
                 greeted = false; stayed = false; wentRound = false; arc = 0f
             }
             Stage.NOTICED -> noticeSec = NOTICE_SEC
@@ -801,9 +819,33 @@ class LifePlayer(
         visit(dt, headX, headZ)
     }
 
+    /** The body's part of a visit's step, from its wind-up to its soft end; and the low head of one crowded. */
+    private fun gestures(dt: Float, dist: Float) {
+        val step = if (activeSteps.isNotEmpty() && activeSteps === visitSteps) activeSteps.getOrNull(stepIdx) else null
+        quietSec = if (activeSteps.isEmpty()) quietSec + dt else 0f
+        val near = if (big && alive && dist < length) 1f else 0f
+        bashful += (near - bashful) * (1f - exp(-BASHFUL_RATE * dt))
+        if (bashful > 0.01f) { targetPitch += 0.2f * bashful; targetTip -= 0.1f * bashful }
+        if (step == null || step.action !in BODY_STEPS) {
+            gesture = null; gestureAmount = 0f; gestureProgress = 0f
+            return
+        }
+        gesture = step.action
+        gestureProgress = (stepSec / step.secs).coerceIn(0f, 1f)
+        gestureAmount = envelope(gestureProgress)
+        val e = gestureAmount
+        when (step.action) {
+            LifeAction.CROUCH, LifeAction.LIE_DOWN, LifeAction.FLATTEN -> { targetTip = -0.3f * e; targetPitch = 0.3f * e }
+            LifeAction.REAR -> targetTip = 0.3f * e
+            LifeAction.NOD -> targetPitch = 0.45f * e * abs(sin(gestureProgress * step.times * PI.toFloat()))
+            else -> Unit
+        }
+    }
+
     private fun owe(steps: List<LifeStep>) {
         if (steps.isEmpty()) return
-        due = steps
+        // A moment of a visit is made large and slow enough to be read from across the room.
+        due = steps.map { if (it.action in BODY_STEPS) it.copy(strength = 1f, secs = it.secs.coerceIn(2.4f, 4f)) else it }
         dueSec = DUE_SEC
     }
 
@@ -824,7 +866,8 @@ class LifePlayer(
         }
         if (due.isEmpty()) return
         dueSec -= dt
-        if (free) {
+        if (free && quietSec > QUIET_SEC) {
+            visitSteps = due
             startList(due, headX, headZ)
             due = emptyList()
         } else if (dueSec <= 0f) due = emptyList()
@@ -903,6 +946,10 @@ class LifePlayer(
         if (alive) {
             val step = activeSteps.getOrNull(stepIdx)
             when {
+                gesture != null && step?.action == LifeAction.REAR -> take(Posture.REAR, gestureAmount.coerceAtLeast(0f))
+                gesture != null && step?.action == LifeAction.SPREAD -> take(Posture.SPREAD, gestureAmount.coerceAtLeast(0f))
+                gesture != null && (step?.action == LifeAction.CROUCH || step?.action == LifeAction.FLATTEN) ->
+                    take(Posture.FLAT, gestureAmount.coerceAtLeast(0f))
                 step?.action == LifeAction.REAR -> take(Posture.REAR, maxOf(can.rear, step.strength))
                 step?.action == LifeAction.COIL -> take(Posture.COIL, maxOf(can.coil, step.strength))
                 step?.action == LifeAction.FLATTEN -> take(Posture.FLAT, maxOf(can.flat, step.strength))
@@ -1153,10 +1200,12 @@ class LifePlayer(
         val dx = atX - headX; val dz = atZ - headZ
         val d = hypot(dx, dz)
         val stand = standOff(headX, headZ)
-        val keep = if (!alive) minHeadDist else if (relation.contact) relation.floor else stand
+        // A big one keeps its own length, so that all of it can be seen.
+        val crowded = big && d < length
+        val keep = if (!alive) minHeadDist else if (big) maxOf(stand, length) else if (relation.contact) relation.floor else stand
         // Who comes gently to a friendly one is let in. Who comes briskly may not stop: it sets off in time.
         val brisk = ((approach - (if (friendly) GENTLE else SHY_GENTLE)) / BRISKER).coerceIn(0f, 1f)
-        val gentle = friendly && !relation.contact && brisk == 0f
+        val gentle = friendly && !relation.contact && brisk == 0f && !crowded
         val short = if (gentle && !posedGap.isNaN()) PERSON_RADIUS - posedGap
             else keep + (if (relation.contact) 0f else minOf(headStartSec, MAX_BACK_UP_SEC) * brisk * approach.coerceIn(0f, 1.5f)) - d
         val passing = alive && inTheWay(headX, headZ)
@@ -1183,7 +1232,7 @@ class LifePlayer(
             giveSide = passSide
             remaining = (passDistance - ((posX - atX) * asideX + (posZ - atZ) * asideZ)).coerceAtLeast(0f)
             wantVx = asideX * GIVE_SPEED; wantVz = asideZ * GIVE_SPEED
-        } else if (alive && short > 0f && (approach > 0f || !gentle)) {
+        } else if (alive && short > 0f && (approach > 0f || !gentle || crowded)) {
             passSide = 0f
             val back = if (d > 1e-3f) atan2(dz, dx) else heading + PI.toFloat()
             val ground = maxOf(LEASH, keep + GIVE_GROUND)
@@ -1394,6 +1443,19 @@ class LifePlayer(
     }
 
     companion object {
+        /** A wind-up the other way, the rise, the hold and the soft way back. */
+        fun envelope(p: Float): Float {
+            fun soft(a: Float, b: Float): Float {
+                val t = ((p - a) / (b - a)).coerceIn(0f, 1f)
+                return t * t * (3f - 2f * t)
+            }
+            val wind = -0.2f * sin(PI.toFloat() * (p / 0.18f).coerceIn(0f, 1f))
+            return wind + soft(0.14f, 0.38f) * (1f - soft(0.72f, 1f))
+        }
+        private const val QUIET_SEC = 1.5f
+        /** From this height on it counts as big and gives a person room to see all of it. */
+        const val BIG_STATURE = 1.8f
+        private const val BASHFUL_RATE = 3f
         const val BASE_SPEED = 0.95f
         const val SPEED_SPRING_GAIN = 0.55f
         private const val GATHER_SEC = 0.7f
