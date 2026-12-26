@@ -186,6 +186,8 @@ internal class CreatureLife(
     /** How far [pitchDeg] and [rollDeg] tip it without meaning to, in radians; a head on a neck stays level against it. */
     var tiltX = 0f; private set
     var tiltZ = 0f; private set
+    /** The most the drawing's body may tip without meaning to ([BodyBend.room]). */
+    var tiltRoom = Float.MAX_VALUE
     var rollSpinDeg = 0f; private set
     var scaleMul = 1f; private set
     var squashY = 1f; private set
@@ -342,8 +344,13 @@ internal class CreatureLife(
         pitchDeg = (player.pitchRad + player.flankRad * cos(frontAngle)) * RAD_TO_DEG
         rollDeg = (player.rollRad + player.flankRad * sin(frontAngle)) * RAD_TO_DEG
         rollSpinDeg = player.rollSpinRad * RAD_TO_DEG
-        tiltX = player.carriedPitch
-        tiltZ = player.carriedRoll
+        // What it may not tip is taken off the whole body.
+        val far = hypot(player.carriedPitch, player.carriedRoll)
+        val keep = if (far > tiltRoom) tiltRoom / far else 1f
+        tiltX = player.carriedPitch * keep
+        tiltZ = player.carriedRoll * keep
+        pitchDeg -= player.carriedPitch * (1f - keep) * RAD_TO_DEG
+        rollDeg -= player.carriedRoll * (1f - keep) * RAD_TO_DEG
         scaleMul = player.scaleMul * scale
         squashY = player.squashY
         worldFx = player.worldFx

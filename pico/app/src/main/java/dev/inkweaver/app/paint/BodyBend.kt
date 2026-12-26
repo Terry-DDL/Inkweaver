@@ -44,6 +44,11 @@ internal class BodyBend private constructor(
     private val girth: Float,
     /** The heads that are carried level: one, or each of several that stand apart. */
     private val necks: List<Neck>,
+    /**
+     * How far the whole body may tip without meaning to, in radians. A face with no head of its own (sunk into the
+     * trunk) cannot be turned back, so such a body tips no farther than a face may lean.
+     */
+    val room: Float,
 ) {
     /**
      * [head] is each vertex's share of the head turn, [share] its weight on every piece of the chain, [level] its share
@@ -203,6 +208,12 @@ internal class BodyBend private constructor(
                 var d = Float.MAX_VALUE
                 for (c in neck.head) d = min(d, c.distance(dx, y, dz))
                 level[k][v] = 1f - smooth((d - ON_HEAD) / neck.width)
+            }
+            // Where the soft necks of two heads reach the same skin, the nearer head carries it, never both on top.
+            if (necks.size > 1) {
+                var squares = 0f
+                for (k in necks.indices) squares += level[k][v] * level[k][v]
+                if (squares > 0f) for (k in necks.indices) level[k][v] *= level[k][v] * level[k][v] / squares
             }
             var total = 0f
             for (i in 0 until pieces) {
@@ -384,8 +395,10 @@ internal class BodyBend private constructor(
                 }
                 for (own in heads) necks += neck(design, frame, solids, own)
             }
-            if (necks.isEmpty() && chain.isEmpty()) return null
-            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth, necks)
+            val sunk = eyes.any { e -> necks.none { n -> n.head.any { it.distance(e.x, e.y, e.z) < 0.08f } } }
+            if (necks.isEmpty() && chain.isEmpty() && !sunk) return null
+            val room = if (sunk) NECK_JOINT / 2 else Float.MAX_VALUE
+            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth, necks, room)
         }
 
         /** The neck under the head made of [parts]: it turns about the place where the head meets the body. */
@@ -448,8 +461,9 @@ internal class BodyBend private constructor(
             for (e in eyes) {
                 val near = solids.filter { it.distance(e.x, e.y, e.z) < 0.08f }
                 val small = near.filter { it !== torso }
-                // An eye deep inside the torso alone belongs to no separate head.
-                small.minByOrNull { it.distance(e.x, e.y, e.z) }?.let { found += it }
+                // An eye deep inside the torso alone belongs to no separate head. An eye lies on the surface of its
+                // head: a piece it is sunk deep into (more body behind a chin) is not the one.
+                small.minByOrNull { abs(it.distance(e.x, e.y, e.z)) }?.let { found += it }
             }
             if (found.isEmpty()) return emptyList()
             // Eyes apart on their own stalks are no one head: nothing could turn them as one piece.
