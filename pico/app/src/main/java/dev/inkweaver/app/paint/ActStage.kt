@@ -57,6 +57,8 @@ internal class ActStage(
     /** A mesh of its own: a leaf that turns, a dark inside, light on the ground, a pane, the mouth under a lid. */
     private class Extra(val rule: Int, val mesh: MeshResource, val material: UnlitMaterial, val entity: Entity, val of: FlatMesh) {
         val points = of.positions.copyOf()
+        /** What was last applied to it: a doorway that stays as it is costs no upload. */
+        val applied = LastApplied()
     }
 
     private val leaves = ArrayList<Extra>()
@@ -408,6 +410,7 @@ internal class ActStage(
         for (e in insides) show(e, player!!.value(e.rule) > 0.002f)
         for (e in leaves) {
             val v = player!!.value(e.rule)
+            if (!e.applied.changes(v)) continue
             show(e, true)
             e.of.positions.copyInto(e.points)
             if (v != 0f) for (i in 0 until e.points.size / 3) p.motions[e.rule].apply(e.points, i * 3, v, 1f)
@@ -420,6 +423,7 @@ internal class ActStage(
         }
         for (e in rims) {
             val high = player!!.value(e.rule) * p.rules[e.rule].amount
+            if (!e.applied.changes(high)) continue
             show(e, high > 0.005f)
             PaintedBatchRenderer.setTransform(e.entity, pos = Vector3(0f, high, 0f))
         }
@@ -707,4 +711,11 @@ internal class ActStage(
         )
         val FAR_WORDS = setOf(LifeAction.COME, LifeAction.PASS_BY, LifeAction.LEAVE, LifeAction.CIRCLE)
     }
+}
+
+/** Remembers one value, and says whether the next one differs from it. The first one always does. */
+internal class LastApplied {
+    private var last = Float.NaN
+
+    fun changes(value: Float): Boolean = (value != last).also { last = value }
 }

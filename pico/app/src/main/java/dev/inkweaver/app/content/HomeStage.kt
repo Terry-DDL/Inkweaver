@@ -36,6 +36,7 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
 import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.sound.SoundEvent
@@ -64,6 +65,7 @@ fun HomeStage(
     var entrySnapshot by remember { mutableStateOf<FreeInkEntrySnapshot?>(null) }
     var frame by remember { mutableStateOf(TransitionFrame(0f, 1f, 0f, 0f, 0.04f)) }
     var sharedReady by remember { mutableStateOf(false) }
+    var sharedFailed by remember { mutableStateOf(false) }
     var moverTimeSec by remember { mutableFloatStateOf(0f) }
     var proxyActive by remember { mutableStateOf(false) }
     var isReturning by remember { mutableStateOf(false) }
@@ -109,13 +111,16 @@ fun HomeStage(
     )
 
     LaunchedEffect(Unit) {
-        val queue = worldController.buildSharedUploadQueue(worldController.prepareSharedAssets(context))
         var maxMs = 0L; var slowest = "none"
-        while (queue.isNotEmpty()) {
-            withFrameNanos { }
-            val (nm, ns) = PaintedBatchRenderer.drainQueueStep(queue, budgetMs = 18L, maxMs, slowest)
-            maxMs = nm; slowest = ns
-        }
+        // A failed asset ends the wait of Enter, which gives the drawing back.
+        runWorldBuildSafely("shared", { Log.w(TAG, it) }, onFailure = { sharedFailed = true }) {
+            val queue = worldController.buildSharedUploadQueue(worldController.prepareSharedAssets(context))
+            while (queue.isNotEmpty()) {
+                withFrameNanos { }
+                val (nm, ns) = PaintedBatchRenderer.drainQueueStep(queue, budgetMs = 18L, maxMs, slowest)
+                maxMs = nm; slowest = ns
+            }
+        } ?: return@LaunchedEffect
         sharedReady = true
         Log.i(TAG, "Shared world assets ready (max_main_block_ms=$maxMs slowest=$slowest)")
         worldSound.preload()
@@ -132,7 +137,8 @@ fun HomeStage(
         if (strokesCopy.isEmpty()) { sceneCache.clear()?.recycleUnusedBitmaps(); return@LaunchedEffect }
         if (sceneCache.revision == currentRev) return@LaunchedEffect
         delay(350L)
-        val built = scenes.first(strokesCopy) ?: return@LaunchedEffect
+        // Ahead of Enter a fault is only logged: Enter builds again.
+        val built = runWorldBuildSafely("ahead", { Log.w(TAG, it) }) { scenes.first(strokesCopy) } ?: return@LaunchedEffect
         val toRecycle = sceneCache.storeIfCurrent(currentRev, inkState.revision, inkState.strokes.isNotEmpty() && isActive, built)
         toRecycle?.recycleUnusedBitmaps()
         if (toRecycle === built) return@LaunchedEffect
@@ -157,6 +163,7 @@ fun HomeStage(
                         proxyActive = false
                         frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
                     },
+                    sharedFailed = { sharedFailed },
                 ) { next ->
                     moverTimeSec += next.moverDeltaSec
                     frame = next
@@ -239,7 +246,7 @@ fun HomeStage(
         // Painted world FX cues play gentle paired one-shots (IW-34).
         worldController.onLifeFxSound { ev -> worldSound.play(ev) }
         onDispose {
-            sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); worldSound.release(); worldController.release()
+            driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); worldSound.release(); worldController.release()
         }
     }
 

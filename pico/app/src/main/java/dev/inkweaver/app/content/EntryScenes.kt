@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import android.util.Log
 import dev.inkweaver.app.ai.AiDesigner
 import dev.inkweaver.app.ai.AiResult
 import dev.inkweaver.app.form.CancelCheck
@@ -9,11 +10,29 @@ import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
 import dev.inkweaver.app.paint.deliverOrRecycle
 import dev.inkweaver.app.paint.WorldSceneController
+import dev.inkweaver.app.paint.RecyclableScene
+import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.sound.SoundPlan
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+
+/** A scene that belongs to somebody from the moment it is built, also while nobody has come to take it. */
+internal class Owned<S : RecyclableScene> {
+    var scene: S? = null
+
+    /** Run it on the thread of [free]. */
+    fun CoroutineScope.build(block: suspend () -> S?): Deferred<S?> = async { block()?.also { scene = it } }
+
+    fun free() {
+        scene?.recycleUnusedBitmaps()
+        scene = null
+    }
+}
 
 /** Builds the worlds that a drawing leads to: the person's own, and the one the AI makes of it. Both use the seed of the drawing. */
 internal class EntryScenes(
@@ -24,7 +43,9 @@ internal class EntryScenes(
     /** The AI's world when its answer is known already, otherwise the person's own world to wait in, with nobody in it yet. */
     suspend fun first(strokes: List<InkStroke>): PreparedKitScene? {
         val known = designer.remembered(StrokeToFormAdapter.toFormStrokes(strokes))
-        return known?.let { completed(it, strokes) } ?: worlds.prepareDrawingScene(strokes, cancel(), body = false)
+        // A remembered design that cannot be built is asked for like a new drawing, and so ends in the person's own version.
+        val built = known?.let { runWorldBuildSafely("remembered", { Log.w("InkweaverFreeInk", it) }) { completed(it, strokes) } }
+        return built ?: worlds.prepareDrawingScene(strokes, cancel(), body = false)
     }
 
     suspend fun own(strokes: List<InkStroke>): PreparedKitScene? = worlds.prepareDrawingScene(strokes, cancel())
@@ -61,6 +82,12 @@ internal class EntryScenes(
             worlds.dropNext()
         }
         override fun free(scene: PreparedKitScene) = scene.recycleUnusedBitmaps()
+        override suspend fun prepareOwn(): PreparedKitScene? {
+            var built: PreparedKitScene? = null
+            return deliverOrRecycle({ built?.recycleUnusedBitmaps() }) {
+                own(strokes)?.also { built = it; worlds.prepareNearGroundSafely(it) }
+            }
+        }
     }
 
     private suspend fun completed(design: FormDesign, strokes: List<InkStroke>) =

@@ -16,7 +16,10 @@ import kotlin.math.sqrt
  * the body follows the same path behind it. Places are metres in the scene; [length] is the body's own, from which
  * every speed, height and distance comes.
  */
-internal class Flight(private val length: Float) {
+internal class Flight(bodyLength: Float) {
+    /** A body of no length, or of no number, flies like a very small one: every step of the path divides by it. */
+    private val length = if (bodyLength.isFinite()) max(bodyLength, SHORTEST) else SHORTEST
+
     enum class Way { CIRCLE, COME, LOOK }
 
     var way = Way.CIRCLE; private set
@@ -303,6 +306,7 @@ internal class Flight(private val length: Float) {
 
     companion object {
         private const val TRAIL = 96
+        private const val SHORTEST = 0.05f
         private const val EYES = 1.5f
         /** Metres a second: somebody coming faster than this is rushing at it. */
         private const val HURRY = 0.9f

@@ -10,6 +10,13 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import dev.inkweaver.app.paint.RecyclableScene
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,11 +105,12 @@ class AiCompletionTest {
             val stage = Stage().also { it.gate.complete(Unit) }
             val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
             val ai = AiCompletion(timeline, stage, { AiResult.Unavailable(reason) }, { it.removeFirst().run() }, {}, { cat })
-            ai.ask()
+            val asking = launch(Dispatchers.Unconfined) { ai.ask() }
             timeline.onWorldUploaded(timeline.generation)
             repeat(400) { timeline.tick(0.05f); ai.frame() }
             assertSame("$reason", cat, ai.shown)
             assertEquals("$reason", Phase.STEADY, timeline.phase)
+            asking.cancel()
         }
     }
 
@@ -207,12 +215,170 @@ class AiCompletionTest {
             val ai = AiCompletion(timeline, stage, { AiResult.Designed(cat) }, { it.removeFirst().run() }, {}, playedWith = { frame < quietAfter })
             timeline.onWorldUploaded(timeline.generation)
             while (timeline.phase != Phase.STEADY) timeline.tick(0.05f)
-            ai.ask()
+            val asking = launch(Dispatchers.Unconfined) { ai.ask() }
             fun frames(n: Int) = repeat(n) { frame++; timeline.tick(0.05f); ai.frame(0.05f) }
             frames(150)
             assertNull(ai.shown); assertFalse(timeline.isChanging)
             frames(200)
             assertSame(cat, ai.shown)
+            asking.cancel()
         }
+    }
+
+    /** A stage whose person waits in ink, with every way of failing that the AI's side has. */
+    private fun endsWell(
+        designer: suspend () -> AiResult,
+        stage: Stage = Stage().also { it.gate.complete(Unit) },
+        fallback: suspend () -> FormDesign? = { cat },
+        check: AiCompletion<String>.(Stage, List<String>) -> Unit = { _, _ -> assertSame(cat, shown) },
+    ) = runBlocking {
+        val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+        val log = ArrayList<String>()
+        val ai = AiCompletion(timeline, stage, designer, { it.removeFirst().run() }, log::add, fallback, patienceMs = 50)
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        timeline.onWorldUploaded(timeline.generation)
+        repeat(400) { delay(1); timeline.tick(0.05f); ai.frame() }
+        assertEquals(Phase.STEADY, timeline.phase); assertFalse(ai.isPainting)
+        ai.check(stage, log)
+        asking.cancel()
+    }
+
+    @Test
+    fun aSilentAiGivesWayToTheOwnBeingAtTheDeadline() = endsWell({ awaitCancellation() }) { _, log ->
+        assertSame(cat, shown)
+        assertEquals("ai_unavailable reason=TOO_SLOW", log.first())
+    }
+
+    @Test
+    fun aSecondWorldThatNeverGetsBuiltGivesWayToo() {
+        var first = true
+        val stage = Stage()
+        endsWell({ AiResult.Designed(cat) }, stage, { if (first) { first = false; stage.gate.complete(Unit) }; cat })
+    }
+
+    @Test
+    fun aThrownAnswerGivesTheOwnBeing() = endsWell({ error("private words") })
+
+    @Test
+    fun aFaultWhileTheAiWorldGoesUpGivesTheOwnBeing() = endsWell({ AiResult.Designed(cat) }, Stage(commitFails = true).also { it.gate.complete(Unit) }) { stage, _ ->
+        // Both fail at the end here: nothing of either stays behind.
+        assertNull(shown); assertEquals(listOf(0, 2), listOf(stage.worlds, stage.drops))
+    }
+
+    @Test
+    fun aFaultOfTheAiWorldAloneLeavesTheOwnBeingStanding() {
+        var mounts = 0
+        val stage = Stage().also { it.gate.complete(Unit) }
+        val faultOnce = object : SecondWorld<String> by stage {
+            override fun mount(scene: String) = if (mounts++ == 0) ArrayDeque(listOf(UploadTask("x") { error("x") })) else stage.mount(scene)
+        }
+        runBlocking {
+            val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+            val ai = AiCompletion(timeline, faultOnce, { AiResult.Designed(cat) }, { it.removeFirst().run() }, {}, { cat })
+            val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+            timeline.onWorldUploaded(timeline.generation)
+            repeat(400) { timeline.tick(0.05f); ai.frame() }
+            assertSame(cat, ai.shown); assertEquals(2, mounts); assertTrue(stage.committed)
+            asking.cancel()
+        }
+    }
+
+    @Test
+    fun withNoBeingAtAllTheInflatedDrawingStands() {
+        val stage = Stage().also { it.gate.complete(Unit) }
+        val own = object : SecondWorld<String> by stage {
+            override suspend fun prepareOwn() = "own".also { stage.pictures++ }
+        }
+        runBlocking {
+            val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+            val ai = AiCompletion(timeline, own, { error("x") }, { it.removeFirst().run() }, {}, { error("y") })
+            val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+            timeline.onWorldUploaded(timeline.generation)
+            repeat(400) { timeline.tick(0.05f); ai.frame() }
+            assertTrue(stage.committed); assertEquals(0, stage.pictures)
+            asking.cancel()
+        }
+    }
+
+    @Test
+    fun theOwnBeingIsBuiltBesideASlowAnswerAndFreedWhenTheAnswerComes() = runBlocking {
+        for (answers in listOf(true, false)) {
+            val stage = Stage().also { it.gate.complete(Unit) }
+            val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+            val answer = CompletableDeferred<AiResult>()
+            var made = 0
+            val ai = AiCompletion(timeline, stage, { answer.await() }, { it.removeFirst().run() }, {}, { made++; cat }, patienceMs = 200)
+            val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+            delay(20)
+            assertEquals("built while the AI is still silent", listOf(1, 1, 0), listOf(made, stage.pictures, stage.worlds))
+            if (answers) answer.complete(AiResult.Designed(cat)) else delay(250)
+            timeline.onWorldUploaded(timeline.generation)
+            repeat(400) { timeline.tick(0.05f); ai.frame() }
+            assertSame(cat, ai.shown)
+            assertEquals("nothing built twice or left over", listOf(1, 0), listOf(made, stage.pictures))
+            asking.cancel()
+        }
+    }
+
+    @Test
+    fun cancellingFreesTheOwnBeingThatWasBuiltAhead() = runBlocking {
+        val stage = Stage().also { it.gate.complete(Unit) }
+        val timeline = EnterWorldTimeline().also { it.onEnter() }
+        val ai = AiCompletion(timeline, stage, { awaitCancellation() }, { it.removeFirst().run() }, {}, { cat }, patienceMs = 5_000)
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        delay(20)
+        assertEquals(1, stage.pictures)
+        ai.cancel(); asking.cancel(); asking.join()
+        assertEquals(0, stage.pictures)
+    }
+
+    @Test
+    fun theDeadlineCountsFromEnterAndLeavesTimeToStandUp() {
+        assertTrue(AiCompletion.ENTRY_DEADLINE_MS < 60_000)
+        assertEquals(AiCompletion.ENTRY_DEADLINE_MS - AiCompletion.STANDING_UP_MS - 5_000, AiCompletion.patienceMs(5_000))
+        assertEquals(0L, AiCompletion.patienceMs(60_000))
+    }
+
+    @Test
+    fun anAnswerAfterItsEntryGaveUpStillArrivesAndOnlyAnotherDrawingStopsIt() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val requests = LatestRequest<String>(scope)
+        val answer = CompletableDeferred<String>()
+        var asked = 0
+        val first = requests.ask(1) { asked++; answer.await() }
+        assertNull(withTimeoutOrNull(10) { first.await() })
+        assertSame("the same drawing waits for the same request", first, requests.ask(1) { asked++; "again" })
+        answer.complete("late")
+        assertEquals("late", first.await().getOrThrow()); assertEquals(1, asked)
+        val silent = requests.ask(2) { awaitCancellation() }
+        assertTrue(silent.isActive)
+        assertEquals("boom", requests.ask(3) { error("boom") }.await().exceptionOrNull()?.message)
+        assertTrue(silent.isCancelled)
+        scope.cancel()
+    }
+
+    @Test
+    fun aSceneBuiltWhileNobodyCameForItIsStillFreed() = runBlocking {
+        var freed = 0
+        val scene = object : RecyclableScene { override fun recycleUnusedBitmaps() { freed++ } }
+        val owned = Owned<RecyclableScene>()
+        val entry = launch(Dispatchers.Unconfined) {
+            try {
+                with(owned) { build { scene } }
+                awaitCancellation()
+            } finally {
+                owned.free()
+            }
+        }
+        entry.cancel(); entry.join()
+        assertEquals(1, freed)
+        owned.free(); assertEquals("once", 1, freed)
+    }
+
+    @Test
+    fun assetsThatFailedEndTheWait() = runBlocking {
+        var frames = 0
+        assertFalse(withTimeoutOrNull(1_000) { awaitShared({ false }, { frames > 3 }) { frames++; delay(1) } } ?: true)
+        assertTrue(awaitShared({ true }, { false }) {})
     }
 }
