@@ -30,7 +30,6 @@ internal fun Walker.carry(dt: Float, quick: Float, leg: Float, ankles: Array<Flo
     val soft = Gait.mix(0.9f, -0.6f, smooth(pace)) // a walking body vaults over its legs, a trotting one sinks into them
     var balance = 0f
     var all = 0f
-    val low = floatArrayOf(0f, 0f)
     for (end in 0..1) {
         var weight = 0.25f
         var up = 0f
@@ -75,7 +74,7 @@ internal fun Walker.carry(dt: Float, quick: Float, leg: Float, ankles: Array<Flo
 
 internal fun Walker.pose(low: FloatArray, dt: Float, quick: Float) {
     val t = spec.trunk
-    val height = spec.legs.map { it.hip[1] - it.ankle[1] }.average().toFloat().coerceAtLeast(0.02f)
+    val height = legHeight
     val long = abs(t[t.size - 3] - t[0])
     val amount = smooth(poseAmount)
     when (pose) {
@@ -101,11 +100,14 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
     // Where each foot is, in the body's own space.
     val c = cos(heading)
     val s = sin(heading)
-    val ankles = Array(feet.size) { i ->
+    for (i in feet.indices) {
         val f = feet[i]
         val dx = (f.x - x) / size
         val dz = (f.z - z) / size
-        floatArrayOf(dx * c + dz * s + spec.pivotX, f.leg.ankle[1] + (ground(f.x, f.z) + f.lift) / size, -dx * s + dz * c + spec.pivotZ)
+        val ankle = ankles[i]
+        ankle[0] = dx * c + dz * s + spec.pivotX
+        ankle[1] = f.leg.ankle[1] + (ground(f.x, f.z) + f.lift) / size
+        ankle[2] = -dx * s + dz * c + spec.pivotZ
     }
     carry(dt, quick, spec.legLength, ankles, aloft)
     bend.to((turn / quick * 0.5f).coerceIn(-0.35f, 0.35f), 1.5f * quick, dt)
@@ -128,6 +130,11 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
         if (give > 0f) trunk()
         // What lifts one end moves the hips of the other a little: twice more is enough.
         else for (again in 0 until 3) if (rise(ankles)) trunk() else break
+        stoodLow = give
+    } else if (aloft && tucked < 1f && stoodLow > 0f) {
+        // Off the ground it straightens as the legs fold, not at once.
+        give = stoodLow * (1f - smooth(tucked))
+        trunk()
     }
     head(dt, quick)
     for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground, quick, dt)
@@ -143,18 +150,21 @@ internal fun Walker.tooHigh(f: Foot, now: FloatArray, soon: Float): Float {
     val landing = soon > 0f && f.swinging && f.s > 0.5f
     val counts = if (landing) smooth(4f * f.s - 2f) else counts(f)
     if (counts == 0f) return 0f
-    val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
+    val hip = posedPoint
+    moveInto(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2], hip)
     // Where the foot will be under the body then: the body goes on and turns, the foot stays.
     val c = cos(heading)
     val s = sin(heading)
     // Of a foot that comes down it asks where it will stand.
     val dx = (f.toX - x) / size
     val dz = (f.toZ - z) / size
-    val ankle = if (landing) floatArrayOf(dx * c + dz * s + spec.pivotX, now[1] - f.lift / size, -dx * s + dz * c + spec.pivotZ) else now
-    val backX = turn * (ankle[2] - spec.pivotZ) - (velX * c + velZ * s) / size
-    val backZ = -turn * (ankle[0] - spec.pivotX) - (velZ * c - velX * s) / size
-    val aside = hypot(ankle[0] + backX * soon - hip[0], ankle[2] + backZ * soon - hip[2])
-    val up = hip[1] - ankle[1]
+    val ax = if (landing) dx * c + dz * s + spec.pivotX else now[0]
+    val ay = if (landing) now[1] - f.lift / size else now[1]
+    val az = if (landing) -dx * s + dz * c + spec.pivotZ else now[2]
+    val backX = turn * (az - spec.pivotZ) - (velX * c + velZ * s) / size
+    val backZ = -turn * (ax - spec.pivotX) - (velZ * c - velX * s) / size
+    val aside = hypot(ax + backX * soon - hip[0], az + backZ * soon - hip[2])
+    val up = hip[1] - ay
     val d = hypot(aside, up)
     if (d <= STRAIGHT * f.length) return 0f
     val long = soften(d, f.length)
@@ -179,7 +189,8 @@ internal fun Walker.rise(ankles: Array<FloatArray>): Boolean {
 /** How far the trunk must come up for a leg that cannot fold that far, or not without its knee in the ground. */
 internal fun Walker.tooLow(f: Foot, ankle: FloatArray): Float {
     if (raised(f)) return 0f
-    val hip = move(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2])
+    val hip = posedPoint
+    moveInto(f.leg.trunkPiece, f.leg.hip[0], f.leg.hip[1], f.leg.hip[2], hip)
     val aside = hypot(ankle[0] - hip[0], ankle[2] - hip[2])
     return counts(f) * max(lowest(f.leg, aside) - (hip[1] - ankle[1]), 0f)
 }
@@ -272,27 +283,35 @@ private const val NECK_BEND = 0.436f
 
 /** The head stays quiet in space while the body walks under it: the neck takes up what the chest does. */
 internal fun Walker.head(dt: Float, quick: Float) {
-    val head = spec.head ?: return
-    val n = spec.trunkPieces * 3
-    val chest = floatArrayOf(spec.trunk[n], spec.trunk[n + 1], spec.trunk[n + 2])
-    val now = floatArrayOf(spine[n], spine[n + 1], spine[n + 2])
-    headUp.to(now[1] - chest[1], quick, dt)
-    var rx = head[0] - chest[0]
-    val len = BodySpec.distance(head, chest)
-    // The head stays behind a chest that rises or drops only as far as a neck bends: it never hangs from it.
-    val most = len * sin(NECK_BEND)
-    var ry = head[1] - chest[1] + (headUp.at - (now[1] - chest[1])).coerceIn(-most, most)
-    var rz = head[2] - chest[2] - 0.6f * (now[2] - chest[2])
-    // It looks into the turn before the body goes there.
     val lead = bend.at * 0.8f
-    val sx = rx * cos(lead) - rz * sin(lead)
-    rz += rx * sin(lead); rx = sx
-    val l = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
-    rx *= len / l; ry *= len / l; rz *= len / l
-    place(spec.neckBone, chest, 0, now, 0, head[0] - chest[0], head[1] - chest[1], head[2] - chest[2], 0f, 0f, 1f, rx, ry, rz, 0f, 0f, 1f)
-    val at = floatArrayOf(now[0] + rx, now[1] + ry, now[2] + rz)
     val a = -headTurn
-    place(spec.headBone, head, 0, at, 0, 1f, 0f, 0f, 0f, 0f, 1f, cos(a), 0f, sin(a), -sin(a), 0f, cos(a))
+    for ((i, attachment) in spec.heads.withIndex()) {
+        val head = attachment.center
+        val chest = attachment.root
+        val now = posedPoint
+        moveInto(attachment.trunkPiece, chest[0], chest[1], chest[2], now)
+        val up = headUp[i].to(now[1] - chest[1], quick, dt)
+        val dx = head[0] - chest[0]
+        val dy = head[1] - chest[1]
+        val dz = head[2] - chest[2]
+        var rx = dx * cos(lead) - (dz - 0.6f * (now[2] - chest[2])) * sin(lead)
+        var rz = dx * sin(lead) + (dz - 0.6f * (now[2] - chest[2])) * cos(lead)
+        val len = BodySpec.distance(head, chest)
+        // The head stays behind a chest that rises or drops only as far as a neck bends: it never hangs from it.
+        val most = len * sin(NECK_BEND)
+        var ry = dy + (up - (now[1] - chest[1])).coerceIn(-most, most)
+        val scale = len / sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
+        rx *= scale; ry *= scale; rz *= scale
+        val neck = spec.neckBone + 2 * i
+        if (len > 1e-5f) {
+            place(neck, chest, 0, now, 0, dx, dy, dz, 0f, 0f, 1f, rx, ry, rz, 0f, 0f, 1f)
+        } else {
+            val from = attachment.trunkPiece * 12
+            bones.copyInto(bones, neck * 12, from, from + 12)
+        }
+        now[0] += rx; now[1] += ry; now[2] += rz
+        place(neck + 1, head, 0, now, 0, 1f, 0f, 0f, 0f, 0f, 1f, cos(a), 0f, sin(a), -sin(a), 0f, cos(a))
+    }
 }
 
 /** What hangs comes after, on a soft spring; what hangs down beside the legs swings against them. */
@@ -308,8 +327,12 @@ internal fun Walker.hanging(dt: Float, ground: (Float, Float) -> Float) {
     var bone = spec.firstChainBone
     for (chain in spec.chains) {
         val j = chain.joints
-        val at = move(chain.parent, j[0], j[1], j[2])
-        val fall = (j[1] - j[j.size - 2]) / BodySpec.distance(floatArrayOf(j[0], j[1], j[2]), j.copyOfRange(j.size - 3, j.size)).coerceAtLeast(1e-4f)
+        val at = posedPoint
+        moveInto(chain.parent, j[0], j[1], j[2], at)
+        val end = j.size - 3
+        val drop = j[1] - j[end + 1]
+        val fall = drop / hypot(hypot(j[0] - j[end], drop), j[2] - j[end + 2]).coerceAtLeast(1e-4f)
+        val m = chain.parent * 12
         val hangs = if (chain.parent < spec.neckBone) smooth((fall - 0.5f) * 3f) * moving else 0f
         val arm = 2.6f * hangs * (yawRear.at * sign(j[2] - spec.pivotZ)) * -1f
         for (p in 0 until chain.pieces) {
@@ -317,11 +340,12 @@ internal fun Walker.hanging(dt: Float, ground: (Float, Float) -> Float) {
             val dy = j[p * 3 + 4] - j[p * 3 + 1]
             val dz = j[p * 3 + 5] - j[p * 3 + 2]
             val share = (p + 1f) / chain.pieces
-            val turned = turned(chain.parent, dx, dy, dz)
+            val along = bones[m] * dx + bones[m + 1] * dy + bones[m + 2] * dz
+            val aside = bones[m + 6] * dx + bones[m + 7] * dy + bones[m + 8] * dz
             val a = swingSide * share
-            var rx = turned[0] * cos(a) - turned[2] * sin(a)
-            var ry = turned[1]
-            val rz = turned[0] * sin(a) + turned[2] * cos(a)
+            var rx = along * cos(a) - aside * sin(a)
+            var ry = bones[m + 3] * dx + bones[m + 4] * dy + bones[m + 5] * dz
+            val rz = along * sin(a) + aside * cos(a)
             val b = arm + if (arm > 0f) 0.5f * arm * p else 0f
             val fx = rx * cos(b) - ry * sin(b)
             ry = rx * sin(b) + ry * cos(b); rx = fx
@@ -350,24 +374,26 @@ internal fun Walker.hanging(dt: Float, ground: (Float, Float) -> Float) {
 
 internal fun Walker.legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean, ground: (Float, Float) -> Float, quick: Float, dt: Float) {
     val l = f.leg
-    val hip = move(l.trunkPiece, l.hip[0], l.hip[1], l.hip[2])
+    val hip = posedPoint
+    moveInto(l.trunkPiece, l.hip[0], l.hip[1], l.hip[2], hip)
     f.hipX = hip[0]; f.hipZ = hip[2]
     f.free = sqrt(max((STRAIGHT * f.length).pow(2) - (hip[1] + give - ankle[1]).pow(2), 0f))
-    val target = ankle.copyOf()
+    var tx = ankle[0]; var ty = ankle[1]; var tz = ankle[2]
     if (raised(f)) {
-        val w = if (aloft) 1f else poseAmount
-        val hang = floatArrayOf(hip[0] + (l.ankle[0] - l.hip[0]), hip[1] + 0.75f * (l.ankle[1] - l.hip[1]), hip[2] + (l.ankle[2] - l.hip[2]))
-        for (k in 0 until 3) target[k] += (hang[k] - target[k]) * w
+        val w = if (tucked > 0f) max(smooth(tucked), if (aloft) 0f else poseAmount) else poseAmount
+        tx += (hip[0] + (l.ankle[0] - l.hip[0]) - tx) * w
+        ty += (hip[1] + 0.75f * (l.ankle[1] - l.hip[1]) - ty) * w
+        tz += (hip[2] + (l.ankle[2] - l.hip[2]) - tz) * w
     }
-    var ux = target[0] - hip[0]
-    var uy = target[1] - hip[1]
-    var uz = target[2] - hip[2]
+    var ux = tx - hip[0]
+    var uy = ty - hip[1]
+    var uz = tz - hip[2]
     var d = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-5f)
     ux /= d; uy /= d; uz /= d
     val most = (l.upper + l.lower) * 0.9995f
     if (d > most * 1.002f && !f.swinging && !raised(f)) overReached++
     if (f.swinging) d = Gait.mix(soften(d, f.length), d, counts(f))
-    d = d.coerceIn(abs(l.upper - l.lower) + 1e-4f, most)
+    d = d.coerceIn(min(abs(l.upper - l.lower) + 1e-4f, most), most)
     val cosA = ((l.upper * l.upper + d * d - l.lower * l.lower) / (2f * l.upper * d)).coerceIn(-1f, 1f)
     val along = l.upper * cosA
     val out = l.upper * sin(acos(cosA))
@@ -405,31 +431,28 @@ internal fun Walker.legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean,
     joints[o + 3] = kx; joints[o + 4] = ky; joints[o + 5] = kz
     joints[o + 6] = ax; joints[o + 7] = ay; joints[o + 8] = az
     val bone = spec.firstLegBone + i * 3
-    val rest = cross(l.ankle[0] - l.hip[0], l.ankle[1] - l.hip[1], l.ankle[2] - l.hip[2], l.pole[0], l.pole[1], l.pole[2])
-    val now = cross(ux, uy, uz, px * cos(a) + qx * sin(a), py * cos(a) + qy * sin(a), pz * cos(a) + qz * sin(a))
-    val there = floatArrayOf(hip[0], hip[1], hip[2], kx, ky, kz)
-    place(bone, l.hip, 0, there, 0, l.knee[0] - l.hip[0], l.knee[1] - l.hip[1], l.knee[2] - l.hip[2], rest[0], rest[1], rest[2], kx - hip[0], ky - hip[1], kz - hip[2], now[0], now[1], now[2])
-    place(bone + 1, l.knee, 0, there, 3, l.ankle[0] - l.knee[0], l.ankle[1] - l.knee[1], l.ankle[2] - l.knee[2], rest[0], rest[1], rest[2], ax - kx, ay - ky, az - kz, now[0], now[1], now[2])
+    val hx = l.ankle[0] - l.hip[0]; val hy = l.ankle[1] - l.hip[1]; val hz = l.ankle[2] - l.hip[2]
+    val restX = hy * l.pole[2] - hz * l.pole[1]
+    val restY = hz * l.pole[0] - hx * l.pole[2]
+    val restZ = hx * l.pole[1] - hy * l.pole[0]
+    val nx = px * cos(a) + qx * sin(a)
+    val ny = py * cos(a) + qy * sin(a)
+    val nz = pz * cos(a) + qz * sin(a)
+    val sideX = uy * nz - uz * ny
+    val sideY = uz * nx - ux * nz
+    val sideZ = ux * ny - uy * nx
+    place(bone, l.hip, 0, joints, o, l.knee[0] - l.hip[0], l.knee[1] - l.hip[1], l.knee[2] - l.hip[2], restX, restY, restZ, kx - hip[0], ky - hip[1], kz - hip[2], sideX, sideY, sideZ)
+    place(bone + 1, l.knee, 0, joints, o + 3, l.ankle[0] - l.knee[0], l.ankle[1] - l.knee[1], l.ankle[2] - l.knee[2], restX, restY, restZ, ax - kx, ay - ky, az - kz, sideX, sideY, sideZ)
     // The foot stays level and keeps the way it was set down.
     val turned = if (aloft) 0f else wrap(f.heading - heading)
-    val at = floatArrayOf(ax, ay, az)
     val tilt = if (aloft) 0f else f.pitch
-    place(bone + 2, l.ankle, 0, at, 0, 1f, 0f, 0f, 0f, 0f, 1f, cos(turned) * cos(tilt), sin(tilt), sin(turned) * cos(tilt), -sin(turned), 0f, cos(turned))
+    place(bone + 2, l.ankle, 0, joints, o + 6, 1f, 0f, 0f, 0f, 0f, 1f, cos(turned) * cos(tilt), sin(tilt), sin(turned) * cos(tilt), -sin(turned), 0f, cos(turned))
 }
 
 internal fun Walker.identity(bone: Int) {
     val o = bone * 12
     for (k in 0 until 12) bones[o + k] = 0f
     bones[o] = 1f; bones[o + 4] = 1f; bones[o + 8] = 1f
-}
-
-internal fun Walker.turned(bone: Int, px: Float, py: Float, pz: Float): FloatArray {
-    val o = bone * 12
-    return floatArrayOf(
-        bones[o] * px + bones[o + 1] * py + bones[o + 2] * pz,
-        bones[o + 3] * px + bones[o + 4] * py + bones[o + 5] * pz,
-        bones[o + 6] * px + bones[o + 7] * py + bones[o + 8] * pz,
-    )
 }
 
 /** The rigid move of one bone: from its drawn origin, way and side to the posed ones. */
@@ -467,6 +490,3 @@ internal fun Walker.axes(out: FloatArray, x1: Float, y1: Float, z1: Float, sx: F
     out[4] = out[8] * ex - out[6] * ez
     out[5] = out[6] * ey - out[7] * ex
 }
-
-internal fun Walker.cross(ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float) =
-    floatArrayOf(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)

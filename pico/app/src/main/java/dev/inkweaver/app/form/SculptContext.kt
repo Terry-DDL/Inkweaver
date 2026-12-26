@@ -78,6 +78,9 @@ internal class TrunkProfile(
     }
 }
 
+/** Purely geometric limb-end role derived from design signals (`move`, thickness, ground, material, pairs, IW-99b). */
+internal enum class LimbEndKind { NONE, GRASP_HAND, GRASP_CLAW, HANG_THIN }
+
 /** Purely geometric body-wide context derived from part coordinates (no species logic). */
 internal class OrganicContext(
     val frontX: Float, val frontZ: Float,
@@ -100,9 +103,19 @@ internal class OrganicContext(
     val hasFrontAndHindRows: Boolean = false,
     val standingLegs: Set<Limb> = emptySet(),
     val trunkProfile: TrunkProfile? = null,
+    val details: List<Detail> = emptyList(),
+    val flatEyes: List<FloatArray> = emptyList(),
+    val cranialBalls: Set<Ball> = emptySet(),
 ) {
-    private val sideX: Float = -frontZ
-    private val sideZ: Float = frontX
+    private val sideX: Float = -bodyFwdZ
+    private val sideZ: Float = bodyFwdX
+
+    /** Hard materials grow claws or nails on grasping hands, pincers, and standing toes (IW-99b). */
+    val isHardMaterial: Boolean
+        get() = material == SubjectMaterial.SHELL ||
+            material == SubjectMaterial.STONE ||
+            material == SubjectMaterial.METAL ||
+            material == SubjectMaterial.WOOD
 
     fun isStandingLeg(p: Limb): Boolean = p in standingLegs
 
@@ -228,19 +241,260 @@ internal class OrganicContext(
         return true
     }
 
-    /** True when [owner] is mirrored or has a symmetric upper-limb partner on the opposite side of the body. */
+    /** True when the tip is physically embedded/attached into another solid part (e.g. a handle or neck-to-head). */
+    private fun isTipAttachedToSolid(owner: Limb, x: Float, y: Float, z: Float, tipR: Float): Boolean {
+        val touchClear = tipR * 0.45f + 0.02f
+        val ownerWaves = owner.move == PartMove.WAVE || owner.move == PartMove.WAG
+        for (p in parts) {
+            if (p === owner) continue
+            if (ownerWaves && p is Limb && (p.move == PartMove.WAVE || p.move == PartMove.WAG)) continue
+            val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+            for (s in sides) {
+                val d = when (p) {
+                    is Ball -> if (p.cut) Float.MAX_VALUE else {
+                        val dx = x - p.center.x; val dy = y - p.center.y; val dz = z - p.center.z * s
+                        sqrt(dx * dx + dy * dy + dz * dz) - max(p.radii.x, max(p.radii.y, p.radii.z))
+                    }
+                    is Box -> {
+                        val dx = x - p.center.x; val dy = y - p.center.y; val dz = z - p.center.z * s
+                        sqrt(dx * dx + dy * dy + dz * dz) - max(p.half.x, max(p.half.y, p.half.z))
+                    }
+                    is Limb -> {
+                        var m = Float.MAX_VALUE
+                        var i = 0
+                        while (i < p.nodes.size) {
+                            val dx = x - p.nodes[i]; val dy = y - p.nodes[i + 1]; val dz = z - p.nodes[i + 2] * s
+                            val dd = sqrt(dx * dx + dy * dy + dz * dz) - p.nodes[i + 3]
+                            if (dd < m) m = dd
+                            i += 4
+                        }
+                        m
+                    }
+                }
+                if (d < touchClear) return true
+            }
+        }
+        return false
+    }
+
+    /** True when another solid part or spike detail already draws a hand, palm, fingers, pincer, or claws near the tip (IW-99b). */
+    fun hasExplicitEndNear(owner: Part, x: Float, y: Float, z: Float, tipR: Float): Boolean {
+        val limbReach = max(tipR * 2.4f, 0.22f)
+        val limbReach2 = limbReach * limbReach
+        val surfClear = max(tipR * 1.45f, 0.14f)
+        for (p in parts) {
+            if (p === owner) continue
+            when (p) {
+                is Limb -> if (p.nodes.size >= 4 && p.nodes[3] <= max(tipR * 1.35f, 0.08f)) {
+                    // Explicit fingers, thumbs, toes, or pincer jaws ROOT near the limb tip (unlike sibling tentacles).
+                    val rx = p.nodes[0] - x; val ry = p.nodes[1] - y
+                    val rz1 = p.nodes[2] - z
+                    if (rx * rx + ry * ry + rz1 * rz1 <= limbReach2) return true
+                    if (p.mirror) {
+                        val rz2 = -p.nodes[2] - z
+                        if (rx * rx + ry * ry + rz2 * rz2 <= limbReach2) return true
+                    }
+                }
+                is Ball -> if (!p.cut) {
+                    val maxR = max(p.radii.x, max(p.radii.y, p.radii.z))
+                    if (maxR <= max(tipR * 2.25f, 0.19f)) {
+                        val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+                        for (s in sides) {
+                            val dx = p.center.x - x; val dy = p.center.y - y; val dz = p.center.z * s - z
+                            if (sqrt(dx * dx + dy * dy + dz * dz) - maxR <= surfClear) return true
+                        }
+                    }
+                }
+                is Box -> {
+                    val maxH = max(p.half.x, max(p.half.y, p.half.z))
+                    if (maxH <= max(tipR * 2.25f, 0.19f)) {
+                        val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+                        for (s in sides) {
+                            val dx = p.center.x - x; val dy = p.center.y - y; val dz = p.center.z * s - z
+                            if (sqrt(dx * dx + dy * dy + dz * dz) - maxH <= surfClear) return true
+                        }
+                    }
+                }
+            }
+        }
+        val spikeReach = max(tipR * 1.8f, 0.16f)
+        val spikeReach2 = spikeReach * spikeReach
+        for (dt in details) {
+            if (dt !is Spike) continue
+            val sides = if (dt.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+            for (s in sides) {
+                val dx = dt.base.x - x; val dy = dt.base.y - y; val dz = dt.base.z * s - z
+                if (dx * dx + dy * dy + dz * dz <= spikeReach2) return true
+            }
+        }
+        return false
+    }
+
+    /** True when a Fan detail (feather vane, wing membrane, fin) attaches along [owner] (IW-99b). */
+    fun hasAttachedFan(owner: Limb): Boolean {
+        if (details.isEmpty() || owner.nodes.size < 4) return false
+        for (dt in details) {
+            if (dt !is Fan) continue
+            val fSides = if (dt.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+            val lSides = if (owner.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+            for (fs in fSides) {
+                val rx = dt.root.x; val ry = dt.root.y; val rz = dt.root.z * fs
+                var i = 0
+                while (i + 3 < owner.nodes.size) {
+                    val tol = max(owner.nodes[i + 3] * 2.2f, 0.28f)
+                    val tol2 = tol * tol
+                    for (ls in lSides) {
+                        val dx = owner.nodes[i] - rx; val dy = owner.nodes[i + 1] - ry; val dz = owner.nodes[i + 2] * ls - rz
+                        if (dx * dx + dy * dy + dz * dz <= tol2) return true
+                    }
+                    i += 4
+                }
+            }
+        }
+        return false
+    }
+
+    /** True when [owner] is attached on a cranial head ball or directly at/carrying an eye (ears, horns, beaks, eyestalks, IW-99b). */
+    fun isCranialAppendage(owner: Limb): Boolean {
+        if (owner.nodes.size < 8) return false
+        val lo = owner.nodes.size - 4
+        val sx0 = owner.nodes[0]; val sy0 = owner.nodes[1]; val sz0 = owner.nodes[2]
+        val ex0 = owner.nodes[lo]; val ey0 = owner.nodes[lo + 1]; val ez0 = owner.nodes[lo + 2]
+        val sides = if (owner.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
+        for (b in cranialBalls) {
+            val rx = b.radii.x.coerceAtLeast(1e-3f)
+            val ry = b.radii.y.coerceAtLeast(1e-3f)
+            val rz = b.radii.z.coerceAtLeast(1e-3f)
+            if (sy0 < b.center.y - ry * 0.55f) continue
+            for (ms in sides) {
+                val nx = (sx0 - b.center.x) / rx
+                val ny = (sy0 - b.center.y) / ry
+                val nz = (sz0 * ms - b.center.z) / rz
+                if (sqrt(nx * nx + ny * ny + nz * nz) <= 1.38f) return true
+            }
+        }
+        var chainLen = 0f
+        var i = 4
+        while (i + 3 < owner.nodes.size) {
+            val ddx = owner.nodes[i] - owner.nodes[i - 4]
+            val ddy = owner.nodes[i + 1] - owner.nodes[i - 3]
+            val ddz = owner.nodes[i + 2] - owner.nodes[i - 2]
+            chainLen += sqrt(ddx * ddx + ddy * ddy + ddz * ddz)
+            i += 4
+        }
+        for (e in flatEyes) {
+            val tipTol = max(e[6] * 3.2f, 0.22f)
+            val rootTol = max(e[6] * 2.8f, 0.22f)
+            for (ms in sides) {
+                val tdx = ex0 - e[0]; val tdy = ey0 - e[1]; val tdz = ez0 * ms - e[2]
+                if (sqrt(tdx * tdx + tdy * tdy + tdz * tdz) <= tipTol) return true
+                if (chainLen <= max(e[6] * 9.0f, 0.65f)) {
+                    val rdx = sx0 - e[0]; val rdy = sy0 - e[1]; val rdz = sz0 * ms - e[2]
+                    if (sqrt(rdx * rdx + rdy * rdy + rdz * rdz) <= rootTol) return true
+                }
+            }
+        }
+        return false
+    }
+
+    /** True when [owner] is mirrored or has a symmetric limb partner on the opposite side of the body (any yaw, IW-99b). */
     fun hasPairedUpperLimb(owner: Limb, startX: Float, startY: Float, startZ: Float): Boolean {
+        if (owner.mirror && abs(startZ) >= 0.10f) return true
         val lat1 = (startX - coreX) * sideX + (startZ - coreZ) * sideZ
-        if (abs(lat1) < 0.16f) return false
-        if (owner.mirror) return true
+        if (abs(lat1) < 0.14f) return false
+        val along1 = (startX - coreX) * bodyFwdX + (startZ - coreZ) * bodyFwdZ
         for (p in parts) {
             if (p === owner || p !is Limb || p.nodes.size < 8) continue
             val dy = abs(p.nodes[1] - startY)
-            if (dy > bodyHeight * 0.25f) continue
+            if (dy > max(bodyHeight * 0.26f, 0.35f)) continue
             val lat2 = (p.nodes[0] - coreX) * sideX + (p.nodes[2] - coreZ) * sideZ
-            if (lat1 * lat2 < -0.02f) return true
+            val along2 = (p.nodes[0] - coreX) * bodyFwdX + (p.nodes[2] - coreZ) * bodyFwdZ
+            if (lat1 * lat2 < -0.015f && abs(along1 - along2) <= max(bodyHeight * 0.32f, 0.45f)) return true
         }
         return false
+    }
+
+    /**
+     * Authoritative limb-end classifier derived purely from design signals (`move`, thickness, ground contact,
+     * material, pairs, explicit drawn ends, IW-99b).
+     */
+    fun limbEndKind(p: Limb, minRadius: Float): LimbEndKind {
+        val nCount = p.nodes.size / 4
+        if (nCount < 2) return LimbEndKind.NONE
+        val lo = (nCount - 1) * 4
+        val firstX = p.nodes[0]; val firstY = p.nodes[1]; val firstZ = p.nodes[2]; val hipR = max(p.nodes[3], minRadius)
+        val lastX = p.nodes[lo]; val lastY = p.nodes[lo + 1]; val lastZ = p.nodes[lo + 2]; val tipR = max(p.nodes[lo + 3], minRadius)
+
+        var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+        var hiR = minRadius
+        var chainLen = 0f
+        for (i in 0 until nCount) {
+            val o = i * 4
+            val x = p.nodes[o]; val y = p.nodes[o + 1]; val z = p.nodes[o + 2]; val r = max(p.nodes[o + 3], minRadius)
+            if (r > hiR) hiR = r
+            minX = min(minX, x); maxX = max(maxX, x)
+            minY = min(minY, y); maxY = max(maxY, y)
+            minZ = min(minZ, z); maxZ = max(maxZ, z)
+            if (i > 0) {
+                val ddx = x - p.nodes[o - 4]; val ddy = y - p.nodes[o - 3]; val ddz = z - p.nodes[o - 2]
+                chainLen += sqrt(ddx * ddx + ddy * ddy + ddz * ddz)
+            }
+        }
+        val hSpan = sqrt((maxX - minX) * (maxX - minX) + (maxZ - minZ) * (maxZ - minZ))
+        val vSpan = maxY - minY
+        val isTrunk = (nCount >= 3 || (nCount == 2 && standingLegs.isNotEmpty())) && hiR >= 0.28f && !p.mirror && hSpan > vSpan * 0.75f
+        if (isTrunk || isStandingLeg(p)) return LimbEndKind.NONE
+        if (p.move == PartMove.FLAP || p.move == PartMove.STEP) return LimbEndKind.NONE
+        if (hasAttachedFan(p)) return LimbEndKind.NONE
+
+        // Respect anything the design already drew at the tip, and leave re-attaching limbs (handles, necks) alone.
+        if (hasExplicitEndNear(p, lastX, lastY, lastZ, tipR)) return LimbEndKind.NONE
+        val tipFreeForGrasp = isFreeTip(p, lastX, lastY, lastZ, tipR)
+        val tipAttached = isTipAttachedToSolid(p, lastX, lastY, lastZ, tipR)
+        if (tipAttached) return LimbEndKind.NONE
+
+        if (isCranialAppendage(p)) {
+            return if (p.move == PartMove.WAVE || p.move == PartMove.WAG) LimbEndKind.HANG_THIN else LimbEndKind.NONE
+        }
+
+        val paired = hasPairedUpperLimb(p, firstX, firstY, firstZ)
+        val offGround = lastY > groundFloorY + max(tipR * 1.85f, 0.24f)
+        val horizReach = sqrt((lastX - firstX) * (lastX - firstX) + (lastZ - firstZ) * (lastZ - firstZ))
+        val drop = firstY - lastY
+        val hasReach = chainLen >= max(hipR * 2.1f, 0.28f)
+
+        // Hard-material paired stout/swelling grasping forelimbs become opposing curved pincer claws.
+        val stoutHardClaw = tipFreeForGrasp && isHardMaterial && paired && offGround && hasReach &&
+            nCount in 2..4 &&
+            p.move != PartMove.WAG &&
+            tipR >= hipR * 0.90f && tipR in 0.055f..0.24f && hipR <= 0.26f
+        if (stoutHardClaw) return LimbEndKind.GRASP_CLAW
+
+        // Paired grasping upper/fore limbs get a wrist, palm, thumb, and gently bent fingers (+ hard claws/nails if hard).
+        val isFloatingDownDrop = effectiveLegCount == 0 && drop > horizReach * 1.35f && firstY < coreY + bodyHeight * 0.10f
+        val canGraspHand = tipFreeForGrasp && paired && offGround && hasReach &&
+            nCount in 2..4 &&
+            p.move != PartMove.WAVE && p.move != PartMove.WAG &&
+            material != SubjectMaterial.WATER &&
+            !isFloatingDownDrop &&
+            tipR >= hipR * 0.42f && tipR in max(minRadius * 1.35f, 0.048f)..0.20f && hipR <= 0.26f &&
+            (isUpright || firstY >= coreY - bodyHeight * 0.14f || horizReach >= drop * 0.65f)
+        if (canGraspHand) return LimbEndKind.GRASP_HAND
+
+        // What only hangs (waving/wagging tendrils, tails, unpaired or non-grasping dangling limbs) grows thin.
+        val hangs = when (p.move) {
+            PartMove.WAVE, PartMove.WAG -> chainLen >= max(hipR * 1.4f, 0.20f)
+            PartMove.SWAY -> chainLen >= max(hipR * 1.6f, 0.24f) && (!paired || drop > 0.12f)
+            null -> chainLen >= max(hipR * 1.6f, 0.24f) && (
+                (!paired && (drop >= -0.05f || nCount >= 4)) ||
+                    (drop > 0.12f) ||
+                    (material == SubjectMaterial.WATER && drop >= -0.05f)
+                )
+            else -> false
+        }
+        return if (hangs) LimbEndKind.HANG_THIN else LimbEndKind.NONE
     }
 
     companion object {
@@ -424,7 +678,7 @@ internal class OrganicContext(
                             if (notFlatHead && eyesOnHead && !nearBox && !wideSlab) {
                             var hasSnout = false
                             for (p in parts) {
-                                if (p === bestBall) continue
+                                if (p === bestBall || Face.isSoftMuzzle(p)) continue
                                 when (p) {
                                     is Ball -> if (!p.cut) {
                                         val along = (p.center.x - bestBall.center.x) * fwx + (p.center.y - bestBall.center.y) * fwy + (p.center.z - bestBall.center.z) * fwz
@@ -639,6 +893,27 @@ internal class OrganicContext(
                 } else null
             } else null
 
+            // Collect cranial head balls (including secondary heads on multi-headed creatures) without flagging single-ball carapaces.
+            val cranialBalls = HashSet<Ball>()
+            if (faceTarget != null) cranialBalls += faceTarget
+            val solidBodyCount = parts.count {
+                (it is Ball && !it.cut) || (it is Limb && it.nodes.size >= 8 && !it.mirror && it !in standingLegs)
+            }
+            if (solidBodyCount >= 2 && flatEyes.isNotEmpty()) {
+                for (p in parts) {
+                    if (p !is Ball || p.cut || p.mirror || p in cranialBalls) continue
+                    val maxR = max(p.radii.x, max(p.radii.y, p.radii.z))
+                    if (p.radii.y < maxR * 0.50f || maxR > bodyHeight * 0.42f) continue
+                    val nearEye = flatEyes.any { e ->
+                        val ex = (e[0] - p.center.x) / p.radii.x.coerceAtLeast(1e-3f)
+                        val ey = (e[1] - p.center.y) / p.radii.y.coerceAtLeast(1e-3f)
+                        val ez = (e[2] - p.center.z) / p.radii.z.coerceAtLeast(1e-3f)
+                        sqrt(ex * ex + ey * ey + ez * ez) <= 1.40f
+                    }
+                    if (nearEye) cranialBalls += p
+                }
+            }
+
             // Build a lightweight continuous dorsal "line of the back" spline across aligned trunk/waist/neck parts (IW-86).
             val backSpine = buildBackSpine(parts, cx, cy, cz, fx, fz, bfx, bfz, isUpright, faceTarget, trunkProfile)
             return OrganicContext(
@@ -652,6 +927,9 @@ internal class OrganicContext(
                 hasFrontAndHindRows = hasFrontAndHindRows,
                 standingLegs = standingLegs,
                 trunkProfile = trunkProfile,
+                details = details,
+                flatEyes = flatEyes,
+                cranialBalls = cranialBalls,
             )
         }
 

@@ -30,6 +30,9 @@ internal class ItemMesh(val pieces: List<Piece>, val sheets: List<Sheets>, val f
     val triangles = pieces.sumOf { it.triangles } + sheets.sumOf { it.indices.size / 3 } + foliage.sumOf { it.triangles }
 }
 
+/** Growth may stand this much above the height of its kind, as a factor. */
+internal const val MOST_GROWTH = 1.25f
+
 /** Collects the parts of one item. [level] 0 is the finest, 3 the coarsest. */
 internal class ItemBuilder(val level: Int) {
     private class Part(
@@ -49,6 +52,41 @@ internal class ItemBuilder(val level: Int) {
     private val parts = ArrayList<Part>()
     private val sheets = LinkedHashMap<PaintTexture, SheetPart>()
     private val leaves = ArrayList<Foliage>()
+
+    private val grownParts = HashSet<Int>()
+    private val grownLeaves = HashSet<Int>()
+
+    /** What [fill] adds grows on the thing. It never makes the thing much taller than the layout knows it to be. */
+    fun growth(fill: () -> Unit) {
+        val part = parts.size
+        val leaf = leaves.size
+        fill()
+        grownParts.addAll(part until parts.size)
+        grownLeaves.addAll(leaf until leaves.size)
+    }
+
+    /**
+     * Draws the growth down so that its top is no higher than the bare thing, or [MOST_GROWTH] times [height] where the
+     * bare thing is lower than that. What is well below that stays as it is.
+     */
+    private fun trim(height: Float, solids: List<Pair<Int, FloatArray>>) {
+        if (height <= 0f) return
+        var bare = 0f
+        var top = 0f
+        fun look(p: FloatArray, grown: Boolean) {
+            for (i in 1 until p.size step 3) if (grown) top = max(top, p[i]) else bare = max(bare, p[i])
+        }
+        for ((n, p) in solids) look(p, n in grownParts)
+        leaves.forEachIndexed { n, l -> look(l.positions, n in grownLeaves) }
+        val most = max(bare, height * MOST_GROWTH)
+        if (top <= most) return
+        val knee = most * 0.75f
+        fun draw(p: FloatArray) {
+            for (i in 1 until p.size step 3) if (p[i] > knee) p[i] = knee + (p[i] - knee) * (most - knee) / (top - knee)
+        }
+        for ((n, p) in solids) if (n in grownParts) draw(p)
+        for (n in grownLeaves) draw(leaves[n].positions)
+    }
 
     fun <T> pick(vararg byLevel: T): T = byLevel[level.coerceAtMost(byLevel.size - 1)]
 
@@ -92,9 +130,14 @@ internal class ItemBuilder(val level: Int) {
         }
     }
 
-    /** Finishes the item. Anything that would cross [reach] is drawn in toward the axis. */
-    fun build(reach: Float): ItemMesh {
-        val solids = parts.mapNotNull { p -> p.buffer.build(dropDegenerate = true)?.let { Triple(p, it, it.positions) } }
+    /**
+     * Finishes the item. Anything that would cross [reach] is drawn in toward the axis, and growth that would stand far
+     * above [height] is drawn down.
+     */
+    fun build(reach: Float, height: Float = 0f): ItemMesh {
+        val built = parts.mapIndexedNotNull { n, p -> p.buffer.build(dropDegenerate = true)?.let { n to Triple(p, it, it.positions) } }
+        trim(height, built.map { (n, t) -> n to t.third })
+        val solids = built.map { it.second }
         val soft = sheets.values.mapNotNull { s -> s.buffer.build(dropDegenerate = false)?.let { s to it } }
         var far = 0f
         for (p in solids.map { it.third } + soft.map { it.second.positions } + leaves.map { it.positions }) {

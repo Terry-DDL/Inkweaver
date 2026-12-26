@@ -91,6 +91,7 @@ object FormEngine {
                 details = d.details,
                 material = life.effectiveMaterial(d),
                 declaredLegs = d.declaredLegs,
+                walkingLegs = dev.inkweaver.app.paint.PartRig.walkingLegs(d),
             )
             BuiltSubject(
                 d, sculpture,
@@ -100,6 +101,7 @@ object FormEngine {
                     frontX = fx, frontZ = fz,
                     isCreature = d.kind == DesignKind.CREATURE,
                     lifeTemper = lifeTemper,
+                    person = Face.person(d),
                 ),
             )
         }

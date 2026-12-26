@@ -1,6 +1,8 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Curve
 import dev.inkweaver.app.form.MeshBuffer
+import dev.inkweaver.app.paint.Underwater.addCoralPlate
 import dev.inkweaver.app.paint.Underwater.mixed
 import kotlin.math.PI
 import kotlin.math.abs
@@ -8,11 +10,10 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * Larger things of the seabed: dark carved rock arches, pierced sea rocks, giant clams, fluted tube
- * sponges, and sunken columns (IW-67).
+ * Larger things of the seabed: dark carved rock arches, pierced sea rocks with clinging algae and
+ * coral shelves, giant clams, fluted tube sponges, and sunken columns (IW-67, IW-93c).
  */
 internal object Reef {
     private const val TURN = 2 * PI.toFloat()
@@ -21,24 +22,30 @@ internal object Reef {
     private val SLATE_DEEP = Painter.rgb(0x142f3c)
     private val SLATE_MID = Painter.rgb(0x214a56)
     private val SLATE_TOP = Painter.rgb(0x3b6c72)
-    private val SEA_MOSS = Painter.rgb(0x1f594e)
+    private val SEA_MOSS = Painter.rgb(0x226854)
+    private val MOSS_LOW = Painter.rgb(0x144842)
+    private val MOSS_HIGH = Painter.rgb(0x7ac888)
+    private val ALGAE_LOW = Painter.rgb(0x24563a)
+    private val ALGAE_HIGH = Painter.rgb(0xc6cb6a)
 
     /**
      * A dramatic dark underwater rock arch with a main sea-gate opening and a smaller pierced side window,
-     * chiseled strata, ink rock strokes, and small warm corals/anemones on its ledges.
+     * chiseled strata, and anchored living growth (streaming sea-moss fringes, coral shelves, and anemones
+     * in one leading colour) seated directly onto the stone ledges.
      */
     fun arch(b: ItemBuilder, seed: Long = 8101L) = with(b) {
         val d = Dice(abs((seed * 2654435761L + 8101L) % 2_000_000_000L) + 11L)
+        val harmony = Underwater.coralHarmony(abs((seed % 3L).toInt()))
         val asym = d.range(-0.22f, 0.22f)
         val crownH = d.range(2.28f, 2.58f)
         val span = d.range(1.48f, 1.72f)
         val lean = d.range(-0.18f, 0.18f)
         val sideSign = if (d.next() < 0.5f) 1f else -1f
 
-        val mainSteps = pick(24, 16, 11, 7)
-        val mainSides = pick(12, 9, 7, 5)
-        val sideSteps = pick(12, 8, 6, 4)
-        val sideSides = pick(9, 7, 5, 4)
+        val mainSteps = pick(20, 14, 10, 6)
+        val mainSides = pick(10, 8, 6, 4)
+        val sideSteps = pick(10, 7, 5, 4)
+        val sideSides = pick(8, 6, 5, 4)
 
         val archCtrl = floatArrayOf(
             -span * 1.02f, -0.25f, d.range(-0.15f, 0.15f),
@@ -49,98 +56,73 @@ internal object Reef {
             span * 0.88f, crownH * 0.38f, 0.14f - lean * 0.4f,
             span * 0.98f, -0.25f, d.range(-0.14f, 0.14f),
         )
-        // Secondary buttress pier that splits off one side to carve a second pierced sea window.
         val buttressCtrl = floatArrayOf(
             sideSign * (span * 0.62f), -0.22f, 0.54f,
             sideSign * (span * 0.48f), crownH * 0.28f, 0.52f,
             sideSign * (span * 0.64f), crownH * 0.58f, 0.34f,
             sideSign * (span * 0.72f), crownH * 0.78f, 0.06f,
         )
-        // Craggy pinnacle shoulder crowning the thicker pier.
         val cragCtrl = floatArrayOf(
             -sideSign * (span * 0.82f), crownH * 0.50f, -0.18f,
             -sideSign * (span * 0.72f), crownH * 0.86f, -0.14f,
             -sideSign * (span * 0.52f), crownH * 1.04f, -0.08f,
         )
 
-        solid(dark = 0.22f, line = pick(0.75f, 0.65f, 0.5f, 0f)) {
+        fun archRadius(t: Float): Float {
+            val mid = sin(t * PI.toFloat()).coerceAtLeast(0f)
+            val foot = (1f - mid).pow(1.4f) * 0.22f
+            val swell = 0.09f * sin(t * 17f + asym * 5f)
+            return (0.46f + foot - 0.14f * mid + swell).coerceAtLeast(0.24f)
+        }
+
+        solid(dark = 0.20f, line = pick(0.55f, 0.45f, 0f, 0f)) {
             val first = vertexCount
             tube(archCtrl, mainSteps, mainSides) { t ->
                 val mid = sin(t * PI.toFloat()).coerceAtLeast(0f)
                 paintSeaRockRing(mid, t * 7.5f + asym * 3f, seed)
-                val foot = (1f - mid).pow(1.4f) * 0.22f
-                val swell = 0.09f * sin(t * 17f + asym * 5f)
-                (0.46f + foot - 0.14f * mid + swell).coerceAtLeast(0.24f)
+                archRadius(t)
             }
             tube(buttressCtrl, sideSteps, sideSides) { t ->
                 paintSeaRockRing(t * 0.78f, t * 6f + 1.4f, seed + 19L)
                 0.34f - 0.11f * t + 0.04f * sin(t * 11f)
             }
             if (level < 3) {
-                tube(cragCtrl, pick(8, 6, 4, 3), pick(8, 6, 5, 4)) { t ->
+                tube(cragCtrl, pick(7, 5, 4, 3), pick(7, 6, 5, 4)) { t ->
                     paintSeaRockRing(0.55f + t * 0.45f, t * 5f + 2.8f, seed + 37L)
                     0.34f * (1f - 0.58f * t) + 0.04f * sin(t * 9f)
                 }
             }
-            sculptDarkSeaRock(first, seed, strataFreq = 4.6f, rough = 0.26f)
+            sculptDarkSeaRock(first, seed, strataFreq = 4.6f, rough = 0.25f)
         }
 
-        // Ink texture strokes and small bright coral/anemone accents clinging to the dark rock.
-        if (level < 3) {
-            val fol = FoliageBuilder()
-            val strokeCount = pick(42, 22, 10, 0)
-            for (i in 0 until strokeCount) {
-                val t = d.range(0.08f, 0.92f)
-                val ang = PI.toFloat() * t
-                val cx = -cos(ang) * span * 0.92f + asym * sin(ang)
-                val cy = sin(ang) * crownH * 0.88f + d.range(-0.18f, 0.18f)
-                if (cy < 0.12f) continue
-                val cz = d.range(-0.28f, 0.34f)
-                val len = d.range(0.18f, 0.42f)
-                val w = d.range(0.014f, 0.028f)
-                val tilt = d.range(-0.5f, 0.5f)
-                val a = fol.vertex(cx - len * 0.5f, cy - len * 0.2f * tilt, cz + 0.16f, DARK_INK, 0.96f)
-                val b0 = fol.vertex(cx, cy + w, cz + 0.22f, DARK_INK, 0.96f)
-                val c = fol.vertex(cx + len * 0.5f, cy + len * 0.2f * tilt, cz + 0.16f, DARK_INK, 0.96f)
-                val e = fol.vertex(cx, cy - w, cz + 0.22f, DARK_INK, 0.96f)
-                fol.triangle(a, b0, c); fol.triangle(a, c, e)
-            }
-            // Bright coral-red and amber sea anemones tucked along the dark crown and side shelves.
-            val anemCount = pick(7, 4, 2, 0)
-            for (i in 0 until anemCount) {
-                val a = PI.toFloat() * (0.16f + 0.68f * i / max(1, anemCount - 1))
-                val x = -cos(a) * span * 0.90f + d.range(-0.12f, 0.12f)
-                val y = sin(a) * crownH * 0.95f + 0.18f
-                val z = d.range(-0.14f, 0.24f)
-                Underwater.addAnemoneCrown(fol, d, x, y, z, r = d.range(0.11f, 0.18f), tall = d.range(0.08f, 0.14f), paletteIdx = i, tentacles = pick(12, 8, 6, 0))
-            }
-            foliage(fol)
-        }
-
-        // Small clustered warm coral cushions & tiny shelves along the crown ledges.
-        if (level < 3) {
-            solid(dark = -0.1f, line = 0f) {
-                for (i in 0 until pick(12, 8, 4, 0)) {
-                    val a = PI.toFloat() * (0.14f + 0.72f * i / pick(11, 7, 3, 1))
-                    val r = d.range(0.08f, 0.17f)
-                    val tint = intArrayOf(0xc84836, 0xe09644, 0xd86f86, 0x38887c)[i % 4]
-                    val px = -cos(a) * span * 0.94f + asym * sin(a)
-                    val py = sin(a) * crownH * 0.96f + 0.12f
-                    val pz = d.range(-0.22f, 0.26f)
-                    ball(px, py, pz, r * 1.25f, r * 0.68f, r, pick(4, 3, 2, 2), pick(7, 6, 5, 4)) { up ->
-                        mixed(tint, 0xfff0d8, 0.08f + 0.36f * up.coerceAtLeast(0f))
-                    }
-                }
+        // Sample actual points on the arch crown and buttress shoulders (plus sun-facing front ledges) for visible lush growth.
+        val archPts = Curve.sample(archCtrl, 16)
+        val buttPts = Curve.sample(buttressCtrl, 8)
+        val ledges = ArrayList<FloatArray>()
+        if (archPts != null) {
+            for (idx in intArrayOf(3, 5, 7, 8, 10, 12, 13)) {
+                val t = idx / 16f
+                val r = archRadius(t) * 0.88f
+                val frontOut = if (idx in intArrayOf(3, 5, 10, 12)) r * 0.42f else 0.08f
+                ledges.add(floatArrayOf(archPts[idx * 3], archPts[idx * 3 + 1] + r, archPts[idx * 3 + 2] + frontOut, r))
             }
         }
+        if (buttPts != null) {
+            for (idx in intArrayOf(3, 5)) {
+                val r = (0.34f - 0.11f * (idx / 8f)) * 0.90f
+                ledges.add(floatArrayOf(buttPts[idx * 3], buttPts[idx * 3 + 1] + r, buttPts[idx * 3 + 2] + 0.14f, r))
+            }
+        }
+        growth { addRockGrowth(d, ledges, harmony, scale = 1.25f) }
     }
 
     /**
-     * Near dark pierced underwater rock (used for `WorldKind.ROCK` under water): 3-4 sculpted dark
-     * stone ribs that part and rejoin around genuine open holes, with chiseled strata and coral accents.
+     * Near dark pierced underwater rock (used for `WorldKind.ROCK` under water): carved dark stone
+     * ribs parting around genuine open holes, clothed in anchored sea-moss fringes and cohesive coral shelves.
      */
     fun piercedRock(b: ItemBuilder, variant: Int, seed: Long = 8419L + variant * 97L) = with(b) {
         val d = Dice(abs((seed * 1103515245L + variant * 7919L + 31L) % 2_000_000_000L) + 7L)
+        val harmony = Underwater.coralHarmony(variant)
         val h = floatArrayOf(1.55f, 1.25f, 1.80f)[variant % 3] * d.range(0.92f, 1.12f)
         val w = floatArrayOf(0.95f, 1.18f, 0.85f)[variant % 3] * d.range(0.90f, 1.12f)
         val yaw = d.range(-0.45f, 0.45f)
@@ -152,7 +134,6 @@ internal object Reef {
             return out
         }
 
-        // Left & right carved pillars arching together over a central see-through hole, plus a cross-bridge.
         val sLeft = strand(
             pt(-w * 0.66f, -0.18f, 0.08f),
             pt(-w * 0.82f, h * 0.34f, -0.05f),
@@ -178,9 +159,9 @@ internal object Reef {
             pt(-w * 0.22f, h * 1.06f, -0.04f),
         )
 
-        val steps = pick(16, 11, 7, 5)
-        val sides = pick(10, 8, 6, 5)
-        solid(dark = 0.24f, line = pick(0.75f, 0.65f, 0.45f, 0f)) {
+        val steps = pick(12, 9, 6, 4)
+        val sides = pick(8, 6, 5, 4)
+        solid(dark = 0.22f, line = pick(0.50f, 0.40f, 0f, 0f)) {
             val first = vertexCount
             tube(sLeft, steps, sides) { t ->
                 paintSeaRockRing(t, t * 7f + variant, seed)
@@ -190,55 +171,117 @@ internal object Reef {
                 paintSeaRockRing(t * 0.92f, t * 6.5f + 1.2f, seed + 13L)
                 (0.25f - 0.08f * t) * (0.82f + 0.24f * abs(sin(t * 7f + 1.2f)))
             }
-            tube(sSpur, pick(10, 7, 5, 4), pick(8, 6, 5, 4)) { t ->
+            tube(sSpur, pick(8, 6, 4, 3), pick(6, 5, 5, 4)) { t ->
                 paintSeaRockRing(t * 0.5f, t * 5f + 2.3f, seed + 29L)
                 0.17f * (0.82f + 0.25f * sin(t * 6f))
             }
             if (level < 3) {
-                tube(sCrown, pick(8, 6, 4, 3), pick(7, 6, 5, 4)) { t ->
+                tube(sCrown, pick(6, 5, 4, 3), pick(6, 5, 5, 4)) { t ->
                     paintSeaRockRing(0.6f + t * 0.4f, t * 4f + 3.1f, seed + 47L)
                     0.19f * (1f - 0.55f * t)
                 }
             }
-            sculptDarkSeaRock(first, seed, strataFreq = 5.4f, rough = 0.18f)
+            sculptDarkSeaRock(first, seed, strataFreq = 5.4f, rough = 0.17f)
         }
 
-        // Ink strokes + bright sea anemones clinging to the pierced dark rock.
-        if (level < 3) {
-            val fol = FoliageBuilder()
-            for (i in 0 until pick(24, 12, 5, 0)) {
-                val a = d.range(0f, TURN)
-                val py = d.range(0.18f, h * 0.85f)
-                val rad = w * d.range(0.32f, 0.68f)
-                val px = cos(a) * rad; val pz = sin(a) * rad * 0.65f
-                val l = d.range(0.12f, 0.28f); val th = d.range(0.012f, 0.022f)
-                val v0 = fol.vertex(px - l * 0.5f, py - 0.03f, pz, DARK_INK, 0.95f)
-                val v1 = fol.vertex(px, py + th, pz + 0.06f, DARK_INK, 0.95f)
-                val v2 = fol.vertex(px + l * 0.5f, py + 0.03f, pz, DARK_INK, 0.95f)
-                val v3 = fol.vertex(px, py - th, pz + 0.06f, DARK_INK, 0.95f)
-                fol.triangle(v0, v1, v2); fol.triangle(v0, v2, v3)
-            }
-            for (k in 0 until pick(3, 2, 1, 0)) {
-                val side = if (k % 2 == 0) -1f else 1f
-                val ax = side * w * d.range(0.34f, 0.56f)
-                val ay = h * d.range(0.42f, 0.78f)
-                val az = d.range(0.06f, 0.24f)
-                Underwater.addAnemoneCrown(fol, d, ax, ay, az, r = d.range(0.11f, 0.16f), tall = d.range(0.08f, 0.13f), paletteIdx = k + variant, tentacles = pick(11, 8, 6, 0))
-            }
-            foliage(fol)
+        // Sample actual rock curve ledges (top & front shoulders) so moss, coral shelves, and anemones stand out clearly.
+        val ledges = ArrayList<FloatArray>()
+        Curve.sample(sLeft, 10)?.let { p ->
+            for (idx in intArrayOf(4, 7, 9)) ledges.add(floatArrayOf(p[idx * 3], p[idx * 3 + 1] + 0.20f, p[idx * 3 + 2] + 0.12f, 0.20f))
         }
+        Curve.sample(sRight, 10)?.let { p ->
+            for (idx in intArrayOf(4, 8)) ledges.add(floatArrayOf(p[idx * 3], p[idx * 3 + 1] + 0.19f, p[idx * 3 + 2] + 0.12f, 0.18f))
+        }
+        Curve.sample(sSpur, 8)?.let { p ->
+            ledges.add(floatArrayOf(p[4 * 3], p[4 * 3 + 1] + 0.16f, p[4 * 3 + 2] + 0.14f, 0.16f))
+        }
+        growth { addRockGrowth(d, ledges, harmony, scale = 1.05f) }
     }
 
-    /** Dark indigo-slate mineral sea-rock shading along a sculpted stone pier or arch. */
+    /**
+     * General rock-growth builder: clothes sampled rock ledges with draped waving sea-moss/algae ribbons,
+     * encrusting ruffled coral shelves, and sea anemones in ONE leading [harmony].
+     */
+    private fun ItemBuilder.addRockGrowth(
+        d: Dice,
+        ledges: List<FloatArray>,
+        harmony: Underwater.CoralHarmony,
+        scale: Float,
+    ) {
+        if (ledges.isEmpty() || level >= 3) return
+        // 1. Encrusting ruffled coral shelves nested onto sun-facing rock shoulders and crowns.
+        val plateMax = pick(minOf(ledges.size, 4), minOf(ledges.size, 3), minOf(ledges.size, 2), 0)
+        if (plateMax > 0) {
+            solid(dark = -0.08f, line = 0f) {
+                val pSides = pick(7, 6, 5, 4)
+                for (i in 0 until plateMax) {
+                    val l = ledges[(i * 2) % ledges.size]
+                    val size = d.range(0.22f, 0.34f) * scale
+                    addCoralPlate(l[0], l[1] - 0.01f, l[2], size, d.range(0f, TURN), pSides, harmony)
+                    if (level == 0 && i % 2 == 0) {
+                        val ang = d.range(0f, TURN)
+                        addCoralPlate(
+                            l[0] + cos(ang) * size * 0.58f,
+                            l[1] - 0.07f,
+                            l[2] + sin(ang) * size * 0.58f,
+                            size * 0.68f, d.range(0f, TURN), pSides, harmony,
+                        )
+                    }
+                }
+            }
+        }
+        // 2. Draped waving sea-moss & algae ribbons streaming with the current + visible coral anemones.
+        val fol = FoliageBuilder()
+        val tuftSteps = pick(5, 4, 3, 0)
+        val perLedge = pick(3, 2, 1, 0)
+        for ((idx, l) in ledges.withIndex()) {
+            val lx = l[0]; val ly = l[1]; val lz = l[2]; val lr = l[3]
+            for (k in 0 until perLedge) {
+                val a = k * 2.2f + idx * 0.9f + d.range(-0.3f, 0.3f)
+                val ox = lx + cos(a) * lr * 0.42f
+                val oz = lz + sin(a) * lr * 0.42f
+                val warm = (idx + k) % 3 == 0
+                Underwater.addWavedRibbon(
+                    fol = fol,
+                    x0 = ox, y0 = ly - 0.05f, z0 = oz,
+                    height = d.range(0.36f, 0.78f) * scale,
+                    driftX = d.range(0.24f, 0.50f) * scale,
+                    driftZ = d.range(-0.12f, 0.12f) * scale,
+                    waveAmp = d.range(0.05f, 0.11f) * scale,
+                    waveFreq = d.range(5.0f, 7.2f),
+                    phase = d.range(0f, TURN),
+                    face = a + 0.8f,
+                    twist = d.range(0.8f, 1.8f),
+                    halfW = d.range(0.048f, 0.082f) * scale,
+                    ruffleAmp = 0.015f * scale,
+                    low = if (warm) ALGAE_LOW else MOSS_LOW,
+                    high = if (warm) ALGAE_HIGH else MOSS_HIGH,
+                    steps = tuftSteps,
+                )
+            }
+            if (idx % 2 == 1 && idx / 2 < pick(3, 2, 1, 0)) {
+                Underwater.addAnemoneCrown(
+                    fol, d, lx, ly + 0.01f, lz,
+                    r = d.range(0.16f, 0.23f) * scale,
+                    tall = d.range(0.11f, 0.17f) * scale,
+                    harmony = harmony,
+                    tentacles = pick(10, 7, 5, 0),
+                )
+            }
+        }
+        foliage(fol)
+    }
+
+    /** Dark indigo-slate mineral sea-rock shading with moss patina along upper ledges. */
     private fun MeshBuffer.paintSeaRockRing(hFrac: Float, strataPhase: Float, seed: Long) {
         val h = hFrac.coerceIn(0f, 1f)
         val strata = sin(strataPhase + (seed % 31L) * 0.2f)
         val crease = Painter.step(0.65f, -0.55f, strata)
-        val moss = Painter.step(0.58f, 0.94f, h)
+        val moss = Painter.step(0.50f, 0.92f, h)
         fun ch(k: Int): Float {
             var col = Painter.mix(SLATE_DEEP[k], SLATE_MID[k], Painter.step(0.06f, 0.68f, h))
-            col = Painter.mix(col, SLATE_TOP[k], moss * 0.52f)
-            col = Painter.mix(col, SEA_MOSS[k], moss * 0.26f)
+            col = Painter.mix(col, SLATE_TOP[k], moss * 0.46f)
+            col = Painter.mix(col, SEA_MOSS[k], moss * 0.36f)
             col = Painter.mix(col, DARK_INK[k], crease * 0.55f)
             return col.coerceIn(0f, 1f)
         }
@@ -283,24 +326,21 @@ internal object Reef {
         }
     }
 
-    /** Sculpted fluted coral/sponge tubes in a seeded cluster on a dark rock base, with anemones at the foot. */
+    /** Sculpted fluted coral/sponge tubes in ONE leading colour on a dark rock base, with matching foot growth. */
     fun sponge(b: ItemBuilder, variant: Int, seed: Long = 8201L + variant * 29L) = with(b) {
         val d = Dice(abs((seed * 48271L + variant * 131L + 8201L) % 2_000_000_000L) + 5L)
-        val deep = intArrayOf(0x52348a, 0xb26624, 0xa83a5a)[variant % 3]
-        val pale = intArrayOf(0xd0b8f0, 0xffe49c, 0xffccd0)[variant % 3]
-        solid(dark = -0.08f, line = pick(0.55f, 0.45f, 0f, 0f)) {
-            // Dark rocky base anchoring the chimneys.
+        val harmony = Underwater.coralHarmony(variant)
+        solid(dark = -0.08f, line = pick(0.42f, 0.35f, 0f, 0f)) {
             val baseStart = vertexCount
             ball(0f, 0.06f, 0f, 0.34f, 0.14f, 0.32f, pick(3, 3, 2, 2), pick(8, 6, 5, 4)) { up ->
-                mixed(0x16323e, 0x2f5e66, 0.3f + 0.6f * up.coerceAtLeast(0f))
+                mixed(0x142e3a, 0x2a5a60, 0.3f + 0.6f * up.coerceAtLeast(0f))
             }
             roughen(baseStart, 4.5f, 0.07f)
 
             val count = pick(7, 6, 4, 3)
             for (i in 0 until count) {
                 val a = i * 2.399f + d.range(-0.22f, 0.22f)
-                val r = if (i == 0) 0f else d.range(0.11f, 0.25f)
-                // Strong vertical hierarchy: one commanding cathedral chimney surrounded by staggered mid and low tubes.
+                val r = if (i == 0) 0f else d.range(0.11f, 0.24f)
                 val h = when (i) {
                     0 -> d.range(1.38f, 1.66f)
                     1, 2 -> d.range(0.76f, 1.04f)
@@ -313,8 +353,13 @@ internal object Reef {
                 val sides = pick(9, 7, 6, 5)
                 lathe(ring.size, sides, { n, s ->
                     val fluteShade = if (n in 3..5 && s % 2 == 0) 0.14f else 0f
-                    if (n < 2) color(0x1a1426)
-                    else mixed(deep, pale, (floatArrayOf(0f, 0f, 0.75f, 1f, 0.58f, 0.1f, 0f)[n] - fluteShade).coerceIn(0f, 1f))
+                    when {
+                        n < 2 -> color(0x1a1424)
+                        n == 3 -> mixed(harmony.bright, harmony.rim, (1f - fluteShade).coerceIn(0f, 1f))
+                        n == 2 -> mixed(harmony.body, harmony.rim, 0.72f)
+                        n == 4 -> mixed(harmony.body, harmony.bright, (0.62f - fluteShade).coerceIn(0f, 1f))
+                        else -> mixed(harmony.deep, harmony.body, 0.22f)
+                    }
                 }) { n, q ->
                     val flute = if (n in 3..5) 1f + 0.09f * cos(q * (sides / 2)) else 1f
                     val bend = sin(at[n] * 2.2f) * 0.05f
@@ -330,19 +375,20 @@ internal object Reef {
             val fol = FoliageBuilder()
             for (k in 0..1) {
                 val a = d.range(0f, TURN)
-                Underwater.addAnemoneCrown(fol, d, cos(a) * 0.26f, 0.12f, sin(a) * 0.26f, r = 0.11f, tall = 0.08f, paletteIdx = variant + k, tentacles = pick(10, 7, 0, 0))
+                Underwater.addAnemoneCrown(fol, d, cos(a) * 0.25f, 0.11f, sin(a) * 0.25f, r = 0.11f, tall = 0.08f, harmony = harmony, tentacles = pick(10, 7, 0, 0))
             }
             foliage(fol)
         }
     }
 
-    /** Fluted columns: one still stands, one is broken off, one has fallen. */
+    /** Fluted sunken columns clothed in anchored sea-moss fronds and encrusting coral plates (no polka-dot spheres). */
     fun column(b: ItemBuilder, variant: Int) = with(b) {
-        val sides = pick(24, 16, 12, 8)
+        val d = Dice(8609L + variant * 131L)
+        val harmony = Underwater.coralHarmony(variant)
+        val sides = pick(14, 10, 8, 6)
         val high = floatArrayOf(2.1f, 0.95f, 1.7f)[variant]
         fun flute(s: Int) = if (level < 2 && s % 2 == 1) 0.91f else 1f
-        solid(Pigment.Gradient(0x6f9a94, 0xe6dcc0, if (variant == 2) 0.7f else high)) {
-            // Break, shaft with its flutes, moulding and foot.
+        solid(Pigment.Gradient(0x56847e, 0xd8d2b6, if (variant == 2) 0.7f else high), line = pick(0.55f, 0f, 0f, 0f)) {
             val r = floatArrayOf(0f, 0.2f, 0.24f, 0.27f, 0.36f, 0.38f, 0f); val y = floatArrayOf(1f, 1f, 0.93f, 0.16f / high, 0.13f / high, 0f, -0.05f)
             lathe(r.size, sides, { _, _ -> }) { n, a ->
                 val s = (a / TURN * sides + 0.5f).toInt()
@@ -352,14 +398,15 @@ internal object Reef {
                 else floatArrayOf(along - high / 2, 0.24f - sin(a) * q, cos(a) * q)
             }
         }
-        // Weed and small corals have settled on it.
-        solid(dark = -0.1f, line = 0f) {
-            for (i in 0 until pick(7, 5, 3, 2)) {
-                val a = i * 2.4f; val u = 0.15f + 0.11f * i; val r = 0.07f + 0.02f * (i % 3)
-                val tint = intArrayOf(0x5fa66a, 0xe07a5a, 0xe9b45c)[i % 3]
-                if (variant < 2) ball(cos(a) * 0.25f, u * high, sin(a) * 0.25f, r, r, r, pick(3, 3, 2, 2), 5) { up -> mixed(tint, 0xffffff, 0.25f * up.coerceAtLeast(0f)) }
-                else ball((u - 0.5f) * high, 0.45f, sin(a) * 0.1f, r, r * 0.8f, r, pick(3, 3, 2, 2), 5) { up -> mixed(tint, 0xffffff, 0.25f * up.coerceAtLeast(0f)) }
-            }
+        // Anchored ledges along the shaft and break for real coral shelf & sea-moss growth.
+        val ledges = ArrayList<FloatArray>()
+        if (variant < 2) {
+            ledges.add(floatArrayOf(0f, high - 0.02f, 0.06f, 0.18f))
+            ledges.add(floatArrayOf(0.24f, high * 0.56f, 0.14f, 0.12f))
+        } else {
+            ledges.add(floatArrayOf(-0.32f, 0.44f, 0.08f, 0.15f))
+            ledges.add(floatArrayOf(0.28f, 0.42f, 0.06f, 0.15f))
         }
+        growth { addRockGrowth(d, ledges, harmony, scale = 0.76f) }
     }
 }

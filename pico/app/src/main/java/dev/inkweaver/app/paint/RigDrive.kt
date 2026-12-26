@@ -71,7 +71,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     /** For a body that walks on legs: its walker and how each mesh hangs on the bones. */
     private val walker = prepared?.rig?.skeleton?.let { s ->
         val frame = prepared.rig.frame
-        Walker(s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ), prepared.rearSlope))
+        val spec = s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ), prepared.rearSlope)
+        if (spec.canWalk) Walker(spec) else null
     }
     /** The walker of a body on legs, for measuring. */
     val walking get() = walker
@@ -145,10 +146,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     /** True when [pose] was rewritten in this call. */
     fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null, localHead: FloatArray? = null): Boolean {
         val pr = prepared ?: return false
-        if (pose.isEmpty()) return false
+        if (pose.isEmpty() || !dt.isFinite()) return false
         life?.span = span
         life?.measured(extent[0], extent[1], extent[2], longest, around)
-        val k = life?.scale ?: 1f
+        val size = life?.scale ?: 1f
+        val usableSize = size.isFinite() && size > 0f
+        val k = if (usableSize) size else 1f
+        if (!usableSize) life?.walker = null
         if (life != null) {
             trackX += (life.offsetX - atX) / k; trackZ += (life.offsetZ - atZ) / k
             atX = life.offsetX; atZ = life.offsetZ
@@ -159,12 +163,6 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             localHeadCanon
         } else null
         val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
-        if (walker != null && life != null && phaseOverride == null) {
-            life.walker = walker
-            val changed = walk(pr, walker)
-            life.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
-            return changed
-        }
         val target = when {
             phaseOverride != null -> 1f
             life != null && life.isActive -> 1f
@@ -178,7 +176,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         flapWeight = if (flapWeight < flapTarget) minOf(flapTarget, flapWeight + flapStep) else maxOf(flapTarget, flapWeight - flapStep)
         val form = pr.rig.form?.takeIf { life != null }
         form?.update(dt, life!!.posture, life.postureAmount, life.altitude, life.peer)
-        val bend = pr.rig.bend?.takeIf { life != null }
+        val walkingPose = walker != null && life != null && phaseOverride == null && usableSize
+        val bend = pr.rig.bend?.takeIf { life != null && !walkingPose }
         // A curled body keeps its head and spine where the curl put them (no double bend).
         val uncurled = 1f - (form?.curled ?: 0f)
         life?.tiltRoom = bend?.room ?: Float.MAX_VALUE
@@ -186,14 +185,14 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             tiltX = life.tiltX * uncurled, tiltZ = life.tiltZ * uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
-        if (life != null) {
+        if (life != null && !walkingPose) {
             val turn = if (life.long) -life.headYaw * uncurled else 0f
             val spread = life.spread * (1f - 0.35f * flapWeight)
             stance?.update(dt, life.tip, life.lean, spread, turn, life.rise * uncurled, life.curl * uncurled)
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (!eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) {
+        if (!walkingPose && !eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) {
             val changed = still()
             life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
             return changed
@@ -212,8 +211,18 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             rigPhase = ((rigPhase + delta.coerceIn(-maxStepPhase, maxStepPhase)) % 1f + 1f) % 1f
             rigPhase
         }
-        if (life != null) swingLoose(dt, life)
+        if (life != null) swingLoose(dt, life, k)
         val allowFlap = flapWeight > 1e-3f
+        if (walkingPose && walker != null && life != null) {
+            life.walker = walker
+            pr.rig.poseAppendages(
+                phase, life.motion, allowFlap, flapWeight, weight,
+                form?.open ?: 0f, swingSide, swingUp, walker,
+            )
+            val changed = walk(pr, walker)
+            life.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
+            return changed
+        }
         if (blend <= 1e-3f) {
             pr.rig.poseAt(0f, active = false)
         } else if (life != null) {
@@ -277,9 +286,9 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
      * Follow-through (IW-68): tails, ears, feelers, fins and crests that move of themselves arrive late where the body
      * turns or rises, and swing out past it. One underdamped spring; it knows nothing of what hangs on it.
      */
-    private fun swingLoose(dt: Float, life: CreatureLife) {
+    private fun swingLoose(dt: Float, life: CreatureLife, size: Float) {
         val step = dt.coerceIn(0f, 0.05f)
-        val lift = life.offsetY / life.scale
+        val lift = life.offsetY / size
         if (lagYaw.isNaN()) { lagYaw = life.yaw; lagLift = lift }
         turnSpeed += (SWING * SWING * CreatureLife.wrapAngle(life.yaw - lagYaw) - 2f * SWING_DAMP * SWING * turnSpeed) * step
         lagYaw = CreatureLife.wrapAngle(lagYaw + turnSpeed * step)

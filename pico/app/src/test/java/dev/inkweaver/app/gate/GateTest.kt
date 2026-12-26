@@ -26,6 +26,7 @@ class GateTest {
         val bodies = if (mode == "quick") GateBodies.quick(seed) else GateBodies.all(seed)
         GateMeasures.build(bodies.first().second) // warms up, so the first time is not the compiler's
         // A few at a time, so that only their worlds are held. Built one after another, so the times can be compared.
+        val traces = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
         val results = bodies.chunked(3).flatMap { some -> some.map { (name, d) -> name to runCatching { GateMeasures.build(d) } }.parallelStream().map { (name, result) ->
             val numbers = Numbers()
             val failure = runCatching {
@@ -35,6 +36,7 @@ class GateTest {
                 GateMeasures.motion(b, numbers)
                 numbers["bodyMs"] = b.bodyMs
                 numbers["worldMs"] = b.worldMs
+                traces[name] = b.trace
             }.exceptionOrNull()
             Triple(name, numbers, failure)
         }.collect(java.util.stream.Collectors.toList()) }
@@ -51,8 +53,10 @@ class GateTest {
                 failures += Finding(Float.MAX_VALUE, "$name did not run: $failure")
             }
             for ((key, value) in numbers) {
-                val old = stored[name]?.get(key)
-                val limit = limits[key]
+                // Coming out of the paper was part of the stored step and jerk: it is still held against them.
+                val old = stored[name]?.get(key) ?: EARLIER[key]?.let { stored[name]?.get(it) }
+                // A point on a leg may go as far as its walker says (GateMeasures.allowed).
+                val limit = MAY[key]?.let { numbers[it] } ?: limits[EARLIER[key]?.takeIf { key == "emergeJerkCm" } ?: key]
                 val worse = old != null && value > old * 1.1f + (GateMeasures.SLACK[key] ?: 0f)
                 val over = limit != null && value > limit
                 val says = "$name $key=${show(value)}" + (old?.let { " (stored ${show(it)})" } ?: "") + (limit?.let { " limit ${show(it)}" } ?: "")
@@ -85,6 +89,10 @@ class GateTest {
         lines += slower.take(10).map { "  $it" }
         lines += "REASONS (${failures.size}), worst first:"
         lines += worst(failures)
+        val named = failures.map { it.says.substringBefore('=') }.toSet()
+        File("build/gate").apply { mkdirs() }.resolve("trace.txt").writeText(traces.entries.sortedBy { it.key }.flatMap { (name, all) ->
+            all.map { "$name ${it.substringBefore(':')}|${it}" }.filter { it.substringBefore('|') in named }.map { it.replace("|", " | ") }
+        }.joinToString("\n", postfix = "\n"))
         lines += if (mode == "store") "STORED ${results.size} bodies" else if (failures.isEmpty()) "PASS ${results.size} bodies" else "FAIL ${results.size} bodies"
         File("build/gate").apply { mkdirs() }.resolve("report.txt").writeText(lines.joinToString("\n", postfix = "\n"))
     }
@@ -93,5 +101,7 @@ class GateTest {
 
     private companion object {
         val TIMES = setOf("bodyMs", "worldMs")
+        val MAY = mapOf("legStepCm" to "legStepMayCm", "legJerkCm" to "legJerkMayCm")
+        val EARLIER = mapOf("emergeStepCm" to "stepCm", "emergeJerkCm" to "jerkCm")
     }
 }

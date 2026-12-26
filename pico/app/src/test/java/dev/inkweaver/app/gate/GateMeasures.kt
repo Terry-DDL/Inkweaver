@@ -9,17 +9,26 @@ import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.FormMesh
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.paint.Batches
 import dev.inkweaver.app.paint.CreatureLife
 import dev.inkweaver.app.paint.FrontFacesTest
 import dev.inkweaver.app.paint.FullWorldTest
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PaintedWorld
+import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.paint.PartRig
 import dev.inkweaver.app.paint.PlacePlan
+import dev.inkweaver.app.paint.Placed
+import dev.inkweaver.app.paint.Placer
 import dev.inkweaver.app.paint.PreparedPartRig
 import dev.inkweaver.app.paint.RigDrive
+import dev.inkweaver.app.paint.WorldKit
+import dev.inkweaver.app.paint.Skeleton
+import dev.inkweaver.app.touch.Walker
+import dev.inkweaver.app.touch.shortest
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -37,6 +46,8 @@ internal typealias Numbers = LinkedHashMap<String, Float>
 /** The world is painted only when a measure asks for it: the fast lanes measure bodies without one. */
 internal class GateBuild(val design: FormDesign, val built: BuiltForm, painted: Lazy<PaintedWorld>, val bodyMs: Float, val worldMs: Float) {
     val world by painted
+    /** Where each of the worst moves was: frame, moment and followed point. */
+    val trace = ArrayList<String>()
 }
 
 internal object GateMeasures {
@@ -91,7 +102,7 @@ internal object GateMeasures {
         return ix.indices.count { !edges.contains((next(it) shl 32) or ix[it].toLong()) }
     }
 
-    /** Pieces of the body beyond the first, and pieces of details that reach neither the body nor another attached one. */
+    /** Shells of the skin and pieces of details that reach neither the biggest shell nor another attached piece. */
     private fun loose(skin: FormMesh, b: GateBuild, near: Float): Int {
         val taken = HashSet<Long>()
         fun key(x: Int, y: Int, z: Int) = ((x + 4096L) shl 26) or ((y + 4096L) shl 13) or (z + 4096L)
@@ -102,8 +113,11 @@ internal object GateMeasures {
             for (i in -1..1) for (j in -1..1) for (k in -1..1) if (key(x + i, y + j, z + k) in taken) return true
             return false
         }
-        for (v in 0 until skin.vertexCount) add(skin.positions, v)
+        // A walker's legs are shells of their own (IW-114): a shell of the skin is loose only if it reaches no other.
+        val shells = pieces(skin).sortedByDescending { it.size }
+        for (v in shells.firstOrNull().orEmpty()) add(skin.positions, v)
         var waiting = ArrayList<Pair<FloatArray, List<Int>>>()
+        for (shell in shells.drop(1)) waiting.add(skin.positions to shell)
         for (group in b.built.details) if (!group.eyes) for (piece in pieces(group.mesh)) waiting.add(group.mesh.positions to piece)
         while (true) {
             val (attached, apart) = waiting.partition { (p, vs) -> vs.any { touches(p, it) } }
@@ -111,7 +125,7 @@ internal object GateMeasures {
             for ((p, vs) in attached) for (v in vs) add(p, v)
             waiting = ArrayList(apart)
         }
-        return pieces(skin).size - 1 + waiting.size
+        return waiting.size
     }
 
     private fun pieces(m: FormMesh): List<List<Int>> {
@@ -126,7 +140,7 @@ internal object GateMeasures {
 
     /** Heights of each kind of thing about its own foot, at scale 1. */
     private val heights = java.util.concurrent.ConcurrentHashMap<WorldKind, FloatArray>()
-    private val floats = setOf(WorldKind.CLOUD, WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.BOAT, WorldKind.LOTUS, WorldKind.LANTERN,
+    private val floats = setOf(WorldKind.CLOUD, WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY, WorldKind.BOAT, WorldKind.LOTUS, WorldKind.LANTERN,
         WorldKind.BUBBLES, WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI, WorldKind.JELLYFISH)
 
     private fun heightOf(kind: WorldKind) = heights.getOrPut(kind) {
@@ -135,11 +149,42 @@ internal object GateMeasures {
         floatArrayOf(lo, hi)
     }
 
+    /** Drawn vertical span `[bottom, top]` of [item] in [w], reading its placed mesh rather than the flat template. */
+    private fun placedSpan(w: PaintedWorld, item: WorldItem, flat: FloatArray): FloatArray {
+        val ranges = w.itemRanges[item]
+        if (!ranges.isNullOrEmpty()) {
+            var lo = Float.POSITIVE_INFINITY; var hi = Float.NEGATIVE_INFINITY
+            for (r in ranges) for (v in r.from until r.to) {
+                val y = r.batch.positions[v * 3 + 1]
+                if (y < lo) lo = y; if (y > hi) hi = y
+            }
+            if (lo <= hi) return floatArrayOf(lo, hi)
+        }
+        val lo = item.y + flat[0] * item.scale
+        val hi = item.y + flat[1] * item.scale
+        // Beyond ACT_RING, itemRanges is empty: check the placed mesh if the flat template appears above the ground.
+        if (!w.land.flat && !WorldKit.moves(item.kind) && lo > w.land.height(item.x, item.z) + 0.2f) {
+            val out = Batches()
+            Placer(Placed(item, 0, 0f), Painter(w.palette), w.palette, out, composed = true, land = w.land)
+                .add(WorldKit.build(item.kind, 0, WorldKit.COARSEST))
+            var plo = Float.POSITIVE_INFINITY; var phi = Float.NEGATIVE_INFINITY
+            for (b in out.build()) for (i in 1 until b.positions.size step 3) {
+                val y = b.positions[i]
+                if (y < plo) plo = y; if (y > phi) phi = y
+            }
+            if (plo <= phi) return floatArrayOf(plo, phi)
+        }
+        return floatArrayOf(lo, hi)
+    }
+
     fun world(b: GateBuild, out: Numbers) {
         val w = b.world
-        var air = 0; var buried = 0
+        var buried = 0
+        val standing = ArrayList<Triple<WorldItem, Float, Float>>()
+        val grounds = ArrayList<Float>()
         for (item in w.worldItems) {
-            val (lo, hi) = heightOf(item.kind)
+            val flat = heightOf(item.kind)
+            val (lo, hi) = flat
             if (hi < lo) continue
             val ground = w.land.height(item.x, item.z)
             val top = item.y + hi * item.scale
@@ -148,10 +193,28 @@ internal object GateMeasures {
                 top >= w.land.height(item.x + cos(it * PI.toFloat() / 4) * item.core, item.z + sin(it * PI.toFloat() / 4) * item.core) + 0.02f
             }
             if (hi > 0.05f && shows < 3) buried++
-            // Members of a set piece may stand on each other.
-            if (item.piece == 0 && item.kind !in floats && item.y + lo * item.scale > ground + 0.2f) air++
+            if (item.kind !in floats) {
+                val (bot, drawnTop) = placedSpan(w, item, flat)
+                standing.add(Triple(item, bot, drawnTop))
+                grounds.add(ground)
+            }
         }
-        out["inAir"] = air.toFloat()
+        // What stands stands on the ground or on a grounded thing that carries it.
+        val grounded = BooleanArray(standing.size) { i -> standing[i].second <= grounds[i] + 0.2f }
+        var changed = true
+        while (changed) {
+            changed = false
+            for (i in standing.indices) if (!grounded[i]) {
+                val (item, bot, _) = standing[i]
+                val carried = standing.indices.any { j ->
+                    if (j == i || !grounded[j]) return@any false
+                    val (host, hBot, hTop) = standing[j]
+                    hypot(item.x - host.x, item.z - host.z) < host.core && hBot <= bot + 0.05f && bot <= hTop + 0.2f
+                }
+                if (carried) { grounded[i] = true; changed = true }
+            }
+        }
+        out["inAir"] = grounded.count { !it }.toFloat()
         out["buried"] = buried.toFloat()
         val still = w.batches.filter { it.layer != PaintLayer.RIDGES && it.layer != PaintLayer.SCULPTURE }
         out["covered"] = try { FullWorldTest().clear("gate", w, still); 0f } catch (e: AssertionError) { 1f }
@@ -201,7 +264,8 @@ internal object GateMeasures {
             meshes.forEachIndexed { i, m -> binds[i] = if (i == 0) main else rig.bindDetailsByComponent(m.positions, m.indices, skinBind = main) }
         }
         val midX = (bounds.lo[0] + bounds.hi[0]) / 2; val midZ = (bounds.lo[2] + bounds.hi[2]) / 2
-        val drive = RigDrive(if (rig != null) PreparedPartRig(rig, binds) else null, midX, midZ)
+        val prepared = if (rig != null) PreparedPartRig(rig, binds, shells = b.built.sculpture?.shells) else null
+        val drive = RigDrive(prepared, midX, midZ)
         var radius = 0f
         for (i in skin.positions.indices step 3) radius = max(radius, hypot(skin.positions[i], skin.positions[i + 2]))
         var reach = 0f
@@ -219,9 +283,36 @@ internal object GateMeasures {
         val turns = IntArray(points.size)
         val planted = FloatArray(points.size)
         val rest = floatsByNature(b)
+        // What each followed point hangs on: a leg, the head, a tail or wing, or the trunk.
+        val spec = drive.walking?.spec
+        val part = Array(points.size) { n ->
+            val (m, i) = points[n]
+            val weights = if (spec == null) null else binds[m]?.let { prepared?.hung?.get(it) }
+            if (spec == null || weights == null) return@Array Part.TRUNK
+            val share = FloatArray(Part.entries.size)
+            for (k in 0 until Skeleton.SLOTS) {
+                val bone = weights.bone[i / 3 * Skeleton.SLOTS + k]
+                val of = when {
+                    bone >= spec.firstChainBone -> Part.CHAIN
+                    bone >= spec.firstLegBone -> Part.LEG
+                    bone >= spec.neckBone -> Part.HEAD
+                    else -> Part.TRUNK
+                }
+                share[of.ordinal] += weights.share[i / 3 * Skeleton.SLOTS + k]
+            }
+            Part.entries.maxBy { share[it.ordinal] }
+        }
+        // The worst step and jerk of each sort: body, leg, and coming out of the paper.
+        val worst = FloatArray(6)
+        val where = arrayOfNulls<String>(6)
+        // For the legs: the move that is largest against what the walker allows in that frame, and that allowance.
+        val legShare = FloatArray(2)
+        val legMove = FloatArray(2)
+        val legMay = FloatArray(2)
+        val was = FloatArray(4)
         var frame = 0
-        var spike = 0f; var brake = 0; var slid = 0f; var travelled = 0f; var floating = 0; var onGround = 0
-        var sunk = 0f; var nearest = 1e9f; var settled = 1e9f; var wander = 0f; var moved = 0f; var nan = 0
+        var brake = 0; var slid = 0f; var travelled = 0f; var floating = 0; var onGround = 0
+        var sunk = 0f; var nearest = 1e9f; var settled = 1e9f; var wander = 0f; var nan = 0
         var bodyX = midX; var bodyZ = midZ
         var hx = midX; var hz = midZ + 7f; var around = PI.toFloat() / 2f
 
@@ -295,13 +386,35 @@ internal object GateMeasures {
             bodyX = cx; bodyZ = cz
             // The first seconds, while it takes its size and walks out of the paper, are measured for jumps only.
             if (frame > 2) {
+                val walker = drive.walking
+                val moment = when {
+                    life.emerging -> "coming out"
+                    walker == null -> "moving"
+                    abs(walker.turn) > 0.5f -> "turn"
+                    walker.speed < 0.05f -> "stop"
+                    walker.running > 0.5f -> "run"
+                    else -> "walk"
+                }
+                val may = walker?.let { allowed(it) }
+                fun note(of: Int, value: Float, n: Int) {
+                    if (of == 2 || of == 3) {
+                        val share = value / may!![of - 2]
+                        if (share <= legShare[of - 2]) return
+                        legShare[of - 2] = share; legMove[of - 2] = value; legMay[of - 2] = may[of - 2]
+                    } else if (value <= worst[of]) return
+                    worst[of] = value
+                    where[of] = "frame $frame $moment, ${part[n].name.lowercase()} point $n at height ${"%.2f".format(now[n * 3 + 1])} m, " +
+                        "${"%.1f".format(value * 100)} cm, mesh ${points[n].first} of ${meshes.size}, body moved " +
+                        "${"%.0f".format(hypot(life.offsetX - was[0], life.offsetZ - was[2]) * 100)} up ${"%.0f".format((life.offsetY - was[1]) * 100)} cm, yaw ${"%.2f".format(life.yaw - was[3])}, hop ${"%.2f".format(life.hop)}" + (walker?.let { ", body ${"%.2f".format(it.speed)} m/s turn ${"%.2f".format(it.turn)} size ${"%.2f".format(life.scale)}" } ?: "")
+                }
                 for (n in points.indices) {
                     val i = n * 3
                     val vx = now[i] - last[i]; val vy = now[i + 1] - last[i + 1]; val vz = now[i + 2] - last[i + 2]
                     val speed = sqrt(vx * vx + vy * vy + vz * vz)
                     val before = sqrt(step[i] * step[i] + step[i + 1] * step[i + 1] + step[i + 2] * step[i + 2])
-                    moved = max(moved, speed)
-                    spike = max(spike, speed - before)
+                    val of = if (life.emerging) 4 else if (part[n] == Part.LEG) 2 else 0
+                    note(of, speed, n)
+                    note(of + 1, speed - before, n)
                     if (speed > 0.003f && before > 0.003f && vx * step[i] + vy * step[i + 1] + vz * step[i + 2] < 0f) turns[n]++
                 }
             }
@@ -326,13 +439,19 @@ internal object GateMeasures {
                 if (t > 37f && t < 40f) settled = min(settled, gap)
                 if (alone) wander = max(wander, hypot(life.offsetX, life.offsetZ))
             }
+            was[0] = life.offsetX; was[1] = life.offsetY; was[2] = life.offsetZ; was[3] = life.yaw
             if (frame > 1) for (i in now.indices) step[i] = now[i] - last[i]
             now.copyInto(last)
         }
         val seconds = frame * DT
         out["motionNan"] = nan.toFloat()
-        out["jerkCm"] = spike * 100f
-        out["stepCm"] = moved * 100f
+        val names = arrayOf("stepCm", "jerkCm", "legStepCm", "legJerkCm", "emergeStepCm", "emergeJerkCm")
+        for (of in names.indices) {
+            out[names[of]] = (if (of == 2 || of == 3) legMove[of - 2] else worst[of]) * 100f
+            where[of]?.let { b.trace += "${names[of]}: $it" }
+        }
+        out["legStepMayCm"] = legMay[0] * 100f
+        out["legJerkMayCm"] = legMay[1] * 100f
         out["brakePct"] = brake * 100f / frame
         out["trembleHz"] = (turns.maxOrNull() ?: 0) / seconds
         out["footSlide"] = if (travelled > 0f) slid / travelled else 0f
@@ -346,6 +465,27 @@ internal object GateMeasures {
         if (stature != null) out["sizeOffPct"] = abs(bounds.longest * life.scale - stature) / stature * 100f
         return travelled
     }
+
+    /**
+     * How far a point on a leg may move in one frame, and by how much more than in the frame before, in metres: from
+     * how a swinging foot goes. It covers in its swing what the body covers in a whole stride, `v / (1 - duty)` of the
+     * swing's time, and at least one leg length when it steps in place. The way of least jerk is 1.875 times as fast at
+     * its fastest as on average and speeds up by at most 5.77 ways a swing time squared; on top comes the lift of the
+     * foot, at most 0.18 leg lengths up and down in the same time (0.65 and 5.2 leg lengths for speed and speeding up).
+     */
+    private fun allowed(w: Walker): FloatArray {
+        val leg = w.spec.legLength * w.size
+        val v = w.speed + 0.7f * abs(w.turn) * w.round * w.size
+        val duty = w.gait.duty(w.pace, v / sqrt(Walker.G * leg) / 0.36f)
+        val swing = max((1f - duty) / max(w.rate, 0.2f * sqrt(Walker.G / leg)), w.shortest(leg))
+        val way = max(v * swing / (1f - duty), leg)
+        return floatArrayOf(
+            hypot(1.875f * way, 0.65f * leg) / swing * DT,
+            (5.77f * way + 5.2f * leg) / (swing * swing) * DT * DT,
+        )
+    }
+
+    private enum class Part { TRUNK, HEAD, LEG, CHAIN }
 
     private fun floatsByNature(b: GateBuild): Boolean {
         val life = b.design.effectiveLife()
