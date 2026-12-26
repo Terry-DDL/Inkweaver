@@ -70,12 +70,19 @@ class GestureTest {
         repeat(30) {
             val flight = Flight(3f + rng.nextFloat() * 3f)
             flight.start(rng.nextFloat() * 4f - 2f, 2.5f, -3f - rng.nextFloat() * 3f, rng.nextFloat() * 6f)
+            var x = 0f
             var z = 6f
-            repeat(120 + rng.nextInt(900)) { flight.step(dt, true, 0f, 1.6f, z, 0f, -3f) }
-            repeat(78) { z -= 0.6f * dt; flight.step(dt, true, 0f, 1.6f, z, 0f, -3f) }
-            val off = abs(CreatureLife.wrapAngle(atan2(z - flight.z, -flight.x) - flight.heading))
+            repeat(120 + rng.nextInt(900)) { flight.step(dt, true, x, 1.6f, z, 0f, -3f) }
+            // Towards it, wherever it has got to.
+            repeat(78) {
+                val d = hypot(flight.x - x, flight.z - z).coerceAtLeast(1e-3f)
+                val go = minOf(0.6f * dt, d)
+                x += (flight.x - x) / d * go; z += (flight.z - z) / d * go
+                flight.step(dt, true, x, 1.6f, z, 0f, -3f)
+            }
+            val off = abs(CreatureLife.wrapAngle(atan2(z - flight.z, x - flight.x) - flight.heading))
             // Almost under or over them the direction turns faster than anything can follow.
-            if (hypot(flight.x, flight.z - z) > 1f) assertTrue("seed $seed: ${off * 180f / PI.toFloat()} degrees off", off < 0.6f)
+            if (hypot(flight.x - x, flight.z - z) > 1f) assertTrue("seed $seed: ${off * 180f / PI.toFloat()} degrees off", off < 0.6f)
         }
     }
 

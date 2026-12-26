@@ -460,7 +460,8 @@ internal class CreatureLife(
             LifeAction.CROUCH, LifeAction.FLATTEN -> { front = -tall / 3f * e; head = 0.5f * e }
             LifeAction.LIE_DOWN -> { front = -tall / 3f * e; rear = -tall / 4f * e }
             LifeAction.STRETCH -> { front = tall / 8f * e; rear = tall / 8f * e; head = -0.6f * e }
-            LifeAction.SWELL, LifeAction.SPREAD -> { front = tall / 10f * e; head = -0.3f * e }
+            // Legs cannot stretch: it draws itself up by sitting back, chest out and head high.
+            LifeAction.SWELL, LifeAction.SPREAD -> { front = tall / 12f * e; rear = -tall / 5f * e; head = -0.8f * e }
             LifeAction.NOD -> head = 0.8f * e * kotlin.math.abs(sin(player.gestureProgress * 2f * PI.toFloat()))
             LifeAction.SWAY -> side = 0.16f * tall * e * sin(player.gestureProgress * 4f * PI.toFloat())
             LifeAction.SHAKE -> side = 0.06f * tall * e * sin(player.gestureProgress * 12f * PI.toFloat())
