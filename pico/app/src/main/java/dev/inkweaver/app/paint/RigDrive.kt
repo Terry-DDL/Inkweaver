@@ -2,6 +2,9 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.touch.Walker
 import dev.inkweaver.app.form.MotionCarry
+import dev.inkweaver.app.form.MotionParams
+import dev.inkweaver.app.form.Posture
+import dev.inkweaver.app.form.WaveAxis
 
 private const val EASE_SEC = 0.30f
 private const val FLAP_EASE_SEC = 0.30f
@@ -143,6 +146,15 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         return changed
     }
 
+    private var waved: MotionParams? = null
+    private var calm: MotionParams? = null
+
+    /** [motion] without its wave, for a body whose spine waves it as a whole. */
+    private fun unwaved(motion: MotionParams): MotionParams {
+        if (waved !== motion) { waved = motion; calm = motion.copy(wave = 0f) }
+        return calm!!
+    }
+
     /** True when [pose] was rewritten in this call. */
     fun update(dt: Float, life: CreatureLife?, phaseOverride: Float? = null, localHead: FloatArray? = null): Boolean {
         val pr = prepared ?: return false
@@ -187,12 +199,24 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         life?.tiltRoom = bend?.room ?: Float.MAX_VALUE
         bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled,
             tiltX = life.tiltX * uncurled, tiltZ = life.tiltZ * uncurled)
-        val shaped = form?.active == true
+        // A long body that waves or flies lives with its whole length, and nothing else bends it (IW-187).
+        val winds = bend != null && bend.canWind(pr.rig.legCount, life!!.flight != null) &&
+            (life.flight != null || life.motion.wave > 0.15f && life.motion.carry != MotionCarry.ROLL)
+        if (winds) {
+            val motion = life!!.motion
+            val posture = life.posture
+            bend!!.weave(
+                dt, motion.wave, motion.waveLen, motion.waveAxis == WaveAxis.UP, life.speedNow / k,
+                maxOf(life.rise, if (posture == Posture.REAR) life.postureAmount else 0f),
+                maxOf(life.curl, if (posture == Posture.COIL) life.postureAmount else 0f),
+            )
+        }
+        val shaped = !winds && form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         if (life != null && !walkingPose) {
             val turn = if (life.long) -life.headYaw * uncurled else 0f
             val spread = life.spread * (1f - 0.35f * flapWeight)
-            stance?.update(dt, life.tip, life.lean, spread, turn, life.rise * uncurled, life.curl * uncurled)
+            stance?.update(dt, life.tip, life.lean, spread, turn, if (winds) 0f else life.rise * uncurled, if (winds) 0f else life.curl * uncurled)
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
@@ -234,7 +258,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             val liftStep = 1.2f * dt.coerceIn(0f, 0.05f)
             smoothBodyLiftY += (wantLift - smoothBodyLiftY).coerceIn(-liftStep, liftStep)
             pr.rig.poseAt(
-                phase, active = true, allowFlap = allowFlap, blend = blend, motion = life.motion,
+                phase, active = true, allowFlap = allowFlap, blend = blend, motion = if (winds) unwaved(life.motion) else life.motion,
                 effSpring = life.effSpring, duty = life.duty, stride = life.effStride,
                 // Aloft the feet go with the body instead of staying on the ground.
                 bodyLiftY = smoothBodyLiftY,
@@ -254,9 +278,9 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         for (bind in pr.bindingsByBatchIndex.values) {
             if (blend <= 1e-3f) bind.copyCanonRestToOut() else bind.deform(pr.rig.boneDq)
             val shape = bind.form
-            if (form?.active == true && shape != null) form.apply(shape, bind.outPos)
+            if (!winds && form?.active == true && shape != null) form.apply(shape, bind.outPos)
             val own = bind.bend
-            if (bend?.active == true && own != null) bend.apply(own, bind.outPos)
+            if (!winds && bend?.active == true && own != null) bend.apply(own, bind.outPos)
             pr.rig.frame.toDesignInPlace(bind.outPos)
             val s = bind.neededEmergencyScale()
             if (s < subjectScale) subjectScale = s
@@ -280,6 +304,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             }
             for (bind in all) if (!life.long || bind.skin == null) stance.apply(bind.outPos)
             for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
+        }
+        // After the brake: the drawn corners flowing out stretch their insides, which is meant.
+        if (winds) for (bind in pr.bindingsByBatchIndex.values) {
+            val on = bind.bend ?: continue
+            pr.rig.frame.toCanonInPlace(bind.outPos)
+            bend!!.apply(on, bind.outPos)
+            pr.rig.frame.toDesignInPlace(bind.outPos)
         }
         val own = pr.rig.bend
         if (life != null && own != null) {

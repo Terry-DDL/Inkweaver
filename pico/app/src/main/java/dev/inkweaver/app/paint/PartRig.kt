@@ -678,6 +678,8 @@ internal class PartRig private constructor(
                     vi += vStep
                 }
                 val so = bestSv * 4
+                // What reaches far along a body that bends as a whole goes with the place each of its points is at.
+                val far = hasSkin && diagonal(canon, verts.toIntArray()) > FAR_PIECE * span
                 for (dv in verts) {
                     val o = dv * 4
                     for (k in 0 until 4) {
@@ -689,7 +691,7 @@ internal class PartRig private constructor(
                         ownBend.head[dv] = sBend.head[bestSv]
                         for (k in sBend.level.indices) ownBend.level[k][dv] = sBend.level[k][bestSv]
                         val pieces = if (sb.vertexCount > 0) sBend.share.size / sb.vertexCount else 0
-                        if (pieces > 0) {
+                        if (pieces > 0 && !far) {
                             System.arraycopy(sBend.share, bestSv * pieces, ownBend.share, dv * pieces, pieces)
                         }
                     }
@@ -1310,6 +1312,8 @@ internal class PartRig private constructor(
         private const val SMOOTHINGS = 32
         /** A piece longer than this share of the body lies on it, if it stays this near all the way. */
         private const val LONG_PIECE = 0.3f
+        /** A detail that reaches this share of the body is too long to turn with one place of it when the whole body bends. */
+        private const val FAR_PIECE = 0.2f
         private const val LYING_NEAR = 0.14f
         private const val LYING_SHARE = 0.035f
         const val MIN_SPINE_COUNT = 5

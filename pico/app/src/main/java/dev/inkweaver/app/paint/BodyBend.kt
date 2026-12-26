@@ -112,11 +112,174 @@ internal class BodyBend private constructor(
     private var lastYaw = Float.NaN
     private var bent = false
     private val next = FloatArray(restChain.size)
+    /** The chain as the following of turns and paths last laid it. */
+    private val laid = restChain.copyOf()
     /** The flight whose path the body follows, height and all (IW-130); null on the ground. */
     var air: CreatureLife? = null
     private val climb = FloatArray(pieces)
     private val here = FloatArray(3)
     private val there = FloatArray(3)
+
+    /** True while a long body lives with its whole length (IW-187): [chain] is then its own loose shape, not the drawn one. */
+    var winds = false; private set
+    /** Seconds it has been living: it is seen as drawn first, then flows out of that shape. */
+    private var lived = 0f
+    private var beat = 0f
+    private var stir = 0f
+    private var lift = 0f
+    private var roll = 0f
+    private val length = (0 until pieces).sumOf { pieceLength(it).toDouble() }.toFloat()
+    /** The way from head to tail as drawn, seen from above; a body drawn upright runs back from its front. */
+    private val along = if (pieces == 0) 0f else {
+        val dx = restChain[pieces * 3] - restChain[0]; val dz = restChain[pieces * 3 + 2] - restChain[2]
+        if (hypot(dx, dz) < 0.3f * length) Math.PI.toFloat() else atan2(-dz, dx)
+    }
+    /** The pieces inside a head: they keep the direction they were drawn with. */
+    private val inHead = BooleanArray(pieces) { i ->
+        val o = i * 3
+        val x = (restChain[o] + restChain[o + 3]) / 2; val y = (restChain[o + 1] + restChain[o + 4]) / 2
+        val z = (restChain[o + 2] + restChain[o + 5]) / 2
+        necks.any { n -> n.head.any { it.distance(frame.toDesignX(x, z), y, frame.toDesignZ(x, z)) < 0f } }
+    }
+    private val restFrames = FloatArray(pieces * 9).also { frames(restChain, along, it) }
+    private val liveFrames = FloatArray(pieces * 9)
+    /** Per piece the turn from the drawn shape to the living one, a 3 by 3 matrix. */
+    private val turns = FloatArray(pieces * 9)
+
+    private fun pieceLength(i: Int): Float {
+        val o = i * 3
+        return max(1e-4f, hypot(hypot(restChain[o + 3] - restChain[o], restChain[o + 4] - restChain[o + 1]), restChain[o + 5] - restChain[o + 2]))
+    }
+
+    /** For each piece of [of]: forward, across and up, carried down from the head so that nothing twists. */
+    private fun frames(of: FloatArray, way: Float, out: FloatArray) {
+        var sx = sin(way); var sy = 0f; var sz = cos(way)
+        for (i in 0 until pieces) {
+            val o = i * 3
+            var fx = of[o + 3] - of[o]; var fy = of[o + 4] - of[o + 1]; var fz = of[o + 5] - of[o + 2]
+            val l = max(1e-5f, sqrt(fx * fx + fy * fy + fz * fz))
+            fx /= l; fy /= l; fz /= l
+            val d = sx * fx + sy * fy + sz * fz
+            sx -= d * fx; sy -= d * fy; sz -= d * fz
+            val n = max(1e-5f, sqrt(sx * sx + sy * sy + sz * sz))
+            sx /= n; sy /= n; sz /= n
+            val m = i * 9
+            out[m] = fx; out[m + 1] = fy; out[m + 2] = fz
+            out[m + 3] = sx; out[m + 4] = sy; out[m + 5] = sz
+            out[m + 6] = fy * sz - fz * sy; out[m + 7] = fz * sx - fx * sz; out[m + 8] = fx * sy - fy * sx
+        }
+    }
+
+    /** Whether this body can live with its whole length: a long one whose chain nothing holds. */
+    fun canWind(legs: Int, flying: Boolean): Boolean = pieces > 2 && stiff == 0 && (legs == 0 || flying)
+
+    /**
+     * Lays the whole body into its living shape, after [update]: a wave running from head to tail, the front rising in
+     * one soft curve over more than half the length, curves when it coils. [wave] is how much it asks to wave and
+     * [waves] how many waves lie on it, [upward] a wave up and down instead of across, [speed] in drawing units a second,
+     * [rear] and [coil] 0 to 1. No curve is tighter than three times its thickness.
+     */
+    fun weave(dt: Float, wave: Float, waves: Float, upward: Boolean, speed: Float, rear: Float, coil: Float) {
+        if (pieces < 3) return
+        val step = dt.coerceIn(0f, 0.05f)
+        val flying = air != null
+        winds = true; bent = true; active = true
+        lived += step
+        val loose = smooth((lived - AS_DRAWN_SEC) / FLOW_SEC)
+        val going = smooth(speed / (GOING * length))
+        stir += (going - stir) * min(1f, 2f * step)
+        lift += (rear.coerceIn(0f, 1f) - lift).coerceIn(-step, step)
+        roll += (coil.coerceIn(0f, 1f) - roll).coerceIn(-0.6f * step, 0.6f * step)
+        beat = (beat + step * (REST_HZ + (GOING_HZ - REST_HZ) * stir)) % 1f
+        val tau = 2f * Math.PI.toFloat()
+        // The smallest radius is six mean radii; a sine of this many waves may then swing this far.
+        val radius = BEND_RADIUS_LIVING * thick
+        val n = waves.coerceIn(0.8f, if (flying) 1.1f else 1.4f)
+        val most = min(MOST_SWAY, length / (tau * n * radius))
+        val strength = wave.coerceIn(0f, 1f)
+        var across = min(most, (0.3f + 0.3f * strength) * (1f + stir))
+        // A little up and down on the ground, too: breathing, and seen from the side.
+        var high = min(0.5f * most, 0.1f + 0.1f * strength)
+        if (upward) { high = across; across *= 0.25f }
+        // In the air the flown path already sways it across; the large curves go up and down.
+        if (flying) { across = 0f; high = min(0.9f, most) }
+        // The front rises as high as it was drawn, spread over the front of the body, and higher when it rears.
+        var low = Float.MAX_VALUE
+        var top = -Float.MAX_VALUE
+        for (j in 0..pieces) {
+            low = min(low, restChain[j * 3 + 1])
+            if (j <= pieces / 2) top = max(top, restChain[j * 3 + 1])
+        }
+        val tall = min(MOST_HIGH * length, top - low + lift * REAR_OF_LENGTH * length).coerceAtLeast(0f)
+        val front = FRONT_OF_LENGTH * length
+        val rise = if (flying) 0f else minOf(MOST_PITCH, tall * (Math.PI.toFloat() / 2f) / front, front / (Math.PI.toFloat() * radius))
+        val round = min(MOST_ROUND, length / radius)
+        var climbing = 0f
+        if (flying) {
+            for (i in 0 until pieces) climbing += atan2(climb[i], pieceLength(i))
+            climbing /= pieces
+        }
+
+        var s = 0f
+        var px = 0f; var py = 0f; var pz = 0f
+        next[0] = 0f; next[1] = 0f; next[2] = 0f
+        for (i in 0 until pieces) {
+            val o = i * 3
+            val len = pieceLength(i)
+            val u = (s + len / 2) / length
+            s += len
+            val dx = (restChain[o + 3] - restChain[o]) / len; val dy = (restChain[o + 4] - restChain[o + 1]) / len
+            val dz = (restChain[o + 5] - restChain[o + 2]) / len
+            val flat = hypot(dx, dz)
+            val turned = heading[i]
+            val drawn = if (flat < 1e-4f) along else atan2(-dz, dx)
+            val rx = flat * cos(drawn + turned); val rz = -flat * sin(drawn + turned)
+            // The wave grows from a quiet head; the tail is never still.
+            val grown = 0.25f + 0.75f * smooth(u / 0.35f)
+            val at = tau * (n * u - beat)
+            var yaw = along + turned + across * grown * sin(at) + roll * round * (u - 0.35f)
+            var pitch = climbing + high * grown * cos(at) -
+                if (u < FRONT_OF_LENGTH) rise * sin(Math.PI.toFloat() * u / FRONT_OF_LENGTH) else 0f
+            if (inHead[i]) { yaw = drawn + turned; pitch = atan2(dy, max(flat, 1e-4f)) }
+            var ux = (1f - loose) * rx + loose * cos(pitch) * cos(yaw)
+            var uy = (1f - loose) * dy + loose * sin(pitch)
+            var uz = (1f - loose) * rz - loose * cos(pitch) * sin(yaw)
+            val l = max(1e-5f, sqrt(ux * ux + uy * uy + uz * uz))
+            ux /= l; uy /= l; uz /= l
+            if (i > 0) {
+                val o0 = o - 3
+                val l0 = pieceLength(i - 1)
+                val asDrawn = acos((((restChain[o0 + 3] - restChain[o0]) * dx + (restChain[o0 + 4] - restChain[o0 + 1]) * dy +
+                    (restChain[o0 + 5] - restChain[o0 + 2]) * dz) / l0).coerceIn(-1f, 1f))
+                val bound = max(asDrawn * (1f - loose), len / radius)
+                val turn = acos((ux * px + uy * py + uz * pz).coerceIn(-1f, 1f))
+                if (turn > bound && turn > 1e-3f) {
+                    val a = sin(turn - bound) / sin(turn); val b = sin(bound) / sin(turn)
+                    ux = a * px + b * ux; uy = a * py + b * uy; uz = a * pz + b * uz
+                }
+            }
+            px = ux; py = uy; pz = uz
+            next[o + 3] = next[o] + ux * len; next[o + 4] = next[o + 1] + uy * len; next[o + 5] = next[o + 2] + uz * len
+        }
+        // It stays where it was drawn: the same middle, and on the ground the same lowest place.
+        var mx = 0f; var my = 0f; var mz = 0f
+        var bottom = Float.MAX_VALUE
+        for (j in 0..pieces) {
+            mx += restChain[j * 3] - next[j * 3]; my += restChain[j * 3 + 1] - next[j * 3 + 1]; mz += restChain[j * 3 + 2] - next[j * 3 + 2]
+            bottom = min(bottom, next[j * 3 + 1])
+        }
+        mx /= pieces + 1; mz /= pieces + 1
+        my = if (flying) my / (pieces + 1) else low - bottom
+        for (j in 0..pieces) { chain[j * 3] = next[j * 3] + mx; chain[j * 3 + 1] = next[j * 3 + 1] + my; chain[j * 3 + 2] = next[j * 3 + 2] + mz }
+        frames(chain, along + heading[0], liveFrames)
+        for (i in 0 until pieces) {
+            val m = i * 9
+            for (r in 0..2) for (c in 0..2) {
+                turns[m + r * 3 + c] = liveFrames[m + r] * restFrames[m + c] + liveFrames[m + 3 + r] * restFrames[m + 3 + c] +
+                    liveFrames[m + 6 + r] * restFrames[m + 6 + c]
+            }
+        }
+    }
 
     /** The head end of the spine at rest. */
     fun noseInto(out: FloatArray) {
@@ -130,6 +293,8 @@ internal class BodyBend private constructor(
         headYaw = 0f; lastYaw = Float.NaN; bent = false; active = false
         angle.fill(0f); heading.fill(0f); climb.fill(0f)
         air = null
+        winds = false; lived = 0f; beat = 0f; stir = 0f; lift = 0f; roll = 0f
+        laid.indices.forEach { laid[it] = restChain[it] }
         for (n in necks) { n.tiltX = 0f; n.tiltZ = 0f }
         for (q in held) { q.fill(0f); q[0] = 1f }
         restChain.copyInto(chain)
@@ -159,6 +324,7 @@ internal class BodyBend private constructor(
             n.tiltZ += (tiltZ * keep - n.tiltZ).coerceIn(-most, most)
             if (abs(n.tiltX) + abs(n.tiltZ) > 0.001f) levelled = true
         }
+        winds = false
         val flying = air
         if (flying != null && pieces > 0) wind(step, flying, trackScale.coerceIn(0f, 1f))
         else if (pieces > stiff + 1) follow(step, yaw, trackScale.coerceIn(0f, 1f))
@@ -188,6 +354,7 @@ internal class BodyBend private constructor(
             far = lay()
         }
         next.copyInto(chain)
+        next.copyInto(laid)
         nextHeading.copyInto(heading)
         bent = heading.any { abs(it) > 0.001f }
     }
@@ -218,6 +385,7 @@ internal class BodyBend private constructor(
         oneCurve()
         lay()
         next.copyInto(chain)
+        next.copyInto(laid)
         nextHeading.copyInto(heading)
         bent = true
     }
@@ -273,7 +441,7 @@ internal class BodyBend private constructor(
             next[o + 3] = next[o] + dx * c + dz * s
             next[o + 4] = next[o + 1] + restChain[o + 4] - restChain[o + 1] + climb[i]
             next[o + 5] = next[o + 2] - dx * s + dz * c
-            far = max(far, hypot(next[o + 3] - chain[o + 3], next[o + 5] - chain[o + 5]))
+            far = max(far, hypot(next[o + 3] - laid[o + 3], next[o + 5] - laid[o + 5]))
         }
         return far + swung
     }
@@ -455,7 +623,20 @@ internal class BodyBend private constructor(
                 y = neck.y + dy * c1 + (nz * dx - nx * dz) * s1
                 z = neck.z + dz * c1 + nx * dy * s1 + nz * along
             }
-            if (bent) {
+            if (winds) {
+                var tx = 0f; var ty = 0f; var tz = 0f
+                for (i in 0 until pieces) {
+                    val k = binding.share[v * pieces + i]
+                    if (k < 1e-5f) continue
+                    val a = i * 3; val m = i * 9
+                    val dx = x - restChain[a]; val dy = y - restChain[a + 1]; val dz = z - restChain[a + 2]
+                    tx += k * (chain[a] + turns[m] * dx + turns[m + 1] * dy + turns[m + 2] * dz - x)
+                    ty += k * (chain[a + 1] + turns[m + 3] * dx + turns[m + 4] * dy + turns[m + 5] * dz - y)
+                    tz += k * (chain[a + 2] + turns[m + 6] * dx + turns[m + 7] * dy + turns[m + 8] * dz - z)
+                }
+                x += tx; y += ty; z += tz
+                positions[o + 1] = y
+            } else if (bent) {
                 var sx = 0f; var sz = 0f; var sy = 0f
                 for (i in 0 until pieces) {
                     val k = binding.share[v * pieces + i]
@@ -479,6 +660,23 @@ internal class BodyBend private constructor(
 
     companion object {
         private const val JOINTS = 16
+        /** A living body: seen as drawn this long, then this long to flow out of it. */
+        private const val AS_DRAWN_SEC = 4f
+        private const val FLOW_SEC = 3f
+        /** In mean radii: three times its thickness. */
+        private const val BEND_RADIUS_LIVING = 6f
+        private const val REST_HZ = 0.3f
+        private const val GOING_HZ = 0.8f
+        /** Its own lengths a second at which it creeps with all its strength. */
+        private const val GOING = 0.15f
+        private const val MOST_SWAY = 0.9f
+        /** The front of the body over which it rises. */
+        private const val FRONT_OF_LENGTH = 0.6f
+        private const val MOST_HIGH = 0.3f
+        private const val REAR_OF_LENGTH = 0.18f
+        private const val MOST_PITCH = 1f
+        /** The most a coil goes round, in radians. */
+        private const val MOST_ROUND = 5.5f
         /** Skin with at least this share of a head belongs to it wholly. */
         private const val CORE = 0.9f
         private const val TURN_STEPS = 24
