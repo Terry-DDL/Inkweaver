@@ -90,6 +90,9 @@ internal class Eased(var at: Float = 0f) {
  * tilt and sway from the feet that carry it, the knees are solved from hip and foot. All bones are rigid. Ideas after
  * Hecker et al., "Real-time Motion Retargeting to Highly Varied User-Created Morphologies" (2008); no code of it.
  */
+/** How fast legs fold, in the swings a leg of its length makes in a second. */
+private const val TUCK = 1.5f
+
 class Walker(val spec: BodySpec) {
     internal class Foot(val leg: BodySpec.Leg) {
         var x = 0f
@@ -231,6 +234,12 @@ class Walker(val spec: BodySpec) {
     /** Whether a foot hangs from the body: in the air, or in front of one that rears. */
     internal fun raised(f: Foot) = hanging || (pose == Stand.REAR && poseAmount > 0f && f.leg.hip[0] > 0.5f * (spec.trunk[0] + spec.trunk[spec.trunk.size - 3]))
     internal var hanging = false
+    /** 0 with the feet down, 1 tucked in the air: a leap folds and unfolds the legs, it does not switch them. */
+    internal var tucked = 0f
+    /** How much of the whole fold happens in [h] seconds. */
+    internal fun foldIn(h: Float) = TUCK * sqrt(G / (spec.legLength * size)) * h
+    /** How low the trunk stood when the feet last did. */
+    internal var stoodLow = 0f
     fun footX(leg: Int) = feet[leg].x
     fun footZ(leg: Int) = feet[leg].z
     /** How many feet the gait of this moment asks to stand at least. */
@@ -245,7 +254,7 @@ class Walker(val spec: BodySpec) {
 
     fun reset() {
         started = false; going = false; backing = false; speed = 0f; turn = 0f; velX = 0f; velZ = 0f; phase = 0f; rate = 0f
-        gear = 0; pace = 0f; pose = Stand.UP; poseAmount = 0f; headTurn = 0f; overReached = 0
+        gear = 0; pace = 0f; pose = Stand.UP; poseAmount = 0f; tucked = 0f; headTurn = 0f; overReached = 0
         for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, headUp, aimX, aimZ, aimTurn, giving)) e.set(0f)
         lagRate = 0f; lagUp = 0f; lagUpRate = 0f
         running = 0f; hop = 0f
@@ -291,7 +300,10 @@ class Walker(val spec: BodySpec) {
             size = k
         }
         val h = dt.coerceIn(0f, 0.05f)
-        hanging = aloft
+        // A leg swings up or down in the time its length gives it.
+        val fold = foldIn(h)
+        tucked += ((if (aloft) 1f else 0f) - tucked).coerceIn(-fold, fold)
+        hanging = tucked > 0f
         clock += h
         val leg = spec.legLength * size
         // A long frame is walked in short ones, so that a dropped picture changes nothing.

@@ -128,6 +128,11 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
         if (give > 0f) trunk()
         // What lifts one end moves the hips of the other a little: twice more is enough.
         else for (again in 0 until 3) if (rise(ankles)) trunk() else break
+        stoodLow = give
+    } else if (aloft && tucked < 1f && stoodLow > 0f) {
+        // Off the ground it straightens as the legs fold, not at once.
+        give = stoodLow * (1f - smooth(tucked))
+        trunk()
     }
     head(dt, quick)
     for ((i, f) in feet.withIndex()) legBones(i, f, ankles[i], aloft, ground, quick, dt)
@@ -348,7 +353,7 @@ internal fun Walker.legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean,
     f.free = sqrt(max((STRAIGHT * f.length).pow(2) - (hip[1] + give - ankle[1]).pow(2), 0f))
     val target = ankle.copyOf()
     if (raised(f)) {
-        val w = if (aloft) 1f else poseAmount
+        val w = if (tucked > 0f) max(smooth(tucked), if (aloft) 0f else poseAmount) else poseAmount
         val hang = floatArrayOf(hip[0] + (l.ankle[0] - l.hip[0]), hip[1] + 0.75f * (l.ankle[1] - l.hip[1]), hip[2] + (l.ankle[2] - l.hip[2]))
         for (k in 0 until 3) target[k] += (hang[k] - target[k]) * w
     }

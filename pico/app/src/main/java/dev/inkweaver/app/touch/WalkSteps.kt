@@ -23,9 +23,14 @@ import dev.inkweaver.app.touch.Walker.Foot
 /** Lifts, swings and sets down the feet. */
 internal fun Walker.steps(dt: Float, leg: Float, aloft: Boolean, fleeing: Boolean, stones: List<Obstacle>) {
     if (aloft) {
+        // Each foot comes under the body in the time its leg takes to fold, and is there when it has.
+        val fold = foldIn(dt)
+        val share = if (tucked >= 1f) 1f else fold / (1f - tucked + fold)
         for (f in feet) {
-            f.swinging = false; f.lift = 0f; f.pitch = 0f; f.fromPitch = 0f; f.heading = heading; f.load = 1f
-            f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading)
+            f.swinging = false; f.fromPitch = 0f; f.heading = heading; f.load = 1f
+            f.lift -= f.lift * share; f.pitch -= f.pitch * share
+            f.x += (worldX(f.homeX, f.homeZ, x, heading) - f.x) * share
+            f.z += (worldZ(f.homeX, f.homeZ, z, heading) - f.z) * share
         }
         return
     }
