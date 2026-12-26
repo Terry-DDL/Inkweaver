@@ -30,6 +30,7 @@ import dev.inkweaver.app.touch.Walker
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.hypot
 
@@ -113,6 +114,8 @@ internal class CreatureLife(
     var stands = true
     private val grows = alive && plan.stature != null
     private var walkSec = 0f
+    /** Still on its way out of the drawing. */
+    internal val emerging get() = grows && walkSec > 0f && walkSec < WALK_SEC
     /** Where its ground is now, from where it was drawn. */
     private var homeX = 0f
     private var homeZ = 0f
@@ -255,7 +258,7 @@ internal class CreatureLife(
 
     /** The legs carry the body to where the motor is. It is never scaled or squashed and stays level on its feet. */
     private fun walk(walker: Walker, dt: Float) {
-        val aloft = player.altitude > 0.05f || player.hop > 0.12f
+        val aloft = player.altitude > GROUNDED_ALTITUDE || player.hop > GROUNDED_HOP
         val word = player.relation.word
         // Somebody it could not get away from in time: it ducks.
         val pressed = player.givingWay && hypot(lastHeadX - walker.x, lastHeadZ - walker.z) < span + DUCK_ROOM
@@ -283,7 +286,8 @@ internal class CreatureLife(
         )
         offsetX = walker.x
         offsetZ = walker.z
-        offsetY = if (aloft) offsetY else 0f
+        // Only what is over the threshold lifts it: switched on whole, the height would be a jump of one frame.
+        offsetY = max(0f, player.altitude - GROUNDED_ALTITUDE) + max(0f, player.hop - GROUNDED_HOP)
         yaw = wrapAngle(frontAngle - walker.heading)
         pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f
         scaleMul = scale
@@ -365,6 +369,9 @@ internal class CreatureLife(
         /** A person's easy walk, m/s, and how close to the outline they are before a body that cannot leave ducks. */
         private const val BRISK = 1.2f
         private const val DUCK_ROOM = 0.6f
+        /** So high in the air or in a hop, in metres, a walker still has its feet on the ground. */
+        private const val GROUNDED_ALTITUDE = 0.05f
+        private const val GROUNDED_HOP = 0.12f
         const val FAR = 7f
         const val WALK_SEC = 3f
         private const val HOME_NEAR = 1.6f
