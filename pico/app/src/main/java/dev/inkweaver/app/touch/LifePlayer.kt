@@ -291,7 +291,6 @@ class LifePlayer(
     private var clockSec = 0f
     private var targetX = 0f
     private var targetZ = 0f
-    private var circleStartAng = 0f
     private var targetPitch = 0f
     private var targetRoll = 0f
     private var targetScale = 1f
@@ -1445,7 +1444,6 @@ class LifePlayer(
             LifeAction.HIDE -> {
                 behindSomething(headX, headZ)
             }
-            LifeAction.CIRCLE -> circleStartAng = atan2(atZ, atX)
             LifeAction.FLY -> if (can.fly > 0.05f) takeOff(headX, headZ)
             // Only what swims or floats goes under.
             LifeAction.DIVE -> if (motion.carry == MotionCarry.FLOAT && (can.dive > 0.05f || can.fly > 0.05f)) takeOff(headX, headZ)
