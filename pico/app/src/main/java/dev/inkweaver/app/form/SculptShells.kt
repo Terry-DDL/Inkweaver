@@ -18,6 +18,8 @@ private class ShellLeg(val selected: WalkingLeg, val nodes: FloatArray) {
     val hipX = nodes[0]; val hipY = nodes[1]; val hipZ = nodes[2] * side
     /** The thickness drawn at the hip, not that of the muscle shaped over it, so no haunch stands out of the body. */
     val radius = min(nodes[3], limb.nodes[3])
+    /** Halfway from the hip to the end of the leg: what is under this is at the foot. */
+    val footLine = (nodes[1] + nodes[nodes.size - 3]) * 0.5f
     val length = (1 until nodes.size / 4).sumOf { i ->
         val a = i * 4 - 4; val b = i * 4
         sqrt((nodes[b] - nodes[a]).let { it * it } + (nodes[b + 1] - nodes[a + 1]).let { it * it } + (nodes[b + 2] - nodes[a + 2]).let { it * it }).toDouble()
@@ -41,6 +43,9 @@ private class ShellLeg(val selected: WalkingLeg, val nodes: FloatArray) {
         return best
     }
 }
+
+/** A foot reaches this many times its own size from the leg it belongs to. */
+private const val FOOT_REACH = 1.6f
 
 /**
  * The same clay as the one skin, cut into the trunk and each leg by itself. Null where there is no trunk to hang legs
@@ -95,11 +100,14 @@ internal fun Sculptor.shells(
                 }
             }
             var best = -1
-            var near = 0.5f * size
+            var near = Float.MAX_VALUE
             for ((i, leg) in legs.withIndex()) {
                 if (size > 0.5f * leg.length) continue
                 val d = leg.below(c[0], c[1], c[2] * m)
-                if (d < near) { near = d; best = i }
+                // A small piece low on a leg is its foot, also where standing or a longer leg has moved the leg from
+                // under it (IW-175): it goes with that leg and never stays with the trunk.
+                val foot = size < 0.25f * leg.length && c[1] < leg.footLine
+                if (d < near && d < (if (foot) FOOT_REACH else 0.5f) * size) { near = d; best = i }
             }
             return best
         }

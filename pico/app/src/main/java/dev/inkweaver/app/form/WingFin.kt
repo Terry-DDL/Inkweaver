@@ -490,7 +490,7 @@ internal object WingFin {
                 dist(tips[i], tips[ni])
             } else fan.width
             val maxW = min(fan.width * 1.48f, max(0.065f, fLen * 0.34f))
-            val featherW = max(fan.width * (0.70f + 0.24f * (1f - t * 0.28f)), neighborDist * 1.08f).coerceIn(0.065f, maxW)
+            val featherW = max(fan.width * (0.70f + 0.24f * (1f - t * 0.28f)), neighborDist * 1.08f).coerceIn(min(0.065f, maxW), maxW)
             val depthOff = layerLift + (count - 1 - i) * shingleStep
             val rollRad = if (isTail) (if (i % 2 == 0) 0.14f else -0.14f) else 0.18f
             val fColor = if (info.layerIndex > 0) mixColor(fan.color, env.skinTint, 0.20f * min(info.layerIndex, 2)) else fan.color
@@ -529,7 +529,7 @@ internal object WingFin {
                 val cLen = dist(cRoot, cTip)
                 if (cLen < 0.05f) continue
                 val covMaxW = min(span * 0.26f, max(0.055f, cLen * 0.34f))
-                val covW = (fan.width * 0.80f).coerceIn(0.055f, covMaxW)
+                val covW = (fan.width * 0.80f).coerceIn(min(0.055f, covMaxW), covMaxW)
                 emitSingleFeather(
                     opaqueOut = opaqueOut,
                     translucentOut = null,
