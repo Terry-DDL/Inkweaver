@@ -30,9 +30,9 @@ class Mind(temper: LifeTemper) {
 
     /**
      * [distance] to the person, [approach] their speed toward the body in m/s (negative: going away), [walking] their
-     * speed over the ground. The three edges are where the stages begin. True when a new stage begins.
+     * speed over the ground; [jumped]: they are suddenly somewhere else. The three edges are where the stages begin. True when a new stage begins.
      */
-    fun feel(dt: Float, distance: Float, approach: Float, walking: Float, reach: Float, near: Float, notice: Float): Boolean {
+    fun feel(dt: Float, distance: Float, approach: Float, walking: Float, reach: Float, near: Float, notice: Float, jumped: Boolean = false): Boolean {
         age += dt
         fun at(d: Float) = when {
             d < reach -> Stage.REACH
@@ -45,7 +45,7 @@ class Mind(temper: LifeTemper) {
         val going = walking > WALKING && approach < -WALKING
         val next = when (stage) {
             Stage.LEAVING -> when {
-                approach > COMING && here > Stage.NOTICED -> here
+                (approach > COMING || jumped) && here > Stage.NOTICED -> here
                 // Far gone, it has let them go even while they still walk.
                 age >= LEAVE_SEC && distance > notice + GONE -> Stage.ALONE
                 age >= LEAVE_SEC && !going -> if (here == Stage.ALONE) Stage.ALONE else Stage.NOTICED
@@ -54,7 +54,7 @@ class Mind(temper: LifeTemper) {
             Stage.ALONE -> here
             else -> when {
                 // Only the person's own steps bring them nearer: a body that comes up to them does not answer itself.
-                here > stage && walking > WALKING -> here
+                here > stage && (walking > WALKING || jumped) -> here
                 // Gone, however they went: a person far off has left.
                 outward < stage && (going || distance > notice + GONE) -> Stage.LEAVING
                 else -> stage
