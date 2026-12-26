@@ -72,7 +72,7 @@ This answers with a fixture after 3 seconds and uses no quota. `--delay` and `--
 adb reverse tcp:8787 tcp:8787
 ```
 
-Repeat that after every restart of the device. Only debug builds have the address, the internet permission and the exception for plain text, and the exception covers only `127.0.0.1`. A release build has no address and always answers `OFFLINE`.
+Repeat that after every restart of the device. Only debug builds have this address and the exception for plain text, and the exception covers only `127.0.0.1`. A release build asks the `https` address given at build time, or nobody ([release.md](release.md)).
 
 - `--model` chooses another model of the CLI from `agy models`. `--limit` is the time limit in seconds and is 115 by default, just below the 120 seconds that the app waits.
 - `--keep FOLDER` is a debug switch that keeps every drawing and answer. Without it nothing is kept by the bridge. The Antigravity CLI has its own history on the computer.
