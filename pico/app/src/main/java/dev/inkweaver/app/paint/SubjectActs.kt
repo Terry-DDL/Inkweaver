@@ -490,10 +490,26 @@ class SubjectActPlan private constructor(
     /** Where rule [n] lets out its steam, when that is not the top of what it acts on: the mouth of a spout. */
     private val mouths: Map<Int, FloatArray>,
 ) {
+    /**
+     * Movements a rigid design does not make: what turns on an axle stays on it and does not slide off, and ink with
+     * no face moves only as one whole. Their lights, sounds and drops stay.
+     */
+    var held: Set<Int> = emptySet()
+        private set
+
+    private fun hold(design: FormDesign): SubjectActPlan {
+        if (!CreatureLife.rigid(design)) return this
+        val turning = rules.filter { it.kind == ActKind.TURN }.map { it.target }.toSet()
+        held = rules.indices.filter {
+            design.kind != DesignKind.OBJECT || rules[it].kind == ActKind.SLIDE && rules[it].target in turning
+        }.toSet()
+        return this
+    }
+
     /** Changes [points], the current places of mesh [mesh], by the value of every rule. [from] maps a shell's vertices. */
     fun deform(mesh: Int, points: FloatArray, value: (Int) -> Float, from: IntArray? = null) {
         for (i in rules.indices) {
-            if (!ActMotion.moves(rules[i].kind)) continue
+            if (!ActMotion.moves(rules[i].kind) || i in held) continue
             val v = value(i)
             if (v == 0f) continue
             val w = weights[i][mesh]
@@ -569,18 +585,8 @@ class SubjectActPlan private constructor(
                 }
             }
             // What is not alive has nothing else: it does its near things again and again while they stay (IW-73).
-            val repeated = if (CreatureLife.isAlive(design)) said else said.map {
+            val asked = if (CreatureLife.isAlive(design)) said else said.map {
                 if (it.on == ActWhen.NEAR && it.every == 0f && !it.stay) it.copy(every = REPEATS) else it
-            }
-            // A made thing does not bend, and what turns on an axle stays on it; ink with no face moves as one whole.
-            val turning = repeated.filter { it.kind == ActKind.TURN }.map { it.target }.toSet()
-            val asked = if (!CreatureLife.rigid(design)) repeated else repeated.filter {
-                when (it.kind) {
-                    ActKind.BEND -> false
-                    ActKind.SLIDE -> design.kind == DesignKind.OBJECT && it.target !in turning
-                    ActKind.TURN, ActKind.SWELL, ActKind.SHAKE -> design.kind == DesignKind.OBJECT
-                    else -> true
-                }
             }
             if (asked.isEmpty()) return null
             val byTag = HashMap<String, Array<FloatArray>>()
@@ -658,7 +664,7 @@ class SubjectActPlan private constructor(
                 }
                 if (any) made++
             }
-            return SubjectActPlan(rules, parts, motions, weights, shells, body, doorways, panes, lidGaps, mouths)
+            return SubjectActPlan(rules, parts, motions, weights, shells, body, doorways, panes, lidGaps, mouths).hold(design)
         }
 
         /** The dark under a cap that lifts: its mouth lies on top of what stays, under where the cap sat. */

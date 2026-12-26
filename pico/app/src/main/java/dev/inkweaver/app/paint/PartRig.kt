@@ -1626,11 +1626,13 @@ internal class PartRig private constructor(
                 mCounter++
             }
 
-            if (CreatureLife.rigid(design)) return null
+            // Ink with no face moves as one whole. A made thing keeps the movements of its own parts, and no more.
+            val rigid = CreatureLife.rigid(design)
+            if (rigid && design.kind == dev.inkweaver.app.form.DesignKind.ABSTRACT) return null
             val needsSpineOnly = motion.wave > 0.05f || motion.carry == MotionCarry.FLOAT
             val alive = CreatureLife.isAlive(design)
-            val bend = if (alive) BodyBend.createCanonical(design, frame) else null
-            val form = if (alive) BodyForm.createCanonical(design, frame, groundY, long = (bend?.joints ?: 0) > 0) else null
+            val bend = if (alive && !rigid) BodyBend.createCanonical(design, frame) else null
+            val form = if (alive && !rigid) BodyForm.createCanonical(design, frame, groundY, long = (bend?.joints ?: 0) > 0) else null
             if (legChains.isEmpty() && motionChains.isEmpty() && !needsSpineOnly && bend == null && form == null) return null
             val skeleton = if (walking.isEmpty()) null else {
                 val hanging = motionChains.map { Skeleton.Appendage(it.nodes, detail = it.fan != null) }

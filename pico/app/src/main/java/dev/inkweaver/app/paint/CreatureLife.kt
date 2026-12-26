@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.BondWord
@@ -335,9 +336,9 @@ internal class CreatureLife(
     private var chainless = false
 
     // In the air the flight shapes the body: it does not rear, curl or coil as it would on the ground.
-    val rise: Float get() = if (flight != null) 0f else player.rise
+    val rise: Float get() = if (rigid || flight != null) 0f else player.rise
     val peer: Float get() = if (flight != null) 0f else player.peer
-    val curl: Float get() = if (flight != null) 0f else player.curl
+    val curl: Float get() = if (rigid || flight != null) 0f else player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
     private var lastHeadY = 1.65f
@@ -372,9 +373,9 @@ internal class CreatureLife(
     var headYaw = 0f; private set
     var speedNow = 0f; private set
     val long: Boolean get() = player.long
-    val tip: Float get() = if (flight != null) 0f else player.tip
-    val lean: Float get() = if (flight != null) 0f else player.lean
-    val spread: Float get() = player.spread
+    val tip: Float get() = if (rigid) 0f else if (flight != null) 0f else player.tip
+    val lean: Float get() = if (rigid) 0f else if (flight != null) 0f else player.lean
+    val spread: Float get() = if (rigid) 0f else player.spread
     var worldFx: LifeAction? = null; private set
     var isActive = false; private set
     val cyclePhase: Float get() = if (flight != null) beat else player.cyclePhase
@@ -590,7 +591,9 @@ internal class CreatureLife(
         squashY = player.squashY
         worldFx = player.worldFx
         if (flyer && (flight != null || (if (grows) walkSec >= WALK_SEC else stands))) fly(dt, head) else walker?.let { walk(it, dt) }
-        if (rigid) { pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; squashY = 1f; tiltX = 0f; tiltZ = 0f }
+        if (rigid) { pitchDeg = 0f; rollDeg = 0f; squashY = 1f; tiltX = 0f; tiltZ = 0f }
+        // What has wheels of its own rolls on them; a thing that is one wheel still rolls as a whole.
+        if (rigid && plan.rules.any { it.kind == ActKind.TURN && it.target.isNotEmpty() }) rollSpinDeg = 0f
 
         if (onMotionSound != null) {
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)
