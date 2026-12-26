@@ -265,6 +265,9 @@ internal fun Walker.trunk() {
     }
 }
 
+/** How far one neck bends up or down, in radians: about 25 degrees. */
+private const val NECK_BEND = 0.436f
+
 /** The head stays quiet in space while the body walks under it: the neck takes up what the chest does. */
 internal fun Walker.head(dt: Float, quick: Float) {
     val head = spec.head ?: return
@@ -273,13 +276,15 @@ internal fun Walker.head(dt: Float, quick: Float) {
     val now = floatArrayOf(spine[n], spine[n + 1], spine[n + 2])
     headUp.to(now[1] - chest[1], quick, dt)
     var rx = head[0] - chest[0]
-    var ry = head[1] + headUp.at - now[1]
+    val len = BodySpec.distance(head, chest)
+    // The head stays behind a chest that rises or drops only as far as a neck bends: it never hangs from it.
+    val most = len * sin(NECK_BEND)
+    var ry = head[1] - chest[1] + (headUp.at - (now[1] - chest[1])).coerceIn(-most, most)
     var rz = head[2] - chest[2] - 0.6f * (now[2] - chest[2])
     // It looks into the turn before the body goes there.
     val lead = bend.at * 0.8f
     val sx = rx * cos(lead) - rz * sin(lead)
     rz += rx * sin(lead); rx = sx
-    val len = BodySpec.distance(head, chest)
     val l = sqrt(rx * rx + ry * ry + rz * rz).coerceAtLeast(1e-5f)
     rx *= len / l; ry *= len / l; rz *= len / l
     place(spec.neckBone, chest, 0, now, 0, head[0] - chest[0], head[1] - chest[1], head[2] - chest[2], 0f, 0f, 1f, rx, ry, rz, 0f, 0f, 1f)

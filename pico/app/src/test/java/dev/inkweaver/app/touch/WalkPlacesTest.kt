@@ -173,6 +173,43 @@ class WalkPlacesTest {
     }
 
     @Test
+    fun theHeadIsCarriedLevelAndNeverHangs() = beings { b, rng ->
+        val head = b.spec.head ?: return@beings null
+        val walker = Walker(b.spec)
+        walker.step(dt, 0f, 0f, 0f, b.size)
+        val leg = b.spec.legLength * b.size
+        val n = b.spec.trunkPieces * 3
+        val drawn = elevation(head[0] - b.spec.trunk[n], head[1] - b.spec.trunk[n + 1], head[2] - b.spec.trunk[n + 2])
+        var lean = 0f
+        var bent = 0f
+        var t = 0f
+        var word = Stand.UP
+        var aloft = false
+        var goal = 0f
+        var turn = 0f
+        var urgent = 0
+        while (t < 30f) {
+            if (rng.nextInt(90) == 0) {
+                word = Stand.values()[rng.nextInt(Stand.values().size)]
+                aloft = rng.nextInt(8) == 0
+                goal = (rng.nextFloat() - 0.3f) * 20f * leg
+                turn = (rng.nextFloat() - 0.5f) * 6f
+                urgent = rng.nextInt(3)
+            }
+            walker.step(dt, goal, 0f, turn, b.size, urgent = urgent, stand = word, aloft = aloft, headYaw = turn * 0.2f)
+            t += dt
+            val at = walker.move(b.spec.headBone, head[0], head[1], head[2])
+            val up = walker.move(b.spec.headBone, head[0], head[1] + 1f, head[2])
+            lean = max(lean, kotlin.math.acos((up[1] - at[1]).coerceIn(-1f, 1f)))
+            val from = walker.spine.copyOfRange(n, n + 3)
+            bent = max(bent, abs(elevation(at[0] - from[0], at[1] - from[1], at[2] - from[2]) - drawn))
+        }
+        "head leans %.2f, neck bent %.2f rad".format(lean, bent).takeIf { lean > 0.218f || bent > 0.5f }
+    }
+
+    private fun elevation(x: Float, y: Float, z: Float) = kotlin.math.atan2(y, hypot(x, z))
+
+    @Test
     fun whatHangsDragsOnTheGroundAndNotInIt() = beings { b, rng ->
         val s = b.spec
         // A tail longer than the body is high, lying on the ground at its end.

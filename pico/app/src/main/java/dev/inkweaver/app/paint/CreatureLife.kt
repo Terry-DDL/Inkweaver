@@ -183,6 +183,9 @@ internal class CreatureLife(
     var yaw = 0f; private set
     var pitchDeg = 0f; private set
     var rollDeg = 0f; private set
+    /** How far [pitchDeg] and [rollDeg] tip it without meaning to, in radians; a head on a neck stays level against it. */
+    var tiltX = 0f; private set
+    var tiltZ = 0f; private set
     var rollSpinDeg = 0f; private set
     var scaleMul = 1f; private set
     var squashY = 1f; private set
@@ -242,7 +245,7 @@ internal class CreatureLife(
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
         obstacles.clear(); obstacles.addAll(world)
         offsetX = 0f; offsetY = 0f; offsetZ = 0f
-        yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f; headYaw = 0f
+        yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f; headYaw = 0f; tiltX = 0f; tiltZ = 0f
         worldFx = null; lastSec = Float.NaN
         isActive = false
         idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -290,7 +293,7 @@ internal class CreatureLife(
         offsetZ = walker.z
         offsetY = if (aloft) offsetY else 0f
         yaw = wrapAngle(frontAngle - walker.heading)
-        pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f
+        pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; tiltX = 0f; tiltZ = 0f
         scaleMul = scale
         squashY = 1f
         speedNow = walker.speed
@@ -334,6 +337,8 @@ internal class CreatureLife(
         pitchDeg = (player.pitchRad + player.flankRad * cos(frontAngle)) * RAD_TO_DEG
         rollDeg = (player.rollRad + player.flankRad * sin(frontAngle)) * RAD_TO_DEG
         rollSpinDeg = player.rollSpinRad * RAD_TO_DEG
+        tiltX = player.carriedPitch
+        tiltZ = player.carriedRoll
         scaleMul = player.scaleMul * scale
         squashY = player.squashY
         worldFx = player.worldFx

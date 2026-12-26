@@ -179,7 +179,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         val bend = pr.rig.bend?.takeIf { life != null }
         // A curled body keeps its head and spine where the curl put them (no double bend).
         val uncurled = 1f - (form?.curled ?: 0f)
-        bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled)
+        bend?.update(dt, trackX, trackZ, life!!.yaw, life.speedNow / k, if (life.long) 0f else life.headYaw * uncurled, trackScale = uncurled,
+            tiltX = life.tiltX * uncurled, tiltZ = life.tiltZ * uncurled)
         val shaped = form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         if (life != null) {

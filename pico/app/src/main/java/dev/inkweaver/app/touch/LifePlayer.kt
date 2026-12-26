@@ -197,6 +197,14 @@ class LifePlayer(
     var lookYaw = 0f; private set
     var pitchRad = 0f; private set
     var rollRad = 0f; private set
+    /**
+     * The share of [pitchRad] and [rollRad] that comes from moving, crouching, starting and shifting weight: nothing it
+     * means to show, so the neck takes it back. A nod, a shake or a tilted head is meant and is not in it.
+     */
+    var carriedPitch = 0f; private set
+    var carriedRoll = 0f; private set
+    private var wantCarriedPitch = 0f
+    private var wantCarriedRoll = 0f
     var rollSpinRad = 0f; private set
     var scaleMul = 1f; private set
     var squashY = 1f; private set
@@ -332,6 +340,7 @@ class LifePlayer(
     fun reset() {
         posX = 0f; posZ = 0f; offsetY = 0f
         heading = initialHeading; lookYaw = 0f
+        carriedPitch = 0f; carriedRoll = 0f
         pitchRad = 0f; rollRad = 0f; rollSpinRad = 0f; scaleMul = 1f; squashY = 1f
         speedNow = 0f; turnRateNow = 0f; cyclePhase = 0f; speed = 0f; turnRate = 0f
         effSpring = motion.spring; effTempo = motion.tempo; duty = computeDuty(motion.spring); effStride = motion.stride
@@ -382,6 +391,7 @@ class LifePlayer(
         goalOn = false; faceOn = false; watching = false; spin = 0f
         wantSpeed = CreatureNumbers.SPEED * sizeSpeedScale * paceScale
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = baseCrouchY
+        wantCarriedPitch = 0f; wantCarriedRoll = 0f
         targetTip = 0f; targetLean = 0f; targetSpread = 0f; targetRise = 0f; targetCurl = 0f
         // A very large one notices from farther off than a small one.
         val engaged = dist < if (frame.real) maxOf(ATTENTION, noticeEdge + 1f) else ATTENTION
@@ -447,8 +457,10 @@ class LifePlayer(
         if (altitude > 0.05f) cyclePhase = (cyclePhase + dt * FLAP_RATE * effTempo) % 1f
 
         // Lean and pitch follow speed and turn rate for every carrier.
-        targetRoll += (-turnRateNow * 0.28f * motion.lean).coerceIn(-0.34f, 0.34f)
-        targetPitch += (speedNorm * 0.07f * motion.lean).coerceIn(0f, 0.16f)
+        val bank = (-turnRateNow * 0.28f * motion.lean).coerceIn(-0.34f, 0.34f)
+        val dive = (speedNorm * 0.07f * motion.lean).coerceIn(0f, 0.16f)
+        targetRoll += bank; wantCarriedRoll += bank
+        targetPitch += dive; wantCarriedPitch += dive
 
         val bob: Float = when (motion.carry) {
             MotionCarry.ROLL -> {
@@ -518,6 +530,8 @@ class LifePlayer(
         val poseAlpha = 1f - exp(-poseRate * dt)
         pitchRad += (targetPitch - pitchRad) * poseAlpha
         rollRad += (targetRoll - rollRad) * poseAlpha
+        carriedPitch += (wantCarriedPitch - carriedPitch) * poseAlpha
+        carriedRoll += (wantCarriedRoll - carriedRoll) * poseAlpha
         squashY += (targetSquashY - squashY) * poseAlpha
         poseScale += (targetScale - poseScale) * poseAlpha
         poseY += ((targetY + bob + beat) * heightScale - poseY) * poseAlpha
@@ -556,7 +570,10 @@ class LifePlayer(
         offsetY = poseY + hop + altitude + if (alive) 0.18f * jolt * (1f - 0.5f * bulk) * heightScale else 0f
         shape(dt)
         // It draws itself up and lifts its front: feet stay where they are.
-        if (alive) pitchRad -= 0.16f * notice * dt * POSE_RATE
+        if (alive) {
+            pitchRad -= 0.16f * notice * dt * POSE_RATE
+            carriedPitch -= 0.16f * notice * dt * POSE_RATE
+        }
         if (!alive) rollRad += 0.05f * jolt * sin(j * 6f * PI.toFloat())
     }
 
@@ -728,7 +745,10 @@ class LifePlayer(
         targetPitch += relation.pitch
         // Up close nothing of it swings or curls round at them.
         if (relation.contact) { targetCurl = 0f; targetRise = 0f }
-        if (mind.stage != Stage.ALONE) targetRoll += WEIGHT * sin(clockSec * 0.45f) * sin(clockSec * 0.17f + 1f)
+        if (mind.stage != Stage.ALONE) {
+            val shift = WEIGHT * sin(clockSec * 0.45f) * sin(clockSec * 0.17f + 1f)
+            targetRoll += shift; wantCarriedRoll += shift
+        }
         // Now and then something else catches its eye, while nobody is close or nobody does anything.
         glanceIn -= dt
         if (glanceIn <= -GLANCE_SEC) glanceIn = 5f + rng.nextFloat() * 6f
@@ -892,7 +912,7 @@ class LifePlayer(
                 val a = atan2(posZ, posX) + 0.7f
                 goTo(cos(a) * r, sin(a) * r, wantSpeed)
             }
-            LifeAction.CROUCH -> { targetY = -0.18f * amt; targetPitch = 0.08f * amt; baseCrouchY = targetY }
+            LifeAction.CROUCH -> { targetY = -0.18f * amt; targetPitch = 0.08f * amt; wantCarriedPitch = targetPitch; baseCrouchY = targetY }
             LifeAction.STRETCH -> { targetY = 0.10f * amt; targetScale = 1f + 0.08f * amt }
             LifeAction.HOP -> targetY = abs(sin(prog * s.times * PI.toFloat())) * (0.28f + 0.18f * (1f - bulk)) * amt
             LifeAction.SHAKE -> targetRoll = osc * 0.16f * amt
