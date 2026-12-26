@@ -1305,6 +1305,8 @@ internal class PartRig private constructor(
          * Passes of [smoothWeights]. One leaves a step where two limbs' weights meet, and a folding limb tears the
          * edges across it; these spread the step over a few rings of vertices.
          */
+        /** A waving limb this long beside the body is its spine. */
+        private const val OWN_SPINE = 0.6f
         private const val SMOOTHINGS = 32
         /** A piece longer than this share of the body lies on it, if it stays this near all the way. */
         private const val LONG_PIECE = 0.3f
@@ -1576,6 +1578,13 @@ internal class PartRig private constructor(
                 if (n < 2) continue
                 val role = resolveRole(p, anyExplicitLimbMove, roleGround)
                 if (role == Role.BODY || role == Role.STEP) continue
+                // What runs most of the body's length is the body: the spine already waves it, and a second chain
+                // on it bends it twice until it folds into itself and the outline shows its inside (IW-175).
+                val along = (0 until n).map { i ->
+                    val x = frame.toCanonX(p.nodes[i * 4], p.nodes[i * 4 + 2]); val z = frame.toCanonZ(p.nodes[i * 4], p.nodes[i * 4 + 2])
+                    when (spineAxis) { 0 -> x; 1 -> p.nodes[i * 4 + 1]; else -> z }
+                }
+                if (role == Role.WAVE && !p.mirror && along.max() - along.min() > OWN_SPINE * major) continue
                 val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
                 for (sz in sides) {
                     val bIds = IntArray(n - 1)

@@ -25,7 +25,8 @@ class SoundBodyTest {
         val changed = good().filter { (_, text) ->
             val r = raw(text)
             val stood = Anatomy.standAll(r)
-            SoundBody.settle(r) !== r || SoundBody.join(stood) !== stood
+            val down = SoundBody.setDown(stood) // IW-175: a move down is no change of shape
+            SoundBody.settle(r) !== r || SoundBody.join(down) !== down
         }.map { it.first }
         assertTrue("changed: $changed", changed.isEmpty())
     }
