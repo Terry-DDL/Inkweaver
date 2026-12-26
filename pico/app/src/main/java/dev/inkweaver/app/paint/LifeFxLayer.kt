@@ -247,22 +247,37 @@ internal class LifeFxLayer(
             petals.forEach { setEntVisible(it, false) }
         }
 
-        // 3. MIST: soft, wide, slow pale cloud-wash bands drifting gently over the water/ground.
+        // 3. MIST: soft cloud-wash bands across the ground, or a rising curling plume when emitted from a part (IW-133).
         val mist = state.activeOf(LifeAction.MIST)
         if (mist != null) {
-            mistMat?.setOpacity(mist.strength * 0.44f)
+            val plume = mist.local && !mist.falls
+            mistMat?.setOpacity(mist.strength * if (plume) 0.68f else 0.44f)
             mistPuffs.forEachIndexed { i, ent ->
                 setEntVisible(ent, mist.strength > 0.01f)
-                val t = (i - (MIST_COUNT - 1) * 0.5f)
-                val spreadX = t * (0.65f + mist.progress * 0.35f) * mist.radius
-                val rise = if (mist.falls) 0.08f + mist.progress * 0.2f else 0.45f + mist.progress * 0.55f + (i % 2) * 0.22f
-                val sc = mist.radius * (3.6f + mist.progress * 1.35f + (i % 2) * 0.55f)
-                PaintedBatchRenderer.setTransform(
-                    ent,
-                    pos = Vector3(mist.x + spreadX, mist.y + rise, mist.z + 0.35f + (i % 3 - 1) * 0.35f),
-                    eulerDeg = EulerAngles(0f, t * 4f, 0f),
-                    scale = Vector3(sc, sc * 0.42f, 1f),
-                )
+                if (plume) {
+                    val delay = i * 0.08f
+                    val lp = ((mist.progress - delay) / (1f - delay)).coerceIn(0f, 1f)
+                    val sway = sin(lp * PI.toFloat() * 2f + i * 1.15f) * (0.07f + lp * 0.16f)
+                    val rise = 0.12f + lp * (0.85f + i * 0.18f)
+                    val sc = mist.radius.coerceIn(0.18f, 0.45f) * (1.45f + lp * 1.95f)
+                    PaintedBatchRenderer.setTransform(
+                        ent,
+                        pos = Vector3(mist.x + sway, mist.y + rise, mist.z + 0.12f + (i % 3 - 1) * 0.06f),
+                        eulerDeg = EulerAngles(0f, (i - 2) * 5f, sin(lp * 3f + i) * 10f),
+                        scale = Vector3(sc, sc * 0.82f, 1f),
+                    )
+                } else {
+                    val t = (i - (MIST_COUNT - 1) * 0.5f)
+                    val spreadX = t * (0.65f + mist.progress * 0.35f) * mist.radius
+                    val rise = if (mist.falls) 0.08f + mist.progress * 0.2f else 0.45f + mist.progress * 0.55f + (i % 2) * 0.22f
+                    val sc = mist.radius * (3.6f + mist.progress * 1.35f + (i % 2) * 0.55f)
+                    PaintedBatchRenderer.setTransform(
+                        ent,
+                        pos = Vector3(mist.x + spreadX, mist.y + rise, mist.z + 0.35f + (i % 3 - 1) * 0.35f),
+                        eulerDeg = EulerAngles(0f, t * 4f, 0f),
+                        scale = Vector3(sc, sc * 0.42f, 1f),
+                    )
+                }
             }
         } else {
             mistMat?.setOpacity(0f)

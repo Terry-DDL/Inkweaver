@@ -103,7 +103,10 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     fun near(isNear: Boolean) {
         if (isNear == wasNear) return
         wasNear = isNear
-        if (!isNear) reachedParts.clear()
+        if (!isNear) {
+            reachedParts.clear()
+            releaseNearStay()
+        }
         val want = if (isNear) ActWhen.NEAR else ActWhen.AWAY
         for (i in rules.indices) if (rules[i].on == want) start(i)
     }
@@ -123,7 +126,10 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
             val want = if (isNear) ActWhen.NEAR else ActWhen.AWAY
             val matchPart = if (isNear) part else lastNearPart.ifEmpty { part }
             lastNearPart = if (isNear) part else ""
-            if (!isNear) reachedParts.clear()
+            if (!isNear) {
+                reachedParts.clear()
+                releaseNearStay()
+            }
             var later = 0
             for (i in rules.indices) {
                 val r = rules[i]
@@ -138,11 +144,21 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
         }
     }
 
+    private fun releaseNearStay() {
+        for (i in rules.indices) {
+            val r = rules[i]
+            if (r.on == ActWhen.NEAR && r.stay) {
+                runs[i].waiting = -1f
+                if (runs[i].active && !runs[i].returning) sendBack(i)
+            }
+        }
+    }
+
     private fun start(i: Int, after: Float = 0f) {
         val run = runs[i]
         val r = rules[i]
-        if (run.active && r.stay && !run.returning) {
-            sendBack(i)
+        if (run.active && r.stay) {
+            if (!run.returning) sendBack(i) else begin(i)
             return
         }
         if (run.active && !r.stay) return

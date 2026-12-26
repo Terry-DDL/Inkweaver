@@ -54,6 +54,8 @@ class LifePlayer(
     wet: Boolean = false,
     /** True where the ground itself is full of flowers. */
     meadow: Boolean = false,
+    /** An object with `life.touch` steps and no bond answers automatically when approached (IW-133). */
+    private val answerOnNear: Boolean = false,
 ) {
     val motion: MotionParams = motion.clamped()
     val mind = Mind(plan.effectiveTemper())
@@ -246,6 +248,7 @@ class LifePlayer(
     private var queuedHeadX = 7f
     private var queuedHeadZ = 0f
     private var touchCursor = 0
+    private var nearAnswered = false
     private var lastTouchEvent: Any? = null
     private var clockSec = 0f
     private var targetX = 0f
@@ -369,6 +372,7 @@ class LifePlayer(
         callNow = false; worldFx = null
         activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f
         queuedTouch = false
+        nearAnswered = false
         lastTouchEvent = null
         bodyX = Float.NaN; passSide = 0f; pressed = false; clearingVisitor = false; posedGap = Float.NaN
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = 0f; baseCrouchY = 0f
@@ -628,8 +632,9 @@ class LifePlayer(
         shuffle = 0f
         val startled = mind.rushed
         when (mind.stage) {
-            Stage.ALONE -> Unit
+            Stage.ALONE -> nearAnswered = false
             Stage.LEAVING -> {
+                nearAnswered = false
                 nodSec = NOD_SEC
                 // Nobody left to surprise.
                 if (activeSteps === plan.trick) { activeSteps = emptyList(); stepIdx = -1 }
@@ -642,11 +647,19 @@ class LifePlayer(
                     if (s.action == LifeAction.CALL) callNow = true
                     if (s.action in CUES) worldFx = s.action
                 }
+                if (answerOnNear && !nearAnswered && activeSteps.isEmpty() && plan.touch.isNotEmpty()) {
+                    nearAnswered = true
+                    startNextTouch(headX, headZ)
+                }
             }
             Stage.REACH -> {
                 noticeSec = NOTICE_SEC
                 callNow = true
                 if (startled) joltSec = JOLT_SEC
+                if (answerOnNear && !nearAnswered && activeSteps.isEmpty() && plan.touch.isNotEmpty()) {
+                    nearAnswered = true
+                    startNextTouch(headX, headZ)
+                }
             }
         }
     }

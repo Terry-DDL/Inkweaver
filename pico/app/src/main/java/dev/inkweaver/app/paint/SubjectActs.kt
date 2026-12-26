@@ -8,10 +8,12 @@ import dev.inkweaver.app.form.ActWhen
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.Box
 import dev.inkweaver.app.form.Curl
+import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.Detail
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.Fan
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.Line
 import dev.inkweaver.app.form.Orb
@@ -21,6 +23,7 @@ import dev.inkweaver.app.form.Spike
 import dev.inkweaver.app.touch.ActPlayer
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -30,7 +33,7 @@ import kotlin.math.sqrt
  */
 class SubjectParts(design: FormDesign) {
     /** One solid or piece as capsules and triangles, enough to measure how far a point is from its surface. */
-    private class Shape(val tag: String, val segments: FloatArray, val triangles: FloatArray) {
+    private class Shape(val tag: String, val ref: String, val segments: FloatArray, val triangles: FloatArray) {
         fun distance(x: Float, y: Float, z: Float): Float {
             var best = Float.MAX_VALUE
             var i = 0
@@ -53,8 +56,8 @@ class SubjectParts(design: FormDesign) {
     val tags: List<String>
 
     init {
-        for (p in design.parts) if (!(p is Ball && p.cut)) shapes += shapeOf(p)
-        for (d in design.details) shapes += shapeOf(d)
+        for ((idx, p) in design.parts.withIndex()) if (!(p is Ball && p.cut)) shapes += shapeOf(p, "p$idx")
+        for ((idx, d) in design.details.withIndex()) shapes += shapeOf(d, "d$idx")
         tags = shapes.map { it.tag }.filter { it.isNotEmpty() }.distinct()
     }
 
@@ -62,14 +65,23 @@ class SubjectParts(design: FormDesign) {
     fun weights(positions: FloatArray, tag: String): FloatArray {
         val n = positions.size / 3
         if (tag.isEmpty()) return FloatArray(n) { 1f }
-        val own = shapes.filter { it.tag == tag }
-        val rest = shapes.filter { it.tag != tag }
+        val byRef = tag.startsWith("@")
+        val own: List<Shape>
+        val rest: List<Shape>
+        if (byRef) {
+            val refs = tag.substring(1).split(',').toHashSet()
+            own = shapes.filter { it.ref in refs }
+            rest = shapes.filter { it.ref !in refs }
+        } else {
+            own = shapes.filter { it.tag == tag }
+            rest = shapes.filter { it.tag != tag }
+        }
         return FloatArray(n) { v ->
             val x = positions[v * 3]; val y = positions[v * 3 + 1]; val z = positions[v * 3 + 2]
-            val mine = own.minOfOrNull { it.distance(x, y, z) } ?: Float.MAX_VALUE
+            val mine = own.minOfOrNull { val d = it.distance(x, y, z); if (byRef) abs(d) else d } ?: Float.MAX_VALUE
             if (mine > SOFT) 0f
             else {
-                val other = rest.minOfOrNull { it.distance(x, y, z) } ?: Float.MAX_VALUE
+                val other = rest.minOfOrNull { val d = it.distance(x, y, z); if (byRef) abs(d) else d } ?: Float.MAX_VALUE
                 ((other - mine) / SOFT + 0.5f).coerceIn(0f, 1f)
             }
         }
@@ -79,7 +91,7 @@ class SubjectParts(design: FormDesign) {
     fun nearest(x: Float, y: Float, z: Float): String =
         shapes.filter { it.tag.isNotEmpty() }.minByOrNull { it.distance(x, y, z) }?.tag.orEmpty()
 
-    private fun shapeOf(p: Part): Shape {
+    private fun shapeOf(p: Part, ref: String): Shape {
         val out = ArrayList<Float>()
         for (side in sides(p.mirror)) when (p) {
             is Limb -> {
@@ -109,10 +121,10 @@ class SubjectParts(design: FormDesign) {
         }
         val triangles = ArrayList<Float>()
         if (p is Box) for (side in sides(p.mirror)) box(triangles, p, side)
-        return Shape(p.tag, out.toFloatArray(), triangles.toFloatArray())
+        return Shape(p.tag, ref, out.toFloatArray(), triangles.toFloatArray())
     }
 
-    private fun shapeOf(d: Detail): Shape {
+    private fun shapeOf(d: Detail, ref: String): Shape {
         val seg = ArrayList<Float>()
         val tri = ArrayList<Float>()
         for (side in sides(d.mirror)) {
@@ -134,7 +146,7 @@ class SubjectParts(design: FormDesign) {
                 }
             }
         }
-        return Shape(d.tag, seg.toFloatArray(), tri.toFloatArray())
+        return Shape(d.tag, ref, seg.toFloatArray(), tri.toFloatArray())
     }
 
     /** The faces of a box as triangles, so that a point on it is at no distance. */
@@ -209,8 +221,229 @@ object ShapeActs {
         val out = ArrayList<ActRule>()
         val long = design.parts.filter { it is Limb && slender(it) }.map { it.tag }.filter { it.isNotEmpty() }.distinct()
         for (tag in long.take(3)) out += ActRule(ActWhen.TOUCH, ActKind.BEND, target = tag, amount = 30f, secs = 0.1f)
+        if (design.kind == DesignKind.OBJECT) out += objectParts(design, body, includeWholeSpin = !design.effectiveLife().moves)
         out += forBox(body, whole = out.isEmpty())
         return out
+    }
+
+    /**
+     * Derives general `NEAR` answers for an un-ruled object purely from its 3D geometry and pigment (IW-133):
+     * recessed panels open or light up, perched top caps lift, protruding upward spouts or tall flues emit mist,
+     * warm bright orbs glow, and flat radial discs turn.
+     */
+    fun objectParts(design: FormDesign, body: ActBox, includeWholeSpin: Boolean = true): List<ActRule> {
+        val out = ArrayList<ActRule>()
+        val bodyW = maxOf(body.size(0), body.size(2)).coerceAtLeast(0.1f)
+        val bodyH = body.size(1).coerceAtLeast(0.1f)
+        val cuts = design.parts.filterIsInstance<Ball>().filter { it.cut }
+        val nonCutParts = design.parts.withIndex().filter { (_, p) -> !(p is Ball && p.cut) }
+        val usedParts = HashSet<Int>()
+        val usedDetails = HashSet<Int>()
+        var lightCount = 0
+
+        fun boxAttachedDetails(b: Box): List<Int> {
+            val maxH = maxOf(b.half.x, b.half.y, b.half.z)
+            return design.details.withIndex().filter { (di, d) ->
+                di !in usedDetails && when (d) {
+                    is Orb -> d.radius <= maxH * 0.45f &&
+                        abs(d.center.x - b.center.x) <= b.half.x + 0.12f &&
+                        abs(d.center.y - b.center.y) <= b.half.y + 0.12f &&
+                        abs(d.center.z - b.center.z) <= b.half.z + 0.12f
+                    else -> false
+                }
+            }.map { it.index }
+        }
+
+        // 1. Flat panels recessed inside carved cavities: ground-reaching leaves swing open, upper apertures light up.
+        val recessed = nonCutParts.mapNotNull { (idx, p) ->
+            val b = p as? Box ?: return@mapNotNull null
+            val h = floatArrayOf(b.half.x, b.half.y, b.half.z)
+            val sorted = h.copyOf().apply { sort() }
+            if (sorted[1] < 0.04f || sorted[0] >= 0.40f * sorted[1]) return@mapNotNull null
+            val thin = if (b.half.z <= b.half.x && b.half.z <= b.half.y) 2 else if (b.half.x <= b.half.y) 0 else 1
+            // Never treat horizontal foundation slabs or steps at ground level as recessed openings.
+            if (thin == 1 && (b.center.y - b.half.y) <= body.minY + 0.15f) return@mapNotNull null
+            val inCut = cuts.any { c ->
+                b.half.x <= c.radii.x + 0.08f &&
+                    b.half.y <= c.radii.y + 0.08f &&
+                    b.half.z <= c.radii.z + 0.08f &&
+                    abs(b.center.x - c.center.x) <= c.radii.x * 0.65f + 0.08f &&
+                    abs(b.center.y - c.center.y) <= c.radii.y * 0.65f + 0.08f &&
+                    abs(b.center.z - c.center.z) <= c.radii.z + b.half.z + 0.14f
+            }
+            if (!inCut) return@mapNotNull null
+            Triple(idx, b, thin)
+        }
+        // Mark all recessed panels used so none can ever fall through into the spinning-wheel rule.
+        for ((idx, _, _) in recessed) usedParts += idx
+        val floorBand = body.minY + minOf(0.32f, 0.12f * bodyH)
+        val openingLeaves = recessed.filter { (_, b, thin) ->
+            thin == 1 || (b.center.y - b.half.y) <= floorBand
+        }
+        val apertures = recessed.filter { it !in openingLeaves }
+        for ((idx, b, thin) in openingLeaves.take(2)) {
+            val attached = boxAttachedDetails(b)
+            usedDetails += attached
+            val ref = "@" + (listOf("p$idx") + attached.map { "d$it" }).joinToString(",")
+            val (axis, hinge, amount) = when (thin) {
+                2 -> Triple(ActAxis.Y, ActHinge.LEFT, if (b.center.z >= body.cz) -78f else 78f)
+                0 -> Triple(ActAxis.Y, ActHinge.START, if (b.center.x >= body.cx) 78f else -78f)
+                else -> Triple(ActAxis.X, ActHinge.START, -68f)
+            }
+            out += ActRule(ActWhen.NEAR, ActKind.TURN, target = ref, amount = amount, speed = 0.85f, stay = true, axis = axis, hinge = hinge)
+        }
+        if (apertures.isNotEmpty()) {
+            if (apertures.size <= 2) {
+                for ((idx, _, _) in apertures) {
+                    out += ActRule(ActWhen.NEAR, ActKind.LIGHT, target = "@p$idx", amount = 1f, speed = 0.9f, stay = true, color = 0xffd27a)
+                    lightCount++
+                }
+            } else {
+                val refs = apertures.joinToString(",") { (idx, _, _) -> "p$idx" }
+                out += ActRule(ActWhen.NEAR, ActKind.LIGHT, target = "@$refs", amount = 1f, speed = 0.9f, stay = true, color = 0xffd27a)
+                lightCount++
+            }
+        }
+
+        // 2. Perched top cap on a rounded vessel lifts; protruding upward spout or tall upper flue emits mist.
+        val mainBall = nonCutParts
+            .filter { (idx, p) -> idx !in usedParts && p is Ball }
+            .maxByOrNull { (_, p) -> (p as Ball).let { it.radii.x * it.radii.y * it.radii.z } }
+        if (mainBall != null) {
+            val b = mainBall.value as Ball
+            val topOrb = design.details.withIndex().firstOrNull { (di, d) ->
+                di !in usedDetails && d is Orb && !d.mirror &&
+                    hypot(d.center.x - b.center.x, d.center.z - b.center.z) <= 0.35f * maxOf(b.radii.x, b.radii.z) &&
+                    d.center.y >= b.center.y + b.radii.y * 0.85f &&
+                    d.center.y - d.radius <= b.center.y + b.radii.y + 0.16f
+            }
+            if (topOrb != null) {
+                usedDetails += topOrb.index
+                val lift = (b.radii.y * 0.55f).coerceIn(0.16f, 0.36f)
+                out += ActRule(ActWhen.NEAR, ActKind.SLIDE, target = "@d${topOrb.index}", amount = lift, speed = 1.1f, stay = true, axis = ActAxis.Y)
+            } else {
+                val topPart = nonCutParts.firstOrNull { (idx, p) ->
+                    idx != mainBall.index && idx !in usedParts && when (p) {
+                        is Ball -> maxOf(p.radii.x, p.radii.z) < 0.65f * maxOf(b.radii.x, b.radii.z) &&
+                            p.radii.y < 0.45f * b.radii.y &&
+                            hypot(p.center.x - b.center.x, p.center.z - b.center.z) <= 0.35f * maxOf(b.radii.x, b.radii.z) &&
+                            p.center.y >= b.center.y + b.radii.y * 0.80f
+                        is Box -> maxOf(p.half.x, p.half.z) < 0.65f * maxOf(b.radii.x, b.radii.z) &&
+                            p.half.y < 0.45f * b.radii.y &&
+                            hypot(p.center.x - b.center.x, p.center.z - b.center.z) <= 0.35f * maxOf(b.radii.x, b.radii.z) &&
+                            p.center.y >= b.center.y + b.radii.y * 0.80f
+                        else -> false
+                    }
+                }
+                if (topPart != null) {
+                    usedParts += topPart.index
+                    val lift = (b.radii.y * 0.55f).coerceIn(0.16f, 0.36f)
+                    out += ActRule(ActWhen.NEAR, ActKind.SLIDE, target = "@p${topPart.index}", amount = lift, speed = 1.1f, stay = true, axis = ActAxis.Y)
+                }
+            }
+        }
+        val spout = nonCutParts.firstOrNull { (idx, p) ->
+            idx !in usedParts && p is Limb && !p.mirror && p.move == null && p.nodes.size >= 8 && run {
+                val last = p.nodes.size - 4
+                val sx = p.nodes[0]; val sy = p.nodes[1]; val sz = p.nodes[2]
+                val ex = p.nodes[last]; val ey = p.nodes[last + 1]; val ez = p.nodes[last + 2]
+                ey > sy + 0.08f &&
+                    hypot(ex - body.cx, ez - body.cz) > hypot(sx - body.cx, sz - body.cz) + 0.12f
+            }
+        }
+        if (spout != null) {
+            usedParts += spout.index
+            out += ActRule(ActWhen.NEAR, ActKind.STEP, target = "@p${spout.index}", step = LifeAction.MIST, amount = 0.9f, secs = 2.2f, every = 2.5f)
+        } else {
+            val flue = nonCutParts.firstOrNull { (idx, p) ->
+                idx !in usedParts && p is Box &&
+                    p.half.y >= 1.4f * maxOf(p.half.x, p.half.z) &&
+                    p.center.y + p.half.y >= body.minY + 0.70f * bodyH &&
+                    maxOf(p.half.x, p.half.z) <= 0.25f * bodyW
+            }
+            if (flue != null) {
+                val fb = flue.value as Box
+                val cap = nonCutParts.firstOrNull { (idx, p) ->
+                    idx != flue.index && idx !in usedParts && p is Box &&
+                        abs(p.center.x - fb.center.x) <= fb.half.x + 0.15f &&
+                        abs(p.center.z - fb.center.z) <= fb.half.z + 0.15f &&
+                        p.center.y >= fb.center.y + fb.half.y - 0.12f
+                }
+                val emitIdx = cap?.index ?: flue.index
+                usedParts += flue.index
+                cap?.let { usedParts += it.index }
+                out += ActRule(ActWhen.NEAR, ActKind.STEP, target = "@p$emitIdx", step = LifeAction.MIST, amount = 0.85f, secs = 2.2f, every = 2.6f)
+            }
+        }
+
+        // 3. Warm bright exterior orbs (lamps, lanterns, glowing globes) light up on approach.
+        val warmOrbs = design.details.withIndex().filter { (di, d) ->
+            di !in usedDetails && d is Orb && d.radius >= 0.06f && isWarmLight(d.color)
+        }
+        val lightOrbs = warmOrbs.filter { (_, d) ->
+            val o = d as Orb
+            warmOrbs.size >= 2 || o.mirror || o.radius >= 0.16f * bodyW || o.center.y < body.maxY - 0.15f * bodyH
+        }
+        val lightSlots = (SubjectActPlan.MAX_SHELLS - lightCount).coerceAtLeast(0)
+        if (lightOrbs.isNotEmpty() && lightSlots > 0) {
+            if (lightOrbs.size <= lightSlots) {
+                for ((di, d) in lightOrbs) {
+                    usedDetails += di
+                    out += ActRule(ActWhen.NEAR, ActKind.LIGHT, target = "@d$di", amount = 1f, speed = 0.9f, stay = true, color = (d as Orb).color)
+                    lightCount++
+                }
+            } else {
+                val refs = lightOrbs.map { (di, _) -> usedDetails += di; "d$di" }.joinToString(",")
+                val c = (lightOrbs.first().value as Orb).color
+                out += ActRule(ActWhen.NEAR, ActKind.LIGHT, target = "@$refs", amount = 1f, speed = 0.9f, stay = true, color = c)
+                lightCount++
+            }
+        } else if (lightCount == 0 && lightSlots > 0 && cuts.isEmpty() && isWarmLight(design.skin.tint) && (body.minY > 0.15f || bodyW < 1.5f)) {
+            out += ActRule(ActWhen.NEAR, ActKind.LIGHT, target = "", amount = 0.9f, speed = 0.9f, stay = true, color = design.skin.tint)
+            lightCount++
+        }
+
+        // 4. Flat radial discs (wheels, rotors, gears) spin around their thin axis on approach.
+        for ((idx, p) in nonCutParts) {
+            if (idx in usedParts) continue
+            val b = p as? Ball ?: continue
+            val half = b.radii
+            val center = b.center
+            val sorted = floatArrayOf(half.x, half.y, half.z).apply { sort() }
+            if (sorted[2] < 0.15f || sorted[1] < 0.72f * sorted[2] || sorted[0] > 0.40f * sorted[2]) continue
+            val thin = if (half.x <= half.y && half.x <= half.z) 0 else if (half.y <= half.z) 1 else 2
+            // Skip flat horizontal ground slabs/bases.
+            if (thin == 1 && (center.y - half.y) <= body.minY + 0.15f && nonCutParts.size > 1) continue
+            val thinAxis = when (thin) { 0 -> ActAxis.X; 1 -> ActAxis.Y; else -> ActAxis.Z }
+            if (nonCutParts.size == 1) {
+                if (includeWholeSpin) {
+                    usedParts += idx
+                    out += ActRule(ActWhen.NEAR, ActKind.TURN, target = "", amount = 360f, speed = 0.85f, stay = false, axis = thinAxis, hinge = ActHinge.CENTER, every = 3.0f)
+                }
+            } else {
+                val spokes = design.details.withIndex().filter { (di, d) ->
+                    di !in usedDetails && detailInside(d, center, half, 0.12f)
+                }.map { it.index }
+                usedParts += idx
+                usedDetails += spokes
+                val ref = "@" + (listOf("p$idx") + spokes.map { "d$it" }).joinToString(",")
+                out += ActRule(ActWhen.NEAR, ActKind.TURN, target = ref, amount = 360f, speed = 0.85f, stay = false, axis = thinAxis, hinge = ActHinge.CENTER, every = 3.0f)
+            }
+        }
+        return out
+    }
+
+    private fun isWarmLight(rgb: Int): Boolean {
+        val r = ((rgb shr 16) and 0xFF) / 255f
+        val g = ((rgb shr 8) and 0xFF) / 255f
+        val b = (rgb and 0xFF) / 255f
+        return r >= 0.72f && g >= 0.42f && r >= b * 1.25f
+    }
+
+    private fun detailInside(d: Detail, c: P3, h: P3, pad: Float): Boolean = when (d) {
+        is Orb -> abs(d.center.x - c.x) <= h.x + pad && abs(d.center.y - c.y) <= h.y + pad && abs(d.center.z - c.z) <= h.z + pad
+        is Line -> d.points.all { p -> abs(p.x - c.x) <= h.x + pad && abs(p.y - c.y) <= h.y + pad && abs(p.z - c.z) <= h.z + pad }
+        else -> false
     }
 
     /** The answer of one box: what is slender bends, what is heavy shakes, what is small hops. */
@@ -266,6 +499,7 @@ class SubjectActPlan private constructor(
     val motions: List<ActMotion>,
     private val weights: List<Array<FloatArray>>,
     val shells: List<ActShell>,
+    private val bodyBox: ActBox,
 ) {
     /** Changes [points], the current places of mesh [mesh], by the value of every rule. [from] maps a shell's vertices. */
     fun deform(mesh: Int, points: FloatArray, value: (Int) -> Float, from: IntArray? = null) {
@@ -287,7 +521,13 @@ class SubjectActPlan private constructor(
     /** The centre of what rule [i] acts on. */
     fun centre(i: Int): FloatArray = motions[i].box.let { floatArrayOf(it.cx, it.cy, it.cz) }
 
+    /** The top centre of what rule [i] acts on, for rising steam/smoke plumes. */
+    fun top(i: Int): FloatArray = motions[i].box.let { floatArrayOf(it.cx, it.maxY, it.cz) }
+
     fun size(i: Int): Float = motions[i].box.radius
+
+    /** The centre of the whole subject body. */
+    val bodyCentre: FloatArray get() = floatArrayOf(bodyBox.cx, bodyBox.cy, bodyBox.cz)
 
     companion object {
         /** At most this many parts can light or take a colour; each is one more draw call. */
@@ -305,7 +545,14 @@ class SubjectActPlan private constructor(
             )
             val parts = SubjectParts(design)
             val own = design.life?.rules.orEmpty()
-            val said = own.ifEmpty { if (design.life?.touch.isNullOrEmpty()) ShapeActs.of(design, body) else emptyList() }
+            val hasTouch = !design.life?.touch.isNullOrEmpty()
+            val said = own.ifEmpty {
+                when {
+                    !hasTouch -> ShapeActs.of(design, body)
+                    design.kind == DesignKind.OBJECT -> ShapeActs.objectParts(design, body, includeWholeSpin = !design.effectiveLife().moves)
+                    else -> emptyList()
+                }
+            }
             // What is not alive has nothing else: it does its near things again and again while they stay (IW-73).
             val asked = if (CreatureLife.isAlive(design)) said else said.map {
                 if (it.on == ActWhen.NEAR && it.every == 0f && !it.stay) it.copy(every = REPEATS) else it
@@ -330,8 +577,10 @@ class SubjectActPlan private constructor(
                 rules += rule.copy(after = after)
                 // The whole thing turns and swells about its own foot.
                 motions += ActMotion(rule, box, body.cx, if (rule.target.isEmpty()) body.minY else body.cy, body.cz)
-                // A part that spins cannot hand over softly: a vertex half in it would turn half as far and tear the surface.
-                weights += if (ActPlayer.isSpin(rule)) Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } } else w
+                // A spinning part or rigid object leaf/lid cannot hand over softly without tearing or stretching.
+                val rigid = ActPlayer.isSpin(rule) ||
+                    (rule.target.startsWith("@") && (rule.kind == ActKind.TURN || rule.kind == ActKind.SLIDE))
+                weights += if (rigid) Array(w.size) { m -> FloatArray(w[m].size) { if (w[m][it] >= 0.5f) 1f else 0f } } else w
             }
             if (rules.isEmpty()) return null
             joinSpins(rules, motions, weights)
@@ -348,7 +597,7 @@ class SubjectActPlan private constructor(
                 }
                 if (any) made++
             }
-            return SubjectActPlan(rules, parts, motions, weights, shells)
+            return SubjectActPlan(rules, parts, motions, weights, shells, body)
         }
 
         /**
