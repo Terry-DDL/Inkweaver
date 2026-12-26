@@ -2120,6 +2120,10 @@ internal object SkinPainter {
             val rd = sqrt((x - earCx) * (x - earCx) + (y - earCy) * (y - earCy) + (z - earCz) * (z - earCz))
             return evaluateDirectionalCoat(coat, pu * uScale, pv * vScale * 0.55f + rd * 1.15f, x, y, z, nx, ny, nz, frontDot, washLow, washMid, cs)
         }
+        // Built wood is laid in planks: its grain runs along them, level, and never across.
+        if (coat == SurfaceCoat.WOOD && metrics.isArchitectural) {
+            return evaluateDirectionalCoat(coat, (y - metrics.minY) * 1.25f, (x + z) * 1.05f, x, y, z, nx, ny, nz, frontDot, washLow, washMid, cs)
+        }
         if (coat == SurfaceCoat.CLOTH || coat == SurfaceCoat.WOOD || coat == SurfaceCoat.PAPER) {
             return evaluateDirectionalCoat(coat, pu * uScale, -(y - metrics.minY) * 1.25f, x, y, z, nx, ny, nz, frontDot, washLow, washMid, cs)
         }
@@ -2280,16 +2284,7 @@ internal object SkinPainter {
             val brush = (warp + weft) * 0.62f
             (drape + brush).coerceIn(-1f, 1f)
         }
-        SurfaceCoat.WOOD -> {
-            // Long sinuous timber grain fibers flowing along `along` with soft concentric ring/knot waves.
-            val knot = Noise.cloud(across * 1.8f + 2.1f, along * 0.55f + 4.3f, x * 1.1f + z * 1.1f)
-            val ringCoord = across * 11.5f + knot * 4.2f
-            val ring = sin(ringCoord * PI.toFloat() * 2f)
-            val darkLine = smoothstep(0.42f, 0.88f, ring)
-            val fiber = (Noise.value(across * 30f + knot * 2f, along * 3.2f, 3.9f) - 0.5f) * 0.90f
-            val lightWood = (1f - smoothstep(0.15f, 0.65f, ring)) * 0.42f
-            (lightWood + fiber - darkLine * 0.92f).coerceIn(-1f, 1f)
-        }
+        SurfaceCoat.WOOD -> woodGrain(across + cs.ox * 0.1f, along, washLow)
         SurfaceCoat.GLAZE -> {
             // Celadon / porcelain glaze (IW-86): luminous specular shine sweep, fine ice-crackle veins, soft glaze edge.
             val specDir = ny * 0.66f + frontDot * 0.68f + (nx * 0.18f - nz * 0.14f)
@@ -2347,6 +2342,17 @@ internal object SkinPainter {
             val fold = sin((across * 3.0f + along * 0.7f) * PI.toFloat()) * 0.20f
             (fibers + tooth + fold - brushEdge).coerceIn(-1f, 1f)
         }
+    }
+
+    /**
+     * Wood as coloured Chinese painting has it: a quiet grain drawn out along the length ([along]), in two near tones,
+     * with no dark lines and no waves.
+     */
+    internal fun woodGrain(across: Float, along: Float, wash: Float): Float {
+        val a = across * 7f + (wash - 0.5f) * 0.4f
+        val tone = smoothstep(0.40f, 0.60f, Noise.value(a, along * 0.5f, 3.9f)) - 0.5f
+        val fibre = Noise.value(across * 22f, along * 1.6f, 1.7f) - 0.5f
+        return (tone * 0.45f + fibre * 0.30f).coerceIn(-0.4f, 0.4f)
     }
 
     /** Returns `(patternStrength, paintedRelief)` where relief in `-1..+1` adds shadow-lip & crown depth close up (IW-77). */
@@ -2424,7 +2430,7 @@ internal object SkinPainter {
                 val seam = smoothstep(0.0f, 0.055f, plank) * smoothstep(0.0f, 0.055f, 1f - plank)
                 val woodGrain = smoothstep(0.45f, 0.78f, Noise.value(u * 12f, v * 48f, 3.7f)) * 0.22f
                 val strength = ((1f - seam) * 0.78f + woodGrain).coerceIn(0f, 1f)
-                floatArrayOf(strength, (woodGrain * 0.8f - (1f - seam) * 0.85f).coerceIn(-1f, 1f))
+                floatArrayOf(strength, (woodGrain * 0.5f - (1f - seam) * 0.55f).coerceIn(-1f, 1f))
             }
         }
     }
