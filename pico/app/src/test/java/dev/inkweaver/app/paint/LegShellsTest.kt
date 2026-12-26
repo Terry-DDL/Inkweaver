@@ -69,10 +69,10 @@ class LegShellsTest {
         )
     }
 
-    private fun sculpt(d: FormDesign, shelled: Boolean): Sculpture {
+    private fun sculpt(d: FormDesign, shelled: Boolean, parts: List<Part> = d.parts): Sculpture {
         val fa = BodyFront.angle(d)
         return Sculptor.build(
-            d.parts, 0xffffff, limits, organic = true, frontX = kotlin.math.cos(fa), frontZ = sin(fa),
+            parts, 0xffffff, limits, organic = true, frontX = kotlin.math.cos(fa), frontZ = sin(fa),
             eyes = d.details.filterIsInstance<Eye>(), details = d.details,
             walkingLegs = if (shelled) PartRig.walkingLegs(d) else emptyList(),
         )!!
@@ -172,5 +172,39 @@ class LegShellsTest {
             "seed $first: " + fails.joinToString { "${it.seed} out=${it.out}/${it.heads} bad=${it.bad} tris=${it.triangles}/${it.single} swing=${it.swing}" },
             fails.isEmpty(),
         )
+    }
+
+    /**
+     * How far the trunk's shell stands out of the same trunk without legs, in thicknesses of the nearest leg: the
+     * value that only one vertex in twenty of those about the hips exceeds.
+     */
+    private fun haunch(seed: Long): Float {
+        val d = being(seed)
+        val sc = sculpt(d, true)
+        val shells = sc.shells ?: return 0f
+        val legs = PartRig.walkingLegs(d)
+        val bare = sculpt(d, false, d.parts.filterNot { p -> legs.any { it === p } })
+        val p = sc.mesh.positions
+        val out = ArrayList<Float>()
+        for (v in 0 until sc.mesh.vertexCount) {
+            if (shells.ofVertex(v) != LegShells.TRUNK) continue
+            for (l in shells.legs) {
+                val dx = p[v * 3] - l.hipX; val dy = p[v * 3 + 1] - l.hipY; val dz = p[v * 3 + 2] - l.hipZ
+                if (sqrt(dx * dx + dy * dy + dz * dz) > 3f * l.headRadius) continue
+                out.add(max(0f, bare.field.sample(p[v * 3], p[v * 3 + 1], p[v * 3 + 2])) / l.headRadius)
+                break
+            }
+        }
+        out.sort()
+        return if (out.isEmpty()) 0f else out[out.size * 95 / 100]
+    }
+
+    @Test
+    fun noHaunchSwellsOverTheLegs() {
+        val first = System.getenv("HIP_SEED")?.toLong() ?: (System.nanoTime() % 1_000_000L)
+        val all = (first until first + 40).toList().parallelStream().map { it to haunch(it) }.collect(Collectors.toList())
+        println("HAUNCH seed=$first mean=${all.map { it.second }.average()} worst=${all.maxOf { it.second }}")
+        val fails = all.filter { it.second > 1f }
+        assertTrue("seed $first: " + fails.joinToString { "${it.first}=${it.second}" }, fails.isEmpty())
     }
 }

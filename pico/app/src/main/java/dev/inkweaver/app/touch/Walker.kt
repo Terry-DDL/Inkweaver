@@ -37,8 +37,15 @@ class BodySpec(
 ) {
     /** [trunkPiece] carries the hip. [pole] is the way the knee bends. */
     class Leg(val trunkPiece: Int, val hip: FloatArray, val knee: FloatArray, val ankle: FloatArray, val pole: FloatArray) {
-        val upper = distance(hip, knee)
+        var upper = distance(hip, knee)
+            private set
         val lower = distance(knee, ankle)
+
+        /** Moves the point the leg turns about to where its shell's round head is (IW-116). */
+        fun turnAbout(x: Float, y: Float, z: Float) {
+            hip[0] = x; hip[1] = y; hip[2] = z
+            upper = distance(hip, knee)
+        }
     }
 
     /** What hangs or sticks out: [joints] holds x, y, z of each joint; it turns with the bone [parent]. */

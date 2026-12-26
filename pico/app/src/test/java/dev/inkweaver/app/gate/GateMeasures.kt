@@ -204,7 +204,7 @@ internal object GateMeasures {
             meshes.forEachIndexed { i, m -> binds[i] = if (i == 0) main else rig.bindDetailsByComponent(m.positions, m.indices, skinBind = main) }
         }
         val midX = (bounds.lo[0] + bounds.hi[0]) / 2; val midZ = (bounds.lo[2] + bounds.hi[2]) / 2
-        val drive = RigDrive(if (rig != null) PreparedPartRig(rig, binds) else null, midX, midZ)
+        val drive = RigDrive(if (rig != null) PreparedPartRig(rig, binds, shells = b.built.sculpture?.shells) else null, midX, midZ)
         var radius = 0f
         for (i in skin.positions.indices step 3) radius = max(radius, hypot(skin.positions[i], skin.positions[i + 2]))
         var reach = 0f

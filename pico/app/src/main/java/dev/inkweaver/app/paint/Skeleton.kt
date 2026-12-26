@@ -115,6 +115,9 @@ internal class Skeleton private constructor(
         (h[0] - x) * (h[0] - x) + (h[1] - y) * (h[1] - y) + (h[2] - z) * (h[2] - z)
     }
 
+    /** Makes leg [i] turn about (x, y, z), in the body's own space: the centre of its shell's head. */
+    fun turnAbout(i: Int, x: Float, y: Float, z: Float) = legs[i].turnAbout(x, y, z)
+
     /**
      * The bones of every vertex of a skin, given in the body's own space. [shell] says of each vertex which closed piece
      * of a [LegShells] it is of: a leg's piece hangs on that leg's bones only, the trunk's on no

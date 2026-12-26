@@ -36,16 +36,22 @@ class PreparedPartRig internal constructor(
     /** For a walker: how each mesh hangs on the bones. Made here, while the scene is prepared, not at its first step. */
     internal val hung: Map<PartRig.SkinBinding, Skeleton.Weights> = HashMap<PartRig.SkinBinding, Skeleton.Weights>().also { made ->
         val skeleton = rig.skeleton ?: return@also
+        // Skin and bones turn a leg about the same point: the centre of its head, which lies inside the trunk.
+        val legOf = shells?.let { s ->
+            val found = IntArray(s.legs.size) { k -> s.legs[k].let { l -> skeleton.legAt(rig.frame.toCanonX(l.hipX, l.hipZ), l.hipY, rig.frame.toCanonZ(l.hipX, l.hipZ)) } }
+            for ((k, l) in s.legs.withIndex()) skeleton.turnAbout(found[k], rig.frame.toCanonX(l.hipX, l.hipZ), l.hipY, rig.frame.toCanonZ(l.hipX, l.hipZ))
+            found
+        }
         fun of(bind: PartRig.SkinBinding): Skeleton.Weights = made[bind] ?: run {
             val skin = bind.skin
             val piece = bind.pieceOf
             if (skin == null || piece == null) skeleton.bind(bind.basePos, shells?.let { s ->
-                val leg = IntArray(s.legs.size) { k -> s.legs[k].let { l -> skeleton.legAt(rig.frame.toCanonX(l.hipX, l.hipZ), l.hipY, rig.frame.toCanonZ(l.hipX, l.hipZ)) } }
+                val leg = legOf!!
                 val of = s.of(bind.onSkin ?: bind.restDesignPos)
                 IntArray(of.size) { if (of[it] >= 0) leg[of[it]] else of[it] }
             }, shells?.let { s ->
                 val radius = FloatArray(skeleton.legCount)
-                for (l in s.legs) radius[skeleton.legAt(rig.frame.toCanonX(l.hipX, l.hipZ), l.hipY, rig.frame.toCanonZ(l.hipX, l.hipZ))] = l.headRadius
+                for ((k, l) in s.legs.withIndex()) radius[legOf!![k]] = l.headRadius
                 radius
             }) else {
                 // A detail goes in one piece with the patch of skin it sits on.

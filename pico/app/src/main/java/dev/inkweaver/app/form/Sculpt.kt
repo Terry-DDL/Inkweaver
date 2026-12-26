@@ -203,7 +203,7 @@ object Sculptor {
             is Limb -> {
                 if (ctx != null && p.nodes.size >= 4) {
                     val minR = if (p.move == PartMove.WAVE) strandThin else thin
-                    val sh = OrganicLimb(p, minR, ctx)
+                    val sh = OrganicLimb(p, minR, ctx, girdled = spined)
                     solids.add(sh); ordered.add(sh to false)
                 } else if (p.nodes.size >= 12) {
                     val curved = Curve.resampleLimb(p.nodes, p.move, isLeg = false, organic = false)

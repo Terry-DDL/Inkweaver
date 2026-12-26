@@ -4,8 +4,10 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-/** How much wider than a leg's head the trunk's haunch is over it. */
-private const val HAUNCH = 1.12f
+/** How much wider than a leg's head the trunk may be over it where the head cannot sink in: under a tenth. */
+private const val HAUNCH = 1.1f
+/** How far, in its own thickness, a leg's head may move in from where the leg was drawn to begin. */
+private const val SINK = 1.2f
 /** How many more triangles the shells may have than the one skin. */
 private const val MORE = 1.1f
 
@@ -103,21 +105,28 @@ internal fun Sculptor.shells(
     repeat(6) {
         val bare = fill(shapes(trunkParts, step, ctx), step, cancel)
         val swell = ArrayList<Shape>()
-        for (leg in legs) {
+        // Where each leg turns: inside the trunk if the trunk is thick enough there.
+        val heads = legs.map { sunk(bare, it, max(it.radius, step), step) }
+        for ((i, leg) in legs.withIndex()) {
             val r = max(leg.radius, step)
+            val (x, y, z) = heads[i]
             // Over the head by a share of its own thickness, and never by less than the clay's grain can hold.
             val over = r + max(r * (HAUNCH - 1f), step * 0.6f)
+            // A head that lies deep in the trunk needs no haunch at all.
+            if (bare.sample(x, y, z) <= -over) continue
+            // The slope runs out before the next leg's, so many thick legs make no band.
+            val apart = heads.indices.filter { it != i }.minOfOrNull { j ->
+                sqrt((x - heads[j][0]).let { it * it } + (y - heads[j][1]).let { it * it } + (z - heads[j][2]).let { it * it })
+            } ?: Float.MAX_VALUE
+            val slope = min(r * 0.6f, max(step * 0.5f, (apart - 2f * over) * 0.5f))
             // A leg drawn beside the body and not in it is joined to it, so that its haunch is no island.
-            if (bare.sample(leg.hipX, leg.hipY, leg.hipZ) > 0f) {
+            if (bare.sample(x, y, z) > 0f) {
                 var t = 0.05f
-                while (t < 1f && bare.sample(leg.hipX + (ctx.coreX - leg.hipX) * t, leg.hipY + (ctx.coreY - leg.hipY) * t, leg.hipZ * (1f - t)) > 0f) t += 0.05f
-                val join = floatArrayOf(
-                    leg.hipX, leg.hipY, leg.hipZ, over,
-                    leg.hipX + (ctx.coreX - leg.hipX) * t, leg.hipY + (ctx.coreY - leg.hipY) * t, leg.hipZ * (1f - t), over,
-                )
+                while (t < 1f && bare.sample(x + (ctx.coreX - x) * t, y + (ctx.coreY - y) * t, z * (1f - t)) > 0f) t += 0.05f
+                val join = floatArrayOf(x, y, z, over, x + (ctx.coreX - x) * t, y + (ctx.coreY - y) * t, z * (1f - t), over)
                 swell.add(CurvedLimb(join, step, r * 0.5f, false))
             }
-            swell.add(Ellipsoid(P3(leg.hipX, leg.hipY, leg.hipZ), P3(over, over, over), step, min(r * 1.6f, 0.3f), false))
+            swell.add(Ellipsoid(P3(x, y, z), P3(over, over, over), step, slope, false))
         }
         fun swelled(of: List<Part>): SculptField {
             val s = shapes(of, step, ctx)
@@ -130,10 +139,13 @@ internal fun Sculptor.shells(
             val whole = shapes(listOf(leg.limb), step, ctx, spined = false)
             val dressed = shapes(worn[i], step, ctx, spined = false)
             val limb = whole.solids.map { if (leg.limb.mirror) OneSide(it, leg.side) else it }
-            val head = Ellipsoid(P3(leg.hipX, leg.hipY, leg.hipZ), P3(r, r, r), step, 0.001f, false)
-            val solids = limb + dressed.solids + head
+            val (x, y, z) = heads[i]
+            val head = Ellipsoid(P3(x, y, z), P3(r, r, r), step, 0.001f, false)
+            // The neck of the leg, from the sunk head to where it was drawn to begin.
+            val neck = CurvedLimb(floatArrayOf(x, y, z, r, leg.hipX, leg.hipY, leg.hipZ, r), step, 0.001f, false)
+            val solids = limb + dressed.solids + head + neck
             val field = fill(Shapes(solids, dressed.cuts, solids.map { it to false } + dressed.cuts.map { it to true }), step, cancel)
-            roundHead(field, leg, r)
+            roundHead(field, leg, heads[i], r)
             closeDiagonals(field, cancel)
             field
         }
@@ -143,7 +155,7 @@ internal fun Sculptor.shells(
             val meshes = (listOf(trunk) + fields).map { surface(it, color, cancel, sharp, organic = true) ?: return null }
             val union = swelled(parts)
             closeDiagonals(union, cancel)
-            return joined(meshes, union, trunk, legs, fields, step)
+            return joined(meshes, union, trunk, legs, heads, fields, step)
         }
         step *= sqrt(total / allowed) * 1.02f
     }
@@ -156,16 +168,41 @@ private fun oneSide(p: Part, m: Float): Part = when (p) {
     is Limb -> Limb(FloatArray(p.nodes.size) { if (it % 4 == 2) p.nodes[it] * m else p.nodes[it] }, p.blend, false, p.move, p.color, p.pattern)
 }.also { it.tag = p.tag }
 
+/**
+ * The point a leg turns about: from where it was drawn to begin, moved into the trunk until a head of radius [r] is
+ * covered, up to [SINK] times that. Each move goes the shortest way in, and stops where the trunk gets no deeper.
+ */
+private fun sunk(trunk: SculptField, leg: ShellLeg, r: Float, step: Float): FloatArray {
+    val p = floatArrayOf(leg.hipX, leg.hipY, leg.hipZ)
+    val deep = r + max(r * (HAUNCH - 1f), step * 0.6f)
+    val e = step
+    var at = trunk.sample(p[0], p[1], p[2])
+    var gone = 0f
+    while (at > -deep && gone < SINK * r) {
+        val gx = trunk.sample(p[0] + e, p[1], p[2]) - trunk.sample(p[0] - e, p[1], p[2])
+        val gy = trunk.sample(p[0], p[1] + e, p[2]) - trunk.sample(p[0], p[1] - e, p[2])
+        val gz = trunk.sample(p[0], p[1], p[2] + e) - trunk.sample(p[0], p[1], p[2] - e)
+        val g = sqrt(gx * gx + gy * gy + gz * gz)
+        if (g < 1e-6f) break
+        val move = step * 0.5f
+        val x = p[0] - gx / g * move; val y = p[1] - gy / g * move; val z = p[2] - gz / g * move
+        val there = trunk.sample(x, y, z)
+        if (there >= at) break
+        p[0] = x; p[1] = y; p[2] = z; at = there; gone += move
+    }
+    return p
+}
+
 /** Ends the leg's clay in a half ball about the hip: nothing of it sticks out behind the point it turns about. */
-private fun roundHead(field: SculptField, leg: ShellLeg, r: Float) {
-    var dx = leg.nodes[4] - leg.nodes[0]; var dy = leg.nodes[5] - leg.nodes[1]; var dz = (leg.nodes[6] - leg.nodes[2]) * leg.side
+private fun roundHead(field: SculptField, leg: ShellLeg, head: FloatArray, r: Float) {
+    var dx = leg.nodes[4] - head[0]; var dy = leg.nodes[5] - head[1]; var dz = leg.nodes[6] * leg.side - head[2]
     val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-6f)
     dx /= len; dy /= len; dz /= len
     val f = field.values
     for (k in 0 until field.nz) for (j in 0 until field.ny) for (i in 0 until field.nx) {
-        val px = field.originX + i * field.step - leg.hipX
-        val py = field.originY + j * field.step - leg.hipY
-        val pz = field.z(k) - leg.hipZ
+        val px = field.originX + i * field.step - head[0]
+        val py = field.originY + j * field.step - head[1]
+        val pz = field.z(k) - head[2]
         val d = sqrt(px * px + py * py + pz * pz)
         if (d > 2.5f * r) continue
         val at = field.index(i, j, k)
@@ -179,6 +216,7 @@ private fun joined(
     union: SculptField,
     trunk: SculptField,
     legs: List<ShellLeg>,
+    heads: List<FloatArray>,
     fields: List<SculptField>,
     step: Float,
 ): Sculpture {
@@ -223,7 +261,7 @@ private fun joined(
     val mesh = FormMesh(positions, normals, colors, indices, Bounds(low(0), low(1), low(2), high(0), high(1), high(2)))
     val shells = LegShells(
         trunk,
-        legs.mapIndexed { i, l -> LegShell(l.hipX, l.hipY, l.hipZ, max(l.radius, step), fields[i]) },
+        legs.mapIndexed { i, l -> LegShell(heads[i][0], heads[i][1], heads[i][2], max(l.radius, step), fields[i]) },
         positions, shell, step,
     )
     return Sculpture(mesh, union, shells)

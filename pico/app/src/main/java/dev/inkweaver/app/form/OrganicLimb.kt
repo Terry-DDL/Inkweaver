@@ -22,6 +22,8 @@ internal class OrganicLimb(
     p: Limb,
     minRadius: Float,
     ctx: OrganicContext,
+    /** Whether a shoulder or haunch mass grows over the root; a leg in a shell of its own has none (IW-116). */
+    girdled: Boolean = true,
 ) : Shape(cappedLimbBlend(p, minRadius), p.mirror) {
     private val rawCount = p.nodes.size / 4
     private val count: Int
@@ -236,7 +238,7 @@ internal class OrganicLimb(
             workingNodes = sub
         }
 
-        hasGirdle = builtGirdle
+        hasGirdle = builtGirdle && girdled
         gAx = tgAx; gAy = tgAy; gAz = tgAz
         gBx = tgBx; gBy = tgBy; gBz = tgBz
         gAr = tgAr; gBr = tgBr
