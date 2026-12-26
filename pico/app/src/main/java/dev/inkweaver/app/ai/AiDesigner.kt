@@ -97,7 +97,7 @@ class AiDesigner(
     private fun unavailable(reason: AiResult.Reason) = AiResult.Unavailable(reason)
 
     companion object {
-        /** A rich answer may take over a minute. The being made on the device stands in long before this. */
+        /** A rich answer may take over a minute. After this the being made on the device takes its place. */
         const val LIMIT_MS = 120_000L
 
         /** Uses the service address of this build. */
