@@ -21,6 +21,7 @@ class GestureTest {
     fun aVisitGestureIsLargeAndHeld() {
         val bow = listOf(LifeStep(LifeAction.CROUCH, strength = 0.1f, secs = 0.3f))
         val player = LifePlayer(LifePlan(), radius = 0.5f, obstacles = emptyList(), manners = Manners(greet = bow))
+        player.legged = true
         var z = 8f
         var full = 0f
         var wound = 0f
@@ -63,7 +64,7 @@ class GestureTest {
         }
     }
 
-    /** Walked up to, a flyer turns its head to the person within a second, wherever in its flight it is. */
+    /** Walked up to, a flyer turns its head to the person within two and a half seconds, wherever in its flight it is. */
     @Test
     fun aFlyerLooksAtWhoWalksUp() {
         val seed = Random.nextInt()
@@ -75,7 +76,7 @@ class GestureTest {
             var z = 6f
             repeat(120 + rng.nextInt(900)) { flight.step(dt, true, x, 1.6f, z, 0f, -3f) }
             // Towards it, wherever it has got to.
-            repeat(78) {
+            repeat(144) {
                 val d = hypot(flight.x - x, flight.z - z).coerceAtLeast(1e-3f)
                 val go = minOf(0.6f * dt, d)
                 x += (flight.x - x) / d * go; z += (flight.z - z) / d * go

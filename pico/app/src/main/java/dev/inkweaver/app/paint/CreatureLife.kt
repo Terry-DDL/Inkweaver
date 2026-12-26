@@ -144,6 +144,7 @@ internal class CreatureLife(
     init {
         // Until the meshes are measured, the footprint stands for the surface.
         if (alive) player.span = radius
+        player.legged = legCount > 0 || flyer
     }
     /** How far the drawn surface reaches from the middle (IW-62). */
     var span: Float

@@ -174,6 +174,8 @@ class LifePlayer(
     var gestureAmount = 0f; private set
     /** How far through it, 0 to 1. */
     var gestureProgress = 0f; private set
+    /** It stands on legs, or flies, and so acts a gesture out; told by the body once it does. */
+    var legged = false
     /** Its own longest measure in metres, as it stands there; 0 while unknown. */
     var length = 0f
     /** 0 to 1: somebody is nearer than it is long, and it makes itself low. */
@@ -847,8 +849,9 @@ class LifePlayer(
 
     private fun owe(steps: List<LifeStep>) {
         if (steps.isEmpty()) return
-        // A moment of a visit is made large and slow enough to be read from across the room.
-        due = steps.map { if (it.action in BODY_STEPS) it.copy(strength = 1f, secs = it.secs.coerceIn(2.4f, 4f)) else it }
+        // On legs or wings, a moment of a visit is made large and slow enough to be read from across the room. Without them
+        // one slow step hides the ones after it: those stay as told.
+        due = steps.map { if (legged && it.action in BODY_STEPS) it.copy(strength = 1f, secs = it.secs.coerceIn(2.4f, 4f)) else it }
         dueSec = DUE_SEC
     }
 
