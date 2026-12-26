@@ -257,7 +257,11 @@ object DesignParser {
                 num(o["r"], 0.01f, 1.5f, 0.05f), color, mirror,
             )
             "line" -> {
-                val p = points(o["p"], MAX_LINE_POINTS)
+                val source = points(o["p"], Int.MAX_VALUE)
+                // Thin long strokes across their full length so a closing point survives the point budget.
+                val p = if (source.size <= MAX_LINE_POINTS) source else List(MAX_LINE_POINTS) { i ->
+                    source[(i.toLong() * (source.size - 1) / (MAX_LINE_POINTS - 1)).toInt()]
+                }
                 if (p.size < 2) null else Line(p, num(o["r"], 0.008f, 0.6f, 0.03f), color, mirror)
             }
             "fan" -> {

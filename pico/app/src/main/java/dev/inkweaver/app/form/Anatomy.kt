@@ -30,7 +30,7 @@ object Anatomy {
 
     /** [design] as a living thing would stand; the same object when nothing had to change. */
     fun stand(design: FormDesign): FormDesign {
-        if (design.kind != DesignKind.CREATURE || design.parts.isEmpty() || design.life?.front == true) return design
+        if (design.kind != DesignKind.CREATURE || design.parts.isEmpty() || BodyFront.drawnFront(design)) return design
         if (design.details.none { it is Eye }) return design
         val turned = face(design)
         return if (bellyLine(turned) != null) rest(turned) else balance(turned)

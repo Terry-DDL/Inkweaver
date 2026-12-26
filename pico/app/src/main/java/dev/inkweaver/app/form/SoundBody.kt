@@ -15,7 +15,7 @@ import kotlin.math.sqrt
  * apart. A sound answer comes back as the same object.
  */
 object SoundBody {
-    fun settle(design: FormDesign): FormDesign = each(design) { attach(single(flatten(it))) }
+    fun settle(design: FormDesign): FormDesign = each(ClosedRings.close(design)) { attach(single(flatten(it))) }
 
     fun join(design: FormDesign): FormDesign = each(design) { attach(face(it)) }
 
