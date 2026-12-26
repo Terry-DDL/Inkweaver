@@ -43,6 +43,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var touchKind: String? = null
         @Volatile var touchPos: FloatArray? = null
         @Volatile var temperOverride: String? = null
+        @Volatile var variantOverride: String = "orig"
         @Volatile var composeOverride: Composition? = null
         @Volatile var lifeFxName: String? = null
         var walkScript = false
@@ -80,6 +81,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         touchKind = intent?.getStringExtra("touch")?.uppercase()
         touchPos = intent?.getStringExtra("touch_pos")?.split(",")?.mapNotNull { it.trim().toFloatOrNull() }?.takeIf { it.size == 3 }?.toFloatArray()
         temperOverride = intent?.getStringExtra("temper")?.lowercase()
+        variantOverride = intent?.getStringExtra("variant")?.lowercase() ?: "orig"
         // "compose": peak/tall_peak, valley/deep_valley or open/open_shore; anything else chooses from the seed (IW-46/IW-54).
         composeOverride = Composition.parse(intent?.getStringExtra("compose"))
         lifeFxName = intent?.getStringExtra("life_fx")?.lowercase()

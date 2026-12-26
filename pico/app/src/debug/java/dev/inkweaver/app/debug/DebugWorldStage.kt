@@ -54,6 +54,7 @@ fun DebugWorldStage() {
     val designFile = DebugWorldActivity.designFile
     val drawing = DebugWorldActivity.drawingName
     val moodOv = DebugWorldActivity.moodOverride
+    dev.inkweaver.app.paint.Ridges.sampleVariant = DebugWorldActivity.variantOverride
     val groundOv = DebugWorldActivity.groundOverride
     val lightOv = DebugWorldActivity.lightOverride
     val orbitDeg = DebugWorldActivity.orbitDeg
