@@ -102,6 +102,32 @@ internal class CreatureLife(
         if (longest > 0f) drawnLongest = longest
         player.frame.front = front * scale; player.frame.across = across * scale; player.frame.top = top * scale
     }
+    /** Visitor in the rendered shape's coordinates, for measuring hand clearance from its posed skin. */
+    fun measureGap(bindings: Collection<PartRig.SkinBinding>, pivotX: Float, pivotZ: Float) {
+        val dx = lastHeadX - offsetX
+        val dz = lastHeadZ - offsetZ
+        if (!player.friendly || hypot(dx, dz) > span + 1f) {
+            player.posedGap = Float.NaN
+            return
+        }
+        val squash = squashY.coerceIn(0.6f, 1.45f)
+        val width = scaleMul / kotlin.math.sqrt(squash)
+        val c = cos(yaw); val s = sin(yaw)
+        val x = (c * dx - s * dz) / width + pivotX
+        val z = (s * dx + c * dz) / width + pivotZ
+        val high = (lastHeadY - offsetY) / (scaleMul * squash)
+        var nearest = Float.POSITIVE_INFINITY
+        for (binding in bindings) {
+            val posed = binding.outPos
+            for (i in posed.indices step 3) {
+                if (posed[i + 1] > high) continue
+                val px = posed[i] - x; val pz = posed[i + 2] - z
+                nearest = minOf(nearest, px * px + pz * pz)
+            }
+        }
+        player.posedGap = kotlin.math.sqrt(nearest) * width
+    }
+
     /** A body that walks on legs: it goes where the motor wants, but only as its legs carry it (IW-106). */
     var walker: Walker? = null
     private var walked = false
@@ -164,6 +190,7 @@ internal class CreatureLife(
     val curl: Float get() = player.curl
     private val soundEmitter = MotionSoundEmitter(plan.size, legCount, motion, ground, setting)
     private var lastSec = Float.NaN
+    private var lastHeadY = 1.65f
     private var lastHeadX = FAR
     private var lastHeadZ = 0f
     private var idleCallTimer = SoundTuning.IDLE_CALL_GAP_SEC
@@ -267,9 +294,8 @@ internal class CreatureLife(
         val aloft = player.altitude > 0.05f || player.hop > 0.12f
         val word = player.relation.word
         // Somebody it could not get away from in time: it ducks.
-        val pressed = player.givingWay && hypot(lastHeadX - walker.x, lastHeadZ - walker.z) < span + DUCK_ROOM
         val stand = when {
-            pressed -> Stand.CROUCH
+            player.pressed -> Stand.CROUCH
             // On its way out it stays on its feet, whatever it was about to act.
             player.givingWay -> Stand.UP
             word == BondWord.SIT || word == BondWord.GROOM || word == BondWord.SCRATCH -> Stand.SIT
@@ -289,9 +315,12 @@ internal class CreatureLife(
         walked = true
         walker.step(
             dt, offsetX, offsetZ, player.heading, scale, urgent, stand, (headYaw - behind).coerceIn(-NECK, NECK), aloft,
-            stones = world, retreat = player.givingWay,
+            stones = world, retreat = player.givingWay || player.pressed,
             may = { nx, nz ->
-                player.mayStep(nx - homeX, nz - homeZ, lastHeadX - homeX, lastHeadZ - homeZ, walker.x - homeX, walker.z - homeZ)
+                player.mayStep(
+                    nx - homeX, nz - homeZ, lastHeadX - homeX, lastHeadZ - homeZ,
+                    walker.x - homeX, walker.z - homeZ, yielding = player.clearingVisitor,
+                )
             },
         )
         offsetX = walker.x
@@ -316,6 +345,7 @@ internal class CreatureLife(
         val headZ = head?.getOrNull(2) ?: 0f
 
         lastHeadX = headX; lastHeadZ = headZ
+        lastHeadY = head?.getOrNull(1) ?: 1.65f
         val prevX = offsetX; val prevZ = offsetZ
         if (grows && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
         if (homeX != 0f || homeZ != 0f) {
@@ -326,7 +356,8 @@ internal class CreatureLife(
         walker?.let {
             // Stepping out of the way it keeps its face to them: it may have to turn there first.
             val turn = if (walked) kotlin.math.abs(wrapAngle(player.heading - it.heading)) else 0f
-            player.headStartSec = (it.clearSec(player.frame.across + PERSON, BRISK) + it.turnSec(turn)).coerceAtMost(MOST_AHEAD)
+            val width = player.frame.across + PERSON
+            player.headStartSec = (it.clearSec(width, BRISK) + it.turnSec(turn)).coerceAtMost(player.noticeEdge / BRISK)
             // Only once it has stood somewhere.
             if (walked) player.stands(it.x - homeX, it.z - homeZ, it.heading, it.spec.legLength * scale)
         }
@@ -388,12 +419,10 @@ internal class CreatureLife(
     }
 
     companion object {
-        /** A person's easy walk, m/s, and how close to the outline they are before a body that cannot leave ducks. */
+        /** A person's easy walk, in m/s. */
         private const val BRISK = 1.2f
-        private const val DUCK_ROOM = 0.6f
-        /** Half the breadth of a person, the longest a body looks ahead of them, and how far a neck turns. */
+        /** Half the breadth of a person and how far a neck turns. */
         private const val PERSON = 0.3f
-        private const val MOST_AHEAD = 4f
         private const val NECK = 1.2f
         const val FAR = 7f
         const val WALK_SEC = 3f

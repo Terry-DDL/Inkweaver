@@ -230,8 +230,10 @@ internal fun Walker.trunk() {
         val duty = gait.duty(pace, 1f)
         // The back rounds as the hind legs come forward under it and stretches as they push off behind.
         flex = 0.07f * min(abs(span), spec.legLength) * running * stepping.at * cos(TURN * (phase - from - (1f - duty) + 0.07f))
-        // Walking, chest and pelvis go up and down against each other.
-        nod = 0.014f * spec.legLength * (1f - running) * stepping.at * sin(2f * TURN * (phase - from))
+        // The chest and pelvis nod as they travel. When the feet only turn the body, the cycle can restart
+        // on a different foot, so the carrying pose above supplies the sway without a travelling nod.
+        val travelling = (hypot(aimX.at, aimZ.at) / (0.36f * sqrt(G * spec.legLength * size))).coerceIn(0f, 1f)
+        nod = 0.014f * spec.legLength * (1f - running) * stepping.at * travelling * sin(2f * TURN * (phase - from))
     }
     fun up(j: Int) = t[j * 3 + 1] + Gait.mix(dyRear.at + rise[0] - nod, dyFront.at + rise[1] + nod, share(j)) - give + hop +
         flex * sin(PI.toFloat() * share(j)) + if (j == n) breath else 0f

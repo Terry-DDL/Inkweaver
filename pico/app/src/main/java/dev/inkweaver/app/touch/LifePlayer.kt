@@ -80,25 +80,28 @@ class LifePlayer(
     private var bodyX = Float.NaN
     private var bodyZ = 0f
     private var bodyHeading = 0f
+    private var leadLimit = STEP_LEAD
     /** [stride] is about one leg: legs set off only for a goal about that far, so the motor may lead by it. */
     fun stands(x: Float, z: Float, heading: Float, stride: Float) {
         bodyX = x; bodyZ = z; bodyHeading = heading
         val ahead = hypot(posX - x, posZ - z)
-        val most = maxOf(STEP_LEAD, stride)
-        if (ahead > most) {
-            posX = x + (posX - x) * most / ahead
-            posZ = z + (posZ - z) * most / ahead
+        leadLimit = maxOf(STEP_LEAD, stride)
+        if (ahead > leadLimit) {
+            posX = x + (posX - x) * leadLimit / ahead
+            posZ = z + (posZ - z) * leadLimit / ahead
         }
     }
     private val atX: Float get() = if (bodyX.isNaN()) posX else bodyX
     private val atZ: Float get() = if (bodyX.isNaN()) posZ else bodyZ
+    private val facing: Float get() = if (bodyX.isNaN()) heading else bodyHeading
 
     /** How far from the person its middle stays as it is turned now: what it reaches toward them, and [room]. */
     fun standOff(headX: Float, headZ: Float): Float {
-        val angle = atan2(headZ - atZ, headX - atX) - if (bodyX.isNaN()) heading else bodyHeading
-        val measured = frame.reach(angle)
-        return (if (measured.isNaN()) footprint else measured) + room
+        return skinReach(headX - atX, headZ - atZ) + room
     }
+
+    private fun skinReach(dx: Float, dz: Float): Float =
+        frame.reach(atan2(dz, dx) - facing).let { if (it.isNaN()) footprint else it }
 
     private val drawnRadius = radius
     private var footprint = radius
@@ -201,10 +204,13 @@ class LifePlayer(
     private var giveSide = 0f
     private var headVelX = 0f
     private var headVelZ = 0f
-    /** True while it is moving out of the person's way, which it may do in any direction. */
     /** True while a list of steps runs: a touch answer or the trick. */
     val performing: Boolean get() = activeSteps.isNotEmpty() || flying
+    /** True while it is moving out of the person's way, which it may do in any direction. */
     val givingWay: Boolean get() = giveX != 0f || giveZ != 0f
+    /** The visitor is about to reach the skin and the body cannot take another step away. */
+    var pressed = false; private set
+    var clearingVisitor = false; private set
     private var gazeMoving = false
     /** How far head and eyes are turned from their drawn place, in radians of heading. */
     var lookYaw = 0f; private set
@@ -278,6 +284,9 @@ class LifePlayer(
 
     /** How early it starts out of the person's way, in seconds of their walk; its legs tell. */
     var headStartSec = GIVE_EARLY
+
+    /** Clearance of the last rendered pose along the visitor's upright. */
+    var posedGap = Float.NaN
 
     /**
      * The nearest its middle comes to the person: the surface stays [CLEAR] m off whichever way it stands, and the whole
@@ -361,7 +370,7 @@ class LifePlayer(
         activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f
         queuedTouch = false
         lastTouchEvent = null
-        bodyX = Float.NaN
+        bodyX = Float.NaN; passSide = 0f; pressed = false; clearingVisitor = false; posedGap = Float.NaN
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = 0f; baseCrouchY = 0f
         clockSec = 0f
         lastDist = Float.NaN; approach = 0f; headSpeed = 0f; stillSec = 0f; bodyFollows = false
@@ -430,8 +439,15 @@ class LifePlayer(
             val turn = turnMax * 2f * dt
             heading = wrapAngle(heading + wrapAngle(way - heading).coerceIn(-turn, turn))
         } else {
+            // Keep the breadth already presented to the visitor while getting off their line.
+            if (!bodyX.isNaN() && passSide != 0f) { goalOn = false; faceOn = false }
             steer(dt, headX, headZ)
             drift(dt, headX, headZ)
+            if (pressed) {
+                targetSquashY = minOf(targetSquashY, 0.63f)
+                targetLean -= 0.06f
+                targetTip -= 0.1f
+            }
         }
         val movedX = if (carried) carryX else posX - prevX
         val movedZ = if (carried) carryZ else posZ - prevZ
@@ -970,7 +986,8 @@ class LifePlayer(
         lookYaw += step.coerceIn(-HEAD_RATE * dt, HEAD_RATE * dt)
         gazeMoving = abs(target - lookYaw) > 0.02f
         // It comes to them with its front, not aslant; the face says where the front of the look is.
-        val off = faceOff
+        // Share a face drawn off the axis between a long trunk and its gaze.
+        val off = if (long) 0.5f * faceOff else faceOff
         val error = wrapAngle(rel - off)
         // The whole front turns to them once and stays; only when they have gone well round it turns again.
         // A long body has less room: a little too far and it would stand end-on or flat.
@@ -1029,17 +1046,30 @@ class LifePlayer(
      * Never nearer to the head or into a thing than allowed; whoever is already too near may always go farther. Every
      * step, of the motor and of the legs, passes here.
      */
-    fun mayStep(nx: Float, nz: Float, headX: Float, headZ: Float, fromX: Float = posX, fromZ: Float = posZ): Boolean {
-        val least = if (relation.contact) minOf(minHeadDist, relation.floor) else minHeadDist
+    fun mayStep(
+        nx: Float, nz: Float, headX: Float, headZ: Float, fromX: Float = posX, fromZ: Float = posZ,
+        yielding: Boolean = false,
+    ): Boolean {
         val head = hypot(nx - headX, nz - headZ)
-        if (head < least && head < hypot(fromX - headX, fromZ - headZ)) return false
+        val before = hypot(fromX - headX, fromZ - headZ)
+        if (yielding) {
+            // A side step can be nearer the middle and still take the skin away from the person.
+            val gap = head - skinReach(headX - nx, headZ - nz)
+            val oldGap = before - skinReach(headX - fromX, headZ - fromZ)
+            if (gap < PERSON_RADIUS && gap < oldGap && head < before) return false
+        } else {
+            val least = if (relation.contact) minOf(minHeadDist, relation.floor) else minHeadDist
+            if (head < least && head < before) return false
+        }
         for (o in obstacles) {
             val d = hypot(nx - o.x, nz - o.z)
             if (o.solid && d < o.radius + footprint * 0.6f && d < hypot(fromX - o.x, fromZ - o.z)) return false
         }
         val out = hypot(nx, nz)
-        return out <= (if (own != null) OWN_LEASH else LEASH) + 0.5f || out < hypot(fromX, fromZ)
+        return out <= leashLimit || out < hypot(fromX, fromZ)
     }
+
+    private val leashLimit: Float get() = (if (own != null) OWN_LEASH else LEASH) + 0.5f
 
     /**
      * The person walks on into its room: it moves off without turning its face away, at their pace, aside from the way
@@ -1054,9 +1084,15 @@ class LifePlayer(
         val keep = if (!alive) minHeadDist else if (relation.contact) relation.floor else stand
         // Who comes gently to a friendly one is let in. Who comes briskly may not stop: it sets off in time.
         val brisk = ((approach - (if (friendly) GENTLE else SHY_GENTLE)) / BRISKER).coerceIn(0f, 1f)
-        val short = keep + (if (relation.contact) 0f else headStartSec * brisk * approach.coerceIn(0f, 1.5f)) - d
+        val gentle = friendly && !relation.contact && brisk == 0f
+        val short = if (gentle && !posedGap.isNaN()) PERSON_RADIUS - posedGap
+            else keep + (if (relation.contact) 0f else minOf(headStartSec, MAX_BACK_UP_SEC) * brisk * approach.coerceIn(0f, 1.5f)) - d
+        val passing = alive && inTheWay(headX, headZ)
+        clearingVisitor = passing || (alive && short > 0f)
+        pressed = false
+        var remaining = Float.POSITIVE_INFINITY
         // A friendly one that somebody has come up to does not draw back from them.
-        if (alive && friendly && !relation.contact && d > 1e-3f && d < stand + WITHIN_REACH && brisk == 0f) {
+        if (alive && gentle && d > 1e-3f && d < stand + WITHIN_REACH) {
             val outward = (wantVx * dx + wantVz * dz) / hypot(dx, dz).coerceAtLeast(1e-3f)
             if (outward > 0f) { wantVx -= dx / d * outward; wantVz -= dz / d * outward }
         }
@@ -1071,10 +1107,11 @@ class LifePlayer(
             val outward = (wantVx * atX + wantVz * atZ) / home
             if (outward > 0f) { wantVx -= atX / home * outward; wantVz -= atZ / home * outward }
         }
-        if (alive && inTheWay(headX, headZ)) {
+        if (passing) {
             giveSide = passSide
+            remaining = (passDistance - ((posX - atX) * asideX + (posZ - atZ) * asideZ)).coerceAtLeast(0f)
             wantVx = asideX * GIVE_SPEED; wantVz = asideZ * GIVE_SPEED
-        } else if (alive && short > 0f) {
+        } else if (alive && short > 0f && (approach > 0f || !gentle)) {
             passSide = 0f
             val back = if (d > 1e-3f) atan2(dz, dx) else heading + PI.toFloat()
             val ground = maxOf(LEASH, keep + GIVE_GROUND)
@@ -1099,6 +1136,9 @@ class LifePlayer(
             val way = hypot(bestX, bestZ)
             if (way > 1e-3f) {
                 val pace = (approach.coerceAtLeast(0f) + GIVE_URGE * short).coerceAtMost(GIVE_SPEED)
+                // The legs still have the last goal to walk to. Count that distance against the room needed now.
+                val lead = ((posX - atX) * bestX + (posZ - atZ) * bestZ) / way
+                remaining = (short - lead).coerceAtLeast(0f)
                 wantVx = bestX / way * pace; wantVz = bestZ / way * pace
                 if (bestSide != 0f) giveSide = bestSide
             }
@@ -1109,14 +1149,28 @@ class LifePlayer(
         val most = GIVE_ACCEL * dt
         giveX += (wantVx - giveX).coerceIn(-most, most)
         giveZ += (wantVz - giveZ).coerceIn(-most, most)
-        val nx = posX + giveX * dt
-        val nz = posZ + giveZ * dt
-        if (mayStep(nx, nz, headX, headZ)) { posX = nx; posZ = nz } else { giveX = 0f; giveZ = 0f }
+        val step = hypot(giveX, giveZ) * dt
+        val fraction = if (step > remaining) remaining / step else 1f
+        // A passing walker chases a gap across the line. Drop any stale lead along the line.
+        val carryAside = passing && !bodyX.isNaN()
+        val lead = minOf(leadLimit, passDistance)
+        val nx = if (carryAside) atX + asideX * lead else posX + giveX * dt * fraction
+        val nz = if (carryAside) atZ + asideZ * lead else posZ + giveZ * dt * fraction
+        val fromX = if (carryAside) atX else posX
+        val fromZ = if (carryAside) atZ else posZ
+        if (mayStep(nx, nz, headX, headZ, fromX, fromZ, yielding = clearingVisitor)) {
+            posX = nx; posZ = nz
+        } else {
+            giveX = 0f; giveZ = 0f
+        }
+        pressed = passing && passTooLate
     }
 
     private var passSide = 0f
     private var asideX = 0f
     private var asideZ = 0f
+    private var passDistance = 0f
+    private var passTooLate = false
 
     /**
      * Somebody walks briskly and their way leads through the body: backing before them only gets it overtaken, so it
@@ -1126,20 +1180,70 @@ class LifePlayer(
         val v = hypot(headVelX, headVelZ)
         if (v < BRISK_WALK) return false
         val ux = headVelX / v; val uz = headVelZ / v
-        val facing = if (bodyX.isNaN()) heading else bodyHeading
         val along = (atX - headX) * ux + (atZ - headZ) * uz
         val off = (atZ - headZ) * ux - (atX - headX) * uz
-        if (passSide == 0f) passSide = if (off < 0f) -1f else 1f
-        asideX = -uz * passSide; asideZ = ux * passSide
+        val newPass = passSide == 0f
+        val side = if (!newPass) passSide else if (off < 0f) -1f else 1f
+        val sx = -uz * side; val sz = ux * side
         // What it still shows their line, on the side away from where it steps.
-        val wide = frame.support(atan2(-asideZ, -asideX) - facing).let { if (it.isNaN()) footprint else it }
+        val wide = frame.support(atan2(-sz, -sx) - facing).let { if (it.isNaN()) footprint else it }
         val long = frame.support(atan2(-uz, -ux) - facing).let { if (it.isNaN()) footprint else it }
         val behind = frame.support(atan2(uz, ux) - facing).let { if (it.isNaN()) footprint else it }
         val clear = wide + PASSING
         // Not yet past, near enough in time to have to start, and not yet out of the line.
-        return along > -behind && along - long < v * (headStartSec + PASS_SPARE) && off * passSide < clear &&
-            // The motor has gone far enough once it is out of the line itself.
-            ((posZ - headZ) * ux - (posX - headX) * uz) * passSide < clear + MOTOR_LEAD
+        val committedStep = !bodyX.isNaN() && !newPass
+        if (along <= -behind || (!committedStep && (along - long >= v * (headStartSec + PASS_SPARE) || off * side >= clear))) {
+            return false
+        }
+        var need = (clear - off * side).coerceAtLeast(0f)
+        if (newPass) {
+            passSide = side
+            val room = passRoom(ux, uz, passSide, need, headX, headZ)
+            val length = passDistance
+            val otherWide = frame.support(atan2(sz, sx) - facing).let { if (it.isNaN()) footprint else it }
+            val otherNeed = otherWide + PASSING + off * passSide
+            val otherRoom = passRoom(ux, uz, -passSide, otherNeed, headX, headZ)
+            if (otherRoom > room || (otherRoom == room && passDistance < length)) {
+                passSide = -passSide
+                need = otherNeed
+            }
+        }
+        // Feet commit to one side until the visitor is past, even when a turn or a planted foot briefly clears it.
+        if (need > 0f) passRoom(ux, uz, passSide, need, headX, headZ) else passDistance = 0f
+        // The legs may still be walking to the goal when the visitor comes across the outline.
+        val timeToSkin = (along - long) / v
+        val required = (need - (PASSING - PERSON_RADIUS)).coerceAtLeast(0f)
+        val timeToSide = if (bodyX.isNaN()) {
+            maxOf(sqrt(2f * required / GIVE_ACCEL), required / GIVE_SPEED)
+        } else headStartSec * (required / clear)
+        passTooLate = required > 0f && timeToSkin < timeToSide
+        return true
+    }
+
+    /**
+     * The nearest point on the side of the visitor's line that lies on this body's ground.
+     * At the boundary it can move along the line as well as across it, preserving the width it clears.
+     */
+    private fun passRoom(ux: Float, uz: Float, side: Float, need: Float, headX: Float, headZ: Float): Float {
+        val sx = -uz * side; val sz = ux * side
+        val cross = atX * sx + atZ * sz
+        val along = atX * ux + atZ * uz
+        val limit = leashLimit
+        val aimCross = (cross + need).coerceIn(-limit, limit)
+        val end = sqrt((limit * limit - aimCross * aimCross).coerceAtLeast(0f))
+        val aimAlong = along.coerceIn(-end, end)
+        val dx = sx * (aimCross - cross) + ux * (aimAlong - along)
+        val dz = sz * (aimCross - cross) + uz * (aimAlong - along)
+        passDistance = hypot(dx, dz)
+        if (passDistance > 0f) {
+            asideX = dx / passDistance
+            asideZ = dz / passDistance
+        } else {
+            asideX = sx; asideZ = sz
+        }
+        return if (mayStep(atX + dx, atZ + dz, headX, headZ, atX, atZ, yielding = true)) {
+            (aimCross - cross - need).coerceAtMost(0f)
+        } else -need
     }
 
     /** How far to steer aside from [desired] for the things and the person ahead. */
@@ -1311,15 +1415,15 @@ class LifePlayer(
         private const val GENTLE = 0.5f
         private const val SHY_GENTLE = 0.1f
         private const val BRISKER = 0.4f
-        /** How far the motor may be ahead of a body that walks after it, in metres. */
-        private const val MOTOR_LEAD = 0.8f
         /** And when it only makes a little room: any more and it would end up far off. */
         private const val STEP_LEAD = 0.3f
         /** Faster than this somebody is going somewhere; the air they need beside the body; and seconds to spare. */
         private const val BRISK_WALK = 0.7f
+        private const val PERSON_RADIUS = 0.15f
         private const val PASSING = 0.45f
         private const val PASS_SPARE = 2f
         private const val GIVE_EARLY = 0.5f
+        private const val MAX_BACK_UP_SEC = 4f
         private const val GIVE_SPEED = 2.6f
         private const val GIVE_URGE = 3f
         private const val GIVE_ACCEL = 8f

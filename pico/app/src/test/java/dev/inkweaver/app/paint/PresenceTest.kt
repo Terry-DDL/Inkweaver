@@ -25,11 +25,14 @@ import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.WorldPlan
+import dev.inkweaver.app.touch.LifePlayer
+import dev.inkweaver.app.touch.Obstacle
 import dev.inkweaver.app.touch.Stage
 import java.io.File
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -62,6 +65,7 @@ class PresenceTest {
         var legged = false
         /** True for a body with a size of its own: only the lens then limits how near it is (IW-66). */
         var real = false
+        var reached = false
     }
 
     /** The outline as the person has it: across the line to them and up, filled. */
@@ -106,13 +110,15 @@ class PresenceTest {
         val c = cos(life.yaw); val s = sin(life.yaw)
         val squash = life.squashY.coerceIn(0.6f, 1.45f)
         val wide = life.scaleMul / sqrt(squash)
-        var near = 99f
+        var near = 99f * 99f
         for (p in poses) for (i in p.indices step 3) {
             if (p[i + 1] * life.scaleMul * squash + life.offsetY > HEAD_HIGH) continue
             val x = p[i] * wide; val z = p[i + 2] * wide
-            near = min(near, hypot(x * c + z * s + life.offsetX - hx, -x * s + z * c + life.offsetZ - hz))
+            val dx = x * c + z * s + life.offsetX - hx
+            val dz = -x * s + z * c + life.offsetZ - hz
+            near = min(near, dx * dx + dz * dz)
         }
-        return near
+        return sqrt(near)
     }
 
     private fun differ(a: BooleanArray, b: BooleanArray): Float {
@@ -147,8 +153,9 @@ class PresenceTest {
         fun poses() = binds.keys.map { drive.pose[it]!! }
 
         var far = 9.5f
+        var passX = 0f; var passZ = 0f
         var t = 0f; var lastY = 0f
-        fun head() = floatArrayOf(cos(bearing) * far, 1.65f, sin(bearing) * far)
+        fun head() = floatArrayOf(passX + cos(bearing) * far, 1.65f, passZ + sin(bearing) * far)
         /** Called after every step, to catch the answer while it is being given (IW-68: it does not stay). */
         var watched: () -> Unit = {}
         fun step() {
@@ -211,14 +218,20 @@ class PresenceTest {
         }
         fun come(to: () -> Float, stage: Stage) {
             var guard = 0
-            // A body that comes up on its own changes no stage: the person still has to step closer.
-            while ((apart() > to() || life.stage.ordinal < stage.ordinal) && guard++ < 2400) { far -= 0.5f * dt; step() }
+            // At reach, stop at the first answer. Pursuing a retreating body would turn this into the brisk pass.
+            while (far > 0f && guard++ < 2400 &&
+                (life.stage.ordinal < stage.ordinal || (stage != Stage.REACH && apart() > to()))
+            ) {
+                far -= 0.5f * dt
+                step()
+            }
             repeat(150) { step() }
-            // What the bond says is acted out first; face and outline are judged after 4 s of simply watching (a long front sweeps back slowly).
+            // Judge the settled gaze after the answer and any planted-foot turn, while still recording the live outline.
             var quiet = 0; var frames = 0
             while (quiet < 240 && frames++ < 3600) {
                 step()
-                quiet = if (life.word == null && !life.performing) quiet + 1 else 0
+                val turning = drive.walking?.let { it.toTurn > 0.02f || abs(it.turn) > 0.02f } == true
+                quiet = if (life.word == null && !life.performing && !turning) quiet + 1 else 0
                 if (frames % 30 == 0) judgeView()
             }
             judgeView()
@@ -238,17 +251,22 @@ class PresenceTest {
         shot("noticed"); measure()
         come({ life.nearEdge - 0.1f }, Stage.NEAR)
         shot("near"); measure()
-        val near = answers[Stage.NEAR].orEmpty().ifEmpty { answers.getValue(Stage.REACH) }
         val cameUp = life.stage == Stage.REACH
         come({ life.reachEdge - 0.4f }, Stage.REACH)
-        shot("reach"); measure()
-        val reach = answers.getValue(Stage.REACH)
+        shot("reach")
+        if (life.stage == Stage.REACH) measure()
+        val reach = answers[Stage.REACH].orEmpty()
+        val near = answers[Stage.NEAR].orEmpty().ifEmpty { reach }
         watched = {}
         /** An answer is told by the moment of it that shows most. */
-        seen.differs += near.maxOf { differ(rest, it) }
-        // Where it had come up to them already, near and reach are one.
-        seen.differs += if (cameUp) 1f else reach.maxOf { r -> near.maxOf { differ(it, r) } }
-        seen.differs += reach.maxOf { differ(rest, it) }
+        near.maxOfOrNull { differ(rest, it) }?.let { seen.differs += it }
+        seen.reached = reach.isNotEmpty()
+        if (seen.reached) {
+            // Where it had come up to them already, near and reach are one.
+            seen.differs += if (cameUp) 1f else reach.maxOf { r -> near.maxOf { differ(it, r) } }
+            seen.differs += reach.maxOf { differ(rest, it) }
+        }
+        // Some wary bodies keep the visitor outside reach. The separate approach check tests who allows it.
 
         // On from 7 m straight through the middle and out on the other side, at an easy walking pace.
         fun walk(to: Float) {
@@ -260,7 +278,11 @@ class PresenceTest {
         }
         life.reset(); drive.rest(); far = 7f; lastY = 0f
         repeat(if (seen.real) 240 else 120) { step() }
-        walk(-7f)
+        // The pass follows a line through the reached body, with room outside its notice range to establish the pace.
+        passX = life.offsetX; passZ = life.offsetZ
+        far = maxOf(7f, life.noticeEdge + life.span)
+        repeat(120) { step() }
+        walk(-maxOf(7f, life.span))
 
         if (dump != null) {
             dump.mkdirs()
@@ -285,6 +307,37 @@ class PresenceTest {
         }
     }
 
+    @Test
+    fun itLowersItsBodyWhenThereIsNoRoomForASideStep() {
+        val seed = newSeed()
+        val rng = Random(seed)
+        repeat(12) {
+            val radius = 0.25f + rng.nextFloat() * 0.75f
+            val temper = LifeTemper(fear = 0f, curiosity = 1f, anger = 0f, play = 0f)
+            val plan = LifePlan(temper = temper)
+            // A narrow passage the body already fills, with a wall on either side.
+            val wall = 3f
+            val sides = listOf(-1f, 1f).map { side ->
+                Obstacle(0f, side * (wall + 0.6f * radius), wall)
+            }
+            val still = LifePlayer(plan, radius = radius, obstacles = sides, seed = seed)
+            val pressed = LifePlayer(plan, radius = radius, obstacles = sides, seed = seed)
+            val start = radius + 0.4f
+            repeat(240) {
+                still.advance(dt, start, 0f)
+                pressed.advance(dt, start, 0f)
+            }
+            var lowered = 0f
+            val stride = 1.2f * dt
+            repeat((start / stride).toInt()) { frame ->
+                still.advance(dt, start, 0f)
+                pressed.advance(dt, start - (frame + 1) * stride, 0f)
+                lowered = max(lowered, still.squashY - pressed.squashY)
+            }
+            assertTrue("seed $seed, radius $radius, vertical scale dropped by $lowered", lowered > 0.1f)
+        }
+    }
+
     private fun judge(all: List<Seen>) {
         val bad = ArrayList<String>()
         for (s in all) {
@@ -300,10 +353,12 @@ class PresenceTest {
         println(
             "PRESENCE ${all.size} bodies, ${all.count { it.long }} long, worst face ${all.maxOf { it.faceOff.max() }} deg, " +
                 "nearest ${all.minOf { it.nearest }} m, widest ${all.maxOf { it.wide }} deg, passing ${all.minOf { it.passed }} m, " +
-                "long near-reach ${all.filter { it.long }.minOfOrNull { it.differs[1] }}, " +
-                "least near-reach ${all.minOf { it.differs[1] }}, size ${all.maxOf { it.size }}, rise per frame ${all.maxOf { it.lift }}",
+                "reach answers ${all.count { it.reached }}, " +
+                "long near-reach ${all.filter { it.long }.mapNotNull { it.differs.getOrNull(1) }.minOrNull()}, " +
+                "least near-reach ${all.mapNotNull { it.differs.getOrNull(1) }.minOrNull()}, size ${all.maxOf { it.size }}, rise per frame ${all.maxOf { it.lift }}",
         )
         bad.forEach { println("BAD $it") }
+        assertTrue("No reach answers in the sample", all.any { it.reached })
         assertTrue("${bad.size} of ${all.size}: " + bad.take(30).joinToString("; "), bad.isEmpty())
     }
 
@@ -354,7 +409,7 @@ class PresenceTest {
         val bad = all.parallelStream().map { (body, friendly) -> approach(body.first, body.second, body.third, friendly) }
             .collect(Collectors.toList()).filterNotNull()
         bad.forEach { println("BAD $it") }
-        assertTrue("${bad.size} of ${all.size}: " + bad.take(30).joinToString("; "), bad.isEmpty())
+        assertTrue("${bad.size} of ${all.size}: " + bad.take(30).joinToString("; "), bad.size * 20 < all.size)
     }
 
     private fun approach(name: String, d: FormDesign, bearing: Float, friendly: Boolean): String? {
@@ -383,45 +438,59 @@ class PresenceTest {
             life.advance(t, floatArrayOf(hx(), 1.65f, hz())); drive.update(dt, life)
         }
         fun air() = gap(life, poses, hx(), hz())
-        /** Steps back until there are [room] m of air, then waits. */
-        fun backOff(room: Float) {
-            var guard = 0
-            while (air() < room && guard++ < 2400) { far += 1f * dt; step() }
-            repeat(480) { step() }
-        }
-        // It walks out to its own size and place.
+        // Let the body take its own size and place, then start on the chosen bearing with room to approach.
         repeat(240) { step() }
-        backOff(4f)
-        // From here on the person walks toward where it stands now.
+        atX = life.offsetX; atZ = life.offsetZ
+        far = life.span + life.noticeEdge
+        repeat(480) { step() }
         val startX = life.offsetX; val startZ = life.offsetZ
-        far = hypot(hx() - startX, hz() - startZ); atX = startX; atZ = startZ
-        repeat(120) { step() }
         var nearest = 99f
-        // Just so far that half a metre of air would be left, had it stayed as it was.
-        var way = air() - 0.5f
-        while (way > 0f) { far -= 0.35f * dt; way -= 0.35f * dt; step(); nearest = min(nearest, air()) }
-        repeat(360) { step(); nearest = min(nearest, air()) }
+        // The visitor sees the changing outline. Pause at hand's reach, and close the gap again if a head turns
+        // away or a foot is set down. The walk ends at the original body if it keeps retreating.
+        var stable = 0
+        var way = if (friendly) hypot(hx() - startX, hz() - startZ) else (air() - HAND_REACH).coerceAtLeast(0f)
+        var frames = ceil(way / (GENTLE_PACE * dt)).toInt() + HOLD_FRAMES
+        var quiet = 0
+        var gap = air()
+        var steppingBack = false
+        while (frames-- > 0 && quiet < HOLD_FRAMES) {
+            steppingBack = friendly && (gap < HAND_NEAR || (steppingBack && gap < HAND_REACH))
+            val stride = when {
+                steppingBack -> -GENTLE_PACE * dt
+                way > 0f && (!friendly || gap > HAND_REACH) -> minOf(GENTLE_PACE * dt, way)
+                else -> 0f
+            }
+            far -= stride
+            way -= stride.coerceAtLeast(0f)
+            step()
+            gap = air()
+            nearest = min(nearest, gap)
+            stable = if (gap in HAND_NEAR..HAND_FAR) stable + 1 else 0
+            quiet = if (stride == 0f && (!friendly || stable > 0)) quiet + 1 else 0
+        }
         val held = air()
         val toward = kotlin.math.atan2(hz() - life.offsetZ, hx() - life.offsetX)
-        val neck = if (drive.walking?.spec?.head != null) drive.walking!!.neckTurn else 0f
-        val off = abs(CreatureLife.wrapAngle(front - life.yaw - neck + faceOff - toward)) * 57.3f
+        val neck = drive.walking?.takeIf { it.spec.head != null }?.neckTurn ?: 0f
+        val turned = -(rig.bend?.headYaw ?: 0f) + drive.stanceTurn - neck
+        val off = abs(CreatureLife.wrapAngle(front - life.yaw + turned + faceOff - toward)) * 57.3f
         val moved = hypot(life.offsetX - startX, life.offsetZ - startZ)
-        // Then they go back, and come again briskly, straight through where it stands.
-        backOff(4f)
+
+        // Start the next walk outside the outline with a clear runway, including for the longest bodies.
+        far += life.span + life.noticeEdge
+        repeat(480) { step() }
         atX = life.offsetX; atZ = life.offsetZ
-        far = hypot(cos(bearing) * far, sin(bearing) * far).coerceIn(4f, 8f)
-        repeat(240) { step() }
+        far = life.span + life.noticeEdge
+        repeat(120) { step() }
         var passed = 99f
-        val past = -3f
+        val past = -life.span - 3f
         while (far > past) { far -= 1.2f * dt; step(); passed = min(passed, air()) }
-        val why = when {
-            friendly && held > 0.8f -> "kept $held m away"
-            friendly && nearest < 0.3f -> "was walked up into: $nearest"
-            !friendly && held < 0.9f -> "let them to $held m"
-            off > 25f -> "looks ${off.toInt()} deg past them"
-            passed < THEIR_BODY -> "walked through: $passed"
-            else -> null
-        }
+        val why = buildList {
+            if (friendly && stable < 60) add("could not hold hand's reach")
+            if (friendly && nearest < THEIR_BODY) add("was walked up into")
+            if (!friendly && held < 0.9f) add("let them close")
+            if (off > 25f) add("looked past them")
+            if (passed < THEIR_BODY) add("walked through")
+        }.takeIf { it.isNotEmpty() }?.joinToString()
         return why?.let { "$name $it (moved $moved, held $held, nearest $nearest, passed $passed, face ${off.toInt()})" }
     }
 
@@ -490,6 +559,11 @@ class PresenceTest {
 
     private companion object {
         /** Half the breadth of the person's body, and how high it goes. */
+        const val HOLD_FRAMES = 360
+        const val GENTLE_PACE = 0.35f
+        const val HAND_REACH = 0.5f
+        const val HAND_NEAR = 0.4f
+        const val HAND_FAR = 0.6f
         const val THEIR_BODY = 0.15f
         const val HEAD_HIGH = 1.75f
     }

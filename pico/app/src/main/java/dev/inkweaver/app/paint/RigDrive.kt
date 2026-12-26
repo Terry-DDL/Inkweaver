@@ -161,7 +161,9 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
         if (walker != null && life != null && phaseOverride == null) {
             life.walker = walker
-            return walk(pr, walker)
+            val changed = walk(pr, walker)
+            life.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
+            return changed
         }
         val target = when {
             phaseOverride != null -> 1f
@@ -191,7 +193,11 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (!eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) return still()
+        if (!eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) {
+            val changed = still()
+            life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
+            return changed
+        }
         val rawPhase = phaseOverride ?: life?.cyclePhase ?: 0f
         val phase = if (phaseOverride != null || !hasRigPhase) {
             rigPhase = rawPhase
@@ -263,6 +269,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             for (bind in all) pr.rig.frame.toDesignInPlace(bind.outPos)
         }
         posed = true
+        life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
         return true
     }
 
