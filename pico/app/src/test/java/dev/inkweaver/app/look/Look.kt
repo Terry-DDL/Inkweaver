@@ -160,7 +160,12 @@ fun faceCenterOf(d: FormDesign, batches: List<PaintedBatch>, frontAngle: Float):
 /**
  * The real posing and life motor for one painted subject, shared by [LookKt] and the jury sheet.
  */
-internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, seed: Long) {
+internal class SubjectStage(
+    val design: FormDesign,
+    val world: PaintedWorld,
+    seed: Long,
+    obstacles: List<Obstacle>? = null,
+) {
     val mine: List<PaintedBatch> = world.batches.filter { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }
     val x0: Float; val x1: Float; val y0: Float; val y1: Float; val z0: Float; val z1: Float
     val midX: Float; val midY: Float; val midZ: Float
@@ -168,6 +173,7 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
     val reach: Float = world.sculptureReach
     val worldScale: Float
     val rig: PartRig?
+    val prepared: PreparedPartRig?
     val binds = LinkedHashMap<Int, PartRig.SkinBinding>()
     val drive: RigDrive
     val life: CreatureLife
@@ -206,11 +212,12 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
                 }
             }
         }
-        val prepared = if (rig != null && binds.isNotEmpty()) {
+        prepared = if (rig != null && binds.isNotEmpty()) {
             PreparedPartRig(rig, binds, shells = world.legShells[0], fans = world.movingFans[0].orEmpty())
         } else null
         drive = RigDrive(prepared, midX, midZ)
-        life = CreatureLife(design, reach, world.worldItems.map { Obstacle(it.x, it.z, it.core) }, seed, legCount = rig?.legCount ?: 0, frontAngle = front)
+        val obs = obstacles ?: world.worldItems.map { Obstacle(it.x, it.z, it.core, it.kind) }
+        life = CreatureLife(design, reach, obs, seed, legCount = rig?.legCount ?: 0, frontAngle = front)
         plan = SubjectActPlan.of(design, mine.map { it.positions }, mine.map { it.indices }, BooleanArray(mine.size) { mine[it].texture == PaintTexture.SOLID })
         player = plan?.let { p ->
             ActPlayer(p.rules) { rule ->
@@ -218,6 +225,11 @@ internal class SubjectStage(val design: FormDesign, val world: PaintedWorld, see
                 if (rule.kind == ActKind.STEP && step != null) life.play(LifeStep(step, strength = 0.7f, secs = maxOf(0.6f, rule.secs)))
             }
         }
+    }
+
+    fun touch(t: Float, eye: FloatArray) {
+        life.touch(t, eye[0], eye[2])
+        player?.touch("")
     }
 
     fun step(dt: Float, t: Float, eye: FloatArray) {
