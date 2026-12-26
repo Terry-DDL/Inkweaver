@@ -2,7 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- For the design service. Without one in the build, nothing is sent. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
+        android:allowBackup="false"
         android:name=".platform.SpatialApplication"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
