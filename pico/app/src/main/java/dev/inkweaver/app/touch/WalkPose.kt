@@ -84,8 +84,11 @@ internal fun Walker.pose(low: FloatArray, dt: Float, quick: Float) {
         Stand.REAR -> low[1] += min(0.55f * max(long, height), spec.rearSlope * long) * amount
         Stand.UP -> {}
     }
-    low[0] += gestureRear
-    low[1] += gestureFront
+    // One end higher than the other tips the trunk: over a short one that swings the body like a lever, so only so
+    // far; what is left of the movement, both ends make together.
+    val over = (gestureFront - gestureRear).let { it - it.coerceIn(-GESTURE_PITCH * long, GESTURE_PITCH * long) }
+    low[0] += gestureRear + 0.5f * over
+    low[1] += gestureFront - 0.5f * over
     // A leg folds only so far: the posture ends there.
     for (f in feet) if ((poseAmount > 0f || gestureFront < 0f || gestureRear < 0f) && !raised(f)) {
         val least = lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2])) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.08f * f.length
@@ -279,6 +282,9 @@ internal fun Walker.trunk() {
         )
     }
 }
+
+/** The most a gesture tips the trunk, as height over its own length. */
+private const val GESTURE_PITCH = 0.45f
 
 /** How far one neck bends up or down, in radians: about 25 degrees. */
 private const val NECK_BEND = 0.436f

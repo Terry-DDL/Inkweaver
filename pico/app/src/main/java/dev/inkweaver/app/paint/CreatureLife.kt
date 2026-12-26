@@ -32,6 +32,7 @@ import dev.inkweaver.app.touch.MotionSoundEvent
 import dev.inkweaver.app.touch.Obstacle
 import dev.inkweaver.app.touch.Stand
 import dev.inkweaver.app.touch.Walker
+import kotlin.math.abs
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -471,7 +472,11 @@ internal class CreatureLife(
         val low = player.bashful
         walker.gestureFront = front - tall / 6f * low
         walker.gestureRear = rear
-        walker.gestureSide = side
+        // A sway turns the trunk about its rear end: the farthest part moves as far as the gesture says, not more, or a
+        // short trunk would whip a long beak or tail round.
+        val t = walker.spec.trunk
+        val span = abs(t[t.size - 3] - t[0])
+        walker.gestureSide = side * span / maxOf(span, drawnLongest, 1e-3f)
         walker.gestureHead = head + 0.45f * low
     }
 

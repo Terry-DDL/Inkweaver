@@ -163,8 +163,8 @@ internal class Flight(private val length: Float) {
         val looking = way == Way.LOOK
         val heeding = heed > 0f && way != Way.CIRCLE
         val wantHeading = if (looking || heeding) atan2(az - z, ax - x) + 0.08f * sin(clock * 0.9f) else atan2(dz, dx)
-        val most = if (heeding) HEED_TURN else max(1.2f, cruise / (0.3f * length + 0.3f))
-        val turn = (CreatureLife.wrapAngle(wantHeading - heading) * if (heeding) 4f else 2.5f).coerceIn(-most, most)
+        val most = max(1.2f, cruise / (0.3f * length + 0.3f))
+        val turn = (CreatureLife.wrapAngle(wantHeading - heading) * 2.5f).coerceIn(-most, most)
         heading = CreatureLife.wrapAngle(heading + turn * dt)
         bank += ((if (looking) 0f else -turn * 0.3f).coerceIn(-0.4f, 0.4f) - bank) * (1f - exp(-3f * dt))
 
@@ -176,8 +176,6 @@ internal class Flight(private val length: Float) {
         speed += (wantSpeed - speed).coerceIn(-2f * dt, 2f * dt)
         var mx = cos(heading) * speed * dt
         var mz = sin(heading) * speed * dt
-        // Facing them, it cannot fly where it looks: it drifts to its place.
-        if (heeding && !looking) { mx = 0f; mz = 0f }
         if ((looking || heeding) && flat > 1e-3f) {
             // Hovering, it keeps its place before them, and drifts after them when they go.
             val go = min(cruise, flat * 1.5f) * dt / flat
@@ -290,10 +288,9 @@ internal class Flight(private val length: Float) {
         private const val EYES = 1.5f
         /** Metres a second: somebody coming faster than this is rushing at it. */
         private const val HURRY = 0.9f
-        /** And from this speed they are coming up to it; how long it heeds them, and how fast it turns to them. */
+        /** And from this speed they are coming up to it; how long it heeds them. */
         private const val HEED = 0.25f
         private const val HEED_SEC = 6f
-        private const val HEED_TURN = 3f
         private const val LOOK_SEC = 9f
         /** Metres a second: slower than this, somebody is standing; after this long it comes. */
         private const val STILL = 0.2f
