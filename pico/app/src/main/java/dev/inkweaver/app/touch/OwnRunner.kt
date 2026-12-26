@@ -18,8 +18,20 @@ import kotlin.random.Random
 /** How it feels just now, by its slow inner clock. */
 enum class OwnMood { AT_EASE, PLAYFUL, TIRED }
 
+/** What of the body decides what it can do by itself: its legs, whether it rests on the ground, how it springs. */
+data class OwnBody(val legs: Int = 0, val grounded: Boolean = true, val leap: Float = 0f) {
+    fun can(word: OwnWord): Boolean = when (word) {
+        // A limb to spare while it stands on another.
+        OwnWord.SCRATCH -> grounded && legs >= 2
+        OwnWord.DIG -> grounded && legs >= 1
+        OwnWord.SIT, OwnWord.LIE, OwnWord.ROLL_OVER -> grounded
+        OwnWord.POUNCE -> legs >= 1 || leap > 0f
+        else -> true
+    }
+}
+
 /**
- * The life a being has for itself (IW-73): it picks one of its [entries], finds that kind of place among the [world]'s
+ * The life a being has for itself (IW-73): it picks one of its [entries] or of the things any body like it does, finds that kind of place among the [world]'s
  * things as they really stand (read afresh each time, as seen from its home), goes there and does the words. A slow
  * clock from its temper makes it hungry for play or tired, so that the third minute differs from the first. It only
  * wishes; [LifePlayer] moves.
@@ -33,12 +45,19 @@ class OwnRunner(
     private val seed: Long,
     /** How near to a person who stands still it keeps, in metres; 0 for one that does not seek company. */
     private val company: Float = 0f,
+    private val body: OwnBody = OwnBody(),
 ) {
+    /** Its own answer's things first, then what else its body and temper allow (IW-148). */
+    private val all: List<OwnEntry> = (entries + around(temper))
+        .map { e -> e.copy(does = e.does.filter(body::can)) }
+        .filter { it.does.isNotEmpty() }
+    private val ownCount = entries.count { e -> e.does.any(body::can) }
     private var stoodX = 0f
     private var stoodZ = 0f
     private var stoodSec = 0f
     /** The person has stood so long that it stays by them. */
-    private val keeping get() = company > 0f && stoodSec > COMPANY_AFTER
+    // Someone beyond where it goes cannot be kept by: it has its own life then.
+    private val keeping get() = company > 0f && stoodSec > COMPANY_AFTER && hypot(stoodX, stoodZ) < OWN_RANGE
     var active = false; private set
     var walking = false; private set
     /** On the way to the place, before the first word there. */
@@ -79,8 +98,12 @@ class OwnRunner(
     private var thingZ = 0f
     private var thingRadius = 0f
     private var flyer: Obstacle? = null
-    private val done = IntArray(entries.size)
+    /** At which choice each word was last done; 0 for never. */
+    private val did = IntArray(OwnWord.entries.size)
     private var count = 0
+    private var lastWord: OwnWord? = null
+    /** Time spent going and doing since the last rest. */
+    private var busy = 0f
 
     init { reset() }
 
@@ -88,7 +111,7 @@ class OwnRunner(
         rng = Random(seed)
         energy = 0.75f - 0.2f * temper.fear
         hunger = 0.25f + 0.3f * temper.play
-        mood = OwnMood.AT_EASE; clock = 0f; count = 0; done.fill(0)
+        mood = OwnMood.AT_EASE; clock = 0f; count = 0; did.fill(0); lastWord = null
         interrupt(); pause = 0.5f
         stoodSec = 0f
     }
@@ -96,14 +119,18 @@ class OwnRunner(
     /** Someone came, or an answer runs: whatever it was doing is dropped at once. */
     fun interrupt() {
         if (active || word != null || going) pause = 1.5f
-        active = false; walking = false; going = false; word = null; place = null; words = emptyList(); flyer = null
+        active = false; walking = false; going = false; word = null; place = null; words = emptyList(); flyer = null; busy = 0f
         faceTo = Float.NaN; lookBack = false; ripple = false
         pose.clear()
     }
 
     /** Something else has the body for a moment; the plan is kept. */
     fun suspend() {
-        if (word != null) { going = true; goalX = spotX; goalZ = spotZ }
+        if (word != null) {
+            // What was seen is not done over again: it goes on with the next.
+            index++
+            going = index < words.size; goalX = spotX; goalZ = spotZ
+        }
         if (going) { walkSec = 0f; stuckSec = 0f; bestLeft = Float.MAX_VALUE }
         active = false; walking = false; word = null; faceTo = Float.NaN; lookBack = false; ripple = false
         pose.clear()
@@ -136,6 +163,7 @@ class OwnRunner(
         if (backIn < -LOOK_BACK_SEC) backIn = 5f + rng.nextFloat() * 6f
         lookBack = backIn < 0f
         walking = false
+        if (going || word != null) busy += dt
         flyer?.let { follow(it) }
         if (going) {
             walking = true
@@ -156,8 +184,12 @@ class OwnRunner(
         if (t >= secs) {
             word = null
             index++
-            pause = if (index < words.size) 0.6f else (if (mood == OwnMood.TIRED) 3f else 1.2f) + rng.nextFloat() * 2f
-            if (index >= words.size) flyer = null
+            if (index < words.size) pause = 0.6f else {
+                // A third of the time it only stands and looks: half as long as it was busy.
+                pause = (busy * CALM).coerceIn(2f, 12f) + rng.nextFloat() * 2f + if (mood == OwnMood.TIRED) 1.5f else 0f
+                busy = 0f
+                flyer = null
+            }
         }
     }
 
@@ -178,46 +210,60 @@ class OwnRunner(
         }
     }
 
-    /** The one left longest, leaning to what it feels like; a place that is not in this world is passed over. */
+    /** What it has not done longest, leaning to what it feels like and what is near; never the same act twice running. */
     private fun choose(x: Float, z: Float, footprint: Float, headX: Float, headZ: Float, keep: Float) {
-        var best = -1
         var bestScore = -Float.MAX_VALUE
         var bestSpot: FloatArray? = null
         var bestFlyer: Obstacle? = null
+        var bestPlace = OwnPlace.HOME
+        var bestWords: List<OwnWord> = emptyList()
         // It comes back to them in between.
-        if (keeping && place != OwnPlace.PERSON && rng.nextFloat() < 0.5f) {
-            find(OwnPlace.PERSON, x, z, footprint, headX, headZ, keep)?.let { spot ->
-                place = OwnPlace.PERSON
-                words = listOf(OwnWord.LOOK_UP, OwnWord.SIT)
-                index = 0
-                aim(spot, null)
+        if (keeping && place != OwnPlace.PERSON && rng.nextFloat() < 0.3f) {
+            val back = fresh(listOf(OwnWord.LOOK_UP, OwnWord.SIT))
+            val spot = if (back.isEmpty()) null else find(OwnPlace.PERSON, x, z, footprint, headX, headZ, keep)
+            if (spot != null) {
+                take(OwnPlace.PERSON, back, spot, null)
                 return
             }
         }
-        for (i in entries.indices) {
-            val entry = entries[i]
+        for (i in all.indices) {
+            val entry = all[i]
+            val does = fresh(when (mood) {
+                // Tired, it yawns first and rests where it meant to play.
+                OwnMood.TIRED -> listOf(OwnWord.YAWN) + entry.does.map { if (!it.lively) it else if (body.can(OwnWord.LIE)) OwnWord.LIE else OwnWord.BASK }
+                OwnMood.PLAYFUL -> if (entry.does.any { it.lively } || !body.can(OwnWord.POUNCE)) entry.does else entry.does + OwnWord.POUNCE
+                OwnMood.AT_EASE -> entry.does
+            })
+            if (does.isEmpty()) continue
             val spot = find(entry.at, x, z, footprint, headX, headZ, keep) ?: continue
-            var score = (count - done[i]).toFloat() + (if (done[i] == 0) 2f else 0f) + rng.nextFloat() * 1.5f
+            var score = does.map { if (did[it.ordinal] == 0) AGE_MOST + 2f else minOf(count - did[it.ordinal], AGE_MOST.toInt()).toFloat() }.average().toFloat() +
+                rng.nextFloat() * 2f
+            // What the drawing itself said counts for more.
+            if (i < ownCount) score += 2f
             if (mood == OwnMood.PLAYFUL && entry.does.any { it.lively }) score += 3f
             if (mood == OwnMood.TIRED) score += if (entry.does.any { it.restful }) 4f else if (entry.does.any { it.lively }) -3f else 0f
-            if (entry.at == place) score -= 5f
+            if (entry.at == place) score -= 3f
             // A short way is taken more readily.
             score -= 0.45f * hypot(spot[0] - x, spot[1] - z)
-            if (score > bestScore) { best = i; bestScore = score; bestSpot = spot; bestFlyer = pending }
+            if (score > bestScore) { bestScore = score; bestSpot = spot; bestFlyer = pending; bestPlace = entry.at; bestWords = does }
         }
-        if (best < 0) { pause = 3f; return }
-        val entry = entries[best]
+        val spot = bestSpot
+        if (spot == null) { pause = 3f; return }
+        take(bestPlace, bestWords, spot, bestFlyer)
+    }
+
+    /** The words without any that would repeat the one before it. */
+    private fun fresh(does: List<OwnWord>): List<OwnWord> {
+        var before = lastWord
+        return does.filter { w -> (w != before && body.can(w)).also { if (it) before = w } }
+    }
+
+    private fun take(at: OwnPlace, does: List<OwnWord>, spot: FloatArray, met: Obstacle?) {
         count++
-        done[best] = count
-        place = entry.at
-        words = when (mood) {
-            // Tired, it yawns first and lies down where it meant to play.
-            OwnMood.TIRED -> listOf(OwnWord.YAWN) + entry.does.map { if (it.lively) OwnWord.LIE else it }
-            OwnMood.PLAYFUL -> if (entry.does.any { it.lively }) entry.does else entry.does + OwnWord.POUNCE
-            OwnMood.AT_EASE -> entry.does
-        }
+        place = at
+        words = does
         index = 0
-        aim(bestSpot!!, bestFlyer)
+        aim(spot, met)
     }
 
     private fun aim(spot: FloatArray, met: Obstacle?) {
@@ -263,14 +309,14 @@ class OwnRunner(
         fun nearest(far: Float, fits: (WorldKind) -> Boolean): Obstacle? = world
             .filter { it.kind != null && fits(it.kind) && hypot(it.x, it.z) - it.radius < far }
             .minByOrNull { hypot(it.x - x, it.z - z) }
-        /** Of some places about home, the one farthest from every tall thing. */
+        /** Of some places about home, or about whoever it keeps by, the one farthest from every tall thing. */
         fun clearest(reach: Float): FloatArray? {
             var best: FloatArray? = null
             var room = -1f
             repeat(16) {
                 val a = rng.nextFloat() * 2f * PI.toFloat()
                 val r = reach * (0.45f + 0.55f * rng.nextFloat())
-                val found = spot(cos(a) * r, sin(a) * r) ?: return@repeat
+                val found = (if (keeping) spot(headX + cos(a) * company * 0.9f, headZ + sin(a) * company * 0.9f) else spot(cos(a) * r, sin(a) * r)) ?: return@repeat
                 val free = world.filter { it.solid && it.kind != null }.minOfOrNull { hypot(it.x - found[0], it.z - found[1]) - it.radius } ?: 9f
                 val score = minOf(free, 4f) + 0.3f * hypot(found[0] - x, found[1] - z)
                 if (score > room) { room = score; best = found }
@@ -327,6 +373,7 @@ class OwnRunner(
     private fun begin() {
         val next = words.getOrNull(index) ?: return
         word = next
+        lastWord = next; did[next.ordinal] = count
         t = 0f; rippleIn = 0f
         spotX = goalX; spotZ = goalZ
         secs = (when (next) {
@@ -429,6 +476,29 @@ class OwnRunner(
     }
 
     private companion object {
+        const val CALM = 0.6f
+        /** Beyond this many choices ago, one act is as long left as another. */
+        const val AGE_MOST = 6f
+
+        /** What any body does about the kinds of place there are; [OwnBody] leaves out what it cannot. */
+        fun around(temper: LifeTemper): List<OwnEntry> = buildList {
+            fun add(at: OwnPlace, vararg does: OwnWord) = add(OwnEntry(at, does.toList()))
+            add(OwnPlace.OPEN, OwnWord.LISTEN)
+            add(OwnPlace.OPEN, OwnWord.GROOM)
+            add(OwnPlace.OPEN, OwnWord.SCRATCH)
+            add(OwnPlace.OPEN, OwnWord.LOOK_UP)
+            add(OwnPlace.OPEN, OwnWord.YAWN, OwnWord.SIT)
+            add(OwnPlace.FLOWER, OwnWord.SNIFF)
+            add(OwnPlace.WATER, OwnWord.DRINK)
+            add(OwnPlace.TREE, OwnWord.RUB_ON)
+            add(OwnPlace.ROCK, OwnWord.DIG)
+            add(OwnPlace.SHADE, OwnWord.LIE)
+            add(OwnPlace.LIGHT, OwnWord.BASK)
+            add(OwnPlace.FLYER, OwnWord.FOLLOW)
+            if (temper.play >= 0.4f) { add(OwnPlace.OPEN, OwnWord.DANCE); add(OwnPlace.OPEN, OwnWord.BOW) }
+            if (temper.fear >= 0.5f) add(OwnPlace.TREE, OwnWord.HIDE_BEHIND)
+            if (temper.anger >= 0.5f) add(OwnPlace.OPEN, OwnWord.PACE)
+        }
         const val OWN_RANGE = LifePlayer.OWN_LEASH - 0.2f
         /** How far from home a thing may stand and still be the place meant: it goes as near as it may. */
         val SIDES = floatArrayOf(0f, 1.2f, -1.2f, 2.4f, -2.4f, 3.14f)

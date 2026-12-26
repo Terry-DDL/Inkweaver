@@ -105,7 +105,9 @@ class OwnLifeTest {
         val words = done.map { it.substringAfter(':') }.toSet()
         println("OWN $name home-far=${"%.1f".format(far)} way=${"%.1f".format(travelled)}m top=${"%.1f".format(fastest)} head=${"%.1f".format(headNear)} " +
             "mine=${alone.toInt()}s walking=${walked.toInt()}s doing=${acting.toInt()}s moods=$moods places=${places.size} words=${words.size} | ${done.joinToString(", ")}")
-        if (words.size < 3) errs += "$name does only $words"
+        if (words.size < 4) errs += "$name does only $words"
+        val acts = done.map { it.substringAfter(':') }
+        if (acts.zipWithNext().any { (a, b) -> a == b }) errs += "$name does one thing twice running"
         if (atLast.isEmpty()) errs += "$name has stopped living"
         if (busyNear > 0.2f) errs += "$name keeps to itself when they come"
         if (fastest > 6f) errs += "$name jumps at $fastest m/s"
@@ -132,6 +134,45 @@ class OwnLifeTest {
                 if (t > 35f) far = maxOf(far, hypot(x - 4f, z - 3f))
             }
             assertTrue("it keeps $far m away", far < 4f)
+        }
+    }
+
+    /** Made-up bodies, places and tempers: watched from afar, each does four things that fit it, and rests (IW-148). */
+    @Test
+    fun anyBodyLivesAVariedCalmLifeAmongAnyThings() {
+        val seed = System.nanoTime()
+        val rng = kotlin.random.Random(seed)
+        val kinds = listOf(WorldKind.PINE, WorldKind.ROCK, WorldKind.PEONY, WorldKind.REED, WorldKind.BUTTERFLY, WorldKind.FERN)
+        repeat(60) { n ->
+            val temper = LifeTemper(rng.nextFloat(), rng.nextFloat(), rng.nextFloat(), rng.nextFloat())
+            val body = dev.inkweaver.app.touch.OwnBody(rng.nextInt(13), rng.nextInt(4) > 0, if (rng.nextBoolean()) rng.nextFloat() else 0f)
+            val things = kinds.filter { rng.nextBoolean() }.map { Obstacle(rng.nextFloat() * 10f - 5f, rng.nextFloat() * 10f - 5f, 0.4f, it) }
+            val entries = if (rng.nextBoolean()) OwnLives.derive(temper) else listOf(OwnEntry(OwnPlace.entries.random(rng), listOf(OwnWord.entries.random(rng))))
+            val company = if (rng.nextBoolean()) 2f + rng.nextFloat() * 2f else 0f
+            val own = dev.inkweaver.app.touch.OwnRunner(entries, temper, things, false, false, rng.nextLong(), company, body)
+            val hx = rng.nextFloat() * 6f - 3f
+            val hz = 8f
+            var x = 0f
+            var z = 0f
+            var t = 0f
+            var calm = 0f
+            var last: OwnWord? = null
+            val acts = ArrayList<OwnWord>()
+            while (t < 120f) {
+                own.advance(0.1f, x, z, 0.5f, hx, hz, 1.5f)
+                if (own.walking) {
+                    val d = hypot(own.goalX - x, own.goalZ - z)
+                    if (d > 1e-3f) { x += (own.goalX - x) / d * min(d, 0.1f); z += (own.goalZ - z) / d * min(d, 0.1f) }
+                } else if (own.word == null) calm += 0.1f
+                own.word?.let { if (it != last) acts.add(it) }
+                last = own.word
+                t += 0.1f
+            }
+            val note = "seed $seed being $n $body company $company: $acts"
+            assertTrue("few $note", acts.toSet().size >= 4)
+            assertTrue("unfit $note", acts.all(body::can))
+            assertTrue("twice $note", acts.zipWithNext().none { (a, b) -> a == b })
+            assertTrue("calm ${calm / t} $note", calm / t >= 0.3f)
         }
     }
 
