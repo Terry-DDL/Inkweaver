@@ -55,7 +55,7 @@ internal class SkyResult(
 }
 
 /**
- * Coloured Chinese painting (青绿设色) cloud-sea and summit-above-clouds geometry for `Setting.AIR` samples (IW-141).
+ * Coloured Chinese painting (blue-green mineral style) cloud-sea and summit-above-clouds geometry for `Setting.AIR` samples (IW-141).
  * Reuses [HillMist], [WorldKit] rocks/pines/mountains/clouds, [Placer], and [PetalFall] (`ParticleComponent`).
  */
 internal object SkyPlan {
@@ -65,7 +65,7 @@ internal object SkyPlan {
     private val BUILDINGS = setOf(WorldKind.PAGODA, WorldKind.PAVILION, WorldKind.HOUSE)
     private val TREES = setOf(WorldKind.PINE, WorldKind.PLUM, WorldKind.OLD_TREE, WorldKind.WILLOW, WorldKind.POPLAR, WorldKind.BAMBOO)
 
-    // Mineral pigments shared with Chinese blue-green landscape painting (青绿山水).
+    // Mineral pigments shared with Chinese blue-green landscape painting.
     private val AZURITE_DEEP = Painter.rgb(0x164566)
     private val AZURITE = Painter.rgb(0x246288)
     private val MALACHITE_DEEP = Painter.rgb(0x1e5c48)
