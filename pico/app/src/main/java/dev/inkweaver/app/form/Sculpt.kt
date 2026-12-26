@@ -160,6 +160,15 @@ object Sculptor {
             for (i in out.indices) {
                 val a = boxes[i] ?: continue
                 if (a.minY <= 0.15f) continue // Keep ground-resting parts anchored.
+                // What a neck or a stalk already holds, and the stalk itself, hang where they were meant to.
+                if (out.indices.any { j ->
+                        val b = boxes[j]
+                        j != i && b != null && (
+                            stalk(out[j], a.minX, a.minY, a.minZ, a.maxX, a.maxY, a.maxZ) ||
+                                stalk(out[i], b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ)
+                            )
+                    }
+                ) continue
                 var bestGap = maxGap + 1e-4f
                 var moveX = 0f; var moveY = 0f; var moveZ = 0f
                 for (j in out.indices) {
@@ -204,6 +213,12 @@ object Sculptor {
         }
         return out
     }
+
+    /** An end of the limb [p] lies within the given bounds. */
+    private fun stalk(p: Part, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float): Boolean =
+        p is Limb && p.nodes.size >= 8 && intArrayOf(0, p.nodes.size - 4).any {
+            p.nodes[it] in x0..x1 && p.nodes[it + 1] in y0..y1 && p.nodes[it + 2] in z0..z1
+        }
 
     /**
      * Solids the grid cannot hold are thickened. No point is farther than sqrt(3)/2 = 0.866 steps from a
