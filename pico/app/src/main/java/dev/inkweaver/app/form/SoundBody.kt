@@ -9,17 +9,18 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Makes any creature answer one sound body (IW-160), by laws of shape alone. [settle] comes before [Anatomy]: the body
- * onto the mirror plane, and one chain for one body. [join] comes after it: eyes on the head and alike, nothing on the
- * head larger than the head, and nothing that touches nothing. A sound answer comes back as the same object.
+ * Makes any creature answer with eyes one sound body (IW-160), by laws of shape alone. [settle] comes before [Anatomy]:
+ * the body onto the mirror plane, one chain for one body, nothing that touches nothing. [join] comes after it: eyes on
+ * the head and alike, nothing on the head larger than the head, and again nothing loose, for standing can pull parts
+ * apart. A sound answer comes back as the same object.
  */
 object SoundBody {
-    fun settle(design: FormDesign): FormDesign = each(design) { single(flatten(it)) }
+    fun settle(design: FormDesign): FormDesign = each(design) { attach(single(flatten(it))) }
 
     fun join(design: FormDesign): FormDesign = each(design) { attach(face(it)) }
 
     private fun each(design: FormDesign, repair: (FormDesign) -> FormDesign): FormDesign {
-        fun one(d: FormDesign) = if (d.kind == DesignKind.CREATURE && d.parts.any(::solid)) repair(d) else d
+        fun one(d: FormDesign) = if (d.kind == DesignKind.CREATURE && d.parts.any(::solid) && d.details.any { it is Eye }) repair(d) else d
         val first = one(design)
         val others = design.others.map(::one)
         if (others.indices.all { others[it] === design.others[it] }) return first
@@ -152,7 +153,7 @@ object SoundBody {
 
     /** The direction out of the clay at [q]. */
     private fun outward(solids: List<Part>, q: P3): P3 {
-        val e = 0.004f
+        val e = 0.02f
         val x = depth(solids, q.x + e, q.y, q.z) - depth(solids, q.x - e, q.y, q.z)
         val y = depth(solids, q.x, q.y + e, q.z) - depth(solids, q.x, q.y - e, q.z)
         val z = depth(solids, q.x, q.y, q.z + e) - depth(solids, q.x, q.y, q.z - e)
