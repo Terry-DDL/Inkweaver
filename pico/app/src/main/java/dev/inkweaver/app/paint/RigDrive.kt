@@ -154,6 +154,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         val k = if (usableSize) size else 1f
         if (!usableSize) life?.walker = null
         if (life != null) {
+            if (life.placed) { life.placed = false; atX = life.offsetX; atZ = life.offsetZ }
             trackX += (life.offsetX - atX) / k; trackZ += (life.offsetZ - atZ) / k
             atX = life.offsetX; atZ = life.offsetZ
         }

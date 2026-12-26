@@ -225,6 +225,8 @@ internal class CreatureLife(
     var comesNearer = false
     private var seenSec = 0f
     private var shown = false
+    /** Just set down elsewhere; whoever follows its path starts afresh. */
+    var placed = false
     /** True while it still stands as drawn. */
     val holding: Boolean get() = firstSeen && seenSec < HOLD_SEC
     /** Its head has turned, and it may set out. */
@@ -241,6 +243,9 @@ internal class CreatureLife(
         }
         val turn = if (cos(frontAngle) < -0.1f) -DEPTH_TURN else DEPTH_TURN
         player.show(frontAngle - atan2(headX - homeX, headZ - homeZ) + turn)
+        // It is put there, it does not walk or trail there.
+        walker?.reset(); walked = false
+        placed = true
     }
     /** Its size once out; a long flyer is never smaller than makes it impressive. */
     private val stature = if (flyer && long) (plan.stature ?: LONG_FLYER).coerceIn(3f, 6f) else plan.stature

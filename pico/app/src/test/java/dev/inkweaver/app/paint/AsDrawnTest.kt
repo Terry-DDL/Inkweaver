@@ -48,6 +48,28 @@ class AsDrawnTest {
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
+    @Test fun legsDoNotStepWhileItIsLookedAt() {
+        val bad = ArrayList<String>()
+        var walkers = 0
+        for ((name, d) in all) {
+            val front = BodyFront.angle(d)
+            val skeleton = PartRig.create(d, groundY = 0f, frontAngle = front)?.skeleton ?: continue
+            val spec = skeleton.spec(0f, 0f, 0f)
+            if (!spec.canWalk || CreatureLife.flies(d, 4)) continue
+            walkers++
+            val l = life(d)
+            l.walker = dev.inkweaver.app.touch.Walker(spec)
+            var fastest = 0f
+            for (i in 0..(3 * 60)) {
+                l.advance(i / 60f, head)
+                if (i > 2) fastest = maxOf(fastest, l.walker!!.speed)
+            }
+            if (fastest > 0.05f) bad += "$name steps at $fastest"
+        }
+        assertTrue(walkers > 5)
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
     @Test fun madeThingsAreNeverLeftEdgeOn() {
         val bad = ArrayList<String>()
         var things = 0
