@@ -113,23 +113,78 @@ object BodyFront {
 
     private val VIEWER = (PI / 2).toFloat()
 
-    private fun frontEyePair(design: FormDesign): Boolean {
-        val eyes = design.details.filterIsInstance<Eye>()
-        if (eyes.size != 2 || eyes.any { it.mirror || it.look.z <= abs(it.look.x) }) return false
+    private fun viewerEyes(eyes: List<Eye>): List<Eye>? {
+        if (eyes.size != 2 || eyes.any { it.mirror || it.look.z <= abs(it.look.x) }) return null
         val (a, b) = eyes.map { it.center }
         val wide = abs(a.x - b.x)
-        if (wide <= 2f * maxOf(abs(a.z - b.z), abs(a.y - b.y))) return false
+        return eyes.takeIf { wide > 2f * maxOf(abs(a.z - b.z), abs(a.y - b.y)) }
+    }
+
+    private fun frontEyePair(design: FormDesign): Boolean {
+        val eyes = viewerEyes(design.details.filterIsInstance<Eye>()) ?: return false
+        val (a, b) = eyes.map { it.center }
         // Both eyes must belong to the same broad surface, even if that surface sits at one end of a long body.
         return design.parts.any { part ->
             if (part.mirror) return@any false
             val (centre, half) = when (part) {
                 is Ball -> if (part.cut) return@any false else part.center to part.radii
                 is Box -> part.center to boxHalf(part)
-                is Limb -> return@any false
+                is Limb -> return@any supportsFrontEyes(part, eyes)
             }
             half.x >= 1.5f * half.z && listOf(a, b).all {
                 abs(it.x - centre.x) <= half.x && abs(it.y - centre.y) <= half.y &&
                     it.z >= centre.z && it.z <= centre.z + 1.5f * half.z
+            }
+        }
+    }
+
+    internal fun frontFaceLimb(parts: List<Part>, eyes: List<Eye>): Limb? {
+        val pair = viewerEyes(eyes) ?: return null
+        return parts.filterIsInstance<Limb>().firstOrNull { !it.mirror && supportsFrontEyes(it, pair) }
+    }
+
+    /** Keep an authored socket opening and leave clay behind the drawn eye to seat it. */
+    internal fun keepFrontSockets(design: FormDesign): FormDesign {
+        val eyes = design.details.filterIsInstance<Eye>()
+        if (frontFaceLimb(design.parts, eyes) == null) return design
+        val parts = design.parts.map { p ->
+            if (p !is Ball || !p.cut || p.mirror) return@map p
+            val eye = eyes.singleOrNull {
+                hypot(p.center.x - it.center.x, p.center.y - it.center.y) <= it.radius * 0.5f &&
+                    Anatomy.distance(p, it.center) < 0f
+            } ?: return@map p
+            val back = eye.center.z - eye.radius * 0.25f
+            val front = p.center.z + p.radii.z
+            if (back <= p.center.z - p.radii.z) return@map p
+            Ball(P3(p.center.x, p.center.y, (front + back) * 0.5f), P3(p.radii.x, p.radii.y, (front - back) * 0.5f),
+                true, p.blend, p.mirror).also { it.tag = p.tag }
+        }
+        if (parts.indices.all { parts[it] === design.parts[it] }) return design
+        return with(design) {
+            FormDesign(name, story, kind, viewDistance, skin, parts, details, world, nature, life, declaredLegs,
+                others, atX, atZ, drawnLines)
+        }
+    }
+
+    /** An upright clay chain can carry a frontal face across its cross-section as well. */
+    private fun supportsFrontEyes(part: Limb, eyes: List<Eye>): Boolean {
+        if (part.move == PartMove.STEP || part.move == PartMove.FLAP) return false
+        val n = part.nodes
+        val level = (eyes[0].center.y + eyes[1].center.y) * 0.5f
+        return (4 until n.size step 4).any { i ->
+            val j = i - 4
+            val dy = n[i + 1] - n[j + 1]
+            val dx = n[i] - n[j]
+            val dz = n[i + 2] - n[j + 2]
+            if (abs(dy) <= hypot(dx, dz)) return@any false
+            val t = (level - n[j + 1]) / dy
+            if (t !in 0f..1f) return@any false
+            val x = n[j] + t * dx
+            val z = n[j + 2] + t * dz
+            val r = n[j + 3] + t * (n[i + 3] - n[j + 3])
+            (eyes[0].center.x - x) * (eyes[1].center.x - x) < 0f && eyes.all {
+                val depth = it.center.z - z
+                depth >= 0.5f * r && hypot(it.center.x - x, depth) <= r + it.radius
             }
         }
     }
