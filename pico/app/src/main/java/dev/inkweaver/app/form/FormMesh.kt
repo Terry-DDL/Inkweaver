@@ -62,11 +62,14 @@ internal class IntList(capacity: Int = 1024) {
 internal class MeshBuffer {
     val positions = FloatList()
     private val colors = FloatList()
+    private val thins = FloatList()
     val indices = IntList()
     val vertexCount get() = positions.size / 3
     private var r = 1f
     private var g = 1f
     private var b = 1f
+    private var thinVal = 0f
+    private var hasThin = false
 
     fun color(rgb: Int, gain: Float = 1f) = color(
         (rgb shr 16 and 255) / 255f * gain, (rgb shr 8 and 255) / 255f * gain, (rgb and 255) / 255f * gain,
@@ -76,9 +79,16 @@ internal class MeshBuffer {
         r = red.coerceIn(0f, 1f); g = green.coerceIn(0f, 1f); b = blue.coerceIn(0f, 1f)
     }
 
+    /** Sets thinness/translucency hint (`0` = opaque core/arm/shaft, `1` = gossamer backlit edge) for subsequent vertices (IW-99c). */
+    fun thin(t: Float) {
+        thinVal = t.coerceIn(0f, 1f)
+        if (thinVal > 1e-4f) hasThin = true
+    }
+
     fun vertex(x: Float, y: Float, z: Float): Int {
         positions.add(x); positions.add(y); positions.add(z)
         colors.add(r); colors.add(g); colors.add(b)
+        thins.add(thinVal)
         return vertexCount - 1
     }
 
@@ -99,7 +109,11 @@ internal class MeshBuffer {
      * Computes area-weighted normals, or scales the given [normals] to unit length. With [dropDegenerate], zero-area triangles are removed; leave it
      * off for closed surfaces, where removal would open a hole. Unused vertices are always removed.
      */
-    fun build(dropDegenerate: Boolean, normals: FloatArray? = null): FormMesh? {
+    fun build(dropDegenerate: Boolean, normals: FloatArray? = null): FormMesh? =
+        buildWithThin(dropDegenerate, normals)?.first
+
+    /** Builds the mesh alongside optional per-vertex thinness (`0..1`) remapped identically to vertices (IW-99c). */
+    fun buildWithThin(dropDegenerate: Boolean, normals: FloatArray? = null): Pair<FormMesh, FloatArray?>? {
         val p = positions.data
         val count = vertexCount
         val sums = DoubleArray(count * 3)
@@ -139,11 +153,14 @@ internal class MeshBuffer {
         val pos = FloatArray(m * 3)
         val nor = FloatArray(m * 3)
         val col = FloatArray(m * 3)
+        val thinOut = if (hasThin) FloatArray(m) else null
         val lo = FloatArray(3) { Float.MAX_VALUE }
         val hi = FloatArray(3) { -Float.MAX_VALUE }
         for (i in 0 until count) {
             if (!used[i]) continue
-            val o = remap[i] * 3
+            val ri = remap[i]
+            val o = ri * 3
+            if (thinOut != null) thinOut[ri] = thins.data[i]
             val x = sums[i * 3]; val y = sums[i * 3 + 1]; val z = sums[i * 3 + 2]
             val len = sqrt(x * x + y * y + z * z)
             for (k in 0..2) {
@@ -156,7 +173,7 @@ internal class MeshBuffer {
             }
         }
         val idx = IntArray(n) { remap[kept[it]] }
-        return FormMesh(pos, nor, col, idx, Bounds(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]))
+        return FormMesh(pos, nor, col, idx, Bounds(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2])) to thinOut
     }
 }
 

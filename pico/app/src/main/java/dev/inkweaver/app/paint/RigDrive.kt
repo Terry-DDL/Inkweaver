@@ -163,6 +163,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             localHeadCanon
         } else null
         val eyesActive = pr.eyeRig?.update(dt, headCanon, life?.headYaw ?: 0f, pr.bindingsByBatchIndex) == true
+        val mouthActive = pr.mouthRig?.update(life?.mouthOpen ?: 0f, pr.bindingsByBatchIndex) == true
         val target = when {
             phaseOverride != null -> 1f
             life != null && life.isActive -> 1f
@@ -192,7 +193,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
-        if (!walkingPose && !eyesActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) {
+        if (!walkingPose && !eyesActive && !mouthActive && blend <= 1e-3f && bend?.active != true && flapWeight <= 1e-3f && stance?.active != true) {
             val changed = still()
             life?.measureGap(pr.bindingsByBatchIndex.values, pivotX, pivotZ)
             return changed
@@ -312,7 +313,10 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         prepared?.rig?.bend?.reset()
         prepared?.rig?.form?.reset()
         stance?.reset()
-        prepared?.let { it.eyeRig?.reset(it.bindingsByBatchIndex) }
+        prepared?.let {
+            it.eyeRig?.reset(it.bindingsByBatchIndex)
+            it.mouthRig?.reset(it.bindingsByBatchIndex)
+        }
         prepared?.rig?.resetPose()
         return still()
     }

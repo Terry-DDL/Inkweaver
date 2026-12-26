@@ -40,6 +40,8 @@ internal class OrganicLimb(
     private val vx: FloatArray; private val vy: FloatArray; private val vz: FloatArray
     private val jointK: FloatArray
     private val isTrunk: Boolean
+    private val isWingArm: Boolean
+    private val isHydrofoil: Boolean
     private val trunkProfile: TrunkProfile?
     private val trunkLegged: Boolean
     private val trunkHasHindRow: Boolean
@@ -142,6 +144,8 @@ internal class OrganicLimb(
         val lastX0 = raw0[rawLastIdx]; val lastY0 = raw0[rawLastIdx + 1]; val lastZ0 = raw0[rawLastIdx + 2]
         val tipR = raw0[rawLastIdx + 3]
         val isStandingLeg = !isTrunk && ctx.isStandingLeg(p)
+        isWingArm = !isTrunk && !isStandingLeg && ctx.isWingArmLimb(p)
+        isHydrofoil = !isTrunk && !isStandingLeg && !isWingArm && ctx.isHydrofoilFlipper(p)
         val isMultiOrShellLeg = isStandingLeg && (ctx.effectiveLegCount >= 6 || (ctx.material == SubjectMaterial.SHELL && tipR < 0.11f))
 
         val leg = StandingLeg.of(p, raw0, ctx, minRadius)
@@ -389,8 +393,8 @@ internal class OrganicLimb(
                 } else {
                     iux = 1f; iuy = 0f; iuz = 0f
                 }
-            } else if (shapedStandingChain) {
-                // On standing legs, align flexion axis u with body forward (works at ANY yaw, and mirror-symmetric on z=0!).
+            } else if (shapedStandingChain || isWingArm || isHydrofoil) {
+                // On standing legs, wing arms, and hydrofoils, align chord/flexion axis u with body forward (any yaw, mirror-safe!).
                 val dotF = legFwdX * itx + legFwdZ * itz
                 iux = legFwdX - dotF * itx
                 iuy = -dotF * ity
@@ -425,7 +429,11 @@ internal class OrganicLimb(
                 else -> min(p.blend * 0.22f, minSegR * 0.26f).coerceAtLeast(0.012f)
             }
 
-            val padR = max(ar[s], br[s]) * (if (trunkLegged) 1.32f else 1.20f)
+            val padR = max(ar[s], br[s]) * when {
+                isHydrofoil -> 1.62f
+                trunkLegged -> 1.32f
+                else -> 1.20f
+            }
             loX = min(loX, min(n[ia], n[ib]) - padR); hiX = max(hiX, max(n[ia], n[ib]) + padR)
             loY = min(loY, min(n[ia + 1], n[ib + 1]) - padR); hiY = max(hiY, max(n[ia + 1], n[ib + 1]) + padR)
             loZ = min(loZ, min(n[ia + 2], n[ib + 2]) - padR); hiZ = max(hiZ, max(n[ia + 2], n[ib + 2]) + padR)
@@ -734,6 +742,21 @@ internal class OrganicLimb(
                     scaleU = if (qu < 0f) (1f - 0.14f * waist + 0.04f * rib) else (1f + 0.03f * rib)
                     scaleV = (0.91f - 0.10f * waist + 0.02f * rib) * spineTrim
                 }
+            } else if (isWingArm) {
+                // Leading-edge wing arm: fuller rounded front spar (+u), streamlined tapering rear edge (-u), cambered thickness (v).
+                val sFrac = (cumLen[s] + h * segLen[s]) / totalLen
+                val shoulderFull = 1f + 0.12f * smoothBump(sFrac, 0.0f, 0.18f, 0.42f) - 0.10f * smoothStep(0.55f, 1.0f, sFrac)
+                r *= shoulderFull
+                scaleU = if (qu >= 0f) 1.10f else 0.88f
+                scaleV = (0.74f - 0.12f * sFrac).coerceAtLeast(0.54f)
+            } else if (isHydrofoil) {
+                // Aquatic hydrofoil flipper/fluke: firm rounded leading arm (+u), wide thin trailing blade (-u).
+                val sFrac = (cumLen[s] + h * segLen[s]) / totalLen
+                val midBlade = 1f + 0.14f * sin(sFrac * PI.toFloat())
+                scaleU = if (qu >= 0f) 0.92f else (1.48f * midBlade)
+                val trailT = ((-qu) / max(r * 1.40f, 1e-4f)).coerceIn(0f, 1f)
+                val baseThick = 0.62f - 0.16f * sFrac
+                scaleV = (baseThick * (1f - 0.62f * trailT)).coerceAtLeast(0.22f)
             } else {
                 val l = segLen[s]
                 if (!smoothedCurve && l > max(ar[s], br[s]) * 1.15f) {

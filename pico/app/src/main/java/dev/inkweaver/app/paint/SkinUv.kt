@@ -42,9 +42,14 @@ internal object SkinUv {
         open val color: Int? get() = null
         open val pattern: SkinPattern? get() = null
         open val blend: Float get() = 0.12f
+        /** True only for crisp geometric boxes; organic balls and limbs blend softly along the coat (IW-107b). */
         open val crispBoundary: Boolean get() = false
+        abstract val minY: Float
+        abstract val maxY: Float
         abstract fun distance(px: Float, py: Float, pz: Float): Float
         abstract fun project(px: Float, py: Float, pz: Float, out: FloatArray)
+        /** Sign (+1 or -1) so `pv * sign` flows proximal-to-distal on appendages and head-to-tail on spines. */
+        open fun flowAxisSign(frontX: Float, frontZ: Float, coreX: Float, coreY: Float, coreZ: Float): Float = 1f
         /** 0 at proximal root, 1 at distal tip for appendages; 0 for body/torso shapes. */
         open fun distalFraction(px: Float, py: Float, pz: Float, coreX: Float, coreY: Float, coreZ: Float): Float = 0f
         /** True when [u] wraps periodically over [tiles] (all cylindrical/spherical shapes). */
@@ -67,12 +72,27 @@ internal object SkinUv {
         override val pattern: SkinPattern? = null,
         override val blend: Float = 0.12f,
     ) : Shape() {
-        override val crispBoundary: Boolean get() = blend <= 0.075f
+        override val crispBoundary: Boolean get() = false
         override val centerX: Float = ax.average().toFloat()
         override val centerY: Float = ay.average().toFloat()
         override val centerZ: Float = az.average().toFloat()
         override val partRadius: Float = ar.average().toFloat()
+        override val minY: Float = (0 until ay.size).minOf { ay[it] - ar[it] }
+        override val maxY: Float = (0 until ay.size).maxOf { ay[it] + ar[it] }
         override val isLimbAxis: Boolean get() = true
+
+        override fun flowAxisSign(frontX: Float, frontZ: Float, coreX: Float, coreY: Float, coreZ: Float): Float {
+            val last = ax.size - 1
+            if (isAppendage) {
+                val dStart = (ax[0] - coreX) * (ax[0] - coreX) + (ay[0] - coreY) * (ay[0] - coreY) + (az[0] - coreZ) * (az[0] - coreZ)
+                val dEnd = (ax[last] - coreX) * (ax[last] - coreX) + (ay[last] - coreY) * (ay[last] - coreY) + (az[last] - coreZ) * (az[last] - coreZ)
+                return if (dEnd >= dStart) 1f else -1f
+            }
+            val dx = ax[last] - ax[0]
+            val dz = az[last] - az[0]
+            // Spine flow runs head-to-tail (opposite the front vector).
+            return if (dx * (-frontX) + dz * (-frontZ) >= 0f) 1f else -1f
+        }
 
         override fun distalFraction(px: Float, py: Float, pz: Float, coreX: Float, coreY: Float, coreZ: Float): Float {
             if (!isAppendage) return 0f
@@ -153,11 +173,13 @@ internal object SkinUv {
         override val pattern: SkinPattern? = null,
         override val blend: Float = 0.12f,
     ) : Shape() {
-        override val crispBoundary: Boolean get() = isBox || blend <= 0.075f
+        override val crispBoundary: Boolean get() = isBox
         override val centerX: Float get() = cx
         override val centerY: Float get() = cy
         override val centerZ: Float get() = cz
         override val partRadius: Float get() = (rx + ry + rz) / 3f
+        override val minY: Float get() = cy - ry
+        override val maxY: Float get() = cy + ry
         override val isAppendage: Boolean get() = false
         override fun distance(px: Float, py: Float, pz: Float): Float {
             val dx = px - cx; val dy = py - cy; val dz = pz - cz
@@ -198,6 +220,8 @@ internal object SkinUv {
         override val centerY: Float get() = oy
         override val centerZ: Float get() = oz
         override val partRadius: Float get() = 0.25f
+        override val minY: Float get() = oy - 0.25f
+        override val maxY: Float get() = oy + 0.25f
         override val isAppendage: Boolean get() = false
         override val wrapsU: Boolean = false
         override fun distance(px: Float, py: Float, pz: Float): Float = 0f
@@ -212,6 +236,18 @@ internal object SkinUv {
     fun shapes(parts: List<Part>, frontAngle: Float, organic: Boolean = true): List<Shape> {
         val fx = cos(frontAngle); val fz = sin(frontAngle)
         val sx = -fz; val sz = fx
+        var bodyMaxR = 0f
+        for (p in parts) {
+            if (p.mirror) continue
+            val r = when (p) {
+                is Limb -> if (p.move == null) {
+                    var m = 0f; var i = 3; while (i < p.nodes.size) { if (p.nodes[i] > m) m = p.nodes[i]; i += 4 }; m
+                } else 0f
+                is Ball -> if (!p.cut) (p.radii.x + p.radii.y + p.radii.z) / 3f else 0f
+                is Box -> (p.half.x + p.half.y + p.half.z) / 3f
+            }
+            if (r > bodyMaxR) bodyMaxR = r
+        }
         val out = ArrayList<Shape>()
         for (p in parts) {
             val sides = if (p.mirror) floatArrayOf(1f, -1f) else floatArrayOf(1f)
@@ -303,8 +339,9 @@ internal object SkinUv {
                             out += BallShape(cx, cy, cz, rx, ry, rz, fx, fz, sx, sz, max(ry, horizR), tiles, color = p.color, pattern = p.pattern, blend = p.blend)
                         } else {
                             val tiles = max(1, (TAU * meanR + 0.5f).toInt())
-                            // A mirrored limb or thin elongated limb is an appendage; a thick central spine is torso/body.
-                            val appendage = p.mirror || p.move != null || maxR < 0.28f
+                            // A mirrored limb, moving limb, or thin branch is an appendage; the main central spine stays torso/body
+                            // even on slender beings (IW-107b).
+                            val appendage = p.mirror || p.move != null || (maxR < 0.28f && maxR < bodyMaxR * 0.65f)
                             out += LimbShape(ax, ay, az, ar, cumS, tx, ty, tz, nx, ny, nz, bx, by, bz, tiles, isAppendage = appendage, color = p.color, pattern = p.pattern, blend = p.blend)
                         }
                     }

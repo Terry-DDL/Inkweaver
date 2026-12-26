@@ -125,6 +125,10 @@ class PaintedWorld private constructor(
     internal var eyeBindings: List<EyeBatchBinding> = emptyList()
         private set
 
+    /** Mouth mesh vertex ranges for runtime opening during calls (IW-99d). */
+    internal var mouthBindings: List<MouthBatchBinding> = emptyList()
+        private set
+
     /** Falling petals are particles and are not counted. */
     val triangles get() = batches.sumOf { it.triangles } + movers.sumOf { it.batch.triangles * it.items.size } +
         fields.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + subjectShadows.sumOf { it.triangles }
@@ -157,13 +161,26 @@ class PaintedWorld private constructor(
                 // The skin picture is the first subject's, so a further one carries its pattern on its own vertices.
                 val skinned = s.design.skin
                 fun skinOf(mesh: FormMesh) =
-                    if (s.design.parts.isNotEmpty()) Pigment.Each(SkinPainter.paintVertexColors(s.design, mesh, s.sculpture?.field, cancel))
+                    if (s.design.parts.isNotEmpty()) Pigment.Each(SkinPainter.paintVertexColors(s.design, mesh, s.sculpture?.field, cancel, seed))
                     else if (skinned.pattern == SkinPattern.NONE) Pigment.Flat(skinned.tint)
                     else Pigment.Each(WorldTextures.skinColors(skinned, mesh.positions, mesh.normals))
                 s.sculpture?.let { own.add(Solid(it.mesh, PaintTexture.GRAIN, skinOf(it.mesh), Brush(skinned.dark, subject = true), 1f)) }
                 for (d in s.details) {
+                    val isMouth = d.mouthParts.isNotEmpty()
                     val pigment = if (d.skinned) skinOf(d.mesh) else Pigment.Each(d.mesh.colors)
-                    own.add(Solid(d.mesh, PaintTexture.GRAIN, pigment, Brush(shade = if (d.eyes) 0.25f else 1f, subject = true), 0.8f))
+                    own.add(
+                        Solid(
+                            d.mesh, PaintTexture.GRAIN, pigment,
+                            Brush(shade = if (d.eyes) 0.25f else if (isMouth) 0.28f else 1f, subject = true),
+                            line = if (d.eyes || isMouth || d.translucency != null) 0f else 0.8f,
+                            detail = true,
+                            eyes = d.eyes,
+                            eyeParts = d.eyeParts,
+                            translucency = d.translucency,
+                            smoothSkin = d.smoothSkin,
+                            mouthParts = d.mouthParts,
+                        ),
+                    )
                 }
                 s to own
             }
@@ -175,13 +192,18 @@ class PaintedWorld private constructor(
                 if (d.skinned) {
                     solids.add(Solid(d.mesh, PaintTexture.SKIN, Pigment.Light, Brush(skin.dark, shade = bodyShade, subject = true), bodyLine, detail = true))
                 } else {
-                    // Eyes have built-in dark eyelid rims and animate live (gaze & blink), so they skip static contour shells.
+                    val isFoilClear = d.translucency != null
+                    val isMouth = d.mouthParts.isNotEmpty()
+                    // Eyes, mouths (gaze, blink, calling), and gossamer backlit wing/fin edges skip static contour shells.
                     solids.add(
                         Solid(
                             d.mesh, PaintTexture.GRAIN, Pigment.Each(d.mesh.colors),
-                            Brush(shade = if (d.eyes) 0.25f else if (translucent) 0.65f else 1f, subject = true),
-                            line = if (d.eyes || translucent) 0f else 0.8f,
+                            Brush(shade = if (d.eyes) 0.25f else if (isMouth) 0.28f else if (translucent || isFoilClear) 0.68f else 1f, subject = true),
+                            line = if (d.eyes || isMouth || translucent || isFoilClear) 0f else 0.8f,
                             detail = true, eyes = d.eyes, eyeParts = d.eyeParts,
+                            translucency = d.translucency,
+                            smoothSkin = d.smoothSkin,
+                            mouthParts = d.mouthParts,
                         ),
                     )
                 }
@@ -307,7 +329,10 @@ class PaintedWorld private constructor(
                 val otherFace = subjectFaceOf(subject.design)
                 for (s in own) {
                     val m = s.mesh
-                    out.of(s.texture, PaintLayer.SCULPTURE).addMetric(m.positions, m.normals, m.indices, painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = otherFace))
+                    val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = otherFace)
+                    val isFoilClear = s.translucency != null
+                    if (isFoilClear) applyFoilTranslucency(m.normals, s.translucency!!, paint, sun, WorldLight.rimTint(palette))
+                    out.of(s.texture, PaintLayer.SCULPTURE, clear = isFoilClear, smoothSkin = s.smoothSkin).addMetric(m.positions, m.normals, m.indices, paint)
                     // Lines go into the same batch: each further subject then costs one draw call, not two.
                     if (s.line > 0) contour(painter, out.of(s.texture, PaintLayer.SCULPTURE), m.positions, m.normals, m.indices, HOME, s.line, field = subject.sculpture?.field, isDetail = s.detail)
                 }
@@ -347,13 +372,15 @@ class PaintedWorld private constructor(
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
             val pendingEyes = ArrayList<Triple<BatchBuffer, Int, dev.inkweaver.app.form.EyePart>>()
+            val pendingMouths = ArrayList<Triple<BatchBuffer, Int, dev.inkweaver.app.form.MouthPart>>()
             var drawingPicture: SkinPicture? = null
             val translucentSubject = isTranslucentSubject(skinDesign)
             for ((idx, s) in solids.withIndex()) {
                 cancel.check()
                 val m = s.mesh
                 val isClearSkin = translucentSubject && s.texture == PaintTexture.SKIN
-                val target = out.of(s.texture, PaintLayer.SCULPTURE, clear = isClearSkin)
+                val isFoilClear = s.translucency != null
+                val target = out.of(s.texture, PaintLayer.SCULPTURE, clear = isClearSkin || isFoilClear, smoothSkin = s.smoothSkin)
                 if (rawDrawing != null && m === rawDrawing.body && s.texture == PaintTexture.SKIN) {
                     drawingPicture = DrawingPainter.paintBody(target, rawDrawing, m, palette, seed, cancel, sun)
                 } else if (rawDrawing != null && m === rawDrawing.marks) {
@@ -361,6 +388,7 @@ class PaintedWorld private constructor(
                 } else {
                     val paint = painter.paint(m.positions, m.normals, s.pigment, HOME, brush = s.brush, face = primaryFace)
                     if (isClearSkin) applyTranslucentBody(m.positions, m.normals, paint, HOME, s.detail)
+                    if (isFoilClear) applyFoilTranslucency(m.normals, s.translucency!!, paint, sun, WorldLight.rimTint(palette))
                     if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty() && skinDesign != null && skinSpec != null) {
                         pendingSkin += s to paint
                     } else if (s.texture == PaintTexture.SKIN && !skinShapes.isNullOrEmpty()) {
@@ -370,6 +398,10 @@ class PaintedWorld private constructor(
                         val baseVert = target.vertexCount
                         target.addPlain(m.positions, null, m.indices, paint)
                         for (ep in s.eyeParts) pendingEyes += Triple(target, baseVert, ep)
+                    } else if (s.mouthParts.isNotEmpty()) {
+                        val baseVert = target.vertexCount
+                        target.addPlain(m.positions, null, m.indices, paint)
+                        for (mp in s.mouthParts) pendingMouths += Triple(target, baseVert, mp)
                     } else {
                         target.addMetric(m.positions, m.normals, m.indices, paint)
                     }
@@ -381,7 +413,7 @@ class PaintedWorld private constructor(
             }
             val skinPicture = drawingPicture ?: if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
                 cancel.check()
-                SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE, clear = translucentSubject), pendingSkin, skinDesign, skinField, skinShapes, skinSpec, cancel)
+                SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE, clear = translucentSubject), pendingSkin, skinDesign, skinField, skinShapes, skinSpec, cancel, seed)
             } else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
@@ -430,10 +462,12 @@ class PaintedWorld private constructor(
             val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
+            val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
             return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture)
                 .also { w ->
                     w.itemRanges = ranges
                     w.eyeBindings = eyeSpecs
+                    w.mouthBindings = mouthSpecs
                     w.others = extraSubjects.map { it.first }
                     w.subjectShadows = extraSubjects.mapNotNull { it.third }
                     if (others.isNotEmpty()) w.firstReach = solids.maxOfOrNull { s ->
@@ -576,6 +610,33 @@ class PaintedWorld private constructor(
                 }
                 paint.color[cOff + 3] = alpha
                 paint.ink[cOff + 3] = (0.55f + 0.35f * rim).coerceIn(0.50f, 0.92f)
+            }
+        }
+
+        /**
+         * Thin-edge backlit light transmission and alpha falloff for sculpted wing/fin webs and feather margins (IW-99c).
+         * Root/arm stays firm and rich; thin outer edges glow softly with transmitted world light and let background show through.
+         */
+        private fun applyFoilTranslucency(
+            normals: FloatArray,
+            thinness: FloatArray,
+            paint: Paint,
+            sun: FloatArray,
+            rimTint: FloatArray,
+        ) {
+            val count = minOf(normals.size / 3, thinness.size)
+            for (i in 0 until count) {
+                val thin = thinness[i].coerceIn(0f, 1f)
+                val o = i * 3
+                val backLight = kotlin.math.abs(normals[o] * sun[0] + normals[o + 1] * sun[1] + normals[o + 2] * sun[2])
+                val transmit = thin * (0.45f + 0.55f * backLight)
+                val cOff = i * 4
+                for (k in 0..2) {
+                    val base = paint.color[cOff + k]
+                    paint.color[cOff + k] = (base * (1f + 0.36f * transmit) + rimTint[k] * 0.24f * transmit).coerceIn(0f, 1f)
+                }
+                paint.color[cOff + 3] = (0.90f - 0.54f * thin).coerceIn(0.32f, 0.92f)
+                paint.ink[cOff + 3] = (0.84f - 0.50f * thin).coerceIn(0.28f, 0.88f)
             }
         }
 

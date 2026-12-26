@@ -265,7 +265,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                 if (dynamic) PreparedBatchModels(it.batch, it.bounds, it.order, isDynamic = true) else it
             }
             if (dynamic) {
-                if (b.texture == PaintTexture.GRAIN) {
+                if (b.texture == PaintTexture.GRAIN && !b.smoothSkin) {
                     pendingDetails += idx to b
                 } else {
                     // Body SKIN mesh and SOLID contour shell must share exact per-vertex smooth skin weights so ink outlines stay glued.
@@ -300,7 +300,8 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         }
         val preparedPartRig = if (rigCandidate != null && rigBindings.isNotEmpty()) {
             val eyeRig = EyeRig.create(world.eyeBindings, batchIndexByBatch, rigBindings, rigCandidate.frame, seed)
-            PreparedPartRig(rigCandidate, rigBindings, eyeRig, world.legShells[0], world.movingFans[0].orEmpty())
+            val mouthRig = MouthRig.create(world.mouthBindings, batchIndexByBatch, rigBindings, rigCandidate.frame)
+            PreparedPartRig(rigCandidate, rigBindings, eyeRig, world.legShells[0], world.movingFans[0].orEmpty(), mouthRig)
         } else null
         val preparedMovers = plan.movers.map { (m, order) ->
             cancel.check()
