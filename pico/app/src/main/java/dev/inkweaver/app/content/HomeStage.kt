@@ -1,8 +1,6 @@
 package dev.inkweaver.app.content
 
 import android.util.Log
-import androidx.activity.OnBackPressedCallback
-import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -16,7 +14,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -85,7 +82,6 @@ fun HomeStage(
     val paperDeskProp = remember { PaperDeskProp() }
     val scenes = remember { EntryScenes(worldController, AiDesigner.of(context), worldSound::onWorldCommitted) }
     val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes, worldSound) }
-    val inscription = rememberInscription(frame.title)
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val paperBrushes = rememberInkPaperBrushes()
@@ -183,6 +179,13 @@ fun HomeStage(
         }
     }
 
+    // The system's back leads to the paper, as the button does; on the paper it is left to the system.
+    val returnOnBack = @Composable {
+        SystemBack(enabled = isEntered) { isEntered = false; Log.i(TAG, "Return to paper by back key") }
+    }
+    returnOnBack()
+    val inscription = rememberInscription(frame.title, inPanel = returnOnBack)
+
     val converter = LocalPhysicalLengthConverter.current
     val paperBaseScale = ContractToWorldTransform.PAPER_PANEL_WIDTH_M /
         converter.dpToLength(ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.dp, LengthUnit.Meters).coerceAtLeast(0.05f)
@@ -192,6 +195,7 @@ fun HomeStage(
     val paperPanel = attachmentPanelComponent(
         size = panelSize(ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.dp, ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.dp),
     ) {
+        returnOnBack()
         FloatingFreeInkSheet(
             inkState = inkState,
             brushes = paperBrushes,
@@ -201,6 +205,7 @@ fun HomeStage(
         )
     }
     val controlsPanel = attachmentPanelComponent(size = panelSize(CONTROLS_PANEL_WIDTH_DP.dp, CONTROLS_PANEL_HEIGHT_DP.dp)) {
+        returnOnBack()
         EnteredControlsBar(
             onReturn = { isEntered = false; Log.i(TAG, "Return to paper: rev=${inkState.revision} strokes=${inkState.strokes.size}") },
             onReset = { inkState.reset(); entrySnapshot = null; isEntered = false; Log.i(TAG, "Reset from entered view to blank paper") },
@@ -217,17 +222,6 @@ fun HomeStage(
             // Drawn as interface, over the grass and whoever stands near.
             components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f)
         }
-    }
-
-    // The system's back leads to the paper, as the button does; on the paper it closes the app as usual.
-    val view = LocalView.current
-    DisposableEffect(view, isEntered) {
-        val back = object : OnBackPressedCallback(isEntered) {
-            override fun handleOnBackPressed() { isEntered = false; Log.i(TAG, "Return to paper by back key") }
-        }
-        val owner = view.findViewTreeOnBackPressedDispatcherOwner()
-        if (owner == null) Log.w(TAG, "no back dispatcher") else owner.onBackPressedDispatcher.addCallback(back)
-        onDispose { back.remove() }
     }
 
     // The bar is there from Enter on, also while the world and the AI are still coming.

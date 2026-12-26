@@ -1,5 +1,7 @@
 package dev.inkweaver.app.content
 
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,8 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,6 +117,22 @@ internal class BarFollow {
         private const val GLIDE_SEC = 0.3f
         private const val AIMED_COS = 0.97f
         private const val RAD = (Math.PI / 180.0).toFloat()
+    }
+}
+
+/**
+ * Makes the system's back call [onBack] while [enabled]. The stage and each panel have a window of their own and the key
+ * goes to the one in focus, so this has to stand in every one of them.
+ */
+@Composable
+internal fun SystemBack(enabled: Boolean, onBack: () -> Unit) {
+    val view = LocalView.current
+    val latest by rememberUpdatedState(onBack)
+    DisposableEffect(view, enabled) {
+        val dispatcher = if (enabled) view.findOnBackInvokedDispatcher() else null
+        val callback = OnBackInvokedCallback { latest() }
+        dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
     }
 }
 
