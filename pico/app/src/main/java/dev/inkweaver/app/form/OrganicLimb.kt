@@ -733,13 +733,6 @@ internal class OrganicLimb(
             val qx = px - dx[s] * h; val qy = py - dy[s] * h; val qz = pz - dz[s] * h
             var r = ar[s] + (br[s] - ar[s]) * h
 
-            // A segment too far to change the blend is not shaped: no swelling or flattening below reaches further.
-            if (s > 0) {
-                val need = max(d + max(jointK[s], 0f), 0f)
-                val far = if (isTrunk) (need / 0.6f + r) * 1.25f else (need / 0.85f + r * 1.15f) * 1.06f
-                if (qx * qx + qy * qy + qz * qz > far * far) continue
-            }
-
             val qu = qx * ux[s] + qy * uy[s] + qz * uz[s]
             val qv = qx * vx[s] + qy * vy[s] + qz * vz[s]
             val qt = qx * tx[s] + qy * ty[s] + qz * tz[s]
