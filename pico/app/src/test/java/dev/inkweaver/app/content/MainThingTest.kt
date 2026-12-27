@@ -91,6 +91,19 @@ class MainThingTest {
     }
 
     @Test
+    fun theBarMakesWayForTheNearSideOfABigThingFartherOff() {
+        repeat(100) {
+            // Its middle meets the floor above the bar, its near side reaches down into it.
+            val far = range(4.4f, 4.6f); val reach = range(1.8f, 2.2f)
+            val bar = BarFollow()
+            val usual = bar.step(eye, 0f).pitchDeg
+            val thing = floatArrayOf(0f, -far, reach)
+            repeat(60) { bar.makeWay(eye, thing, 0.1f); bar.step(eye, 0.1f) }
+            assertTrue("seed $seed #$it", bar.step(eye, 0f).pitchDeg < usual - 8f)
+        }
+    }
+
+    @Test
     fun noPuffOfMistStandsNearerThanTheBeing() {
         repeat(500) {
             val bx = range(-4f, 4f); val bz = range(-4f, 3f); val reach = range(0.2f, 2.5f)

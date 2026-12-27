@@ -586,6 +586,8 @@ internal class ScrollController {
         private set
 
     private var goal: ScrollPose? = null
+    /** Where it is on its way to, or null. */
+    val glidingTo: ScrollPose? get() = goal
     private var sinceMove = MOVE_EVERY_SECONDS
 
     private var entered: Boolean = false
@@ -845,7 +847,7 @@ internal fun rememberInscription(
     LaunchedEffect(entered, incoming) {
         if (entered && !incoming.isEmpty) {
             controller.onContent(incoming, head(), being())
-            Log.i("InkweaverWorld", "scroll ${controller.phase} yaw=${controller.openPose.yawDeg} h=${controller.layout.heightM}")
+            Log.i("InkweaverWorld", "scroll ${controller.phase} yaw=${controller.openPose.yawDeg} h=${controller.layout.heightM} being=${being()?.joinToString { "%.1f".format(Locale.US, it) }}")
             version++
         }
     }
@@ -899,12 +901,18 @@ internal fun rememberInscription(
         }
         var lastNanos = 0L
         var lastButton = controller.buttonState
+        var toldGlide: Float? = null
         try {
             while (isActive && controller.isLoopActive) {
                 val now = withFrameNanos { it }
                 val dt = if (lastNanos == 0L) 0f else (now - lastNanos) / 1_000_000_000f
                 lastNanos = now
-                controller.follow(head(), being(), dt)
+                val seen = being()
+                controller.follow(head(), seen, dt)
+                if (controller.glidingTo?.yawDeg != toldGlide) {
+                    toldGlide = controller.glidingTo?.yawDeg
+                    Log.i("InkweaverWorld", "scroll glides to yaw=$toldGlide being=${seen?.joinToString { "%.1f".format(Locale.US, it) }}")
+                }
                 controller.step(dt)
                 applyTransformSafely(entity, controller.transform(barPose(), baseScale))
                 val nextButton = controller.buttonState

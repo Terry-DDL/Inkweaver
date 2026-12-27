@@ -110,7 +110,9 @@ internal object InView {
         val top = if (being.size >= 7) being[4] + being[6] else tall
         val at = ScrollPose.wrapDeg(atan2(-dx, -dz) / RAD - bearing)
         val wide = atan2(reach, flat) / RAD
-        val low = atan2(foot - h.y, flat) / RAD - elevation
+        // Under the eye the lowest thing seen of it is its near side, not its middle.
+        val near = if (foot < h.y) (flat - reach * NEAR_SIDE).coerceAtLeast(0.3f) else flat
+        val low = atan2(foot - h.y, near) / RAD - elevation
         val high = atan2(top - h.y, flat) / RAD - elevation
         val across = minOf(at + wide, halfWide) - maxOf(at - wide, -halfWide)
         val up = minOf(high, halfHigh) - maxOf(low, -halfHigh)
@@ -119,6 +121,7 @@ internal object InView {
     }
 
     private const val TALL = 1.4f
+    private const val NEAR_SIDE = 0.5f
 }
 
 /**

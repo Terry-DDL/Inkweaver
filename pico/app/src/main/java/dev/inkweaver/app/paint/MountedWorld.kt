@@ -298,6 +298,9 @@ internal class MountedWorld(
 
     private val headBall = prepared.design?.let { Face.headBall(it) }
 
+    /** Where the body is now, in the world's own metres: x, z, reach. A made thing may have gone off on its own. */
+    fun bodyPlace(): FloatArray = debugBodySnapshot().let { floatArrayOf(it.x + (thing?.x ?: 0f), it.z + (thing?.z ?: 0f), it.radius) }
+
     /** Where the head is now, in the world's own metres: x, y, z, radius. */
     fun headPlace(): FloatArray? {
         val head = headBall ?: return null
@@ -1001,7 +1004,7 @@ internal class MountedWorld(
             val t = other.prepared.target
             touchColliders?.follow(t, t.x + other.x - other.prepared.homeX, t.y, t.z + other.z - other.prepared.homeZ)
         }
-        lifeFx.animate(timeSec, head) { debugBodySnapshot().let { floatArrayOf(it.x, it.z, it.radius) } }
+        lifeFx.animate(timeSec, head) { bodyPlace() }
         val target = if (!fixedSubjectFacing && !creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurnAngle(creatureTouch.target.frontAngle, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
