@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.paint.FoliageBuilder.Companion.make
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -47,6 +48,29 @@ internal object Grasses {
             }
         }
     }
+    /**
+     * A square of short grass, [tile] metres a side: [fans] fans of five opaque blades, one triangle each, set on a
+     * jittered grid so that no floor shows in patches. The foot has the colour of the ground there.
+     */
+    fun carpet(tile: Float, fans: Int, width: Float, low: Float, high: Float) = make(59) { d ->
+        val side = ceil(sqrt(fans.toFloat())).toInt()
+        val step = tile / side
+        for (n in 0 until fans) {
+            val cell = n * (side * side) / fans
+            val x = -tile / 2 + (cell % side + d.range(0.05f, 0.95f)) * step
+            val z = -tile / 2 + (cell / side + d.range(0.05f, 0.95f)) * step
+            val strong = d.range(0.35f, 0.6f)
+            val tip = FoliageBuilder.blend(if (d.next() < 0.7f) SUNNY.body else SHADED.body, SUNNY.tip, d.range(0f, 0.45f))
+            for (i in 0 until 5) {
+                val b = i * 1.257f + d.range(-0.4f, 0.4f); val h = d.range(low, high)
+                blade(x + cos(b) * 0.015f, -0.005f, z + sin(b) * 0.015f, b, h, h * d.range(0.35f, 1f), width * d.range(0.8f, 1.2f), GROUND, tip, strong, false, b + 1.4f)
+            }
+        }
+    }
+
+    /** Between the ground's own wash and its darker one (GroundPainting). */
+    private val GROUND = Painter.rgb(0x6f9560)
+
     fun tuft(g: Greens) = make(23) { d -> grass(d, g, 12, 4, 0.2f, 0.13f, 0.30f, 0.5f, 0.019f) }
     fun tall(g: Greens) = make(37) { d -> grass(d, g, 13, 8, 0.24f, 0.3f, 0.66f, 0.42f, 0.024f) }
     fun distant(g: Greens) = make(41) { d -> grass(d, g, 12, 0, 0.75f, 0.2f, 0.42f, 0.35f, 0.05f) }

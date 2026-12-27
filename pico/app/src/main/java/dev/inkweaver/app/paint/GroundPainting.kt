@@ -20,6 +20,8 @@ import kotlin.math.sqrt
 internal class GroundPainting(
     private val layout: WorldLayout, private val fields: List<PaintedField>, private val light: GroundLight?, private val palette: MoodPalette,
     seed: Long, private val cancel: CancelCheck,
+    /** Real grass stands on this ground, so nothing is painted flat as if it stood (IW-204). */
+    private val standing: Boolean = false,
 ) {
     private val dice = Dice(seed * 23 + 9)
     private val shift = dice.range(0f, 300f)
@@ -30,7 +32,7 @@ internal class GroundPainting(
     fun paint(): GroundPicture {
         when {
             sea -> { base(SEABED); ripples(4200, rgb(0x8d8a5c), rgb(0xf1e7b8)); roots(); stones(5200); shells(420) }
-            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); grass(30000); clover(2600); stones(900); petals(); closeUp(sand = false) }
+            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); if (!standing) { grass(30000); clover(2600); stones(900) }; petals(); closeUp(sand = false) }
             layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals(); closeUp(sand = true) }
             layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
             layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
@@ -335,7 +337,7 @@ internal class GroundPainting(
                 canvas.dab(x, z, dice.range(0f, TURN), dice.range(0.26f, 0.58f), dice.range(0.18f, 0.42f), c, 0.22f, 0.42f, 0.78f)
             }
             // Tiny crisp blooms for close inspection when looking down at small creatures.
-            repeat(140) {
+            repeat(if (standing) 0 else 140) {
                 val a = dice.range(0f, TURN); val r = 1.0f + sqrt(dice.next()) * 3.1f
                 val x = cos(a) * r; val z = sin(a) * r
                 val f = lit(rgb(BLOOMS[it % BLOOMS.size]), x, z)
@@ -346,7 +348,7 @@ internal class GroundPainting(
             }
         }
         // Fine micro-pebbles close to the feet (stand a 0.5 m look-down check).
-        repeat(560) {
+        repeat(if (standing) 0 else 560) {
             val a = dice.range(0f, TURN); val r = 0.7f + sqrt(dice.next()) * 4.4f
             val x = cos(a) * r; val z = sin(a) * r
             val s = dice.range(0.014f, 0.044f); val c = rgb(smallTints[it % smallTints.size])

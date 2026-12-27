@@ -11,7 +11,7 @@ import kotlin.math.sin
 internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
     fun plant(ground: Ground) = with(sow) {
         when (ground) {
-            Ground.GRASS -> { pave(bed("flat stones", Stones.slab())); grass(); flowers() }
+            Ground.GRASS -> { pave(bed("flat stones", Stones.slab())); if (CarpetSwitch.sample != 0) underfoot(); grass(); flowers() }
             Ground.SNOW -> { pave(bed("flat stones", Stones.slab())); snow() }
             Ground.WATER -> shore()
             // Sand has its own garden, and nothing grows on clouds.
@@ -49,6 +49,13 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         scatter(520, { near(16f) }) { x, z -> if (patch(x, z) > 0.68f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
         // Fewer and larger toward the hills, where the painted ground takes over.
         scatter(400, { between(13f, 46f) }) { x, z -> if (bare(x, z) > 0.44f) put(distant, x, z, dice.range(0.8f, 1.2f) * (1 + hypot(x, z) * 0.012f)) }
+    }
+
+    /** What the painted ground no longer draws as if it stood: a few real pebbles and flowers near the start (IW-204). */
+    private fun Sowing.underfoot() {
+        val pebble = bed("near gravel", Stones.gravel()); val bloom = bed("near flowers", Flowers.star())
+        scatter(40, { between(0.8f, 7f) }) { x, z -> put(pebble, x, z, dice.range(0.5f, 1f)) }
+        scatter(50, { between(1f, 8f) }) { x, z -> if (patch(x, z, 4f) > 0.45f) put(bloom, x, z, dice.range(0.6f, 0.9f)) }
     }
 
     private fun Sowing.flowers() {
