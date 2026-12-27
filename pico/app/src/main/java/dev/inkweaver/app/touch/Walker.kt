@@ -121,6 +121,8 @@ class Walker(val spec: BodySpec) {
     internal class Foot(val leg: BodySpec.Leg, val rise: Float, val gap: Float, private val grow: Float = 1f) {
         /** How far the body has got up, 0 as drawn to 1. */
         var up = 0f
+        /** How far the foot has come in under the hip, 0 as drawn to 1: it does so before the body rises. */
+        var gathered = 0f
         var x = 0f
         var z = 0f
         var lift = 0f
@@ -188,7 +190,7 @@ class Walker(val spec: BodySpec) {
 
         // A folded leg has its foot far out; on its feet it has it under the hip.
         private val folded = (rise / (0.2f * length).coerceAtLeast(1e-4f)).coerceIn(0f, 1f)
-        private fun under(out: Float) = out * Gait.mix(1f, keep * (1f - 0.7f * folded), up)
+        private fun under(out: Float) = out * Gait.mix(1f, keep * (1f - 0.7f * folded), gathered)
         val homeX get() = leg.hip[0] + under(leg.ankle[0] - leg.hip[0])
         val homeZ get() = leg.hip[2] + under(leg.ankle[2] - leg.hip[2])
     }
@@ -248,7 +250,7 @@ class Walker(val spec: BodySpec) {
     private val grown: Pair<FloatArray, Float> = run {
         val none = FloatArray(spec.legs.size) { 1f } to 0f
         val clear = spec.belly - spec.ground
-        if (!canWalk || !spec.belly.isFinite() || spec.legs.any { it.knee[1] > it.hip[1] }) return@run none
+        if (!canWalk || !spec.belly.isFinite() || spec.legs.any(::sprawls)) return@run none
         // One that lies: folded, or flat on its belly. One that stands has its legs as drawn.
         val natural = spec.legs.map { standingRise(it) }
         if (natural.max() <= FOLDED * spec.legLength && clear >= LYING * spec.legLength) return@run none
@@ -284,14 +286,20 @@ class Walker(val spec: BodySpec) {
     var risen = if (folds) 0f else 1f
         private set
     private var still = 0f
-    init { for (f in feet) f.up = risen }
+    init { for (f in feet) { f.up = risen; f.gathered = risen } }
+    /** How high the body has come, 0 as drawn to 1: the feet come in first, then it rises. */
+    internal val stood get() = smooth((risen - FEET_FIRST) / (1f - FEET_FIRST))
+
+    /** A knee drawn over the hip and out to the side, as a spider's; one over the hip fore and aft is a sitting leg. */
+    private fun sprawls(l: BodySpec.Leg) = l.knee[1] > l.hip[1] &&
+        max(abs(l.knee[2] - spec.pivotZ), abs(l.ankle[2] - spec.pivotZ)) - abs(l.hip[2] - spec.pivotZ) > SPRAWL * (l.upper + l.lower)
 
     /**
      * How much higher the hip of a leg can stand than drawn. A leg that reaches out to the side or whose knee is drawn
      * over its hip, as a spider's, stands so; any other opens until it is as straight as a walking leg.
      */
     private fun standingRise(l: BodySpec.Leg): Float {
-        if (l.knee[1] > l.hip[1]) return 0f
+        if (sprawls(l)) return 0f
         val length = l.upper + l.lower
         val out = max(0f, abs(l.ankle[2] - spec.pivotZ) - abs(l.hip[2] - spec.pivotZ))
         val stand = sqrt(max(0f, (STAND * length).pow(2) - out * out))
@@ -307,7 +315,17 @@ class Walker(val spec: BodySpec) {
             !going && !far && (stand == Stand.LIE || stand == Stand.SIT || still % (AWAKE + ASLEEP) > AWAKE))
         val step = h / (if (narrows > 0f) SLOW_RISE_SEC else RISE_SEC) * if (hurry) 2.5f else 1f
         risen = (risen + if (rest) -step else step).coerceIn(0f, 1f)
-        for (f in feet) f.up = smooth(risen)
+        for (f in feet) {
+            val was = f.gathered
+            f.up = stood
+            f.gathered = smooth(risen / FEET_FIRST)
+            // Coming in or going out, a foot is drawn over the ground, a little off it, not stepped.
+            if (f.gathered != was) {
+                f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading); f.heading = heading
+                f.swinging = false; f.pitch = 0f
+                f.lift = 4f * f.gathered * (1f - f.gathered) * DRAWN_IN_LIFT * f.length * size
+            }
+        }
     }
 
     /** Whether it gets about in leaps (IW-196), two or three in a row. */
@@ -447,7 +465,7 @@ class Walker(val spec: BodySpec) {
         for (e in listOf(stepping, dyRear, dyFront, swayRear, swayFront, roll, yawRear, yawFront, lean, bend, aimX, aimZ, aimTurn, giving)) e.set(0f)
         for (spring in headUp) spring.set(0f)
         risen = if (folds) 0f else 1f; still = 0f; clock = 0f
-        for (f in feet) f.up = risen
+        for (f in feet) { f.up = risen; f.gathered = risen }
         running = 0f; hop = 0f
         leapSec = -1f; leapsLeft = 0; leapWait = 0f; series = 0; offX = 0f; offZ = 0f; air = 0f; crouched = 0f; tilted = 0f; drawnOut = 1f
         for (f in feet) { f.run = 0f; f.fromPitch = 0f; f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f; f.knee.set(0f) }
@@ -587,6 +605,11 @@ class Walker(val spec: BodySpec) {
         private const val STAND = 0.885f
         /** A body rises by more than this share of a leg's length, or it was drawn standing. */
         private const val FOLDED = 0.08f
+        /** The share of getting up in which the feet come in. */
+        private const val FEET_FIRST = 0.4f
+        private const val DRAWN_IN_LIFT = 0.08f
+        /** Shares of a leg's length: how far out a sprawled leg's knee or foot is from its hip. */
+        private const val SPRAWL = 0.25f
         /** Seconds it is seen as drawn, takes to get up, stands about before it rests, and rests. */
         private const val FIRST_SIGHT = 2f
         /** Seconds before the first leap, between two series, of crouching and of landing. */
