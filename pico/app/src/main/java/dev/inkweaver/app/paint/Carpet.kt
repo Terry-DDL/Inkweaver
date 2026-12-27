@@ -105,10 +105,10 @@ class Carpet internal constructor(internal val rings: List<CarpetRing>, internal
             val dense = sample == 1
             return listOf(
                 CarpetRing(
-                    NEAR_TILE, 0f, 6.8f, 1.2f, 8, 18,
-                    Grasses.carpet(NEAR_TILE, if (dense) 64 else 32, if (dense) 0.035f else 0.05f, if (dense) 0.05f else 0.075f, 0.12f),
+                    NEAR_TILE, 0f, 6.2f, 1.2f, 8, 16,
+                    Grasses.carpet(NEAR_TILE, if (dense) 64 else 32, if (dense) 0.07f else 0.095f, if (dense) 0.065f else 0.08f, 0.118f),
                 ),
-                CarpetRing(FAR_TILE, 6f, 16f, 2.5f, 4, 28, Grasses.carpet(FAR_TILE, if (dense) 18 else 9, if (dense) 0.09f else 0.13f, 0.08f, 0.15f)),
+                CarpetRing(FAR_TILE, 5.4f, 16f, 2.5f, 4, 28, Grasses.carpet(FAR_TILE, if (dense) 18 else 9, if (dense) 0.09f else 0.13f, 0.08f, 0.15f)),
             )
         }
 

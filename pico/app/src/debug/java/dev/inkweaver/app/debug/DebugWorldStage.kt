@@ -336,8 +336,16 @@ fun DebugWorldStage() {
         var lastNanos = 0L
         var touchFired = false
         var fxFired = false
+        var frames = 0
+        var since = 0L
         while (true) {
             val now = withFrameNanos { it }
+            // Frame time of this run on this machine, for before-and-after comparisons (IW-204).
+            if (since == 0L) since = now
+            if (++frames == 300) {
+                Log.i(TAG, "debug_frame_ms=${(now - since) / 300 / 1e6f}")
+                frames = 0; since = now
+            }
             if (lastNanos != 0L) {
                 moverTime += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             }

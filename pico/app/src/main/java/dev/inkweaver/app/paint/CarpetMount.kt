@@ -10,7 +10,9 @@ import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.MeshInstancesResource
+import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
+import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Transform
 import com.pico.spatial.core.math.Vector3
@@ -36,25 +38,32 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
     ) {
         for ((r, models) in meshes.withIndex()) {
             val ring = carpet.rings[r]
+            // One small step each: together they were the longest hold of the main thread on the way in.
+            var mesh: MeshResource? = null
+            var material: UnlitMaterial? = null
             queue += UploadTask("carpet_${r}_mesh_t${models.batch.triangles}") {
-                val mesh = PaintedBatchRenderer.uploadBatchRawMesh(models, isInk = false, "carpet_$r").also { group.meshes += it }
-                val material = PaintedBatchRenderer.makeMaterial(
+                mesh = PaintedBatchRenderer.uploadBatchRawMesh(models, isInk = false, "carpet_$r").also { group.meshes += it }
+            }
+            queue += UploadTask("carpet_${r}_material") {
+                material = PaintedBatchRenderer.makeMaterial(
                     resolveTexture(models.batch.texture, false), resolveSampler(models.batch.texture),
                     BlendingMode.OPAQUE, MaterialCullingMode.NONE, depthWrite = true,
                 ).also { group.materials += it }
-                for (s in 0 until ring.sectors) {
-                    val copies = List(ring.capacity) { MeshInstancesResource.Instance(id = it.toString(), transform = transform(null)) }
-                    val instances = MeshInstancesResource.create("carpet_${r}_$s", copies).also { group.meshInstances += it }
-                    val entity = ModelEntity(mesh, material).apply {
-                        setName("Carpet_${r}_$s")
-                        components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order)
-                        components[ModelComponent::class.java]?.meshInstances = instances
-                    }
-                    entity.enabled = false
-                    parent.addChild(entity)
-                    group.entities += entity
-                    sectors[r].add(Sector(entity, instances))
+            }
+            for (s in 0 until ring.sectors) queue += UploadTask("carpet_${r}_sector_$s") {
+                val shape = mesh ?: return@UploadTask
+                val paint = material ?: return@UploadTask
+                val copies = List(ring.capacity) { MeshInstancesResource.Instance(id = it.toString(), transform = transform(null)) }
+                val instances = MeshInstancesResource.create("carpet_${r}_$s", copies).also { group.meshInstances += it }
+                val entity = ModelEntity(shape, paint).apply {
+                    setName("Carpet_${r}_$s")
+                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order)
+                    components[ModelComponent::class.java]?.meshInstances = instances
                 }
+                entity.enabled = false
+                parent.addChild(entity)
+                group.entities += entity
+                sectors[r].add(Sector(entity, instances))
             }
         }
         queue += UploadTask("carpet_lay") { ready = true; lay() }
@@ -76,9 +85,12 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
         if (copies != shown) { shown = copies; Log.i(TAG, "carpet_seen sectors=$seen triangles=$copies") }
     }
 
-    /** 0 flat and hidden, 1 full height; [world] is how much of the world is there. */
+    /**
+     * 0 flat and hidden, 1 full height; [world] is how much of the world is there. It comes after the last layer has its
+     * colour, so that it adds nothing to the peak while both the ink and the colour copies are drawn.
+     */
     fun rise(bloom: Float, world: Float) {
-        val to = kotlin.math.floor(Painter.step(0.26f, 0.47f, bloom) * world.coerceIn(0f, 1f) * 10f) / 10f
+        val to = kotlin.math.floor(Painter.step(0.88f, 1f, bloom) * world.coerceIn(0f, 1f) * 10f) / 10f
         if (to == risen || !ready) return
         risen = to
         for ((r, ring) in sectors.withIndex()) for ((s, sector) in ring.withIndex()) {

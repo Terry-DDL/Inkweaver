@@ -63,7 +63,7 @@ internal object Grasses {
             val tip = FoliageBuilder.blend(if (d.next() < 0.7f) SUNNY.body else SHADED.body, SUNNY.tip, d.range(0f, 0.45f))
             for (i in 0 until 5) {
                 val b = i * 1.257f + d.range(-0.4f, 0.4f); val h = d.range(low, high)
-                blade(x + cos(b) * 0.015f, -0.005f, z + sin(b) * 0.015f, b, h, h * d.range(0.35f, 1f), width * d.range(0.8f, 1.2f), GROUND, tip, strong, false, b + 1.4f)
+                blade(x + cos(b) * 0.015f, -0.005f, z + sin(b) * 0.015f, b, h, h * d.range(0.2f, 0.65f), width * d.range(0.8f, 1.2f), GROUND, tip, strong, false, b + 1.4f)
             }
         }
     }
