@@ -41,7 +41,6 @@ internal class PaperDeskProp {
     private val roll = group("InkDeskRoll")
     private val blanks = ArrayList<Entity>()
     private val done = ArrayList<Entity>()
-    private val seal = group("InkDeskSeal")
     private var smallScroll: Shared? = null
     private var tie: Shared? = null
 
@@ -116,7 +115,6 @@ internal class PaperDeskProp {
 
         addTable(w, c.y)
         addScrolls(rodHalfW)
-        addSeal()
 
         PaintedBatchRenderer.setTransform(root, pos = Vector3(c.x, c.y, c.z))
         addEntity(root)
@@ -141,13 +139,6 @@ internal class PaperDeskProp {
         smallScroll = shared("SmallScroll", buildCylinderX(rodHalfW, r, 0xb9ac92, 0xf0e6d2, segs = 12))
         tie = shared("ScrollTie", buildCylinderX(0.05f, r * 1.08f, 0x7a2419, 0xb33626, segs = 12))
         for (i in 0 until DeskLayout.BLANKS) blanks += scroll(DeskLayout.blankSlot(i), tied = false)
-    }
-
-    private fun addSeal() {
-        addPart("SealStone", buildBox(0.022f, 0.024f, 0.022f, 0x6f6a5e, 0xc9c1ab), Vector3(0f, 0.030f, 0f), parent = seal)
-        addPart("SealFoot", buildBox(0.0225f, 0.004f, 0.0225f, 0x8a2a1d, 0xb33626), Vector3(0f, 0.004f, 0f), parent = seal)
-        addPart("SealKnob", buildDiscY(0.013f, 0.022f, 0x6f6a5e, 0xc9c1ab, segs = 14), Vector3(0f, 0.065f, 0f), parent = seal)
-        placeSeal(taken = false)
     }
 
     private fun shared(name: String, data: PreparedMeshData): Shared {
@@ -175,12 +166,8 @@ internal class PaperDeskProp {
         scale = Vector3(at.length, 1f, 1f),
     )
 
-    private fun placeSeal(taken: Boolean) = PaintedBatchRenderer.setTransform(
-        seal, pos = Vector3(DeskLayout.SEAL_X, DeskLayout.LEDGE_TOP + if (taken) 0.06f else 0f, DeskLayout.SEAL_Z),
-    )
-
     /** The desk as it is at this moment of [step], with the scroll in flight at [pose]. */
-    fun show(step: DeskStep, pose: RollPose?, finished: Int, sealTaken: Boolean) {
+    fun show(step: DeskStep, pose: RollPose?, finished: Int) {
         val open = step == DeskStep.OPEN || step == DeskStep.STAMPED
         frame.enabled = open
         head.enabled = open || (pose != null && pose.open >= 0f)
@@ -193,7 +180,6 @@ internal class PaperDeskProp {
             while (done.size < shown) done += scroll(DeskLayout.finishedSlot(done.size, shown), tied = true)
             done.forEachIndexed { i, one -> place(one, DeskLayout.finishedSlot(i, shown)) }
         }
-        placeSeal(sealTaken)
     }
 
     /** [backed] is false while the sheet is on its way: what backs it would hide it as it sinks. */

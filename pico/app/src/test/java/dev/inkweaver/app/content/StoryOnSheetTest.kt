@@ -44,7 +44,7 @@ class StoryOnSheetTest {
         assertTrue("seed $seed: gone at pen down", sheet.lines.isEmpty())
         ink.appendStrokePoint(PaperPoint(0.4f, 0.3f))
         ink.endStroke()
-        ink.undo()
+        ink.washLast()
         assertTrue("seed $seed", sheet.lines.isEmpty())
     }
 

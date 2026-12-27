@@ -42,7 +42,7 @@ import kotlin.math.cos
  * Owns the 3D paper-proxy quad and stroke-spread waiting overlay used during Enter/Return
  * transitions so `AttachmentPanelComponent` is never faded over the 3D world.
  *
- * Uses Compose [CanvasDrawScope] calling the exact same `drawMarginAndSeal`, `drawInkStroke`,
+ * Uses Compose [CanvasDrawScope] calling the exact same `drawMargin`, `drawInkStroke`,
  * and `buildSmoothStrokePath` functions as the live Xuan paper panel (single implementation).
  */
 internal class PaperProxyOverlay {
@@ -184,9 +184,9 @@ internal class PaperProxyOverlay {
         strokes: List<InkStroke>,
         bounds: CanvasPanelBounds,
         story: List<InkStroke> = emptyList(),
-        stamp: PaperSpot? = null,
+        marks: List<SealMark> = emptyList(),
     ) {
-        val proxyBmp = renderProxyBitmap(brushes, strokes, bounds, story, stamp)
+        val proxyBmp = renderProxyBitmap(brushes, strokes, bounds, story, marks)
         val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "inkweaver_paper_proxy")
         proxyTex?.close()
         proxyTex = newProxyTex
@@ -350,7 +350,7 @@ internal class PaperProxyOverlay {
         strokes: List<InkStroke>,
         bounds: CanvasPanelBounds,
         story: List<InkStroke>,
-        stamp: PaperSpot?,
+        marks: List<SealMark>,
         w: Int = ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.toInt(),
         h: Int = ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.toInt(),
     ): Bitmap {
@@ -367,7 +367,7 @@ internal class PaperProxyOverlay {
         ) {
             drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)
             translate(left = bounds.left, top = bounds.top) {
-                drawMarginAndSeal(metrics)
+                drawMargin(metrics)
                 drawImage(
                     image = inkLayer,
                     srcOffset = IntOffset.Zero,
@@ -375,7 +375,7 @@ internal class PaperProxyOverlay {
                     dstOffset = IntOffset.Zero,
                     dstSize = IntSize(bounds.width.toInt().coerceAtLeast(1), bounds.height.toInt().coerceAtLeast(1)),
                 )
-                drawSheetAdditions(metrics, storyInk, stamp)
+                drawSheetAdditions(metrics, storyInk, marks)
             }
         }
         return imageBitmap.asAndroidBitmap()

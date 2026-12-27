@@ -107,14 +107,6 @@ internal data class FreeInkCanvasMetrics(
         height = FreeInkState.PAPER_HEIGHT * pxPerMeter,
     )
 
-    fun sealTopLeft(): Offset {
-        val tl = paperRectTopLeft()
-        val sz = paperRectSize()
-        return Offset(
-            x = tl.x + sz.width - PaperSheetStyle.SEAL_WIDTH_PX - PaperSheetStyle.SEAL_INSET_RIGHT_PX,
-            y = tl.y + sz.height - PaperSheetStyle.SEAL_HEIGHT_PX - PaperSheetStyle.SEAL_INSET_BOTTOM_PX,
-        )
-    }
 }
 
 /** Shared empty-paper guard so Enter stays disabled until at least one stroke exists. */
@@ -182,29 +174,15 @@ internal fun DrawScope.drawPaperSheetBackground(
     )
 }
 
-/** Shared Compose `DrawScope` margin hairline and faint painter's chop. */
-internal fun DrawScope.drawMarginAndSeal(metrics: FreeInkCanvasMetrics) {
-    val tl = metrics.paperRectTopLeft()
-    val sz = metrics.paperRectSize()
+/** Shared Compose `DrawScope` margin hairline. */
+internal fun DrawScope.drawMargin(metrics: FreeInkCanvasMetrics) {
     drawRoundRect(
         color = PaperSheetStyle.MarginHairline,
-        topLeft = tl,
-        size = sz,
+        topLeft = metrics.paperRectTopLeft(),
+        size = metrics.paperRectSize(),
         cornerRadius = CornerRadius(PaperSheetStyle.MARGIN_CORNER_RADIUS_PX, PaperSheetStyle.MARGIN_CORNER_RADIUS_PX),
         style = Stroke(width = PaperSheetStyle.MARGIN_STROKE_WIDTH_PX),
     )
-    val sl = metrics.sealTopLeft()
-    val sealSize = Size(PaperSheetStyle.SEAL_WIDTH_PX, PaperSheetStyle.SEAL_HEIGHT_PX)
-    val sealCr = CornerRadius(PaperSheetStyle.SEAL_CORNER_RADIUS_PX, PaperSheetStyle.SEAL_CORNER_RADIUS_PX)
-    drawRoundRect(PaperSheetStyle.SealVermilion.copy(alpha = PaperSheetStyle.SEAL_FILL_ALPHA), sl, sealSize, sealCr)
-    drawRoundRect(
-        PaperSheetStyle.SealVermilion.copy(alpha = PaperSheetStyle.SEAL_STROKE_ALPHA),
-        sl, sealSize, sealCr,
-        style = Stroke(width = PaperSheetStyle.SEAL_STROKE_WIDTH_PX),
-    )
-    drawLine(PaperSheetStyle.SealVermilion.copy(alpha = 0.72f), Offset(sl.x + 4.5f, sl.y + 7.5f), Offset(sl.x + PaperSheetStyle.SEAL_WIDTH_PX - 4.5f, sl.y + 7.5f), strokeWidth = 1.4f)
-    drawLine(PaperSheetStyle.SealVermilion.copy(alpha = 0.72f), Offset(sl.x + PaperSheetStyle.SEAL_WIDTH_PX * 0.5f, sl.y + 7.5f), Offset(sl.x + PaperSheetStyle.SEAL_WIDTH_PX * 0.5f, sl.y + PaperSheetStyle.SEAL_HEIGHT_PX - 5.5f), strokeWidth = 1.4f)
-    drawLine(PaperSheetStyle.SealVermilion.copy(alpha = 0.66f), Offset(sl.x + 5f, sl.y + 15.5f), Offset(sl.x + PaperSheetStyle.SEAL_WIDTH_PX - 5f, sl.y + 15.5f), strokeWidth = 1.3f)
 }
 
 /** Pure-Kotlin per-sample half-width curve driven by drawing speed, pressure, full beginning, and tapered dry end. */
@@ -248,32 +226,6 @@ internal fun premultiplyArgb(argb: Int): Int {
     val g = (((argb ushr 8) and 0xFF) * a + 127) / 255
     val b = ((argb and 0xFF) * a + 127) / 255
     return (a shl 24) or (r shl 16) or (g shl 8) or b
-}
-
-/** Shared selection indicator drawn cleanly over the ink layer during `EDIT` mode. */
-internal fun DrawScope.drawStrokeSelectionOverlay(
-    stroke: InkStroke,
-    metrics: FreeInkCanvasMetrics,
-    selectedPointIndex: Int?,
-    isDragging: Boolean,
-) {
-    val pts = stroke.points
-    if (pts.isEmpty()) return
-    val canvasPts = pts.map { metrics.paperToCanvas(it) }
-    if (pts.size == 1) {
-        val center = canvasPts[0]
-        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.24f else 0.14f), 26f, center)
-        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.85f), if (isDragging) 18f else 15f, center, style = Stroke(2.4f))
-        return
-    }
-    val path = buildSmoothStrokePath(pts, metrics)
-    drawPath(path, PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.20f else 0.13f), style = Stroke(24f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    if (selectedPointIndex != null) {
-        val anchor = canvasPts[selectedPointIndex.coerceIn(0, pts.lastIndex)]
-        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = if (isDragging) 0.22f else 0.12f), if (isDragging) 24f else 20f, anchor)
-        drawCircle(PaperSheetStyle.SealVermilion.copy(alpha = 0.88f), if (isDragging) 11f else 9f, anchor, style = Stroke(2.6f))
-        drawCircle(PaperSheetStyle.PaperWarmFallback, 3.5f, anchor)
-    }
 }
 
 /** Shared smooth quadratic stroke path builder used by both `drawInkStroke` and the wait spread wash. */
