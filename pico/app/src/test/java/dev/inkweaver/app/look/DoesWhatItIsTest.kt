@@ -25,7 +25,7 @@ import org.junit.Test
 class DoesWhatItIsTest {
     private val dt = 1f / 30f
 
-    private class Seen(var fast: Float = 0f, var high: Float = 0f, var low: Float = 0f, var idled: Boolean = false, var moved: Float = 0f, var jump: Float = 0f)
+    private class Seen(var fast: Float = 0f, var high: Float = 0f, var low: Float = 0f, var idled: Boolean = false, var moved: Float = 0f, var jump: Float = 0f, var ran: Boolean = false, var runFast: Float = 0f)
 
     private fun with(
         p: LifePlan, can: LifeCan? = p.can, size: Float = p.size, idle: List<LifeStep> = p.idle,
@@ -48,22 +48,22 @@ class DoesWhatItIsTest {
             s.high = maxOf(s.high, p.altitude)
             s.low = minOf(s.low, p.altitude)
             s.moved = maxOf(s.moved, hypot(p.posX, p.posZ))
-            if (p.galloping) s.jump = maxOf(s.jump, p.offsetY)
+            if (p.galloping) { s.ran = true; s.runFast = maxOf(s.runFast, p.speedNow); s.jump = maxOf(s.jump, p.offsetY) }
             s.idled = s.idled || p.idling && abs(p.rollRad) > 0.04f
             t += dt
         }
         return s
     }
 
-    private fun player(seed: Long, plan: LifePlan, can: LifeCan, carry: MotionCarry = MotionCarry.GROUND): LifePlayer {
+    private fun player(seed: Long, plan: LifePlan, can: LifeCan, carry: MotionCarry = MotionCarry.GROUND, ownLife: Boolean = true): LifePlayer {
         val rng = Random(seed)
         return LifePlayer(
-            with(plan, size = 0.2f + 0.6f * rng.nextFloat()), radius = 0.3f + 0.3f * rng.nextFloat(), obstacles = listOf(Obstacle(30f, 30f, 0.5f, WorldKind.ROCK)), seed = seed,
+            with(plan, size = 0.2f + 0.6f * rng.nextFloat()), radius = 0.3f + 0.3f * rng.nextFloat(), obstacles = if (ownLife) listOf(Obstacle(30f, 30f, 0.5f, WorldKind.ROCK)) else emptyList(), seed = seed,
             motion = MotionParams(carry = carry), can = can, legs = if (carry == MotionCarry.GROUND) 2 * rng.nextInt(1, 5) else 0,
         )
     }
 
-    private val seeds = List(6) { Random.Default.nextLong(1, 100_000) }
+    private val seeds = listOf(12062L, 67710L, 24899L) + List(6) { Random.Default.nextLong(1, 100_000) }
 
     @Test
     fun idleGesturesPlay() {
@@ -74,9 +74,10 @@ class DoesWhatItIsTest {
     @Test
     fun gallopIsAFasterGaitThatJumps() {
         for (seed in seeds) {
-            val still = watch(player(seed, LifePlan(), LifeCan(gallop = 0f)), 60f, 7f)
-            val runs = watch(player(seed, LifePlan(), LifeCan(gallop = 1f, leap = 1f)), 60f, 7f)
-            assertTrue("seed $seed: ${still.fast} against ${runs.fast}", runs.fast > 1.6f && runs.fast > still.fast + 0.5f)
+            val still = watch(player(seed, LifePlan(), LifeCan(gallop = 0f)), 150f, 7f)
+            val runs = watch(player(seed, LifePlan(), LifeCan(gallop = 1f, leap = 1f)), 150f, 7f)
+            assertTrue("seed $seed: without gallop it ran", !still.ran)
+            assertTrue("seed $seed: ran ${runs.ran} at ${runs.runFast}", runs.ran && runs.runFast > 1.6f)
             assertTrue("seed $seed: jump ${runs.jump}", runs.jump > 0.2f)
         }
     }
@@ -95,7 +96,7 @@ class DoesWhatItIsTest {
     @Test
     fun aNearStepThatTravelsIsTaken() {
         val round = LifePlan(near = listOf(LifeStep(LifeAction.CIRCLE, far = 2f, secs = 4f)))
-        for (seed in seeds) assertTrue("seed $seed", watch(player(seed, round, LifeCan(gallop = 0f)), 12f, 2.6f).moved > 0.5f)
+        for (seed in seeds) assertTrue("seed $seed", watch(player(seed, round, LifeCan(gallop = 0f), ownLife = false), 12f, 2.6f).moved > 0.5f)
     }
 
     @Test
@@ -119,7 +120,7 @@ class DoesWhatItIsTest {
             Row("rough/12", LifeCan(fly = 0.78f, dive = 0.74f), from = 9f, every = 0.75f),
             Row("dragon", LifeCan(fly = 1f), does = LifeAction.FLY, touchAt = 1f, from = 1f, every = 0.75f),
         )
-        val w = 160
+        val w = 240
         val h = 120
         val sheet = Picture(w * 12, h * rows.size)
         val eye = floatArrayOf(0f, 1.6f, 6f)

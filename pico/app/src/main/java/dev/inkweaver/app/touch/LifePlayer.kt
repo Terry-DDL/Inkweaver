@@ -290,6 +290,8 @@ class LifePlayer(
     private var runIn = RUN_FIRST
     private var flyIn = FLY_FIRST
     private var boundPhase = 0f
+    /** Which way round the loop goes: the one it already faces. */
+    private var runWay = 1f
     /** How far the front and the back are thrown with each bound of a run, -1 to 1. */
     var boundFront = 0f; private set
     var boundRear = 0f; private set
@@ -1110,12 +1112,12 @@ class LifePlayer(
             val d = (front.near + front.far) / 2f
             val r = minOf((front.far - front.near) / 2f, d * sin(Forestage.HALF))
             front.place(d, 0f, headX, headZ)
-            val a = atan2(atZ - front.z, atX - front.x) + RUN_AHEAD
+            val a = atan2(atZ - front.z, atX - front.x) + runWay(front.x, front.z) * RUN_AHEAD
             goTo(front.x + cos(a) * r, front.z + sin(a) * r, pace, Float.MAX_VALUE)
         } else {
             // Wide of the room it needs to be seen in, or it would stop to make room.
             val d = maxOf(hypot(atX - headX, atZ - headZ), maxOf(comeDist(headX, headZ), length) + RUN_ROOM)
-            val a = atan2(atZ - headZ, atX - headX) + RUN_AHEAD / 2f
+            val a = atan2(atZ - headZ, atX - headX) + runWay(headX, headZ) * RUN_AHEAD / 2f
             goTo(headX + cos(a) * d, headZ + sin(a) * d, pace)
         }
         // A short leg bounds more often than a long one.
@@ -1135,6 +1137,14 @@ class LifePlayer(
             // With nothing in the way it still jumps once, over the grass.
             if (ahead || !leapt && runSec > RUN_SEC / 3f) { leapSec = 0f; leapt = true }
         }
+    }
+
+    private fun runWay(x: Float, z: Float): Float {
+        if (runSec <= RUN_EASE / 8f) {
+            val round = atan2(atZ - z, atX - x) + PI.toFloat() / 2f
+            runWay = if (cos(heading + headingOffsetRad - round) >= 0f) 1f else -1f
+        }
+        return runWay
     }
 
     /** What it can jump over: on the ground, and small beside it. */
