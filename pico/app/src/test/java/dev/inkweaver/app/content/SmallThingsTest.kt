@@ -61,6 +61,18 @@ class SmallThingsTest {
     }
 
     @Test
+    fun aJoinedNameBreaksAtItsHyphen() {
+        val random = Random(seed)
+        fun part() = (1..random.nextInt(3, 8)).map { 'a' + random.nextInt(26) }.joinToString("")
+        repeat(300) {
+            val name = "${part()}-${part()} ${part()} ${part()}"
+            val lines = ScrollLayout.wrap(name, ScrollLayout.HEADER_TEXT_WIDTH_DP, ScrollLayout.NAME_FONT_SP)
+            // Put together again, a line that ends in a hyphen takes no space: nothing is torn or lost.
+            assertEquals("seed $seed $lines", name, lines.joinToString(" ").replace("- ", "-"))
+        }
+    }
+
+    @Test
     fun theHillsNeverJump() {
         var last = hillHeight(0f)
         assertEquals(1f, last, 0f)

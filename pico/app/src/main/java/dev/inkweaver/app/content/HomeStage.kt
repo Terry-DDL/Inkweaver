@@ -46,6 +46,7 @@ import dev.inkweaver.app.sound.WorldSound
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
+import kotlin.math.hypot
 
 private const val TAG = "InkweaverFreeInk"
 private const val CONTROLS_PANEL_WIDTH_DP = 444f
@@ -343,6 +344,7 @@ fun HomeStage(
             return@LaunchedEffect
         }
         var last = 0L
+        var told = false
         while (isActive) {
             val now = withFrameNanos { it }
             val pose = barFollow.step(headView(hmdTracking), if (last == 0L) 0f else (now - last) / 1e9f)
@@ -350,6 +352,7 @@ fun HomeStage(
             last = now
             val off = stageOff()
             byHead.place(Home(-off.x, -off.z))
+            if (hypot(off.x, off.z) > 0.01f && !told) { told = true; Log.i(TAG, "by_head off x=${off.x} z=${off.z}") }
             transform.setPosition(Vector3(pose.x, pose.y, pose.z))
             transform.setEulerAngles(EulerAngles(pose.pitchDeg, pose.yawDeg, 0f))
             transform.setScaleVector(Vector3(controlsBaseScale))

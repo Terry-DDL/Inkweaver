@@ -364,6 +364,12 @@ internal object ScrollLayout {
                 pendingSpace = false
             } else {
                 buf.append(g)
+                // A joined word may break after its hyphen, not in the middle of a part.
+                if (g == "-") {
+                    out.add(Token(buf.toString(), pendingSpace && out.isNotEmpty()))
+                    buf.setLength(0)
+                    pendingSpace = false
+                }
             }
         }
         if (buf.isNotEmpty()) out.add(Token(buf.toString(), pendingSpace && out.isNotEmpty()))
@@ -884,7 +890,8 @@ private fun ScrollCard(content: ScrollContent, onDismiss: () -> Unit) {
                         verticalAlignment = Alignment.Top,
                     ) {
                         Text(
-                            text = content.name,
+                            // The system does not break after a hyphen by itself; it would tear the next part instead.
+                            text = content.name.replace("-", "-\u200B"),
                             color = PaperSheetStyle.InkPrimary,
                             fontSize = ScrollLayout.NAME_FONT_SP.sp,
                             lineHeight = ScrollLayout.NAME_LINE_HEIGHT_DP.sp,
