@@ -55,7 +55,12 @@ class WorldSceneController {
     private val environment = SharedEnvironment(rootEntity, drawOrderGroup, kitOriginOffset)
 
     private val scenes = SceneBuilder(environment)
-    private val drops = InkDrops(rootEntity, drawOrderGroup, kitOriginOffset)
+    private val making = TheMaking(rootEntity, drawOrderGroup).also { it.holderAt(kitOriginOffset) }
+    /** True while the world is still being made: the paper place stays around it. */
+    var isBeingMade = false; private set
+    /** What is left of the making's own shapes once it is over, and when it was last made. */
+    private var makingLeft = 0f
+    private var madeAt = 0f
     private var standing: MountedWorld? = null
     private var next: MountedWorld? = null
     /** One listener, told the moment a touch is reported, so a report-only touch still reaches IW-16B and the sound. */
@@ -176,12 +181,13 @@ class WorldSceneController {
     private var lastHandover = 0f
     private var lastGather = 0f
     private var colourChange = false
+    private val FADE_STEP = 0.015f
     private var lastHead: FloatArray? = null
     private var worldVisible = false
 
     suspend fun prepareSharedAssets(context: Context): SharedAssets = environment.prepare(context)
 
-    fun buildSharedUploadQueue(assets: SharedAssets): ArrayDeque<UploadTask> = environment.buildUploadQueue(assets).also(drops::enqueue)
+    fun buildSharedUploadQueue(assets: SharedAssets): ArrayDeque<UploadTask> = environment.buildUploadQueue(assets).also(making::enqueue)
 
     suspend fun prepareDrawingScene(strokes: List<InkStroke>, cancel: CancelCheck = CancelCheck.NEVER, setting: Setting = Setting.LAND, body: Boolean = true): PreparedKitScene? =
         scenes.drawing(strokes, cancel, setting, body)
@@ -290,7 +296,9 @@ class WorldSceneController {
         environment.dropNext()
         standing?.let(::remove)
         standing = null
-        drops.clear()
+        making.hide()
+        makingLeft = 0f
+        isBeingMade = false
         activeSteadyTris = 0; activeDrawCalls = 0
         walkOffset = Vector3.ZERO
         walkYawDeg = 0f
@@ -362,6 +370,7 @@ class WorldSceneController {
         }
         environment.accumulateDrawn(addIfVisible)
         standing?.accumulateDrawn(addIfVisible)
+        making.accumulateDrawn(addIfVisible)
         if (lastHandover > 0f) next?.accumulateDrawn(addIfVisible)
         return tris to calls
     }
@@ -437,13 +446,12 @@ class WorldSceneController {
     fun debugBodySnapshot(): DebugBodySnapshot? = standing?.debugBodySnapshot()
 
     /**
-     * Everything that moves by itself while the world stands. [painting] shows the sign that something is being painted.
+     * Everything that moves by itself while the world stands.
      * [head] gives the person's head in world-local metres, for the creature's turn.
      * While [waitingInk] is true the own world breathes in pure ink with zero reactions to the person (IW-49).
      */
     fun animate(
         timeSec: Float,
-        painting: Boolean = false,
         head: FloatArray? = null,
         waitingInk: Boolean = false,
         makingElapsedSec: Float = 0f,
@@ -452,12 +460,25 @@ class WorldSceneController {
         environment.nearGround.advance(timeSec)
         environment.advanceClouds(timeSec)
         if (lastWorldOpacity <= 0.01f) return
-        drops.advance(timeSec, painting)
         val inHandover = lastHandover > 0f
         if (waitingInk || (inHandover && !colourChange)) {
             val weight = if (inHandover) WorldInMaking.gather(lastHandover) else 1f
             standing?.applyMaking(makingElapsedSec, weight, inHandover)
+            making.standOn(standing?.terrain)
+            making.advance(makingElapsedSec, weight * lastWorldOpacity)
+            makingLeft = weight; madeAt = makingElapsedSec
+            if (!inHandover) {
+                // Sky and ground come with their step; until then there is the paper.
+                environment.unmade(WorldInMaking.groundShare(makingElapsedSec), WorldInMaking.skyShare(makingElapsedSec), lastWorldOpacity)
+                isBeingMade = true
+            } else if (isBeingMade) {
+                isBeingMade = false
+            }
         } else {
+            if (isBeingMade) { isBeingMade = false; redraw() }
+            // Its own shapes go out in a second and not at once.
+            makingLeft = (makingLeft - FADE_STEP).coerceAtLeast(0f)
+            making.advance(madeAt, makingLeft * lastWorldOpacity)
             // A world on its way back to the sheet brings nothing new out of the mist.
             standing?.applyMaking(0f, 0f, inHandover = lastGather > 0f)
         }
@@ -510,7 +531,7 @@ class WorldSceneController {
 
     fun release() {
         releaseDynamicWorld()
-        drops.release()
+        making.release()
         environment.release()
         paperPlace.release()
         worldVisible = false

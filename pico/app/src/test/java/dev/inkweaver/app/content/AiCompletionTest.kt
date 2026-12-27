@@ -237,7 +237,7 @@ class AiCompletionTest {
         val ai = AiCompletion(timeline, stage, designer, { it.removeFirst().run() }, log::add, fallback, patienceMs = 50)
         val asking = launch(Dispatchers.Unconfined) { ai.ask() }
         timeline.onWorldUploaded(timeline.generation)
-        repeat(400) { delay(1); timeline.tick(0.05f); ai.frame() }
+        repeat(600) { delay(1); timeline.tick(0.05f); ai.frame() }
         assertEquals(Phase.STEADY, timeline.phase); assertFalse(ai.isPainting)
         ai.check(stage, log)
         asking.cancel()

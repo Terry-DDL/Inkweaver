@@ -242,6 +242,8 @@ internal fun rememberDebugWholeWay(
     LaunchedEffect(Unit) {
         DebugWholeWay.commands.collect { cmd ->
             when {
+                // Enter with the sheet as it is, so that the world built ahead is used (IW-223 films).
+                cmd == "go" -> latestOnEnter()
                 cmd.startsWith("desk:") -> latestOnDesk(cmd.substringAfter("desk:"))
                 cmd.startsWith("enter") || cmd.startsWith("draw") -> {
                     val idx = cmd.substringAfter(":", "0").toIntOrNull() ?: 0

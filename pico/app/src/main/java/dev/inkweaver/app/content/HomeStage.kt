@@ -38,6 +38,7 @@ import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
+import dev.inkweaver.app.paint.WorldInMaking
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.paint.PreparedKitScene
@@ -480,14 +481,15 @@ fun HomeStage(
                 sealPadScale,
             )
             skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
-            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec)
+            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec, frame.wayIn)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
-            worldController.paperPlace.setShown(w < 0.999f)
+            worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)
+            worldController.paperPlace.setRangesShown(!(worldController.isBeingMade && frame.makingElapsedSec > WorldInMaking.at(WorldInMaking.Part.RANGE)))
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
-                worldController.animate(moverTimeSec, frame.painting, head, frame.waitingInk, frame.makingElapsedSec)
+                worldController.animate(moverTimeSec, head, frame.waitingInk, frame.makingElapsedSec)
                 if (isEntered && !frame.waitingInk) worldController.tellStory(visit[0])
             }
         },
