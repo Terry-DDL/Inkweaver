@@ -90,6 +90,10 @@ data class MotionParams(
     )
 
     companion object {
+        internal const val LONG_BODY_WAVE = 0.55f
+        private const val LONG_BODY_ASPECT = 1.45f
+        internal data class ShapeDefaults(val motion: MotionParams, val longLegless: Boolean)
+
         /** What floats and hardly swims with its spine, or pushes with all of itself at once, hangs there and beats. */
         fun hanging(carry: MotionCarry, wave: Float, order: LegOrder, squash: Float): Float =
             if (carry == MotionCarry.FLOAT && (wave < 0.35f || order == LegOrder.TOGETHER || squash >= 0.5f)) 0.6f else 0f
@@ -104,7 +108,14 @@ data class MotionParams(
             setting: Setting? = null,
             legacyGait: Gait = Gait.NONE,
             groundY: Float = 0f,
-        ): MotionParams {
+        ): MotionParams = shapeDefaults(parts, setting, legacyGait, groundY).motion
+
+        internal fun shapeDefaults(
+            parts: List<Part>,
+            setting: Setting?,
+            legacyGait: Gait,
+            groundY: Float = 0f,
+        ): ShapeDefaults {
             val anyExplicitMove = parts.any { it is Limb && it.move != null }
             val stepLimbs = parts.filterIsInstance<Limb>().filter { limb ->
                 limb.move == PartMove.STEP || (!anyExplicitMove && LegGuard.isLeg(limb))
@@ -150,8 +161,13 @@ data class MotionParams(
             }
             val spanX = if (minX <= maxX) (maxX - minX) else 1.0f
             val spanY = if (minY <= maxY) (maxY - minY) else 1.0f
+            val spanZ = if (minZ <= maxZ) (maxZ - minZ) else 1.0f
             val clearance = if (minY <= maxY) (minY - groundY) else 0f
-            val elongated = spanX > spanY * 1.45f
+            val elongated = spanX > spanY * LONG_BODY_ASPECT
+            val longest = maxOf(spanX, spanY, spanZ)
+            val crossSpan = maxOf(minOf(spanX, spanY), minOf(spanY, spanZ), minOf(spanZ, spanX))
+            val longLegless = legCount == 0 && parts.any { it is Limb } &&
+                longest > crossSpan * LONG_BODY_ASPECT
 
             val carry = when {
                 // Legs stand on any ground, also on the seabed, unless the drawing swims or flies.
@@ -164,7 +180,7 @@ data class MotionParams(
             val wave = when {
                 legacyGait == Gait.NONE && carry == MotionCarry.GROUND -> 0f
                 carry == MotionCarry.FLOAT && legCount == 0 -> 0.65f
-                legCount == 0 && elongated -> 0.55f
+                legCount == 0 && elongated -> LONG_BODY_WAVE
                 legCount >= 8 -> 0.45f
                 else -> 0.08f
             }
@@ -186,7 +202,7 @@ data class MotionParams(
             val lean = if (carry == MotionCarry.FLOAT) 0.55f else 0.35f
             val waveLen = if (elongated && abs(spanX) > 1.5f) 1.35f else 0.95f
 
-            return MotionParams(
+            val motion = MotionParams(
                 carry = carry,
                 wave = wave,
                 waveAxis = waveAxis,
@@ -201,6 +217,7 @@ data class MotionParams(
                 headingDeg = 0f,
                 pulse = hanging(carry, wave, order, squash),
             ).clamped()
+            return ShapeDefaults(motion, longLegless)
         }
     }
 }

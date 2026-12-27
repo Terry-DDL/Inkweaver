@@ -218,6 +218,8 @@ internal class CreatureLife(
     var scale = 1f; private set
     /** Life has begun: the world stands and the colours are in. */
     var stands = true
+    /** How far its whole length winds, 0 to 1 (IW-191); the rig says so. */
+    var longBody = 0f
 
     /** A being of a world just opened: it is first seen standing as it was drawn. */
     var firstSeen = false
@@ -345,6 +347,7 @@ internal class CreatureLife(
             )
             flight = it
         }
+        f.keep(longBody)
         f.hang = nose[1] * k
         f.floor = (nose[1] - sink) * k + dip
         look?.let {
@@ -396,6 +399,8 @@ internal class CreatureLife(
     private var lastTouchEvent: Any? = null
 
     val own get() = player.own
+    /** What the answer says this body is able to do (IW-50). */
+    val can get() = player.can
     val mood: String get() = plan.mood
     val voice: LifeVoice get() = plan.voice
     val size: Float get() = plan.size
@@ -821,10 +826,12 @@ internal class CreatureLife(
         /** What the answer says it can do, without leaving the ground for what has nothing to leave it with (IW-57). */
         private fun grounded(design: FormDesign, legCount: Int): LifeCan {
             val motion = design.effectiveLife().effectiveMotion(design)
-            val wings = hasWings(design)
             val floats = motion.carry == MotionCarry.FLOAT
-            val can = design.effectiveLife().can ?: LifeCan.derive(motion, wings, legs = legCount > 0)
-            return can.copy(fly = if (wings || floats) can.fly else 0f, dive = if (floats) can.dive else 0f)
+            val wings = hasWings(design)
+            // Whether it flies is the answer's to say, wings or none (IW-187); a guess needs something to fly with.
+            val can = design.effectiveLife().can
+                ?: LifeCan.derive(motion, wings, legs = legCount > 0).let { it.copy(fly = if (wings || floats) it.fly else 0f) }
+            return can.copy(dive = if (floats) can.dive else 0f)
         }
 
         /**

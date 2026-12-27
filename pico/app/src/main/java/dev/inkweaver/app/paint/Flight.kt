@@ -38,7 +38,10 @@ internal class Flight(bodyLength: Float) {
     /** How far in front of the person the head's end stops to look at them; from the size of the face. */
     var stand = 1.3f + 0.2f * length; private set
     /** So near to the person no part of it comes at their height. */
-    val room = 0.6f + 0.08f * length
+    var room = 0.6f + 0.08f * length; private set
+
+    /** A body that winds with its whole length, [long] of 0 to 1, keeps all of itself farther from the person. */
+    fun keep(long: Float) { room = max(0.6f + 0.08f * length, LONG_ROOM * long) }
 
     /** How far the body and its legs reach down below the head; it passes over people that much higher. */
     var hang = 0f
@@ -308,6 +311,7 @@ internal class Flight(bodyLength: Float) {
         private const val TRAIL = 96
         private const val SHORTEST = 0.05f
         private const val EYES = 1.5f
+        private const val LONG_ROOM = 1.5f
         /** Metres a second: somebody coming faster than this is rushing at it. */
         private const val HURRY = 0.9f
         /** And from this speed they are coming up to it; how long it heeds them. */
