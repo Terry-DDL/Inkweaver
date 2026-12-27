@@ -24,6 +24,7 @@ import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldPlan
 import dev.inkweaver.app.touch.LifePlayer
 import dev.inkweaver.app.touch.Obstacle
@@ -32,6 +33,7 @@ import java.io.File
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -394,6 +396,66 @@ class PresenceTest {
         val all = bodies(seed, if (sized) Random(seed + 7) else null).parallelStream()
             .map { (name, d, bearing) -> watch("$name seed $seed", d, bearing, coarse) }.collect(Collectors.toList())
         judge(all)
+    }
+
+    /**
+     * IW-186: any being, at random places before a person who looks some way, then turns and steps aside, stays before
+     * them with face or side to them, also after three touches.
+     */
+    @Test
+    fun itStaysWithThePersonWhereverTheyLook() {
+        val seed = newSeed()
+        val rng = Random(seed)
+        val bad = ArrayList<String>()
+        val kinds = listOf(WorldKind.PINE, WorldKind.ROCK, WorldKind.PEONY, WorldKind.REED, WorldKind.BUTTERFLY, WorldKind.FERN)
+        repeat(60) { n ->
+            val temper = LifeTemper(rng.nextFloat(), rng.nextFloat(), rng.nextFloat(), rng.nextFloat())
+            val things = kinds.filter { rng.nextBoolean() }.map {
+                val a = rng.nextFloat() * 6.28f
+                val r = 3f + rng.nextFloat() * 9f
+                Obstacle(cos(a) * r, sin(a) * r, 0.4f, it)
+            }.ifEmpty { listOf(Obstacle(9f, 9f, 0.4f, WorldKind.PINE)) }
+            val radius = 0.2f + rng.nextFloat() * 0.5f
+            val player = LifePlayer(
+                LifePlan(temper = temper, stature = 0.3f + rng.nextFloat() * 1.3f), radius = radius, obstacles = things,
+                seed = rng.nextLong(), legs = rng.nextInt(13),
+            )
+            player.span = radius
+            var look = rng.nextFloat() * 6.28f
+            val off = 3.5f + rng.nextFloat() * 3f
+            var hx = -cos(look) * off
+            var hz = -sin(look) * off
+            val turn = (if (rng.nextBoolean()) 1f else -1f) * (1f + rng.nextFloat() * 2f)
+            var t = 0f
+            var frame = 0
+            var backSec = 0f
+            while (frame < 60 * 30) {
+                frame++
+                t = frame / 30f
+                if (frame == 25 * 30) look += turn
+                if (t > 25f && t < 27f) { hx += cos(look + 1.57f) * 0.02f; hz += sin(look + 1.57f) * 0.02f }
+                player.lookX = cos(look); player.lookZ = sin(look)
+                if (frame == 12 * 30 || frame == 14 * 30 || frame == 16 * 30) player.triggerTouch(hx, hz)
+                player.advance(1f / 30f, hx, hz)
+                val turned = abs(LifePlayer.wrapAngle(player.heading - atan2(hz - player.posZ, hx - player.posX))) > 1.75f
+                backSec = if (turned && player.speedNow <= 0.15f && !player.performing) backSec + 1f / 30f else 0f
+                if (frame % 30 != 0 || t.toInt() !in listOf(10, 20, 24, 40, 50, 60)) continue
+                val d = hypot(player.posX - hx, player.posZ - hz)
+                val aside = abs(LifePlayer.wrapAngle(atan2(player.posZ - hz, player.posX - hx) - look))
+                val back = abs(LifePlayer.wrapAngle(player.heading - atan2(hz - player.posZ, hx - player.posX)))
+                val far = maxOf(5.6f, player.minHeadDist + 1.5f, player.comeDist(hx, hz) + 1.5f)
+                val going = player.speedNow > 0.15f || player.performing
+                // A turn takes a moment; a back that stays turned is one.
+                // In a visit other rules hold the body; it is only not to be gone.
+                val alone = player.own?.active == true
+                if (d > 8f || alone && (d > far || d < 0.8f || aside > 0.5f || backSec > 3f)) {
+                    bad += "being $n t=${t.toInt()} d=%.1f aside=%.2f back=%.2f going=$going".format(d, aside, back) +
+                        " own=${player.own?.active} walk=${player.own?.walking} word=${player.own?.word} goal=%.1f,%.1f at=%.1f,%.1f head=%.1f,%.1f min=%.1f".format(player.own?.goalX, player.own?.goalZ, player.posX, player.posZ, hx, hz, player.comeDist(hx, hz))
+                }
+            }
+        }
+        bad.forEach { println("BAD $it") }
+        assertTrue("seed $seed: ${bad.size} of 360: ${bad.take(20)}", bad.size <= 4)
     }
 
     /** Somebody walks up gently to each, and later briskly straight through: who is friendly is reached, who is shy is not. */
