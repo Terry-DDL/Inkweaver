@@ -41,13 +41,26 @@ internal class CarpetLayout(
     private val slots = Array(ring.sectors) { LongArray(ring.capacity) { NONE } }
     val copies = Array(ring.sectors) { arrayOfNulls<CarpetCopy>(ring.capacity) }
     private val free = HashMap<Long, Boolean>()
+    private var cachedMinX = 0
+    private var cachedMaxX = -1
+    private var cachedMinZ = 0
+    private var cachedMaxZ = -1
 
     /** Sets the carpet around a person at ([px], [pz]) and reports each copy that changed; null parks it. */
     fun follow(px: Float, pz: Float, changed: (sector: Int, slot: Int, CarpetCopy?) -> Unit) {
         val t = ring.tile
+        val minX = floor((px - ring.outer) / t).toInt()
+        val maxX = floor((px + ring.outer) / t).toInt()
+        val minZ = floor((pz - ring.outer) / t).toInt()
+        val maxZ = floor((pz + ring.outer) / t).toInt()
+        if (minX != cachedMinX || maxX != cachedMaxX || minZ != cachedMinZ || maxZ != cachedMaxZ) {
+            free.keys.removeAll { key -> (key shr 32).toInt() !in minX..maxX || key.toInt() !in minZ..maxZ }
+            cachedMinX = minX; cachedMaxX = maxX
+            cachedMinZ = minZ; cachedMaxZ = maxZ
+        }
         val wanted = Array(ring.sectors) { ArrayList<Pair<Float, Long>>() }
-        for (i in floor((px - ring.outer) / t).toInt()..floor((px + ring.outer) / t).toInt()) {
-            for (j in floor((pz - ring.outer) / t).toInt()..floor((pz + ring.outer) / t).toInt()) {
+        for (i in minX..maxX) {
+            for (j in minZ..maxZ) {
                 val x = (i + 0.5f) * t; val z = (j + 0.5f) * t
                 val d = hypot(x - px, z - pz)
                 if (ring.grown(d) <= 0f) continue
@@ -84,7 +97,7 @@ internal class CarpetLayout(
         return CarpetCopy(x, ground(x, z), z, yaw, drift * free * ring.grown(d), mirrored)
     }
 
-        /** Whether any of sector [s] can be seen by a head turned toward ([ax], [az]). */
+    /** Whether any of sector [s] can be seen by a head turned toward ([ax], [az]). */
     fun seen(s: Int, ax: Float, az: Float): Boolean {
         // Looking nearly straight down shows the grass all round the feet, and nothing farther off.
         if (hypot(ax, az) < STEEP) return ring.inner <= 0f
@@ -106,13 +119,46 @@ internal class CarpetLayout(
     }
 }
 
+/** The inputs that affect placement and visibility. Head height does not affect the horizontal culling. */
+internal class CarpetFrame {
+    private var laidX = Float.NaN
+    private var laidZ = Float.NaN
+    private var viewX = Float.NaN
+    private var viewZ = Float.NaN
+    private var lookX = Float.NaN
+    private var lookZ = Float.NaN
+    private var rise = Float.NaN
+
+    fun needsLay(x: Float, z: Float): Boolean {
+        if (x == laidX && z == laidZ) return false
+        return laidX.isNaN() || hypot(x - laidX, z - laidZ) >= STEP
+    }
+
+    fun laid(x: Float, z: Float) {
+        laidX = x; laidZ = z
+    }
+
+    fun needsVisibility(x: Float, z: Float, ax: Float, az: Float, height: Float): Boolean {
+        if (x == viewX && z == viewZ && ax == lookX && az == lookZ && height == rise) return false
+        viewX = x; viewZ = z; lookX = ax; lookZ = az; rise = height
+        return true
+    }
+
+    private companion object {
+        /** Metres the person moves before the carpet is set again. */
+        const val STEP = 0.2f
+    }
+}
+
 /** The rings and ribbons of one world, and what they may not grow on. */
 class Carpet internal constructor(
     internal val rings: List<CarpetRing>, internal val open: List<(Float, Float) -> Boolean>, internal val ground: (Float, Float) -> Float,
     internal val clear: (Float, Float) -> Float = { _, _ -> Float.MAX_VALUE },
-    /** One mesh for each sector round the middle of the world. */
-    internal val ribbons: List<Foliage> = emptyList(),
+    internal val ribbonMeshes: List<RibbonMesh> = emptyList(),
 ) {
+    // Batch preparation uses this same order to pair the uploaded meshes with their culling bounds.
+    internal val ribbons: List<Foliage> = ribbonMeshes.map { it.mesh }
+
     internal companion object {
         /**
          * Thick to 3.5 m and thinner to 6 m; the ribbons go on from there. At most [LIMIT] triangles in view over the
@@ -126,6 +172,74 @@ class Carpet internal constructor(
         const val LIMIT = 125_000
         private const val NEAR_TILE = 1.2f
         private const val MID_TILE = 2f
+    }
+}
+
+internal class RibbonMesh(val sector: Int, val mesh: Foliage) {
+    // One box across an entire sector includes a lot of empty ground. Bound smaller patches
+    // of the same uploaded mesh and include every vertex of each assigned triangle.
+    private val bounds = run {
+        val patches = HashMap<Long, PatchBounds>()
+        val positions = mesh.positions
+        for (i in mesh.indices.indices step 3) {
+            val first = mesh.indices[i] * 3
+            val x = floor(positions[first] / UNDERFOOT).toInt()
+            val z = floor(positions[first + 2] / UNDERFOOT).toInt()
+            val key = (x.toLong() shl 32) or (z.toLong() and 0xffffffffL)
+            val patch = patches.getOrPut(key) { PatchBounds() }
+            for (j in i until i + 3) {
+                val vertex = mesh.indices[j] * 3
+                patch.include(positions[vertex], positions[vertex + 2])
+            }
+        }
+        patches.values.toTypedArray()
+    }
+
+    fun seen(px: Float, pz: Float, ax: Float, az: Float): Boolean {
+        val steep = ax * ax + az * az < CarpetLayout.STEEP * CarpetLayout.STEEP
+        val frontX = ax * SIN_VIEW
+        val frontZ = az * SIN_VIEW
+        val sideX = az * COS_VIEW
+        val sideZ = -ax * COS_VIEW
+        for (box in bounds) {
+            if (box.underfoot(px, pz)) return true
+            // Skip a patch only when its whole box is outside a side of the view wedge.
+            if (!steep &&
+                box.support(px, pz, ax, az) >= 0f &&
+                box.support(px, pz, frontX - sideX, frontZ - sideZ) >= 0f &&
+                box.support(px, pz, frontX + sideX, frontZ + sideZ) >= 0f
+            ) return true
+        }
+        return false
+    }
+
+    private class PatchBounds {
+        private var minX = Float.POSITIVE_INFINITY
+        private var maxX = Float.NEGATIVE_INFINITY
+        private var minZ = Float.POSITIVE_INFINITY
+        private var maxZ = Float.NEGATIVE_INFINITY
+
+        fun include(x: Float, z: Float) {
+            minX = minOf(minX, x); maxX = maxOf(maxX, x)
+            minZ = minOf(minZ, z); maxZ = maxOf(maxZ, z)
+        }
+
+        fun underfoot(px: Float, pz: Float): Boolean {
+            val dx = px.coerceIn(minX, maxX) - px
+            val dz = pz.coerceIn(minZ, maxZ) - pz
+            return dx * dx + dz * dz <= UNDERFOOT * UNDERFOOT
+        }
+
+        fun support(px: Float, pz: Float, nx: Float, nz: Float): Float =
+            ((if (nx >= 0f) maxX else minX) - px) * nx + ((if (nz >= 0f) maxZ else minZ) - pz) * nz
+    }
+
+    private companion object {
+        const val UNDERFOOT = 2.5f
+        /** 66 degrees on each side includes head-turn margin beyond the view. */
+        const val HALF_VIEW = 1.15f
+        val SIN_VIEW = sin(HALF_VIEW)
+        val COS_VIEW = cos(HALF_VIEW)
     }
 }
 
@@ -150,13 +264,13 @@ internal object Ribbons {
     fun meshes(
         seed: Long, open: (Float, Float) -> Boolean, room: (Float, Float) -> Float, ground: (Float, Float) -> Float,
         colour: (Float, Float) -> FloatArray,
-    ): List<Foliage> {
+    ): List<RibbonMesh> {
         val out = List(SECTORS) { FoliageBuilder() }
         val dice = Dice(seed * 31 + 7)
         // Metres between ribbons behind one another, between the blades of one, and the width of a blade at its foot.
         band(out, dice, START, NEAR_END, 0.55f, 0.11f, 0.14f, open, room, ground, colour)
         band(out, dice, NEAR_END, END, 1.5f, 0.24f, 0.3f, open, room, ground, colour)
-        return out.mapNotNull { it.build() }
+        return out.mapIndexedNotNull { sector, builder -> builder.build()?.let { RibbonMesh(sector, it) } }
     }
 
     private fun band(
@@ -198,26 +312,6 @@ internal object Ribbons {
         }
     }
 
-    /** Whether sector [s] can be seen from ([px], [pz]) by a head turned toward ([ax], [az]). */
-    fun seen(s: Int, px: Float, pz: Float, ax: Float, az: Float): Boolean {
-        val level = hypot(ax, az)
-        val widest = cos(HALF_VIEW)
-        for (k in 0..4) {
-            val b = (s + k / 4f) / SECTORS * 2 * PI.toFloat() - PI.toFloat()
-            for (r in RADII) {
-                val dx = HOME_X + sin(b) * r - px; val dz = HOME_Z + cos(b) * r - pz
-                val d = hypot(dx, dz)
-                // Underfoot they show whichever way the head is turned.
-                if (d < 2.5f) return true
-                if (level >= CarpetLayout.STEEP && dx * ax + dz * az >= widest * d * level) return true
-            }
-        }
-        return false
-    }
-
-    /** 66 degrees to either side: beyond what the eyes see; more would not fit into the triangles. */
-    private const val HALF_VIEW = 1.15f
-    private val RADII = floatArrayOf(START, 7f, 10f, 14f, NEAR_END, 24f, 32f, END)
     /** The mean length of a ribbon, and how high its blades stand beside a drift and in one. */
     private const val LENGTH = 2.25f
     private const val LOW = 0.2f

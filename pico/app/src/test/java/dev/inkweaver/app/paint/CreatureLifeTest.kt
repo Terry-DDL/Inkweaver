@@ -1,8 +1,13 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.ActKind
+import dev.inkweaver.app.form.ActRule
+import dev.inkweaver.app.form.ActWhen
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Gait
+import dev.inkweaver.app.form.LifePlan
+import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.Nature
 import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
@@ -15,6 +20,9 @@ import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.touch.Obstacle
 import kotlin.math.hypot
+import kotlin.random.Random
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +39,60 @@ class CreatureLifeTest {
     )
 
     private fun life(temper: Temper) = CreatureLife(design(temper, Gait.WALK), radius = 0.4f, obstacles = emptyList(), seed = 7L)
+
+    @Test
+    fun rigidBodyDoesNotScanFixedRulesEachFrame() {
+        var reads = 0
+        val turn = ActRule(ActWhen.NEAR, ActKind.TURN, target = "wheel")
+        val rules = object : AbstractList<ActRule>() {
+            override val size = 1
+            override fun get(index: Int): ActRule {
+                check(index == 0)
+                reads++
+                return turn
+            }
+        }
+        val life = CreatureLife(plan = LifePlan(rules = rules), motion = MotionParams(), radius = 0.4f,
+            world = emptyList(), seed = 7L, rigid = true, alive = false)
+        val readsAtSetup = reads
+        repeat(60) { life.advance(it * dt, head) }
+        assertEquals(0, reads - readsAtSetup)
+        assertEquals(1, readsAtSetup)
+        assertEquals(0f, life.rollSpinDeg, 0f)
+    }
+
+    @Test
+    fun restingFramesReuseTranslatedObstaclesAndRefreshOnlyChangedInputs() {
+        val random = Random(Random.nextInt())
+        val world = MutableList(12) { Obstacle(random.nextFloat() * 10f, random.nextFloat() * 10f, 0.4f) }
+        val life = CreatureLife(design(Temper.CALM, Gait.WALK), radius = 0.4f, obstacles = world, seed = random.nextLong())
+        val field = CreatureLife::class.java.getDeclaredField("obstacles").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val local = field.get(life) as List<Obstacle>
+        life.startAt(2f, -3f)
+        life.advance(0f, head)
+        val first = local.toList()
+        var allocated = 0
+        repeat(60) { frame ->
+            life.advance((frame + 1) * dt, head)
+            allocated += local.indices.count { local[it] !== first[it] }
+        }
+        println("Resting frames replaced $allocated translated obstacles across 60 frames")
+        assertEquals(0, allocated)
+
+        world[0] = Obstacle(7f, 11f, 0.5f)
+        life.advance(61 * dt, head)
+        assertEquals(5f, local[0].x, 0f)
+        assertEquals(14f, local[0].z, 0f)
+        assertSame(first[1], local[1])
+        world.removeAt(world.lastIndex)
+        life.startAt(0f, 0f)
+        life.advance(62 * dt, head)
+        assertEquals(world.size, local.size)
+        assertSame(world[0], local[0])
+        life.reset()
+        assertSame(world[1], local[1])
+    }
 
     @Test
     fun aFriendlySubjectLeavesHomeThenReturns() {

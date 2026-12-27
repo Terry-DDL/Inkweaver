@@ -40,6 +40,18 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
     // Active stroke scratch (cleared strictly inside dirty bbox — O(active pixels)).
     private val activeAlpha = FloatArray(pixelCount)
     private val activeTone = FloatArray(pixelCount) // 0 = dark carbon sumi, 1 = watery charcoal
+    private class PointScratch(val capacity: Int) {
+        val x = FloatArray(capacity)
+        val y = FloatArray(capacity)
+        val speed = FloatArray(capacity)
+        val pressure = FloatArray(capacity)
+        val arc = FloatArray(capacity)
+        val rawSpeed = FloatArray(capacity)
+        val curveGain = FloatArray(capacity)
+    }
+
+    // Point scratch grows with the longest stroke and is reused across uploads and rebuilds.
+    private var pointScratch = EMPTY_SCRATCH
     private var dMinX = width; private var dMaxX = -1
     private var dMinY = height; private var dMaxY = -1
     private var hasActiveDirty = false
@@ -215,15 +227,17 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
         if (n == 0) return
 
         val seed = (stroke.id * 1664525L + 1013904223L).toInt()
-        val px = FloatArray(n)
-        val py = FloatArray(n)
-        val spd = FloatArray(n)
-        val prs = FloatArray(n)
+        if (n > pointScratch.capacity) pointScratch = PointScratch(maxOf(n, pointScratch.capacity * 2))
+        val px = pointScratch.x
+        val py = pointScratch.y
+        val spd = pointScratch.speed
+        val prs = pointScratch.pressure
         val hasSpeed = stroke.speeds.size == n
         val hasPress = stroke.pressures.size == n
 
         // Compute arc lengths & inferred speed for synthetic strokes.
-        val arc = FloatArray(n)
+        val arc = pointScratch.arc
+        arc[0] = 0f
         var totalArc = 0f
         for (i in 0 until n) {
             val o = metrics.paperToCanvas(rawPts[i])
@@ -235,9 +249,10 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
             }
         }
         // Smooth speed lightly across neighbours so discrete input bursts never pinch the stroke.
-        val rawSpd = FloatArray(n) { i ->
+        val rawSpd = pointScratch.rawSpeed
+        for (i in 0 until n) {
             val u = if (totalArc > 1e-3f) arc[i] / totalArc else 0f
-            if (hasSpeed) {
+            rawSpd[i] = if (hasSpeed) {
                 stroke.speeds[i].coerceIn(0f, 1f)
             } else {
                 // Natural inferred speed profile: loaded landing -> brisk middle -> tapered lift.
@@ -263,7 +278,8 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
         }
 
         // Compute gentle turn curvature gain at each raw sample so pivots naturally swell.
-        val curveGain = FloatArray(n)
+        val curveGain = pointScratch.curveGain
+        curveGain.fill(0f, 0, n)
         for (i in 1 until n - 1) {
             val ax = px[i] - px[i - 1]; val ay = py[i] - py[i - 1]
             val bx = px[i + 1] - px[i]; val by = py[i + 1] - py[i]
@@ -495,6 +511,7 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
     }
 
     companion object {
+        private val EMPTY_SCRATCH = PointScratch(0)
         private const val PI_F = 3.1415927f
 
         /** Renders a complete list of strokes onto a fresh transparent ARGB pixel array. */
