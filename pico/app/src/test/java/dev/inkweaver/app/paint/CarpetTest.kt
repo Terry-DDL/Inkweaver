@@ -7,6 +7,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,8 +50,70 @@ class CarpetTest {
         assertEquals(0, written)
     }
 
+    @Test fun `cells left behind are sampled again when the person returns`() {
+        for (ring in Carpet.rings()) {
+            var sampled = 0
+            val layout = CarpetLayout(ring, { _, _ -> sampled++; true }, { _, _ -> 0f })
+            val x = at()
+            val z = at()
+            layout.follow(x, z) { _, _, _ -> }
+            val firstVisit = sampled
+            assertTrue(firstVisit > 0)
+            layout.follow(x + ring.outer * 3, z) { _, _, _ -> }
+            sampled = 0
+            layout.follow(x, z) { _, _, _ -> }
+            assertEquals("seed $seed", firstVisit, sampled)
+        }
+    }
+
     private fun ribbons(open: (Float, Float) -> Boolean = { _, _ -> true }, room: (Float, Float) -> Float = { _, _ -> Float.MAX_VALUE }) =
         Ribbons.meshes(random.nextLong(), open, room, { x, z -> x * 0.02f + z * 0.01f }) { _, _ -> floatArrayOf(0.5f, 0.6f, 0.4f) }
+
+    @Test fun `masking early sectors keeps the IDs of the remaining ribbons`() {
+        val strips = ribbons(open = { x, _ -> x > 20f })
+        assertTrue("seed $seed", strips.isNotEmpty())
+        assertTrue("seed $seed", strips.all { it.sector in 3 until Ribbons.SECTORS })
+        assertEquals(strips.size, strips.map { it.sector }.distinct().size)
+        val carpet = Carpet(emptyList(), emptyList(), { _, _ -> 0f }, ribbonMeshes = strips)
+        assertEquals(strips.map { it.mesh }, carpet.ribbons)
+    }
+
+    @Test fun `ribbon bounds keep grass underfoot and ahead after a turn`() {
+        val x = random.nextFloat() - 0.5f
+        val z = 35f + random.nextFloat() - 0.5f
+        val mesh = Foliage(
+            floatArrayOf(x - 0.2f, 0f, z, x + 0.2f, 0f, z, x, 0.3f, z),
+            FloatArray(9), FloatArray(3), intArrayOf(0, 1, 2),
+        )
+        val strip = RibbonMesh(CarpetLayout.sectorOf(x, z - Ribbons.HOME_Z, Ribbons.SECTORS), mesh)
+        assertTrue(strip.seen(x, z, 0f, 0f))
+        assertFalse(strip.seen(x, z - 7f, 0f, -1f))
+        assertTrue(strip.seen(x, z - 7f, 0f, 1f))
+        // There is still grass in frame as the head turns through 63 degrees.
+        assertTrue(strip.seen(x, z - 7f, sin(1.10f), cos(1.10f)))
+    }
+
+    @Test fun `a resting pose skips layout and culling until their inputs change`() {
+        val frame = CarpetFrame()
+        val x = at()
+        val z = at()
+        assertTrue(frame.needsLay(x, z))
+        frame.laid(x, z)
+        assertTrue(frame.needsVisibility(x, z, 1f, 0f, 1f))
+        var lays = 0
+        var culls = 0
+        repeat(60) {
+            if (frame.needsLay(x, z)) lays++
+            if (frame.needsVisibility(x, z, 1f, 0f, 1f)) culls++
+        }
+        assertEquals(0, lays)
+        assertEquals(0, culls)
+        assertFalse(frame.needsLay(x + 0.1f, z))
+        assertTrue(frame.needsLay(x + 0.3f, z))
+        assertTrue(frame.needsVisibility(x + 0.1f, z, 1f, 0f, 1f))
+        assertTrue(frame.needsVisibility(x + 0.1f, z, 0f, 1f, 1f))
+        assertTrue(frame.needsVisibility(x + 0.1f, z, 0f, 1f, 0.9f))
+    }
 
     @Test fun `what lies in view is never hidden and the view stays within its triangles and draws`() {
         val rings = Carpet.rings()
@@ -76,19 +139,21 @@ class CarpetTest {
                 assertTrue("seed $seed", layout.seen(turn, sin(heading), cos(heading)))
             }
             val px = at(); val pz = at() + Ribbons.HOME_Z
-            for ((s, strip) in strips.withIndex()) if (Ribbons.seen(s, px, pz, sin(heading) * level, cos(heading) * level)) {
-                triangles += strip.triangles
+            for (strip in strips) if (strip.seen(px, pz, sin(heading) * level, cos(heading) * level)) {
+                triangles += strip.mesh.triangles
                 draws++
             }
-            assertTrue("seed $seed triangles $triangles draws $draws", triangles <= Carpet.LIMIT && draws <= 16)
+            assertTrue("seed $seed at ($px, $pz) heading $heading, level $level, triangles $triangles draws $draws",
+                triangles <= Carpet.LIMIT && draws <= 16)
             most = maxOf(most, triangles)
         }
-        println("grass: at most $most triangles in view, ribbons ${strips.sumOf { it.triangles }} all round")
+        println("grass: at most $most triangles in view, ribbons ${strips.sumOf { it.mesh.triangles }} all round")
     }
 
     @Test fun `ribbons keep off closed ground, follow the land and stay as low as they must`() {
         val half = random.nextFloat() * 2f + 1f
-        for (strip in ribbons(open = { x, _ -> kotlin.math.abs(x) > half }, room = { _, z -> if (z > 0f) 0.12f else 1f })) {
+        for (ribbon in ribbons(open = { x, _ -> kotlin.math.abs(x) > half }, room = { _, z -> if (z > 0f) 0.12f else 1f })) {
+            val strip = ribbon.mesh
             val p = strip.positions
             for (t in strip.indices.indices step 3) {
                 val tip = strip.indices[t + 2] * 3
@@ -105,7 +170,7 @@ class CarpetTest {
 
     /** Looking along the ground from where the person starts, whichever way, ribbons stand in every few metres of the way. */
     @Test fun `no bare stretch lies along any line of sight`() {
-        val strips = ribbons()
+        val strips = ribbons().map { it.mesh }
         val feet = strips.flatMap { s -> (s.indices.indices step 3).map { t -> val v = s.indices[t] * 3; s.positions[v] - Ribbons.HOME_X to s.positions[v + 2] - Ribbons.HOME_Z } }
         repeat(60) {
             val a = random.nextFloat() * 2 * PI.toFloat()
