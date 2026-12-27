@@ -563,6 +563,9 @@ internal class CreatureLife(
         walker.gestureHead = head + 0.45f * low
     }
 
+    /** See [LifePlayer.gathered]. */
+    val gathered: Float get() = player.gathered
+
     /** How wide wings are held open for a gesture, 0 to 1. */
     val wings: Float get() = if (flight == null && player.gesture == LifeAction.SPREAD) player.gestureAmount.coerceAtLeast(0f) else 0f
 

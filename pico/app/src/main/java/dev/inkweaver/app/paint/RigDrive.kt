@@ -80,7 +80,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     /** For a body that walks on legs: its walker and how each mesh hangs on the bones. */
     private val walker = prepared?.rig?.skeleton?.let { s ->
         val frame = prepared.rig.frame
-        val spec = s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ), prepared.rearSlope)
+        val spec = s.spec(frame.toCanonX(pivotX, pivotZ), frame.toCanonZ(pivotX, pivotZ), prepared.rearSlope, prepared.belly)
         if (spec.canWalk) Walker(spec) else null
     }
     /** The walker of a body on legs, for measuring. */
@@ -235,7 +235,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             val swims = life.motion.carry == MotionCarry.FLOAT && life.motion.waveAxis == WaveAxis.UP
             val creeps = pr.rig.legCount == 0 && life.motion.carry == MotionCarry.GROUND
             creeping += ((if (creeps && life.speedNow > 0.05f) 1f else 0f) - creeping).coerceIn(-dt, dt)
-            stance?.stroke(if (!winds && swims) cycle * life.motion.wave.coerceIn(0f, 1f) * weight else 0f, if (winds) 0f else cycle * creeping)
+            stance?.stroke(if (!winds && swims) cycle * life.motion.wave.coerceIn(0f, 1f) * weight else 0f, if (winds) 0f else cycle * creeping, if (winds) 0f else life.gathered * (2f * life.motion.pulse).coerceAtMost(1f))
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
@@ -264,6 +264,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             life.walker = walker
             walker.bounding = if (life.motion.order == LegOrder.TOGETHER) life.motion.spring else 0f
             walker.rocking = if (life.motion.order == LegOrder.PAIRS) life.motion.spring else 0f
+            walker.leaps = life.motion.order == LegOrder.TOGETHER || life.can.leap > 0.5f
             pr.rig.poseAppendages(
                 phase, life.motion, allowFlap, flapWeight, weight,
                 form?.open ?: 0f, swingSide, swingUp, walker, wide = life.wings,

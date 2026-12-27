@@ -203,6 +203,8 @@ class LifePlayer(
     var hop = 0f; private set
     private var paced = 0f
     private var pulsed = 0f
+    /** How far a pulsing body is drawn together by its beat now, 0 to 1. */
+    var gathered = 0f; private set
     /** What it does for itself while it may (IW-73); only in a world whose things are known. */
     val own: OwnRunner? = if (alive && obstacles.any { it.kind != null }) OwnRunner(plan.effectiveOwn(), plan.effectiveTemper(), obstacles, wet, meadow, seed, company(),
         OwnBody(legs, this.motion.carry == MotionCarry.GROUND, can?.leap ?: this.motion.spring)) else null
@@ -836,11 +838,13 @@ class LifePlayer(
 
         // Each beat gathers quickly, lifts the body and lets it sink again; no two are quite alike.
         var beat = 0f
+        gathered = 0f
         if (motion.pulse > 0f) {
             pulsed = (pulsed + dt * effTempo * (0.5f + 0.14f * sin(clockSec * 0.23f))) % 1f
             val gather = if (pulsed < 0.25f) sin(pulsed / 0.25f * PI.toFloat() / 2f) else cos((pulsed - 0.25f) / 0.75f * PI.toFloat() / 2f)
             val strength = motion.pulse * (0.8f + 0.2f * sin(clockSec * 0.37f))
             targetSquashY += PULSE_SQUASH * strength * gather
+            gathered = gather.coerceIn(0f, 1f)
             beat = PULSE_RISE * strength * (sin(2f * PI.toFloat() * (pulsed - 0.15f)) + 1f) / 2f
         }
 
