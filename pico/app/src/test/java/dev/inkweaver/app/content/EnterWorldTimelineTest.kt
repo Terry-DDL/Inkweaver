@@ -124,7 +124,6 @@ class EnterWorldTimelineTest {
         assertEquals(EnterWorldTimeline.Phase.PAPER, tl.phase)
         assertEquals(0f, tl.bloomProgress, 1e-4f)
         assertEquals(0f, tl.worldOpacity, 1e-4f)
-        assertEquals(0f, tl.paintingHoldAlpha, 1e-4f)
     }
 
     @Test

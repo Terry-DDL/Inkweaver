@@ -76,7 +76,7 @@ class MetamorphosisTest {
     }
 
     @Test
-    fun colourHandoverBlendsSkyContinuouslyAndReturnHoldsPainting() {
+    fun colourHandoverBlendsSkyContinuouslyAndReturnGathers() {
         var prev = 0f
         for (i in 1..20) {
             val k = i / 20f
@@ -93,15 +93,11 @@ class MetamorphosisTest {
         while (tl.phase != EnterWorldTimeline.Phase.STEADY && t < 20f) { tl.tick(0.05f); t += 0.05f }
         assertEquals(EnterWorldTimeline.Phase.STEADY, tl.phase)
         tl.onReturn()
-        var holdTime = 0f
         var maxGather = 0f
         while (tl.phase == EnterWorldTimeline.Phase.RETURNING) {
             tl.tick(EnterWorldTimeline.MAX_RETURN_STEP_SECONDS)
-            if (tl.paintingHoldAlpha > 0.85f) holdTime += EnterWorldTimeline.MAX_RETURN_STEP_SECONDS
             maxGather = maxOf(maxGather, tl.worldGather)
         }
         assertTrue("world gathers smoothly into sheet ($maxGather)", maxGather > 0.95f)
-        assertTrue("miniature painting rests on sheet ($holdTime s)", holdTime >= 1.15f)
-        assertEquals(0f, tl.paintingHoldAlpha, 1e-4f)
     }
 }

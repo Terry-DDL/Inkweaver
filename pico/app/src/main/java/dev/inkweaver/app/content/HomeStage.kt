@@ -92,6 +92,13 @@ fun HomeStage(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val paperBrushes = rememberInkPaperBrushes()
+    val deskFlow = remember {
+        DeskFlow(inkState, paperDeskProp, paperProxy, paperBrushes, { canvasBounds }) { worldSound.play(SoundEvent.FX_WOOD) }
+    }
+    // "New drawing" without a stamp: the sheet comes back and then goes away as it is.
+    val putAway = remember { booleanArrayOf(false) }
+    // True from Enter until the sheet is back.
+    val away = remember { booleanArrayOf(false) }
     val onEnterDrawing: () -> Unit = {
         // A second press must not start a second entry.
         if (!isEntered && canEnterWorld(inkState.strokes)) {
@@ -112,6 +119,14 @@ fun HomeStage(
         hmdStatus = { "state=${hmdTracking.state} support=${hmdTracking.supportState}" },
         onEnter = onEnterDrawing,
         onReturn = { isEntered = false },
+        onDesk = { command ->
+            when (command) {
+                "seal" -> deskFlow.takeSeal()
+                "stamp" -> deskFlow.stamp(PaperSpot(0.82f, 0.74f))
+                "skip" -> deskFlow.skip()
+                "new" -> { putAway[0] = true; isEntered = false }
+            }
+        },
     )
 
     LaunchedEffect(Unit) { worldController.paperPlace.addRanges() }
@@ -155,6 +170,8 @@ fun HomeStage(
 
     LaunchedEffect(isEntered, entrySnapshot) {
         if (isEntered) {
+            deskFlow.skip()
+            away[0] = true
             val snap = entrySnapshot ?: return@LaunchedEffect
             proxyActive = true
             carriedFrom[0] = null; carry(0f)
@@ -164,6 +181,7 @@ fun HomeStage(
                     brushes = paperBrushes,
                     bounds = canvasBounds,
                     onBuildFailed = {
+                        away[0] = false
                         isEntered = false
                         entrySnapshot = null
                         isReturning = false
@@ -188,7 +206,7 @@ fun HomeStage(
                     Log.i(TAG, "home x=${home[0].x} z=${home[0].z} yaw=${home[0].yawDeg}")
                 }
                 isReturning = true; proxyActive = true
-                driver.runReturn(entrySnapshot?.strokes ?: inkState.strokes, paperBrushes, canvasBounds) { next ->
+                driver.runReturn { next ->
                     frame = next
                     carry(1f - next.worldGather)
                 }
@@ -198,6 +216,12 @@ fun HomeStage(
             worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
             carriedFrom[0] = null; carry(0f)
+            if (away[0]) {
+                deskFlow.returned()
+                if (putAway[0]) deskFlow.putAway()
+            }
+            away[0] = false
+            putAway[0] = false
         }
     }
 
@@ -233,13 +257,17 @@ fun HomeStage(
             onCanvasBounds = { canvasBounds = it },
             onStrokeStart = { worldSound.play(SoundEvent.BRUSH) },
             onEnter = onEnterDrawing,
+            story = deskFlow.story,
+            seal = deskFlow.seal,
+            onStamp = deskFlow::stamp,
+            onSkip = deskFlow::skip,
         )
     }
     val controlsPanel = attachmentPanelComponent(size = panelSize(CONTROLS_PANEL_WIDTH_DP.dp, CONTROLS_PANEL_HEIGHT_DP.dp)) {
         returnOnBack()
         EnteredControlsBar(
             onReturn = { isEntered = false; Log.i(TAG, "Return to paper: rev=${inkState.revision} strokes=${inkState.strokes.size}") },
-            onReset = { inkState.reset(); entrySnapshot = null; isEntered = false; Log.i(TAG, "Reset from entered view to blank paper") },
+            onReset = { putAway[0] = true; isEntered = false; Log.i(TAG, "New drawing: the sheet is put away") },
             scroll = inscription.buttonState,
             onScrollClick = inscription::onRolledScrollClick,
         )
@@ -256,6 +284,8 @@ fun HomeStage(
             components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f)
         }
     }
+
+    LaunchedEffect(Unit) { deskFlow.run() }
 
     // The bar is there from Enter on, also while the world and the AI are still coming.
     LaunchedEffect(isEntered) {
@@ -321,7 +351,12 @@ fun HomeStage(
             .pointerInput(Unit) {
                 // Touch (IW-16A): a tap on an invisible world collider is reported once to the controller, which decides
                 // whether the world stands. Drawing on the paper and the control bar keep their own input.
-                detectSpatialTapGesture(context, TargetEntity.any { it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
+                detectSpatialTapGesture(context, TargetEntity.any { paperDeskProp.touched(it) != null || it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
+                    when (paperDeskProp.touched(tap.targetEntity)) {
+                        DeskTouch.SEAL -> return@detectSpatialTapGesture deskFlow.takeSeal()
+                        DeskTouch.SHEET -> return@detectSpatialTapGesture deskFlow.skip()
+                        null -> Unit
+                    }
                     val w = subjectLocalOf(viewContent.value, worldController, Vector3(tap.position.x, tap.position.y, tap.position.z))
                     worldController.reportTouch(tap.targetEntity, w?.x, w?.y, w?.z, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
                 }
@@ -340,6 +375,7 @@ fun HomeStage(
             paperProxy.attachTo { homeRoot.addChild(it) }
             paperDeskProp.attachTo { homeRoot.addChild(it) }
             homeRoot.addChild(paperEntity)
+            deskFlow.start()
             // The bar follows the head in stage metres, so it hangs in the stage itself.
             content.addEntity(enteredControlsEntity)
             // The scroll is placed before the head in stage metres too: under the home it would be moved twice.
@@ -349,12 +385,12 @@ fun HomeStage(
         update = { _, _ ->
             val w = frame.worldOpacity.coerceIn(0f, 1f)
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-            val showRealPanel = !proxyActive && w <= 0.005f
+            val showRealPanel = !proxyActive && w <= 0.005f && deskFlow.sheetThere
             paperEntity.components[TransformComponent::class.java]?.apply {
                 if (showRealPanel) { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
                 else { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
             }
-            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.paintingHoldAlpha, frame.waitElapsedSec)
+            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f))
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f)

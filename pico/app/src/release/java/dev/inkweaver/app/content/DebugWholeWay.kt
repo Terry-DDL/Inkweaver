@@ -22,4 +22,5 @@ internal fun rememberDebugWholeWay(
     hmdStatus: () -> String,
     onEnter: () -> Unit,
     onReturn: () -> Unit,
+    onDesk: (String) -> Unit,
 ): () -> FloatArray? = NO_HEAD_OVERRIDE

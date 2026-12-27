@@ -88,10 +88,6 @@ class EnterWorldTimeline {
     var worldGather: Float = 0f
         private set
 
-    /** Resting miniature painting visibility on the Xuan paper during Return (`0..1`, IW-82). */
-    var paintingHoldAlpha: Float = 0f
-        private set
-
     /** Seconds spent in pure ink waiting for the AI answer (drives [WorldInMaking] motion, IW-49). */
     var makingElapsedSec: Float = 0f
         private set
@@ -141,7 +137,6 @@ class EnterWorldTimeline {
         handover = 0f
         inColour = false
         worldGather = 0f
-        paintingHoldAlpha = 0f
         swellScaleZ = 0.04f
         worldOpacity = 0f
         paperOpacity = 1f
@@ -295,9 +290,6 @@ class EnterWorldTimeline {
                 bloomProgress = returnStartBloom * (1f - drainK)
 
                 worldGather = dev.inkweaver.app.paint.Metamorphosis.returnGather(returnElapsedSec)
-                paintingHoldAlpha = if (returnStartBloom > 0.1f) {
-                    dev.inkweaver.app.paint.Metamorphosis.returnPaintingAlpha(returnElapsedSec)
-                } else 0f
 
                 // Fade the world out completely before the room & resting miniature card appear (zero lingering sea/streak bands).
                 val backK = smoothstep(0.30f, 1.15f, returnElapsedSec)
@@ -318,7 +310,6 @@ class EnterWorldTimeline {
                     handover = 0f
                     inColour = false
                     worldGather = 0f
-                    paintingHoldAlpha = 0f
                 }
             }
         }

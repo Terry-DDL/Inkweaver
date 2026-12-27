@@ -67,11 +67,13 @@ internal fun rememberDebugWholeWay(
     hmdStatus: () -> String,
     onEnter: () -> Unit,
     onReturn: () -> Unit,
+    onDesk: (String) -> Unit,
 ): () -> FloatArray? {
     val latestEntered by rememberUpdatedState(isEntered)
     val latestSharedReady by rememberUpdatedState(sharedReady)
     val latestOnEnter by rememberUpdatedState(onEnter)
     val latestOnReturn by rememberUpdatedState(onReturn)
+    val latestOnDesk by rememberUpdatedState(onDesk)
     LaunchedEffect(isEntered) {
         if (!isEntered) return@LaunchedEffect
         var prevN = 0L
@@ -240,7 +242,8 @@ internal fun rememberDebugWholeWay(
     LaunchedEffect(Unit) {
         DebugWholeWay.commands.collect { cmd ->
             when {
-                cmd.startsWith("enter") -> {
+                cmd.startsWith("desk:") -> latestOnDesk(cmd.substringAfter("desk:"))
+                cmd.startsWith("enter") || cmd.startsWith("draw") -> {
                     val idx = cmd.substringAfter(":", "0").toIntOrNull() ?: 0
                     val shift = (idx % 20) * 0.006f
                     inkState.reset()
@@ -256,7 +259,8 @@ internal fun rememberDebugWholeWay(
                     inkState.beginStroke(PaperPoint(0.10f, -0.06f))
                     inkState.appendStrokePoint(PaperPoint(0.12f + shift * 0.5f, -0.22f))
                     inkState.endStroke()
-                    if (!latestEntered && latestSharedReady) {
+                    if (cmd.startsWith("draw")) Log.i(WW_TAG, "ww_draw strokes=${inkState.strokes.size}")
+                    else if (!latestEntered && latestSharedReady) {
                         latestOnEnter()
                         Log.i(WW_TAG, "ww_enter idx=$idx strokes=${inkState.strokes.size}")
                     } else {

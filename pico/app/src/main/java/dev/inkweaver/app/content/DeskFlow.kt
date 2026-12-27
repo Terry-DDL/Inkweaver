@@ -1,0 +1,108 @@
+package dev.inkweaver.app.content
+
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+
+private const val TAG = "InkweaverFreeInk"
+
+/** Joins the [ScrollDesk] to the sheet the person draws on, the desk in the room and the scroll in flight. */
+internal class DeskFlow(
+    private val inkState: FreeInkState,
+    private val prop: PaperDeskProp,
+    private val proxy: PaperProxyOverlay,
+    private val brushes: InkPaperBrushes,
+    private val bounds: () -> CanvasPanelBounds,
+    private val onStamped: () -> Unit,
+) {
+    private val desk = ScrollDesk()
+
+    var step by mutableStateOf(desk.step)
+        private set
+    var seal by mutableStateOf(SheetSeal())
+        private set
+    /** Strokes that draw themselves in round the person's own lines once the sheet has come back (IW-208 gives them). */
+    var story by mutableStateOf(emptyList<InkStroke>())
+        private set
+
+    /** The sheet itself is there to be seen and touched. */
+    val sheetThere: Boolean get() = step == DeskStep.OPEN || step == DeskStep.STAMPED
+
+    /** When the desk stands in the room: the first blank scroll. */
+    fun start() {
+        proxy.uploadSnapshot(brushes, emptyList(), bounds())
+        show()
+    }
+
+    /** Moves whatever is under way; runs as long as the stage. */
+    suspend fun run() {
+        var last = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = if (last == 0L) 0f else (now - last) / 1e9f
+            last = now
+            if (desk.step == DeskStep.OPEN) continue
+            val before = desk.step
+            if (desk.tick(dt)) changed(before) else show()
+        }
+    }
+
+    fun takeSeal() {
+        if (desk.step != DeskStep.OPEN || seal.at != null) return
+        seal = seal.copy(taken = !seal.taken)
+        show()
+        Log.i(TAG, "desk seal taken=${seal.taken}")
+    }
+
+    fun stamp(at: PaperSpot) {
+        if (desk.step != DeskStep.OPEN || !canEnterWorld(inkState.strokes)) return
+        seal = seal.copy(taken = false, at = at)
+        onStamped()
+        desk.stamp()
+        changed(DeskStep.OPEN)
+    }
+
+    /** A person in a hurry touches: on to the next open sheet. */
+    fun skip() {
+        val before = desk.step
+        if (before == DeskStep.OPEN) return
+        desk.skip()
+        changed(before)
+    }
+
+    /** The sheet is back from its world. */
+    fun returned() {
+        seal = SheetSeal(returnedRevision = inkState.revision)
+        show()
+    }
+
+    /** "New drawing": the sheet goes away as it is. An empty one stays. */
+    fun putAway() {
+        if (inkState.strokes.isEmpty() || !desk.putAway()) return
+        changed(DeskStep.OPEN)
+    }
+
+    private fun changed(before: DeskStep) {
+        val now = desk.step
+        // The sheet with its lines and seal becomes the picture that is rolled up; then there is nothing on it.
+        val leaves = before == DeskStep.STAMPED || (before == DeskStep.OPEN && now == DeskStep.ROLLING)
+        if (leaves) {
+            proxy.uploadSnapshot(brushes, inkState.strokes, bounds(), story, seal.at)
+            inkState.reset()
+            seal = SheetSeal()
+            story = emptyList()
+        }
+        if (now == DeskStep.OPENING) proxy.uploadSnapshot(brushes, emptyList(), bounds())
+        step = now
+        show()
+        Log.i(TAG, "desk step=$now finished=${desk.finished}")
+    }
+
+    private fun show() {
+        val pose = desk.pose()
+        prop.show(desk.step, pose, desk.finished, seal.taken)
+        proxy.showRolled(pose?.open ?: -1f)
+    }
+}

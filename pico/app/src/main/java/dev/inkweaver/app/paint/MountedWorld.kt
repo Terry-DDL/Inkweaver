@@ -44,14 +44,6 @@ internal class MountedWorld(
 ) {
     val ground: Ground = prepared.ground
     val nearGround: NearGroundKey = prepared.nearGround.key
-    /** Exact palette & subject pigment snapshot of this world for the returning miniature painting (IW-85). */
-    val returnPaintingSpec: ReturnPaintingSpec = ReturnPaintingSpec.of(
-        palette = prepared.palette,
-        ground = prepared.ground,
-        light = prepared.light,
-        skin = prepared.design?.skin,
-        toward = prepared.sunDir,
-    )
 
     /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */
     private class FadingInk(val of: MountedBatch, val entity: Entity, val material: UnlitMaterial)

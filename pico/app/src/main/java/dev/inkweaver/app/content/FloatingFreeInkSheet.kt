@@ -2,6 +2,10 @@ package dev.inkweaver.app.content
 
 import android.graphics.Bitmap
 import android.util.Log
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -65,6 +69,10 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 private const val TAG = "InkweaverFreeInk"
+private const val STORY_MS = 4000
+private const val PRESS_MS = 220
+private const val TAP_NANOS = 350_000_000L
+private val TAP_SLOP = 10.dp
 
 /** Cached 2D tiled paper and sumi pigment brushes decoded once from app resources. */
 internal data class InkPaperBrushes(
@@ -84,7 +92,20 @@ internal fun FloatingFreeInkSheet(
     onCanvasBounds: (CanvasPanelBounds) -> Unit,
     onEnter: () -> Unit,
     onStrokeStart: () -> Unit = {},
+    story: List<InkStroke> = emptyList(),
+    seal: SheetSeal = SheetSeal(),
+    onStamp: (PaperSpot) -> Unit = {},
+    onSkip: () -> Unit = {},
 ) {
+    val told = remember(story) { Animatable(0f) }
+    LaunchedEffect(story) { told.animateTo(1f, tween(STORY_MS, easing = LinearEasing)) }
+    // The sheet gives a little under the stamp and the stamp settles.
+    val press = remember { Animatable(0f) }
+    LaunchedEffect(seal.at) {
+        if (seal.at == null) return@LaunchedEffect press.snapTo(0f)
+        press.snapTo(1f)
+        press.animateTo(0f, tween(PRESS_MS))
+    }
     val mode = inkState.mode
     val hasStrokes = canEnterWorld(inkState.strokes)
     val density = LocalDensity.current.density.coerceAtLeast(0.5f)
@@ -92,6 +113,7 @@ internal fun FloatingFreeInkSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { val k = 1f - 0.02f * press.value; scaleX = k; scaleY = k }
             .drawBehind {
                 drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)
             }
@@ -107,6 +129,10 @@ internal fun FloatingFreeInkSheet(
                     inkState = inkState,
                     sumiBrush = brushes.sumiBrush,
                     onStrokeStart = onStrokeStart,
+                    tapStamps = { seal.tapStamps(inkState.revision) && canEnterWorld(inkState.strokes) },
+                    sealTaken = { seal.taken },
+                    onStamp = onStamp,
+                    additions = { metrics -> drawSheetAdditions(metrics, storyReveal(story, told.value), seal.at, 1f + 0.25f * press.value) },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(vertical = 4.dp)
@@ -130,6 +156,8 @@ internal fun FloatingFreeInkSheet(
             }
             SheetFooter(inkState = inkState, hasStrokes = hasStrokes, onEnter = onEnter)
         }
+        // A stamped sheet is finished: nothing on it changes any more, and a touch sends it on.
+        if (seal.at != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onSkip() } })
     }
 }
 
@@ -391,8 +419,15 @@ private fun FreeInkCanvas(
     inkState: FreeInkState,
     @Suppress("UNUSED_PARAMETER") sumiBrush: ShaderBrush,
     onStrokeStart: () -> Unit,
+    tapStamps: () -> Boolean,
+    sealTaken: () -> Boolean,
+    onStamp: (PaperSpot) -> Unit,
+    additions: DrawScope.(FreeInkCanvasMetrics) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val currentTapStamps by rememberUpdatedState(tapStamps)
+    val currentSealTaken by rememberUpdatedState(sealTaken)
+    val currentOnStamp by rememberUpdatedState(onStamp)
     var latestMetrics by remember { mutableStateOf(FreeInkCanvasMetrics(1008f, 492f)) }
     val currentMetrics by rememberUpdatedState(latestMetrics)
     val currentOnStrokeStart by rememberUpdatedState(onStrokeStart)
@@ -406,6 +441,9 @@ private fun FreeInkCanvas(
                 metricsProvider = { currentMetrics },
                 onStrokeStart = { currentOnStrokeStart() },
                 onPointEventNanos = { lastPointInputNanos = it },
+                tapStamps = { currentTapStamps() },
+                sealTaken = { currentSealTaken() },
+                onStamp = { currentOnStamp(it) },
             )
         },
     ) {
@@ -425,6 +463,7 @@ private fun FreeInkCanvas(
             dstOffset = IntOffset.Zero,
             dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
         )
+        additions(metrics)
         if (inkState.mode == InkToolMode.EDIT) {
             inkState.strokes.firstOrNull { it.id == inkState.selectedStrokeId }?.let { sel ->
                 drawStrokeSelectionOverlay(sel, metrics, inkState.selectedPointIndex, inkState.isInteracting)
@@ -446,6 +485,9 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
     metricsProvider: () -> FreeInkCanvasMetrics,
     onStrokeStart: () -> Unit,
     onPointEventNanos: (Long) -> Unit,
+    tapStamps: () -> Boolean,
+    sealTaken: () -> Boolean,
+    onStamp: (PaperSpot) -> Unit,
 ) {
     val editHitRadiusPx = 56.dp.toPx()
     awaitEachGesture {
@@ -454,12 +496,20 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
         val downPaper = metrics.canvasToPaper(down.position)
         val downPress = down.pressure.takeIf { it.isFinite() && it > 0.05f } ?: 0.65f
         val downNs = System.nanoTime()
+        val spot = PaperSpot(down.position.x / size.width.coerceAtLeast(1), down.position.y / size.height.coerceAtLeast(1))
+        val mayStamp = tapStamps()
+        if (mayStamp && sealTaken()) {
+            down.consume()
+            onStamp(spot)
+            return@awaitEachGesture
+        }
         if (inkState.mode == InkToolMode.DRAW) {
             down.consume()
             onPointEventNanos(downNs)
             if (!inkState.beginStroke(downPaper, pressure = downPress, timeNanos = downNs)) return@awaitEachGesture
             onStrokeStart()
             var cancelled = false
+            var farthest = 0f
             try {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Main).changes.firstOrNull { it.id == down.id }
@@ -467,6 +517,7 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
                         cancelled = true
                         break
                     }
+                    farthest = maxOf(farthest, (change.position - down.position).getDistance())
                     val tNs = System.nanoTime()
                     val prs = change.pressure.takeIf { it.isFinite() && it > 0.05f } ?: 0.65f
                     if (change.changedToUpIgnoreConsumed() || !change.pressed) {
@@ -488,6 +539,11 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
                     Log.i(TAG, String.format(Locale.US, "Stroke #%d committed (pts=%d, cancelled=%s, total=%d)", c.id, c.points.size, cancelled, inkState.strokes.size))
                 } else {
                     Log.i(TAG, "Stroke discarded (cancelled=$cancelled)")
+                }
+                // A short touch that did not move is no line but the place for the seal.
+                if (mayStamp && !cancelled && farthest <= TAP_SLOP.toPx() && endNs - downNs <= TAP_NANOS) {
+                    if (c != null) inkState.undo()
+                    onStamp(spot)
                 }
             }
         } else {

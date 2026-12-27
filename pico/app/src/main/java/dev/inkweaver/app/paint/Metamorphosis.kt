@@ -17,7 +17,7 @@ import kotlin.math.sin
  * - Mountains drink azurite from the crest down to the misty foot via 3 vertical strata.
  * - The sky washes with colour before the horizon closes; the sun warms into cinnabar LAST.
  * - Return reverses the pigment wave, draws the world back toward the floating paper sheet,
- *   and holds a miniature painting resting on the sheet for [PAINTING_HOLD_SECONDS].
+ *   which shows the person's own lines.
  */
 internal object Metamorphosis {
     const val WORLD_MAX_R = 120f
@@ -31,10 +31,9 @@ internal object Metamorphosis {
     const val HANDOVER_SECONDS = 2.40f
     /** Late answer colour-to-colour sweeping pigment wave (sky & light blend the entire time). */
     const val COLOUR_HANDOVER_SECONDS = 6.50f
-    /** Full return duration including reverse wave, gather, and miniature painting rest. */
-    const val RETURN_SECONDS = 3.20f
+    /** Full return: the reverse wave and the gather ([returnGather] ends here); the sheet then takes over. */
+    const val RETURN_SECONDS = 1.90f
     const val RETURN_DRAIN_SECONDS = 1.15f
-    const val PAINTING_HOLD_SECONDS = 1.25f
 
     enum class RidgeStratum(val minFrac: Float, val maxFrac: Float) {
         TOP(0.58f, 1.01f),
@@ -224,17 +223,4 @@ internal object Metamorphosis {
 
     /** How strongly the world pulls together toward the floating paper sheet during Return (`0 -> 1`). */
     fun returnGather(elapsedSec: Float): Float = smoothstep(0.55f, 1.90f, elapsedSec)
-
-    /**
-     * Visibility of the miniature coloured painting resting on the Xuan sheet during Return:
-     * appears as the world gathers into the sheet, holds steady for [PAINTING_HOLD_SECONDS],
-     * then settles cleanly back into the clean waiting drawing.
-     */
-    fun returnPaintingAlpha(elapsedSec: Float): Float {
-        val t = elapsedSec.coerceAtLeast(0f)
-        val fadeIn = smoothstep(0.95f, 1.45f, t)
-        val holdEnd = 1.45f + PAINTING_HOLD_SECONDS
-        val fadeOut = 1f - smoothstep(holdEnd, RETURN_SECONDS, t)
-        return (fadeIn * fadeOut).coerceIn(0f, 1f)
-    }
 }
