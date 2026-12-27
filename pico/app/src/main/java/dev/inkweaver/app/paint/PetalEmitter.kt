@@ -86,7 +86,7 @@ internal class PetalEmitter(private val component: ParticleComponent) {
             mount(queue, group, fall, onReady) { PaintedBatchRenderer.uploadMesh(prepared.meshData, "inkweaver_petal") }
         }
 
-        /** Slow horizontally drifting thin mist ribbons across an air world's cloud sea (IW-141). */
+        /** Slow horizontally drifting thin mist ribbons across a cloud world's sea of clouds. */
         fun enqueueMist(
             queue: MutableList<UploadTask>,
             group: BatchGroup,

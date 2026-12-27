@@ -86,7 +86,7 @@ class PaintedWorld private constructor(
     private val layout: WorldLayout, private val seed: Long,
     /** Baked per-subject painted body and dry-brush pattern atlas, or null for drawings/landscapes (IW-65). */
     val skinPicture: SkinPicture? = null,
-    /** Slow-drifting thin mist ribbons for air-world samples (IW-141), or null. */
+    /** Slow-drifting thin mist ribbons for cloud worlds, or null. */
     val airMist: PetalFall? = null,
 ) {
     /** For each subject that is sculpted in shells (IW-114), by its number. */
@@ -424,7 +424,7 @@ class PaintedWorld private constructor(
                 cancel.check()
                 val near = p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
-                val adjusted = if (sky != null) Placed(SkyPlan.adjustItem(p.item), p.variant, p.offset, p.seed, p.seedBucket).also { it.level = p.level } else p
+                val adjusted = if (sky != null) Placed(sky.adjustItem(p.item), p.variant, p.offset, p.seed, p.seedBucket).also { it.level = p.level } else p
                 Placer(adjusted, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p))
                 if (before != null) for ((buffer, now) in out.counts()) {
                     val was = before[buffer] ?: 0

@@ -336,7 +336,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             if (world.palette.water != null) WaterPictures.surround(world.palette)
             else WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH, sunDir = world.sunDir)
         } else null
-        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir, AirSample.active)
+        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir)
         val groundBmp = if (environment.groundKey != gKey) {
             cancel.check()
             if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir)

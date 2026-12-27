@@ -92,12 +92,11 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         approachDist = intent?.getStringExtra("approach")?.toFloatOrNull() ?: 0f
         walkPhase = intent?.getStringExtra("walk_phase")?.toFloatOrNull()
         enterBench = intent?.getStringExtra("enter_bench")?.toBooleanStrictOrNull() ?: false
-        dev.inkweaver.app.paint.AirSample.active = dev.inkweaver.app.paint.AirSample.parse(intent?.getStringExtra("air_sample"))
         launchRevision++
         Log.i(
             TAG,
             "launch design=$designName drawing=$drawingName mood=$moodOverride ground=$groundOverride " +
-                "light=$lightOverride air_sample=${dev.inkweaver.app.paint.AirSample.active} orbit_deg=$orbitDeg look_away=$lookAway stress=$stressCycles rev=$launchRevision",
+                "light=$lightOverride orbit_deg=$orbitDeg look_away=$lookAway stress=$stressCycles rev=$launchRevision",
         )
     }
 }

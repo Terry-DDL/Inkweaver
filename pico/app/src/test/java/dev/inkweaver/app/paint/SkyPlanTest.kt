@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.CancelCheck
+import dev.inkweaver.app.form.Composition
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
@@ -16,9 +18,13 @@ import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldPlan
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlin.random.Random
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -27,16 +33,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SkyPlanTest {
-    @After
-    fun resetSample() {
-        AirSample.active = AirSample.TODAY
-    }
 
-    private fun airDesign(mood: Mood, rng: Random): FormDesign {
+    private fun airDesign(mood: Mood, rng: Random, seed: Long, adversarial: Boolean = false): FormDesign {
         val places = buildList {
             if (rng.nextBoolean()) add(Placement(WorldKind.MOUNTAIN, -22f - rng.nextFloat() * 14f, -26f - rng.nextFloat() * 14f, 10f + rng.nextFloat() * 5f))
             if (rng.nextBoolean()) add(Placement(WorldKind.PAGODA, 10f + rng.nextFloat() * 8f, -18f - rng.nextFloat() * 10f, 1f))
+            if (rng.nextBoolean()) add(Placement(WorldKind.PAVILION, -12f - rng.nextFloat() * 8f, -16f - rng.nextFloat() * 10f, 0.9f))
+            if (adversarial) {
+                // Deliberately try to block the sun and the middle corridor.
+                val sun = PlacePlan.of(seed, mood).lightDir
+                add(Placement(WorldKind.PINE, sun[0] * 18f, 7f + sun[2] * 18f, 1.3f))
+                add(Placement(WorldKind.CLOUD, sun[0] * 32f, 7f + sun[2] * 32f, 1.4f))
+                add(Placement(WorldKind.ROCK, sun[0] * 15f, 7f + sun[2] * 15f, 1.6f))
+                add(Placement(WorldKind.PINE, 0.3f, 2.5f, 1.2f))
+                add(Placement(WorldKind.PAGODA, -0.4f, 1.5f, 1.0f))
+            }
         }
+        val composed = if (rng.nextBoolean()) Composition.entries[rng.nextInt(Composition.entries.size)] else null
         return FormDesign(
             name = "MadeUpAir",
             story = "",
@@ -51,121 +64,197 @@ class SkyPlanTest {
                 ridge = Ridge.PEAKS,
                 light = if (mood == Mood.NIGHT) SkyLight.MOON else SkyLight.SUN,
                 scatter = listOf(
-                    Scatter(WorldKind.CLOUD, 10 + rng.nextInt(8)),
+                    Scatter(WorldKind.CLOUD, 6 + rng.nextInt(8)),
                     Scatter(WorldKind.PINE, 4 + rng.nextInt(5)),
+                    Scatter(WorldKind.PLUM, 2 + rng.nextInt(3)),
                     Scatter(WorldKind.ROCK, 3 + rng.nextInt(4)),
-                    Scatter(WorldKind.CRANE, 4 + rng.nextInt(5)),
+                    Scatter(WorldKind.CRANE, 3 + rng.nextInt(4)),
                 ),
                 place = places,
                 setting = Setting.AIR,
+                space = composed,
             ),
         )
     }
 
-    @Test
-    fun parseAcceptsAllSwitchNamesAndDefaultsToToday() {
-        assertEquals(AirSample.TODAY, AirSample.parse(null))
-        assertEquals(AirSample.TODAY, AirSample.parse(""))
-        assertEquals(AirSample.TODAY, AirSample.parse("today"))
-        assertEquals(AirSample.SEA_OF_CLOUDS, AirSample.parse("a"))
-        assertEquals(AirSample.SEA_OF_CLOUDS, AirSample.parse("sea_of_clouds"))
-        assertEquals(AirSample.PEAK_ABOVE_CLOUDS, AirSample.parse("B"))
-        assertEquals(AirSample.PEAK_ABOVE_CLOUDS, AirSample.parse("peak"))
+    /** Exact 2D distance from origin `(0, 0)` to triangle `(ax,ay)-(bx,by)-(cx,cy)`. */
+    private fun originToTri2D(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float): Float {
+        fun cross(px: Float, py: Float, qx: Float, qy: Float) = px * qy - py * qx
+        val c1 = cross(bx - ax, by - ay, -ax, -ay)
+        val c2 = cross(cx - bx, cy - by, -bx, -by)
+        val c3 = cross(ax - cx, ay - cy, -cx, -cy)
+        if ((c1 >= 0f && c2 >= 0f && c3 >= 0f) || (c1 <= 0f && c2 <= 0f && c3 <= 0f)) return 0f
+        fun segDist(x1: Float, y1: Float, x2: Float, y2: Float): Float {
+            val dx = x2 - x1; val dy = y2 - y1
+            val l2 = dx * dx + dy * dy
+            val t = if (l2 > 1e-10f) ((-x1 * dx - y1 * dy) / l2).coerceIn(0f, 1f) else 0f
+            return hypot(x1 + t * dx, y1 + t * dy)
+        }
+        return min(segDist(ax, ay, bx, by), min(segDist(bx, by, cx, cy), segDist(cx, cy, ax, ay)))
     }
 
-    @Test
-    fun todayLeavesAirWorldUnchangedAndWithinLimits() {
-        val limits = PaintLimits()
-        val design = airDesign(Mood.DAWN, Random(17))
-        AirSample.active = AirSample.TODAY
-        val built = FormEngine.build(design, 101L, PaintLimits.FORM)
-        val world = PaintedWorld.of(built, design.skin, 101L, limits)
-        assertNull(world.airMist)
-        assertTrue("today triangles=${world.triangles}", world.triangles <= limits.triangles)
-    }
+    /** Counts triangles in non-ridge, non-sculpture batches whose projection from viewer eye covers the celestial disc. */
+    private fun countSunBlockingTriangles(world: PaintedWorld): Int {
+        val ex = 0f; val ey = 1.65f; val ez = 7f
+        val d = world.sunDir
+        val sx = d[0] * SkyCelestial.CELESTIAL_DIST - ex
+        val sy = d[1] * SkyCelestial.CELESTIAL_DIST - ey
+        val sz = d[2] * SkyCelestial.CELESTIAL_DIST - ez
+        val sl = sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-5f)
+        val fx = sx / sl; val fy = sy / sl; val fz = sz / sl
+        // Tangent basis perpendicular to viewer-to-sun ray.
+        val rl = hypot(fz, -fx).coerceAtLeast(1e-5f)
+        val rx = fz / rl; val rz = -fx / rl
+        val ux = fy * rz; val uy = fz * rx - fx * rz; val uz = -fy * rx
+        val discTan = tan(SkyCelestial.DISC_ANGLE_RAD)
 
-    @Test
-    fun samplesAAndBWorkAcrossRandomSeedsAndMoodsWithinTriangleLimits() {
-        val limits = PaintLimits()
-        val rng = Random(20261226)
-        val moods = listOf(Mood.DAWN, Mood.NOON, Mood.DUSK, Mood.NIGHT, Mood.STORM)
-        for (mood in moods) {
-            val seed = rng.nextLong(1L, 100_000L)
-            val design = airDesign(mood, rng)
-            val built = FormEngine.build(design, seed, PaintLimits.FORM)
-            for (sample in listOf(AirSample.SEA_OF_CLOUDS, AirSample.PEAK_ABOVE_CLOUDS)) {
-                AirSample.active = sample
-                val world = PaintedWorld.of(built, design.skin, seed, limits)
-                assertTrue("$mood/$sample exceeded limit: ${world.triangles}", world.triangles <= limits.triangles)
-                assertNotNull("$mood/$sample missing drifting mist ParticleComponent data", world.airMist)
-                val mistBatches = world.batches.filter { it.texture == PaintTexture.MIST }
-                assertTrue("$mood/$sample should have drifting mist batches", mistBatches.isNotEmpty())
-                for (b in world.batches) {
-                    assertTrue("$mood/$sample non-finite pos", b.positions.all { it.isFinite() })
-                    assertTrue("$mood/$sample non-finite color", b.colors.all { it.isFinite() })
+        var blocked = 0
+        for (b in world.batches) {
+            if (b.layer == PaintLayer.RIDGES || b.layer == PaintLayer.SCULPTURE) continue
+            val pos = b.positions
+            val idx = b.indices
+            var i = 0
+            while (i + 2 < idx.size) {
+                val i0 = idx[i] * 3; val i1 = idx[i + 1] * 3; val i2 = idx[i + 2] * 3
+                val d0x = pos[i0] - ex; val d0y = pos[i0 + 1] - ey; val d0z = pos[i0 + 2] - ez
+                val d1x = pos[i1] - ex; val d1y = pos[i1 + 1] - ey; val d1z = pos[i1 + 2] - ez
+                val d2x = pos[i2] - ex; val d2y = pos[i2 + 1] - ey; val d2z = pos[i2 + 2] - ez
+                val z0 = d0x * fx + d0y * fy + d0z * fz
+                val z1 = d1x * fx + d1y * fy + d1z * fz
+                val z2 = d2x * fx + d2y * fy + d2z * fz
+                if (z0 > 0.25f && z1 > 0.25f && z2 > 0.25f) {
+                    val u0 = (d0x * rx + d0z * rz) / z0
+                    val v0 = (d0x * ux + d0y * uy + d0z * uz) / z0
+                    val u1 = (d1x * rx + d1z * rz) / z1
+                    val v1 = (d1x * ux + d1y * uy + d1z * uz) / z1
+                    val u2 = (d2x * rx + d2z * rz) / z2
+                    val v2 = (d2x * ux + d2y * uy + d2z * uz) / z2
+                    if (originToTri2D(u0, v0, u1, v1, u2, v2) < discTan) blocked++
                 }
+                i += 3
             }
         }
+        return blocked
+    }
+
+    /** Counts vertices of non-ridge, non-sculpture batches that sit tall between the viewer `(0, 7)` and flight space `(0, 0)`. */
+    private fun countMiddleIntruders(world: PaintedWorld): Int {
+        var hits = 0
+        for (b in world.batches) {
+            if (b.layer == PaintLayer.RIDGES || b.layer == PaintLayer.SCULPTURE) continue
+            val pos = b.positions
+            for (i in pos.indices step 3) {
+                val x = pos[i]; val y = pos[i + 1]; val z = pos[i + 2]
+                if (y > 0.75f && z in -3.5f..6.2f && abs(x) < 2.8f) hits++
+            }
+        }
+        return hits
     }
 
     @Test
-    fun sampleALowersTreesAndPaintsNonSnowValleyDepth() {
-        val design = airDesign(Mood.DAWN, Random(91))
-        val built = FormEngine.build(design, 303L, PaintLimits.FORM)
-        AirSample.active = AirSample.TODAY
-        val todayGround = PaintedWorld.of(built, design.skin, 303L).paintGround()
-        AirSample.active = AirSample.SEA_OF_CLOUDS
-        val worldA = PaintedWorld.of(built, design.skin, 303L)
-        val groundA = worldA.paintGround()
+    fun sunAndMiddleStayClearAcrossAllMoodsAnd200RandomSeeds() {
+        val limits = PaintLimits()
+        val rng = Random(20261226)
+        val moods = Mood.entries
+        val seenMoods = HashSet<Mood>()
 
-        // GroundPainting must genuinely differ from today's snowy plain and include deeper blue-green valley tones.
-        assertFalse("Sample A near ground matches today", todayGround.color.contentEquals(groundA.color))
-        var deepValleyPixels = 0
-        for (i in groundA.color.indices step 17) {
-            val c = groundA.color[i]
-            val a = (c ushr 24) and 0xff
-            if (a < 180) continue
-            val r = (c ushr 16) and 0xff
-            val g = (c ushr 8) and 0xff
-            val b = c and 0xff
-            if (r < 170 && g > r && b > r) deepValleyPixels++
+        for (n in 0 until 200) {
+            val mood = moods[n % moods.size]
+            seenMoods += mood
+            val seed = rng.nextLong(1L, 1_000_000L)
+            val design = airDesign(mood, rng, seed, adversarial = n < 24)
+            val built = FormEngine.build(design, seed, PaintLimits.FORM)
+            val world = PaintedWorld.of(built, design.skin, seed, limits)
+
+            assertTrue("seed=$seed mood=$mood exceeded limit: ${world.triangles}", world.triangles <= limits.triangles)
+            assertNotNull("seed=$seed mood=$mood missing airMist", world.airMist)
+            assertTrue("seed=$seed mood=$mood should have no meadow fields", world.fields.isEmpty())
+
+            val sunBlocked = countSunBlockingTriangles(world)
+            assertEquals("seed=$seed mood=$mood had $sunBlocked triangles blocking the sun", 0, sunBlocked)
+
+            val middleHits = countMiddleIntruders(world)
+            assertEquals("seed=$seed mood=$mood had $middleHits tall vertices in the open middle", 0, middleHits)
+
+            for (b in world.batches) {
+                assertTrue("seed=$seed non-finite pos", b.positions.all { it.isFinite() })
+                assertTrue("seed=$seed non-finite color", b.colors.all { it.isFinite() })
+            }
         }
-        assertTrue("Sample A should show blue-green valley depth between cloud banks (found $deepValleyPixels)", deepValleyPixels > 100)
+        assertEquals(moods.toSet(), seenMoods)
+    }
 
-        // Trees are lowered into the cloud sea so their tops emerge while lower trunks hide in mist.
-        val sampleTree = built.world.items.firstOrNull { it.kind == WorldKind.PINE }
-        if (sampleTree != null) {
-            val adjusted = SkyPlan.adjustItem(sampleTree, AirSample.SEA_OF_CLOUDS)
-            assertTrue("Tree should sink into cloud sea: was=${sampleTree.y} now=${adjusted.y}", adjusted.y < sampleTree.y - 0.5f)
+    @Test
+    fun everyBuildingAndTreeInTheCloudsStandsOnOpaqueRockPlungingIntoClouds() {
+        val rng = Random(778899)
+        for (n in 0 until 24) {
+            val mood = Mood.entries[n % Mood.entries.size]
+            val seed = rng.nextLong(1L, 500_000L)
+            val design = airDesign(mood, rng, seed, adversarial = n < 6)
+            val built = FormEngine.build(design, seed, PaintLimits.FORM)
+            val palette = MoodPalette.of(built.world.mood, built.world.setting, built.world.ground)
+            val painter = Painter(palette, deep = built.world.composition != null, ground = built.world.ground, light = built.world.plan.lightDir)
+            val sky = checkNotNull(SkyPlan.build(built.world, painter, palette, seed, CancelCheck.NEVER))
+
+            var checkedItems = 0
+            for (raw in built.world.items) {
+                if (raw.kind !in SkyPlan.TREES && raw.kind !in SkyPlan.BUILDINGS) continue
+                val item = sky.adjustItem(raw)
+                val dViewer = hypot(item.x - SkyPlan.VIEWER_X, item.z - SkyPlan.VIEWER_Z)
+                if (dViewer < 4.5f) continue
+                checkedItems++
+
+                var topSupportY = Float.NEGATIVE_INFINITY
+                var bottomSupportY = Float.POSITIVE_INFINITY
+                for (b in sky.opaqueBatches) {
+                    val pos = b.positions
+                    for (i in pos.indices step 3) {
+                        val d = hypot(pos[i] - item.x, pos[i + 2] - item.z)
+                        if (d <= max(1.6f, item.core * 0.9f)) {
+                            topSupportY = max(topSupportY, pos[i + 1])
+                        }
+                        if (d <= max(4.2f, item.core * 2.6f)) {
+                            bottomSupportY = min(bottomSupportY, pos[i + 1])
+                        }
+                    }
+                }
+                assertTrue(
+                    "seed=$seed ${item.kind} at (${item.x},${item.y},${item.z}) has air gap under base (rock top=$topSupportY)",
+                    topSupportY >= item.y - 0.05f,
+                )
+                val deckY = SkyPlan.cloudDeckY(item.x, item.z, seed)
+                assertTrue(
+                    "seed=$seed ${item.kind} support rock does not plunge below cloud deck (bottom=$bottomSupportY deck=$deckY)",
+                    bottomSupportY <= deckY - 1.5f,
+                )
+            }
+            assertTrue("seed=$seed expected trees/buildings to verify", checkedItems > 0)
         }
     }
 
     @Test
-    fun sampleBStandsOnGreenPeakAboveSunkenCloudSea() {
+    fun peakAboveCloudsIsDefaultForCloudWorldsAndFitsDragonBudget() {
+        assertTrue(SkyPlan.isActive(Ground.CLOUD))
         for (seed in longArrayOf(42L, 101L, 777L, 4219L)) {
             val summitCenterY = SkyPlan.summitHeight(0f, 7f, seed)
             assertTrue("Summit center must support viewer near y=0, got $summitCenterY", summitCenterY in -0.06f..0.06f)
-
-            // Cliff perimeter drops steeply below the summit rim.
             val cliffDropY = SkyPlan.summitHeight(0f, 1.0f, seed)
             assertTrue("Cliff front must plunge below y=-2.5 m, got $cliffDropY", cliffDropY < -2.5f)
-
-            // Cloud sea directly ahead under the subject lies clearly below the viewer's peak.
-            val cloudUnderSubjectY = SkyPlan.cloudDeckY(0f, 0f, seed, AirSample.PEAK_ABOVE_CLOUDS)
+            val cloudUnderSubjectY = SkyPlan.cloudDeckY(0f, 0f, seed)
             assertTrue("Cloud sea under chasm must lie below peak (y<-0.6 m), got $cloudUnderSubjectY", cloudUnderSubjectY < -0.6f)
         }
 
-        // Verify opaque summit peak geometry exists right around the viewer (0, 7) and stays within triangle budget.
         val dragonJson = checkNotNull(javaClass.getResourceAsStream("/ai/answer-dragon.json")).bufferedReader().use { it.readText() }
         val dragon = (DesignParser.parse(dragonJson) as DesignResult.Success).design
         val built = FormEngine.build(dragon, 101L, PaintLimits.FORM)
         val limits = PaintLimits()
+        val world = PaintedWorld.of(built, dragon.skin, 101L, limits)
+        assertTrue("Dragon triangles=${world.triangles} > ${limits.triangles}", world.triangles <= limits.triangles)
+        assertNotNull(world.airMist)
+        assertEquals("Dragon sun must be completely unobstructed", 0, countSunBlockingTriangles(world))
+        assertEquals("Dragon middle corridor must be open", 0, countMiddleIntruders(world))
 
-        AirSample.active = AirSample.PEAK_ABOVE_CLOUDS
-        val worldB = PaintedWorld.of(built, dragon.skin, 101L, limits)
-        assertTrue("Dragon B triangles=${worldB.triangles} > ${limits.triangles}", worldB.triangles <= limits.triangles)
-
-        val opaqueNear = worldB.batches.filter { !it.transparent && it.layer == PaintLayer.NEAR }
+        val opaqueNear = world.batches.filter { !it.transparent && it.layer == PaintLayer.NEAR }
         var summitVerts = 0
         var cliffVerts = 0
         for (b in opaqueNear) {
@@ -178,5 +267,49 @@ class SkyPlanTest {
         }
         assertTrue("Expected opaque summit ground vertices under viewer, got $summitVerts", summitVerts > 20)
         assertTrue("Expected plunging cliff vertices below summit, got $cliffVerts", cliffVerts > 40)
+
+        // GroundPainting must paint green mossy summit + blue-green valley depths instead of uniform snow.
+        val ground = world.paintGround()
+        var deepValleyPixels = 0
+        for (i in ground.color.indices step 17) {
+            val c = ground.color[i]
+            val a = (c ushr 24) and 0xff
+            if (a < 180) continue
+            val r = (c ushr 16) and 0xff; val g = (c ushr 8) and 0xff; val b = c and 0xff
+            if (r < 170 && g > r && b > r) deepValleyPixels++
+        }
+        assertTrue("Expected blue-green cloud valley depth in ground painting, got $deepValleyPixels", deepValleyPixels > 100)
+    }
+
+    @Test
+    fun otherGroundsRemainCompletelyUnchangedBySkyPlan() {
+        val limits = PaintLimits()
+        for (ground in listOf(Ground.GRASS, Ground.SAND, Ground.SNOW, Ground.WATER)) {
+            assertFalse("SkyPlan must not activate for $ground", SkyPlan.isActive(ground))
+            val design = FormDesign(
+                name = "GroundCheck",
+                story = "",
+                kind = DesignKind.LANDSCAPE,
+                viewDistance = null,
+                skin = Skin(SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f),
+                parts = emptyList(),
+                details = emptyList(),
+                world = WorldPlan(
+                    mood = Mood.DAWN,
+                    ground = ground,
+                    ridge = Ridge.PEAKS,
+                    light = SkyLight.SUN,
+                    scatter = listOf(Scatter(WorldKind.PINE, 3), Scatter(WorldKind.ROCK, 3)),
+                    place = emptyList(),
+                    setting = if (ground == Ground.WATER) Setting.WATER else Setting.LAND,
+                ),
+            )
+            val built = FormEngine.build(design, 55L, PaintLimits.FORM)
+            val palette = MoodPalette.of(built.world.mood, built.world.setting, built.world.ground)
+            val painter = Painter(palette, deep = false, ground = built.world.ground, light = built.world.plan.lightDir)
+            assertNull("SkyPlan.build must return null for $ground", SkyPlan.build(built.world, painter, palette, 55L, CancelCheck.NEVER))
+            val world = PaintedWorld.of(built, design.skin, 55L, limits)
+            assertNull("airMist must be null for $ground", world.airMist)
+        }
     }
 }
