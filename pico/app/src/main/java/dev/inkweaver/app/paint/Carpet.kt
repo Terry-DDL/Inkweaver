@@ -79,7 +79,9 @@ internal class CarpetLayout(private val ring: CarpetRing, private val open: (Flo
         val yaw = (((h ushr 4) and 7) / 7f - 0.5f) * 0.24f
         val tall = 0.9f + ((h ushr 7) and 15) / 15f * 0.1f
         val calm = if (ring.drifts) thickness(x, z) else 1f
-        return CarpetCopy(x, ground(x, z), z, yaw, tall * calm * ring.grown(d), mirrored)
+        // In a calm place the tile stands lower in the ground: only the tips of the taller blades are left, as after mowing.
+        // Pressing it flat instead would leave every blade lying there and look no different.
+        return CarpetCopy(x, ground(x, z) - (1f - calm) * SINK, z, yaw, tall * ring.grown(d), mirrored)
     }
 
     private fun sectorOf(dx: Float, dz: Float) = (((atan2(dx, dz) + PI.toFloat()) / (2 * PI.toFloat()) * ring.sectors).toInt()).mod(ring.sectors)
@@ -100,8 +102,10 @@ internal class CarpetLayout(private val ring: CarpetRing, private val open: (Flo
         const val HALF_VIEW = 1.45f
         /** Below this length of the level part of the view the person looks down at their feet (75 degrees or more). */
         const val STEEP = 0.25f
-        /** Height of the calm places as a part of the thick grass. */
+        /** What [thickness] is in a calm place. */
         const val CALM = 0.28f
+        /** Metres a tile would be let into the ground if it were all calm. */
+        const val SINK = 0.11f
 
         /** 1 in a drift of thick grass, [CALM] in a mown-looking place; about two thirds of the ground is thick. */
         fun thickness(x: Float, z: Float): Float =
