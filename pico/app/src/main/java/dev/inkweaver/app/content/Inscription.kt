@@ -422,7 +422,7 @@ internal data class ScrollPose(
         const val SIDE_LEFT_DEG = 15f
         /** The top edge is this far under the eye, the bottom edge no further than [LOWEST_EDGE_DEG]. */
         private const val TOP_EDGE_DEG = 2f
-        private const val LOWEST_EDGE_DEG = 24f
+        private const val LOWEST_EDGE_DEG = 20f
         private const val MIN_ELEVATION_DEG = -20f
         private const val MAX_ELEVATION_DEG = 6f
         private const val RAD = (Math.PI / 180.0).toFloat()
