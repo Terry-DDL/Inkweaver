@@ -13,6 +13,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import android.util.Log
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,10 +68,6 @@ private const val TAG = "InkweaverFreeInk"
 /** The pad of the second seal in the world, larger than its stone. */
 internal const val WORLD_SEAL_WIDE_M = 0.09f
 internal const val WORLD_SEAL_HIGH_M = 0.12f
-private const val WORLD_SEAL_DP = 120f
-private const val HINT_WIDE_DP = 300f
-private const val HINT_HIGH_DP = 44f
-private const val HINT_WIDE_M = 0.30f
 private const val HINT_SEC = 6f
 private const val SEAL_PAD_DP = 100f
 /** The seal in the world flies this far forward, and its ring takes this long to run out. */
@@ -78,10 +76,19 @@ private const val RING_SEC = 0.6f
 /** The stone's middle is at the middle of its pad. */
 private const val STONE_DROP_M = 0.045f
 private const val HINT_ABOVE_M = 0.085f
+private const val WORLD_PADS_WIDE_M = 0.34f
+private const val WORLD_PADS_HIGH_M = 0.22f
 private const val FLIGHT_ARC_M = 0.05f
 private const val SHEET_UNSEEN = 0.005f
 /** Ends below the canvas, so that it takes no stroke from it. */
 private const val SEAL_PAD_M = 0.085f
+/** The desk's one panel reaches from the water bowl to the second seal. */
+private val DESK_PADS_X = (DeskLayout.BOWL_X + DeskLayout.SECOND_SEAL_X) * 0.5f
+private val DESK_PADS_WIDE_M = DeskLayout.SECOND_SEAL_X - DeskLayout.BOWL_X + SEAL_PAD_M
+
+/** A length in a pad panel, which is [SEAL_PAD_DP] wide for [SEAL_PAD_M]. */
+private fun dpOf(metres: Float) = (metres * SEAL_PAD_DP / SEAL_PAD_M).dp
+
 /** The help beside the second seal is shown once. */
 private var endHinted = false
 
@@ -362,31 +369,16 @@ fun HomeStage(
 
     // Flat places to tap, for the pointer does not reach the desk's solid things: the seals, the bowl, the rolled
     // story and a scroll in flight. Larger than what they stand before.
-    val padSize = panelSize(SEAL_PAD_DP.dp, SEAL_PAD_DP.dp)
-    val firstPad = attachmentPanelComponent(size = padSize) {
+    // Few panels, each with several places: the engine does not serve many.
+    var showHint by remember { mutableStateOf(false) }
+    var storyRolled by remember { mutableStateOf(false) }
+    val deskPads = attachmentPanelComponent(size = panelSize(dpOf(DESK_PADS_WIDE_M), dpOf(SEAL_PAD_M))) {
         returnOnBack()
-        TapPad(onPointed = { firstPress.pointed = it }) { pressFirst() }
-    }
-    val secondPad = attachmentPanelComponent(size = padSize) {
-        returnOnBack()
-        TapPad(onPointed = { restingPress.pointed = it }) { restingPress.rock() }
-    }
-    val bowlPad = attachmentPanelComponent(size = padSize) {
-        returnOnBack()
-        TapPad { wash() }
-    }
-    val endPad = attachmentPanelComponent(size = panelSize(SEAL_PAD_DP.dp * (WORLD_SEAL_WIDE_M / SEAL_PAD_M), WORLD_SEAL_DP.dp)) {
-        returnOnBack()
-        TapPad(onPointed = { endPress.pointed = it }) { pressSecond() }
-    }
-    val storyPad = attachmentPanelComponent(size = padSize) {
-        returnOnBack()
-        TapPad { inscription.onRolledScrollClick() }
-    }
-    val hintPanel = attachmentPanelComponent(size = panelSize(HINT_WIDE_DP.dp, HINT_HIGH_DP.dp)) {
-        returnOnBack()
-        Box(Modifier.fillMaxSize().background(PaperSheetStyle.PaperWarmFallback.copy(alpha = 0.7f)), contentAlignment = Alignment.Center) {
-            Text(text = UiText.END_HINT, color = PaperSheetStyle.InkPrimary, fontSize = 18.sp, fontFamily = FontFamily.Serif)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val at = { x: Float -> Modifier.offset(x = dpOf(x - DESK_PADS_X)).size(dpOf(SEAL_PAD_M)) }
+            TapPad(at(DeskLayout.SEAL_X), onPointed = { firstPress.pointed = it }) { pressFirst() }
+            TapPad(at(DeskLayout.SECOND_SEAL_X), onPointed = { restingPress.pointed = it }) { restingPress.rock() }
+            TapPad(at(DeskLayout.BOWL_X)) { wash() }
         }
     }
     val skipPad = attachmentPanelComponent(
@@ -395,19 +387,29 @@ fun HomeStage(
         returnOnBack()
         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { deskFlow.skip() } })
     }
+    val worldPads = attachmentPanelComponent(size = panelSize(dpOf(WORLD_PADS_WIDE_M), dpOf(WORLD_PADS_HIGH_M))) {
+        returnOnBack()
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            TapPad(Modifier.size(dpOf(WORLD_SEAL_WIDE_M), dpOf(WORLD_SEAL_HIGH_M)), onPointed = { endPress.pointed = it }) { pressSecond() }
+            if (storyRolled) {
+                TapPad(Modifier.offset(x = -dpOf(ScrollController.ROLLED_ANCHOR_LEFT_M)).size(dpOf(SEAL_PAD_M))) { inscription.onRolledScrollClick() }
+            }
+            if (showHint) {
+                Box(Modifier.offset(y = -dpOf(HINT_ABOVE_M)).background(PaperSheetStyle.PaperWarmFallback.copy(alpha = 0.8f))) {
+                    Text(text = UiText.END_HINT, color = PaperSheetStyle.InkPrimary, fontSize = 18.sp, fontFamily = FontFamily.Serif)
+                }
+            }
+        }
+    }
     val padScale = SEAL_PAD_M / converter.dpToLength(SEAL_PAD_DP.dp, LengthUnit.Meters).coerceAtLeast(0.005f)
-    val hintScale = HINT_WIDE_M / converter.dpToLength(HINT_WIDE_DP.dp, LengthUnit.Meters).coerceAtLeast(0.005f)
     fun panelEntity(name: String, panel: AttachmentPanelComponent) =
         Entity().apply { setName(name); components[AttachmentPanelComponent::class.java] = panel }
-    val firstPadEntity = remember { panelEntity("InkSealPad", firstPad) }
-    val secondPadEntity = remember { panelEntity("InkSecondSealPad", secondPad) }
-    val bowlPadEntity = remember { panelEntity("InkBowlPad", bowlPad) }
+    val deskPadsEntity = remember { panelEntity("InkDeskPads", deskPads) }
     val skipPadEntity = remember { panelEntity("InkSkipPad", skipPad) }
     // Inside, drawn as interface, over the grass and whoever stands near.
     fun overWorld(entity: Entity) = entity.apply { components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f) }
-    val endPadEntity = remember { overWorld(panelEntity("InkEndSealPad", endPad)) }
-    val storyPadEntity = remember { overWorld(panelEntity("InkStoryPad", storyPad)) }
-    val hintEntity = remember { overWorld(panelEntity("InkEndHint", hintPanel)) }
+    val worldPadsEntity = remember { overWorld(panelEntity("InkWorldPads", worldPads)) }
+
     val paperEntity = remember {
         Entity().apply { setName("InkPaperEntity"); components[AttachmentPanelComponent::class.java] = paperPanel }
     }
@@ -417,7 +419,7 @@ fun HomeStage(
     // The strike in the air outlives the world's controls.
     val ringOut = remember { RingOut() }
     val scrollState by rememberUpdatedState(inscription.buttonState)
-    val worldStands by rememberUpdatedState(!frame.waitingInk && !frame.painting && frame.worldOpacity >= 0.99f)
+    val worldStands by rememberUpdatedState(!frame.waitingInk && frame.worldOpacity >= 0.99f && frame.bloomProgress >= 0.99f)
     val inside = remember { arrayOfNulls<InsideThings>(1) }
 
     // The second seal is there from the first strike on, also while the world and the AI are still coming. After it has
@@ -469,19 +471,19 @@ fun HomeStage(
             things.stone.entity.enabled = isEntered || endPress.pressing
             // A pad that goes away is told of no leaving.
             if (!isEntered || endPress.pressing) endPress.pointed = false
-            endPadEntity.layPad(isEntered && !endPress.pressing, Vector3(pose.x, pose.y, pose.z), padScale, pose)
+            worldPadsEntity.layPad(isEntered && !endPress.pressing, Vector3(pose.x, pose.y, pose.z), padScale, pose)
             val left = pose.leftOf(ScrollController.ROLLED_ANCHOR_LEFT_M)
             val rolled = isEntered && scrollState == ScrollButtonState.ROLLED
             things.story.enabled = rolled
             things.story.stand(left[0], left[1], left[2], yaw = pose.yawDeg)
-            storyPadEntity.layPad(rolled, Vector3(left[0], left[1], left[2]), padScale, pose)
+            storyRolled = rolled
             val hinting = hint && isEntered && worldStands && since < HINT_SEC
             if (hinting && since > 1f) endHinted = true
-            hintEntity.layPad(hinting, Vector3(pose.x, pose.y + HINT_ABOVE_M, pose.z), hintScale, pose)
+            showHint = hinting
         }
         barPose = null
         inside[0]?.hide()
-        for (pad in listOf(endPadEntity, storyPadEntity, hintEntity)) pad.layPad(false, Vector3(0f, 0f, 0f), padScale)
+        worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
     }
 
     // The things on the desk: the first seal flies to the sheet and strikes it.
@@ -590,15 +592,15 @@ fun HomeStage(
             for (thing in listOf(onDesk.first.entity, onDesk.second.entity, onDesk.bowl)) homeRoot.addChild(thing)
             val c2 = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             onDesk.bowl.stand(c2.x + DeskLayout.BOWL_X, c2.y + DeskLayout.LEDGE_TOP, c2.z + DeskLayout.SEAL_Z)
-            for (pad in listOf(firstPadEntity, secondPadEntity, bowlPadEntity, skipPadEntity)) homeRoot.addChild(pad)
+            for (pad in listOf(deskPadsEntity, skipPadEntity)) homeRoot.addChild(pad)
             deskFlow.start()
             // The second seal follows the head in stage metres, so it hangs in the stage itself.
             content.addEntity(byHead)
             val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(), seals.ring())
             inside[0] = within
             within.hide()
-            for (thing in listOf(within.stone.entity, within.story, within.ring.entity, endPadEntity, storyPadEntity, hintEntity)) byHead.addChild(thing)
-            for (pad in listOf(endPadEntity, storyPadEntity, hintEntity)) pad.layPad(false, Vector3(0f, 0f, 0f), padScale)
+            for (thing in listOf(within.stone.entity, within.story, within.ring.entity, worldPadsEntity)) byHead.addChild(thing)
+            worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
             // The scroll is placed before the head in stage metres too: under the home it would be moved twice.
             byHead.addChild(inscription.entity)
             Log.i(TAG, String.format(Locale.US, "Mounted Inkweaver stage (paperBaseScale=%.4f)", paperBaseScale))
@@ -615,9 +617,7 @@ fun HomeStage(
             val padY = c.y + DeskLayout.LEDGE_TOP + SEAL_PAD_M * 0.4f
             val padZ = c.z + DeskLayout.SEAL_Z + 0.04f
             val usable = onDesk && deskFlow.step == DeskStep.OPEN && !deskFlow.ended
-            firstPadEntity.layPad(usable, Vector3(c.x + DeskLayout.SEAL_X, padY, padZ), padScale)
-            secondPadEntity.layPad(usable, Vector3(c.x + DeskLayout.SECOND_SEAL_X, padY, padZ), padScale)
-            bowlPadEntity.layPad(usable, Vector3(c.x + DeskLayout.BOWL_X, padY, padZ), padScale)
+            deskPadsEntity.layPad(usable, Vector3(c.x + DESK_PADS_X, padY, padZ), padScale)
             desk[0]?.show(w <= 0.5f)
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false }
             skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
@@ -649,12 +649,11 @@ private fun Entity.layPad(there: Boolean, at: Vector3, scale: Float, facing: Bar
 
 /** A clear place to pinch; it tells while it is pointed at. */
 @Composable
-private fun TapPad(onPointed: (Boolean) -> Unit = {}, onTap: () -> Unit) {
+private fun TapPad(place: Modifier, onPointed: (Boolean) -> Unit = {}, onTap: () -> Unit) {
     val tap by rememberUpdatedState(onTap)
     val pointed by rememberUpdatedState(onPointed)
     Box(
-        Modifier
-            .fillMaxSize()
+        place
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
