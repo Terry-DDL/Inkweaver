@@ -75,7 +75,7 @@ class CarpetTest {
                 val turn = ((off + PI.toFloat()).mod(2 * PI.toFloat()) / (2 * PI.toFloat()) * ring.sectors).toInt().coerceIn(0, ring.sectors - 1)
                 assertTrue("seed $seed", layout.seen(turn, sin(heading), cos(heading)))
             }
-            val px = at(); val pz = at()
+            val px = at(); val pz = at() + Ribbons.HOME_Z
             for ((s, strip) in strips.withIndex()) if (Ribbons.seen(s, px, pz, sin(heading) * level, cos(heading) * level)) {
                 triangles += strip.triangles
                 draws++
@@ -98,15 +98,15 @@ class CarpetTest {
                 val fz = (p[strip.indices[t] * 3 + 2] + p[strip.indices[t + 1] * 3 + 2]) / 2
                 assertTrue("seed $seed foot $fx", kotlin.math.abs(fx) > half - 0.01f)
                 assertTrue("seed $seed high $high", high <= (if (fz > 0f) 0.12f else 1f) + 0.02f)
-                assertTrue("seed $seed near", hypot(fx, fz) >= Ribbons.START - 0.01f)
+                assertTrue("seed $seed near", hypot(fx - Ribbons.HOME_X, fz - Ribbons.HOME_Z) >= Ribbons.START - 0.01f)
             }
         }
     }
 
-    /** Looking along the ground from the middle, whichever way, ribbons stand in every few metres of the way. */
+    /** Looking along the ground from where the person starts, whichever way, ribbons stand in every few metres of the way. */
     @Test fun `no bare stretch lies along any line of sight`() {
         val strips = ribbons()
-        val feet = strips.flatMap { s -> (s.indices.indices step 3).map { t -> val v = s.indices[t] * 3; s.positions[v] to s.positions[v + 2] } }
+        val feet = strips.flatMap { s -> (s.indices.indices step 3).map { t -> val v = s.indices[t] * 3; s.positions[v] - Ribbons.HOME_X to s.positions[v + 2] - Ribbons.HOME_Z } }
         repeat(60) {
             val a = random.nextFloat() * 2 * PI.toFloat()
             var r = 6f

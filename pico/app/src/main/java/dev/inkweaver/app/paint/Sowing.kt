@@ -116,7 +116,7 @@ internal class Sowing(
     private fun trodden(x: Float, z: Float) = paths.any { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 } }
 
     /** How high a plant may grow here. */
-    fun room(x: Float, z: Float, reach: Float): Float {
+    private fun room(x: Float, z: Float, reach: Float): Float {
         val r = hypot(x, z)
         if (r + reach > WorldLayout.RING_INNER && r - reach < WorldLayout.RING_OUTER) return Meadow.ANKLE
         // Toward the feet plants stay below the line of sight from the ring.

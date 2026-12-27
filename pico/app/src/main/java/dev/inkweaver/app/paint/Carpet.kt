@@ -130,12 +130,15 @@ class Carpet internal constructor(
 }
 
 /**
- * Low ribbons of grass from 5 m outward: each an opaque strip 1.5 to 3 m long whose upper edge is a comb of blades,
+ * Low ribbons of grass from about 5 m round where the person starts: each an opaque strip 1.5 to 3 m long whose upper edge is a comb of blades,
  * turned any way, following the ground. They fill the view rather than the area.
  */
 internal object Ribbons {
     const val SECTORS = 6
-    /** Closer to the middle there is carpet alone; from [NEAR_END] they stand farther apart, and at [END] they stop. */
+    /** Where the person starts; the ribbons lie round this place, not round the middle of the world. */
+    const val HOME_X = 0f
+    const val HOME_Z = 7f
+    /** Closer to it there is carpet alone; from [NEAR_END] they stand farther apart, and at [END] they stop. */
     const val START = 4.5f
     const val NEAR_END = 18f
     const val END = 44f
@@ -151,8 +154,8 @@ internal object Ribbons {
         val out = List(SECTORS) { FoliageBuilder() }
         val dice = Dice(seed * 31 + 7)
         // Metres between ribbons behind one another, between the blades of one, and the width of a blade at its foot.
-        band(out, dice, START, NEAR_END, 0.7f, 0.125f, 0.2f, open, room, ground, colour)
-        band(out, dice, NEAR_END, END, 1.5f, 0.25f, 0.42f, open, room, ground, colour)
+        band(out, dice, START, NEAR_END, 0.55f, 0.11f, 0.14f, open, room, ground, colour)
+        band(out, dice, NEAR_END, END, 1.5f, 0.24f, 0.3f, open, room, ground, colour)
         return out.mapNotNull { it.build() }
     }
 
@@ -163,11 +166,12 @@ internal object Ribbons {
         val cell = sqrt(LENGTH * apart)
         val n = ceil(to / cell).toInt()
         for (i in -n until n) for (j in -n until n) {
-            val x = (i + d.range(0f, 1f)) * cell; val z = (j + d.range(0f, 1f)) * cell
-            val r = hypot(x, z)
+            val rx = (i + d.range(0f, 1f)) * cell; val rz = (j + d.range(0f, 1f)) * cell
+            val r = hypot(rx, rz)
+            val x = HOME_X + rx; val z = HOME_Z + rz
             val a = d.range(0f, 2 * PI.toFloat()); val long = d.range(1.5f, 3f)
             if (r < from || r >= to) continue
-            val into = out[CarpetLayout.sectorOf(x, z, SECTORS)]
+            val into = out[CarpetLayout.sectorOf(rx, rz, SECTORS)]
             val cx = cos(a); val cz = sin(a)
             val bow = d.range(-0.25f, 0.25f)
             val teeth = (long / step).toInt()
@@ -175,15 +179,15 @@ internal object Ribbons {
                 val u = (t + 0.5f) / teeth - 0.5f
                 val q = bow * (0.25f - u * u) + d.range(-0.03f, 0.03f)
                 val px = x + cx * u * long - cz * q; val pz = z + cz * u * long + cx * q
-                val pr = hypot(px, pz)
+                val pr = hypot(px - HOME_X, pz - HOME_Z)
                 val drift = Sward.drift(px, pz)
                 // The ends run out low, and the whole grows out of the carpet and sinks into the painting.
                 val ends = 0.55f + 0.45f * Painter.step(0f, 0.25f, 0.5f - abs(u))
                 val edge = Painter.step(START, START + 1.5f, pr) * (1f - Painter.step(END - 6f, END, pr))
-                val h = minOf(Painter.mix(LOW, TALL, drift) * d.range(0.65f, 1.1f) * ends * edge, room(px, pz))
+                val h = minOf(Painter.mix(LOW, TALL, drift) * d.range(0.5f, 1.15f) * ends * edge, room(px, pz))
                 if (h < 0.04f || !open(px, pz)) continue
                 val foot = colour(px, pz)
-                val tip = FoliageBuilder.blend(foot, if (drift > 0.5f) PALE else DARK, 0.3f + abs(drift - 0.5f) * 0.8f + d.range(-0.1f, 0.15f))
+                val tip = FoliageBuilder.blend(foot, if (drift > 0.5f) PALE else DARK, 0.55f + abs(drift - 0.5f) * 0.7f + d.range(-0.2f, 0.2f))
                 val half = width / 2 * d.range(0.8f, 1.2f)
                 val l = into.vertex(px - cx * half, ground(px - cx * half, pz - cz * half) - 0.01f, pz - cz * half, foot, 0.4f)
                 val rr = into.vertex(px + cx * half, ground(px + cx * half, pz + cz * half) - 0.01f, pz + cz * half, foot, 0.4f)
@@ -197,11 +201,11 @@ internal object Ribbons {
     /** Whether sector [s] can be seen from ([px], [pz]) by a head turned toward ([ax], [az]). */
     fun seen(s: Int, px: Float, pz: Float, ax: Float, az: Float): Boolean {
         val level = hypot(ax, az)
-        val widest = cos(CarpetLayout.HALF_VIEW)
+        val widest = cos(HALF_VIEW)
         for (k in 0..4) {
             val b = (s + k / 4f) / SECTORS * 2 * PI.toFloat() - PI.toFloat()
             for (r in RADII) {
-                val dx = sin(b) * r - px; val dz = cos(b) * r - pz
+                val dx = HOME_X + sin(b) * r - px; val dz = HOME_Z + cos(b) * r - pz
                 val d = hypot(dx, dz)
                 // Underfoot they show whichever way the head is turned.
                 if (d < 4f) return true
@@ -211,11 +215,13 @@ internal object Ribbons {
         return false
     }
 
+    /** 66 degrees to either side: beyond what the eyes see; more would not fit into the triangles. */
+    private const val HALF_VIEW = 1.15f
     private val RADII = floatArrayOf(START, 7f, 10f, 14f, NEAR_END, 24f, 32f, END)
     /** The mean length of a ribbon, and how high its blades stand beside a drift and in one. */
     private const val LENGTH = 2.25f
-    private const val LOW = 0.17f
-    private const val TALL = 0.35f
+    private const val LOW = 0.2f
+    private const val TALL = 0.38f
     private val PALE = Painter.rgb(0xc4d08c)
     private val DARK = Painter.rgb(0x3c6e52)
 }
@@ -233,7 +239,7 @@ internal object Sward {
         k = Painter.mix(k, stroke(11f, 3f), Painter.step(40f, 70f, r))
         k *= Painter.step(2.5f, 7f, r)
         val d = (drift(x, z) - 0.5f) * Painter.step(2.5f, 7f, r)
-        val bright = 1f + 0.36f * k + 0.08f * d
+        val bright = 1f + 0.46f * k + 0.08f * d
         out[0] = bright + 0.07f * d
         out[1] = bright
         out[2] = bright - 0.07f * d

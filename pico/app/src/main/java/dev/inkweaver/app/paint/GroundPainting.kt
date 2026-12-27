@@ -32,7 +32,7 @@ internal class GroundPainting(
     fun paint(): GroundPicture {
         when {
             sea -> { base(SEABED); ripples(4200, rgb(0x8d8a5c), rgb(0xf1e7b8)); roots(); stones(5200); shells(420) }
-            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); if (!standing) { grass(30000); clover(2600); stones(900) }; petals(); closeUp(sand = false) }
+            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); if (standing) windStrokes(7000) else { grass(30000); clover(2600); stones(900) }; petals(); closeUp(sand = false) }
             layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals(); closeUp(sand = true) }
             layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
             layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
@@ -101,6 +101,17 @@ internal class GroundPainting(
                 val c = lit(if (dark) blend(g.foot, g.line, 0.4f) else blend(g.body, g.tip, dice.range(0f, 0.75f)), x, z)
                 canvas.stroke(x + k * 0.02f, z, aim + k * 0.42f, dice.range(0.09f, 0.24f), dice.range(0.014f, 0.032f), c, if (dark) 0.75f else dice.range(0.15f, 0.42f), dice.range(0.45f, 0.85f), dice.range(-0.03f, 0.03f))
             }
+        }
+    }
+
+    /** Between the ribbons of standing grass the ground looks grown over: short strokes that lie with the wind (IW-220). */
+    private fun windStrokes(count: Int) = scatter(count, 5f) { x, z ->
+        val x1 = x + Ribbons.HOME_X; val z1 = z + Ribbons.HOME_Z * 0.5f
+        if (near(x1, z1) && !trodden(x1, z1, 0.42f) && hypot(x1 - Ribbons.HOME_X, z1 - Ribbons.HOME_Z) > 5f) {
+            val dark = dice.next() < 0.55f
+            val c = lit(if (dark) Grasses.SHADED.body else Grasses.SUNNY.tip, x1, z1)
+            val aim = dice.range(-0.35f, 0.35f)
+            for (k in -1..1) canvas.stroke(x1, z1 + k * 0.05f, aim + k * 0.25f, dice.range(0.16f, 0.45f), dice.range(0.022f, 0.04f), c, dice.range(0.2f, 0.45f), dice.range(0.35f, 0.65f))
         }
     }
 
