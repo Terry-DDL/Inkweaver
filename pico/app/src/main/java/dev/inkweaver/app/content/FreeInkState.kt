@@ -44,6 +44,8 @@ data class InkStroke(
     val pressures: List<Float> = emptyList(),
     /** Monotonic release timestamp in nanos (`0L` while active or for synthetic strokes). */
     val releasedAtNanos: Long = 0L,
+    /** Below `1` a fine brush writes: that much as wide, tapered at both ends, with no pooled ink. */
+    val fine: Float = 1f,
 )
 
 /** Closest hit result returned when selecting a stroke in [InkToolMode.EDIT]. */

@@ -303,6 +303,30 @@ class VisitStory {
     fun ending(drawn: List<InkStroke>): (() -> List<InkStroke>)? {
         val log = recorder?.build()?.takeIf { it.path.isNotEmpty() && it.durationSec > 0f } ?: return null
         val place = world ?: return null
-        return { StoryStrokes.of(drawn, log, place).drop(drawn.size) }
+        return { fineWhereSmall(StoryStrokes.of(drawn, log, place).drop(drawn.size), drawn) }
     }
 }
+
+/**
+ * Small figures are written with a finer brush than the big drawing, or their strokes run together. Lines that touch
+ * are one figure; it is small when it stands less high than a third of the longer side of [drawn].
+ */
+internal fun fineWhereSmall(lines: List<InkStroke>, drawn: List<InkStroke>): List<InkStroke> {
+    val all = drawn.flatMap { it.points }
+    if (all.isEmpty()) return lines
+    val being = maxOf(all.maxOf { it.x } - all.minOf { it.x }, all.maxOf { it.y } - all.minOf { it.y })
+    val boxes = lines.map { line ->
+        floatArrayOf(line.points.minOf { it.x }, line.points.minOf { it.y }, line.points.maxOf { it.x }, line.points.maxOf { it.y })
+    }
+    val figure = IntArray(lines.size) { it }
+    fun root(i: Int): Int = if (figure[i] == i) i else root(figure[i]).also { figure[i] = it }
+    val near = being * 0.02f
+    for (i in boxes.indices) for (j in 0 until i) {
+        val a = boxes[i]; val b = boxes[j]
+        if (a[0] <= b[2] + near && b[0] <= a[2] + near && a[1] <= b[3] + near && b[1] <= a[3] + near) figure[root(i)] = root(j)
+    }
+    val high = lines.indices.groupBy { root(it) }.mapValues { (_, of) -> of.maxOf { boxes[it][3] } - of.minOf { boxes[it][1] } }
+    return lines.mapIndexed { i, line -> if (high.getValue(root(i)) < being / 3f) line.copy(fine = FINE_BRUSH) else line }
+}
+
+private const val FINE_BRUSH = 0.5f

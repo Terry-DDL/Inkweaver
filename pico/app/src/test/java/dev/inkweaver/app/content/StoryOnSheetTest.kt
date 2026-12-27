@@ -49,6 +49,28 @@ class StoryOnSheetTest {
     }
 
     @Test
+    fun aSmallFigureIsWrittenHalfAsWideAndWithoutKnobs() {
+        val w = 1008
+        val h = 492
+        val metrics = FreeInkCanvasMetrics(w.toFloat(), h.toFloat())
+        val long = 0.06f + rng.nextFloat() * 0.04f
+        val line = InkStroke(1L, List(9) { PaperPoint(-long + it * long / 4f, 0f) }, List(9) { 0.2f }, List(9) { 0.7f })
+        val being = listOf(InkStroke(2L, listOf(PaperPoint(-0.3f, 0.05f), PaperPoint(0.3f, 0.2f))))
+        val fine = fineWhereSmall(listOf(line), being).single()
+        fun thickness(stroke: InkStroke, share: Float): Int {
+            val pixels = SumiInkEngine.renderStrokesToPixels(w, h, listOf(stroke), metrics)
+            val from = metrics.paperToCanvas(stroke.points.first()).x
+            val to = metrics.paperToCanvas(stroke.points.last()).x
+            val x = (from + (to - from) * share).toInt()
+            return (0 until h).count { y -> (pixels[y * w + x] ushr 24) > 100 }
+        }
+        val broad = thickness(line, 0.5f)
+        val middle = thickness(fine, 0.5f)
+        assertTrue("seed $seed: $middle of $broad", middle * 10 <= broad * 7 && middle > 0)
+        for (end in listOf(0.03f, 0.97f)) assertTrue("seed $seed: end ${thickness(fine, end)} of $middle", thickness(fine, end) < middle)
+    }
+
+    @Test
     fun aVisitInWhichNoBeingCameAddsNothing() {
         val ink = FreeInkState().apply { draw(1 + rng.nextInt(5)) }
         assertTrue("seed $seed", VisitStory().ending(ink.strokes) == null)

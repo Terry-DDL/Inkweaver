@@ -256,7 +256,7 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
         // Single-point mark or tiny tap -> organic asymmetric ink drop (never a disc in a ring).
         if (n == 1 || totalArc < 3.5f) {
             val press = prs[0]
-            val r = (7.2f + 7.5f * press).coerceIn(6.5f, 16.0f)
+            val r = (7.2f + 7.5f * press).coerceIn(6.5f, 16.0f) * stroke.fine
             stampDrop(px[0], py[0], r, seed)
             lastSampleCount = n
             return
@@ -276,6 +276,7 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
         }
 
         val scale = (metrics.pxPerMeter / 950f).coerceIn(0.45f, 1.55f)
+        val thin = stroke.fine < 1f
         val segStart = startFromIndex.coerceIn(0, n - 2)
         var runningArc = if (segStart > 0) arc[segStart] else 0f
 
@@ -302,7 +303,8 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
                 runningArc += dStep
                 val uTotal = if (totalArc > 1e-3f) (runningArc / totalArc).coerceIn(0f, 1f) else 0f
 
-                val sp = lerp(spd[i1], spd[i2], t)
+                // A fine line is written at one even pace, so that no end lingers and pools.
+                val sp = if (thin) 0.4f else lerp(spd[i1], spd[i2], t)
                 val pr = lerp(prs[i1], prs[i2], t)
                 val cg = lerp(curveGain[i1], curveGain[i2], t)
 
@@ -314,21 +316,23 @@ internal class SumiInkEngine(val width: Int, val height: Int) {
                 val uy = if (tLen > 1e-4f) ty / tLen else 0f
 
                 // Brush radius from causal physics (zero totalArc pinch!) — smooth live and identical after lifting.
-                val startRound = if (runningArc < 26f * scale) {
+                val startRound = if (!thin && runningArc < 26f * scale) {
                     val k = (runningArc / (26f * scale)).coerceIn(0f, 1f)
                     0.86f + 0.24f * sin(k * PI_F * 0.65f)
                 } else 1.0f
                 val speedFactor = (1.34f - 0.90f * sp).coerceIn(0.38f, 1.36f)
                 val pressFactor = (0.52f + 0.78f * pr).coerceIn(0.48f, 1.32f)
+                val fromEnd = minOf(runningArc, totalArc - runningArc).coerceAtLeast(0f)
+                val taper = if (thin) 0.35f + 0.65f * (fromEnd / minOf(totalArc * 0.35f, 24f * scale)).coerceIn(0f, 1f) else 1f
                 val radius = (8.4f * scale * startRound * speedFactor * pressFactor * (1f + cg))
-                    .coerceIn(1.5f * scale, 17.5f * scale)
+                    .coerceIn(1.5f * scale, 17.5f * scale) * stroke.fine * taper
 
                 // Narrow irregular fibrous capillary bleed: rich when resting/slow, nearly zero when flying fast.
                 val wetness = (1f - sp).coerceIn(0f, 1f)
-                val bleed = (0.35f + 3.2f * wetness * wetness) * scale
+                val bleed = (0.35f + 3.2f * wetness * wetness) * scale * stroke.fine * taper
 
                 // Pigment tone: darker carbon sumi when slow or at pooled start; slightly lighter watery mid-belly.
-                val poolDark = if (runningArc < 30f * scale) (1f - runningArc / (30f * scale)) * 0.55f else 0f
+                val poolDark = if (!thin && runningArc < 30f * scale) (1f - runningArc / (30f * scale)) * 0.55f else 0f
                 val centerWatery = (0.28f * (radius / (17.5f * scale)).coerceIn(0f, 1f) * (1f - poolDark))
 
                 // Dry streaks (`feibai`) ONLY appear in quick stretches.
