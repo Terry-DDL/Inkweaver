@@ -184,7 +184,8 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     adb(a.device, "reverse", "tcp:8787", f"tcp:{a.host_port}")
     adb(a.device, "shell", "am", "force-stop", "dev.inkweaver.app")
-    time.sleep(0.6)
+    # A start while the old stage is still closing leaves the new one undrawn (only the room shows).
+    time.sleep(3)
     adb(a.device, "shell", "am", "start", "-W", "-n", "dev.inkweaver.app/.platform.LaunchActivity")
     time.sleep(6.0)
 

@@ -343,8 +343,13 @@ fun HomeStage(
         }
     }
 
+    // What is mounted, to tell a stage that lost its content from one that the system does not draw.
+    val logStage = { what: String -> Log.i(TAG, "stage $what phase=${timeline.phase} entities=${homeRoot.count()}") }
+    LaunchedEffect(frame.title != null) { if (frame.title != null) logStage("world_named") }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            logStage(event.name)
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     worldSound.setForeground(false)
@@ -441,6 +446,9 @@ fun HomeStage(
         },
     )
 }
+
+/** This entity and all below it. */
+private fun Entity.count(): Int = 1 + getChildren().sumOf { it.count() }
 
 /** A tap pad is at [at] while [there], and else far out of reach. */
 private fun Entity.layPad(there: Boolean, at: Vector3, scale: Float) {
