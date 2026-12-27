@@ -115,35 +115,46 @@ class WorldInMakingTest {
     }
 
     @Test
-    fun motionCurvesAreCalmInMiddleHorizonSteadyAndNeverStill() {
+    fun theSceneryComesOutOfTheMistWithoutEverGoingBackOrJumping() {
+        for (layer in PaintLayer.entries) {
+            var before = WorldInMaking.reveal(layer, 0f)
+            var t = 0f
+            while (t < 60f) {
+                t += 0.05f
+                val now = WorldInMaking.reveal(layer, t)
+                assertTrue("$layer goes back at $t", now >= before)
+                assertTrue("$layer jumps at $t", now - before < 0.02f)
+                before = now
+            }
+            assertEquals("$layer is whole after the wait", 1f, before, 1e-4f)
+        }
+        assertEquals("the ranges never leave the person", 1f, WorldInMaking.reveal(PaintLayer.RIDGES, 0f), 0f)
+        assertEquals(0f, WorldInMaking.reveal(PaintLayer.NEAR, 0f), 0f)
+        assertEquals(0.012f, WorldInMaking.towards(0f, 1f), 1e-6f)
+        assertEquals(1f, WorldInMaking.towards(0.999f, 1f), 1e-6f)
+    }
+
+    @Test
+    fun inInkBladesAreFaintAndInColourWhole() {
+        assertTrue(WorldInMaking.inkShare(flower = false, bloom = 0f) < 0.5f)
+        assertEquals(0f, WorldInMaking.inkShare(flower = true, bloom = 0f), 0f)
+        for (flower in listOf(true, false)) assertEquals(1f, WorldInMaking.inkShare(flower, 1f), 1e-6f)
+    }
+
+    @Test
+    fun theLinesOfTheBeingBreatheCalmly() {
         assertEquals(1f, WorldInMaking.energy(0f), 1e-4f)
         assertTrue(WorldInMaking.energy(30f) < WorldInMaking.energy(0f))
         assertTrue(WorldInMaking.energy(600f) >= 0.37f)
-
-        var maxSculptureDev = 0f
-        var maxNearDev = 0f
-        var prevTremble = WorldInMaking.inkTrembleShift(0f)
+        var previous = WorldInMaking.inkTrembleShift(0f)
         var t = 0f
         while (t < 60f) {
-            assertEquals(0f, WorldInMaking.horizonSwayDeg(t), 0f)
-            maxSculptureDev = maxOf(maxSculptureDev, abs(WorldInMaking.layerScaleY(PaintLayer.SCULPTURE, t) - 1f))
-            maxNearDev = maxOf(maxNearDev, abs(WorldInMaking.layerScaleY(PaintLayer.NEAR, t) - 1f))
-            assertEquals(0f, WorldInMaking.layerOffsetY(PaintLayer.SCULPTURE, t), 0f)
             val tr = WorldInMaking.inkTrembleShift(t)
             assertTrue("tremble shift too large: $tr", tr in -0.012f..0.012f)
-            assertTrue("tremble flickers too fast", abs(tr - prevTremble) < 0.005f)
-            prevTremble = tr
+            assertTrue("tremble flickers too fast", abs(tr - previous) < 0.005f)
+            previous = tr
             t += 0.05f
         }
-        assertTrue("middle must stay calm compared to near ($maxSculptureDev vs $maxNearDev)", maxSculptureDev * 5f < maxNearDev)
-        // Parts must rise and sink dramatically so two frames 2 s apart clearly differ.
-        var maxTwoSecDiff = 0f
-        for (sec in 0..20) {
-            val a = WorldInMaking.layerScaleY(PaintLayer.RIDGES, sec.toFloat())
-            val b = WorldInMaking.layerScaleY(PaintLayer.RIDGES, sec + 2f)
-            maxTwoSecDiff = maxOf(maxTwoSecDiff, abs(b - a))
-        }
-        assertTrue("expected clear build motion over 2 s, got $maxTwoSecDiff", maxTwoSecDiff > 0.35f)
         assertEquals(1f, WorldInMaking.gather(0f), 1e-4f)
         assertEquals(0f, WorldInMaking.gather(0.5f), 1e-4f)
     }

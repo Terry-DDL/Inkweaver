@@ -25,7 +25,7 @@ import kotlin.math.sqrt
  * ranges, very pale, with their mist. It owns no texture, so that no world's sky can change it. It never writes depth
  * and is drawn before everything of a world, which therefore fades in and out over it.
  */
-internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup) {
+internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private val rangeOrigin: Vector3 = Vector3.ZERO) {
     val root = Entity().apply { setName("InkPaperPlace") }
     private val meshes = ArrayList<MeshResource>()
     private val materials = ArrayList<UnlitMaterial>()
@@ -47,7 +47,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup) {
             Ridges.build(Ridge.PEAKS, MoodPalette.DAWN, SEED, detail = DETAIL).map { PaperPlaceTones.pale(it) }
         }
         if (released) return
-        ranges.forEachIndexed { i, data -> add("PaperRange_$i", data, BlendingMode.TRANSPARENT, RANGE_ORDER + i) }
+        ranges.forEachIndexed { i, data -> add("PaperRange_$i", data, BlendingMode.TRANSPARENT, RANGE_ORDER + i, rangeOrigin) }
     }
 
     fun setShown(show: Boolean) {
@@ -72,7 +72,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup) {
         )
     }
 
-    private fun add(name: String, data: PreparedMeshData, blending: BlendingMode, order: Int) {
+    private fun add(name: String, data: PreparedMeshData, blending: BlendingMode, order: Int, at: Vector3 = Vector3.ZERO) {
         val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_$name").also { meshes += it }
         val material = PaintedBatchRenderer.makeMaterial(null, null, blending, MaterialCullingMode.NONE, false, 1f).also { materials += it }
         val entity = ModelEntity(mesh, material).apply {
@@ -80,20 +80,23 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup) {
             components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, order)
             components[ModelComponent::class.java]?.isVisible = shown
         }
+        PaintedBatchRenderer.setTransform(entity, pos = at)
         parts += entity
         root.addChild(entity)
     }
 
-    private companion object {
-        /** All before [EnvironmentOrder.SKY_INK]. */
-        const val SKY_ORDER = -20
-        const val FLOOR_ORDER = -19
-        const val RANGE_ORDER = -18
-        /** Under the ground of a world, so that the two never share a plane. */
-        const val FLOOR_Y = -0.05f
+    companion object {
+        /** The ranges of the waiting world of a drawing are built from the same seed, so that they are these. */
         const val SEED = 201L
+
+        /** All before [EnvironmentOrder.SKY_INK]. */
+        private const val SKY_ORDER = -20
+        private const val FLOOR_ORDER = -19
+        private const val RANGE_ORDER = -18
+        /** Under the ground of a world, so that the two never share a plane. */
+        private const val FLOOR_Y = -0.05f
         /** Few strokes: they hardly show this pale. */
-        const val DETAIL = 0.3f
+        private const val DETAIL = 0.3f
     }
 }
 
@@ -123,6 +126,21 @@ internal object PaperPlaceTones {
 
     /** A range of a world in its ink, taken most of the way to the paper. Its mist stays as it is. */
     fun paleColor(inkLinear: Float, paperLinear: Float): Float = paperLinear + (inkLinear - paperLinear) * FAINT
+
+    /** How much of its ink a range keeps in the world where a drawing waits: more than on paper, still soft. */
+    const val SOFT = 0.6f
+
+    /** [batch] with its ink taken part of the way to the ink paper of [palette]. */
+    fun soften(batch: PaintedBatch, palette: MoodPalette): PaintedBatch {
+        val paper = Painter.rgb(palette.inkPaper).let { c -> FloatArray(3) { Painter.linear(c[it]) } }
+        val ink = batch.inkColors.copyOf()
+        for (i in ink.indices) if (i % 4 != 3) ink[i] = paper[i % 4] + (ink[i] - paper[i % 4]) * SOFT
+        return PaintedBatch(
+            texture = batch.texture, layer = batch.layer, transparent = batch.transparent, positions = batch.positions,
+            uvs = batch.uvs, colors = batch.colors, inkColors = ink, indices = batch.indices,
+            twoSided = batch.twoSided, subject = batch.subject, sways = batch.sways,
+        )
+    }
 
     fun pale(batch: PaintedBatch): PreparedMeshData {
         val n = batch.positions.size / 3

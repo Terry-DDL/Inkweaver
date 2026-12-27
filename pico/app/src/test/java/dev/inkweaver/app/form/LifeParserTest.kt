@@ -168,6 +168,7 @@ class LifeParserTest {
         val d = parse("""{"kind":"landscape","parts":[{"k":"ball","b":0.1,"c":[0,1,0],"s":[1,1,1]}],"life":{"idle":[{"do":"nope"}]}}""")
         assertTrue(d.effectiveLife().touch.isNotEmpty())
         assertEquals(VoiceFamily.WIND, d.effectiveLife().voice.family)
+        assertEquals("no word of its own on the scroll", "", d.effectiveLife().mood)
     }
 
     @Test

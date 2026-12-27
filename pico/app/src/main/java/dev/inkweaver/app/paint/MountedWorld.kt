@@ -97,6 +97,10 @@ internal class MountedWorld(
     private var lastMistUpdateSec = -1f
     private var lastCurrentUpdateSec = -1f
     private var makingActive = false
+    /** How far each layer has come out of the mist, and the bloom and opacity it was last shown with. */
+    private val made = FloatArray(PaintLayer.entries.size) { 1f }
+    private var shownBloom = 0f
+    private var shownOpacity = 0f
 
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
     private val touchTargets: List<TouchTarget> = prepared.touchTargets
@@ -615,7 +619,11 @@ internal class MountedWorld(
     }
 
     /** Ink at [p] = 0, all colours at 1. */
-    fun apply(p: Float, w: Float) = show(p, w, height = { 1f }, lines = 1f)
+    fun apply(p: Float, w: Float) {
+        shownBloom = p
+        shownOpacity = w
+        show(p, w, height = { 1f }, lines = 1f)
+    }
 
     /** One moment of the IW-82 handover in ink: strokes warm & loosen in water, new form gathers at full size (NO sinking/rising). */
     fun leave(k: Float, w: Float, swell: Float) {
@@ -700,9 +708,21 @@ internal class MountedWorld(
                 PaintedBatchRenderer.setTransform(ent, pos = Vector3(0f, heartGlowY, 0.35f), scale = Vector3(gs))
             }
         }
+        showScenery(p, w, height, lines)
+        // Wind of the metamorphosis wave itself brushes swaying grass and leaves as pigment sweeps outward (IW-85).
+        if (p in 0.06f..0.88f && kotlin.math.abs(p - lastWaveGustBloom) > 0.06f) {
+            lastWaveGustBloom = p
+            airField.pulse(0f, 0f, strength = 0.62f, durationSec = 0.95f, freqHz = 1.6f, dirX = 1f)
+        }
+        seaLight?.apply(p, w * height(PaintLayer.MIDDLE))
+        if (lines < 1f) dissolve(lines * w) else this.lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
+        letPetalsFall(p >= 0.995f && w >= 0.995f)
+    }
+
+    private fun showScenery(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float) {
         for (b in group.batches) {
             val (a, z) = b.bloomWindow ?: MeadowMount.bloomWindowFor(b.layer)
-            val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer)
+            val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer) * made[b.layer.ordinal]
             PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), op)
         }
         for (b in group.instancedBatches) {
@@ -716,16 +736,11 @@ internal class MountedWorld(
                 PaintedBatchRenderer.setTransform(b.colorEntity, scale = sc)
                 b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = sc) }
             }
-            PaintedBatchRenderer.applyInstancedBloom(b, smoothstep(a, z, p), w * height(b.layer))
+            val k = smoothstep(a, z, p)
+            // In ink, blades and blossoms are a faint trace, not black splinters; they gain their weight with their colour.
+            val trace = if (meta == null) 1f else WorldInMaking.inkShare(meta.isFlower, k)
+            PaintedBatchRenderer.applyInstancedBloom(b, k, w * height(b.layer) * made[b.layer.ordinal] * trace)
         }
-        // Wind of the metamorphosis wave itself brushes swaying grass and leaves as pigment sweeps outward (IW-85).
-        if (p in 0.06f..0.88f && kotlin.math.abs(p - lastWaveGustBloom) > 0.06f) {
-            lastWaveGustBloom = p
-            airField.pulse(0f, 0f, strength = 0.62f, durationSec = 0.95f, freqHz = 1.6f, dirX = 1f)
-        }
-        seaLight?.apply(p, w * height(PaintLayer.MIDDLE))
-        if (lines < 1f) dissolve(lines * w) else this.lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
-        letPetalsFall(p >= 0.995f && w >= 0.995f)
     }
 
     /** Solid parts only shrink. Soft ones, such as mist and shadows, also fade. */
@@ -804,64 +819,40 @@ internal class MountedWorld(
         }
     }
 
-    /** Applies dramatic, comfort-safe build-in-progress waves by layer and group while waiting in ink (IW-49/IW-51). */
+    /**
+     * While the AI works the being's lines breathe, and trees, houses and plants come out of the mist by opacity alone:
+     * no shape is ever squeezed or moved, and the far ranges stand from the first moment where the paper place had them.
+     */
     fun applyMaking(elapsedSec: Float, weight: Float, inHandover: Boolean = false) {
         val w = weight.coerceIn(0f, 1f)
-        if (w <= 1e-4f) {
-            if (!makingActive) return
-            makingActive = false
+        val making = w > 1e-4f
+        if (making) {
+            if (isRawDrawing) {
+                // Subtle breathing thickness on the waiting ink drawing (IW-77).
+                drawingBreathZ = 1f + sin(elapsedSec * 1.45f) * 0.16f * w
+                placeSculpture()
+            }
+            for ((idx, b) in group.batches.withIndex()) {
+                if (b.layer != PaintLayer.SCULPTURE) continue
+                val tx = WorldInMaking.inkTrembleShift(elapsedSec, 0.4f) * w * 0.55f
+                val tz = WorldInMaking.inkTrembleShift(elapsedSec, 1.97f) * w * 0.55f
+                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz))
+            }
+        } else if (makingActive) {
             if (isRawDrawing) { drawingBreathZ = 1f; placeSculpture() }
-            if (!inHandover) for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
-            for (b in group.batches) {
-                PaintedBatchRenderer.setTransform(b.inkEntity)
-                PaintedBatchRenderer.setTransform(b.colorEntity)
-                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it) }
-            }
-            for (b in group.instancedBatches) {
-                PaintedBatchRenderer.setTransform(b.inkEntity)
-                PaintedBatchRenderer.setTransform(b.colorEntity)
-                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it) }
-            }
-            return
+            for (b in group.batches) if (b.layer == PaintLayer.SCULPTURE) PaintedBatchRenderer.setTransform(b.inkEntity)
         }
-        makingActive = true
-        if (isRawDrawing) {
-            // Subtle breathing thickness on the waiting ink drawing (IW-77).
-            drawingBreathZ = 1f + sin(elapsedSec * 1.45f) * 0.16f * w
-            placeSculpture()
+        val starts = making && !makingActive && elapsedSec <= 0f
+        makingActive = making
+        // While one world passes into another, what is in view stays as far out of the mist as it was.
+        if (inHandover) return
+        var changed = false
+        for (layer in PaintLayer.entries) {
+            val goal = if (making) WorldInMaking.reveal(layer, elapsedSec) else 1f
+            val now = if (starts) goal else WorldInMaking.towards(made[layer.ordinal], goal)
+            if (now != made[layer.ordinal]) { made[layer.ordinal] = now; changed = true }
         }
-        if (!inHandover) {
-            for ((layer, entity) in sceneryRoots) {
-                val oy = WorldInMaking.layerOffsetY(layer, elapsedSec) * w
-                PaintedBatchRenderer.setTransform(entity, pos = Vector3(0f, oy, 0f), scale = Vector3.ONE)
-            }
-        }
-        for ((idx, b) in group.batches.withIndex()) {
-            // Body and SOLID contour shell are separate batches in the same layer; keep them in lockstep (IW-52).
-            val phase = if (b.layer == PaintLayer.SCULPTURE) 0.4f else b.layer.ordinal * 1.15f + (idx % 5) * 0.42f
-            val amp = if (b.layer == PaintLayer.SCULPTURE) 0.55f else 1f
-            val tx = WorldInMaking.inkTrembleShift(elapsedSec, phase) * w * amp
-            val tz = WorldInMaking.inkTrembleShift(elapsedSec, phase + 1.57f) * w * amp
-            if (b.layer != PaintLayer.SCULPTURE && !inHandover) {
-                val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = b.layer.ordinal * 1.37f + (idx % 5) * 0.42f)
-                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3(1f, gy, 1f))
-                PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
-                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
-            } else {
-                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3.ONE)
-            }
-        }
-        if (!inHandover) {
-            for (b in group.instancedBatches) {
-                if (b.layer == PaintLayer.SCULPTURE) continue
-                val gy = WorldInMaking.blendedScaleY(b.layer, elapsedSec, w, phaseOffset = (b.layer.ordinal + 3) * 1.73f)
-                val tx = WorldInMaking.inkTrembleShift(elapsedSec, b.layer.ordinal * 0.9f) * w
-                val tz = WorldInMaking.inkTrembleShift(elapsedSec, b.layer.ordinal * 0.9f + 1.57f) * w
-                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz), scale = Vector3(1f, gy, 1f))
-                PaintedBatchRenderer.setTransform(b.colorEntity, scale = Vector3(1f, gy, 1f))
-                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = Vector3(1f, gy, 1f)) }
-            }
-        }
+        if (changed) showScenery(shownBloom, shownOpacity, { 1f }, lines = 1f)
     }
 
     /** [head] is the person's head in this world's local metres, or null when it is unknown. */

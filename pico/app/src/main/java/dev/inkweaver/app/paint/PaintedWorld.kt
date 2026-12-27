@@ -433,7 +433,12 @@ class PaintedWorld private constructor(
             }
             val desert = dry && world.ground == Ground.SAND
             // A desert ends in dunes, whatever hills the design names.
-            val ridges = if (desert) FarDunes.build(palette, world.plan, seed, cancel) else Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
+            val ridges = when {
+                desert -> FarDunes.build(palette, world.plan, seed, cancel)
+                // The world in which a drawing waits keeps the paper place's mountains, so that nobody has left it.
+                rawDrawing != null && !sea -> Ridges.build(Ridge.PEAKS, palette, PaperPlace.SEED, plan.ridgeDetail, cancel).map { PaperPlaceTones.soften(it, palette) }
+                else -> Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
+            }
             val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val pieces = plan.mesh(group.first()).pieces
