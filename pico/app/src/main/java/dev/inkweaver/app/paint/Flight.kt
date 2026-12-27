@@ -139,8 +139,16 @@ internal class Flight(bodyLength: Float) {
         stand = max(eyes + eyeAhead, room + 0.2f)
         // The ring it flies is all in front of them, seen from about 14 to 33 degrees up.
         // Its near side is no nearer than where it stops to look.
-        val ahead = max(1.5f + 1.1f * length, stand / 0.55f)
-        val ring = 0.45f * ahead
+        var ahead = max(1.5f + 1.1f * length, stand / 0.55f)
+        var ring = 0.45f * ahead
+        // Before somebody whose look is known it flies an arc before them: wide across, shallow, and never far off.
+        val arc = present && hypot(lookX, lookZ) > 1e-3f
+        var deep = ring
+        if (arc) {
+            ahead = min(ahead, ARC_AHEAD)
+            ring = min(ring, ahead * ARC_WIDE)
+            deep = min(ring, FARTHEST - ARC_MARGIN - ahead)
+        }
 
         heed = max(0f, heed - dt)
         // Somebody walks up to it: whatever it was at, it looks at them and comes round in front of them.
@@ -162,14 +170,25 @@ internal class Flight(bodyLength: Float) {
 
         // Where they do not see it, it makes straight and fast for its place before them.
         val lost = present && looked > 1e-3f &&
-            abs(CreatureLife.wrapAngle(atan2(z - az, x - ax) - atan2(frontZ, frontX))) > IN_VIEW
+            // Right by them a small step is a wide angle: that is not being lost.
+            (away > BY_THEM && abs(CreatureLife.wrapAngle(atan2(z - az, x - ax) - atan2(frontZ, frontX))) > IN_VIEW || away > FARTHEST)
         val tx: Float; var ty: Float; val tz: Float
         if (way == Way.CIRCLE) {
             val cx = if (present) ax + frontX * ahead else ax
             val cz = if (present) az + frontZ * ahead else az
             val round = if (present) ring else radius
-            val a = atan2(z - cz, x - cx) + 0.7f
-            tx = if (lost) cx else cx + cos(a) * round; tz = if (lost) cz else cz + sin(a) * round
+            if (arc) {
+                // Along the sight line and across it.
+                val along = (x - cx) * frontX + (z - cz) * frontZ
+                val across = (z - cz) * frontX - (x - cx) * frontZ
+                val a = atan2(across / ring, along / deep) + 0.7f
+                val u = if (lost) 0f else cos(a) * deep
+                val v = if (lost) 0f else sin(a) * ring
+                tx = cx + frontX * u - frontZ * v; tz = cz + frontZ * u + frontX * v
+            } else {
+                val a = atan2(z - cz, x - cx) + 0.7f
+                tx = cx + cos(a) * round; tz = cz + sin(a) * round
+            }
             val up = if (present) max(personY + RISE * ahead, hang + 0.4f) else max(high, personY + 0.5f + hang)
             ty = up + 0.2f * sin(clock * 0.7f)
         } else {
@@ -216,6 +235,19 @@ internal class Flight(bodyLength: Float) {
             if (d < least && d > 1e-3f) {
                 val out = min(least - d, 3f * dt) / d
                 nx += (nx - ax) * out; nz += (nz - az) * out
+            }
+        }
+        // It does not fly out of the arc: at its edge it slides along. One already outside only comes nearer to it.
+        if (arc) {
+            val off = CreatureLife.wrapAngle(atan2(nz - az, nx - ax) - atan2(frontZ, frontX))
+            val d = hypot(nx - ax, nz - az)
+            val was = CreatureLife.wrapAngle(atan2(z - az, x - ax) - atan2(frontZ, frontX))
+            val widest = max(ARC_EDGE, abs(was) - BACK_RATE * dt)
+            val farthest = max(FARTHEST - ARC_MARGIN, away - RETURN_SPEED * dt)
+            if (d > BY_THEM && (abs(off) > widest || d > farthest)) {
+                val at = atan2(frontZ, frontX) + off.coerceIn(-widest, widest)
+                val r = min(d, farthest)
+                nx = ax + cos(at) * r; nz = az + sin(at) * r
             }
         }
         val gone = sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y) + (nz - z) * (nz - z))
@@ -323,6 +355,16 @@ internal class Flight(bodyLength: Float) {
         private const val TURNED_AWAY = 0.7f
         /** Farther than this off where they look, it is out of their view; and how fast it then comes back. */
         private const val IN_VIEW = 0.5f
+        /** Metres from the person it never flies beyond; the middle of its arc, and its half breadth against that. */
+        private const val FARTHEST = 7f
+        private const val ARC_AHEAD = 4.5f
+        private const val ARC_WIDE = 0.45f
+        private const val ARC_MARGIN = 0.5f
+        /** The half breadth of the arc in radians, inside 35 degrees with the body behind the head. */
+        private const val ARC_EDGE = 0.5f
+        private const val BY_THEM = 1f
+        /** How fast, in radians a second, one that is out of the arc is drawn back into it. */
+        private const val BACK_RATE = 0.8f
         private const val RETURN_SPEED = 4f
         /** Metres a second: slower than this, somebody is standing; after this long it comes. */
         private const val STILL = 0.2f

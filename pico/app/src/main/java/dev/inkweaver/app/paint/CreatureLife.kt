@@ -302,6 +302,10 @@ internal class CreatureLife(
     /** True while it is close up against the person on purpose. */
     val hop: Float get() = player.hop
     val performing: Boolean get() = player.performing
+    /** What it is showing of what it can, or showed last (IW-195). */
+    val feat get() = player.feat
+    val showing: Boolean get() = player.showing
+    val galloping: Boolean get() = player.galloping
     val contact: Boolean get() = player.relation.contact
     val trust: Float get() = player.relation.trust
     val word get() = player.relation.word
@@ -623,6 +627,8 @@ internal class CreatureLife(
         if (firstSeen && !lookedBack && setsOut && (!grows || walkSec >= WALK_SEC)) {
             lookedBack = true
             player.lookBackOnce(if (grows) 0f else WALK_SEC)
+            // What lives in the air shows that all along.
+            if (!flyer) player.firstSight()
         }
         if (grows && setsOut && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
         if (homeX != 0f || homeZ != 0f) {
