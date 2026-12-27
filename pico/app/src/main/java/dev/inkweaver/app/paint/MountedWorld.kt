@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.content.VisitStory
 import dev.inkweaver.app.touch.ThingAir
 import dev.inkweaver.app.form.Face
 import dev.inkweaver.app.form.DesignKind
@@ -299,6 +300,14 @@ internal class MountedWorld(
     private val headBall = prepared.design?.let { Face.headBall(it) }
 
     val settled: Boolean get() = life?.settled ?: true
+
+    private val layout = prepared.layout
+
+    /** Lets the story of the visit see the being. */
+    fun tellStory(visit: VisitStory) {
+        val being = life ?: return
+        being.tell(visit.recorder(layout ?: return))
+    }
 
     /** Where the body is now, in the world's own metres: x, z, reach. A made thing may have gone off on its own. */
     fun bodyPlace(): FloatArray = debugBodySnapshot().let { floatArrayOf(it.x + (thing?.x ?: 0f), it.z + (thing?.z ?: 0f), it.radius) }

@@ -7,6 +7,7 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.content.VisitStory
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.CancelCheck
@@ -408,6 +409,11 @@ class WorldSceneController {
     fun subjectPlace(): Vec3 {
         val p = standing?.creaturePlace()
         return if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
+    }
+
+    /** Lets the story of the visit see the being of the world that stands. */
+    fun tellStory(visit: VisitStory) {
+        standing?.takeIf { worldVisible }?.tellStory(visit)
     }
 
     /** True once the being has gone to its place and had its first show. */

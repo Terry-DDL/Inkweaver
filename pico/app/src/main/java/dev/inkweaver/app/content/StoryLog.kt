@@ -3,6 +3,8 @@ package dev.inkweaver.app.content
 import dev.inkweaver.app.form.BondWord
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.MotionCarry
+import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.touch.Feat
 import dev.inkweaver.app.touch.LifePlayer
 import kotlin.math.hypot
@@ -93,7 +95,7 @@ data class StoryLog(
      * during a visit and builds an immutable [StoryLog].
      */
     class Recorder(
-        private val underwater: Boolean = false,
+        var underwater: Boolean = false,
         private val carry: MotionCarry = MotionCarry.GROUND,
     ) {
         private val spots = ArrayList<StorySpot>(64)
@@ -124,15 +126,22 @@ data class StoryLog(
         private var totalMoved = 0f
         private var startY = Float.NaN
 
-        /** Records one tick after [LifePlayer.advance]. */
-        fun sample(player: LifePlayer, headX: Float, headZ: Float, dt: Float) {
+        /**
+         * Records one tick after [LifePlayer.advance]. [x], [y], [z] are where the being is seen, and [aloft] says
+         * that something else than the player carries it through the air.
+         */
+        fun sample(
+            player: LifePlayer, headX: Float, headZ: Float, dt: Float,
+            x: Float = player.posX, y: Float = player.altitude + player.offsetY, z: Float = player.posZ,
+            aloft: Boolean = false,
+        ) {
             elapsed += dt.coerceAtLeast(0f)
             observedCarry = player.motion.carry
             observedCanFly = maxOf(observedCanFly, player.can.fly)
             observedCanDive = maxOf(observedCanDive, player.can.dive)
-            val bx = player.posX
-            val by = player.altitude + player.offsetY
-            val bz = player.posZ
+            val bx = x
+            val by = y
+            val bz = z
             if (startY.isNaN()) startY = by
 
             val horizStep = if (lastSpotX.isNaN()) 0f else hypot(bx - lastSpotX, bz - lastSpotZ)
@@ -148,6 +157,8 @@ data class StoryLog(
                 lastSpotY = by
                 lastSpotZ = bz
                 lastSpotTime = elapsed
+                // A long visit keeps the shape of its way in fewer places, so that the log never grows without end.
+                if (spots.size > MAX_SPOTS) for (i in spots.size - 2 downTo 1 step 2) spots.removeAt(i)
             }
 
             val dist = hypot(headX - bx, headZ - bz)
@@ -173,7 +184,7 @@ data class StoryLog(
 
             val riseAboveStart = by - startY
             val g = player.gesture
-            if (player.flying || player.altitude > 0.45f || player.feat == Feat.FLY || g == LifeAction.FLY ||
+            if (aloft || player.flying || player.altitude > 0.45f || player.feat == Feat.FLY || g == LifeAction.FLY ||
                 (player.motion.carry == MotionCarry.FLOAT && player.can.fly >= 0.5f && totalMoved > 0.6f)
             ) {
                 shows += StoryShow.FLEW
@@ -184,7 +195,7 @@ data class StoryLog(
                 shows += StoryShow.DIVED
             }
             if (player.hop > 0.16f || player.feat == Feat.LEAP || g == LifeAction.HOP ||
-                (player.motion.carry == MotionCarry.GROUND && !player.flying && riseAboveStart > 0.18f)
+                (player.motion.carry == MotionCarry.GROUND && !player.flying && !aloft && riseAboveStart > 0.18f)
             ) {
                 shows += StoryShow.LEAPT
             }
@@ -210,9 +221,11 @@ data class StoryLog(
         }
 
         /** Records a touch event at the current moment (call right after [LifePlayer.triggerTouch]). */
-        fun recordTouch(player: LifePlayer, headX: Float, headZ: Float) {
-            val bx = player.posX
-            val bz = player.posZ
+        fun recordTouch(
+            player: LifePlayer, headX: Float, headZ: Float, x: Float = player.posX, z: Float = player.posZ,
+        ) {
+            val bx = x
+            val bz = z
             val dist = hypot(headX - bx, headZ - bz)
             if (dist < nearestDist) {
                 nearestDist = dist
@@ -221,6 +234,7 @@ data class StoryLog(
                 nearestPersonX = headX
                 nearestPersonZ = headZ
             }
+            if (touches.size >= MAX_TOUCHES) touches.removeAt(1)
             touches += StoryTouch(
                 timeSec = elapsed,
                 atX = bx,
@@ -261,9 +275,34 @@ data class StoryLog(
         }
 
         private companion object {
+            const val MAX_SPOTS = 96
+            const val MAX_TOUCHES = 12
             const val SPOT_MIN_STEP = 0.35f
             const val SPOT_MAX_GAP_SEC = 2.0f
             const val NEAR_HYSTERESIS = 1.0f
         }
+    }
+}
+
+/** One visit: watches the being from the time it is there, and gives the story's strokes when the person leaves. */
+class VisitStory {
+    private var recorder: StoryLog.Recorder? = null
+    private var world: WorldLayout? = null
+
+    /** The recorder of this visit, for the being that now stands in [world]. */
+    fun recorder(world: WorldLayout): StoryLog.Recorder {
+        this.world = world
+        val under = world.setting == Setting.UNDERWATER
+        return (recorder ?: StoryLog.Recorder(under).also { recorder = it }).also { it.underwater = under }
+    }
+
+    /**
+     * The work of making the lines that join [drawn] on its sheet, to be run off the frame; null when no being was
+     * seen. What was seen is taken now, on the caller's thread.
+     */
+    fun ending(drawn: List<InkStroke>): (() -> List<InkStroke>)? {
+        val log = recorder?.build()?.takeIf { it.path.isNotEmpty() && it.durationSec > 0f } ?: return null
+        val place = world ?: return null
+        return { StoryStrokes.of(drawn, log, place).drop(drawn.size) }
     }
 }

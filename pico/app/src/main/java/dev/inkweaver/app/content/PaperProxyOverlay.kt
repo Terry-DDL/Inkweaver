@@ -272,6 +272,8 @@ internal class PaperProxyOverlay {
         val imageBitmap = ImageBitmap(w, h)
         val metrics = FreeInkCanvasMetrics(bounds.width, bounds.height)
         val inkLayer = renderInkLayerImage(strokes, bounds.width.toInt(), bounds.height.toInt())
+        val storyInk = story.takeIf { it.isNotEmpty() }
+            ?.let { renderInkLayerImage(it, bounds.width.toInt(), bounds.height.toInt()) }
         CanvasDrawScope().draw(
             density = Density(1f),
             layoutDirection = LayoutDirection.Ltr,
@@ -288,7 +290,7 @@ internal class PaperProxyOverlay {
                     dstOffset = IntOffset.Zero,
                     dstSize = IntSize(bounds.width.toInt().coerceAtLeast(1), bounds.height.toInt().coerceAtLeast(1)),
                 )
-                drawSheetAdditions(metrics, story, stamp)
+                drawSheetAdditions(metrics, storyInk, stamp)
             }
         }
         return imageBitmap.asAndroidBitmap()

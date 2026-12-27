@@ -1,12 +1,15 @@
 package dev.inkweaver.app.content
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.IntSize
 
 /** A red seal with a cut brush stroke instead of characters, [side] wide from [at]. */
 internal fun DrawScope.drawRedSeal(at: Offset, side: Float) {
@@ -24,20 +27,38 @@ internal fun DrawScope.drawRedSeal(at: Offset, side: Float) {
 /** The stamp's side as a share of the canvas's width. */
 private const val STAMP_SHARE = 0.075f
 
-/** What lies on the sheet beside the person's own lines: the story's strokes and their stamp. */
+/**
+ * The story's lines on the sheet. They are never among the strokes of [ink], and so never part of the drawing; as
+ * soon as that changes they are gone.
+ */
+internal class StoryOnSheet(private val ink: FreeInkState) {
+    private var laid by mutableStateOf(emptyList<InkStroke>())
+    private var on by mutableIntStateOf(-1)
+
+    val lines: List<InkStroke> get() = if (ink.revision == on) laid else emptyList()
+
+    /** Takes [lines] made for the sheet as it was at [revision]. */
+    fun lay(lines: List<InkStroke>, revision: Int) {
+        if (ink.revision != revision) return
+        laid = lines
+        on = revision
+    }
+
+    fun drop() {
+        laid = emptyList()
+    }
+}
+
+/** What lies on the sheet beside the person's own lines: the story's ink and its stamp. */
 internal fun DrawScope.drawSheetAdditions(
     metrics: FreeInkCanvasMetrics,
-    story: List<InkStroke>,
+    story: ImageBitmap?,
     stamp: PaperSpot?,
     stampScale: Float = 1f,
 ) {
-    for (stroke in story) {
-        if (stroke.points.size < 2) continue
-        drawPath(
-            buildSmoothStrokePath(stroke.points, metrics),
-            PaperSheetStyle.InkPrimary.copy(alpha = 0.6f),
-            style = Stroke(width = metrics.canvasWidth * 0.005f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
+    // The same ink as the person's own lines.
+    if (story != null) {
+        drawImage(story, dstSize = IntSize(metrics.canvasWidth.toInt().coerceAtLeast(1), metrics.canvasHeight.toInt().coerceAtLeast(1)))
     }
     if (stamp != null) {
         val side = metrics.canvasWidth * STAMP_SHARE * stampScale

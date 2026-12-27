@@ -83,7 +83,7 @@ class PaintedWorld private constructor(
     val patches: GroundLight?,
     /** Petals falling from the old tree, or null where none stands. */
     val petals: PetalFall?,
-    private val layout: WorldLayout, private val seed: Long,
+    internal val layout: WorldLayout, private val seed: Long,
     /** Baked per-subject painted body and dry-brush pattern atlas, or null for drawings/landscapes (IW-65). */
     val skinPicture: SkinPicture? = null,
     /** Slow-drifting thin mist ribbons for cloud worlds, or null. */

@@ -1,5 +1,8 @@
 package dev.inkweaver.app.content
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -69,7 +72,9 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 private const val TAG = "InkweaverFreeInk"
-private const val STORY_MS = 4000
+// The person's own lines alone for a second, then the story round them: four seconds in all.
+private const val STORY_WAIT_MS = 1000
+private const val STORY_MS = 3000
 private const val PRESS_MS = 220
 
 /** Cached 2D tiled paper and sumi pigment brushes decoded once from app resources. */
@@ -96,7 +101,12 @@ internal fun FloatingFreeInkSheet(
     onSkip: () -> Unit = {},
 ) {
     val told = remember(story) { Animatable(0f) }
-    LaunchedEffect(story) { told.animateTo(1f, tween(STORY_MS, easing = LinearEasing)) }
+    LaunchedEffect(story) { told.animateTo(1f, tween(STORY_MS, delayMillis = STORY_WAIT_MS, easing = LinearEasing)) }
+    val writing by remember(story) { derivedStateOf { story.isNotEmpty() && told.value < 1f } }
+    val finishing = rememberCoroutineScope()
+    val storyInk = remember(story) { StoryInk() }
+    // A stamp ends the writing.
+    LaunchedEffect(story, seal.at) { if (seal.at != null) told.snapTo(1f) }
     // The sheet gives a little under the stamp and the stamp settles.
     val press = remember { Animatable(0f) }
     LaunchedEffect(seal.at) {
@@ -129,7 +139,9 @@ internal fun FloatingFreeInkSheet(
                     onStrokeStart = onStrokeStart,
                     sealTaken = { seal.stamps && canEnterWorld(inkState.strokes) },
                     onStamp = onStamp,
-                    additions = { metrics -> drawSheetAdditions(metrics, storyReveal(story, told.value), seal.at, 1f + 0.25f * press.value) },
+                    additions = { metrics ->
+                        drawSheetAdditions(metrics, storyInk.at(story, told.value), seal.at, 1f + 0.25f * press.value)
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(vertical = 4.dp)
@@ -152,6 +164,10 @@ internal fun FloatingFreeInkSheet(
                 if (mode == InkToolMode.DRAW && inkState.strokes.isEmpty() && inkState.activeStroke == null) Invitation()
             }
             SheetFooter(inkState = inkState, hasStrokes = hasStrokes, onEnter = onEnter)
+        }
+        // While the story writes itself a touch only finishes it.
+        if (writing) {
+            Box(Modifier.fillMaxSize().pointerInput(story) { detectTapGestures(onPress = { finishing.launch { told.snapTo(1f) } }) })
         }
         // A stamped sheet is finished: nothing on it changes any more, and a touch sends it on.
         if (seal.at != null) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onSkip() } })
@@ -353,6 +369,23 @@ private fun EnterSealButton(hasStrokes: Boolean, onClick: () -> Unit) {
                 fontWeight = FontWeight.Medium,
             )
         }
+    }
+}
+
+/** The story's ink as far as it is written: whole strokes are kept, only the one under the brush is drawn anew. */
+private class StoryInk {
+    private val sheet by lazy { SumiInkSheet() }
+    private var whole: List<InkStroke> = emptyList()
+
+    fun at(story: List<InkStroke>, share: Float): ImageBitmap? {
+        val shown = storyReveal(story, share)
+        if (shown.isEmpty()) return null
+        val last = shown.lastIndex
+        val growing = shown[last].takeIf { it.points.size < story[last].points.size }
+        val done = if (growing == null) shown.size else last
+        if (done != whole.size) whole = story.subList(0, done).toList()
+        sheet.sync(whole, growing)
+        return sheet.imageBitmap
     }
 }
 

@@ -1,0 +1,60 @@
+package dev.inkweaver.app.content
+
+import kotlin.random.Random
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class StoryOnSheetTest {
+    private val seed = Random.nextInt()
+    private val rng = Random(seed)
+
+    private fun FreeInkState.draw(strokes: Int) {
+        repeat(strokes) {
+            val x = 0.2f + rng.nextFloat() * 0.5f
+            val y = 0.15f + rng.nextFloat() * 0.25f
+            beginStroke(PaperPoint(x, y))
+            for (i in 1..6) appendStrokePoint(PaperPoint(x + i * 0.02f, y + rng.nextFloat() * 0.05f))
+            endStroke()
+        }
+    }
+
+    private fun lines(): List<InkStroke> = List(9) { InkStroke(9000L + it, listOf(PaperPoint(0.1f, 0.1f), PaperPoint(0.2f, 0.1f))) }
+
+    private fun written(): Pair<FreeInkState, StoryOnSheet> {
+        val ink = FreeInkState().apply { draw(1 + rng.nextInt(5)) }
+        val sheet = StoryOnSheet(ink)
+        sheet.lay(lines(), ink.revision)
+        return ink to sheet
+    }
+
+    @Test
+    fun theStoryIsNeverPartOfTheDrawing() {
+        val (ink, sheet) = written()
+        assertEquals("seed $seed", 9, sheet.lines.size)
+        val sent = StrokeToFormAdapter.toFormStrokes(ink.captureEntrySnapshot().strokes)
+        assertEquals("seed $seed", ink.strokes.size, sent.size)
+        assertTrue("seed $seed", ink.strokes.none { it.id >= 9000L })
+    }
+
+    @Test
+    fun drawingOnTakesTheStoryAwayFirstAndForGood() {
+        val (ink, sheet) = written()
+        ink.beginStroke(PaperPoint(0.3f, 0.3f))
+        assertTrue("seed $seed: gone at pen down", sheet.lines.isEmpty())
+        ink.appendStrokePoint(PaperPoint(0.4f, 0.3f))
+        ink.endStroke()
+        ink.undo()
+        assertTrue("seed $seed", sheet.lines.isEmpty())
+    }
+
+    @Test
+    fun linesMadeForAnEarlierSheetAreNotLaid() {
+        val (ink, sheet) = written()
+        val before = ink.revision
+        sheet.drop()
+        ink.draw(1)
+        sheet.lay(lines(), before)
+        assertTrue("seed $seed", sheet.lines.isEmpty())
+    }
+}

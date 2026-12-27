@@ -24,9 +24,9 @@ internal class DeskFlow(
         private set
     var seal by mutableStateOf(SheetSeal())
         private set
-    /** Strokes that draw themselves in round the person's own lines once the sheet has come back (IW-208 gives them). */
-    var story by mutableStateOf(emptyList<InkStroke>())
-        private set
+    private val onSheet = StoryOnSheet(inkState)
+    /** Strokes that draw themselves in round the person's own lines once the sheet has come back. */
+    val story: List<InkStroke> get() = onSheet.lines
 
     /** The sheet itself is there to be seen and touched. */
     val sheetThere: Boolean get() = step == DeskStep.OPEN || step == DeskStep.STAMPED
@@ -79,6 +79,14 @@ internal class DeskFlow(
         show()
     }
 
+    /** The visit's [lines], made for the sheet as it was at [revision], join it if it still lies open and unstamped. */
+    fun tell(lines: List<InkStroke>, revision: Int) {
+        if (desk.step == DeskStep.OPEN && seal.at == null) onSheet.lay(lines, revision)
+    }
+
+    /** The sheet is off on another visit, without what the last one wrote on it. */
+    fun dropStory() = onSheet.drop()
+
     /** "New drawing": the sheet goes away as it is. An empty one stays. */
     fun putAway() {
         if (inkState.strokes.isEmpty() || !desk.putAway { picture(inkState.strokes, seal.at) }) return
@@ -98,7 +106,7 @@ internal class DeskFlow(
         if (leaves) {
             inkState.reset()
             seal = SheetSeal()
-            story = emptyList()
+            onSheet.drop()
         }
         if (now == DeskStep.OPENING) picture(emptyList(), null)
         step = now

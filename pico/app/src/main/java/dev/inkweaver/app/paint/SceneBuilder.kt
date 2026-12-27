@@ -60,6 +60,8 @@ class PreparedKitScene(
     val sea: PreparedSea?,
     /** The answer that this world shows, or null for the person's own drawing. */
     val design: FormDesign?,
+    /** Where the things of this world stand; the story of the visit draws them. */
+    val layout: dev.inkweaver.app.form.WorldLayout? = null,
     /** The touchable things of this world, in pure data (IW-16A). */
     val touchTargets: List<TouchTarget>,
     /** Round footprints of the placed items and filling, so a living subject keeps clear of them (IW-30). */
@@ -356,6 +358,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             ground = world.ground,
             groundKey = gKey,
             light = world.light,
+            layout = world.layout,
             sunDir = world.sunDir,
             palette = world.palette,
             batches = preparedBatches,

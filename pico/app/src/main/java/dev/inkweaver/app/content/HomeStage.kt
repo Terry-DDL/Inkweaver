@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -43,7 +44,11 @@ import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.sound.SoundEvent
 import dev.inkweaver.app.sound.WorldSound
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import java.util.Locale
 import kotlin.math.hypot
@@ -113,10 +118,15 @@ fun HomeStage(
     val putAway = remember { booleanArrayOf(false) }
     // True from Enter until the sheet is back.
     var away by remember { mutableStateOf(false) }
+    // What the visit will write on the sheet.
+    val visit = remember { arrayOf(VisitStory()) }
+    val storyJob = remember { arrayOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
     val onEnterDrawing: () -> Unit = {
         // Only a sheet that lies open goes: not one on its way, and not the one still coming back.
         if (!isEntered && !away && deskFlow.step == DeskStep.OPEN && deskFlow.seal.at == null && canEnterWorld(inkState.strokes)) {
             away = true
+            storyJob[0]?.cancel(); deskFlow.dropStory(); visit[0] = VisitStory()
             val captured = inkState.captureEntrySnapshot()
             entrySnapshot = captured; isEntered = true
             Log.i(TAG, "Enter spatial artwork: rev=${captured.sourceRevision} strokes=${captured.strokes.size}")
@@ -209,6 +219,15 @@ fun HomeStage(
                 }
             }
         } else {
+            // Seen now, written beside the way back: it never holds up Return, and a fault leaves the sheet as it was.
+            val drawn = entrySnapshot
+            val write = drawn?.takeIf { away && !putAway[0] }?.let { visit[0].ending(it.strokes) }
+            visit[0] = VisitStory()
+            val written = write?.let { work ->
+                scope.async(Dispatchers.Default) {
+                    runCatching(work).onFailure { Log.w(TAG, "story failed: $it") }.getOrNull()
+                }
+            }
             if (timeline.isActiveWorld) {
                 // Button, back key and "New drawing" all come here. The place moves only while the sheet is not seen.
                 val old = home[0]
@@ -236,6 +255,11 @@ fun HomeStage(
             if (away) {
                 deskFlow.returned()
                 if (putAway[0]) deskFlow.putAway()
+            }
+            if (written != null && drawn != null) storyJob[0] = scope.launch {
+                val lines = written.await() ?: return@launch
+                deskFlow.tell(lines, drawn.sourceRevision)
+                Log.i(TAG, "story strokes=${lines.size}")
             }
             away = false
             putAway[0] = false
@@ -464,6 +488,7 @@ fun HomeStage(
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
                 worldController.animate(moverTimeSec, frame.painting, head, frame.waitingInk, frame.makingElapsedSec)
+                if (isEntered && !frame.waitingInk) worldController.tellStory(visit[0])
             }
         },
     )
