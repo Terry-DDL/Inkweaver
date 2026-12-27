@@ -597,7 +597,7 @@ class LifePlayer(
 
     /** Of itself it does not come so near that it leaves their view downward (IW-217). */
     private fun stayWhole(wasX: Float, wasZ: Float, headX: Float, headZ: Float) {
-        if (touched || relation.word != null || relation.contact || mind.stage == Stage.REACH) return
+        if (touched || relation.word != null || relation.contact) return
         // Its near side is seen, not only its middle.
         val least = comeDist(headX, headZ) + length * 0.5f
         val d = hypot(posX - headX, posZ - headZ)
