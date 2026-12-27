@@ -400,6 +400,12 @@ fun DebugWorldStage() {
                         EulerAngles(0f, -angle * 180f / PI.toFloat(), 0f),
                     )
                 }
+                // The camera looks along -z: a point a metre ahead of the head tells which way, as the real stage does.
+                head = head?.let { h ->
+                    val from = controller.stageToSubjectLocal(Vector3(0f, 1.6f, 0f))
+                    val ahead = controller.stageToSubjectLocal(Vector3(0f, 1.6f, -1f))
+                    if (from == null || ahead == null) h else floatArrayOf(h[0], h[1], h[2], ahead.x - from.x, ahead.z - from.z)
+                }
                 controller.animate(moverTime, head = head)
             }
         },
