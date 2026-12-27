@@ -47,6 +47,8 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         scatter(820, { if (dice.next() < 0.6f) dice.range(4.8f, 9.2f) else near(12f) }) { x, z -> if (bare(x, z) > 0.48f) put(lit(sward, x, z), x, z, dice.range(0.85f, 1.35f)) }
         scatter(420, { near(17f) }) { x, z -> if (bare(x, z) > 0.56f) put(lit(tuft, x, z), x, z, dice.range(0.75f, 1.35f)) }
         scatter(520, { near(16f) }) { x, z -> if (patch(x, z) > 0.68f) put(lit(tall, x, z), x, z, dice.range(0.7f, 1.2f)) }
+        // Real pebbles near the start, where the painted ground no longer draws them as if they stood (IW-204).
+        scatter(40, { between(0.8f, 7f) }) { x, z -> put(pebbles, x, z, dice.range(0.5f, 1f)) }
         // Fewer and larger toward the hills, where the painted ground takes over.
         scatter(400, { between(13f, 46f) }) { x, z -> if (bare(x, z) > 0.44f) put(distant, x, z, dice.range(0.8f, 1.2f) * (1 + hypot(x, z) * 0.012f)) }
     }
@@ -81,6 +83,8 @@ internal class Meadow(private val light: GroundLight, private val sow: Sowing) {
         for (n in 0 until 4) (shift + 0.9f + n * 1.55f).let { a -> drift(cos(a) * 7f, sin(a) * 7f, 0.85f, 7) { x, z -> put(accent, x, z, 0.9f) } }
         val far = bed("distant flowers", Flowers.distant(), 0.12f)
         for (n in 0 until 7) (shift + n * 2.4f).let { a -> val r = 18f + n * 1.5f; drift(cos(a) * r, sin(a) * r, 2.4f, 8) { x, z -> put(far, x, z, dice.range(0.9f, 1.4f)) } }
+        // Flowers stand in the drifts of tall grass (IW-220).
+        scatter(260, { between(1f, 15f) }) { x, z -> if (Sward.drift(x, z) > 0.7f && patch(x, z, 4f) > 0.4f) put(if (patch(x, z, 11f) > 0.55f) accent else main, x, z, dice.range(0.6f, 1f)) }
         val seeds = bed("seed head", Flowers.seedHead())
         scatter(40, { near(14f) }) { x, z -> if (patch(x, z) > 0.62f) put(seeds, x, z, dice.range(0.8f, 1.2f)) }
         petals(110)

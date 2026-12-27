@@ -105,6 +105,14 @@ internal class Sowing(
         }
     }
 
+    /** Metres from a place to the foot of what was drawn. */
+    fun clear(x: Float, z: Float) = foot.distance(x, z)
+
+    /** Whether ground is free of paths and of everything that stands on it, [margin] metres around included. */
+    fun open(x: Float, z: Float, margin: Float) =
+        paths.none { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 + margin } } &&
+            items.none { blocks(it, x, z, margin) }
+
     private fun trodden(x: Float, z: Float) = paths.any { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 } }
 
     /** How high a plant may grow here. */
@@ -115,7 +123,7 @@ internal class Sowing(
         return if (r < WorldLayout.RING_INNER) min((foot.distance(x, z) - reach) * Meadow.SIGHT, ceiling) else Float.MAX_VALUE
     }
 
-    private fun blocks(item: WorldItem, x: Float, z: Float): Boolean {
+    private fun blocks(item: WorldItem, x: Float, z: Float, margin: Float = 0f): Boolean {
         if (item.kind.airborne) return false
         val (ix, iz) = OldTree.foot(item)
         val solid = when (item.kind) {
@@ -125,7 +133,7 @@ internal class Sowing(
             WorldKind.ROCK, WorldKind.BAMBOO -> item.kind.core * 0.8f
             else -> item.kind.core
         }
-        return hypot(x - ix, z - iz) < solid * item.scale
+        return hypot(x - ix, z - iz) < solid * item.scale + if (solid > 0f) margin else 0f
     }
 
     private companion object {

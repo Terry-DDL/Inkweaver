@@ -20,6 +20,8 @@ import kotlin.math.sqrt
 internal class GroundPainting(
     private val layout: WorldLayout, private val fields: List<PaintedField>, private val light: GroundLight?, private val palette: MoodPalette,
     seed: Long, private val cancel: CancelCheck,
+    /** Real grass stands on this ground, so nothing is painted flat as if it stood (IW-204). */
+    private val standing: Boolean = false,
 ) {
     private val dice = Dice(seed * 23 + 9)
     private val shift = dice.range(0f, 300f)
@@ -30,7 +32,7 @@ internal class GroundPainting(
     fun paint(): GroundPicture {
         when {
             sea -> { base(SEABED); ripples(4200, rgb(0x8d8a5c), rgb(0xf1e7b8)); roots(); stones(5200); shells(420) }
-            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); grass(30000); clover(2600); stones(900); petals(); closeUp(sand = false) }
+            layout.ground == Ground.GRASS -> { base(GRASS); moss(); roots(); paths(rgb(0xcdb37c), rgb(0x7a6a48)); if (standing) windStrokes(7000) else { grass(30000); clover(2600); stones(900) }; petals(); closeUp(sand = false) }
             layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals(); closeUp(sand = true) }
             layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
             layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
@@ -73,6 +75,7 @@ internal class GroundPainting(
         canvas.wash { x, z, out ->
             val k = of.at(x, z, shift, out)
             if (sea) { val c = lit(out, x, z); c.copyInto(out) } else light?.tint(x, z, tint)?.let { for (i in 0..2) out[i] *= it[i] }
+            if (of === GRASS) Sward.tint(x, z, tint).let { for (i in 0..2) out[i] *= it[i] }
             out[3] = k * WASH_INK + (1 - (light?.ink(x, z) ?: 1f)) * 0.8f
         }
     }
@@ -98,6 +101,17 @@ internal class GroundPainting(
                 val c = lit(if (dark) blend(g.foot, g.line, 0.4f) else blend(g.body, g.tip, dice.range(0f, 0.75f)), x, z)
                 canvas.stroke(x + k * 0.02f, z, aim + k * 0.42f, dice.range(0.09f, 0.24f), dice.range(0.014f, 0.032f), c, if (dark) 0.75f else dice.range(0.15f, 0.42f), dice.range(0.45f, 0.85f), dice.range(-0.03f, 0.03f))
             }
+        }
+    }
+
+    /** Between the ribbons of standing grass the ground looks grown over: short strokes that lie with the wind (IW-220). */
+    private fun windStrokes(count: Int) = scatter(count, 5f) { x, z ->
+        val x1 = x + Ribbons.HOME_X; val z1 = z + Ribbons.HOME_Z * 0.5f
+        if (near(x1, z1) && !trodden(x1, z1, 0.42f) && hypot(x1 - Ribbons.HOME_X, z1 - Ribbons.HOME_Z) > 5f) {
+            val dark = dice.next() < 0.55f
+            val c = lit(if (dark) Grasses.SHADED.body else Grasses.SUNNY.tip, x1, z1)
+            val aim = dice.range(-0.35f, 0.35f)
+            for (k in -1..1) canvas.stroke(x1, z1 + k * 0.05f, aim + k * 0.25f, dice.range(0.16f, 0.45f), dice.range(0.022f, 0.04f), c, dice.range(0.2f, 0.45f), dice.range(0.35f, 0.65f))
         }
     }
 
@@ -351,7 +365,7 @@ internal class GroundPainting(
                 canvas.dab(x, z, dice.range(0f, TURN), dice.range(0.26f, 0.58f), dice.range(0.18f, 0.42f), c, 0.22f, 0.42f, 0.78f)
             }
             // Tiny crisp blooms for close inspection when looking down at small creatures.
-            repeat(140) {
+            repeat(if (standing) 0 else 140) {
                 val a = dice.range(0f, TURN); val r = 1.0f + sqrt(dice.next()) * 3.1f
                 val x = cos(a) * r; val z = sin(a) * r
                 val f = lit(rgb(BLOOMS[it % BLOOMS.size]), x, z)
@@ -362,7 +376,7 @@ internal class GroundPainting(
             }
         }
         // Fine micro-pebbles close to the feet (stand a 0.5 m look-down check).
-        repeat(560) {
+        repeat(if (standing) 0 else 560) {
             val a = dice.range(0f, TURN); val r = 0.7f + sqrt(dice.next()) * 4.4f
             val x = cos(a) * r; val z = sin(a) * r
             val s = dice.range(0.014f, 0.044f); val c = rgb(smallTints[it % smallTints.size])
@@ -423,6 +437,9 @@ internal class GroundPainting(
         /** Pixels, metres and metres per pixel: 1.6 cm. */
         const val SIZE = 2048
         const val WIDTH = 32f
+
+        /** How far the noise of the washes is moved for a world's [seed]. */
+        internal fun shiftOf(seed: Long) = Dice(seed * 23 + 9).range(0f, 300f)
         private const val BILLOWS = 140
         private const val TURN = 2 * PI.toFloat()
         private const val REACH = 15.6f
@@ -437,7 +454,7 @@ internal class GroundPainting(
         /** How far the edge wanders in and out. */
         private const val WAVER = 1.2f
 
-        private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
+        internal val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
         private val SAND = Base(0xf0d2a2, 0xe2c290, 1.25f, 0.14f)
         private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
         internal val SEABED = Base(0xd2c9a6, 0xb8af8e, 1.15f, 0.22f)

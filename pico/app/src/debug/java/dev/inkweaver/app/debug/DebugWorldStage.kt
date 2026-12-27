@@ -317,6 +317,9 @@ fun DebugWorldStage() {
         controller.setWalkOffset(-DebugWorldActivity.sideMetres, 0f, 0f)
         controller.setOrbitView(orbitDeg, lookAway)
         controller.setDebugWalkPhase(DebugWorldActivity.walkPhase)
+        if (DebugWorldActivity.downDeg != 0f || DebugWorldActivity.upMetres != 0f) {
+            controller.setWalkView(-DebugWorldActivity.sideMetres, -DebugWorldActivity.upMetres, 0f, 0f, DebugWorldActivity.downDeg)
+        }
         if (pitchDeg != 0f) {
             // Tips the world toward a standing viewer, around the eyes.
             val a = -pitchDeg * PI.toFloat() / 180f
@@ -335,8 +338,16 @@ fun DebugWorldStage() {
         var lastNanos = 0L
         var touchFired = false
         var fxFired = false
+        var frames = 0
+        var since = 0L
         while (true) {
             val now = withFrameNanos { it }
+            // Frame time of this run on this machine, for before-and-after comparisons (IW-204).
+            if (since == 0L) since = now
+            if (++frames == 300) {
+                Log.i(TAG, "debug_frame_ms=${(now - since) / 300 / 1e6f}")
+                frames = 0; since = now
+            }
             if (lastNanos != 0L) {
                 moverTime += ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             }

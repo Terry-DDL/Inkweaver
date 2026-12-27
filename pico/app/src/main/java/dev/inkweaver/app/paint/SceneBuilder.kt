@@ -80,6 +80,8 @@ class PreparedKitScene(
     val soundPlan: SoundPlan,
     val totalTris: Int,
     val buildMs: Long,
+    /** Grass that goes with the person, and the mesh of each of its rings (IW-204). */
+    internal val carpet: Pair<Carpet, List<PreparedBatchModels>>? = null,
     /** The ground of a composed world, where it rises and falls (IW-53); null where it is level. */
     internal val land: LandData? = null,
 ) : RecyclableScene {
@@ -388,6 +390,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             partRig = preparedPartRig,
             soundPlan = SoundPlan.of(world, (source as? FormDesign)?.life),
             totalTris = world.triangles,
+            carpet = world.carpet?.let { c -> c to world.carpetBatches.map { PaintedBatchRenderer.prepareModels(it, EnvironmentOrder.WORLD + 1) } },
             buildMs = SystemClock.elapsedRealtime() - startMs,
             land = if (world.land.flat) null else LandData.of(world.land, world.sunDir),
         )
