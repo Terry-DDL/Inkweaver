@@ -32,7 +32,7 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
     /** Lean into the turn, radians. */
     var bank = 0f; private set
     var speed = 0f; private set
-    /** Rigid things can keep flying on their own course and still clear the visitor. */
+    /** Rigid things never come down to look; they keep flying before the visitor. */
     var visits = true
 
     private val cruise = 0.6f + 0.25f * length
@@ -113,7 +113,8 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
     fun step(dt: Float, present: Boolean, px: Float, py: Float, pz: Float, homeX: Float, homeZ: Float, lookX: Float = 0f, lookZ: Float = 0f) {
         if (dt <= 0f) return
         clock += dt; since += dt
-        val company = present && visits
+        // Whoever is there is flown before, also by what visits nobody: round its home it would pass over their head.
+        val company = present
         val ax = if (present) px else homeX
         val az = if (present) pz else homeZ
         val away = hypot(x - ax, z - az)
@@ -175,7 +176,7 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         val lap = max(6f, (2f * PI.toFloat() * ring / cruise) * 0.75f)
         val rest = if (visited) lap / visitPace else 1f
         val coming = closing in HEED..HURRY && closing > 0.65f * stir
-        if (company && !returning && way == Way.CIRCLE && since > rest && (coming || still > PATIENCE)) {
+        if (company && visits && !returning && way == Way.CIRCLE && since > rest && (coming || still > PATIENCE)) {
             setRoute(px, pz, if (looked) lookX else frontX, if (looked) lookZ else frontZ)
             way = Way.COME; since = 0f; hurried = false
             if (coming) heed = HEED_SEC

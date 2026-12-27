@@ -34,7 +34,7 @@ import org.junit.Test
 
 class SkyPlanTest {
 
-    private fun airDesign(mood: Mood, rng: Random, seed: Long, adversarial: Boolean = false): FormDesign {
+    private fun airDesign(mood: Mood, rng: Random, seed: Long, adversarial: Boolean = false, only: List<Placement>? = null): FormDesign {
         val places = buildList {
             if (rng.nextBoolean()) add(Placement(WorldKind.MOUNTAIN, -22f - rng.nextFloat() * 14f, -26f - rng.nextFloat() * 14f, 10f + rng.nextFloat() * 5f))
             if (rng.nextBoolean()) add(Placement(WorldKind.PAGODA, 10f + rng.nextFloat() * 8f, -18f - rng.nextFloat() * 10f, 1f))
@@ -63,14 +63,14 @@ class SkyPlanTest {
                 ground = Ground.CLOUD,
                 ridge = Ridge.PEAKS,
                 light = if (mood == Mood.NIGHT) SkyLight.MOON else SkyLight.SUN,
-                scatter = listOf(
+                scatter = if (only != null) emptyList() else listOf(
                     Scatter(WorldKind.CLOUD, 6 + rng.nextInt(8)),
                     Scatter(WorldKind.PINE, 4 + rng.nextInt(5)),
                     Scatter(WorldKind.PLUM, 2 + rng.nextInt(3)),
                     Scatter(WorldKind.ROCK, 3 + rng.nextInt(4)),
                     Scatter(WorldKind.CRANE, 3 + rng.nextInt(4)),
                 ),
-                place = places,
+                place = only ?: places,
                 setting = Setting.AIR,
                 space = composed,
             ),
@@ -229,6 +229,33 @@ class SkyPlanTest {
                 )
             }
             assertTrue("seed=$seed expected trees/buildings to verify", checkedItems > 0)
+        }
+    }
+
+    @Test
+    fun noRockIsRaisedUnderWhatFloatsOrIsSmall() {
+        val seed = System.nanoTime() and 0x7ffffL
+        val rng = Random(seed)
+        val kinds = listOf(WorldKind.LANTERN, WorldKind.STONE_LANTERN, WorldKind.PEONY, WorldKind.FERN, WorldKind.JAR, WorldKind.CUSHION)
+        repeat(6) { n ->
+            val alone = kinds.shuffled(rng).take(3).mapIndexed { i, k ->
+                Placement(k, (i - 1) * 11f + rng.nextFloat() * 4f - 2f, -16f - rng.nextFloat() * 14f, 1f)
+            }
+            val design = airDesign(Mood.entries[n % Mood.entries.size], rng, seed, only = alone)
+            val built = FormEngine.build(design, seed, PaintLimits.FORM)
+            val palette = MoodPalette.of(built.world.mood, built.world.setting, built.world.ground)
+            val painter = Painter(palette, deep = built.world.composition != null, ground = built.world.ground, light = built.world.plan.lightDir)
+            val sky = checkNotNull(SkyPlan.build(built.world, painter, palette, seed, CancelCheck.NEVER))
+            for (raw in built.world.items.filter { it.kind in kinds }) {
+                val item = sky.adjustItem(raw)
+                // Far from the summit no rock comes up to just under the thing.
+                if (hypot(item.x - SkyPlan.VIEWER_X, item.z - SkyPlan.VIEWER_Z) < 9f) continue
+                for (b in sky.opaqueBatches) for (i in b.positions.indices step 3) {
+                    val p = b.positions
+                    val under = hypot(p[i] - item.x, p[i + 2] - item.z) < 0.9f && p[i + 1] <= item.y + 0.1f && p[i + 1] > item.y - 0.2f
+                    assertTrue("seed=$seed rock under ${item.kind} at (${item.x},${item.y},${item.z})", !under)
+                }
+            }
         }
     }
 

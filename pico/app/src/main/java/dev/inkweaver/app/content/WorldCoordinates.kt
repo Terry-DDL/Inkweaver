@@ -110,15 +110,21 @@ internal data class Home(val x: Float = 0f, val z: Float = 0f, val yawDeg: Float
     }
 
     companion object {
-        /** Looking nearly straight up or down there is no heading: the old one holds. */
+        /** A head lying on its side has no heading: the old one holds. */
         private const val LEAST_FLAT = 0.3f
         private const val RAD = (Math.PI / 180.0).toFloat()
 
-        /** The home of a person with this [head]: before them, level, at the floor. Without head data the [old] one. */
-        fun of(head: HeadView?, old: Home): Home {
+        /**
+         * The home of a person with this [head]: before them, level, at the floor. Without head data the [old] one.
+         * What is placed in the stage is drawn ([offX], [offZ]) from where the head is measured; the sheet shall be
+         * seen as it was from the first place, whichever way the person has turned.
+         */
+        fun of(head: HeadView?, old: Home, offX: Float = 0f, offZ: Float = 0f): Home {
             if (head == null) return old
-            val yaw = if (hypot(head.fx, head.fz) > LEAST_FLAT) kotlin.math.atan2(-head.fx, -head.fz) / RAD else old.yawDeg
-            return Home(head.x, head.z, yaw)
+            // By the head's right side: it stays level however deeply the person looks down.
+            val yaw = if (hypot(head.rx, head.rz) > LEAST_FLAT) kotlin.math.atan2(-head.rz, head.rx) / RAD else old.yawDeg
+            val c = cos(yaw * RAD); val s = sin(yaw * RAD)
+            return Home(head.x + offX * c + offZ * s - offX, head.z - offX * s + offZ * c - offZ, yaw)
         }
 
         private fun wrap(deg: Float): Float = ((deg % 360f) + 540f) % 360f - 180f

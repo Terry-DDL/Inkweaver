@@ -56,6 +56,20 @@ class HomeTest {
     }
 
     @Test
+    fun aHeadBowedDeeplyStillGivesItsHeading() {
+        repeat(200) {
+            val yaw = any(-179f, 179f); val pitch = any(-89.9f, 30f)
+            // Turned about up, then tipped about its own right side, as a headset reports it.
+            val y = Math.toRadians(yaw / 2.0); val p = Math.toRadians(pitch / 2.0)
+            val h = HeadView.of(
+                0f, 1.6f, 0f,
+                (cos(y) * sin(p)).toFloat(), (sin(y) * cos(p)).toFloat(), (-sin(y) * sin(p)).toFloat(), (cos(y) * cos(p)).toFloat(),
+            )
+            assertEquals("yaw at pitch $pitch, seed=$seed", yaw, Home.of(h, Home(yawDeg = 90f)).yawDeg, 0.1f)
+        }
+    }
+
+    @Test
     fun stageAndLayoutAgreeAfterAMove() {
         repeat(200) {
             val home = Home(any(-20f, 20f), any(-20f, 20f), any(-180f, 180f))
@@ -73,6 +87,21 @@ class HomeTest {
             near(old.toStage(p), new.toStage(new.holding(old).toStage(p)), "held")
             val end = new.holding(old, 0f)
             assertTrue("end, seed=$seed", end.x == 0f && end.z == 0f && end.yawDeg == 0f)
+        }
+    }
+
+    /** The stage draws everything a fixed way off from where the head is measured. */
+    @Test
+    fun theSheetIsSeenAsAtTheStartThoughTheStageDrawsItElsewhere() {
+        val offX = any(-0.5f, 0.5f); val offZ = any(-0.5f, 0.5f)
+        // As it is first seen: at home zero, before a head at zero.
+        val first = Vec3(sheet.x + offX, sheet.y, sheet.z + offZ)
+        repeat(200) {
+            val yaw = any(-180f, 180f)
+            val h = head(any(-20f, 20f), any(-20f, 20f), yaw, any(-60f, 60f))
+            val at = Home.of(h, Home(), offX, offZ).toStage(sheet)
+            val drawn = Vec3(at.x + offX - h.x, at.y, at.z + offZ - h.z)
+            near(first, Home(yawDeg = yaw).toLocal(drawn), "seen")
         }
     }
 }

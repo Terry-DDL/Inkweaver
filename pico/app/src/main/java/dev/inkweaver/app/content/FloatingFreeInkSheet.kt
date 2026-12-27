@@ -71,8 +71,6 @@ import kotlin.math.sin
 private const val TAG = "InkweaverFreeInk"
 private const val STORY_MS = 4000
 private const val PRESS_MS = 220
-private const val TAP_NANOS = 350_000_000L
-private val TAP_SLOP = 10.dp
 
 /** Cached 2D tiled paper and sumi pigment brushes decoded once from app resources. */
 internal data class InkPaperBrushes(
@@ -129,8 +127,7 @@ internal fun FloatingFreeInkSheet(
                     inkState = inkState,
                     sumiBrush = brushes.sumiBrush,
                     onStrokeStart = onStrokeStart,
-                    tapStamps = { seal.tapStamps(inkState.revision) && canEnterWorld(inkState.strokes) },
-                    sealTaken = { seal.taken },
+                    sealTaken = { seal.stamps && canEnterWorld(inkState.strokes) },
                     onStamp = onStamp,
                     additions = { metrics -> drawSheetAdditions(metrics, storyReveal(story, told.value), seal.at, 1f + 0.25f * press.value) },
                     modifier = Modifier
@@ -419,13 +416,11 @@ private fun FreeInkCanvas(
     inkState: FreeInkState,
     @Suppress("UNUSED_PARAMETER") sumiBrush: ShaderBrush,
     onStrokeStart: () -> Unit,
-    tapStamps: () -> Boolean,
     sealTaken: () -> Boolean,
     onStamp: (PaperSpot) -> Unit,
     additions: DrawScope.(FreeInkCanvasMetrics) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val currentTapStamps by rememberUpdatedState(tapStamps)
     val currentSealTaken by rememberUpdatedState(sealTaken)
     val currentOnStamp by rememberUpdatedState(onStamp)
     var latestMetrics by remember { mutableStateOf(FreeInkCanvasMetrics(1008f, 492f)) }
@@ -441,7 +436,6 @@ private fun FreeInkCanvas(
                 metricsProvider = { currentMetrics },
                 onStrokeStart = { currentOnStrokeStart() },
                 onPointEventNanos = { lastPointInputNanos = it },
-                tapStamps = { currentTapStamps() },
                 sealTaken = { currentSealTaken() },
                 onStamp = { currentOnStamp(it) },
             )
@@ -485,7 +479,6 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
     metricsProvider: () -> FreeInkCanvasMetrics,
     onStrokeStart: () -> Unit,
     onPointEventNanos: (Long) -> Unit,
-    tapStamps: () -> Boolean,
     sealTaken: () -> Boolean,
     onStamp: (PaperSpot) -> Unit,
 ) {
@@ -496,11 +489,23 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
         val downPaper = metrics.canvasToPaper(down.position)
         val downPress = down.pressure.takeIf { it.isFinite() && it > 0.05f } ?: 0.65f
         val downNs = System.nanoTime()
-        val spot = PaperSpot(down.position.x / size.width.coerceAtLeast(1), down.position.y / size.height.coerceAtLeast(1))
-        val mayStamp = tapStamps()
-        if (mayStamp && sealTaken()) {
+        // With the seal in hand the sheet takes no line: the stamp is set where and when the finger lifts.
+        if (sealTaken()) {
             down.consume()
-            onStamp(spot)
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Main).changes.firstOrNull { it.id == down.id } ?: break
+                if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                    if (!change.isConsumed) {
+                        change.consume()
+                        onStamp(PaperSpot(
+                            (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+                            (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
+                        ))
+                    }
+                    break
+                }
+                change.consume()
+            }
             return@awaitEachGesture
         }
         if (inkState.mode == InkToolMode.DRAW) {
@@ -509,7 +514,6 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
             if (!inkState.beginStroke(downPaper, pressure = downPress, timeNanos = downNs)) return@awaitEachGesture
             onStrokeStart()
             var cancelled = false
-            var farthest = 0f
             try {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Main).changes.firstOrNull { it.id == down.id }
@@ -517,7 +521,6 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
                         cancelled = true
                         break
                     }
-                    farthest = maxOf(farthest, (change.position - down.position).getDistance())
                     val tNs = System.nanoTime()
                     val prs = change.pressure.takeIf { it.isFinite() && it > 0.05f } ?: 0.65f
                     if (change.changedToUpIgnoreConsumed() || !change.pressed) {
@@ -539,11 +542,6 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
                     Log.i(TAG, String.format(Locale.US, "Stroke #%d committed (pts=%d, cancelled=%s, total=%d)", c.id, c.points.size, cancelled, inkState.strokes.size))
                 } else {
                     Log.i(TAG, "Stroke discarded (cancelled=$cancelled)")
-                }
-                // A short touch that did not move is no line but the place for the seal.
-                if (mayStamp && !cancelled && farthest <= TAP_SLOP.toPx() && endNs - downNs <= TAP_NANOS) {
-                    if (c != null) inkState.undo()
-                    onStamp(spot)
                 }
             }
         } else {
