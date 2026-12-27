@@ -1,14 +1,80 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.paint.CreatureLife
+import dev.inkweaver.app.paint.PartRig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /** IW-33 / IW-39: untrusted `life` & `life.motion` JSON parsing, clamping, and shape-based movement. */
 class LifeParserTest {
 
     private fun parse(json: String): FormDesign = (DesignParser.parse(json) as DesignResult.Success).design
+
+    @Test
+    fun aGroundPoseDoesNotGroundAnAuthoredFlight() {
+        val d = parse("""{
+            "kind":"creature","world":{"setting":"land","ground":"grass"},
+            "parts":[{"k":"ball","c":[0,0.5,0],"s":[0.4,0.4,0.4]}],
+            "life":{"motion":{"carry":"ground"},"can":{"fly":1},"trick":[{"do":"fly"}]}
+        }""")
+        assertTrue(CreatureLife.flies(d))
+        assertEquals(MotionCarry.FLOAT, d.effectiveLife().effectiveMotion(d).carry)
+    }
+
+    @Test
+    fun anExplicitSwimRetainsItsMotionInALandScene() {
+        val d = parse("""{
+            "kind":"creature","world":{"setting":"land","ground":"grass"},
+            "parts":[{"k":"ball","c":[0,0.5,0],"s":[0.4,0.4,0.4]}],
+            "life":{"motion":{"carry":"ground","wave":0.7},"can":{"dive":0},
+                "touch":[[{"do":"dive"}]]}
+        }""")
+        val life = d.effectiveLife()
+        assertEquals(MotionCarry.FLOAT, life.effectiveMotion(d).carry)
+        assertEquals(Setting.LAND, d.world.setting)
+        assertTrue(!CreatureLife.flies(d))
+        assertTrue(life.can!!.dive > life.can.fly)
+        val swimmer = CreatureLife(d, 0.5f, emptyList(), 1L)
+        val visitor = floatArrayOf(0f, 1.6f, 3f)
+        swimmer.advance(0f, visitor)
+        swimmer.touch(0f, visitor[0], visitor[2])
+        val lowest = (1..30).minOf { frame ->
+            swimmer.advance(frame / 60f, visitor)
+            swimmer.altitude
+        }
+        assertTrue("expected an initial dip, saw $lowest m", lowest < -0.03f)
+
+        val ground = parse("""{
+            "kind":"creature","world":{"setting":"land","ground":"grass"},
+            "parts":[{"k":"ball","c":[0,0.5,0],"s":[0.4,0.4,0.4]}],
+            "life":{"motion":{"carry":"ground"},"can":{"fly":0,"dive":0.4}}
+        }""")
+        assertEquals(MotionCarry.GROUND, ground.effectiveLife().effectiveMotion(ground).carry)
+    }
+
+    @Test
+    fun aZeroWaveDoesNotFreezeALongLeglessSpine() {
+        val random = Random(System.nanoTime())
+        repeat(21) { index ->
+            val span = 2f + random.nextFloat() * 2f
+            val rise = 0.1f + random.nextFloat() * 0.4f
+            val x = if (index % 3 == 0) span else 0f
+            val y = if (index % 3 == 1) span else 0f
+            val z = if (index % 3 == 2) span else 0f
+            val d = parse("""{
+                "kind":"creature","world":{"setting":"land","ground":"grass"},
+                "parts":[{"k":"limb","p":[[0,0.6,0,0.2],[${x / 2},${0.6f + y / 2 + rise},${z / 2},0.16],[$x,${0.6f + y},$z,0.1]]}],
+                "life":{"motion":{"carry":"ground","wave":0,"pulse":0}}
+            }""")
+            val motion = d.effectiveLife().effectiveMotion(d)
+            val angles = List(8) { phase -> PartRig.spineWaveAngle(0.5f, phase / 8f, motion) }
+            assertTrue("case $index, span $span, rise $rise", angles.max() - angles.min() > 0.1f)
+            assertEquals(0f, motion.pulse, 0f)
+        }
+    }
 
     @Test
     fun parsesValidLifeMotionAndPartMoveHints() {

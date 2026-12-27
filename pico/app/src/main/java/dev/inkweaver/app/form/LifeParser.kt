@@ -21,12 +21,10 @@ object LifeParser {
         tags: Set<String> = emptySet(),
     ): LifePlan? {
         val o = raw as? Map<*, *> ?: return null
-        val parsedMotion = parseMotion(o["motion"], parts, setting, nature.gait)
+        val motionFields = o["motion"] as? Map<*, *>
+        val living = kind == DesignKind.CREATURE || kind == DesignKind.ABSTRACT || nature.gait != Gait.NONE
         // Movement is allowed for any kind with an explicit `motion` block, creatures, abstract forms, or legacy moving gait.
-        val canMove = parsedMotion != null ||
-            kind == DesignKind.CREATURE ||
-            kind == DesignKind.ABSTRACT ||
-            nature.gait != Gait.NONE
+        val canMove = motionFields != null || living
         val mood = (o["mood"] as? String)?.trim()?.take(MAX_MOOD_CHARS).orEmpty()
         val stature = num(o["stature"], MIN_STATURE, MAX_STATURE, -1f).takeIf { it >= MIN_STATURE }
         // A being with a real size sounds, walks and turns by that size.
@@ -48,26 +46,14 @@ object LifeParser {
                 num(it["anger"], 0f, 1f, 0.2f), num(it["play"], 0f, 1f, 0.3f),
             )
         }
-        val can = (o["can"] as? Map<*, *>)?.let {
-            val base = LifeCan.derive(
-                parsedMotion ?: MotionParams.deriveFromShape(parts, setting, nature.gait),
-                parts.any { p -> p is Limb && p.move == PartMove.FLAP },
-                parts.any { p -> p is Limb && (p.move == PartMove.STEP || (p.move == null && LegGuard.isLeg(p))) },
-            )
-            LifeCan(
-                num(it["fly"], 0f, 1f, base.fly), num(it["dive"], 0f, 1f, base.dive),
-                num(it["gallop"], 0f, 1f, base.gallop), num(it["creep"], 0f, 1f, base.creep),
-                num(it["leap"], 0f, 1f, base.leap), num(it["rear"], 0f, 1f, base.rear),
-                num(it["coil"], 0f, 1f, base.coil), num(it["flat"], 0f, 1f, base.flat),
-                num(it["spread"], 0f, 1f, base.spread),
-            )
-        }
         val trick = parseSteps(o["trick"], canMove)
+        val actions = (touch.flatten() + trick).map { it.action } + rules.mapNotNull { it.step }
+        val (motion, can) = locomotion(motionFields, o["can"] as? Map<*, *>, parts, setting, nature.gait, living, actions)
         val heed = num(o["heed"], -1f, 1f, 0f)
         val own = if (canMove) OwnLives.parse(o["own"]) else emptyList()
         // A thing that cannot move has no bond.
         val bond = if (canMove) parseBond(o["bond"]) else null
-        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && parsedMotion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null && stature == null && own.isEmpty() && heed == 0f) {
+        if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && motion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null && stature == null && own.isEmpty() && heed == 0f) {
             return LifeDefaults.forKind(kind, nature)
         }
         return LifePlan(
@@ -77,7 +63,7 @@ object LifeParser {
             near = near,
             touch = touch,
             voice = voice,
-            motion = parsedMotion,
+            motion = motion,
             material = material,
             rules = rules,
             temper = temper,
@@ -89,6 +75,68 @@ object LifeParser {
             own = own,
             front = o["front"] == true,
         )
+    }
+
+    private const val PRIMARY_ABILITY = 0.5f
+    private const val STEP_ABILITY = 0.05f
+
+    /** An authored travel ability or step takes precedence over the carry implied by a resting pose or habitat. */
+    private fun locomotion(
+        fields: Map<*, *>?,
+        abilities: Map<*, *>?,
+        parts: List<Part>,
+        setting: Setting?,
+        gait: Gait,
+        living: Boolean,
+        actions: List<LifeAction>,
+    ): Pair<MotionParams?, LifeCan?> {
+        val flyStep = living && LifeAction.FLY in actions
+        val diveStep = living && LifeAction.DIVE in actions
+        if (fields == null && abilities == null && !flyStep && !diveStep) return null to null
+
+        val defaults = MotionParams.shapeDefaults(parts, setting, gait)
+        val parsed = fields?.let { parseMotion(it, defaults.motion) }
+        val initial = parsed ?: defaults.motion
+        val authoredFly = num(abilities?.get("fly"), 0f, 1f, -1f)
+        val authoredDive = num(abilities?.get("dive"), 0f, 1f, -1f)
+        val flies = living && (flyStep || authoredFly >= PRIMARY_ABILITY)
+        val swims = living && (diveStep || authoredDive >= PRIMARY_ABILITY)
+        val legs = parts.any { it is Limb && (it.move == PartMove.STEP || (it.move == null && LegGuard.isLeg(it))) }
+        // What stands on legs takes off from the ground and lands again; what has none lives up there.
+        val carry = if ((flies || swims) && !(legs && parsed?.carry == MotionCarry.GROUND)) MotionCarry.FLOAT else initial.carry
+        val wave = if (living && parsed != null && defaults.longLegless && carry != MotionCarry.ROLL && initial.wave == 0f) {
+            MotionParams.LONG_BODY_WAVE
+        } else initial.wave
+        val motion = if (carry != initial.carry || wave != initial.wave) {
+            val pulse = MotionParams.hanging(carry, wave, initial.order, initial.squash)
+            initial.copy(carry = carry, wave = wave, pulse = num(fields?.get("pulse"), 0f, 1f, pulse))
+        } else parsed
+
+        if (abilities == null && !flyStep && !diveStep) return motion to null
+        val base = LifeCan.derive(
+            initial,
+            parts.any { it is Limb && it.move == PartMove.FLAP },
+            legs,
+        )
+        val fly = when {
+            flyStep && authoredFly <= STEP_ABILITY -> PRIMARY_ABILITY
+            authoredFly >= 0f -> authoredFly
+            swims -> 0f
+            else -> base.fly
+        }
+        val dive = when {
+            diveStep && authoredDive <= STEP_ABILITY -> PRIMARY_ABILITY
+            authoredDive >= 0f -> authoredDive
+            flies -> 0f
+            else -> base.dive
+        }
+        val can = LifeCan(
+            fly, dive, num(abilities?.get("gallop"), 0f, 1f, base.gallop),
+            num(abilities?.get("creep"), 0f, 1f, base.creep), num(abilities?.get("leap"), 0f, 1f, base.leap),
+            num(abilities?.get("rear"), 0f, 1f, base.rear), num(abilities?.get("coil"), 0f, 1f, base.coil),
+            num(abilities?.get("flat"), 0f, 1f, base.flat), num(abilities?.get("spread"), 0f, 1f, base.spread),
+        )
+        return motion to can
     }
 
     const val MIN_STATURE = 0.4f
@@ -143,9 +191,9 @@ object LifeParser {
         parts: List<Part> = emptyList(),
         setting: Setting? = null,
         legacyGait: Gait = Gait.NONE,
-    ): MotionParams? {
-        val m = raw as? Map<*, *> ?: return null
-        val base = MotionParams.deriveFromShape(parts, setting, legacyGait)
+    ): MotionParams? = (raw as? Map<*, *>)?.let { parseMotion(it, MotionParams.deriveFromShape(parts, setting, legacyGait)) }
+
+    private fun parseMotion(m: Map<*, *>, base: MotionParams): MotionParams {
         val carry = choice(m["carry"], base.carry)
         val waveAxis = choice(m["wave_axis"], base.waveAxis)
         val order = choice(m["order"], base.order)
