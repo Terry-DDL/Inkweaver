@@ -15,6 +15,8 @@ data class GroundTextureKey(
     val patchSeed: Long,
     /** Only water keeps the light in its picture, as the glint toward the sun. Empty elsewhere. */
     val glint: List<Float> = emptyList(),
+    /** Debug-only air-world sample mode so cached ground/near-ground pictures distinguish today, A and B (IW-141). */
+    val airSample: AirSample = AirSample.TODAY,
 ) {
     companion object {
         fun of(
@@ -24,12 +26,14 @@ data class GroundTextureKey(
             seed: Long,
             hasPatches: Boolean,
             light: FloatArray = Painter.LIGHT,
+            airSample: AirSample = AirSample.TODAY,
         ): GroundTextureKey = GroundTextureKey(
             ground = ground,
             mood = mood,
             setting = setting,
             patchSeed = if (hasPatches) seed else 0L,
             glint = if (ground == Ground.WATER) light.asList() else emptyList(),
+            airSample = if (ground == Ground.CLOUD) airSample else AirSample.TODAY,
         )
     }
 }

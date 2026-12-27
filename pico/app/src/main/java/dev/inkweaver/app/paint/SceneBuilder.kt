@@ -49,6 +49,7 @@ class PreparedKitScene(
     /** The subject's own contact shadow (IW-30C), mounted on a root that follows a living subject. */
     val subjectShadow: PreparedBatchModels?,
     val petals: PreparedPetalEmitter?,
+    val airMist: PreparedPetalEmitter? = null,
     skinBitmap: Bitmap?,
     skyBitmaps: WorldTextures.SkyBitmaps?,
     groundBitmaps: WorldTextures.GroundBitmaps?,
@@ -335,7 +336,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             if (world.palette.water != null) WaterPictures.surround(world.palette)
             else WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH, sunDir = world.sunDir)
         } else null
-        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir)
+        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir, AirSample.active)
         val groundBmp = if (environment.groundKey != gKey) {
             cancel.check()
             if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir)
@@ -363,6 +364,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             shadows = preparedShadows,
             subjectShadow = preparedSubjectShadow,
             petals = world.petals?.let { PetalEmitter.prepare(it) },
+            airMist = world.airMist?.let { PetalEmitter.prepare(it) },
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,
             groundBitmaps = groundBmp,

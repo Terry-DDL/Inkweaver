@@ -86,6 +86,22 @@ internal class PetalEmitter(private val component: ParticleComponent) {
             mount(queue, group, fall, onReady) { PaintedBatchRenderer.uploadMesh(prepared.meshData, "inkweaver_petal") }
         }
 
+        /** Slow horizontally drifting thin mist ribbons across an air world's cloud sea (IW-141). */
+        fun enqueueMist(
+            queue: MutableList<UploadTask>,
+            group: BatchGroup,
+            prepared: PreparedPetalEmitter,
+            onReady: (PetalEmitter) -> Unit,
+        ) {
+            val drift = Fall(
+                "air_mist_mount", "AirMistDriftEmitter", birthRate = 2.6f, maxCount = 28,
+                box = prepared.boxSize, center = prepared.center, colorMin = prepared.colorMin, colorMax = prepared.colorMax,
+                size = 0.85f..1.55f, speed = 0.06f..0.16f, life = 7.5f..12.0f,
+                accel = Vector3(0.025f, 0.004f, 0.01f), spread = 18f,
+            )
+            mount(queue, group, drift, onReady) { PaintedBatchRenderer.uploadMesh(prepared.meshData, "inkweaver_air_mist") }
+        }
+
         /** Adds the upload of one [fall]. A failure leaves it out and the world stands without it. */
         private fun mount(
             queue: MutableList<UploadTask>,
