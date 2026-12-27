@@ -383,7 +383,7 @@ internal fun Walker.legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean,
         val drawn = min(BodySpec.distance(l.hip, l.ankle), 0.8f * f.length)
         val want = sqrt(max(drawn * drawn - (hip[1] - ty) * (hip[1] - ty), 0f))
         if (out > 1e-4f && want > out) {
-            val more = Gait.mix(1f, want / out, 1f - stood)
+            val more = want / out
             tx = hip[0] + ox * more; tz = hip[2] + oz * more
         }
     }

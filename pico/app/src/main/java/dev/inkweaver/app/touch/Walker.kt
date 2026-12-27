@@ -626,7 +626,7 @@ class Walker(val spec: BodySpec) {
         private const val LEAP_STRETCH = 0.15f
         /** A belly lower than this share of a leg lies on the ground; its legs may then get this much longer. */
         private const val LYING = 0.25f
-        private const val MOST_GROWN = 1.4f
+        private const val MOST_GROWN = 1.3f
         private const val CLEAR = 0.5f
         private const val SLOW_RISE_SEC = 2.5f
         /** How much of its depth under the spine a trunk loses on standing up. */
