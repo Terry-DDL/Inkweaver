@@ -39,10 +39,15 @@ internal class PaperDeskProp {
     private val head = group("InkDeskHead")
     private val frame = group("InkDeskFrame")
     private val roll = group("InkDeskRoll")
+    /** The scroll in flight closed, blank or with its seal; [roll] is what hangs under the sheet as it unrolls. */
+    private lateinit var closedBlank: Entity
+    private lateinit var closedSealed: Entity
     private val blanks = ArrayList<Entity>()
-    private val done = ArrayList<Entity>()
-    private var smallScroll: Shared? = null
-    private var tie: Shared? = null
+    private val lying = LinkedHashMap<Int, Entity>()
+    private var plain: Shared? = null
+    private var sealed: Shared? = null
+    private var shelf = emptyList<Lying>()
+    private val raised = HashMap<Int, Float>()
 
     private class Shared(val mesh: MeshResource, val material: UnlitMaterial)
 
@@ -58,7 +63,7 @@ internal class PaperDeskProp {
         backing = addPart("ScrollTrayBack", tray, Vector3(0f, 0f, -0.018f), parent = frame)
 
         // Round rosewood top & bottom scroll rods wrapped cleanly along the paper edges, with turned end knobs.
-        val rodHalfW = w * 0.522f
+        val rodHalfW = DeskLayout.ROD_HALF_M
         val rodTopY = h * 0.506f
         val rodBotY = -h * 0.506f
         val rodZ = 0.006f
@@ -132,13 +137,15 @@ internal class PaperDeskProp {
 
     private fun addScrolls(rodHalfW: Float) {
         val r = DeskLayout.ROLL_R
-        // The scroll in flight is as long as the sheet is wide; it shrinks on its way to the desk.
+        // What unrolls is as long as the sheet is wide.
         addPart("RollPaper", buildCylinderX(rodHalfW, r, 0xb9ac92, 0xf0e6d2, segs = 16), Vector3.ZERO, parent = roll)
         addPart("RollKnobL", buildKnobX(sign = -1f, baseR = 0.015f), Vector3(-rodHalfW, 0f, 0f), parent = roll)
         addPart("RollKnobR", buildKnobX(sign = 1f, baseR = 0.015f), Vector3(rodHalfW, 0f, 0f), parent = roll)
-        smallScroll = shared("SmallScroll", buildCylinderX(rodHalfW, r, 0xb9ac92, 0xf0e6d2, segs = 12))
-        tie = shared("ScrollTie", buildCylinderX(0.05f, r * 1.08f, 0x7a2419, 0xb33626, segs = 12))
-        for (i in 0 until DeskLayout.BLANKS) blanks += scroll(DeskLayout.blankSlot(i), tied = false)
+        plain = shared("ScrollPlain", buildScroll(sealed = false))
+        sealed = shared("ScrollSealed", buildScroll(sealed = true))
+        closedBlank = scroll(plain!!)
+        closedSealed = scroll(sealed!!)
+        for (i in 0 until DeskLayout.BLANKS) blanks += scroll(plain!!).also { place(it, DeskLayout.blankSlot(i)) }
     }
 
     private fun shared(name: String, data: PreparedMeshData): Shared {
@@ -146,40 +153,70 @@ internal class PaperDeskProp {
         return Shared(mesh, solid().also { materials += it })
     }
 
-    private fun scroll(at: RollPose, tied: Boolean): Entity {
+    private fun scroll(of: Shared): Entity {
         val one = group("InkDeskScroll")
-        for (part in listOfNotNull(smallScroll, tie.takeIf { tied })) {
-            val entity = ModelEntity(part.mesh, part.material).apply {
-                setName("InkDeskScrollPart")
-                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 95)
-                components[ModelComponent::class.java]?.isVisible = visibleNow
-            }
-            one.addChild(entity)
-            entities += entity
+        val entity = ModelEntity(of.mesh, of.material).apply {
+            setName("InkDeskScrollPart")
+            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 95)
+            components[ModelComponent::class.java]?.isVisible = visibleNow
         }
-        place(one, at)
+        one.addChild(entity)
+        entities += entity
         return one
     }
 
-    private fun place(entity: Entity, at: RollPose) = PaintedBatchRenderer.setTransform(
-        entity, pos = Vector3(at.x, at.y, at.z), eulerDeg = EulerAngles(0f, 90f * at.along, 0f),
+    private fun discard(one: Entity) {
+        entities.removeAll(one.getChildren().toSet())
+        one.destroy(true)
+    }
+
+    private fun place(entity: Entity, at: RollPose, up: Float = 0f) = PaintedBatchRenderer.setTransform(
+        entity, pos = Vector3(at.x, at.y + up, at.z), eulerDeg = EulerAngles(0f, 90f * at.along, 0f),
         scale = Vector3(at.length, 1f, 1f),
     )
 
-    /** The desk as it is at this moment of [step], with the scroll in flight at [pose]. */
-    fun show(step: DeskStep, pose: RollPose?, finished: Int) {
-        val open = step == DeskStep.OPEN || step == DeskStep.STAMPED
+    /** The desk as it is at this moment, with the scroll in flight at [pose]. */
+    fun show(desk: ScrollDesk, pose: RollPose?) {
+        val open = desk.step == DeskStep.OPEN || desk.step == DeskStep.STAMPED
         frame.enabled = open
         head.enabled = open || (pose != null && pose.open >= 0f)
-        roll.enabled = pose != null
-        pose?.let { place(roll, it) }
-        // The top one of the blank pile is the one that rises.
-        blanks.lastOrNull()?.enabled = step != DeskStep.OPENING
-        val shown = minOf(finished, DeskLayout.SHOWN)
-        if (done.size < shown) {
-            while (done.size < shown) done += scroll(DeskLayout.finishedSlot(done.size, shown), tied = true)
-            done.forEachIndexed { i, one -> place(one, DeskLayout.finishedSlot(i, shown)) }
+        val unrolling = pose != null && pose.open >= 0f
+        val closed = pose != null && !unrolling
+        roll.enabled = unrolling
+        closedBlank.enabled = closed && !desk.flightSealed
+        closedSealed.enabled = closed && desk.flightSealed
+        pose?.let {
+            place(roll, it)
+            place(closedBlank, it)
+            place(closedSealed, it)
         }
+        // The top one of the blank pile is the one that is on its way.
+        blanks.lastOrNull()?.enabled = !desk.blankAway
+        if (desk.shelf != shelf) {
+            shelf = desk.shelf
+            val there = shelf.map { it.id }.toSet()
+            lying.keys.filter { it !in there }.forEach { discard(lying.remove(it)!!) }
+            for (one in shelf) lying.getOrPut(one.id) { scroll(if (one.kept.sealed) sealed!! else plain!!) }
+            standShelf()
+        }
+    }
+
+    /** The scroll pointed at rises a little, so that one sees it can be taken; the others sink back. */
+    fun lift(pointed: Int?, dtSec: Float) {
+        if (pointed != null) raised.getOrPut(pointed) { 0f }
+        if (raised.isEmpty()) return
+        val step = LIFT_M * dtSec.coerceIn(0f, 0.05f) / LIFT_SEC
+        for (id in raised.keys.toList()) {
+            val now = raised.getValue(id)
+            raised[id] = if (id == pointed) (now + step).coerceAtMost(LIFT_M) else now - step
+        }
+        standShelf()
+        blanks.lastOrNull()?.let { place(it, DeskLayout.blankSlot(DeskLayout.BLANKS - 1), raised[DeskFlow.BLANK]?.coerceAtLeast(0f) ?: 0f) }
+        raised.values.removeAll { it <= 0f }
+    }
+
+    private fun standShelf() = shelf.forEachIndexed { i, one ->
+        lying[one.id]?.let { place(it, DeskLayout.finishedSlot(i, shelf.size), raised[one.id]?.coerceAtLeast(0f) ?: 0f) }
     }
 
     /** [backed] is false while the sheet is on its way: what backs it would hide it as it sinks. */
@@ -235,6 +272,9 @@ internal class PaperDeskProp {
     }
 
     companion object {
+        private const val LIFT_M = 0.015f
+        private const val LIFT_SEC = 0.2f
+
         private fun toLin(v: Float): Float = if (v <= 0.04045f) v / 12.92f else Math.pow(((v + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
 
         private fun linRgb(hex: Int): FloatArray = floatArrayOf(
@@ -246,6 +286,44 @@ internal class PaperDeskProp {
         private fun rgbColor(hex: Int, alpha: Float = 1f): Color4 {
             val l = linRgb(hex)
             return Color4(l[0], l[1], l[2], alpha)
+        }
+
+        /**
+         * A closed scroll as long as the sheet is wide: two dark rods with round ends, the cream paper rolled round each and
+         * to be seen between them, a thin cord; a finished one has a red cord and a seal. One mesh of few triangles, lying
+         * along x and as wide as [DeskLayout.ROLL_R] on either side.
+         */
+        internal fun buildScroll(sealed: Boolean): PreparedMeshData {
+            val pos = ArrayList<Vector3>()
+            val col = ArrayList<Color4>()
+            val idx = ArrayList<Int>()
+            fun add(part: PreparedMeshData, x: Float, y: Float, z: Float) {
+                val base = pos.size
+                for (p in part.model.positions) pos += Vector3(p.x + x, p.y + y, p.z + z)
+                col += part.model.colors!!
+                for (i in part.model.triangleIndices) idx += base + i
+            }
+            val half = DeskLayout.ROD_HALF_M
+            val side = DeskLayout.ROLL_R * 0.52f
+            val paper = DeskLayout.ROLL_R - side
+            // Lengths along x shrink with the scroll on the desk, so the ends are drawn long.
+            val end = half * 0.045f
+            for (z in listOf(-side, side)) {
+                add(buildCylinderX(half * 0.91f, paper, 0xb9ac92, 0xf0e6d2, segs = 10), 0f, 0f, z)
+                add(buildCylinderX(half, paper * 0.5f, 0x2e1b11, 0x6b452d, segs = 8), 0f, 0f, z)
+                for (x in listOf(-half, half)) add(buildCylinderX(end, paper * 0.78f, 0x29180f, 0x603e28, segs = 8), x, 0f, z)
+            }
+            add(buildBox(half * 0.91f, 0.0008f, side, 0xd9cdb2, 0xf3ead8), 0f, -paper * 0.45f, 0f)
+            val dark = if (sealed) 0x8c2a1e else 0x3f4a3c
+            val light = if (sealed) 0xc23d2b else 0x6a775f
+            val wide = half * 0.05f
+            add(buildBox(wide, 0.0009f, DeskLayout.ROLL_R, dark, light), 0f, paper + 0.0004f, 0f)
+            for (z in listOf(-DeskLayout.ROLL_R, DeskLayout.ROLL_R)) add(buildBox(wide, paper, 0.0007f, dark, light), 0f, 0f, z)
+            if (sealed) add(buildBox(half * 0.1f, 0.0016f, 0.009f, 0xa02c1e, 0xd2452f), 0f, paper + 0.0022f, 0f)
+            return PreparedMeshData(
+                MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = List(pos.size) { Vector2(0.5f, 0.5f) }, colors = col),
+                BoundingBox(Vector3.ZERO, Vector3(half + end, DeskLayout.ROLL_R, DeskLayout.ROLL_R)),
+            )
         }
 
         internal fun buildShadowQuadY(hx: Float, hz: Float, alpha: Float): PreparedMeshData {

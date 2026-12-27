@@ -295,6 +295,12 @@ class FreeInkState {
         return last
     }
 
+    /** A sheet that was rolled up lies open again with its lines. */
+    fun restore(kept: List<InkStroke>) {
+        reset()
+        strokes = kept
+    }
+
     fun reset() {
         activeStroke = null
         strokes = emptyList()
