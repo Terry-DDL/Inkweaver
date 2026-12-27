@@ -24,12 +24,16 @@ import kotlin.math.PI
  */
 internal class CarpetMount(private val carpet: Carpet, private var px: Float, private var pz: Float) {
     private class Sector(val entity: Entity, val instances: MeshInstancesResource)
+    private class Ribbon(val shape: RibbonMesh, val entity: Entity)
     private val layouts = carpet.rings.mapIndexed { n, ring -> CarpetLayout(ring, carpet.open[n], carpet.ground, carpet.clear) }
     private val sectors = carpet.rings.map { arrayListOf<Sector>() }
-    private val ribbons = arrayListOf<Pair<Int, Entity>>()
+    private val ids = carpet.rings.map { ring -> Array(ring.capacity) { it.toString() } }
+    private val ribbons = arrayListOf<Ribbon>()
+    private val frame = CarpetFrame()
     private var risen = 0f
-    private var laidX = Float.NaN
-    private var laidZ = Float.NaN
+    private var lookX = Float.NaN
+    private var lookZ = 0f
+    private var hasLook = false
     private var ready = false
     private var shown = -1
 
@@ -54,7 +58,7 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
             for (s in 0 until ring.sectors) queue += UploadTask("carpet_${r}_sector_$s") {
                 val shape = mesh ?: return@UploadTask
                 val paint = material ?: return@UploadTask
-                val copies = List(ring.capacity) { MeshInstancesResource.Instance(id = it.toString(), transform = transform(null)) }
+                val copies = List(ring.capacity) { MeshInstancesResource.Instance(id = ids[r][it], transform = transform(null)) }
                 val instances = MeshInstancesResource.create("carpet_${r}_$s", copies).also { group.meshInstances += it }
                 val entity = ModelEntity(shape, paint).apply {
                     setName("Carpet_${r}_$s")
@@ -67,20 +71,24 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
                 sectors[r].add(Sector(entity, instances))
             }
         }
-        for ((s, models) in meshes.drop(carpet.rings.size).withIndex()) queue += UploadTask("ribbons_${s}_t${models.batch.triangles}") {
-            val mesh = PaintedBatchRenderer.uploadBatchRawMesh(models, isInk = false, "ribbons_$s").also { group.meshes += it }
-            val material = PaintedBatchRenderer.makeMaterial(
-                resolveTexture(models.batch.texture, false), resolveSampler(models.batch.texture),
-                BlendingMode.OPAQUE, MaterialCullingMode.NONE, depthWrite = true,
-            ).also { group.materials += it }
-            val entity = ModelEntity(mesh, material).apply {
-                setName("Ribbons_$s")
-                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order)
+        for ((index, shape) in carpet.ribbonMeshes.withIndex()) {
+            val s = shape.sector
+            val models = meshes[carpet.rings.size + index]
+            queue += UploadTask("ribbons_${s}_t${models.batch.triangles}") {
+                val mesh = PaintedBatchRenderer.uploadBatchRawMesh(models, isInk = false, "ribbons_$s").also { group.meshes += it }
+                val material = PaintedBatchRenderer.makeMaterial(
+                    resolveTexture(models.batch.texture, false), resolveSampler(models.batch.texture),
+                    BlendingMode.OPAQUE, MaterialCullingMode.NONE, depthWrite = true,
+                ).also { group.materials += it }
+                val entity = ModelEntity(mesh, material).apply {
+                    setName("Ribbons_$s")
+                    components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, models.order)
+                }
+                entity.enabled = false
+                parent.addChild(entity)
+                group.entities += entity
+                ribbons.add(Ribbon(shape, entity))
             }
-            entity.enabled = false
-            parent.addChild(entity)
-            group.entities += entity
-            ribbons.add(models.batch.triangles to entity)
         }
         queue += UploadTask("carpet_lay") { ready = true; lay() }
     }
@@ -89,20 +97,27 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
     fun follow(head: FloatArray?) {
         if (head == null || !ready) return
         px = head[0]; pz = head[2]
-        if (laidX.isNaN() || kotlin.math.hypot(px - laidX, pz - laidZ) >= STEP) lay()
+        if (frame.needsLay(px, pz)) lay()
         if (head.size < 5) return
+        lookX = head[3]; lookZ = head[4]; hasLook = true
+        refreshVisibility()
+    }
+
+    private fun refreshVisibility() {
+        if (!frame.needsVisibility(px, pz, lookX, lookZ, risen)) return
         var seen = 0
         var copies = 0
-        for ((r, ring) in sectors.withIndex()) for ((s, sector) in ring.withIndex()) {
-            val on = risen > 0f && layouts[r].seen(s, head[3], head[4])
-            if (sector.entity.enabled != on) sector.entity.enabled = on
+        for (r in sectors.indices) for (s in sectors[r].indices) {
+            val sector = sectors[r][s]
+            val on = risen > 0f && (!hasLook || layouts[r].seen(s, lookX, lookZ))
+            if (sector.entity.selfEnabled != on) sector.entity.enabled = on
             if (on) { seen++; copies += carpet.rings[r].capacity * carpet.rings[r].mesh.triangles }
         }
-        for ((s, ribbon) in ribbons.withIndex()) {
-            val (triangles, entity) = ribbon
-            val on = risen > 0f && Ribbons.seen(s, px, pz, head[3], head[4])
-            if (entity.enabled != on) entity.enabled = on
-            if (on) { seen++; copies += triangles }
+        for (i in ribbons.indices) {
+            val ribbon = ribbons[i]
+            val on = risen > 0f && (!hasLook || ribbon.shape.seen(px, pz, lookX, lookZ))
+            if (ribbon.entity.selfEnabled != on) ribbon.entity.enabled = on
+            if (on) { seen++; copies += ribbon.shape.mesh.triangles }
         }
         if (copies != shown) { shown = copies; Log.i(TAG, "carpet_seen sectors=$seen triangles=$copies") }
     }
@@ -116,23 +131,21 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
         if (to == risen || !ready) return
         risen = to
         for ((r, ring) in sectors.withIndex()) for ((s, sector) in ring.withIndex()) {
-            sector.entity.enabled = to > 0f
-            for ((n, copy) in layouts[r].copies[s].withIndex()) sector.instances.update(n.toString(), transform(copy))
+            for ((n, copy) in layouts[r].copies[s].withIndex()) sector.instances.update(ids[r][n], transform(copy))
         }
         // The ribbons come up out of the ground.
-        for ((_, entity) in ribbons) {
-            entity.enabled = to > 0f
-            PaintedBatchRenderer.setTransform(entity, pos = Vector3(0f, (to - 1f) * SUNK, 0f))
+        for (ribbon in ribbons) {
+            PaintedBatchRenderer.setTransform(ribbon.entity, pos = Vector3(0f, (to - 1f) * SUNK, 0f))
         }
-        shown = -1
+        refreshVisibility()
     }
 
     private fun lay() {
-        laidX = px; laidZ = pz
+        frame.laid(px, pz)
         var written = 0
         for ((r, layout) in layouts.withIndex()) layout.follow(px, pz) { s, n, copy ->
             written++
-            sectors[r].getOrNull(s)?.instances?.update(n.toString(), transform(copy))
+            sectors[r].getOrNull(s)?.instances?.update(ids[r][n], transform(copy))
         }
         Log.i(TAG, String.format(java.util.Locale.US, "carpet_laid at=%.1f,%.1f written=%d", px, pz, written))
     }
@@ -144,8 +157,6 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
     }
 
     private companion object {
-        /** Metres the person moves before the carpet is set again. */
-        const val STEP = 0.2f
         const val SUNK = 0.4f
         const val TAG = "InkweaverCarpet"
     }

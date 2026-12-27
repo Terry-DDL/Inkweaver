@@ -27,6 +27,8 @@ class SoundPlan internal constructor(
     val rare: List<SoundEvent> = emptyList(),
     /** Material and temper of the drawn being, for its voice. */
     val traits: VoiceTraits = VoiceTraits(),
+    /** The mood of the world: the music under it is quieter in a storm or at night. */
+    val mood: Mood? = null,
 ) {
     companion object {
         /** At most this many point sounds: with the two layers they leave room for calls and single sounds. */
@@ -42,7 +44,7 @@ class SoundPlan internal constructor(
             val reeds = world.fields.any { PointVoice.ofField(it.name) == PointVoice.REED_WATER }
             val openSea = world.setting == Setting.WATER && !reeds
             return Scape.of(world.setting, world.ground, world.mood, openSea).let {
-                SoundPlan(it.ambient, points, it.middle, it.rare, VoiceTraits(life?.material, life?.temper))
+                SoundPlan(it.ambient, points, it.middle, it.rare, VoiceTraits(life?.material, life?.temper), world.mood)
             }
         }
 

@@ -49,6 +49,7 @@ import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
+import dev.inkweaver.app.paint.WorldInMaking
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.paint.PreparedKitScene
@@ -228,6 +229,20 @@ fun HomeStage(
 
     val currentRev = inkState.revision
     val isInteracting = inkState.isInteracting
+    // The desk music (IW-222): it begins a little after the paper lies open, gives way while a stroke is drawn, and is
+    // kept going here while no world is entered; the transitions tick the sound while one is.
+    val paperLiesOpen = deskFlow.step == DeskStep.OPEN && !isEntered && !away && !isReturning
+    LaunchedEffect(paperLiesOpen) { worldSound.setPaperOpen(paperLiesOpen) }
+    LaunchedEffect(isInteracting) { worldSound.setStroking(isInteracting) }
+    LaunchedEffect(isEntered, isReturning) {
+        if (isEntered || isReturning) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            worldSound.tick(((now - last) / 1_000_000_000f).coerceIn(0f, 0.25f))
+            last = now
+        }
+    }
     LaunchedEffect(currentRev, isInteracting, isEntered, isReturning, sharedReady) {
         // Never build or pre-upload while the pen is down; cancel at pen down and wait for a short pause after lift.
         if (isEntered || isReturning || !sharedReady || isInteracting) return@LaunchedEffect
@@ -621,14 +636,15 @@ fun HomeStage(
             desk[0]?.show(w <= 0.5f)
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false }
             skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
-            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec)
+            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec, frame.wayIn)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
-            worldController.paperPlace.setShown(w < 0.999f)
+            worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)
+            worldController.paperPlace.setRangesShown(!(worldController.isBeingMade && frame.makingElapsedSec > WorldInMaking.at(WorldInMaking.Part.RANGE)))
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
-                worldController.animate(moverTimeSec, frame.painting, head, frame.waitingInk, frame.makingElapsedSec)
+                worldController.animate(moverTimeSec, head, frame.waitingInk, frame.makingElapsedSec)
                 if (isEntered && !frame.waitingInk) worldController.tellStory(visit[0])
             }
         },

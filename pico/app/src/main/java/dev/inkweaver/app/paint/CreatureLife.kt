@@ -145,6 +145,10 @@ internal class CreatureLife(
 
     /** The obstacles as seen from its home. */
     private val obstacles = ArrayList(world)
+    private val obstacleSources = ArrayList(world)
+    private var obstacleHomeX = 0f
+    private var obstacleHomeZ = 0f
+    private val rollsOnParts = rigid && plan.rules.any { it.kind == ActKind.TURN && it.target.isNotEmpty() }
     private val player = LifePlayer(plan, radius = radius, obstacles = obstacles, initialHeading = frontAngle, motion = motion, alive = alive, seed = seed, can = can, faceOff = faceOff, long = long,
         wet = ground == Ground.WATER || setting == Setting.WATER || setting == Setting.UNDERWATER,
         meadow = ground == Ground.GRASS && setting != Setting.UNDERWATER,
@@ -516,6 +520,27 @@ internal class CreatureLife(
         homeX = x; homeZ = z; offsetX = x; offsetZ = z
     }
 
+    private fun refreshObstacles() {
+        val moved = homeX != obstacleHomeX || homeZ != obstacleHomeZ
+        val shifted = homeX != 0f || homeZ != 0f
+        // Companion stages can replace obstacles in the same list as their neighbors move.
+        for (i in world.indices) {
+            val source = world[i]
+            if (i >= obstacleSources.size) {
+                obstacleSources.add(source)
+                obstacles.add(if (shifted) source.from(homeX, homeZ) else source)
+            } else if (moved || source !== obstacleSources[i]) {
+                obstacleSources[i] = source
+                obstacles[i] = if (shifted) source.from(homeX, homeZ) else source
+            }
+        }
+        while (obstacleSources.size > world.size) {
+            obstacleSources.removeAt(obstacleSources.lastIndex)
+            obstacles.removeAt(obstacles.lastIndex)
+        }
+        obstacleHomeX = homeX; obstacleHomeZ = homeZ
+    }
+
     fun reset() {
         player.reset()
         walker?.reset()
@@ -524,7 +549,7 @@ internal class CreatureLife(
         seenSec = 0f; shown = false; lookedBack = false
         soundEmitter.reset()
         walkSec = 0f; homeX = 0f; homeZ = 0f; resize(1f)
-        obstacles.clear(); obstacles.addAll(world)
+        refreshObstacles()
         offsetX = 0f; offsetY = 0f; offsetZ = 0f
         yaw = 0f; pitchDeg = 0f; rollDeg = 0f; rollSpinDeg = 0f; scaleMul = 1f; squashY = 1f; speedNow = 0f; headYaw = 0f; tiltX = 0f; tiltZ = 0f
         worldFx = null; lastSec = Float.NaN
@@ -660,10 +685,7 @@ internal class CreatureLife(
             if (!flyer) player.firstSight()
         }
         if (grows && setsOut && (stands || walker != null) && head != null && walkSec < WALK_SEC && dt > 0f) walkOut(dt, headX, headZ)
-        if (homeX != 0f || homeZ != 0f) {
-            obstacles.clear()
-            for (o in world) obstacles.add(o.from(homeX, homeZ))
-        }
+        refreshObstacles()
         player.own?.worldSec = timeSec
         walker?.let {
             // Use the breadth of its current stance to time the step out of the way.
@@ -706,7 +728,7 @@ internal class CreatureLife(
         if (held && alive && !rigid) squashY = 1f + BREATH * sin(timeSec * 2f * PI.toFloat() / BREATH_SEC)
         if (rigid) { pitchDeg = 0f; rollDeg = 0f; squashY = 1f; tiltX = 0f; tiltZ = 0f }
         // What has wheels of its own rolls on them; a thing that is one wheel still rolls as a whole.
-        if (rigid && plan.rules.any { it.kind == ActKind.TURN && it.target.isNotEmpty() }) rollSpinDeg = 0f
+        if (rollsOnParts) rollSpinDeg = 0f
 
         if (onMotionSound != null) {
             soundEmitter.update(dt, player.cyclePhase, player.offsetY, player.rollSpinRad, player.speedNow, player.effSpring, onMotionSound)

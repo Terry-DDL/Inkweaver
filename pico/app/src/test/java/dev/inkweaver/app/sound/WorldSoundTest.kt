@@ -462,6 +462,172 @@ class WorldSoundTest {
         fake.assertEverythingClosedOnce()
     }
 
+    // ---- Music (IW-222) ----
+
+    private fun musicSound(
+        fake: FakeSoundBackend,
+        table: Map<MusicPlace, MusicPiece> = MusicPlan.PIECES,
+        seed: Int = 1,
+    ) = WorldSound(originOffset, fake, kotlin.random.Random(seed), table).also { it.preloadNow() }
+
+    private fun musicPlan(mood: dev.inkweaver.app.form.Mood = dev.inkweaver.app.form.Mood.NOON, rare: List<SoundEvent> = emptyList()) =
+        SoundPlan(AmbientLoop.MEADOW, emptyList(), MiddleLoop.NONE, rare, mood = mood)
+
+    private fun ticks(sound: WorldSound, seconds: Float, each: (WorldSound) -> Unit = {}) {
+        repeat((seconds / 0.05f).toInt()) { sound.tick(0.05f); each(sound) }
+    }
+
+    @Test
+    fun theDeskPieceBeginsTwoSecondsAfterThePaperOpensAndGivesWayToAStroke() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake)
+        ticks(sound, 5f)
+        assertEquals("nothing before the paper has opened", 0, sound.musicPlayerCount)
+        sound.setPaperOpen(true)
+        ticks(sound, 1.8f)
+        assertEquals(0, sound.musicPlayerCount)
+        ticks(sound, 0.4f)
+        assertEquals(MusicPiece.LOTUS_POND, sound.activeMusicPiece)
+        assertEquals(1, sound.musicPlayerCount)
+        val c = fake.controllerFor("mus_lotus_pond_0")
+        assertEquals(0f, c.initialVolume, 1e-6f)
+        assertEquals(SoundTuning.MUSIC_DESK_LEVEL to SoundTuning.MUSIC_FADE_IN_MS, c.fades.last())
+        assertFalse("never loud", SoundTuning.MUSIC_DESK_LEVEL > 0.3f)
+        sound.setStroking(true)
+        assertEquals(SoundTuning.MUSIC_DESK_LEVEL * SoundTuning.MUSIC_STROKE_FACTOR, c.fades.last().first, 1e-6f)
+        sound.setStroking(false)
+        assertEquals(SoundTuning.MUSIC_DESK_LEVEL, c.fades.last().first, 1e-6f)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun theWholeWayKeepsOnePieceInTheAirAndTheDeskPieceResumesWhereItWas() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake)
+        sound.setPaperOpen(true)
+        ticks(sound, 12f)
+        val desk = fake.controllerFor("mus_lotus_pond_0")
+        assertEquals(1, desk.playCount)
+        // Enter: the same piece goes on, thinner.
+        sound.onEnter()
+        sound.setPaperOpen(false)
+        sound.setPlan(musicPlan(dev.inkweaver.app.form.Mood.STORM, listOf(SoundEvent.GUQIN_PHRASE)))
+        ticks(sound, 3f)
+        assertEquals(1, desk.playCount)
+        assertEquals(SoundTuning.MUSIC_DESK_LEVEL * SoundTuning.MUSIC_WAIT_FACTOR, desk.fades.last().first, 1e-6f)
+        // Colour: the desk piece goes out first, then silence, then the world's piece (here the stand-in).
+        sound.onBloom()
+        // The fake never finishes a sound by itself: end the one-shots of the change.
+        fake.controllers.filter { it.label.startsWith("ev_") }.forEach { it.isPlaying = false }
+        var most = 0
+        var standIn = 0
+        var phrases = 0
+        ticks(sound, 150f) { sound ->
+            most = maxOf(most, sound.musicPieceCount)
+            if (sound.activeMusicPiece == MusicPiece.STAND_IN) standIn++
+            phrases = fake.infos.count { it.startsWith("sound_motion label=music_guqin_phrase") }
+        }
+        assertEquals("never two pieces at once", 1, most)
+        assertTrue("the stand-in never sounded", standIn > 0)
+        assertTrue("the stand-in made $phrases phrases in 150 s", phrases in 2..8)
+        assertEquals("the rare phrases keep quiet over the music", 0, fake.infos.count { it.startsWith("sound_motion label=rare_guqin_phrase") })
+        assertEquals("the desk piece was paused, not closed", 1, desk.pauseCount)
+        assertEquals(0, desk.closeCount)
+        // Return: the desk piece continues, not from the beginning.
+        sound.onReturn()
+        ticks(sound, 4f)
+        assertEquals("not yet: the paper is not back", 0, sound.musicPlayerCount)
+        sound.setPaperOpen(true)
+        ticks(sound, 2.5f)
+        assertEquals(1, sound.musicPlayerCount)
+        assertEquals(1, desk.resumeCount)
+        assertEquals("not started again", 1, desk.playCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun aSharedPieceSwellsIntoTheWorldWithoutARestartAndLevelsFollowTheMoodAndACall() {
+        val fake = FakeSoundBackend()
+        val table = MusicPlace.entries.associateWith { MusicPiece.LOTUS_POND }
+        val sound = musicSound(fake, table)
+        sound.setPaperOpen(true)
+        ticks(sound, 3f)
+        val c = fake.controllerFor("mus_lotus_pond_0")
+        sound.onEnter()
+        sound.setPlan(musicPlan(dev.inkweaver.app.form.Mood.STORM))
+        sound.onBloom()
+        ticks(sound, 3f)
+        assertEquals(1, c.playCount)
+        val storm = SoundTuning.MUSIC_WORLD_LEVEL * MusicPlan.moodFactor(dev.inkweaver.app.form.Mood.STORM)
+        assertEquals(storm, c.fades.last().first, 1e-6f)
+        sound.playMotionSound(SoundCue(SoundEvent.CHIME, 0.3f, 1f), Vec3(1f, 0f, 1f))
+        assertEquals(storm * SoundTuning.MUSIC_STEP_BACK_FACTOR, c.fades.last().first, 1e-6f)
+        ticks(sound, SoundTuning.MUSIC_STEP_BACK_SEC + 0.5f)
+        assertEquals("the music comes back", storm, c.fades.last().first, 1e-6f)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun aLoopCrossFadesAtTheJointWithTwoPlayersAndNeverGoesQuiet() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake)
+        sound.setPaperOpen(true)
+        var gap = false
+        var longest = 0f
+        var both = 0f
+        ticks(sound, 2.2f)
+        ticks(sound, 400f) {
+            if (it.musicPlayerCount == 0) gap = true
+            if (it.musicPlayerCount == 2) both += 0.05f else { longest = maxOf(longest, both); both = 0f }
+            assertTrue("players ${it.musicPlayerCount}", it.musicPlayerCount in 1..2)
+        }
+        assertFalse("a gap at the joint", gap)
+        val a = fake.controllerFor("mus_lotus_pond_0")
+        val b = fake.controllerFor("mus_lotus_pond_1")
+        assertTrue("the second player never came", b.playCount >= 1 && a.playCount >= 2)
+        assertTrue("cross-fade $longest s", longest in 3.0f..4.2f)
+        assertTrue(a.fades.any { it.first == 0f && it.second == SoundTuning.MUSIC_CROSSFADE_MS })
+        assertTrue(b.fades.any { it.first > 0f && it.second == SoundTuning.MUSIC_CROSSFADE_MS })
+        assertFalse(a.isLooping)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun theMusicGoesQuietInTheBackgroundAndComesBack() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake)
+        sound.setPaperOpen(true)
+        ticks(sound, 4f)
+        sound.setForeground(false)
+        assertEquals(0, sound.musicPlayerCount)
+        ticks(sound, 5f)
+        sound.setForeground(true)
+        assertEquals(1, sound.musicPlayerCount)
+        assertEquals(1, fake.controllerFor("mus_lotus_pond_0").playCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun levelsAreSoftEverywhereAndOrderedAsTheBriefSays() {
+        val moods = dev.inkweaver.app.form.Mood.entries + null
+        for (place in MusicPlace.entries) for (m in moods) for (stroke in listOf(false, true)) for (back in listOf(false, true)) {
+            val l = MusicPlan.level(place, m, stroke, back)
+            assertTrue("$place $m $l", l in 0.05f..0.3f)
+        }
+        val desk = MusicPlan.level(MusicPlace.DESK, null, false, false)
+        assertTrue(MusicPlan.level(MusicPlace.DESK, null, true, false) < desk)
+        assertTrue(MusicPlan.level(MusicPlace.WAIT, null, false, false) < desk)
+        val noon = MusicPlan.level(MusicPlace.WORLD, dev.inkweaver.app.form.Mood.NOON, false, false)
+        assertTrue(MusicPlan.level(MusicPlace.WORLD, dev.inkweaver.app.form.Mood.STORM, false, false) < noon)
+        assertTrue(MusicPlan.level(MusicPlace.WORLD, dev.inkweaver.app.form.Mood.NIGHT, false, false) < noon)
+        assertTrue(MusicPlan.level(MusicPlace.WORLD, dev.inkweaver.app.form.Mood.NOON, false, true) < noon)
+    }
+
     // ---- Stand-in fake backend ----
 
     private class FakeAsset(override val label: String) : SoundAssetHandle {

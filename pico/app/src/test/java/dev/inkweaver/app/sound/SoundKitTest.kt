@@ -37,6 +37,32 @@ class SoundKitTest {
         return (fromEvents + fromAmbient + fromMiddle + fromPoints).map { it.removePrefix("audio/") }.toSet()
     }
 
+    /** The music files are stereo and long, so they are checked on their own. */
+    private fun music(): Set<String> = MusicPlan.PIECES.values.filter { !it.standIn }.map { it.file.removePrefix("audio/") }.toSet()
+
+    @Test
+    fun theMusicFilesExistFitTheKitAndLoopWithoutAClick() {
+        assertTrue("no music at all", music().isNotEmpty())
+        var bytes = 0L
+        for (name in music()) {
+            val f = File(assets, name)
+            assertTrue("missing $name", f.exists())
+            bytes += f.length()
+            val w = Wav.read(f)
+            assertTrue("$name channels ${w.channels}", w.channels in 1..2)
+            assertEquals("$name bits", 16, w.bits)
+            assertTrue("$name rate ${w.rate}", w.rate == 32000 || w.rate == 44100)
+            assertTrue("$name peak ${w.peak}", w.peak < 0.999f)
+            val seconds = w.s.size / w.channels / w.rate.toFloat()
+            val piece = MusicPiece.entries.first { it.file == "audio/$name" }
+            assertEquals("$name length", piece.lengthSec, seconds, 0.05f)
+            // The loop is cross-faded by two players, so the joint is soft; the ends must still be near each other.
+            val step = abs(w.s[0] - w.s[w.s.size - w.channels])
+            assertTrue("$name joint step $step", step < 0.08f)
+        }
+        assertTrue("music is $bytes bytes", bytes <= 12L * 1024 * 1024)
+    }
+
     @Test
     fun everyNamedFileExistsAndIsCleanWav() {
         for (name in named()) {
@@ -67,7 +93,7 @@ class SoundKitTest {
     fun codeAndCreditsNameTheSameFiles() {
         val text = credits.readText()
         val listed = Regex("`audio/([A-Za-z0-9_]+\\.wav)`").findAll(text).map { it.groupValues[1] }.toSet()
-        val inCode = named()
+        val inCode = named() + music()
         val onDisk = assets.listFiles { _, n -> n.endsWith(".wav") }!!.map { it.name }.toSet()
         assertEquals("files on disk not named in code", onDisk, inCode)
         assertEquals("files in code not credited", inCode, listed)

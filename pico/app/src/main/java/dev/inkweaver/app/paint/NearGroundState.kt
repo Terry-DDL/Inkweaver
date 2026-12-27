@@ -28,7 +28,7 @@ internal object EnvironmentOrder {
     const val LIGHT_SHAFTS = 236
 
     /** Drawn last. */
-    const val INK_DROPS = 240
+    const val MAKING = 240
 }
 
 /**

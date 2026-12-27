@@ -1,7 +1,10 @@
 package dev.inkweaver.app.content
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNoException
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import kotlin.math.cos
 import kotlin.math.sin
@@ -11,6 +14,50 @@ class SumiInkEngineTest {
     private val w = 320
     private val h = 180
     private val metrics = FreeInkCanvasMetrics(w.toFloat(), h.toFloat())
+
+    @Test
+    fun reusingScratchAfterALongCurveKeepsShortStrokePixelsIdentical() {
+        val long = InkStroke(1L, List(240) { i ->
+            PaperPoint(cos(i * 0.15f) * 0.1f, sin(i * 0.15f) * 0.1f)
+        })
+        val short = InkStroke(2L, listOf(PaperPoint(-0.1f, 0f), PaperPoint(0f, 0f), PaperPoint(0.1f, 0f)))
+        val reused = SumiInkEngine(w, h)
+        reused.rebuildCommitted(listOf(long), metrics)
+        reused.rebuildCommitted(listOf(short), metrics)
+        val fresh = SumiInkEngine(w, h)
+        fresh.rebuildCommitted(listOf(short), metrics)
+        assertArrayEquals(fresh.committed, reused.committed)
+    }
+
+    @Test
+    fun warmInkRasterReusesPointArrays() {
+        // Read the host JVM counter through reflection because Android's classpath omits these APIs.
+        val counterType: Class<*>
+        val bean: Any
+        try {
+            counterType = Class.forName("com.sun.management.ThreadMXBean")
+            bean = requireNotNull(Class.forName("java.lang.management.ManagementFactory").getMethod("getThreadMXBean").invoke(null))
+        } catch (missing: ClassNotFoundException) {
+            assumeNoException(missing)
+            return
+        }
+        assumeTrue(counterType.isInstance(bean))
+        assumeTrue(counterType.getMethod("isThreadAllocatedMemoryEnabled").invoke(bean) as Boolean)
+        val allocated = counterType.getMethod("getThreadAllocatedBytes", Long::class.javaPrimitiveType)
+        val thread = Thread.currentThread().id
+        val start = PaperPoint(-0.08f, 0f)
+        val end = PaperPoint(0.08f, 0.01f)
+        val points = List(512) { if (it == 511) end else start }
+        val strokes = listOf(InkStroke(1L, points))
+        val eng = SumiInkEngine(w, h)
+        repeat(80) { eng.rebuildCommitted(strokes, metrics) }
+        val before = allocated.invoke(bean, thread) as Long
+        assumeTrue(before >= 0L)
+        repeat(80) { eng.rebuildCommitted(strokes, metrics) }
+        val bytesPerRaster = ((allocated.invoke(bean, thread) as Long) - before) / 80
+        println("Warm 512-point ink raster allocated $bytesPerRaster bytes")
+        assertTrue("warm raster allocated $bytesPerRaster bytes", bytesPerRaster < 4096L)
+    }
 
     @Test
     fun dotIsSoftFeatheredDropWithNoHardOuterRing() {
