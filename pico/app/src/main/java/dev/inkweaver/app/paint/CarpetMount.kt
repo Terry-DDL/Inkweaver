@@ -113,7 +113,7 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
     private fun transform(copy: CarpetCopy?): Transform = if (copy == null || risen <= 0f) {
         Transform(Vector3(0f, -10f, 0f), EulerAngles(0f, 0f, 0f), Vector3(0.0001f, 0.0001f, 0.0001f))
     } else {
-        Transform(Vector3(copy.x, copy.y, copy.z), EulerAngles(0f, copy.yaw * 180f / PI.toFloat(), 0f), Vector3(1f, (copy.height * risen).coerceAtLeast(0.001f), 1f))
+        Transform(Vector3(copy.x, copy.y, copy.z), EulerAngles(0f, copy.yaw * 180f / PI.toFloat(), 0f), Vector3(1f, (copy.height * risen).coerceAtLeast(0.001f), if (copy.mirrored) -1f else 1f))
     }
 
     private companion object {

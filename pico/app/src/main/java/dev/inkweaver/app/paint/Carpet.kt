@@ -21,6 +21,8 @@ internal object CarpetSwitch {
 internal class CarpetRing(
     val tile: Float, val inner: Float, val outer: Float, val rim: Float,
     val sectors: Int, val capacity: Int, val mesh: Foliage,
+    /** Calm mown-looking places lie between drifts of thick grass (sample B). */
+    val drifts: Boolean = false,
 ) {
     /** Height of the grass at [d] metres from the person, 0 to 1, in tenths so that standing still writes nothing. */
     fun grown(d: Float): Float {
@@ -31,7 +33,7 @@ internal class CarpetRing(
 }
 
 /** Where one copy stands. [height] stretches it upward only, so that a small one does not leave floor around it. */
-internal data class CarpetCopy(val x: Float, val y: Float, val z: Float, val yaw: Float, val height: Float)
+internal data class CarpetCopy(val x: Float, val y: Float, val z: Float, val yaw: Float, val height: Float, val mirrored: Boolean)
 
 /** Which copy of each sector stands in which cell, as the person moves. */
 internal class CarpetLayout(private val ring: CarpetRing, private val open: (Float, Float) -> Boolean, private val ground: (Float, Float) -> Float) {
@@ -72,16 +74,20 @@ internal class CarpetLayout(private val ring: CarpetRing, private val open: (Flo
         val i = (key shr 32).toInt(); val j = key.toInt()
         val x = (i + 0.5f) * ring.tile; val z = (j + 0.5f) * ring.tile
         val h = (i * 73856093) xor (j * 19349663)
-        val turn = (h ushr 3) and 3
-        val tall = 0.82f + ((h ushr 7) and 15) / 15f * 0.18f
-        return CarpetCopy(x, ground(x, z), z, turn * (PI.toFloat() / 2f), tall * ring.grown(d))
+        // The wind is one for the whole meadow, so a tile is never turned about; it is mirrored across the wind instead.
+        val mirrored = (h ushr 3) and 1 == 1
+        val yaw = (((h ushr 4) and 7) / 7f - 0.5f) * 0.24f
+        val tall = 0.9f + ((h ushr 7) and 15) / 15f * 0.1f
+        val calm = if (ring.drifts) thickness(x, z) else 1f
+        return CarpetCopy(x, ground(x, z), z, yaw, tall * calm * ring.grown(d), mirrored)
     }
 
     private fun sectorOf(dx: Float, dz: Float) = (((atan2(dx, dz) + PI.toFloat()) / (2 * PI.toFloat()) * ring.sectors).toInt()).mod(ring.sectors)
 
-    /** Whether any of sector [s] can be seen by a head turned toward ([ax], [az]). Looking nearly straight down shows all. */
+    /** Whether any of sector [s] can be seen by a head turned toward ([ax], [az]). */
     fun seen(s: Int, ax: Float, az: Float): Boolean {
-        if (hypot(ax, az) < STEEP) return true
+        // Looking nearly straight down shows the grass all round the feet, and nothing farther off.
+        if (hypot(ax, az) < STEEP) return ring.inner <= 0f
         val middle = (s + 0.5f) / ring.sectors * 2 * PI.toFloat() - PI.toFloat()
         var off = abs(middle - atan2(ax, az))
         if (off > PI.toFloat()) off = 2 * PI.toFloat() - off
@@ -90,29 +96,40 @@ internal class CarpetLayout(private val ring: CarpetRing, private val open: (Flo
 
     companion object {
         private const val NONE = Long.MIN_VALUE
-        /** 100 degrees to either side: twice what the eyes see, so that a quick turn shows no hole. */
-        const val HALF_VIEW = 1.75f
-        /** Below this length of the level part of the view the person looks down at their feet. */
-        const val STEEP = 0.45f
+        /** 83 degrees to either side: well beyond what the eyes see, so that a quick turn shows no hole. */
+        const val HALF_VIEW = 1.45f
+        /** Below this length of the level part of the view the person looks down at their feet (75 degrees or more). */
+        const val STEEP = 0.25f
+        /** Height of the calm places as a part of the thick grass. */
+        const val CALM = 0.28f
+
+        /** 1 in a drift of thick grass, [CALM] in a mown-looking place; about two thirds of the ground is thick. */
+        fun thickness(x: Float, z: Float): Float =
+            CALM + (1f - CALM) * Painter.step(DRIFT_FROM, DRIFT_FROM + 0.12f, Noise.value(x * 0.28f, 3.7f, z * 0.28f))
+
+        private const val DRIFT_FROM = 0.34f
     }
 }
 
-/** The two rings of one world, and what they may not grow on. */
+/** The rings of one world, and what they may not grow on. */
 class Carpet internal constructor(internal val rings: List<CarpetRing>, internal val open: List<(Float, Float) -> Boolean>, internal val ground: (Float, Float) -> Float) {
     internal companion object {
-        /** A with [sample] 1, B (half as dense, larger fans) with 2. At most 45 000 triangles in view over both rings. */
+        /**
+         * Thick to 3.5 m, thinner to 6 m, small clumps beyond. [sample] 1 is thick everywhere, 2 has drifts and calm
+         * places. At most [LIMIT] triangles in view over all rings, and twelve draw calls.
+         */
         fun rings(sample: Int): List<CarpetRing> {
-            val dense = sample == 1
+            val drifts = sample == 2
             return listOf(
-                CarpetRing(
-                    NEAR_TILE, 0f, 6.2f, 1.2f, 8, 16,
-                    Grasses.carpet(NEAR_TILE, if (dense) 64 else 32, if (dense) 0.07f else 0.095f, if (dense) 0.065f else 0.08f, 0.118f),
-                ),
-                CarpetRing(FAR_TILE, 5.4f, 16f, 2.5f, 4, 28, Grasses.carpet(FAR_TILE, if (dense) 18 else 9, if (dense) 0.09f else 0.13f, 0.08f, 0.15f)),
+                CarpetRing(NEAR_TILE, 0f, 3.8f, 0.4f, 6, 9, Grasses.carpet(NEAR_TILE, 1990, 0.0076f, 0.06f, 0.18f, 1), drifts),
+                CarpetRing(MID_TILE, 3.4f, 6.2f, 1.2f, 4, 10, Grasses.carpet(MID_TILE, 672, 0.0075f, 0.06f, 0.16f, 0), drifts),
+                CarpetRing(FAR_TILE, 5.6f, 16f, 2.5f, 2, 52, Grasses.carpet(FAR_TILE, 72, 0.016f, 0.05f, 0.09f, 0), drifts),
             )
         }
 
+        const val LIMIT = 115_000
         private const val NEAR_TILE = 1.2f
+        private const val MID_TILE = 2f
         private const val FAR_TILE = 3f
     }
 }

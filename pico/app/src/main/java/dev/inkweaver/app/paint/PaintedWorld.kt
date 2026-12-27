@@ -475,7 +475,7 @@ class PaintedWorld private constructor(
             val carpet = if (sample == 0 || !rich || world.ground != Ground.GRASS) null else {
                 val rings = Carpet.rings(sample)
                 // Near tiles may reach a path's edge; the large far ones keep farther off.
-                Carpet(rings, listOf(0.45f, 1.1f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }) { x, z -> if (world.land.flat) 0f else world.land.height(x, z) }
+                Carpet(rings, listOf(0.45f, 0.75f, 1.1f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }) { x, z -> if (world.land.flat) 0f else world.land.height(x, z) }
             }
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }

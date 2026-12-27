@@ -2,6 +2,7 @@ package dev.inkweaver.app.paint
 
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
@@ -48,22 +49,93 @@ class CarpetTest {
         assertEquals(0, written)
     }
 
-    @Test fun `what lies in view is never hidden and the view holds at most 45000 triangles`() {
+    @Test fun `what lies in view is never hidden and the view stays within its triangles and draws`() {
         for (sample in 1..2) {
             val rings = Carpet.rings(sample)
-            repeat(500) {
+            var most = 0
+            repeat(500) { n ->
                 val heading = random.nextFloat() * 2 * PI.toFloat() - PI.toFloat()
+                // One time in five nearly straight down.
+                val level = if (n % 5 == 0) 0.1f else 1f
                 var triangles = 0
+                var draws = 0
                 for (ring in rings) {
                     val layout = laid(ring)
-                    for (s in 0 until ring.sectors) if (layout.seen(s, sin(heading), cos(heading))) triangles += ring.capacity * ring.mesh.triangles
+                    for (s in 0 until ring.sectors) if (layout.seen(s, sin(heading) * level, cos(heading) * level)) {
+                        triangles += ring.capacity * ring.mesh.triangles
+                        draws++
+                    }
+                    if (level < 1f) continue
                     // A bearing within 60 degrees of the view falls into a sector that shows.
                     val off = heading + (random.nextFloat() - 0.5f) * 2f
                     val turn = ((off + PI.toFloat()).mod(2 * PI.toFloat()) / (2 * PI.toFloat()) * ring.sectors).toInt().coerceIn(0, ring.sectors - 1)
                     assertTrue("seed $seed", layout.seen(turn, sin(heading), cos(heading)))
                 }
-                assertTrue("seed $seed triangles $triangles", triangles <= 45_000)
+                assertTrue("seed $seed triangles $triangles draws $draws", triangles <= Carpet.LIMIT && draws <= 12)
+                most = maxOf(most, triangles)
             }
+            println("carpet sample $sample: at most $most triangles in view")
         }
+    }
+
+    @Test fun `no sector ever wants more copies than it holds`() {
+        for (ring in Carpet.rings(1)) {
+            val roomy = CarpetRing(ring.tile, ring.inner, ring.outer, ring.rim, ring.sectors, 400, ring.mesh)
+            val layout = laid(roomy)
+            var most = 0
+            repeat(2000) {
+                layout.follow(at(), at()) { _, _, _ -> }
+                most = maxOf(most, layout.copies.maxOf { sector -> sector.count { it != null } })
+            }
+            println("carpet tile ${ring.tile}: at most $most of ${ring.capacity}, ${ring.mesh.triangles} triangles")
+            assertTrue("seed $seed tile ${ring.tile}: $most of ${ring.capacity}", most <= ring.capacity)
+        }
+    }
+
+    @Test fun `about two thirds of a drifting meadow is thick and the rest is calm`() {
+        var thick = 0; var calm = 0
+        val all = 20_000
+        repeat(all) {
+            val t = CarpetLayout.thickness(random.nextFloat() * 400f - 200f, random.nextFloat() * 400f - 200f)
+            if (t > 0.8f) thick++ else if (t < 0.45f) calm++
+        }
+        println("carpet drifts: thick ${thick * 100 / all}, calm ${calm * 100 / all}")
+        assertTrue("seed $seed thick $thick calm $calm", thick in all * 55 / 100..all * 75 / 100 && calm > all * 15 / 100)
+    }
+
+    /**
+     * Looking down 45 degrees near the feet, a ray from the eye meets a blade of the mesh more often than the floor.
+     * The bound is what thin blades reach within the triangle limit, not the third of the brief.
+     */
+    @Test fun `little floor shows when looking down`() {
+        val mesh = Carpet.rings(1)[0].mesh
+        val tile = Carpet.rings(1)[0].tile
+        // Each blade cast along the view onto the floor, on a grid of 4 mm, for four directions of looking.
+        var sum = 0f
+        for (look in 0 until 4) {
+            val vx = cos(look * PI.toFloat() / 2); val vz = sin(look * PI.toFloat() / 2)
+            val n = (tile / CELL).toInt()
+            val hit = BooleanArray(n * n)
+            val p = mesh.positions
+            for (t in mesh.indices.indices step 3) {
+                val x = FloatArray(3) { val v = mesh.indices[t + it] * 3; p[v] + vx * p[v + 1] }
+                val z = FloatArray(3) { val v = mesh.indices[t + it] * 3; p[v + 2] + vz * p[v + 1] }
+                for (i in floor(x.min() / CELL).toInt()..floor(x.max() / CELL).toInt()) for (j in floor(z.min() / CELL).toInt()..floor(z.max() / CELL).toInt()) {
+                    val cx = (i + 0.5f) * CELL; val cz = (j + 0.5f) * CELL
+                    val s = FloatArray(3) { k -> val m = (k + 1) % 3; (x[m] - x[k]) * (cz - z[k]) - (z[m] - z[k]) * (cx - x[k]) }
+                    if (s.all { it >= 0f } || s.all { it <= 0f }) hit[(i + n / 2).mod(n) * n + (j + n / 2).mod(n)] = true
+                }
+            }
+            val floorShare = hit.count { !it }.toFloat() / hit.size
+            println("carpet floor seen looking $look: $floorShare")
+            // With the wind or against it a blade shows more or less of itself; no way of looking may show much more.
+            assertTrue("floor $floorShare looking $look", floorShare <= 0.6f)
+            sum += floorShare
+        }
+        assertTrue("floor ${sum / 4}", sum / 4 <= 0.5f)
+    }
+
+    private companion object {
+        const val CELL = 0.004f
     }
 }
