@@ -100,7 +100,7 @@ class PreparedPartRig internal constructor(
         val shellRadii = FloatArray(skeleton.legCount)
         val legOf = shells?.legs?.map { shell ->
             val leg = skeleton.legIndex(shell.identity)
-            if (leg >= 0) {
+            if (leg >= 0 && skeleton.hasHip(shell.identity)) {
                 skeleton.turnAbout(leg, rig.frame.toCanonX(shell.hipX, shell.hipZ), shell.hipY, rig.frame.toCanonZ(shell.hipX, shell.hipZ))
                 shellRadii[leg] = shell.headRadius
             }

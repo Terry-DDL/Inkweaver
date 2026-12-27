@@ -49,7 +49,24 @@ object SoundBody {
                 changed = true
             }
         }
+        // The lower leg or foot of a leg drawn as a part of its own goes where its leg went, never to a place of its own.
+        for ((i, p) in before.parts.withIndex()) {
+            if (p !is Limb || p.move != PartMove.STEP) continue
+            val from = before.parts.indices.firstOrNull { continues(before.parts[it], p) } ?: continue
+            val old = before.parts[from] as Limb
+            val now = moved[from] as? Limb ?: continue
+            val a = old.nodes.size - 4; val b = now.nodes.size - 4
+            val goes = p.moved(now.nodes[b] - old.nodes[a], now.nodes[b + 1] - old.nodes[a + 1], now.nodes[b + 2] - old.nodes[a + 2])
+            if (!(goes as Limb).nodes.contentEquals((moved[i] as Limb).nodes)) { moved[i] = goes; changed = true }
+        }
         return if (changed) stood.with(moved, stood.details) else stood
+    }
+
+    /** [lower] begins where the leg [upper] ends, above its own end. */
+    private fun continues(upper: Part, lower: Limb): Boolean {
+        if (upper !is Limb || upper === lower || upper.move != PartMove.STEP || upper.mirror != lower.mirror) return false
+        val a = upper.nodes; val e = a.size - 4; val b = lower.nodes
+        return hypot(hypot(a[e] - b[0], a[e + 1] - b[1]), a[e + 2] - b[2]) < max(a[e + 3], b[3]) && b[b.size - 3] < a[e + 1]
     }
 
     fun join(design: FormDesign): FormDesign = each(design, { setDown(paired(wheels(it))) }) {

@@ -31,6 +31,9 @@ internal class Skeleton private constructor(
     private val identities: List<LegIdentity>,
     private val chains: List<BodySpec.Chain>,
     private val trunkPieces: Int,
+    /** A lower leg or foot drawn as a part of its own, by the leg it belongs to. */
+    private val feetOf: Map<LegIdentity, Int> = emptyMap(),
+    private val ground: Float = 0f,
 ) {
     class Appendage(val nodes: FloatArray, val detail: Boolean)
 
@@ -64,7 +67,7 @@ internal class Skeleton private constructor(
 
     /** The bones for a body that turns about ([pivotX], [pivotZ]) in its own space. */
     fun spec(pivotX: Float, pivotZ: Float, rearSlope: Float = Float.MAX_VALUE) =
-        BodySpec(trunk, heads.firstOrNull()?.center, legs, chains, pivotX, pivotZ, rearSlope, heads)
+        BodySpec(trunk, heads.firstOrNull()?.center, legs, chains, pivotX, pivotZ, rearSlope, heads, ground)
 
     /** [BodySpec.rearSlope] of a body whose meshes, in its own space, are [meshes]. */
     fun rearSlope(meshes: List<FloatArray>): Float {
@@ -117,7 +120,10 @@ internal class Skeleton private constructor(
 
     val legCount: Int get() = legs.size
 
-    fun legIndex(identity: LegIdentity): Int = identities.indexOf(identity)
+    fun legIndex(identity: LegIdentity): Int = identities.indexOf(identity).let { if (it >= 0) it else feetOf[identity] ?: -1 }
+
+    /** Whether [identity] is the piece of a leg that carries its hip. */
+    fun hasHip(identity: LegIdentity): Boolean = identity in identities
 
     /** Makes leg [i] turn about (x, y, z), in the body's own space: the centre of its shell's head. */
     fun turnAbout(i: Int, x: Float, y: Float, z: Float) = legs[i].turnAbout(x, y, z)
@@ -288,8 +294,12 @@ internal class Skeleton private constructor(
          * body's own space. Null when no leg has a length.
          */
         fun of(design: FormDesign, frame: BodyFrame, limbs: List<LegJoints>, hanging: List<Appendage>, isBody: (Limb) -> Boolean): Skeleton? {
-            val joints = limbs.filter { it.nodes.size >= 8 && it.nodes.all(Float::isFinite) }
-            if (joints.isEmpty()) return null
+            val drawnLegs = limbs.filter { it.nodes.size >= 8 && it.nodes.all(Float::isFinite) }
+            if (drawnLegs.isEmpty()) return null
+            val ground = design.parts.filterIsInstance<Limb>().filter { it.nodes.size >= 4 && it.nodes.size % 4 == 0 }
+                .minOfOrNull { l -> (0 until l.nodes.size / 4).minOf { l.nodes[it * 4 + 1] - l.nodes[it * 4 + 3] } } ?: 0f
+            val whole = wholeLegs(design, drawnLegs, ground)
+            val joints = whole.map { it.first }
             val legs = joints.map { it.nodes }
             class Solid(val part: Anatomy.FacePart, val c: FloatArray, val r: FloatArray)
             val solids = ArrayList<Solid>()
@@ -385,12 +395,14 @@ internal class Skeleton private constructor(
                 val pole = floatArrayOf(0f, 0f, 0f)
                 // The knee is the joint that stands out most; of a sculpted leg, most to the side its trunk bends it.
                 var most = 0f
-                for (i in 1 until n - 1) {
+                // A leg drawn in two parts bends where they meet.
+                val meet = whole[joints.indexOf(joint)].second
+                for (i in if (meet > 0) meet..meet else 1 until n - 1) {
                     val p = floatArrayOf(l[i * 4], l[i * 4 + 1], l[i * 4 + 2])
                     val t = (p[0] - hip[0]) * u[0] + (p[1] - hip[1]) * u[1] + (p[2] - hip[2]) * u[2]
                     val off = FloatArray(3) { p[it] - hip[it] - t * u[it] }
                     val far = sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2])
-                    val middle = t > 0.2f * line && t < 0.8f * line
+                    val middle = meet > 0 || t > 0.2f * line && t < 0.8f * line
                     val rank = if (joint.shaped) off[0] * joint.bend else far
                     if (middle && (rank > most || bend == 0f)) { most = rank; bend = far; knee = p; off.copyInto(pole) }
                 }
@@ -521,7 +533,46 @@ internal class Skeleton private constructor(
                 shapes += Shape(r[0], r[1], r[2], c[0], c[1], c[2], neckRadius, neckRadius, 1f, 1f, neckBone(i))
             }
             if (shapes.none { it.owner == TRUNK }) shapes += Shape(rear[0], rear[1], rear[2], front[0], front[1], front[2], 0.2f, 0.2f, 1f, 1f, TRUNK)
-            return Skeleton(shapes, trunk, heads, specLegs, joints.map { it.identity }, chains, pieces)
+            val feetOf = HashMap<LegIdentity, Int>()
+            for ((i, leg) in whole.withIndex()) leg.third?.let { feetOf[it] = i }
+            return Skeleton(shapes, trunk, heads, specLegs, joints.map { it.identity }, chains, pieces, feetOf, ground)
+        }
+
+        /**
+         * The legs as they are walked on. A part that begins where a leg ends in the air is the rest of that leg: the two
+         * are one, bending where they meet (its joint, else 0, and whose the second part was). What is drawn so high that
+         * no straightening would bring it to the ground, an arm held up, carries nothing.
+         */
+        private fun wholeLegs(design: FormDesign, limbs: List<LegJoints>, ground: Float): List<Triple<LegJoints, Int, LegIdentity?>> {
+            // Where the parts were drawn to meet, not where a leg that was shaped to stand has its joints.
+            val drawn = limbs.map { (design.parts.getOrNull(it.identity.partIndex) as? Limb)?.nodes ?: it.nodes }
+            fun end(l: FloatArray) = l.size - 4
+            fun apart(a: FloatArray, ao: Int, b: FloatArray) = hypot(hypot(a[ao] - b[0], a[ao + 1] - b[1]), a[ao + 2] - b[2])
+            val taken = HashSet<Int>()
+            val rest = HashMap<Int, Int>()
+            for ((i, upper) in limbs.withIndex()) {
+                if (i in taken) continue
+                val a = drawn[i]
+                val j = limbs.indices.firstOrNull { j ->
+                    val b = drawn[j]
+                    j != i && j !in taken && j !in rest && limbs[j].identity.side == upper.identity.side &&
+                        apart(a, end(a), b) < max(a[end(a) + 3], b[3]) && b[end(b) + 1] < a[end(a) + 1]
+                } ?: continue
+                rest[i] = j; taken += j
+            }
+            val all = limbs.indices.filter { it !in taken }.map { i ->
+                val upper = limbs[i]
+                val j = rest[i] ?: return@map Triple(upper, 0, null as LegIdentity?)
+                val lower = limbs[j].nodes
+                val joined = upper.nodes + lower.copyOfRange(4, lower.size)
+                Triple(LegJoints(upper.identity, joined, upper.bend, false), upper.nodes.size / 4 - 1, limbs[j].identity)
+            }
+            val carrying = all.filter { (leg, _, _) ->
+                val l = leg.nodes
+                val length = (0 until l.size / 4 - 1).sumOf { gap(l, it, it + 1).toDouble() }.toFloat()
+                l[end(l) + 1] - l[end(l) + 3] - ground < 0.25f * length || l[1] - ground <= length
+            }
+            return carrying.ifEmpty { all }
         }
 
         private fun gap(l: FloatArray, i: Int, j: Int): Float {

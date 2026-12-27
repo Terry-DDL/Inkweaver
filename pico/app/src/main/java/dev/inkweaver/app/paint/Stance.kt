@@ -27,11 +27,22 @@ internal class Stance private constructor(
     private var spread = 0f
     /** The turn of the front, in radians of `atan2(z, x)`. */
     var turn = 0f; private set
+    private var beat = 0f
+    private var stretch = 0f
 
-    val active: Boolean get() = abs(tip) + abs(lean) + abs(spread) + abs(turn) + abs(rise) + abs(curl) > 0.002f
+    val active: Boolean get() = abs(tip) + abs(lean) + abs(spread) + abs(turn) + abs(rise) + abs(curl) + abs(beat) + abs(stretch) > 0.002f
+
+    /**
+     * The strokes of a body that does not wind (IW-194): [tail] lifts and lowers its rear third, as a whale's fluke
+     * goes; [along] draws it out and gathers it, as what creeps without legs does. Each -1 to 1.
+     */
+    fun stroke(tail: Float, along: Float) {
+        beat = tail * BEAT * length
+        stretch = along * STRETCH
+    }
 
     fun reset() {
-        tip = 0f; lean = 0f; spread = 0f; turn = 0f; rise = 0f; curl = 0f
+        tip = 0f; lean = 0f; spread = 0f; turn = 0f; rise = 0f; curl = 0f; beat = 0f; stretch = 0f
     }
 
     fun update(dt: Float, tip: Float, lean: Float, spread: Float, turn: Float, rise: Float = 0f, curl: Float = 0f) {
@@ -108,6 +119,15 @@ internal class Stance private constructor(
         val front = smooth((u - FRONT_FROM) / (1f - FRONT_FROM))
         var y = py + up * tip * if (legless) front else 2f * smooth(u) - 1f
         var z = pz * (1f + spread)
+        if (stretch != 0f) {
+            // Longer it is flatter, gathered it is higher: it keeps its bulk, and what lies on the ground stays there.
+            x += stretch * (px - back - length * PIVOT)
+            y -= up * stretch * GATHERS
+        }
+        if (beat != 0f) {
+            val aft = ((TAIL - u) / TAIL).coerceAtLeast(0f)
+            y += beat * aft * aft
+        }
         // The front third comes up like a neck, the head staying level so that the face is seen; feet stay down.
         val w = rise * if (legless) front else smooth((u - RISE_FROM) / (RISE_FULL - RISE_FROM))
         if (w != 0f) {
@@ -129,6 +149,11 @@ internal class Stance private constructor(
 
     companion object {
         private const val PIVOT = 0.5f
+        /** The rear third strokes, its end this far up and down for the length of the body. */
+        private const val TAIL = 0.45f
+        private const val BEAT = 0.12f
+        private const val STRETCH = 0.1f
+        private const val GATHERS = 0.6f
         private const val FRONT_FROM = 0.62f
         private const val STEP = 0.02f
         private const val RISE_FROM = 0.35f

@@ -5,7 +5,10 @@ import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.WaveAxis
+import dev.inkweaver.app.form.LegOrder
 import kotlin.math.abs
+import kotlin.math.PI
+import kotlin.math.sin
 
 private const val EASE_SEC = 0.30f
 private const val FLAP_EASE_SEC = 0.30f
@@ -16,6 +19,8 @@ private const val SWING_DAMP = 0.35f
 private const val MOST_SWING = 0.25f
 private const val SWING_RATE = 0.6f
 private const val SECTORS = 24
+/** Strokes a second of a tail or of a creeping body, at an even temper. */
+private const val STROKES = 0.7f
 
 /** Eases the walking pose of one rig in while its subject moves and out when it stops (IW-36). */
 internal class RigDrive(private val prepared: PreparedPartRig?, private val pivotX: Float = 0f, private val pivotZ: Float = 0f) {
@@ -150,6 +155,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
     private var waved: MotionParams? = null
     private var calm: MotionParams? = null
     private var calmLeft = 0f
+    private var strokeClock = 0f
+    private var creeping = 0f
 
     /** [motion] with the share [left] of its wave, the rest of which the spine carries as a whole. */
     private fun unwaved(motion: MotionParams, left: Float): MotionParams {
@@ -223,6 +230,12 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             val turn = if (life.long) -life.headYaw * uncurled else 0f
             val spread = life.spread * (1f - 0.35f * flapWeight)
             stance?.update(dt, life.tip, life.lean, spread, turn, if (winds) 0f else life.rise * uncurled, if (winds) 0f else life.curl * uncurled)
+            strokeClock += dt.coerceIn(0f, 0.05f) * STROKES * life.motion.tempo
+            val cycle = sin(2f * PI.toFloat() * strokeClock)
+            val swims = life.motion.carry == MotionCarry.FLOAT && life.motion.waveAxis == WaveAxis.UP
+            val creeps = pr.rig.legCount == 0 && life.motion.carry == MotionCarry.GROUND
+            creeping += ((if (creeps && life.speedNow > 0.05f) 1f else 0f) - creeping).coerceIn(-dt, dt)
+            stance?.stroke(if (!winds && swims) cycle * life.motion.wave.coerceIn(0f, 1f) * weight else 0f, if (winds) 0f else cycle * creeping)
         }
         // Limbs may be posed while the walking pose itself is at rest.
         val blend = maxOf(weight, hold)
@@ -249,6 +262,8 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         val allowFlap = flapWeight > 1e-3f
         if (walkingPose && walker != null && life != null) {
             life.walker = walker
+            walker.bounding = if (life.motion.order == LegOrder.TOGETHER) life.motion.spring else 0f
+            walker.rocking = if (life.motion.order == LegOrder.PAIRS) life.motion.spring else 0f
             pr.rig.poseAppendages(
                 phase, life.motion, allowFlap, flapWeight, weight,
                 form?.open ?: 0f, swingSide, swingUp, walker, wide = life.wings,
