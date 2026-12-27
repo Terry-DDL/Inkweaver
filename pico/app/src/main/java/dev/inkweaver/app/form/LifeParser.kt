@@ -66,7 +66,7 @@ object LifeParser {
         // A thing that cannot move has no bond.
         val bond = if (canMove) parseBond(o["bond"]) else null
         if (idle.isEmpty() && near.isEmpty() && touch.isEmpty() && motion == null && rules.isEmpty() && temper == null && can == null && trick.isEmpty() && bond == null && stature == null && own.isEmpty() && heed == 0f) {
-            return LifeDefaults.forKind(kind, nature)
+            return LifeDefaults.forKind(kind, nature).wordless()
         }
         return LifePlan(
             mood = mood,
@@ -276,4 +276,11 @@ object LifeParser {
         if (!d.isFinite()) return default
         return d.toFloat().coerceIn(lo, hi)
     }
+
+    /** A stand-in for an answer that says nothing about the being: it behaves as ever, and the scroll has no word for it. */
+    private fun LifePlan.wordless() = LifePlan(
+        mood = "", size = size, idle = idle, near = near, touch = touch, voice = voice, motion = motion, material = material,
+        rules = rules, temper = effectiveTemper(), can = can, trick = trick, bond = bond, stature = stature, own = own,
+        front = front, heed = heed,
+    )
 }

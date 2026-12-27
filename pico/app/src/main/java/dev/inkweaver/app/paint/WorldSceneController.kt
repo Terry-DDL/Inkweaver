@@ -50,7 +50,7 @@ class WorldSceneController {
     val originOffset: Vec3 = Vec3(kitOriginOffset.x, kitOriginOffset.y, kitOriginOffset.z)
     private val drawOrderGroup = DrawOrderGroup.create()
     /** Where the sheet waits (IW-201): beside [rootEntity], drawn before any world. */
-    internal val paperPlace = PaperPlace(drawOrderGroup)
+    internal val paperPlace = PaperPlace(drawOrderGroup, kitOriginOffset)
     private val environment = SharedEnvironment(rootEntity, drawOrderGroup, kitOriginOffset)
 
     private val scenes = SceneBuilder(environment)
@@ -449,7 +449,8 @@ class WorldSceneController {
             val weight = if (inHandover) WorldInMaking.gather(lastHandover) else 1f
             standing?.applyMaking(makingElapsedSec, weight, inHandover)
         } else {
-            standing?.applyMaking(0f, 0f)
+            // A world on its way back to the sheet brings nothing new out of the mist.
+            standing?.applyMaking(0f, 0f, inHandover = lastGather > 0f)
         }
         val standsStill = worldStands() && !waitingInk
         touch.setStanding(standsStill)
