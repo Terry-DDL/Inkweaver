@@ -85,6 +85,8 @@ internal fun FloatingFreeInkSheet(
     ended: Boolean = false,
     washed: InkStroke? = null,
     onSkip: () -> Unit = {},
+    /** Not to be seen yet, but the pen already draws on it. */
+    unseen: Boolean = false,
 ) {
     val told = remember(story) { Animatable(0f) }
     LaunchedEffect(story) { told.animateTo(1f, tween(STORY_MS, delayMillis = STORY_WAIT_MS, easing = LinearEasing)) }
@@ -110,6 +112,7 @@ internal fun FloatingFreeInkSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .alpha(if (unseen) 0f else 1f)
             .graphicsLayer { val k = 1f - 0.02f * press.value; scaleX = k; scaleY = k }
             .drawBehind {
                 drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)

@@ -66,7 +66,6 @@ internal class DeskFlow(
     /** A seal has struck the sheet; a second strike of the same seal moves its mark. */
     fun mark(mark: SealMark) {
         marks = marks.filter { it.kind != mark.kind } + mark
-        onStamped()
     }
 
     /** A touch of the water bowl takes the last stroke off the paper. */
@@ -86,6 +85,7 @@ internal class DeskFlow(
     fun hold(mark: SealMark) {
         if (!ended || desk.step != DeskStep.OPEN) return
         mark(mark)
+        onStamped()
         holdLeft = HOLD_SEC
     }
 
@@ -98,6 +98,16 @@ internal class DeskFlow(
         }
         desk.skip()
         changed(before)
+    }
+
+    /** The pen came down on a sheet still on its way: it lies open at once, and the stroke goes on. */
+    fun penDown() {
+        if (step != DeskStep.OPEN && step != DeskStep.STAMPED) skip()
+    }
+
+    /** Once the story is there: a mark it was drawn over moves to where nothing is. */
+    fun clearMarks(lines: List<InkStroke>) {
+        marks = marks.map { it.copy(at = freeSpot(lines, listOf(it.at) + FIRST_MARK_PLACES)) }
     }
 
     private fun roll() {

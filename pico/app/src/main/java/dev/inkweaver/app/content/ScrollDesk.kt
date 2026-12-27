@@ -21,6 +21,19 @@ internal enum class DeskStep(val seconds: Float) {
  */
 internal data class RollPose(val x: Float, val y: Float, val z: Float, val along: Float, val length: Float, val open: Float)
 
+internal enum class SheetPanel { SHOWN, UNSEEN, AWAY }
+
+/**
+ * Where the sheet's panel is. While a sheet opens or comes back it stands unseen in its place already, so that the
+ * first pen-down is drawn from its first point.
+ */
+internal fun sheetPanel(step: DeskStep, proxyActive: Boolean, worldOpacity: Float, comingBack: Boolean, drawnSince: Boolean): SheetPanel = when {
+    comingBack && worldOpacity <= 0.5f -> if (drawnSince) SheetPanel.SHOWN else SheetPanel.UNSEEN
+    proxyActive || worldOpacity > 0.005f -> SheetPanel.AWAY
+    step == DeskStep.OPEN || step == DeskStep.STAMPED -> SheetPanel.SHOWN
+    else -> SheetPanel.UNSEEN
+}
+
 /** The course of one scroll after another. A touch ([skip]) ends whatever is under way. */
 internal class ScrollDesk {
     var step = DeskStep.OPENING

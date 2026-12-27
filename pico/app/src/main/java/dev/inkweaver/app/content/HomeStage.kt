@@ -110,6 +110,8 @@ fun HomeStage(
     var moverTimeSec by remember { mutableFloatStateOf(0f) }
     var proxyActive by remember { mutableStateOf(false) }
     var isReturning by remember { mutableStateOf(false) }
+    var unseen by remember { mutableStateOf(false) }
+    val returnedAt = remember { intArrayOf(0) }
     var canvasBounds by remember { mutableStateOf(CanvasPanelBounds()) }
     val barFollow = remember { BarFollow() }
 
@@ -169,6 +171,7 @@ fun HomeStage(
     // Every strike comes here, with its place: the way into the world is built upon this.
     val onStrike: (SealStrike) -> Unit = { strike ->
         Log.i(TAG, "seal strike ${strike.kind} x=${strike.x} y=${strike.y} z=${strike.z}")
+        worldSound.play(SoundEvent.SEAL_STRIKE)
         if (strike.kind == SealKind.FIRST && canEnterWorld(inkState.strokes)) {
             deskFlow.mark(SealMark(strike.onPaper!!, strike.kind))
             onEnterDrawing()
@@ -308,6 +311,7 @@ fun HomeStage(
                     homeRoot.place(home[0])
                 }
                 if (frame.paperOpacity <= 0.5f) { moveHome(); carry(1f) }
+                returnedAt[0] = inkState.revision
                 isReturning = true; proxyActive = true
                 driver.runReturn { next ->
                     // Taken again in every frame before the sheet shows, so that it is where the person is then.
@@ -326,7 +330,9 @@ fun HomeStage(
             if (ending && drawn != null) storyJob[0] = scope.launch {
                 val lines = written?.await().orEmpty()
                 deskFlow.tell(lines, drawn.sourceRevision)
-                deskFlow.hold(SealMark(freeSpot(drawn.strokes + lines, SECOND_MARK_PLACES), SealKind.SECOND))
+                val all = drawn.strokes + lines
+                deskFlow.clearMarks(all)
+                deskFlow.hold(SealMark(freeSpot(all, SECOND_MARK_PLACES, deskFlow.marks.map { it.at }), SealKind.SECOND))
                 Log.i(TAG, "story strokes=${lines.size}")
             }
             away = false
@@ -373,7 +379,8 @@ fun HomeStage(
             inkState = inkState,
             brushes = paperBrushes,
             onCanvasBounds = { canvasBounds = it },
-            onStrokeStart = { worldSound.play(SoundEvent.BRUSH) },
+            onStrokeStart = { deskFlow.penDown(); worldSound.play(SoundEvent.BRUSH) },
+            unseen = unseen,
             story = deskFlow.story,
             marks = deskFlow.marks,
             ended = deskFlow.ended,
@@ -396,12 +403,6 @@ fun HomeStage(
             TapPad(at(DeskLayout.BOWL_X)) { wash() }
         }
     }
-    val skipPad = attachmentPanelComponent(
-        size = panelSize(ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.dp, ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.dp),
-    ) {
-        returnOnBack()
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { deskFlow.skip() } })
-    }
     val worldPads = attachmentPanelComponent(size = panelSize(dpOf(WORLD_PADS_WIDE_M), dpOf(WORLD_PADS_HIGH_M))) {
         returnOnBack()
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -420,7 +421,6 @@ fun HomeStage(
     fun panelEntity(name: String, panel: AttachmentPanelComponent) =
         Entity().apply { setName(name); components[AttachmentPanelComponent::class.java] = panel }
     val deskPadsEntity = remember { panelEntity("InkDeskPads", deskPads) }
-    val skipPadEntity = remember { panelEntity("InkSkipPad", skipPad) }
     // Inside, drawn as interface, over the grass and whoever stands near.
     fun overWorld(entity: Entity) = entity.apply { components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f) }
     val worldPadsEntity = remember { overWorld(panelEntity("InkWorldPads", worldPads)) }
@@ -607,7 +607,7 @@ fun HomeStage(
             for (thing in listOf(onDesk.first.entity, onDesk.second.entity, onDesk.bowl)) homeRoot.addChild(thing)
             val c2 = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             onDesk.bowl.stand(c2.x + DeskLayout.BOWL_X, c2.y + DeskLayout.LEDGE_TOP, c2.z + DeskLayout.SEAL_Z)
-            for (pad in listOf(deskPadsEntity, skipPadEntity)) homeRoot.addChild(pad)
+            homeRoot.addChild(deskPadsEntity)
             deskFlow.start()
             // The second seal follows the head in stage metres, so it hangs in the stage itself.
             content.addEntity(byHead)
@@ -623,7 +623,12 @@ fun HomeStage(
         update = { _, _ ->
             val w = frame.worldOpacity.coerceIn(0f, 1f)
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-            val showRealPanel = !proxyActive && w <= 0.005f && deskFlow.sheetThere
+            val panel = sheetPanel(
+                deskFlow.step, proxyActive, w,
+                comingBack = isReturning && !deskFlow.ended, drawnSince = inkState.revision != returnedAt[0],
+            )
+            unseen = panel == SheetPanel.UNSEEN
+            val showRealPanel = panel != SheetPanel.AWAY
             paperEntity.components[TransformComponent::class.java]?.apply {
                 if (showRealPanel) { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
                 else { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
@@ -635,7 +640,6 @@ fun HomeStage(
             deskPadsEntity.layPad(usable, Vector3(c.x + DESK_PADS_X, padY, padZ), padScale)
             desk[0]?.show(w <= 0.5f)
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false }
-            skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec, frame.wayIn)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
