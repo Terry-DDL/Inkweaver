@@ -44,12 +44,17 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /** Where the person's head is and which way it looks, in stage metres; [fx], [fy], [fz] is one metre of view. */
-internal class HeadView(val x: Float, val y: Float, val z: Float, val fx: Float, val fy: Float, val fz: Float) {
+internal class HeadView(
+    val x: Float, val y: Float, val z: Float, val fx: Float, val fy: Float, val fz: Float,
+    /** The head's right side over the ground; for a level head it follows from where it looks. */
+    val rx: Float = -fz, val rz: Float = fx,
+) {
     companion object {
         /** A head turned by the unit quaternion [qx], [qy], [qz], [qw] looks along its own -z. */
         fun of(x: Float, y: Float, z: Float, qx: Float, qy: Float, qz: Float, qw: Float) = HeadView(
             x, y, z,
             -2f * (qx * qz + qw * qy), -2f * (qy * qz - qw * qx), -(1f - 2f * (qx * qx + qy * qy)),
+            1f - 2f * (qy * qy + qz * qz), 2f * (qx * qz - qw * qy),
         )
     }
 }

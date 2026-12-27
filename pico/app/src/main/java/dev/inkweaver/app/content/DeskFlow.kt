@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,16 +52,16 @@ internal class DeskFlow(
 
     fun takeSeal() {
         if (desk.step != DeskStep.OPEN || seal.at != null) return
-        seal = seal.copy(taken = !seal.taken)
+        seal = seal.touched(SystemClock.uptimeMillis())
         show()
         Log.i(TAG, "desk seal taken=${seal.taken}")
     }
 
     fun stamp(at: PaperSpot) {
         if (desk.step != DeskStep.OPEN || !canEnterWorld(inkState.strokes)) return
-        seal = seal.copy(taken = false, at = at)
+        if (!desk.stamp { picture(inkState.strokes, at) }) return
+        seal = SheetSeal(at = at)
         onStamped()
-        desk.stamp()
         changed(DeskStep.OPEN)
     }
 
@@ -74,27 +75,32 @@ internal class DeskFlow(
 
     /** The sheet is back from its world. */
     fun returned() {
-        seal = SheetSeal(returnedRevision = inkState.revision)
+        seal = SheetSeal()
         show()
     }
 
     /** "New drawing": the sheet goes away as it is. An empty one stays. */
     fun putAway() {
-        if (inkState.strokes.isEmpty() || !desk.putAway()) return
+        if (inkState.strokes.isEmpty() || !desk.putAway { picture(inkState.strokes, seal.at) }) return
         changed(DeskStep.OPEN)
     }
 
+    /** The sheet as it is now, as the picture that is rolled up; false, and the old one kept, if that fails. */
+    private fun picture(strokes: List<InkStroke>, stamp: PaperSpot?): Boolean =
+        runCatching { proxy.uploadSnapshot(brushes, strokes, bounds(), story, stamp) }
+            .onFailure { Log.w(TAG, "desk picture failed: $it") }
+            .isSuccess
+
     private fun changed(before: DeskStep) {
         val now = desk.step
-        // The sheet with its lines and seal becomes the picture that is rolled up; then there is nothing on it.
+        // Its picture was made before the desk moved: now there is nothing on the sheet.
         val leaves = before == DeskStep.STAMPED || (before == DeskStep.OPEN && now == DeskStep.ROLLING)
         if (leaves) {
-            proxy.uploadSnapshot(brushes, inkState.strokes, bounds(), story, seal.at)
             inkState.reset()
             seal = SheetSeal()
             story = emptyList()
         }
-        if (now == DeskStep.OPENING) proxy.uploadSnapshot(brushes, emptyList(), bounds())
+        if (now == DeskStep.OPENING) picture(emptyList(), null)
         step = now
         show()
         Log.i(TAG, "desk step=$now finished=${desk.finished}")

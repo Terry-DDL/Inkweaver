@@ -180,15 +180,15 @@ internal class PaperProxyOverlay {
         stamp: PaperSpot? = null,
     ) {
         val proxyBmp = renderProxyBitmap(brushes, strokes, bounds, story, stamp)
-        proxyTex?.close()
         val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "inkweaver_paper_proxy")
+        proxyTex?.close()
         proxyTex = newProxyTex
         proxyMat?.setBaseColorTextureParameter(MaterialTextureParameter(newProxyTex, sampler))
         rollMat?.setBaseColorTextureParameter(MaterialTextureParameter(newProxyTex, sampler))
 
         val spreadBmp = renderInkSpreadBitmap(strokes, bounds)
-        waitTex?.close()
         val newSpreadTex = WorldTextures.uploadBitmap(spreadBmp, "inkweaver_paper_spread", premultiplied = false)
+        waitTex?.close()
         waitTex = newSpreadTex
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
     }

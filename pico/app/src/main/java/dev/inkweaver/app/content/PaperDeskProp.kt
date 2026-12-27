@@ -188,9 +188,10 @@ internal class PaperDeskProp {
         pose?.let { place(roll, it) }
         // The top one of the blank pile is the one that rises.
         blanks.lastOrNull()?.enabled = step != DeskStep.OPENING
-        if (done.size < finished) {
-            while (done.size < finished) done += scroll(DeskLayout.finishedSlot(done.size, finished), tied = true)
-            done.forEachIndexed { i, one -> place(one, DeskLayout.finishedSlot(i, finished)) }
+        val shown = minOf(finished, DeskLayout.SHOWN)
+        if (done.size < shown) {
+            while (done.size < shown) done += scroll(DeskLayout.finishedSlot(done.size, shown), tied = true)
+            done.forEachIndexed { i, one -> place(one, DeskLayout.finishedSlot(i, shown)) }
         }
         placeSeal(sealTaken)
     }

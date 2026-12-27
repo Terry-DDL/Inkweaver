@@ -32,14 +32,14 @@ internal class ScrollDesk {
         private set
     private var stamped = false
 
-    /** The sheet has the person's seal: it will join the finished ones. */
-    fun stamp(): Boolean = leave(DeskStep.STAMPED, stamped = true)
+    /** The sheet has the person's seal: it will join the finished ones. It stays if no [picture] of it can be made. */
+    fun stamp(picture: () -> Boolean = { true }): Boolean = leave(DeskStep.STAMPED, stamped = true, picture)
 
     /** Put away without a stamp. */
-    fun putAway(): Boolean = leave(DeskStep.ROLLING, stamped = false)
+    fun putAway(picture: () -> Boolean = { true }): Boolean = leave(DeskStep.ROLLING, stamped = false, picture)
 
-    private fun leave(first: DeskStep, stamped: Boolean): Boolean {
-        if (step != DeskStep.OPEN) return false
+    private fun leave(first: DeskStep, stamped: Boolean, picture: () -> Boolean): Boolean {
+        if (step != DeskStep.OPEN || !picture()) return false
         this.stamped = stamped
         enter(first)
         return true
@@ -93,7 +93,7 @@ internal class ScrollDesk {
             }
             DeskStep.LEAVING -> between(
                 RollPose(0f, top, ROLL_Z, 0f, 1f, -1f),
-                if (stamped) DeskLayout.finishedSlot(finished, finished + 1) else DeskLayout.AWAY,
+                if (stamped) DeskLayout.arrivalSlot(finished) else DeskLayout.AWAY,
                 elapsed / DeskStep.LEAVING.seconds,
             )
             else -> null
@@ -133,6 +133,8 @@ internal object DeskLayout {
     const val BLANKS = 5
     /** Finished scrolls side by side at full spacing. */
     const val ROOM = 8
+    /** At most this many finished scrolls are drawn; older ones are only counted. */
+    const val SHOWN = 12
     private const val GAP = 0.043f
     private const val PILE_Z = 0.08f
     private val LEFT = -(w * 0.535f + 0.20f)
@@ -151,6 +153,12 @@ internal object DeskLayout {
         return RollPose(x, TABLE_TOP + ROLL_R + if (upper) ROLL_R * 1.7f else 0f, PILE_Z, 1f, SMALL, -1f)
     }
 
+    /** Where the next finished scroll comes down when there are [finished] already. */
+    fun arrivalSlot(finished: Int): RollPose {
+        val n = minOf(finished + 1, SHOWN)
+        return finishedSlot(n - 1, n)
+    }
+
     /** Place of finished scroll [i] of [n], oldest first. Beyond [ROOM] the older ones lie closer together. */
     fun finishedSlot(i: Int, n: Int): RollPose {
         val newest = ROOM / 2
@@ -164,12 +172,24 @@ internal object DeskLayout {
 }
 
 /**
- * The person's seal on the sheet that is open: taken from the desk, or set by a tap on a sheet that has just come back.
+ * The person's seal on the sheet that is open: taken from the desk, and only then does it stamp.
  * [at] is where it was stamped, in shares of the canvas.
  */
-internal data class SheetSeal(val taken: Boolean = false, val returnedRevision: Int? = null, val at: PaperSpot? = null) {
-    /** A tap on the sheet stamps it: the seal is in the hand, or nothing was drawn since the sheet came back. */
-    fun tapStamps(revision: Int): Boolean = at == null && (taken || revision == returnedRevision)
+internal data class SheetSeal(val taken: Boolean = false, val takenAtMs: Long = 0L, val at: PaperSpot? = null) {
+    /** A touch of the seal on the desk at [nowMs] takes it or puts it back; the second of a double tap does nothing. */
+    fun touched(nowMs: Long): SheetSeal = when {
+        at != null -> this
+        !taken -> copy(taken = true, takenAtMs = nowMs)
+        nowMs - takenAtMs < DOUBLE_TAP_MS -> this
+        else -> copy(taken = false)
+    }
+
+    /** The finger's lift from the sheet stamps it. */
+    val stamps: Boolean get() = taken && at == null
+
+    private companion object {
+        const val DOUBLE_TAP_MS = 600L
+    }
 }
 
 /** A place on the canvas in shares of its width and height. */

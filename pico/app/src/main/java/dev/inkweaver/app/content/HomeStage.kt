@@ -52,6 +52,7 @@ private const val CONTROLS_PANEL_WIDTH_DP = 444f
 private const val CONTROLS_PANEL_HEIGHT_DP = 76f
 private const val CONTROLS_PANEL_WIDTH_M = 0.42f
 private const val SEAL_PAD_DP = 100f
+private const val SHEET_UNSEEN = 0.005f
 /** Ends below the canvas, so that it takes no stroke from it. */
 private const val SEAL_PAD_M = 0.09f
 
@@ -103,10 +104,11 @@ fun HomeStage(
     // "New drawing" without a stamp: the sheet comes back and then goes away as it is.
     val putAway = remember { booleanArrayOf(false) }
     // True from Enter until the sheet is back.
-    val away = remember { booleanArrayOf(false) }
+    var away by remember { mutableStateOf(false) }
     val onEnterDrawing: () -> Unit = {
-        // A second press must not start a second entry.
-        if (!isEntered && canEnterWorld(inkState.strokes)) {
+        // Only a sheet that lies open goes: not one on its way, and not the one still coming back.
+        if (!isEntered && !away && deskFlow.step == DeskStep.OPEN && deskFlow.seal.at == null && canEnterWorld(inkState.strokes)) {
+            away = true
             val captured = inkState.captureEntrySnapshot()
             entrySnapshot = captured; isEntered = true
             Log.i(TAG, "Enter spatial artwork: rev=${captured.sourceRevision} strokes=${captured.strokes.size}")
@@ -122,7 +124,7 @@ fun HomeStage(
         isAiReady = { timeline.phase == EnterWorldTimeline.Phase.STEADY && !frame.painting && frame.title != null },
         rawHmdHead = { headInSubjectLocal(hmdTracking, worldController) },
         hmdStatus = { "state=${hmdTracking.state} support=${hmdTracking.supportState}" },
-        onEnter = onEnterDrawing,
+        onEnter = { deskFlow.skip(); onEnterDrawing() },
         onReturn = { isEntered = false },
         onDesk = { command ->
             when (command) {
@@ -175,8 +177,6 @@ fun HomeStage(
 
     LaunchedEffect(isEntered, entrySnapshot) {
         if (isEntered) {
-            deskFlow.skip()
-            away[0] = true
             val snap = entrySnapshot ?: return@LaunchedEffect
             proxyActive = true
             carriedFrom[0] = null; carry(0f)
@@ -186,7 +186,7 @@ fun HomeStage(
                     brushes = paperBrushes,
                     bounds = canvasBounds,
                     onBuildFailed = {
-                        away[0] = false
+                        away = false
                         isEntered = false
                         entrySnapshot = null
                         isReturning = false
@@ -203,38 +203,46 @@ fun HomeStage(
         } else {
             if (timeline.isActiveWorld) {
                 // Button, back key and "New drawing" all come here. The place moves only while the sheet is not seen.
-                if (frame.paperOpacity <= 0.5f) {
-                    val old = home[0]
-                    // Where the stage draws its own zero, as seen by the head tracking.
-                    val at = homeRoot.convertPositionTo(Vector3(0f, 0f, 0f), null)
-                    home[0] = Home.of(headView(hmdTracking), old, at?.let { it.x - old.x } ?: 0f, at?.let { it.z - old.z } ?: 0f)
+                val old = home[0]
+                // Where the stage draws its own zero, as seen by the head tracking.
+                val at = homeRoot.convertPositionTo(Vector3(0f, 0f, 0f), null)
+                val offX = at?.let { it.x - old.x } ?: 0f
+                val offZ = at?.let { it.z - old.z } ?: 0f
+                val moveHome = {
+                    home[0] = Home.of(headView(hmdTracking), home[0], offX, offZ)
                     carriedFrom[0] = old
-                    homeRoot.place(home[0]); carry(1f)
-                    Log.i(TAG, "home x=${home[0].x} z=${home[0].z} yaw=${home[0].yawDeg}")
+                    homeRoot.place(home[0])
                 }
+                if (frame.paperOpacity <= 0.5f) { moveHome(); carry(1f) }
                 isReturning = true; proxyActive = true
                 driver.runReturn { next ->
+                    // Taken again in every frame before the sheet shows, so that it is where the person is then.
+                    if (next.paperOpacity <= SHEET_UNSEEN) moveHome()
                     frame = next
                     carry(1f - next.worldGather)
                 }
+                Log.i(TAG, "home x=${home[0].x} z=${home[0].z} yaw=${home[0].yawDeg}")
             }
             isReturning = false; proxyActive = false
             frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
             worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
             carriedFrom[0] = null; carry(0f)
-            if (away[0]) {
+            if (away) {
                 deskFlow.returned()
                 if (putAway[0]) deskFlow.putAway()
             }
-            away[0] = false
+            away = false
             putAway[0] = false
         }
     }
 
-    // The system's back leads to the paper, as the button does; on the paper it is left to the system.
+    // The system's back leads to the paper, as the button does. While the sheet or a scroll is on its way it is held;
+    // only on a sheet that lies still is it left to the system.
     val returnOnBack = @Composable {
-        SystemBack(enabled = isEntered) { isEntered = false; Log.i(TAG, "Return to paper by back key") }
+        SystemBack(enabled = isEntered || away || deskFlow.step != DeskStep.OPEN) {
+            if (isEntered) { isEntered = false; Log.i(TAG, "Return to paper by back key") } else Log.i(TAG, "back key held")
+        }
     }
     returnOnBack()
     var barPose by remember { mutableStateOf<BarPose?>(null) }

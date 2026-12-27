@@ -56,6 +56,20 @@ class HomeTest {
     }
 
     @Test
+    fun aHeadBowedDeeplyStillGivesItsHeading() {
+        repeat(200) {
+            val yaw = any(-179f, 179f); val pitch = any(-89.9f, 30f)
+            // Turned about up, then tipped about its own right side, as a headset reports it.
+            val y = Math.toRadians(yaw / 2.0); val p = Math.toRadians(pitch / 2.0)
+            val h = HeadView.of(
+                0f, 1.6f, 0f,
+                (cos(y) * sin(p)).toFloat(), (sin(y) * cos(p)).toFloat(), (-sin(y) * sin(p)).toFloat(), (cos(y) * cos(p)).toFloat(),
+            )
+            assertEquals("yaw at pitch $pitch, seed=$seed", yaw, Home.of(h, Home(yawDeg = 90f)).yawDeg, 0.1f)
+        }
+    }
+
+    @Test
     fun stageAndLayoutAgreeAfterAMove() {
         repeat(200) {
             val home = Home(any(-20f, 20f), any(-20f, 20f), any(-180f, 180f))

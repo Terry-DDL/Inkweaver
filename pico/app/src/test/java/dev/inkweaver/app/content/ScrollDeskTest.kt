@@ -74,12 +74,32 @@ class ScrollDeskTest {
     }
 
     @Test
-    fun aTapStampsOnlyASheetJustBackOrWithTheSealInHand() {
-        assertFalse(SheetSeal().tapStamps(3))
-        assertTrue(SheetSeal(returnedRevision = 3).tapStamps(3))
-        assertFalse("drawn on since", SheetSeal(returnedRevision = 3).tapStamps(4))
-        assertTrue(SheetSeal(taken = true).tapStamps(4))
-        assertFalse("only once", SheetSeal(taken = true, at = PaperSpot(0.5f, 0.5f)).tapStamps(4))
+    fun onlyTheSealInHandStampsAndADoubleTapKeepsItThere() {
+        assertFalse(SheetSeal().stamps)
+        val taken = SheetSeal().touched(1_000)
+        assertTrue(taken.stamps)
+        assertTrue("double tap", taken.touched(1_200).stamps)
+        assertFalse("put back", taken.touched(2_000).stamps)
+        assertFalse("only once", taken.copy(at = PaperSpot(0.5f, 0.5f)).stamps)
+    }
+
+    @Test
+    fun theSheetStaysWhenNoPictureOfItCanBeMade() {
+        val desk = open()
+        assertFalse(desk.stamp { false })
+        assertFalse(desk.putAway { false })
+        assertEquals(DeskStep.OPEN, desk.step)
+        assertTrue(desk.stamp { true })
+        desk.skip()
+        assertEquals(1, desk.finished)
+    }
+
+    @Test
+    fun theNextScrollComesDownAmongTheShownOnes() {
+        for (finished in 0..60) {
+            val n = minOf(finished + 1, DeskLayout.SHOWN)
+            assertEquals(DeskLayout.finishedSlot(n - 1, n), DeskLayout.arrivalSlot(finished))
+        }
     }
 
     @Test
