@@ -161,10 +161,10 @@ fun HomeStage(
     // Every strike comes here, with its place: the way into the world is built upon this.
     val onStrike: (SealStrike) -> Unit = { strike ->
         Log.i(TAG, "seal strike ${strike.kind} x=${strike.x} y=${strike.y} z=${strike.z}")
-        if (strike.kind == SealKind.FIRST) {
+        if (strike.kind == SealKind.FIRST && canEnterWorld(inkState.strokes)) {
             deskFlow.mark(SealMark(strike.onPaper!!, strike.kind))
             onEnterDrawing()
-        } else if (isEntered) {
+        } else if (strike.kind == SealKind.SECOND && isEntered) {
             deskFlow.end()
             isEntered = false
         }
@@ -417,6 +417,7 @@ fun HomeStage(
     // The strike in the air outlives the world's controls.
     val ringOut = remember { RingOut() }
     val scrollState by rememberUpdatedState(inscription.buttonState)
+    val worldStands by rememberUpdatedState(!frame.waitingInk && !frame.painting && frame.worldOpacity >= 0.99f)
     val inside = remember { arrayOfNulls<InsideThings>(1) }
 
     // The second seal is there from the first strike on, also while the world and the AI are still coming. After it has
@@ -431,7 +432,7 @@ fun HomeStage(
             val things = inside[0] ?: continue
             val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
             last = now
-            since += dt
+            if (worldStands) since += dt
             val struck = endPress.tick(dt)
             if (!isEntered && !endPress.pressing && ringOut.since < 0f && !struck) break
             val eyes = headView(hmdTracking)
@@ -466,13 +467,15 @@ fun HomeStage(
                 things.ring.fade(1f - run)
             }
             things.stone.entity.enabled = isEntered || endPress.pressing
+            // A pad that goes away is told of no leaving.
+            if (!isEntered || endPress.pressing) endPress.pointed = false
             endPadEntity.layPad(isEntered && !endPress.pressing, Vector3(pose.x, pose.y, pose.z), padScale, pose)
             val left = pose.leftOf(ScrollController.ROLLED_ANCHOR_LEFT_M)
             val rolled = isEntered && scrollState == ScrollButtonState.ROLLED
             things.story.enabled = rolled
             things.story.stand(left[0], left[1], left[2], yaw = pose.yawDeg)
             storyPadEntity.layPad(rolled, Vector3(left[0], left[1], left[2]), padScale, pose)
-            val hinting = hint && isEntered && since < HINT_SEC
+            val hinting = hint && isEntered && worldStands && since < HINT_SEC
             if (hinting && since > 1f) endHinted = true
             hintEntity.layPad(hinting, Vector3(pose.x, pose.y + HINT_ABOVE_M, pose.z), hintScale, pose)
         }
@@ -616,6 +619,7 @@ fun HomeStage(
             secondPadEntity.layPad(usable, Vector3(c.x + DeskLayout.SECOND_SEAL_X, padY, padZ), padScale)
             bowlPadEntity.layPad(usable, Vector3(c.x + DeskLayout.BOWL_X, padY, padZ), padScale)
             desk[0]?.show(w <= 0.5f)
+            if (!usable) { firstPress.pointed = false; restingPress.pointed = false }
             skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)

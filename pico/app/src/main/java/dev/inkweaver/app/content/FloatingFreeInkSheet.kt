@@ -163,7 +163,6 @@ internal fun FloatingFreeInkSheet(
         }
         // A finished sheet takes no more lines, and a touch sends it on.
         if (ended && !writing) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onSkip() } })
-        if (ended && writing) Box(Modifier.fillMaxSize().pointerInput(story) { detectTapGestures(onPress = { finishing.launch { told.snapTo(1f) } }) })
     }
 }
 

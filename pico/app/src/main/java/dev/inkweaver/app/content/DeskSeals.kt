@@ -46,8 +46,12 @@ internal class DeskSeals {
     private val sampler by lazy { WorldTextures.makeClampSampler() }
 
     /** A seal's stone, and the soft light round its foot while it is pointed at. */
-    class Stone(val entity: Entity, private val light: UnlitMaterial) {
-        fun glow(share: Float) = light.setOpacity(share.coerceIn(0f, 1f))
+    class Stone(val entity: Entity, private val light: Entity, private val lightInk: UnlitMaterial) {
+        /** Not there at all until the seal is pointed at. */
+        fun glow(share: Float) {
+            light.enabled = share > 0.02f
+            lightInk.setOpacity(share.coerceIn(0f, 1f))
+        }
     }
 
     /** A thing that fades as a whole. */
@@ -75,14 +79,15 @@ internal class DeskSeals {
             WorldSkyGround.buildPaperProxyQuad(face, face), Vector3(0f, high * 0.52f, half + 0.0008f),
             material = painted(carved(kind), "inkweaver_seal_sign_$kind"), order = 97,
         )
-        val light = unlit()
+        val lightInk = unlit()
+        val light = Entity().apply { setName("SealLightHolder") }.also { group.addChild(it) }
         add(
-            group, "SealLight",
+            light, "SealLight",
             PaperDeskProp.buildDiscY(half * 1.7f, 0.001f, 0xffd98a, 0xffe9b8, segs = 24), Vector3(0f, 0.001f, 0f),
-            material = light,
+            material = lightInk,
         )
-        light.setOpacity(0f)
-        return Stone(group, light)
+        light.enabled = false
+        return Stone(group, light, lightInk)
     }
 
     fun bowl(): Entity {
