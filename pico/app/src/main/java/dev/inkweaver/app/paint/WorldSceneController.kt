@@ -410,15 +410,18 @@ class WorldSceneController {
         return if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
     }
 
+    /** True once the being has gone to its place and had its first show. */
+    fun subjectSettled(): Boolean = standing?.settled ?: true
+
     /**
      * Where the standing being is over the floor and how far it reaches (stage x, z, radius), and where it has a head
      * also that head's x, height, z and radius.
      */
     fun subjectStageSpan(): FloatArray? {
         val world = standing?.takeIf { worldVisible } ?: return null
-        val body = world.debugBodySnapshot()
-        val at = world.root.convertPositionTo(Vector3(body.x, body.y, body.z), null) ?: return null
-        val span = floatArrayOf(at.x, at.z, body.radius)
+        val body = world.bodyPlace()
+        val at = world.root.convertPositionTo(Vector3(body[0], 0f, body[1]), null) ?: return null
+        val span = floatArrayOf(at.x, at.z, body[2])
         val head = world.headPlace() ?: return span
         val h = world.root.convertPositionTo(Vector3(head[0], head[1], head[2]), null) ?: return span
         return span + floatArrayOf(h.x, h.y, h.z, head[3])

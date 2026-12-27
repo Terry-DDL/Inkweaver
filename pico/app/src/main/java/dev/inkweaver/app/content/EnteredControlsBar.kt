@@ -72,6 +72,59 @@ internal class BarPose(val x: Float, val y: Float, val z: Float, val yawDeg: Flo
 internal enum class ScrollButtonState { HIDDEN, ROLLED, OPEN }
 
 /**
+ * What the person sees of the being against something flat before them, all as angles from the head. [being] is in the
+ * head's metres: x and z over the floor, its reach, and where it has a head also the head's x, height, z and radius.
+ */
+internal object InView {
+    /** More of the body than this is not to be covered. */
+    const val MOST_COVERED = 0.2f
+    private const val RAD = (Math.PI / 180.0).toFloat()
+
+    /** Over its head, or over more than [MOST_COVERED] of its body. */
+    fun hides(h: HeadView, being: FloatArray?, bearing: Float, elevation: Float, halfWide: Float, halfHigh: Float): Boolean =
+        overHead(h, being, bearing, elevation, halfWide, halfHigh) ||
+            bodyShare(h, being, bearing, elevation, halfWide, halfHigh) > MOST_COVERED
+
+    /** Over any of it. */
+    fun touches(h: HeadView, being: FloatArray?, bearing: Float, elevation: Float, halfWide: Float, halfHigh: Float): Boolean =
+        overHead(h, being, bearing, elevation, halfWide, halfHigh) || bodyShare(h, being, bearing, elevation, halfWide, halfHigh) > 0f
+
+    fun overHead(h: HeadView, being: FloatArray?, bearing: Float, elevation: Float, halfWide: Float, halfHigh: Float): Boolean {
+        if (being == null || being.size < 7) return false
+        val dx = being[3] - h.x; val dz = being[5] - h.z
+        val flat = hypot(dx, dz).coerceAtLeast(0.05f)
+        val round = atan2(being[6], flat) / RAD
+        return abs(ScrollPose.wrapDeg(atan2(-dx, -dz) / RAD - bearing)) < halfWide + round &&
+            abs(atan2(being[4] - h.y, flat) / RAD - elevation) < halfHigh + round
+    }
+
+    /** The part of the box the body takes in the picture that lies behind the flat thing. */
+    fun bodyShare(h: HeadView, being: FloatArray?, bearing: Float, elevation: Float, halfWide: Float, halfHigh: Float): Float {
+        if (being == null || being.size < 3) return 0f
+        val reach = being[2]
+        val dx = being[0] - h.x; val dz = being[1] - h.z
+        val flat = hypot(dx, dz).coerceAtLeast(0.05f)
+        // It stands on the floor, or hangs about as far under its head as it is high.
+        val tall = reach * TALL
+        val foot = if (being.size >= 7) (being[4] - tall).coerceAtLeast(0f) else 0f
+        val top = if (being.size >= 7) being[4] + being[6] else tall
+        val at = ScrollPose.wrapDeg(atan2(-dx, -dz) / RAD - bearing)
+        val wide = atan2(reach, flat) / RAD
+        // Under the eye the lowest thing seen of it is its near side, not its middle.
+        val near = if (foot < h.y) (flat - reach * NEAR_SIDE).coerceAtLeast(0.3f) else flat
+        val low = atan2(foot - h.y, near) / RAD - elevation
+        val high = atan2(top - h.y, flat) / RAD - elevation
+        val across = minOf(at + wide, halfWide) - maxOf(at - wide, -halfWide)
+        val up = minOf(high, halfHigh) - maxOf(low, -halfHigh)
+        if (across <= 0f || up <= 0f) return 0f
+        return across * up / (2f * wide * (high - low)).coerceAtLeast(1e-4f)
+    }
+
+    private const val TALL = 1.4f
+    private const val NEAR_SIDE = 0.5f
+}
+
+/**
  * Keeps the bar within reach and a little below the line of sight (IW-161). It stands still while it can be seen,
  * so that it can be aimed at, and glides after the person only once they have clearly turned or walked away.
  */
@@ -84,13 +137,38 @@ internal class BarFollow {
     private var z = 0f
     private var yaw = 0f
     private var elevation = -BELOW_DEG
+    private var drop = 0f
+    private var lowered = false
 
     /** [head] is null without head data: the bar then stays, or before any data stands before the reference eye. */
     fun step(head: HeadView?, dtSec: Float): BarPose {
         if (head != null) follow(head, dtSec)
-        val e = elevation * RAD
+        return pose(elevation - drop)
+    }
+
+    private fun pose(deg: Float): BarPose {
+        val e = deg * RAD
         val flat = DISTANCE_M * cos(e)
-        return BarPose(x - flat * sin(yaw * RAD), y + DISTANCE_M * sin(e), z - flat * cos(yaw * RAD), yaw, elevation)
+        return BarPose(x - flat * sin(yaw * RAD), y + DISTANCE_M * sin(e), z - flat * cos(yaw * RAD), yaw, deg)
+    }
+
+    /**
+     * Sits lower while the being is where the bar would hang, so that the bar does not lie over it. [being] is as
+     * [InView] takes it. It does not move away from under a look that aims at it.
+     */
+    fun makeWay(head: HeadView?, being: FloatArray?, dtSec: Float) {
+        if (head == null || isAimedAt(head)) return
+        val usual = pose(elevation)
+        val dx = usual.x - head.x; val dy = usual.y - head.y; val dz = usual.z - head.z
+        // Once low it stays so until the being is clearly out of the way.
+        val spare = if (lowered) SPARE_DEG else 0f
+        lowered = InView.touches(
+            head, being,
+            bearing = atan2(-dx, -dz) / RAD, elevation = atan2(dy, hypot(dx, dz)) / RAD,
+            halfWide = HALF_WIDE_DEG + spare, halfHigh = HALF_HIGH_DEG + spare,
+        )
+        val wanted = if (lowered) DROP_DEG else 0f
+        drop += (wanted - drop) * (1f - exp(-dtSec.coerceAtLeast(0f) / DROP_SEC))
     }
 
     /** True while the person looks at the bar. */
@@ -143,6 +221,13 @@ internal class BarFollow {
         private const val HIGHEST_DEG = 35f
         private const val GLIDE_SEC = 0.3f
         private const val AIMED_COS = 0.97f
+        /** Lower still, its top edge stays under the feet of who stands [LifePlayer]'s seen-whole distance away. */
+        const val DROP_DEG = 10f
+        private const val DROP_SEC = 0.6f
+        private const val SPARE_DEG = 3f
+        private val HALF_WIDE_DEG = atan2(CONTROLS_PANEL_WIDTH_M * 0.5f, DISTANCE_M) / RAD
+        private val HALF_HIGH_DEG =
+            atan2(CONTROLS_PANEL_WIDTH_M * CONTROLS_PANEL_HEIGHT_DP / CONTROLS_PANEL_WIDTH_DP * 0.5f, DISTANCE_M) / RAD
         private const val RAD = (Math.PI / 180.0).toFloat()
     }
 }

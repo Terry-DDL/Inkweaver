@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.content.ContractToWorldTransform
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
@@ -188,7 +189,8 @@ internal class LifeFxLayer(
         state.trigger(action, x, y, z, radius, nowSec, local = true, falls = falls) ||
             (action == LifeAction.PETALS && state.trigger(LifeAction.SPARKS, x, y - 0.5f, z, radius, nowSec, local = true))
 
-    fun animate(nowSec: Float) {
+    /** [person] is the person's head and [being] the subject's x, z and reach, both in the world's own metres. */
+    fun animate(nowSec: Float, person: FloatArray? = null, being: () -> FloatArray? = { null }) {
         if (!state.anyActive()) return
         state.advance(nowSec)
 
@@ -252,6 +254,20 @@ internal class LifeFxLayer(
         if (mist != null) {
             val plume = mist.local && !mist.falls
             mistMat?.setOpacity(mist.strength * if (plume) 0.68f else 0.44f)
+            val body = being()
+            val eyeX = person?.getOrNull(0) ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.x
+            val eyeZ = person?.getOrNull(2) ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.z
+            // No puff stands nearer to the person than the being: it goes back along the line of sight.
+            fun place(ent: Entity, x: Float, y: Float, z: Float, sx: Float, sy: Float, yawDeg: Float, rollDeg: Float) {
+                val back = body?.let { behindBeing(x, z, eyeX, eyeZ, it[0], it[1], it[2]) }
+                val k = back?.get(0) ?: 1f
+                PaintedBatchRenderer.setTransform(
+                    ent,
+                    pos = Vector3(eyeX + (x - eyeX) * k, y, eyeZ + (z - eyeZ) * k),
+                    eulerDeg = EulerAngles(0f, back?.get(1) ?: yawDeg, rollDeg),
+                    scale = Vector3(sx * k, sy * k, 1f),
+                )
+            }
             mistPuffs.forEachIndexed { i, ent ->
                 setEntVisible(ent, mist.strength > 0.01f)
                 if (plume) {
@@ -260,23 +276,13 @@ internal class LifeFxLayer(
                     val sway = sin(lp * PI.toFloat() * 2f + i * 1.15f) * (0.07f + lp * 0.16f)
                     val rise = 0.12f + lp * (0.85f + i * 0.18f)
                     val sc = mist.radius.coerceIn(0.18f, 0.45f) * (1.45f + lp * 1.95f)
-                    PaintedBatchRenderer.setTransform(
-                        ent,
-                        pos = Vector3(mist.x + sway, mist.y + rise, mist.z + 0.12f + (i % 3 - 1) * 0.06f),
-                        eulerDeg = EulerAngles(0f, (i - 2) * 5f, sin(lp * 3f + i) * 10f),
-                        scale = Vector3(sc, sc * 0.82f, 1f),
-                    )
+                    place(ent, mist.x + sway, mist.y + rise, mist.z + 0.12f + (i % 3 - 1) * 0.06f, sc, sc * 0.82f, (i - 2) * 5f, sin(lp * 3f + i) * 10f)
                 } else {
                     val t = (i - (MIST_COUNT - 1) * 0.5f)
                     val spreadX = t * (0.65f + mist.progress * 0.35f) * mist.radius
                     val rise = if (mist.falls) 0.08f + mist.progress * 0.2f else 0.45f + mist.progress * 0.55f + (i % 2) * 0.22f
                     val sc = mist.radius * (3.6f + mist.progress * 1.35f + (i % 2) * 0.55f)
-                    PaintedBatchRenderer.setTransform(
-                        ent,
-                        pos = Vector3(mist.x + spreadX, mist.y + rise, mist.z + 0.35f + (i % 3 - 1) * 0.35f),
-                        eulerDeg = EulerAngles(0f, t * 4f, 0f),
-                        scale = Vector3(sc, sc * 0.42f, 1f),
-                    )
+                    place(ent, mist.x + spreadX, mist.y + rise, mist.z + 0.35f + (i % 3 - 1) * 0.35f, sc, sc * 0.42f, t * 4f, 0f)
                 }
             }
         } else {
@@ -526,9 +532,20 @@ internal class LifeFxLayer(
         return PaintedBatchRenderer.uploadBatchRawMesh(prep, isInk = false, name = name).also { group.meshes += it }
     }
 
-    private companion object {
+    companion object {
         const val PETAL_COUNT = 48
         const val MIST_COUNT = 5
+
+        /**
+         * For a puff at [x], [z]: how much farther from the eye it has to stand to lie behind the whole of the being at
+         * [bx], [bz] with reach [reach] (1 where it already does), and the yaw in degrees that lays it across that view.
+         */
+        fun behindBeing(x: Float, z: Float, eyeX: Float, eyeZ: Float, bx: Float, bz: Float, reach: Float): FloatArray {
+            val far = kotlin.math.hypot(bx - eyeX, bz - eyeZ).coerceAtLeast(0.05f)
+            val ux = (bx - eyeX) / far; val uz = (bz - eyeZ) / far
+            val along = ((x - eyeX) * ux + (z - eyeZ) * uz).coerceAtLeast(0.3f)
+            return floatArrayOf(maxOf(1f, (far + reach) / along), kotlin.math.atan2(-ux, -uz) * 180f / PI.toFloat())
+        }
         const val INK_RING_COUNT = 4
         const val WATER_RING_COUNT = 4
         const val SPARK_COUNT = 16

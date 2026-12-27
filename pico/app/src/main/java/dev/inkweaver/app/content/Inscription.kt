@@ -55,6 +55,7 @@ import kotlin.math.atan2
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlinx.coroutines.isActive
 
@@ -424,14 +425,24 @@ internal data class ScrollPose(
     val z: Float,
     val yawDeg: Float,
     val pitchDeg: Float,
-    /** Below 1 where the head leaves no room beside it. */
-    val scale: Float = 1f,
 ) {
+    /** True when the open scroll here, [heightM] high, would hide the being, as the person sees both. */
+    fun liesOver(head: HeadView?, being: FloatArray?, heightM: Float): Boolean {
+        val h = head ?: return false
+        val dx = x - h.x; val dy = y - h.y; val dz = z - h.z
+        val far = hypot(dx, dz).coerceAtLeast(0.05f)
+        return InView.hides(
+            h, being,
+            bearing = atan2(-dx, -dz) / RAD, elevation = atan2(dy, far) / RAD,
+            halfWide = atan2(ScrollLayout.PANEL_WIDTH_M * 0.5f, DISTANCE_M) / RAD,
+            halfHigh = atan2(heightM * 0.5f, DISTANCE_M) / RAD,
+        )
+    }
+
     companion object {
-        const val SMALL = 0.7f
         const val DISTANCE_M = ScrollLayout.DISTANCE_M
-        /** Aside, so that who stands straight ahead stays in sight and the outer end stays in a narrow picture. */
-        const val SIDE_LEFT_DEG = 15f
+        /** At the edge of the view, so that the middle of it stays the being's. */
+        const val SIDE_DEG = 26f
         /** The top edge is this far under the eye, the bottom edge no further than [LOWEST_EDGE_DEG]. */
         private const val TOP_EDGE_DEG = 2f
         private const val LOWEST_EDGE_DEG = 20f
@@ -441,31 +452,30 @@ internal data class ScrollPose(
 
         /**
          * [being] is where it is in stage metres: x and z over the floor, its reach, and where it has a head also the
-         * head's x, height, z and radius. The scroll takes the side where the head is not; where the head is in the way
-         * there too, it hangs lower and is smaller.
+         * head's x, height, z and radius. The place is at the edge of the view, turned to the person: on [side] (left
+         * positive, 0 for the side the being is not) or else on the other. Null where it would hide the being on both.
          */
+        fun free(head: HeadView?, being: FloatArray?, heightM: Float, side: Float = 0f): ScrollPose? {
+            val h = head ?: referenceHead()
+            val first = if (side != 0f) side else aside(h, heading(h), being)
+            return floatArrayOf(first, -first).asSequence().map { at(h, it, heightM) }.firstOrNull { !it.liesOver(h, being, heightM) }
+        }
+
+        /** As [free], and where there is no free side, on the first one all the same: the person asked for it. */
         fun inFrontOf(head: HeadView?, being: FloatArray? = null, heightM: Float = 0.3f): ScrollPose {
-            val h = head ?: HeadView(
-                ContractToWorldTransform.REFERENCE_EYE_WORLD.x,
-                ContractToWorldTransform.REFERENCE_EYE_WORLD.y,
-                ContractToWorldTransform.REFERENCE_EYE_WORLD.z,
-                0f, 0f, -1f,
-            )
-            val heading = if (hypot(h.fx, h.fz) > 0.3f) atan2(-h.fx, -h.fz) / RAD else 0f
+            val h = head ?: referenceHead()
+            return free(h, being, heightM) ?: at(h, aside(h, heading(h), being), heightM)
+        }
+
+        private fun heading(h: HeadView) = if (hypot(h.fx, h.fz) > 0.3f) atan2(-h.fx, -h.fz) / RAD else 0f
+
+        private fun at(h: HeadView, side: Float, heightM: Float): ScrollPose {
             val headPitch = asin(h.fy.coerceIn(-1f, 1f)) / RAD
             // Keep reading height comfortable even when the person looked down at the control bar to tap the scroll.
             val half = atan2(heightM * 0.5f, DISTANCE_M) / RAD
             val below = minOf(TOP_EDGE_DEG + half, LOWEST_EDGE_DEG - half)
             val elevation = (headPitch * 0.25f - below).coerceIn(MIN_ELEVATION_DEG, MAX_ELEVATION_DEG)
-            val side = aside(h, heading, being)
-            val bearing = wrapDeg(heading + side)
-            var scale = 1f
-            var tilt = elevation
-            if (covers(h, heading, being, side, elevation, heightM)) {
-                scale = SMALL
-                val smallHalf = atan2(heightM * SMALL * 0.5f, DISTANCE_M) / RAD
-                tilt = (headPitch * 0.25f - (LOWEST_EDGE_DEG - smallHalf)).coerceIn(MIN_ELEVATION_DEG, elevation.coerceAtLeast(MIN_ELEVATION_DEG))
-            }
+            val bearing = wrapDeg(heading(h) + side)
             val e = elevation * RAD
             val flat = DISTANCE_M * cos(e)
             val b = bearing * RAD
@@ -474,30 +484,23 @@ internal data class ScrollPose(
                 y = h.y + DISTANCE_M * sin(e),
                 z = h.z - flat * cos(b),
                 yawDeg = bearing,
-                pitchDeg = tilt,
-                scale = scale,
+                pitchDeg = elevation,
             )
         }
 
-        /** True when a scroll [sideDeg] aside at [elevationDeg] would lie over the head, as the person sees both. */
-        private fun covers(h: HeadView, heading: Float, being: FloatArray?, sideDeg: Float, elevationDeg: Float, heightM: Float): Boolean {
-            if (being == null || being.size < 7) return false
-            val dx = being[3] - h.x; val dz = being[5] - h.z
-            val flat = hypot(dx, dz).coerceAtLeast(0.05f)
-            val at = wrapDeg(atan2(-dx, -dz) / RAD - heading)
-            val up = atan2(being[4] - h.y, flat) / RAD
-            val round = atan2(being[6], flat) / RAD
-            val wide = atan2(ScrollLayout.PANEL_WIDTH_M * 0.5f, DISTANCE_M) / RAD
-            val high = atan2(heightM * 0.5f, DISTANCE_M) / RAD
-            return abs(wrapDeg(at - sideDeg)) < wide + round && abs(up - elevationDeg) < high + round
-        }
+        private fun referenceHead() = HeadView(
+            ContractToWorldTransform.REFERENCE_EYE_WORLD.x,
+            ContractToWorldTransform.REFERENCE_EYE_WORLD.y,
+            ContractToWorldTransform.REFERENCE_EYE_WORLD.z,
+            0f, 0f, -1f,
+        )
 
         /** Left positive: on the side the being is not. */
         private fun aside(h: HeadView, heading: Float, being: FloatArray?): Float {
-            if (being == null) return SIDE_LEFT_DEG
+            if (being == null) return SIDE_DEG
             val head = being.size >= 7
             val at = wrapDeg(atan2(h.x - being[if (head) 3 else 0], h.z - being[if (head) 5 else 1]) / RAD - heading)
-            return if (at > 0f) -SIDE_LEFT_DEG else SIDE_LEFT_DEG
+            return if (at > 0f) -SIDE_DEG else SIDE_DEG
         }
 
         internal fun wrapDeg(deg: Float): Float = (((deg % 360f) + 540f) % 360f) - 180f
@@ -524,7 +527,7 @@ internal data class ScrollTransform(
     }
 }
 
-internal enum class ScrollPhase { HIDDEN, OPENING, OPEN, CLOSING, ROLLED }
+internal enum class ScrollPhase { HIDDEN, WAITING, OPENING, OPEN, CLOSING, ROLLED }
 
 /**
  * Pure-Kotlin state machine driving the scroll's lifecycle:
@@ -549,16 +552,24 @@ internal class ScrollController {
     var openPose: ScrollPose = ScrollPose.inFrontOf(null)
         private set
 
+    private var waited = 0f
+    private var seen: FloatArray? = null
+    private var seenSec = 0f
+    private var still = false
+    /** How far round the being last went, in degrees, left positive; 0 while it rests. */
+    private var turned = 0f
+
     private var entered: Boolean = false
     private var lastOpenedName: String? = null
     private var closingForReturn: Boolean = false
 
     val isLoopActive: Boolean
-        get() = phase == ScrollPhase.OPENING || phase == ScrollPhase.OPEN || phase == ScrollPhase.CLOSING
+        get() = phase == ScrollPhase.WAITING || phase == ScrollPhase.OPENING || phase == ScrollPhase.OPEN || phase == ScrollPhase.CLOSING
 
     val buttonState: ScrollButtonState
         get() = when {
-            !entered || phase == ScrollPhase.HIDDEN || closingForReturn || content.isEmpty -> ScrollButtonState.HIDDEN
+            !entered || phase == ScrollPhase.HIDDEN || phase == ScrollPhase.WAITING || closingForReturn || content.isEmpty ->
+                ScrollButtonState.HIDDEN
             phase == ScrollPhase.OPENING || phase == ScrollPhase.OPEN -> ScrollButtonState.OPEN
             else -> ScrollButtonState.ROLLED
         }
@@ -594,19 +605,18 @@ internal class ScrollController {
     }
 
     /** Supplies the current steady-world content. Re-opens once more if a late AI answer changes the name. */
-    fun onContent(next: ScrollContent, head: HeadView?, being: FloatArray? = null) {
+    fun onContent(next: ScrollContent) {
         if (!entered || next.isEmpty) return
         if (phase == ScrollPhase.HIDDEN) {
             content = next
             layout = ScrollLayout.measure(next)
             lastOpenedName = next.name
             holdSeconds = ScrollTiming.readSeconds(next)
-            openPose = ScrollPose.inFrontOf(head, being, layout.heightM)
             progress = 0f
             openElapsedSeconds = 0f
             openedByTouch = false
             closingForReturn = false
-            phase = ScrollPhase.OPENING
+            await()
             return
         }
         val nameChanged = next.name != lastOpenedName
@@ -618,15 +628,30 @@ internal class ScrollController {
             openElapsedSeconds = 0f
             openedByTouch = false
             closingForReturn = false
-            if (phase == ScrollPhase.ROLLED || phase == ScrollPhase.CLOSING) {
-                if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head, being, layout.heightM)
-                phase = ScrollPhase.OPENING
-            }
+            if (phase == ScrollPhase.ROLLED) await() else if (phase == ScrollPhase.CLOSING) phase = ScrollPhase.OPENING
         } else if (next != content) {
             content = next
             layout = ScrollLayout.measure(next)
             holdSeconds = ScrollTiming.readSeconds(next)
         }
+    }
+
+    private fun await() {
+        phase = ScrollPhase.WAITING
+        waited = 0f; seen = null; still = false; turned = 0f
+    }
+
+    /** Whether the being rests, and if not which way round it goes, looked at every [WATCH_SECONDS]. */
+    private fun watch(head: HeadView?, being: FloatArray?, dt: Float) {
+        if (being == null) { still = true; return }
+        val from = seen ?: run { seen = being; seenSec = 0f; return }
+        seenSec += dt
+        if (seenSec < WATCH_SECONDS) return
+        still = hypot(being[0] - from[0], being[1] - from[1]) < STILL_M
+        val x = head?.x ?: 0f; val z = head?.z ?: 0f
+        fun bearing(at: FloatArray) = atan2(x - at[0], z - at[1]) * (180f / Math.PI.toFloat())
+        turned = if (still) 0f else ScrollPose.wrapDeg(bearing(being) - bearing(from))
+        seen = being; seenSec = 0f
     }
 
     /** A touch anywhere on the open scroll closes it at once. */
@@ -639,7 +664,7 @@ internal class ScrollController {
 
     /** A touch on the rolled scroll opens it before the person; a second touch closes it. */
     fun onTouchRolledScroll(head: HeadView?, being: FloatArray? = null) {
-        if (!entered || content.isEmpty || phase == ScrollPhase.HIDDEN || closingForReturn) return
+        if (!entered || content.isEmpty || closingForReturn) return
         when (phase) {
             ScrollPhase.ROLLED, ScrollPhase.CLOSING -> {
                 if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head, being, layout.heightM)
@@ -653,7 +678,31 @@ internal class ScrollController {
                 closingForReturn = false
                 phase = ScrollPhase.CLOSING
             }
-            ScrollPhase.HIDDEN -> Unit
+            ScrollPhase.HIDDEN, ScrollPhase.WAITING -> Unit
+        }
+    }
+
+    /**
+     * The scroll waits until the being [ready] has had its first show and rests at its place, at the latest
+     * [OPEN_AT_LATEST_SECONDS]; one that is still on the move leaves the scroll the side it comes from. It never stands
+     * before the being: where neither side is free it waits rolled, and one that opened by itself rolls up when the
+     * being comes behind it.
+     */
+    fun follow(head: HeadView?, being: FloatArray?, ready: Boolean, dtSec: Float) {
+        val dt = dtSec.coerceIn(0f, 0.1f)
+        if (phase == ScrollPhase.WAITING) {
+            waited += dt
+            watch(head, being, dt)
+            if (!(ready && still) && waited < OPEN_AT_LATEST_SECONDS) return
+            val side = if (turned == 0f) 0f else -sign(turned) * ScrollPose.SIDE_DEG
+            val free = ScrollPose.free(head, being, layout.heightM, side)
+            if (free != null) openPose = free
+            phase = if (free != null) ScrollPhase.OPENING else ScrollPhase.ROLLED
+        } else if ((phase == ScrollPhase.OPENING || phase == ScrollPhase.OPEN) && !openedByTouch &&
+            openPose.liesOver(head, being, layout.heightM)
+        ) {
+            closingForReturn = false
+            phase = ScrollPhase.CLOSING
         }
     }
 
@@ -691,13 +740,13 @@ internal class ScrollController {
                     }
                 }
             }
-            ScrollPhase.ROLLED, ScrollPhase.HIDDEN -> Unit
+            ScrollPhase.ROLLED, ScrollPhase.HIDDEN, ScrollPhase.WAITING -> Unit
         }
     }
 
     /** Interpolates smoothly between the rolled scroll on the left end of the control bar and [openPose]. */
     fun transform(barPose: BarPose?, baseScale: Float): ScrollTransform {
-        if (progress <= 0.01f || phase == ScrollPhase.HIDDEN || phase == ScrollPhase.ROLLED) {
+        if (progress <= 0.01f || phase == ScrollPhase.HIDDEN || phase == ScrollPhase.ROLLED || phase == ScrollPhase.WAITING) {
             return ScrollTransform.HIDDEN
         }
         val t = progress * progress * (3f - 2f * progress)
@@ -708,8 +757,8 @@ internal class ScrollController {
         val z = anchor[2] + (openPose.z - anchor[2]) * t
         val yaw = ScrollPose.lerpAngleDeg(bar.yawDeg, openPose.yawDeg, t)
         val pitch = bar.pitchDeg + (openPose.pitchDeg - bar.pitchDeg) * t
-        val sx = baseScale * (0.10f + (openPose.scale - 0.10f) * t)
-        val sy = baseScale * (0.22f + (openPose.scale - 0.22f) * t)
+        val sx = baseScale * (0.10f + 0.90f * t)
+        val sy = baseScale * (0.22f + 0.78f * t)
         return ScrollTransform(
             visible = true,
             x = x,
@@ -726,6 +775,10 @@ internal class ScrollController {
     companion object {
         /** Distance from the control bar's centre to the rolled scroll button on its left end (metres). */
         const val ROLLED_ANCHOR_LEFT_M = 0.165f
+        const val OPEN_AT_LATEST_SECONDS = 8f
+        private const val WATCH_SECONDS = 0.5f
+        /** Less than this in [WATCH_SECONDS] is shifting on the spot, not going. */
+        private const val STILL_M = 0.1f
     }
 }
 
@@ -757,6 +810,7 @@ internal fun rememberInscription(
     barPose: () -> BarPose?,
     inPanel: @Composable () -> Unit,
     being: () -> FloatArray? = { null },
+    ready: () -> Boolean = { true },
 ): Inscription {
     val controller = remember { ScrollController() }
     var version by remember { mutableIntStateOf(0) }
@@ -771,8 +825,7 @@ internal fun rememberInscription(
     val incoming = remember(name, story, mood) { ScrollContent.of(name, story, mood) }
     LaunchedEffect(entered, incoming) {
         if (entered && !incoming.isEmpty) {
-            controller.onContent(incoming, head(), being())
-            Log.i("InkweaverWorld", "scroll ${controller.phase} yaw=${controller.openPose.yawDeg} h=${controller.layout.heightM}")
+            controller.onContent(incoming)
             version++
         }
     }
@@ -826,14 +879,21 @@ internal fun rememberInscription(
         }
         var lastNanos = 0L
         var lastButton = controller.buttonState
+        var told = controller.phase
         try {
             while (isActive && controller.isLoopActive) {
                 val now = withFrameNanos { it }
                 val dt = if (lastNanos == 0L) 0f else (now - lastNanos) / 1_000_000_000f
                 lastNanos = now
+                val seen = being()
+                controller.follow(head(), seen, ready(), dt)
                 controller.step(dt)
                 applyTransformSafely(entity, controller.transform(barPose(), baseScale))
                 val nextButton = controller.buttonState
+                if (controller.phase != told) {
+                    told = controller.phase
+                    Log.i("InkweaverWorld", "scroll $told yaw=${controller.openPose.yawDeg} being=${seen?.joinToString { "%.1f".format(Locale.US, it) }}")
+                }
                 if (nextButton != lastButton || !controller.isLoopActive) {
                     lastButton = nextButton
                     version++

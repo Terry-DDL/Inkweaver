@@ -495,6 +495,7 @@ class LifePlayer(
     var feat: Feat? = null; private set
     /** While true it is showing what it can. */
     var showing = false; private set
+    val firstShowOver: Boolean get() = !entranceDue && !showing
     /** Seconds since [firstSight]; below zero before it. */
     private var seenFor = -1f
     private var entranceDue = false

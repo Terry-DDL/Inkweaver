@@ -49,9 +49,9 @@ import java.util.Locale
 import kotlin.math.hypot
 
 private const val TAG = "InkweaverFreeInk"
-private const val CONTROLS_PANEL_WIDTH_DP = 444f
-private const val CONTROLS_PANEL_HEIGHT_DP = 76f
-private const val CONTROLS_PANEL_WIDTH_M = 0.42f
+internal const val CONTROLS_PANEL_WIDTH_DP = 444f
+internal const val CONTROLS_PANEL_HEIGHT_DP = 76f
+internal const val CONTROLS_PANEL_WIDTH_M = 0.42f
 private const val SEAL_PAD_DP = 100f
 private const val SHEET_UNSEEN = 0.005f
 /** Ends below the canvas, so that it takes no stroke from it. */
@@ -251,6 +251,14 @@ fun HomeStage(
     }
     returnOnBack()
     var barPose by remember { mutableStateOf<BarPose?>(null) }
+    // Measured by the drawn places, told in those of the head.
+    val being = {
+        worldController.subjectStageSpan()?.also { span ->
+            val off = stageOff()
+            span[0] -= off.x; span[1] -= off.z
+            if (span.size >= 7) { span[3] -= off.x; span[5] -= off.z }
+        }
+    }
     val inscription = rememberInscription(
         entered = isEntered,
         name = frame.title,
@@ -259,14 +267,8 @@ fun HomeStage(
         head = { headView(hmdTracking) },
         barPose = { barPose },
         inPanel = returnOnBack,
-        // Measured by the drawn places, told in those of the head.
-        being = {
-            worldController.subjectStageSpan()?.also { span ->
-                val off = stageOff()
-                span[0] -= off.x; span[1] -= off.z
-                if (span.size >= 7) { span[3] -= off.x; span[5] -= off.z }
-            }
-        },
+        being = being,
+        ready = { worldController.subjectSettled() },
     )
 
     val converter = LocalPhysicalLengthConverter.current
@@ -347,7 +349,10 @@ fun HomeStage(
         var told = false
         while (isActive) {
             val now = withFrameNanos { it }
-            val pose = barFollow.step(headView(hmdTracking), if (last == 0L) 0f else (now - last) / 1e9f)
+            val eyes = headView(hmdTracking)
+            val dt = if (last == 0L) 0f else (now - last) / 1e9f
+            barFollow.makeWay(eyes, being(), dt)
+            val pose = barFollow.step(eyes, dt)
             barPose = pose
             last = now
             val off = stageOff()

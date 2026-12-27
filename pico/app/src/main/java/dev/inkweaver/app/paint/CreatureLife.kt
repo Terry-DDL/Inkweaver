@@ -289,7 +289,9 @@ internal class CreatureLife(
             val room = if (stature < SMALL) player.relation.dare(player.minHeadDist) else player.relation.keep(player.minHeadDist, player.span)
             // A big one stands at least its own length off, or it would step back as soon as it is out.
             val long = if (stature >= LifePlayer.BIG_STATURE) drawnLongest * goalScale + 0.3f else 0f
-            val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f, long, player.comeDist(headX, headZ))
+            // A small one rests with its near side where it is seen whole, not only its middle.
+            val whole = player.comeDist(headX, headZ) + if (stature < SMALL) drawnLongest * goalScale * 0.5f else 0f
+            val away = maxOf(HOME_NEAR + HOME_PER_METRE * stature, room + 0.2f, long, whole)
             resize(1f)
             val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
             goalX = headX - headX / d * away
@@ -309,6 +311,8 @@ internal class CreatureLife(
     /** What it is showing of what it can, or showed last (IW-195). */
     val feat get() = player.feat
     val showing: Boolean get() = player.showing
+    /** It has gone to its place, turned to them and had its first show. */
+    val settled: Boolean get() = lookedBack && (!alive || player.firstShowOver)
     val galloping: Boolean get() = player.galloping
     val contact: Boolean get() = player.relation.contact
     val trust: Float get() = player.relation.trust
