@@ -1001,7 +1001,7 @@ internal class MountedWorld(
             val t = other.prepared.target
             touchColliders?.follow(t, t.x + other.x - other.prepared.homeX, t.y, t.z + other.z - other.prepared.homeZ)
         }
-        lifeFx.animate(timeSec)
+        lifeFx.animate(timeSec, head) { debugBodySnapshot().let { floatArrayOf(it.x, it.z, it.radius) } }
         val target = if (!fixedSubjectFacing && !creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurnAngle(creatureTouch.target.frontAngle, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
