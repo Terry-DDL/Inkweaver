@@ -111,7 +111,6 @@ object SoundTuning {
         SoundEvent.BRUSH to 0.35f,
         SoundEvent.ENTER to 0.55f,
         SoundEvent.BLOOM to 0.50f,
-        SoundEvent.WORLD_BLOW to 0.40f,
         SoundEvent.SUN to 0.38f,
         SoundEvent.RETURN to 0.45f,
         SoundEvent.BUBBLE to 0.35f,

@@ -15,9 +15,6 @@ enum class SoundEvent(vararg val files: String) {
     /** The world blooms: the wet edge as a wave going outward, a guqin phrase rising inside it. */
     BLOOM("audio/bloom.wav"),
 
-    /** One step of the world being made (IW-223); IW-222 gives it its own sound. */
-    WORLD_BLOW("audio/fx_stone_1.wav", "audio/fx_stone_2.wav", "audio/fx_stone_3.wav"),
-
     /** The sun, last of all: one low warm tone. */
     SUN("audio/sun_1.wav"),
 
