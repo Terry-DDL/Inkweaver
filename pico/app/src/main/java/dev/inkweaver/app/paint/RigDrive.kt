@@ -5,6 +5,7 @@ import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.Posture
 import dev.inkweaver.app.form.WaveAxis
+import kotlin.math.abs
 
 private const val EASE_SEC = 0.30f
 private const val FLAP_EASE_SEC = 0.30f
@@ -148,10 +149,13 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
 
     private var waved: MotionParams? = null
     private var calm: MotionParams? = null
+    private var calmLeft = 0f
 
-    /** [motion] without its wave, for a body whose spine waves it as a whole. */
-    private fun unwaved(motion: MotionParams): MotionParams {
-        if (waved !== motion) { waved = motion; calm = motion.copy(wave = 0f) }
+    /** [motion] with the share [left] of its wave, the rest of which the spine carries as a whole. */
+    private fun unwaved(motion: MotionParams, left: Float): MotionParams {
+        if (waved !== motion || abs(left - calmLeft) > 0.02f || (left == 0f) != (calmLeft == 0f)) {
+            waved = motion; calmLeft = left; calm = motion.copy(wave = motion.wave * left)
+        }
         return calm!!
     }
 
@@ -166,7 +170,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
         val k = if (usableSize) size else 1f
         if (!usableSize) life?.walker = null
         if (life != null) {
-            if (life.placed) { life.placed = false; atX = life.offsetX; atZ = life.offsetZ }
+            if (life.placed) { life.placed = false; pr.rig.bend?.placed(); atX = life.offsetX; atZ = life.offsetZ }
             trackX += (life.offsetX - atX) / k; trackZ += (life.offsetZ - atZ) / k
             atX = life.offsetX; atZ = life.offsetZ
         }
@@ -212,6 +216,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
                 life.can.creep, life.can.rear, life.can.coil,
             )
         }
+        life?.longBody = if (winds) bend!!.winding else 0f
         val shaped = !winds && form?.active == true
         hold = if (shaped) minOf(1f, hold + step) else maxOf(0f, hold - step)
         if (life != null && !walkingPose) {
@@ -259,7 +264,7 @@ internal class RigDrive(private val prepared: PreparedPartRig?, private val pivo
             val liftStep = 1.2f * dt.coerceIn(0f, 0.05f)
             smoothBodyLiftY += (wantLift - smoothBodyLiftY).coerceIn(-liftStep, liftStep)
             pr.rig.poseAt(
-                phase, active = true, allowFlap = allowFlap, blend = blend, motion = if (winds) unwaved(life.motion) else life.motion,
+                phase, active = true, allowFlap = allowFlap, blend = blend, motion = if (winds) unwaved(life.motion, 1f - bend!!.taken) else life.motion,
                 effSpring = life.effSpring, duty = life.duty, stride = life.effStride,
                 // Aloft the feet go with the body instead of staying on the ground.
                 bodyLiftY = smoothBodyLiftY,

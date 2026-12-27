@@ -55,6 +55,8 @@ internal class BodyBend private constructor(
      * trunk) cannot be turned back, so such a body tips no farther than a face may lean.
      */
     val room: Float,
+    /** How far winding with its whole length belongs to this body, 0 to 1 (IW-191). */
+    val winding: Float,
 ) {
     /**
      * [head] is each vertex's share of the head turn, [share] its weight on every piece of the chain, [level] its share
@@ -123,6 +125,8 @@ internal class BodyBend private constructor(
 
     /** True while a long body lives with its whole length (IW-187): [chain] is then its own loose shape, not the drawn one. */
     var winds = false; private set
+    /** How much of its wave the winding has taken over just now, 0 to 1; the trunk's soft wave has the rest. */
+    var taken = 0f; private set
     /** Seconds it has been living: it is seen as drawn first, then flows out of that shape. */
     private var lived = 0f
     private var beat = 0f
@@ -173,7 +177,7 @@ internal class BodyBend private constructor(
     }
 
     /** Whether this body can live with its whole length: a long one whose chain nothing holds. */
-    fun canWind(legs: Int, flying: Boolean): Boolean = pieces > 2 && stiff == 0 && (legs == 0 || flying) && !tangled
+    fun canWind(legs: Int, flying: Boolean): Boolean = winding > 0f && pieces > 2 && stiff == 0 && (legs == 0 || flying) && !tangled
 
     /** A line that folds back on itself over and over is a tangle and no spine: unrolled it would sprawl anywhere. */
     private val tangled = pieces > 0 && (0..2).sumOf { axis ->
@@ -197,7 +201,8 @@ internal class BodyBend private constructor(
         val step = dt.coerceIn(0f, 0.05f)
         winds = true; bent = true; active = true
         lived += step
-        val loose = smooth((lived - AS_DRAWN_SEC) / FLOW_SEC)
+        val loose = winding * smooth((lived - AS_DRAWN_SEC) / FLOW_SEC)
+        taken = loose
         val going = smooth(speed / (GOING * length))
         stir += (going - stir) * min(1f, 2f * step)
         // From the ground into the air and back over a moment.
@@ -234,6 +239,12 @@ internal class BodyBend private constructor(
         val front = FRONT_OF_LENGTH * length
         val rise = (1f - aloft) * minOf(MOST_PITCH, 2f * tall / front, front / (Math.PI.toFloat() * radius))
         val round = min(MOST_ROUND, length / radius)
+        // The curve across, the curve up and down and the coil share one smallest radius: where they add up to
+        // more, the joints stop at it one after another and the curve turns into a tight J.
+        val turning = tau * n / length
+        val vertical = high * turning + rise * Math.PI.toFloat() / front
+        val level = sqrt(max(0f, 1f / (radius * radius) - vertical * vertical))
+        across = min(across, max(LEAST_SWAY * most, (level - roll * (1f - aloft) * round / length) / turning))
         var climbing = 0f
         if (air != null) {
             for (i in 0 until pieces) climbing += atan2(climb[i], pieceLength(i))
@@ -257,7 +268,7 @@ internal class BodyBend private constructor(
             // The wave grows from a quiet head; the tail is never still.
             val grown = 0.25f + 0.75f * smooth(u / 0.35f)
             val at = tau * (n * u - beat)
-            var yaw = along + turned + across * grown * sin(at) + roll * round * (u - 0.35f)
+            var yaw = along + turned + across * grown * sin(at) + roll * (1f - aloft) * round * (u - 0.35f)
             var pitch = climbing * aloft + high * grown * cos(at) -
                 if (u < FRONT_OF_LENGTH) sin(Math.PI.toFloat() * u / FRONT_OF_LENGTH).let { rise * it * it } else 0f
             if (inHead[i]) { yaw = drawn + turned; pitch = atan2(dy, max(flat, 1e-4f)) }
@@ -315,12 +326,15 @@ internal class BodyBend private constructor(
         headYaw = 0f; lastYaw = Float.NaN; bent = false; active = false
         angle.fill(0f); heading.fill(0f); climb.fill(0f)
         air = null
-        winds = false; lived = 0f; beat = 0f; stir = 0f; lift = 0f; roll = 0f; aloft = 0f
+        winds = false; taken = 0f; lived = 0f; beat = 0f; stir = 0f; lift = 0f; roll = 0f; aloft = 0f
         laid.indices.forEach { laid[it] = restChain[it] }
         for (n in necks) { n.tiltX = 0f; n.tiltZ = 0f }
         for (q in held) { q.fill(0f); q[0] = 1f }
         restChain.copyInto(chain)
     }
+
+    /** The body was put down elsewhere, turned as it may be: that is no turn for its length to trail behind. */
+    fun placed() { lastYaw = Float.NaN }
 
     /**
      * The body is turned by [yaw] about the up axis. Where it stands and how fast it moves do not matter: a chain
@@ -607,7 +621,14 @@ internal class BodyBend private constructor(
                 // Smooth everywhere, and nearly all on the nearest pieces.
                 val q = 1f / (qx * qx + qy * qy + qz * qz + SOFT * SOFT)
                 share[v * pieces + i] = q * q * q
-                total += q * q * q
+            }
+            // A winding body opens up where it was drawn folded against itself: skin goes only with its own stretch
+            // of the spine, never with another one that merely passes close by.
+            var own = 0
+            if (winding > 0f) for (i in 1 until pieces) if (share[v * pieces + i] > share[v * pieces + own]) own = i
+            for (i in 0 until pieces) {
+                if (winding > 0f) share[v * pieces + i] *= smooth((OWN_STRETCH - abs(i - own)) / (OWN_STRETCH - 1f))
+                total += share[v * pieces + i]
             }
             for (i in 0 until pieces) share[v * pieces + i] /= total
         }
@@ -701,6 +722,8 @@ internal class BodyBend private constructor(
         /** Its own lengths a second at which it creeps with all its strength. */
         private const val GOING = 0.15f
         private const val MOST_SWAY = 0.9f
+        /** The share of its widest sway it keeps however high it rears or tight it coils: the wave never stops. */
+        private const val LEAST_SWAY = 0.35f
         /** The front of the body over which it rises. */
         private const val FRONT_OF_LENGTH = 0.6f
         private const val MOST_HIGH = 0.3f
@@ -733,11 +756,24 @@ internal class BodyBend private constructor(
         private const val FOLD = 0.4f
         private const val FOLLOW_RATE = 7f
         private const val SOFT = 0.12f
+        /** Pieces along the spine this far from the nearest one have no part of a winding body's skin. */
+        private const val OWN_STRETCH = 3f
         /** How far off a head solid still counts as lying on it. */
         private const val ON_HEAD = 0.03f
         /** The soft neck is this many head radii wide. */
         private const val NECK = 1f
         private const val LONG = 4f
+        /** Times as long as thick: from the first it begins to wind, at the second wholly. */
+        private const val LEAST_LONG = 3f
+        private const val FULLY_LONG = 5f
+        /** The share of the volume that lies along the chain, the same way. */
+        private const val SOME_MASS = 0.6f
+        private const val MOST_MASS = 0.75f
+        /** A wing's reach for the body's length. */
+        private const val SMALL_WING = 0.25f
+        private const val LARGE_WING = 0.35f
+        /** An eye this share of the length from the front end is not in the front head. */
+        private const val SECOND_HEAD = 0.25f
         private const val MAX_HEAD_SHARE = 0.35f
         private const val MAX_LONG_HEAD_SHARE = 0.5f
         /** A face with no head of its own is about this share of the whole height. */
@@ -877,7 +913,49 @@ internal class BodyBend private constructor(
             val sunk = eyes.any { e -> necks.none { n -> n.head.any { it.distance(e.x, e.y, e.z) < 0.08f } } }
             if (necks.isEmpty() && chain.isEmpty() && !sunk) return null
             val room = if (sunk) NECK_JOINT / 2 else Float.MAX_VALUE
-            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth, thick, necks, room)
+            val winding = if (chain.isEmpty() || necks.size > 1) 0f else winding(design, frame, chain, thick, solids, head, eyes)
+            return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth, thick, necks, room, winding)
+        }
+
+        /**
+         * Winding belongs to a body whose own mass is long (IW-191): the chain several times longer than thick, most
+         * of the volume on it and not in a shell, bell or second neck, no large pair of wings, and no eyes far from its
+         * front, which would be a second head or a face on the body.
+         */
+        private fun winding(
+            design: FormDesign, frame: BodyFrame, chain: FloatArray, thick: Float,
+            solids: List<Capsule>, head: List<Capsule>, eyes: List<P3>,
+        ): Float {
+            var length = 0f
+            for (j in 0 until chain.size / 3 - 1) length += hypot(hypot(chain[j * 3 + 3] - chain[j * 3], chain[j * 3 + 4] - chain[j * 3 + 1]), chain[j * 3 + 5] - chain[j * 3 + 2])
+            fun from(p: P3, joint: Int): Float {
+                val o = joint * 3
+                return hypot(hypot(frame.toCanonX(p.x, p.z) - chain[o], p.y - chain[o + 1]), frame.toCanonZ(p.x, p.z) - chain[o + 2])
+            }
+            if (eyes.any { from(it, 0) > SECOND_HEAD * length }) return 0f
+            var own = 0f
+            var all = 0f
+            for (c in solids) {
+                if (c in head) continue
+                val r = max(c.rx, max(c.ry, c.rz))
+                val volume = c.volume
+                all += volume
+                // It lies along the chain and is not much thicker than it.
+                val far = max((0 until chain.size / 3).minOf { from(c.a, it) }, (0 until chain.size / 3).minOf { from(c.b, it) })
+                if (far < thick + 0.5f * r && r < 1.6f * thick) own += volume
+            }
+            var wing = 0f
+            for (d in design.details) if (d is Fan && d.mirror && d.move == PartMove.FLAP) {
+                for (t in d.tips) wing = max(wing, hypot(hypot(t.x - d.root.x, t.y - d.root.y), t.z - d.root.z))
+            }
+            for (p in design.parts) if (p is Limb && p.mirror && p.move == PartMove.FLAP) {
+                val n = p.nodes; val e = n.size - 4
+                wing = max(wing, hypot(hypot(n[e] - n[0], n[e + 1] - n[1]), n[e + 2] - n[2]))
+            }
+            val long = smooth((length / (2f * thick) - LEAST_LONG) / (FULLY_LONG - LEAST_LONG))
+            val most = smooth((own / max(all, 1e-6f) - SOME_MASS) / (MOST_MASS - SOME_MASS))
+            val winged = smooth((wing / length - SMALL_WING) / (LARGE_WING - SMALL_WING))
+            return long * most * (1f - winged)
         }
 
         /** The neck under the head made of [parts]: it turns about the place where the head meets the body. */

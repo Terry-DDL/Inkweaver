@@ -679,7 +679,7 @@ internal class PartRig private constructor(
                 }
                 val so = bestSv * 4
                 // What reaches far along a body that bends as a whole goes with the place each of its points is at.
-                val far = hasSkin && diagonal(canon, verts.toIntArray()) > FAR_PIECE * span
+                val far = hasSkin && (bend?.winding ?: 0f) > 0f && diagonal(canon, verts.toIntArray()) > FAR_PIECE * span
                 for (dv in verts) {
                     val o = dv * 4
                     for (k in 0 until 4) {

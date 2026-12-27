@@ -218,6 +218,8 @@ internal class CreatureLife(
     var scale = 1f; private set
     /** Life has begun: the world stands and the colours are in. */
     var stands = true
+    /** How far its whole length winds, 0 to 1 (IW-191); the rig says so. */
+    var longBody = 0f
 
     /** A being of a world just opened: it is first seen standing as it was drawn. */
     var firstSeen = false
@@ -345,6 +347,7 @@ internal class CreatureLife(
             )
             flight = it
         }
+        f.keep(longBody)
         f.hang = nose[1] * k
         f.floor = (nose[1] - sink) * k + dip
         look?.let {
