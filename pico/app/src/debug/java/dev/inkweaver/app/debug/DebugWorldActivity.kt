@@ -46,6 +46,7 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var composeOverride: Composition? = null
         @Volatile var lifeFxName: String? = null
         var walkScript = false
+        @Volatile var downDeg = 0f
         /** `walk_script=judge`: walks up, stands, walks round and leaves. */
         var judgeScript = false
         @Volatile var approachDist: Float = 0f
@@ -71,6 +72,9 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         drawingName = intent?.getStringExtra("drawing")?.lowercase()
         moodOverride = intent?.getStringExtra("mood")?.lowercase()
         groundOverride = intent?.getStringExtra("ground")?.lowercase()
+        // IW-204: `grass` 1 is sample A, 2 sample B; `down` looks down by so many degrees.
+        dev.inkweaver.app.paint.CarpetSwitch.sample = intent?.getStringExtra("grass")?.toIntOrNull() ?: 0
+        downDeg = intent?.getStringExtra("down")?.toFloatOrNull() ?: 0f
         lightOverride = intent?.getStringExtra("light")?.lowercase()
         settingOverride = intent?.getStringExtra("setting")?.lowercase()
         pitchDeg = intent?.getStringExtra("pitch_deg")?.toFloatOrNull() ?: 0f

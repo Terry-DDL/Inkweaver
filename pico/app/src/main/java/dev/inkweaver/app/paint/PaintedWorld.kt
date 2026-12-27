@@ -88,6 +88,10 @@ class PaintedWorld private constructor(
     val skinPicture: SkinPicture? = null,
     /** Slow-drifting thin mist ribbons for cloud worlds, or null. */
     val airMist: PetalFall? = null,
+    /** Short grass that goes with the person, or null (IW-204). */
+    internal val carpet: Carpet? = null,
+    /** The meshes of [carpet], one for each ring. */
+    internal val carpetBatches: List<PaintedBatch> = emptyList(),
 ) {
     /** For each subject that is sculpted in shells (IW-114), by its number. */
     internal var movingFans: Map<Int, List<dev.inkweaver.app.form.FanGeometry>> = emptyMap()
@@ -98,7 +102,7 @@ class PaintedWorld private constructor(
      * The ground within 16 m of the middle in fine strokes, to lay over the large ground picture just above its height. Takes
      * a second and 32 MB, so call it once in the background and let go of the arrays after the upload.
      */
-    fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel).paint()
+    fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel, carpet != null).paint()
 
     /** Toward the sun or moon of this world. Everything that is lit takes it from here. */
     internal val sunDir: FloatArray get() = layout.plan.lightDir
@@ -472,10 +476,16 @@ class PaintedWorld private constructor(
                 else -> Meadow(patches ?: GroundLight(world.ground, palette, seed), sow).plant(world.ground)
             }
             val fields = sow.fields(room)
+            val sample = CarpetSwitch.sample
+            val carpet = if (sample == 0 || !rich || world.ground != Ground.GRASS) null else {
+                val rings = Carpet.rings(sample)
+                // Near tiles may reach a path's edge; the large far ones keep farther off.
+                Carpet(rings, listOf(0.45f, 0.75f, 1.1f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }) { x, z -> if (world.land.flat) 0f else world.land.height(x, z) }
+            }
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift)
+            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift, carpet, carpet?.rings?.map { it.mesh.batch(painter, 0f) }.orEmpty())
                 .also { w ->
                     w.itemRanges = ranges
                     w.eyeBindings = eyeSpecs

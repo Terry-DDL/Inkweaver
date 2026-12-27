@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.paint.FoliageBuilder.Companion.make
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -47,6 +48,57 @@ internal object Grasses {
             }
         }
     }
+    /**
+     * A square of short grass, [tile] metres a side: [blades] thin opaque blades gathered in clumps that reach into each
+     * other. Every blade bends with one wind, toward +x, so none stands as a fan or a cross. The first [bent] in every
+     * ten have two triangles, the others one. The foot has the colour of the ground there.
+     */
+    fun carpet(tile: Float, blades: Int, width: Float, low: Float, high: Float, bent: Int) = make(59) { d ->
+        val side = ceil(sqrt(blades / CLUMP.toFloat())).toInt()
+        val step = tile / side
+        val clumps = side * side
+        for (n in 0 until clumps) {
+            val x = -tile / 2 + (n % side + d.range(0f, 1f)) * step
+            val z = -tile / 2 + (n / side + d.range(0f, 1f)) * step
+            // A whole clump is taller or shorter than its neighbour, and turns a little out of the wind.
+            val tall = d.range(0f, 1f)
+            val turn = d.range(-0.5f, 0.5f)
+            val tip = FoliageBuilder.blend(if (d.next() < 0.7f) SUNNY.body else SHADED.body, PALE, d.range(0.3f, 0.65f))
+            for (i in n * blades / clumps until (n + 1) * blades / clumps) {
+                val r = step * 0.85f * sqrt(d.next()); val q = d.range(0f, 6.283f)
+                // Every third blade lies low under the others, so that no floor shows from the side the wind blows to.
+                val under = i % 3 == 0
+                val h = Painter.mix(low, high, (0.55f + tall * 0.25f + d.next() * 0.3f).coerceAtMost(1f))
+                val a = if (under) turn + d.range(-1.2f, 1.2f) else turn + d.range(-0.9f, 0.9f)
+                val w = width * d.range(0.9f, 1.08f); val strong = d.range(0.35f, 0.6f)
+                val bx = x + cos(q) * r; val bz = z + sin(q) * r
+                val up = if (under) h * 0.25f else h
+                val lean = if (under) h * d.range(0.85f, 1f) else h * d.range(0.15f, 0.5f)
+                // A standing blade turns its flat side any way, so that none of the four sides sees the meadow edge-on.
+                val face = if (under) a else a + d.range(-1.1f, 1.1f)
+                if (under || i % 10 >= bent) blade(bx, -0.005f, bz, a, up, lean, w, GROUND, tip, strong, false, face)
+                else bentBlade(bx, bz, a, up, lean, w, face, tip, strong)
+            }
+        }
+    }
+
+    /** Rises first and then bows over: the middle stands above the straight line from foot to tip. */
+    private fun FoliageBuilder.bentBlade(x: Float, z: Float, a: Float, h: Float, lean: Float, width: Float, face: Float, tip: FloatArray, ink: Float) {
+        val sx = -sin(face) * width / 2; val sz = cos(face) * width / 2
+        val dx = cos(a) * lean; val dz = sin(a) * lean
+        val l = vertex(x - sx, -0.005f, z - sz, GROUND, ink); val r = vertex(x + sx, -0.005f, z + sz, GROUND, ink)
+        val m = vertex(x + dx * 0.35f + sx, h * 0.75f, z + dz * 0.35f + sz, FoliageBuilder.blend(GROUND, tip, 0.65f), ink * 0.8f)
+        val t = vertex(x + dx * 1.2f, h * 0.9f, z + dz * 1.2f, tip, ink * 0.5f)
+        triangle(l, r, m); triangle(l, m, t)
+    }
+
+    /** Between the ground's own wash and its darker one (GroundPainting). */
+    private val GROUND = Painter.rgb(0x6f9560)
+    /** Lighter than the body of the grass and far less yellow than its sunny tip. */
+    private val PALE = Painter.rgb(0xb2c482)
+    /** Blades of one clump. */
+    private const val CLUMP = 24
+
     fun tuft(g: Greens) = make(23) { d -> grass(d, g, 12, 4, 0.2f, 0.13f, 0.30f, 0.5f, 0.019f) }
     fun tall(g: Greens) = make(37) { d -> grass(d, g, 13, 8, 0.24f, 0.3f, 0.66f, 0.42f, 0.024f) }
     fun distant(g: Greens) = make(41) { d -> grass(d, g, 12, 0, 0.75f, 0.2f, 0.42f, 0.35f, 0.05f) }
