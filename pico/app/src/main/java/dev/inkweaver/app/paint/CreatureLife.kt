@@ -232,6 +232,8 @@ internal class CreatureLife(
     var placed = false
     /** True while it still stands as drawn. */
     val holding: Boolean get() = firstSeen && seenSec < HOLD_SEC
+    /** What lives in the air or floats hangs where it was drawn and waves there, until it sets out. */
+    private val hovering: Boolean get() = firstSeen && !setsOut && alive && (flyer || motion.carry == MotionCarry.FLOAT)
     /** Its head has turned, and it may set out. */
     private val setsOut: Boolean get() = !firstSeen || seenSec >= HOLD_SEC + HEAD_FIRST_SEC
 
@@ -381,8 +383,10 @@ internal class CreatureLife(
         headYaw = 0f
         speedNow = f.speed
         isActive = true
-        beat = (beat + dt * BEATS * effTempo / sqrt(max(1f, drawnLongest * scale))) % 1f
+        beat = nextBeat(dt)
     }
+    /** The beat of its wings, slower the longer it is. */
+    private fun nextBeat(dt: Float) = (beat + dt * BEATS * effTempo / sqrt(max(1f, drawnLongest * scale))) % 1f
     private var beat = 0f
     /** How far a hanging thing is turned from the way it flew. */
     private var aside = 0f
@@ -437,7 +441,7 @@ internal class CreatureLife(
     val spread: Float get() = if (rigid) 0f else player.spread
     var worldFx: LifeAction? = null; private set
     var isActive = false; private set
-    val cyclePhase: Float get() = if (flight != null) beat else player.cyclePhase
+    val cyclePhase: Float get() = if (flight != null || hovering) beat else player.cyclePhase
     val effSpring: Float get() = player.effSpring
     val effTempo: Float get() = player.effTempo
     val duty: Float get() = player.duty
@@ -446,7 +450,7 @@ internal class CreatureLife(
     val postureAmount: Float get() = if (flight != null) 0f else player.postureAmount
     val altitude: Float get() = if (flight != null) offsetY else player.altitude
     val keepsAliveAtRest: Boolean get() = motion.carry == MotionCarry.FLOAT || motion.wave > 0.15f
-    val isAirborne: Boolean get() = flight != null || player.isAirborne
+    val isAirborne: Boolean get() = flight != null || hovering || player.isAirborne
     /** How near the person is, as the body takes it (IW-57). */
     val stage get() = player.mind.stage
     val reachEdge: Float get() = player.reachEdge
@@ -647,6 +651,7 @@ internal class CreatureLife(
         player.lookX = head?.getOrNull(3) ?: 0f
         player.lookZ = head?.getOrNull(4) ?: 0f
         if (!held) player.advance(dt, headX - homeX, headZ - homeZ)
+        if (hovering) beat = nextBeat(dt)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
         speedNow = player.speedNow
         isActive = moved > 1e-4f || player.isMoving || (keepsAliveAtRest && canMove)
