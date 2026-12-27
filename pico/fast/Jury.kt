@@ -100,6 +100,10 @@ internal fun resolveFastPath(raw: String): File {
 }
 
 fun main(args: Array<String>) {
+    if (args.any { it == "--film" }) {
+        runFilm(args)
+        return
+    }
     if (args.any { it == "--strange" }) {
         runStrange(args)
         return
@@ -127,6 +131,7 @@ fun main(args: Array<String>) {
     }
     if (plain.size != 2) {
         println("usage: tools/fast.sh jury <folder> <out.png> [--own] [--size 240x180]")
+        println("       tools/fast.sh jury --film <folder> <out.png> [--size 144x108]")
         println("       tools/fast.sh jury --strange <seed> <count> <folder> <out.png> [--size 128x96]")
         println("       tools/fast.sh jury --scrawl <seed> <count> <folder> <out.png> [--size 128x96]")
         exitProcess(2)
