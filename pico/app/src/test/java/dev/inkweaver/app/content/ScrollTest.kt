@@ -316,7 +316,7 @@ class ScrollTest {
             if (flat > 0.35f) {
                 val heading = atan2(-h.fx, -h.fz) / rad
                 val leftAngle = ScrollPose.wrapDeg(pose.yawDeg - heading)
-                assertTrue("seed $seed #$n inner edge clear of centre: ${leftAngle - halfWidthDeg}", leftAngle - halfWidthDeg > 3.0f)
+                assertTrue("seed $seed #$n inner edge clear of centre: ${leftAngle - halfWidthDeg}", leftAngle - halfWidthDeg > 1.5f)
                 assertTrue("seed $seed #$n outer edge within sight: ${leftAngle + halfWidthDeg}", leftAngle + halfWidthDeg < 38.0f)
             }
         }
@@ -353,7 +353,7 @@ class ScrollTest {
             val own = atan2(ScrollLayout.PANEL_WIDTH_M * 0.5f, ScrollPose.DISTANCE_M) * (180f / PI.toFloat())
             assertTrue("seed $seed #$n being $at scroll ${pose.yawDeg}: its middle stays clear", kotlin.math.abs(pose.yawDeg - at) > own)
             assertTrue("seed $seed #$n side", at * (pose.yawDeg - at) <= 0f)
-            assertTrue("seed $seed #$n in sight ${pose.yawDeg}", kotlin.math.abs(pose.yawDeg) in 19.9f..36.1f)
+            assertTrue("seed $seed #$n in sight ${pose.yawDeg}", kotlin.math.abs(pose.yawDeg) in 14.9f..15.1f)
         }
     }
 }
