@@ -1,6 +1,7 @@
 package dev.inkweaver.app.form
 
 import dev.inkweaver.app.paint.PlacePlan
+import dev.inkweaver.app.paint.SkyPlan
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -89,22 +90,25 @@ class WorldLayout private constructor(
             for (o in others) shadow.circle(o[0], o[1], o[2])
             for (m in meshes) shadow.cover(m, cancel)
             val random = Random(seed)
-            val b = Builder(shadow, random, limits.worldItems)
             val world = design.world
             val plan = PlacePlan.of(seed, world.mood)
+            val b = Builder(shadow, random, limits.worldItems)
+            // In a land world nothing tall may stand before the sun or moon (IW-213); SkyPlan does this for the clouds.
+            if (world.setting == Setting.LAND && world.ground != Ground.CLOUD && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
                 // The design's own placements and flyers stay; the rest is composed, without stock furniture.
                 for (p in world.place) b.place(p)
                 for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(s.count) { b.flyer(s.kind) }
                 val planned = b.items.size
-                val composer = Composer(b, world, way, plan, cancel)
-                composer.fill()
                 val sea = world.setting == Setting.UNDERWATER
                 // Water and clouds stay level.
                 val land = if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
                     Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
                 } else Land.FLAT
+                b.land = land
+                val composer = Composer(b, world, way, plan, cancel)
+                composer.fill()
                 return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(b.items, land), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
             }
             for (p in world.place) {
@@ -188,6 +192,17 @@ class WorldLayout private constructor(
     internal class Builder(val shadow: Shadow, val random: Random, val limit: Int) {
         val items = ArrayList<WorldItem>()
         var dropped = 0
+        var sunRay: FloatArray? = null
+        var land: Land = Land.FLAT
+
+        /** True when the tree or house [item], standing on its ground, would be before the sun from where the person stands. */
+        private fun hidesSun(item: WorldItem): Boolean {
+            val ray = sunRay ?: return false
+            if (item.kind !in SkyPlan.TREES && item.kind !in SkyPlan.BUILDINGS) return false
+            val stood = item.copy(y = item.y + land.height(item.x, item.z))
+            val (wide, low, high) = SkyPlan.envelope(stood)
+            return SkyPlan.hitsSunCylinder(stood.x, stood.z, wide, low, high, ray)
+        }
 
         fun place(p: Placement) {
             if (p.kind == WorldKind.CRANE || p.kind == WorldKind.BUTTERFLY) return flyer(p.kind)
@@ -429,7 +444,7 @@ class WorldLayout private constructor(
         }
 
         fun fits(item: WorldItem): Boolean {
-            if (items.size >= limit) return false
+            if (items.size >= limit || hidesSun(item)) return false
             val r = hypot(item.x, item.z)
             if (r + item.reach > RING_INNER && r - item.reach < RING_OUTER) return false
             // A fish swims all the way round, so its whole circle must clear the subject.
