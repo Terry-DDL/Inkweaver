@@ -1,11 +1,5 @@
 package dev.inkweaver.app.paint
 
-import dev.inkweaver.app.form.Ground
-import dev.inkweaver.app.form.Mood
-import dev.inkweaver.app.form.Setting
-import dev.inkweaver.app.form.Skin
-import dev.inkweaver.app.form.SkinPattern
-import dev.inkweaver.app.form.SkyLight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -34,28 +28,6 @@ class MetamorphosisPass2Test {
         assertFalse(tailFade.colorUseOpaqueEntity)
         assertFalse("late tail releases depthWrite so arriving body is never occluded", tailFade.inkDepthWrite)
         assertFalse(tailFade.colorDepthWrite)
-    }
-
-    @Test
-    fun returnPaintingReflectsActualWorldPaletteAndSubjectSkin() {
-        val seaSkin = Skin(SkinPattern.SCALES, 0x6A4C93, 0xE6D5F7, 0.0f)
-        val sea = ReturnPaintingSpec.of(MoodPalette.of(Mood.DAWN, Setting.UNDERWATER, Ground.WATER), Ground.WATER, SkyLight.SUN, seaSkin)
-        assertTrue(sea.isUnderwater)
-        assertEquals(seaSkin.tint, sea.bodyTint)
-        assertEquals(seaSkin.accent, sea.bodyAccent)
-
-        val nightSkin = Skin(SkinPattern.NONE, 0x2F5F9B, 0xE8D4A2, 0.0f)
-        val night = ReturnPaintingSpec.of(MoodPalette.of(Mood.NIGHT, Setting.LAND, Ground.GRASS), Ground.GRASS, SkyLight.MOON, nightSkin)
-        assertFalse(night.isUnderwater)
-        assertEquals("moon uses cool silver instead of warm sun", 0xE8F0FA, night.sunColor)
-        assertNotEquals("night ground must be darker than dawn grass",
-            ReturnPaintingSpec.of(MoodPalette.of(Mood.DAWN, Setting.LAND, Ground.GRASS), Ground.GRASS, SkyLight.SUN, nightSkin).groundBase,
-            night.groundBase,
-        )
-
-        val desert = ReturnPaintingSpec.of(MoodPalette.of(Mood.DUSK, Setting.LAND, Ground.SAND), Ground.SAND, SkyLight.SUN, nightSkin)
-        assertNotEquals("sea, night, and desert must all paint distinct skies", sea.skyTop, night.skyTop)
-        assertNotEquals("desert and sea must paint distinct grounds", desert.groundBase, sea.groundBase)
     }
 
     @Test

@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -929,15 +928,5 @@ private fun ScrollRollerEdge(isLeft: Boolean) = Canvas(
     drawRect(PaperSheetStyle.InkPrimary.copy(alpha = 0.35f), Offset(0f, size.height - capH), Size(size.width, capH))
 }
 
-/** A red seal with a cut brush stroke instead of characters. */
 @Composable
-private fun Seal() = Canvas(Modifier.size(ScrollLayout.SEAL_SIZE_DP.dp)) {
-    drawRect(PaperSheetStyle.SealVermilion)
-    val paper: Color = PaperSheetStyle.PaperWarmFallback
-    val u = size.width / 8
-    drawRect(paper, Offset(u, u), Size(u * 6, u * 0.7f))
-    drawRect(paper, Offset(u * 3.6f, u), Size(u * 0.8f, u * 6))
-    drawRect(paper, Offset(u * 1.6f, u * 3.2f), Size(u * 0.7f, u * 3.8f))
-    drawRect(paper, Offset(u * 5.7f, u * 3.2f), Size(u * 0.7f, u * 3.8f))
-    drawRect(paper, Offset(u * 1.6f, u * 6.3f), Size(u * 4.8f, u * 0.7f))
-}
+private fun Seal() = Canvas(Modifier.size(ScrollLayout.SEAL_SIZE_DP.dp)) { drawRedSeal(Offset.Zero, size.width) }

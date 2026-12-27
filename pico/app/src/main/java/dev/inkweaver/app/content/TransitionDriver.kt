@@ -49,8 +49,6 @@ internal data class TransitionFrame(
     val makingElapsedSec: Float = 0f,
     /** World gathering pull toward the floating sheet on Return (`0..1`, IW-82). */
     val worldGather: Float = 0f,
-    /** Miniature painting resting on the Xuan sheet during Return (`0..1`, IW-82). */
-    val paintingHoldAlpha: Float = 0f,
     /** The name of the completed drawing, once its world stands in all its colours. */
     val title: String? = null,
     /** One-sentence story of what the drawing became, once its world stands in all its colours. */
@@ -112,7 +110,6 @@ internal class TransitionDriver(
         handover = timeline.handover,
         inColour = timeline.inColour,
         worldGather = timeline.worldGather,
-        paintingHoldAlpha = timeline.paintingHoldAlpha,
     )
 
     suspend fun CoroutineScope.runEnter(
@@ -293,15 +290,9 @@ internal class TransitionDriver(
     }
 
     suspend fun runReturn(
-        strokes: List<InkStroke>,
-        brushes: InkPaperBrushes,
-        bounds: CanvasPanelBounds,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         if (!timeline.isActiveWorld) return
-        worldController.currentReturnPainting()?.let { spec ->
-            paperProxy.uploadReturnPainting(spec, brushes, strokes, bounds)
-        }
         timeline.onReturn()
         worldSound.onReturn()
         onFrame(snapshotFrame().copy(inkWaitProgress = 0f))

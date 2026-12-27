@@ -16,6 +16,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import dev.inkweaver.app.paint.PreparedMeshData
+import com.pico.spatial.core.math.Vector2
+import com.pico.spatial.core.ecs.resource.MeshModel
+import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
@@ -43,6 +47,11 @@ import kotlin.math.sin
  * and `buildSmoothStrokePath` functions as the live Xuan paper panel (single implementation).
  */
 internal class PaperProxyOverlay {
+    private companion object {
+        /** Each band is thinner than the scroll that hides its edge. */
+        const val STRIPS = 24
+    }
+
     private val sampler = WorldTextures.makeClampSampler()
     private val drawOrder = DrawOrderGroup.create()
 
@@ -51,11 +60,12 @@ internal class PaperProxyOverlay {
     private var waitMat: UnlitMaterial? = null
     private var proxyTex: TextureResource? = null
     private var waitTex: TextureResource? = null
-    private var paintingTex: TextureResource? = null
     private var proxyEntity: Entity? = null
     private var waitEntity: Entity? = null
-    private var paintingEntity: Entity? = null
-    private var paintingMat: UnlitMaterial? = null
+
+    private var rollMat: UnlitMaterial? = null
+    private val stripMeshes = ArrayList<MeshResource>()
+    private val strips = ArrayList<Entity>()
 
     fun attachTo(addEntity: (Entity) -> Unit) {
         val quadData = WorldSkyGround.buildPaperProxyQuad(
@@ -98,40 +108,83 @@ internal class PaperProxyOverlay {
             components[ModelComponent::class.java]?.isVisible = false
         }
 
-        val paintMat = PaintedBatchRenderer.makeMaterial(
-            tex = blankTex,
+        attachStrips(addEntity)
+        quadMesh = mesh
+        proxyMat = pMat
+        waitMat = wMat
+        waitTex = blankTex
+        proxyEntity = pEnt
+        waitEntity = wEnt
+        addEntity(pEnt)
+        addEntity(wEnt)
+    }
+
+    /** The sheet in bands, top first, so that it can hang out of a rolled scroll as far as that has turned. */
+    private fun attachStrips(addEntity: (Entity) -> Unit) {
+        val material = PaintedBatchRenderer.makeMaterial(
+            tex = null,
             sampler = sampler,
             blending = BlendingMode.TRANSPARENT,
             culling = MaterialCullingMode.NONE,
             depthWrite = false,
-            opacity = 0f,
+            opacity = 1f,
         )
-        val paintEnt = ModelEntity(mesh, paintMat).apply {
-            setName("InkPaperReturnPainting")
-            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 102)
-            components[ModelComponent::class.java]?.isVisible = false
+        rollMat = material
+        val hw = ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f
+        val h = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M
+        val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
+        for (i in 0 until STRIPS) {
+            val high = 1f - i.toFloat() / STRIPS
+            val low = 1f - (i + 1f) / STRIPS
+            val mesh = PaintedBatchRenderer.uploadMesh(
+                PreparedMeshData(
+                    MeshModel(
+                        positions = listOf(
+                            Vector3(-hw, (low - 0.5f) * h, 0f), Vector3(hw, (low - 0.5f) * h, 0f),
+                            Vector3(hw, (high - 0.5f) * h, 0f), Vector3(-hw, (high - 0.5f) * h, 0f),
+                        ),
+                        triangleIndices = listOf(0, 1, 2, 0, 2, 3),
+                        normals = null,
+                        uv0 = listOf(Vector2(0f, low), Vector2(1f, low), Vector2(1f, high), Vector2(0f, high)),
+                        colors = null,
+                    ),
+                    BoundingBox(Vector3.ZERO, Vector3(hw, h * 0.5f, 0.02f)),
+                ),
+                "inkweaver_sheet_strip_$i",
+            )
+            stripMeshes += mesh
+            val strip = ModelEntity(mesh, material).apply {
+                setName("InkSheetStrip$i")
+                components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrder, 103)
+                components[ModelComponent::class.java]?.isVisible = false
+            }
+            PaintedBatchRenderer.setTransform(strip, pos = Vector3(c.x, c.y, c.z))
+            strips += strip
+            addEntity(strip)
         }
+    }
 
-        quadMesh = mesh
-        proxyMat = pMat
-        waitMat = wMat
-        paintingMat = paintMat
-        waitTex = blankTex
-        proxyEntity = pEnt
-        waitEntity = wEnt
-        paintingEntity = paintEnt
-        addEntity(pEnt)
-        addEntity(wEnt)
-        addEntity(paintEnt)
+    /** Shows the upper [open] share of the last snapshot; below zero nothing of it. */
+    fun showRolled(open: Float) {
+        for ((i, strip) in strips.withIndex()) {
+            strip.components[ModelComponent::class.java]?.isVisible = (i + 0.5f) / strips.size <= open
+        }
     }
 
     /** Renders the live Xuan paper snapshot and stroke-spread overlay via shared `DrawScope` helpers. */
-    fun uploadSnapshot(brushes: InkPaperBrushes, strokes: List<InkStroke>, bounds: CanvasPanelBounds) {
-        val proxyBmp = renderProxyBitmap(brushes, strokes, bounds)
+    fun uploadSnapshot(
+        brushes: InkPaperBrushes,
+        strokes: List<InkStroke>,
+        bounds: CanvasPanelBounds,
+        story: List<InkStroke> = emptyList(),
+        stamp: PaperSpot? = null,
+    ) {
+        val proxyBmp = renderProxyBitmap(brushes, strokes, bounds, story, stamp)
         proxyTex?.close()
         val newProxyTex = WorldTextures.uploadBitmap(proxyBmp, "inkweaver_paper_proxy")
         proxyTex = newProxyTex
         proxyMat?.setBaseColorTextureParameter(MaterialTextureParameter(newProxyTex, sampler))
+        rollMat?.setBaseColorTextureParameter(MaterialTextureParameter(newProxyTex, sampler))
 
         val spreadBmp = renderInkSpreadBitmap(strokes, bounds)
         waitTex?.close()
@@ -140,27 +193,12 @@ internal class PaperProxyOverlay {
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
     }
 
-    /** Paints the returning miniature from the actual world palette, sky light, and subject pigments (IW-85). */
-    fun uploadReturnPainting(
-        spec: dev.inkweaver.app.paint.ReturnPaintingSpec,
-        brushes: InkPaperBrushes,
-        strokes: List<InkStroke>,
-        bounds: CanvasPanelBounds,
-    ) {
-        val paintBmp = renderReturnPaintingBitmap(spec, brushes, strokes, bounds)
-        paintingTex?.close()
-        val newPaintTex = WorldTextures.uploadBitmap(paintBmp, "inkweaver_return_painting")
-        paintingTex = newPaintTex
-        paintingMat?.setBaseColorTextureParameter(MaterialTextureParameter(newPaintTex, sampler))
-    }
-
     fun update(
         proxyActive: Boolean,
         paperOpacity: Float,
         worldOpacity: Float,
         phase: EnterWorldTimeline.Phase,
         inkWaitProgress: Float,
-        paintingHoldAlpha: Float = 0f,
         waitElapsedSec: Float = 0f,
     ) {
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
@@ -199,33 +237,19 @@ internal class PaperProxyOverlay {
                 )
             }
         }
-
-        val showPainting = proxyActive && paintingHoldAlpha > 0.01f
-        paintingEntity?.let { ent ->
-            val pa = if (showPainting) paintingHoldAlpha.coerceIn(0f, 1f) else 0f
-            ent.components[ModelComponent::class.java]?.isVisible = pa > 0.01f
-            paintingMat?.setOpacity(pa)
-            if (pa > 0.01f) {
-                PaintedBatchRenderer.setTransform(
-                    ent,
-                    pos = Vector3(c.x, c.y, c.z + 0.006f),
-                    scale = Vector3(0.94f + 0.06f * pa),
-                )
-            }
-        }
     }
 
     fun release() {
         proxyMat?.close(); proxyMat = null
         waitMat?.close(); waitMat = null
-        paintingMat?.close(); paintingMat = null
         quadMesh?.close(); quadMesh = null
         proxyTex?.close(); proxyTex = null
         waitTex?.close(); waitTex = null
-        paintingTex?.close(); paintingTex = null
+        rollMat?.close(); rollMat = null
+        stripMeshes.forEach { it.close() }; stripMeshes.clear()
+        strips.clear()
         proxyEntity = null
         waitEntity = null
-        paintingEntity = null
     }
 
     private fun renderInkLayerImage(strokes: List<InkStroke>, w: Int, h: Int): ImageBitmap {
@@ -240,6 +264,8 @@ internal class PaperProxyOverlay {
         brushes: InkPaperBrushes,
         strokes: List<InkStroke>,
         bounds: CanvasPanelBounds,
+        story: List<InkStroke>,
+        stamp: PaperSpot?,
         w: Int = ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.toInt(),
         h: Int = ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.toInt(),
     ): Bitmap {
@@ -262,87 +288,7 @@ internal class PaperProxyOverlay {
                     dstOffset = IntOffset.Zero,
                     dstSize = IntSize(bounds.width.toInt().coerceAtLeast(1), bounds.height.toInt().coerceAtLeast(1)),
                 )
-            }
-        }
-        return imageBitmap.asAndroidBitmap()
-    }
-
-    /** Renders a soft miniature coloured painting of what really was, from [spec] (IW-85: zero hardcoded green/red). */
-    private fun renderReturnPaintingBitmap(
-        spec: dev.inkweaver.app.paint.ReturnPaintingSpec,
-        brushes: InkPaperBrushes,
-        strokes: List<InkStroke>,
-        bounds: CanvasPanelBounds,
-        w: Int = 540,
-        h: Int = 340,
-    ): Bitmap {
-        val imageBitmap = ImageBitmap(w, h)
-        val sx = w.toFloat() / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP
-        val sy = h.toFloat() / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
-        val lw = (bounds.width * sx).toInt().coerceAtLeast(1)
-        val lh = (bounds.height * sy).toInt().coerceAtLeast(1)
-        val metrics = FreeInkCanvasMetrics(bounds.width * sx, bounds.height * sy)
-        val inkLayer = renderInkLayerImage(strokes, lw, lh)
-        fun argb(hex: Int, alpha: Float) = Color(((hex shr 16) and 0xFF) / 255f, ((hex shr 8) and 0xFF) / 255f, (hex and 0xFF) / 255f, alpha)
-        CanvasDrawScope().draw(
-            density = Density(1f),
-            layoutDirection = LayoutDirection.Ltr,
-            canvas = ComposeCanvas(imageBitmap),
-            size = Size(w.toFloat(), h.toFloat()),
-        ) {
-            drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)
-            val horizonY = if (spec.isUnderwater) h * 0.62f else h * 0.54f
-            // Real sky (or underwater upper water column) wash.
-            drawRect(
-                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    colors = listOf(argb(spec.skyTop, 0.56f), argb(spec.skyHorizon, 0.42f)),
-                    startY = 0f,
-                    endY = horizonY,
-                ),
-                size = Size(w.toFloat(), horizonY),
-            )
-            // Real ground (or seabed depth) wash.
-            drawRect(
-                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
-                    colors = listOf(argb(spec.groundBase, 0.52f), argb(spec.groundShade, 0.58f)),
-                    startY = horizonY,
-                    endY = h.toFloat(),
-                ),
-                topLeft = androidx.compose.ui.geometry.Offset(0f, horizonY),
-                size = Size(w.toFloat(), h - horizonY),
-            )
-            // Real sun or silver moon disc ONLY when the world had one (NONE omits it).
-            if (spec.light != dev.inkweaver.app.form.SkyLight.NONE) {
-                val r = if (spec.light == dev.inkweaver.app.form.SkyLight.MOON) 20f else 26f
-                drawCircle(
-                    color = argb(spec.sunColor, if (spec.light == dev.inkweaver.app.form.SkyLight.MOON) 0.78f else 0.62f),
-                    radius = r,
-                    center = androidx.compose.ui.geometry.Offset(w * spec.sunAcross, h * 0.27f),
-                )
-            }
-            translate(left = bounds.left * sx, top = bounds.top * sy) {
-                drawMarginAndSeal(metrics)
-                for (stroke in strokes) {
-                    if (stroke.points.size < 2) continue
-                    val path = buildSmoothStrokePath(stroke.points, metrics)
-                    drawPath(
-                        path = path,
-                        color = argb(spec.bodyTint, 0.46f),
-                        style = Stroke(width = 20f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                    drawPath(
-                        path = path,
-                        color = argb(spec.bodyAccent, 0.26f),
-                        style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                }
-                drawImage(
-                    image = inkLayer,
-                    srcOffset = IntOffset.Zero,
-                    srcSize = IntSize(inkLayer.width, inkLayer.height),
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(lw, lh),
-                )
+                drawSheetAdditions(metrics, story, stamp)
             }
         }
         return imageBitmap.asAndroidBitmap()

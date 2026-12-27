@@ -106,9 +106,6 @@ class WorldSceneController {
     /** True when the standing world's subject moves under [CreatureLife] (so voice owns its touch call). */
     val creatureMoves: Boolean get() = standing?.creatureMoves == true
 
-    /** Exact palette & subject pigment snapshot of the standing world for the returning miniature painting (IW-85). */
-    internal fun currentReturnPainting(): ReturnPaintingSpec? = standing?.returnPaintingSpec
-
     /** Read-only pose magnitude for detecting the first visible frame of reaction after touch. */
     fun subjectPoseKey(): Float = standing?.subjectPoseKey() ?: 0f
 
