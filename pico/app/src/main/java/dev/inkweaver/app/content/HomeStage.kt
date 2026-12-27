@@ -495,7 +495,7 @@ fun HomeStage(
                 sealPadScale,
             )
             skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
-            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec, frame.wayIn)
+            paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)

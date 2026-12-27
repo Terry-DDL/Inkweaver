@@ -17,6 +17,23 @@ class EnterWorldTimelineTest {
     }
 
     @Test
+    fun theScrollIsStruckAtOnceAndTearsOnlyWhenTheWorldIsUp() {
+        for (load in listOf(0f, 1f, 7f)) {
+            val tl = EnterWorldTimeline()
+            tl.onEnter()
+            val gen = tl.generation
+            advance(tl, 0.1f)
+            assertTrue("not struck", tl.waySec > 0.05f)
+            advance(tl, load)
+            assertEquals("torn before the world is there", 0f, tl.wayOut, 0f)
+            assertTrue(tl.onWorldUploaded(gen))
+            advance(tl, maxOf(0f, EnterWorldTimeline.OPEN_SECONDS - load) + EnterWorldTimeline.PART_SECONDS + 0.2f)
+            assertEquals(1f, tl.wayOut, 0f)
+            assertEquals(1f, tl.worldOpacity, 0f)
+        }
+    }
+
+    @Test
     fun slowBuildKeepsWorldHiddenUntilUploadThenRunsFadeSwellHoldBloom() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
@@ -26,7 +43,7 @@ class EnterWorldTimelineTest {
         advance(tl, 3.0f)
         assertEquals(EnterWorldTimeline.Phase.ENTERING_BUILD, tl.phase)
         assertEquals(0f, tl.worldOpacity, 1e-4f)
-        assertEquals(1f, tl.paperOpacity, 1e-4f)
+        assertEquals("struck: the sheet is one with the scroll", 0f, tl.paperOpacity, 1e-4f)
         assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
         assertEquals(0f, tl.bloomProgress, 1e-4f)
         assertTrue("Expected waiting ink spread to advance", tl.inkWaitProgress > 0.9f)
@@ -35,17 +52,17 @@ class EnterWorldTimelineTest {
         assertTrue(tl.onWorldUploaded(gen))
         assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
         assertEquals(0f, tl.worldOpacity, 1e-4f)
-        assertEquals(1f, tl.paperOpacity, 1e-4f)
+        assertEquals(0f, tl.paperOpacity, 1e-4f)
 
-        // Mid-fade.
-        advance(tl, 3.5f)
+        // The paper is tearing.
+        advance(tl, 1.0f)
         assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
         assertTrue("Expected the world half up behind the paper, got ${tl.worldOpacity}", tl.worldOpacity in 0.35f..0.75f)
         assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
         assertEquals(0f, tl.bloomProgress, 1e-4f)
 
         // Finish fade -> enters SWELL_AND_HOLD with fresh swell & full 1.0 s pure ink hold.
-        advance(tl, 1.02f)
+        advance(tl, 1.25f)
         assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
         assertEquals(1f, tl.worldOpacity, 1e-3f)
         assertEquals(0f, tl.paperOpacity, 1e-3f)
@@ -78,10 +95,10 @@ class EnterWorldTimelineTest {
         assertEquals("the world is still behind the paper", 0f, tl.worldOpacity, 1e-3f)
         advance(tl, 2.9f)
         assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
-        assertTrue(tl.wayIn in 0.8f..0.95f)
+        assertTrue(tl.wayOut in 0.65f..0.85f)
         advance(tl, 0.7f)
         assertEquals(1f, tl.worldOpacity, 1e-3f)
-        assertEquals(1f, tl.wayIn, 0f)
+        assertEquals(1f, tl.wayOut, 0f)
         assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
     }
 

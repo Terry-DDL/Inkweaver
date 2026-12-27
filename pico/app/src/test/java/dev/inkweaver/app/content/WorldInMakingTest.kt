@@ -125,7 +125,7 @@ class WorldInMakingTest {
             assertEquals(Phase.PAPER, tl.phase)
             assertEquals(0f, tl.makingElapsedSec, 0f)
             assertEquals(0f, tl.makingSec, 0f)
-            assertEquals(0f, tl.wayIn, 0f)
+            assertEquals(0f, tl.waySec, 0f)
             assertFalse(tl.waitForAi)
         }
     }
@@ -144,7 +144,12 @@ class WorldInMakingTest {
         val blows = WorldInMaking.BLOWS
         assertEquals("in order of time", blows.sortedBy { it.atSec }, blows)
         for (from in 0 until 70 step 10) assertTrue("nothing new after $from s", blows.any { it.atSec > from && it.atSec <= from + 10 })
-        assertTrue(blows.filter { it.atSec <= 20f }.minOf { it.strength } > blows.filter { it.atSec > 20f }.maxOf { it.strength })
+        for ((a, b) in blows.filter { it.atSec <= 35f }.zipWithNext()) assertTrue("still between ${a.atSec} and ${b.atSec}", b.atSec - a.atSec <= 3f)
+        assertTrue(blows.last { it.atSec <= 35f }.atSec >= 32f)
+        val greatest = blows.filter { it.strength == blows.maxOf { b -> b.strength } }
+        assertEquals(listOf(WorldInMaking.Part.RANGE, WorldInMaking.Part.SKY_WASH), greatest.map { it.part })
+        assertTrue(greatest[0].atSec in 11f..13f && greatest[1].atSec in 23f..25f)
+        assertTrue(blows.filter { it.atSec > 35f }.maxOf { it.strength } < blows.filter { it.atSec <= 35f }.minOf { it.strength })
     }
 
     @Test
@@ -166,13 +171,29 @@ class WorldInMakingTest {
             val radius = ScrollMotion.RADIUS * ScrollMotion.scale(s)
             assertTrue("nearer than the sheet at $s", radius >= 1.3f)
             val now = ScrollMotion.front(s)
-            assertTrue("the paper rolls up again at $s", now >= front)
+            assertTrue("the paper rolls up again at $s", now >= front || s > ScrollMotion.CLOSED_AT && now > Math.PI - 0.2)
             // Once paper is beside the person it is at arm's length and more.
             if (now > ScrollMotion.HALF_SHEET + 0.01f) assertTrue("near paper at $s: $radius", radius >= 1.5f)
             front = now
             s += 0.02f
         }
-        assertEquals(Math.PI.toFloat(), front, 1e-4f)
+        assertEquals(Math.PI.toFloat(), front, 1e-3f)
+        assertEquals(Math.PI.toFloat(), ScrollMotion.front(ScrollMotion.CLOSED_AT), 1e-3f)
+    }
+
+    @Test
+    fun theRangesStandUpFarthestFirstAndThePaperTearsFromTheMiddle() {
+        var out = 0f
+        while (out <= 1f) {
+            for (layer in 0..1) assertTrue("a nearer range leads at $out", ScrollMotion.standing(layer, 2.3f, out) >= ScrollMotion.standing(layer + 1, 2.3f, out))
+            assertTrue(ScrollMotion.paperLeft(0.3f, out) <= ScrollMotion.paperLeft(2.8f, out))
+            out += 0.02f
+        }
+        for (layer in 0..2) assertEquals(1f, ScrollMotion.standing(layer, 4.5f, 1f), 1e-4f)
+        assertEquals(0f, ScrollMotion.paperLeft(Math.PI.toFloat(), 1f), 0f)
+        for (side in 0..1) for (layer in 0..2) for (i in 0..100) {
+            assertTrue(ScrollPainting.crest(side, layer, i / 100f) > ScrollPainting.FOOT[layer])
+        }
     }
 
     @Test

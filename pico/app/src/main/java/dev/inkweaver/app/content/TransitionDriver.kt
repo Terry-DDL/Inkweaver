@@ -58,8 +58,10 @@ internal data class TransitionFrame(
     val mood: String? = null,
     /** Total seconds spent waiting in `ENTERING_BUILD` (keeps the ink wash gently breathing on slow builds). */
     val waitElapsedSec: Float = 0f,
-    /** How far the way into the scroll has come. */
-    val wayIn: Float = 0f,
+    /** Seconds since the strike on the paper. */
+    val waySec: Float = 0f,
+    /** How far the painted ranges have stood up and the paper has torn away. */
+    val wayOut: Float = 0f,
 )
 
 /** Drains uploads a little in each frame and remembers the longest step. */
@@ -113,7 +115,9 @@ internal class TransitionDriver(
         handover = timeline.handover,
         inColour = timeline.inColour,
         worldGather = timeline.worldGather,
-        wayIn = timeline.wayIn,
+        waySec = timeline.waySec,
+        wayOut = timeline.wayOut,
+        makingElapsedSec = timeline.makingSec,
     )
 
     suspend fun CoroutineScope.runEnter(
