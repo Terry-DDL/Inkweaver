@@ -43,6 +43,8 @@ internal object SkyPlan {
     internal const val VIEWER_Y = 1.65f
     internal const val VIEWER_Z = 7f
     private const val SUN_CLEAR_RAD = 0.132f
+    /** Metres: a thing that reaches less far than this gets no crag of its own. */
+    private const val CRAG_LEAST_REACH = 1.2f
 
     internal val BUILDINGS = setOf(WorldKind.PAGODA, WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.HUT, WorldKind.GATE)
     internal val TREES = setOf(
@@ -236,13 +238,28 @@ internal object SkyPlan {
             val dx0 = raw.x - VIEWER_X; val dz0 = raw.z - VIEWER_Z; val dV0 = hypot(dx0, dz0)
             val baseA = if (dV0 > 0.2f) atan2(dz0, dx0) else -PI.toFloat() * 0.5f + away * 0.9f
 
-            // Low plants behind the viewer sit on the rear mossy summit rim; tiny chasm pebbles tuck onto the side rim.
+            // Low things behind the viewer, and small ones anywhere, sit on the mossy summit rim: a crag of their own
+            // would be far broader than they are and stand there as a bare stump. Tiny pebbles tuck onto the side rim.
+            val small = raw.kind.reach * raw.scale < CRAG_LEAST_REACH
             if (!raw.kind.airborne && raw.kind !in TREES && raw.kind !in BUILDINGS && raw.kind !in ROCKS &&
-                raw.kind != WorldKind.MOUNTAIN && raw.z > VIEWER_Z + 0.5f
+                raw.kind != WorldKind.MOUNTAIN && (small || raw.z > VIEWER_Z + 0.5f)
             ) {
-                val r = summitRimRadius(baseA, seed) * 0.86f
-                val nx = VIEWER_X + cos(baseA) * r; val nz = VIEWER_Z + sin(baseA) * r
-                map[raw] = raw.copy(x = nx, y = summitHeight(nx, nz, seed), z = nz)
+                val behind = raw.z > VIEWER_Z + 0.5f
+                val side = if (dx0 >= 0f) 1f else -1f
+                fun rim(a: Float): WorldItem {
+                    val r = summitRimRadius(a, seed) * 0.86f
+                    val nx = VIEWER_X + cos(a) * r; val nz = VIEWER_Z + sin(a) * r
+                    return raw.copy(x = nx, y = summitHeight(nx, nz, seed), z = nz)
+                }
+                // Out of the way ahead and clear of the sun: at its own side as far forward as it may, else behind.
+                map[raw] = if (behind) rim(baseA) else {
+                    val mesh = WorldKit.build(raw.kind, 0, 1)
+                    val off = abs(atan2(dx0, -dz0))
+                    floatArrayOf(off.coerceAtLeast(0.9f), 1.3f, 1.7f, 2.1f, 2.5f)
+                        .map { rim(-PI.toFloat() * 0.5f + side * it) }
+                        .firstOrNull { meshClearsSunAndMiddle(mesh, it, sunRay) }
+                        ?: rim(PI.toFloat() * 0.5f - side * 0.5f)
+                }
                 continue
             }
             if (raw.kind in ROCKS && raw.scale < 0.65f && dV0 < 14f) {
@@ -636,7 +653,8 @@ internal object SkyPlan {
         val ringFracs = floatArrayOf(0.55f, 0.96f, 1.35f, 1.75f)
         val ringCliffs = floatArrayOf(0f, 0.35f, 1f, 1f)
         for ((idx, raw) in world.items.withIndex()) {
-            if (raw.kind.airborne || raw.kind == WorldKind.MOUNTAIN) continue
+            // What floats on its own, as a sky lantern does, has nothing to stand on.
+            if (raw.kind.airborne || WorldKit.moves(raw.kind) || raw.kind == WorldKind.MOUNTAIN) continue
             val item = adjusted[raw] ?: raw
             val dV = hypot(item.x - VIEWER_X, item.z - VIEWER_Z)
             if (dV < summitRimRadius(atan2(item.z - VIEWER_Z, item.x - VIEWER_X), seed) * 1.05f) continue
