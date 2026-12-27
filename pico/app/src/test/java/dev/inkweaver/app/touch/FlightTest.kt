@@ -129,6 +129,13 @@ class FlightTest {
         meet("dragon", (DesignParser.parse(java.io.File("src/test/resources/ai/answer-dragon.json").readText()) as DesignResult.Success).design)
     }
 
+    @Test
+    fun itHoldsEyeContactWhileTheBodyNeedsChangingGroundClearance() {
+        val rng = Random(327047)
+        repeat(5) { flyer(rng) }
+        meet("flyer with changing ground clearance", flyer(rng))
+    }
+
     private fun meet(name: String, d: FormDesign) {
         val built = FormEngine.build(d, 7L, PaintLimits.FORM)
         val skin = built.sculpture!!.mesh

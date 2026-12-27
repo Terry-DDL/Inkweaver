@@ -51,6 +51,7 @@ internal class Flight(bodyLength: Float) {
     /** Metres: the lowest the head's end may come, and the lowest drawn point above the body's own ground. */
     var floor = 0f
     var low = 0f
+    private var hoverFloor = 0f
     private var still = 0f
     private var stir = 0f
     private var visited = false
@@ -132,7 +133,11 @@ internal class Flight(bodyLength: Float) {
 
         // Where its eyes can be: at theirs, or as low as its own shape lets them.
         val lookY = max(floor, personY - eyeUp)
-        val eyes = maxOf(NEAREST, FACE_FAR * face, snout + 0.8f, (lookY + eyeUp - personY) / LEVEL)
+        // Ground clearance can change as the posed body bends. Hold the largest clearance during the visit
+        // so the flyer does not repeatedly drift closer just before the body lifts it again.
+        hoverFloor = if (way == Way.LOOK) max(hoverFloor, floor) else floor
+        val rise = (hoverFloor + eyeUp - personY).coerceAtLeast(0f)
+        val eyes = maxOf(NEAREST, FACE_FAR * face, snout + 0.8f, (rise + LOOK_BOB) / LEVEL)
         stand = max(eyes + eyeAhead, room + 0.2f)
         // The ring it flies is all in front of them, seen from about 14 to 33 degrees up.
         // Its near side is no nearer than where it stops to look.
@@ -172,7 +177,7 @@ internal class Flight(bodyLength: Float) {
         } else {
             tx = ax + frontX * stand; tz = az + frontZ * stand
             // There, it moves its head a little.
-            ty = lookY + 0.04f * sin(clock * 1.7f)
+            ty = lookY + LOOK_BOB * sin(clock * 1.7f)
         }
         // Somebody under or in it: all of it goes up over them.
         val crowded = present && crowds(px, pz)
@@ -314,6 +319,7 @@ internal class Flight(bodyLength: Float) {
         private const val HEED = 0.25f
         private const val HEED_SEC = 6f
         private const val LOOK_SEC = 9f
+        private const val LOOK_BOB = 0.04f
         /** How quickly its front follows their head, and how far they turn before it leaves their eyes for that. */
         private const val FOLLOW = 1.5f
         private const val TURNED_AWAY = 0.7f
