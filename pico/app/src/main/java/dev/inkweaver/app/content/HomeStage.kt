@@ -46,9 +46,9 @@ import kotlinx.coroutines.isActive
 import java.util.Locale
 
 private const val TAG = "InkweaverFreeInk"
-private const val CONTROLS_PANEL_WIDTH_DP = 360f
+private const val CONTROLS_PANEL_WIDTH_DP = 444f
 private const val CONTROLS_PANEL_HEIGHT_DP = 76f
-private const val CONTROLS_PANEL_WIDTH_M = 0.34f
+private const val CONTROLS_PANEL_WIDTH_M = 0.42f
 
 /**
  * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [EnteredControlsBar],
@@ -206,7 +206,16 @@ fun HomeStage(
         SystemBack(enabled = isEntered) { isEntered = false; Log.i(TAG, "Return to paper by back key") }
     }
     returnOnBack()
-    val inscription = rememberInscription(frame.title, inPanel = returnOnBack)
+    var barPose by remember { mutableStateOf<BarPose?>(null) }
+    val inscription = rememberInscription(
+        entered = isEntered,
+        name = frame.title,
+        story = frame.story,
+        mood = frame.mood,
+        head = { headView(hmdTracking) },
+        barPose = { barPose },
+        inPanel = returnOnBack,
+    )
 
     val converter = LocalPhysicalLengthConverter.current
     val paperBaseScale = ContractToWorldTransform.PAPER_PANEL_WIDTH_M /
@@ -231,6 +240,8 @@ fun HomeStage(
         EnteredControlsBar(
             onReturn = { isEntered = false; Log.i(TAG, "Return to paper: rev=${inkState.revision} strokes=${inkState.strokes.size}") },
             onReset = { inkState.reset(); entrySnapshot = null; isEntered = false; Log.i(TAG, "Reset from entered view to blank paper") },
+            scroll = inscription.buttonState,
+            onScrollClick = inscription::onRolledScrollClick,
         )
     }
 
@@ -250,6 +261,7 @@ fun HomeStage(
     LaunchedEffect(isEntered) {
         val transform = enteredControlsEntity.components[TransformComponent::class.java] ?: return@LaunchedEffect
         if (!isEntered) {
+            barPose = null
             transform.setPosition(Vector3(0f, -10f, 5f))
             transform.setScaleVector(Vector3(0.001f))
             return@LaunchedEffect
@@ -258,6 +270,7 @@ fun HomeStage(
         while (isActive) {
             val now = withFrameNanos { it }
             val pose = barFollow.step(headView(hmdTracking), if (last == 0L) 0f else (now - last) / 1e9f)
+            barPose = pose
             last = now
             transform.setPosition(Vector3(pose.x, pose.y, pose.z))
             transform.setEulerAngles(EulerAngles(pose.pitchDeg, pose.yawDeg, 0f))
