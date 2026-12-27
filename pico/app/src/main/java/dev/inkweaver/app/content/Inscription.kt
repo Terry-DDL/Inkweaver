@@ -547,8 +547,6 @@ internal class ScrollController {
         private set
     var openElapsedSeconds: Float = 0f
         private set
-    var openedByTouch: Boolean = false
-        private set
     var openPose: ScrollPose = ScrollPose.inFrontOf(null)
         private set
 
@@ -582,7 +580,6 @@ internal class ScrollController {
         layout = ScrollLayout.measure(ScrollContent.EMPTY)
         progress = 0f
         openElapsedSeconds = 0f
-        openedByTouch = false
         lastOpenedName = null
         closingForReturn = false
     }
@@ -614,7 +611,6 @@ internal class ScrollController {
             holdSeconds = ScrollTiming.readSeconds(next)
             progress = 0f
             openElapsedSeconds = 0f
-            openedByTouch = false
             closingForReturn = false
             await()
             return
@@ -626,7 +622,6 @@ internal class ScrollController {
             lastOpenedName = next.name
             holdSeconds = ScrollTiming.readSeconds(next)
             openElapsedSeconds = 0f
-            openedByTouch = false
             closingForReturn = false
             if (phase == ScrollPhase.ROLLED) await() else if (phase == ScrollPhase.CLOSING) phase = ScrollPhase.OPENING
         } else if (next != content) {
@@ -670,7 +665,6 @@ internal class ScrollController {
                 if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head, being, layout.heightM)
                 holdSeconds = ScrollTiming.readSeconds(content)
                 openElapsedSeconds = 0f
-                openedByTouch = true
                 closingForReturn = false
                 phase = ScrollPhase.OPENING
             }
@@ -684,9 +678,9 @@ internal class ScrollController {
 
     /**
      * The scroll waits until the being [ready] has had its first show and rests at its place, at the latest
-     * [OPEN_AT_LATEST_SECONDS]; one that is still on the move leaves the scroll the side it comes from. It never stands
-     * before the being: where neither side is free it waits rolled, and one that opened by itself rolls up when the
-     * being comes behind it.
+     * [OPEN_AT_LATEST_SECONDS]; one that is still on the move leaves the scroll the side it comes from. It does not
+     * open before the being: where neither side is free it waits rolled. Once open it stays for its reading time,
+     * also while the being passes behind it.
      */
     fun follow(head: HeadView?, being: FloatArray?, ready: Boolean, dtSec: Float) {
         val dt = dtSec.coerceIn(0f, 0.1f)
@@ -698,11 +692,6 @@ internal class ScrollController {
             val free = ScrollPose.free(head, being, layout.heightM, side)
             if (free != null) openPose = free
             phase = if (free != null) ScrollPhase.OPENING else ScrollPhase.ROLLED
-        } else if ((phase == ScrollPhase.OPENING || phase == ScrollPhase.OPEN) && !openedByTouch &&
-            openPose.liesOver(head, being, layout.heightM)
-        ) {
-            closingForReturn = false
-            phase = ScrollPhase.CLOSING
         }
     }
 

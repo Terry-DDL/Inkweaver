@@ -212,7 +212,6 @@ class ScrollTest {
         ctrl.advance(ScrollTiming.OPEN_SECONDS + 0.05f)
         assertEquals(ScrollPhase.OPEN, ctrl.phase)
         assertEquals(1f, ctrl.progress, 1e-4f)
-        assertFalse(ctrl.openedByTouch)
 
         // Stays open through reading time, then closes by itself to ROLLED.
         ctrl.advance(ctrl.holdSeconds - 0.1f)
@@ -229,7 +228,6 @@ class ScrollTest {
         // Touch on rolled scroll opens again; second touch closes it.
         ctrl.onTouchRolledScroll(viewer)
         assertEquals(ScrollPhase.OPENING, ctrl.phase)
-        assertTrue(ctrl.openedByTouch)
         ctrl.advance(ScrollTiming.OPEN_SECONDS + 0.05f)
         assertEquals(ScrollPhase.OPEN, ctrl.phase)
         ctrl.onTouchRolledScroll(viewer)
