@@ -6,17 +6,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntSize
 
-/** A red seal with a cut brush stroke instead of characters, [side] wide from [at]. */
+/** A small red seal with a cut brush stroke instead of characters, [side] wide from [at], on the story scroll. */
 internal fun DrawScope.drawRedSeal(at: Offset, side: Float) {
     drawRect(PaperSheetStyle.SealVermilion, at, Size(side, side))
-    val paper: Color = PaperSheetStyle.PaperWarmFallback
     val u = side / 8
-    fun cut(x: Float, y: Float, w: Float, h: Float) = drawRect(paper, at + Offset(u * x, u * y), Size(u * w, u * h))
+    fun cut(x: Float, y: Float, w: Float, h: Float) = drawRect(PaperSheetStyle.PaperWarmFallback, at + Offset(u * x, u * y), Size(u * w, u * h))
     cut(1f, 1f, 6f, 0.7f)
     cut(3.6f, 1f, 0.8f, 6f)
     cut(1.6f, 3.2f, 0.7f, 3.8f)
@@ -24,7 +26,20 @@ internal fun DrawScope.drawRedSeal(at: Offset, side: Float) {
     cut(1.6f, 6.3f, 4.8f, 0.7f)
 }
 
-/** The stamp's side as a share of the canvas's width. */
+/** A seal's mark, [side] wide from [at]: the first cut out of a red square, the second red lines in a ring. */
+internal fun DrawScope.drawSealMark(kind: SealKind, at: Offset, side: Float) {
+    val red = PaperSheetStyle.SealVermilion
+    val centre = at + Offset(side / 2, side / 2)
+    if (kind == SealKind.FIRST) {
+        drawRect(red, at, Size(side, side))
+    } else {
+        drawCircle(red, side * 0.47f, centre, style = Stroke(side * 0.06f))
+    }
+    val ink = if (kind == SealKind.FIRST) PaperSheetStyle.PaperWarmFallback else red
+    drawIntoCanvas { it.nativeCanvas.drawSign(kind.sign, centre.x, centre.y, side * if (kind == SealKind.FIRST) 0.8f else 0.64f, ink.toArgb()) }
+}
+
+/** The mark's side as a share of the canvas's width. */
 private const val STAMP_SHARE = 0.075f
 
 /**
@@ -49,22 +64,23 @@ internal class StoryOnSheet(private val ink: FreeInkState) {
     }
 }
 
-/** What lies on the sheet beside the person's own lines: the story's ink and its stamp. */
+/** What lies on the sheet beside the person's own lines: the story's ink and the seals' marks. */
 internal fun DrawScope.drawSheetAdditions(
     metrics: FreeInkCanvasMetrics,
     story: ImageBitmap?,
-    stamp: PaperSpot?,
+    marks: List<SealMark>,
     stampScale: Float = 1f,
 ) {
     // The same ink as the person's own lines.
     if (story != null) {
         drawImage(story, dstSize = IntSize(metrics.canvasWidth.toInt().coerceAtLeast(1), metrics.canvasHeight.toInt().coerceAtLeast(1)))
     }
-    if (stamp != null) {
-        val side = metrics.canvasWidth * STAMP_SHARE * stampScale
-        // Whole on the canvas, also when the touch was at its edge.
+    for (mark in marks) {
+        val side = metrics.canvasWidth * STAMP_SHARE * if (mark === marks.last()) stampScale else 1f
+        // Whole on the canvas, also when its place is at the edge.
         fun within(centre: Float, length: Float) = (centre - side / 2).coerceIn(0f, (length - side).coerceAtLeast(0f))
-        drawRedSeal(Offset(within(stamp.u * metrics.canvasWidth, metrics.canvasWidth), within(stamp.v * metrics.canvasHeight, metrics.canvasHeight)), side)
+        val at = Offset(within(mark.at.u * metrics.canvasWidth, metrics.canvasWidth), within(mark.at.v * metrics.canvasHeight, metrics.canvasHeight))
+        drawSealMark(mark.kind, at, side)
     }
 }
 

@@ -763,7 +763,7 @@ internal class ScrollController {
 
     companion object {
         /** Distance from the control bar's centre to the rolled scroll button on its left end (metres). */
-        const val ROLLED_ANCHOR_LEFT_M = 0.165f
+        const val ROLLED_ANCHOR_LEFT_M = 0.12f
         const val OPEN_AT_LATEST_SECONDS = 8f
         private const val WATCH_SECONDS = 0.5f
         /** Less than this in [WATCH_SECONDS] is shifting on the spot, not going. */

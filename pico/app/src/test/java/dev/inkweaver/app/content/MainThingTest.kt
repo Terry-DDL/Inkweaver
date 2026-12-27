@@ -90,19 +90,21 @@ class MainThingTest {
     }
 
     @Test
-    fun theBarSitsLowerUnderABeingThatIsThereAndComesBack() {
+    fun theSealGoesToTheOtherSideRatherThanStandBeforeABeing() {
         repeat(100) {
             val bar = BarFollow()
-            val far = range(2.4f, 4f); val reach = range(0.2f, 0.6f)
-            // Its head is seen just inside the bar's upper half.
+            val far = range(2.4f, 4f); val reach = range(0.2f, 0.5f)
+            // Its head is seen just inside the seal's upper half, at one side.
             val up = eye.y - far * kotlin.math.tan(range(22f, 26f) * (Math.PI / 180).toFloat())
-            val low = floatArrayOf(range(-0.1f, 0.1f), -far, reach, 0f, up, -far, 0.1f)
-            val usual = bar.step(eye, 0f).pitchDeg
-            repeat(60) { bar.makeWay(eye, low, 0.1f); bar.step(eye, 0.1f) }
-            val seen = atan2(up - eye.y, far) * 180f / Math.PI.toFloat()
-            assertTrue("seen at $seen, seed $seed #$it", bar.step(eye, 0f).pitchDeg < usual - 8f)
-            repeat(60) { bar.makeWay(eye, being(90f, far, reach, 1f), 0.1f); bar.step(eye, 0.1f) }
-            assertEquals("seed $seed #$it", usual, bar.step(eye, 0f).pitchDeg, 0.2f)
+            val first = bar.step(eye, 0f)
+            val side = if (first.x > eye.x) 1f else -1f
+            val away = BarFollow.SIDE_DEG * (Math.PI / 180).toFloat()
+            val x = side * far * kotlin.math.sin(away); val z = -far * kotlin.math.cos(away)
+            val there = floatArrayOf(x, z, reach, x, up, z, 0.1f)
+            repeat(60) { bar.makeWay(eye, there, 0.1f); bar.step(eye, 0.1f) }
+            val moved = bar.step(eye, 0f)
+            assertTrue("seed $seed #$it: ${first.x} to ${moved.x}", (moved.x - eye.x) * side < -0.2f)
+            assertEquals("seed $seed #$it", first.pitchDeg, moved.pitchDeg, 0.2f)
         }
     }
 

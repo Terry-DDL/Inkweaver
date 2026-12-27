@@ -1,6 +1,5 @@
 package dev.inkweaver.app.content
 
-import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,6 +7,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 
 private const val TAG = "InkweaverFreeInk"
+/** The story writes itself for four seconds, and the finished sheet then stays open for six. */
+private const val HOLD_SEC = 10f
 
 /** Joins the [ScrollDesk] to the sheet the person draws on, the desk in the room and the scroll in flight. */
 internal class DeskFlow(
@@ -22,8 +23,16 @@ internal class DeskFlow(
 
     var step by mutableStateOf(desk.step)
         private set
-    var seal by mutableStateOf(SheetSeal())
+    /** The seals' marks on the sheet. */
+    var marks by mutableStateOf(emptyList<SealMark>())
         private set
+    /** True once the second seal has ended this sheet: nothing is drawn on it or washed off any more. */
+    var ended by mutableStateOf(false)
+        private set
+    /** The stroke that was washed off last, to be seen running away. */
+    var washed by mutableStateOf<InkStroke?>(null)
+        private set
+    private var holdLeft = 0f
     private val onSheet = StoryOnSheet(inkState)
     /** Strokes that draw themselves in round the person's own lines once the sheet has come back. */
     val story: List<InkStroke> get() = onSheet.lines
@@ -44,58 +53,73 @@ internal class DeskFlow(
             val now = withFrameNanos { it }
             val dt = if (last == 0L) 0f else (now - last) / 1e9f
             last = now
+            if (holdLeft > 0f) {
+                holdLeft -= dt.coerceAtMost(0.05f)
+                if (holdLeft <= 0f) roll()
+            }
             if (desk.step == DeskStep.OPEN) continue
             val before = desk.step
             if (desk.tick(dt)) changed(before) else show()
         }
     }
 
-    fun takeSeal() {
-        if (desk.step != DeskStep.OPEN || seal.at != null) return
-        seal = seal.touched(SystemClock.uptimeMillis())
-        show()
-        Log.i(TAG, "desk seal taken=${seal.taken}")
-    }
-
-    fun stamp(at: PaperSpot) {
-        if (desk.step != DeskStep.OPEN || !canEnterWorld(inkState.strokes)) return
-        if (!desk.stamp { picture(inkState.strokes, at) }) return
-        seal = SheetSeal(at = at)
+    /** A seal has struck the sheet; a second strike of the same seal moves its mark. */
+    fun mark(mark: SealMark) {
+        marks = marks.filter { it.kind != mark.kind } + mark
         onStamped()
-        changed(DeskStep.OPEN)
     }
 
-    /** A person in a hurry touches: on to the next open sheet. */
+    /** A touch of the water bowl takes the last stroke off the paper. */
+    fun wash(): Boolean {
+        if (desk.step != DeskStep.OPEN || ended) return false
+        washed = inkState.washLast() ?: return false
+        if (inkState.strokes.isEmpty()) marks = emptyList()
+        return true
+    }
+
+    /** The second seal was pressed: the sheet is finished. */
+    fun end() {
+        ended = true
+    }
+
+    /** The finished sheet is back: it takes the second seal's [mark], stays open and then goes. */
+    fun hold(mark: SealMark) {
+        if (!ended || desk.step != DeskStep.OPEN) return
+        mark(mark)
+        holdLeft = HOLD_SEC
+    }
+
+    /** A person in a hurry touches: the finished sheet rolls up, or on to the next open sheet. */
     fun skip() {
         val before = desk.step
-        if (before == DeskStep.OPEN) return
+        if (before == DeskStep.OPEN) {
+            if (holdLeft > 0f) roll()
+            return
+        }
         desk.skip()
         changed(before)
     }
 
-    /** The sheet is back from its world. */
-    fun returned() {
-        seal = SheetSeal()
-        show()
+    private fun roll() {
+        holdLeft = 0f
+        if (!desk.stamp { picture(inkState.strokes) }) return
+        changed(DeskStep.OPEN)
     }
+
+    /** The sheet is back from its world. */
+    fun returned() = show()
 
     /** The visit's [lines], made for the sheet as it was at [revision], join it if it still lies open and unstamped. */
     fun tell(lines: List<InkStroke>, revision: Int) {
-        if (desk.step == DeskStep.OPEN && seal.at == null) onSheet.lay(lines, revision)
+        if (desk.step == DeskStep.OPEN) onSheet.lay(lines, revision)
     }
 
     /** The sheet is off on another visit, without what the last one wrote on it. */
     fun dropStory() = onSheet.drop()
 
-    /** "New drawing": the sheet goes away as it is. An empty one stays. */
-    fun putAway() {
-        if (inkState.strokes.isEmpty() || !desk.putAway { picture(inkState.strokes, seal.at) }) return
-        changed(DeskStep.OPEN)
-    }
-
     /** The sheet as it is now, as the picture that is rolled up; false, and the old one kept, if that fails. */
-    private fun picture(strokes: List<InkStroke>, stamp: PaperSpot?): Boolean =
-        runCatching { proxy.uploadSnapshot(brushes, strokes, bounds(), story, stamp) }
+    private fun picture(strokes: List<InkStroke>): Boolean =
+        runCatching { proxy.uploadSnapshot(brushes, strokes, bounds(), story, marks) }
             .onFailure { Log.w(TAG, "desk picture failed: $it") }
             .isSuccess
 
@@ -105,10 +129,13 @@ internal class DeskFlow(
         val leaves = before == DeskStep.STAMPED || (before == DeskStep.OPEN && now == DeskStep.ROLLING)
         if (leaves) {
             inkState.reset()
-            seal = SheetSeal()
+            marks = emptyList()
+            ended = false
+            washed = null
+            holdLeft = 0f
             onSheet.drop()
         }
-        if (now == DeskStep.OPENING) picture(emptyList(), null)
+        if (now == DeskStep.OPENING) picture(emptyList())
         step = now
         show()
         Log.i(TAG, "desk step=$now finished=${desk.finished}")
@@ -116,7 +143,7 @@ internal class DeskFlow(
 
     private fun show() {
         val pose = desk.pose()
-        prop.show(desk.step, pose, desk.finished, seal.taken)
+        prop.show(desk.step, pose, desk.finished)
         proxy.showRolled(pose?.open ?: -1f)
     }
 }

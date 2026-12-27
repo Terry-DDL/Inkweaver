@@ -74,16 +74,6 @@ class ScrollDeskTest {
     }
 
     @Test
-    fun onlyTheSealInHandStampsAndADoubleTapKeepsItThere() {
-        assertFalse(SheetSeal().stamps)
-        val taken = SheetSeal().touched(1_000)
-        assertTrue(taken.stamps)
-        assertTrue("double tap", taken.touched(1_200).stamps)
-        assertFalse("put back", taken.touched(2_000).stamps)
-        assertFalse("only once", taken.copy(at = PaperSpot(0.5f, 0.5f)).stamps)
-    }
-
-    @Test
     fun theSheetStaysWhenNoPictureOfItCanBeMade() {
         val desk = open()
         assertFalse(desk.stamp { false })

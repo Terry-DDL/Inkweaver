@@ -7,12 +7,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.min
 
 /**
  * Single 2D source sample on the floating paper in metres.
@@ -23,12 +20,6 @@ data class PaperPoint(
     val x: Float,
     val y: Float,
 )
-
-/** Interaction tool for the floating Xuan paper canvas. */
-enum class InkToolMode {
-    DRAW,
-    EDIT,
-}
 
 /**
  * Single ordered 2D stroke authored on the paper plane in metres.
@@ -46,14 +37,6 @@ data class InkStroke(
     val releasedAtNanos: Long = 0L,
     /** Below `1` a fine brush writes: that much as wide, tapered at both ends, with no pooled ink. */
     val fine: Float = 1f,
-)
-
-/** Closest hit result returned when selecting a stroke in [InkToolMode.EDIT]. */
-@Immutable
-data class StrokeHit(
-    val strokeId: Long,
-    val pointIndex: Int,
-    val distance: Float,
 )
 
 /**
@@ -76,12 +59,7 @@ data class FreeInkEntrySnapshot(
  * - Keeps long uninterrupted strokes bounded to [MAX_POINTS_PER_STROKE] points via
  *   curvature-preserving decimation to [COMPACT_TARGET_POINTS] when exceeded, always
  *   retaining the exact start point, corners/bends, and latest finishing segment so
- *   continuous gestures never truncate silently and remain one logical Undo stroke.
- * - Direct 2D local editing moves selected geometry along the user's (x, y) drag plane
- *   with reachable-range clamping so reversals at paper bounds have zero overshoot dead zone.
- * - No-op edits whose final geometry matches the baseline within [EDIT_NOOP_EPSILON]
- *   do not push invisible Undo history entries.
- * - Missed hits, cancellations, Undo, and Reset never trap input state.
+ *   continuous gestures never truncate silently and remain one logical stroke.
  */
 class FreeInkState {
     companion object {
@@ -96,14 +74,6 @@ class FreeInkState {
         const val MAX_SEGMENT_LENGTH: Float = 0.020f
         const val MAX_POINTS_PER_STROKE: Int = 256
         const val COMPACT_TARGET_POINTS: Int = 192
-        const val MAX_UNDO_DEPTH: Int = 50
-        // 1 mm paper threshold (<1 px on the sheet): ignores exact & sub-pixel ray reversals.
-        const val EDIT_NOOP_EPSILON: Float = 1e-3f
-
-        const val RIGID_EDIT_ARC_THRESHOLD: Float = 0.08f
-        const val MIN_EDIT_RADIUS: Float = 0.10f
-        const val MAX_EDIT_RADIUS: Float = 0.24f
-
         fun clampToPaper(point: PaperPoint): PaperPoint = PaperPoint(
             x = point.x.coerceIn(PAPER_MIN_X, PAPER_MAX_X),
             y = point.y.coerceIn(PAPER_MIN_Y, PAPER_MAX_Y),
@@ -176,41 +146,11 @@ class FreeInkState {
             return kept
         }
 
-        private fun hasMeaningfulGeometryChange(
-            baseline: List<PaperPoint>,
-            finalPoints: List<PaperPoint>,
-        ): Boolean {
-            if (baseline.size != finalPoints.size) return true
-            for (i in baseline.indices) {
-                if (abs(finalPoints[i].x - baseline[i].x) > EDIT_NOOP_EPSILON ||
-                    abs(finalPoints[i].y - baseline[i].y) > EDIT_NOOP_EPSILON
-                ) {
-                    return true
-                }
-            }
-            return false
-        }
     }
 
     private var nextStrokeId: Long = 1L
-    private val undoStack = ArrayDeque<List<InkStroke>>()
-
-    // In-progress edit scratch state (cleared on endEdit / missed hit / reset / mode switch)
-    private var editPreState: List<InkStroke>? = null
-    private var editStrokeId: Long? = null
-    private var editAnchorIndex: Int = 0
-    private var editBaselinePoints: List<PaperPoint>? = null
-    private var editArcLengths: FloatArray? = null
-    private var editTotalArcLength: Float = 0f
-    private var editAccumulatedDx: Float = 0f
-    private var editAccumulatedDy: Float = 0f
     private var lastSampleNanos: Long = 0L
     private var smoothedSpeed: Float = 0.25f
-    private var editMinDx: Float = 0f
-    private var editMaxDx: Float = 0f
-    private var editMinDy: Float = 0f
-    private var editMaxDy: Float = 0f
-
     var revision by mutableIntStateOf(0)
         private set
 
@@ -220,20 +160,7 @@ class FreeInkState {
     var activeStroke by mutableStateOf<InkStroke?>(null)
         private set
 
-    private var _mode by mutableStateOf(InkToolMode.DRAW)
-    val mode: InkToolMode
-        get() = _mode
-
-    var selectedStrokeId by mutableStateOf<Long?>(null)
-        private set
-
-    var selectedPointIndex by mutableStateOf<Int?>(null)
-        private set
-
     var isInteracting by mutableStateOf(false)
-        private set
-
-    var canUndo by mutableStateOf(false)
         private set
 
     var statusNote by mutableStateOf("Blank paper")
@@ -247,18 +174,6 @@ class FreeInkState {
         )
     }
 
-    fun setMode(newMode: InkToolMode) {
-        if (_mode == newMode && !isInteracting) return
-        finishAnyActiveInteraction(cancelled = true)
-        _mode = newMode
-        if (newMode == InkToolMode.DRAW) {
-            selectedStrokeId = null
-            selectedPointIndex = null
-        }
-        statusNote = if (newMode == InkToolMode.DRAW) "Draw" else "Edit"
-        revision++
-    }
-
     // --- F1: Free Drawing ---
 
     fun beginStroke(startPoint: PaperPoint, pressure: Float = 0.65f, timeNanos: Long = 0L): Boolean {
@@ -269,8 +184,6 @@ class FreeInkState {
         lastSampleNanos = timeNanos
         smoothedSpeed = 0.12f
         activeStroke = InkStroke(id = nextStrokeId++, points = listOf(clamped), speeds = listOf(0.12f), pressures = listOf(p))
-        selectedStrokeId = null
-        selectedPointIndex = null
         isInteracting = true
         statusNote = "Drawing"
         revision++
@@ -364,203 +277,27 @@ class FreeInkState {
         }
 
         val committed = if (timeNanos > 0L) current.copy(releasedAtNanos = timeNanos) else current
-        pushUndoState(strokes)
         strokes = strokes + committed
         statusNote = if (cancelled) "Cancelled" else "Drawn"
         revision++
         return committed
     }
 
-    // --- F2: Direct Local 2D Editing ---
+    // --- Washing off & Reset ---
 
-    fun findNearestStrokeHit(point: PaperPoint, maxDistancePaper: Float): StrokeHit? {
-        if (!isFinite(point) || !maxDistancePaper.isFinite() || maxDistancePaper < 0f) return null
-        var bestStrokeId: Long? = null
-        var bestPointIndex = 0
-        var bestDist = Float.MAX_VALUE
-
-        for (stroke in strokes) {
-            val pts = stroke.points
-            if (pts.isEmpty()) continue
-            if (pts.size == 1) {
-                val dist = hypot(point.x - pts[0].x, point.y - pts[0].y)
-                if (dist < bestDist) {
-                    bestDist = dist
-                    bestStrokeId = stroke.id
-                    bestPointIndex = 0
-                }
-                continue
-            }
-
-            for (i in 0 until pts.size - 1) {
-                val a = pts[i]
-                val b = pts[i + 1]
-                val abx = b.x - a.x
-                val aby = b.y - a.y
-                val lenSq = abx * abx + aby * aby
-                val t = if (lenSq > 1e-10f) {
-                    (((point.x - a.x) * abx + (point.y - a.y) * aby) / lenSq).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val projX = a.x + abx * t
-                val projY = a.y + aby * t
-                val dist = hypot(point.x - projX, point.y - projY)
-                if (dist < bestDist) {
-                    bestDist = dist
-                    bestStrokeId = stroke.id
-                    bestPointIndex = if (t <= 0.5f) i else i + 1
-                }
-            }
-        }
-
-        return if (bestStrokeId != null && bestDist <= maxDistancePaper) {
-            StrokeHit(
-                strokeId = bestStrokeId,
-                pointIndex = bestPointIndex,
-                distance = bestDist,
-            )
-        } else {
-            null
-        }
-    }
-
-    fun beginEdit(strokeId: Long, pointIndex: Int): Boolean {
+    /** Takes the last stroke off the paper; null when there is none. */
+    fun washLast(): InkStroke? {
         finishAnyActiveInteraction(cancelled = true)
-        val target = strokes.firstOrNull { it.id == strokeId } ?: return false
-        if (target.points.isEmpty()) return false
-
-        val clampedIndex = pointIndex.coerceIn(0, target.points.lastIndex)
-        val anchor = target.points[clampedIndex]
-        val arcLengths = computeArcLengths(target.points)
-
-        editPreState = strokes
-        editStrokeId = strokeId
-        editAnchorIndex = clampedIndex
-        editBaselinePoints = target.points
-        editArcLengths = arcLengths
-        editTotalArcLength = arcLengths.last()
-        editAccumulatedDx = 0f
-        editAccumulatedDy = 0f
-        editMinDx = PAPER_MIN_X - anchor.x
-        editMaxDx = PAPER_MAX_X - anchor.x
-        editMinDy = PAPER_MIN_Y - anchor.y
-        editMaxDy = PAPER_MAX_Y - anchor.y
-
-        selectedStrokeId = strokeId
-        selectedPointIndex = clampedIndex
-        isInteracting = true
-        statusNote = "Editing"
+        val last = strokes.lastOrNull() ?: return null
+        strokes = strokes.dropLast(1)
+        statusNote = "Washed"
         revision++
-        return true
-    }
-
-    /**
-     * Applies an incremental 2D drag step in paper metres (+X right, +Y up).
-     * Clamps accumulated delta to the anchor's reachable paper bounds so reversal is immediate.
-     */
-    fun applyEditStep(deltaX: Float, deltaY: Float) {
-        val targetId = editStrokeId ?: return
-        val baseline = editBaselinePoints ?: return
-        val arcLengths = editArcLengths ?: return
-        if (!deltaX.isFinite() || !deltaY.isFinite()) return
-
-        editAccumulatedDx = (editAccumulatedDx + deltaX).coerceIn(editMinDx, editMaxDx)
-        editAccumulatedDy = (editAccumulatedDy + deltaY).coerceIn(editMinDy, editMaxDy)
-
-        val anchorArc = arcLengths[editAnchorIndex]
-        val rigid = editTotalArcLength < RIGID_EDIT_ARC_THRESHOLD
-        val radius = (editTotalArcLength * 0.35f).coerceIn(MIN_EDIT_RADIUS, MAX_EDIT_RADIUS)
-
-        val nextPoints = ArrayList<PaperPoint>(baseline.size)
-        for (i in baseline.indices) {
-            val weight = if (rigid) {
-                1f
-            } else {
-                val dist = abs(arcLengths[i] - anchorArc)
-                val t = min(1f, dist / radius)
-                (0.5 * (1.0 + cos(PI * t))).toFloat()
-            }
-            val base = baseline[i]
-            val moved = clampToPaper(
-                PaperPoint(
-                    x = base.x + editAccumulatedDx * weight,
-                    y = base.y + editAccumulatedDy * weight,
-                )
-            )
-            nextPoints.add(moved)
-        }
-
-        strokes = strokes.map { stroke ->
-            if (stroke.id == targetId) stroke.copy(points = nextPoints) else stroke
-        }
-        revision++
-    }
-
-    /**
-     * Retains the bounded edited stroke and records one Undo entry only when the final
-     * geometry meaningfully differs from the edit baseline beyond [EDIT_NOOP_EPSILON].
-     */
-    fun endEdit(cancelled: Boolean = false) {
-        val preState = editPreState
-        val targetId = editStrokeId
-        val baseline = editBaselinePoints
-        if (!isInteracting && preState == null) return
-
-        val finalPoints = targetId?.let { id ->
-            strokes.firstOrNull { it.id == id }?.points
-        }
-        val netChanged = baseline != null && finalPoints != null &&
-            hasMeaningfulGeometryChange(baseline, finalPoints)
-
-        if (netChanged && preState != null) {
-            pushUndoState(preState)
-        } else if (baseline != null && targetId != null && finalPoints != null && finalPoints != baseline) {
-            // Restore exact baseline coordinates to eliminate tiny reversal float drift.
-            strokes = strokes.map { stroke ->
-                if (stroke.id == targetId) stroke.copy(points = baseline) else stroke
-            }
-        }
-        clearEditScratch()
-        isInteracting = false
-        statusNote = if (cancelled) "Cancelled" else if (netChanged) "Edited" else "Unchanged"
-        revision++
-    }
-
-    fun recordMissedHit() {
-        finishAnyActiveInteraction(cancelled = true)
-        selectedStrokeId = null
-        selectedPointIndex = null
-        isInteracting = false
-        statusNote = "Missed"
-        revision++
-    }
-
-    // --- Undo & Reset ---
-
-    fun undo(): Boolean {
-        finishAnyActiveInteraction(cancelled = true)
-        if (undoStack.isEmpty()) {
-            statusNote = "Nothing to undo"
-            return false
-        }
-        val previous = undoStack.removeLast()
-        strokes = previous
-        canUndo = undoStack.isNotEmpty()
-        reconcileSelection()
-        statusNote = "Undone"
-        revision++
-        return true
+        return last
     }
 
     fun reset() {
-        clearEditScratch()
         activeStroke = null
         strokes = emptyList()
-        undoStack.clear()
-        canUndo = false
-        selectedStrokeId = null
-        selectedPointIndex = null
         isInteracting = false
         statusNote = "Cleared"
         revision++
@@ -570,54 +307,7 @@ class FreeInkState {
         if (activeStroke != null) {
             endStroke(cancelled = cancelled)
         }
-        if (editPreState != null) {
-            endEdit(cancelled = cancelled)
-        }
         isInteracting = false
-    }
-
-    private fun clearEditScratch() {
-        editPreState = null
-        editStrokeId = null
-        editAnchorIndex = 0
-        editBaselinePoints = null
-        editArcLengths = null
-        editTotalArcLength = 0f
-        editAccumulatedDx = 0f
-        editAccumulatedDy = 0f
-        editMinDx = 0f
-        editMaxDx = 0f
-        editMinDy = 0f
-        editMaxDy = 0f
-    }
-
-    private fun pushUndoState(state: List<InkStroke>) {
-        if (undoStack.size >= MAX_UNDO_DEPTH) {
-            undoStack.removeFirst()
-        }
-        undoStack.addLast(state.toList())
-        canUndo = undoStack.isNotEmpty()
-    }
-
-    private fun reconcileSelection() {
-        val selId = selectedStrokeId ?: return
-        val match = strokes.firstOrNull { it.id == selId }
-        if (match == null || match.points.isEmpty()) {
-            selectedStrokeId = null
-            selectedPointIndex = null
-        } else {
-            selectedPointIndex = (selectedPointIndex ?: 0).coerceIn(0, match.points.lastIndex)
-        }
-    }
-
-    private fun computeArcLengths(points: List<PaperPoint>): FloatArray {
-        val lengths = FloatArray(points.size)
-        var total = 0f
-        for (i in 1 until points.size) {
-            total += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
-            lengths[i] = total
-        }
-        return lengths
     }
 }
 
