@@ -14,6 +14,7 @@ import kotlin.math.sqrt
 object Face {
     private const val NOSE = 0x2a1a18
     private const val MUZZLE = "muzzle"
+    private const val ORNAMENT = "ornament"
 
     /** Upright like a person: two legs under the head, two arms, no wings. Only such a face keeps white and brows. */
     fun person(design: FormDesign): Boolean {
@@ -98,7 +99,7 @@ object Face {
         val head = headOf(design) ?: return design
         val person = person(design)
         val necked = necks(design, head, person)
-        return if (person) figure(necked, head) else proportion(unbrowed(necked), head)
+        return if (person) figure(necked, head) else mythical(proportion(unbrowed(necked), head), head)
     }
 
     /** The single ball that holds the eyes: the one they sit closest into. */
@@ -492,6 +493,326 @@ object Face {
 
     /** True for the muzzle this file adds, which must not count as a drawn snout. */
     internal fun isSoftMuzzle(p: Part) = p.tag == MUZZLE
+
+    /** True for brow, mane and nostril forms this file adds: none of them is a drawn part. */
+    internal fun isOrnament(p: Part) = p.tag == ORNAMENT
+
+    internal fun isOrnament(d: Detail) = d.tag == ORNAMENT
+
+    /** [design] as it was before brows and mane: what has bones is decided without them, so they follow the head. */
+    internal fun unadorned(design: FormDesign): FormDesign =
+        if (design.parts.none(::isOrnament)) design else design.with(design.parts.filterNot(::isOrnament), design.details, design.others)
+
+    /**
+     * The face of a mythical beast (IW-200) over the gentle proportions: a heavy brow, lids turned up at the corner,
+     * curls, a mane and a formed snout. How proud it looks comes from the being's temper alone; a gentle one gets a
+     * light, round brow and a short soft mane. Eyes that are not a pair keep their own look, hair that was drawn gets no
+     * second one, and a face whose eyes look to the sides, or a thing that is not alive, is left as it is.
+     */
+    private fun mythical(design: FormDesign, head: Ball): FormDesign {
+        val eyes = design.details.filterIsInstance<Eye>()
+        val placed = eyes.flatMap { e -> sides(e.mirror).map { P3(e.center.x, e.center.y, e.center.z * it) to e.radius } }
+        if (placed.isEmpty() || (design.life?.heed ?: 0f) != 0f) return design
+        // Eyes that are not all in this one head, as of friends drawn together, leave no face to dress.
+        val away = placed.maxOf { (p, _) ->
+            hypot(hypot((p.x - head.center.x) / head.radii.x, (p.y - head.center.y) / head.radii.y), (p.z - head.center.z) / head.radii.z)
+        }
+        if (away > 1.5f) return design
+        var fx = 0f; var fz = 0f
+        for (e in eyes) for (side in sides(e.mirror)) { fx += e.look.x; fz += e.look.z * side }
+        val fl = hypot(fx, fz)
+        if (fl < 0.6f * placed.size) return design
+        fx /= fl; fz /= fl
+        val sx = -fz; val sz = fx
+        val c = head.center; val r = head.radii
+        fun radius(x: Float, z: Float) = 1f / sqrt((x / r.x) * (x / r.x) + (z / r.z) * (z / r.z))
+        val front = radius(fx, fz); val wide = radius(sx, sz); val high = r.y
+        val small = min(r.x, min(r.y, r.z))
+        val strength = 1f - gentleness(design)
+        val solids = design.parts.filter { !(it is Ball && it.cut) }
+        val floor = solids.minOf { extent(it).let { (m, h) -> m.y - h.y } }
+
+        /** A point given as shares of the head [forward], [up] and to the [side] of its middle. */
+        fun at(forward: Float, up: Float, side: Float) = P3(
+            c.x + fx * forward * front + sx * side * wide, c.y + up * high, c.z + fz * forward * front + sz * side * wide,
+        )
+        fun covered(p: P3) = solids.any { holdsPoint(it, p.x, p.y, p.z) || (it.mirrored() && holdsPoint(it, p.x, p.y, -p.z)) }
+        /** Where the line from [from] toward [to] last leaves the body, [out] further on; null if it stays inside. */
+        fun leaves(from: P3, to: P3, out: Float, most: Float = 2.6f): P3? {
+            val dx = to.x - from.x; val dy = to.y - from.y; val dz = to.z - from.z
+            val length = hypot(hypot(dx, dy), dz).coerceAtLeast(1e-4f)
+            var t = 0f
+            while (t < most * small) {
+                if (!covered(P3(from.x + dx / length * t, from.y + dy / length * t, from.z + dz / length * t))) {
+                    val u = t + out
+                    return P3(from.x + dx / length * u, from.y + dy / length * u, from.z + dz / length * u)
+                }
+                t += 0.02f * small
+            }
+            return null
+        }
+        /** The skin of the face [side] and [up] of its middle (shares of the head), [out] before it. */
+        fun skin(side: Float, up: Float, out: Float = 0f): P3 {
+            val to = at(sqrt(max(0.04f, 1f - side * side - up * up)), up, side)
+            return leaves(c, to, out, 1.6f) ?: to
+        }
+
+        val coat = head.color ?: design.skin.tint
+        val parts = ArrayList(design.parts)
+        val added = ArrayList<Detail>()
+        fun limb(color: Int?, vararg nodes: Pair<P3, Float>) {
+            val n = FloatArray(nodes.size * 4)
+            nodes.forEachIndexed { i, (p, w) -> n[i * 4] = p.x; n[i * 4 + 1] = p.y; n[i * 4 + 2] = p.z; n[i * 4 + 3] = w }
+            parts += Limb(n, small * 0.03f, false, null, color, head.pattern).also { it.tag = ORNAMENT }
+        }
+        /** A curl of one and a half turns lying on the skin around the direction ([side], [up]), opening toward [turn]. */
+        fun curl(side: Float, up: Float, size: Float, turn: Float, color: Int) {
+            val points = (0..20).mapNotNull { i ->
+                val t = i / 20f
+                val a = turn + t * 9.4f * (if (side < 0f) -1f else 1f)
+                val d = size * (1f - 0.75f * t)
+                val s = side + d * kotlin.math.cos(a) / wide; val u = up + d * kotlin.math.sin(a) / high
+                leaves(c, at(sqrt(max(0.02f, 1f - s * s - u * u)), u, s), 0.012f * small, 1.6f)
+            }
+            if (points.size > 2) added += Line(points, 0.017f * small, color, false).also { it.tag = ORNAMENT }
+        }
+
+        val eyeRise = placed.map { (it.first.y - c.y) / high }.average().toFloat()
+        val er = placed.map { it.second }.average().toFloat()
+        val eyeSide = placed.map { abs((it.first.x - c.x) * sx + (it.first.z - c.z) * sz) / wide }.average().toFloat()
+        val eu = er / high; val es = er / wide
+        // Two like eyes apart from each other on a head much larger than they are.
+        val pair = placed.size == 2 && er < 0.34f * small && eyeSide > es * 0.8f && eyeSide < 0.9f &&
+            abs(placed[0].first.y - placed[1].first.y) < 1.5f * er
+        val gold = mix(coat, 0xe2ad4a, 0.7f); val warm = mix(coat, 0x9a3f28, 0.4f)
+        if (pair) for (k in floatArrayOf(-1f, 1f)) {
+            val s = eyeSide * k
+            // The brow is a round arch. Only a proud being's sweeps high at the temple; it never dives to the nose.
+            val inner = 1.6f - 0.25f * strength; val outer = 1.45f + 0.75f * strength
+            val thick = small * (0.045f + 0.055f * strength)
+            limb(
+                mix(coat, 0x4a2a1c, 0.12f + 0.25f * strength),
+                skin(s - 0.9f * es * k, eyeRise + inner * eu) to 0.55f * thick,
+                skin(s + 0.05f * es * k, eyeRise + 1.95f * eu, 0.3f * thick) to thick,
+                skin(s + 0.85f * es * k, eyeRise + 1.85f * eu, 0.2f * thick) to 0.85f * thick,
+                skin(s + 1.55f * es * k, eyeRise + outer * eu) to 0.35f * thick,
+            )
+            curl(s + 1.75f * es * k, eyeRise + (outer - 0.1f) * eu, small * (0.07f + 0.08f * strength), if (k > 0f) 3.6f else -0.5f, gold)
+            // The upper lid line, its outer corner turned up.
+            val lid = small * 0.014f + er * 0.04f
+            added += Line(
+                listOf(
+                    skin(s - 1.02f * es * k, eyeRise + 0.3f * eu, lid), skin(s - 0.45f * es * k, eyeRise + 1.02f * eu, lid),
+                    skin(s + 0.3f * es * k, eyeRise + 1.1f * eu, lid), skin(s + 0.95f * es * k, eyeRise + 0.72f * eu, lid),
+                    skin(s + 1.5f * es * k, eyeRise + (0.9f + 0.3f * strength) * eu, lid),
+                ),
+                lid, 0x231715, false,
+            ).also { it.tag = ORNAMENT }
+        }
+
+        // The snout, drawn or added: how far the body reaches forward below the eyes.
+        fun below(p: Part): Boolean {
+            val (m, h) = extent(p)
+            val f = (m.x - c.x) * fx + (m.z - c.z) * fz
+            return p !== head && !isOrnament(p) && f + h.x * abs(fx) + h.z * abs(fz) > 1.08f * front &&
+                f > 0.5f * front && abs((m.x - c.x) * sx + (m.z - c.z) * sz) < 0.6f * wide && m.y < c.y + eyeRise * high && m.y > c.y - 1.3f * high
+        }
+        val snout = solids.filter(::below).maxByOrNull { extent(it).first.let { m -> (m.x - c.x) * fx + (m.z - c.z) * fz } }
+        if (snout != null) {
+            val m = extent(snout).first
+            val level = (m.y - c.y) / high
+            var reach = 0f; var t = 0f
+            while (t < 4f * front) {
+                if (covered(P3(c.x + fx * t, m.y, c.z + fz * t))) reach = t
+                t += 0.02f * small
+            }
+            val tip = reach / front
+            var half = 0f
+            while (half < 1.2f && covered(at(tip - 0.25f * small / front, level, half))) half += 0.02f
+            val flare = (min(half * wide, 0.6f * small)).coerceAtLeast(0.12f * small)
+            val soft = snout.tag == MUZZLE
+            val nosed = design.details.any { d ->
+                d !is Eye && Anatomy.points(d).any { p ->
+                    (p.x - c.x) * fx + (p.z - c.z) * fz > reach - 0.3f * small && abs(p.y - m.y) < 0.4f * small &&
+                        abs((p.x - c.x) * sx + (p.z - c.z) * sz) < 0.4f * flare
+                }
+            } || solids.any { p -> p !== snout && p.color != null && p.color != coat && extent(p).first.let { (it.x - c.x) * fx + (it.z - c.z) * fz > reach - 0.3f * small } }
+            if (!soft && !nosed) for (k in floatArrayOf(-1f, 1f)) {
+                // Two nostrils that flare from the end of the snout, each with its dark opening.
+                val pad = min(0.42f * flare, small * (0.1f + 0.06f * strength))
+                val lift = (pad * 0.55f) / high
+                val seat = leaves(at(tip - 1.4f * pad / front, level, 0.42f * flare * k / wide), at(tip + 1f, level + lift, 0.5f * flare * k / wide), -0.45f * pad)
+                    ?: continue
+                parts += Ball(seat, P3(pad, 0.85f * pad, pad), false, small * 0.05f, false, snout.color ?: head.color, head.pattern)
+                    .also { it.tag = ORNAMENT }
+                // Its opening is one curved ink stroke, crisp where a dark ball would only stain the skin.
+                added += Line(
+                    (0..6).map { i ->
+                        val turn = -0.6f + i * 0.45f
+                        val across = (0.55f + 0.32f * kotlin.math.cos(turn)) * k
+                        val rise = 0.15f + 0.34f * kotlin.math.sin(turn)
+                        val ahead = sqrt(max(0.05f, 1f - across * across - rise * rise)) * 1.08f
+                        P3(seat.x + (fx * ahead + sx * across) * pad, seat.y + rise * 0.85f * pad, seat.z + (fz * ahead + sz * across) * pad)
+                    },
+                    0.11f * pad, NOSE, false,
+                ).also { it.tag = ORNAMENT }
+            }
+            val mouthed = design.details.any { d ->
+                d is Line && Anatomy.points(d).any { p ->
+                    (p.x - c.x) * fx + (p.z - c.z) * fz > 0.75f * reach && p.y < m.y + 0.1f * small
+                }
+            }
+            if (!soft && !mouthed) {
+                // A quiet smile round the end of the snout, its corners lifted.
+                val axis = tip - 0.9f * flare / front
+                val points = (-4..4).mapNotNull { i ->
+                    val a = i * 0.3f
+                    val y = level - (0.42f - 0.02f * i * i) * flare / high
+                    leaves(at(axis, y, 0f), at(axis + kotlin.math.cos(a), y, kotlin.math.sin(a)), 0.012f * small)
+                }
+                if (points.size > 4) added += Line(points, 0.018f * small, NOSE, false).also { it.tag = "mouth" }
+            }
+        }
+
+        // Curls on the jaw and, where a neck gives it something to grow from, a mane: none over hair that was drawn.
+        if (!haired(design, head, fx, fz)) {
+            for (k in floatArrayOf(-1f, 1f)) curl(0.8f * k, max(-0.6f, eyeRise - 0.55f), small * (0.1f + 0.07f * strength), if (k > 0f) 2.2f else 0.9f, gold)
+            val necked = design.parts.any { p ->
+                p is Limb && !p.mirror && p.nodes.size >= 8 && inside(head, p.nodes, 0) != inside(head, p.nodes, p.nodes.size - 4)
+            }
+            val length = small * (0.32f + 0.3f * strength)
+            if (necked) for (k in floatArrayOf(-1f, 1f)) for ((i, angle) in floatArrayOf(-1.15f, -0.78f, -0.4f, -0.02f, 0.36f).withIndex()) {
+                val out = kotlin.math.cos(angle) * k; val up = kotlin.math.sin(angle)
+                val root = leaves(at(-0.3f, 0f, 0f), at(-0.3f, up, out), 0f) ?: continue
+                val dx = sx * out; val dz = sz * out
+                fun on(away: Float, back: Float, rise: Float) = P3(
+                    root.x + (dx * away - fx * back) * length, root.y + (up * away + rise) * length, root.z + (dz * away - fz * back) * length,
+                )
+                if (on(0.7f, 0f, -0.2f).y < floor + 0.15f * small) continue
+                // Each lock flows out and back and rolls up at its end.
+                limb(
+                    if (i % 2 == 0) warm else mix(coat, warm, 0.45f),
+                    on(-0.4f, 0f, 0f) to 0.24f * small, on(0.3f, 0.2f, -0.1f) to 0.19f * small,
+                    on(0.62f, 0.5f, 0.06f) to 0.11f * small, on(0.5f, 0.62f, 0.34f) to 0.05f * small,
+                )
+            }
+        }
+
+        val details = design.details.map { d ->
+            if (d !is Line) return@map d
+            var line: Line = d
+            // Drawn whiskers are hairs, not rods.
+            val first = d.points.first(); val last = d.points.last()
+            if (d.points.size <= 3 && d.points.all { it.y < c.y + eyeRise * high } && abs(last.z - first.z) > abs(last.y - first.y) &&
+                (first.x - c.x) * fx + (first.z - c.z) * fz > 0.7f * front
+            ) line = Line(d.points, d.radius * 0.55f, d.color, d.mirror).also { it.tag = d.tag }
+            clearOfEyes(line, placed, c, 5f * small, fx, fz)
+        }
+        return design.with(parts, details + added, design.others)
+    }
+
+    /** Hair or a mane that was drawn: a fan by the head, a large lock of another colour, or many strokes at its sides. */
+    private fun haired(design: FormDesign, head: Ball, fx: Float, fz: Float): Boolean {
+        val c = head.center; val r = head.radii
+        fun beside(p: P3): Boolean {
+            val x = (p.x - c.x) / r.x; val y = (p.y - c.y) / r.y; val z = (p.z - c.z) / r.z
+            val d = sqrt(x * x + y * y + z * z)
+            return d in 0.6f..1.7f && x * fx + z * fz < 0.3f && y < 0.65f
+        }
+        var strokes = 0
+        for (d in design.details) {
+            val root = when (d) {
+                is Line -> d.points.firstOrNull()
+                is Spike -> d.base
+                is Curl -> d.center
+                is Fan -> d.root
+                else -> null
+            } ?: continue
+            if (!beside(root)) continue
+            strokes += (if (d.mirror) 2 else 1) * (if (d is Fan) 4 else 1)
+        }
+        val coat = head.color ?: design.skin.tint
+        val lock = design.parts.any { p ->
+            p !== head && !(p is Ball && p.cut) && p.color != null && p.color != coat && extent(p).let { (m, h) ->
+                beside(m) && max(h.x, max(h.y, h.z)) > 0.55f * min(r.x, min(r.y, r.z))
+            }
+        }
+        return lock || strokes >= 4
+    }
+
+    /** [line] bent around every eye it would cross, seen from before the face or from either side of that. */
+    private fun clearOfEyes(line: Line, eyes: List<Pair<P3, Float>>, middle: P3, far: Float, fx: Float, fz: Float): Line {
+        var points = ArrayList<P3>()
+        for ((a, b) in line.points.zipWithNext()) {
+            val steps = (hypot(hypot(b.x - a.x, b.y - a.y), b.z - a.z) / 0.04f).toInt().coerceIn(1, 24)
+            for (i in 0 until steps) {
+                val t = i / steps.toFloat()
+                points += P3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+            }
+        }
+        if (points.isEmpty()) return line
+        points += line.points.last()
+        var bent = false
+        // As a person sees it from near: straight before the face and from either side of that.
+        for (turn in floatArrayOf(0f, 0.6f, -0.6f, 0f)) for (side in sides(line.mirror)) for ((eye, er) in eyes) {
+            val vx = fx * kotlin.math.cos(turn) - fz * kotlin.math.sin(turn)
+            val vz = fz * kotlin.math.cos(turn) + fx * kotlin.math.sin(turn)
+            val ax = -vz; val az = vx
+            val from = P3(eye.x + vx * far, eye.y + 0.05f * far, eye.z + vz * far)
+            val rx = eye.x - from.x; val ry = eye.y - from.y; val rz = eye.z - from.z
+            val length = rx * rx + ry * ry + rz * rz
+            /** How far [p] is across and above the line of sight to the eye, and the room it has to leave there. */
+            fun off(p: P3): Triple<Float, Float, Float>? {
+                val t = ((p.x - from.x) * rx + (p.y - from.y) * ry + (p.z * side - from.z) * rz) / length
+                if (t <= 0f || t > 1f + er / far) return null
+                val dx = p.x - from.x - rx * t; val dz = p.z * side - from.z - rz * t
+                return Triple(dx * ax + dz * az, p.y - from.y - ry * t, er * 1.15f * t + line.radius)
+            }
+            val near = points.indices.mapNotNull { i ->
+                off(points[i])?.takeIf { hypot(it.first, it.second) < it.third }?.let { i to it }
+            }
+            if (near.isEmpty()) continue
+            bent = true
+            // An upright stroke goes round the outer side of the eye, a level one under it.
+            val upright = abs(near.last().second.second - near.first().second.second) >
+                abs(near.last().second.first - near.first().second.first)
+            val outer = if ((eye.x - middle.x) * ax + (eye.z - middle.z) * az < 0f) -1f else 1f
+            for ((i, o) in near) {
+                val p = points[i]
+                val (a, u, room) = o
+                points[i] = if (upright) {
+                    val move = outer * sqrt(max(0f, room * room - u * u)) - a
+                    P3(p.x + ax * move, p.y, p.z + az * move * side)
+                } else {
+                    P3(p.x, p.y - u - sqrt(max(0f, room * room - a * a)), p.z)
+                }
+            }
+        }
+        return if (!bent) line else Line(points, line.radius, line.color, line.mirror).also { it.tag = line.tag }
+    }
+
+    private fun mix(a: Int, b: Int, t: Float): Int {
+        fun channel(shift: Int) = (((a shr shift) and 255) * (1f - t) + ((b shr shift) and 255) * t).toInt() shl shift
+        return channel(16) or channel(8) or channel(0)
+    }
+
+    private fun Part.mirrored() = when (this) { is Ball -> mirror; is Box -> mirror; is Limb -> mirror }
+
+    private fun holdsPoint(p: Part, x: Float, y: Float, z: Float): Boolean = when (p) {
+        is Ball -> {
+            val a = (x - p.center.x) / p.radii.x; val b = (y - p.center.y) / p.radii.y; val c = (z - p.center.z) / p.radii.z
+            a * a + b * b + c * c < 1f
+        }
+        is Box -> abs(x - p.center.x) < p.half.x && abs(y - p.center.y) < p.half.y && abs(z - p.center.z) < p.half.z
+        is Limb -> (1 until p.nodes.size / 4).any { i ->
+            val a = (i - 1) * 4; val b = i * 4; val n = p.nodes
+            val ux = n[b] - n[a]; val uy = n[b + 1] - n[a + 1]; val uz = n[b + 2] - n[a + 2]
+            val t = (((x - n[a]) * ux + (y - n[a + 1]) * uy + (z - n[a + 2]) * uz) /
+                (ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
+            val dx = x - n[a] - ux * t; val dy = y - n[a + 1] - uy * t; val dz = z - n[a + 2] - uz * t
+            sqrt(dx * dx + dy * dy + dz * dz) < n[a + 3] + (n[b + 3] - n[a + 3]) * t
+        }
+    }
 
     private fun FormDesign.with(parts: List<Part>, details: List<Detail>, others: List<FormDesign>) = FormDesign(
         name, story, kind, viewDistance, skin, parts, details, world, nature, life, declaredLegs, others, atX, atZ, drawnLines,
