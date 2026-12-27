@@ -49,6 +49,12 @@ class StoryOnSheetTest {
     }
 
     @Test
+    fun aVisitInWhichNoBeingCameAddsNothing() {
+        val ink = FreeInkState().apply { draw(1 + rng.nextInt(5)) }
+        assertTrue("seed $seed", VisitStory().ending(ink.strokes) == null)
+    }
+
+    @Test
     fun linesMadeForAnEarlierSheetAreNotLaid() {
         val (ink, sheet) = written()
         val before = ink.revision
