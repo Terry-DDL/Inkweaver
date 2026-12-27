@@ -144,6 +144,9 @@ class PreparedPartRig internal constructor(
         bindingsByBatchIndex.values.forEach { of(it) }
     }
 
+    /** See [dev.inkweaver.app.touch.BodySpec.belly]. */
+    internal val belly = rig.skeleton?.belly(hung.map { it.key.basePos to it.value }) ?: Float.NaN
+
     /** See [dev.inkweaver.app.touch.BodySpec.rearSlope]. */
     internal val rearSlope = rig.skeleton?.rearSlope(bindingsByBatchIndex.values.map { it.basePos }) ?: Float.MAX_VALUE
 }

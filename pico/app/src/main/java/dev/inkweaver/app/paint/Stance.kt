@@ -29,20 +29,23 @@ internal class Stance private constructor(
     var turn = 0f; private set
     private var beat = 0f
     private var stretch = 0f
+    private var closed = 0f
 
-    val active: Boolean get() = abs(tip) + abs(lean) + abs(spread) + abs(turn) + abs(rise) + abs(curl) + abs(beat) + abs(stretch) > 0.002f
+    val active: Boolean get() = abs(tip) + abs(lean) + abs(spread) + abs(turn) + abs(rise) + abs(curl) + abs(beat) + abs(stretch) + abs(closed) > 0.002f
 
     /**
      * The strokes of a body that does not wind (IW-194): [tail] lifts and lowers its rear third, as a whale's fluke
-     * goes; [along] draws it out and gathers it, as what creeps without legs does. Each -1 to 1.
+     * goes; [along] draws it out and gathers it, as what creeps without legs does. Each -1 to 1. [close] draws it in all
+     * round, as a bell that pulses (IW-196), 0 to 1.
      */
-    fun stroke(tail: Float, along: Float) {
+    fun stroke(tail: Float, along: Float, close: Float = 0f) {
+        closed = close * CLOSES
         beat = tail * BEAT * length
         stretch = along * STRETCH
     }
 
     fun reset() {
-        tip = 0f; lean = 0f; spread = 0f; turn = 0f; rise = 0f; curl = 0f; beat = 0f; stretch = 0f
+        tip = 0f; lean = 0f; spread = 0f; turn = 0f; rise = 0f; curl = 0f; beat = 0f; stretch = 0f; closed = 0f
     }
 
     fun update(dt: Float, tip: Float, lean: Float, spread: Float, turn: Float, rise: Float = 0f, curl: Float = 0f) {
@@ -124,6 +127,10 @@ internal class Stance private constructor(
             x += stretch * (px - back - length * PIVOT)
             y -= up * stretch * GATHERS
         }
+        if (closed != 0f) {
+            x -= closed * (px - back - length * PIVOT)
+            z -= closed * pz
+        }
         if (beat != 0f) {
             val aft = ((TAIL - u) / TAIL).coerceAtLeast(0f)
             y += beat * aft * aft
@@ -154,6 +161,7 @@ internal class Stance private constructor(
         private const val BEAT = 0.12f
         private const val STRETCH = 0.1f
         private const val GATHERS = 0.6f
+        private const val CLOSES = 0.1f
         private const val FRONT_FROM = 0.62f
         private const val STEP = 0.02f
         private const val RISE_FROM = 0.35f

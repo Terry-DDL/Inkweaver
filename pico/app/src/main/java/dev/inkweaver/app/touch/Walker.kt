@@ -38,6 +38,8 @@ class BodySpec(
         else listOf(Head(head, trunk.copyOfRange(trunk.size - 3, trunk.size), trunk.size / 3 - 2)),
     /** The height of the ground under the drawn body. */
     val ground: Float = 0f,
+    /** The lowest skin of the trunk between the legs as drawn, or NaN when nothing is known of the skin. */
+    val belly: Float = Float.NaN,
 ) {
     /** [root] is the point where this neck joins its trunk piece. */
     class Head(val center: FloatArray, val root: FloatArray, val trunkPiece: Int)
@@ -116,7 +118,7 @@ private const val TUCK = 1.5f
 class Walker(val spec: BodySpec) {
     private val canWalk = spec.canWalk
     /** [rise] is how much higher its hip stands once the body has got up from a folded pose; [side] its way out from the middle. */
-    internal class Foot(val leg: BodySpec.Leg, val rise: Float, val gap: Float) {
+    internal class Foot(val leg: BodySpec.Leg, val rise: Float, val gap: Float, private val grow: Float = 1f) {
         /** How far the body has got up, 0 as drawn to 1. */
         var up = 0f
         var x = 0f
@@ -148,7 +150,9 @@ class Walker(val spec: BodySpec) {
         var free = 0f
 
         // A walking leg needs room to reach fore and aft, so the body stands a little lower over it than drawn.
-        val length = leg.upper + leg.lower
+        val length = (leg.upper + leg.lower) * grow
+        /** How much longer than drawn its bones are now. */
+        val stretched get() = 1f + (grow - 1f) * up
         private val drawnHigh = (leg.hip[1] - leg.ankle[1]).coerceAtLeast(0f)
         internal val high = drawnHigh + rise + gap
         internal val room = min(high, 0.885f * length)
@@ -236,7 +240,35 @@ class Walker(val spec: BodySpec) {
     internal val rise = FloatArray(2)
     internal val giving = Eased()
 
-    internal val feet = spec.legs.map { Foot(it, standingRise(it), spec.footGap(it)) }
+    /**
+     * Legs that do not reach out of their trunk (IW-196): how much longer each gets and how high that lifts the body, so
+     * that under the belly is as much room as half the trunk is deep, as under a standing beast,
+     * and half a leg at least.
+     */
+    private val grown: Pair<FloatArray, Float> = run {
+        val none = FloatArray(spec.legs.size) { 1f } to 0f
+        val clear = spec.belly - spec.ground
+        if (!canWalk || !spec.belly.isFinite() || spec.legs.any { it.knee[1] > it.hip[1] }) return@run none
+        // One that lies: folded, or flat on its belly. One that stands has its legs as drawn.
+        val natural = spec.legs.map { standingRise(it) }
+        if (natural.max() <= FOLDED * spec.legLength && clear >= LYING * spec.legLength) return@run none
+        val spine = (0..spec.trunkPieces).map { spec.trunk[it * 3 + 1] }.average().toFloat()
+        val half = max(0f, spine - spec.belly)
+        if (clear + natural.min() >= max(spec.legLength * CLEAR, half)) return@run none
+        val thinner = NARROW_UP * half
+        fun high(l: BodySpec.Leg) = (l.hip[1] - l.ankle[1]).coerceAtLeast(0f) + spec.footGap(l)
+        val grow = FloatArray(spec.legs.size) { 1f }
+        var lift = 0f
+        repeat(4) {
+            val need = max(spec.legLength * grow.average().toFloat() * CLEAR, half) - clear - thinner
+            for ((i, l) in spec.legs.withIndex()) grow[i] = ((high(l) + need) / (STAND * (l.upper + l.lower))).coerceIn(1f, MOST_GROWN)
+            lift = max(0f, min(need, spec.legs.indices.minOf { STAND * (spec.legs[it].upper + spec.legs[it].lower) * grow[it] - high(spec.legs[it]) }))
+        }
+        grow to lift
+    }
+    internal val feet = spec.legs.mapIndexed { i, it -> Foot(it, max(standingRise(it), grown.second), spec.footGap(it), grown.first[i]) }
+    /** How much narrower from below the trunk of one that stood up from lying is, 0 to 1. */
+    internal val narrows = if (grown.second > 0f) 1f else 0f
     /** How much higher the rear and the front end stand once it is up: as far as the least folded leg of that end lets it. */
     internal val riseEnd = FloatArray(2).also { ends ->
         if (feet.isEmpty()) return@also
@@ -271,11 +303,101 @@ class Walker(val spec: BodySpec) {
         if (!folds) return
         val busy = going || far || aloft || hurry
         still = if (busy) 0f else still + h
-        val rest = !aloft && !hurry && (clock < FIRST_SIGHT ||
+        val rest = !aloft && !hurry && leapSec < 0f && (clock < FIRST_SIGHT ||
             !going && !far && (stand == Stand.LIE || stand == Stand.SIT || still % (AWAKE + ASLEEP) > AWAKE))
-        val step = h / RISE_SEC * if (hurry) 2.5f else 1f
+        val step = h / (if (narrows > 0f) SLOW_RISE_SEC else RISE_SEC) * if (hurry) 2.5f else 1f
         risen = (risen + if (rest) -step else step).coerceIn(0f, 1f)
         for (f in feet) f.up = smooth(risen)
+    }
+
+    /** Whether it gets about in leaps (IW-196), two or three in a row. */
+    var leaps = false
+    /** Seconds into the leap it is making, or negative. */
+    internal var leapSec = -1f
+    private var leapsLeft = 0
+    private var leapWait = 0f
+    private var series = 0
+    private var leapWay = 0f
+    private var leapFar = 0f
+    /** How far from where it is wanted its leaps have left it. */
+    private var offX = 0f
+    private var offZ = 0f
+    /** The body from end to end, the measure of a leap: it goes about one far and half one high. */
+    private val bodyLength = max(spec.trunk[spec.trunk.size - 3] - spec.trunk[0], spec.legLength)
+    /** As long as a fall from that height takes, and never so short that nobody sees it. */
+    private val flightSec get() = max(LEAST_FLIGHT, 2f * sqrt(2f * LEAP_HIGH * bodyLength * size / G))
+    /** How far through the air it is, 0 to 1; negative with its feet down. */
+    internal val flight get() = if (leapSec < GATHER_SEC || leapSec >= GATHER_SEC + flightSec) -1f else (leapSec - GATHER_SEC) / flightSec
+    /** How far through its landing it is, 0 to 1; negative otherwise. */
+    internal val landing get() = if (leapSec < GATHER_SEC + flightSec) -1f else min(1f, (leapSec - GATHER_SEC - flightSec) / LAND_SEC)
+    /** What a leap does to the trunk just now: how high over the ground, how low it crouches, how much higher its front, how long. */
+    internal var air = 0f
+    internal var crouched = 0f
+    internal var tilted = 0f
+    internal var drawnOut = 1f
+
+    /** One frame of leaping; false when it walks or stands. */
+    private fun leap(h: Float, goalX: Float, goalZ: Float, may: (Float, Float) -> Boolean, can: Boolean): Boolean {
+        if (leapSec < 0f) {
+            if (!can) { leapsLeft = 0; return false }
+            leapWait -= h
+            val dx = goalX - x
+            val dz = goalZ - z
+            val away = hypot(dx, dz)
+            val one = bodyLength * size
+            if (leapsLeft == 0) {
+                if (leapWait > 0f && away + hypot(offX, offZ) < 1.5f * one) return false
+                leapsLeft = if (series++ % 2 == 0) 3 else 2
+            }
+            // Back to where it is wanted when it is off, else straight on.
+            val back = hypot(goalX - offX - x, goalZ - offZ - z)
+            val home = back > 0.6f * one
+            leapWay = if (home) atan2(goalZ - offZ - z, goalX - offX - x) else heading
+            leapFar = if (home) min(one, back) else one
+            if (!may(x + leapFar * cos(leapWay), z + leapFar * sin(leapWay))) leapFar = 0f
+            leapSec = 0f
+        }
+        val before = flight
+        leapSec += h
+        val s = flight
+        val high = bodyLength * LEAP_HIGH
+        // Crouching and tipping together take no more than half of what the lowest hip stands high.
+        val stands = feet.minOf { it.room }
+        val tip = min(bodyLength * LEAP_TIP, stands * LEAP_TIP_MOST)
+        val dip = stands * LEAP_DIP
+        air = 0f; crouched = 0f; tilted = 0f; drawnOut = 1f
+        if (leapSec < GATHER_SEC) {
+            val u = leapSec / GATHER_SEC
+            crouched = dip * sin(HALF * u)
+            tilted = tip * u * u
+        } else if (s >= 0f) {
+            air = 4f * high * s * (1f - s)
+            crouched = dip * (1f - smooth(4f * s))
+            tilted = tip * cos((PI * s).toFloat())
+            drawnOut = 1f + LEAP_STRETCH * sin((PI * s).toFloat())
+            // It turns in the air: planted feet would be wrung.
+            heading += wrap(leapWay - heading) * min(1f, h / (flightSec * (1f - s) + h))
+            val go = leapFar / flightSec * h
+            x += go * cos(leapWay); z += go * sin(leapWay)
+        } else {
+            val v = landing
+            crouched = dip * sin((PI * v).toFloat())
+            tilted = -tip * (1f - v)
+            drawnOut = 1f - 0.5f * LEAP_STRETCH * sin((PI * v).toFloat())
+        }
+        speed = if (s >= 0f) leapFar / flightSec else 0f
+        velX = 0f; velZ = 0f; turn = 0f; going = false
+        // In the air and at the moment it comes down its feet go with it.
+        if (s >= 0f || before >= 0f) for (f in feet) {
+            f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading); f.heading = heading
+            f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f
+        }
+        if (leapSec >= GATHER_SEC + flightSec + LAND_SEC) {
+            leapSec = -1f; crouched = 0f; tilted = 0f; drawnOut = 1f
+            offX = x - goalX + offX; offZ = z - goalZ + offZ
+            if (--leapsLeft == 0) leapWait = LEAP_GAP
+        }
+        return true
     }
 
     internal val legHeight = if (feet.isEmpty()) 0.02f else
@@ -297,7 +419,7 @@ class Walker(val spec: BodySpec) {
     /** The trunk joints as posed. */
     val spine = FloatArray(spec.trunk.size)
     /** True for every leg whose foot stands. */
-    fun planted(leg: Int) = !feet[leg].swinging && !raised(feet[leg])
+    fun planted(leg: Int) = !feet[leg].swinging && !raised(feet[leg]) && flight < 0f
     /** Whether a foot hangs from the body: in the air, or in front of one that rears. */
     internal fun raised(f: Foot) = hanging || (pose == Stand.REAR && poseAmount > 0f && f.leg.hip[0] > 0.5f * (spec.trunk[0] + spec.trunk[spec.trunk.size - 3]))
     internal var hanging = false
@@ -310,7 +432,7 @@ class Walker(val spec: BodySpec) {
     fun footX(leg: Int) = feet[leg].x
     fun footZ(leg: Int) = feet[leg].z
     /** How many feet the gait of this moment asks to stand at least. */
-    val mustStand: Int get() = if (hanging || pose == Stand.REAR) 0 else owed
+    val mustStand: Int get() = if (hanging || flight >= 0f || pose == Stand.REAR) 0 else owed
     internal var owed = 0
     /** Times a planted foot was farther from its hip than the leg is long. */
     var overReached = 0; internal set
@@ -327,6 +449,7 @@ class Walker(val spec: BodySpec) {
         risen = if (folds) 0f else 1f; still = 0f; clock = 0f
         for (f in feet) f.up = risen
         running = 0f; hop = 0f
+        leapSec = -1f; leapsLeft = 0; leapWait = 0f; series = 0; offX = 0f; offZ = 0f; air = 0f; crouched = 0f; tilted = 0f; drawnOut = 1f
         for (f in feet) { f.run = 0f; f.fromPitch = 0f; f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f; f.knee.set(0f) }
     }
 
@@ -373,7 +496,7 @@ class Walker(val spec: BodySpec) {
         val goal = wrap(goalHeading)
         // Farther than any walk: it was put somewhere else.
         if (!started || hypot(goalX - x, goalZ - z) > max(6f, 60f * spec.legLength * k)) {
-            started = true; x = goalX; z = goalZ; heading = goal; size = k; velX = 0f; velZ = 0f; turn = 0f
+            started = true; offX = 0f; offZ = 0f; x = goalX; z = goalZ; heading = goal; size = k; velX = 0f; velZ = 0f; turn = 0f
             for (f in feet) { f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading); f.heading = heading; f.swinging = false; f.lift = 0f; f.pitch = 0f }
         }
         if (k != size) {
@@ -393,14 +516,18 @@ class Walker(val spec: BodySpec) {
         tucked += ((if (aloft) 1f else 0f) - tucked).coerceIn(-fold, fold)
         hanging = tucked > 0f
         clock += h
-        rising(h, hypot(goalX - x, goalZ - z) > 0.6f * leg, stand, aloft, retreat)
+        // Out of somebody's way it walks, to where it is wanted and nowhere else.
+        if (retreat || aloft) { offX = 0f; offZ = 0f; leapSec = -1f; air = 0f; crouched = 0f; tilted = 0f; drawnOut = 1f }
+        rising(h, hypot(goalX + offX - x, goalZ + offZ - z) > 0.6f * leg, stand, aloft, retreat)
         // Lying down it goes nowhere, and its drawn pose is its sitting and lying.
         val down = risen < 0.9f && !aloft && !retreat
         val asked = if (folds && (stand == Stand.SIT || stand == Stand.LIE)) Stand.UP else stand
         // A long frame is walked in short ones, so that a dropped picture changes nothing.
         val parts = ceil(h / 0.012f).toInt().coerceAtLeast(1)
+        val free = leaps && !aloft && !retreat && !down && clock >= FIRST_LEAP && pose == Stand.UP && asked == Stand.UP
         repeat(parts) {
-            follow(h / parts, if (down) x else goalX, if (down) z else goalZ, if (down) heading else goal, leg, urgent, asked, aloft, retreat, may)
+            if (leap(h / parts, goalX + offX, goalZ + offZ, may, free)) return@repeat
+            follow(h / parts, if (down) x else goalX + offX, if (down) z else goalZ + offZ, if (down) heading else goal, leg, urgent, asked, aloft, retreat, may)
             steps(h / parts, leg, aloft, urgent >= 2 && going, stones)
         }
 
@@ -462,6 +589,25 @@ class Walker(val spec: BodySpec) {
         private const val FOLDED = 0.08f
         /** Seconds it is seen as drawn, takes to get up, stands about before it rests, and rests. */
         private const val FIRST_SIGHT = 2f
+        /** Seconds before the first leap, between two series, of crouching and of landing. */
+        private const val FIRST_LEAP = 4f
+        private const val LEAP_GAP = 3f
+        private const val GATHER_SEC = 0.3f
+        private const val LAND_SEC = 0.25f
+        private const val LEAST_FLIGHT = 0.5f
+        /** A leap's height and the tipping of its trunk in body lengths, its crouch and most tipping in hip heights, its stretch. */
+        private const val LEAP_HIGH = 0.5f
+        private const val LEAP_TIP = 0.25f
+        private const val LEAP_TIP_MOST = 0.4f
+        private const val LEAP_DIP = 0.3f
+        private const val LEAP_STRETCH = 0.15f
+        /** A belly lower than this share of a leg lies on the ground; its legs may then get this much longer. */
+        private const val LYING = 0.25f
+        private const val MOST_GROWN = 1.6f
+        private const val CLEAR = 0.5f
+        private const val SLOW_RISE_SEC = 2.5f
+        /** How much of its depth under the spine a trunk loses on standing up. */
+        const val NARROW_UP = 0.1f
         private const val RISE_SEC = 1.5f
         private const val AWAKE = 11f
         private const val ASLEEP = 7f

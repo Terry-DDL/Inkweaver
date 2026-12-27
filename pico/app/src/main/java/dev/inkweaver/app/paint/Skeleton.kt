@@ -66,8 +66,8 @@ internal class Skeleton private constructor(
     private val pivotFree = spec(0f, 0f)
 
     /** The bones for a body that turns about ([pivotX], [pivotZ]) in its own space. */
-    fun spec(pivotX: Float, pivotZ: Float, rearSlope: Float = Float.MAX_VALUE) =
-        BodySpec(trunk, heads.firstOrNull()?.center, legs, chains, pivotX, pivotZ, rearSlope, heads, ground)
+    fun spec(pivotX: Float, pivotZ: Float, rearSlope: Float = Float.MAX_VALUE, belly: Float = Float.NaN) =
+        BodySpec(trunk, heads.firstOrNull()?.center, legs, chains, pivotX, pivotZ, rearSlope, heads, ground, belly)
 
     /** [BodySpec.rearSlope] of a body whose meshes, in its own space, are [meshes]. */
     fun rearSlope(meshes: List<FloatArray>): Float {
@@ -79,6 +79,21 @@ internal class Skeleton private constructor(
             if (behind > TRAILS * legLength) slope = min(slope, (m[i + 1] - floor + GIVES * legLength) / behind)
         }
         return slope
+    }
+
+    /** [BodySpec.belly] of a body whose meshes hang on its bones as [hung]: the lowest trunk skin between its legs. */
+    fun belly(hung: List<Pair<FloatArray, Weights>>): Float {
+        val from = legs.minOf { it.hip[0] }
+        val to = legs.maxOf { it.hip[0] }
+        val half = max(0.3f * (to - from), 0.25f * legLength)
+        var low = Float.MAX_VALUE
+        for ((mesh, weights) in hung) for (v in 0 until mesh.size / 3) {
+            if (abs(mesh[v * 3] - 0.5f * (from + to)) > half || mesh[v * 3 + 1] >= low) continue
+            var trunkShare = 0f
+            for (k in 0 until SLOTS) if (weights.bone[v * SLOTS + k] < pivotFree.neckBone) trunkShare += weights.share[v * SLOTS + k]
+            if (trunkShare > 0.5f) low = mesh[v * 3 + 1]
+        }
+        return if (low == Float.MAX_VALUE) Float.NaN else low
     }
 
     /** The radius of the skin that was claimed at the knee of a leg. */
