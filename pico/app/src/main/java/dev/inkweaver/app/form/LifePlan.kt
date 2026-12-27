@@ -320,7 +320,7 @@ class LifePlan(
     val own: List<OwnEntry> = emptyList(),
     /** The drawing was made from the front (+z), whatever shape the body has seen from above (IW-75). */
     val front: Boolean = false,
-    /** A thing that is not alive turns and leans to the person (above 0) or away from them (below 0) (IW-95). */
+    /** A thing that is not alive leans toward the person (above 0) or away from them (below 0) (IW-95). */
     val heed: Float = 0f,
 ) {
     fun effectiveOwn(): List<OwnEntry> = own.ifEmpty { OwnLives.derive(effectiveTemper()) }

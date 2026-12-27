@@ -347,8 +347,9 @@ internal class CreatureLife(
         if (nose[0].isNaN()) { nose[0] = drawn[0]; nose[1] = drawn[2] * 0.6f; chainless = true }
         // The head may come down until it, or without a spine to lift the rest until anything, touches the ground.
         val sink = look?.let { if (chainless) it.low else it.headLow } ?: 0f
-        val f = flight ?: Flight(drawnLongest * scale).also {
+        val f = flight ?: Flight(drawnLongest * scale, plan.effectiveTemper()).also {
             val h = player.heading
+            it.visits = !rigid
             it.start(
                 offsetX + (nose[0] * cos(h) - nose[2] * sin(h)) * k, nose[1] * k,
                 offsetZ + (nose[0] * sin(h) + nose[2] * cos(h)) * k, h,
@@ -369,11 +370,8 @@ internal class CreatureLife(
         }
         f.step(dt, head != null, head?.get(0) ?: 0f, head?.get(1) ?: 0f, head?.get(2) ?: 0f, homeX, homeZ,
             head?.getOrNull(3) ?: 0f, head?.getOrNull(4) ?: 0f)
-        // A made thing that hangs still in the air turns its drawn side back to the person.
-        val still = rigid && head != null && f.speed < STILL_IN_AIR
-        val way = if (still) wrapAngle(frontAngle - atan2(head!![0] - f.x, head[2] - f.z) + DEPTH_TURN - f.heading) else 0f
-        aside += wrapAngle(way - aside).coerceIn(-ASIDE_RATE * dt, ASIDE_RATE * dt)
-        val shown = wrapAngle(f.heading + aside)
+        // A rigid subject can drift through the air while keeping the facing of its drawing.
+        val shown = if (rigid) player.heading else f.heading
         offsetX = f.x - (nose[0] * cos(shown) - nose[2] * sin(shown)) * k
         offsetZ = f.z - (nose[0] * sin(shown) + nose[2] * cos(shown)) * k
         offsetY = max(dip - sink * k, f.y - nose[1] * k)
@@ -392,8 +390,6 @@ internal class CreatureLife(
     /** The beat of its wings, slower the longer it is. */
     private fun nextBeat(dt: Float) = (beat + dt * BEATS * effTempo / sqrt(max(1f, drawnLongest * scale))) % 1f
     private var beat = 0f
-    /** How far a hanging thing is turned from the way it flew. */
-    private var aside = 0f
     private var chainless = false
 
     // In the air the flight shapes the body: it does not rear, curl or coil as it would on the ground.
@@ -501,7 +497,7 @@ internal class CreatureLife(
     fun reset() {
         player.reset()
         walker?.reset()
-        flight = null; beat = 0f; dip = 0f; aside = 0f
+        flight = null; beat = 0f; dip = 0f
         walked = false
         seenSec = 0f; shown = false; lookedBack = false
         soundEmitter.reset()
@@ -648,9 +644,9 @@ internal class CreatureLife(
         }
         player.own?.worldSec = timeSec
         walker?.let {
-            // Stepping out of the way it keeps its face to them: it may have to turn there first.
+            // Use the breadth of its current stance to time the step out of the way.
             val turn = if (walked) kotlin.math.abs(wrapAngle(player.heading - it.heading)) else 0f
-            val width = player.frame.across + PERSON
+            val width = player.passingBreadth() + PERSON
             player.headStartSec = (it.clearSec(width, BRISK) + it.turnSec(turn)).coerceAtMost(player.noticeEdge / BRISK)
             // Only once it has stood somewhere.
             if (walked) player.stands(it.x - homeX, it.z - homeZ, it.heading, it.spec.legLength * scale)
@@ -793,8 +789,6 @@ internal class CreatureLife(
         private const val DIST_PER_SIZE = 1.2f
         /** Clear of the person and of the bar by their feet. */
         private const val NEAREST_FIRST = 2.6f
-        private const val STILL_IN_AIR = 0.3f
-        private const val ASIDE_RATE = 1f
         private const val BREATH = 0.012f
         private const val BREATH_SEC = 3.5f
         /** How many times longer than wide a body is to rest across: without legs, and with them. */

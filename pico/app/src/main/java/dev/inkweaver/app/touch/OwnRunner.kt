@@ -58,6 +58,15 @@ class Forestage {
     fun holds(px: Float, pz: Float, headX: Float, headZ: Float): Boolean =
         hypot(px - headX, pz - headZ) in near - SLACK..far + SLACK && abs(off(atan2(pz - headZ, px - headX))) <= HALF + SLACK_RAD
 
+    /** The body is already in the visitor's actual view, even while the stage direction catches up. */
+    fun sees(px: Float, pz: Float, headX: Float, headZ: Float, lookX: Float, lookZ: Float): Boolean {
+        val dx = px - headX; val dz = pz - headZ
+        val d = hypot(dx, dz)
+        val aim = hypot(lookX, lookZ)
+        return aim > 0f && d <= far + SLACK &&
+            dx * lookX + dz * lookZ >= cos(HALF) * d * aim
+    }
+
     /** Puts into [x], [z] the place before the person nearest to ([px], [pz]). */
     fun keep(px: Float, pz: Float, headX: Float, headZ: Float) {
         val d = hypot(px - headX, pz - headZ)
@@ -222,7 +231,7 @@ class OwnRunner(
         walking = false
         // Out of their sight, what it was at is left and it comes back before them.
         val stage = front
-        if (stage != null && !stage.holds(x, z, headX, headZ)) {
+        if (stage != null && !stage.holds(x, z, headX, headZ) && !stage.sees(x, z, headX, headZ, lookX, lookZ)) {
             pace = maxOf(pace, BACK_PACE)
             if (!going || !stage.holds(goalX, goalZ, headX, headZ)) {
                 going = false; word = null; flyer = null; index = words.size; pause = 0f; faceTo = Float.NaN
@@ -478,7 +487,8 @@ class OwnRunner(
         val p = (t / secs).coerceIn(0f, 1f)
         val a = minOf(t / EASE, (secs - t) / EASE, 1f).coerceAtLeast(0f)
         val to = if (hypot(thingX - x, thingZ - z) > 0.2f) atan2(thingZ - z, thingX - x) else Float.NaN
-        faceTo = to
+        // A visit of its own accord ends beside the person, on the side it arrived from.
+        faceTo = if (place == OwnPlace.PERSON) to + side * PI.toFloat() / 3f else to
         when (now) {
             OwnWord.SNIFF -> pose.hold(BondWord.SNIFF, a, t, p, side)
             OwnWord.SIT -> pose.hold(BondWord.SIT, a, t, p, side)

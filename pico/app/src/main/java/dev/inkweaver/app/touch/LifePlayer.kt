@@ -12,6 +12,7 @@ import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.form.OwnWord
 import dev.inkweaver.app.form.Posture
+import dev.inkweaver.app.form.Situation
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -28,8 +29,8 @@ import kotlin.random.Random
  * Pure-Kotlin single-motor player for any [LifePlan] and [MotionParams] (IW-33/IW-39/IW-45).
  *
  * One body with inertia: speed and turn rate grow and fade, and it travels only where its nose points (plus the
- * `heading` offset of [motion]), so it turns in curves. Eyes and head turn first ([lookYaw]); the body follows only past
- * a dead zone. Left alone it rests. A [Mind] takes it through the stages of the person's coming and going (IW-57):
+ * `heading` offset of [motion]), so it turns in curves. Eyes and head may follow a visitor within reach ([lookYaw]).
+ * Left alone it rests. A [Mind] takes it through the stages of the person's coming and going (IW-57):
  * noticed, its character once when near, its strongest answer within reach, and letting go. These steps keep the front on
  * the person, forward, back or sideways. While they stay far off it now and then walks to another spot and rests there. What is not [alive] never turns as a whole unless a step names it.
  * - Its own steps never bring the body surface nearer to the head than 1.5 m once [span] is measured (IW-62), and it
@@ -251,7 +252,7 @@ class LifePlayer(
     var posZ = 0f; private set
     var offsetY = 0f; private set
     var heading = initialHeading; private set
-    /** A made thing: it never turns its front or its end to the person, it rests with its drawn side to them. */
+    /** A made thing keeps its drawn heading unless it performs a step of its own. */
     var thing = false
     /** How far off the person's way a very long body rests, so that it stands across; NaN for all others. */
     var across = Float.NaN
@@ -269,7 +270,6 @@ class LifePlayer(
     /** How far a towering body lowers its front to the person, 0..1 (IW-68). */
     var peer = 0f; private set
     /** How long the body has been turned too far from them: eyes first, then the head, then the rest. */
-    private var offSec = 0f
     var curl = 0f; private set
     private var targetRise = 0f
     private var targetCurl = 0f
@@ -351,6 +351,9 @@ class LifePlayer(
     private var nearAnswered = false
     private val greetSteps = plan.near.filter { it.action in BODY_STEPS || it.action in GOING_STEPS }.ifEmpty { manners.greet }
     private val staySteps = plan.trick.ifEmpty { manners.stay }
+    private val roundSteps = manners.round.filter {
+        (it.action in BODY_STEPS && it.action != LifeAction.SPIN) || (it.action in CUES && it.action != LifeAction.CALL)
+    }
     /** The moment waiting for the body to be free, and for how much longer. */
     private var due: List<LifeStep> = emptyList()
     private var dueSec = 0f
@@ -377,7 +380,7 @@ class LifePlayer(
     private var approach = 0f
     private var headSpeed = 0f
     private var stillSec = 0f
-    private var bodyFollows = false
+    private var rushed = false
     private var joltSec = 0f
     private var noticeSec = 0f
     private var poseScale = 1f
@@ -396,6 +399,16 @@ class LifePlayer(
 
     /** How early it starts out of the person's way, in seconds of their walk; its legs tell. */
     var headStartSec = GIVE_EARLY
+
+    /** The half breadth across the visitor's path in the body's current stance. */
+    internal fun passingBreadth(): Float {
+        if (headSpeed <= OWN_STARTLED) return frame.across
+        val path = atan2(headVelZ, headVelX)
+        val side = path - facing + PI.toFloat() / 2f
+        val left = frame.support(side)
+        val right = frame.support(side - PI.toFloat())
+        return if (left.isNaN() || right.isNaN()) frame.across else maxOf(frame.across, left, right)
+    }
 
     /** Clearance of the last rendered pose along the visitor's upright. */
     var posedGap = Float.NaN
@@ -456,6 +469,7 @@ class LifePlayer(
         shuffle = 0f
         endShow()
         stopIdle(); stopRun()
+        turnForVisitor(atan2(headZ - atZ, headX - atX))
         if (plan.touch.isEmpty()) return
         touched = true
         if (activeSteps.isNotEmpty()) {
@@ -489,8 +503,9 @@ class LifePlayer(
     private var sinceFeat = 0f
     private var farTurn = 0
     private var runStyle = Feat.GALLOP
-    /** How it stood to them before it showed off, to stand so again; NaN before the first time. */
-    private var restTurn = Float.NaN
+    private var rollX = 0f
+    private var rollZ = 0f
+    private var rollRadius = 0f
     /** The steps now running answer a touch. */
     private var touched = false
 
@@ -565,6 +580,7 @@ class LifePlayer(
 
     /** While it shows what it can it does not leave their sight: at the edge it slides along. */
     private fun stayInView(dt: Float, wasX: Float, wasZ: Float, headX: Float, headZ: Float) {
+        if (front.sees(posX, posZ, headX, headZ, lookX, lookZ)) return
         val d = hypot(posX - headX, posZ - headZ)
         val was = hypot(wasX - headX, wasZ - headZ)
         if (d < 1e-3f || was < 1e-3f) return
@@ -589,11 +605,7 @@ class LifePlayer(
         stopIdle(); stopRun()
         activeSteps = emptyList(); stepIdx = -1
         own?.suspend()
-        lookLeft = 0f; lookIn = -1f
-        val toward = atan2(headZ - atZ, headX - atX)
-        // A made thing turns its drawn side to them again; a being its face or side.
-        val drawn = initialHeading - atan2(headX - atX, headZ - atZ) + if (cos(initialHeading) < -0.1f) -SIDE_VIEW else SIDE_VIEW
-        restTurn = wrapAngle((if (thing) drawn else shown(wrapAngle(toward - frontOff), toward)) - toward)
+        lookLeft = 0f; lookIn = -1f; settleLeft = 0f
         feat = what
         showing = true
         sinceFeat = 0f
@@ -611,12 +623,30 @@ class LifePlayer(
         }
     }
 
-    /** Turns its front to the person once, [after] seconds from now: whoever set out has shown them its back. */
+    /** Takes one look at the person [after] seconds from now. */
     fun lookBackOnce(after: Float) { lookIn = maxOf(after, 1e-3f) }
     /** It has taken up a life of its own since it was first seen: how it rested then holds it no longer. */
     private var ownBegun = false
     private var lookIn = -1f
     private var lookLeft = 0f
+    private var visitorTurn = 0f
+    private var settleTurn = 0f
+    private var settleLeft = 0f
+    private val curiosityGap = plan.effectiveTemper().let {
+        // Play and curiosity shorten the wait. Fear lengthens it, and only time at ease counts.
+        40f / (0.3f + it.curiosity + 0.5f * it.play) * (1f + it.fear)
+    }
+    private var curiousIn = curiosityGap
+
+    private fun turnForVisitor(toward: Float) {
+        if (!alive || thing || flying) return
+        visitorTurn = wrapAngle(toward - frontOff)
+        val side = if (wrapAngle(heading + faceOff - toward) < 0f) -1f else 1f
+        settleTurn = wrapAngle(toward - faceOff + side * COMPANY_ANGLE)
+        lookLeft = LOOK_ONCE_SEC
+        settleLeft = 0f
+        curiousIn = curiosityGap
+    }
 
     /** Ends everything at once and puts the subject cleanly at home (Return, Reset, AI handover). */
     fun reset() {
@@ -634,7 +664,7 @@ class LifePlayer(
         nearAnswered = false; madeRoom = false
         due = emptyList(); greeted = false; stayed = false; wentRound = false; arc = 0f
         lookIn = -1f; lookLeft = 0f; ownBegun = false
-        touched = false; restTurn = Float.NaN
+        touched = false; settleLeft = 0f; curiousIn = curiosityGap
         feat = null; showing = false; seenFor = -1f; entranceDue = false; entranceIn = -1f; sinceFeat = 0f; farTurn = 0; runStyle = Feat.GALLOP
         front.reset(); staged = false
         visitSteps = null; quietSec = 0f; gesture = null; gestureAmount = 0f; gestureProgress = 0f; bashful = 0f
@@ -642,13 +672,13 @@ class LifePlayer(
         bodyX = Float.NaN; passSide = 0f; pressed = false; clearingVisitor = false; posedGap = Float.NaN
         targetPitch = 0f; targetRoll = 0f; targetScale = 1f; targetSquashY = 1f; targetY = 0f; baseCrouchY = 0f
         clockSec = 0f
-        lastDist = Float.NaN; approach = 0f; headSpeed = 0f; stillSec = 0f; bodyFollows = false
+        lastDist = Float.NaN; approach = 0f; headSpeed = 0f; stillSec = 0f; rushed = false
         joltSec = 0f; noticeSec = 0f; poseScale = 1f; poseY = 0f
         posture = Posture.DRAWN; postureAmount = 0f; altitude = 0f
         flightSec = -1f; trickRest = 0f; formHeld = 0f; shuffle = 0f; nodSec = 0f
         spotX = 0f; spotZ = 0f; strollIn = nextStroll()
         tip = 0f; lean = 0f; spread = 0f; gazeMoving = false
-        rise = 0f; peer = 0f; offSec = 0f; curl = 0f; travel = 0f; carryX = 0f; carryZ = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
+        rise = 0f; peer = 0f; curl = 0f; travel = 0f; carryX = 0f; carryZ = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
         own?.reset(); pulsed = 0f
         mind.reset(); relation.reset(); flankRad = 0f; glance = 0f; glanceIn = 6f; paced = 0f; hop = 0f
     }
@@ -664,7 +694,7 @@ class LifePlayer(
         sense(dt, dist, headX, headZ)
         stage(dt, headX, headZ)
         val carried = carryX != 0f || carryZ != 0f
-        if (alive && !carried) {
+        if (alive && !thing && !carried) {
             relation.advance(
                 dt, atX, atZ, heading, headX, headZ, approach, headSpeed, minHeadDist, standOff(headX, headZ), span, noticeEdge,
                 busy = performing || galloping,
@@ -694,40 +724,35 @@ class LifePlayer(
         if (performing) own?.interrupt()
         if (lookIn > 0f) {
             lookIn -= dt
-            if (lookIn <= 0f) { lookLeft = LOOK_ONCE_SEC; if (entranceDue && entranceIn < 0f) entranceIn = LOOK_BEFORE }
+            if (lookIn <= 0f) {
+                turnForVisitor(toward)
+                if (entranceDue && entranceIn < 0f) entranceIn = LOOK_BEFORE
+            }
         }
         if (stepIdx in activeSteps.indices) {
             runStep(dt, headX, headZ, toward)
         } else if (lookLeft > 0f && alive && !thing && !flying) {
-            lookLeft -= dt
-            own?.interrupt()
+            own?.suspend()
             own?.rest(dt, headX, headZ)
             baseCrouchY = 0f; targetY = 0f
-            faceOn = true; watching = true; faceTo = wrapAngle(toward - frontOff)
         } else if (galloping) {
             baseCrouchY = 0f; targetY = 0f
             gallop(dt, headX, headZ)
-        } else if (ownTurn(dt, dist, headX, headZ)) {
+        } else if (!thing && ownTurn(dt, dist, headX, headZ)) {
             ownBegun = true
             baseCrouchY = 0f
         } else {
             baseCrouchY = 0f
             targetY = 0f
-            if (alive && mind.stage != Stage.ALONE) {
+            if (alive && !thing && mind.stage != Stage.ALONE) {
                 live(dt, headX, headZ, toward)
                 // Out of their sight it comes before them, whatever the visit holds it to.
-                // A big one makes room by its own rule and keeps its face to them.
                 if (staged && relation.word == null && !givingWay && !clearingVisitor && viewDist(headX, headZ) == 0f &&
-                    !front.holds(atX, atZ, headX, headZ)
+                    !inView(headX, headZ)
                 ) {
                     goBefore(atX, atZ, CreatureNumbers.SPEED * sizeSpeedScale, headX, headZ)
                 }
-            } else rest(dt, headX, headZ, engaged)
-        }
-
-        // Nothing else to do after a show: it stands to them as before.
-        if (!restTurn.isNaN() && !showing && !goalOn && !faceOn && lookIn <= 0f && activeSteps.isEmpty() && !flying && !galloping) {
-            faceOn = true; faceTo = wrapAngle(toward + restTurn)
+            } else if (!thing) rest(dt, headX, headZ, engaged)
         }
 
         gestures(dt, dist)
@@ -744,7 +769,7 @@ class LifePlayer(
             if (!bodyX.isNaN() && passSide != 0f) { goalOn = false; faceOn = false }
             steer(dt, headX, headZ)
             drift(dt, headX, headZ)
-            if (staged && (showing || galloping || flying)) stayInView(dt, prevX, prevZ, headX, headZ)
+            if (staged && !thing && (showing || galloping || flying)) stayInView(dt, prevX, prevZ, headX, headZ)
             if (pressed) {
                 targetSquashY = minOf(targetSquashY, 0.63f)
                 targetLean -= 0.06f
@@ -856,6 +881,20 @@ class LifePlayer(
             targetY = minOf(targetY, -FLAT_SINK * postureAmount)
         }
 
+        // A greeting still needs a readable silhouette when an authored gesture or locomotion supplies the pose.
+        if (alive && !thing && !legged && !touched && !showing && mind.age < ANSWER_POSE_SEC) {
+            val strength = when (mind.stage) {
+                Stage.NEAR -> 0.18f
+                Stage.REACH -> 0.24f
+                else -> 0f
+            }
+            if (strength > 0f) {
+                val share = strength * envelope(mind.age / ANSWER_POSE_SEC)
+                targetSquashY = if (carriage == Character.BOLD) maxOf(targetSquashY, 1f + share)
+                    else minOf(targetSquashY, 1f - share)
+            }
+        }
+
         joltSec = (joltSec - dt).coerceAtLeast(0f)
         nodSec = (nodSec - dt).coerceAtLeast(0f)
         noticeSec = (noticeSec - dt).coerceAtLeast(0f)
@@ -931,7 +970,7 @@ class LifePlayer(
             arc += turned
         }
         lastDist = dist; lastHeadAtX = headX; lastHeadAtZ = headZ
-        if (alive && mind.feel(dt, dist, approach, headSpeed, reachEdge, nearEdge, noticeEdge, jumped)) enter(headX, headZ)
+        if (alive && (!thing || answerOnNear) && mind.feel(dt, dist, approach, headSpeed, reachEdge, nearEdge, noticeEdge, jumped)) enter(headX, headZ)
     }
 
     /** A new stage begins: the one start, call or step that belongs to it. */
@@ -998,12 +1037,13 @@ class LifePlayer(
     /** True when this frame belongs to its own life: nobody about, or somebody it has got used to (IW-73). */
     private fun ownTurn(dt: Float, dist: Float, headX: Float, headZ: Float): Boolean {
         val own = own ?: return false
-        val coming = dist < noticeEdge + 2f && (approach > OWN_STARTLED || headSpeed > OWN_STARTLED)
+        val circling = headSpeed > OWN_STARTLED && abs(approach) < OWN_STARTLED
+        val coming = dist < noticeEdge + 2f && (approach > OWN_STARTLED || headSpeed > OWN_STARTLED && !circling)
         // Who has stood so long is no visit that needs an answer (IW-148).
         val stands = stillSec > USED_REACH
         // Left out of their sight, it does not wait to be got used to before it comes back.
-        val lost = staged && !front.holds(atX, atZ, headX, headZ)
-        val used = stands || lost || when (mind.stage) {
+        val lost = staged && !inView(headX, headZ)
+        val used = stands || lost || circling && own.active || when (mind.stage) {
             Stage.ALONE -> true
             Stage.NOTICED -> stillSec > USED_FAR
             Stage.NEAR -> stillSec > USED_NEAR
@@ -1011,7 +1051,7 @@ class LifePlayer(
             Stage.LEAVING -> false
         }
         if (coming || !used || flying) {
-            own.interrupt()
+            own.suspend()
             own.rest(dt, headX, headZ)
             return false
         }
@@ -1031,14 +1071,7 @@ class LifePlayer(
         val pose = own.pose
         if (own.walking) goBefore(own.goalX, own.goalZ, CreatureNumbers.SPEED * sizeSpeedScale * paceScale * own.pace, headX, headZ, OWN_LEASH)
         else {
-            var to = if (own.faceTo.isNaN()) Float.NaN else wrapAngle(own.faceTo - headingOffsetRad)
-            if (staged) {
-                val seen = shown(to, atan2(headZ - atZ, headX - atX))
-                // Turning back to them is done briskly.
-                if (!seen.equals(to)) watching = true
-                to = seen
-            }
-            if (!to.isNaN()) { faceOn = true; faceTo = to }
+            if (!own.faceTo.isNaN()) { faceOn = true; faceTo = wrapAngle(own.faceTo - headingOffsetRad) }
         }
         targetSquashY = pose.height; targetTip = pose.tip; targetLean = pose.lean; targetSpread = pose.spread
         targetPitch = pose.pitch
@@ -1046,17 +1079,8 @@ class LifePlayer(
         return true
     }
 
-    /**
-     * Standing, it shows its face or side and never its back: the heading [wished] (NaN for none), or the nearest one
-     * that does. A long body also does not stand end-on.
-     */
-    private fun shown(wished: Float, toward: Float): Float {
-        val middle = if (long) toward else wrapAngle(toward - frontOff)
-        val rel = wrapAngle((if (wished.isNaN()) heading else wished) - middle)
-        val least = if (long) LONG_SHOWN_FROM else 0f
-        if (abs(rel) in least..SHOWN_TO) return wished
-        return wrapAngle(middle + (if (rel < 0f) -1f else 1f) * abs(rel).coerceIn(least, SHOWN_TO))
-    }
+    private fun inView(headX: Float, headZ: Float): Boolean =
+        front.holds(atX, atZ, headX, headZ) || front.sees(atX, atZ, headX, headZ, lookX, lookZ)
 
     /** As [goTo], but while staged only to a place before the person, however far they have walked. */
     private fun goBefore(x: Float, z: Float, speedAt: Float, headX: Float, headZ: Float, leash: Float = LEASH) {
@@ -1170,7 +1194,7 @@ class LifePlayer(
         if (greeted && close && free && due.isEmpty()) {
             if (!wentRound && abs(arc) > ROUND_RAD) {
                 wentRound = true
-                owe(manners.round)
+                owe(roundSteps)
             } else if (!stayed && stillSec > STAY_SEC && trickRest <= 0f && staySteps.isNotEmpty()) {
                 stayed = true
                 trickRest = TRICK_GAP_SEC
@@ -1265,12 +1289,27 @@ class LifePlayer(
         runSec += dt
         val rolls = motion.carry == MotionCarry.ROLL
         // What rolls has gone round, and then rolls on to the middle before them and stops there.
-        val last = rolls && staged && runSec >= RUN_SEC
+        val last = rolls && (staged || thing) && runSec >= RUN_SEC
         if (runSec >= RUN_SEC && (!last || runSec >= RUN_SEC + ROLL_IN_SEC)) { stopRun(); return }
         val pace = CreatureNumbers.SPEED * sizeSpeedScale * paceScale * when (runStyle) {
             Feat.CREEP -> CREEP_PACE
             Feat.LEAP -> CREEP_PACE
             else -> 1.5f + can.gallop
+        }
+        if (thing && rolls) {
+            // The roll is an entrance of its own. Keep the route chosen when it sets out.
+            if (runSec <= dt) {
+                val d = (front.near + front.far) / 2f
+                if (staged) front.place(d, 0f, headX, headZ)
+                rollX = if (staged) front.x else atX
+                rollZ = if (staged) front.z else atZ
+                rollRadius = if (staged) minOf(RUN_LOOP * (front.far - front.near) / 2f, d * sin(Forestage.HALF)) else length + RUN_ROOM
+            }
+            val a = atan2(atZ - rollZ, atX - rollX) + runWay(rollX, rollZ) * RUN_AHEAD
+            val radius = if (last) 0f else rollRadius
+            goTo(rollX + cos(a) * radius, rollZ + sin(a) * radius, pace, Float.MAX_VALUE)
+            if (last && hypot(rollX - atX, rollZ - atZ) < CreatureNumbers.REACH_EPS) stopRun()
+            return
         }
         if (last) {
             front.place((front.near + front.far) / 2f, 0f, headX, headZ)
@@ -1453,7 +1492,7 @@ class LifePlayer(
             strollIn -= dt
             if (strollIn <= 0f) stroll(headX, headZ)
         }
-        if (alive && staged && !front.holds(atX, atZ, headX, headZ)) {
+        if (staged && !inView(headX, headZ)) {
             goBefore(atX, atZ, CreatureNumbers.SPEED * sizeSpeedScale, headX, headZ)
             spotX = front.x; spotZ = front.z
         } else if (ownBegun && staged) Unit
@@ -1547,6 +1586,7 @@ class LifePlayer(
             s.action == LifeAction.BUBBLES || s.action == LifeAction.SPARKS
         val arrived = travels && hypot(wantX - atX, wantZ - atZ) <= CreatureNumbers.REACH_EPS
         if (instantCue || stepSec >= s.secs || arrived) {
+            if (s.action == LifeAction.CALL || s.action == LifeAction.COME && arrived) turnForVisitor(toward)
             if (queuedTouch && plan.touch.isNotEmpty()) {
                 queuedTouch = false
                 startNextTouch(queuedHeadX, queuedHeadZ)
@@ -1556,45 +1596,41 @@ class LifePlayer(
         }
     }
 
-    /** Head and eyes first; the body follows only as far as they cannot, and stops once it is well inside that. */
+    /** The eyes lead the neck. Once the visitor is beyond its reach, it goes back to its own gaze. */
     private fun look(dt: Float, engaged: Boolean, toward: Float) {
-        if (thing) {
-            // Between side and three-quarter, whichever is nearer; never edge-on.
-            if (!goalOn && !faceOn && spin == 0f) {
-                val side = initialHeading + toward - PI.toFloat() / 2
-                val turn = if (wrapAngle(heading - side) < 0f) -SIDE_VIEW else SIDE_VIEW
-                faceOn = true; watching = true; faceTo = wrapAngle(side + turn)
-            }
-            return
-        }
-        // Busy with its own life, it looks at what it does, and back at them only now and then.
+        if (!alive || thing) return
         val busy = own?.active == true
-        val person = !busy || own!!.lookBack
-        // One that rests across has only its head to show that it heeds them, near or far.
-        val heeds = alive && person && (engaged || !across.isNaN())
-        val rel = if (heeds) wrapAngle(toward - heading) else 0f
-        val reach = if (long) FRONT_REACH else HEAD_REACH
-        val target = (if (heeds) wrapAngle(rel - faceOff).coerceIn(-reach, reach) else 0f) + relation.lookAside + glance +
-            (if (busy) own!!.pose.lookAside else 0f)
-        val near = if (relation.contact) CONTACT_LOOK else reach
-        val step = (target.coerceIn(-near, near) - lookYaw) * (1f - exp(-8f * dt))
+        val person = !busy || own?.lookBack == true || headSpeed > OWN_STARTLED
+        val error = wrapAngle(toward - heading - faceOff)
+        val reach = if (relation.contact) CONTACT_LOOK else HEAD_REACH
+        val release = ((HEAD_REACH + HEAD_RELEASE - abs(error)) / HEAD_RELEASE).coerceIn(0f, 1f)
+        val tracking = if (person && engaged) error.coerceIn(-reach, reach) * release else 0f
+        val target = (tracking + relation.lookAside + glance + (own?.pose?.lookAside ?: 0f)).coerceIn(-reach, reach)
+        val step = (target - lookYaw) * (1f - exp(-HEAD_RESPONSE * dt))
         lookYaw += step.coerceIn(-HEAD_RATE * dt, HEAD_RATE * dt)
         gazeMoving = abs(target - lookYaw) > 0.02f
-        // It comes to them with its front, not aslant; the face says where the front of the look is.
-        val off = frontOff
-        val error = wrapAngle(rel - off)
-        // The whole front turns to them once and stays; only when they have gone well round it turns again.
-        // A long body has less room: a little too far and it would stand end-on or flat.
-        offSec = if (abs(error) > if (long) LONG_STARTS else BODY_STARTS) offSec + dt else 0f
-        if (offSec > BODY_LATE) bodyFollows = true else if (abs(error) < BODY_STOPS) bodyFollows = false
-        // While it makes room to be seen it keeps its face to them.
-        if (madeRoom && !goalOn && !faceOn) { faceOn = true; watching = true; faceTo = wrapAngle(toward - off) }
-        if (!relation.faceTo.isNaN() && !goalOn && !faceOn) {
-            // Passing beside them it shows its flank, not its face.
+
+        val rushing = mind.stage != Stage.ALONE && approach > Mind.RUSH
+        val behind = relation.situation == Situation.BEHIND
+        if ((!rushed && rushing || relation.call && !behind) && !showing) turnForVisitor(toward)
+        rushed = rushing
+        val canTurn = !goalOn && !faceOn && spin == 0f && !flying && !galloping && !relation.still
+        if (!behind && !relation.faceTo.isNaN() && canTurn) {
             faceOn = true; watching = true; faceTo = wrapAngle(relation.faceTo - headingOffsetRad)
         }
-        if (alive && engaged && !busy && bodyFollows && mind.stage != Stage.ALONE && !goalOn && !faceOn && spin == 0f && !relation.still) {
-            faceOn = true; watching = true; faceTo = wrapAngle(toward - off)
+        if (lookLeft <= 0f && settleLeft <= 0f && canTurn && !showing && (!busy || own?.between == true) &&
+            engaged && mind.stage != Stage.ALONE && stillSec > USED_FAR && relation.word == null
+        ) {
+            curiousIn -= dt
+            if (curiousIn <= 0f) turnForVisitor(toward)
+        }
+        if (lookLeft > 0f) {
+            lookLeft -= dt
+            if (canTurn && !faceOn) { faceOn = true; watching = true; faceTo = visitorTurn }
+            if (lookLeft <= 0f) settleLeft = LOOK_ONCE_SEC
+        } else if (settleLeft > 0f) {
+            settleLeft = if (canTurn && !faceOn) settleLeft - dt else 0f
+            if (settleLeft > 0f) { faceOn = true; watching = true; faceTo = settleTurn }
         }
     }
 
@@ -1684,6 +1720,7 @@ class LifePlayer(
      * relationship's own wish moves it (IW-63), never nearer than its floor allows.
      */
     private fun drift(dt: Float, headX: Float, headZ: Float) {
+        if (thing) return
         var wantVx = relation.velX; var wantVz = relation.velZ
         val dx = atX - headX; val dz = atZ - headZ
         val d = hypot(dx, dz)
@@ -1691,18 +1728,24 @@ class LifePlayer(
         // A big one keeps its own length, so that all of it can be seen; a friendly one still lets itself be reached.
         val wide = big && !friendly && !long
         val view = viewDist(headX, headZ)
-        // A big one that somebody is too near to see makes room, however they got there.
-        val crowded = wide && d < length || d < view - ROOM_SLACK
-        val keep = if (!alive) minHeadDist else maxOf(view, if (wide) maxOf(stand, length) else if (relation.contact) relation.floor else stand)
         // Who comes gently to a friendly one is let in. Who comes briskly may not stop: it sets off in time.
         val brisk = ((approach - (if (friendly) GENTLE else SHY_GENTLE)) / BRISKER).coerceIn(0f, 1f)
-        val gentle = friendly && !relation.contact && brisk == 0f && !crowded
-        var short = if (gentle && !posedGap.isNaN()) PERSON_RADIUS - posedGap
+        val gentle = friendly && !relation.contact && brisk == 0f &&
+            (!staged || approach > OWN_STARTLED || d <= stand + WITHIN_REACH)
+        val crowded = !gentle && (wide && d < length || d < view - ROOM_SLACK)
+        val keep = when {
+            gentle -> stand
+            wide -> maxOf(view, stand, length)
+            relation.contact -> maxOf(view, relation.floor)
+            else -> maxOf(view, stand)
+        }
+        var short = if (gentle) PERSON_RADIUS - (if (posedGap.isNaN()) d - (stand - room) else posedGap)
             else keep + (if (relation.contact) 0f else minOf(headStartSec, MAX_BACK_UP_SEC) * brisk * approach.coerceIn(0f, 1.5f)) - d
         val passing = alive && inTheWay(headX, headZ)
         clearingVisitor = passing || (alive && short > 0f)
         pressed = false
-        if (view > 0f && short > SUDDEN) madeRoom = true
+        if (gentle) madeRoom = false
+        else if (view > 0f && short > SUDDEN) madeRoom = true
         // Room that is made where they do not look is no use: it goes round them to where they do.
         var round = 0f
         if (madeRoom && (lookX != 0f || lookZ != 0f)) {
@@ -1824,9 +1867,11 @@ class LifePlayer(
         val side = if (!newPass) passSide else if (off < 0f) -1f else 1f
         val sx = -uz * side; val sz = ux * side
         // What it still shows their line, on the side away from where it steps.
-        val wide = frame.support(atan2(-sz, -sx) - facing).let { if (it.isNaN()) footprint else it }
-        val long = frame.support(atan2(-uz, -ux) - facing).let { if (it.isNaN()) footprint else it }
-        val behind = frame.support(atan2(uz, ux) - facing).let { if (it.isNaN()) footprint else it }
+        // Squashing spreads the rendered skin. Give that wider pose the same clearance as the drawn pose.
+        val spread = maxOf(1f, scaleMul / sqrt(squashY.coerceIn(0.6f, 1.45f)))
+        val wide = frame.support(atan2(-sz, -sx) - facing).let { if (it.isNaN()) footprint else it } * spread
+        val long = frame.support(atan2(-uz, -ux) - facing).let { if (it.isNaN()) footprint else it } * spread
+        val behind = frame.support(atan2(uz, ux) - facing).let { if (it.isNaN()) footprint else it } * spread
         val clear = wide + PASSING
         // Not yet past, near enough in time to have to start, and not yet out of the line.
         val committedStep = !bodyX.isNaN() && !newPass
@@ -1838,7 +1883,7 @@ class LifePlayer(
             passSide = side
             val room = passRoom(ux, uz, passSide, need, headX, headZ)
             val length = passDistance
-            val otherWide = frame.support(atan2(sz, sx) - facing).let { if (it.isNaN()) footprint else it }
+            val otherWide = frame.support(atan2(sz, sx) - facing).let { if (it.isNaN()) footprint else it } * spread
             val otherNeed = otherWide + PASSING + off * passSide
             val otherRoom = passRoom(ux, uz, -passSide, otherNeed, headX, headZ)
             if (otherRoom > room || (otherRoom == room && passDistance < length)) {
@@ -1866,7 +1911,8 @@ class LifePlayer(
         val sx = -uz * side; val sz = ux * side
         val cross = atX * sx + atZ * sz
         val along = atX * ux + atZ * uz
-        val limit = leashLimit
+        // A body already outside its usual range must be able to clear the visitor before it heads home.
+        val limit = maxOf(leashLimit, hypot(atX, atZ))
         val aimCross = (cross + need).coerceIn(-limit, limit)
         val end = sqrt((limit * limit - aimCross * aimCross).coerceAtLeast(0f))
         val aimAlong = along.coerceIn(-end, end)
@@ -1968,7 +2014,6 @@ class LifePlayer(
 
     companion object {
         /** How far a resting thing is turned from the side it was drawn from, in radians. */
-        private const val SIDE_VIEW = 0.45f
         /** A wind-up the other way, the rise, the hold and the soft way back. */
         fun envelope(p: Float): Float {
             fun soft(a: Float, b: Float): Float {
@@ -2007,7 +2052,6 @@ class LifePlayer(
         /** Taller than this it stands over the person, and lowers its front to them. */
         private const val TOWERS = 3.2f
         private const val PEER_RATE = 1.6f
-        private const val BODY_LATE = 0.3f
         private const val CALM_AFTER = 5f
         private const val CALM_OVER = 3f
         private const val NOD_SEC = 1.2f
@@ -2021,7 +2065,6 @@ class LifePlayer(
         private const val SEEN_LENGTHS = 2.5f
         /** Radians off facing them that still show face or side; a long body shows its side from so far on. */
         private const val SHOWN_TO = 1.4f
-        private const val LONG_SHOWN_FROM = 0.8f
         private const val FLEE_MOST = 3f
         private const val ROUND_STEP = 0.5f
         private const val STAGE_CLEAR = 0.3f
@@ -2109,13 +2152,13 @@ class LifePlayer(
         const val SMALL_STATURE = 1.5f
         /** It never goes farther from home than this. */
         const val LEASH = 5f
-        /** The neck turns 60 degrees at most; past that the body has to. */
+        /** The neck turns 60 degrees at most and lets go over the next 30. */
         private const val HEAD_REACH = 1.047f
+        private const val HEAD_RELEASE = 0.524f
+        private const val HEAD_RESPONSE = 5f
         private const val HEAD_RATE = 3.5f
         /** A head cocked aside comes back after this long; it is never held so. */
         private const val TILT_SEC = 1f
-        /** A long body bends its front this far to look. */
-        private const val FRONT_REACH = 1.047f
         private const val WATCH_TURN = 2.5f
         private const val WATCH_ACCEL = 5f
         private const val STANCE_RATE = 4f
@@ -2140,7 +2183,8 @@ class LifePlayer(
         private const val VIEW_FIT = 1.73f
         /** A level view takes in the ground from here on. */
         private const val SEEN_WHOLE = VIEW_FIT * EYE
-        private const val LOOK_ONCE_SEC = 5f
+        private const val LOOK_ONCE_SEC = 1.8f
+        private const val COMPANY_ANGLE = 1.05f
         /** So much nearer than its place it does not mind; so much nearer is no small shifting. */
         private const val ROOM_SLACK = 0.25f
         private const val SUDDEN = 0.8f
@@ -2190,9 +2234,6 @@ class LifePlayer(
         private val GIVE_WAYS = floatArrayOf(0f, 0.6f, -0.6f, 1.2f, -1.2f, 1.8f, -1.8f, 2.4f, -2.4f)
         /** Growing by more looks like a balloon. */
         const val MAX_SIZE = 1.12f
-        const val BODY_STARTS = 0.22f
-        const val BODY_STOPS = 0.08f
-        private const val LONG_STARTS = 0.12f
         private const val TOUCH_START_POSE_RATE = 18.0f
 
         /** Stance fraction smoothly decreases as spring increases, yielding aerial suspension at high spring. */

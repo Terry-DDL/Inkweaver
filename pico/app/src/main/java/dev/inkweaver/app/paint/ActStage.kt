@@ -47,6 +47,7 @@ internal class ActStage(
     private val onFxSound: (LifeAction) -> Unit,
     private val subjectLightRgb: Int = LIGHT_RGB,
     private val translucentSubject: Boolean = false,
+    private val fixedSubjectFacing: Boolean = false,
 ) {
     private class Shell(val of: ActShell, val mesh: MeshResource, val material: UnlitMaterial, val entity: Entity) {
         val points = FloatArray(of.positions.size)
@@ -453,6 +454,7 @@ internal class ActStage(
 
     /** A spout is shown in profile: a little aside from pointing at the person, so that it can be seen. */
     private fun heed(dt: Float, head: FloatArray?) {
+        if (fixedSubjectFacing) return
         val spout = plan?.spoutAngle ?: return
         var want = 0f
         if (head != null && subjectProx.zone.ordinal >= dev.inkweaver.app.touch.ProximityZone.NEAR.ordinal) {
