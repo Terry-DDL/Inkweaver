@@ -410,12 +410,18 @@ class WorldSceneController {
         return if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
     }
 
-    /** Where the standing being is over the floor, and how far it reaches: stage x, z and radius in metres. */
+    /**
+     * Where the standing being is over the floor and how far it reaches (stage x, z, radius), and where it has a head
+     * also that head's x, height, z and radius.
+     */
     fun subjectStageSpan(): FloatArray? {
         val world = standing?.takeIf { worldVisible } ?: return null
         val body = world.debugBodySnapshot()
         val at = world.root.convertPositionTo(Vector3(body.x, body.y, body.z), null) ?: return null
-        return floatArrayOf(at.x, at.z, body.radius)
+        val span = floatArrayOf(at.x, at.z, body.radius)
+        val head = world.headPlace() ?: return span
+        val h = world.root.convertPositionTo(Vector3(head[0], head[1], head[2]), null) ?: return span
+        return span + floatArrayOf(h.x, h.y, h.z, head[3])
     }
 
     /** Read-only live body & foot snapshot for debug telemetry (null when no world stands). */

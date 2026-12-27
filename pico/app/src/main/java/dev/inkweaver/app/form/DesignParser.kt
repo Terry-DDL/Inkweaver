@@ -373,16 +373,16 @@ object DesignParser {
         val s = v as? String ?: return ""
         val out = StringBuilder()
         var i = 0
-        while (i < s.length && out.length < max) {
+        while (i < s.length && out.length <= max + 1) {
             val c = s.codePointAt(i)
             i += Character.charCount(c)
             when (Character.getType(c).toByte()) {
                 Character.CONTROL, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> out.append(' ')
                 Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED -> Unit
-                else -> if (out.length + Character.charCount(c) <= max) out.appendCodePoint(c)
+                else -> out.appendCodePoint(c)
             }
         }
-        return out.toString().trim()
+        return LifeParser.wholeWords(out.toString().trim(), max)
     }
 
     private val NUMBER = Regex("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?")

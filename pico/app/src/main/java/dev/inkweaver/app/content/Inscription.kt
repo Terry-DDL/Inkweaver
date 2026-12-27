@@ -52,6 +52,7 @@ import java.text.BreakIterator
 import java.util.Locale
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -63,7 +64,7 @@ internal object InscriptionText {
     const val MOST_HORIZONTAL = 24
     const val MAX_NAME_CHARS = 40
     const val MAX_STORY_CHARS = 200
-    const val MAX_MOOD_CHARS = 80
+    const val MAX_MOOD_CHARS = dev.inkweaver.app.form.LifeParser.MAX_MOOD_CHARS
 
     fun isCjk(name: String): Boolean = name.any(::isCjkChar)
 
@@ -78,7 +79,7 @@ internal object InscriptionText {
             block == Character.UnicodeBlock.BOPOMOFO
     }
 
-    /** Strips control/format characters, collapses whitespace, and caps at [maxGraphemes] whole characters. */
+    /** Strips control/format characters, collapses whitespace, and caps at [maxGraphemes], after a whole word. */
     fun sanitize(raw: String?, maxGraphemes: Int): String {
         if (raw.isNullOrBlank() || maxGraphemes <= 0) return ""
         val cleaned = buildString(raw.length) {
@@ -97,7 +98,9 @@ internal object InscriptionText {
         }
         if (cleaned.isEmpty()) return ""
         val graphemes = letterList(cleaned)
-        return if (graphemes.size <= maxGraphemes) cleaned else graphemes.take(maxGraphemes).joinToString("").trimEnd()
+        if (graphemes.size <= maxGraphemes) return cleaned
+        val most = graphemes.take(maxGraphemes).joinToString("").length
+        return dev.inkweaver.app.form.LifeParser.wholeWords(cleaned, most)
     }
 
     /** Plain trimmed display title for short horizontal banners. */
@@ -415,8 +418,11 @@ internal data class ScrollPose(
     val z: Float,
     val yawDeg: Float,
     val pitchDeg: Float,
+    /** Below 1 where the head leaves no room beside it. */
+    val scale: Float = 1f,
 ) {
     companion object {
+        const val SMALL = 0.7f
         const val DISTANCE_M = ScrollLayout.DISTANCE_M
         /** Aside, so that who stands straight ahead stays in sight and the outer end stays in a narrow picture. */
         const val SIDE_LEFT_DEG = 15f
@@ -427,7 +433,11 @@ internal data class ScrollPose(
         private const val MAX_ELEVATION_DEG = 6f
         private const val RAD = (Math.PI / 180.0).toFloat()
 
-        /** [being] is where it is over the floor in stage metres: x, z. */
+        /**
+         * [being] is where it is in stage metres: x and z over the floor, its reach, and where it has a head also the
+         * head's x, height, z and radius. The scroll takes the side where the head is not; where the head is in the way
+         * there too, it hangs lower and is smaller.
+         */
         fun inFrontOf(head: HeadView?, being: FloatArray? = null, heightM: Float = 0.3f): ScrollPose {
             val h = head ?: HeadView(
                 ContractToWorldTransform.REFERENCE_EYE_WORLD.x,
@@ -441,7 +451,15 @@ internal data class ScrollPose(
             val half = atan2(heightM * 0.5f, DISTANCE_M) / RAD
             val below = minOf(TOP_EDGE_DEG + half, LOWEST_EDGE_DEG - half)
             val elevation = (headPitch * 0.25f - below).coerceIn(MIN_ELEVATION_DEG, MAX_ELEVATION_DEG)
-            val bearing = wrapDeg(heading + aside(h, heading, being))
+            val side = aside(h, heading, being)
+            val bearing = wrapDeg(heading + side)
+            var scale = 1f
+            var tilt = elevation
+            if (covers(h, heading, being, side, elevation, heightM)) {
+                scale = SMALL
+                val smallHalf = atan2(heightM * SMALL * 0.5f, DISTANCE_M) / RAD
+                tilt = (headPitch * 0.25f - (LOWEST_EDGE_DEG - smallHalf)).coerceIn(MIN_ELEVATION_DEG, elevation.coerceAtLeast(MIN_ELEVATION_DEG))
+            }
             val e = elevation * RAD
             val flat = DISTANCE_M * cos(e)
             val b = bearing * RAD
@@ -450,14 +468,29 @@ internal data class ScrollPose(
                 y = h.y + DISTANCE_M * sin(e),
                 z = h.z - flat * cos(b),
                 yawDeg = bearing,
-                pitchDeg = elevation,
+                pitchDeg = tilt,
+                scale = scale,
             )
+        }
+
+        /** True when a scroll [sideDeg] aside at [elevationDeg] would lie over the head, as the person sees both. */
+        private fun covers(h: HeadView, heading: Float, being: FloatArray?, sideDeg: Float, elevationDeg: Float, heightM: Float): Boolean {
+            if (being == null || being.size < 7) return false
+            val dx = being[3] - h.x; val dz = being[5] - h.z
+            val flat = hypot(dx, dz).coerceAtLeast(0.05f)
+            val at = wrapDeg(atan2(-dx, -dz) / RAD - heading)
+            val up = atan2(being[4] - h.y, flat) / RAD
+            val round = atan2(being[6], flat) / RAD
+            val wide = atan2(ScrollLayout.PANEL_WIDTH_M * 0.5f, DISTANCE_M) / RAD
+            val high = atan2(heightM * 0.5f, DISTANCE_M) / RAD
+            return abs(wrapDeg(at - sideDeg)) < wide + round && abs(up - elevationDeg) < high + round
         }
 
         /** Left positive: on the side the being is not. */
         private fun aside(h: HeadView, heading: Float, being: FloatArray?): Float {
             if (being == null) return SIDE_LEFT_DEG
-            val at = wrapDeg(atan2(h.x - being[0], h.z - being[1]) / RAD - heading)
+            val head = being.size >= 7
+            val at = wrapDeg(atan2(h.x - being[if (head) 3 else 0], h.z - being[if (head) 5 else 1]) / RAD - heading)
             return if (at > 0f) -SIDE_LEFT_DEG else SIDE_LEFT_DEG
         }
 
@@ -669,8 +702,8 @@ internal class ScrollController {
         val z = anchor[2] + (openPose.z - anchor[2]) * t
         val yaw = ScrollPose.lerpAngleDeg(bar.yawDeg, openPose.yawDeg, t)
         val pitch = bar.pitchDeg + (openPose.pitchDeg - bar.pitchDeg) * t
-        val sx = baseScale * (0.10f + 0.90f * t)
-        val sy = baseScale * (0.22f + 0.78f * t)
+        val sx = baseScale * (0.10f + (openPose.scale - 0.10f) * t)
+        val sy = baseScale * (0.22f + (openPose.scale - 0.22f) * t)
         return ScrollTransform(
             visible = true,
             x = x,

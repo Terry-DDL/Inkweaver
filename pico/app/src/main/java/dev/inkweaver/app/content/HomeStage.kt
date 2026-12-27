@@ -96,6 +96,13 @@ fun HomeStage(
     val carriedFrom = remember { arrayOf<Home?>(null) }
     val carry: (Float) -> Unit = { left -> worldCarry.place(carriedFrom[0]?.let { home[0].holding(it, left) } ?: Home()) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    // The stage draws beside where the head tracking measures (IW-210). What is placed by the head hangs under this,
+    // and so is seen where it was placed.
+    val byHead = remember { Entity().apply { setName("InkByHead") } }
+    val stageOff = {
+        val at = homeRoot.convertPositionTo(Vector3(0f, 0f, 0f), null)
+        if (at == null) Home() else Home(at.x - home[0].x, at.z - home[0].z)
+    }
 
     val paperBrushes = rememberInkPaperBrushes()
     val deskFlow = remember {
@@ -204,12 +211,9 @@ fun HomeStage(
             if (timeline.isActiveWorld) {
                 // Button, back key and "New drawing" all come here. The place moves only while the sheet is not seen.
                 val old = home[0]
-                // Where the stage draws its own zero, as seen by the head tracking.
-                val at = homeRoot.convertPositionTo(Vector3(0f, 0f, 0f), null)
-                val offX = at?.let { it.x - old.x } ?: 0f
-                val offZ = at?.let { it.z - old.z } ?: 0f
+                val off = stageOff()
                 val moveHome = {
-                    home[0] = Home.of(headView(hmdTracking), home[0], offX, offZ)
+                    home[0] = Home.of(headView(hmdTracking), home[0], off.x, off.z)
                     carriedFrom[0] = old
                     homeRoot.place(home[0])
                 }
@@ -254,7 +258,14 @@ fun HomeStage(
         head = { headView(hmdTracking) },
         barPose = { barPose },
         inPanel = returnOnBack,
-        being = worldController::subjectStageSpan,
+        // Measured by the drawn places, told in those of the head.
+        being = {
+            worldController.subjectStageSpan()?.also { span ->
+                val off = stageOff()
+                span[0] -= off.x; span[1] -= off.z
+                if (span.size >= 7) { span[3] -= off.x; span[5] -= off.z }
+            }
+        },
     )
 
     val converter = LocalPhysicalLengthConverter.current
@@ -337,6 +348,8 @@ fun HomeStage(
             val pose = barFollow.step(headView(hmdTracking), if (last == 0L) 0f else (now - last) / 1e9f)
             barPose = pose
             last = now
+            val off = stageOff()
+            byHead.place(Home(-off.x, -off.z))
             transform.setPosition(Vector3(pose.x, pose.y, pose.z))
             transform.setEulerAngles(EulerAngles(pose.pitchDeg, pose.yawDeg, 0f))
             transform.setScaleVector(Vector3(controlsBaseScale))
@@ -414,9 +427,10 @@ fun HomeStage(
             homeRoot.addChild(skipPadEntity)
             deskFlow.start()
             // The bar follows the head in stage metres, so it hangs in the stage itself.
-            content.addEntity(enteredControlsEntity)
+            content.addEntity(byHead)
+            byHead.addChild(enteredControlsEntity)
             // The scroll is placed before the head in stage metres too: under the home it would be moved twice.
-            content.addEntity(inscription.entity)
+            byHead.addChild(inscription.entity)
             Log.i(TAG, String.format(Locale.US, "Mounted Inkweaver stage (paperBaseScale=%.4f)", paperBaseScale))
         },
         update = { _, _ ->
