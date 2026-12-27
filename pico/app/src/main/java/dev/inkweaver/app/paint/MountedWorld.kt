@@ -139,6 +139,7 @@ internal class MountedWorld(
     init { life?.let { it.firstSeen = prepared.design != null; it.comesNearer = true } }
     /** True when the mounted subject translates across the world under its motion plan (IW-39: never gated by kind). */
     val creatureMoves: Boolean = life?.canMove == true
+    private val fixedSubjectFacing = prepared.design?.let { CreatureLife.rigid(it) } == true
     private val subjectRadius = prepared.subjectRadius
     /** The design's own steps answer a touch on the whole subject. */
     private val stepsAnswer = prepared.design?.life?.touch.isNullOrEmpty().not()
@@ -186,6 +187,7 @@ internal class MountedWorld(
         onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
         subjectLightRgb = subjectGlowRgb,
         translucentSubject = subjectTranslucent,
+        fixedSubjectFacing = fixedSubjectFacing,
     )
     /** What is not alive still gives way to the person's air and heeds them (IW-95). */
     private val thing: ThingAir? = prepared.design?.takeIf { it.kind == DesignKind.OBJECT && !CreatureLife.isAlive(it) }?.let { design ->
@@ -568,8 +570,7 @@ internal class MountedWorld(
     private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
         sculptureScale = scale
         this.behind = behind
-        val yawDeg = (if (creatureMoves && life != null) life.yaw else subjectTurn) * 180f / PI.toFloat() + (thing?.yawDeg ?: 0f) +
-            acts.turn * 180f / PI.toFloat()
+        val yawDeg = ((if (creatureMoves && life != null) life.yaw else subjectTurn) + acts.turn) * 180f / PI.toFloat()
         val ox = (if (creatureMoves) life?.offsetX ?: 0f else 0f) + (thing?.x ?: 0f)
         val oy = (if (creatureMoves) life?.offsetY ?: 0f else 0f) + (thing?.y ?: 0f)
         val oz = (if (creatureMoves) life?.offsetZ ?: 0f else 0f) + (thing?.z ?: 0f)
@@ -995,7 +996,7 @@ internal class MountedWorld(
             touchColliders?.follow(t, t.x + other.x - other.prepared.homeX, t.y, t.z + other.z - other.prepared.homeZ)
         }
         lifeFx.animate(timeSec)
-        val target = if (!creatureMoves && creatureTouch != null && head != null) {
+        val target = if (!fixedSubjectFacing && !creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurnAngle(creatureTouch.target.frontAngle, head[0], head[2], timeSec - creatureTouch.atSec)
         } else 0f
         // Frame-rate independent exponential smoothing toward the target turn (no snap on Return).

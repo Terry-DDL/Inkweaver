@@ -7,11 +7,13 @@ import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.FormMesh
 import dev.inkweaver.app.paint.CreatureLife
+import dev.inkweaver.app.paint.Flight
 import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PartRig
 import dev.inkweaver.app.paint.PreparedPartRig
 import dev.inkweaver.app.paint.RigDrive
 import kotlin.math.acos
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -22,6 +24,80 @@ import org.junit.Test
 
 /** What flies, of any shape: its body goes where its head went, and neither into the ground nor into the person. */
 class FlightTest {
+    @Test
+    fun aFloatingThingShowsItsEdgeAndBackWithoutTurning() {
+        val seed = MadeUpBeings.seed()
+        val rng = Random(seed)
+        repeat(12) {
+            val width = 0.7f + rng.nextFloat() * 1.1f
+            val height = 0.3f + rng.nextFloat() * 0.6f
+            val depth = width / (5f + rng.nextFloat() * 8f)
+            val stature = 1.4f + rng.nextFloat() * 1.8f
+            val json = """{"kind":"abstract","parts":[{"k":"box","c":[0,1,0],"s":[$width,$height,$depth]}],
+                "life":{"stature":$stature,"motion":{"carry":"float"},"can":{"fly":1}},"world":{"setting":"air"}}"""
+            val design = (DesignParser.parse(json) as DesignResult.Success).design
+            val life = CreatureLife(design, width, emptyList(), rng.nextLong(), frontAngle = BodyFront.angle(design))
+            life.firstSeen = true
+            val bearing = rng.nextFloat() * 2f * kotlin.math.PI.toFloat()
+            val viewer = floatArrayOf(3f * sin(bearing), EYE, 3f * cos(bearing), -sin(bearing), -cos(bearing))
+            life.advance(0f, viewer)
+            life.advance(1f / 30f, viewer)
+            val drawnYaw = life.yaw
+            var edge = false
+            var back = false
+            for (frame in 2..1200) {
+                val time = frame / 30f
+                val angle = bearing + ((time - 10f) / 30f).coerceIn(0f, 1f) * 2f * kotlin.math.PI.toFloat()
+                viewer[3] = -sin(angle); viewer[4] = -cos(angle)
+                viewer[0] = life.offsetX - 3f * viewer[3]; viewer[2] = life.offsetZ - 3f * viewer[4]
+                life.advance(time, viewer)
+                if (time >= 10f) {
+                    assertTrue("seed $seed never entered flight", life.isAirborne)
+                    val yaw = CreatureLife.wrapAngle(life.yaw - drawnYaw)
+                    assertTrue("seed $seed turned by $yaw at $time s", kotlin.math.abs(yaw) < 0.001f)
+                    val projection = cos(angle - life.yaw)
+                    edge = edge || kotlin.math.abs(projection) < 0.05f
+                    back = back || projection < -0.95f
+                }
+            }
+            assertTrue("seed $seed did not expose the edge and back", edge && back)
+        }
+    }
+
+    @Test
+    fun aFlyerFinishesItsVisitWithoutFollowingTheViewersTurn() {
+        val rng = Random(MadeUpBeings.seed())
+        repeat(8) {
+            val a = rng.nextFloat() * 6.28f
+            val px = 6f * cos(a); val pz = 6f * sin(a)
+            val f = Flight(0.6f + rng.nextFloat() * 2f)
+            val dt = 1f / 60f
+            f.start(0f, 2f, 0f, a)
+            for (frame in 0..(25 * 60)) {
+                f.step(dt, true, px, EYE, pz, 0f, 0f, -cos(a), -sin(a))
+                if (f.way == Flight.Way.LOOK) break
+            }
+            assertTrue("the flyer never came down to look", f.way == Flight.Way.LOOK)
+
+            val startX = f.x; val startZ = f.z
+            val look = atan2(startZ - pz, startX - px) + 1.2f
+            repeat(48) { f.step(dt, true, px, EYE, pz, 0f, 0f, cos(look), sin(look)) }
+            assertTrue("a turn of the viewer's head displaced the visit", f.way == Flight.Way.LOOK)
+            assertTrue("the flyer followed the turn", hypot(f.x - startX, f.z - startZ) < 0.55f)
+
+            val distance = hypot(px - startX, pz - startZ)
+            var cruised = 0
+            repeat(20 * 60) { frame ->
+                val bearing = a + 6.28f * frame / (20 * 60)
+                val x = startX + cos(bearing) * distance
+                val z = startZ + sin(bearing) * distance
+                val gaze = atan2(f.z - z, f.x - x)
+                f.step(dt, true, x, EYE, z, 0f, 0f, cos(gaze), sin(gaze))
+                if (f.way == Flight.Way.CIRCLE && f.speed > 0.4f) cruised++
+            }
+            assertTrue("the flyer kept visiting during the walk-round", cruised > 16 * 60)
+        }
+    }
     /** A long or short, thick or thin being that says it flies; wings and legs or neither. */
     private fun flyer(rng: Random): FormDesign {
         fun f(a: Float, b: Float) = a + rng.nextFloat() * (b - a)

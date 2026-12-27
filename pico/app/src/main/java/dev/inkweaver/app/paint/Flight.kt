@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.LifeTemper
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -16,7 +17,7 @@ import kotlin.math.sqrt
  * the body follows the same path behind it. Places are metres in the scene; [length] is the body's own, from which
  * every speed, height and distance comes.
  */
-internal class Flight(bodyLength: Float) {
+internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
     /** A body of no length, or of no number, flies like a very small one: every step of the path divides by it. */
     private val length = if (bodyLength.isFinite()) max(bodyLength, SHORTEST) else SHORTEST
 
@@ -31,10 +32,13 @@ internal class Flight(bodyLength: Float) {
     /** Lean into the turn, radians. */
     var bank = 0f; private set
     var speed = 0f; private set
+    /** Rigid things can keep flying on their own course and still clear the visitor. */
+    var visits = true
 
     private val cruise = 0.6f + 0.25f * length
     private val radius = 1.2f + 0.7f * length
     private val high = 1.9f + 0.3f * length
+    private val visitPace = (0.65f + 0.6f * temper.curiosity + 0.3f * temper.play) / (1f + 0.45f * temper.fear)
     /** How far in front of the person the head's end stops to look at them; from the size of the face. */
     var stand = 1.3f + 0.2f * length; private set
     /** So near to the person no part of it comes at their height. */
@@ -62,6 +66,12 @@ internal class Flight(bodyLength: Float) {
     private var stir = 0f
     private var visited = false
     private var fronted = false
+    private var routeX = 0f
+    private var routeZ = 0f
+    private var meetX = 0f
+    private var meetZ = 0f
+    private var lostFor = 0f
+    private var returning = false
     private var clock = 0f
     private var since = 0f
     private var personX = 0f
@@ -79,6 +89,7 @@ internal class Flight(bodyLength: Float) {
     private val trail = FloatArray(TRAIL * 3)
     private var newest = 0
     private var points = 0
+    private val viewCenter = FloatArray(3)
 
     /** Takes over a body whose head is at [hx], [hy], [hz], facing [h]: it lies straight behind the head. */
     fun start(hx: Float, hy: Float, hz: Float, h: Float) {
@@ -86,7 +97,7 @@ internal class Flight(bodyLength: Float) {
         points = 0; newest = 0
         for (i in TRAIL - 1 downTo 0) push(hx - cos(h) * step * i, hy, hz - sin(h) * step * i)
         way = Way.CIRCLE; since = 0f; clock = 0f; speed = 0f; bank = 0f; known = false; closing = 0f; hurried = false; heed = 0f
-        still = 0f; stir = 0f; visited = false; fronted = false
+        still = 0f; stir = 0f; visited = false; fronted = false; lostFor = 0f; returning = false
     }
 
     private fun push(a: Float, b: Float, c: Float) {
@@ -102,6 +113,7 @@ internal class Flight(bodyLength: Float) {
     fun step(dt: Float, present: Boolean, px: Float, py: Float, pz: Float, homeX: Float, homeZ: Float, lookX: Float = 0f, lookZ: Float = 0f) {
         if (dt <= 0f) return
         clock += dt; since += dt
+        val company = present && visits
         val ax = if (present) px else homeX
         val az = if (present) pz else homeZ
         val away = hypot(x - ax, z - az)
@@ -114,25 +126,25 @@ internal class Flight(bodyLength: Float) {
             stir += ((if (moved > 1f) 0f else moved / dt) - stir) * (1f - exp(-3f * dt))
         }
         still = if (present && stir < STILL) still + dt else 0f
-        // In front of them: on the side of its drawing, where they were looking when it left the paper.
-        if (present && !fronted) {
+        val looked = hypot(lookX, lookZ) > 1e-3f
+        val gaze = atan2(lookZ, lookX)
+        val outOfSight = company && looked && !visible(x, z, ax, az, gaze) && run {
+            // From the flank a long body can still be in view while its head is outside the picture.
+            behind(length * 0.5f, viewCenter)
+            !visible(viewCenter[0], viewCenter[2], ax, az, gaze)
+        }
+        lostFor = if (outOfSight) lostFor + dt else 0f
+        if (!outOfSight) returning = false
+        if (company && !fronted) {
             var fx = homeX - px; var fz = homeZ - pz
             if (hypot(fx, fz) < 0.5f) { fx = x - px; fz = z - pz }
-            val d = hypot(fx, fz).coerceAtLeast(1e-3f)
-            frontX = fx / d; frontZ = fz / d
+            setRoute(px, pz, if (looked) lookX else fx, if (looked) lookZ else fz)
             fronted = true
         }
-        // It is there to be seen: its front is where they look. It follows a turn of the head softly, and while it
-        // holds before their eyes only a real turn away, not a glance.
-        val looked = hypot(lookX, lookZ)
-        if (present && looked > 1e-3f) {
-            val from = atan2(frontZ, frontX)
-            val off = CreatureLife.wrapAngle(atan2(lookZ, lookX) - from)
-            if (way != Way.LOOK || abs(off) > TURNED_AWAY) {
-                val to = from + off * (1f - exp(-FOLLOW * dt))
-                frontX = cos(to); frontZ = sin(to)
-                if (way == Way.LOOK) { way = Way.COME; since = 0f }
-            }
+        // Only sustained loss of view sets a new course. A gaze that follows the flyer leaves its path alone.
+        if (lostFor > LOST_MOMENT && !returning) {
+            setRoute(px, pz, if (looked) lookX else x - px, if (looked) lookZ else z - pz)
+            way = Way.CIRCLE; since = 0f; heed = 0f; returning = true
         }
         personX = ax; personZ = az; personY = if (present) py.coerceIn(0.6f, 2.2f) else EYES
         known = present
@@ -151,7 +163,7 @@ internal class Flight(bodyLength: Float) {
         var ahead = max(1.5f + 1.1f * length, stand / 0.55f)
         var ring = 0.45f * ahead
         // Before somebody whose look is known it flies an arc before them: wide across, shallow, and never far off.
-        val arc = present && hypot(lookX, lookZ) > 1e-3f
+        val arc = company && looked
         var deep = ring
         if (arc) {
             ahead = max(min(ahead, ARC_AHEAD), whole)
@@ -160,39 +172,38 @@ internal class Flight(bodyLength: Float) {
         }
 
         heed = max(0f, heed - dt)
-        // Somebody walks up to it: whatever it was at, it looks at them and comes round in front of them.
-        if (present && closing in HEED..HURRY) {
-            if (way == Way.CIRCLE) { way = Way.COME; since = 0f; hurried = false }
-            heed = HEED_SEC
-        }
-        if (present && closing > HURRY && away < stand + 2f && way != Way.CIRCLE) {
-            heed = 0f
-            way = Way.CIRCLE; since = 0f; hurried = true
-        }
         val lap = max(6f, (2f * PI.toFloat() * ring / cruise) * 0.75f)
-        val rest = if (visited) lap else 1f
-        if (way == Way.CIRCLE && present && closing < HURRY / 2 && since > rest && (still > PATIENCE || since > 2f * lap)) {
+        val rest = if (visited) lap / visitPace else 1f
+        val coming = closing in HEED..HURRY && closing > 0.65f * stir
+        if (company && !returning && way == Way.CIRCLE && since > rest && (coming || still > PATIENCE)) {
+            setRoute(px, pz, if (looked) lookX else frontX, if (looked) lookZ else frontZ)
             way = Way.COME; since = 0f; hurried = false
-        } else if (way == Way.LOOK && since > LOOK_SEC) {
-            way = Way.CIRCLE; since = 0f
+            if (coming) heed = HEED_SEC
+        }
+        val walkedAway = hypot(px - meetX, pz - meetZ) > MEET_STEP
+        val rushing = present && closing > HURRY && away < stand + 2f
+        if (rushing) {
+            heed = 0f
+            if (!hurried || way != Way.CIRCLE) since = 0f
+            way = Way.CIRCLE; hurried = true
+        } else if (way == Way.LOOK && (since > LOOK_SEC || walkedAway || !present) ||
+            way == Way.COME && (!present || stir > STILL && !coming && heed <= 0f)
+        ) {
+            way = Way.CIRCLE; since = 0f; heed = 0f
         }
 
-        // Where they do not see it, it makes straight and fast for its place before them.
-        val lost = present && looked > 1e-3f &&
-            // Right by them a small step is a wide angle: that is not being lost.
-            (away > BY_THEM && abs(CreatureLife.wrapAngle(atan2(z - az, x - ax) - atan2(frontZ, frontX))) > IN_VIEW || away > FARTHEST)
         val tx: Float; var ty: Float; val tz: Float
         if (way == Way.CIRCLE) {
-            val cx = if (present) ax + frontX * ahead else ax
-            val cz = if (present) az + frontZ * ahead else az
-            val round = if (present) ring else radius
+            val cx = if (company) routeX + frontX * ahead else homeX
+            val cz = if (company) routeZ + frontZ * ahead else homeZ
+            val round = if (company) ring else radius
             if (arc) {
                 // Along the sight line and across it.
                 val along = (x - cx) * frontX + (z - cz) * frontZ
                 val across = (z - cz) * frontX - (x - cx) * frontZ
                 val a = atan2(across / ring, along / deep) + 0.7f
-                val u = if (lost) 0f else cos(a) * deep
-                val v = if (lost) 0f else sin(a) * ring
+                val u = if (returning) 0f else cos(a) * deep
+                val v = if (returning) 0f else sin(a) * ring
                 tx = cx + frontX * u - frontZ * v; tz = cz + frontZ * u + frontX * v
             } else {
                 val a = atan2(z - cz, x - cx) + 0.7f
@@ -202,16 +213,18 @@ internal class Flight(bodyLength: Float) {
             val up = if (present) maxOf(personY + LIFT + hang - tall / 2f, hang + CLEAR, floor) else max(high, personY + 0.5f + hang)
             ty = up + BOB * sin(clock * 0.7f)
         } else {
-            tx = ax + frontX * stand; tz = az + frontZ * stand
+            tx = routeX + frontX * stand; tz = routeZ + frontZ * stand
             // There, it moves its head a little.
             ty = lookY + 0.04f * sin(clock * 1.7f)
         }
         // Somebody under or in it: all of it goes up over them.
-        val crowded = present && crowds(px, pz)
+        val crowded = present && (rushing || crowds(px, pz))
         if (crowded) ty = max(ty, personY + 0.6f + hang)
         val dx = tx - x; val dz = tz - z
         val flat = hypot(dx, dz)
-        if (way == Way.COME && flat < 0.45f && abs(ty - y) < 0.3f) { way = Way.LOOK; since = 0f; visited = true }
+        if (way == Way.COME && flat < 0.45f && abs(ty - y) < 0.3f) {
+            way = Way.LOOK; since = 0f; visited = true; meetX = px; meetZ = pz
+        }
 
         val looking = way == Way.LOOK
         val heeding = heed > 0f && way != Way.CIRCLE
@@ -221,7 +234,7 @@ internal class Flight(bodyLength: Float) {
         heading = CreatureLife.wrapAngle(heading + turn * dt)
         bank += ((if (looking) 0f else -turn * 0.3f).coerceIn(-0.4f, 0.4f) - bank) * (1f - exp(-3f * dt))
 
-        val wantSpeed = if (lost && way != Way.LOOK) max(1.5f * cruise, RETURN_SPEED) else when (way) {
+        val wantSpeed = if (returning) max(1.5f * cruise, RETURN_SPEED) else when (way) {
             Way.CIRCLE -> cruise * if (hurried) 1.5f else 1f
             Way.COME -> min(cruise, 0.3f + flat * 0.8f)
             Way.LOOK -> 0f
@@ -230,7 +243,7 @@ internal class Flight(bodyLength: Float) {
         var mx = cos(heading) * speed * dt
         var mz = sin(heading) * speed * dt
         if ((looking || heeding) && flat > 1e-3f) {
-            // Hovering, it keeps its place before them, and drifts after them when they go.
+            // Hovering, it settles over the place where it came to meet them.
             val go = min(cruise, flat * 1.5f) * dt / flat
             mx += dx * go; mz += dz * go
         }
@@ -249,15 +262,16 @@ internal class Flight(bodyLength: Float) {
         }
         // It does not fly out of the arc: at its edge it slides along. One already outside only comes nearer to it.
         if (arc) {
-            val off = CreatureLife.wrapAngle(atan2(nz - az, nx - ax) - atan2(frontZ, frontX))
-            val d = hypot(nx - ax, nz - az)
-            val was = CreatureLife.wrapAngle(atan2(z - az, x - ax) - atan2(frontZ, frontX))
+            val direction = atan2(frontZ, frontX)
+            val bearing = CreatureLife.wrapAngle(atan2(nz - routeZ, nx - routeX) - direction)
+            val d = hypot(nx - routeX, nz - routeZ)
+            val was = CreatureLife.wrapAngle(atan2(z - routeZ, x - routeX) - direction)
             val widest = max(ARC_EDGE, abs(was) - BACK_RATE * dt)
-            val farthest = max(FARTHEST - ARC_MARGIN, away - RETURN_SPEED * dt)
-            if (d > BY_THEM && (abs(off) > widest || d > farthest)) {
-                val at = atan2(frontZ, frontX) + off.coerceIn(-widest, widest)
+            val farthest = max(FARTHEST - ARC_MARGIN, hypot(x - routeX, z - routeZ) - RETURN_SPEED * dt)
+            if (d > BY_THEM && (abs(bearing) > widest || d > farthest)) {
+                val at = direction + bearing.coerceIn(-widest, widest)
                 val r = min(d, farthest)
-                nx = ax + cos(at) * r; nz = az + sin(at) * r
+                nx = routeX + cos(at) * r; nz = routeZ + sin(at) * r
             }
         }
         val gone = sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y) + (nz - z) * (nz - z))
@@ -276,6 +290,17 @@ internal class Flight(bodyLength: Float) {
         if (looking || heeding) settle(1f - exp(-SETTLE * dt))
         val lx = trail[newest * 3] - x; val ly = trail[newest * 3 + 1] - y; val lz = trail[newest * 3 + 2] - z
         if (lx * lx + ly * ly + lz * lz >= step * step) push(x, y, z)
+    }
+
+    private fun setRoute(x: Float, z: Float, dx: Float, dz: Float) {
+        routeX = x; routeZ = z
+        val d = hypot(dx, dz)
+        if (d > 1e-3f) { frontX = dx / d; frontZ = dz / d }
+    }
+
+    private fun visible(x: Float, z: Float, px: Float, pz: Float, gaze: Float): Boolean {
+        val d = hypot(x - px, z - pz)
+        return d <= FARTHEST && (d <= BY_THEM || abs(CreatureLife.wrapAngle(atan2(z - pz, x - px) - gaze)) <= IN_VIEW)
     }
 
     /**
@@ -337,7 +362,9 @@ internal class Flight(bodyLength: Float) {
             ax = bx; ay = by; az = bz
         }
         if (!found) { ax -= cos(heading) * left; az -= sin(heading) * left }
-        val free = (s / (0.3f * length)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        // Take off from the drawn spine and bring the wave in over the first length of the flight.
+        val onset = (clock * cruise / length).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        val free = onset * (s / (0.3f * length)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
         val phase = 2f * PI.toFloat() * (s / (0.9f * length) - clock * WAVE_HZ)
         ay += 0.08f * length * free * sin(phase)
         val side = 0.035f * length * free * cos(phase)
@@ -360,9 +387,8 @@ internal class Flight(bodyLength: Float) {
         private const val HEED = 0.25f
         private const val HEED_SEC = 6f
         private const val LOOK_SEC = 9f
-        /** How quickly its front follows their head, and how far they turn before it leaves their eyes for that. */
-        private const val FOLLOW = 1.5f
-        private const val TURNED_AWAY = 0.7f
+        private const val LOST_MOMENT = 1.5f
+        private const val MEET_STEP = 0.4f
         /** Farther than this off where they look, it is out of their view; and how fast it then comes back. */
         private const val IN_VIEW = 0.5f
         /** Metres from the person it never flies beyond; the middle of its arc, and its half breadth against that. */

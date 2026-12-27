@@ -74,6 +74,7 @@ internal class SubjectStage(
         playStep = { life.play(it) },
         subjectPlace = { floatArrayOf(prepared.atX + life.offsetX, life.offsetY, prepared.atZ + life.offsetZ) },
         onFxSound = onFxSound,
+        fixedSubjectFacing = CreatureLife.rigid(prepared.design),
     )
     private val stepsAnswer = prepared.design.life?.touch.isNullOrEmpty().not()
     private var rigChanged = false
