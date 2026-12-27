@@ -1,5 +1,7 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.paint.WorldInMaking
+
 /**
  * Deterministic pure-Kotlin state machine for Enter, Return and the change into a second world.
  *
@@ -30,7 +32,8 @@ class EnterWorldTimeline {
     }
 
     companion object {
-        const val ROOM_FADE_SECONDS = 0.55f
+        /** The way in, into the scroll (IW-223). */
+        const val WAY_IN_SECONDS = 4.5f
         const val SWELL_SECONDS = 0.55f
         /** Includes [SWELL_SECONDS] plus a calm held breath before the first colour ignites (IW-82). */
         const val INK_HOLD_SECONDS = dev.inkweaver.app.paint.Metamorphosis.INK_HOLD_SECONDS
@@ -92,6 +95,28 @@ class EnterWorldTimeline {
     var makingElapsedSec: Float = 0f
         private set
 
+    /** How far the way into the scroll has come, `0f..1f`. */
+    var wayIn: Float = 0f
+        private set
+
+    /** Seconds of the world being made since the person stands in it (IW-223); it runs ahead once the answer is here. */
+    var makingSec: Float = 0f
+        private set
+
+    /** The pace of [makingSec] once the wait ends; 0 while nothing has come. */
+    private var rush = 0f
+    private var stillSec = 0f
+    private var released = false
+
+    /** True once the whole world stands and has held its breath. */
+    private val made: Boolean get() = makingSec >= WorldInMaking.END && stillSec >= WorldInMaking.STILL_SECONDS
+
+    private fun endMaking() {
+        if (rush == 0f) rush = maxOf(1f, (WorldInMaking.END - makingSec) / WorldInMaking.RUSH_SECONDS)
+    }
+
+    private fun resetMaking() { makingSec = 0f; rush = 0f; stillSec = 0f; released = false }
+
     /** When true, the timeline holds in [Phase.WAITING_INK] with zero colour until [onChange] or [releaseWait]. */
     var waitForAi: Boolean = false
 
@@ -133,6 +158,8 @@ class EnterWorldTimeline {
         waitElapsedSec = 0f
         mountedElapsedSec = 0f
         makingElapsedSec = 0f
+        resetMaking()
+        wayIn = 0f
         bloomProgress = 0f
         handover = 0f
         inColour = false
@@ -160,6 +187,8 @@ class EnterWorldTimeline {
     fun onChange(forGeneration: Int): Boolean {
         if (forGeneration != generation) return false
         if (phase == Phase.WAITING_INK) {
+            // The world is finished first; the caller asks again in a later frame.
+            if (!made) { endMaking(); return false }
             waitForAi = false
             makingElapsedSec = 0f
             bloomProgress = 0f
@@ -177,14 +206,12 @@ class EnterWorldTimeline {
     /** Ends the pure-ink wait (e.g. AI unavailable or failed) so the own world blooms normally. */
     fun releaseWait(forGeneration: Int): Boolean {
         if (forGeneration != generation) return false
-        waitForAi = false
         if (phase == Phase.WAITING_INK) {
-            makingElapsedSec = 0f
-            mountedElapsedSec = INK_HOLD_SECONDS
-            bloomProgress = 0f
-            phase = Phase.BLOOMING
+            released = true
+            endMaking()
             return true
         }
+        waitForAi = false
         return false
     }
 
@@ -234,12 +261,14 @@ class EnterWorldTimeline {
             }
             Phase.FADING_IN -> {
                 fadeElapsedSec += dt
-                val fadeK = smoothstep(0f, ROOM_FADE_SECONDS, fadeElapsedSec)
-                worldOpacity = fadeK
-                paperOpacity = 1f - fadeK
+                wayIn = (fadeElapsedSec / WAY_IN_SECONDS).coerceIn(0f, 1f)
+                // The world comes up behind the unrolled paper; the desk leaves as the rods fly.
+                worldOpacity = smoothstep(2.9f, 4.2f, fadeElapsedSec)
+                paperOpacity = 1f - smoothstep(0.2f, 0.9f, fadeElapsedSec)
                 swellScaleZ = 0.04f
                 bloomProgress = 0f
-                if (fadeElapsedSec >= ROOM_FADE_SECONDS) {
+                if (fadeElapsedSec >= WAY_IN_SECONDS) {
+                    wayIn = 1f
                     worldOpacity = 1f
                     paperOpacity = 0f
                     mountedElapsedSec = 0f
@@ -253,14 +282,17 @@ class EnterWorldTimeline {
                 mountedElapsedSec += dt
                 val swellK = smoothstep(0f, SWELL_SECONDS, mountedElapsedSec)
                 swellScaleZ = 0.04f + 0.96f * swellK
+                if (waitForAi) makingSec += dt * if (rush > 0f) rush else 1f
 
                 if (mountedElapsedSec < INK_HOLD_SECONDS) {
                     bloomProgress = 0f
                     phase = Phase.SWELL_AND_HOLD
-                } else if (waitForAi && makingElapsedSec < WAIT_TIMEOUT_SECONDS) {
+                } else if (waitForAi && !(released && made)) {
                     makingElapsedSec += dt
                     bloomProgress = 0f
                     phase = Phase.WAITING_INK
+                    if (makingElapsedSec >= WAIT_TIMEOUT_SECONDS) { released = true; endMaking() }
+                    if (makingSec >= WorldInMaking.END && rush > 0f) stillSec += dt
                 } else {
                     if (waitForAi) {
                         waitForAi = false
@@ -305,6 +337,8 @@ class EnterWorldTimeline {
                     bloomProgress = 0f
                     mountedElapsedSec = 0f
                     makingElapsedSec = 0f
+                    resetMaking()
+                    wayIn = 0f
                     waitForAi = false
                     inkWaitProgress = 0f
                     handover = 0f

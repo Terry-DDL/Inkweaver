@@ -7,6 +7,7 @@ import dev.inkweaver.app.ai.AiResult
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
+import dev.inkweaver.app.paint.WorldInMaking
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.paint.runEnterWithGuard
 import dev.inkweaver.app.paint.runWorldBuildSafely
@@ -57,6 +58,8 @@ internal data class TransitionFrame(
     val mood: String? = null,
     /** Total seconds spent waiting in `ENTERING_BUILD` (keeps the ink wash gently breathing on slow builds). */
     val waitElapsedSec: Float = 0f,
+    /** How far the way into the scroll has come. */
+    val wayIn: Float = 0f,
 )
 
 /** Drains uploads a little in each frame and remembers the longest step. */
@@ -110,6 +113,7 @@ internal class TransitionDriver(
         handover = timeline.handover,
         inColour = timeline.inColour,
         worldGather = timeline.worldGather,
+        wayIn = timeline.wayIn,
     )
 
     suspend fun CoroutineScope.runEnter(
@@ -200,6 +204,7 @@ internal class TransitionDriver(
             var uploadStartMs = SystemClock.elapsedRealtime()
             var lastNanos = System.nanoTime()
             var uploadedLogged = false; var completeLogged = false; var sunChimed = false
+            var madeSec = 0f; var lastBlowMs = 0L
             while (isActive) {
                 val now = withFrameNanos { it }
                 if (!mountedFirst && firstJob?.isCompleted == true) {
@@ -250,6 +255,17 @@ internal class TransitionDriver(
                     timeline.tick(dt)
                     worldSound.tick(dt)
                     completion?.frame(dt)
+                    // Each step of the making has its blow; when the rest runs up they are not all heard at once.
+                    if (timeline.isWaitingInk) {
+                        val blow = WorldInMaking.BLOWS.lastOrNull { it.atSec > madeSec && it.atSec <= timeline.makingSec }
+                        val ms = SystemClock.elapsedRealtime()
+                        if (blow != null && ms - lastBlowMs > 250L) {
+                            lastBlowMs = ms
+                            worldSound.play(dev.inkweaver.app.sound.SoundEvent.WORLD_BLOW)
+                            Log.i(TRANSITION_TAG, "world_blow ${blow.part} strength=${blow.strength} at=${blow.atSec} since_enter_ms=${ms - enterStartMs} drawn=${worldController.computeDrawnStats()}")
+                        }
+                        madeSec = timeline.makingSec
+                    }
                     val steady = timeline.phase == EnterWorldTimeline.Phase.STEADY
                     val design = activeReady?.design ?: completion?.shown
                     val waitingInk = timeline.isWaitingInk
@@ -257,7 +273,7 @@ internal class TransitionDriver(
                         snapshotFrame(dt).copy(
                             painting = (waitingInk || steady) && completion?.isPainting == true,
                             waitingInk = waitingInk,
-                            makingElapsedSec = timeline.makingElapsedSec,
+                            makingElapsedSec = timeline.makingSec,
                             title = design?.name.takeIf { steady },
                             story = design?.story.takeIf { steady },
                             mood = design?.life?.mood.takeIf { steady },

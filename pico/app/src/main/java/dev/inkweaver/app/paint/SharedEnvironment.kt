@@ -162,6 +162,7 @@ internal class SharedEnvironment(
     /** What the ground's meshes show: [land], or in the second half of a handover already [nextLand]. */
     private var shownLand: LandMeshes? = null
     private var hillHeight = 1f
+    private var ripplesShown = false
     private var skyTris = 0
     private var groundDiscTris = 0
     private var rippleTris = 0
@@ -532,8 +533,20 @@ internal class SharedEnvironment(
         nearGround.apply(p, w, k, solidDry, inColour && handover > 0f)
         val water = (if (ground == Ground.WATER) 1f - k else 0f) + (if (next == Ground.WATER) k else 0f)
         val ripK = smoothstep(0.06f, 0.36f, p)
+        ripplesShown = water > 0f
         setOpacity(rippleInkEnt, rippleInkMat, if (ripK < 0.995f) water * w else 0f)
         setOpacity(rippleColorEnt, rippleColorMat, if (ripK > 0.005f) water * ripK * w else 0f)
+    }
+
+    /** While the world is being made: only [ground] and [skyK] of ground and sky are there yet. After [apply], in every frame. */
+    fun unmade(ground: Float, skyK: Float, w: Float) {
+        setOpacity(skyInkEnt, skyInkMat, skyK * w)
+        celest?.let { setOpacity(it.ink, it.inkMat, skyK * w) }
+        setOpacity(cloudHighEnt, cloudHighMat, cloudBaseHigh * skyK)
+        setOpacity(cloudLowEnt, cloudLowMat, cloudBaseLow * skyK)
+        setOpacity(groundInkEnt, groundInkMat, ground * w)
+        nearGround.apply(0f, ground * w, 0f, false, false)
+        setOpacity(rippleInkEnt, rippleInkMat, if (ripplesShown) ground * w else 0f)
     }
 
     /** Rotates the two sky cloud layers slowly at distinct speeds so depth reads clearly over time. */

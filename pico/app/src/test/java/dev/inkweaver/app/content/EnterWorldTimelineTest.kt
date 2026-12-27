@@ -38,14 +38,14 @@ class EnterWorldTimelineTest {
         assertEquals(1f, tl.paperOpacity, 1e-4f)
 
         // Mid-fade.
-        advance(tl, 0.28f)
+        advance(tl, 3.5f)
         assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
-        assertTrue("Expected mid-fade, got ${tl.worldOpacity}", tl.worldOpacity in 0.35f..0.75f)
+        assertTrue("Expected the world half up behind the paper, got ${tl.worldOpacity}", tl.worldOpacity in 0.35f..0.75f)
         assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
         assertEquals(0f, tl.bloomProgress, 1e-4f)
 
         // Finish fade -> enters SWELL_AND_HOLD with fresh swell & full 1.0 s pure ink hold.
-        advance(tl, 0.30f)
+        advance(tl, 1.02f)
         assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
         assertEquals(1f, tl.worldOpacity, 1e-3f)
         assertEquals(0f, tl.paperOpacity, 1e-3f)
@@ -69,20 +69,19 @@ class EnterWorldTimelineTest {
     }
 
     @Test
-    fun roomToWorldFadeTakesHalfSecondAfterUploadNotOneFrame() {
+    fun theWayInTakesFourToFiveSecondsAndTheDeskLeavesFirst() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
         assertTrue(tl.onWorldUploaded(tl.generation))
-        tl.tick(0.05f)
-        assertTrue("Expected gradual fade after 50ms, got ${tl.worldOpacity}", tl.worldOpacity in 0.01f..0.25f)
-        assertEquals(1f, tl.worldOpacity + tl.paperOpacity, 1e-4f)
-
-        advance(tl, 0.25f)
-        assertTrue("Expected mid-fade around 0.30s, got ${tl.worldOpacity}", tl.worldOpacity in 0.35f..0.75f)
-
-        advance(tl, 0.35f)
-        assertEquals(1f, tl.worldOpacity, 1e-3f)
+        advance(tl, 1.0f)
         assertEquals(0f, tl.paperOpacity, 1e-3f)
+        assertEquals("the world is still behind the paper", 0f, tl.worldOpacity, 1e-3f)
+        advance(tl, 2.9f)
+        assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
+        assertTrue(tl.wayIn in 0.8f..0.95f)
+        advance(tl, 0.7f)
+        assertEquals(1f, tl.worldOpacity, 1e-3f)
+        assertEquals(1f, tl.wayIn, 0f)
         assertEquals(EnterWorldTimeline.Phase.SWELL_AND_HOLD, tl.phase)
     }
 
@@ -109,7 +108,7 @@ class EnterWorldTimelineTest {
         tl.onEnter()
         val gen2 = tl.generation
         assertTrue(tl.onWorldUploaded(gen2))
-        advance(tl, EnterWorldTimeline.ROOM_FADE_SECONDS + EnterWorldTimeline.INK_HOLD_SECONDS + 2.8f)
+        advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.INK_HOLD_SECONDS + 2.8f)
         assertEquals(EnterWorldTimeline.Phase.BLOOMING, tl.phase)
         assertTrue(tl.bloomProgress in 0.35f..0.45f)
 
@@ -136,7 +135,7 @@ class EnterWorldTimelineTest {
     private fun steady() = EnterWorldTimeline().also {
         it.onEnter()
         it.onWorldUploaded(it.generation)
-        advance(it, EnterWorldTimeline.ROOM_FADE_SECONDS + EnterWorldTimeline.INK_HOLD_SECONDS + EnterWorldTimeline.BLOOM_SECONDS + 0.4f)
+        advance(it, EnterWorldTimeline.WAY_IN_SECONDS + EnterWorldTimeline.INK_HOLD_SECONDS + EnterWorldTimeline.BLOOM_SECONDS + 0.4f)
         assertEquals(EnterWorldTimeline.Phase.STEADY, it.phase)
     }
 
@@ -159,7 +158,7 @@ class EnterWorldTimelineTest {
     fun aChangeStartsOnlyFromAStandingWorldOfTheSameEntry() {
         val tl = EnterWorldTimeline()
         assertFalse(tl.onChange(tl.generation)); tl.onEnter(); assertFalse(tl.onChange(tl.generation))
-        tl.onWorldUploaded(tl.generation); advance(tl, 3f); assertFalse("still blooming", tl.onChange(tl.generation))
+        tl.onWorldUploaded(tl.generation); advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + 3f); assertFalse("still blooming", tl.onChange(tl.generation))
         advance(tl, EnterWorldTimeline.BLOOM_SECONDS + 1f); assertFalse("another entry", tl.onChange(tl.generation - 1))
         assertTrue(tl.onChange(tl.generation)); assertFalse("twice", tl.onChange(tl.generation))
     }

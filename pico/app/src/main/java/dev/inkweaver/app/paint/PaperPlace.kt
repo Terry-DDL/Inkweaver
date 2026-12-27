@@ -31,6 +31,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     private val materials = ArrayList<UnlitMaterial>()
     private val parts = ArrayList<Entity>()
     private var shown = true
+    private var rangesShown = true
     private var released = false
 
     /** Sky and floor, at once: from the first frame there is paper all round. */
@@ -50,10 +51,17 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         ranges.forEachIndexed { i, data -> add("PaperRange_$i", data, BlendingMode.TRANSPARENT, RANGE_ORDER + i, rangeOrigin) }
     }
 
+    /** The pale ranges go while a world pushes up its own in their place (IW-223). */
+    fun setRangesShown(show: Boolean) {
+        if (show == rangesShown) return
+        rangesShown = show
+        for (e in parts.drop(SHEETS)) e.components[ModelComponent::class.java]?.isVisible = show && shown
+    }
+
     fun setShown(show: Boolean) {
         if (show == shown) return
         shown = show
-        for (e in parts) e.components[ModelComponent::class.java]?.isVisible = show
+        for ((i, e) in parts.withIndex()) e.components[ModelComponent::class.java]?.isVisible = show && (i < SHEETS || rangesShown)
     }
 
     fun release() {
@@ -88,6 +96,9 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     companion object {
         /** The ranges of the waiting world of a drawing are built from the same seed, so that they are these. */
         const val SEED = 201L
+
+        /** Sky and floor come first among the parts. */
+        private const val SHEETS = 2
 
         /** All before [EnvironmentOrder.SKY_INK]. */
         private const val SKY_ORDER = -20
