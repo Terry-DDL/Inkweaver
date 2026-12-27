@@ -1,8 +1,8 @@
 package dev.inkweaver.app.content
 
 /**
- * Every English sentence and label on screen. Besides these, the person only reads the title, the name of a being
- * (from the AI, or two words from `LocalDesign`). No failure has a text: something living always comes.
+ * Every English sentence and label on screen. Besides these, the person only reads the title and the scroll's name,
+ * story, and nature (from the AI, or from `LocalDesign`). No failure has a text: something living always comes.
  */
 internal object UiText {
     const val TITLE = "Inkweaver"
@@ -17,6 +17,7 @@ internal object UiText {
     const val ENTER = "Enter"
 
     /** Inside the world. */
+    const val SCROLL = "Scroll"
     const val BACK = "Back to paper"
     const val NEW_DRAWING = "New drawing"
 }

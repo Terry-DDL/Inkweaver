@@ -1,35 +1,46 @@
 package dev.inkweaver.app.content
 
 import android.util.Log
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.core.ecs.AttachmentPanelComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.SortAsUIElementComponent
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
@@ -38,16 +49,26 @@ import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import java.text.BreakIterator
 import java.util.Locale
-import kotlinx.coroutines.delay
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlinx.coroutines.isActive
 
-/** The name of a completed drawing: horizontal scroll for English/Latin, vertical columns for Chinese/CJK. */
+/** Sanitizes and splits text shown on the scroll (keeping legacy short-title helpers for existing callers). */
 internal object InscriptionText {
     const val MOST = 12
     const val MOST_HORIZONTAL = 24
+    const val MAX_NAME_CHARS = 40
+    const val MAX_STORY_CHARS = 200
+    const val MAX_MOOD_CHARS = 80
 
-    fun isCjk(name: String): Boolean = name.any { c ->
+    fun isCjk(name: String): Boolean = name.any(::isCjkChar)
+
+    internal fun isCjkChar(c: Char): Boolean {
         val block = Character.UnicodeBlock.of(c)
-        block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
+        return block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS ||
             block == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A ||
             block == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS ||
             block == Character.UnicodeBlock.HIRAGANA ||
@@ -56,7 +77,29 @@ internal object InscriptionText {
             block == Character.UnicodeBlock.BOPOMOFO
     }
 
-    /** Plain trimmed display title for horizontal English/Latin scrolls. */
+    /** Strips control/format characters, collapses whitespace, and caps at [maxGraphemes] whole characters. */
+    fun sanitize(raw: String?, maxGraphemes: Int): String {
+        if (raw.isNullOrBlank() || maxGraphemes <= 0) return ""
+        val cleaned = buildString(raw.length) {
+            var pendingSpace = false
+            for (c in raw) {
+                if (isPlain(c)) {
+                    if (pendingSpace) {
+                        append(' ')
+                        pendingSpace = false
+                    }
+                    append(c)
+                } else if (isNotEmpty()) {
+                    pendingSpace = true
+                }
+            }
+        }
+        if (cleaned.isEmpty()) return ""
+        val graphemes = letterList(cleaned)
+        return if (graphemes.size <= maxGraphemes) cleaned else graphemes.take(maxGraphemes).joinToString("").trimEnd()
+    }
+
+    /** Plain trimmed display title for short horizontal banners. */
     fun horizontalTitle(name: String): String {
         val clean = name.map { if (isPlain(it)) it else ' ' }.joinToString("").trim().replace(Regex("\\s+"), " ")
         if (clean.length <= MOST_HORIZONTAL) return clean
@@ -85,142 +128,810 @@ internal object InscriptionText {
     private fun isPlain(c: Char) = !c.isWhitespace() && !c.isISOControl() && Character.getType(c) != Character.FORMAT.toInt()
 
     /** As a reader counts them, so that no accent or surrogate is torn off. */
-    private fun letterList(text: String): List<String> {
+    internal fun letterList(text: String): List<String> {
         val breaks = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
         return generateSequence(breaks.first()) { breaks.next().takeIf { it != BreakIterator.DONE } }.zipWithNext { a, b -> text.substring(a, b) }.toList()
     }
 }
 
-/** Hangs beside and above the subject for a few seconds after the world stands in all its colours. */
-internal class Inscription(val entity: Entity, private val scale: Float) {
-    fun unroll(amount: Float, horizontal: Boolean = false) {
-        entity.components[TransformComponent::class.java]?.apply {
-            if (amount > 0.01f) {
-                if (horizontal) {
-                    // Positioned high above swimming fish schools so nothing swims through the English banner.
-                    setPosition(Vector3(2.85f, HORIZ_TOP_Y, SCROLL_Z))
-                    setScaleVector(Vector3(scale * amount, scale, scale))
-                } else {
-                    setPosition(Vector3(2.95f, VERT_TOP_Y - HEIGHT_M / 2 * amount, SCROLL_Z))
-                    setScaleVector(Vector3(scale, scale * amount, scale))
-                }
-            } else {
-                setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f))
-            }
-        }
-    }
+/** The sanitized lines shown on the scroll; any empty field is omitted when laid out and rendered. */
+internal data class ScrollContent(
+    val name: String = "",
+    val story: String = "",
+    val mood: String = "",
+) {
+    val isEmpty: Boolean get() = name.isEmpty() && story.isEmpty() && mood.isEmpty()
+    val hasName: Boolean get() = name.isNotEmpty()
+    val hasStory: Boolean get() = story.isNotEmpty()
+    val hasMood: Boolean get() = mood.isNotEmpty()
 
     companion object {
-        const val WIDTH_DP = 172f
-        const val HEIGHT_DP = 480f
-        const val HEIGHT_M = 2.0f
-        const val HORIZ_WIDTH_DP = 460f
-        const val HORIZ_HEIGHT_DP = 136f
-        const val HORIZ_WIDTH_M = 2.15f
-        private const val VERT_TOP_Y = 3.55f
-        const val HORIZ_TOP_Y = 3.05f
-        const val SCROLL_Z = -6.3f
+        val EMPTY = ScrollContent()
+
+        fun of(name: String?, story: String?, mood: String?): ScrollContent = ScrollContent(
+            name = InscriptionText.sanitize(name, InscriptionText.MAX_NAME_CHARS),
+            story = InscriptionText.sanitize(story, InscriptionText.MAX_STORY_CHARS),
+            mood = InscriptionText.sanitize(mood, InscriptionText.MAX_MOOD_CHARS),
+        )
     }
 }
+
+/** Reading duration and unroll/close animation timing for the scroll. */
+internal object ScrollTiming {
+    const val WORDS_PER_SECOND = 3.0f
+    const val BASE_SECONDS = 2.5f
+    const val MIN_HOLD_SECONDS = 6.0f
+    const val MAX_HOLD_SECONDS = 14.0f
+    const val OPEN_SECONDS = 0.65f
+    const val CLOSE_SECONDS = 0.60f
+    const val RETURN_CLOSE_SECONDS = 0.25f
+
+    /** Counts words across Latin tokens and CJK characters (2 CJK characters ≈ 1 word). */
+    fun wordCount(text: String): Int {
+        if (text.isBlank()) return 0
+        var words = 0
+        var cjk = 0
+        var inToken = false
+        for (c in text) {
+            if (InscriptionText.isCjkChar(c)) {
+                if (inToken) {
+                    words++
+                    inToken = false
+                }
+                cjk++
+            } else if (c.isWhitespace()) {
+                if (inToken) {
+                    words++
+                    inToken = false
+                }
+            } else {
+                inToken = true
+            }
+        }
+        if (inToken) words++
+        return words + (cjk + 1) / 2
+    }
+
+    fun wordCount(content: ScrollContent): Int =
+        wordCount(content.name) + wordCount(content.story) + wordCount(content.mood)
+
+    /** How long the scroll stays open: about 3 words a second, clamped to 6..14 s. */
+    fun readSeconds(content: ScrollContent): Float {
+        val words = wordCount(content)
+        return (BASE_SECONDS + words / WORDS_PER_SECOND).coerceIn(MIN_HOLD_SECONDS, MAX_HOLD_SECONDS)
+    }
+}
+
+/** Computed wrapped lines and panel geometry so nothing is ever cut off. */
+internal data class ScrollMetrics(
+    val widthDp: Float,
+    val heightDp: Float,
+    val widthM: Float,
+    val heightM: Float,
+    val nameLines: List<String>,
+    val storyLines: List<String>,
+    val moodLines: List<String>,
+)
 
 /**
- * @param name the name to show now, or null.
- * @param inPanel what every panel of the stage has to hold besides its own content.
+ * Physical typography and conservative line-wrapping for the 1.5 m reading scroll.
+ * At 0.80 m across 560 dp (1.429 mm/dp):
+ * - Name at 50 sp -> 7.14 cm em-height (~5.0 cm cap-height, >= 5 cm)
+ * - Story and mood at 25 sp -> 3.57 cm em-height (~2.5 cm cap-height, >= 2.5 cm)
+ * - Angular width at 1.5 m is 29.9° (< 1/3 of headset view).
  */
-@Composable
-internal fun rememberInscription(name: String?, inPanel: @Composable () -> Unit): Inscription {
-    val isVertical = name?.let(InscriptionText::isCjk) == true
-    val letters = remember(name) { name?.let(InscriptionText::letters).orEmpty() }
-    val title = remember(name) { name?.let(InscriptionText::horizontalTitle).orEmpty() }
-    val panelW = if (isVertical) Inscription.WIDTH_DP else Inscription.HORIZ_WIDTH_DP
-    val panelH = if (isVertical) Inscription.HEIGHT_DP else Inscription.HORIZ_HEIGHT_DP
-    val meters = LocalPhysicalLengthConverter.current.dpToLength(
-        (if (isVertical) Inscription.HEIGHT_DP else Inscription.HORIZ_WIDTH_DP).dp,
-        LengthUnit.Meters,
-    ).coerceAtLeast(0.05f)
-    val scale = (if (isVertical) Inscription.HEIGHT_M else Inscription.HORIZ_WIDTH_M) / meters
-    val panel = attachmentPanelComponent(size = panelSize(panelW.dp, panelH.dp)) {
-        inPanel()
-        if (isVertical) VerticalScroll(letters) else HorizontalScroll(title)
-    }
-    val inscription = remember(isVertical) {
-        Inscription(Entity().apply { setName("Inscription"); components[AttachmentPanelComponent::class.java] = panel }, scale).also { it.unroll(0f, !isVertical) }
-    }
-    LaunchedEffect(name, isVertical) {
-        val amount = Animatable(0f)
-        try {
-            if ((isVertical && letters.isEmpty()) || (!isVertical && title.isEmpty())) return@LaunchedEffect
-            amount.animateTo(1f, tween(900)) { unrollSafely(inscription, value, !isVertical) }
-            delay(6_000)
-            amount.animateTo(0f, tween(700)) { unrollSafely(inscription, value, !isVertical) }
-        } finally {
-            unrollSafely(inscription, 0f, !isVertical)
-        }
-    }
-    return inscription
-}
+internal object ScrollLayout {
+    const val DISTANCE_M = 1.5f
+    const val PANEL_WIDTH_DP = 560f
+    const val PANEL_WIDTH_M = 0.80f
+    const val METERS_PER_DP = PANEL_WIDTH_M / PANEL_WIDTH_DP
 
-/** The name is an ornament: if the engine refuses it, the world goes on. */
-private fun unrollSafely(inscription: Inscription, amount: Float, horizontal: Boolean) {
-    runCatching { inscription.unroll(amount, horizontal) }.onFailure { Log.w("InkweaverWorld", "inscription skipped", it) }
-}
+    const val NAME_FONT_SP = 50f
+    const val NAME_LINE_HEIGHT_DP = 58f
+    const val STORY_FONT_SP = 25f
+    const val STORY_LINE_HEIGHT_DP = 34f
+    const val MOOD_FONT_SP = 25f
+    const val MOOD_LINE_HEIGHT_DP = 33f
 
-@Composable
-private fun HorizontalScroll(title: String) {
-    Row(
-        Modifier.fillMaxSize().background(PaperSheetStyle.PaperWarmFallback).border(2.dp, PaperSheetStyle.PaperEdgeBorder).padding(horizontal = 28.dp, vertical = 18.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            title,
-            color = PaperSheetStyle.InkPrimary,
-            fontSize = 36.sp,
-            lineHeight = 40.sp,
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            modifier = Modifier.weight(1f).padding(end = 18.dp),
-        )
-        Seal()
-    }
-}
+    const val ROLLER_WIDTH_DP = 14f
+    const val HORIZONTAL_PAD_DP = 24f
+    const val VERTICAL_PAD_DP = 22f
+    const val SEAL_SIZE_DP = 46f
+    const val SEAL_GAP_DP = 16f
+    const val DIVIDER_TOTAL_DP = 21f
+    const val MOOD_GAP_DP = 12f
+    const val MOOD_DOT_GUTTER_DP = 18f
+    const val BOTTOM_SAFETY_DP = 20f
+    const val MIN_HEIGHT_DP = 156f
 
-@Composable
-private fun VerticalScroll(letters: List<String>) {
-    Column(
-        // Paper from edge to edge, so that the room never shows through the panel.
-        Modifier.fillMaxSize().background(PaperSheetStyle.PaperWarmFallback).border(2.dp, PaperSheetStyle.PaperEdgeBorder).padding(vertical = 22.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Split longer two-word names (e.g. "Silk Octopus") into two bold vertical columns so they stay legible in VR (IW-74 PM #5).
-        val columns: List<List<String>> = if (letters.size > 6 && " " in letters) {
-            val splitAt = letters.indexOf(" ")
-            val first = letters.subList(0, splitAt)
-            val second = letters.subList(splitAt + 1, letters.size)
-            listOf(first, second).filter { it.isNotEmpty() }
+    const val BODY_TEXT_WIDTH_DP = PANEL_WIDTH_DP - 2f * ROLLER_WIDTH_DP - 2f * HORIZONTAL_PAD_DP
+    const val HEADER_TEXT_WIDTH_DP = BODY_TEXT_WIDTH_DP - SEAL_SIZE_DP - SEAL_GAP_DP
+
+    private const val WIDTH_SAFETY = 1.08f
+    private const val CAP_HEIGHT_RATIO = 0.70f
+
+    /** Conservative visible capital-letter height in metres at [DISTANCE_M]. */
+    fun capHeightMeters(fontSp: Float): Float = fontSp * METERS_PER_DP * CAP_HEIGHT_RATIO
+
+    fun measure(content: ScrollContent): ScrollMetrics {
+        val nameLines = if (content.hasName) wrap(content.name, HEADER_TEXT_WIDTH_DP, NAME_FONT_SP) else emptyList()
+        val storyWidth = if (content.hasName) BODY_TEXT_WIDTH_DP else HEADER_TEXT_WIDTH_DP
+        val storyLines = if (content.hasStory) wrap(content.story, storyWidth, STORY_FONT_SP) else emptyList()
+        val moodBaseWidth = if (content.hasName || content.hasStory) BODY_TEXT_WIDTH_DP else HEADER_TEXT_WIDTH_DP
+        val moodLines = if (content.hasMood) wrap(content.mood, moodBaseWidth - MOOD_DOT_GUTTER_DP, MOOD_FONT_SP) else emptyList()
+
+        val nameH = if (nameLines.isNotEmpty()) maxOf(nameLines.size * NAME_LINE_HEIGHT_DP, SEAL_SIZE_DP) else 0f
+        val dividerH = if (nameLines.isNotEmpty() && (storyLines.isNotEmpty() || moodLines.isNotEmpty())) DIVIDER_TOTAL_DP else 0f
+        val storyH = if (storyLines.isNotEmpty()) {
+            maxOf(storyLines.size * STORY_LINE_HEIGHT_DP, if (nameLines.isEmpty()) SEAL_SIZE_DP else 0f)
         } else {
-            listOf(letters)
+            0f
         }
-        val longest = columns.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
-        val size = (300f / longest).coerceIn(30f, 54f).sp
-        Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.Top) {
-            for (col in columns) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    for (letter in col) {
-                        Text(letter, color = PaperSheetStyle.InkPrimary, fontSize = size, lineHeight = size * 0.96f, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium)
+        val moodGapH = if (storyLines.isNotEmpty() && moodLines.isNotEmpty()) MOOD_GAP_DP else 0f
+        val moodH = if (moodLines.isNotEmpty()) {
+            maxOf(moodLines.size * MOOD_LINE_HEIGHT_DP, if (nameLines.isEmpty() && storyLines.isEmpty()) SEAL_SIZE_DP else 0f)
+        } else {
+            0f
+        }
+
+        val heightDp = (VERTICAL_PAD_DP * 2f + nameH + dividerH + storyH + moodGapH + moodH + BOTTOM_SAFETY_DP)
+            .coerceAtLeast(MIN_HEIGHT_DP)
+        return ScrollMetrics(
+            widthDp = PANEL_WIDTH_DP,
+            heightDp = heightDp,
+            widthM = PANEL_WIDTH_M,
+            heightM = heightDp * METERS_PER_DP,
+            nameLines = nameLines,
+            storyLines = storyLines,
+            moodLines = moodLines,
+        )
+    }
+
+    /** Wraps [text] into lines that fit within [maxWidthDp] at [fontSp] without dropping any characters. */
+    fun wrap(text: String, maxWidthDp: Float, fontSp: Float): List<String> {
+        if (text.isBlank()) return emptyList()
+        val limit = maxWidthDp.coerceAtLeast(fontSp * 2f)
+        val tokens = tokenize(text)
+        val lines = ArrayList<String>()
+        val current = StringBuilder()
+        var currentW = 0f
+        val spaceW = charWidthDp(' ', fontSp)
+
+        fun flush() {
+            if (current.isNotEmpty()) {
+                lines.add(current.toString())
+                current.setLength(0)
+                currentW = 0f
+            }
+        }
+
+        for (token in tokens) {
+            val tokenW = tokenWidthDp(token.text, fontSp)
+            if (current.isEmpty()) {
+                if (tokenW <= limit) {
+                    current.append(token.text)
+                    currentW = tokenW
+                } else {
+                    appendBrokenWord(token.text, limit, fontSp, lines, current) { currentW = it }
+                }
+            } else {
+                val sep = if (token.spaceBefore) " " else ""
+                val sepW = if (token.spaceBefore) spaceW else 0f
+                if (currentW + sepW + tokenW <= limit) {
+                    current.append(sep).append(token.text)
+                    currentW += sepW + tokenW
+                } else {
+                    flush()
+                    if (tokenW <= limit) {
+                        current.append(token.text)
+                        currentW = tokenW
+                    } else {
+                        appendBrokenWord(token.text, limit, fontSp, lines, current) { currentW = it }
                     }
                 }
             }
         }
-        Seal()
+        flush()
+        return lines
     }
+
+    private class Token(val text: String, val spaceBefore: Boolean)
+
+    private fun tokenize(text: String): List<Token> {
+        val out = ArrayList<Token>()
+        val buf = StringBuilder()
+        var pendingSpace = false
+        for (g in InscriptionText.letterList(text)) {
+            val first = g[0]
+            if (first.isWhitespace()) {
+                if (buf.isNotEmpty()) {
+                    out.add(Token(buf.toString(), pendingSpace && out.isNotEmpty()))
+                    buf.setLength(0)
+                }
+                pendingSpace = true
+            } else if (InscriptionText.isCjkChar(first)) {
+                if (buf.isNotEmpty()) {
+                    out.add(Token(buf.toString(), pendingSpace && out.isNotEmpty()))
+                    buf.setLength(0)
+                    pendingSpace = false
+                }
+                out.add(Token(g, pendingSpace && out.isNotEmpty()))
+                pendingSpace = false
+            } else {
+                buf.append(g)
+            }
+        }
+        if (buf.isNotEmpty()) out.add(Token(buf.toString(), pendingSpace && out.isNotEmpty()))
+        return out
+    }
+
+    private fun appendBrokenWord(
+        word: String,
+        limit: Float,
+        fontSp: Float,
+        lines: MutableList<String>,
+        current: StringBuilder,
+        setCurrentW: (Float) -> Unit,
+    ) {
+        var w = 0f
+        for (g in InscriptionText.letterList(word)) {
+            val gw = tokenWidthDp(g, fontSp)
+            if (current.isNotEmpty() && w + gw > limit) {
+                lines.add(current.toString())
+                current.setLength(0)
+                w = 0f
+            }
+            current.append(g)
+            w += gw
+        }
+        setCurrentW(w)
+    }
+
+    internal fun tokenWidthDp(text: String, fontSp: Float): Float {
+        var total = 0f
+        for (c in text) total += charWidthDp(c, fontSp)
+        return total
+    }
+
+    private fun charWidthDp(c: Char, fontSp: Float): Float {
+        val ratio = when {
+            InscriptionText.isCjkChar(c) -> 1.04f
+            c == ' ' -> 0.30f
+            c in "WMQG@%" -> 0.86f
+            c.isUpperCase() || c.isDigit() -> 0.70f
+            c in "ilIjtfr1.,:;'!|()-" -> 0.36f
+            else -> 0.56f
+        }
+        return fontSp * ratio * WIDTH_SAFETY
+    }
+}
+
+/** Where the open scroll stands in stage metres, turned toward the person's eye. */
+internal data class ScrollPose(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val yawDeg: Float,
+    val pitchDeg: Float,
+) {
+    companion object {
+        const val DISTANCE_M = ScrollLayout.DISTANCE_M
+        /** Placed slightly left of centre so the being straight ahead stays completely visible. */
+        const val SIDE_LEFT_DEG = 20f
+        /** Gently below eye level for comfortable reading, well above the control bar. */
+        const val BELOW_DEG = 4f
+        private const val MIN_ELEVATION_DEG = -14f
+        private const val MAX_ELEVATION_DEG = 6f
+        private const val RAD = (Math.PI / 180.0).toFloat()
+
+        fun inFrontOf(head: HeadView?): ScrollPose {
+            val h = head ?: HeadView(
+                ContractToWorldTransform.REFERENCE_EYE_WORLD.x,
+                ContractToWorldTransform.REFERENCE_EYE_WORLD.y,
+                ContractToWorldTransform.REFERENCE_EYE_WORLD.z,
+                0f, 0f, -1f,
+            )
+            val heading = if (hypot(h.fx, h.fz) > 0.3f) atan2(-h.fx, -h.fz) / RAD else 0f
+            val headPitch = asin(h.fy.coerceIn(-1f, 1f)) / RAD
+            // Keep reading height comfortable even when the person looked down at the control bar to tap the scroll.
+            val elevation = (headPitch * 0.25f - BELOW_DEG).coerceIn(MIN_ELEVATION_DEG, MAX_ELEVATION_DEG)
+            val bearing = wrapDeg(heading + SIDE_LEFT_DEG)
+            val e = elevation * RAD
+            val flat = DISTANCE_M * cos(e)
+            val b = bearing * RAD
+            return ScrollPose(
+                x = h.x - flat * sin(b),
+                y = h.y + DISTANCE_M * sin(e),
+                z = h.z - flat * cos(b),
+                yawDeg = bearing,
+                pitchDeg = elevation,
+            )
+        }
+
+        internal fun wrapDeg(deg: Float): Float = (((deg % 360f) + 540f) % 360f) - 180f
+
+        internal fun lerpAngleDeg(from: Float, to: Float, t: Float): Float =
+            wrapDeg(from + wrapDeg(to - from) * t)
+    }
+}
+
+/** Per-frame 3D transform of the open scroll entity. */
+internal data class ScrollTransform(
+    val visible: Boolean,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val pitchDeg: Float,
+    val yawDeg: Float,
+    val scaleX: Float,
+    val scaleY: Float,
+    val scaleZ: Float,
+) {
+    companion object {
+        val HIDDEN = ScrollTransform(false, 0f, -10f, 5f, 0f, 0f, 0.001f, 0.001f, 0.001f)
+    }
+}
+
+internal enum class ScrollPhase { HIDDEN, OPENING, OPEN, CLOSING, ROLLED }
+
+/**
+ * Pure-Kotlin state machine driving the scroll's lifecycle:
+ * auto-open when the world stands in colour -> reading hold -> auto-close to the control bar ->
+ * re-open on touch as often as wanted -> re-open on late AI name change -> clear cleanly on Return/Enter.
+ */
+internal class ScrollController {
+    var phase: ScrollPhase = ScrollPhase.HIDDEN
+        private set
+    var content: ScrollContent = ScrollContent.EMPTY
+        private set
+    var layout: ScrollMetrics = ScrollLayout.measure(ScrollContent.EMPTY)
+        private set
+    var progress: Float = 0f
+        private set
+    var holdSeconds: Float = ScrollTiming.MIN_HOLD_SECONDS
+        private set
+    var openElapsedSeconds: Float = 0f
+        private set
+    var openedByTouch: Boolean = false
+        private set
+    var openPose: ScrollPose = ScrollPose.inFrontOf(null)
+        private set
+
+    private var entered: Boolean = false
+    private var lastOpenedName: String? = null
+    private var closingForReturn: Boolean = false
+
+    val isLoopActive: Boolean
+        get() = phase == ScrollPhase.OPENING || phase == ScrollPhase.OPEN || phase == ScrollPhase.CLOSING
+
+    val buttonState: ScrollButtonState
+        get() = when {
+            !entered || phase == ScrollPhase.HIDDEN || closingForReturn || content.isEmpty -> ScrollButtonState.HIDDEN
+            phase == ScrollPhase.OPENING || phase == ScrollPhase.OPEN -> ScrollButtonState.OPEN
+            else -> ScrollButtonState.ROLLED
+        }
+
+    /** Begins a fresh Enter session. */
+    fun onEnterWorld() {
+        entered = true
+        phase = ScrollPhase.HIDDEN
+        content = ScrollContent.EMPTY
+        layout = ScrollLayout.measure(ScrollContent.EMPTY)
+        progress = 0f
+        openElapsedSeconds = 0f
+        openedByTouch = false
+        lastOpenedName = null
+        closingForReturn = false
+    }
+
+    /** Leaves the world on Return or Reset: rolls away smoothly if open, or hides at once if already rolled. */
+    fun onExitWorld() {
+        entered = false
+        lastOpenedName = null
+        if (progress > 0.01f && (phase == ScrollPhase.OPENING || phase == ScrollPhase.OPEN || phase == ScrollPhase.CLOSING)) {
+            closingForReturn = true
+            phase = ScrollPhase.CLOSING
+        } else {
+            phase = ScrollPhase.HIDDEN
+            content = ScrollContent.EMPTY
+            layout = ScrollLayout.measure(ScrollContent.EMPTY)
+            progress = 0f
+            openElapsedSeconds = 0f
+            closingForReturn = false
+        }
+    }
+
+    /** Supplies the current steady-world content. Re-opens once more if a late AI answer changes the name. */
+    fun onContent(next: ScrollContent, head: HeadView?) {
+        if (!entered || next.isEmpty) return
+        if (phase == ScrollPhase.HIDDEN) {
+            content = next
+            layout = ScrollLayout.measure(next)
+            lastOpenedName = next.name
+            holdSeconds = ScrollTiming.readSeconds(next)
+            openPose = ScrollPose.inFrontOf(head)
+            progress = 0f
+            openElapsedSeconds = 0f
+            openedByTouch = false
+            closingForReturn = false
+            phase = ScrollPhase.OPENING
+            return
+        }
+        val nameChanged = next.name != lastOpenedName
+        if (nameChanged) {
+            content = next
+            layout = ScrollLayout.measure(next)
+            lastOpenedName = next.name
+            holdSeconds = ScrollTiming.readSeconds(next)
+            openElapsedSeconds = 0f
+            openedByTouch = false
+            closingForReturn = false
+            if (phase == ScrollPhase.ROLLED || phase == ScrollPhase.CLOSING) {
+                if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head)
+                phase = ScrollPhase.OPENING
+            }
+        } else if (next != content) {
+            content = next
+            layout = ScrollLayout.measure(next)
+            holdSeconds = ScrollTiming.readSeconds(next)
+        }
+    }
+
+    /** A touch anywhere on the open scroll closes it at once. */
+    fun onTouchOpenScroll() {
+        if (phase == ScrollPhase.OPEN || phase == ScrollPhase.OPENING) {
+            closingForReturn = false
+            phase = ScrollPhase.CLOSING
+        }
+    }
+
+    /** A touch on the rolled scroll opens it before the person; a second touch closes it. */
+    fun onTouchRolledScroll(head: HeadView?) {
+        if (!entered || content.isEmpty || phase == ScrollPhase.HIDDEN || closingForReturn) return
+        when (phase) {
+            ScrollPhase.ROLLED, ScrollPhase.CLOSING -> {
+                if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head)
+                holdSeconds = ScrollTiming.readSeconds(content)
+                openElapsedSeconds = 0f
+                openedByTouch = true
+                closingForReturn = false
+                phase = ScrollPhase.OPENING
+            }
+            ScrollPhase.OPEN, ScrollPhase.OPENING -> {
+                closingForReturn = false
+                phase = ScrollPhase.CLOSING
+            }
+            ScrollPhase.HIDDEN -> Unit
+        }
+    }
+
+    /** Advances animations and the automatic reading timer by [dtSec]. */
+    fun step(dtSec: Float) {
+        val dt = dtSec.coerceIn(0f, 0.1f)
+        when (phase) {
+            ScrollPhase.OPENING -> {
+                progress = (progress + dt / ScrollTiming.OPEN_SECONDS).coerceAtMost(1f)
+                if (progress >= 1f) {
+                    progress = 1f
+                    openElapsedSeconds = 0f
+                    phase = ScrollPhase.OPEN
+                }
+            }
+            ScrollPhase.OPEN -> {
+                openElapsedSeconds += dt
+                if (openElapsedSeconds >= holdSeconds) {
+                    closingForReturn = false
+                    phase = ScrollPhase.CLOSING
+                }
+            }
+            ScrollPhase.CLOSING -> {
+                val closeDur = if (closingForReturn) ScrollTiming.RETURN_CLOSE_SECONDS else ScrollTiming.CLOSE_SECONDS
+                progress = (progress - dt / closeDur).coerceAtLeast(0f)
+                if (progress <= 0f) {
+                    progress = 0f
+                    if (closingForReturn) {
+                        closingForReturn = false
+                        content = ScrollContent.EMPTY
+                        layout = ScrollLayout.measure(ScrollContent.EMPTY)
+                        phase = ScrollPhase.HIDDEN
+                    } else {
+                        phase = ScrollPhase.ROLLED
+                    }
+                }
+            }
+            ScrollPhase.ROLLED, ScrollPhase.HIDDEN -> Unit
+        }
+    }
+
+    /** Interpolates smoothly between the rolled scroll on the left end of the control bar and [openPose]. */
+    fun transform(barPose: BarPose?, baseScale: Float): ScrollTransform {
+        if (progress <= 0.01f || phase == ScrollPhase.HIDDEN || phase == ScrollPhase.ROLLED) {
+            return ScrollTransform.HIDDEN
+        }
+        val t = progress * progress * (3f - 2f * progress)
+        val bar = barPose ?: BarFollow().step(null, 0f)
+        val anchor = bar.leftOf(ROLLED_ANCHOR_LEFT_M)
+        val x = anchor[0] + (openPose.x - anchor[0]) * t
+        val y = anchor[1] + (openPose.y - anchor[1]) * t
+        val z = anchor[2] + (openPose.z - anchor[2]) * t
+        val yaw = ScrollPose.lerpAngleDeg(bar.yawDeg, openPose.yawDeg, t)
+        val pitch = bar.pitchDeg + (openPose.pitchDeg - bar.pitchDeg) * t
+        val sx = baseScale * (0.10f + 0.90f * t)
+        val sy = baseScale * (0.22f + 0.78f * t)
+        return ScrollTransform(
+            visible = true,
+            x = x,
+            y = y,
+            z = z,
+            pitchDeg = pitch,
+            yawDeg = yaw,
+            scaleX = sx,
+            scaleY = sy,
+            scaleZ = baseScale,
+        )
+    }
+
+    companion object {
+        /** Distance from the control bar's centre to the rolled scroll button on its left end (metres). */
+        const val ROLLED_ANCHOR_LEFT_M = 0.165f
+    }
+}
+
+/** Holds the scroll entity and connects it to the control bar's rolled scroll button. */
+internal class Inscription(
+    val entity: Entity,
+    val buttonState: ScrollButtonState,
+    private val onRolledClick: () -> Unit,
+) {
+    fun onRolledScrollClick() = onRolledClick()
+
+    companion object {
+        const val WIDTH_DP = ScrollLayout.PANEL_WIDTH_DP
+        const val WIDTH_M = ScrollLayout.PANEL_WIDTH_M
+    }
+}
+
+/**
+ * Mounts and drives the world's story scroll: unrolls before the person when the world stands in colour,
+ * stays while read, rolls softly to the left end of the control bar, and opens again at a touch.
+ */
+@Composable
+internal fun rememberInscription(
+    entered: Boolean,
+    name: String?,
+    story: String?,
+    mood: String?,
+    head: () -> HeadView?,
+    barPose: () -> BarPose?,
+    inPanel: @Composable () -> Unit,
+): Inscription {
+    val controller = remember { ScrollController() }
+    var version by remember { mutableIntStateOf(0) }
+    var wasEntered by remember { mutableStateOf(false) }
+
+    if (entered != wasEntered) {
+        wasEntered = entered
+        if (entered) controller.onEnterWorld() else controller.onExitWorld()
+        version++
+    }
+
+    val incoming = remember(name, story, mood) { ScrollContent.of(name, story, mood) }
+    LaunchedEffect(entered, incoming) {
+        if (entered && !incoming.isEmpty) {
+            controller.onContent(incoming, head())
+            version++
+        }
+    }
+
+    // Reading [version] ensures Compose re-reads controller state on transitions.
+    @Suppress("UNUSED_VARIABLE")
+    val snap = version
+    val shownContent = controller.content
+    val metrics = controller.layout
+    val meters = LocalPhysicalLengthConverter.current.dpToLength(
+        metrics.widthDp.dp,
+        LengthUnit.Meters,
+    ).coerceAtLeast(0.05f)
+    val baseScale = metrics.widthM / meters
+
+    val onOpenScrollTouch: () -> Unit = {
+        controller.onTouchOpenScroll()
+        version++
+    }
+    val onRolledScrollTouch: () -> Unit = {
+        controller.onTouchRolledScroll(head())
+        version++
+    }
+
+    val panel = attachmentPanelComponent(size = panelSize(metrics.widthDp.dp, metrics.heightDp.dp)) {
+        inPanel()
+        ScrollCard(content = shownContent, onDismiss = onOpenScrollTouch)
+    }
+    val entity = remember {
+        Entity().apply {
+            setName("Inscription")
+            runCatching { components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f) }
+                .onFailure { Log.w("InkweaverWorld", "inscription sort skipped", it) }
+        }.also { applyTransformSafely(it, ScrollTransform.HIDDEN) }
+    }
+    SideEffect {
+        runCatching { entity.components[AttachmentPanelComponent::class.java] = panel }
+            .onFailure { Log.w("InkweaverWorld", "inscription panel skipped", it) }
+    }
+
+    val activeLoop = controller.isLoopActive
+    LaunchedEffect(activeLoop) {
+        if (!activeLoop) {
+            applyTransformSafely(entity, ScrollTransform.HIDDEN)
+            return@LaunchedEffect
+        }
+        var lastNanos = 0L
+        var lastButton = controller.buttonState
+        try {
+            while (isActive && controller.isLoopActive) {
+                val now = withFrameNanos { it }
+                val dt = if (lastNanos == 0L) 0f else (now - lastNanos) / 1_000_000_000f
+                lastNanos = now
+                controller.step(dt)
+                applyTransformSafely(entity, controller.transform(barPose(), baseScale))
+                val nextButton = controller.buttonState
+                if (nextButton != lastButton || !controller.isLoopActive) {
+                    lastButton = nextButton
+                    version++
+                }
+            }
+        } finally {
+            if (!controller.isLoopActive) applyTransformSafely(entity, ScrollTransform.HIDDEN)
+        }
+    }
+
+    return Inscription(
+        entity = entity,
+        buttonState = controller.buttonState,
+        onRolledClick = onRolledScrollTouch,
+    )
+}
+
+/** The scroll is an ornament: if the engine refuses it, the world goes on. */
+private fun applyTransformSafely(entity: Entity, pose: ScrollTransform) {
+    runCatching {
+        entity.components[TransformComponent::class.java]?.apply {
+            setPosition(Vector3(pose.x, pose.y, pose.z))
+            setEulerAngles(EulerAngles(pose.pitchDeg, pose.yawDeg, 0f))
+            setScaleVector(Vector3(pose.scaleX, pose.scaleY, pose.scaleZ))
+        }
+    }.onFailure { Log.w("InkweaverWorld", "inscription skipped", it) }
+}
+
+@Composable
+private fun ScrollCard(content: ScrollContent, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PaperSheetStyle.PaperWarmFallback)
+            .clickable(onClick = onDismiss),
+    ) {
+        ScrollRollerEdge(isLeft = true)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .background(PaperSheetStyle.PaperWarmFallback)
+                .border(1.5.dp, PaperSheetStyle.PaperEdgeBorder)
+                .padding(horizontal = ScrollLayout.HORIZONTAL_PAD_DP.dp, vertical = ScrollLayout.VERTICAL_PAD_DP.dp),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                var sealPlaced = false
+                if (content.hasName) {
+                    sealPlaced = true
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = content.name,
+                            color = PaperSheetStyle.InkPrimary,
+                            fontSize = ScrollLayout.NAME_FONT_SP.sp,
+                            lineHeight = ScrollLayout.NAME_LINE_HEIGHT_DP.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f).padding(end = ScrollLayout.SEAL_GAP_DP.dp),
+                        )
+                        Seal()
+                    }
+                    if (content.hasStory || content.hasMood) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(PaperSheetStyle.MarginHairline),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                if (content.hasStory) {
+                    if (!sealPlaced) {
+                        sealPlaced = true
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                text = content.story,
+                                color = PaperSheetStyle.InkPrimary,
+                                fontSize = ScrollLayout.STORY_FONT_SP.sp,
+                                lineHeight = ScrollLayout.STORY_LINE_HEIGHT_DP.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Normal,
+                                modifier = Modifier.weight(1f).padding(end = ScrollLayout.SEAL_GAP_DP.dp),
+                            )
+                            Seal()
+                        }
+                    } else {
+                        Text(
+                            text = content.story,
+                            color = PaperSheetStyle.InkPrimary,
+                            fontSize = ScrollLayout.STORY_FONT_SP.sp,
+                            lineHeight = ScrollLayout.STORY_LINE_HEIGHT_DP.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Normal,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                if (content.hasMood) {
+                    if (content.hasStory) Spacer(Modifier.height(ScrollLayout.MOOD_GAP_DP.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = if (!sealPlaced) ScrollLayout.SEAL_GAP_DP.dp else 0.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Canvas(Modifier.padding(top = 12.dp, end = 10.dp).size(8.dp)) {
+                                drawCircle(PaperSheetStyle.SealVermilion)
+                            }
+                            Text(
+                                text = content.mood,
+                                color = PaperSheetStyle.InkMuted,
+                                fontSize = ScrollLayout.MOOD_FONT_SP.sp,
+                                lineHeight = ScrollLayout.MOOD_LINE_HEIGHT_DP.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontStyle = FontStyle.Italic,
+                            )
+                        }
+                        if (!sealPlaced) Seal()
+                    }
+                }
+            }
+        }
+        ScrollRollerEdge(isLeft = false)
+    }
+}
+
+/** Wooden handscroll end roller framing the left and right edges of the Xuan paper. */
+@Composable
+private fun ScrollRollerEdge(isLeft: Boolean) = Canvas(
+    modifier = Modifier
+        .width(ScrollLayout.ROLLER_WIDTH_DP.dp)
+        .fillMaxHeight(),
+) {
+    drawRect(PaperSheetStyle.WoodDark)
+    val highlightX = if (isLeft) size.width - 3.dp.toPx() else 0f
+    drawRect(PaperSheetStyle.WoodEdge, Offset(highlightX, 0f), Size(3.dp.toPx(), size.height))
+    val capH = 12.dp.toPx()
+    drawRect(PaperSheetStyle.InkPrimary.copy(alpha = 0.35f), Offset.Zero, Size(size.width, capH))
+    drawRect(PaperSheetStyle.InkPrimary.copy(alpha = 0.35f), Offset(0f, size.height - capH), Size(size.width, capH))
 }
 
 /** A red seal with a cut brush stroke instead of characters. */
 @Composable
-private fun Seal() = Canvas(Modifier.size(38.dp)) {
+private fun Seal() = Canvas(Modifier.size(ScrollLayout.SEAL_SIZE_DP.dp)) {
     drawRect(PaperSheetStyle.SealVermilion)
     val paper: Color = PaperSheetStyle.PaperWarmFallback
     val u = size.width / 8

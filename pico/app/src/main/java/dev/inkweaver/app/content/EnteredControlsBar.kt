@@ -2,20 +2,33 @@ package dev.inkweaver.app.content
 
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,7 +55,16 @@ internal class HeadView(val x: Float, val y: Float, val z: Float, val fx: Float,
 }
 
 /** Where the bar stands: its middle in stage metres, turned by [yawDeg] about up and then tipped by [pitchDeg]. */
-internal class BarPose(val x: Float, val y: Float, val z: Float, val yawDeg: Float, val pitchDeg: Float)
+internal class BarPose(val x: Float, val y: Float, val z: Float, val yawDeg: Float, val pitchDeg: Float) {
+    /** Point [metersLeft] to the left of this bar's centre along its own plane. */
+    fun leftOf(metersLeft: Float): FloatArray {
+        val r = yawDeg * (Math.PI / 180.0).toFloat()
+        return floatArrayOf(x - metersLeft * cos(r), y, z + metersLeft * sin(r))
+    }
+}
+
+/** State of the rolled scroll button resting at the left end of [EnteredControlsBar]. */
+internal enum class ScrollButtonState { HIDDEN, ROLLED, OPEN }
 
 /**
  * Keeps the bar within reach and a little below the line of sight (IW-161). It stands still while it can be seen,
@@ -136,24 +158,33 @@ internal fun SystemBack(enabled: Boolean, onBack: () -> Unit) {
     }
 }
 
-/** The Return/Reset bar of the entered world. It is always at full strength, so that the way back reads at a glance. */
+/** The Return/Reset bar of the entered world, with the rolled scroll resting at its left end. */
 @Composable
 internal fun EnteredControlsBar(
     onReturn: () -> Unit,
     onReset: () -> Unit,
+    scroll: ScrollButtonState = ScrollButtonState.HIDDEN,
+    onScrollClick: () -> Unit = {},
 ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(PaperSheetStyle.PaperWarmFallback)
             .border(1.2.dp, PaperSheetStyle.ControlsBorder)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            RolledScrollButton(state = scroll, onClick = onScrollClick)
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(38.dp)
+                    .background(PaperSheetStyle.MarginHairline),
+            )
             Button(
                 onClick = onReturn,
                 size = ButtonDefaults.buttonSize(width = 152.dp, height = 46.dp),
@@ -182,6 +213,59 @@ internal fun EnteredControlsBar(
                     fontWeight = FontWeight.Medium,
                 )
             }
+        }
+    }
+}
+
+/** Miniature rolled handscroll at the left end of the control bar (68 x 54 dp hit target). */
+@Composable
+private fun RolledScrollButton(state: ScrollButtonState, onClick: () -> Unit) {
+    val enabled = state != ScrollButtonState.HIDDEN
+    val isOpen = state == ScrollButtonState.OPEN
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .size(width = 68.dp, height = 54.dp)
+            .clip(shape)
+            .background(if (isOpen) PaperSheetStyle.SealVermilion.copy(alpha = 0.14f) else PaperSheetStyle.PaperStone)
+            .border(
+                width = if (isOpen) 1.6.dp else 1.dp,
+                color = if (isOpen) PaperSheetStyle.SealVermilion else PaperSheetStyle.PaperEdgeBorder,
+                shape = shape,
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.24f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Canvas(Modifier.size(width = 42.dp, height = 18.dp)) {
+                val knobW = 6.dp.toPx()
+                val knobH = size.height * 0.56f
+                val knobY = (size.height - knobH) * 0.5f
+                val rollH = size.height * 0.84f
+                val rollY = (size.height - rollH) * 0.5f
+                val rollX = knobW * 0.7f
+                val rollW = size.width - rollX * 2f
+                // Wooden roller knobs on both ends.
+                drawRoundRect(PaperSheetStyle.WoodDark, Offset(0f, knobY), Size(knobW, knobH), CornerRadius(2.dp.toPx()))
+                drawRoundRect(PaperSheetStyle.WoodDark, Offset(size.width - knobW, knobY), Size(knobW, knobH), CornerRadius(2.dp.toPx()))
+                // Rolled warm Xuan parchment cylinder.
+                drawRoundRect(PaperSheetStyle.PaperWarmFallback, Offset(rollX, rollY), Size(rollW, rollH), CornerRadius(4.dp.toPx()))
+                drawRoundRect(PaperSheetStyle.PaperEdgeBorder, Offset(rollX, rollY + rollH * 0.65f), Size(rollW, rollH * 0.35f), CornerRadius(3.dp.toPx()))
+                // Vermilion silk tie ribbon around the middle.
+                val tieW = 5.dp.toPx()
+                drawRect(PaperSheetStyle.SealVermilion, Offset((size.width - tieW) * 0.5f, rollY), Size(tieW, rollH))
+            }
+            Text(
+                text = UiText.SCROLL,
+                color = if (isOpen) PaperSheetStyle.SealVermilion else PaperSheetStyle.PaperStoneText,
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
 }

@@ -53,6 +53,10 @@ internal data class TransitionFrame(
     val paintingHoldAlpha: Float = 0f,
     /** The name of the completed drawing, once its world stands in all its colours. */
     val title: String? = null,
+    /** One-sentence story of what the drawing became, once its world stands in all its colours. */
+    val story: String? = null,
+    /** Nature of the being (`life.mood`), once its world stands in all its colours. */
+    val mood: String? = null,
     /** Total seconds spent waiting in `ENTERING_BUILD` (keeps the ink wash gently breathing on slow builds). */
     val waitElapsedSec: Float = 0f,
 )
@@ -258,6 +262,8 @@ internal class TransitionDriver(
                             waitingInk = waitingInk,
                             makingElapsedSec = timeline.makingElapsedSec,
                             title = design?.name.takeIf { steady },
+                            story = design?.story.takeIf { steady },
+                            mood = design?.life?.mood.takeIf { steady },
                         ),
                     )
                     if (prevPhase != timeline.phase && timeline.phase == EnterWorldTimeline.Phase.BLOOMING) {
