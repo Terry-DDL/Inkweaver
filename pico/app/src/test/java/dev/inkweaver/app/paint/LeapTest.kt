@@ -67,9 +67,9 @@ class LeapTest {
                 before = now
             }
             val long = w.boneLengths(0).sum()
-            assertTrue("seed $seed: legs ${long / drawn} of drawn", long <= 1.61f * drawn * 1.02f)
+            assertTrue("seed $seed: legs ${long / drawn} of drawn", long <= 1.4f * drawn * 1.02f)
             // As clear as a third of a leg, or its legs are as long as they may get.
-            assertTrue("seed $seed: belly $before, leg $long of $drawn", before >= long / 3f || long > 1.5f * drawn)
+            assertTrue("seed $seed: belly $before, leg $long of $drawn", before >= long / 3f || long > 1.35f * drawn)
             for (i in m.spec.legs.indices) if (w.planted(i)) assertEquals("foot $i, seed $seed", ankle, w.joints[i * 9 + 7], 0.08f * drawn)
         }
     }
