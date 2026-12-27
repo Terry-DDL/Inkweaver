@@ -226,12 +226,12 @@ internal object ScrollLayout {
     const val PANEL_WIDTH_M = 0.80f
     const val METERS_PER_DP = PANEL_WIDTH_M / PANEL_WIDTH_DP
 
-    const val NAME_FONT_SP = 50f
-    const val NAME_LINE_HEIGHT_DP = 58f
-    const val STORY_FONT_SP = 25f
-    const val STORY_LINE_HEIGHT_DP = 34f
-    const val MOOD_FONT_SP = 25f
-    const val MOOD_LINE_HEIGHT_DP = 33f
+    const val NAME_FONT_SP = 52f
+    const val NAME_LINE_HEIGHT_DP = 60f
+    const val STORY_FONT_SP = 26f
+    const val STORY_LINE_HEIGHT_DP = 35f
+    const val MOOD_FONT_SP = 26f
+    const val MOOD_LINE_HEIGHT_DP = 34f
 
     const val ROLLER_WIDTH_DP = 14f
     const val HORIZONTAL_PAD_DP = 24f
@@ -247,7 +247,7 @@ internal object ScrollLayout {
     const val BODY_TEXT_WIDTH_DP = PANEL_WIDTH_DP - 2f * ROLLER_WIDTH_DP - 2f * HORIZONTAL_PAD_DP
     const val HEADER_TEXT_WIDTH_DP = BODY_TEXT_WIDTH_DP - SEAL_SIZE_DP - SEAL_GAP_DP
 
-    private const val WIDTH_SAFETY = 1.08f
+    private const val WIDTH_SAFETY = 1.04f
     private const val CAP_HEIGHT_RATIO = 0.70f
 
     /** Conservative visible capital-letter height in metres at [DISTANCE_M]. */
@@ -395,12 +395,12 @@ internal object ScrollLayout {
 
     private fun charWidthDp(c: Char, fontSp: Float): Float {
         val ratio = when {
-            InscriptionText.isCjkChar(c) -> 1.04f
-            c == ' ' -> 0.30f
-            c in "WMQG@%" -> 0.86f
-            c.isUpperCase() || c.isDigit() -> 0.70f
-            c in "ilIjtfr1.,:;'!|()-" -> 0.36f
-            else -> 0.56f
+            InscriptionText.isCjkChar(c) -> 1.02f
+            c == ' ' -> 0.28f
+            c in "WMQG@%" -> 0.84f
+            c.isUpperCase() || c.isDigit() -> 0.68f
+            c in "ilIjtfr1.,:;'!|()-" -> 0.32f
+            else -> 0.50f
         }
         return fontSp * ratio * WIDTH_SAFETY
     }
