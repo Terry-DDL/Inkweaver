@@ -97,7 +97,7 @@ class ScrollTest {
         val shortMetrics = ScrollLayout.measure(ScrollContent.of("Quiet Walker", "Your own lines, awake.", "calm and gentle"))
         val maxName = "Golden Celestial Cloud-Treading Mountain" // 40 chars
         val maxStory = "A luminous dragon born from bold sweeping brushstrokes that circles above misty green peaks, lowers its horned head to greet you, and answers every gentle touch with a warm resonant call on the winds." // 200 chars
-        val maxMood = "proud, curious, swift through the clouds, yet gentle whenever someone draws near" // 80 chars
+        val maxMood = "proud, curious, swift through the clouds, yet gentle whenever someone draws near, and fond of resting by still water where the old pines lean and the mist sits." // 160 chars
         assertEquals(InscriptionText.MAX_NAME_CHARS, maxName.length)
         assertEquals(InscriptionText.MAX_STORY_CHARS, maxStory.length)
         assertEquals(InscriptionText.MAX_MOOD_CHARS, maxMood.length)

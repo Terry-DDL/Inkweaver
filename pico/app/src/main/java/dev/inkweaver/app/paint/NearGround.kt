@@ -78,6 +78,11 @@ internal class NearGround(private val root: Entity, private val drawOrderGroup: 
         }
     }
 
+    /** The draped picture sinks and rises with the hills under it. */
+    fun standHills(height: Float) {
+        for (p in parts) PaintedBatchRenderer.setTransform(p.entity, pos = origin, scale = Vector3(1f, height, 1f))
+    }
+
     /** Names the picture of the world that is being mounted. */
     fun expect(key: NearGroundKey) {
         wanted = key

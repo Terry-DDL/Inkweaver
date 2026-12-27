@@ -10,7 +10,19 @@ import java.util.Locale
 object LifeParser {
     const val MAX_STEPS = 6
     const val MAX_TOUCH_LISTS = 3
-    const val MAX_MOOD_CHARS = 80
+    const val MAX_MOOD_CHARS = 160
+
+    /**
+     * [text] in at most [max] characters, ending after a whole word. A text without spaces before the limit, as Chinese,
+     * ends after a whole character.
+     */
+    fun wholeWords(text: String, max: Int): String {
+        if (text.length <= max) return text
+        var end = max
+        while (end > 0 && !text[end].isWhitespace()) end--
+        if (end == 0) end = if (text[max - 1].isHighSurrogate()) max - 1 else max
+        return text.substring(0, end).trimEnd { it.isWhitespace() || it in ",;:-(" }
+    }
 
     fun parse(
         raw: Any?,
@@ -25,7 +37,7 @@ object LifeParser {
         val living = kind == DesignKind.CREATURE || kind == DesignKind.ABSTRACT || nature.gait != Gait.NONE
         // Movement is allowed for any kind with an explicit `motion` block, creatures, abstract forms, or legacy moving gait.
         val canMove = motionFields != null || living
-        val mood = (o["mood"] as? String)?.trim()?.take(MAX_MOOD_CHARS).orEmpty()
+        val mood = wholeWords((o["mood"] as? String)?.trim().orEmpty(), MAX_MOOD_CHARS)
         val stature = num(o["stature"], MIN_STATURE, MAX_STATURE, -1f).takeIf { it >= MIN_STATURE }
         // A being with a real size sounds, walks and turns by that size.
         val size = if (stature != null) sizeOf(stature) else num(o["size"], 0f, 1f, 0.4f)

@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.touch.ThingAir
+import dev.inkweaver.app.form.Face
 import dev.inkweaver.app.form.DesignKind
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -290,6 +291,21 @@ internal class MountedWorld(
     private var sculptureScale = Vector3(1f, 1f, FLAT)
 
     val root: Entity get() = group.rootEntity
+
+    private val headBall = prepared.design?.let { Face.headBall(it) }
+
+    /** Where the head is now, in the world's own metres: x, y, z, radius. */
+    fun headPlace(): FloatArray? {
+        val head = headBall ?: return null
+        val moves = creatureMoves && life != null
+        val yaw = if (moves) life!!.yaw else subjectTurn
+        val c = kotlin.math.cos(yaw); val s = kotlin.math.sin(yaw)
+        val k = (life?.scale ?: 1f) * (life?.scaleMul ?: 1f) * sculptureScale.y
+        val ox = (if (moves) life!!.offsetX else 0f) + (thing?.x ?: 0f)
+        val oy = (if (moves) life!!.offsetY else 0f) + (thing?.y ?: 0f)
+        val oz = (if (moves) life!!.offsetZ else 0f) + (thing?.z ?: 0f)
+        return floatArrayOf(ox + (head[0] * c + head[2] * s) * k, oy + lift + head[1] * k, oz + (head[2] * c - head[0] * s) * k, head[3] * k)
+    }
 
     /** Adds the upload of [prepared]. [nearGround] adds that of its near ground, at the place in the order where it belongs. */
     fun enqueue(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene, nearGround: () -> Unit) {

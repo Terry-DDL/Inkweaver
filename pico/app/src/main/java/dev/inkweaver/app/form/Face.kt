@@ -818,6 +818,16 @@ object Face {
         name, story, kind, viewDistance, skin, parts, details, world, nature, life, declaredLegs, others, atX, atZ, drawnLines,
     )
 
+    /** Where the eyes are and how far the head reaches round them: x, y, z, radius. Null for who has no eyes. */
+    internal fun headBall(design: FormDesign): FloatArray? {
+        val eyes = eyePoints(design)
+        if (eyes.isEmpty()) return null
+        val x = eyes.map { it.x }.average().toFloat(); val y = eyes.map { it.y }.average().toFloat(); val z = eyes.map { it.z }.average().toFloat()
+        val spread = eyes.maxOf { sqrt((it.x - x) * (it.x - x) + (it.y - y) * (it.y - y) + (it.z - z) * (it.z - z)) }
+        val ball = headOf(design)?.radii?.let { max(it.x, max(it.y, it.z)) } ?: 0f
+        return floatArrayOf(x, y, z, max(ball, spread + 0.1f))
+    }
+
     private fun eyePoints(design: FormDesign): List<P3> = design.details.filterIsInstance<Eye>().flatMap { e ->
         sides(e.mirror).map { P3(e.center.x, e.center.y, e.center.z * it) }
     }

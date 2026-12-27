@@ -137,7 +137,7 @@ internal object SkyPlan {
         return -1.72f + Painter.step(18f, 64f, r) * 1.10f + wave * (0.98f + 0.38f * Painter.step(12f, 38f, r)) * farFade
     }
 
-    private fun envelope(item: WorldItem): FloatArray {
+    internal fun envelope(item: WorldItem): FloatArray {
         val s = item.scale; val k = item.kind
         val rad = when {
             k == WorldKind.CLOUD -> 9.2f * s
@@ -166,7 +166,7 @@ internal object SkyPlan {
         return floatArrayOf(rad, yMin, yMax)
     }
 
-    private fun hitsSunCylinder(cx: Float, cz: Float, rad: Float, yMin: Float, yMax: Float, sunRay: FloatArray): Boolean {
+    internal fun hitsSunCylinder(cx: Float, cz: Float, rad: Float, yMin: Float, yMax: Float, sunRay: FloatArray): Boolean {
         val s0 = sunRay[0]; val s1 = sunRay[1]; val s2 = sunRay[2]
         val dx = cx - VIEWER_X; val dz = cz - VIEWER_Z
         if (dx * s0 + dz * s2 < -rad - 2f) return false
