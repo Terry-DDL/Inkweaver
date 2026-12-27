@@ -231,7 +231,7 @@ object StoryStrokes {
                 mesh = mesh,
                 viewYaw = viewYaw,
                 maxStrokes = remainingBudget.coerceIn(3, 6),
-            )
+            ).let { if (item.kind == WorldKind.PAGODA || item.kind == WorldKind.GATE) loosened(it, rng) else it }
             if (partLines.size !in 3..7) continue
 
             val pref = preferredWorldItemPlacement(
@@ -1776,6 +1776,27 @@ object StoryStrokes {
      * into 3 to 7 unmistakable hand-drawn strokes (never a blobby outer outline).
      * Returns empty if the model has no cleanly recognisable main structure.
      */
+    /** Built things as a hand draws them: every straight run bows a little to one side and its ends do not quite meet. */
+    private fun loosened(lines: List<RawLine>, rng: Random): List<RawLine> = lines.map { line ->
+        if (line.points.size < 2) return@map line
+        val out = ArrayList<PaperPoint>(line.points.size * 2)
+        for (i in line.points.indices) {
+            val a = line.points[i]
+            val jx = (rng.nextFloat() - 0.5f) * 0.05f
+            val jy = (rng.nextFloat() - 0.5f) * 0.05f
+            val b = line.points.getOrNull(i + 1)
+            val before = line.points.getOrNull(i - 1)
+            val len = (b ?: before)?.let { hypot(it.x - a.x, it.y - a.y) } ?: 0f
+            val corner = PaperPoint(a.x + jx * len, a.y + jy * len)
+            out += corner
+            if (b != null) {
+                val bow = (0.04f + rng.nextFloat() * 0.06f) * if (rng.nextBoolean()) 1f else -1f
+                out += PaperPoint((corner.x + b.x) * 0.5f - (b.y - a.y) * bow, (corner.y + b.y) * 0.5f + (b.x - a.x) * bow)
+            }
+        }
+        RawLine(out, line.closed, forceCurved = true)
+    }
+
     private fun projectModelPartsToLines(
         kind: WorldKind,
         mesh: ItemMesh,
