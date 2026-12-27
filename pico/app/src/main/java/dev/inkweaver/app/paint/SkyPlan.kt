@@ -43,8 +43,6 @@ internal object SkyPlan {
     internal const val VIEWER_Y = 1.65f
     internal const val VIEWER_Z = 7f
     private const val SUN_CLEAR_RAD = 0.132f
-    /** How far the top of a crag stands out of the clouds, so that what grows or is built on it is seen to stand on rock. */
-    private const val ROCK_SHOWS = 1.0f
 
     internal val BUILDINGS = setOf(WorldKind.PAGODA, WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.HUT, WorldKind.GATE)
     internal val TREES = setOf(
@@ -220,8 +218,8 @@ internal object SkyPlan {
     private fun cloudBaseY(kind: WorldKind, x: Float, z: Float, scale: Float, seed: Long): Float {
         val deck = cloudDeckY(x, z, seed)
         return when {
-            kind in BUILDINGS -> (deck + ROCK_SHOWS).coerceIn(-0.80f, 0.60f)
-            kind in TREES -> (deck + ROCK_SHOWS).coerceIn(-1.20f, 0.30f)
+            kind in BUILDINGS -> (deck + 0.55f).coerceIn(-1.25f, 0.35f)
+            kind in TREES -> (deck + 0.15f).coerceIn(-1.95f, -0.10f)
             kind == WorldKind.MOUNTAIN -> deck - 1.65f
             kind in ROCKS -> (deck + 0.05f - 0.10f * scale).coerceIn(-2.15f, 0.10f)
             else -> (deck + 0.12f).coerceIn(-1.95f, 0.10f)
