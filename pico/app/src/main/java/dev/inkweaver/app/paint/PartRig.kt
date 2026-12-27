@@ -1330,6 +1330,8 @@ internal class PartRig private constructor(
          * Returns `null` only when the design has no movable parts, zero body wave, and ground-static motion.
          */
         fun create(design: FormDesign, groundY: Float, frontX: Float = 1f, frontAngle: Float = atan2(0f, if (frontX >= 0f) 1f else -1f)): PartRig? {
+            // Brows and mane get no bones of their own: their skin goes with the head (IW-200).
+            @Suppress("NAME_SHADOWING") val design = dev.inkweaver.app.form.Face.unadorned(design)
             val frame = dev.inkweaver.app.form.BodyFrame(frontAngle)
             val motion = design.effectiveLife().effectiveMotion(design)
             val bones = ArrayList<Bone>()

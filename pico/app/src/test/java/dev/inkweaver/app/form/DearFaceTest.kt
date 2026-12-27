@@ -1,5 +1,7 @@
 package dev.inkweaver.app.form
 
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlin.random.Random
 import org.junit.Assert.assertFalse
@@ -79,6 +81,62 @@ class DearFaceTest {
                 )
                 val more = reach(built, muzzle.center.y, head.center.x) - reach(was, muzzle.center.y, head.center.x)
                 assertTrue("$say: muzzle stands out by $more", more > 0.02f)
+            }
+        }
+    }
+
+    /** The brows added over the eyes of [design]: each as its four nodes, x, y, z and thickness. */
+    private fun brows(design: FormDesign): List<FloatArray> {
+        val eyes = design.details.filterIsInstance<Eye>()
+        val top = eyes.maxOf { it.center.y + it.radius }
+        // A mane's locks start far behind the eyes; these heads face -x.
+        val behind = eyes.maxOf { it.center.x + 5f * it.radius }
+        return design.parts.filterIsInstance<Limb>()
+            .filter { l -> Face.isOrnament(l) && l.nodes.size == 16 && (0 until 4).all { l.nodes[it * 4 + 1] > top && l.nodes[it * 4] < behind } }
+            .map { it.nodes }
+    }
+
+    @Test
+    fun aBrowIsHeavierForAProudBeingAndNeverDivesToTheNose() {
+        val rng = Random(seed)
+        repeat(8) { n ->
+            val say = "seed=$seed head $n"
+            val text = madeUpHead(rng)
+            fun of(temper: String) = brows(read(text.replace("\"kind\":\"creature\",", "\"kind\":\"creature\",\"nature\":{\"temper\":\"$temper\"},")))
+            val gentle = of("friendly")
+            val proud = of("fierce")
+            assertTrue("$say: brows ${gentle.size} and ${proud.size}", gentle.size == 2 && proud.size == 2)
+            for (brow in gentle + proud) {
+                // The end at the nose is the one nearer the middle plane: it stands no lower than the whole arch.
+                val inner = if (abs(brow[2]) < abs(brow[14])) 0 else 12
+                val arch = maxOf(brow[5], brow[9])
+                assertTrue("$say: the brow dives to the nose", arch - brow[inner + 1] < 0.5f * (arch - minOf(brow[1], brow[13])) + 0.04f)
+            }
+            fun thick(list: List<FloatArray>) = list.maxOf { maxOf(it[7], it[11]) }
+            assertTrue("$say: ${thick(gentle)} and ${thick(proud)}", thick(proud) > 1.3f * thick(gentle))
+        }
+    }
+
+    @Test
+    fun aThickStrokeDrawnAcrossAnEyeGoesRoundIt() {
+        val rng = Random(seed)
+        repeat(8) { n ->
+            val say = "seed=$seed head $n"
+            val text = madeUpHead(rng)
+            val eye = read(text).details.filterIsInstance<Eye>().first()
+            // An upright stroke just before the eye, as long as a few eyes are high.
+            val x = eye.center.x - 1.5f * eye.radius
+            val far = 4f * eye.radius
+            val stroke = """{"k":"line","r":0.03,"color":"#c08020","p":[[$x,${eye.center.y + far},${eye.center.z}],[$x,${eye.center.y - far},${eye.center.z}]]}"""
+            val design = read(text.replace("\"details\":[", "\"details\":[$stroke,"))
+            val eyes = design.details.filterIsInstance<Eye>()
+            val drawn = design.details.filterIsInstance<Line>().first { it.color == 0xc08020 }
+            for (e in eyes) {
+                // Seen from before the face, along every stretch of the stroke and not only at its points.
+                val closest = drawn.points.zipWithNext().minOf { (p, q) ->
+                    (0..100).minOf { i -> hypot(p.y + (q.y - p.y) * i / 100f - e.center.y, p.z + (q.z - p.z) * i / 100f - e.center.z) }
+                }
+                assertTrue("$say: the stroke passes $closest from an eye of ${e.radius}", closest > e.radius)
             }
         }
     }

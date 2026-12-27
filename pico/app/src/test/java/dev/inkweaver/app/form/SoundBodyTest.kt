@@ -61,11 +61,11 @@ class SoundBodyTest {
         val made = cases.map(::whole)
         assertEquals("one eye", 1, eyes(made[0]))
         assertEquals("three eyes", 3, eyes(made[1]))
-        fun feelers(d: FormDesign) = d.parts.filterIsInstance<Limb>().filter { it.color != null }.map { it.color to it.nodes.toList() }
+        fun feelers(d: FormDesign) = d.parts.filterIsInstance<Limb>().filter { it.color != null && !Face.isOrnament(it) }.map { it.color to it.nodes.toList() }
         assertEquals("unequal feelers", feelers(raw(cases[2])).map { it.first }, feelers(made[2]).map { it.first })
         assertTrue("eyes of the faceless", made[3].details.filterIsInstance<Eye>().all { it.radius < 0.1f })
         assertEquals("friends' eyes", 4, eyes(made[4]))
-        assertEquals("friends' bodies", 4, made[4].parts.size)
+        assertEquals("friends' bodies", 4, made[4].parts.count { !Face.isOrnament(it) })
         val apart = made[4].parts.map { Anatomy.centre(it).x }
         assertTrue("friends apart: $apart", apart.max() - apart.min() > 2.4f)
         // Standing may make the claw's end a part of its own: whatever is out there stays large.
