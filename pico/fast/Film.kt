@@ -235,6 +235,8 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int): FilmRow 
         val obstacles = layoutItems.map { Obstacle(it.x, it.z, it.core, it.kind) }
 
         val stage = SubjectStage(subjectDesign, world, SEED, obstacles = obstacles)
+        // First seen as in the app: it hangs or stands as drawn before it sets out.
+        stage.life.firstSeen = true
         alive = stage.life.alive
         val can = lifePlan.can ?: LifeCan.derive(motion, wings = hasWings, legs = (stage.rig?.legCount ?: 0) > 0)
         askedText = formatAsked(motion.carry.name.lowercase(), motion.wave, can)
