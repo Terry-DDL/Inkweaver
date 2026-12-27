@@ -120,6 +120,7 @@ internal class TransitionDriver(
         snap: FreeInkEntrySnapshot,
         brushes: InkPaperBrushes,
         bounds: CanvasPanelBounds,
+        marks: List<SealMark> = emptyList(),
         onBuildFailed: () -> Unit,
         sharedFailed: () -> Boolean,
         /** True while the person looks down at Return. */
@@ -156,7 +157,7 @@ internal class TransitionDriver(
             onFailure = handleFailure,
             onCancel = { freeUnshown(); completion?.cancel() },
         ) {
-            paperProxy.uploadSnapshot(brushes, snap.strokes, bounds)
+            paperProxy.uploadSnapshot(brushes, snap.strokes, bounds, marks = marks)
             if (!awaitShared({ worldController.isSharedReady }, sharedFailed) { withFrameNanos { } }) {
                 handleFailure()
                 return@runEnterWithGuard false

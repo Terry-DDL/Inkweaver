@@ -57,7 +57,7 @@ class PreparedSceneCacheTest {
 
         // 2. Cache stroke2 scene, then Undo: scene for stroke2 must NOT be used.
         assertNull(cache.storeIfCurrent(revAfterStroke2, ink.revision, ink.strokes.isNotEmpty(), "scene_stroke2"))
-        ink.undo()
+        ink.washLast()
         val revAfterUndo = ink.revision
         val (hitAfterUndo, staleAfterUndo) = cache.takeIfMatches(revAfterUndo)
         assertNull(hitAfterUndo)

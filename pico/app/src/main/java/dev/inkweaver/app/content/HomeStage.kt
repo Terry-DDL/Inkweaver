@@ -1,9 +1,20 @@
 package dev.inkweaver.app.content
 
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import com.pico.spatial.ui.design.Text
+import kotlin.math.cos
+import kotlin.math.sin
 import android.util.Log
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -55,16 +66,35 @@ import java.util.Locale
 import kotlin.math.hypot
 
 private const val TAG = "InkweaverFreeInk"
-internal const val CONTROLS_PANEL_WIDTH_DP = 444f
-internal const val CONTROLS_PANEL_HEIGHT_DP = 76f
-internal const val CONTROLS_PANEL_WIDTH_M = 0.42f
+/** The pad of the second seal in the world, larger than its stone. */
+internal const val WORLD_SEAL_WIDE_M = 0.09f
+internal const val WORLD_SEAL_HIGH_M = 0.12f
+private const val HINT_SEC = 6f
 private const val SEAL_PAD_DP = 100f
+/** The seal in the world flies this far forward, and its ring takes this long to run out. */
+private const val STRIKE_REACH_M = 0.12f
+private const val RING_SEC = 0.6f
+/** The stone's middle is at the middle of its pad. */
+private const val STONE_DROP_M = 0.045f
+private const val HINT_ABOVE_M = 0.085f
+private const val WORLD_PADS_WIDE_M = 0.34f
+private const val WORLD_PADS_HIGH_M = 0.22f
+private const val FLIGHT_ARC_M = 0.05f
 private const val SHEET_UNSEEN = 0.005f
 /** Ends below the canvas, so that it takes no stroke from it. */
-private const val SEAL_PAD_M = 0.09f
+private const val SEAL_PAD_M = 0.085f
+/** The desk's one panel reaches from the water bowl to the second seal. */
+private val DESK_PADS_X = (DeskLayout.BOWL_X + DeskLayout.SECOND_SEAL_X) * 0.5f
+private val DESK_PADS_WIDE_M = DeskLayout.SECOND_SEAL_X - DeskLayout.BOWL_X + SEAL_PAD_M
+
+/** A length in a pad panel, which is [SEAL_PAD_DP] wide for [SEAL_PAD_M]. */
+private fun dpOf(metres: Float) = (metres * SEAL_PAD_DP / SEAL_PAD_M).dp
+
+/** The help beside the second seal is shown once. */
+private var endHinted = false
 
 /**
- * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [EnteredControlsBar],
+ * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [DeskSeals],
  * [PreparedSceneCache], [PaperProxyOverlay], [TransitionDriver], and [WorldSceneController].
  */
 @Composable
@@ -115,8 +145,6 @@ fun HomeStage(
     val deskFlow = remember {
         DeskFlow(inkState, paperDeskProp, paperProxy, paperBrushes, { canvasBounds }) { worldSound.play(SoundEvent.FX_WOOD) }
     }
-    // "New drawing" without a stamp: the sheet comes back and then goes away as it is.
-    val putAway = remember { booleanArrayOf(false) }
     // True from Enter until the sheet is back.
     var away by remember { mutableStateOf(false) }
     // What the visit will write on the sheet.
@@ -125,7 +153,7 @@ fun HomeStage(
     val scope = rememberCoroutineScope()
     val onEnterDrawing: () -> Unit = {
         // Only a sheet that lies open goes: not one on its way, and not the one still coming back.
-        if (!isEntered && !away && deskFlow.step == DeskStep.OPEN && deskFlow.seal.at == null && canEnterWorld(inkState.strokes)) {
+        if (!isEntered && !away && deskFlow.step == DeskStep.OPEN && !deskFlow.ended && canEnterWorld(inkState.strokes)) {
             away = true
             storyJob[0]?.cancel(); deskFlow.dropStory(); visit[0] = VisitStory()
             val captured = inkState.captureEntrySnapshot()
@@ -133,6 +161,30 @@ fun HomeStage(
             Log.i(TAG, "Enter spatial artwork: rev=${captured.sourceRevision} strokes=${captured.strokes.size}")
         }
     }
+    val seals = remember { DeskSeals() }
+    val firstPress = remember { SealPress() }
+    // The second seal stands on the desk and, inside, in the world.
+    val restingPress = remember { SealPress() }
+    val endPress = remember { SealPress() }
+    // Every strike comes here, with its place: the way into the world is built upon this.
+    val onStrike: (SealStrike) -> Unit = { strike ->
+        Log.i(TAG, "seal strike ${strike.kind} x=${strike.x} y=${strike.y} z=${strike.z}")
+        if (strike.kind == SealKind.FIRST && canEnterWorld(inkState.strokes)) {
+            deskFlow.mark(SealMark(strike.onPaper!!, strike.kind))
+            onEnterDrawing()
+        } else if (strike.kind == SealKind.SECOND && isEntered) {
+            deskFlow.end()
+            isEntered = false
+        }
+    }
+    // A seal with nothing to do only rocks.
+    val pressFirst = {
+        if (deskFlow.step == DeskStep.OPEN && !deskFlow.ended && !away && canEnterWorld(inkState.strokes)) {
+            if (firstPress.press()) worldSound.play(SoundEvent.FX_WOOD)
+        } else firstPress.rock()
+    }
+    val pressSecond = { if (isEntered) { if (endPress.press()) worldSound.play(SoundEvent.FX_WOOD) } else restingPress.rock() }
+    val wash = { if (deskFlow.wash()) worldSound.play(SoundEvent.BRUSH) }
     val debugHeadOverride = rememberDebugWholeWay(
         inkState = inkState,
         isEntered = isEntered,
@@ -147,10 +199,10 @@ fun HomeStage(
         onReturn = { isEntered = false },
         onDesk = { command ->
             when (command) {
-                "seal" -> deskFlow.takeSeal()
-                "stamp" -> deskFlow.stamp(PaperSpot(0.82f, 0.74f))
+                "seal" -> pressFirst()
+                "stamp", "new" -> pressSecond()
                 "skip" -> deskFlow.skip()
-                "new" -> { putAway[0] = true; isEntered = false }
+                "wash" -> wash()
             }
         },
     )
@@ -218,6 +270,7 @@ fun HomeStage(
                     snap = snap,
                     brushes = paperBrushes,
                     bounds = canvasBounds,
+                    marks = deskFlow.marks,
                     onBuildFailed = {
                         away = false
                         isEntered = false
@@ -236,7 +289,9 @@ fun HomeStage(
         } else {
             // Seen now, written beside the way back: it never holds up Return, and a fault leaves the sheet as it was.
             val drawn = entrySnapshot
-            val write = drawn?.takeIf { away && !putAway[0] }?.let { visit[0].ending(it.strokes) }
+            // Only the second seal ends the sheet; after the back key the drawing is gone on with.
+            val ending = away && deskFlow.ended
+            val write = drawn?.takeIf { ending }?.let { visit[0].ending(it.strokes) }
             visit[0] = VisitStory()
             val written = write?.let { work ->
                 scope.async(Dispatchers.Default) {
@@ -244,7 +299,7 @@ fun HomeStage(
                 }
             }
             if (timeline.isActiveWorld) {
-                // Button, back key and "New drawing" all come here. The place moves only while the sheet is not seen.
+                // The second seal and the back key come here. The place moves only while the sheet is not seen.
                 val old = home[0]
                 val off = stageOff()
                 val moveHome = {
@@ -267,17 +322,14 @@ fun HomeStage(
             worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
             carriedFrom[0] = null; carry(0f)
-            if (away) {
-                deskFlow.returned()
-                if (putAway[0]) deskFlow.putAway()
-            }
-            if (written != null && drawn != null) storyJob[0] = scope.launch {
-                val lines = written.await() ?: return@launch
+            if (away) deskFlow.returned()
+            if (ending && drawn != null) storyJob[0] = scope.launch {
+                val lines = written?.await().orEmpty()
                 deskFlow.tell(lines, drawn.sourceRevision)
+                deskFlow.hold(SealMark(freeSpot(drawn.strokes + lines, SECOND_MARK_PLACES), SealKind.SECOND))
                 Log.i(TAG, "story strokes=${lines.size}")
             }
             away = false
-            putAway[0] = false
         }
     }
 
@@ -313,9 +365,6 @@ fun HomeStage(
     val converter = LocalPhysicalLengthConverter.current
     val paperBaseScale = ContractToWorldTransform.PAPER_PANEL_WIDTH_M /
         converter.dpToLength(ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.dp, LengthUnit.Meters).coerceAtLeast(0.05f)
-    val controlsBaseScale = CONTROLS_PANEL_WIDTH_M /
-        converter.dpToLength(CONTROLS_PANEL_WIDTH_DP.dp, LengthUnit.Meters).coerceAtLeast(0.05f)
-
     val paperPanel = attachmentPanelComponent(
         size = panelSize(ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.dp, ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.dp),
     ) {
@@ -325,27 +374,27 @@ fun HomeStage(
             brushes = paperBrushes,
             onCanvasBounds = { canvasBounds = it },
             onStrokeStart = { worldSound.play(SoundEvent.BRUSH) },
-            onEnter = onEnterDrawing,
             story = deskFlow.story,
-            seal = deskFlow.seal,
-            onStamp = deskFlow::stamp,
+            marks = deskFlow.marks,
+            ended = deskFlow.ended,
+            washed = deskFlow.washed,
             onSkip = deskFlow::skip,
         )
     }
-    val controlsPanel = attachmentPanelComponent(size = panelSize(CONTROLS_PANEL_WIDTH_DP.dp, CONTROLS_PANEL_HEIGHT_DP.dp)) {
-        returnOnBack()
-        EnteredControlsBar(
-            onReturn = { isEntered = false; Log.i(TAG, "Return to paper: rev=${inkState.revision} strokes=${inkState.strokes.size}") },
-            onReset = { putAway[0] = true; isEntered = false; Log.i(TAG, "New drawing: the sheet is put away") },
-            scroll = inscription.buttonState,
-            onScrollClick = inscription::onRolledScrollClick,
-        )
-    }
 
-    // Flat places to tap, for the pointer does not reach the desk's solid things: the seal, and a scroll in flight.
-    val sealPad = attachmentPanelComponent(size = panelSize(SEAL_PAD_DP.dp, SEAL_PAD_DP.dp)) {
+    // Flat places to tap, for the pointer does not reach the desk's solid things: the seals, the bowl, the rolled
+    // story and a scroll in flight. Larger than what they stand before.
+    // Few panels, each with several places: the engine does not serve many.
+    var showHint by remember { mutableStateOf(false) }
+    var storyRolled by remember { mutableStateOf(false) }
+    val deskPads = attachmentPanelComponent(size = panelSize(dpOf(DESK_PADS_WIDE_M), dpOf(SEAL_PAD_M))) {
         returnOnBack()
-        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { deskFlow.takeSeal() } })
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val at = { x: Float -> Modifier.offset(x = dpOf(x - DESK_PADS_X)).size(dpOf(SEAL_PAD_M)) }
+            TapPad(at(DeskLayout.SEAL_X), onPointed = { firstPress.pointed = it }) { pressFirst() }
+            TapPad(at(DeskLayout.SECOND_SEAL_X), onPointed = { restingPress.pointed = it }) { restingPress.rock() }
+            TapPad(at(DeskLayout.BOWL_X)) { wash() }
+        }
     }
     val skipPad = attachmentPanelComponent(
         size = panelSize(ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.dp, ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.dp),
@@ -353,53 +402,137 @@ fun HomeStage(
         returnOnBack()
         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { deskFlow.skip() } })
     }
-    val sealPadScale = SEAL_PAD_M / converter.dpToLength(SEAL_PAD_DP.dp, LengthUnit.Meters).coerceAtLeast(0.005f)
-    val sealPadEntity = remember {
-        Entity().apply { setName("InkSealPad"); components[AttachmentPanelComponent::class.java] = sealPad }
+    val worldPads = attachmentPanelComponent(size = panelSize(dpOf(WORLD_PADS_WIDE_M), dpOf(WORLD_PADS_HIGH_M))) {
+        returnOnBack()
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            TapPad(Modifier.size(dpOf(WORLD_SEAL_WIDE_M), dpOf(WORLD_SEAL_HIGH_M)), onPointed = { endPress.pointed = it }) { pressSecond() }
+            if (storyRolled) {
+                TapPad(Modifier.offset(x = -dpOf(ScrollController.ROLLED_ANCHOR_LEFT_M)).size(dpOf(SEAL_PAD_M))) { inscription.onRolledScrollClick() }
+            }
+            if (showHint) {
+                Box(Modifier.offset(y = -dpOf(HINT_ABOVE_M)).background(PaperSheetStyle.PaperWarmFallback.copy(alpha = 0.8f))) {
+                    Text(text = UiText.END_HINT, color = PaperSheetStyle.InkPrimary, fontSize = 18.sp, fontFamily = FontFamily.Serif)
+                }
+            }
+        }
     }
-    val skipPadEntity = remember {
-        Entity().apply { setName("InkSkipPad"); components[AttachmentPanelComponent::class.java] = skipPad }
-    }
+    val padScale = SEAL_PAD_M / converter.dpToLength(SEAL_PAD_DP.dp, LengthUnit.Meters).coerceAtLeast(0.005f)
+    fun panelEntity(name: String, panel: AttachmentPanelComponent) =
+        Entity().apply { setName(name); components[AttachmentPanelComponent::class.java] = panel }
+    val deskPadsEntity = remember { panelEntity("InkDeskPads", deskPads) }
+    val skipPadEntity = remember { panelEntity("InkSkipPad", skipPad) }
+    // Inside, drawn as interface, over the grass and whoever stands near.
+    fun overWorld(entity: Entity) = entity.apply { components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f) }
+    val worldPadsEntity = remember { overWorld(panelEntity("InkWorldPads", worldPads)) }
 
     val paperEntity = remember {
         Entity().apply { setName("InkPaperEntity"); components[AttachmentPanelComponent::class.java] = paperPanel }
     }
-    val enteredControlsEntity = remember {
-        Entity().apply {
-            setName("InkEnteredControlsEntity")
-            components[AttachmentPanelComponent::class.java] = controlsPanel
-            // Drawn as interface, over the grass and whoever stands near.
-            components[SortAsUIElementComponent::class.java] = SortAsUIElementComponent(0f)
-        }
-    }
-
     LaunchedEffect(Unit) { deskFlow.run() }
 
-    // The bar is there from Enter on, also while the world and the AI are still coming.
+    val desk = remember { arrayOfNulls<DeskThings>(1) }
+    // The strike in the air outlives the world's controls.
+    val ringOut = remember { RingOut() }
+    val scrollState by rememberUpdatedState(inscription.buttonState)
+    val worldStands by rememberUpdatedState(!frame.waitingInk && frame.worldOpacity >= 0.99f && frame.bloomProgress >= 0.99f)
+    val inside = remember { arrayOfNulls<InsideThings>(1) }
+
+    // The second seal is there from the first strike on, also while the world and the AI are still coming. After it has
+    // struck it stays for the ring to run out.
     LaunchedEffect(isEntered) {
-        val transform = enteredControlsEntity.components[TransformComponent::class.java] ?: return@LaunchedEffect
-        if (!isEntered) {
-            barPose = null
-            transform.setPosition(Vector3(0f, -10f, 5f))
-            transform.setScaleVector(Vector3(0.001f))
-            return@LaunchedEffect
-        }
         var last = 0L
         var told = false
+        var since = 0f
+        val hint = isEntered && !endHinted
         while (isActive) {
             val now = withFrameNanos { it }
+            val things = inside[0] ?: continue
+            val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
+            last = now
+            if (worldStands) since += dt
+            val struck = endPress.tick(dt)
+            if (!isEntered && !endPress.pressing && ringOut.since < 0f && !struck) break
             val eyes = headView(hmdTracking)
-            val dt = if (last == 0L) 0f else (now - last) / 1e9f
-            barFollow.makeWay(eyes, being(), dt)
+            if (!endPress.pressing) barFollow.makeWay(eyes, being(), dt)
             val pose = barFollow.step(eyes, dt)
             barPose = pose
-            last = now
             val off = stageOff()
             byHead.place(Home(-off.x, -off.z))
             if (hypot(off.x, off.z) > 0.01f && !told) { told = true; Log.i(TAG, "by_head off x=${off.x} z=${off.z}") }
-            transform.setPosition(Vector3(pose.x, pose.y, pose.z))
-            transform.setEulerAngles(EulerAngles(pose.pitchDeg, pose.yawDeg, 0f))
-            transform.setScaleVector(Vector3(controlsBaseScale))
+            // It flies forward into the air, away from the person.
+            val ahead = pose.yawDeg * (Math.PI / 180.0).toFloat()
+            val reach = STRIKE_REACH_M * endPress.share()
+            val x = pose.x - reach * sin(ahead)
+            val z = pose.z - reach * cos(ahead)
+            val y = pose.y + SealPress.LIFT_M * endPress.hover
+            things.stone.entity.stand(x, y - STONE_DROP_M, z, pitch = 90f * endPress.share(), yaw = pose.yawDeg, roll = endPress.rockDeg())
+            things.stone.glow(endPress.hover * 0.8f)
+            if (struck) {
+                ringOut.since = 0f
+                ringOut.at = Vector3(x, y - STONE_DROP_M, z)
+                ringOut.yaw = pose.yawDeg
+                worldSound.play(SoundEvent.CHIME)
+                onStrike(SealStrike(SealKind.SECOND, ringOut.at.x, ringOut.at.y, ringOut.at.z))
+            } else if (ringOut.since >= 0f) {
+                ringOut.since += dt
+                if (ringOut.since > RING_SEC) ringOut.since = -1f
+            }
+            val run = ringOut.since / RING_SEC
+            things.ring.entity.enabled = ringOut.since >= 0f
+            if (ringOut.since >= 0f) {
+                things.ring.entity.stand(ringOut.at.x, ringOut.at.y, ringOut.at.z, yaw = ringOut.yaw, scale = 0.04f + 0.55f * smoothstep(0f, 1f, run))
+                things.ring.fade(1f - run)
+            }
+            things.stone.entity.enabled = isEntered || endPress.pressing
+            // A pad that goes away is told of no leaving.
+            if (!isEntered || endPress.pressing) endPress.pointed = false
+            worldPadsEntity.layPad(isEntered && !endPress.pressing, Vector3(pose.x, pose.y, pose.z), padScale, pose)
+            val left = pose.leftOf(ScrollController.ROLLED_ANCHOR_LEFT_M)
+            val rolled = isEntered && scrollState == ScrollButtonState.ROLLED
+            things.story.enabled = rolled
+            things.story.stand(left[0], left[1], left[2], yaw = pose.yawDeg)
+            storyRolled = rolled
+            val hinting = hint && isEntered && worldStands && since < HINT_SEC
+            if (hinting && since > 1f) endHinted = true
+            showHint = hinting
+        }
+        barPose = null
+        inside[0]?.hide()
+        worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+    }
+
+    // The things on the desk: the first seal flies to the sheet and strikes it.
+    LaunchedEffect(Unit) {
+        var last = 0L
+        var spot = FIRST_MARK_PLACES[0]
+        var flying = false
+        while (isActive) {
+            val now = withFrameNanos { it }
+            val things = desk[0] ?: continue
+            val dt = if (last == 0L) 0f else (now - last) / 1e9f
+            last = now
+            if (firstPress.pressing && !flying) spot = freeSpot(inkState.strokes, FIRST_MARK_PLACES)
+            flying = firstPress.pressing
+            val struck = firstPress.tick(dt)
+            restingPress.tick(dt)
+            val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
+            val target = onSheet(spot, canvasBounds)
+            val share = firstPress.share()
+            fun mix(from: Float, to: Float) = from + (to - from) * share
+            val restY = c.y + DeskLayout.LEDGE_TOP + SealPress.LIFT_M * firstPress.hover
+            things.first.entity.stand(
+                mix(c.x + DeskLayout.SEAL_X, target.x),
+                mix(restY, target.y) + FLIGHT_ARC_M * sin(share * Math.PI.toFloat()),
+                mix(c.z + DeskLayout.SEAL_Z, target.z),
+                pitch = 90f * share, roll = firstPress.rockDeg(),
+            )
+            things.first.glow(firstPress.hover * 0.8f)
+            things.second.entity.stand(
+                c.x + DeskLayout.SECOND_SEAL_X, c.y + DeskLayout.LEDGE_TOP + SealPress.LIFT_M * restingPress.hover,
+                c.z + DeskLayout.SEAL_Z, roll = restingPress.rockDeg(),
+            )
+            things.second.glow(restingPress.hover * 0.8f)
+            if (struck) onStrike(SealStrike(SealKind.FIRST, target.x, target.y, target.z, spot))
         }
     }
 
@@ -441,7 +574,7 @@ fun HomeStage(
         // Painted world FX cues play gentle paired one-shots (IW-34).
         worldController.onLifeFxSound { ev -> worldSound.play(ev) }
         onDispose {
-            driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); worldSound.release(); worldController.release()
+            driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); seals.release(); worldSound.release(); worldController.release()
         }
     }
 
@@ -460,7 +593,6 @@ fun HomeStage(
             viewContent.value = content
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             paperEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
-            enteredControlsEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
             content.addEntity(homeRoot)
             worldController.paperPlace.build()
             homeRoot.addChild(worldController.paperPlace.root)
@@ -470,12 +602,20 @@ fun HomeStage(
             paperProxy.attachTo { homeRoot.addChild(it) }
             paperDeskProp.attachTo { homeRoot.addChild(it) }
             homeRoot.addChild(paperEntity)
-            homeRoot.addChild(sealPadEntity)
-            homeRoot.addChild(skipPadEntity)
+            val onDesk = DeskThings(seals.stone(SealKind.FIRST), seals.stone(SealKind.SECOND), seals.bowl())
+            desk[0] = onDesk
+            for (thing in listOf(onDesk.first.entity, onDesk.second.entity, onDesk.bowl)) homeRoot.addChild(thing)
+            val c2 = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
+            onDesk.bowl.stand(c2.x + DeskLayout.BOWL_X, c2.y + DeskLayout.LEDGE_TOP, c2.z + DeskLayout.SEAL_Z)
+            for (pad in listOf(deskPadsEntity, skipPadEntity)) homeRoot.addChild(pad)
             deskFlow.start()
-            // The bar follows the head in stage metres, so it hangs in the stage itself.
+            // The second seal follows the head in stage metres, so it hangs in the stage itself.
             content.addEntity(byHead)
-            byHead.addChild(enteredControlsEntity)
+            val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(), seals.ring())
+            inside[0] = within
+            within.hide()
+            for (thing in listOf(within.stone.entity, within.story, within.ring.entity, worldPadsEntity)) byHead.addChild(thing)
+            worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
             // The scroll is placed before the head in stage metres too: under the home it would be moved twice.
             byHead.addChild(inscription.entity)
             Log.i(TAG, String.format(Locale.US, "Mounted Inkweaver stage (paperBaseScale=%.4f)", paperBaseScale))
@@ -489,11 +629,12 @@ fun HomeStage(
                 else { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
             }
             val onDesk = !isEntered && !proxyActive && w <= 0.005f
-            sealPadEntity.layPad(
-                onDesk && deskFlow.step == DeskStep.OPEN && deskFlow.seal.at == null,
-                Vector3(c.x + DeskLayout.SEAL_X, c.y + DeskLayout.LEDGE_TOP + SEAL_PAD_M * 0.4f, c.z + DeskLayout.SEAL_Z + 0.03f),
-                sealPadScale,
-            )
+            val padY = c.y + DeskLayout.LEDGE_TOP + SEAL_PAD_M * 0.4f
+            val padZ = c.z + DeskLayout.SEAL_Z + 0.04f
+            val usable = onDesk && deskFlow.step == DeskStep.OPEN && !deskFlow.ended
+            deskPadsEntity.layPad(usable, Vector3(c.x + DESK_PADS_X, padY, padZ), padScale)
+            desk[0]?.show(w <= 0.5f)
+            if (!usable) { firstPress.pointed = false; restingPress.pointed = false }
             skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec, frame.wayIn)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
@@ -513,11 +654,64 @@ fun HomeStage(
 /** This entity and all below it. */
 private fun Entity.count(): Int = 1 + getChildren().sumOf { it.count() }
 
-/** A tap pad is at [at] while [there], and else far out of reach. */
-private fun Entity.layPad(there: Boolean, at: Vector3, scale: Float) {
+/** A tap pad is at [at] while [there], and else far out of reach; with [facing] it is turned as the seal is. */
+private fun Entity.layPad(there: Boolean, at: Vector3, scale: Float, facing: BarPose? = null) {
     components[TransformComponent::class.java]?.apply {
         setPosition(if (there) at else Vector3(0f, -10f, 5f))
+        setEulerAngles(EulerAngles(facing?.pitchDeg ?: 0f, facing?.yawDeg ?: 0f, 0f))
         setScaleVector(Vector3(if (there) scale else 0.001f))
+    }
+}
+
+/** A clear place to pinch; it tells while it is pointed at. */
+@Composable
+private fun TapPad(place: Modifier, onPointed: (Boolean) -> Unit = {}, onTap: () -> Unit) {
+    val tap by rememberUpdatedState(onTap)
+    val pointed by rememberUpdatedState(onPointed)
+    Box(
+        place
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        when (awaitPointerEvent().type) {
+                            PointerEventType.Enter -> pointed(true)
+                            PointerEventType.Exit -> pointed(false)
+                        }
+                    }
+                }
+            }
+            .pointerInput(Unit) { detectTapGestures { tap() } },
+    )
+}
+
+/** The place on the sheet, in the home's metres, of [spot] on the canvas. */
+private fun onSheet(spot: PaperSpot, canvas: CanvasPanelBounds): Vector3 {
+    val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
+    val x = (canvas.left + spot.u * canvas.width) / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP - 0.5f
+    val y = 0.5f - (canvas.top + spot.v * canvas.height) / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
+    return Vector3(
+        c.x + x * ContractToWorldTransform.PAPER_PANEL_WIDTH_M,
+        c.y + y * ContractToWorldTransform.PAPER_PANEL_HEIGHT_M,
+        c.z + 0.006f,
+    )
+}
+
+/** Since when, where and how turned the ring runs out; below zero it does not. */
+private class RingOut {
+    var since = -1f
+    var at = Vector3(0f, 0f, 0f)
+    var yaw = 0f
+}
+
+private class DeskThings(val first: DeskSeals.Stone, val second: DeskSeals.Stone, val bowl: Entity) {
+    fun show(there: Boolean) {
+        for (entity in listOf(first.entity, second.entity, bowl)) entity.enabled = there
+    }
+}
+
+private class InsideThings(val stone: DeskSeals.Stone, val story: Entity, val ring: DeskSeals.Fading) {
+    fun hide() {
+        for (entity in listOf(stone.entity, story, ring.entity)) entity.enabled = false
     }
 }
 

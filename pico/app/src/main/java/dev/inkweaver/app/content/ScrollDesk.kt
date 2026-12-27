@@ -141,6 +141,9 @@ internal object DeskLayout {
     private val RIGHT = w * 0.535f + 0.04f
 
     val SEAL_X = -w * 0.30f
+    /** The second seal stands beside the first, the water bowl at the sheet's left. */
+    val SECOND_SEAL_X = SEAL_X + 0.11f
+    val BOWL_X = SEAL_X - 0.135f
     const val SEAL_Z = 0.085f
 
     /** Below the table, behind it: an unfinished sheet is put there. */
@@ -168,27 +171,6 @@ internal object DeskLayout {
             else -> i * (ROOM - newest) * GAP / (n - newest)
         }
         return RollPose(RIGHT + x, TABLE_TOP + ROLL_R, PILE_Z, 1f, SMALL, -1f)
-    }
-}
-
-/**
- * The person's seal on the sheet that is open: taken from the desk, and only then does it stamp.
- * [at] is where it was stamped, in shares of the canvas.
- */
-internal data class SheetSeal(val taken: Boolean = false, val takenAtMs: Long = 0L, val at: PaperSpot? = null) {
-    /** A touch of the seal on the desk at [nowMs] takes it or puts it back; the second of a double tap does nothing. */
-    fun touched(nowMs: Long): SheetSeal = when {
-        at != null -> this
-        !taken -> copy(taken = true, takenAtMs = nowMs)
-        nowMs - takenAtMs < DOUBLE_TAP_MS -> this
-        else -> copy(taken = false)
-    }
-
-    /** The finger's lift from the sheet stamps it. */
-    val stamps: Boolean get() = taken && at == null
-
-    private companion object {
-        const val DOUBLE_TAP_MS = 600L
     }
 }
 

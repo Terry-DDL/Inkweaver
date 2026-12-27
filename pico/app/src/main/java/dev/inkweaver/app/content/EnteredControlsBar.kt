@@ -2,39 +2,13 @@ package dev.inkweaver.app.content
 
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.pico.spatial.ui.design.Button
-import com.pico.spatial.ui.design.ButtonDefaults
-import com.pico.spatial.ui.design.Text
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -59,7 +33,7 @@ internal class HeadView(
     }
 }
 
-/** Where the bar stands: its middle in stage metres, turned by [yawDeg] about up and then tipped by [pitchDeg]. */
+/** Where the second seal stands in the world: its middle in stage metres, turned by [yawDeg] about up and then tipped by [pitchDeg]. */
 internal class BarPose(val x: Float, val y: Float, val z: Float, val yawDeg: Float, val pitchDeg: Float) {
     /** Point [metersLeft] to the left of this bar's centre along its own plane. */
     fun leftOf(metersLeft: Float): FloatArray {
@@ -68,7 +42,7 @@ internal class BarPose(val x: Float, val y: Float, val z: Float, val yawDeg: Flo
     }
 }
 
-/** State of the rolled scroll button resting at the left end of [EnteredControlsBar]. */
+/** State of the story scroll that rests rolled beside the second seal. */
 internal enum class ScrollButtonState { HIDDEN, ROLLED, OPEN }
 
 /**
@@ -125,8 +99,9 @@ internal object InView {
 }
 
 /**
- * Keeps the bar within reach and a little below the line of sight (IW-161). It stands still while it can be seen,
- * so that it can be aimed at, and glides after the person only once they have clearly turned or walked away.
+ * Keeps the second seal within reach, low and at the side (IW-161, IW-224). It stands still while it can be seen, so
+ * that it can be aimed at, and glides after the person only once they have clearly turned or walked away. It changes to
+ * the other side rather than stand in front of the being.
  */
 internal class BarFollow {
     private var seen = false
@@ -139,6 +114,8 @@ internal class BarFollow {
     private var elevation = -BELOW_DEG
     private var drop = 0f
     private var lowered = false
+    /** `1` at the person's right, `-1` at the left. */
+    private var side = 1f
 
     /** [head] is null without head data: the bar then stays, or before any data stands before the reference eye. */
     fun step(head: HeadView?, dtSec: Float): BarPose {
@@ -149,7 +126,8 @@ internal class BarFollow {
     private fun pose(deg: Float): BarPose {
         val e = deg * RAD
         val flat = DISTANCE_M * cos(e)
-        return BarPose(x - flat * sin(yaw * RAD), y + DISTANCE_M * sin(e), z - flat * cos(yaw * RAD), yaw, deg)
+        val turned = yaw - side * SIDE_DEG
+        return BarPose(x - flat * sin(turned * RAD), y + DISTANCE_M * sin(e), z - flat * cos(turned * RAD), turned, deg)
     }
 
     /**
@@ -158,15 +136,22 @@ internal class BarFollow {
      */
     fun makeWay(head: HeadView?, being: FloatArray?, dtSec: Float) {
         if (head == null || isAimedAt(head)) return
-        val usual = pose(elevation)
-        val dx = usual.x - head.x; val dy = usual.y - head.y; val dz = usual.z - head.z
         // Once low it stays so until the being is clearly out of the way.
         val spare = if (lowered) SPARE_DEG else 0f
-        lowered = InView.touches(
-            head, being,
-            bearing = atan2(-dx, -dz) / RAD, elevation = atan2(dy, hypot(dx, dz)) / RAD,
-            halfWide = HALF_WIDE_DEG + spare, halfHigh = HALF_HIGH_DEG + spare,
-        )
+        fun inTheWay(): Boolean {
+            val usual = pose(elevation)
+            val dx = usual.x - head.x; val dy = usual.y - head.y; val dz = usual.z - head.z
+            return InView.touches(
+                head, being,
+                bearing = atan2(-dx, -dz) / RAD, elevation = atan2(dy, hypot(dx, dz)) / RAD,
+                halfWide = HALF_WIDE_DEG + spare, halfHigh = HALF_HIGH_DEG + spare,
+            )
+        }
+        lowered = inTheWay()
+        if (lowered) {
+            side = -side
+            if (inTheWay()) side = -side else lowered = false
+        }
         val wanted = if (lowered) DROP_DEG else 0f
         drop += (wanted - drop) * (1f - exp(-dtSec.coerceAtLeast(0f) / DROP_SEC))
     }
@@ -189,7 +174,9 @@ internal class BarFollow {
             x = head.x; y = head.y; z = head.z; yaw = heading; elevation = wanted
             return
         }
-        if (abs(turn(yaw, heading)) > TURN_DEG || elevation - pitch !in -SINK_DEG..RISE_DEG) turning = true
+        // Turning toward the seal at its side is not turning away from it.
+        val off = abs(turn(heading, yaw - side * SIDE_DEG))
+        if ((abs(turn(yaw, heading)) > TURN_DEG || off > OUT_DEG || elevation - pitch !in -SINK_DEG..RISE_DEG) && !isAimedAt(head)) turning = true
         if (hypot(head.x - x, head.z - z) > WALK_M || abs(head.y - y) > WALK_M) walking = true
         val k = 1f - exp(-dtSec.coerceAtLeast(0f) / GLIDE_SEC)
         if (turning) {
@@ -208,6 +195,10 @@ internal class BarFollow {
 
     companion object {
         const val DISTANCE_M = 0.9f
+        /** At the side of where the person faces, clear of the being before them. */
+        const val SIDE_DEG = 20f
+        /** Farther than this to the side of the look it is brought back. */
+        const val OUT_DEG = 32f
         /** Under the line of sight: clear of the middle of the picture, well inside its lower half. */
         const val BELOW_DEG = 24f
         /** A heading this far off would take the bar's outer end out of the picture. */
@@ -225,9 +216,8 @@ internal class BarFollow {
         const val DROP_DEG = 10f
         private const val DROP_SEC = 0.6f
         private const val SPARE_DEG = 3f
-        private val HALF_WIDE_DEG = atan2(CONTROLS_PANEL_WIDTH_M * 0.5f, DISTANCE_M) / RAD
-        private val HALF_HIGH_DEG =
-            atan2(CONTROLS_PANEL_WIDTH_M * CONTROLS_PANEL_HEIGHT_DP / CONTROLS_PANEL_WIDTH_DP * 0.5f, DISTANCE_M) / RAD
+        private val HALF_WIDE_DEG = atan2(WORLD_SEAL_WIDE_M * 0.5f, DISTANCE_M) / RAD
+        private val HALF_HIGH_DEG = atan2(WORLD_SEAL_HIGH_M * 0.5f, DISTANCE_M) / RAD
         private const val RAD = (Math.PI / 180.0).toFloat()
     }
 }
@@ -245,117 +235,5 @@ internal fun SystemBack(enabled: Boolean, onBack: () -> Unit) {
         val callback = OnBackInvokedCallback { latest() }
         dispatcher?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
         onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
-    }
-}
-
-/** The Return/Reset bar of the entered world, with the rolled scroll resting at its left end. */
-@Composable
-internal fun EnteredControlsBar(
-    onReturn: () -> Unit,
-    onReset: () -> Unit,
-    scroll: ScrollButtonState = ScrollButtonState.HIDDEN,
-    onScrollClick: () -> Unit = {},
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(PaperSheetStyle.PaperWarmFallback)
-            .border(1.2.dp, PaperSheetStyle.ControlsBorder)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RolledScrollButton(state = scroll, onClick = onScrollClick)
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(38.dp)
-                    .background(PaperSheetStyle.MarginHairline),
-            )
-            Button(
-                onClick = onReturn,
-                size = ButtonDefaults.buttonSize(width = 152.dp, height = 46.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PaperSheetStyle.InkPrimary,
-                    contentColor = PaperSheetStyle.PaperWarmFallback,
-                ),
-            ) {
-                Text(
-                    text = UiText.BACK,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Button(
-                onClick = onReset,
-                size = ButtonDefaults.buttonSize(width = 152.dp, height = 46.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = PaperSheetStyle.PaperStone,
-                    contentColor = PaperSheetStyle.PaperStoneText,
-                ),
-            ) {
-                Text(
-                    text = UiText.NEW_DRAWING,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-    }
-}
-
-/** Miniature rolled handscroll at the left end of the control bar (68 x 54 dp hit target). */
-@Composable
-private fun RolledScrollButton(state: ScrollButtonState, onClick: () -> Unit) {
-    val enabled = state != ScrollButtonState.HIDDEN
-    val isOpen = state == ScrollButtonState.OPEN
-    val shape = RoundedCornerShape(8.dp)
-    Box(
-        modifier = Modifier
-            .size(width = 68.dp, height = 54.dp)
-            .clip(shape)
-            .background(if (isOpen) PaperSheetStyle.SealVermilion.copy(alpha = 0.14f) else PaperSheetStyle.PaperStone)
-            .border(
-                width = if (isOpen) 1.6.dp else 1.dp,
-                color = if (isOpen) PaperSheetStyle.SealVermilion else PaperSheetStyle.PaperEdgeBorder,
-                shape = shape,
-            )
-            .clickable(enabled = enabled, onClick = onClick)
-            .alpha(if (enabled) 1f else 0.24f),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Canvas(Modifier.size(width = 42.dp, height = 18.dp)) {
-                val knobW = 6.dp.toPx()
-                val knobH = size.height * 0.56f
-                val knobY = (size.height - knobH) * 0.5f
-                val rollH = size.height * 0.84f
-                val rollY = (size.height - rollH) * 0.5f
-                val rollX = knobW * 0.7f
-                val rollW = size.width - rollX * 2f
-                // Wooden roller knobs on both ends.
-                drawRoundRect(PaperSheetStyle.WoodDark, Offset(0f, knobY), Size(knobW, knobH), CornerRadius(2.dp.toPx()))
-                drawRoundRect(PaperSheetStyle.WoodDark, Offset(size.width - knobW, knobY), Size(knobW, knobH), CornerRadius(2.dp.toPx()))
-                // Rolled warm Xuan parchment cylinder.
-                drawRoundRect(PaperSheetStyle.PaperWarmFallback, Offset(rollX, rollY), Size(rollW, rollH), CornerRadius(4.dp.toPx()))
-                drawRoundRect(PaperSheetStyle.PaperEdgeBorder, Offset(rollX, rollY + rollH * 0.65f), Size(rollW, rollH * 0.35f), CornerRadius(3.dp.toPx()))
-                // Vermilion silk tie ribbon around the middle.
-                val tieW = 5.dp.toPx()
-                drawRect(PaperSheetStyle.SealVermilion, Offset((size.width - tieW) * 0.5f, rollY), Size(tieW, rollH))
-            }
-            Text(
-                text = UiText.SCROLL,
-                color = if (isOpen) PaperSheetStyle.SealVermilion else PaperSheetStyle.PaperStoneText,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Medium,
-            )
-        }
     }
 }

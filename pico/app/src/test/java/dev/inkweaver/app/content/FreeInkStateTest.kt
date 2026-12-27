@@ -16,14 +16,10 @@ class FreeInkStateTest {
         val state = FreeInkState()
         assertTrue(state.strokes.isEmpty())
         assertNull(state.activeStroke)
-        assertEquals(InkToolMode.DRAW, state.mode)
-        assertNull(state.selectedStrokeId)
-        assertNull(state.selectedPointIndex)
         assertFalse(state.isInteracting)
-        assertFalse(state.canUndo)
 
         // Safe no-ops on blank canvas
-        assertFalse(state.undo())
+        assertNull(state.washLast())
         assertNull(state.endStroke())
         assertTrue(StrokeToFormAdapter.toFormStrokes(state.strokes).isEmpty())
     }
@@ -65,119 +61,27 @@ class FreeInkStateTest {
         assertEquals(2, state.strokes.size)
         assertEquals(stroke1.id, state.strokes[0].id)
         assertEquals(dot.id, state.strokes[1].id)
-        assertTrue(state.canUndo)
     }
 
     @Test
-    fun editMoves2DUpDownLeftRightWithImmediateEdgeReversalAndRigidShortMark() {
+    fun washingTakesTheLastStrokeOffAsOftenAsThereAreStrokes() {
         val state = FreeInkState()
-
-        // Horizontal stroke from x = -0.30 to +0.30 at y = 0.0
-        state.beginStroke(PaperPoint(-0.30f, 0.0f))
-        state.appendStrokePoint(PaperPoint(0.30f, 0.0f))
-        val line = state.endStroke()!!
-        val midIdx = line.points.size / 2
-        val originalAnchor = line.points[midIdx]
-
-        // Switch to EDIT and test hit + upward drag + overshoot + immediate reversal.
-        state.setMode(InkToolMode.EDIT)
-        val hit = state.findNearestStrokeHit(PaperPoint(originalAnchor.x, 0.02f), maxDistancePaper = 0.05f)
-        assertNotNull(hit)
-        assertEquals(line.id, hit!!.strokeId)
-
-        assertTrue(state.beginEdit(hit.strokeId, hit.pointIndex))
-        state.applyEditStep(0.0f, 0.10f)
-        val afterUp = state.strokes[0].points[hit.pointIndex]
-        assertEquals(originalAnchor.y + 0.10f, afterUp.y, 1e-5f)
-        assertEquals(originalAnchor.x, afterUp.x, 1e-5f)
-
-        // Overshoot past PAPER_MAX_Y (0.26f), then reverse downward -0.08f immediately.
-        state.applyEditStep(0.0f, 0.50f)
-        assertEquals(FreeInkState.PAPER_MAX_Y, state.strokes[0].points[hit.pointIndex].y, 1e-5f)
-        state.applyEditStep(0.0f, -0.08f)
-        assertEquals(FreeInkState.PAPER_MAX_Y - 0.08f, state.strokes[0].points[hit.pointIndex].y, 1e-5f)
-
-        // Horizontal right edit and overshoot past PAPER_MAX_X, then reverse left.
-        state.applyEditStep(0.90f, 0.0f)
-        assertEquals(FreeInkState.PAPER_MAX_X, state.strokes[0].points[hit.pointIndex].x, 1e-5f)
-        state.applyEditStep(-0.15f, 0.0f)
-        assertEquals(FreeInkState.PAPER_MAX_X - 0.15f, state.strokes[0].points[hit.pointIndex].x, 1e-5f)
-
-        state.endEdit()
-        val retained = state.strokes[0].points[hit.pointIndex]
-        assertEquals(FreeInkState.PAPER_MAX_X - 0.15f, retained.x, 1e-5f)
-        assertEquals(FreeInkState.PAPER_MAX_Y - 0.08f, retained.y, 1e-5f)
-
-        // Endpoints stay bounded & unaffected far outside cosine radius when original span is wide.
-        assertEquals(0.0f, state.strokes[0].points.first().y, 1e-5f)
-        assertEquals(0.0f, state.strokes[0].points.last().y, 1e-5f)
-
-        // Missed hit clears selection and does not trap input.
-        assertNull(state.findNearestStrokeHit(PaperPoint(-0.45f, -0.24f), maxDistancePaper = 0.03f))
-        state.recordMissedHit()
-        assertFalse(state.isInteracting)
-        assertNull(state.selectedStrokeId)
-
-        // Short dot moves rigidly when edited.
-        state.setMode(InkToolMode.DRAW)
-        state.beginStroke(PaperPoint(0.0f, -0.15f))
-        val dot = state.endStroke()!!
-        state.setMode(InkToolMode.EDIT)
-        val dotHit = state.findNearestStrokeHit(PaperPoint(0.01f, -0.14f), maxDistancePaper = 0.04f)
-        assertNotNull(dotHit)
-        assertTrue(state.beginEdit(dot.id, 0))
-        state.applyEditStep(0.08f, 0.05f)
-        state.endEdit(cancelled = true)
-        assertFalse(state.isInteracting)
-        val movedDot = state.strokes.first { it.id == dot.id }.points[0]
-        assertEquals(0.08f, movedDot.x, 1e-5f)
-        assertEquals(-0.10f, movedDot.y, 1e-5f)
-    }
-
-    @Test
-    fun undoAndResetWorkForDrawsEditsAndPreventStaleEntry() {
-        val state = FreeInkState()
-
-        // Draw stroke 1
-        state.beginStroke(PaperPoint(-0.2f, 0.0f))
-        state.appendStrokePoint(PaperPoint(0.2f, 0.0f))
-        val s1 = state.endStroke()!!
-
-        // Edit stroke 1 upward
-        state.setMode(InkToolMode.EDIT)
-        assertTrue(state.beginEdit(s1.id, s1.points.size / 2))
-        state.applyEditStep(0.0f, 0.12f)
-        state.endEdit()
-        val editedY = state.strokes[0].points[s1.points.size / 2].y
-        assertTrue(editedY > 0.11f)
-
-        // Capture immutable entry snapshot BEFORE undo/reset
-        val capturedEntry = state.captureEntrySnapshot()
-        assertEquals(1, capturedEntry.strokes.size)
-        assertEquals(editedY, capturedEntry.strokes[0].points[s1.points.size / 2].y, 1e-6f)
-
-        // Undo reverts the edit back to flat y = 0.0f
-        assertTrue(state.undo())
-        assertEquals(0.0f, state.strokes[0].points[s1.points.size / 2].y, 1e-6f)
-
-        // Second undo removes stroke 1
-        assertTrue(state.undo())
-        assertTrue(state.strokes.isEmpty())
-        assertFalse(state.canUndo)
-
-        // Entry snapshot captured earlier remains immutable
-        assertEquals(1, capturedEntry.strokes.size)
-        assertEquals(editedY, capturedEntry.strokes[0].points[s1.points.size / 2].y, 1e-6f)
-
-        // Reset clears everything cleanly and entry snapshot after reset is empty
-        state.setMode(InkToolMode.DRAW)
-        state.beginStroke(PaperPoint(-0.1f, -0.1f))
-        state.appendStrokePoint(PaperPoint(0.1f, 0.1f))
-        state.endStroke()
-        state.reset()
-        val clearedEntry = state.captureEntrySnapshot()
-        assertTrue(clearedEntry.strokes.isEmpty())
-        assertTrue(StrokeToFormAdapter.toFormStrokes(clearedEntry.strokes).isEmpty())
+        val random = kotlin.random.Random(System.nanoTime())
+        val drawn = List(1 + random.nextInt(80)) {
+            state.beginStroke(PaperPoint(random.nextFloat() - 0.5f, random.nextFloat() * 0.5f - 0.25f))
+            state.appendStrokePoint(PaperPoint(random.nextFloat() - 0.5f, random.nextFloat() * 0.5f - 0.25f))
+            state.endStroke()!!
+        }
+        val captured = state.captureEntrySnapshot()
+        for (left in drawn.indices.reversed()) {
+            val revision = state.revision
+            assertEquals(drawn[left], state.washLast())
+            assertEquals(drawn.take(left), state.strokes)
+            assertTrue(state.revision > revision)
+        }
+        assertNull(state.washLast())
+        // The entry snapshot captured earlier remains as it was.
+        assertEquals(drawn, captured.strokes)
     }
 
     @Test
@@ -256,7 +160,7 @@ class FreeInkStateTest {
     }
 
     @Test
-    fun longContinuousZigzagBeyondOldCapRetainsSuffixUndoAndSpatialEntry() {
+    fun longContinuousZigzagBeyondOldCapRetainsSuffixWashAndSpatialEntry() {
         val state = FreeInkState()
         val start = PaperPoint(-0.45f, -0.20f)
         assertTrue(state.beginStroke(start))
@@ -304,58 +208,8 @@ class FreeInkStateTest {
         assertEquals(expectedSuffix.x, projSuffix.x, 1e-4f)
         assertEquals(expectedSuffix.y, projSuffix.y, 1e-4f)
 
-        // One logical Undo removes the entire long zigzag stroke back to blank paper.
-        assertTrue(state.undo())
-        assertTrue(state.strokes.isEmpty())
-        assertFalse(state.canUndo)
-    }
-
-    @Test
-    fun exactReverseEditDoesNotRecordNoopUndoWhileNonzeroEditDoes() {
-        val state = FreeInkState()
-
-        // Exact PM reproducer: dot at (0,0), +0.125 Y, -0.125 Y, release, Undo removes dot.
-        assertTrue(state.beginStroke(PaperPoint(0.0f, 0.0f)))
-        val dot = state.endStroke()!!
-        state.setMode(InkToolMode.EDIT)
-        assertTrue(state.beginEdit(dot.id, 0))
-        state.applyEditStep(0.0f, 0.125f)
-        state.applyEditStep(0.0f, -0.125f)
-        state.endEdit()
-        assertEquals(0.0f, state.strokes[0].points[0].x, 1e-6f)
-        assertEquals(0.0f, state.strokes[0].points[0].y, 1e-6f)
-        assertTrue(state.undo())
-        assertTrue("First Undo must remove dot rather than consuming a no-op edit", state.strokes.isEmpty())
-        assertFalse(state.canUndo)
-
-        // Cancelled sub-pixel reversal (simulating ray/touch rounding drift of 0.3 mm).
-        state.setMode(InkToolMode.DRAW)
-        state.beginStroke(PaperPoint(0.0f, 0.0f))
-        val dot2 = state.endStroke()!!
-        state.setMode(InkToolMode.EDIT)
-        assertTrue(state.beginEdit(dot2.id, 0))
-        state.applyEditStep(0.0f, 0.1f)
-        state.applyEditStep(0.0f, 0.1f)
-        state.applyEditStep(0.0f, -0.2003f)
-        state.endEdit(cancelled = true)
-        assertEquals(0.0f, state.strokes[0].points[0].y, 1e-6f)
-        assertTrue(state.undo())
-        assertTrue("Cancelled sub-pixel no-op edit must not consume Undo", state.strokes.isEmpty())
-
-        // Genuine nonzero edit (+0.125, -0.05 -> +0.075) MUST record one Undo step.
-        state.setMode(InkToolMode.DRAW)
-        state.beginStroke(PaperPoint(0.0f, 0.0f))
-        val dot3 = state.endStroke()!!
-        state.setMode(InkToolMode.EDIT)
-        assertTrue(state.beginEdit(dot3.id, 0))
-        state.applyEditStep(0.0f, 0.125f)
-        state.applyEditStep(0.0f, -0.05f)
-        state.endEdit()
-        assertEquals(0.075f, state.strokes[0].points[0].y, 1e-5f)
-        assertTrue(state.undo())
-        assertEquals(1, state.strokes.size)
-        assertEquals(0.0f, state.strokes[0].points[0].y, 1e-6f)
-        assertTrue(state.undo())
+        // One wash removes the entire long zigzag stroke back to blank paper.
+        assertNotNull(state.washLast())
         assertTrue(state.strokes.isEmpty())
     }
 }
