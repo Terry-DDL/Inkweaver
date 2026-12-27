@@ -317,7 +317,9 @@ fun DebugWorldStage() {
         controller.setWalkOffset(-DebugWorldActivity.sideMetres, 0f, 0f)
         controller.setOrbitView(orbitDeg, lookAway)
         controller.setDebugWalkPhase(DebugWorldActivity.walkPhase)
-        if (DebugWorldActivity.downDeg != 0f) controller.setWalkView(-DebugWorldActivity.sideMetres, 0f, 0f, 0f, DebugWorldActivity.downDeg)
+        if (DebugWorldActivity.downDeg != 0f || DebugWorldActivity.upMetres != 0f) {
+            controller.setWalkView(-DebugWorldActivity.sideMetres, -DebugWorldActivity.upMetres, 0f, 0f, DebugWorldActivity.downDeg)
+        }
         if (pitchDeg != 0f) {
             // Tips the world toward a standing viewer, around the eyes.
             val a = -pitchDeg * PI.toFloat() / 180f

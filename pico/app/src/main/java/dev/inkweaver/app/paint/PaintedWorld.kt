@@ -90,7 +90,7 @@ class PaintedWorld private constructor(
     val airMist: PetalFall? = null,
     /** Short grass that goes with the person, or null (IW-204). */
     internal val carpet: Carpet? = null,
-    /** The meshes of [carpet], one for each ring. */
+    /** The meshes of [carpet], one for each ring and then one for each sector of ribbons. */
     internal val carpetBatches: List<PaintedBatch> = emptyList(),
 ) {
     /** For each subject that is sculpted in shells (IW-114), by its number. */
@@ -476,16 +476,29 @@ class PaintedWorld private constructor(
                 else -> Meadow(patches ?: GroundLight(world.ground, palette, seed), sow).plant(world.ground)
             }
             val fields = sow.fields(room)
-            val sample = CarpetSwitch.sample
-            val carpet = if (sample == 0 || !rich || world.ground != Ground.GRASS) null else {
-                val rings = Carpet.rings(sample)
-                // Near tiles may reach a path's edge; the large far ones keep farther off.
-                Carpet(rings, listOf(0.45f, 0.75f, 1.1f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }) { x, z -> if (world.land.flat) 0f else world.land.height(x, z) }
+            val carpet = if (!rich || world.ground != Ground.GRASS) null else {
+                val rings = Carpet.rings()
+                val height = { x: Float, z: Float -> if (world.land.flat) 0f else world.land.height(x, z) }
+                val light = patches ?: GroundLight(world.ground, palette, seed)
+                val shift = GroundPainting.shiftOf(seed)
+                val paper = Painter.rgb(palette.paper)
+                // The colour of the ground at a place, with the air that lies over it far off, as the ground picture has it.
+                val colour = { x: Float, z: Float ->
+                    val c = FloatArray(3)
+                    GroundPainting.GRASS.at(x, z, shift, c)
+                    val lit = light.tint(x, z); val grown = Sward.tint(x, z)
+                    val air = Painter.step(15f, 95f, kotlin.math.hypot(x, z)) * 0.7f
+                    for (i in 0..2) c[i] = Painter.mix(c[i] * lit[i] * grown[i], paper[i], air)
+                    c
+                }
+                val ribbons = Ribbons.meshes(seed, { x, z -> sow.open(x, z, 0.2f) && sow.clear(x, z) > 0.6f }, { x, z -> sow.room(x, z, 0f) }, height, colour)
+                // Near tiles may reach a path's edge; the larger ones keep farther off.
+                Carpet(rings, listOf(0.45f, 0.75f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }, height, sow::clear, ribbons)
             }
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift, carpet, carpet?.rings?.map { it.mesh.batch(painter, 0f) }.orEmpty())
+            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
                 .also { w ->
                     w.itemRanges = ranges
                     w.eyeBindings = eyeSpecs

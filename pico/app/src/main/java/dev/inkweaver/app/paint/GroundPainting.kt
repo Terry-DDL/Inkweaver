@@ -75,6 +75,7 @@ internal class GroundPainting(
         canvas.wash { x, z, out ->
             val k = of.at(x, z, shift, out)
             if (sea) { val c = lit(out, x, z); c.copyInto(out) } else light?.tint(x, z, tint)?.let { for (i in 0..2) out[i] *= it[i] }
+            if (of === GRASS) Sward.tint(x, z, tint).let { for (i in 0..2) out[i] *= it[i] }
             out[3] = k * WASH_INK + (1 - (light?.ink(x, z) ?: 1f)) * 0.8f
         }
     }
@@ -425,6 +426,9 @@ internal class GroundPainting(
         /** Pixels, metres and metres per pixel: 1.6 cm. */
         const val SIZE = 2048
         const val WIDTH = 32f
+
+        /** How far the noise of the washes is moved for a world's [seed]. */
+        internal fun shiftOf(seed: Long) = Dice(seed * 23 + 9).range(0f, 300f)
         private const val BILLOWS = 140
         private const val TURN = 2 * PI.toFloat()
         private const val REACH = 15.6f
@@ -439,7 +443,7 @@ internal class GroundPainting(
         /** How far the edge wanders in and out. */
         private const val WAVER = 1.2f
 
-        private val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
+        internal val GRASS = Base(0x7f9e66, 0x4f7f54, 1.6f, 0.8f)
         private val SAND = Base(0xf0d2a2, 0xe2c290, 1.25f, 0.14f)
         private val SNOW = Base(0xf3f8ff, 0xb4cae0, 1.5f, 0.55f)
         internal val SEABED = Base(0xd2c9a6, 0xb8af8e, 1.15f, 0.22f)

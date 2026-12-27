@@ -60,15 +60,14 @@ internal object Grasses {
         for (n in 0 until clumps) {
             val x = -tile / 2 + (n % side + d.range(0f, 1f)) * step
             val z = -tile / 2 + (n / side + d.range(0f, 1f)) * step
-            // A whole clump is taller or shorter than its neighbour, and turns a little out of the wind.
-            val tall = d.range(0f, 1f)
+            // A clump turns a little out of the wind. None is taller than the next: the tile repeats, and would show bands.
             val turn = d.range(-0.5f, 0.5f)
             val tip = FoliageBuilder.blend(if (d.next() < 0.7f) SUNNY.body else SHADED.body, PALE, d.range(0.3f, 0.65f))
             for (i in n * blades / clumps until (n + 1) * blades / clumps) {
                 val r = step * 0.85f * sqrt(d.next()); val q = d.range(0f, 6.283f)
                 // Every third blade lies low under the others, so that no floor shows from the side the wind blows to.
                 val under = i % 3 == 0
-                val h = Painter.mix(low, high, (0.55f + tall * 0.25f + d.next() * 0.3f).coerceAtMost(1f))
+                val h = Painter.mix(low, high, (0.62f + d.next() * 0.4f).coerceAtMost(1f))
                 val a = if (under) turn + d.range(-1.2f, 1.2f) else turn + d.range(-0.9f, 0.9f)
                 val w = width * d.range(0.9f, 1.08f); val strong = d.range(0.35f, 0.6f)
                 val bx = x + cos(q) * r; val bz = z + sin(q) * r
@@ -92,8 +91,8 @@ internal object Grasses {
         triangle(l, r, m); triangle(l, m, t)
     }
 
-    /** Between the ground's own wash and its darker one (GroundPainting). */
-    private val GROUND = Painter.rgb(0x6f9560)
+    /** The ground's own wash (GroundPainting). */
+    private val GROUND = Painter.rgb(0x7f9e66)
     /** Lighter than the body of the grass and far less yellow than its sunny tip. */
     private val PALE = Painter.rgb(0xb2c482)
     /** Blades of one clump. */

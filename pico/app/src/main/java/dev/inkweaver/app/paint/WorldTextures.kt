@@ -679,10 +679,12 @@ object WorldTextures {
                         val blade = smoothstep(0.58f, 0.84f, n2(dx * 6.5f, dz * 1.9f, 2)) * 0.32f * (1f - smoothstep(4f, 26f, r))
                         val ton = (smoothstep(0.40f, 0.80f, b) * 0.28f + blade) * fadeDist
                         val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
+                        // Grown over to the hills, not a smooth sheet (IW-220).
+                        val grown = Sward.tint(dx, dz)
                         dryGroundSample(
-                            0.50f + (0.24f - 0.50f) * ct,
-                            0.62f + (0.42f - 0.62f) * ct,
-                            0.40f + (0.30f - 0.40f) * ct,
+                            (0.50f + (0.24f - 0.50f) * ct) * grown[0],
+                            (0.62f + (0.42f - 0.62f) * ct) * grown[1],
+                            (0.40f + (0.30f - 0.40f) * ct) * grown[2],
                             (ton * 0.68f).coerceIn(0f, 0.78f),
                             smoothstep(15f, 95f, r) * 0.70f,
                             dx, dz,

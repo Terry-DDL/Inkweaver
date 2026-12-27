@@ -4,25 +4,22 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
 
-/**
- * Short standing grass that goes with the person (IW-204). The ground is cut into square cells; each cell always carries
- * the same tile at the same turn, so nothing changes when the person comes back. A fixed number of copies per sector is
- * moved from the cells left behind to the cells ahead; no mesh is uploaded while walking.
+/*
+ * Standing grass (IW-204, IW-220). Near the person a carpet goes with them: the ground is cut into square cells, each
+ * always carries the same tile at the same turn, and a fixed number of copies per sector moves from the cells left behind
+ * to the cells ahead. Farther off, where one looks along the ground, low ribbons of [Ribbons] stand one behind the other.
  */
-internal object CarpetSwitch {
-    /** 0 leaves the world as it was (the default until the owner picks), 1 is the dense sample A, 2 the half-dense B. */
-    @Volatile var sample = 0
-}
 
 /** One ring of the carpet: [tile] metres a side, from [inner] to [outer] metres, growing and sinking over [rim] metres. */
 internal class CarpetRing(
     val tile: Float, val inner: Float, val outer: Float, val rim: Float,
     val sectors: Int, val capacity: Int, val mesh: Foliage,
-    /** Calm mown-looking places lie between drifts of thick grass (sample B). */
-    val drifts: Boolean = false,
 ) {
     /** Height of the grass at [d] metres from the person, 0 to 1, in tenths so that standing still writes nothing. */
     fun grown(d: Float): Float {
@@ -36,7 +33,11 @@ internal class CarpetRing(
 internal data class CarpetCopy(val x: Float, val y: Float, val z: Float, val yaw: Float, val height: Float, val mirrored: Boolean)
 
 /** Which copy of each sector stands in which cell, as the person moves. */
-internal class CarpetLayout(private val ring: CarpetRing, private val open: (Float, Float) -> Boolean, private val ground: (Float, Float) -> Float) {
+internal class CarpetLayout(
+    private val ring: CarpetRing, private val open: (Float, Float) -> Boolean, private val ground: (Float, Float) -> Float,
+    /** Metres from a place to the foot of what was drawn. */
+    private val clear: (Float, Float) -> Float = { _, _ -> Float.MAX_VALUE },
+) {
     private val slots = Array(ring.sectors) { LongArray(ring.capacity) { NONE } }
     val copies = Array(ring.sectors) { arrayOfNulls<CarpetCopy>(ring.capacity) }
     private val free = HashMap<Long, Boolean>()
@@ -52,7 +53,7 @@ internal class CarpetLayout(private val ring: CarpetRing, private val open: (Flo
                 if (ring.grown(d) <= 0f) continue
                 val key = (i.toLong() shl 32) or (j.toLong() and 0xffffffffL)
                 if (!free.getOrPut(key) { open(x, z) }) continue
-                wanted[sectorOf(x - px, z - pz)].add(d to key)
+                wanted[sectorOf(x - px, z - pz, ring.sectors)].add(d to key)
             }
         }
         for (s in 0 until ring.sectors) {
@@ -77,16 +78,13 @@ internal class CarpetLayout(private val ring: CarpetRing, private val open: (Flo
         // The wind is one for the whole meadow, so a tile is never turned about; it is mirrored across the wind instead.
         val mirrored = (h ushr 3) and 1 == 1
         val yaw = (((h ushr 4) and 7) / 7f - 0.5f) * 0.24f
-        val tall = 0.9f + ((h ushr 7) and 15) / 15f * 0.1f
-        val calm = if (ring.drifts) thickness(x, z) else 1f
-        // In a calm place the tile stands lower in the ground: only the tips of the taller blades are left, as after mowing.
-        // Pressing it flat instead would leave every blade lying there and look no different.
-        return CarpetCopy(x, ground(x, z) - (1f - calm) * SINK, z, yaw, tall * ring.grown(d), mirrored)
+        // Tall in a drift and low beside it, and low round what was drawn, so that a small being is seen whole.
+        val drift = 0.72f + 0.36f * Sward.drift(x, z) + ((h ushr 7) and 15) / 15f * 0.06f
+        val free = LOW + (1f - LOW) * Painter.step(0.1f, 1f, clear(x, z) - ring.tile / 2)
+        return CarpetCopy(x, ground(x, z), z, yaw, drift * free * ring.grown(d), mirrored)
     }
 
-    private fun sectorOf(dx: Float, dz: Float) = (((atan2(dx, dz) + PI.toFloat()) / (2 * PI.toFloat()) * ring.sectors).toInt()).mod(ring.sectors)
-
-    /** Whether any of sector [s] can be seen by a head turned toward ([ax], [az]). */
+        /** Whether any of sector [s] can be seen by a head turned toward ([ax], [az]). */
     fun seen(s: Int, ax: Float, az: Float): Boolean {
         // Looking nearly straight down shows the grass all round the feet, and nothing farther off.
         if (hypot(ax, az) < STEEP) return ring.inner <= 0f
@@ -98,42 +96,147 @@ internal class CarpetLayout(private val ring: CarpetRing, private val open: (Flo
 
     companion object {
         private const val NONE = Long.MIN_VALUE
+        fun sectorOf(dx: Float, dz: Float, sectors: Int) = (((atan2(dx, dz) + PI.toFloat()) / (2 * PI.toFloat()) * sectors).toInt()).mod(sectors)
         /** 83 degrees to either side: well beyond what the eyes see, so that a quick turn shows no hole. */
         const val HALF_VIEW = 1.45f
         /** Below this length of the level part of the view the person looks down at their feet (75 degrees or more). */
         const val STEEP = 0.25f
-        /** What [thickness] is in a calm place. */
-        const val CALM = 0.28f
-        /** Metres a tile would be let into the ground if it were all calm. */
-        const val SINK = 0.11f
-
-        /** 1 in a drift of thick grass, [CALM] in a mown-looking place; about two thirds of the ground is thick. */
-        fun thickness(x: Float, z: Float): Float =
-            CALM + (1f - CALM) * Painter.step(DRIFT_FROM, DRIFT_FROM + 0.12f, Noise.value(x * 0.28f, 3.7f, z * 0.28f))
-
-        private const val DRIFT_FROM = 0.34f
+        /** How much of its height the carpet keeps at the foot of what was drawn. */
+        const val LOW = 0.4f
     }
 }
 
-/** The rings of one world, and what they may not grow on. */
-class Carpet internal constructor(internal val rings: List<CarpetRing>, internal val open: List<(Float, Float) -> Boolean>, internal val ground: (Float, Float) -> Float) {
+/** The rings and ribbons of one world, and what they may not grow on. */
+class Carpet internal constructor(
+    internal val rings: List<CarpetRing>, internal val open: List<(Float, Float) -> Boolean>, internal val ground: (Float, Float) -> Float,
+    internal val clear: (Float, Float) -> Float = { _, _ -> Float.MAX_VALUE },
+    /** One mesh for each sector round the middle of the world. */
+    internal val ribbons: List<Foliage> = emptyList(),
+) {
     internal companion object {
         /**
-         * Thick to 3.5 m, thinner to 6 m, small clumps beyond. [sample] 1 is thick everywhere, 2 has drifts and calm
-         * places. At most [LIMIT] triangles in view over all rings, and twelve draw calls.
+         * Thick to 3.5 m and thinner to 6 m; the ribbons go on from there. At most [LIMIT] triangles in view over the
+         * rings and ribbons, and sixteen draw calls.
          */
-        fun rings(sample: Int): List<CarpetRing> {
-            val drifts = sample == 2
-            return listOf(
-                CarpetRing(NEAR_TILE, 0f, 3.8f, 0.4f, 6, 9, Grasses.carpet(NEAR_TILE, 1990, 0.0076f, 0.06f, 0.18f, 1), drifts),
-                CarpetRing(MID_TILE, 3.4f, 6.2f, 1.2f, 4, 10, Grasses.carpet(MID_TILE, 672, 0.0075f, 0.06f, 0.16f, 0), drifts),
-                CarpetRing(FAR_TILE, 5.6f, 16f, 2.5f, 2, 52, Grasses.carpet(FAR_TILE, 72, 0.016f, 0.05f, 0.09f, 0), drifts),
-            )
-        }
+        fun rings(): List<CarpetRing> = listOf(
+            CarpetRing(NEAR_TILE, 0f, 3.8f, 0.4f, 6, 8, Grasses.carpet(NEAR_TILE, 2120, 0.0076f, 0.06f, 0.18f, 1)),
+            CarpetRing(MID_TILE, 3.4f, 6.2f, 1.2f, 4, 10, Grasses.carpet(MID_TILE, 672, 0.0075f, 0.06f, 0.16f, 0)),
+        )
 
-        const val LIMIT = 115_000
+        const val LIMIT = 125_000
         private const val NEAR_TILE = 1.2f
         private const val MID_TILE = 2f
-        private const val FAR_TILE = 3f
+    }
+}
+
+/**
+ * Low ribbons of grass from 5 m outward: each an opaque strip 1.5 to 3 m long whose upper edge is a comb of blades,
+ * turned any way, following the ground. They fill the view rather than the area.
+ */
+internal object Ribbons {
+    const val SECTORS = 6
+    /** Closer to the middle there is carpet alone; from [NEAR_END] they stand farther apart, and at [END] they stop. */
+    const val START = 4.5f
+    const val NEAR_END = 18f
+    const val END = 44f
+
+    /**
+     * [open] says whether grass may stand at a place, [room] how high; [ground] is the height of the land and [colour] the
+     * sRGB colour the ground has there.
+     */
+    fun meshes(
+        seed: Long, open: (Float, Float) -> Boolean, room: (Float, Float) -> Float, ground: (Float, Float) -> Float,
+        colour: (Float, Float) -> FloatArray,
+    ): List<Foliage> {
+        val out = List(SECTORS) { FoliageBuilder() }
+        val dice = Dice(seed * 31 + 7)
+        // Metres between ribbons behind one another, between the blades of one, and the width of a blade at its foot.
+        band(out, dice, START, NEAR_END, 0.7f, 0.125f, 0.2f, open, room, ground, colour)
+        band(out, dice, NEAR_END, END, 1.5f, 0.25f, 0.42f, open, room, ground, colour)
+        return out.mapNotNull { it.build() }
+    }
+
+    private fun band(
+        out: List<FoliageBuilder>, d: Dice, from: Float, to: Float, apart: Float, step: Float, width: Float,
+        open: (Float, Float) -> Boolean, room: (Float, Float) -> Float, ground: (Float, Float) -> Float, colour: (Float, Float) -> FloatArray,
+    ) {
+        val cell = sqrt(LENGTH * apart)
+        val n = ceil(to / cell).toInt()
+        for (i in -n until n) for (j in -n until n) {
+            val x = (i + d.range(0f, 1f)) * cell; val z = (j + d.range(0f, 1f)) * cell
+            val r = hypot(x, z)
+            val a = d.range(0f, 2 * PI.toFloat()); val long = d.range(1.5f, 3f)
+            if (r < from || r >= to) continue
+            val into = out[CarpetLayout.sectorOf(x, z, SECTORS)]
+            val cx = cos(a); val cz = sin(a)
+            val bow = d.range(-0.25f, 0.25f)
+            val teeth = (long / step).toInt()
+            for (t in 0 until teeth) {
+                val u = (t + 0.5f) / teeth - 0.5f
+                val q = bow * (0.25f - u * u) + d.range(-0.03f, 0.03f)
+                val px = x + cx * u * long - cz * q; val pz = z + cz * u * long + cx * q
+                val pr = hypot(px, pz)
+                val drift = Sward.drift(px, pz)
+                // The ends run out low, and the whole grows out of the carpet and sinks into the painting.
+                val ends = 0.55f + 0.45f * Painter.step(0f, 0.25f, 0.5f - abs(u))
+                val edge = Painter.step(START, START + 1.5f, pr) * (1f - Painter.step(END - 6f, END, pr))
+                val h = minOf(Painter.mix(LOW, TALL, drift) * d.range(0.65f, 1.1f) * ends * edge, room(px, pz))
+                if (h < 0.04f || !open(px, pz)) continue
+                val foot = colour(px, pz)
+                val tip = FoliageBuilder.blend(foot, if (drift > 0.5f) PALE else DARK, 0.3f + abs(drift - 0.5f) * 0.8f + d.range(-0.1f, 0.15f))
+                val half = width / 2 * d.range(0.8f, 1.2f)
+                val l = into.vertex(px - cx * half, ground(px - cx * half, pz - cz * half) - 0.01f, pz - cz * half, foot, 0.4f)
+                val rr = into.vertex(px + cx * half, ground(px + cx * half, pz + cz * half) - 0.01f, pz + cz * half, foot, 0.4f)
+                // Every tip bends with the one wind, toward +x, and a little out of the strip so that it shows from above.
+                val lean = h * d.range(0.1f, 0.6f)
+                into.triangle(l, rr, into.vertex(px + lean, ground(px, pz) + h, pz + d.range(-0.4f, 0.4f) * h, tip, 0.25f))
+            }
+        }
+    }
+
+    /** Whether sector [s] can be seen from ([px], [pz]) by a head turned toward ([ax], [az]). */
+    fun seen(s: Int, px: Float, pz: Float, ax: Float, az: Float): Boolean {
+        val level = hypot(ax, az)
+        val widest = cos(CarpetLayout.HALF_VIEW)
+        for (k in 0..4) {
+            val b = (s + k / 4f) / SECTORS * 2 * PI.toFloat() - PI.toFloat()
+            for (r in RADII) {
+                val dx = sin(b) * r - px; val dz = cos(b) * r - pz
+                val d = hypot(dx, dz)
+                // Underfoot they show whichever way the head is turned.
+                if (d < 4f) return true
+                if (level >= CarpetLayout.STEEP && dx * ax + dz * az >= widest * d * level) return true
+            }
+        }
+        return false
+    }
+
+    private val RADII = floatArrayOf(START, 7f, 10f, 14f, NEAR_END, 24f, 32f, END)
+    /** The mean length of a ribbon, and how high its blades stand beside a drift and in one. */
+    private const val LENGTH = 2.25f
+    private const val LOW = 0.17f
+    private const val TALL = 0.35f
+    private val PALE = Painter.rgb(0xc4d08c)
+    private val DARK = Painter.rgb(0x3c6e52)
+}
+
+/** What grows where, for the painted ground, the carpet, the ribbons and the flowers alike. The wind blows toward +x. */
+internal object Sward {
+    /** 1 in a drift of tall pale grass, 0 where it is low and dark. */
+    fun drift(x: Float, z: Float): Float = Painter.step(0.38f, 0.64f, Noise.value(x * 0.13f + 31f, 2.6f, z * 0.2f + 7f))
+
+    /** Factors on the colour of grass ground: strokes and patches along the wind, longer and wider with distance. */
+    fun tint(x: Float, z: Float, out: FloatArray = FloatArray(3)): FloatArray {
+        val r = hypot(x, z)
+        fun stroke(long: Float, wide: Float) = Noise.value(x / long, 6.3f, z / wide) - 0.5f
+        var k = Painter.mix(stroke(1.6f, 0.4f), stroke(4f, 1.1f), Painter.step(14f, 28f, r))
+        k = Painter.mix(k, stroke(11f, 3f), Painter.step(40f, 70f, r))
+        k *= Painter.step(2.5f, 7f, r)
+        val d = (drift(x, z) - 0.5f) * Painter.step(2.5f, 7f, r)
+        val bright = 1f + 0.36f * k + 0.08f * d
+        out[0] = bright + 0.07f * d
+        out[1] = bright
+        out[2] = bright - 0.07f * d
+        return out
     }
 }
