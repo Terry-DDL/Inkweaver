@@ -46,6 +46,8 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         @Volatile var composeOverride: Composition? = null
         @Volatile var lifeFxName: String? = null
         var walkScript = false
+        @Volatile var downDeg = 0f
+        @Volatile var upMetres = 0f
         /** `walk_script=judge`: walks up, stands, walks round and leaves. */
         var judgeScript = false
         @Volatile var approachDist: Float = 0f
@@ -71,6 +73,9 @@ class DebugWorldActivity : SpatialLaunchActivity() {
         drawingName = intent?.getStringExtra("drawing")?.lowercase()
         moodOverride = intent?.getStringExtra("mood")?.lowercase()
         groundOverride = intent?.getStringExtra("ground")?.lowercase()
+        // IW-204: `down` looks down by so many degrees. IW-220: `up` stands so many metres higher, as on a rise.
+        upMetres = intent?.getStringExtra("up")?.toFloatOrNull() ?: 0f
+        downDeg = intent?.getStringExtra("down")?.toFloatOrNull() ?: 0f
         lightOverride = intent?.getStringExtra("light")?.lowercase()
         settingOverride = intent?.getStringExtra("setting")?.lowercase()
         pitchDeg = intent?.getStringExtra("pitch_deg")?.toFloatOrNull() ?: 0f

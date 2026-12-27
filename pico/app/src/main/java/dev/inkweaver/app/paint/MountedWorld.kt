@@ -199,6 +199,8 @@ internal class MountedWorld(
         )
     }
     private var thingMoved = false
+    /** Short grass round the person, who starts where the stage has its eyes (IW-204). */
+    private val carpet = prepared.carpet?.let { CarpetMount(it.first, -origin.x, -origin.z) }
     private var debugWalkPhase: Float? = null
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
@@ -363,6 +365,9 @@ internal class MountedWorld(
                     fieldMetas[mounted] = meta
                 }
             }
+        }
+        prepared.carpet?.let { (_, meshes) ->
+            mounts += PaintLayer.NEAR to { carpet?.enqueue(queue, group, drawOrderGroup, meshes, parentOf(PaintLayer.NEAR), texture, sampler) }
         }
         for ((idx, pm) in prepared.batches.withIndex()) {
             val own = others.getOrNull(pm.batch.subject - 1)
@@ -730,6 +735,7 @@ internal class MountedWorld(
             val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer) * made[b.layer.ordinal]
             PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), op)
         }
+        carpet?.rise(p, w * height(PaintLayer.NEAR))
         for (b in group.instancedBatches) {
             val (a, z) = b.bloomWindow
             val meta = fieldMetas[b]
@@ -866,6 +872,7 @@ internal class MountedWorld(
         if (!suppressReactions && !lastAnimateSec.isNaN() && timeSec == lastAnimateSec && touch === lastRigTouchRef) return
         if (dt > 0f) avgFrameMs += (dt * 1000f - avgFrameMs) * 0.12f
         lastAnimateSec = timeSec
+        carpet?.follow(head)
         seaLight?.animate(timeSec)
         weatherCurtain?.animate(timeSec)
         val nearLean = run {

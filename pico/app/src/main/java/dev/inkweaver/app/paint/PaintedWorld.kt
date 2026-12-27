@@ -88,6 +88,10 @@ class PaintedWorld private constructor(
     val skinPicture: SkinPicture? = null,
     /** Slow-drifting thin mist ribbons for cloud worlds, or null. */
     val airMist: PetalFall? = null,
+    /** Short grass that goes with the person, or null (IW-204). */
+    internal val carpet: Carpet? = null,
+    /** The meshes of [carpet], one for each ring and then one for each sector of ribbons. */
+    internal val carpetBatches: List<PaintedBatch> = emptyList(),
 ) {
     /** For each subject that is sculpted in shells (IW-114), by its number. */
     internal var movingFans: Map<Int, List<dev.inkweaver.app.form.FanGeometry>> = emptyMap()
@@ -98,7 +102,7 @@ class PaintedWorld private constructor(
      * The ground within 16 m of the middle in fine strokes, to lay over the large ground picture just above its height. Takes
      * a second and 32 MB, so call it once in the background and let go of the arrays after the upload.
      */
-    fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel).paint()
+    fun paintGround(cancel: CancelCheck = CancelCheck.NEVER): GroundPicture = GroundPainting(layout, fields, patches, palette, seed, cancel, carpet != null).paint()
 
     /** Toward the sun or moon of this world. Everything that is lit takes it from here. */
     internal val sunDir: FloatArray get() = layout.plan.lightDir
@@ -144,6 +148,8 @@ class PaintedWorld private constructor(
 
         /** Where the viewer stands at first. */
         private val HOME = floatArrayOf(0f, 1.6f, 7f)
+        /** Height a ribbon may have per metre from the foot of what was drawn, so that a small being is seen whole. */
+        private const val RIBBON_SIGHT = 0.07f
 
         private val DRY = setOf(Ground.GRASS, Ground.SNOW, Ground.SAND)
 
@@ -472,10 +478,29 @@ class PaintedWorld private constructor(
                 else -> Meadow(patches ?: GroundLight(world.ground, palette, seed), sow).plant(world.ground)
             }
             val fields = sow.fields(room)
+            val carpet = if (!rich || world.ground != Ground.GRASS) null else {
+                val rings = Carpet.rings()
+                val height = { x: Float, z: Float -> if (world.land.flat) 0f else world.land.height(x, z) }
+                val light = patches ?: GroundLight(world.ground, palette, seed)
+                val shift = GroundPainting.shiftOf(seed)
+                val paper = Painter.rgb(palette.paper)
+                // The colour of the ground at a place, with the air that lies over it far off, as the ground picture has it.
+                val colour = { x: Float, z: Float ->
+                    val c = FloatArray(3)
+                    GroundPainting.GRASS.at(x, z, shift, c)
+                    val lit = light.tint(x, z); val grown = Sward.tint(x, z)
+                    val air = Painter.step(15f, 95f, kotlin.math.hypot(x, z)) * 0.7f
+                    for (i in 0..2) c[i] = Painter.mix(c[i] * lit[i] * grown[i], paper[i], air)
+                    c
+                }
+                val ribbons = Ribbons.meshes(seed, { x, z -> sow.open(x, z, 0.2f) && sow.clear(x, z) > 0.6f }, { x, z -> sow.clear(x, z) * RIBBON_SIGHT }, height, colour)
+                // Near tiles may reach a path's edge; the larger ones keep farther off.
+                Carpet(rings, listOf(0.45f, 0.75f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }, height, sow::clear, ribbons)
+            }
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift)
+            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
                 .also { w ->
                     w.itemRanges = ranges
                     w.eyeBindings = eyeSpecs
