@@ -114,6 +114,8 @@ fun HomeStage(
         onReturn = { isEntered = false },
     )
 
+    LaunchedEffect(Unit) { worldController.paperPlace.addRanges() }
+
     LaunchedEffect(Unit) {
         var maxMs = 0L; var slowest = "none"
         // A failed asset ends the wait of Enter, which gives the drawing back.
@@ -317,6 +319,8 @@ fun HomeStage(
             paperEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
             enteredControlsEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
             content.addEntity(homeRoot)
+            worldController.paperPlace.build()
+            homeRoot.addChild(worldController.paperPlace.root)
             homeRoot.addChild(worldCarry)
             worldCarry.addChild(worldController.rootEntity)
             worldSound.attachTo(homeRoot::addChild, worldController.rootEntity::addChild)
@@ -338,6 +342,8 @@ fun HomeStage(
             }
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.paintingHoldAlpha, frame.waitElapsedSec)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f))
+            // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
+            worldController.paperPlace.setShown(w < 0.999f)
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))

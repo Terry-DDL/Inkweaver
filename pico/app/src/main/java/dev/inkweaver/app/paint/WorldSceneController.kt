@@ -49,6 +49,8 @@ class WorldSceneController {
     /** Pure-Kotlin copy of [kitOriginOffset] so [dev.inkweaver.app.sound.WorldSound] shares the single origin. */
     val originOffset: Vec3 = Vec3(kitOriginOffset.x, kitOriginOffset.y, kitOriginOffset.z)
     private val drawOrderGroup = DrawOrderGroup.create()
+    /** Where the sheet waits (IW-201): beside [rootEntity], drawn before any world. */
+    internal val paperPlace = PaperPlace(drawOrderGroup)
     private val environment = SharedEnvironment(rootEntity, drawOrderGroup, kitOriginOffset)
 
     private val scenes = SceneBuilder(environment)
@@ -489,6 +491,7 @@ class WorldSceneController {
         releaseDynamicWorld()
         drops.release()
         environment.release()
+        paperPlace.release()
         worldVisible = false
         rootEntity.destroy(true)
     }
