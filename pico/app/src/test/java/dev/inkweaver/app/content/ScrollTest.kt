@@ -2,6 +2,7 @@ package dev.inkweaver.app.content
 
 import java.io.File
 import kotlin.math.atan
+import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -308,7 +309,7 @@ class ScrollTest {
             assertTrue("seed $seed #$n facing $facing", facing > 0.99f)
 
             // Comfortable height even when head looked down at the control bar.
-            assertTrue("seed $seed #$n pitch ${pose.pitchDeg}", pose.pitchDeg in -14.1f..6.1f)
+            assertTrue("seed $seed #$n pitch ${pose.pitchDeg}", pose.pitchDeg in -20.1f..6.1f)
 
             // Placed cleanly to the left of straight-ahead so the being's face at 0 deg stays visible.
             val flat = hypot(h.fx, h.fz)
@@ -335,5 +336,24 @@ class ScrollTest {
         val dOpen = sqrt((atOpen.x - anchor[0]).let { it * it } + (atOpen.y - anchor[1]).let { it * it } + (atOpen.z - anchor[2]).let { it * it })
         assertTrue("starts near left end of control bar ($dStart < $dOpen)", dStart < dOpen * 0.25f)
         assertTrue("unrolls horizontally (${nearStart.scaleX} < ${atOpen.scaleX})", nearStart.scaleX < atOpen.scaleX)
+    }
+
+    @Test
+    fun theScrollStandsOnTheSideTheBeingIsNot() {
+        val seed = System.nanoTime()
+        val rng = java.util.Random(seed)
+        repeat(200) { n ->
+            val h = HeadView.of(0f, 1.6f, 0f, 0f, 0f, 0f, 1f)
+            // Before the person, up to 30 degrees to a side, small or large.
+            val far = 2f + rng.nextFloat() * 3f
+            val at = rng.nextFloat() * 60f - 30f
+            val radius = 0.2f + rng.nextFloat() * 0.6f
+            val r = at * (PI.toFloat() / 180f)
+            val pose = ScrollPose.inFrontOf(h, floatArrayOf(-far * sin(r), -far * cos(r), radius))
+            val own = atan2(ScrollLayout.PANEL_WIDTH_M * 0.5f, ScrollPose.DISTANCE_M) * (180f / PI.toFloat())
+            assertTrue("seed $seed #$n being $at scroll ${pose.yawDeg}: its middle stays clear", kotlin.math.abs(pose.yawDeg - at) > own)
+            assertTrue("seed $seed #$n side", at * (pose.yawDeg - at) <= 0f)
+            assertTrue("seed $seed #$n in sight ${pose.yawDeg}", kotlin.math.abs(pose.yawDeg) in 19.9f..36.1f)
+        }
     }
 }

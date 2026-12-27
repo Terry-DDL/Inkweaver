@@ -1,11 +1,5 @@
 package dev.inkweaver.app.content
 
-import android.util.Log
-import com.pico.spatial.core.ecs.resource.ShapeResource
-import com.pico.spatial.core.ecs.resource.ResourceLoadingException
-import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
-import com.pico.spatial.core.ecs.InteractableComponent
-import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -27,8 +21,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal enum class DeskTouch { SEAL, SHEET }
-
 /**
  * Lightweight 3D craft framing the floating Xuan sheet as a real object in the room:
  * round rosewood scroll rods with turned finial knobs, a walnut backing tray with a solid
@@ -42,6 +34,7 @@ internal class PaperDeskProp {
     private val materials = ArrayList<UnlitMaterial>()
     private val entities = ArrayList<Entity>()
     private var visibleNow = true
+    private var backing: Entity? = null
     /** The bar at the head of the sheet, and the rest of its frame: apart, for the sheet comes and goes. */
     private val head = group("InkDeskHead")
     private val frame = group("InkDeskFrame")
@@ -49,9 +42,6 @@ internal class PaperDeskProp {
     private val blanks = ArrayList<Entity>()
     private val done = ArrayList<Entity>()
     private val seal = group("InkDeskSeal")
-    private val cover = group("InkDeskSkip")
-    private val shapes = ArrayList<ShapeResource>()
-    private var physics: PhysicsMaterialResource? = null
     private var smallScroll: Shared? = null
     private var tie: Shared? = null
 
@@ -66,7 +56,7 @@ internal class PaperDeskProp {
 
         // Subtle dark walnut backing tray behind the sheet for thickness and cast edge.
         val tray = buildBox(w * 0.514f, h * 0.512f, 0.008f, 0x24170f, 0x3b271a)
-        addPart("ScrollTrayBack", tray, Vector3(0f, 0f, -0.018f), parent = frame)
+        backing = addPart("ScrollTrayBack", tray, Vector3(0f, 0f, -0.018f), parent = frame)
 
         // Round rosewood top & bottom scroll rods wrapped cleanly along the paper edges, with turned end knobs.
         val rodHalfW = w * 0.522f
@@ -127,7 +117,6 @@ internal class PaperDeskProp {
         addTable(w, c.y)
         addScrolls(rodHalfW)
         addSeal()
-        addTouch(w, h)
 
         PaintedBatchRenderer.setTransform(root, pos = Vector3(c.x, c.y, c.z))
         addEntity(root)
@@ -159,30 +148,6 @@ internal class PaperDeskProp {
         addPart("SealFoot", buildBox(0.0225f, 0.004f, 0.0225f, 0x8a2a1d, 0xb33626), Vector3(0f, 0.004f, 0f), parent = seal)
         addPart("SealKnob", buildDiscY(0.013f, 0.022f, 0x6f6a5e, 0xc9c1ab, segs = 14), Vector3(0f, 0.065f, 0f), parent = seal)
         placeSeal(taken = false)
-    }
-
-    /** What a hand can reach: the seal, and the whole sheet while a scroll is under way. */
-    private fun addTouch(w: Float, h: Float) {
-        val material = try {
-            PhysicsMaterialResource(0f, 0f, 0f)
-        } catch (e: ResourceLoadingException) {
-            Log.w("InkweaverFreeInk", "desk touch skipped: PhysicsMaterialResource failed")
-            return
-        }
-        physics = material
-        fun reach(on: Entity, size: Vector3, at: Vector3) {
-            val shape = ShapeResource.createBox(size).also { shapes += it }
-            val target = Entity().apply {
-                setName(on.getName())
-                components[CollisionComponent::class.java] = CollisionComponent(listOf(shape), material)
-                components[InteractableComponent::class.java] = InteractableComponent()
-            }
-            PaintedBatchRenderer.setTransform(target, pos = at)
-            on.addChild(target)
-        }
-        reach(seal, Vector3(0.08f, 0.11f, 0.08f), Vector3(0f, 0.045f, 0f))
-        reach(cover, Vector3(w, h, 0.02f), Vector3.ZERO)
-        cover.enabled = false
     }
 
     private fun shared(name: String, data: PreparedMeshData): Shared {
@@ -228,26 +193,17 @@ internal class PaperDeskProp {
             done.forEachIndexed { i, one -> place(one, DeskLayout.finishedSlot(i, finished)) }
         }
         placeSeal(sealTaken)
-        cover.enabled = !open && visibleNow
     }
 
-    /** The seal or the covered sheet, if [entity] is one of the desk's. */
-    fun touched(entity: Entity?): DeskTouch? = when (entity?.getName()) {
-        seal.getName() -> DeskTouch.SEAL
-        cover.getName() -> DeskTouch.SHEET
-        else -> null
-    }
-
-    fun setVisible(show: Boolean, opacity: Float = 1f) {
+    /** [backed] is false while the sheet is on its way: what backs it would hide it as it sinks. */
+    fun setVisible(show: Boolean, opacity: Float = 1f, backed: Boolean = true) {
+        backing?.enabled = backed
         val eff = if (show) opacity.coerceIn(0f, 1f) else 0f
         val vis = eff > 0.02f
         if (vis != visibleNow || vis) {
             visibleNow = vis
             for (e in entities) e.components[ModelComponent::class.java]?.isVisible = vis
             for (m in materials) m.setOpacity(eff)
-            // Unseen, nothing of the desk takes a touch from the world.
-            seal.enabled = vis
-            if (!vis) cover.enabled = false
         }
     }
 
@@ -255,8 +211,6 @@ internal class PaperDeskProp {
         entities.forEach { it.destroy(true) }; entities.clear()
         materials.forEach { it.close() }; materials.clear()
         meshes.forEach { it.close() }; meshes.clear()
-        shapes.forEach { it.close() }; shapes.clear()
-        physics?.close(); physics = null
     }
 
     private fun solid() = PaintedBatchRenderer.makeMaterial(
@@ -264,7 +218,7 @@ internal class PaperDeskProp {
         culling = MaterialCullingMode.BACK, depthWrite = true, opacity = 1f,
     )
 
-    private fun addPart(name: String, data: PreparedMeshData, pos: Vector3, euler: EulerAngles = EulerAngles(0f, 0f, 0f), parent: Entity = root) {
+    private fun addPart(name: String, data: PreparedMeshData, pos: Vector3, euler: EulerAngles = EulerAngles(0f, 0f, 0f), parent: Entity = root): Entity {
         val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_desk_$name").also { meshes += it }
         val mat = solid().also { materials += it }
         val ent = ModelEntity(mesh, mat).apply {
@@ -274,6 +228,7 @@ internal class PaperDeskProp {
         PaintedBatchRenderer.setTransform(ent, pos = pos, eulerDeg = euler)
         parent.addChild(ent)
         entities += ent
+        return ent
     }
 
     private fun addShadow(name: String, hx: Float, hz: Float, pos: Vector3, alpha: Float) {

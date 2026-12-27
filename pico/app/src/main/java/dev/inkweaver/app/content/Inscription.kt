@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -417,13 +418,16 @@ internal data class ScrollPose(
         const val DISTANCE_M = ScrollLayout.DISTANCE_M
         /** Placed slightly left of centre so the being straight ahead stays completely visible. */
         const val SIDE_LEFT_DEG = 20f
-        /** Gently below eye level for comfortable reading, well above the control bar. */
-        const val BELOW_DEG = 4f
-        private const val MIN_ELEVATION_DEG = -14f
+        /** Below eye level, so that who stands before the person looks over it. */
+        const val BELOW_DEG = 12f
+        /** Further aside than this its outer end leaves the picture. */
+        const val MOST_ASIDE_DEG = 36f
+        private const val MIN_ELEVATION_DEG = -20f
         private const val MAX_ELEVATION_DEG = 6f
         private const val RAD = (Math.PI / 180.0).toFloat()
 
-        fun inFrontOf(head: HeadView?): ScrollPose {
+        /** [being] is its place over the floor and its half width in stage metres: x, z, radius. */
+        fun inFrontOf(head: HeadView?, being: FloatArray? = null): ScrollPose {
             val h = head ?: HeadView(
                 ContractToWorldTransform.REFERENCE_EYE_WORLD.x,
                 ContractToWorldTransform.REFERENCE_EYE_WORLD.y,
@@ -434,7 +438,7 @@ internal data class ScrollPose(
             val headPitch = asin(h.fy.coerceIn(-1f, 1f)) / RAD
             // Keep reading height comfortable even when the person looked down at the control bar to tap the scroll.
             val elevation = (headPitch * 0.25f - BELOW_DEG).coerceIn(MIN_ELEVATION_DEG, MAX_ELEVATION_DEG)
-            val bearing = wrapDeg(heading + SIDE_LEFT_DEG)
+            val bearing = wrapDeg(heading + aside(h, heading, being))
             val e = elevation * RAD
             val flat = DISTANCE_M * cos(e)
             val b = bearing * RAD
@@ -445,6 +449,18 @@ internal data class ScrollPose(
                 yawDeg = bearing,
                 pitchDeg = elevation,
             )
+        }
+
+        /** How far from the heading the scroll stands, left positive: on the side the being is not. */
+        private fun aside(h: HeadView, heading: Float, being: FloatArray?): Float {
+            if (being == null) return SIDE_LEFT_DEG
+            val dx = being[0] - h.x
+            val dz = being[1] - h.z
+            val at = wrapDeg(atan2(-dx, -dz) / RAD - heading)
+            val half = asin((being[2] / hypot(dx, dz).coerceAtLeast(0.01f)).coerceIn(0f, 1f)) / RAD
+            val side = if (at > 0f) -1f else 1f
+            val own = atan2(ScrollLayout.PANEL_WIDTH_M * 0.5f, DISTANCE_M) / RAD
+            return side * (side * at + half + own).coerceIn(SIDE_LEFT_DEG, MOST_ASIDE_DEG)
         }
 
         internal fun wrapDeg(deg: Float): Float = (((deg % 360f) + 540f) % 360f) - 180f
@@ -541,14 +557,14 @@ internal class ScrollController {
     }
 
     /** Supplies the current steady-world content. Re-opens once more if a late AI answer changes the name. */
-    fun onContent(next: ScrollContent, head: HeadView?) {
+    fun onContent(next: ScrollContent, head: HeadView?, being: FloatArray? = null) {
         if (!entered || next.isEmpty) return
         if (phase == ScrollPhase.HIDDEN) {
             content = next
             layout = ScrollLayout.measure(next)
             lastOpenedName = next.name
             holdSeconds = ScrollTiming.readSeconds(next)
-            openPose = ScrollPose.inFrontOf(head)
+            openPose = ScrollPose.inFrontOf(head, being)
             progress = 0f
             openElapsedSeconds = 0f
             openedByTouch = false
@@ -566,7 +582,7 @@ internal class ScrollController {
             openedByTouch = false
             closingForReturn = false
             if (phase == ScrollPhase.ROLLED || phase == ScrollPhase.CLOSING) {
-                if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head)
+                if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head, being)
                 phase = ScrollPhase.OPENING
             }
         } else if (next != content) {
@@ -585,11 +601,11 @@ internal class ScrollController {
     }
 
     /** A touch on the rolled scroll opens it before the person; a second touch closes it. */
-    fun onTouchRolledScroll(head: HeadView?) {
+    fun onTouchRolledScroll(head: HeadView?, being: FloatArray? = null) {
         if (!entered || content.isEmpty || phase == ScrollPhase.HIDDEN || closingForReturn) return
         when (phase) {
             ScrollPhase.ROLLED, ScrollPhase.CLOSING -> {
-                if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head)
+                if (phase == ScrollPhase.ROLLED) openPose = ScrollPose.inFrontOf(head, being)
                 holdSeconds = ScrollTiming.readSeconds(content)
                 openElapsedSeconds = 0f
                 openedByTouch = true
@@ -703,6 +719,7 @@ internal fun rememberInscription(
     head: () -> HeadView?,
     barPose: () -> BarPose?,
     inPanel: @Composable () -> Unit,
+    being: () -> FloatArray? = { null },
 ): Inscription {
     val controller = remember { ScrollController() }
     var version by remember { mutableIntStateOf(0) }
@@ -717,7 +734,7 @@ internal fun rememberInscription(
     val incoming = remember(name, story, mood) { ScrollContent.of(name, story, mood) }
     LaunchedEffect(entered, incoming) {
         if (entered && !incoming.isEmpty) {
-            controller.onContent(incoming, head())
+            controller.onContent(incoming, head(), being())
             version++
         }
     }
@@ -738,13 +755,16 @@ internal fun rememberInscription(
         version++
     }
     val onRolledScrollTouch: () -> Unit = {
-        controller.onTouchRolledScroll(head())
+        controller.onTouchRolledScroll(head(), being())
         version++
     }
 
-    val panel = attachmentPanelComponent(size = panelSize(metrics.widthDp.dp, metrics.heightDp.dp)) {
-        inPanel()
-        ScrollCard(content = shownContent, onDismiss = onOpenScrollTouch)
+    // A panel keeps the size it was first made with: another size of text needs another panel.
+    val panel = key(metrics.heightDp) {
+        attachmentPanelComponent(size = panelSize(metrics.widthDp.dp, metrics.heightDp.dp)) {
+            inPanel()
+            ScrollCard(content = shownContent, onDismiss = onOpenScrollTouch)
+        }
     }
     val entity = remember {
         Entity().apply {
