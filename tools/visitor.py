@@ -383,7 +383,8 @@ def main():
             print(f"  pic {name} ({pth.stat().st_size // 1024} KB)", flush=True)
 
     try:
-        adb(a.device, "shell", "am", "force-stop", "dev.inkweaver.app"); time.sleep(0.3); adb(a.device, "logcat", "-c")
+        # A start while the old stage is still closing leaves the new one undrawn (only the room shows).
+        adb(a.device, "shell", "am", "force-stop", "dev.inkweaver.app"); time.sleep(3); adb(a.device, "logcat", "-c")
         adb(a.device, "shell", "am", "start", "-n", "dev.inkweaver.app/.platform.LaunchActivity")
         wait_for_log(a.device, "Shared world assets ready", timeout=45)
         snap("01_blank_paper.png")

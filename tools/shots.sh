@@ -34,6 +34,8 @@ while read -r -u 3 NAME REST; do
   done
   [ ${#TIMES[@]} -gt 0 ] || TIMES=(6)
   adb -s "$D" shell am force-stop $PKG </dev/null
+  # A start while the old stage is still closing leaves the new one undrawn (only the room shows).
+  sleep 3
   adb -s "$D" logcat -c
   adb -s "$D" shell am start -n "$PKG/$TARGET" ${EXTRAS[@]+"${EXTRAS[@]}"} </dev/null >/dev/null
   if [ -n "$READY" ]; then
