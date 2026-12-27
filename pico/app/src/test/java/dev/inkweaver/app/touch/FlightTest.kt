@@ -171,7 +171,8 @@ class FlightTest {
                 // Round again, after its visit and its way back up.
                 val high = Math.toDegrees(kotlin.math.atan2((f.y - EYE).toDouble(), hypot(f.x, f.z - 7f).toDouble()))
                 all++
-                if (high in 7.0..40.0) up++
+                // About level with them: its middle is at their eyes (IW-197).
+                if (high in -20.0..25.0) up++
                 if (f.z < 7f) seen++
             }
         }

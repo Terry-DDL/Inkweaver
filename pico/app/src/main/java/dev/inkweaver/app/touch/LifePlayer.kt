@@ -513,8 +513,11 @@ class LifePlayer(
 
     /** Its best; where nothing is worth much, the answer's own trick, or a hop. */
     private fun best(): Feat {
+        // What rolls shows that; what can fly takes off, and spreads its wings doing so (IW-197).
+        if (motion.carry == MotionCarry.ROLL) return Feat.GALLOP
         val top = feats().firstOrNull()
         return when {
+            top?.first == Feat.SPREAD && can.fly >= WORTH_SHOWING -> Feat.FLY
             top != null && top.second >= WORTH_SHOWING -> top.first
             plan.trick.isNotEmpty() -> Feat.TRICK
             else -> top?.first ?: Feat.HOP
@@ -1256,11 +1259,20 @@ class LifePlayer(
     /** A loop before the person, or round them once it is no longer kept before them; the body gathers and stretches. */
     private fun gallop(dt: Float, headX: Float, headZ: Float) {
         runSec += dt
-        if (runSec >= RUN_SEC) { stopRun(); return }
+        val rolls = motion.carry == MotionCarry.ROLL
+        // What rolls has gone round, and then rolls on to the middle before them and stops there.
+        val last = rolls && staged && runSec >= RUN_SEC
+        if (runSec >= RUN_SEC && (!last || runSec >= RUN_SEC + ROLL_IN_SEC)) { stopRun(); return }
         val pace = CreatureNumbers.SPEED * sizeSpeedScale * paceScale * when (runStyle) {
             Feat.CREEP -> CREEP_PACE
             Feat.LEAP -> CREEP_PACE
             else -> 1.5f + can.gallop
+        }
+        if (last) {
+            front.place((front.near + front.far) / 2f, 0f, headX, headZ)
+            goTo(front.x, front.z, pace, Float.MAX_VALUE)
+            if (hypot(front.x - atX, front.z - atZ) < CreatureNumbers.REACH_EPS) stopRun()
+            return
         }
         if (staged) {
             val d = (front.near + front.far) / 2f
@@ -1276,7 +1288,7 @@ class LifePlayer(
             goTo(headX + cos(a) * d, headZ + sin(a) * d, pace)
         }
         // Low and long it goes, without a bound.
-        if (runStyle == Feat.CREEP) return
+        if (runStyle == Feat.CREEP || rolls) return
         if (runStyle == Feat.LEAP) {
             if (leapSec < 0f && leapRest <= 0f) leapSec = 0f
             return
@@ -1349,7 +1361,8 @@ class LifePlayer(
             else if (goal > altitude + 0.05f) targetPitch -= DIVE_PITCH
         }
         if (flightSec >= (if (diving) 0f else GATHER_SEC) && flightSec < LAND_AT) {
-            if (!diving) goal = height
+            // Before them, the middle of it at their eyes or a little above, so that it stays in their view.
+            if (!diving) goal = if (staged) maxOf(LOW_FLIGHT, EYE + EYE_LIFT - frame.top / 2f) else height
             flightAngle += dt * 0.75f
             val r = minHeadDist + 0.5f
             if (staged) {
@@ -2008,6 +2021,11 @@ class LifePlayer(
         private const val FLEE_MOST = 3f
         private const val ROUND_STEP = 0.5f
         private const val STAGE_CLEAR = 0.3f
+        /** How far over their eyes its middle flies, and the least it leaves the ground by. */
+        private const val EYE_LIFT = 0.15f
+        private const val LOW_FLIGHT = 0.5f
+        /** At most so long it takes to the middle after its round. */
+        private const val ROLL_IN_SEC = 6f
         /** A stroll begins between this many seconds and twice as many after the last. */
         private const val STROLL_GAP = 15f
         private const val STROLL_MIN = 1f

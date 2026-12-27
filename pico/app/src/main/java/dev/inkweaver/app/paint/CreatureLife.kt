@@ -280,7 +280,9 @@ internal class CreatureLife(
     private fun walkOut(dt: Float, headX: Float, headZ: Float) {
         if (walkSec == 0f) {
             fromX = homeX; fromZ = homeZ
-            goalScale = (stature!! / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, if (flyer) 6f else 3f)
+            // The one the world was made for is never too small to be made out.
+            val size = if (comesNearer) max(stature!!, SMALLEST_SEEN) else stature!!
+            goalScale = (size / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, if (flyer) 6f else 3f)
             // Where it will stand: far enough for its own size, near enough to be well seen.
             resize(goalScale)
             // A small one stands nearer than it would like to be approached, or it is hardly seen (IW-68).
@@ -355,6 +357,8 @@ internal class CreatureLife(
         }
         f.keep(longBody)
         f.hang = nose[1] * k
+        f.tall = drawn[2] * k
+        f.wide = drawnLongest * scale
         f.floor = (nose[1] - sink) * k + dip
         look?.let {
             f.eyeUp = (it.eyeY - nose[1]) * k
@@ -799,6 +803,8 @@ internal class CreatureLife(
         private const val SMALL = 1.5f
         private const val HOME_PER_METRE = 0.35f
         private const val LONG_FLYER = 4f
+        /** Metres: smaller than this it is under a fifth of the picture even where it comes nearest (IW-197). */
+        private const val SMALLEST_SEEN = 1f
         private const val BEATS = 1.6f
         const val RAD_TO_DEG = 180f / PI.toFloat()
 
