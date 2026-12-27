@@ -44,6 +44,7 @@ internal class MountedWorld(
     prepared: PreparedKitScene,
 ) {
     val ground: Ground = prepared.ground
+    val terrain = prepared.terrain
     val nearGround: NearGroundKey = prepared.nearGround.key
 
     /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */

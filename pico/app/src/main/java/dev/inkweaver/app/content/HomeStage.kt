@@ -37,6 +37,7 @@ import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
+import dev.inkweaver.app.paint.WorldInMaking
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.paint.PreparedKitScene
@@ -460,7 +461,7 @@ fun HomeStage(
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)
-            worldController.paperPlace.setRangesShown(!(worldController.isBeingMade && frame.makingElapsedSec > 0f))
+            worldController.paperPlace.setRangesShown(!(worldController.isBeingMade && frame.makingElapsedSec > WorldInMaking.at(WorldInMaking.Part.RANGE)))
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))

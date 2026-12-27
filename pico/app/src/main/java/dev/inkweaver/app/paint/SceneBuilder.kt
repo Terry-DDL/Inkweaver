@@ -82,6 +82,8 @@ class PreparedKitScene(
     internal val carpet: Pair<Carpet, List<PreparedBatchModels>>? = null,
     /** The ground of a composed world, where it rises and falls (IW-53); null where it is level. */
     internal val land: LandData? = null,
+    /** The shape of that land, for whatever has to stand on it later. */
+    val terrain: dev.inkweaver.app.form.Land? = null,
 ) : RecyclableScene {
     @Volatile var skinBitmap: Bitmap? = skinBitmap; private set
     @Volatile var skyBitmaps: WorldTextures.SkyBitmaps? = skyBitmaps; private set
@@ -390,6 +392,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             carpet = world.carpet?.let { c -> c to world.carpetBatches.map { PaintedBatchRenderer.prepareModels(it, EnvironmentOrder.WORLD + 1) } },
             buildMs = SystemClock.elapsedRealtime() - startMs,
             land = if (world.land.flat) null else LandData.of(world.land, world.sunDir),
+            terrain = world.land,
         )
         // Register first inside scene, then upload, so recycleUnusedBitmaps() owns every cleanup path uniformly.
         try {

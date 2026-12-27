@@ -14,6 +14,7 @@ import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.smoothstep
+import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.paint.WorldInMaking.Part
 import kotlin.math.PI
 import kotlin.math.cos
@@ -92,6 +93,13 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
     private var falls: InkPiece? = null
     private var gate: InkPiece? = null
     private var shown = false
+    private var land: Land? = null
+
+    /** The land of the world that is being made: what stands near stands on it. */
+    fun standOn(terrain: Land?) { land = terrain }
+
+    private fun height(azimuthDeg: Float, radius: Float): Float =
+        spot(azimuthDeg, radius, 0f).let { land?.height(it.x, it.z) ?: 0f }
 
     /** The world's own origin within the stage's world root. */
     fun holderAt(origin: Vector3) = PaintedBatchRenderer.setTransform(holder, pos = origin)
@@ -182,11 +190,11 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
         }
 
         val c = WorldInMaking.rise(t, WorldInMaking.at(Part.WATERFALL), 1.4f, 1.2f)
-        cliff?.show(smoothstep(0f, 0.3f, c) * weight, at(WorldInMaking.tremble(t, 46f) * 0.25f, 0f, 0f), Vector3(1f, c.coerceAtLeast(0.01f), 1f))
+        cliff?.show(smoothstep(0f, 0.3f, c) * weight, at(WorldInMaking.tremble(t, 46f) * 0.25f, height(FALLS_AZ, 46f), 0f), Vector3(1f, c.coerceAtLeast(0.01f), 1f))
         val pourDown = smoothstep(0f, 1.6f, t - WorldInMaking.at(Part.WATERFALL) - 1.2f)
-        falls?.show(pourDown * weight * (0.85f + 0.15f * sin(t * 9f)), spot(FALLS_AZ, 45f, FALLS_TOP), Vector3(1f, pourDown.coerceAtLeast(0.01f), 1f))
+        falls?.show(pourDown * weight * (0.85f + 0.15f * sin(t * 9f)), spot(FALLS_AZ, 45f, FALLS_TOP + height(FALLS_AZ, 46f)), Vector3(1f, pourDown.coerceAtLeast(0.01f), 1f))
         val g = WorldInMaking.rise(t, WorldInMaking.at(Part.GATE), 1.8f, 1.1f)
-        gate?.show(smoothstep(0f, 0.3f, g) * weight, spot(GATE_AZ, 34f, 0f), Vector3(1f, g.coerceAtLeast(0.01f), 1f))
+        gate?.show(smoothstep(0f, 0.3f, g) * weight, spot(GATE_AZ, 34f, height(GATE_AZ, 34f)), Vector3(1f, g.coerceAtLeast(0.01f), 1f))
     }
 
     fun hide() {
