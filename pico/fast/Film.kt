@@ -63,6 +63,8 @@ private const val FILM_TOP_H = 40
 private const val FILM_CAP_H = 38
 private const val FILM_ROW_GAP = 6
 private const val FILM_FOV = 45f
+/** Upright, for a tile of 4:3 that is 35 degrees to each side. */
+private const val EYE_FOV = 55f
 private const val FILM_ELEV = 0.12f
 private const val TOUCH_SEC = 12.0f
 private const val SAMPLE_STRIDE = 3 // 0.1 s at 30 Hz
@@ -131,11 +133,15 @@ private class SamplePoint(
 internal fun runFilm(args: Array<String>) {
     var tileW = FILM_W
     var tileH = FILM_H
+    var reach = 0f
+    var fromEye = false
     val plain = ArrayList<String>()
     var i = 0
     while (i < args.size) {
         val a = args[i++]
         if (a == "--film") continue
+        if (a == "--reach" && i < args.size) { reach = args[i++].toFloat(); continue }
+        if (a == "--eye") { fromEye = true; continue }
         if (a == "--size" && i < args.size) {
             val parts = args[i++].split("x")
             tileW = parts[0].toInt()
@@ -145,7 +151,7 @@ internal fun runFilm(args: Array<String>) {
         }
     }
     if (plain.size != 2) {
-        println("usage: tools/fast.sh jury --film <folder> <out.png> [--size 144x108]")
+        println("usage: tools/fast.sh jury --film <folder> <out.png> [--size 144x108] [--reach <secs> [--eye]]")
         exitProcess(2)
     }
     val folder = resolveFastPath(plain[0])
@@ -168,14 +174,14 @@ internal fun runFilm(args: Array<String>) {
     val rows: List<FilmRow> = try {
         pool.submit<List<FilmRow>> {
             jsonFiles.indices.toList().parallelStream().map { idx ->
-                processFilmRow(idx + 1, jsonFiles[idx], tileW, tileH)
+                processFilmRow(idx + 1, jsonFiles[idx], tileW, tileH, reach, fromEye && reach > 0f)
             }.toList()
         }.get()
     } finally {
         pool.shutdown()
     }
 
-    val sheet = composeFilmSheet(rows, tileW, tileH)
+    val sheet = composeFilmSheet(rows, tileW, tileH, reach)
     outFile.parentFile?.mkdirs()
     writePng(outFile, sheet)
     val secs = (System.currentTimeMillis() - started) / 1000.0
@@ -195,7 +201,13 @@ internal fun runFilm(args: Array<String>) {
     }
 }
 
-private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int): FilmRow {
+/** With a reach the twelve tiles lie evenly from the first sight to it, the being is new and nobody touches it. */
+private fun filmTimes(reach: Float): FloatArray =
+    if (reach > 0f) FloatArray(FILM_TIMES.size) { reach * it / (FILM_TIMES.size - 1) } else FILM_TIMES
+
+private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int, reach: Float, fromEye: Boolean): FilmRow {
+    val times = filmTimes(reach)
+    val shows = StringBuilder()
     val stem = jsonFile.nameWithoutExtension
     val tiles = arrayOfNulls<Picture>(FILM_TIMES.size)
     val alerts = ArrayList<String>()
@@ -289,10 +301,13 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int): FilmRow 
             binNonHeadPoints[b].isNotEmpty() && binNonHeadPoints[b].size * 2 >= binPoints[b].size
         }.ifEmpty { activeBins.filter { binNonHeadPoints[it].isNotEmpty() } }
 
-        val viewer = floatArrayOf(0f, 1.6f, 7f)
-        val totalFrames = (FILM_TIMES.last() / DT).roundToInt()
-        val captureFrames = IntArray(FILM_TIMES.size) { (FILM_TIMES[it] / DT).roundToInt() }
-        val touchFrame = (TOUCH_SEC / DT).roundToInt()
+        // With a reach the person also looks its way, as in the app.
+        val viewer = if (reach > 0f) floatArrayOf(0f, 1.6f, 4f, 0f, -1f) else floatArrayOf(0f, 1.6f, 7f)
+        if (reach > 0f) { stage.life.firstSeen = true; stage.life.comesNearer = true }
+        var wasShowing = false
+        val totalFrames = (times.last() / DT).roundToInt()
+        val captureFrames = IntArray(times.size) { (times[it] / DT).roundToInt() }
+        val touchFrame = if (reach > 0f) -1 else (TOUCH_SEC / DT).roundToInt()
 
         val capturedBatches = arrayOfNulls<List<PaintedBatch>>(FILM_TIMES.size)
         val capturedScales = FloatArray(FILM_TIMES.size) { 1f }
@@ -314,6 +329,8 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int): FilmRow 
                 stage.touch(t, viewer)
             }
             stage.step(DT, t, viewer)
+            if (stage.life.showing && !wasShowing) shows.append(String.format(Locale.ROOT, " %s@%.0fs", stage.life.feat?.name?.lowercase(), t))
+            wasShowing = stage.life.showing
 
             if (frame == 0 && spine != null) {
                 // Capture frame-0 posed radii so any initial rest-pose skeleton bind shift is never flagged as a kink.
@@ -414,7 +431,9 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int): FilmRow 
             val center = bodyCenterOf(batches)
             val away = unitAway * capturedScales[c]
             val eye = floatArrayOf(center[0] + camDx * away, center[1] + camDy * away, center[2] + camDz * away)
-            tiles[c] = renderBeing(batches, stage.skin, eye, center, FILM_FOV, w, h, PAPER_HEX)
+            // From where the person stands, looking where they look: what is out of their view is out of the tile.
+            tiles[c] = if (fromEye) renderBeing(batches, stage.skin, floatArrayOf(0f, 1.6f, 4f), floatArrayOf(0f, 1.2f, 0f), EYE_FOV, w, h, PAPER_HEX)
+            else renderBeing(batches, stage.skin, eye, center, FILM_FOV, w, h, PAPER_HEX)
         }
 
         if (alive && stillMax > STILL_RED_SEC) {
@@ -431,7 +450,7 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int): FilmRow 
             name = designName,
             alive = alive,
             tiles = tiles,
-            askedText = askedText,
+            askedText = if (reach > 0f) "$askedText | shows:$shows" else askedText,
             movedPct = movedPct,
             headOnlySec = headOnlyMax,
             stillAlertSec = stillMax,
@@ -930,7 +949,8 @@ private fun tileX(col: Int, tileW: Int): Int {
     return FILM_MARGIN + col * (tileW + FILM_GAP) + group * (FILM_GROUP_GAP - FILM_GAP)
 }
 
-private fun composeFilmSheet(rows: List<FilmRow>, tileW: Int, tileH: Int): Picture {
+private fun composeFilmSheet(rows: List<FilmRow>, tileW: Int, tileH: Int, reach: Float): Picture {
+    val times = filmTimes(reach)
     val cols = FILM_TIMES.size
     val sheetW = tileX(cols - 1, tileW) + tileW + FILM_MARGIN
     val rowH = tileH + FILM_CAP_H + FILM_ROW_GAP
@@ -951,7 +971,7 @@ private fun composeFilmSheet(rows: List<FilmRow>, tileW: Int, tileH: Int): Pictu
     for (grp in 0 until 3) {
         val xStart = tileX(grp * 4, tileW)
         val xEnd = tileX(grp * 4 + 3, tileW) + tileW
-        val title = GROUP_TITLES[grp]
+        val title = if (reach > 0f) String.format(Locale.ROOT, "%.0f–%.0f s", times[grp * 4], times[grp * 4 + 3]) else GROUP_TITLES[grp]
         g.drawString(title, xStart + (xEnd - xStart - gFm.stringWidth(title)) / 2, FILM_MARGIN + gFm.ascent)
     }
 
@@ -960,7 +980,7 @@ private fun composeFilmSheet(rows: List<FilmRow>, tileW: Int, tileH: Int): Pictu
     val tFm = g.fontMetrics
     for (c in 0 until cols) {
         val x = tileX(c, tileW)
-        val label = FILM_LABELS[c]
+        val label = if (reach > 0f) String.format(Locale.ROOT, "%.0fs", times[c]) else FILM_LABELS[c]
         g.drawString(label, x + (tileW - tFm.stringWidth(label)) / 2, FILM_MARGIN + 22 + tFm.ascent)
     }
     g.color = Color(0xd2c9b6)

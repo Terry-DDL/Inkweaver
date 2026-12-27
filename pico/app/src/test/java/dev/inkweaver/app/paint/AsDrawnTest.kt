@@ -167,7 +167,7 @@ class AsDrawnTest {
             var still = 0
             for (i in 0..(40 * 60)) {
                 l.advance(i / 60f, head)
-                still = if (l.speedNow > 0.05f) 0 else still + 1
+                still = if (l.speedNow > 0.05f || l.showing) 0 else still + 1
                 // Once it has stood for a while it has come round.
                 if (still < 3 * 60) continue
                 val toPerson = kotlin.math.atan2(head[0] - l.offsetX, head[2] - l.offsetZ)
@@ -187,7 +187,10 @@ class AsDrawnTest {
             if (CreatureLife.rigid(d) || CreatureLife.flies(d) || abs(cos(front)) <= 0.7f || !BodyFront.long(d, front, 3f)) continue
             long++
             val l = life(d)
-            for (i in 0..(30 * 60)) l.advance(i / 60f, head)
+            var i = 0
+            // It rests: not in the middle of showing what it can.
+            while (i <= 30 * 60 || l.showing || l.galloping) l.advance(i++ / 60f, head)
+            repeat(8 * 60) { l.advance(i++ / 60f, head) }
             // The way its long axis points, against the line to the person.
             val heading = front - l.yaw
             val toward = kotlin.math.atan2(head[2] - l.offsetZ, head[0] - l.offsetX)
