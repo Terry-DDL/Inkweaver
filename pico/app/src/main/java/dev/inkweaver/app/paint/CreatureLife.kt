@@ -253,7 +253,7 @@ internal class CreatureLife(
         placed = true
     }
     /** Its size once out; a long flyer is never smaller than makes it impressive. */
-    private val stature = if (flyer && long) (plan.stature ?: LONG_FLYER).coerceIn(3f, 6f) else plan.stature
+    private val stature = if (flyer && long) (plan.stature ?: LONG_FLYER).coerceIn(3f, 6f) else plan.stature?.coerceAtLeast(SMALLEST_SEEN)
     private val grows = alive && stature != null
     private var walkSec = 0f
     /** Still on its way out of the drawing. */
@@ -355,6 +355,8 @@ internal class CreatureLife(
         }
         f.keep(longBody)
         f.hang = nose[1] * k
+        f.tall = drawn[2] * k
+        f.wide = drawnLongest * scale
         f.floor = (nose[1] - sink) * k + dip
         look?.let {
             f.eyeUp = (it.eyeY - nose[1]) * k
@@ -799,6 +801,8 @@ internal class CreatureLife(
         private const val SMALL = 1.5f
         private const val HOME_PER_METRE = 0.35f
         private const val LONG_FLYER = 4f
+        /** Metres: smaller than this it is under a fifth of the picture even where it comes nearest (IW-197). */
+        private const val SMALLEST_SEEN = 1f
         private const val BEATS = 1.6f
         const val RAD_TO_DEG = 180f / PI.toFloat()
 

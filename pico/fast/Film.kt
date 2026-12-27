@@ -305,6 +305,7 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int, reach: Fl
         val viewer = if (reach > 0f) floatArrayOf(0f, 1.6f, 4f, 0f, -1f) else floatArrayOf(0f, 1.6f, 7f)
         if (reach > 0f) { stage.life.firstSeen = true; stage.life.comesNearer = true }
         var wasShowing = false
+        var headsIn = 0
         val totalFrames = (times.last() / DT).roundToInt()
         val captureFrames = IntArray(times.size) { (times[it] / DT).roundToInt() }
         val touchFrame = if (reach > 0f) -1 else (TOUCH_SEC / DT).roundToInt()
@@ -409,6 +410,16 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int, reach: Fl
                 val scaleNow = stage.life.scaleMul.coerceAtLeast(0.05f)
                 capturedScales[nextCapture] = scaleNow
                 capturedBatches[nextCapture] = stage.posedBatches(away = max(2.5f, restAway * scaleNow))
+                if (fromEye) {
+                    // The head as the person sees it: the middle of its posed skin.
+                    var hx = 0f; var hy = 0f; var hz = 0f; var n = 0
+                    for (p in samples) if (p.isHead) {
+                        val v = capturedBatches[nextCapture]!![p.batchIdx].positions
+                        hx += v[p.vIdx * 3]; hy += v[p.vIdx * 3 + 1]; hz += v[p.vIdx * 3 + 2]; n++
+                    }
+                    if (n > 0 && inPicture(hx / n, hy / n, hz / n)) headsIn++
+                    if (System.getenv("HEADS") != null && n > 0) println("$stem ${times[nextCapture]} head ${hx / n} ${hy / n} ${hz / n} at ${stage.life.offsetX} ${stage.life.offsetZ} showing ${stage.life.showing} ${stage.life.feat} word ${stage.life.word} ${stage.life.situation}")
+                }
                 nextCapture++
             }
         }
@@ -450,7 +461,7 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int, reach: Fl
             name = designName,
             alive = alive,
             tiles = tiles,
-            askedText = if (reach > 0f) "$askedText | shows:$shows" else askedText,
+            askedText = if (reach > 0f) "$askedText | shows:$shows" + (if (fromEye) " | head ${headsIn}/${times.size}" else "") else askedText,
             movedPct = movedPct,
             headOnlySec = headOnlyMax,
             stillAlertSec = stillMax,
@@ -463,6 +474,17 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int, reach: Fl
         for (c in tiles.indices) if (tiles[c] == null) tiles[c] = labelTile("CRASH", w, h, true)
         return FilmRow(index, stem, designName, alive, tiles, askedText, 0, 0f, 0f, Float.NaN, alerts, true)
     }
+}
+
+/** Seen from the eye the film is taken with: from (0, 1.6, 4) toward (0, 1.2, 0), 4 to 3. */
+private fun inPicture(x: Float, y: Float, z: Float): Boolean {
+    val len = hypot(0.4f, 4f)
+    val fy = -0.4f / len; val fz = -4f / len
+    val dy = y - 1.6f; val dz = z - 4f
+    val ahead = dy * fy + dz * fz
+    val up = dy * -fz + dz * fy
+    val half = tan(EYE_FOV / 2f * PI.toFloat() / 180f)
+    return ahead > 0.1f && abs(up) <= ahead * half && abs(x) <= ahead * half * 4f / 3f
 }
 
 private fun formatAsked(carry: String, wave: Float, can: LifeCan): String =

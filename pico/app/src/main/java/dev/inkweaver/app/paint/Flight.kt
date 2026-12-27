@@ -54,6 +54,10 @@ internal class Flight(bodyLength: Float) {
     /** Metres: the lowest the head's end may come, and the lowest drawn point above the body's own ground. */
     var floor = 0f
     var low = 0f
+    /** Metres: how high the whole body is and how long, for how far off it is seen whole. */
+    var tall = 0f
+    var wide = 0f
+    private var close = 0f
     private var still = 0f
     private var stir = 0f
     private var visited = false
@@ -133,11 +137,16 @@ internal class Flight(bodyLength: Float) {
         personX = ax; personZ = az; personY = if (present) py.coerceIn(0.6f, 2.2f) else EYES
         known = present
 
+        // So far off the whole of it fills no more than two thirds of the picture.
+        val whole = min(max(TALL_FAR * tall, WIDE_FAR * wide), FARTHEST - ARC_MARGIN - 0.5f)
         // Where its eyes can be: at theirs, or as low as its own shape lets them.
         val lookY = max(floor, personY - eyeUp)
         val eyes = maxOf(NEAREST, FACE_FAR * face, snout + 0.8f, (lookY + eyeUp - personY) / LEVEL)
-        stand = max(eyes + eyeAhead, room + 0.2f)
-        // The ring it flies is all in front of them, seen from about 14 to 33 degrees up.
+        val face = max(eyes + eyeAhead, room + 0.2f)
+        stand = max(face, whole)
+        // Standing back to be seen whole does not make somebody farther off crowd it.
+        close = min(room + 1f, face - 0.3f)
+        // The ring it flies is all in front of them.
         // Its near side is no nearer than where it stops to look.
         var ahead = max(1.5f + 1.1f * length, stand / 0.55f)
         var ring = 0.45f * ahead
@@ -145,9 +154,9 @@ internal class Flight(bodyLength: Float) {
         val arc = present && hypot(lookX, lookZ) > 1e-3f
         var deep = ring
         if (arc) {
-            ahead = min(ahead, ARC_AHEAD)
+            ahead = max(min(ahead, ARC_AHEAD), whole)
             ring = min(ring, ahead * ARC_WIDE)
-            deep = min(ring, FARTHEST - ARC_MARGIN - ahead)
+            deep = minOf(ring, FARTHEST - ARC_MARGIN - ahead, max(SHALLOWEST, ahead - whole))
         }
 
         heed = max(0f, heed - dt)
@@ -189,8 +198,9 @@ internal class Flight(bodyLength: Float) {
                 val a = atan2(z - cz, x - cx) + 0.7f
                 tx = cx + cos(a) * round; tz = cz + sin(a) * round
             }
-            val up = if (present) max(personY + RISE * ahead, hang + 0.4f) else max(high, personY + 0.5f + hang)
-            ty = up + 0.2f * sin(clock * 0.7f)
+            // The middle of the body at their eyes or a little above, and clear of the ground.
+            val up = if (present) maxOf(personY + LIFT + hang - tall / 2f, hang + CLEAR, floor) else max(high, personY + 0.5f + hang)
+            ty = up + BOB * sin(clock * 0.7f)
         } else {
             tx = ax + frontX * stand; tz = az + frontZ * stand
             // There, it moves its head a little.
@@ -276,7 +286,7 @@ internal class Flight(bodyLength: Float) {
         val round = length / 2f
         val fx = cos(heading); val fz = sin(heading)
         // Behind and above the face, and high enough that nothing under it is in the ground.
-        val lift = max(0f, hang - y - low) + 0.15f * length
+        val lift = max(0f, hang - y - low) + LYING * length
         var far = 0f
         var ax = x; var ay = y; var az = z
         for (n in 0 until points) {
@@ -296,7 +306,7 @@ internal class Flight(bodyLength: Float) {
     /** True where the head or the body behind it, one length of it, is about the person at [px], [pz]. */
     private fun crowds(px: Float, pz: Float): Boolean {
         // Early enough to be up before a quick walker arrives, but not so early that looking at them counts.
-        val near = min(room + 1f, stand - 0.3f)
+        val near = close
         if (hypot(x - px, z - pz) < near) return true
         for (n in 0 until min(points, (length / step).toInt() + 1)) {
             val i = (newest - n + TRAIL) % TRAIL * 3
@@ -361,7 +371,7 @@ internal class Flight(bodyLength: Float) {
         private const val ARC_WIDE = 0.45f
         private const val ARC_MARGIN = 0.5f
         /** The half breadth of the arc in radians, inside 35 degrees with the body behind the head. */
-        private const val ARC_EDGE = 0.5f
+        private const val ARC_EDGE = 0.45f
         private const val BY_THEM = 1f
         /** How fast, in radians a second, one that is out of the arc is drawn back into it. */
         private const val BACK_RATE = 0.8f
@@ -372,9 +382,17 @@ internal class Flight(bodyLength: Float) {
         /** Head and neck fill about a third of the view this many face sizes off. */
         private const val FACE_FAR = 1.9f
         private const val NEAREST = 1.2f
-        /** The tangent of 15 degrees, about level, and of 20, well up in the view. */
+        /** The tangent of 15 degrees: about level. */
         private const val LEVEL = 0.27f
-        private const val RISE = 0.36f
+        /** Metres of distance for each metre of height and of length, so that either fills two thirds of the picture. */
+        private const val TALL_FAR = 1.44f
+        private const val WIDE_FAR = 1.07f
+        private const val SHALLOWEST = 0.3f
+        /** Of its length: how high over the face the body lies behind it, low enough to stay in the picture. */
+        private const val LYING = 0.07f
+        private const val LIFT = 0.15f
+        private const val CLEAR = 0.2f
+        private const val BOB = 0.12f
         private const val WAVE_HZ = 0.4f
         /** A second: how fast a hovering body settles. */
         private const val SETTLE = 1f
