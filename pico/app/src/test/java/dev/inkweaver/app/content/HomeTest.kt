@@ -75,4 +75,19 @@ class HomeTest {
             assertTrue("end, seed=$seed", end.x == 0f && end.z == 0f && end.yawDeg == 0f)
         }
     }
+
+    /** The stage draws everything a fixed way off from where the head is measured. */
+    @Test
+    fun theSheetIsSeenAsAtTheStartThoughTheStageDrawsItElsewhere() {
+        val offX = any(-0.5f, 0.5f); val offZ = any(-0.5f, 0.5f)
+        // As it is first seen: at home zero, before a head at zero.
+        val first = Vec3(sheet.x + offX, sheet.y, sheet.z + offZ)
+        repeat(200) {
+            val yaw = any(-180f, 180f)
+            val h = head(any(-20f, 20f), any(-20f, 20f), yaw, any(-60f, 60f))
+            val at = Home.of(h, Home(), offX, offZ).toStage(sheet)
+            val drawn = Vec3(at.x + offX - h.x, at.y, at.z + offZ - h.z)
+            near(first, Home(yawDeg = yaw).toLocal(drawn), "seen")
+        }
+    }
 }

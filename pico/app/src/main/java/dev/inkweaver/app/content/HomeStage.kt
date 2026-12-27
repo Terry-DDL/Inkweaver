@@ -205,7 +205,9 @@ fun HomeStage(
                 // Button, back key and "New drawing" all come here. The place moves only while the sheet is not seen.
                 if (frame.paperOpacity <= 0.5f) {
                     val old = home[0]
-                    home[0] = Home.of(headView(hmdTracking), old)
+                    // Where the stage draws its own zero, as seen by the head tracking.
+                    val at = homeRoot.convertPositionTo(Vector3(0f, 0f, 0f), null)
+                    home[0] = Home.of(headView(hmdTracking), old, at?.let { it.x - old.x } ?: 0f, at?.let { it.z - old.z } ?: 0f)
                     carriedFrom[0] = old
                     homeRoot.place(home[0]); carry(1f)
                     Log.i(TAG, "home x=${home[0].x} z=${home[0].z} yaw=${home[0].yawDeg}")
@@ -214,10 +216,6 @@ fun HomeStage(
                 driver.runReturn { next ->
                     frame = next
                     carry(1f - next.worldGather)
-                }
-                headView(hmdTracking)?.let { h ->
-                    val at = home[0].toLocal(Vec3(h.x, h.y, h.z))
-                    Log.i(TAG, "home_check head x=${at.x} z=${at.z} yaw=${Home.of(h, home[0]).yawDeg - home[0].yawDeg}")
                 }
             }
             isReturning = false; proxyActive = false
