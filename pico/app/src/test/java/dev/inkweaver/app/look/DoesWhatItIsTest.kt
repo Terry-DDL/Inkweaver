@@ -3,6 +3,18 @@ package dev.inkweaver.app.look
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.Ridge
+import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.WorldPlan
+import dev.inkweaver.app.form.DesignKind
+import dev.inkweaver.app.form.SkinPattern
+import dev.inkweaver.app.form.Skin
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.form.Limb
+import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeCan
@@ -107,12 +119,26 @@ class DoesWhatItIsTest {
         }
     }
 
+    /** A long body with no legs, made up: thick at the front, lying along the ground. */
+    private fun long(): FormDesign {
+        val nodes = FloatArray(9 * 4)
+        for (k in 0 until 9) { nodes[k * 4] = 1.5f - 0.35f * k; nodes[k * 4 + 1] = 0.16f; nodes[k * 4 + 3] = 0.16f - 0.01f * k }
+        return FormDesign(
+            "long", "", DesignKind.CREATURE, null, Skin(SkinPattern.NONE, 0x4f7a5a, 0xd0a040, 0f),
+            listOf(Limb(nodes, blend = 0.1f, mirror = false, move = null)),
+            listOf(Eye(P3(1.5f, 0.32f, 0f), 0.05f, P3(1f, 0f, 0f), 0, false)),
+            WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), emptyList(), Setting.LAND),
+        )
+    }
+
     /** Film strips of the app's own meshes, seen from where the person stands: each row is one being over time. */
     @Test
     fun strips() {
         fun answer(name: String) = (DesignParser.parse(File("src/test/resources/" + if ("/" in name) "$name.json" else "ai/answer-$name.json").readText()) as DesignResult.Success).design
         class Row(val name: String, val can: LifeCan, val idle: List<LifeStep>? = null, val does: LifeAction? = null, val touchAt: Float = -1f, val from: Float, val every: Float, val atRun: Boolean = false)
         val rows = listOf(
+            Row("long", LifeCan(creep = 0f), from = 8f, every = 0.6f),
+            Row("long", LifeCan(creep = 1f), from = 8f, every = 0.6f),
             Row("cat", LifeCan(gallop = 0f), from = 14f, every = 0.45f),
             Row("cat", LifeCan(gallop = 1f, leap = 1f), from = 8f, every = 0.45f, atRun = true),
             Row("cat", LifeCan(), idle = listOf(LifeStep(LifeAction.SWELL, secs = 3f), LifeStep(LifeAction.SWAY, times = 2, secs = 3f)), from = 6f, every = 0.5f),
@@ -126,7 +152,7 @@ class DoesWhatItIsTest {
         val eye = floatArrayOf(0f, 1.6f, 6f)
         val camera = floatArrayOf(0f, 2.6f, 11f)
         rows.forEachIndexed { r, row ->
-            val read = answer(row.name)
+            val read = if (row.name == "long") long() else answer(row.name)
             val old = read.effectiveLife()
             val life = with(old, can = row.can, idle = row.idle ?: old.idle, near = emptyList(),
                 touch = row.does?.let { listOf(listOf(LifeStep(it, secs = 8f))) } ?: old.touch)
