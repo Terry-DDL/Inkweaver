@@ -342,7 +342,8 @@ fun HomeStage(
             homeRoot.addChild(paperEntity)
             // The bar follows the head in stage metres, so it hangs in the stage itself.
             content.addEntity(enteredControlsEntity)
-            homeRoot.addChild(inscription.entity)
+            // The scroll is placed before the head in stage metres too: under the home it would be moved twice.
+            content.addEntity(inscription.entity)
             Log.i(TAG, String.format(Locale.US, "Mounted Inkweaver stage (paperBaseScale=%.4f)", paperBaseScale))
         },
         update = { _, _ ->
