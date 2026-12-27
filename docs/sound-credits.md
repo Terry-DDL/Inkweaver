@@ -117,6 +117,11 @@ test above still passes.
 | `audio/fx_whoosh_1.wav` | Neutral silk-air sweep | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_whoosh_2.wav` | Neutral silk-air sweep | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
 | `audio/fx_whoosh_3.wav` | Neutral silk-air sweep | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-25 | generated |
+| `audio/music_lotus_pond.wav` | "Lotus Pond", the desk music (stereo, loops, 64 s) | BiteMe Games, "Chinese Game Music" | [bitemegames.itch.io/chinese-game-music](https://bitemegames.itch.io/chinese-game-music) | CC0 1.0 | 2026-12-27 | the looping version, resampled to 32 kHz, level changed |
+| `audio/world_blow_1.wav` | A blow that makes the world: low drum, earth rumble, long tail | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/world_blow_2.wav` | A blow that makes the world: low drum, earth rumble, long tail | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/seal_strike_1.wav` | The strike of a seal: wood on paper on stone | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/seal_strike_2.wav` | The strike of a seal: wood on paper on stone | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
 
 ## CC BY 4.0 attribution
 These files are used under the Creative Commons Attribution 4.0 International

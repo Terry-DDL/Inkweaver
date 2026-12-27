@@ -59,6 +59,20 @@ mirrored: the warm tone goes first, the wave runs inward, one string is left.
 call: calm once, curious twice and rising, afraid short, high and quiet,
 angry low with a growl under it. An idle call is always calm.
 
+## Music (IW-222)
+
+One music layer, `MusicLayer`, owned by `WorldSound` and driven by the table in `MusicPlan.kt`: three places (DESK, WAIT,
+WORLD) each name a piece; two places may share one. The desk piece begins about 2 s after the paper has opened, gives
+way while a stroke is drawn, and goes on thinner (only quieter: there is no filter) while the ink world waits. At the
+change to colour a different world piece comes in after 0.8 s of silence; a shared piece only swells. The world's
+level follows the mood (storm and night are quieter) and steps back for a few seconds at a call of the being or a
+touch. On Return the world piece fades out and the desk piece is resumed where it was paused, not restarted. A file
+piece loops with two players that cross-fade 3.5 s at the joint, so it has no seam (each player has its own
+`AudioResource`). Until the owner chooses the world piece the world uses a STAND-IN: a guqin phrase every 28 to 48 s.
+The phrases that come now and then fall silent while any music of another key sounds.
+Music files are stereo 16-bit WAV at 32 kHz, played through `AmbientAudioComponent`. The SDK page on compressed files
+could not be read here; a web summary says ogg and mp3 load, which is not verified, so the kit stays WAV.
+
 ## Which SDK component plays what
 
 Chosen from the PICO Spatial SDK audio documentation pages named below.
