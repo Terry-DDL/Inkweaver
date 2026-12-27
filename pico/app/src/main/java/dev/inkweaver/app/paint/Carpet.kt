@@ -130,7 +130,7 @@ class Carpet internal constructor(
 }
 
 /**
- * Low ribbons of grass from about 5 m round where the person starts: each an opaque strip 1.5 to 3 m long whose upper edge is a comb of blades,
+ * Low ribbons of grass from about 4 m round where the person starts: each an opaque strip 1.5 to 3 m long whose upper edge is a comb of blades,
  * turned any way, following the ground. They fill the view rather than the area.
  */
 internal object Ribbons {
@@ -139,7 +139,7 @@ internal object Ribbons {
     const val HOME_X = 0f
     const val HOME_Z = 7f
     /** Closer to it there is carpet alone; from [NEAR_END] they stand farther apart, and at [END] they stop. */
-    const val START = 4.5f
+    const val START = 3.2f
     const val NEAR_END = 18f
     const val END = 44f
 
@@ -183,7 +183,7 @@ internal object Ribbons {
                 val drift = Sward.drift(px, pz)
                 // The ends run out low, and the whole grows out of the carpet and sinks into the painting.
                 val ends = 0.55f + 0.45f * Painter.step(0f, 0.25f, 0.5f - abs(u))
-                val edge = Painter.step(START, START + 1.5f, pr) * (1f - Painter.step(END - 6f, END, pr))
+                val edge = Painter.step(START, START + 1f, pr) * (1f - Painter.step(END - 6f, END, pr))
                 val h = minOf(Painter.mix(LOW, TALL, drift) * d.range(0.5f, 1.15f) * ends * edge, room(px, pz))
                 if (h < 0.04f || !open(px, pz)) continue
                 val foot = colour(px, pz)
@@ -208,7 +208,7 @@ internal object Ribbons {
                 val dx = HOME_X + sin(b) * r - px; val dz = HOME_Z + cos(b) * r - pz
                 val d = hypot(dx, dz)
                 // Underfoot they show whichever way the head is turned.
-                if (d < 4f) return true
+                if (d < 2.5f) return true
                 if (level >= CarpetLayout.STEEP && dx * ax + dz * az >= widest * d * level) return true
             }
         }
