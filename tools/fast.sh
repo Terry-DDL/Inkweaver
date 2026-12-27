@@ -38,7 +38,7 @@ sources() {
       grep -vE '/(AiCompletion|EntryScenes|FreeInkSpatialMapping|StrokeToFormAdapter|ReturnPaintingSpec|WorldBuildGuard|NearGroundState|WorldCoordinates|SumiInkEngine)\.kt$'
     echo app/src/main/java/dev/inkweaver/app/paint/InstancePose.kt
     ls fast/*.kt
-    for t in gate/GateMeasures look/Renderer look/Look paint/FrontFacesTest paint/FullWorldTest paint/PaintTestSupport paint/LivingThingsTest paint/LocalDesignTest paint/MeadowPreviewTest form/FormTestSupport form/FormFixturesTest form/DisturbedAnswers form/DisturbedAnswersTest CpuTime; do
+    for t in gate/GateMeasures look/Renderer look/Look paint/FrontFacesTest paint/FullWorldTest paint/PaintTestSupport paint/LivingThingsTest paint/LocalDesignTest paint/MeadowPreviewTest form/FormTestSupport form/FormFixturesTest form/DisturbedAnswers form/DisturbedAnswersTest form/MadeUpHead CpuTime; do
       echo "app/src/test/java/dev/inkweaver/app/$t.kt"
     done
   } | sort)
