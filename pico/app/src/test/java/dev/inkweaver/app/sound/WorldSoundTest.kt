@@ -5,7 +5,14 @@ import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.form.LifeVoice
 import dev.inkweaver.app.form.SubjectMaterial
 import dev.inkweaver.app.form.VoiceFamily
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.hypot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -473,20 +480,24 @@ class WorldSoundTest {
     private fun musicPlan(mood: dev.inkweaver.app.form.Mood = dev.inkweaver.app.form.Mood.NOON, rare: List<SoundEvent> = emptyList()) =
         SoundPlan(AmbientLoop.MEADOW, emptyList(), MiddleLoop.NONE, rare, mood = mood)
 
-    private fun ticks(sound: WorldSound, seconds: Float, each: (WorldSound) -> Unit = {}) {
-        repeat((seconds / 0.05f).toInt()) { sound.tick(0.05f); each(sound) }
+    private fun ticks(sound: WorldSound, fake: FakeSoundBackend, seconds: Float, each: (WorldSound) -> Unit = {}) {
+        repeat((seconds / 0.05f).toInt()) {
+            fake.controllers.forEach { it.advance(50) }
+            sound.tick(0.05f)
+            each(sound)
+        }
     }
 
     @Test
     fun theDeskPieceBeginsTwoSecondsAfterThePaperOpensAndGivesWayToAStroke() {
         val fake = FakeSoundBackend()
         val sound = musicSound(fake)
-        ticks(sound, 5f)
+        ticks(sound, fake, 5f)
         assertEquals("nothing before the paper has opened", 0, sound.musicPlayerCount)
         sound.setPaperOpen(true)
-        ticks(sound, 1.8f)
+        ticks(sound, fake, 1.8f)
         assertEquals(0, sound.musicPlayerCount)
-        ticks(sound, 0.4f)
+        ticks(sound, fake, 0.4f)
         assertEquals(MusicPiece.LOTUS_POND, sound.activeMusicPiece)
         assertEquals(1, sound.musicPlayerCount)
         val c = fake.controllerFor("mus_lotus_pond_0")
@@ -506,14 +517,14 @@ class WorldSoundTest {
         val fake = FakeSoundBackend()
         val sound = musicSound(fake)
         sound.setPaperOpen(true)
-        ticks(sound, 12f)
+        ticks(sound, fake, 12f)
         val desk = fake.controllerFor("mus_lotus_pond_0")
         assertEquals(1, desk.playCount)
         // Enter: the same piece goes on, thinner.
         sound.onEnter()
         sound.setPaperOpen(false)
         sound.setPlan(musicPlan(dev.inkweaver.app.form.Mood.STORM, listOf(SoundEvent.GUQIN_PHRASE)))
-        ticks(sound, 3f)
+        ticks(sound, fake, 3f)
         assertEquals(1, desk.playCount)
         assertEquals(SoundTuning.MUSIC_DESK_LEVEL * SoundTuning.MUSIC_WAIT_FACTOR, desk.fades.last().first, 1e-6f)
         // Colour: the desk piece goes out first, then silence, then the world's piece (here the stand-in).
@@ -523,7 +534,7 @@ class WorldSoundTest {
         var most = 0
         var standIn = 0
         var phrases = 0
-        ticks(sound, 150f) { sound ->
+        ticks(sound, fake, 150f) { sound ->
             most = maxOf(most, sound.musicPieceCount)
             if (sound.activeMusicPiece == MusicPiece.STAND_IN) standIn++
             phrases = fake.infos.count { it.startsWith("sound_motion label=music_guqin_phrase") }
@@ -536,10 +547,10 @@ class WorldSoundTest {
         assertEquals(0, desk.closeCount)
         // Return: the desk piece continues, not from the beginning.
         sound.onReturn()
-        ticks(sound, 4f)
+        ticks(sound, fake, 4f)
         assertEquals("not yet: the paper is not back", 0, sound.musicPlayerCount)
         sound.setPaperOpen(true)
-        ticks(sound, 2.5f)
+        ticks(sound, fake, 2.5f)
         assertEquals(1, sound.musicPlayerCount)
         assertEquals(1, desk.resumeCount)
         assertEquals("not started again", 1, desk.playCount)
@@ -553,18 +564,18 @@ class WorldSoundTest {
         val table = MusicPlace.entries.associateWith { MusicPiece.LOTUS_POND }
         val sound = musicSound(fake, table)
         sound.setPaperOpen(true)
-        ticks(sound, 3f)
+        ticks(sound, fake, 3f)
         val c = fake.controllerFor("mus_lotus_pond_0")
         sound.onEnter()
         sound.setPlan(musicPlan(dev.inkweaver.app.form.Mood.STORM))
         sound.onBloom()
-        ticks(sound, 3f)
+        ticks(sound, fake, 3f)
         assertEquals(1, c.playCount)
         val storm = SoundTuning.MUSIC_WORLD_LEVEL * MusicPlan.moodFactor(dev.inkweaver.app.form.Mood.STORM)
         assertEquals(storm, c.fades.last().first, 1e-6f)
         sound.playMotionSound(SoundCue(SoundEvent.CHIME, 0.3f, 1f), Vec3(1f, 0f, 1f))
         assertEquals(storm * SoundTuning.MUSIC_STEP_BACK_FACTOR, c.fades.last().first, 1e-6f)
-        ticks(sound, SoundTuning.MUSIC_STEP_BACK_SEC + 0.5f)
+        ticks(sound, fake, SoundTuning.MUSIC_STEP_BACK_SEC + 0.5f)
         assertEquals("the music comes back", storm, c.fades.last().first, 1e-6f)
         sound.release()
         fake.assertEverythingClosedOnce()
@@ -578,8 +589,8 @@ class WorldSoundTest {
         var gap = false
         var longest = 0f
         var both = 0f
-        ticks(sound, 2.2f)
-        ticks(sound, 400f) {
+        ticks(sound, fake, 2.2f)
+        ticks(sound, fake, 400f) {
             if (it.musicPlayerCount == 0) gap = true
             if (it.musicPlayerCount == 2) both += 0.05f else { longest = maxOf(longest, both); both = 0f }
             assertTrue("players ${it.musicPlayerCount}", it.musicPlayerCount in 1..2)
@@ -601,10 +612,10 @@ class WorldSoundTest {
         val fake = FakeSoundBackend()
         val sound = musicSound(fake)
         sound.setPaperOpen(true)
-        ticks(sound, 4f)
+        ticks(sound, fake, 4f)
         sound.setForeground(false)
         assertEquals(0, sound.musicPlayerCount)
-        ticks(sound, 5f)
+        ticks(sound, fake, 5f)
         sound.setForeground(true)
         assertEquals(1, sound.musicPlayerCount)
         assertEquals(1, fake.controllerFor("mus_lotus_pond_0").playCount)
@@ -628,6 +639,177 @@ class WorldSoundTest {
         assertTrue(MusicPlan.level(MusicPlace.WORLD, dev.inkweaver.app.form.Mood.NOON, false, true) < noon)
     }
 
+    @Test
+    fun essentialCuesPlayBeforeMusicLoadsAndAnExpiredCueIsDropped() = runBlocking {
+        val musicLoading = CompletableDeferred<Unit>()
+        val finishMusic = CountDownLatch(1)
+        val fake = FakeSoundBackend(beforeLoad = { name ->
+            if (name == "mus_lotus_pond_0") {
+                musicLoading.complete(Unit)
+                check(finishMusic.await(5, TimeUnit.SECONDS))
+            }
+        })
+        var now = 0L
+        val sound = WorldSound(originOffset, fake, nanoTime = { now })
+        sound.play(SoundEvent.WORLD_BLOW)
+        val preload = async { sound.preload() }
+        try {
+            withTimeout(5000) { musicLoading.await() }
+            assertFalse(sound.isLoaded)
+            assertEquals(1, fake.eventsPlayed.count { it == "ev_world_blow" })
+
+            sound.setForeground(false)
+            sound.play(SoundEvent.SEAL_STRIKE)
+            now += 300_000_000L
+            sound.setForeground(true)
+            assertEquals(1, fake.eventsPlayed.count { it == "ev_seal_strike" })
+            sound.onReturn()
+            assertTrue(fake.controllers.single { it.label.startsWith("ev_seal_strike_") }.isPlaying)
+
+            sound.setForeground(false)
+            sound.play(SoundEvent.SEAL_STRIKE)
+            now += 301_000_000L
+            sound.setForeground(true)
+            assertEquals(1, fake.eventsPlayed.count { it == "ev_seal_strike" })
+        } finally {
+            preload.cancel()
+            finishMusic.countDown()
+            preload.cancelAndJoin()
+            sound.release()
+        }
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun cancellingPreloadClosesUnadoptedHandles() = runBlocking {
+        val finishing = CompletableDeferred<Unit>()
+        val finishLoad = CountDownLatch(1)
+        val fake = FakeSoundBackend(beforeLoad = { name ->
+            if (name == "mus_lotus_pond_1") {
+                finishing.complete(Unit)
+                check(finishLoad.await(5, TimeUnit.SECONDS))
+            }
+        })
+        val sound = WorldSound(originOffset, fake)
+        val preload = async { sound.preload() }
+        try {
+            withTimeout(5000) { finishing.await() }
+            preload.cancel()
+        } finally {
+            finishLoad.countDown()
+            preload.cancelAndJoin()
+        }
+        assertFalse(sound.isLoaded)
+        val musicAssets = fake.assets.filter { it.label.startsWith("mus_") }
+        assertEquals(2, musicAssets.size)
+        assertTrue(musicAssets.all { it.closeCount == 1 })
+        sound.preload()
+        assertTrue(sound.isLoaded)
+        assertEquals(1, fake.assets.count { it.label == "ev_world_blow_0" })
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun aPartialMusicPairIsClosedBeforeRelease() {
+        val fake = FakeSoundBackend(beforeLoad = { name -> check(name != "mus_lotus_pond_1") })
+        val sound = musicSound(fake)
+        assertEquals(1, fake.assets.single { it.label.startsWith("mus_") }.closeCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun lostLeadRecoversAndAFailedAlternateIsNotPreparedEveryFrame() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake)
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 3f)
+        val lost = fake.controllerFor("mus_lotus_pond_0")
+        lost.lost = true
+        ticks(sound, fake, 0.2f)
+        assertEquals(1, lost.closeCount)
+        assertEquals(1, sound.musicPlayerCount)
+
+        val lead = fake.controllers.single { it.label.startsWith("mus_") && it.isPlaying }
+        fake.rejectedLabel = if (lead.label.endsWith("_0")) "mus_lotus_pond_1" else "mus_lotus_pond_0"
+        lead.positionMs = 61_000
+        ticks(sound, fake, 1.25f)
+        assertTrue("prepare attempts ${fake.rejectedPrepares}", fake.rejectedPrepares in 1..4)
+        assertEquals(1, sound.musicPlayerCount)
+        fake.rejectedLabel = null
+        ticks(sound, fake, 1f)
+        assertEquals(2, sound.musicPlayerCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun aLostPlayerWhilePausedMidCrossfadeResumesTheHealthyPlayer() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake)
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 63f)
+        assertEquals(2, sound.musicPlayerCount)
+        val outgoing = fake.controllerFor("mus_lotus_pond_0")
+        val incoming = fake.controllerFor("mus_lotus_pond_1")
+        sound.setForeground(false)
+        incoming.lost = true
+        sound.setForeground(true)
+        assertEquals(1, incoming.closeCount)
+        assertTrue(outgoing.isPlaying)
+        assertEquals(1, sound.musicPlayerCount)
+        ticks(sound, fake, 5f) { assertTrue(it.musicPlayerCount > 0) }
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun tenVisitsPreserveTheDeskLevelAndCrossfadeBeforeTheRealEnd() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake)
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 4f)
+        repeat(10) { visit ->
+            sound.onEnter()
+            sound.setPaperOpen(false)
+            // The last visit starts the fade out while the two loop players overlap.
+            if (visit == 9) {
+                val lead = fake.controllers.single { it.label.startsWith("mus_") && it.isPlaying }
+                lead.positionMs = 60_000
+                ticks(sound, fake, 1f)
+                assertEquals(2, sound.musicPlayerCount)
+            }
+            ticks(sound, fake, 0.6f)
+            sound.setPlan(musicPlan())
+            sound.onBloom()
+            ticks(sound, fake, 0.4f)
+            if (visit == 9) assertEquals(2, sound.musicPlayerCount)
+            sound.onReturn()
+            ticks(sound, fake, 2.5f)
+            sound.setPaperOpen(true)
+            ticks(sound, fake, 3.3f)
+            val lead = fake.controllers.single { it.label.startsWith("mus_") && it.isPlaying }
+            assertEquals(0.20f, lead.fades.last().first, 1e-6f)
+        }
+        var overlaps = 0
+        var wasOverlapping = false
+        ticks(sound, fake, 135f) {
+            assertTrue("the desk loop went silent at EOF", it.musicPlayerCount in 1..2)
+            val overlapping = it.musicPlayerCount == 2
+            if (overlapping && !wasOverlapping) {
+                val outgoing = fake.controllers.filter { c -> c.label.startsWith("mus_") && c.isPlaying }
+                    .maxOf { c -> c.positionMs }
+                assertTrue("outgoing position ${outgoing}ms", outgoing in 60_500..60_600)
+                overlaps++
+            }
+            wasOverlapping = overlapping
+        }
+        assertTrue("real seams reached", overlaps >= 2)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
     // ---- Stand-in fake backend ----
 
     private class FakeAsset(override val label: String) : SoundAssetHandle {
@@ -641,6 +823,20 @@ class WorldSoundTest {
         override var isPlaying = false
         override val volume: Float get() = currentVolume
         var isLooping = false
+        var lost = false
+            set(value) {
+                field = value
+                if (value) isPlaying = false
+            }
+        var positionMs = 0L
+        override val playbackPositionMs: Long get() = positionMs
+        override val durationMs: Long get() = 64_000L
+
+        fun advance(ms: Long) {
+            if (!isPlaying || !label.startsWith("mus_")) return
+            positionMs += ms
+            if (positionMs >= 64_000) isPlaying = false
+        }
         var initialVolume = -1f
         var currentVolume = 1f
         var playCount = 0
@@ -656,9 +852,9 @@ class WorldSoundTest {
             currentVolume = volume
         }
         override fun fade(targetVolume: Float, durationMs: Long) { fades += targetVolume to durationMs }
-        override fun play() { isPlaying = true; playCount++ }
+        override fun play() { isPlaying = !lost; positionMs = 0; playCount++ }
         override fun pause() { isPlaying = false; pauseCount++ }
-        override fun resume() { isPlaying = true; resumeCount++ }
+        override fun resume() { isPlaying = !lost && positionMs < 64_000; resumeCount++ }
         override fun stop() { isPlaying = false; stopCount++ }
         override fun close() { closeCount++ }
     }
@@ -667,18 +863,21 @@ class WorldSoundTest {
         val name: String,
         var pos: Vec3 = Vec3(0f, 0f, 0f),
         var volume: Float = 1f,
-        private val onPrepare: (FakeController) -> Unit,
+        private val onPrepare: (SoundAssetHandle, FakeEntity) -> FakeController?,
     ) : SoundEntityHandle {
         var destroyCount = 0
         override fun setPosition(pos: Vec3) { this.pos = pos }
         override fun setComponentVolume(volume: Float) { this.volume = volume }
-        override fun prepare(asset: SoundAssetHandle): SoundControllerHandle {
-            return FakeController(asset.label, this).also(onPrepare)
-        }
+        override fun prepare(asset: SoundAssetHandle): SoundControllerHandle? = onPrepare(asset, this)
         override fun destroy() { destroyCount++ }
     }
 
-    private class FakeSoundBackend(private val failingPaths: Set<String> = emptySet()) : SoundBackend {
+    private class FakeSoundBackend(
+        private val failingPaths: Set<String> = emptySet(),
+        private val beforeLoad: (String) -> Unit = {},
+    ) : SoundBackend {
+        var rejectedLabel: String? = null
+        var rejectedPrepares = 0
         val assets = ArrayList<FakeAsset>()
         val controllers = ArrayList<FakeController>()
         val entities = ArrayList<FakeEntity>()
@@ -687,6 +886,7 @@ class WorldSoundTest {
         val eventsPlayed get() = controllers.filter { it.label.startsWith("ev_") }.map { it.label.replace(Regex("_\\d+$"), "") }
 
         override fun loadAsset(name: String, assetPath: String): SoundAssetHandle {
+            beforeLoad(name)
             if (failingPaths.any { assetPath.endsWith(it) }) {
                 throw IllegalStateException("missing $assetPath")
             }
@@ -695,13 +895,21 @@ class WorldSoundTest {
 
 
         override fun createAmbientEntity(name: String): SoundEntityHandle =
-            FakeEntity(name, onPrepare = { controllers += it }).also { entities += it }
+            FakeEntity(name, onPrepare = ::prepare).also { entities += it }
 
         override fun createPointEntity(name: String, pos: Vec3, gain: Float): SoundEntityHandle =
-            FakeEntity(name, pos, gain, onPrepare = { controllers += it }).also { entities += it }
+            FakeEntity(name, pos, gain, onPrepare = ::prepare).also { entities += it }
 
         override fun createEventEntity(name: String): SoundEntityHandle =
-            FakeEntity(name, onPrepare = { controllers += it }).also { entities += it }
+            FakeEntity(name, onPrepare = ::prepare).also { entities += it }
+
+        private fun prepare(asset: SoundAssetHandle, entity: FakeEntity): FakeController? {
+            if (asset.label == rejectedLabel) {
+                rejectedPrepares++
+                return null
+            }
+            return FakeController(asset.label, entity).also { controllers += it }
+        }
 
         override fun logInfo(message: String) { infos += message }
         override fun logWarn(message: String) { warnings += message }
