@@ -104,6 +104,9 @@ internal class Skeleton private constructor(
         return shapes.filter { it.owner == upper || it.owner == upper + 1 }.maxOf { -it.distance(knee[0], knee[1], knee[2]) }.coerceAtLeast(0.02f)
     }
 
+    /** The bones that are thighs, shins and paws. */
+    val legBones get() = pivotFree.firstLegBone until pivotFree.firstChainBone
+
     /** How long its legs are, in drawn units. */
     val legLength get() = pivotFree.legLength
 

@@ -119,9 +119,8 @@ class PreparedPartRig internal constructor(
                 if (ownership != null && legOf != null) for (i in ownership.indices) {
                     val shell = ownership[i]
                     // The shell of a limb that does not walk, as an arm, is no trunk skin: no foot it rests on takes it
-                    // along. What is of no shell, as a thing held, is not split between trunk and leg.
+                    // along.
                     if (shell >= 0) ownership[i] = legOf[shell].takeIf { it >= 0 } ?: Skeleton.NO_LEG
-                    else if (shell == LegShells.ANY) ownership[i] = LegShells.TRUNK
                 }
                 skeleton.bind(bind.basePos, ownership, shellRadii.takeIf { ownership != null })
             } else {
@@ -129,13 +128,16 @@ class PreparedPartRig internal constructor(
                 val from = of(skin)
                 val bone = IntArray(piece.size * Skeleton.SLOTS)
                 val share = FloatArray(piece.size * Skeleton.SLOTS)
-                // Pieces that share a place ride together: one outline goes round them, and it must not be pulled apart.
+                // Pieces that share a place ride together where one of them is on a leg, or the leg would pull the one
+                // outline that goes round them apart.
+                val legBones = rig.skeleton!!.legBones
+                fun onLeg(n: Int) = from.bone[bind.detailAnchors[n].skinVertex * Skeleton.SLOTS] in legBones
                 val group = IntArray(bind.detailAnchors.size) { it }
                 fun root(n: Int): Int = if (group[n] == n) n else root(group[n]).also { group[n] = it }
                 val first = HashMap<Point, Int>()
                 for (v in piece.indices) {
                     val other = first.putIfAbsent(point(bind.restDesignPos, v * 3), piece[v]) ?: continue
-                    group[root(piece[v])] = root(other)
+                    if (onLeg(piece[v]) || onLeg(other)) group[root(piece[v])] = root(other)
                 }
                 for (v in piece.indices) {
                     val at = bind.detailAnchors[root(piece[v])].skinVertex * Skeleton.SLOTS
