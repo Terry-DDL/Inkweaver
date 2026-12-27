@@ -586,7 +586,9 @@ class LifePlayer(
         own?.suspend()
         lookLeft = 0f; lookIn = -1f
         val toward = atan2(headZ - atZ, headX - atX)
-        restTurn = wrapAngle((if (thing) heading else shown(wrapAngle(toward - frontOff), toward)) - toward)
+        // A made thing turns its drawn side to them again; a being its face or side.
+        val drawn = initialHeading - atan2(headX - atX, headZ - atZ) + if (cos(initialHeading) < -0.1f) -SIDE_VIEW else SIDE_VIEW
+        restTurn = wrapAngle((if (thing) drawn else shown(wrapAngle(toward - frontOff), toward)) - toward)
         feat = what
         showing = true
         sinceFeat = 0f

@@ -167,7 +167,7 @@ class AsDrawnTest {
             var still = 0
             for (i in 0..(40 * 60)) {
                 l.advance(i / 60f, head)
-                still = if (l.speedNow > 0.05f) 0 else still + 1
+                still = if (l.speedNow > 0.05f || l.showing) 0 else still + 1
                 // Once it has stood for a while it has come round.
                 if (still < 3 * 60) continue
                 val toPerson = kotlin.math.atan2(head[0] - l.offsetX, head[2] - l.offsetZ)
