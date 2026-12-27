@@ -114,6 +114,8 @@ class OwnRunner(
     // Someone beyond where it goes cannot be kept by: it has its own life then.
     private val keeping get() = front == null && company > 0f && stoodSec > COMPANY_AFTER && hypot(stoodX, stoodZ) < OWN_RANGE
     var active = false; private set
+    /** It is between two things: nowhere to go and nothing being done. */
+    val between: Boolean get() = active && word == null && !walking && !going
     var walking = false; private set
     /** On the way to the place, before the first word there. */
     private var going = false
@@ -247,7 +249,7 @@ class OwnRunner(
         if (t >= secs) {
             word = null
             index++
-            if (index < words.size) pause = 0.6f else {
+            if (index < words.size) pause = BETWEEN_WORDS else {
                 // A third of the time it only stands and looks: half as long as it was busy.
                 pause = (busy * CALM).coerceIn(2f, 12f) + rng.nextFloat() * 2f + if (mood == OwnMood.TIRED) 1.5f else 0f
                 busy = 0f
@@ -559,6 +561,8 @@ class OwnRunner(
         /** How far off the middle of the view someone still stands well in it, in radians. */
         private const val MIDDLE = 0.4f
         const val CALM = 0.6f
+        /** The end of one word is the start of the next. */
+        const val BETWEEN_WORDS = 0.1f
         /** How briskly it comes back before the person. */
         const val BACK_PACE = 2.2f
         /** Beyond this many choices ago, one act is as long left as another. */

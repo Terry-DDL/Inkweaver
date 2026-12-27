@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.Bond
 import dev.inkweaver.app.form.BondWord
 import dev.inkweaver.app.form.LegOrder
@@ -274,7 +275,32 @@ class LifePlayer(
     private var headVelX = 0f
     private var headVelZ = 0f
     /** True while a list of steps runs: a touch answer or the trick. */
-    val performing: Boolean get() = activeSteps.isNotEmpty() || flying
+    val performing: Boolean get() = activeSteps.isNotEmpty() && !idling || flying
+
+    /** It plays what it does between two things of its own life. */
+    var idling = false; private set
+    private val idleSteps = plan.idle.filter { it.action in BODY_STEPS || it.action in CUES }
+        .map { it.copy(strength = it.strength.coerceIn(IDLE_SOFT_LEAST, IDLE_SOFT_MOST), secs = it.secs.coerceIn(2f, 4f)) }
+    private val stir = Random(seed xor 0x1D7EL)
+    private var idleIn = IDLE_FIRST
+
+    /** Seconds into a run of its own accord; below zero while it does not run. */
+    private var runSec = -1f
+    val galloping: Boolean get() = runSec >= 0f
+    private var runIn = RUN_FIRST
+    private var flyIn = FLY_FIRST
+    private var boundPhase = 0f
+    /** How far the front and the back are thrown with each bound of a run, -1 to 1. */
+    var boundFront = 0f; private set
+    var boundRear = 0f; private set
+    /** Seconds into a jump over something; below zero while on the ground. */
+    private var leapSec = -1f
+    private var leapRest = 0f
+    private var leapt = false
+    /** It goes down and along the bottom instead of up. */
+    var diving = false; private set
+    /** The slow shifting of one that only stands, -1 to 1. */
+    var shifting = 0f; private set
     /** True while it is moving out of the person's way, which it may do in any direction. */
     val givingWay: Boolean get() = giveX != 0f || giveZ != 0f
     /** The visitor is about to reach the skin and the body cannot take another step away. */
@@ -316,7 +342,7 @@ class LifePlayer(
     private var queuedHeadZ = 0f
     private var touchCursor = 0
     private var nearAnswered = false
-    private val greetSteps = plan.near.filter { it.action in BODY_STEPS }.ifEmpty { manners.greet }
+    private val greetSteps = plan.near.filter { it.action in BODY_STEPS || it.action in GOING_STEPS }.ifEmpty { manners.greet }
     private val staySteps = plan.trick.ifEmpty { manners.stay }
     /** The moment waiting for the body to be free, and for how much longer. */
     private var due: List<LifeStep> = emptyList()
@@ -398,7 +424,7 @@ class LifePlayer(
     private val turnAccel = 4.5f - 2.5f * bulk
 
     /** True while at its resting place with no active step list. */
-    val atHome: Boolean get() = activeSteps.isEmpty() && hypot(atX - spotX, atZ - spotZ) < CreatureNumbers.REACH_EPS
+    val atHome: Boolean get() = (activeSteps.isEmpty() || idling) && hypot(atX - spotX, atZ - spotZ) < CreatureNumbers.REACH_EPS
 
     /** True when the body is visibly away from the ground via floating or spring arc. */
     val isAirborne: Boolean get() = motion.carry == MotionCarry.FLOAT || offsetY > 0.12f
@@ -421,6 +447,7 @@ class LifePlayer(
     fun triggerTouch(headX: Float, headZ: Float) {
         joltSec = JOLT_SEC
         shuffle = 0f
+        stopIdle(); stopRun()
         if (plan.touch.isEmpty()) return
         if (activeSteps.isNotEmpty()) {
             queuedTouch = true
@@ -433,6 +460,7 @@ class LifePlayer(
 
     /** Performs [steps] for a rule, unless an answer is already running (IW-43). */
     fun play(steps: List<LifeStep>, headX: Float, headZ: Float) {
+        stopIdle(); stopRun()
         if (activeSteps.isNotEmpty()) return
         startList(steps, headX, headZ)
     }
@@ -458,6 +486,8 @@ class LifePlayer(
         callNow = false; worldFx = null
         activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f
         queuedTouch = false
+        idling = false; idleIn = IDLE_FIRST; runSec = -1f; runIn = RUN_FIRST; flyIn = FLY_FIRST; boundPhase = 0f; boundFront = 0f; boundRear = 0f
+        leapSec = -1f; leapRest = 0f; leapt = false; diving = false; shifting = 0f
         nearAnswered = false; madeRoom = false
         due = emptyList(); greeted = false; stayed = false; wentRound = false; arc = 0f
         lookIn = -1f; lookLeft = 0f; ownBegun = false
@@ -492,7 +522,7 @@ class LifePlayer(
         if (alive && !carried) {
             relation.advance(
                 dt, atX, atZ, heading, headX, headZ, approach, headSpeed, minHeadDist, standOff(headX, headZ), span, noticeEdge,
-                busy = activeSteps.isNotEmpty() || flying,
+                busy = performing || galloping,
             )
             if (relation.call) callNow = true
             if (relation.wave) worldFx = LifeAction.INK_RIPPLE
@@ -514,7 +544,8 @@ class LifePlayer(
         val engaged = dist < if (frame.real) maxOf(ATTENTION, noticeEdge + 1f) else ATTENTION
         val toward = atan2(headZ - atZ, headX - atX)
 
-        if (activeSteps.isNotEmpty() || flying) own?.interrupt()
+        ownAccord(dt, headX, headZ)
+        if (performing) own?.interrupt()
         if (lookIn > 0f) { lookIn -= dt; if (lookIn <= 0f) lookLeft = LOOK_ONCE_SEC }
         if (stepIdx in activeSteps.indices) {
             runStep(dt, headX, headZ, toward)
@@ -524,13 +555,22 @@ class LifePlayer(
             own?.rest(dt, headX, headZ)
             baseCrouchY = 0f; targetY = 0f
             faceOn = true; watching = true; faceTo = wrapAngle(toward - frontOff)
+        } else if (galloping) {
+            baseCrouchY = 0f; targetY = 0f
+            gallop(dt, headX, headZ)
         } else if (ownTurn(dt, dist, headX, headZ)) {
             ownBegun = true
             baseCrouchY = 0f
         } else {
             baseCrouchY = 0f
             targetY = 0f
-            if (alive && mind.stage != Stage.ALONE) live(dt, headX, headZ, toward) else rest(dt, headX, headZ, engaged)
+            if (alive && mind.stage != Stage.ALONE) {
+                live(dt, headX, headZ, toward)
+                // Out of their sight it comes before them, whatever the visit holds it to.
+                if (staged && relation.word == null && !givingWay && !front.holds(atX, atZ, headX, headZ)) {
+                    goBefore(atX, atZ, CreatureNumbers.SPEED * sizeSpeedScale, headX, headZ)
+                }
+            } else rest(dt, headX, headZ, engaged)
         }
 
         gestures(dt, dist)
@@ -698,7 +738,7 @@ class LifePlayer(
             mine.word == OwnWord.ROLL_OVER -> top * 0.5f * (1f - cos(mine.pose.flank))
             else -> mine.pose.lift * (1f - 0.6f * bulk) * heightScale
         }
-        hop += (relation.lift + ownLift - hop) * poseAlpha
+        hop += (relation.lift + ownLift + jump(dt) - hop) * poseAlpha
         scaleMul = minOf(MAX_SIZE, poseScale + 0.12f * jolt + 0.1f * notice)
         offsetY = poseY + hop + altitude + if (alive) 0.18f * jolt * (1f - 0.5f * bulk) * heightScale else 0f
         shape(dt)
@@ -736,6 +776,7 @@ class LifePlayer(
 
     /** A new stage begins: the one start, call or step that belongs to it. */
     private fun enter(headX: Float, headZ: Float) {
+        if (mind.stage != Stage.ALONE) stopIdle()
         shuffle = 0f
         val startled = mind.rushed
         when (mind.stage) {
@@ -801,7 +842,7 @@ class LifePlayer(
         // Who has stood so long is no visit that needs an answer (IW-148).
         val stands = stillSec > USED_REACH
         // Left out of their sight, it does not wait to be got used to before it comes back.
-        val lost = ownBegun && staged && !front.holds(atX, atZ, headX, headZ)
+        val lost = staged && !front.holds(atX, atZ, headX, headZ)
         val used = stands || lost || when (mind.stage) {
             Stage.ALONE -> true
             Stage.NOTICED -> stillSec > USED_FAR
@@ -978,7 +1019,7 @@ class LifePlayer(
         }
         if (due.isEmpty()) return
         dueSec -= dt
-        if (free && quietSec > QUIET_SEC) {
+        if (free && !galloping && quietSec > QUIET_SEC) {
             visitSteps = due
             startList(due, headX, headZ)
             due = emptyList()
@@ -1001,9 +1042,16 @@ class LifePlayer(
         targetPitch += relation.pitch
         // Up close nothing of it swings or curls round at them.
         if (relation.contact) { targetCurl = 0f; targetRise = 0f }
-        if (mind.stage != Stage.ALONE) {
+        // Standing with nothing to do it still moves: from one side to the other, and the head after it.
+        val standing = abs(speed) < 0.05f && activeSteps.isEmpty() && !flying
+        shifting = if (standing) sin(clockSec * 0.45f) * sin(clockSec * 0.17f + 1f) else 0f
+        if (mind.stage != Stage.ALONE || standing) {
             val shift = WEIGHT * sin(clockSec * 0.45f) * sin(clockSec * 0.17f + 1f)
             targetRoll += shift; wantCarriedRoll += shift
+        }
+        if (standing) {
+            val look = STANDING_PITCH * sin(clockSec * 0.61f + 2f)
+            targetPitch += look; wantCarriedPitch += look
         }
         // Now and then something else catches its eye, while nobody is close or nobody does anything.
         glanceIn -= dt
@@ -1012,8 +1060,95 @@ class LifePlayer(
         glance = if (free && glanceIn < 0f) (if (glanceIn < -GLANCE_SEC / 2f) 0.3f else -0.3f) else 0f
     }
 
-    private fun takeOff(headX: Float, headZ: Float) {
+    /** Between two things of its own life, with nobody asking anything of it: it idles, and now and then it runs. */
+    private fun ownAccord(dt: Float, headX: Float, headZ: Float) {
+        if (activeSteps.isEmpty()) idling = false
+        idleIn -= dt; runIn -= dt; flyIn -= dt
+        val free = alive && !thing && !flying && relation.word == null && !relation.contact && (due.isEmpty() || galloping) &&
+            !givingWay && !madeRoom && lookLeft <= 0f && approach <= OWN_STARTLED && headSpeed <= OWN_STARTLED
+        if (!free) { stopIdle(); stopRun(); return }
+        if (galloping || idling || activeSteps.isNotEmpty()) return
+        val between = own?.between ?: (mind.stage == Stage.ALONE || stillSec > STANDS_SEC)
+        if (!between) return
+        val there = hypot(headX - atX, headZ - atZ) < maxOf(ATTENTION, noticeEdge + 1f)
+        if (flyIn <= 0f && there && can.fly >= FLIES_FROM && motion.carry == MotionCarry.GROUND) {
+            // One that stands on the ground and can fly takes off now and then.
+            flyIn = FLY_GAP * (1.5f - can.fly) * (1f + stir.nextFloat())
+            takeOff(headX, headZ, false)
+        } else if (runIn <= 0f && there && can.gallop >= RUNS_FROM && motion.carry == MotionCarry.GROUND) {
+            runSec = 0f; boundPhase = 0f; leapt = false
+            runIn = RUN_GAP * (1.5f - can.gallop) * (1f + stir.nextFloat())
+            own?.suspend()
+        } else if (idleIn <= 0f && idleSteps.isNotEmpty()) {
+            idleIn = IDLE_GAP * (1f + stir.nextFloat())
+            visitSteps = idleSteps
+            startList(idleSteps, headX, headZ)
+            idling = activeSteps.isNotEmpty()
+        }
+    }
+
+    private fun stopIdle() {
+        if (!idling) return
+        idling = false
+        activeSteps = emptyList(); stepIdx = -1
+        baseCrouchY = 0f
+    }
+
+    private fun stopRun() {
+        runSec = -1f; boundFront = 0f; boundRear = 0f
+    }
+
+    /** A loop before the person, or round them once it is no longer kept before them; the body gathers and stretches. */
+    private fun gallop(dt: Float, headX: Float, headZ: Float) {
+        runSec += dt
+        if (runSec >= RUN_SEC) { stopRun(); return }
+        val pace = CreatureNumbers.SPEED * sizeSpeedScale * paceScale * (1.5f + can.gallop)
+        if (staged) {
+            val d = (front.near + front.far) / 2f
+            val r = minOf((front.far - front.near) / 2f, d * sin(Forestage.HALF))
+            front.place(d, 0f, headX, headZ)
+            val a = atan2(atZ - front.z, atX - front.x) + RUN_AHEAD
+            goTo(front.x + cos(a) * r, front.z + sin(a) * r, pace, Float.MAX_VALUE)
+        } else {
+            // Wide of the room it needs to be seen in, or it would stop to make room.
+            val d = maxOf(hypot(atX - headX, atZ - headZ), maxOf(comeDist(headX, headZ), length) + RUN_ROOM)
+            val a = atan2(atZ - headZ, atX - headX) + RUN_AHEAD / 2f
+            goTo(headX + cos(a) * d, headZ + sin(a) * d, pace)
+        }
+        // A short leg bounds more often than a long one.
+        boundPhase += dt * 2f * PI.toFloat() * BOUND_RATE / heightScale
+        val much = minOf(runSec / RUN_EASE, (RUN_SEC - runSec) / RUN_EASE, 1f)
+        boundFront = sin(boundPhase) * much
+        boundRear = sin(boundPhase - BOUND_LAG) * much
+        targetSquashY = 1f - BOUND_SQUASH * boundFront
+        targetPitch = BOUND_PITCH * cos(boundPhase) * much
+        if (can.leap >= LEAPS_FROM && leapSec < 0f && leapRest <= 0f) {
+            val way = heading + headingOffsetRad
+            val reach = footprint + abs(speed) * LEAP_SEC / 2f
+            val ahead = obstacles.any {
+                small(it) && (it.x - atX) * cos(way) + (it.z - atZ) * sin(way) in 0f..reach + it.radius &&
+                    abs((it.z - atZ) * cos(way) - (it.x - atX) * sin(way)) < it.radius + footprint
+            }
+            // With nothing in the way it still jumps once, over the grass.
+            if (ahead || !leapt && runSec > RUN_SEC / 3f) { leapSec = 0f; leapt = true }
+        }
+    }
+
+    /** What it can jump over: on the ground, and small beside it. */
+    private fun small(o: Obstacle): Boolean = o.kind in LOW_THINGS && o.radius <= footprint
+
+    /** The height of a jump just now. */
+    private fun jump(dt: Float): Float {
+        leapRest = (leapRest - dt).coerceAtLeast(0f)
+        if (leapSec < 0f) return 0f
+        leapSec += dt
+        if (leapSec >= LEAP_SEC) { leapSec = -1f; leapRest = LEAP_REST; return 0f }
+        return sin(PI.toFloat() * leapSec / LEAP_SEC) * (0.3f + 0.6f * can.leap) * (1f - 0.4f * bulk) * heightScale
+    }
+
+    private fun takeOff(headX: Float, headZ: Float, down: Boolean) {
         if (!alive || flying) return
+        diving = down
         flightSec = 0f
         flightAngle = atan2(atZ - headZ, atX - headX)
     }
@@ -1027,14 +1162,17 @@ class LifePlayer(
         // With the person gone it lands at once.
         if (!engaged && flightSec < LAND_AT) flightSec = LAND_AT
         flightSec += dt
-        val diver = can.dive > can.fly
         val height = (0.8f + 1.4f * maxOf(can.fly, can.dive)) * (1f - 0.35f * bulk)
         var goal = 0f
-        if (flightSec < GATHER_SEC) {
-            // A swimmer dips first, as far as its floating leaves room.
-            if (diver && motion.carry == MotionCarry.FLOAT) goal = -0.2f
-        } else if (flightSec < LAND_AT) {
-            goal = height
+        if (diving) {
+            // Down as far as its floating leaves room, along there, and up again.
+            val depth = (0.28f + 0.12f * motion.wave + 0.1f * effSpring) * heightScale
+            if (flightSec < LAND_AT - DIVE_UP) goal = -depth
+            if (goal < altitude - 0.05f) targetPitch += DIVE_PITCH
+            else if (goal > altitude + 0.05f) targetPitch -= DIVE_PITCH
+        }
+        if (flightSec >= (if (diving) 0f else GATHER_SEC) && flightSec < LAND_AT) {
+            if (!diving) goal = height
             flightAngle += dt * 0.75f
             val r = minHeadDist + 0.5f
             if (staged) {
@@ -1061,13 +1199,16 @@ class LifePlayer(
         var a = 0f
         fun take(form: Posture, amount: Float) { p = form; a = amount }
         var own = false
-        if (alive) {
+        if (galloping) take(Posture.STRETCH, ((boundFront + 1f) / 2f) * can.gallop)
+        else if (alive) {
             val step = activeSteps.getOrNull(stepIdx)
             when {
                 gesture != null && step?.action == LifeAction.REAR -> take(Posture.REAR, gestureAmount.coerceAtLeast(0f))
                 gesture != null && step?.action == LifeAction.SPREAD -> take(Posture.SPREAD, gestureAmount.coerceAtLeast(0f))
                 gesture != null && (step?.action == LifeAction.CROUCH || step?.action == LifeAction.FLATTEN) ->
                     take(Posture.FLAT, gestureAmount.coerceAtLeast(0f))
+                idling && step?.action == LifeAction.COIL -> take(Posture.COIL, step.strength)
+                idling && step?.action == LifeAction.FLATTEN -> take(Posture.FLAT, step.strength)
                 step?.action == LifeAction.REAR -> take(Posture.REAR, maxOf(can.rear, step.strength))
                 step?.action == LifeAction.COIL -> take(Posture.COIL, maxOf(can.coil, step.strength))
                 step?.action == LifeAction.FLATTEN -> take(Posture.FLAT, maxOf(can.flat, step.strength))
@@ -1075,6 +1216,7 @@ class LifePlayer(
                 step?.action == LifeAction.STRETCH -> take(Posture.STRETCH, step.strength)
                 step?.action == LifeAction.CROUCH || step?.action == LifeAction.LIE_DOWN -> take(Posture.FLAT, can.flat * step.strength)
                 flying -> when {
+                    diving -> take(Posture.STRETCH, 0.8f)
                     flightSec < GATHER_SEC -> take(Posture.FLAT, 0.6f)
                     flightSec < GATHER_SEC + 1.4f || flightSec >= LAND_AT + 0.8f -> take(Posture.SPREAD, can.spread)
                     else -> take(Posture.STRETCH, 0.8f)
@@ -1117,8 +1259,10 @@ class LifePlayer(
             strollIn -= dt
             if (strollIn <= 0f) stroll(headX, headZ)
         }
-        if (ownBegun && staged && !front.holds(atX, atZ, headX, headZ)) goBefore(atX, atZ, CreatureNumbers.SPEED * sizeSpeedScale, headX, headZ)
-        else if (ownBegun && staged) Unit
+        if (alive && staged && !front.holds(atX, atZ, headX, headZ)) {
+            goBefore(atX, atZ, CreatureNumbers.SPEED * sizeSpeedScale, headX, headZ)
+            spotX = front.x; spotZ = front.z
+        } else if (ownBegun && staged) Unit
         else if (hypot(atX - spotX, atZ - spotZ) >= CreatureNumbers.REACH_EPS) goTo(spotX, spotZ, CreatureNumbers.SPEED * sizeSpeedScale * 0.6f)
         else if (!engaged) { faceOn = true; faceTo = initialHeading }
     }
@@ -1330,7 +1474,7 @@ class LifePlayer(
         }
         for (o in obstacles) {
             val d = hypot(nx - o.x, nz - o.z)
-            if (o.solid && d < o.radius + footprint * 0.6f && d < hypot(fromX - o.x, fromZ - o.z)) return false
+            if (o.solid && !(leapSec >= 0f && small(o)) && d < o.radius + footprint * 0.6f && d < hypot(fromX - o.x, fromZ - o.z)) return false
         }
         val out = hypot(nx, nz)
         val view = viewDist(headX, headZ)
@@ -1596,7 +1740,9 @@ class LifePlayer(
             LifeAction.COME -> {
                 val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
                 val ux = headX / d; val uz = headZ / d
-                val want = maxOf(minHeadDist, s.far.coerceAtLeast(minHeadDist))
+                // Greeting of its own accord it keeps the room its bond gives.
+                val room = if (activeSteps === visitSteps) standOff(headX, headZ) else 0f
+                val want = maxOf(minHeadDist, s.far.coerceAtLeast(minHeadDist), room)
                 val dist = (d - want).coerceAtLeast(0f)
                 targetX = ux * dist; targetZ = uz * dist
             }
@@ -1617,9 +1763,10 @@ class LifePlayer(
                 val way = hypot(targetX - atX, targetZ - atZ)
                 if (way > FLEE_MOST) { targetX = atX + (targetX - atX) * FLEE_MOST / way; targetZ = atZ + (targetZ - atZ) * FLEE_MOST / way }
             }
-            LifeAction.FLY -> if (can.fly > 0.05f) takeOff(headX, headZ)
+            // What swims better than it flies never climbs like a bird.
+            LifeAction.FLY -> if (can.fly > 0.05f) takeOff(headX, headZ, motion.carry == MotionCarry.FLOAT && can.dive > can.fly)
             // Only what swims or floats goes under.
-            LifeAction.DIVE -> if (motion.carry == MotionCarry.FLOAT && (can.dive > 0.05f || can.fly > 0.05f)) takeOff(headX, headZ)
+            LifeAction.DIVE -> if (motion.carry == MotionCarry.FLOAT && (can.dive > 0.05f || can.fly > 0.05f)) takeOff(headX, headZ, can.dive > 0.05f)
             LifeAction.HOME -> { targetX = 0f; targetZ = 0f }
             else -> Unit
         }
@@ -1692,6 +1839,42 @@ class LifePlayer(
         private const val BREATH = 0.015f
         private const val REACH_EDGE = 2.8f
         private const val IDLE_WAVE_RATE = 0.42f
+        private val GOING_STEPS = setOf(
+            LifeAction.TURN_AWAY, LifeAction.COME, LifeAction.PASS_BY, LifeAction.LEAVE, LifeAction.CIRCLE,
+            LifeAction.HIDE, LifeAction.HOME, LifeAction.FLY, LifeAction.DIVE,
+        )
+        private const val IDLE_FIRST = 6f
+        private const val IDLE_GAP = 6f
+        private const val IDLE_SOFT_LEAST = 0.5f
+        private const val IDLE_SOFT_MOST = 0.8f
+        /** From this much gallop on it runs of itself. */
+        private const val RUNS_FROM = 0.5f
+        private const val RUN_FIRST = 12f
+        private const val RUN_GAP = 25f
+        private val LOW_THINGS = setOf(
+            WorldKind.ROCK, WorldKind.PEONY, WorldKind.AZALEA, WorldKind.IRIS, WorldKind.LOTUS, WorldKind.FERN,
+            WorldKind.SILVER_GRASS, WorldKind.REED, WorldKind.CORAL, WorldKind.SEA_GRASS,
+        )
+        /** So long the person has stood for one without a life of its own to take up its own again. */
+        private const val STANDS_SEC = 8f
+        private const val RUN_SEC = 7f
+        private const val RUN_ROOM = 1f
+        /** From this much on, one that stands on the ground takes off of itself. */
+        private const val FLIES_FROM = 0.5f
+        private const val FLY_FIRST = 10f
+        private const val FLY_GAP = 30f
+        private const val RUN_EASE = 0.6f
+        private const val RUN_AHEAD = 1.1f
+        private const val BOUND_RATE = 1.7f
+        private const val BOUND_LAG = 1.8f
+        private const val BOUND_SQUASH = 0.12f
+        private const val BOUND_PITCH = 0.14f
+        private const val LEAPS_FROM = 0.25f
+        private const val LEAP_SEC = 0.8f
+        private const val LEAP_REST = 1f
+        private const val DIVE_UP = 2f
+        private const val DIVE_PITCH = 0.28f
+        private const val STANDING_PITCH = 0.025f
         private val CUES = setOf(
             LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE, LifeAction.WATER_RING, LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS,
         )

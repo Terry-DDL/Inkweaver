@@ -534,8 +534,10 @@ internal class CreatureLife(
             else -> Unit
         }
         val low = player.bashful
-        walker.gestureFront = front - tall / 6f * low
-        walker.gestureRear = rear
+        // Each bound of a run throws one end up after the other; one that only stands shifts its weight.
+        walker.gestureFront = front - tall / 6f * low + tall / 9f * player.boundFront
+        walker.gestureRear = rear + tall / 9f * player.boundRear
+        side += tall / 60f * player.shifting
         // A sway turns the trunk about its rear end: the farthest part moves as far as the gesture says, not more, or a
         // short trunk would whip a long beak or tail round.
         val t = walker.spec.trunk
@@ -565,7 +567,7 @@ internal class CreatureLife(
             else -> Stand.UP
         }
         val urgent = when {
-            word == BondWord.LUNGE -> 2
+            word == BondWord.LUNGE || player.galloping -> 2
             player.givingWay || (player.performing && player.speedNow > 1.2f) -> 1
             else -> 0
         }
