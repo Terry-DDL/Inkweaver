@@ -410,6 +410,9 @@ class WorldSceneController {
         return if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z)
     }
 
+    /** True once the being has gone to its place and had its first show. */
+    fun subjectSettled(): Boolean = standing?.settled ?: true
+
     /**
      * Where the standing being is over the floor and how far it reaches (stage x, z, radius), and where it has a head
      * also that head's x, height, z and radius.

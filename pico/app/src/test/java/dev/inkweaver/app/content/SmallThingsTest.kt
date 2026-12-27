@@ -47,13 +47,13 @@ class SmallThingsTest {
             val flat = hypot(pose.x, pose.z)
             val panelAt = atan2(-pose.x, -pose.z) / rad
             val panelUp = atan2(pose.y - h.y, flat) / rad
-            val halfWide = atan2(ScrollLayout.PANEL_WIDTH_M * pose.scale / 2f, ScrollPose.DISTANCE_M) / rad
-            val halfHigh = atan2(tall * pose.scale / 2f, ScrollPose.DISTANCE_M) / rad
+            val halfWide = atan2(ScrollLayout.PANEL_WIDTH_M / 2f, ScrollPose.DISTANCE_M) / rad
+            val halfHigh = atan2(tall / 2f, ScrollPose.DISTANCE_M) / rad
             val round = atan2(wide, far) / rad
             val over = abs(panelAt - at) < halfWide + round - 0.5f && abs(atan2(up - h.y, far) / rad - panelUp) < halfHigh + round - 0.5f
-            if (pose.scale == 1f) {
+            if (!over) beside++
+            if (ScrollPose.free(h, floatArrayOf(0f, -far, 1f, x, up, z, wide), tall) != null) {
                 assertTrue("seed $seed: full scroll over the head at=$at up=$up far=$far", !over)
-                beside++
             }
             if (abs(at) > 3f) assertTrue("seed $seed: wrong side", panelAt * at < 0f)
         }

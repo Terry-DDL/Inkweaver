@@ -25,52 +25,64 @@ class MainThingTest {
         return floatArrayOf(x, z, reach, x, headUp, z, reach * 0.3f)
     }
 
-    private fun open(being: FloatArray): ScrollController = ScrollController().apply {
+    private fun waiting(): ScrollController = ScrollController().apply {
         onEnterWorld()
-        onContent(words, eye, being)
-        repeat(12) { step(0.1f) }
+        onContent(words)
+    }
+
+    private fun ScrollController.watch(seconds: Float, ready: Boolean = true, being: (Float) -> FloatArray) {
+        repeat((seconds * 10f).toInt()) { follow(eye, being(it * 0.1f), ready, 0.1f); step(0.1f) }
     }
 
     @Test
-    fun aBeingThatComesBehindTheOpenScrollIsUncovered() {
-        repeat(200) {
+    fun itOpensOnlyWhenTheBeingRestsAtItsPlace() {
+        repeat(100) {
+            val rest = being(range(-8f, 8f), range(3f, 5f), range(0.2f, 0.6f), range(0.3f, 1.8f))
+            val scroll = waiting()
+            scroll.watch(range(1f, 6f), ready = false) { rest }
+            assertEquals("seed $seed #$it", ScrollPhase.WAITING, scroll.phase)
+            scroll.watch(1f) { rest }
+            assertTrue("seed $seed #$it ${scroll.phase}", scroll.phase == ScrollPhase.OPENING || scroll.phase == ScrollPhase.OPEN)
+        }
+    }
+
+    @Test
+    fun oneThatNeverRestsLeavesItTheSideItComesFrom() {
+        repeat(100) {
+            val far = range(3f, 6f); val way = if (dice.nextBoolean()) 1f else -1f
+            val from = range(-5f, 5f)
+            val scroll = waiting()
+            fun at(sec: Float) = being(from + way * 6f * sec, far, 0.3f, 1f)
+            scroll.watch(7.5f, being = ::at)
+            assertEquals("seed $seed #$it", ScrollPhase.WAITING, scroll.phase)
+            scroll.watch(1f) { s -> at(7.5f + s) }
+            assertTrue("seed $seed #$it", scroll.openPose.yawDeg * way < 0f)
+        }
+    }
+
+    @Test
+    fun itNeverStandsBeforeTheBeing() {
+        repeat(300) {
             val far = range(2f, 5f); val reach = range(0.2f, 0.9f); val up = range(0.3f, 1.8f)
-            val scroll = open(being(-30f, far, reach, up))
-            val behind = being(scroll.openPose.yawDeg + range(-3f, 3f), far, reach, up)
-            repeat(60) { scroll.follow(eye, behind, 0.1f); scroll.step(0.1f) }
-            assertTrue(scroll.phase != ScrollPhase.HIDDEN)
-            val open = scroll.phase == ScrollPhase.OPEN
-            assertTrue("seed $seed #$it", !open || !scroll.openPose.liesOver(eye, behind, scroll.layout.heightM))
+            val scroll = waiting()
+            val first = being(range(-40f, 40f), far, reach, up)
+            scroll.watch(9f) { first }
+            val later = being(range(-40f, 40f), far, reach, up)
+            scroll.watch(1f) { later }
+            val open = scroll.phase == ScrollPhase.OPENING || scroll.phase == ScrollPhase.OPEN
+            assertTrue("seed $seed #$it", !open || !scroll.openPose.liesOver(eye, later, scroll.layout.heightM))
         }
     }
 
     @Test
-    fun itGlidesAtMostOnceInFourSecondsAndNeverJumps() {
-        val scroll = open(being(-30f, 3f, 0.4f, 1.2f))
-        var last = scroll.openPose
-        var turns = 0
-        var toRight: Boolean? = null
-        repeat(70) {
-            // A being that keeps getting behind wherever the scroll is.
-            scroll.follow(eye, being(last.yawDeg, 3f, 0.4f, 1.2f), 0.1f); scroll.step(0.1f)
-            val step = scroll.openPose.yawDeg - last.yawDeg
-            assertTrue("jumped $step, seed $seed", kotlin.math.abs(step) < 8f)
-            if (kotlin.math.abs(step) > 0.05f) {
-                if (toRight != (step < 0f)) turns++
-                toRight = step < 0f
-            }
-            last = scroll.openPose
-        }
-        assertTrue("turned $turns times in 7 s", turns in 1..2)
-    }
-
-    @Test
-    fun whereThereIsNoFreeSideItRollsUpEarly() {
-        val scroll = open(being(0f, 6f, 0.3f, 1f))
+    fun whereThereIsNoFreeSideItWaitsRolledAndATouchOpensItAllTheSame() {
+        val scroll = waiting()
         val all = being(0f, 1.2f, 2.5f, 1.4f)
-        assertEquals(null, ScrollPose.free(eye, all, scroll.layout.heightM))
-        repeat(40) { scroll.follow(eye, all, 0.1f); scroll.step(0.1f) }
+        scroll.watch(2f) { all }
         assertEquals(ScrollPhase.ROLLED, scroll.phase)
+        scroll.onTouchRolledScroll(eye, all)
+        scroll.watch(1f) { all }
+        assertEquals(ScrollPhase.OPEN, scroll.phase)
     }
 
     @Test

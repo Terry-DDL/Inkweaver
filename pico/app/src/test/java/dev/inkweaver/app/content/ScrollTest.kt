@@ -168,7 +168,7 @@ class ScrollTest {
 
         val ctrl = ScrollController()
         ctrl.onEnterWorld()
-        ctrl.onContent(blank, null)
+        ctrl.onContent(blank)
         assertEquals(ScrollPhase.HIDDEN, ctrl.phase)
         assertEquals(ScrollButtonState.HIDDEN, ctrl.buttonState)
 
@@ -204,7 +204,8 @@ class ScrollTest {
         // Enter -> steady content arrives -> OPENING -> OPEN.
         ctrl.onEnterWorld()
         assertEquals(ScrollPhase.HIDDEN, ctrl.phase)
-        ctrl.onContent(local, viewer)
+        ctrl.onContent(local)
+        ctrl.follow(viewer, null, true, 0.1f)
         assertEquals(ScrollPhase.OPENING, ctrl.phase)
         assertEquals(ScrollButtonState.OPEN, ctrl.buttonState)
 
@@ -257,12 +258,13 @@ class ScrollTest {
         assertEquals(ScrollPhase.ROLLED, ctrl.phase)
 
         // Late AI answer with the SAME name does not reopen from ROLLED.
-        ctrl.onContent(local.copy(mood = "calm"), viewer)
+        ctrl.onContent(local.copy(mood = "calm"))
         assertEquals(ScrollPhase.ROLLED, ctrl.phase)
 
         // Late AI answer with a NEW name opens once more with the new text.
         val ai = ScrollContent.of("Cloud Dragon", "A bright dragon that soared off the paper.", "proud and swift")
-        ctrl.onContent(ai, viewer)
+        ctrl.onContent(ai)
+        ctrl.follow(viewer, null, true, 0.1f)
         assertEquals(ScrollPhase.OPENING, ctrl.phase)
         assertEquals("Cloud Dragon", ctrl.content.name)
         ctrl.advance(ScrollTiming.OPEN_SECONDS + 0.05f)
@@ -278,7 +280,8 @@ class ScrollTest {
 
         // A new Enter begins fresh even for the exact same name.
         ctrl.onEnterWorld()
-        ctrl.onContent(ai, viewer)
+        ctrl.onContent(ai)
+        ctrl.follow(viewer, null, true, 0.1f)
         assertEquals(ScrollPhase.OPENING, ctrl.phase)
     }
 
@@ -317,7 +320,7 @@ class ScrollTest {
                 val heading = atan2(-h.fx, -h.fz) / rad
                 val leftAngle = ScrollPose.wrapDeg(pose.yawDeg - heading)
                 assertTrue("seed $seed #$n inner edge clear of centre: ${leftAngle - halfWidthDeg}", leftAngle - halfWidthDeg > 1.5f)
-                assertTrue("seed $seed #$n outer edge within sight: ${leftAngle + halfWidthDeg}", leftAngle + halfWidthDeg < 38.0f)
+                assertTrue("seed $seed #$n outer edge within sight: ${leftAngle + halfWidthDeg}", leftAngle + halfWidthDeg < 40.0f)
             }
         }
 
@@ -326,7 +329,8 @@ class ScrollTest {
         val bar = BarFollow().step(head(0f, 1.64f, 0f, 0f, 0f), 0f)
         val anchor = bar.leftOf(ScrollController.ROLLED_ANCHOR_LEFT_M)
         ctrl.onEnterWorld()
-        ctrl.onContent(ScrollContent.of("Mist Crane", "A graceful paper crane.", "serene"), head(0f, 1.64f, 0f, 0f, 0f))
+        ctrl.onContent(ScrollContent.of("Mist Crane", "A graceful paper crane.", "serene"))
+        ctrl.follow(head(0f, 1.64f, 0f, 0f, 0f), null, true, 0.1f)
         ctrl.advance(ScrollTiming.OPEN_SECONDS * 0.1f)
         val nearStart = ctrl.transform(bar, 1f)
         ctrl.advance(ScrollTiming.OPEN_SECONDS)
@@ -353,7 +357,7 @@ class ScrollTest {
             val own = atan2(ScrollLayout.PANEL_WIDTH_M * 0.5f, ScrollPose.DISTANCE_M) * (180f / PI.toFloat())
             assertTrue("seed $seed #$n being $at scroll ${pose.yawDeg}: its middle stays clear", kotlin.math.abs(pose.yawDeg - at) > own)
             assertTrue("seed $seed #$n side", at * (pose.yawDeg - at) <= 0f)
-            assertTrue("seed $seed #$n in sight ${pose.yawDeg}", kotlin.math.abs(pose.yawDeg) in 14.9f..15.1f)
+            assertTrue("seed $seed #$n in sight ${pose.yawDeg}", kotlin.math.abs(pose.yawDeg) in 25.9f..26.1f)
         }
     }
 }

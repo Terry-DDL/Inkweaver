@@ -268,6 +268,7 @@ fun HomeStage(
         barPose = { barPose },
         inPanel = returnOnBack,
         being = being,
+        ready = { worldController.subjectSettled() },
     )
 
     val converter = LocalPhysicalLengthConverter.current

@@ -495,6 +495,7 @@ class LifePlayer(
     var feat: Feat? = null; private set
     /** While true it is showing what it can. */
     var showing = false; private set
+    val firstShowOver: Boolean get() = !entranceDue && !showing
     /** Seconds since [firstSight]; below zero before it. */
     private var seenFor = -1f
     private var entranceDue = false
@@ -592,6 +593,18 @@ class LifePlayer(
         val at = front.way + off.coerceIn(-widest, widest)
         val r = minOf(d, farthest)
         posX = headX + cos(at) * r; posZ = headZ + sin(at) * r
+    }
+
+    /** Of itself it does not come so near that it leaves their view downward (IW-217). */
+    private fun stayWhole(wasX: Float, wasZ: Float, headX: Float, headZ: Float) {
+        if (touched || relation.word != null || relation.contact || mind.stage == Stage.REACH) return
+        // Its near side is seen, not only its middle.
+        val least = comeDist(headX, headZ) + length * 0.5f
+        val d = hypot(posX - headX, posZ - headZ)
+        val was = hypot(wasX - headX, wasZ - headZ)
+        if (d >= least || d >= was || d < 1e-3f) return
+        val k = minOf(was, least) / d
+        posX = headX + (posX - headX) * k; posZ = headZ + (posZ - headZ) * k
     }
 
     private fun endShow() {
@@ -770,6 +783,7 @@ class LifePlayer(
             steer(dt, headX, headZ)
             drift(dt, headX, headZ)
             if (staged && !thing && (showing || galloping || flying)) stayInView(dt, prevX, prevZ, headX, headZ)
+            if (staged && alive && !thing && !flying) stayWhole(prevX, prevZ, headX, headZ)
             if (pressed) {
                 targetSquashY = minOf(targetSquashY, 0.63f)
                 targetLean -= 0.06f

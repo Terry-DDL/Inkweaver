@@ -298,6 +298,8 @@ internal class MountedWorld(
 
     private val headBall = prepared.design?.let { Face.headBall(it) }
 
+    val settled: Boolean get() = life?.settled ?: true
+
     /** Where the body is now, in the world's own metres: x, z, reach. A made thing may have gone off on its own. */
     fun bodyPlace(): FloatArray = debugBodySnapshot().let { floatArrayOf(it.x + (thing?.x ?: 0f), it.z + (thing?.z ?: 0f), it.radius) }
 

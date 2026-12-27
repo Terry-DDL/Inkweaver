@@ -311,6 +311,8 @@ internal class CreatureLife(
     /** What it is showing of what it can, or showed last (IW-195). */
     val feat get() = player.feat
     val showing: Boolean get() = player.showing
+    /** It has gone to its place, turned to them and had its first show. */
+    val settled: Boolean get() = lookedBack && (!alive || player.firstShowOver)
     val galloping: Boolean get() = player.galloping
     val contact: Boolean get() = player.relation.contact
     val trust: Float get() = player.relation.trust
