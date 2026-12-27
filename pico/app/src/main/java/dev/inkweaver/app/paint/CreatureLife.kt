@@ -253,7 +253,7 @@ internal class CreatureLife(
         placed = true
     }
     /** Its size once out; a long flyer is never smaller than makes it impressive. */
-    private val stature = if (flyer && long) (plan.stature ?: LONG_FLYER).coerceIn(3f, 6f) else plan.stature?.coerceAtLeast(SMALLEST_SEEN)
+    private val stature = if (flyer && long) (plan.stature ?: LONG_FLYER).coerceIn(3f, 6f) else plan.stature
     private val grows = alive && stature != null
     private var walkSec = 0f
     /** Still on its way out of the drawing. */
@@ -280,7 +280,9 @@ internal class CreatureLife(
     private fun walkOut(dt: Float, headX: Float, headZ: Float) {
         if (walkSec == 0f) {
             fromX = homeX; fromZ = homeZ
-            goalScale = (stature!! / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, if (flyer) 6f else 3f)
+            // The one the world was made for is never too small to be made out.
+            val size = if (comesNearer) max(stature!!, SMALLEST_SEEN) else stature!!
+            goalScale = (size / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, if (flyer) 6f else 3f)
             // Where it will stand: far enough for its own size, near enough to be well seen.
             resize(goalScale)
             // A small one stands nearer than it would like to be approached, or it is hardly seen (IW-68).

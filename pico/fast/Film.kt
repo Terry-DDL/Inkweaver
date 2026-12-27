@@ -418,7 +418,6 @@ private fun processFilmRow(index: Int, jsonFile: File, w: Int, h: Int, reach: Fl
                         hx += v[p.vIdx * 3]; hy += v[p.vIdx * 3 + 1]; hz += v[p.vIdx * 3 + 2]; n++
                     }
                     if (n > 0 && inPicture(hx / n, hy / n, hz / n)) headsIn++
-                    if (System.getenv("HEADS") != null && n > 0) println("$stem ${times[nextCapture]} head ${hx / n} ${hy / n} ${hz / n} at ${stage.life.offsetX} ${stage.life.offsetZ} showing ${stage.life.showing} ${stage.life.feat} word ${stage.life.word} ${stage.life.situation}")
                 }
                 nextCapture++
             }

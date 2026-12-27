@@ -150,11 +150,7 @@ class LifePlayer(
         // A little clear of the nearest it goes of itself, so that a way past them is never refused.
         front.near = maxOf(STAGE_NEAR, minHeadDist + 0.3f, comeDist(headX, headZ)) + STAGE_CLEAR
         // Small ones come close, so that they are not specks.
-        val seen = SEEN_LENGTHS * maxOf(length, 2f * footprint)
-        // One too small to be seen from farther stays about where it comes nearest.
-        val room = if (seen < front.near) SMALL_DEPTH else 0.5f
-        if (room == SMALL_DEPTH) front.near -= STAGE_CLEAR
-        front.far = seen.coerceIn(front.near + room, maxOf(STAGE_FAR, front.near + room))
+        front.far = (SEEN_LENGTHS * maxOf(length, 2f * footprint)).coerceIn(front.near + 0.5f, maxOf(STAGE_FAR, front.near + 0.5f))
     }
 
     private val drawnRadius = radius
@@ -574,11 +570,9 @@ class LifePlayer(
         // One already outside is drawn back in.
         val widest = maxOf(VIEW_EDGE, abs(wrapAngle(atan2(wasZ - headZ, wasX - headX) - front.way)) - VIEW_BACK_RATE * dt)
         val farthest = maxOf(VIEW_FARTHEST, was - dt)
-        // Nearer than this its feet are under their view.
-        val nearest = minOf(SEEN_WHOLE, was + dt)
-        if (abs(off) <= widest && d <= farthest && d >= nearest) return
+        if (abs(off) <= widest && d <= farthest) return
         val at = front.way + off.coerceIn(-widest, widest)
-        val r = d.coerceIn(nearest, maxOf(nearest, farthest))
+        val r = minOf(d, farthest)
         posX = headX + cos(at) * r; posZ = headZ + sin(at) * r
     }
 
@@ -2027,7 +2021,6 @@ class LifePlayer(
         private const val FLEE_MOST = 3f
         private const val ROUND_STEP = 0.5f
         private const val STAGE_CLEAR = 0.3f
-        private const val SMALL_DEPTH = 0.2f
         /** How far over their eyes its middle flies, and the least it leaves the ground by. */
         private const val EYE_LIFT = 0.15f
         private const val LOW_FLIGHT = 0.5f
