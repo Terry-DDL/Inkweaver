@@ -98,6 +98,33 @@ class FlightTest {
             assertTrue("the flyer kept visiting during the walk-round", cruised > 16 * 60)
         }
     }
+    /** Kites and the like, broad and flat, which visit nobody: they stay before the person, not over their head. */
+    @Test
+    fun aBroadThingThatVisitsNobodyStaysInThePicture() {
+        val seed = MadeUpBeings.seed()
+        val rng = Random(seed)
+        repeat(400) { n ->
+            val long = 1f + rng.nextFloat() * 6f
+            val tall = 0.1f + rng.nextFloat() * 0.8f
+            val f = Flight(long)
+            f.visits = false
+            f.hang = tall * rng.nextFloat(); f.tall = tall; f.wide = long; f.floor = f.hang
+            val home = rng.nextFloat() * 4f - 2f
+            f.start(home, 1f, rng.nextFloat() * 3f, rng.nextFloat() * 6.28f)
+            var worst = 0f; var at = ""
+            repeat(40 * 60) { frame ->
+                f.step(1f / 60f, true, 0f, EYE, 7f, home, 0f, 0f, -1f)
+                if (frame > 6 * 60) {
+                    val up = Math.toDegrees(atan2(f.y - EYE, hypot(f.x, f.z - 7f)).toDouble()).toFloat()
+                    val aside = Math.toDegrees(atan2(f.x, 7f - f.z).toDouble()).toFloat()
+                    val bad = maxOf(up, kotlin.math.abs(aside) - 15f)
+                    if (bad > worst) { worst = bad; at = "t=${frame / 60} way=${f.way} up=$up aside=$aside x=${f.x} y=${f.y} z=${f.z} hang=${f.hang}" }
+                }
+            }
+            assertTrue("seed $seed, $n: length $long left the picture, $worst degrees $at", worst < 32f)
+        }
+    }
+
     /** A long or short, thick or thin being that says it flies; wings and legs or neither. */
     private fun flyer(rng: Random): FormDesign {
         fun f(a: Float, b: Float) = a + rng.nextFloat() * (b - a)
