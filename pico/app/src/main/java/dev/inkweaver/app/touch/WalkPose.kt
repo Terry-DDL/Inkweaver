@@ -52,7 +52,7 @@ internal fun Walker.carry(dt: Float, quick: Float, leg: Float, ankles: Array<Flo
             val rise = a[1] - f.lift / size - f.leg.ankle[1]
             ups += rise
             val home = hypot(f.homeX - hip[0], f.homeZ - hip[2])
-            val middle = f.leg.hip[1] - f.leg.ankle[1] - f.sink
+            val middle = f.leg.hip[1] - f.leg.ankle[1] + (f.rise + f.gap) * f.up - f.sink
             val strut = middle * middle + home * home
             up += f.load * soft * (sqrt(max(strut - aside * aside, 0.1f * strut)) - middle)
             side += f.load * (a[2] - f.homeZ + 0.3f * (f.homeZ - spec.pivotZ))
@@ -89,9 +89,15 @@ internal fun Walker.pose(low: FloatArray, dt: Float, quick: Float) {
     val over = (gestureFront - gestureRear).let { it - it.coerceIn(-GESTURE_PITCH * long, GESTURE_PITCH * long) }
     low[0] += gestureRear + 0.5f * over
     low[1] += gestureFront - 0.5f * over
+    // Legs together, the whole body gathers and springs; in pairs, it rocks. Only while it goes.
+    val cycle = sin(TURN * phase) * stepping.at * height
+    low[0] += cycle * BOUND * (bounding + rocking)
+    low[1] += cycle * BOUND * (bounding - rocking)
+    // Got up, each end stands as high as its own legs let it.
+    for (e in 0..1) low[e] += riseEnd[e] * smooth(risen)
     // A leg folds only so far: the posture ends there.
     for (f in feet) if ((poseAmount > 0f || gestureFront < 0f || gestureRear < 0f) && !raised(f)) {
-        val least = lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2])) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.08f * f.length
+        val least = f.rise * smooth(risen) + lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2])) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.08f * f.length
         val end = if (f.leg.hip[0] <= 0.5f * (t[0] + t[t.size - 3])) 0 else 1
         low[end] = max(low[end], min(least, 0f))
     }
@@ -111,7 +117,7 @@ internal fun Walker.build(dt: Float, leg: Float, ground: (Float, Float) -> Float
         val dz = (f.z - z) / size
         val ankle = ankles[i]
         ankle[0] = dx * c + dz * s + spec.pivotX
-        ankle[1] = f.leg.ankle[1] + (ground(f.x, f.z) + f.lift) / size
+        ankle[1] = f.leg.ankle[1] - f.gap * f.up + (ground(f.x, f.z) + f.lift) / size
         ankle[2] = -dx * s + dz * c + spec.pivotZ
     }
     carry(dt, quick, spec.legLength, ankles, aloft)
@@ -285,6 +291,12 @@ internal fun Walker.trunk() {
 /** The most a gesture tips the trunk, as height over its own length. */
 private const val GESTURE_PITCH = 0.45f
 
+/** How far a bounding or rocking body goes up and down, in leg heights. */
+private const val BOUND = 0.22f
+
+/** How high over the root of its neck a head is held by one that has got up, in neck lengths. */
+private const val RAISED = 0.35f
+
 /** How far one neck bends up or down, in radians: about 25 degrees. */
 private const val NECK_BEND = 0.436f
 
@@ -307,6 +319,8 @@ internal fun Walker.head(dt: Float, quick: Float) {
         // The head stays behind a chest that rises or drops only as far as a neck bends: it never hangs from it.
         val most = len * sin(NECK_BEND)
         var ry = dy + (up - (now[1] - chest[1])).coerceIn(-most, most)
+        // A head drawn resting low comes up with the body.
+        if (folds) ry += smooth(risen) * (RAISED * len - dy).coerceIn(0f, most)
         // A gesture bends the neck, down when positive.
         val nx = rx * cos(gestureHead) + ry * sin(gestureHead)
         ry = ry * cos(gestureHead) - rx * sin(gestureHead)
