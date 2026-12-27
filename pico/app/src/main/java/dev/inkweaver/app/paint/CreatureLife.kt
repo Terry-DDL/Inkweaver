@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.content.StoryLog
 import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.BodyFrame
@@ -469,7 +470,23 @@ internal class CreatureLife(
     private var callStrength = 0f
     private var callPulses = 1
 
+    private var untoldTouches = 0
+    private var toldSec = Float.NaN
+
+    /** Tells the story of the visit what is seen of it now; nothing before it has come. */
+    fun tell(story: StoryLog.Recorder) {
+        if (!stands || (firstSeen && !shown) || lastSec.isNaN()) return
+        val dt = if (toldSec.isNaN()) 0.02f else (lastSec - toldSec).coerceIn(0f, 0.1f)
+        toldSec = lastSec
+        while (untoldTouches > 0) {
+            untoldTouches--
+            story.recordTouch(player, lastHeadX, lastHeadZ, offsetX, offsetZ)
+        }
+        story.sample(player, lastHeadX, lastHeadZ, dt, offsetX, offsetY, offsetZ, aloft = flight != null)
+    }
+
     fun touch(@Suppress("UNUSED_PARAMETER") nowSec: Float, headX: Float, headZ: Float) {
+        if (stands) untoldTouches++
         endHold()
         touchCallPending = true
         player.triggerTouch(headX, headZ)
@@ -478,6 +495,7 @@ internal class CreatureLife(
     fun forwardTouch(event: Any?, @Suppress("UNUSED_PARAMETER") atSec: Float, head: FloatArray?) {
         if (event != null && event !== lastTouchEvent) {
             lastTouchEvent = event
+            if (stands) untoldTouches++
             endHold()
             touchCallPending = true
         }
