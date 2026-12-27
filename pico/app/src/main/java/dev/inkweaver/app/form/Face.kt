@@ -497,6 +497,8 @@ object Face {
     /** True for brow, mane and nostril forms this file adds: none of them is a drawn part. */
     internal fun isOrnament(p: Part) = p.tag == ORNAMENT
 
+    internal fun isOrnament(d: Detail) = d.tag == ORNAMENT
+
     /** [design] as it was before brows and mane: what has bones is decided without them, so they follow the head. */
     internal fun unadorned(design: FormDesign): FormDesign =
         if (design.parts.none(::isOrnament)) design else design.with(design.parts.filterNot(::isOrnament), design.details, design.others)
@@ -572,7 +574,7 @@ object Face {
                 val s = side + d * kotlin.math.cos(a) / wide; val u = up + d * kotlin.math.sin(a) / high
                 leaves(c, at(sqrt(max(0.02f, 1f - s * s - u * u)), u, s), 0.012f * small, 1.6f)
             }
-            if (points.size > 2) added += Line(points, 0.017f * small, color, false)
+            if (points.size > 2) added += Line(points, 0.017f * small, color, false).also { it.tag = ORNAMENT }
         }
 
         val eyeRise = placed.map { (it.first.y - c.y) / high }.average().toFloat()
@@ -605,7 +607,7 @@ object Face {
                     skin(s + 1.5f * es * k, eyeRise + (0.9f + 0.3f * strength) * eu, lid),
                 ),
                 lid, 0x231715, false,
-            )
+            ).also { it.tag = ORNAMENT }
         }
 
         // The snout, drawn or added: how far the body reaches forward below the eyes.
@@ -653,7 +655,7 @@ object Face {
                         P3(seat.x + (fx * ahead + sx * across) * pad, seat.y + rise * 0.85f * pad, seat.z + (fz * ahead + sz * across) * pad)
                     },
                     0.11f * pad, NOSE, false,
-                )
+                ).also { it.tag = ORNAMENT }
             }
             val mouthed = design.details.any { d ->
                 d is Line && Anatomy.points(d).any { p ->

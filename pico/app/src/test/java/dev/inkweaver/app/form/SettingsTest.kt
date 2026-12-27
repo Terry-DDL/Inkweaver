@@ -96,7 +96,7 @@ class SettingsTest {
         val after = reply(""""setting":"underwater"""")
         val d = low(after) - low(before)
         assertTrue(d > 0.5f)
-        fun heights(f: FormDesign) = f.parts.map { (it as Ball).center.y } + f.details.flatMap { t ->
+        fun heights(f: FormDesign) = f.parts.map { if (it is Limb) it.nodes[1] else (it as Ball).center.y } + f.details.flatMap { t ->
             when (t) {
                 is Eye -> listOf(t.center.y); is Orb -> listOf(t.center.y); is Curl -> listOf(t.center.y)
                 is Spike -> listOf(t.base.y, t.tip.y); is Line -> t.points.map { it.y }; is Fan -> t.tips.map { it.y } + t.root.y
