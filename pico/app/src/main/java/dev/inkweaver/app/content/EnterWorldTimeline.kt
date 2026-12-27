@@ -156,6 +156,7 @@ class EnterWorldTimeline {
     private var returnStartWorldOpacity = 0f
     private var returnStartBloom = 0f
     private var returnStartSwell = 0.04f
+    private var returnStartPaper = 0f
 
     fun onEnter(waitForAi: Boolean = false) {
         generation++
@@ -238,6 +239,8 @@ class EnterWorldTimeline {
         returnStartWorldOpacity = worldOpacity
         returnStartBloom = bloomProgress
         returnStartSwell = swellScaleZ
+        // Back during the way in starts from the paper as it is, not from a whole sheet.
+        returnStartPaper = paperOpacity
     }
 
     /** Advances the active transition by [dtSec] (clamped safely to avoid frame spikes). */
@@ -334,7 +337,7 @@ class EnterWorldTimeline {
                 val backK = smoothstep(0.30f, 1.15f, returnElapsedSec)
                 swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
                 worldOpacity = returnStartWorldOpacity * (1f - backK)
-                paperOpacity = 1f - worldOpacity
+                paperOpacity = returnStartPaper + (1f - returnStartPaper) * backK
 
                 if (returnElapsedSec >= RETURN_SECONDS) {
                     phase = Phase.PAPER

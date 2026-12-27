@@ -101,6 +101,9 @@ internal class TransitionDriver(
     private val requestScope = CoroutineScope(SupervisorJob())
     private val requests = LatestRequest<AiResult>(requestScope)
 
+    /** The pinch on the seal: the answer is asked for before the seal has struck. */
+    fun askEarly(revision: Int, strokes: List<InkStroke>) { requests.ask(revision) { scenes.answer(strokes) } }
+
     /** When the stage closes. */
     fun dispose() = requestScope.cancel()
 
@@ -129,6 +132,8 @@ internal class TransitionDriver(
         sharedFailed: () -> Boolean,
         /** True while the person looks down at Return. */
         atReturn: () -> Boolean,
+        /** True while the app is not in front: nothing of the way goes on. */
+        paused: () -> Boolean,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         val enterStartMs = SystemClock.elapsedRealtime()
@@ -162,7 +167,17 @@ internal class TransitionDriver(
             onCancel = { freeUnshown(); completion?.cancel() },
         ) {
             paperProxy.uploadSnapshot(brushes, snap.strokes, bounds, marks = marks)
-            if (!awaitShared({ worldController.isSharedReady }, sharedFailed) { withFrameNanos { } }) {
+            // The scroll is struck already and runs while the shared pictures are still on their way.
+            var waited = 0L
+            val unroll: suspend () -> Unit = {
+                val now = withFrameNanos { it }
+                if (waited != 0L && !paused()) {
+                    timeline.tick((now - waited) / 1_000_000_000f)
+                    onFrame(snapshotFrame())
+                }
+                waited = now
+            }
+            if (!awaitShared({ worldController.isSharedReady }, sharedFailed, unroll)) {
                 handleFailure()
                 return@runEnterWithGuard false
             }
@@ -212,6 +227,7 @@ internal class TransitionDriver(
             var madeSec = 0f; var lastBlowMs = 0L
             while (isActive) {
                 val now = withFrameNanos { it }
+                if (paused()) { lastNanos = 0L; continue }
                 if (!mountedFirst && firstJob?.isCompleted == true) {
                     val built = firstJob.await()
                     firstJob = null
@@ -311,6 +327,7 @@ internal class TransitionDriver(
     }
 
     suspend fun runReturn(
+        paused: () -> Boolean,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         if (!timeline.isActiveWorld) return
@@ -320,6 +337,7 @@ internal class TransitionDriver(
         var lastNanos = 0L
         while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) {
             val now = withFrameNanos { it }
+            if (paused()) { lastNanos = 0L; continue }
             if (lastNanos != 0L) {
                 val dt = (now - lastNanos) / 1_000_000_000f
                 timeline.tick(dt)

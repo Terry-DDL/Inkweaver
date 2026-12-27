@@ -91,6 +91,9 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
 
     val painted: Boolean get() = paper.isNotEmpty()
 
+    /** Where the seal struck, for the red ring. */
+    var struck: Vector3? = null
+
     /** The paper and its ranges, once their picture is on the GPU. */
     fun paint(picture: TextureResource) {
         if (painted) return
@@ -102,7 +105,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
      * The way in [s] seconds after the strike and [out] of its way off; [s] below zero and nothing of it is there.
      * [gone] is how far the world's own range has taken the place of each painted one.
      */
-    fun show(s: Float, out: Float, gone: (Int) -> Float) {
+    fun show(s: Float, out: Float, fade: Float, gone: (Int) -> Float) {
         if (s < 0f || !painted) { pieces.forEach { it.show(0f) }; return }
         val k = ScrollMotion.scale(s)
         val front = ScrollMotion.front(s)
@@ -115,7 +118,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
             // A torn piece falls outwards and down.
             val torn = 1f - left
             val r = k * (1f + ScrollMotion.wave(mid, s) + 0.45f * torn)
-            part.show(if (there) left else 0f, Vector3(0f, eyeY - 0.35f * torn * torn, 0f), Vector3(r, k, r))
+            part.show(if (there) left * fade else 0f, Vector3(0f, eyeY - 0.35f * torn * torn, 0f), Vector3(r, k, r))
         }
         for ((i, layer) in layers.withIndex()) {
             val n = i / 2
@@ -126,18 +129,19 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
             val foot = (ScrollPainting.FOOT[n] * 2f - 1f) * halfHigh
             val footY = (eyeY + foot) * (1f - up)
             val there = out > 0f || s > ScrollMotion.CLOSED_AT + 0.4f * n
-            layer.show(if (there) 1f - gone(n) else 0f, Vector3(0f, footY - foot * high, 0f), Vector3(k * far, high, k * far))
+            layer.show(if (there) (1f - gone(n)) * fade else 0f, Vector3(0f, footY - foot * high, 0f), Vector3(k * far, high, k * far))
         }
-        val rodThere = smoothstep(0.04f, 0.14f, s) * (1f - smoothstep(0.8f, 0.95f, out))
+        val rodThere = smoothstep(0.04f, 0.14f, s) * (1f - smoothstep(0.8f, 0.95f, out)) * fade
         for ((i, rod) in rods.withIndex()) {
             // Side by side where they meet, not one in the other.
             val a = minOf(front, PI.toFloat() - 0.025f) * if (i == 0) 1f else -1f
             val r = ScrollMotion.RADIUS * k * 0.985f
             rod.show(rodThere, Vector3(sin(a) * r, eyeY, -cos(a) * r), Vector3(k))
         }
-        val struck = (s / 0.9f).coerceIn(0f, 1f)
-        val grow = 0.08f + 1.25f * (1f - (1f - struck) * (1f - struck))
-        seal.show(1f - smoothstep(0.35f, 0.9f, s), Vector3(0f, eyeY, -ScrollMotion.RADIUS * k + 0.02f), Vector3(grow, grow, 1f))
+        val run = (s / 0.9f).coerceIn(0f, 1f)
+        val grow = 0.08f + 1.25f * (1f - (1f - run) * (1f - run))
+        val from = struck ?: Vector3(0f, eyeY, -ScrollMotion.RADIUS * k + 0.02f)
+        seal.show((1f - smoothstep(0.35f, 0.9f, s)) * fade, from, Vector3(grow, grow, 1f))
     }
 
     fun release() {

@@ -172,6 +172,9 @@ internal class PaperProxyOverlay {
     }
 
     /** Shows the upper [open] share of the last snapshot; below zero nothing of it. */
+    /** Where the first seal struck: the red ring runs out from there. */
+    fun struckAt(place: Vector3) { scroll?.struck = place }
+
     fun showRolled(open: Float) {
         for ((i, strip) in strips.withIndex()) {
             strip.components[ModelComponent::class.java]?.isVisible = (i + 0.5f) / strips.size <= open
@@ -262,21 +265,25 @@ internal class PaperProxyOverlay {
         val inWorld = phase == EnterWorldTimeline.Phase.SWELL_AND_HOLD || phase == EnterWorldTimeline.Phase.WAITING_INK ||
             phase == EnterWorldTimeline.Phase.HANDING_OVER || phase == EnterWorldTimeline.Phase.BLOOMING
         if (entering) handedOver = false
+        // Back during the way in: what is there stays as it is and goes as the sheet comes back.
+        val returning = phase == EnterWorldTimeline.Phase.RETURNING && frame.wayOut < 1f
+        val there = proxyActive && (entering || inWorld || returning)
+        val fade = if (returning) 1f - frame.paperOpacity.coerceIn(0f, 1f) else 1f
         val s = frame.waySec
         val making = frame.makingElapsedSec
         // The painted ranges stay until those of the world stand in their places.
         val colour = if (phase == EnterWorldTimeline.Phase.BLOOMING) smoothstep(0f, 0.3f, frame.bloomProgress) else 0f
         val over = maxOf(frame.handover, colour, if (handedOver) 1f else 0f)
-        scroll?.show(if (proxyActive && (entering || inWorld)) s else -1f, if (entering) frame.wayOut else 1f) { layer ->
-            if (entering) 0f else {
+        scroll?.show(if (there) s else -1f, if (entering || returning) frame.wayOut else 1f, fade) { layer ->
+            if (entering || returning) 0f else {
                 val at = WorldInMaking.at(WorldInMaking.Part.RANGE, layer)
                 maxOf(smoothstep(at + 0.3f, at + 2.8f, making), smoothstep(0f, 0.3f, over))
             }
         }
         val shudder = if (frame.waitingInk) WorldInMaking.tremble(making, 0f) else 0f
         val being3 = Vector3(being?.get(0) ?: 0f, 1.0f, being?.get(1) ?: -4f)
-        val alpha = if (!proxyActive || !(entering || inWorld) || handedOver) 0f else 1f - smoothstep(0.55f, 1f, maxOf(frame.handover, colour * 3f))
-        heart?.show(alpha, s, shudder, maxOf(frame.handover, colour), being3)
+        val alpha = if (!there || handedOver) 0f else 1f - smoothstep(0.55f, 1f, maxOf(frame.handover, colour * 3f))
+        heart?.show(alpha * fade, s, shudder, maxOf(frame.handover, colour), being3)
         if (frame.handover >= 0.98f || colour >= 0.98f) handedOver = true
     }
 

@@ -74,7 +74,17 @@ internal class InkPiece(
         if ((a > 0f) != (opacity > 0f)) entity.components[ModelComponent::class.java]?.isVisible = a > 0f
         if (a != opacity) material.setOpacity(a)
         opacity = a
-        if (a > 0f) PaintedBatchRenderer.setTransform(entity, pos = pos, scale = scale)
+        // Only what has moved is written.
+        if (a > 0f && !placedAt(pos, scale)) PaintedBatchRenderer.setTransform(entity, pos = pos, scale = scale)
+    }
+
+    private val placed = FloatArray(6) { Float.NaN }
+
+    private fun placedAt(pos: Vector3, scale: Vector3): Boolean {
+        val now = floatArrayOf(pos.x, pos.y, pos.z, scale.x, scale.y, scale.z)
+        if (now.contentEquals(placed)) return true
+        now.copyInto(placed)
+        return false
     }
 
     fun release() { material.close(); mesh.close() }
