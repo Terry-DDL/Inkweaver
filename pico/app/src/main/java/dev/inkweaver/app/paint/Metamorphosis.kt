@@ -196,9 +196,11 @@ internal object Metamorphosis {
     /**
      * Staggered opacity dissolve from the horizon inward so at most ~1 world of scenery triangles
      * draws at any moment (stays strictly inside the 350k headset budget, zero sinking/rising).
+     * The far ridges are the exception: they are few triangles, and the old ones stay until the new ones stand,
+     * so the horizon is never bare.
      */
     fun oldLayerOpacity(layer: PaintLayer, k: Float): Float = when (layer) {
-        PaintLayer.RIDGES -> 1f - smoothstep(0.00f, 0.44f, k.coerceIn(0f, 1f))
+        PaintLayer.RIDGES -> 1f - smoothstep(0.70f, 1.00f, k.coerceIn(0f, 1f)) // only once the new hills stand
         PaintLayer.MIDDLE -> 1f - smoothstep(0.04f, 0.46f, k.coerceIn(0f, 1f))
         PaintLayer.NEAR -> 1f - smoothstep(0.10f, 0.50f, k.coerceIn(0f, 1f))
         PaintLayer.SCULPTURE -> oldBodyOpacity(k)
@@ -208,7 +210,7 @@ internal object Metamorphosis {
         PaintLayer.SCULPTURE -> newBodyOpacity(k)
         PaintLayer.NEAR -> smoothstep(0.50f, 0.88f, k.coerceIn(0f, 1f))
         PaintLayer.MIDDLE -> smoothstep(0.52f, 0.94f, k.coerceIn(0f, 1f))
-        PaintLayer.RIDGES -> smoothstep(0.48f, 1.00f, k.coerceIn(0f, 1f))
+        PaintLayer.RIDGES -> smoothstep(0.20f, 0.70f, k.coerceIn(0f, 1f))
     }
 
     /** Overlapping body dissolve clears the old subject before mid-swap so no ghost lingers behind the new form. */

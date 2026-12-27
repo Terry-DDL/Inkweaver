@@ -30,6 +30,11 @@ class InkHandoverTest {
         for (k in moments) assertTrue("empty at $k", maxOf(InkHandover.oldLines(k), InkHandover.newLines(k)) >= 0.5f)
     }
 
+    @Test
+    fun theHorizonIsNeverBare() {
+        for (k in moments) assertTrue("bare at $k", maxOf(InkHandover.leaving(PaintLayer.RIDGES, k), InkHandover.arriving(PaintLayer.RIDGES, k)) >= 0.99f)
+    }
+
     /** Both worlds are on the stage together, and the headset must hold every moment of it. */
     @Test
     fun noPairOfWorldsPassesTheLimitOfTheHeadset() {
