@@ -122,6 +122,20 @@ object LegGuard {
         if (n < 2) return false
         val startY = part.nodes[1]
         val endY = part.nodes[(n - 1) * 4 + 1]
-        return startY - endY > 0.35f && startY > 0.45f && endY < 0.45f
+        if (!(startY - endY > 0.35f && startY > 0.45f && endY < 0.45f)) return false
+        return part.mirror || part.move == PartMove.STEP || !liesAlongGround(part.nodes, endY + 0.15f * (startY - endY))
+    }
+
+    /** A leg touches the ground with its end. What runs along it for much of its length is a body or a tail (IW-187). */
+    private fun liesAlongGround(nodes: FloatArray, height: Float): Boolean {
+        var all = 0f
+        var low = 0f
+        for (i in 4 until nodes.size step 4) {
+            val x = nodes[i] - nodes[i - 4]; val y = nodes[i + 1] - nodes[i - 3]; val z = nodes[i + 2] - nodes[i - 2]
+            val length = kotlin.math.sqrt(x * x + y * y + z * z)
+            all += length
+            if (nodes[i + 1] < height && nodes[i - 3] < height) low += length
+        }
+        return low > 0.35f * all
     }
 }
