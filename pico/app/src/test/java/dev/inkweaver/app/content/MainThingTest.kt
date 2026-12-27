@@ -61,16 +61,20 @@ class MainThingTest {
     }
 
     @Test
-    fun itNeverStandsBeforeTheBeing() {
+    fun onceOpenItStaysItsReadingTimeWhereverTheBeingGoes() {
         repeat(300) {
             val far = range(2f, 5f); val reach = range(0.2f, 0.9f); val up = range(0.3f, 1.8f)
             val scroll = waiting()
-            val first = being(range(-40f, 40f), far, reach, up)
-            scroll.watch(9f) { first }
-            val later = being(range(-40f, 40f), far, reach, up)
-            scroll.watch(1f) { later }
-            val open = scroll.phase == ScrollPhase.OPENING || scroll.phase == ScrollPhase.OPEN
-            assertTrue("seed $seed #$it", !open || !scroll.openPose.liesOver(eye, later, scroll.layout.heightM))
+            val first = being(range(-8f, 8f), far, 0.2f, up)
+            scroll.watch(1f) { first }
+            assertTrue("seed $seed #$it ${scroll.phase}", scroll.phase == ScrollPhase.OPENING || scroll.phase == ScrollPhase.OPEN)
+            // It passes anywhere, right behind the scroll too.
+            val from = range(-60f, 60f); val pace = range(-20f, 20f)
+            fun at(sec: Float) = being(from + pace * sec, far, reach, up)
+            scroll.watch(scroll.holdSeconds - 1.5f, being = ::at)
+            assertEquals("seed $seed #$it", ScrollPhase.OPEN, scroll.phase)
+            scroll.watch(2.5f, being = ::at)
+            assertEquals("seed $seed #$it", ScrollPhase.ROLLED, scroll.phase)
         }
     }
 
