@@ -567,7 +567,10 @@ class LifePlayer(
             if (alive && mind.stage != Stage.ALONE) {
                 live(dt, headX, headZ, toward)
                 // Out of their sight it comes before them, whatever the visit holds it to.
-                if (staged && relation.word == null && !givingWay && !front.holds(atX, atZ, headX, headZ)) {
+                // A big one makes room by its own rule and keeps its face to them.
+                if (staged && relation.word == null && !givingWay && !clearingVisitor && viewDist(headX, headZ) == 0f &&
+                    !front.holds(atX, atZ, headX, headZ)
+                ) {
                     goBefore(atX, atZ, CreatureNumbers.SPEED * sizeSpeedScale, headX, headZ)
                 }
             } else rest(dt, headX, headZ, engaged)
@@ -1043,7 +1046,7 @@ class LifePlayer(
         // Up close nothing of it swings or curls round at them.
         if (relation.contact) { targetCurl = 0f; targetRise = 0f }
         // Standing with nothing to do it still moves: from one side to the other, and the head after it.
-        val standing = abs(speed) < 0.05f && activeSteps.isEmpty() && !flying
+        val standing = own?.active == true && abs(speed) < 0.05f && activeSteps.isEmpty() && !flying
         shifting = if (standing) sin(clockSec * 0.45f) * sin(clockSec * 0.17f + 1f) else 0f
         if (mind.stage != Stage.ALONE || standing) {
             val shift = WEIGHT * sin(clockSec * 0.45f) * sin(clockSec * 0.17f + 1f)
@@ -1068,8 +1071,8 @@ class LifePlayer(
             !givingWay && !madeRoom && lookLeft <= 0f && approach <= OWN_STARTLED && headSpeed <= OWN_STARTLED
         if (!free) { stopIdle(); stopRun(); return }
         if (galloping || idling || activeSteps.isNotEmpty()) return
-        val between = own?.between ?: (mind.stage == Stage.ALONE || stillSec > STANDS_SEC)
-        if (!between) return
+        // All of this lies between two things of a life of its own: what has none stays as it rests.
+        if (own?.between != true) return
         val there = hypot(headX - atX, headZ - atZ) < maxOf(ATTENTION, noticeEdge + 1f)
         if (flyIn <= 0f && there && can.fly >= FLIES_FROM && motion.carry == MotionCarry.GROUND) {
             // One that stands on the ground and can fly takes off now and then.
@@ -1166,7 +1169,7 @@ class LifePlayer(
         var goal = 0f
         if (diving) {
             // Down as far as its floating leaves room, along there, and up again.
-            val depth = (0.28f + 0.12f * motion.wave + 0.1f * effSpring) * heightScale
+            val depth = minOf((0.28f + 0.12f * motion.wave + 0.1f * effSpring) * heightScale, DIVE_DEEPEST)
             if (flightSec < LAND_AT - DIVE_UP) goal = -depth
             if (goal < altitude - 0.05f) targetPitch += DIVE_PITCH
             else if (goal > altitude + 0.05f) targetPitch -= DIVE_PITCH
@@ -1844,7 +1847,7 @@ class LifePlayer(
             LifeAction.HIDE, LifeAction.HOME, LifeAction.FLY, LifeAction.DIVE,
         )
         private const val IDLE_FIRST = 6f
-        private const val IDLE_GAP = 6f
+        private const val IDLE_GAP = 12f
         private const val IDLE_SOFT_LEAST = 0.5f
         private const val IDLE_SOFT_MOST = 0.8f
         /** From this much gallop on it runs of itself. */
@@ -1855,8 +1858,6 @@ class LifePlayer(
             WorldKind.ROCK, WorldKind.PEONY, WorldKind.AZALEA, WorldKind.IRIS, WorldKind.LOTUS, WorldKind.FERN,
             WorldKind.SILVER_GRASS, WorldKind.REED, WorldKind.CORAL, WorldKind.SEA_GRASS,
         )
-        /** So long the person has stood for one without a life of its own to take up its own again. */
-        private const val STANDS_SEC = 8f
         private const val RUN_SEC = 7f
         private const val RUN_ROOM = 1f
         /** From this much on, one that stands on the ground takes off of itself. */
@@ -1873,6 +1874,7 @@ class LifePlayer(
         private const val LEAP_SEC = 0.8f
         private const val LEAP_REST = 1f
         private const val DIVE_UP = 2f
+        private const val DIVE_DEEPEST = 0.24f
         private const val DIVE_PITCH = 0.28f
         private const val STANDING_PITCH = 0.025f
         private val CUES = setOf(

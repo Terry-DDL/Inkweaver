@@ -11,7 +11,9 @@ import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
 import dev.inkweaver.app.paint.PaintedWorld
+import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.touch.LifePlayer
+import dev.inkweaver.app.touch.Obstacle
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -56,7 +58,7 @@ class DoesWhatItIsTest {
     private fun player(seed: Long, plan: LifePlan, can: LifeCan, carry: MotionCarry = MotionCarry.GROUND): LifePlayer {
         val rng = Random(seed)
         return LifePlayer(
-            with(plan, size = 0.2f + 0.6f * rng.nextFloat()), radius = 0.3f + 0.3f * rng.nextFloat(), obstacles = emptyList(), seed = seed,
+            with(plan, size = 0.2f + 0.6f * rng.nextFloat()), radius = 0.3f + 0.3f * rng.nextFloat(), obstacles = listOf(Obstacle(30f, 30f, 0.5f, WorldKind.ROCK)), seed = seed,
             motion = MotionParams(carry = carry), can = can, legs = if (carry == MotionCarry.GROUND) 2 * rng.nextInt(1, 5) else 0,
         )
     }
@@ -130,7 +132,7 @@ class DoesWhatItIsTest {
             val design = subjectOnlyDesign(withLife(read, life))
             val built = FormEngine.build(design, 7L, SUBJECT_FORM_LIMITS)
             val world = PaintedWorld.of(built, design.skin, 7L, SUBJECT_PAINT_LIMITS)
-            val stage = SubjectStage(design, world, 7L, obstacles = emptyList())
+            val stage = SubjectStage(design, world, 7L, obstacles = listOf(Obstacle(30f, 30f, 0.5f, WorldKind.ROCK)))
             var t = 0f
             var shot = 0
             var touched = false
