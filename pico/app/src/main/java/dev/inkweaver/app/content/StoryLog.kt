@@ -62,10 +62,15 @@ data class StoryLog(
     val travelMode: TravelMode = TravelMode.GROUND,
     val peakTrust: Float = 0f,
     val durationSec: Float = 0f,
+    val nearDurationSec: Float = 0f,
 ) {
     /** True when the person came near the being or touched it at least once. */
     val hadContact: Boolean
         get() = touches.isNotEmpty() || nearCount > 0
+
+    /** True when the person and being spent a sustained stretch close together. */
+    val stayedLong: Boolean
+        get() = hadContact && (nearDurationSec >= 14f || (durationSec >= 30f && nearDurationSec >= 10f))
 
     /** True when there is a valid nearest encounter position for placing the tiny person figure. */
     val hasNearestEncounter: Boolean
@@ -103,6 +108,7 @@ data class StoryLog(
 
         private var nearNow = false
         private var nearCount = 0
+        private var nearDurationSec = 0f
         private var nearestDist = Float.POSITIVE_INFINITY
         private var nearestBeingX = Float.NaN
         private var nearestBeingZ = Float.NaN
@@ -147,6 +153,9 @@ data class StoryLog(
             val dist = hypot(headX - bx, headZ - bz)
             val nearThreshold = maxOf(player.nearEdge, 3.2f)
             val isNear = dist <= nearThreshold || player.relation.contact
+            if (isNear) {
+                nearDurationSec += dt.coerceAtLeast(0f)
+            }
             if (isNear && !nearNow) {
                 nearCount++
                 nearNow = true
@@ -169,7 +178,9 @@ data class StoryLog(
             ) {
                 shows += StoryShow.FLEW
             }
-            if (player.diving || player.altitude < -0.15f || player.feat == Feat.DIVE || g == LifeAction.DIVE) {
+            if (player.diving || player.altitude < -0.15f || (underwater && by - startY < -0.12f) ||
+                player.feat == Feat.DIVE || g == LifeAction.DIVE
+            ) {
                 shows += StoryShow.DIVED
             }
             if (player.hop > 0.16f || player.feat == Feat.LEAP || g == LifeAction.HOP ||
@@ -228,7 +239,7 @@ data class StoryLog(
             val mode = when {
                 underwater || StoryShow.DIVED in shows -> TravelMode.WATER
                 observedCarry == MotionCarry.FLOAT && observedCanDive >= 0.5f && observedCanFly < 0.5f -> TravelMode.WATER
-                observedCarry == MotionCarry.FLOAT || StoryShow.FLEW in shows -> TravelMode.AIR
+                StoryShow.FLEW in shows || (observedCarry == MotionCarry.FLOAT && observedCanFly >= 0.4f) -> TravelMode.AIR
                 observedCarry == MotionCarry.ROLL -> TravelMode.ROLL
                 else -> TravelMode.GROUND
             }
@@ -245,6 +256,7 @@ data class StoryLog(
                 travelMode = mode,
                 peakTrust = peakTrust,
                 durationSec = elapsed,
+                nearDurationSec = nearDurationSec,
             )
         }
 

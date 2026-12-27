@@ -195,11 +195,82 @@ class StoryStrokesTest {
     }
 
     @Test
+    fun personPoseMultipleNearAndRecognisableWorldParts() {
+        val drawn = loadResourceDrawing("rough/01.png")
+        val design = loadResourceDesign("rough/01.json")
+        val world = WorldLayout.of(design, 501L)
+
+        val briefTouch = runDesktopVisit(design, world, seed = 501L, contact = true, walkSide = 1f, totalSec = 14f, touchTimes = floatArrayOf(9.5f))
+        val longSit = runDesktopVisit(design, world, seed = 502L, contact = true, walkSide = -1f, totalSec = 36f, touchTimes = floatArrayOf())
+        val multiNear = runDesktopVisit(design, world, seed = 503L, contact = true, walkSide = 1f, totalSec = 30f, multiApproach = 3, touchTimes = floatArrayOf(27f))
+        val quiet = runDesktopVisit(design, world, seed = 504L, contact = false, walkSide = 1f)
+
+        assertTrue("Brief touch must stay short (stayedLong=false, near=${briefTouch.nearDurationSec})", !briefTouch.stayedLong)
+        assertTrue("Long stay visit must record stayedLong=true (near=${longSit.nearDurationSec})", longSit.stayedLong)
+        assertTrue("Multi-approach visit must record nearCount >= 2 (got ${multiNear.nearCount})", multiNear.nearCount >= 2)
+        assertTrue("Quiet visit must record hadContact=false", !quiet.hadContact)
+
+        val outTouch = StoryStrokes.of(drawn, briefTouch, world)
+        val outLong = StoryStrokes.of(drawn, longSit, world)
+        val outMulti = StoryStrokes.of(drawn, multiNear, world)
+        val outQuiet = StoryStrokes.of(drawn, quiet, world)
+
+        assertNotEquals("Brief touch vs long stay must produce distinct drawings", outTouch, outLong)
+        assertNotEquals("Brief touch vs multi-near must produce distinct drawings", outTouch, outMulti)
+        assertNotEquals("Long stay vs quiet must produce distinct drawings", outLong, outQuiet)
+
+        for ((tag, out) in listOf("touch" to outTouch, "long" to outLong, "multi" to outMulti, "quiet" to outQuiet)) {
+            val added = out.drop(drawn.size)
+            assertTrue("$tag: added=${added.size} must be in 8..25", added.size in StoryStrokes.MIN_ADDED_STROKES..StoryStrokes.MAX_ADDED_STROKES)
+            assertNoCrossingOrTooClose(tag, drawn, added, minClearance = 0.017f)
+        }
+
+        // Unrecognisable world items only (e.g. JAR, WOODPILE) must still produce clean strokes without odd blobs.
+        val unrecognisableWorld = WorldLayout.of(
+            FormDesign(
+                kind = DesignKind.CREATURE,
+                name = "Unrecognisable World",
+                story = "",
+                viewDistance = 7f,
+                skin = Skin(SkinPattern.NONE, 0x3a6a5e, 0xd4a84e, 0.1f),
+                parts = emptyList(),
+                details = emptyList(),
+                world = WorldPlan(
+                    mood = Mood.NOON,
+                    ground = Ground.GRASS,
+                    ridge = Ridge.HILLS,
+                    light = SkyLight.SUN,
+                    scatter = emptyList(),
+                    place = listOf(Placement(WorldKind.JAR, -8f, -8f, 1f), Placement(WorldKind.WOODPILE, 9f, -9f, 1f)),
+                    setting = Setting.LAND,
+                ),
+                life = LifePlan(),
+                declaredLegs = 4,
+            ),
+            seed = 919L,
+        )
+        val outUnrec = StoryStrokes.of(drawn, briefTouch, unrecognisableWorld)
+        val unrecAdded = outUnrec.drop(drawn.size)
+        assertTrue("Unrecognisable-only world must stay in budget (${unrecAdded.size})", unrecAdded.size in StoryStrokes.MIN_ADDED_STROKES..StoryStrokes.MAX_ADDED_STROKES)
+        assertNoCrossingOrTooClose("unrecognisable", drawn, unrecAdded, minClearance = 0.017f)
+    }
+
+    @Test
     fun eightCasesSheetRenderedWithSameBrush() {
         val answersDir = System.getenv("STORY_ANSWERS_DIR")?.let { File(it) }?.takeIf { it.isDirectory }
-        val cases = ArrayList<SheetCase>(8)
+        val cases = ArrayList<SheetCase>(10)
 
-        fun loadExternalOrFallback(stem: String, fallbackResource: String, label: String, seed: Long, contact: Boolean, side: Float): SheetCase {
+        fun loadExternalOrFallback(
+            stem: String,
+            fallbackResource: String,
+            label: String,
+            seed: Long,
+            contact: Boolean,
+            side: Float,
+            totalSec: Float = 24f,
+            multiApproach: Int = 1,
+            touchTimes: FloatArray = floatArrayOf(8.5f, 15.5f),
+        ): SheetCase {
             val png = answersDir?.let { File(it, "$stem.png") }?.takeIf { it.isFile }
             val json = answersDir?.let { File(it, "$stem.json") }?.takeIf { it.isFile }
             val (drawn, design) = if (png != null && json != null) {
@@ -208,55 +279,63 @@ class StoryStrokesTest {
                 loadResourceDrawing("$fallbackResource.png") to loadResourceDesign("$fallbackResource.json")
             }
             val world = WorldLayout.of(design, seed)
-            val log = runDesktopVisit(design, world, seed = seed, contact = contact, walkSide = side)
-            return SheetCase(label, drawn, design, world, log)
+            val log = runDesktopVisit(
+                design = design,
+                world = world,
+                seed = seed,
+                contact = contact,
+                walkSide = side,
+                totalSec = totalSec,
+                multiApproach = multiApproach,
+                touchTimes = touchTimes,
+            )
+            return SheetCase(label, drawn, design, world, log, describeStorySentence(log, world))
         }
 
-        cases += loadExternalOrFallback("20261226-234431", "rough/12", "20261226-234431 CLOUD SERPENT", seed = 2344L, contact = true, side = 1f)
-        cases += loadExternalOrFallback("20261226-234813", "rough/08", "20261226-234813 THREE PEAKS", seed = 2348L, contact = true, side = -1f)
-        cases += loadExternalOrFallback("20261226-235154", "rough/14", "20261226-235154 THUNDER CREST", seed = 2351L, contact = true, side = 1f)
-        cases += loadExternalOrFallback("20261226-114928", "rough/03", "20261226-114928 RIVER SERPENT", seed = 1149L, contact = true, side = -1f)
+        // Same 8 cases as IW-208:
+        cases += loadExternalOrFallback("20261226-234431", "rough/12", "20261226-234431 CLOUD SERPENT", seed = 2344L, contact = true, side = 1f, totalSec = 14f, touchTimes = floatArrayOf(9.5f))
+        cases += loadExternalOrFallback("20261226-234813", "rough/08", "20261226-234813 THREE PEAKS", seed = 2348L, contact = true, side = -1f, totalSec = 36f, touchTimes = floatArrayOf())
+        cases += loadExternalOrFallback("20261226-235154", "rough/14", "20261226-235154 THUNDER CREST", seed = 2351L, contact = true, side = 1f, totalSec = 14f, touchTimes = floatArrayOf(9.5f))
+        cases += loadExternalOrFallback("20261226-114928", "rough/03", "20261226-114928 RIVER SERPENT", seed = 1149L, contact = true, side = -1f, totalSec = 14f, touchTimes = floatArrayOf(9.5f))
 
         val rough01Drawn = loadResourceDrawing("rough/01.png")
         val rough01Design = loadResourceDesign("rough/01.json")
         val rough01World = WorldLayout.of(rough01Design, 501L)
-        cases += SheetCase(
-            label = "ROUGH 01 CAT WALKED TOUCHED",
-            drawn = rough01Drawn,
-            design = rough01Design,
-            world = rough01World,
-            log = runDesktopVisit(rough01Design, rough01World, seed = 501L, contact = true, walkSide = 1f),
-        )
+        run {
+            val log = runDesktopVisit(rough01Design, rough01World, seed = 501L, contact = true, walkSide = 1f, totalSec = 14f, touchTimes = floatArrayOf(9.5f))
+            cases += SheetCase("ROUGH 01 CAT CAME AND TOUCHED", rough01Drawn, rough01Design, rough01World, log, describeStorySentence(log, rough01World))
+        }
 
         val rough05Drawn = loadResourceDrawing("rough/05.png")
         val rough05Design = loadResourceDesign("rough/05.json")
         val rough05World = WorldLayout.of(rough05Design, 505L)
-        cases += SheetCase(
-            label = "ROUGH 05 DESERT LIZARD",
-            drawn = rough05Drawn,
-            design = rough05Design,
-            world = rough05World,
-            log = runDesktopVisit(rough05Design, rough05World, seed = 505L, contact = true, walkSide = -1f),
-        )
+        run {
+            val log = runDesktopVisit(rough05Design, rough05World, seed = 505L, contact = true, walkSide = -1f, totalSec = 14f, touchTimes = floatArrayOf(9.5f))
+            cases += SheetCase("ROUGH 05 DESERT LIZARD RAN", rough05Drawn, rough05Design, rough05World, log, describeStorySentence(log, rough05World))
+        }
 
         val rough212Drawn = loadResourceDrawing("rough2/12.png")
         val rough212Design = loadResourceDesign("rough2/12.json")
         val rough212World = WorldLayout.of(rough212Design, 212L)
-        cases += SheetCase(
-            label = "ROUGH2 12 BICYCLE",
-            drawn = rough212Drawn,
-            design = rough212Design,
-            world = rough212World,
-            log = runDesktopVisit(rough212Design, rough212World, seed = 212L, contact = true, walkSide = 1f),
-        )
+        run {
+            val log = runDesktopVisit(rough212Design, rough212World, seed = 212L, contact = true, walkSide = 1f, totalSec = 14f, touchTimes = floatArrayOf(9.5f))
+            cases += SheetCase("ROUGH2 12 BICYCLE BY BRIDGE", rough212Drawn, rough212Design, rough212World, log, describeStorySentence(log, rough212World))
+        }
 
-        cases += SheetCase(
-            label = "ROUGH 01 NO CONTACT",
-            drawn = rough01Drawn,
-            design = rough01Design,
-            world = rough01World,
-            log = runDesktopVisit(rough01Design, rough01World, seed = 909L, contact = false, walkSide = -1f),
-        )
+        run {
+            val log = runDesktopVisit(rough01Design, rough01World, seed = 909L, contact = false, walkSide = -1f, totalSec = 18f, touchTimes = floatArrayOf())
+            cases += SheetCase("ROUGH 01 CAT NO CONTACT", rough01Drawn, rough01Design, rough01World, log, describeStorySentence(log, rough01World))
+        }
+
+        // Plus two visits of the same cat (rough/01) with different stories:
+        run {
+            val log = runDesktopVisit(rough01Design, rough01World, seed = 611L, contact = true, walkSide = -1f, totalSec = 36f, touchTimes = floatArrayOf(12f, 24f))
+            cases += SheetCase("ROUGH 01 CAT STAYED LONG LEFT", rough01Drawn, rough01Design, rough01World, log, describeStorySentence(log, rough01World))
+        }
+        run {
+            val log = runDesktopVisit(rough01Design, rough01World, seed = 733L, contact = true, walkSide = 1f, totalSec = 28f, multiApproach = 3, touchTimes = floatArrayOf(24f))
+            cases += SheetCase("ROUGH 01 CAT CAME NEAR 3 TIMES", rough01Drawn, rough01Design, rough01World, log, describeStorySentence(log, rough01World))
+        }
 
         val results = cases.map { c ->
             val out = StoryStrokes.of(c.drawn, c.log, c.world)
@@ -270,12 +349,55 @@ class StoryStrokesTest {
             c to out
         }
 
-        assertNotEquals("Two visits with rough/01 must differ", results[4].second, results[7].second)
+        assertNotEquals("Cat visit 5 and quiet visit 8 must differ", results[4].second, results[7].second)
+        assertNotEquals("Cat visit 5 and stayed-long visit 9 must differ", results[4].second, results[8].second)
+        assertNotEquals("Cat visit 5 and 3-near visit 10 must differ", results[4].second, results[9].second)
+        assertNotEquals("Cat visit 9 and 3-near visit 10 must differ", results[8].second, results[9].second)
 
-        val outFile = System.getenv("STORY_OUT")?.let { File(it) } ?: File("build/story-preview/story.png")
+        val outFile = System.getenv("STORY_OUT")?.let { File(it) } ?: File("build/story-preview/story-2.png")
         outFile.parentFile?.mkdirs()
         renderSheetPng(results, outFile)
         assertTrue("Sheet PNG must be written and non-empty", outFile.isFile && outFile.length() > 10_000L)
+    }
+
+    private fun describeStorySentence(log: StoryLog, world: WorldLayout): String {
+        val place = when {
+            world.setting == Setting.UNDERWATER -> "UNDER WATER"
+            world.ground == Ground.CLOUD || world.setting == Setting.AIR -> "AMONG CLOUDS AND PEAKS"
+            world.ground == Ground.SAND || world.ridge == Ridge.DUNES -> "OVER THE DUNES"
+            world.ground == Ground.WATER -> "BY THE WATER"
+            else -> "IN THE HILLS"
+        }
+        val side = if (log.hasNearestEncounter && log.nearestPersonX < log.nearestBeingX) "LEFT" else "RIGHT"
+        val stayedStill = log.pathLength < 0.25f && log.shows.isEmpty()
+        val motion = when {
+            StoryShow.FLEW in log.shows || log.travelMode == TravelMode.AIR -> "IT FLEW"
+            StoryShow.DIVED in log.shows || log.travelMode == TravelMode.WATER -> "IT DIVED AND SWAM"
+            log.travelMode == TravelMode.ROLL -> "IT ROLLED"
+            StoryShow.RAN in log.shows -> "IT RAN"
+            stayedStill -> "IT STOOD STILL"
+            else -> "IT WALKED"
+        }
+        if (!log.hadContact) {
+            return "$motion ALONE $place WITH NO ONE NEAR."
+        }
+        if (stayedStill) {
+            val act = when {
+                log.stayedLong && log.touches.isNotEmpty() -> "SAT LONG AND TOUCHED IT"
+                log.stayedLong -> "SAT LONG WAVING TO IT"
+                log.touches.isNotEmpty() -> "REACHED OUT TO TOUCH IT"
+                else -> "STOOD NEAR IT"
+            }
+            return "I CAME TO ITS $side $place AND $act."
+        }
+        val nearText = if (log.nearCount >= 2) " CAME NEAR ${log.nearCount} TIMES TO MY $side" else " TO ME ON THE $side"
+        val endText = when {
+            log.stayedLong && log.touches.isNotEmpty() -> " AND WE SAT LONG AS I STROKED IT."
+            log.stayedLong -> " AND I SAT LONG WAVING TO IT."
+            log.touches.isNotEmpty() -> " AND I REACHED OUT TO STROKE IT."
+            else -> " AND STOOD NEAR ME."
+        }
+        return "$motion $place,$nearText$endText".replace("  ", " ")
     }
 
     // -------------------------------------------------------------------------
@@ -288,6 +410,9 @@ class StoryStrokesTest {
         seed: Long,
         contact: Boolean,
         walkSide: Float = 1f,
+        totalSec: Float = if (contact) 24f else 18f,
+        multiApproach: Int = 1,
+        touchTimes: FloatArray = if (contact) floatArrayOf(8.5f, 15.5f) else floatArrayOf(),
     ): StoryLog {
         val life = design.life ?: LifePlan()
         val alive = design.kind != DesignKind.LANDSCAPE && design.kind != DesignKind.OBJECT
@@ -313,28 +438,34 @@ class StoryStrokesTest {
             carry = life.effectiveMotion().carry,
         )
         val dt = 1f / 30f
-        val totalSec = if (contact) 24f else 18f
         var t = 0f
-        var touched1 = false
-        var touched2 = false
+        val touched = BooleanArray(touchTimes.size)
         while (t < totalSec) {
-            val (headX, headZ) = if (!contact) {
-                (walkSide * 18f) to 18f
-            } else {
-                val progress = (t / 7f).coerceIn(0f, 1f)
-                val hx = walkSide * (1.8f * sin(t * 0.28f) + 0.9f)
-                val hz = 7.0f - 4.8f * progress + 0.6f * cos(t * 0.35f)
-                hx to hz
+            val (headX, headZ) = when {
+                !contact -> (walkSide * 18f) to 18f
+                multiApproach >= 2 -> {
+                    // Person steps close and backs away repeatedly so nearCount genuinely records each approach.
+                    val cycleLen = totalSec / multiApproach
+                    val phase = (t % cycleLen) / cycleLen
+                    val nearNow = phase in 0.28f..0.68f
+                    val dist = if (nearNow) 1.6f else 9.5f
+                    (player.posX + walkSide * dist * 0.85f) to (player.posZ + dist * 0.52f)
+                }
+                else -> {
+                    val progress = ((t - 3.0f) / 4.5f).coerceIn(0f, 1f)
+                    val hx = player.posX + walkSide * (5.6f - 4.0f * progress + 0.35f * sin(t * 0.30f))
+                    val hz = player.posZ + (6.2f - 4.7f * progress + 0.35f * cos(t * 0.35f))
+                    hx to hz
+                }
             }
-            if (contact && !touched1 && t >= 8.5f) {
-                player.triggerTouch(headX, headZ)
-                recorder.recordTouch(player, headX, headZ)
-                touched1 = true
-            }
-            if (contact && !touched2 && t >= 15.5f) {
-                player.triggerTouch(headX + walkSide * 0.5f, headZ - 0.3f)
-                recorder.recordTouch(player, headX + walkSide * 0.5f, headZ - 0.3f)
-                touched2 = true
+            if (contact) {
+                for (i in touchTimes.indices) {
+                    if (!touched[i] && t >= touchTimes[i]) {
+                        player.triggerTouch(headX, headZ)
+                        recorder.recordTouch(player, headX, headZ)
+                        touched[i] = true
+                    }
+                }
             }
             player.advance(dt, headX, headZ)
             recorder.sample(player, headX, headZ, dt)
@@ -698,21 +829,23 @@ class StoryStrokesTest {
         val design: FormDesign,
         val world: WorldLayout,
         val log: StoryLog,
+        val sentence: String,
     )
 
     private fun renderSheetPng(results: List<Pair<SheetCase, List<InkStroke>>>, outFile: File) {
         val cellW = 880
         val cellH = 460
         val pad = 22
-        val headerH = 34
+        val headerH = 30
+        val captionH = 34
         val titleH = 48
-        val rowH = cellH + headerH + pad
+        val rowH = headerH + cellH + captionH + pad
         val sheetW = pad + cellW + pad + cellW + pad
         val sheetH = titleH + pad + results.size * rowH
 
         val pic = Picture(sheetW, sheetH)
         fillRect(pic, 0, 0, sheetW, sheetH, 0xE2, 0xD7, 0xC3)
-        drawText(pic, pad, 14, "IW-208 STORY IN THE SAME STROKES (BEFORE / AFTER)", 3, 0x2B, 0x24, 0x1D)
+        drawText(pic, pad, 14, "IW-208B A STORY ONE CAN READ (BEFORE / AFTER)", 3, 0x2B, 0x24, 0x1D)
 
         val metrics = FreeInkCanvasMetrics(cellW.toFloat(), cellH.toFloat())
         for ((rowIdx, pair) in results.withIndex()) {
@@ -722,8 +855,9 @@ class StoryStrokesTest {
             val yImg = yTop + headerH
 
             val showsText = if (c.log.shows.isEmpty()) "CALM" else c.log.shows.joinToString(" ") { it.name }
-            val info = "${rowIdx + 1}. ${c.label} | +$addedCount | ${c.log.travelMode.name} | $showsText | NEAR ${c.log.nearCount} | TOUCH ${c.log.touches.size}"
-            drawText(pic, pad, yTop + 10, info, 2, 0x2B, 0x24, 0x1D)
+            val stayTag = if (c.log.stayedLong) " | LONG" else ""
+            val info = "${rowIdx + 1}. ${c.label} | +$addedCount | ${c.log.travelMode.name} | $showsText | NEAR ${c.log.nearCount} | TOUCH ${c.log.touches.size}$stayTag"
+            drawText(pic, pad, yTop + 8, info, 2, 0x52, 0x46, 0x38)
 
             val beforePx = SumiInkEngine.renderStrokesToPixels(cellW, cellH, c.drawn, metrics)
             val afterPx = SumiInkEngine.renderStrokesToPixels(cellW, cellH, afterStrokes, metrics)
@@ -736,6 +870,9 @@ class StoryStrokesTest {
             drawBorder(pic, xAfter, yImg, cellW, cellH, 0xC6, 0xB3, 0x98)
             drawText(pic, xBefore + 10, yImg + 10, "BEFORE ${c.drawn.size}", 2, 0x6B, 0x5F, 0x50)
             drawText(pic, xAfter + 10, yImg + 10, "AFTER ${c.drawn.size}+$addedCount", 2, 0x6B, 0x5F, 0x50)
+
+            // True one-sentence story under each panel.
+            drawText(pic, pad, yImg + cellH + 10, c.sentence, 2, 0x1F, 0x19, 0x13)
         }
         writePng(outFile, pic)
     }
@@ -925,6 +1062,7 @@ class StoryStrokesTest {
     private companion object {
         val FONT_5X7: Map<Char, IntArray> = mapOf(
             ' ' to intArrayOf(0, 0, 0, 0, 0, 0, 0),
+            ',' to intArrayOf(0, 0, 0, 0, 0, 4, 8),
             '.' to intArrayOf(0, 0, 0, 0, 0, 0, 4),
             '-' to intArrayOf(0, 0, 0, 14, 0, 0, 0),
             '+' to intArrayOf(0, 4, 4, 31, 4, 4, 0),
