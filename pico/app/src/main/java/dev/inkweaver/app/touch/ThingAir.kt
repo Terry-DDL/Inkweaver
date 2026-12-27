@@ -6,8 +6,6 @@ import dev.inkweaver.app.form.Limb
 import dev.inkweaver.app.form.Part
 import dev.inkweaver.app.form.SubjectMaterial
 import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -18,7 +16,7 @@ import kotlin.random.Random
 /**
  * How a thing that is not alive gives way to a person (IW-95), from its size, weight and material only.
  * The air of someone passing tips it and it swings out; a very light one is carried a little way and comes back.
- * With [heed] it turns and leans to the person, or away. Left alone, it now and then asks to do what it is for.
+ * With [heed] it leans to the person or away. Left alone, it now and then asks to do what it is for.
  * Places are in room metres from where the thing stands.
  */
 class ThingAir(
@@ -35,7 +33,6 @@ class ThingAir(
     var z = 0f; private set
     var pitchDeg = 0f; private set
     var rollDeg = 0f; private set
-    var yawDeg = 0f; private set
     /** True for one update: it has been alone and at rest for a while. */
     var pastime = false; private set
 
@@ -51,7 +48,6 @@ class ThingAir(
     private var speedZ = 0f
     private var leanX = 0f
     private var leanZ = 0f
-    private var turn = 0f
 
     private var lastX = Float.NaN
     private var lastZ = 0f
@@ -71,8 +67,8 @@ class ThingAir(
     val atRest: Boolean get() = tiltX == 0f && tiltZ == 0f && speedX == 0f && speedZ == 0f && carried < 0f
 
     fun reset() {
-        x = 0f; y = 0f; z = 0f; pitchDeg = 0f; rollDeg = 0f; yawDeg = 0f; pastime = false
-        tiltX = 0f; tiltZ = 0f; speedX = 0f; speedZ = 0f; leanX = 0f; leanZ = 0f; turn = 0f
+        x = 0f; y = 0f; z = 0f; pitchDeg = 0f; rollDeg = 0f; pastime = false
+        tiltX = 0f; tiltZ = 0f; speedX = 0f; speedZ = 0f; leanX = 0f; leanZ = 0f
         lastX = Float.NaN; walkX = 0f; walkZ = 0f; carried = -1f; rested = 0f; alone = 0f
     }
 
@@ -125,7 +121,6 @@ class ThingAir(
 
         pitchDeg = (tiltZ + leanZ) * DEG
         rollDeg = -(tiltX + leanX) * DEG
-        yawDeg = turn * DEG
 
         if (atRest && gap > ALONE_OVER) {
             alone += dt
@@ -162,20 +157,14 @@ class ThingAir(
     }
 
     private fun heed(dt: Float, near: Boolean, headX: Float, headZ: Float) {
-        var wantTurn = 0f
         var wantX = 0f
         var wantZ = 0f
         if (near && heed != 0f) {
-            val bearing = atan2(headX, headZ)
             val d = hypot(headX, headZ).coerceAtLeast(1e-3f)
-            // Right behind it there is no side to choose: the turn fades out there, so it never snaps over.
-            val fade = ((PI.toFloat() - abs(bearing)) / (PI.toFloat() / 3f)).coerceIn(0f, 1f)
-            wantTurn = heed * bearing.coerceIn(-MOST_TURN, MOST_TURN) * fade
             wantX = heed * MOST_LEAN * headX / d
             wantZ = heed * MOST_LEAN * headZ / d
         }
         val k = min(1f, dt / HEED_SEC)
-        turn += (wantTurn - turn) * k
         leanX += (wantX - leanX) * k
         leanZ += (wantZ - leanZ) * k
     }
@@ -251,7 +240,6 @@ class ThingAir(
         private const val CARRY_GAP_SEC = 15f
         private const val HEED_REACH = 2.5f
         private const val HEED_SEC = 1.2f
-        private const val MOST_TURN = 0.6f
         private const val MOST_LEAN = 0.09f
         private const val ALONE_OVER = 2.5f
         private const val ALONE_SEC = 20f

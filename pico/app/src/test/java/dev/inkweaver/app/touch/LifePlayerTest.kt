@@ -1,10 +1,13 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.form.Bond
+import dev.inkweaver.app.form.BondSpace
 import dev.inkweaver.app.form.LegOrder
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeDefaults
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.LifeTemper
 import dev.inkweaver.app.form.LifeVoice
 import dev.inkweaver.app.form.MotionCarry
 import dev.inkweaver.app.form.MotionParams
@@ -13,7 +16,11 @@ import dev.inkweaver.app.form.Voice
 import dev.inkweaver.app.form.VoiceFamily
 import dev.inkweaver.app.form.WaveAxis
 import dev.inkweaver.app.sound.VoiceSounds
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -23,6 +30,94 @@ import org.junit.Test
 
 /** IW-33 / IW-39: tests 200 random & hostile `life` objects with random `motion`, touch timing, and voice mapping. */
 class LifePlayerTest {
+    private val dt = 1f / 60f
+    private val quietBond = Bond(BondSpace(give = 0f, follow = 0f), emptyMap())
+
+    @Test
+    fun aWalkAroundItMovesTheHeadWithinReachAndLeavesTheBodyInPlace() {
+        val seed = MadeUpBeings.seed()
+        val rng = Random(seed)
+        repeat(24) {
+            val heading = rng.nextFloat() * 2f * PI.toFloat()
+            val faceOff = (rng.nextFloat() - 0.5f) * 1.5f
+            val side = if (rng.nextBoolean()) 1f else -1f
+            val p = LifePlayer(
+                LifePlan(bond = quietBond), 0.2f + rng.nextFloat() * 0.6f, emptyList(), heading,
+                seed = rng.nextLong(), faceOff = faceOff, long = rng.nextBoolean(), legs = rng.nextInt(13),
+            )
+            for (frame in 0..1200) {
+                val bearing = frame / 1200f * 2f * PI.toFloat()
+                val a = heading + faceOff + bearing * side
+                p.lookX = -cos(a); p.lookZ = -sin(a)
+                p.advance(dt, 3f * cos(a), 3f * sin(a))
+                assertTrue("seed $seed body turned at frame $frame", abs(LifePlayer.wrapAngle(p.heading - heading)) < 0.02f)
+                assertTrue("seed $seed exceeded neck reach", abs(p.lookYaw) < 1.05f)
+                if (frame == 150) assertTrue("seed $seed did not track within reach", p.lookYaw * side > 0.5f)
+                if (frame == 600) assertTrue("seed $seed kept tracking behind its back", abs(p.lookYaw) < 0.06f)
+            }
+            assertTrue("seed $seed walked away", hypot(p.posX, p.posZ) < 0.02f)
+        }
+    }
+
+    @Test
+    fun aTouchTurnsItBrieflyThenItSettlesAtAnAngle() {
+        val p = LifePlayer(LifePlan(bond = quietBond), 0.35f, emptyList())
+        val side = PI.toFloat() / 2f
+        p.triggerTouch(0f, 3f)
+        repeat(105) { p.advance(dt, 0f, 3f) }
+        assertTrue("never turned to the touch", abs(p.heading - side) < 0.25f)
+        repeat(240) { p.advance(dt, 0f, 3f) }
+        assertTrue("did not settle obliquely", abs(p.heading - side) in 0.75f..1.35f)
+    }
+
+    @Test
+    fun aThingKeepsItsDrawnHeadingWhenTheVisitorWalksAroundIt() {
+        val drawn = -0.85f
+        for (alive in listOf(false, true)) {
+            val p = LifePlayer(LifePlan(), 0.6f, emptyList(), alive = alive).apply {
+                thing = true
+                show(drawn)
+                firstSight()
+            }
+            for (frame in 0..1200) {
+                val a = frame / 1200f * 2f * PI.toFloat()
+                p.lookX = -cos(a); p.lookZ = -sin(a)
+                p.advance(dt, 3f * cos(a), 3f * sin(a))
+                assertEquals("thing turned at frame $frame", drawn, p.heading, 0.001f)
+            }
+        }
+    }
+
+    @Test
+    fun aPlayfulCuriousTemperTurnsSoonerOfItsOwnAccord() {
+        val curious = LifePlayer(LifePlan(temper = LifeTemper(fear = 0f, curiosity = 1f, play = 1f), bond = quietBond), 0.35f, emptyList())
+        val wary = LifePlayer(LifePlan(temper = LifeTemper(fear = 1f, curiosity = 0f, play = 0f), bond = quietBond), 0.35f, emptyList())
+        var curiousTurn = 0f
+        var waryTurn = 0f
+        repeat(45 * 60) {
+            curious.advance(dt, 0f, 4f)
+            wary.advance(dt, 0f, 4f)
+            curiousTurn = maxOf(curiousTurn, abs(curious.heading))
+            waryTurn = maxOf(waryTurn, abs(wary.heading))
+        }
+        assertTrue("the curious one never turned", curiousTurn > 1f)
+        assertTrue("the wary one turned too readily", waryTurn < 0.05f)
+    }
+
+    @Test
+    fun aBeingThatFallsOutOfViewComesBackWithinTenSeconds() {
+        val p = LifePlayer(LifePlan(bond = quietBond), 0.35f, emptyList())
+        p.lookZ = -1f
+        repeat(120) { p.advance(dt, 0f, 4f) }
+        p.lookX = 1f; p.lookZ = 0f
+        var returned = false
+        repeat(600) {
+            p.advance(dt, 0f, 4f)
+            val bearing = kotlin.math.atan2(p.posZ - 4f, p.posX)
+            if (abs(bearing) <= 0.5f && hypot(p.posX, p.posZ - 4f) <= 6.5f) returned = true
+        }
+        assertTrue("the being stayed out of view", returned)
+    }
 
     @Test
     fun twoHundredRandomAndBrokenLifePlansWithRandomMotionNeverBreakSafetyRules() {

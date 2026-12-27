@@ -93,27 +93,28 @@ class ThingAirTest {
     }
 
     @Test
-    fun `heed turns it to the person or away, smoothly while they go round`() {
+    fun `heed leans toward the person or away while they go round`() {
         for (heed in floatArrayOf(1f, -1f)) {
             val t = light(heed)
             stand(t, 6f, 1.2f, 1.2f)
-            assertTrue("turn ${t.yawDeg}", t.yawDeg * heed > 20f)
             // Its top leans toward them in z, or away.
             assertTrue("lean ${t.pitchDeg}", t.pitchDeg * heed > 1f)
             var a = 0.785f
-            var last = t.yawDeg
+            var lastPitch = t.pitchDeg
+            var lastRoll = t.rollDeg
             repeat((30f / dt).toInt()) {
                 a += 0.3f * dt
                 t.update(dt, 1.7f * sin(a), 1.7f * cos(a))
-                assertTrue(abs(t.yawDeg - last) < 1f)
-                last = t.yawDeg
+                assertTrue(hypot(t.pitchDeg - lastPitch, t.rollDeg - lastRoll) < 1f)
+                lastPitch = t.pitchDeg
+                lastRoll = t.rollDeg
             }
             stand(t, 10f, 8f, 8f)
-            assertEquals(0f, t.yawDeg, 0.1f)
+            assertEquals(0f, hypot(t.pitchDeg, t.rollDeg), 0.1f)
         }
         val still = light()
         stand(still, 6f, 1.2f, 1.2f)
-        assertEquals(0f, still.yawDeg, 0f)
+        assertEquals(0f, hypot(still.pitchDeg, still.rollDeg), 0f)
     }
 
     @Test
