@@ -159,6 +159,9 @@ internal class SharedEnvironment(
     /** The hills of the mounted world, and of the one that comes next (IW-53). */
     private var land: LandMeshes? = null
     private var nextLand: LandMeshes? = null
+    /** What the ground's meshes show: [land], or in the second half of a handover already [nextLand]. */
+    private var shownLand: LandMeshes? = null
+    private var hillHeight = 1f
     private var skyTris = 0
     private var groundDiscTris = 0
     private var rippleTris = 0
@@ -328,7 +331,10 @@ internal class SharedEnvironment(
         sky.key?.let { updateCelestial(it) }
         groundDisc.settle()
         show(nextLand)
+        if (land !== nextLand) land?.close()
+        land = nextLand
         nextLand = null
+        standHills(1f)
     }
 
     /**
@@ -336,7 +342,7 @@ internal class SharedEnvironment(
      * behind them.
      */
     private fun show(next: LandMeshes?) {
-        if (next === land) return
+        if (next === shownLand) return
         val disc = next?.disc ?: levelDisc ?: return
         for (e in listOfNotNull(groundInkEnt, groundColorEnt, groundColorOpaqueEnt)) e.components[ModelComponent::class.java]?.mesh = disc
         // Keep ground discs writing depth when hills exist so ridges occlude items behind them (IW-53).
@@ -348,11 +354,38 @@ internal class SharedEnvironment(
             ring.triangles = next?.ringTriangles?.get(i) ?: levelRingTris[i]
         }
         nearGround.drape(next?.near, next?.nearTriangles)
-        land?.close()
-        land = next
+        shownLand = next
+    }
+
+    /**
+     * Two shapes of ground cannot be faded into each other, so the old hills sink, the meshes change while all is level,
+     * and the new hills rise: never a jump in one frame (IW-213).
+     */
+    private fun blendHills(handover: Float) {
+        if (handover <= 0f || (land == null && nextLand == null)) {
+            show(land)
+            standHills(1f)
+            return
+        }
+        val k = smoothstep(0f, 1f, handover)
+        show(if (k < 0.5f) land else nextLand)
+        standHills(hillHeight(k))
+    }
+
+    private fun standHills(height: Float) {
+        if (height == hillHeight) return
+        hillHeight = height
+        val flat = Vector3(1f, height, 1f)
+        for (e in listOfNotNull(groundInkEnt, groundColorEnt, groundColorOpaqueEnt) + groundRings.map { it.entity }) {
+            PaintedBatchRenderer.setTransform(e, pos = kitOriginOffset, scale = flat)
+        }
+        nearGround.standHills(height)
     }
 
     private fun dropNextLand() {
+        // The meshes on show must not be the ones that go.
+        show(land)
+        standHills(1f)
         nextLand?.close()
         nextLand = null
     }
@@ -439,6 +472,7 @@ internal class SharedEnvironment(
     fun apply(p: Float, w: Float, ground: Ground?, handover: Float = 0f, next: Ground? = null, inColour: Boolean = false) {
         val k = smoothstep(0.0f, 1.0f, handover)
         if (handover > 0f) { sky.cover(inColour); groundDisc.cover(inColour) }
+        blendHills(handover)
         // In colour the next pictures lie in the ink layers, and the old colours go off them.
         val skyOver = inColour && handover > 0f && sky.hasNext
         val groundOver = inColour && handover > 0f && groundDisc.hasNext
@@ -532,6 +566,8 @@ internal class SharedEnvironment(
         dropNextLand()
         land?.close()
         land = null
+        shownLand = null
+        hillHeight = 1f
         levelDisc = null
         levelRings.clear()
         levelRingTris.clear()
@@ -576,3 +612,6 @@ internal class SharedEnvironment(
         const val LOW_CLOUD_DEG_PER_SEC = 1.45f
     }
 }
+
+/** How high the hills stand at [k] of the way from one world's ground to the next: whole at both ends, level in the middle. */
+internal fun hillHeight(k: Float): Float = kotlin.math.abs(1f - 2f * k.coerceIn(0f, 1f)).coerceAtLeast(0.001f)
