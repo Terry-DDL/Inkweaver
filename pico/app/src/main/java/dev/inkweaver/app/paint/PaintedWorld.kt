@@ -86,6 +86,8 @@ class PaintedWorld private constructor(
     private val layout: WorldLayout, private val seed: Long,
     /** Baked per-subject painted body and dry-brush pattern atlas, or null for drawings/landscapes (IW-65). */
     val skinPicture: SkinPicture? = null,
+    /** Slow-drifting thin mist ribbons for cloud worlds, or null. */
+    val airMist: PetalFall? = null,
 ) {
     /** For each subject that is sculpted in shells (IW-114), by its number. */
     internal var movingFans: Map<Int, List<dev.inkweaver.app.form.FanGeometry>> = emptyMap()
@@ -346,7 +348,9 @@ class PaintedWorld private constructor(
             val mist = if (dry) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
             // A composed place has one more band, between the stage and the landmark (IW-46).
             val veil = if (dry && world.composition != null) HillMist.band(MIST_STAGE, seed, painter, palette) else emptyList()
+            val sky = SkyPlan.build(world, painter, palette, seed, cancel)
             val extra = veil.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } } +
+                (sky?.triangles ?: 0) +
                 extraSubjects.sumOf { s -> s.second.sumOf { it.triangles } + (s.third?.triangles ?: 0) }
             val kit = (if (rich) limits.land else if (wet) limits.water - limits.shore else limits.triangles) - extra
             val subjectMetrics = subjectContourMetrics(solids, skinDesign)
@@ -420,7 +424,8 @@ class PaintedWorld private constructor(
                 cancel.check()
                 val near = p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
-                Placer(p, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p))
+                val adjusted = if (sky != null) Placed(sky.adjustItem(p.item), p.variant, p.offset, p.seed, p.seedBucket).also { it.level = p.level } else p
+                Placer(adjusted, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p))
                 if (before != null) for ((buffer, now) in out.counts()) {
                     val was = before[buffer] ?: 0
                     if (now > was) added += Triple(p.item, buffer, was until now)
@@ -445,7 +450,9 @@ class PaintedWorld private constructor(
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()
-            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + veil + out.build(built) + extraSubjects.flatMap { it.second }
+            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + veil +
+                (sky?.opaqueBatches ?: emptyList()) + (sky?.underBatches ?: emptyList()) +
+                out.build(built) + (sky?.overBatches ?: emptyList()) + extraSubjects.flatMap { it.second }
             val ranges = added.mapNotNull { (item, buffer, span) -> built[buffer]?.let { item to ItemRange(it, span.first, span.last + 1) } }
                 .groupBy({ it.first }, { it.second })
             val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.water - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0
@@ -463,7 +470,7 @@ class PaintedWorld private constructor(
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture)
+            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift)
                 .also { w ->
                     w.itemRanges = ranges
                     w.eyeBindings = eyeSpecs
