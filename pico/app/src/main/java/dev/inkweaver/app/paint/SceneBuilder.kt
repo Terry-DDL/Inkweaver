@@ -49,6 +49,7 @@ class PreparedKitScene(
     /** The subject's own contact shadow (IW-30C), mounted on a root that follows a living subject. */
     val subjectShadow: PreparedBatchModels?,
     val petals: PreparedPetalEmitter?,
+    val airMist: PreparedPetalEmitter? = null,
     skinBitmap: Bitmap?,
     skyBitmaps: WorldTextures.SkyBitmaps?,
     groundBitmaps: WorldTextures.GroundBitmaps?,
@@ -365,6 +366,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             shadows = preparedShadows,
             subjectShadow = preparedSubjectShadow,
             petals = world.petals?.let { PetalEmitter.prepare(it) },
+            airMist = world.airMist?.let { PetalEmitter.prepare(it) },
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,
             groundBitmaps = groundBmp,

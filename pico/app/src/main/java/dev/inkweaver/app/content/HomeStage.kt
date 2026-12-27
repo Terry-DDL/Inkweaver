@@ -46,9 +46,9 @@ import kotlinx.coroutines.isActive
 import java.util.Locale
 
 private const val TAG = "InkweaverFreeInk"
-private const val CONTROLS_PANEL_WIDTH_DP = 360f
+private const val CONTROLS_PANEL_WIDTH_DP = 444f
 private const val CONTROLS_PANEL_HEIGHT_DP = 76f
-private const val CONTROLS_PANEL_WIDTH_M = 0.34f
+private const val CONTROLS_PANEL_WIDTH_M = 0.42f
 
 /**
  * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [EnteredControlsBar],
@@ -82,6 +82,13 @@ fun HomeStage(
     val paperDeskProp = remember { PaperDeskProp() }
     val scenes = remember { EntryScenes(worldController, AiDesigner.of(context), worldSound::onWorldCommitted) }
     val driver = remember { TransitionDriver(timeline, worldController, sceneCache, paperProxy, scenes, worldSound) }
+    // One root for sheet, desk, world, sound and touch, so that the place can come to the person (IW-201).
+    val homeRoot = remember { Entity().apply { setName("InkHome") } }
+    // Holds the world where it was while the home moves under it, and lets it go as it gathers into the sheet.
+    val worldCarry = remember { Entity().apply { setName("InkWorldCarry") } }
+    val home = remember { arrayOf(Home()) }
+    val carriedFrom = remember { arrayOf<Home?>(null) }
+    val carry: (Float) -> Unit = { left -> worldCarry.place(carriedFrom[0]?.let { home[0].holding(it, left) } ?: Home()) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val paperBrushes = rememberInkPaperBrushes()
@@ -106,6 +113,8 @@ fun HomeStage(
         onEnter = onEnterDrawing,
         onReturn = { isEntered = false },
     )
+
+    LaunchedEffect(Unit) { worldController.paperPlace.addRanges() }
 
     LaunchedEffect(Unit) {
         var maxMs = 0L; var slowest = "none"
@@ -148,6 +157,7 @@ fun HomeStage(
         if (isEntered) {
             val snap = entrySnapshot ?: return@LaunchedEffect
             proxyActive = true
+            carriedFrom[0] = null; carry(0f)
             with(driver) {
                 runEnter(
                     snap = snap,
@@ -169,13 +179,25 @@ fun HomeStage(
             }
         } else {
             if (timeline.isActiveWorld) {
+                // Button, back key and "New drawing" all come here. The place moves only while the sheet is not seen.
+                if (frame.paperOpacity <= 0.5f) {
+                    val old = home[0]
+                    home[0] = Home.of(headView(hmdTracking), old)
+                    carriedFrom[0] = old
+                    homeRoot.place(home[0]); carry(1f)
+                    Log.i(TAG, "home x=${home[0].x} z=${home[0].z} yaw=${home[0].yawDeg}")
+                }
                 isReturning = true; proxyActive = true
-                driver.runReturn(entrySnapshot?.strokes ?: inkState.strokes, paperBrushes, canvasBounds) { next -> frame = next }
+                driver.runReturn(entrySnapshot?.strokes ?: inkState.strokes, paperBrushes, canvasBounds) { next ->
+                    frame = next
+                    carry(1f - next.worldGather)
+                }
             }
             isReturning = false; proxyActive = false
             frame = TransitionFrame(0f, 1f, 0f, 0f, 0.04f)
             worldSound.silenceWorld()
             worldController.releaseDynamicWorld()
+            carriedFrom[0] = null; carry(0f)
         }
     }
 
@@ -184,7 +206,16 @@ fun HomeStage(
         SystemBack(enabled = isEntered) { isEntered = false; Log.i(TAG, "Return to paper by back key") }
     }
     returnOnBack()
-    val inscription = rememberInscription(frame.title, inPanel = returnOnBack)
+    var barPose by remember { mutableStateOf<BarPose?>(null) }
+    val inscription = rememberInscription(
+        entered = isEntered,
+        name = frame.title,
+        story = frame.story,
+        mood = frame.mood,
+        head = { headView(hmdTracking) },
+        barPose = { barPose },
+        inPanel = returnOnBack,
+    )
 
     val converter = LocalPhysicalLengthConverter.current
     val paperBaseScale = ContractToWorldTransform.PAPER_PANEL_WIDTH_M /
@@ -209,6 +240,8 @@ fun HomeStage(
         EnteredControlsBar(
             onReturn = { isEntered = false; Log.i(TAG, "Return to paper: rev=${inkState.revision} strokes=${inkState.strokes.size}") },
             onReset = { inkState.reset(); entrySnapshot = null; isEntered = false; Log.i(TAG, "Reset from entered view to blank paper") },
+            scroll = inscription.buttonState,
+            onScrollClick = inscription::onRolledScrollClick,
         )
     }
 
@@ -228,6 +261,7 @@ fun HomeStage(
     LaunchedEffect(isEntered) {
         val transform = enteredControlsEntity.components[TransformComponent::class.java] ?: return@LaunchedEffect
         if (!isEntered) {
+            barPose = null
             transform.setPosition(Vector3(0f, -10f, 5f))
             transform.setScaleVector(Vector3(0.001f))
             return@LaunchedEffect
@@ -236,6 +270,7 @@ fun HomeStage(
         while (isActive) {
             val now = withFrameNanos { it }
             val pose = barFollow.step(headView(hmdTracking), if (last == 0L) 0f else (now - last) / 1e9f)
+            barPose = pose
             last = now
             transform.setPosition(Vector3(pose.x, pose.y, pose.z))
             transform.setEulerAngles(EulerAngles(pose.pitchDeg, pose.yawDeg, 0f))
@@ -296,13 +331,18 @@ fun HomeStage(
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             paperEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(c.x, c.y, c.z)); setScaleVector(Vector3(paperBaseScale)) }
             enteredControlsEntity.components[TransformComponent::class.java]?.apply { setPosition(Vector3(0f, -10f, 5f)); setScaleVector(Vector3(0.001f)) }
-            content.addEntity(worldController.rootEntity)
-            worldSound.attachTo(content::addEntity, worldController.rootEntity::addChild)
-            paperProxy.attachTo { content.addEntity(it) }
-            paperDeskProp.attachTo { content.addEntity(it) }
-            content.addEntity(paperEntity)
+            content.addEntity(homeRoot)
+            worldController.paperPlace.build()
+            homeRoot.addChild(worldController.paperPlace.root)
+            homeRoot.addChild(worldCarry)
+            worldCarry.addChild(worldController.rootEntity)
+            worldSound.attachTo(homeRoot::addChild, worldController.rootEntity::addChild)
+            paperProxy.attachTo { homeRoot.addChild(it) }
+            paperDeskProp.attachTo { homeRoot.addChild(it) }
+            homeRoot.addChild(paperEntity)
+            // The bar follows the head in stage metres, so it hangs in the stage itself.
             content.addEntity(enteredControlsEntity)
-            content.addEntity(inscription.entity)
+            homeRoot.addChild(inscription.entity)
             Log.i(TAG, String.format(Locale.US, "Mounted Inkweaver stage (paperBaseScale=%.4f)", paperBaseScale))
         },
         update = { _, _ ->
@@ -315,6 +355,8 @@ fun HomeStage(
             }
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.paintingHoldAlpha, frame.waitElapsedSec)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f))
+            // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
+            worldController.paperPlace.setShown(w < 0.999f)
             if (sharedReady) {
                 worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
@@ -322,6 +364,11 @@ fun HomeStage(
             }
         },
     )
+}
+
+/** Stands an entity as [at] says, over the floor. */
+private fun Entity.place(at: Home) {
+    PaintedBatchRenderer.setTransform(this, pos = Vector3(at.x, 0f, at.z), eulerDeg = EulerAngles(0f, at.yawDeg, 0f))
 }
 
 /**

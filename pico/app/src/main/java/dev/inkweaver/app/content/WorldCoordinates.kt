@@ -5,6 +5,9 @@ import dev.inkweaver.app.geometry.StrokeFrame
 import dev.inkweaver.app.geometry.StrokeGeometry
 import dev.inkweaver.app.geometry.PaperPoint as GeomPaperPoint
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
 /** Pure-Kotlin 3D vector used by the transform and interaction helpers so they stay JVM-testable. */
 data class Vec3(
@@ -74,4 +77,50 @@ object ContractToWorldTransform {
         )
     }
 
+}
+
+/**
+ * Where the place of the app stands in the stage: sheet, desk, world, sound and touch are all laid out for a person at
+ * the origin looking along -Z, and this carries that layout to where the person is. Over the floor only: a point is
+ * turned by [yawDeg] about up and then moved by ([x], [z]).
+ */
+internal data class Home(val x: Float = 0f, val z: Float = 0f, val yawDeg: Float = 0f) {
+
+    /** A point of the layout, in stage metres. */
+    fun toStage(p: Vec3): Vec3 {
+        val c = cos(yawDeg * RAD); val s = sin(yawDeg * RAD)
+        return Vec3(x + p.x * c + p.z * s, p.y, z - p.x * s + p.z * c)
+    }
+
+    /** A point of the stage, in the layout's own metres. */
+    fun toLocal(p: Vec3): Vec3 {
+        val c = cos(yawDeg * RAD); val s = sin(yawDeg * RAD)
+        val dx = p.x - x; val dz = p.z - z
+        return Vec3(dx * c - dz * s, p.y, dx * s + dz * c)
+    }
+
+    /**
+     * What stood at [old] and now hangs under this home has to be placed like this, so that nothing of it jumps. With
+     * [left] below 1 it has gone that much less of the way back to where the layout has it.
+     */
+    fun holding(old: Home, left: Float = 1f): Home {
+        val at = toLocal(Vec3(old.x, 0f, old.z))
+        val k = left.coerceIn(0f, 1f)
+        return Home(at.x * k, at.z * k, wrap(old.yawDeg - yawDeg) * k)
+    }
+
+    companion object {
+        /** Looking nearly straight up or down there is no heading: the old one holds. */
+        private const val LEAST_FLAT = 0.3f
+        private const val RAD = (Math.PI / 180.0).toFloat()
+
+        /** The home of a person with this [head]: before them, level, at the floor. Without head data the [old] one. */
+        fun of(head: HeadView?, old: Home): Home {
+            if (head == null) return old
+            val yaw = if (hypot(head.fx, head.fz) > LEAST_FLAT) kotlin.math.atan2(-head.fx, -head.fz) / RAD else old.yawDeg
+            return Home(head.x, head.z, yaw)
+        }
+
+        private fun wrap(deg: Float): Float = ((deg % 360f) + 540f) % 360f - 180f
+    }
 }

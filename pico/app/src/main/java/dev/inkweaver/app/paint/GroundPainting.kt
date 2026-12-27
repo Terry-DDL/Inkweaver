@@ -36,7 +36,7 @@ internal class GroundPainting(
             layout.ground == Ground.SAND -> { base(SAND); wind(); roots(); paths(rgb(0xf8ecd0), rgb(0xb08d66)); stones(2200, DRY_STONES, 0.6f); petals(); closeUp(sand = true) }
             layout.ground == Ground.SNOW -> { base(SNOW); drifts(); roots(); paths(rgb(0xc4d3e2), rgb(0x7f9ab8)); stubble(3600, 0x8a7350, 0x5f6a58); tracks(); petals() }
             layout.ground == Ground.WATER -> { ripples(1700, rgb(0x2a6a70), rgb(0xe4f1e4)); pads(); petals() }
-            else -> { billows(); petals() }
+            else -> peakAboveClouds()
         }
         return canvas.finish { x, z -> hypot(x, z).let { r -> if (r < FADE - WAVER) 1f else 1 - Painter.step(FADE, WIDTH / 2 - WAVER, r + (Noise.value(x * 0.9f + shift, 2f, z * 0.9f) * 2 - 1) * WAVER) } }
     }
@@ -251,54 +251,70 @@ internal class GroundPainting(
         scatter(260) { x, z -> petal(x, z, rgb(if (dice.next() < 0.5f) 0xf6c4cc else 0xfdf0ea), 1.4f) }
     }
 
-    /** Sweeping continuous sea-of-clouds washes with sunlit crests, slate valleys, and airy misty gaps (no isolated spots). */
-    private fun billows() {
-        val ivory = rgb(0xfdfaf4)
-        val warm = rgb(0xf5efe4)
-        val slate = rgb(0x7c95b3)
-        val mist = rgb(0xb8cae0)
-        val deep = rgb(0x4c6582)
+    /** Mossy green mountain summit cap under the viewer `(0, 7)` surrounded by misty cloud-sea depths. */
+    private fun peakAboveClouds() {
+        val paper = rgb(palette.paper)
+        val top = rgb(palette.top)
+        val sunCol = rgb(palette.sun)
+        val ivory = FloatArray(3) { Painter.mix(paper[it], 1f, 0.86f) * tone[it] }
+        val warm = FloatArray(3) { Painter.mix(ivory[it], Painter.mix(sunCol[it], 1f, 0.54f), 0.28f) }
+        val celadon = FloatArray(3) { Painter.mix(rgb(0x6e91a2)[it] * tone[it], Painter.mix(top[it], paper[it], 0.36f), 0.44f) }
+        val valleyDeep = FloatArray(3) { Painter.mix(rgb(0x1d4b60)[it] * tone[it], paper[it], 0.16f) }
+        val valleyMist = FloatArray(3) { Painter.mix(rgb(0x3c6f78)[it] * tone[it], paper[it], 0.26f) }
         val toSun = layout.plan.lightDir
         val level = hypot(toSun[0], toSun[2]).coerceAtLeast(1e-6f)
-        val sunX = toSun[0] / level * 1.4f
-        val sunZ = toSun[2] / level * 1.4f
-        // Continuous domain-warped fBM cloud banks so sunlit rims flow seamlessly into shadowed valleys.
+        val sunX = toSun[0] / level * 1.5f
+        val sunZ = toSun[2] / level * 1.5f
         canvas.wash { x, z, out ->
-            val warpX = Noise.cloud(x * 0.09f + shift, 1.7f, z * 0.11f) * 3.8f
-            val warpZ = Noise.cloud(x * 0.09f - 3.2f, 4.1f + shift, z * 0.11f) * 3.4f
-            val macro = Noise.cloud((x + warpX) * 0.11f + shift, 2.3f, (z + warpZ) * 0.14f)
-            val mid = Noise.cloud((x - warpZ * 0.5f) * 0.23f, 5.1f + shift, (z + warpX * 0.4f) * 0.26f)
-            val fine = Noise.value(x * 0.48f + shift, 7.3f, z * 0.52f)
-            val height = (macro * 0.56f + mid * 0.30f + fine * 0.14f).coerceIn(0f, 1f)
-            // Sample slightly toward the sun for gentle sunlit crest shading.
-            val litMacro = Noise.cloud((x + sunX + warpX) * 0.11f + shift, 2.3f, (z + sunZ + warpZ) * 0.14f)
-            val slope = ((macro - litMacro) * 3.4f + 0.5f).coerceIn(0f, 1f)
-            val bank = Painter.step(0.36f, 0.66f, height)
-            val crest = Painter.step(0.55f, 0.80f, height * 0.72f + slope * 0.28f)
-            val valleyR = Painter.mix(deep[0], slate[0], Painter.step(0.18f, 0.48f, height))
-            val valleyG = Painter.mix(deep[1], slate[1], Painter.step(0.18f, 0.48f, height))
-            val valleyB = Painter.mix(deep[2], slate[2], Painter.step(0.18f, 0.48f, height))
-            val bodyR = Painter.mix(mist[0], warm[0], bank)
-            val bodyG = Painter.mix(mist[1], warm[1], bank)
-            val bodyB = Painter.mix(mist[2], warm[2], bank)
-            out[0] = Painter.mix(Painter.mix(valleyR, bodyR, bank), ivory[0], crest * 0.72f)
-            out[1] = Painter.mix(Painter.mix(valleyG, bodyG, bank), ivory[1], crest * 0.72f)
-            out[2] = Painter.mix(Painter.mix(valleyB, bodyB, bank), ivory[2], crest * 0.72f)
-            out[3] = (1f - bank) * 0.28f + (1f - crest) * 0.08f
+            val warpX = Noise.cloud(x * 0.085f + shift, 1.7f, z * 0.10f) * 4.2f
+            val warpZ = Noise.cloud(x * 0.085f - 3.2f, 4.1f + shift, z * 0.10f) * 3.8f
+            val macro = Noise.cloud((x + warpX) * 0.10f + shift, 2.3f, (z + warpZ) * 0.13f)
+            val mid = Noise.cloud((x - warpZ * 0.5f) * 0.22f, 5.1f + shift, (z + warpX * 0.4f) * 0.24f)
+            val density = (macro * 0.62f + mid * 0.38f).coerceIn(0f, 1f)
+            val litMacro = Noise.cloud((x + sunX + warpX) * 0.10f + shift, 2.3f, (z + sunZ + warpZ) * 0.13f)
+            val slope = ((macro - litMacro) * 3.2f + 0.52f).coerceIn(0f, 1f)
+            val bank = Painter.step(0.36f, 0.66f, density)
+            val crest = Painter.step(0.54f, 0.80f, density * 0.68f + slope * 0.32f)
+            val depth = Painter.step(0.22f, 0.72f, Noise.value(x * 0.16f + shift, 8.1f, z * 0.16f))
+            for (k in 0..2) {
+                val valley = Painter.mix(valleyDeep[k], valleyMist[k], depth)
+                val body = Painter.mix(celadon[k], ivory[k], Painter.step(0.32f, 0.76f, density * 0.6f + slope * 0.4f))
+                val sunLift = Painter.mix(body, warm[k], crest * 0.6f)
+                out[k] = Painter.mix(valley, sunLift, bank)
+            }
+            out[3] = (1f - bank) * 0.34f + (1f - crest) * 0.08f
         }
-        // Broad horizontal translucent wisps layered softly across the banks (never discrete oval dots).
-        repeat(42) { n ->
+        repeat(48) { n ->
             val a = n * 2.4f + shift * 0.7f
-            val r = sqrt((n + 0.5f) / 42f) * REACH
+            val r = sqrt((n + 0.5f) / 48f) * REACH
             val x = cos(a) * r; val z = sin(a) * r
-            val density = Noise.cloud(x * 0.11f + shift, 2.3f, z * 0.14f)
-            if (density < 0.42f) return@repeat
-            val aim = (Noise.value(x * 0.12f, 2.9f + shift, z * 0.12f) - 0.5f) * 0.65f
-            val long = dice.range(5.5f, 10.5f)
-            val wide = dice.range(1.3f, 2.6f)
-            val shade = if (n % 3 == 0) slate else ivory
-            val strength = if (n % 3 == 0) dice.range(0.10f, 0.16f) else dice.range(0.14f, 0.24f)
-            canvas.dab(x, z, aim, long, wide, lit(shade, x, z), if (n % 3 == 0) 0.12f else 0f, strength, 0.96f)
+            val aim = (Noise.value(x * 0.11f, 2.9f + shift, z * 0.11f) - 0.5f) * 0.7f
+            val long = dice.range(5.2f, 9.8f)
+            val wide = dice.range(1.4f, 2.8f)
+            val c = if (n % 3 == 0) celadon else if (n % 3 == 1) warm else ivory
+            canvas.dab(x, z, aim, long, wide, c, if (n % 3 == 0) 0.14f else 0f, dice.range(0.16f, 0.28f), 0.96f)
+        }
+        val vx = 0f
+        val vz = 7f
+        val mossA = rgb(0x3f7f5c)
+        val mossB = rgb(0x6f9e5a)
+        val stone = rgb(0xa8a492)
+        repeat(36) { n ->
+            val a = n * 2.4f + shift * 0.4f
+            val r = sqrt((n + 0.5f) / 36f) * 3.4f
+            val x = vx + cos(a) * r
+            val z = vz + sin(a) * r
+            val c = lit(if (n % 4 == 0) stone else if (n % 2 == 0) mossA else mossB, x, z)
+            canvas.dab(x, z, dice.range(0f, TURN), dice.range(0.8f, 1.8f), dice.range(0.6f, 1.3f), c, 0.28f, 0.72f, 0.75f)
+        }
+        repeat(420) {
+            val a = dice.range(0f, TURN)
+            val r = sqrt(dice.next()) * 3.3f
+            val x = vx + cos(a) * r
+            val z = vz + sin(a) * r
+            val aim = Noise.value(x * 0.35f, 6f, z * 0.35f + shift) * 6f + dice.range(-0.4f, 0.4f)
+            val c = lit(if (it % 3 == 0) mossA else mossB, x, z)
+            canvas.stroke(x, z, aim, dice.range(0.09f, 0.22f), dice.range(0.016f, 0.030f), c, 0.38f, 0.72f, dice.range(-0.02f, 0.02f))
         }
     }
 

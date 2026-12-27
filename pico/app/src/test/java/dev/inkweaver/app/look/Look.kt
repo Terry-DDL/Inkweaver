@@ -1,11 +1,15 @@
 package dev.inkweaver.app.look
 
 import dev.inkweaver.app.form.ActKind
+import dev.inkweaver.app.form.Ball
+import dev.inkweaver.app.form.Eye
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.form.madeUpHead
+import kotlin.random.Random
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
-import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.FormLimits
@@ -48,7 +52,7 @@ import kotlin.math.tan
 import kotlin.system.exitProcess
 
 private const val USE = """look.sh <answer.json> [--from person|front|three|side] [--at metres] [--times 0,2,4] [--being]
-    [--mood dawn] [--ground grass] [--light sun] [--setting land] [--seed 7] [--size 640x480] [--before name] out.png"""
+    [--mood dawn] [--ground grass] [--light sun] [--setting land] [--seed 7] [--size 640x480] [--before name] [--from head|headfront] out.png (made-SEED.json is a made-up being)"""
 
 /** One picture of an answer as the app paints and moves it, without an emulator (docs/fast-loop.md). */
 fun main(args: Array<String>) {
@@ -62,7 +66,10 @@ fun main(args: Array<String>) {
         else plain += a
     }
     if (plain.size != 2) { println(USE); exitProcess(2) }
-    val parsed = DesignParser.parse(File(plain[0]).readText())
+    val name = plain[0].substringAfterLast('/')
+    val text = if (name.startsWith("made-")) madeUpHead(Random(name.removePrefix("made-").removeSuffix(".json").toLong()))
+    else File(plain[0]).readText()
+    val parsed = DesignParser.parse(text)
     if (parsed !is DesignResult.Success) { println("not read: ${plain[0]}: $parsed"); exitProcess(1) }
     var picture = frames(withWorld(parsed.design, options), options)
     options["join"]?.let { path ->
@@ -385,11 +392,19 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
 
     // Where the person stands: at the start of the app, or [at] metres from the middle of the being, never inside it.
     val from = o["from"] ?: "person"
-    val turn = when (from) { "front" -> 0f; "three" -> 35f; "side" -> 90f; "person" -> null; else -> error("--from $from") }
+    val turn = when (from) { "front" -> 0f; "three" -> 35f; "side" -> 90f; "head" -> 35f; "headfront" -> 0f; "person" -> null; else -> error("--from $from") }
     val angle = if (turn == null) (PI / 2).toFloat() else front + turn * PI.toFloat() / 180f
     val at = o["at"]?.toFloat()
     val away = max(at ?: if (turn == null) 7f - midZ else reach * 2f + 1.5f, max(stage.x1 - stage.x0, stage.z1 - stage.z0) / 2 + 0.15f)
-    val eye = if (turn == null && at == null) floatArrayOf(0f, 1.6f, 7f)
+    // A close view of the head: the middle of the eyes, seen from level with it.
+    val eyes = d.details.filterIsInstance<Eye>().flatMap { e -> (if (e.mirror) listOf(1f, -1f) else listOf(1f)).map { P3(e.center.x, e.center.y, e.center.z * it) } }
+    val face = if (from.startsWith("head") && eyes.isNotEmpty()) P3(eyes.map { it.x }.average().toFloat(), eyes.map { it.y }.average().toFloat(), eyes.map { it.z }.average().toFloat()) else null
+    val headR = face?.let { f ->
+        d.parts.filterIsInstance<Ball>().filter { !it.cut && hypot(hypot(it.center.x - f.x, it.center.y - f.y), it.center.z - f.z) < 1.6f * it.radii.x }
+            .maxOfOrNull { (it.radii.x + it.radii.y + it.radii.z) / 3f }
+    } ?: (reach * 0.3f)
+    val eye = if (face != null) floatArrayOf(face.x + cos(angle) * headR * 5f, face.y + headR * 0.25f, face.z + sin(angle) * headR * 5f)
+    else if (turn == null && at == null) floatArrayOf(0f, 1.6f, 7f)
     else floatArrayOf(midX + cos(angle) * away, if (away < 1.5f) midY + 0.25f else 1.6f, midZ + sin(angle) * away)
 
     val ground = if (being) null else ground(world)
@@ -409,8 +424,9 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         val posed = stage.posedBatches(away)
         val life = stage.life
         val squash = life.squashY.coerceIn(0.6f, 1.45f)
-        val target = floatArrayOf(midX + life.offsetX, life.offsetY + midY * life.scaleMul * squash, midZ + life.offsetZ)
-        val render = Renderer(width, height, eye, target, if (away < 1.5f) 70f else 55f)
+        val target = if (face != null) floatArrayOf(face.x + life.offsetX, life.offsetY + (face.y - headR * 0.15f) * life.scaleMul * squash, face.z + life.offsetZ)
+        else floatArrayOf(midX + life.offsetX, life.offsetY + midY * life.scaleMul * squash, midZ + life.offsetZ)
+        val render = Renderer(width, height, eye, target, if (face != null) 40f else if (away < 1.5f) 70f else 55f)
         val palette = world.palette
         if (being) Painter.rgb(0xece5d4).let { render.sky(it, it, it) }
         else render.sky(Painter.rgb(palette.top), Painter.rgb(palette.paper), Painter.rgb(palette.paper))

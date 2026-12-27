@@ -14,6 +14,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /** The joints of one leg in the body's own space, and which way it bends; see [dev.inkweaver.app.form.StandingLeg]. */
@@ -103,6 +104,9 @@ internal class Skeleton private constructor(
         return shapes.filter { it.owner == upper || it.owner == upper + 1 }.maxOf { -it.distance(knee[0], knee[1], knee[2]) }.coerceAtLeast(0.02f)
     }
 
+    /** The bones that are thighs, shins and paws. */
+    val legBones get() = pivotFree.firstLegBone until pivotFree.firstChainBone
+
     /** How long its legs are, in drawn units. */
     val legLength get() = pivotFree.legLength
 
@@ -176,13 +180,14 @@ internal class Skeleton private constructor(
                 val o = if (s.owner == TRUNK) bones else s.owner
                 val d = s.distance(x, y, z)
                 if (d < near[o]) near[o] = d
-                if (s.paw && d < paw[o]) paw[o] = d
+                // Only skin on the paw itself: what is merely nearer to it than to the trunk, as a resting arm, is not taken along.
+                if (s.paw && d < ON_PAW * max(s.ra, s.rb) && d < paw[o]) paw[o] = d
             }
             val of = shell?.get(v) ?: LegShells.ANY
             val firstLeg = pivotFree.firstLegBone
             if (of != LegShells.ANY) for (o in 0 until bones) {
                 val leg = if (o >= firstLeg && o < firstLeg + 3 * legs.size) (o - firstLeg) / 3 else LegShells.TRUNK
-                if (leg != of) near[o] = if (of == LegShells.TRUNK) paw[o] else Float.MAX_VALUE
+                if (leg != (if (of == NO_LEG) LegShells.TRUNK else of)) near[o] = if (of == LegShells.TRUNK) paw[o] else Float.MAX_VALUE
             }
             if (of >= 0) near[bones] = Float.MAX_VALUE
             var best = bones
@@ -293,6 +298,12 @@ internal class Skeleton private constructor(
 
     companion object {
         const val SLOTS = 4
+        /** The shell of a limb that the walker does not walk on: it hangs on no leg. */
+        const val NO_LEG = -3
+        /** How far off a paw, in its radii, skin of the trunk's shell still belongs to it. */
+        private const val ON_PAW = 0.5f
+        /** A part of a two-part leg that stands out this share of the leg has the knee in it. */
+        private const val ELSEWHERE = 0.2f
         private const val TRUNK = -1
         private const val BAND = 0.9f
         private const val NECK = 2f
@@ -412,12 +423,19 @@ internal class Skeleton private constructor(
                 var most = 0f
                 // A leg drawn in two parts bends where they meet.
                 val meet = whole[joints.indexOf(joint)].second
-                for (i in if (meet > 0) meet..meet else 1 until n - 1) {
+                // Unless one of the parts bends far more in itself: a thigh and shank drawn as one, the foot as another.
+                fun offLine(i: Int): Float {
+                    val t = (l[i * 4] - hip[0]) * u[0] + (l[i * 4 + 1] - hip[1]) * u[1] + (l[i * 4 + 2] - hip[2]) * u[2]
+                    return sqrt((0..2).sumOf { a -> (l[i * 4 + a] - hip[a] - t * u[a]).toDouble().pow(2) }.toFloat())
+                }
+                val sharpest = (1 until n - 1).maxByOrNull(::offLine) ?: 0
+                val atMeet = meet > 0 && !(offLine(sharpest) > ELSEWHERE * line && offLine(sharpest) > 2f * offLine(meet))
+                for (i in if (atMeet) meet..meet else 1 until n - 1) {
                     val p = floatArrayOf(l[i * 4], l[i * 4 + 1], l[i * 4 + 2])
                     val t = (p[0] - hip[0]) * u[0] + (p[1] - hip[1]) * u[1] + (p[2] - hip[2]) * u[2]
                     val off = FloatArray(3) { p[it] - hip[it] - t * u[it] }
                     val far = sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2])
-                    val middle = meet > 0 || t > 0.2f * line && t < 0.8f * line
+                    val middle = atMeet || meet > 0 && i == sharpest || t > 0.2f * line && t < 0.8f * line
                     val rank = if (joint.shaped) off[0] * joint.bend else far
                     if (middle && (rank > most || bend == 0f)) { most = rank; bend = far; knee = p; off.copyInto(pole) }
                 }
@@ -477,10 +495,12 @@ internal class Skeleton private constructor(
             // What touches the end of a leg or of a hanging piece belongs to it; then the head and neck; the rest the trunk.
             val ends = shapes.filter { it.owner >= firstLeg }
             // Where each leg was drawn to end: a leg that is stood up may end elsewhere, its hoof or paw does not move.
-            val drawn = joints.map { joint ->
-                val limb = design.parts.getOrNull(joint.identity.partIndex) as? Limb ?: return@map null
+            val drawn = joints.mapIndexed { i, joint ->
+                // Of a leg in two parts, the end of the second: the first one ends at its joint.
+                val id = whole[i].third ?: joint.identity
+                val limb = design.parts.getOrNull(id.partIndex) as? Limb ?: return@mapIndexed null
                 val n = limb.nodes
-                val z = n[n.size - 2] * joint.identity.side
+                val z = n[n.size - 2] * id.side
                 floatArrayOf(frame.toCanonX(n[n.size - 4], z), n[n.size - 3], frame.toCanonZ(n[n.size - 4], z), n[n.size - 1])
             }
             val thickestEnd = legs.maxOf { it[it.size - 1] }
