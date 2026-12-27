@@ -30,6 +30,7 @@ class WorldSound internal constructor(
     private val worldOriginOffset: Vec3,
     private val backend: SoundBackend,
     private val random: Random = Random.Default,
+    private val musicTable: Map<MusicPlace, MusicPiece> = MusicPlan.PIECES,
 ) {
     /** Creates a [WorldSound] backed by the PICO Spatial SDK. */
     constructor(worldOriginOffset: Vec3) : this(worldOriginOffset, PicoSoundBackend())
@@ -41,6 +42,7 @@ class WorldSound internal constructor(
         val middles: Map<MiddleLoop, SoundAssetHandle>,
         val points: Map<PointFile, SoundAssetHandle>,
         val events: Map<SoundEvent, List<SoundAssetHandle>>,
+        val music: Map<MusicPiece, List<SoundAssetHandle>>,
         val allResources: List<SoundAssetHandle>,
     )
 
@@ -71,6 +73,11 @@ class WorldSound internal constructor(
     private val lastVariant = HashMap<SoundEvent, Int>()
     private val controllerVariant = HashMap<SoundEvent, Int>()
     private val ownedResources = ArrayList<SoundAssetHandle>()
+
+    /** The one music layer beside the sounds (IW-222); it plays the pieces of [MusicPlan]. */
+    private val music = MusicLayer(backend, random, musicTable) {
+        backend.createAmbientEntity("InkweaverSoundMusic").also { backend.attachToStage(it) }
+    }.also { it.onStandInPhrase = ::playStandInPhrase }
 
     private var ambientEntity: SoundEntityHandle? = null
     private var eventEntity: SoundEntityHandle? = null
@@ -105,10 +112,16 @@ class WorldSound internal constructor(
     val activePlayerCount: Int
         get() = loopCount +
             eventControllers.values.count { it.isPlaying } +
+            music.playerCount +
             activeMotions.size
     private val loopCount: Int
         get() = (if (activeAmbient != null) 1 else 0) + (if (activeMiddle != null) 1 else 0) + activePoints.size
     val isLoaded: Boolean get() = loaded
+
+    /** The piece of music in the air now, the number of its players, and of pieces sounding at once (diagnostics, tests). */
+    val activeMusicPiece: MusicPiece? get() = music.audiblePiece
+    val musicPlayerCount: Int get() = music.playerCount
+    val musicPieceCount: Int get() = music.pieceCount
     val activeMiddleLoop: MiddleLoop? get() = activeMiddle?.key
     val activeAmbientLoop: AmbientLoop? get() = activeAmbient?.key
     val activePointFiles: Set<PointFile> get() = activePoints.keys.toSet()
@@ -118,6 +131,7 @@ class WorldSound internal constructor(
         backend.setAttachCallbacks(addStageChild, addWorldChild)
         ambientEntity?.let(backend::attachToStage)
         middleEntity?.let(backend::attachToStage)
+        music.entity?.let(backend::attachToStage)
         eventEntity?.let(backend::attachToStage)
         for (p in activePoints.values) backend.attachToWorld(p.entity)
     }
@@ -174,7 +188,14 @@ class WorldSound internal constructor(
             if (variants.isNotEmpty()) events[ev] = variants
             all += variants
         }
-        return LoadedAssets(ambient, middles, points, events, all)
+        // Two players per piece cross-fade at the joint of the loop, and each needs its own resource.
+        val musicAssets = HashMap<MusicPiece, List<SoundAssetHandle>>()
+        for (piece in MusicPlan.filePieces(musicTable)) {
+            val pair = (0..1).mapNotNull { tryLoad("mus_${piece.name.lowercase()}_$it", "asset://${piece.file}") }
+            if (pair.size == 2) musicAssets[piece] = pair
+            all += pair
+        }
+        return LoadedAssets(ambient, middles, points, events, musicAssets, all)
     }
 
     private fun applyLoaded(built: LoadedAssets) {
@@ -182,6 +203,7 @@ class WorldSound internal constructor(
         middleResources.putAll(built.middles)
         pointResources.putAll(built.points)
         eventResources.putAll(built.events)
+        music.setAssets(built.music)
         ownedResources.addAll(built.allResources)
         loaded = true
         backend.logInfo(
@@ -199,6 +221,7 @@ class WorldSound internal constructor(
     fun onEnter() {
         if (released) return
         silenceWorld()
+        music.setPlace(MusicPlace.WAIT)
         play(SoundEvent.ENTER)
     }
 
@@ -214,6 +237,8 @@ class WorldSound internal constructor(
         val plan = pendingPlan ?: return
         pendingPlan = null
         activePlan = plan
+        music.setMood(plan.mood)
+        music.setPlace(MusicPlace.WORLD)
         if (!foreground) return
         // The bed and the things come first; the middle layer a little after, as the colours reach the near ground.
         startMissingWorldLoops(plan, middleAfterSec = SoundTuning.MIDDLE_DELAY_SEC)
@@ -235,6 +260,7 @@ class WorldSound internal constructor(
         }
         val oldPlan = activePlan
         activePlan = newPlan
+        music.setMood(newPlan.mood)
         if (!foreground) {
             retireWorldLoops()
             return
@@ -307,6 +333,7 @@ class WorldSound internal constructor(
         activePlan = null
         middleDueSec = null
         rareDueSec = null
+        music.setPlace(MusicPlace.DESK)
         activeMiddle?.let {
             activeMiddle = null
             fadeOutAndQueue("mid_${it.key.name.lowercase()}", it.key, it.controller, SoundTuning.MIDDLE_FADE_OUT_MS)
@@ -388,6 +415,7 @@ class WorldSound internal constructor(
      */
     fun playMotionSound(cue: SoundCue, place: Vec3) {
         if (released || !foreground || !loaded) return
+        music.stepBack()
         evictOldestIfFull()
         playPlaced(
             "mot", cue,
@@ -421,7 +449,9 @@ class WorldSound internal constructor(
      * players are busy it simply does not come this time.
      */
     private fun playRare(plan: SoundPlan) {
-        val event = plan.rare.randomOrNull(random) ?: return
+        // The phrases that come now and then fall silent while a piece of another key plays.
+        val phraseOk = music.audiblePiece?.sameKeyAsGuqin != false
+        val event = plan.rare.filter { phraseOk || it != SoundEvent.GUQIN_PHRASE }.randomOrNull(random) ?: return
         if (activePlayerCount >= SoundTuning.MAX_ACTIVE_PLAYERS) return
         val angle = random.nextFloat() * 2f * PI.toFloat()
         val radius = 2f + 2.5f * random.nextFloat()
@@ -429,6 +459,20 @@ class WorldSound internal constructor(
         val wander = if (event.pitched) 0f else (random.nextFloat() * 2f - 1f) * SoundTuning.EVENT_SPEED_WANDER
         playPlaced("rare", SoundCue(event, SoundTuning.eventVolume(event), 1f + wander), place, SoundTuning.RARE_LONGEST_SEC)
     }
+
+    /** One phrase of the stand-in music: a guqin phrase from a random side, quiet, with [volume] 0 to 1. */
+    private fun playStandInPhrase(volume: Float) {
+        if (released || !foreground || !loaded || activePlayerCount >= SoundTuning.MAX_ACTIVE_PLAYERS) return
+        val angle = random.nextFloat() * 2f * PI.toFloat()
+        val place = Vec3(3f * cos(angle), 1f, 3f * sin(angle))
+        playPlaced("music", SoundCue(SoundEvent.GUQIN_PHRASE, volume, 1f), place, SoundTuning.MUSIC_STAND_IN_PHRASE_SEC)
+    }
+
+    /** The paper lies open at the desk: the desk music begins about two seconds later. */
+    fun setPaperOpen(open: Boolean) = music.setPaperOpen(open)
+
+    /** The pen is down: the desk music gives way. */
+    fun setStroking(down: Boolean) = music.setStroking(down)
 
     /**
      * Calls with a subject's [LifeVoice] (living or a bell, wood, strings, water, wind) from [place]: the voice is
@@ -464,6 +508,7 @@ class WorldSound internal constructor(
     fun tick(dtSec: Float) {
         if (released) return
         val dt = dtSec.coerceAtLeast(0f)
+        music.tick(dt)
         var i = fadingOut.size - 1
         while (i >= 0) {
             val f = fadingOut[i]
@@ -515,6 +560,7 @@ class WorldSound internal constructor(
     fun setForeground(isForeground: Boolean) {
         if (released || foreground == isForeground) return
         foreground = isForeground
+        music.setForeground(isForeground)
         if (!isForeground) {
             activeAmbient?.controller?.pause()
             activeMiddle?.controller?.pause()
@@ -541,6 +587,7 @@ class WorldSound internal constructor(
         activePlan = null
         middleDueSec = null
         rareDueSec = null
+        music.setPlace(MusicPlace.DESK)
         retireWorldLoops()
         stopAllMotions()
     }
@@ -549,6 +596,7 @@ class WorldSound internal constructor(
     fun release() {
         if (released) return
         released = true
+        music.release()
         silenceWorld()
         val evs = eventControllers.entries.toList()
         eventControllers.clear()

@@ -29,6 +29,40 @@ object SoundTuning {
     const val RARE_SPREAD_SEC = 11.0f
     const val RARE_LONGEST_SEC = 7.0f
 
+    /** Music (IW-222). Levels are the volume of the player: the desk is soft, the world a little more present. */
+    const val MUSIC_DESK_LEVEL = 0.20f
+    const val MUSIC_WORLD_LEVEL = 0.26f
+
+    /** While the ink world waits the same piece goes on, thinner and farther. */
+    const val MUSIC_WAIT_FACTOR = 0.55f
+
+    /** While a stroke is drawn the desk piece gives way. */
+    const val MUSIC_STROKE_FACTOR = 0.45f
+
+    /** At a call of the being or a touch the world's music steps back for a few seconds. */
+    const val MUSIC_STEP_BACK_FACTOR = 0.6f
+    const val MUSIC_STEP_BACK_SEC = 4.0f
+
+    /** The desk piece begins this long after the paper has opened. */
+    const val MUSIC_DESK_DELAY_SEC = 2.0f
+
+    /** Silence before the colour: the world's music comes in after it. */
+    const val MUSIC_BLOOM_SILENCE_SEC = 0.8f
+
+    /** Fades of the music: in, out, a change of level (down is quick, up is slow), and the joint of a loop. */
+    const val MUSIC_FADE_IN_MS = 3000L
+    const val MUSIC_FADE_OUT_MS = 2000L
+    const val MUSIC_LEVEL_DOWN_MS = 600L
+    const val MUSIC_LEVEL_UP_MS = 2500L
+    const val MUSIC_CROSSFADE_MS = 3500L
+
+    /** STAND-IN for the world's music: a guqin phrase, far apart (first after a while, then gap + spread seconds). */
+    const val MUSIC_STAND_IN_FIRST_SEC = 6.0f
+    const val MUSIC_STAND_IN_GAP_SEC = 28.0f
+    const val MUSIC_STAND_IN_SPREAD_SEC = 20.0f
+    const val MUSIC_STAND_IN_PHRASE = 0.30f
+    const val MUSIC_STAND_IN_PHRASE_SEC = 6.0f
+
     /** Master multiplier applied via controller volume on point sounds; never raises `PointSound.gain`. */
     const val POINT_MASTER_GAIN = 0.50f
 
@@ -47,8 +81,8 @@ object SoundTuning {
     /** Directivity sharpness (0 = widest radiation). */
     const val POINT_DIRECTIVITY_SHARPNESS = 0f
 
-    /** Maximum simultaneous active audio controllers across ambient, points, calls, and motion foley (IW-40). */
-    const val MAX_ACTIVE_PLAYERS = 6
+    /** Maximum simultaneous active audio controllers across ambient, points, music (two while a loop cross-fades), calls, and motion foley (IW-40). */
+    const val MAX_ACTIVE_PLAYERS = 8
 
     /** Motion foley base level — kept subtle under ambient music and never cartoonish (IW-40). */
     const val MOTION_MASTER_GAIN = 0.28f
@@ -90,6 +124,8 @@ object SoundTuning {
         SoundEvent.GUST to 0.34f,
         SoundEvent.FROG to 0.28f,
         SoundEvent.THUNDER to 0.50f,
+        SoundEvent.WORLD_BLOW to 0.60f,
+        SoundEvent.SEAL_STRIKE to 0.50f,
         SoundEvent.VOICE_CAT to 0.45f,
         SoundEvent.VOICE_DOG to 0.45f,
         SoundEvent.VOICE_BIRD to 0.45f,

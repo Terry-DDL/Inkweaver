@@ -177,6 +177,20 @@ fun HomeStage(
 
     val currentRev = inkState.revision
     val isInteracting = inkState.isInteracting
+    // The desk music (IW-222): it begins a little after the paper lies open, gives way while a stroke is drawn, and is
+    // kept going here while no world is entered; the transitions tick the sound while one is.
+    val paperLiesOpen = deskFlow.step == DeskStep.OPEN && !isEntered && !away && !isReturning
+    LaunchedEffect(paperLiesOpen) { worldSound.setPaperOpen(paperLiesOpen) }
+    LaunchedEffect(isInteracting) { worldSound.setStroking(isInteracting) }
+    LaunchedEffect(isEntered, isReturning) {
+        if (isEntered || isReturning) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            worldSound.tick(((now - last) / 1_000_000_000f).coerceIn(0f, 0.25f))
+            last = now
+        }
+    }
     LaunchedEffect(currentRev, isInteracting, isEntered, isReturning, sharedReady) {
         // Never build or pre-upload while the pen is down; cancel at pen down and wait for a short pause after lift.
         if (isEntered || isReturning || !sharedReady || isInteracting) return@LaunchedEffect
