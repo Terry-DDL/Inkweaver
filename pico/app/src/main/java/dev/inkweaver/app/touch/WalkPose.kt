@@ -94,10 +94,10 @@ internal fun Walker.pose(low: FloatArray, dt: Float, quick: Float) {
     low[0] += cycle * BOUND * (bounding + rocking)
     low[1] += cycle * BOUND * (bounding - rocking)
     // Got up, each end stands as high as its own legs let it.
-    for (e in 0..1) low[e] += riseEnd[e] * smooth(risen)
+    for (e in 0..1) low[e] += riseEnd[e] * stood
     // A leg folds only so far: the posture ends there.
     for (f in feet) if ((poseAmount > 0f || gestureFront < 0f || gestureRear < 0f) && !raised(f)) {
-        val least = f.rise * smooth(risen) + lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2]), f.stretched) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.08f * f.length
+        val least = f.rise * stood + lowest(f.leg, hypot(f.homeX - f.leg.hip[0], f.homeZ - f.leg.hip[2]), f.stretched) - (f.leg.hip[1] - f.leg.ankle[1]) + 0.08f * f.length
         val end = if (f.leg.hip[0] <= 0.5f * (t[0] + t[t.size - 3])) 0 else 1
         low[end] = max(low[end], min(least, 0f))
     }
@@ -374,6 +374,18 @@ internal fun Walker.legBones(i: Int, f: Foot, ankle: FloatArray, aloft: Boolean,
         // No foot goes under the ground it left or comes to.
         ty += (max(hip[1] + wayY * far, ankle[1]) - ty) * w
         tz += (hip[2] + (l.ankle[2] - l.hip[2]) - tz) * w
+    }
+    if (folds && risen < 1f && !aloft && !f.swinging && !raised(f)) {
+        // Getting up, no leg folds more sharply than drawn: its foot stays out until the hip is high enough.
+        val ox = tx - hip[0]
+        val oz = tz - hip[2]
+        val out = hypot(ox, oz)
+        val drawn = min(BodySpec.distance(l.hip, l.ankle), 0.8f * f.length)
+        val want = sqrt(max(drawn * drawn - (hip[1] - ty) * (hip[1] - ty), 0f))
+        if (out > 1e-4f && want > out) {
+            val more = want / out
+            tx = hip[0] + ox * more; tz = hip[2] + oz * more
+        }
     }
     var ux = tx - hip[0]
     var uy = ty - hip[1]

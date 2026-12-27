@@ -106,6 +106,11 @@ class PreparedPartRig internal constructor(
             }
             leg
         }
+        // An outline hangs on the bones just as what it outlines, or it shows as black where a leg bends.
+        val under = HashMap<Point, Pair<PartRig.SkinBinding, Int>>()
+        for (b in bindingsByBatchIndex.values) if (b.onSkin == null) {
+            for (v in 0 until b.vertexCount) under.putIfAbsent(point(b.restDesignPos, v * 3), b to v)
+        }
         fun of(bind: PartRig.SkinBinding): Skeleton.Weights = made[bind] ?: run {
             val skin = bind.skin
             val piece = bind.pieceOf
@@ -113,7 +118,9 @@ class PreparedPartRig internal constructor(
                 val ownership = shells?.of(bind.onSkin ?: bind.restDesignPos)
                 if (ownership != null && legOf != null) for (i in ownership.indices) {
                     val shell = ownership[i]
-                    if (shell >= 0) ownership[i] = legOf[shell].takeIf { it >= 0 } ?: LegShells.TRUNK
+                    // The shell of a limb that does not walk, as an arm, is no trunk skin: no foot it rests on takes it
+                    // along.
+                    if (shell >= 0) ownership[i] = legOf[shell].takeIf { it >= 0 } ?: Skeleton.NO_LEG
                 }
                 skeleton.bind(bind.basePos, ownership, shellRadii.takeIf { ownership != null })
             } else {
@@ -121,14 +128,33 @@ class PreparedPartRig internal constructor(
                 val from = of(skin)
                 val bone = IntArray(piece.size * Skeleton.SLOTS)
                 val share = FloatArray(piece.size * Skeleton.SLOTS)
+                // Pieces that share a place ride together where one of them is on a leg, or the leg would pull the one
+                // outline that goes round them apart.
+                val legBones = rig.skeleton!!.legBones
+                fun onLeg(n: Int) = from.bone[bind.detailAnchors[n].skinVertex * Skeleton.SLOTS] in legBones
+                val group = IntArray(bind.detailAnchors.size) { it }
+                fun root(n: Int): Int = if (group[n] == n) n else root(group[n]).also { group[n] = it }
+                val first = HashMap<Point, Int>()
                 for (v in piece.indices) {
-                    val at = bind.detailAnchors[piece[v]].skinVertex * Skeleton.SLOTS
+                    val other = first.putIfAbsent(point(bind.restDesignPos, v * 3), piece[v]) ?: continue
+                    if (onLeg(piece[v]) || onLeg(other)) group[root(piece[v])] = root(other)
+                }
+                for (v in piece.indices) {
+                    val at = bind.detailAnchors[root(piece[v])].skinVertex * Skeleton.SLOTS
                     from.bone.copyInto(bone, v * Skeleton.SLOTS, at, at + Skeleton.SLOTS)
                     from.share.copyInto(share, v * Skeleton.SLOTS, at, at + Skeleton.SLOTS)
                 }
                 Skeleton.Weights(bone, share)
             }
         }.also { weights ->
+            bind.onSkin?.let { on ->
+                for (v in 0 until on.size / 3) {
+                    val (skinBind, u) = under[point(on, v * 3)] ?: continue
+                    val from = of(skinBind)
+                    from.bone.copyInto(weights.bone, v * Skeleton.SLOTS, u * Skeleton.SLOTS, (u + 1) * Skeleton.SLOTS)
+                    from.share.copyInto(weights.share, v * Skeleton.SLOTS, u * Skeleton.SLOTS, (u + 1) * Skeleton.SLOTS)
+                }
+            }
             if (fanBones.isNotEmpty()) {
                 val points = bind.onSkin ?: bind.restDesignPos
                 for (i in points.indices step 3) {
