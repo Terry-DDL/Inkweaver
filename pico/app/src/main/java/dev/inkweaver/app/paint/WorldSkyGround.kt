@@ -247,6 +247,8 @@ object WorldSkyGround {
             keep(a, a + stride, a + 1)
             keep(a + 1, a + stride, a + stride + 1)
         }
+        // A range that lies wholly beyond the summit still needs a triangle: the device refuses an empty mesh.
+        if (idx.isEmpty()) repeat(3) { idx.add(0) }
         val reach = pos.maxOf { hypot(it.x, it.z) }
         return PreparedMeshData(
             model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),

@@ -527,7 +527,8 @@ class PaintedWorld private constructor(
             val under = if (others.isEmpty() || !(rich || wet)) foot else Footprint(
                 solids.map { it.mesh } + others.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } },
             )
-            val sow = Sowing(under, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE, world.land, scenerySubject)
+            val sow = Sowing(under, world.items, world.paths, painter, seed, cancel,
+                if (sea) Seabed.CEILING else Float.MAX_VALUE, world.land, DrawnRock(plan, world.land, cancel), scenerySubject)
             when {
                 sea -> Seabed(sow).plant()
                 desert && patches != null -> DesertSand(patches, sow).plant()

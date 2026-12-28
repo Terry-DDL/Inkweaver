@@ -9,6 +9,8 @@ import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.sceneryPocket
 import dev.inkweaver.app.form.WorldPath
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
@@ -25,7 +27,8 @@ internal class Sowing(
     /** Highest plant between the ring and the subject. Under water the subject floats, and has no feet to measure from. */
     private val ceiling: Float = Float.MAX_VALUE,
     /** Plants and stones stand on it, however they were sown. */
-    private val land: Land = Land.FLAT,
+    private val land: Land,
+    private val rock: DrawnRock,
     private val scenery: Boolean,
 ) {
     val dice = Dice(seed * 17 + 11)
@@ -95,7 +98,7 @@ internal class Sowing(
         if (scenery && sceneryPocket(x, z, bed.plant.reach * scale)) return
         val plant = bed.plant
         val s = min(scale, room(x, z, plant.reach * scale) / plant.height)
-        if (!land.onTop(x, z, 0.1f) || s < scale * SMALLEST || trodden(x, z) || items.any { !it.adrift && blocks(it, x, z) }) return
+        if (!land.onTop(x, z, 0.1f) || s < scale * SMALLEST || trodden(x, z) || rock.at(x, z) || items.any { !it.adrift && blocks(it, x, z) }) return
         for (v in floatArrayOf(x, 0f, z, yaw ?: dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
     }
 
@@ -105,7 +108,7 @@ internal class Sowing(
             val x = p.points[i] + dice.range(-0.06f, 0.06f); val z = p.points[i + 1] + dice.range(-0.06f, 0.06f)
             val s = dice.range(1.05f, 1.45f)
             if (scenery && sceneryPocket(x, z, bed.plant.reach * s)) continue
-            if (land.onTop(x, z, 0.1f) && items.none { !it.adrift && blocks(it, x, z) }) for (v in floatArrayOf(x, 0f, z, dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
+            if (land.onTop(x, z, 0.1f) && !rock.at(x, z) && items.none { !it.adrift && blocks(it, x, z) }) for (v in floatArrayOf(x, 0f, z, dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
         }
     }
 
@@ -115,7 +118,7 @@ internal class Sowing(
     /** Whether ground is free of paths and of everything that stands on it, [margin] metres around included. */
     fun open(x: Float, z: Float, margin: Float) =
         land.onTop(x, z, margin) && paths.none { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 + margin } } &&
-            items.none { !it.adrift && blocks(it, x, z, margin) }
+            !rock.at(x, z) && items.none { !it.adrift && blocks(it, x, z, margin) }
 
     private fun trodden(x: Float, z: Float) = paths.any { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 } }
 
@@ -128,7 +131,8 @@ internal class Sowing(
     }
 
     private fun blocks(item: WorldItem, x: Float, z: Float, margin: Float = 0f): Boolean {
-        if (item.kind.airborne) return false
+        // A drawn mountain is stretched to what was drawn: [rock] knows where it stands, no circle does.
+        if (item.kind.airborne || item.drawnScenery && item.kind == WorldKind.MOUNTAIN) return false
         val (ix, iz) = OldTree.foot(item)
         val solid = when (item.kind) {
             WorldKind.OLD_TREE -> 0.5f
@@ -142,5 +146,58 @@ internal class Sowing(
 
     private companion object {
         const val SMALLEST = 0.5f
+    }
+}
+
+/**
+ * The ground that the drawn mountains take: where their own triangles stand more than an ankle above it. Grass runs
+ * over the paper-thin foot and ends in the rock.
+ */
+internal class DrawnRock(plan: DetailBudget, land: Land, cancel: CancelCheck) {
+    private val cells = HashSet<Long>()
+
+    init {
+        for (p in plan.items) {
+            val item = p.item
+            if (!item.drawnScenery || item.kind != WorldKind.MOUNTAIN) continue
+            cancel.check()
+            val c = cos(item.yaw)
+            val s = sin(item.yaw)
+            for (piece in plan.mesh(p).pieces) {
+                val v = piece.mesh.positions
+                val at = FloatArray(v.size)
+                for (i in v.indices step 3) {
+                    at[i] = (v[i] * c + v[i + 2] * s) * item.scale * item.widthScale + item.x
+                    at[i + 1] = item.y + v[i + 1] * item.heightScale * item.scale
+                    at[i + 2] = (v[i + 2] * c - v[i] * s) * item.scale * item.depthScale + item.z
+                }
+                val t = piece.mesh.indices
+                for (n in t.indices step 3) cover(at, t[n] * 3, t[n + 1] * 3, t[n + 2] * 3, land)
+            }
+        }
+    }
+
+    fun at(x: Float, z: Float) = cells.isNotEmpty() && key(floor(x / CELL).toInt(), floor(z / CELL).toInt()) in cells
+
+    /** Marks the cells whose middle lies under the triangle where it is higher than an ankle. */
+    private fun cover(v: FloatArray, a: Int, b: Int, c: Int, land: Land) {
+        val den = (v[b + 2] - v[c + 2]) * (v[a] - v[c]) + (v[c] - v[b]) * (v[a + 2] - v[c + 2])
+        if (abs(den) < 1e-9f) return
+        for (i in floor(minOf(v[a], v[b], v[c]) / CELL).toInt()..floor(maxOf(v[a], v[b], v[c]) / CELL).toInt()) {
+            for (k in floor(minOf(v[a + 2], v[b + 2], v[c + 2]) / CELL).toInt()..floor(maxOf(v[a + 2], v[b + 2], v[c + 2]) / CELL).toInt()) {
+                val x = (i + 0.5f) * CELL; val z = (k + 0.5f) * CELL
+                val p = ((v[b + 2] - v[c + 2]) * (x - v[c]) + (v[c] - v[b]) * (z - v[c + 2])) / den
+                val q = ((v[c + 2] - v[a + 2]) * (x - v[c]) + (v[a] - v[c]) * (z - v[c + 2])) / den
+                if (p < 0f || q < 0f || p + q > 1f) continue
+                val high = p * v[a + 1] + q * v[b + 1] + (1f - p - q) * v[c + 1]
+                if (high - land.height(x, z) > Meadow.ANKLE) cells.add(key(i, k))
+            }
+        }
+    }
+
+    private fun key(i: Int, k: Int) = i.toLong() shl 32 or (k.toLong() and 0xffffffffL)
+
+    private companion object {
+        const val CELL = 0.3f
     }
 }

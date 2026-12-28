@@ -19,6 +19,10 @@ import kotlin.math.sqrt
  * overhanging leaning cliff — built from closed 3D crag massifs with broken crest lines, stepped
  * shoulders, forking folds (spurs and gullies), calligraphic ink texture strokes (cunfa), moss
  * dots (dian tai), a cutting mist bank, and occasional waterfalls or cliff pines.
+ *
+ * A mountain that somebody drew is painted as a great peak instead: folds washed light on the ridges
+ * and dark in the hollows, a few strokes, mist at the waist and the foot, no dots and no pines. The
+ * mountains of the landscape keep their own look.
  */
 internal object Mountains {
     private const val TURN = 2f * PI.toFloat()
@@ -36,6 +40,8 @@ internal object Mountains {
     private val PAPER_FOOT = Painter.rgb(0xf2eee3)
     private val CLIFF_STONE = Painter.rgb(0xc4bfb0)
     private val CREVICE_INK = Painter.rgb(0x143344)
+
+    private const val STROKE_LIFT = 0.003f
 
     private val INK_STROKE = Painter.rgb(0x132b38)
     private val INK_CREST = Painter.rgb(0x0f202b)
@@ -75,7 +81,10 @@ internal object Mountains {
         val strataFreq: Float,
         val ribs: List<Rib>,
         val noiseSeed: Int,
-    )
+    ) {
+        /** Somebody drew this mountain, so it gets the folds of a great peak. */
+        var drawn = false
+    }
 
     private class EvalPoint(
         val x: Float,
@@ -84,9 +93,16 @@ internal object Mountains {
         val ribVal: Float,
         val gullyVal: Float,
         val cliffVal: Float,
+        val foldVal: Float = 0.5f,
     )
 
-    fun build(b: ItemBuilder, variant: Int, seed: Long) = with(b) {
+    /**
+     * The surface of a crag as its mesh draws it. Paint laid by the smooth function would stand off the
+     * flat triangles and show against the sky, so strokes on a drawn peak take their points from the triangles.
+     */
+    private class Skin(val spec: CragSpec, val rings: Int, val sides: Int)
+
+    fun build(b: ItemBuilder, variant: Int, seed: Long, drawn: Boolean = false, waterfall: Boolean = false) = with(b) {
         val mixSeed = seed * 6364136223846793005L + variant * 1442695040888963407L + 0x9e3779b9L
         val d = Dice(abs(mixSeed % 2_000_000_000L) + 17L)
         val character = Character.entries[Math.floorMod(variant, Character.entries.size)]
@@ -97,14 +113,21 @@ internal object Mountains {
         val main = crags[0]
         val guest = crags[1]
         val shoulder = crags.getOrNull(2)
+        if (drawn) crags.forEach { it.drawn = true }
+        val skins = listOfNotNull(
+            Skin(main, pick(18, 12, 8, 6), pick(34, 24, 16, 12)),
+            Skin(guest, pick(12, 9, 6, 5), pick(22, 16, 12, 8)),
+            shoulder?.takeIf { level < 3 }?.let { Skin(it, pick(9, 7, 5, 4), pick(18, 14, 10, 8)) },
+        )
 
         // 1. Solid sculpted rock massifs (thin flared foot running smoothly to y = 0, positive signed volume).
         solid(dark = -0.03f, line = pick(0.42f, 0.38f, 0.32f, 0f)) {
-            buildCragMesh(main, pick(18, 12, 8, 6), pick(34, 24, 16, 12), peakH = 1f)
-            buildCragMesh(guest, pick(12, 9, 6, 5), pick(22, 16, 12, 8), peakH = 1f)
-            if (shoulder != null && level < 3) {
-                buildCragMesh(shoulder, pick(9, 7, 5, 4), pick(18, 14, 10, 8), peakH = 1f)
-            }
+            for (skin in skins) buildCragMesh(skin.spec, skin.rings, skin.sides, peakH = 1f)
+        }
+
+        if (drawn) {
+            paintDrawn(b, crags, skins, waterfall, mixSeed, sideSign, d)
+            return@with
         }
 
         // 2. Calligraphic ink strokes (cunfa) in coherent fold-following groups, crest lines, moss dots, waterfall/pine.
@@ -129,7 +152,7 @@ internal object Mountains {
                 if (shoulder != null && level < 2) addMossDots(fol, shoulder, 3, d)
             }
             if (hasWaterfall) {
-                addWaterfall(fol, b, main, guest, sideSign, d)
+                addWaterfall(fol, b, main, null, sideSign, d)
             }
             if (hasPine) {
                 addShoulderPine(fol, b, shoulder ?: guest, sideSign, d)
@@ -139,6 +162,78 @@ internal object Mountains {
 
         // 3. A bank of mist cutting across the lower-mid waist of the mountain.
         addMistBank(b, d, sideSign, level)
+    }
+
+    /** The paint of a drawn peak: on some a waterfall, mist at waist and foot. */
+    private fun ItemBuilder.paintDrawn(
+        b: ItemBuilder, crags: List<CragSpec>, skins: List<Skin>, waterfall: Boolean, mixSeed: Long,
+        side: Float, d: Dice,
+    ) {
+        // No ink strokes: on a near face they read as scratches. The wash of the rock itself models the folds.
+        if (waterfall) {
+            val fol = FoliageBuilder()
+            addWaterfall(fol, b, skins[0].spec, skins[0], side, d)
+            foliage(fol)
+        }
+        // Their own dice: the clouds stay where they are, however much is painted on the rock.
+        val mist = Dice(abs(mixSeed % 2_000_000_000L) + 41L)
+        crags.forEach { addFootMist(b, it, mist) }
+        addWaistMist(b, mist, side, level)
+    }
+
+    /** Follow the front of the tallest sandstone tower at the selected detail level. */
+    fun desertWaterfall(mesh: ItemMesh, level: Int): ItemMesh {
+        val rock = mesh.pieces.first().mesh
+        val p = rock.positions
+        val top = p.indices.step(3).maxBy { p[it + 1] }
+        fun face(x: Float, y: Float): Float {
+            var front = Float.NEGATIVE_INFINITY
+            val triangles = rock.indices
+            for (i in triangles.indices step 3) {
+                val a = triangles[i] * 3
+                val b = triangles[i + 1] * 3
+                val c = triangles[i + 2] * 3
+                val abX = p[b] - p[a]
+                val abY = p[b + 1] - p[a + 1]
+                val acX = p[c] - p[a]
+                val acY = p[c + 1] - p[a + 1]
+                val area = abX * acY - abY * acX
+                if (abs(area) < 1e-8f) continue
+                val u = ((x - p[a]) * acY - (y - p[a + 1]) * acX) / area
+                val v = (abX * (y - p[a + 1]) - abY * (x - p[a])) / area
+                if (u >= 0f && v >= 0f && u + v <= 1f) {
+                    front = maxOf(front, p[a + 2] + u * (p[b + 2] - p[a + 2]) + v * (p[c + 2] - p[a + 2]))
+                }
+            }
+            return front
+        }
+        val water = FoliageBuilder()
+        val steps = 18 - 3 * level
+        var left = -1
+        var right = -1
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val y = p[top + 1] * Painter.mix(0.82f, 0.08f, t)
+            val x = p[top]
+            val width = Painter.mix(0.018f, 0.042f, t)
+            val z = face(x, y)
+            if (!z.isFinite()) {
+                left = -1
+                continue
+            }
+            val lz = face(x - width, y).takeIf { it.isFinite() } ?: z
+            val rz = face(x + width, y).takeIf { it.isFinite() } ?: z
+            val l = water.vertex(x - width, y, lz + STROKE_LIFT, WATER_EDGE, 0.14f)
+            val r = water.vertex(x + width, y, rz + STROKE_LIFT, WATER_CORE, 0.04f)
+            if (left >= 0) {
+                water.triangle(left, right, r)
+                water.triangle(left, r, l)
+            }
+            left = l
+            right = r
+        }
+        val fall = water.build() ?: return mesh
+        return ItemMesh(mesh.pieces, mesh.sheets, mesh.foliage + fall)
     }
 
     private fun makeCrags(character: Character, d: Dice, yaw: Float, side: Float): List<CragSpec> {
@@ -397,13 +492,28 @@ internal object Mountains {
         ribVal *= ribEnv
         gullyVal *= ribEnv
 
+        // One fold per rib: 1 on the ridge line, 0 in the hollow halfway to the next one.
+        var fold = 0f
+        var foldVal = 0.5f
+        if (spec.drawn) {
+            var nearest = PI.toFloat()
+            for (rib in spec.ribs) {
+                val split = if (u <= rib.forkAt) 0f else rib.forkSpread * ((u - rib.forkAt) / (1f - rib.forkAt)).pow(0.82f) * 0.5f
+                val da = abs(wrapAngle(theta - rib.angle - rib.bend * u))
+                nearest = min(nearest, abs(da - split))
+            }
+            val halfGap = PI.toFloat() / spec.ribs.size
+            foldVal = 0.5f + 0.5f * cos(min(1f, nearest / halfGap) * PI.toFloat())
+            fold = (foldVal - 0.5f) * 0.20f * ribEnv
+        }
+
         // Smoothly eroded geological rock terraces and natural folds (below Nyquist — erosion, never broken glass).
         val cragNoise = Noise.ridged(ca * 1.75f + u * 1.55f + seed * 0.17f, sa * 1.75f - u * 1.25f, seed + 41, 2)
         val strataPhase = yFrac * spec.strataFreq + 0.35f * Noise.value(ca * 1.8f + seed, sa * 1.8f, u * 2.2f)
         val strataStep = sin(strataPhase * TURN) * spec.strataAmp * Painter.step(0.08f, 0.26f, u) * Painter.step(0.92f, 0.72f, u)
         // Thin concave foot apron flares gently outward near u -> 1 so the base runs out softly into any ground.
         val apron = 1f + 0.16f * Painter.step(0.72f, 1.0f, u)
-        val facet = (0.88f + 0.18f * cragNoise + ribVal * 0.64f - gullyVal * 0.42f + strataStep * 0.75f) * apron
+        val facet = (0.88f + 0.18f * cragNoise + ribVal * 0.64f - gullyVal * 0.42f + strataStep * 0.75f + fold) * apron
 
         // Ridge line spine spreads points along local X even at u = 0 (eliminates cone point!).
         val ridgeSpan = spec.ridgeLen * 0.5f * (1f - 0.45f * u)
@@ -435,7 +545,7 @@ internal object Mountains {
         val wz = spec.oz - lx * sy + lz * cy
 
         val cliffVal = (cliffBand + abs(strataStep) * 3.5f).coerceIn(0f, 1f)
-        return EvalPoint(wx, y, wz, ribVal, gullyVal, cliffVal)
+        return EvalPoint(wx, y, wz, ribVal, gullyVal, cliffVal, foldVal)
     }
 
     /** Vertex sRGB pigment in blue-green shan shui layers: pale paper foot, breath of ochre, malachite, azurite. */
@@ -447,13 +557,15 @@ internal object Mountains {
         // Thin, pale bare-paper run-out at the foot so any ground can meet it; ochre only as a gentle breath.
         val hWarp = (hNorm + n1 * 0.14f).coerceIn(0f, 1f)
         val ochreBreath = Painter.step(0.06f, 0.18f, hWarp) * Painter.step(0.42f, 0.20f, hWarp) * 0.36f
-        val malachiteW = Painter.step(0.14f, 0.44f, hNorm + n1 * 0.20f)
+        // A drawn peak stands near, with no air to pale it: the paper of its foot climbs higher.
+        val malachiteW = if (spec.drawn) Painter.step(0.22f, 0.52f, hNorm + n1 * 0.20f) else Painter.step(0.14f, 0.44f, hNorm + n1 * 0.20f)
         val azuriteW = Painter.step(0.48f, 0.84f, hNorm + n2 * 0.24f)
 
         val ribBoost = (p.ribVal * 2.2f).coerceIn(0f, 1f)
         val gullyDark = (p.gullyVal * 2.4f).coerceIn(0f, 1f) * Painter.step(0.06f, 0.22f, hNorm)
         val cliffMix = (p.cliffVal * (0.36f + 0.28f * (1f - azuriteW * 0.5f))).coerceIn(0f, 0.44f) * Painter.step(0.08f, 0.24f, hNorm)
 
+        val wash = if (spec.drawn) Painter.step(0.03f, 0.20f, hNorm) else 0f
         for (k in 0..2) {
             var c = Painter.mix(PAPER_FOOT[k], OCHRE[k], ochreBreath)
             val mal = Painter.mix(MALACHITE_DEEP[k], MALACHITE_WARM[k], 0.45f + 0.42f * ribBoost + n2 * 0.30f)
@@ -464,6 +576,11 @@ internal object Mountains {
             c = Painter.mix(c, CLIFF_STONE[k], cliffMix * 0.42f)
             // Forked gullies gather deep ink-teal mineral shade (fading cleanly out at the pale foot).
             c = Painter.mix(c, CREVICE_INK[k], gullyDark * 0.48f)
+            if (spec.drawn) {
+                // The wash of the folds: ink gathers in the hollows, bare light stays on the ridges.
+                c = Painter.mix(c, CREVICE_INK[k], (1f - p.foldVal) * 0.72f * wash)
+                c = Painter.mix(c, PAPER_FOOT[k], p.foldVal * p.foldVal * p.foldVal * 0.42f * wash)
+            }
             out[k] = c.coerceIn(0f, 1f)
         }
     }
@@ -473,7 +590,7 @@ internal object Mountains {
         // Build descending rings from crest (u = 0.012) to thin foot (u = 1.0) with aligned meridian flow (no sawtooth shift).
         val ringStarts = IntArray(rings + 1)
         for (i in 0..rings) {
-            val u = if (i == 0) 0.012f else (i.toFloat() / rings).pow(1.02f)
+            val u = ringDepth(i, rings)
             ringStarts[i] = vertexCount
             for (s in 0 until sides) {
                 val theta = s * TURN / sides
@@ -581,6 +698,94 @@ internal object Mountains {
             } else {
                 val l = fol.vertex(px - sx * w, py - sy * w, pz - sz * w, col, ink)
                 val r = fol.vertex(px + sx * w, py + sy * w, pz + sz * w, col, ink)
+                if (i == 1) {
+                    fol.triangle(prevL, r, l)
+                } else {
+                    fol.triangle(prevL, prevR, r)
+                    fol.triangle(prevL, r, l)
+                }
+                prevL = l; prevR = r
+            }
+        }
+    }
+
+    private fun ringDepth(i: Int, rings: Int) = if (i == 0) 0.012f else (i.toFloat() / rings).pow(1.02f)
+
+    /** The point of [skin] at descent [u] and azimuth [theta], and in [nrm] the outward normal of its triangle. */
+    private fun onSkin(skin: Skin, u: Float, theta: Float, nrm: FloatArray): FloatArray {
+        var i = 0
+        while (i < skin.rings - 1 && ringDepth(i + 1, skin.rings) < u) i++
+        val top = ringDepth(i, skin.rings)
+        val bottom = ringDepth(i + 1, skin.rings)
+        val g = ((u - top) / (bottom - top)).coerceIn(0f, 1f)
+        var turn = (theta / TURN * skin.sides) % skin.sides
+        if (turn < 0f) turn += skin.sides
+        val side = turn.toInt().coerceAtMost(skin.sides - 1)
+        val f = turn - side
+        fun corner(ring: Int, s: Int) = evalCrag(skin.spec, ringDepth(ring, skin.rings), (s % skin.sides) * TURN / skin.sides)
+        val upS = corner(i, side); val upT = corner(i, side + 1)
+        val loS = corner(i + 1, side); val loT = corner(i + 1, side + 1)
+        // The same split of each quad as in buildCragMesh.
+        val tri: Array<EvalPoint>
+        val w: FloatArray
+        if ((i and 1) == 0) {
+            if (g >= f) { tri = arrayOf(upS, loS, loT); w = floatArrayOf(1f - g, g - f, f) }
+            else { tri = arrayOf(upS, loT, upT); w = floatArrayOf(1f - f, g, f - g) }
+        } else {
+            if (f + g <= 1f) { tri = arrayOf(upS, loS, upT); w = floatArrayOf(1f - f - g, g, f) }
+            else { tri = arrayOf(upT, loS, loT); w = floatArrayOf(1f - g, 1f - f, f + g - 1f) }
+        }
+        val (a, b, c) = tri
+        val ux = b.x - a.x; val uy = b.y - a.y; val uz = b.z - a.z
+        val vx = c.x - a.x; val vy = c.y - a.y; val vz = c.z - a.z
+        val nx = uy * vz - uz * vy; val ny = uz * vx - ux * vz; val nz = ux * vy - uy * vx
+        val length = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-7f)
+        nrm[0] = nx / length; nrm[1] = ny / length; nrm[2] = nz / length
+        return floatArrayOf(
+            a.x * w[0] + b.x * w[1] + c.x * w[2],
+            a.y * w[0] + b.y * w[1] + c.y * w[2],
+            a.z * w[0] + b.z * w[1] + c.z * w[2],
+        )
+    }
+
+    /** A tapered brush stroke of [steps] pieces that follows the rock along [path] (u and theta for 0..1). */
+    private fun addSkinStroke(
+        fol: FoliageBuilder,
+        skin: Skin,
+        steps: Int,
+        width: Float,
+        col: FloatArray,
+        ink: Float,
+        path: (Float) -> Pair<Float, Float>,
+    ) {
+        val nrm = Array(steps + 1) { FloatArray(3) }
+        val pts = Array(steps + 1) { i ->
+            val (u, theta) = path(i.toFloat() / steps)
+            onSkin(skin, u, theta, nrm[i])
+        }
+        var prevL = -1; var prevR = -1
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val before = pts[max(0, i - 1)]; val after = pts[min(steps, i + 1)]
+            val tx = after[0] - before[0]; val ty = after[1] - before[1]; val tz = after[2] - before[2]
+            val n = nrm[i]
+            var sx = ty * n[2] - tz * n[1]
+            var sy = tz * n[0] - tx * n[2]
+            var sz = tx * n[1] - ty * n[0]
+            val sl = sqrt(sx * sx + sy * sy + sz * sz).coerceAtLeast(1e-7f)
+            val w = width * sin(t * PI.toFloat()).coerceAtLeast(0f) / sl
+            sx *= w; sy *= w; sz *= w
+            // Just clear of the rock, never as far as would show beside the outline.
+            val px = pts[i][0] + n[0] * STROKE_LIFT
+            val py = pts[i][1] + n[1] * STROKE_LIFT
+            val pz = pts[i][2] + n[2] * STROKE_LIFT
+            if (i == 0 || i == steps) {
+                val tip = fol.vertex(px, py, pz, col, ink)
+                if (i == steps) fol.triangle(prevL, prevR, tip)
+                prevL = tip; prevR = tip
+            } else {
+                val l = fol.vertex(px - sx, py - sy, pz - sz, col, ink)
+                val r = fol.vertex(px + sx, py + sy, pz + sz, col, ink)
                 if (i == 1) {
                     fol.triangle(prevL, r, l)
                 } else {
@@ -705,11 +910,11 @@ internal object Mountains {
     }
 
     /** A luminous silver-white waterfall cascading down a cleft into a mist puff at the foot. */
-    private fun addWaterfall(fol: FoliageBuilder, b: ItemBuilder, main: CragSpec, guest: CragSpec, side: Float, d: Dice) {
+    private fun addWaterfall(fol: FoliageBuilder, b: ItemBuilder, main: CragSpec, skin: Skin?, side: Float, d: Dice) {
         // With sa = -sin(theta), front (+z) is at theta = -PI/2 (3*PI/2).
         val fallAngle = -PI.toFloat() * 0.5f + side * d.range(0.08f, 0.42f)
         val nrm = FloatArray(3)
-        val steps = b.pick(11, 8, 5, 0)
+        val steps = b.pick(11, 8, 5, if (skin == null) 0 else 4)
         if (steps == 0) return
         val uStart = d.range(0.24f, 0.36f)
         val uEnd = 0.90f
@@ -721,9 +926,17 @@ internal object Mountains {
             val a = fallAngle + sin(t * 4.5f) * 0.045f
             val pt = evalCrag(main, u, a)
             if (i == steps) footPt = pt
-            cragNormal(main, u, a, nrm)
-            val lift = 0.018f + 0.008f * sin(t * PI.toFloat())
-            val cx = pt.x + nrm[0] * lift; val cy = pt.y + nrm[1] * lift; val cz = pt.z + nrm[2] * lift
+            val on: FloatArray
+            val lift: Float
+            if (skin == null) {
+                cragNormal(main, u, a, nrm)
+                on = floatArrayOf(pt.x, pt.y, pt.z)
+                lift = 0.018f + 0.008f * sin(t * PI.toFloat())
+            } else {
+                on = onSkin(skin, u, a, nrm)
+                lift = STROKE_LIFT
+            }
+            val cx = on[0] + nrm[0] * lift; val cy = on[1] + nrm[1] * lift; val cz = on[2] + nrm[2] * lift
             var sx = -nrm[2]; var sz = nrm[0]
             val sl = hypot(sx, sz).coerceAtLeast(1e-4f)
             sx /= sl; sz /= sl
@@ -740,6 +953,12 @@ internal object Mountains {
         }
         // Two thin ink-jade water threads inside the cascade.
         for (thread in floatArrayOf(-0.35f, 0.30f)) {
+            if (skin != null) {
+                addSkinStroke(fol, skin, 8, 0.0045f, WATER_THREAD, 0.55f) { t ->
+                    Painter.mix(uStart + 0.06f, uEnd - 0.06f, t) to fallAngle + thread * 0.06f
+                }
+                continue
+            }
             val pts = Array(5) { k ->
                 val f = k / 4f
                 val p = evalCrag(main, Painter.mix(uStart + 0.06f, uEnd - 0.06f, f), fallAngle + thread * 0.06f)
@@ -748,8 +967,8 @@ internal object Mountains {
             cragNormal(main, 0.55f, fallAngle, nrm)
             addRibbonStroke(fol, pts, nrm, 0.0045f, WATER_THREAD, 0.55f)
         }
-        // Spray mist at the waterfall foot.
-        b.sheet(
+        // Spray mist at the waterfall foot. On a near drawn peak it would swell to a cloud lying on the face.
+        if (skin == null) b.sheet(
             PaintTexture.MIST,
             floatArrayOf(footPt.x, max(0.02f, footPt.y - 0.04f), footPt.z + 0.06f, footPt.x, footPt.y + 0.24f, footPt.z + 0.06f),
             1f, 0f, 0.42f, MIST_WHITE, MIST_WHITE, 0.72f,
@@ -828,6 +1047,50 @@ internal object Mountains {
                 floatArrayOf(x, max(0.005f, y - h * 0.52f), z, x, y + h * 0.48f, z),
                 sx, sz, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.74f else 0.56f,
             )
+        }
+    }
+
+    /** The bank of mist of a drawn peak: thin wisps high on the waist. */
+    private fun addWaistMist(b: ItemBuilder, d: Dice, side: Float, level: Int) {
+        val count = b.pick(6, 4, 3, 2)
+        val bandY = d.range(0.36f, 0.43f)
+        val tilt = side * d.range(0.005f, 0.02f)
+        for (i in 0 until count) {
+            val f = if (count == 1) 0f else (i.toFloat() / (count - 1) - 0.5f) * 2f
+            // Wrap gently around the front/side arc of the mountain.
+            val ang = f * 0.65f + d.range(-0.08f, 0.08f)
+            val dist = d.range(0.66f, 0.90f)
+            val x = sin(ang) * dist
+            val z = cos(ang) * dist
+            val y = bandY + f * tilt + d.range(-0.015f, 0.015f)
+            val w = d.range(0.85f, 1.10f)
+            val h = w * 0.075f
+            // Each wisp lies across the face, with the off-centre wisps wrapping back along the shoulders.
+            b.sheet(
+                PaintTexture.MIST,
+                floatArrayOf(x, max(0.005f, y - h * 0.52f), z, x, y + h * 0.48f, z),
+                1f, 0f, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.50f else 0.42f,
+            )
+        }
+    }
+
+    /**
+     * Low mist in front of the foot, so the rock rises out of it and no hard line meets the ground. It stays
+     * within the circle of the rock itself: mist never makes a mountain wider or moves what stands around it.
+     */
+    private fun addFootMist(b: ItemBuilder, crag: CragSpec, d: Dice) {
+        val count = b.pick(4, 3, 3, 2)
+        val far = (0 until 24).maxOf { k -> evalCrag(crag, 1f, k * TURN / 24).let { hypot(it.x, it.z) } }
+        for (i in 0 until count) {
+            val f = (i.toFloat() / (count - 1) - 0.5f) * 2f
+            val x = crag.ox + f * crag.radiusX * 0.9f + d.range(-0.06f, 0.06f)
+            val z = crag.oz + crag.radiusZ * (1.12f - 0.30f * f * f) + d.range(-0.03f, 0.03f)
+            val h = crag.height * d.range(0.08f, 0.13f)
+            val room = sqrt(max(0f, far * far - z * z)) - abs(x)
+            val width = min(crag.radiusX * d.range(0.8f, 1.1f), 2f * room)
+            // A short piece would show as a round puff.
+            if (width < crag.radiusX * 0.6f) continue
+            b.sheet(PaintTexture.MIST, floatArrayOf(x, 0.005f, z, x, h, z), 1f, 0f, width, MIST_WHITE, MIST_WHITE, 0.40f)
         }
     }
 }

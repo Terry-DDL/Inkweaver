@@ -13,6 +13,7 @@ import dev.inkweaver.app.form.Placement
 import dev.inkweaver.app.form.Scatter
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldPath
 import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.WorldPlan
 import dev.inkweaver.app.form.design
@@ -73,19 +74,28 @@ class MeadowTest {
     fun nothingTallerThanTheAnkleGrowsInTheRing() {
         for (ground in Ground.entries) for (name in listOf("beast", "land")) {
             var inside = 0
-            paint(on(name, ground)).eachPlant { f, x, y, z ->
-                val r = hypot(x, z)
-                if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER) {
-                    inside++
-                    if (y > Meadow.ANKLE + 1e-3f) throw AssertionError("$ground ${f.name} is $y m high at $r")
+            val planted = paint(on(name, ground))
+            for (f in planted.fields) for (copy in f.items()) {
+                // Measured from its own root: a summit lifts toward its rim.
+                val at = f.batch.at(copy).positions
+                for (v in at.indices step 3) {
+                    val y = at[v + 1] - copy.y
+                    val r = hypot(at[v], at[v + 2])
+                    if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER) {
+                        inside++
+                        if (y > Meadow.ANKLE + 1e-3f) throw AssertionError("$ground ${f.name} is $y m high at $r")
+                    }
                 }
             }
             // On grass the ground around the person is the carpet that goes with them, not planted tufts.
-            if (ground == Ground.GRASS) shortGrassAroundThePerson(name, paint(on(name, ground)))
+            if (ground == Ground.GRASS) {
+                val form = FormEngine.build(on(name, ground), 7, PaintLimits.FORM)
+                shortGrassAroundThePerson(name, PaintedWorld.of(form, design(name).skin, 7), form.world.paths)
+            }
         }
     }
 
-    private fun shortGrassAroundThePerson(name: String, w: PaintedWorld) {
+    private fun shortGrassAroundThePerson(name: String, w: PaintedWorld, paths: List<WorldPath>) {
         val carpet = w.carpet
         assertNotNull("$name has no grass carpet", carpet)
         assertEquals("$name grass begins at the feet", 0f, carpet!!.rings.first().inner, 0f)
@@ -94,10 +104,35 @@ class MeadowTest {
         for (a in 0 until 72) for (step in 0..6) {
             val r = WorldLayout.RING_INNER + (WorldLayout.RING_OUTER - WorldLayout.RING_INNER) * step / 6f
             val x = r * cos(a * PI.toFloat() / 36f); val z = r * sin(a * PI.toFloat() / 36f)
+            // Where a drawn mountain or drawn thing stands there is no ground. The mountain is measured on its
+            // finished mesh, never toward the person; its layout circle does not count.
+            if (w.worldItems.any { it.drawnScenery } && (z < 0f && rockAt(w, x, z) || standsAt(w, paths, x, z))) continue
             places++
             if (carpet.open.first()(x, z)) grown++
         }
         assertTrue("$name grass at $grown of $places places of the ring", grown > places * 0.9f)
+    }
+
+    private fun standsAt(w: PaintedWorld, paths: List<WorldPath>, x: Float, z: Float) =
+        w.worldItems.any { it.kind != WorldKind.MOUNTAIN && !it.kind.airborne && hypot(it.x - x, it.z - z) < it.core + 0.45f } ||
+            paths.any { p -> (p.points.indices step 2).any { hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 + 0.45f } }
+
+    /** Whether a painted triangle of a drawn mountain lies over (x, z), more than an ankle up. */
+    private fun rockAt(w: PaintedWorld, x: Float, z: Float): Boolean {
+        if (w.worldItems.none { it.drawnScenery && it.kind == WorldKind.MOUNTAIN }) return false
+        for (b in w.batches) {
+            if (b.layer == PaintLayer.RIDGES || b.layer == PaintLayer.SCULPTURE) continue
+            val v = b.positions
+            for (n in b.indices.indices step 3) {
+                val i = b.indices[n] * 3; val j = b.indices[n + 1] * 3; val k = b.indices[n + 2] * 3
+                val den = (v[j + 2] - v[k + 2]) * (v[i] - v[k]) + (v[k] - v[j]) * (v[i + 2] - v[k + 2])
+                if (kotlin.math.abs(den) < 1e-9f) continue
+                val p = ((v[j + 2] - v[k + 2]) * (x - v[k]) + (v[k] - v[j]) * (z - v[k + 2])) / den
+                val q = ((v[k + 2] - v[i + 2]) * (x - v[k]) + (v[i] - v[k]) * (z - v[k + 2])) / den
+                if (p >= 0f && q >= 0f && p + q <= 1f && p * v[i + 1] + q * v[j + 1] + (1f - p - q) * v[k + 1] in 0.05f..40f) return true
+            }
+        }
+        return false
     }
 
     @Test

@@ -296,7 +296,7 @@ enum class WorldKind(val reach: Float, val core: Float, val height: Float = 0f) 
 }
 
 class Scatter(val kind: WorldKind, val count: Int, val rules: List<ActRule> = emptyList())
-class Placement(val kind: WorldKind, val x: Float, val z: Float, val scale: Float, val rules: List<ActRule> = emptyList())
+class Placement(val kind: WorldKind, val x: Float, val z: Float, val scale: Float, val rules: List<ActRule> = emptyList(), val waterfall: Boolean = false)
 
 class WorldPlan(
     val mood: Mood,

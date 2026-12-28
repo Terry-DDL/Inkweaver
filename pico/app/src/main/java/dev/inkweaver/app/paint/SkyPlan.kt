@@ -53,6 +53,18 @@ internal object SkyPlan {
         return land.onTop(item.x, item.z, foot(item)) && (item.drawnScenery || !sceneryPocket(item.x, item.z, foot(item)))
     }
 
+    /** Keep the centre past the rim and the top visible over it at the visitor's eye height. */
+    internal fun clearSummitRim(item: WorldItem, land: Land): WorldItem {
+        val ahead = VIEWER_Z - item.z
+        val bearing = atan2(item.x, ahead.coerceAtLeast(0.01f))
+        val rim = land.edge(bearing - PI.toFloat() / 2f)
+        val height = if (item.kind == WorldKind.MOUNTAIN) item.scale else item.kind.height * item.scale
+        val top = item.y + height * item.heightScale
+        val clear = rim * max(1f, (VIEWER_Y - top) / VIEWER_Y) + 0.01f
+        if (ahead > 0f && hypot(item.x, ahead) >= clear) return item
+        return item.copy(x = sin(bearing) * clear, z = VIEWER_Z - cos(bearing) * clear)
+    }
+
     /** How short of the rim the person is held. */
     private const val RIM_KEPT = 0.4f
     private const val RIM_SIDES = 720

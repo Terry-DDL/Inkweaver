@@ -93,6 +93,7 @@ At s = 1 trees are 4 to 6 m tall, a pavilion 3.8, a house 3.3, a pagoda 7.5. A m
 - `scatter` has 4 to 6 kinds, 6 to 16 of each tree, rock, flyer or cloud and 30 to 70 of reed, lotus, sea_grass or small_fish. `place` has 2 to 5 landmarks, all outside a radius of 9 m.
 - Nothing may stand before the subject or cover it. A mountain is 1.3 times as wide in radius as it is high: put its centre at least 1.5 s + 10 metres from the middle. Never place one with z above -5.
 - For a landscape, `parts` and `details` may be empty. Build the place with 8 to 14 `place` entries that match the drawing's left and right, big mountains far behind and the drawn house, tree or boat nearer, about 10 to 14 m away.
+- If a landscape drawing shows a waterfall on a mountain, add `"waterfall":true` to that mountain's `place` entry.
 - Use at most two decimals and no spaces or line breaks in the JSON. Keep it short: leave out every field that has its default, such as `"m":0`, `"yaw":0`, `"roll":0`, `"dark":0`, `"tx"`, `"tz"`, `"sx"` or `"sz"` of 0, `"color":"ink"` on a detail, `"s":1` on a place and a part colour equal to `skin.tint`.
 
 ## Example of the format and richness

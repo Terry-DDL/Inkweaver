@@ -305,7 +305,8 @@ object DesignParser {
         val kind = worldKind(o["k"]) ?: return null
         val x = finite(o["x"]) ?: return null
         val z = finite(o["z"]) ?: return null
-        return Placement(kind, x.coerceIn(-70f, 70f), z.coerceIn(-70f, 70f), num(o["s"], 0.2f, 30f, 1f), ActParser.parse(o["rules"], emptySet()))
+        return Placement(kind, x.coerceIn(-70f, 70f), z.coerceIn(-70f, 70f), num(o["s"], 0.2f, 30f, 1f),
+            ActParser.parse(o["rules"], emptySet()), waterfall = kind == WorldKind.MOUNTAIN && flag(o["waterfall"]))
     }
 
     private fun worldKind(v: Any?): WorldKind? = WorldKind.entries.find { it.askable && it.name.lowercase(Locale.ROOT) == v }

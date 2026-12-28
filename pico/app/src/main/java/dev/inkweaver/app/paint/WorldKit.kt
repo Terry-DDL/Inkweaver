@@ -39,6 +39,9 @@ internal object WorldKit {
         level: Int,
         seed: Long = variant.toLong() * 9973L + kind.ordinal * 131L + 7L,
         habitat: WorldHabitat = WorldHabitat.LAND,
+        /** Somebody drew this item; a drawn mountain is painted as a great peak. */
+        drawn: Boolean = false,
+        waterfall: Boolean = false,
     ): ItemMesh {
         require(variant in 0 until variants(kind) && level in 0..COARSEST)
         val b = ItemBuilder(level)
@@ -57,7 +60,7 @@ internal object WorldKit {
             }
             WorldKind.MOUNTAIN -> when (habitat) {
                 WorldHabitat.DESERT -> DesertRock.mountain(b, variant, seed)
-                else -> Terrain.mountain(b, variant, seed)
+                else -> Terrain.mountain(b, variant, seed, drawn, waterfall)
             }
             WorldKind.CLOUD -> Terrain.cloud(b, variant)
             WorldKind.PAVILION -> Buildings.pavilion(b)
@@ -124,6 +127,9 @@ internal object WorldKit {
             WorldKind.BUNDLE -> Caravan.bundle(b)
             WorldKind.CAMPFIRE -> Caravan.campfire(b)
         }
-        return b.build(kind.reach, kind.height)
+        val mesh = b.build(kind.reach, kind.height)
+        return if (kind == WorldKind.MOUNTAIN && habitat == WorldHabitat.DESERT && drawn && waterfall) {
+            Mountains.desertWaterfall(mesh, level)
+        } else mesh
     }
 }

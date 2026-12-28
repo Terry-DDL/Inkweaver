@@ -116,8 +116,10 @@ internal class DetailBudget(
     private fun cost(p: Placed) = mesh(p).triangles * if (p.item.drawnScenery) 1 else WorldKit.copies(p.item).size
 
     fun mesh(p: Placed): ItemMesh = meshes.getOrPut(
-        p.item.kind.ordinal * 1_000_000L + p.seedBucket * 100L + p.variant * 10L + p.level,
+        p.item.kind.ordinal * 1_000_000L + p.seedBucket * 100L + p.variant * 10L + p.level +
+            if (p.item.drawnScenery) 5L else 0L,
     ) {
-        WorldKit.build(p.item.kind, p.variant, p.level, p.seed, habitat).let { if (snowy && p.level < WorldKit.COARSEST) Snow.cover(p.item.kind, it) else it }
+        val mesh = WorldKit.build(p.item.kind, p.variant, p.level, p.seed, habitat, p.item.drawnScenery, p.item.waterfall)
+        if (snowy && p.level < WorldKit.COARSEST) Snow.cover(p.item.kind, mesh) else mesh
     }
 }

@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.SetPieces
 import dev.inkweaver.app.form.Composition
@@ -23,6 +24,18 @@ import org.junit.Test
 
 /** IW-53: ground that rises away from a level middle, with everything standing on it. */
 class LandTest {
+
+    @Test
+    fun everyGroundMeshOfASummitHasSomethingToUpload() {
+        // The device refuses a mesh without triangles and the app ends.
+        val random = kotlin.random.Random(TestSeed.value)
+        repeat(8) {
+            val data = LandData.of(Land(null, Land.RIM_AHEAD, seed = random.nextLong(), summit = true))
+            for ((n, mesh) in (listOf(data.disc) + data.rings + data.near).withIndex()) {
+                assertTrue("mesh $n is empty", mesh.model.triangleIndices.isNotEmpty())
+            }
+        }
+    }
     private val names = listOf("design-beast", "design-carp", "design-bird", "design-wreck")
 
     private fun design(name: String): FormDesign =
