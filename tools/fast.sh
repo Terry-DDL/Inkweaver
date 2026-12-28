@@ -1,5 +1,6 @@
 #!/bin/bash
 # The fast lanes: compile and run without Gradle, Android or the line (docs/fast-loop.md).
+#   tools/fast.sh check [--full]                            compile only, using the cache when current
 #   tools/fast.sh walk|life|form|look [seed] [--keep] [--break]   laws over 40 made-up beings
 #   tools/fast.sh look <answer.json> [options] out.png     one picture, the words of pico/look.sh
 #   tools/fast.sh jury <folder> out.png                    one jury sheet for a folder of answers
@@ -12,8 +13,11 @@ HERE="$(pwd)"
 APP="$ROOT/pico/app"
 OUT="$ROOT/pico/build/fast"
 mkdir -p "$OUT"
-LANE="$1"; shift
-case "$LANE" in walk|life|form|look|jury) ;; *) sed -n '2,6p' "$0"; exit 2 ;; esac
+LANE="${1:-}"
+case "$LANE" in
+  check|walk|life|form|look|jury) shift ;;
+  *) sed -n '/^#   tools\/fast\.sh /p' "$0"; exit 2 ;;
+esac
 FULL=""; ARGS=()
 for a in "$@"; do if [ "$a" = --full ]; then FULL=1; else ARGS+=("$a"); fi; done
 
@@ -35,7 +39,7 @@ JVM=(nice -n 10 "$JAVA" -XX:ActiveProcessorCount=2 -XX:+IgnoreUnrecognizedVMOpti
 sources() {
   (cd "$ROOT/pico" && {
     grep -rLE '^import (android|androidx|com\.pico)' app/src/main/java/dev/inkweaver/app/{form,touch,paint,geometry,sound,content} --include='*.kt' |
-      grep -vE '/(AiCompletion|EntryScenes|FreeInkSpatialMapping|StrokeToFormAdapter|ReturnPaintingSpec|WorldBuildGuard|NearGroundState|WorldCoordinates|ScrollDesk|SumiInkEngine|SealModels|SealPress)\.kt$'
+      grep -vE '/(AiCompletion|EntryScenes|FreeInkSpatialMapping|StrokeToFormAdapter|ReturnPaintingSpec|WorldBuildGuard|NearGroundState|WorldCoordinates|ScrollDesk|SumiInkEngine|SealModels|SealPress|MusicPlan)\.kt$'
     echo app/src/main/java/dev/inkweaver/app/paint/InstancePose.kt
     ls fast/*.kt
     for t in gate/GateMeasures look/Renderer look/Look paint/FrontFacesTest paint/FullWorldTest paint/PaintTestSupport paint/LivingThingsTest paint/LocalDesignTest paint/MeadowPreviewTest form/FormTestSupport form/FormFixturesTest form/DisturbedAnswers form/DisturbedAnswersTest form/MadeUpHead CpuTime; do
@@ -63,6 +67,10 @@ if [ -z "$FULL" ] && [ -f "$OUT/base.jar" ] && cmp -s "$OUT/now.inline" "$OUT/ba
 else
   FULL=1
 fi
+# A changed API can break unchanged callers, which the incremental compile skips.
+if [ "$LANE" = check ] && [ "${#CHANGED[@]}" -gt 0 ]; then
+  FULL=1
+fi
 T0=$(date +%s)
 if [ -z "$FULL" ] && [ "${#CHANGED[@]}" -gt 0 ] && ! cmp -s "$OUT/now.sha" "$OUT/patch.sha"; then
   printf '%s\n' "${CHANGED[@]}" > "$OUT/changed.txt"
@@ -88,6 +96,7 @@ if [ -n "$FULL" ]; then
   echo "compiled in $(( $(date +%s) - T0 )) s"
 fi
 rm -f "$OUT/lock"
+[ "$LANE" = check ] && exit 0
 CP="$OUT/base.jar:$LIB"
 [ "${#CHANGED[@]}" -eq 0 ] || CP="$OUT/patch:$CP"
 
