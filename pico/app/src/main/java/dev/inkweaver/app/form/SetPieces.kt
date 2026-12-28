@@ -23,15 +23,19 @@ internal object SetPieces {
             listOf(Prop(LANTERN, 0f, 0f, 0.75f, y = 1.05f)),
             listOf(Prop(CRANE, 0f, 0f, 0.53f, y = 1.95f)),
         )
-        world.setting == Setting.UNDERWATER || world.setting == Setting.WATER || world.ground == Ground.WATER -> listOf(
+        world.setting == Setting.UNDERWATER -> listOf(
             listOf(
                 Prop(SMALL_FISH, -0.26f, 0f, 0.48f, y = 1.24f),
                 Prop(SMALL_FISH, 0f, -0.24f, 0.48f, y = 1.36f),
                 Prop(SMALL_FISH, 0.26f, 0f, 0.48f, y = 1.29f),
                 Prop(SMALL_FISH, 0f, 0.24f, 0.48f, y = 1.16f),
             ),
-            if (world.setting == Setting.UNDERWATER) listOf(Prop(GIANT_CLAM, 0f, 0f, 0.65f, y = 0.86f))
-            else listOf(Prop(LOTUS, 0f, 0f, 0.55f, y = 0.65f)),
+            listOf(Prop(GIANT_CLAM, 0f, 0f, 0.65f)),
+        )
+        // Over water nothing that lives in it hangs in the air: the flower lies on it and the second answer flies.
+        world.ground == Ground.WATER -> listOf(
+            listOf(Prop(LOTUS, 0f, 0f, 0.55f)),
+            listOf(Prop(CRANE, 0f, 0f, 0.53f, y = 1.95f)),
         )
         else -> listOf(
             listOf(Prop(LOW_TABLE, 0f, 0f, 0.82f), Prop(GUQIN, 0f, 0f, 0.82f, y = TABLE * 0.82f)),
