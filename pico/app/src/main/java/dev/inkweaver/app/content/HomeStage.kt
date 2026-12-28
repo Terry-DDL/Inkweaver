@@ -585,7 +585,8 @@ fun HomeStage(
             val at = { x: Float -> place(DeskLayout.Pad(x, SEAL_PAD_Y, SEAL_PAD_M, SEAL_PAD_M)) }
             // Every scroll that lies there can be taken.
             val points = { id: Int -> { on: Boolean -> if (on) deskFlow.pointed = id else if (deskFlow.pointed == id) deskFlow.pointed = null } }
-            val take = { id: Int? -> if (deskFlow.take(id)) worldSound.play(SoundEvent.FX_WOOD) }
+            // A press that still waits for the brush was meant for the sheet that leaves.
+            val take = { id: Int? -> if (deskFlow.take(id)) { pressWaits[0] = false; worldSound.play(SoundEvent.FX_WOOD) } }
             TapPad(place(BLANK_PAD), onPointed = points(DeskFlow.BLANK)) { take(null) }
             val lying = deskFlow.shelf
             lying.forEachIndexed { i, one ->

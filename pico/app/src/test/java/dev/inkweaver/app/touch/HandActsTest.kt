@@ -259,4 +259,22 @@ class HandActsTest {
             assertTrue("seed $seed: a tap", press.claim(PressFor.TAP))
         }
     }
+
+    @Test
+    fun aHandThatClosesOnASealOutOfReachStillHasIt() {
+        val seed = System.nanoTime()
+        val random = Random(seed)
+        repeat(60) {
+            val eyes = P3(random.nextFloat() - 0.5f, 1.2f + random.nextFloat() * 0.6f, random.nextFloat() - 0.5f)
+            // The stone floats a good way off and below; the hand is an arm's bend from the eyes.
+            val seal = eyes + P3(random.nextFloat() - 0.5f, -0.3f - random.nextFloat() * 0.4f, -1f - random.nextFloat() * 0.4f)
+            val sight = seal - eyes
+            val before = eyes + sight * (0.3f + random.nextFloat() * 0.3f) * (1f / sight.length())
+            assertTrue("seed $seed: in front of it", fistReaches(before, eyes, seal, 0.14f))
+            assertTrue("seed $seed: at it", fistReaches(seal + P3(0.05f, 0f, 0f), eyes, seal, 0.14f))
+            val aside = P3(-sight.z, 0f, sight.x) * (1f / sight.length())
+            assertFalse("seed $seed: beside it", fistReaches(before + aside * 0.3f, eyes, seal, 0.14f))
+            assertFalse("seed $seed: behind the back", fistReaches(eyes - sight * 0.4f, eyes, seal, 0.14f))
+        }
+    }
 }

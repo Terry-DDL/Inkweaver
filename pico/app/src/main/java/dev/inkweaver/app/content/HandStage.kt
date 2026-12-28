@@ -25,6 +25,7 @@ import dev.inkweaver.app.touch.Tap
 import dev.inkweaver.app.touch.TapRules
 import dev.inkweaver.app.touch.cross
 import dev.inkweaver.app.touch.dot
+import dev.inkweaver.app.touch.fistReaches
 import dev.inkweaver.app.touch.Hands
 import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
@@ -78,9 +79,6 @@ internal class HandStage(context: Context) : AutoCloseable {
     var sealLetGo = false
         private set
     var jadeHeld = false
-        private set
-    /** A hand is close to the jade seal: it should stay where it is. */
-    var jadeNear = false
         private set
     /** Where a hand has just touched the being. */
     var petted: P3? = null
@@ -136,7 +134,6 @@ internal class HandStage(context: Context) : AutoCloseable {
         sealAt = null
         sealLetGo = false
         jadeHeld = false
-        jadeNear = false
         petted = null
         pointed = null
         calling = false
@@ -188,11 +185,10 @@ internal class HandStage(context: Context) : AutoCloseable {
         val jade = scene.jadeSeal
         val held = jadeHeld
         jadeHeld = if (jade == null) { fist.drop(); false } else {
-            // The palm has to be at it: a hand that points from afar does not crush it.
-            fist.update(nowMs, live) { (it.palm - jade).length() <= JADE_REACH_M } != null
+            // The palm has to be at it, or in front of it as the person sees them.
+            fist.update(nowMs, live) { fistReaches(it.palm, scene.eyes, jade, JADE_REACH_M) } != null
         }
         if (jadeHeld && !held) Log.i(TAG, "hand closed on the jade seal")
-        jadeNear = jade != null && HandSide.entries.any { side -> live[side]?.let { (it.palm - jade).length() < JADE_REACH_M * 2f } == true }
 
         being = scene.being
         petted = pet.update(live, scene.being.takeIf { brushHome })?.takeIf { taps.stroked(nowMs) }

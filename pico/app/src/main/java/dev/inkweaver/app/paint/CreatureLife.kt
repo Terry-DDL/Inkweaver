@@ -951,7 +951,8 @@ internal class CreatureLife(
             if (design.nature.gait != Gait.NONE) return design.nature.gait
             val carry = design.effectiveLife().effectiveMotion(design).carry
             return when {
-                carry == MotionCarry.FLOAT -> Gait.FLY
+                // A made thing floats only if the answer says that it moves.
+                carry == MotionCarry.FLOAT && (design.kind != DesignKind.OBJECT || isAlive(design)) -> Gait.FLY
                 isAlive(design) -> Gait.WALK
                 else -> Gait.NONE
             }

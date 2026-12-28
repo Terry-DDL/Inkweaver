@@ -243,6 +243,17 @@ internal const val RAISED_MS = 400L
 internal const val TWICE_MS = 1_500L
 internal const val STAY_MS = 8_000L
 
+/**
+ * A closed hand has the thing at [at]: it is there, or it is seen on it from [eyes], for the stone floats farther off
+ * than an arm reaches.
+ */
+internal fun fistReaches(palm: P3, eyes: P3, at: P3, reach: Float): Boolean {
+    if ((palm - at).length() <= reach) return true
+    val sight = (palm - eyes).unit() ?: return false
+    val along = (at - eyes).dot(sight)
+    return along > 0f && (eyes + sight * along - at).length() <= reach * 0.7f
+}
+
 /** A brush somewhere: where it is held, the way from its handle to its hairs, and the width of the hand it fits. */
 internal data class BrushAt(val center: P3, val axis: P3, val wide: Float) {
     val across: P3 get() = axis.cross(P3(0f, 0f, 1f)).unit() ?: P3(1f, 0f, 0f)

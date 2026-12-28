@@ -23,7 +23,11 @@ class LineGaitTest {
                     assertNotEquals("seed $seed $kind $setting $gait", Gait.NONE, CreatureLife.lineGait(design(kind, setting, gait)))
                 }
             }
-            assertEquals("seed $seed", Gait.NONE, CreatureLife.lineGait(design("object", "land", "none")))
+            // A made thing stays wherever it is, in the air and under water too, unless its numbers say that it moves.
+            for (setting in listOf("land", "air", "underwater")) for (gait in listOf("none", null)) {
+                assertEquals("seed $seed $setting $gait", Gait.NONE, CreatureLife.lineGait(design("object", setting, gait)))
+            }
+            assertEquals("seed $seed", Gait.FLY, CreatureLife.lineGait(design("object", "air", "fly")))
             assertEquals("seed $seed: its own way is kept", Gait.SWIM, CreatureLife.lineGait(design("creature", "land", "swim")))
         }
     }
