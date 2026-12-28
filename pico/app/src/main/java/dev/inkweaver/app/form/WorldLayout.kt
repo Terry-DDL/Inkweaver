@@ -105,7 +105,7 @@ class WorldLayout private constructor(
             // In a land world nothing tall may stand before the sun or moon (IW-213); SkyPlan does this for the clouds.
             if (world.setting == Setting.LAND && world.ground != Ground.CLOUD && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
             val scenery = design.parts.isEmpty() && world.place.isNotEmpty()
-            if (scenery) b.drawnScenery(world, seed, cancel)
+            if (scenery) b.drawnScenery(world, seed, cancel).also { b.items.replaceAll { it.copy(drawnScenery = true) } }
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
                 // The design's own placements and flyers stay; the rest is composed, without stock furniture.

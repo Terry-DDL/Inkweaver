@@ -234,7 +234,7 @@ internal object SkyPlan {
         val grounded = ArrayList<WorldItem>()
         val away = if (atan2(sunRay[0], -sunRay[2]) >= 0f) -1f else 1f
 
-        val hasScenery = world.items.firstOrNull()?.drawnScenery == true
+        val hasScenery = world.items.any { it.drawnScenery }
         for (raw in world.items) {
             if (raw.drawnScenery || hasScenery && raw.nearAnswer != null) { map[raw] = raw; continue }
             if (WorldKit.moves(raw.kind)) { map[raw] = raw; continue }

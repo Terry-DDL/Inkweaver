@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
 import kotlin.math.abs
@@ -86,6 +87,14 @@ object MoverAnimator {
 
     /** The copies of one kind, split into schools: fish with the same yaw swim as one. Touch and [schoolTurns] share this. */
     fun schools(poses: List<InstancePose>): List<List<Int>> = poses.indices.groupBy { poses[it].yawRad }.values.toList()
+
+    /** Face along the tangent at the final placement. Preserve which way the original yaw faced. */
+    internal fun faceOrbit(item: WorldItem): WorldItem {
+        val tangent = -atan2(item.z, item.x)
+        val turnAround = cos(item.yaw - tangent) < 0f || abs(tangent - WorldLayout.NEAR_SCHOOL_YAW) < 1e-4f
+        val halfTurn = if (tangent < 0f) -kotlin.math.PI.toFloat() else kotlin.math.PI.toFloat()
+        return item.copy(yaw = if (turnAround) tangent + halfTurn else tangent)
+    }
 
     /** The [turn][computePose] of every copy. Fish with the same yaw are one school and swim as one, the way they look. */
     fun schoolTurns(poses: List<InstancePose>): FloatArray {

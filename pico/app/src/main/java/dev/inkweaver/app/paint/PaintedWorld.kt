@@ -134,6 +134,9 @@ class PaintedWorld private constructor(
     /** The items in layout order, before cloud-world adjustments. */
     internal val worldItems: List<WorldItem> get() = layout.items
 
+    internal var scenerySubject: Boolean = false
+        private set
+
     /** Where those items were painted, for touch targets that follow the visible world. */
     internal var touchItems: List<WorldItem> = layout.items
         private set
@@ -314,6 +317,7 @@ class PaintedWorld private constructor(
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
+            val scenerySubject = skinDesign?.parts?.isEmpty() == true
             val sun = world.plan.lightDir
             val panorama = SkyPanorama.of(world.mood, world.light, world.setting, world.ground)
             val painter = Painter(palette, deep = world.composition != null, ground = world.ground, light = sun,
@@ -391,7 +395,11 @@ class PaintedWorld private constructor(
                 dry && world.ground == Ground.SAND -> WorldHabitat.DESERT
                 else -> WorldHabitat.LAND
             }
-            val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel, contourCounts, habitat)
+            // The budget treats drawn scenery as one mesh. A moving placement can expand into several copies.
+            val drawnMovers = world.items.filter { it.drawnScenery && WorldKit.moves(it.kind) }
+                .associateBy { it.copy(drawnScenery = false) }
+            val budgetItems = world.items.map { if (it.drawnScenery && WorldKit.moves(it.kind)) it.copy(drawnScenery = false) else it }
+            val plan = DetailBudget(solids, budgetItems, seed, kit, dry && world.ground == Ground.SNOW, cancel, contourCounts, habitat)
             val out = Batches()
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
@@ -484,7 +492,11 @@ class PaintedWorld private constructor(
                     if (piece.clear) rim(m.positions, m.normals, paint, HOME)
                     b.addMetric(m.positions, m.normals, m.indices, paint)
                 }
-                PaintedMover(kind, b.build()!!, group.flatMap { WorldKit.copies(it.item) }, warm?.build())
+                val copies = group.flatMap { placed ->
+                    val item = drawnMovers[placed.item] ?: placed.item
+                    WorldKit.copies(if (sea && item.drawnScenery && kind.schooling) MoverAnimator.faceOrbit(item) else item)
+                }
+                PaintedMover(kind, b.build()!!, copies, warm?.build())
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()
@@ -498,7 +510,7 @@ class PaintedWorld private constructor(
             val under = if (others.isEmpty() || !(rich || wet)) foot else Footprint(
                 solids.map { it.mesh } + others.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } },
             )
-            val sow = Sowing(under, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE, world.land)
+            val sow = Sowing(under, world.items, world.paths, painter, seed, cancel, if (sea) Seabed.CEILING else Float.MAX_VALUE, world.land, scenerySubject)
             when {
                 sea -> Seabed(sow).plant()
                 desert && patches != null -> DesertSand(patches, sow).plant()
@@ -529,6 +541,7 @@ class PaintedWorld private constructor(
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
             return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
                 .also { w ->
+                    w.scenerySubject = scenerySubject
                     w.itemRanges = ranges
                     if (sky != null) w.touchItems = world.items.map(sky::adjustItem)
                     w.nearOutlines = nearOutlines

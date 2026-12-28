@@ -7,6 +7,7 @@ import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.touch.ItemInput
 import dev.inkweaver.app.touch.MoverFish
 import dev.inkweaver.app.touch.NearCue
@@ -44,7 +45,7 @@ internal object TouchWorld {
             val r = i.reach.coerceIn(0.18f, 0.6f)
             TouchTarget(kind, i.x, i.y + height * i.scale, i.z, r, r * 2, TouchShape.SPHERE, nearCue = cue(i, sign))
         }
-        val fish = world.movers.filter { it.kind.schooling }.sortedBy { m -> m.items.none { it.nearAnswer != null } }
+        val fish = world.movers.filter { it.kind.schooling }.sortedBy { m -> m.items.none { it.drawnScenery || it.nearAnswer != null } }
             .associateBy { m ->
                 MoverFish(
                     FloatArray(m.items.size) { m.items[it].x },
@@ -55,14 +56,25 @@ internal object TouchWorld {
             }
         val nearFish = fish.values.flatMap { it.items }.filter { it.nearAnswer != null }.associateBy { it.x to it.z }
         val hasSeabed = world.setting == Setting.UNDERWATER
+        val scenery = sceneryTarget(world)
+        val hasSubject = scenery != null || !world.scenerySubject
         val room = TouchTargets.MAX - 1 - stationary.size - nearFish.values.map { it.nearAnswer }.distinct().size -
             (if (hasSeabed) 1 else 0)
+        val drawnMovers = world.movers.filterNot { it.kind.schooling }.flatMap { mover ->
+            mover.items.mapIndexedNotNull { index, item ->
+                if (!item.drawnScenery) return@mapIndexedNotNull null
+                val radius = item.reach.coerceAtLeast(0.25f)
+                TouchTarget(TouchKind.ITEM, item.x, item.y, item.z, radius, radius * 2f, TouchShape.SPHERE,
+                    members = intArrayOf(index))
+            }
+        }.sortedBy { kotlin.math.hypot(it.x, it.z - WorldLayout.VIEWER_Z) }.take(room)
+        val remaining = room - drawnMovers.size
         val items = world.touchItems.mapNotNull { i ->
             val isTree = i.kind == WorldKind.OLD_TREE
             val isGuqin = i.kind == WorldKind.GUQIN && i.nearAnswer == null
             if (isTree || isGuqin) ItemInput(isTree, isGuqin, i.x, i.y + i.reach * 0.5f, i.z, i.reach, i.core) else null
-        }.take(room)
-        var farSchools = room - items.size
+        }.take(remaining)
+        var farSchools = remaining - items.size
         val isCreature = design?.kind == DesignKind.CREATURE && BodyFront.hasEyes(design)
         val frontAngle = if (design != null && (isCreature || BodyFront.drawnFront(design))) BodyFront.angle(design) else 0f
         val targets = TouchTargets.build(
@@ -77,7 +89,8 @@ internal object TouchWorld {
                 val copies = fish.getValue(mf).items
                 val groups = MoverAnimator.schools(InstancePose.fromWorldItems(copies))
                 val (near, far) = groups.partition { copies[it.first()].nearAnswer != null }
-                near + far.take(farSchools).also { farSchools -= it.size }
+                near + far.sortedBy { school -> school.none { copies[it].drawnScenery } }
+                    .take(farSchools).also { farSchools -= it.size }
             },
             creatureFrontAngle = frontAngle,
             isCreature = isCreature,
@@ -85,13 +98,13 @@ internal object TouchWorld {
             val anchor = if (target.kind == TouchKind.SCHOOL) nearFish[target.anchorX to target.anchorZ] else null
             if (anchor == null) target else target.copy(nearCue = cue(anchor, NearSign.FISH))
         }
-        val scenery = sceneryTarget(world)
-        return if (scenery == null) targets + stationary else listOf(scenery) + targets.drop(1) + stationary
+        val subject = scenery ?: targets.first().takeIf { hasSubject }
+        return listOfNotNull(subject) + targets.drop(1) + stationary + drawnMovers
     }
 
     /** Sample the painted front surfaces around eye height, using the same geometry the visitor sees. */
     private fun sceneryTarget(world: PaintedWorld): TouchTarget? {
-        val items = world.touchItems.filter { it.drawnScenery }
+        val items = world.touchItems.filter { it.drawnScenery && !WorldKit.moves(it.kind) }
         if (items.isEmpty()) return null
         val eye = NearOutline.visitor
         val faces = world.itemRanges.flatMap { (item, ranges) ->

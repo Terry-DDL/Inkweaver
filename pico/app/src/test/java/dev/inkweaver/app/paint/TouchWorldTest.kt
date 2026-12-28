@@ -28,6 +28,32 @@ class TouchWorldTest {
     private fun built(name: String) = design(name).let { d -> d to PaintedWorld.of(FormEngine.build(d, 7, PaintLimits.FORM), d.skin, 7) }
 
     @Test
+    fun drawnMoversHaveTargetsAtTheirPaintedCopies() {
+        val random = kotlin.random.Random(274)
+        repeat(8) { trial ->
+            val hill = if (trial % 2 == 0) """{"k":"mountain","x":0,"z":-25,"s":14},""" else ""
+            val scale = 0.65f + random.nextFloat() * 0.3f
+            val d = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"grass","place":[
+                ${hill}{"k":"butterfly","x":-3,"z":-2,"s":$scale},
+                {"k":"lantern","x":3,"z":-3,"s":$scale}]}}""")
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val targets = TouchWorld.targetsOf(world, d)
+            for (kind in listOf(WorldKind.BUTTERFLY, WorldKind.LANTERN)) {
+                val mover = world.movers.single { it.kind == kind }
+                val index = mover.items.indexOfFirst { it.scale == scale }
+                assertTrue("$kind is painted", index >= 0)
+                val item = mover.items[index]
+                assertTrue("$kind is tappable", targets.any {
+                    it.kind == TouchKind.ITEM && it.members.contentEquals(intArrayOf(index)) &&
+                        it.x == item.x && it.y == item.y && it.z == item.z
+                })
+            }
+            assertEquals(if (hill.isEmpty()) 0 else 1, targets.count { it.kind == TouchKind.SUBJECT })
+        }
+    }
+
+    @Test
     fun drawingsWithoutSculpturesBeginAtTheVisitorsFeetAndShareOneTouchTarget() {
         val random = kotlin.random.Random(254)
         val ordinary = listOf("pavilion", "pine", "hut", "bamboo", "scholar_rock", "gate", "willow")
