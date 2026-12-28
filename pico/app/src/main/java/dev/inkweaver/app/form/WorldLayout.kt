@@ -30,6 +30,12 @@ data class WorldItem(
     val core: Float get() = kind.core * scale
 }
 
+/** Where the stone with the brush stands as a visit begins: so far ahead of the person and to their right. */
+internal const val STONE_AHEAD_M = 1.5f
+internal const val STONE_ASIDE_M = 0.7f
+/** What the near things of a world leave free round the stone. */
+private const val STONE_ROOM_M = 0.2f
+
 /** A trodden path. [points] holds x and z in metres, about 0.35 m apart, from the subject outward. */
 class WorldPath(val points: FloatArray, val width: Float)
 
@@ -407,6 +413,8 @@ class WorldLayout private constructor(
                             val padding = if (item.kind.schooling || item.kind == WorldKind.CRANE) 0.18f else 0f
                             val reach = item.reach + padding
                             fromStart(item.x, item.z) - reach >= 0.8f &&
+                                // The stone with the brush stands at the person's right hand.
+                                hypot(item.x - STONE_ASIDE_M, item.z - (VIEWER_Z - STONE_AHEAD_M)) >= reach + STONE_ROOM_M &&
                                 shadow.leavesView(item.x, item.z, reach) &&
                                 fits(item, inNearRing = true) &&
                                 items.none { other -> hypot(item.x - other.x, item.z - other.z) < reach + other.reach } &&
@@ -419,7 +427,9 @@ class WorldLayout private constructor(
             }
             // On a tightly curved path the same two shapes can fit with a smaller footprint.
             val scales = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(1f, 0.8f, 0.66f, 0.52f) else listOf(1f)
-            for (compact in scales) for (side in listOf(heavySide, -heavySide)) {
+            // A guqin goes to the left hand, for the stone has the right one.
+            val sides = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(-1f) else listOf(heavySide, -heavySide)
+            for (compact in scales) for (side in sides) {
                 val second = sites(1, -side, compact).firstOrNull() ?: continue
                 val first = sites(0, side, compact).firstOrNull { group ->
                     group.none { a -> second.any { b -> hypot(a.x - b.x, a.z - b.z) < a.reach + b.reach } }

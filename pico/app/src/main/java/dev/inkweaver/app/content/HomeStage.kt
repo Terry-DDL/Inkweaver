@@ -89,9 +89,9 @@ private const val SEAL_MIDDLE_M = 0.055f
 private const val SEAL_PAD_WIDE_M = 0.08f
 private const val SEAL_PAD_HIGH_M = 0.13f
 private const val POT_PAD_WIDE_M = 0.09f
-private const val POT_PAD_HIGH_M = 0.24f
+private const val POT_PAD_HIGH_M = 0.34f
 /** The brush's middle, over the pot's foot. */
-private const val POT_MIDDLE_M = 0.13f
+private const val POT_MIDDLE_M = 0.17f
 private const val SCROLL_PAD_WIDE_M = 0.2f
 private const val SCROLL_PAD_HIGH_M = 0.06f
 /** The pads are laid out on one flat panel before this place over the stone's top. */
@@ -774,6 +774,7 @@ fun HomeStage(
                     jadeSeal = jadeAt[0],
                     being = being,
                     pen = pen,
+                    longBrush = brush.held,
                     pointerSeal = flying ?: jadeAt[0]?.takeIf { padHeld[0] },
                 ),
             )

@@ -85,6 +85,6 @@ internal class StoneThings : AutoCloseable {
         /** The rolled scroll's paper is this much longer than the shortest, across the stone. */
         const val SCROLL_LONG = 2.2f
         private val BRUSH_FOOT = P3(-0.008f, 0.016f, 0f)
-        private const val BRUSH_WIDE_M = 0.09f
+        private const val BRUSH_WIDE_M = 0.125f
     }
 }

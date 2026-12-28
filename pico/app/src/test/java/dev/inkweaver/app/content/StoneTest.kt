@@ -57,7 +57,7 @@ class StoneTest {
             val head = head()
             val spot = StoneSpot.beside(head) { _, _ -> true }
             val dx = spot.x - head.x; val dz = spot.z - head.z
-            assertEquals("seed $seed", 1.0f, dx * head.rz - dz * head.rx, 1e-3f)
+            assertEquals("seed $seed", 1.5f, dx * head.rz - dz * head.rx, 1e-3f)
             assertEquals("seed $seed", 0.7f, dx * head.rx + dz * head.rz, 1e-3f)
             // Its front is towards the person.
             val front = spot.at(P3(0f, 0f, 1f), 0f) - P3(spot.x, 0f, spot.z)

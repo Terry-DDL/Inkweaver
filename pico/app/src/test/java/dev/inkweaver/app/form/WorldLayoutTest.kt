@@ -51,6 +51,8 @@ class WorldLayoutTest {
             assertTrue("$label answers stand on opposite sides", sides[0] * sides[1] < 0)
             val near = w.items.filter { it.piece in answers.values.flatten().map(WorldItem::piece) }
             for (i in near) {
+                if (i.kind == WorldKind.GUQIN) assertTrue("$label: the guqin is at the left hand", i.x < 0f)
+                assertTrue("$label: the stone's place is free of $i", hypot(i.x - STONE_ASIDE_M, i.z - (7f - STONE_AHEAD_M)) >= i.reach)
                 val distance = hypot(i.x, 7f - i.z)
                 assertTrue("$label viewer clearance $i", distance - i.reach >= 0.8f)
                 val innerEdge = abs(atan2(i.x, 7f - i.z)) - asin(i.reach / distance)

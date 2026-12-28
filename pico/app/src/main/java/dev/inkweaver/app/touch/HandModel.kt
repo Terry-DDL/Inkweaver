@@ -41,9 +41,9 @@ internal object HandModel {
 
     /** The shaft passes through the pinch midpoint. Tapered bristles point toward the writing surface. */
     /** Where the brush in this hand ends. */
-    fun brushTip(pose: HandPose): P3 {
+    fun brushTip(pose: HandPose, long: Float = 1f): P3 {
         val frame = handFrame(pose.side, pose.joints)!!
-        return pose.pinchPoint + brushAxis(pose, frame) * (BRUSH_TIP * frame.width)
+        return pose.pinchPoint + brushAxis(pose, frame) * (BRUSH_TIP * frame.width * long)
     }
 
     /** The handle rises out past the thumb while the bristles lean into the writing surface. */
@@ -52,10 +52,10 @@ internal object HandModel {
 
     const val BRUSH_TIP = 1.16f
 
-    fun brush(pose: HandPose): PaintedBatch {
+    fun brush(pose: HandPose, long: Float = 1f): PaintedBatch {
         val frame = handFrame(pose.side, pose.joints)!!
         val axis = brushAxis(pose, frame)
-        return brushAlong(pose.pinchPoint, axis, frame.across.reject(axis).unit()!!, frame.width)
+        return brushAlong(pose.pinchPoint, axis, frame.across.reject(axis).unit()!!, frame.width * long)
     }
 
     /** A brush held at [center] by a hand [w] wide: [axis] runs from the handle to the hairs, [across] square to it. */

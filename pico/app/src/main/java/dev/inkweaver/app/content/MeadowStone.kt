@@ -1,6 +1,8 @@
 package dev.inkweaver.app.content
 
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.form.STONE_AHEAD_M
+import dev.inkweaver.app.form.STONE_ASIDE_M
 import dev.inkweaver.app.paint.Noise
 import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.touch.cross
@@ -181,7 +183,7 @@ internal class StoneSpot(val x: Float, val z: Float, val yawDeg: Float) {
     companion object {
         private const val RAD = (PI / 180.0).toFloat()
         /** Ahead and to the right of the person; the first is the wanted one, the others where something stands there. */
-        private val PLACES = listOf(1.0f to 0.7f, 1.25f to 0.65f, 1.0f to 1.0f, 0.8f to 0.85f, 1.5f to 0.9f, 1.7f to 0.6f, 0.55f to 0.95f)
+        private val PLACES = listOf(STONE_AHEAD_M to STONE_ASIDE_M, 1.7f to 0.65f, 1.5f to 1.0f, 1.3f to 0.85f, 1.9f to 0.9f, 2.1f to 0.6f, 1.0f to 0.95f)
         const val LEFT_BEHIND_M = 6f
         private const val SEEN_COS = 0.5f
 

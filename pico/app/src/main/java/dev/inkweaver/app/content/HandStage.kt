@@ -34,6 +34,8 @@ internal class HandScene(
     val being: BeingSpace? = null,
     /** Where the line now being drawn ends. */
     val pen: P3? = null,
+    /** The brush from the stone is the long one, not the desk's. */
+    val longBrush: Boolean = false,
     /** Where a seal is that a pointer holds or has sent off. */
     val pointerSeal: P3? = null,
 )
@@ -149,9 +151,10 @@ internal class HandStage(context: Context) : AutoCloseable {
         // Held a little before the thing along the same line of sight: the sheet's panel covers what is within a few
         // centimetres of it.
         val before = at?.let { it - ((it - scene.eyes).unit() ?: return@let it) * LIFT_M }
+        val long = if (scene.longBrush) LONG_BRUSH else 1f
         var led = if (seen || before == null) null else leading(scene.eyes, before, pressed = !up, up = up)
         if (led != null && before != null && scene.pen != null) {
-            val shift = before - HandModel.brushTip(led)
+            val shift = before - HandModel.brushTip(led, long)
             led = led.copy(joints = led.joints.map { it + shift })
         }
         val brush = if (scene.pen == null) null else when {
@@ -159,7 +162,7 @@ internal class HandStage(context: Context) : AutoCloseable {
             live.left?.pinch == true && live.right?.pinch != true -> HandSide.LEFT
             else -> HandSide.RIGHT
         }
-        entity.frame(live, led, brush)
+        entity.frame(live, led, brush, long)
     }
 
     private fun leading(eyes: P3, at: P3, pressed: Boolean, up: Boolean): HandPose? {
@@ -184,6 +187,8 @@ internal class HandStage(context: Context) : AutoCloseable {
         const val ONE_ACT_MS = 800L
         const val STROKE_MS = 700L
         const val TAP_MARGIN_M = 0.25f
+        /** As long as the brush that stands in the pot. */
+        const val LONG_BRUSH = 1.55f
         const val CALL_SHOWN_MS = 2_000L
 
         fun activityOf(context: Context): Activity? =

@@ -24,14 +24,14 @@ internal class HandEntity : AutoCloseable {
     private var closed = false
 
     /** Returns the poses displayed, including the pointer fallback when neither tracked hand is present. */
-    fun frame(hands: Hands, pointer: HandPose? = null, brushSide: HandSide? = null): Hands {
+    fun frame(hands: Hands, pointer: HandPose? = null, brushSide: HandSide? = null, brushLong: Float = 1f): Hands {
         check(!closed)
         val shown = if (hands.left == null && hands.right == null && pointer != null) {
             if (pointer.side == HandSide.LEFT) Hands(left = pointer) else Hands(right = pointer)
         } else hands
         left.show(shown.left, HandModel::mesh)
         right.show(shown.right, HandModel::mesh)
-        brush.show(brushSide?.let(shown::get), HandModel::brush)
+        brush.show(brushSide?.let(shown::get)) { HandModel.brush(it, brushLong) }
         return shown
     }
 
