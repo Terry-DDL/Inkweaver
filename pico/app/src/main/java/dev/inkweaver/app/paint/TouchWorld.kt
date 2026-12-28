@@ -9,6 +9,7 @@ import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.touch.MoverFish
 import dev.inkweaver.app.touch.NearCue
 import dev.inkweaver.app.touch.NearSign
+import dev.inkweaver.app.touch.TouchFace
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
@@ -73,7 +74,38 @@ internal object TouchWorld {
             val r = i.reach.coerceIn(0.18f, 0.6f)
             TouchTarget(kind, i.x, i.y + height * i.scale, i.z, r, r * 2, TouchShape.SPHERE, nearCue = cue(i, sign))
         }
-        return subjectsAndSchools + stationary
+        val scenery = world.worldItems.any { it.drawnScenery }
+        return if (scenery) listOfNotNull(sceneryTarget(world)) + subjectsAndSchools.drop(1) + stationary
+        else subjectsAndSchools + stationary
+    }
+
+    /** Sample the painted front surfaces around eye height, using the same geometry the visitor sees. */
+    private fun sceneryTarget(world: PaintedWorld): TouchTarget? {
+        val eye = NearOutline.visitor
+        val faces = world.itemRanges.flatMap { (item, ranges) ->
+            if (!item.drawnScenery) return@flatMap emptyList()
+            val nearest = HashMap<Int, Pair<Float, TouchFace>>()
+            val radius = (item.core * 0.45f).coerceIn(0.25f, 0.85f)
+            for (range in ranges) {
+                if (range.batch.texture != PaintTexture.GRAIN || range.batch.transparent) continue
+                val positions = range.batch.positions
+                for (v in range.from * 3 until range.to * 3 step 3) {
+                    val x = positions[v]; val y = positions[v + 1]; val z = positions[v + 2]
+                    val ahead = eye[2] - z
+                    if (ahead < 3f || y < -0.15f) continue
+                    val dx = x - eye[0]; val dy = y - eye[1]
+                    val score = dx * dx + ahead * ahead + 3f * dy * dy
+                    val band = kotlin.math.floor(x / (radius * 2f)).toInt()
+                    if (score < (nearest[band]?.first ?: Float.POSITIVE_INFINITY)) {
+                        nearest[band] = score to TouchFace(x, y, z, radius)
+                    }
+                }
+            }
+            nearest.values.sortedBy { it.first }.take(5)
+        }.sortedBy { it.first }.take(24).map { it.second }
+        val first = faces.firstOrNull() ?: return null
+        return TouchTarget(TouchKind.SUBJECT, first.x, first.y, first.z, first.radius, first.radius * 2f,
+            TouchShape.SPHERE, faces = faces)
     }
 
     private fun cue(item: WorldItem, sign: NearSign) = NearCue(item.kind, sign, 4f + 6f * checkNotNull(item.nearAnswer))

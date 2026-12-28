@@ -47,7 +47,8 @@ class PreparedActs(
             )
             val index = java.util.IdentityHashMap<PaintedBatch, Int>()
             for ((i, b) in batches.withIndex()) index[b] = i
-            val items = world.itemRanges.map { (item, ranges) ->
+            val items = world.itemRanges.mapNotNull { (item, ranges) ->
+                if (item.drawnScenery) return@mapNotNull null
                 ActItem(item, ranges.mapNotNull { r -> index[r.batch]?.let { ItemSpan(it, r.from, r.to) } })
             }.filter { it.spans.isNotEmpty() }
             val kindRules = HashMap<WorldKind, List<ActRule>>()

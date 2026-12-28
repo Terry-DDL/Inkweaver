@@ -86,12 +86,14 @@ internal fun PaintedWorld.everything(includeMover: (WorldItem) -> Boolean): List
 }
 
 /** Tall scenery between the cloud summit at (0, 7) and the central flight space. */
-internal fun PaintedWorld.countMiddleIntruders(): Int {
+internal fun PaintedWorld.countMiddleIntruders(ignored: Map<PaintedBatch, List<ItemRange>> = emptyMap()): Int {
     var hits = 0
     for (b in batches) {
         if (b.layer == PaintLayer.RIDGES || b.layer == PaintLayer.SCULPTURE) continue
         val pos = b.positions
+        val spans = ignored[b].orEmpty()
         for (i in pos.indices step 3) {
+            if (spans.any { i / 3 in it.from until it.to }) continue
             if (pos[i + 1] > 0.75f && pos[i + 2] in -3.5f..6.2f && abs(pos[i]) < 2.8f) hits++
         }
     }

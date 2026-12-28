@@ -21,7 +21,9 @@ import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.paint.WorldLight
 import dev.inkweaver.app.form.WorldPlan
 import dev.inkweaver.app.touch.ActPlayer
+import dev.inkweaver.app.paint.CarpetLayout
 import dev.inkweaver.app.paint.Contours
+import dev.inkweaver.app.paint.SkyPanorama
 import dev.inkweaver.app.paint.CreatureLife
 import dev.inkweaver.app.touch.Obstacle
 import dev.inkweaver.app.paint.PaintLayer
@@ -56,7 +58,7 @@ import kotlin.math.tan
 import kotlin.system.exitProcess
 
 private const val USE = """look.sh <answer.json> [--from person|front|three|side] [--at metres] [--times 0,2,4] [--being] [--near-sign guqin]
-    [--mood dawn] [--ground grass] [--light sun] [--setting land] [--seed 7] [--size 640x480] [--before name] [--from head|headfront] out.png (made-SEED.json is a made-up being)"""
+    [--sky panorama.rgb] [--fov 79] [--mood dawn] [--ground grass] [--light sun] [--setting land] [--seed 7] [--size 640x480] [--before name] [--from head|headfront] out.png (made-SEED.json is a made-up being)"""
 
 /** One picture of an answer as the app paints and moves it, without an emulator (docs/fast-loop.md). */
 fun main(args: Array<String>) {
@@ -77,10 +79,7 @@ fun main(args: Array<String>) {
     if (parsed !is DesignResult.Success) { println("not read: ${plain[0]}: $parsed"); exitProcess(1) }
     var picture = frames(withWorld(parsed.design, options), options)
     options["join"]?.let { path ->
-        val before = DataInputStream(File(path).inputStream().buffered()).use { s ->
-            val w = s.readInt(); val h = s.readInt()
-            Picture(w, h, ByteArray(w * h * 3).also { s.readFully(it) })
-        }
+        val before = readRawPicture(File(path))
         // One moment stands side by side; a row of moments stands above its other build.
         val beside = before.w <= before.h * 2
         val both = if (beside) Picture(before.w + picture.w + 8, max(before.h, picture.h)) else Picture(max(before.w, picture.w), before.h + picture.h + 8)
@@ -93,6 +92,17 @@ fun main(args: Array<String>) {
     else writePng(out, picture)
 }
 
+/** The same big-endian dimensions and packed RGB bytes that --raw writes. */
+private fun readRawPicture(file: File): Picture = DataInputStream(file.inputStream().buffered()).use { input ->
+    val width = input.readInt()
+    val height = input.readInt()
+    val byteCount = width.toLong() * height * 3
+    require(width > 0 && height > 0 && byteCount in 1..Int.MAX_VALUE && file.length() == byteCount + 8) {
+        "Invalid raw picture dimensions or pixel count: ${file.name}"
+    }
+    Picture(width, height, ByteArray(byteCount.toInt()).also(input::readFully))
+}
+
 private inline fun <reified T : Enum<T>> named(text: String?, other: T): T = if (text == null) other else enumValueOf<T>(text.uppercase())
 
 private fun withWorld(d: FormDesign, o: Map<String, String>): FormDesign {
@@ -102,6 +112,7 @@ private fun withWorld(d: FormDesign, o: Map<String, String>): FormDesign {
     val plan = WorldPlan(
         mood = named<Mood>(o["mood"], w.mood), ground = ground, ridge = w.ridge, light = named<SkyLight>(o["light"], w.light),
         scatter = w.scatter, place = w.place, setting = o["setting"]?.let { named<Setting>(it, Setting.LAND) } ?: w.setting,
+        space = w.space, landmark = w.landmark,
     )
     return FormDesign(d.name, d.story, d.kind, d.viewDistance, d.skin, d.parts, d.details, plan, d.nature, d.life)
 }
@@ -390,16 +401,16 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
     val (width, height) = (o["size"] ?: "640x480").split("x").map { it.toInt() }
     val being = "being" in o
     val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
-    val stage = SubjectStage(d, world, seed)
-    val midX = stage.midX; val midY = stage.midY; val midZ = stage.midZ
-    val front = stage.front; val reach = stage.reach
+    val stage = if (world.batches.any { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }) SubjectStage(d, world, seed) else null
+    val midX = stage?.midX ?: 0f; val midY = stage?.midY ?: 0f; val midZ = stage?.midZ ?: 0f
+    val front = stage?.front ?: 0f; val reach = stage?.reach ?: 0f
 
     // Where the person stands: at the start of the app, or [at] metres from the middle of the being, never inside it.
     val from = o["from"] ?: "person"
     val turn = when (from) { "front" -> 0f; "three" -> 35f; "side" -> 90f; "head" -> 35f; "headfront" -> 0f; "person" -> null; else -> error("--from $from") }
     val angle = if (turn == null) (PI / 2).toFloat() else front + turn * PI.toFloat() / 180f
     val at = o["at"]?.toFloat()
-    val away = max(at ?: if (turn == null) 7f - midZ else reach * 2f + 1.5f, max(stage.x1 - stage.x0, stage.z1 - stage.z0) / 2 + 0.15f)
+    val away = max(at ?: if (turn == null) 7f - midZ else reach * 2f + 1.5f, (stage?.let { max(it.x1 - it.x0, it.z1 - it.z0) } ?: 0f) / 2 + 0.15f)
     // A close view of the head: the middle of the eyes, seen from level with it.
     val eyes = d.details.filterIsInstance<Eye>().flatMap { e -> (if (e.mirror) listOf(1f, -1f) else listOf(1f)).map { P3(e.center.x, e.center.y, e.center.z * it) } }
     val face = if (from.startsWith("head") && eyes.isNotEmpty()) P3(eyes.map { it.x }.average().toFloat(), eyes.map { it.y }.average().toFloat(), eyes.map { it.z }.average().toFloat()) else null
@@ -418,6 +429,8 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
             ?: error("No near target named $name")
     }
     val warm = near?.let { nearSignBatches(world, it, eye) }.orEmpty()
+    val sky = if (being) null else o["sky"]?.let { readRawPicture(File(it)) }
+    val panorama = SkyPanorama.of(world.mood, world.light, world.setting, world.ground)
 
     val times = (o["times"] ?: "0").split(",").map { it.toFloat() }.sorted()
     val pictures = ArrayList<Picture>()
@@ -428,22 +441,30 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         while (first || t < moment - dt / 2) {
             if (!first) t += dt
             first = false
-            stage.step(dt, t, eye)
+            stage?.step(dt, t, eye)
         }
-        val posed = stage.posedBatches(away)
-        val life = stage.life
-        val squash = life.squashY.coerceIn(0.6f, 1.45f)
+        val posed = stage?.posedBatches(away).orEmpty()
+        val life = stage?.life
+        val squash = life?.squashY?.coerceIn(0.6f, 1.45f) ?: 1f
         val target = if (near != null) floatArrayOf(near.x, near.y, near.z)
+        else if (life == null) floatArrayOf(eye[0], eye[1] + 2.1f, eye[2] - 7f)
         else if (face != null) floatArrayOf(face.x + life.offsetX, life.offsetY + (face.y - headR * 0.15f) * life.scaleMul * squash, face.z + life.offsetZ)
         else floatArrayOf(midX + life.offsetX, life.offsetY + midY * life.scaleMul * squash, midZ + life.offsetZ)
-        val render = Renderer(width, height, eye, target, if (face != null) 40f else if (away < 1.5f) 70f else 55f)
+        val fov = o["fov"]?.toFloat() ?: if (stage == null) 74f else if (face != null) 40f else if (away < 1.5f) 70f else 55f
+        val render = Renderer(width, height, eye, target, fov)
         val palette = world.palette
         if (being) Painter.rgb(0xece5d4).let { render.sky(it, it, it) }
-        else render.sky(Painter.rgb(palette.top), Painter.rgb(palette.paper), Painter.rgb(palette.paper))
+        else if (sky != null && panorama != null) {
+            render.panorama(sky, panorama.offsetU(world.sunDir), world.sunDir,
+                Painter.rgb(panorama.discColor).map(WorldLight::srgbToLinear).toFloatArray(),
+                if (world.light == SkyLight.MOON) 0.066f else 0.05f)
+        } else render.sky(Painter.rgb(palette.top), Painter.rgb(palette.paper), Painter.rgb(palette.paper))
         ground?.let { (mesh, texture) -> render.draw(mesh, texture) }
-        val all = around + posed
+        val grass = if (sky == null) emptyList() else carpetAt(world, eye, target)
+        val all = around + posed + grass
+        if (sky != null) println("preview triangles: ${all.sumOf { it.triangles } + (ground?.first?.triangles ?: 0)}")
         for (b in all.filter { !it.transparent } + all.filter { it.transparent }) {
-            render.draw(b, if (b.texture == PaintTexture.SKIN && stage.skin != null) stage.skin else sheetTexture(b.texture))
+            render.draw(b, if (b.texture == PaintTexture.SKIN && stage?.skin != null) stage.skin else sheetTexture(b.texture))
         }
         for (outline in warm) render.draw(outline, null)
         pictures += render.picture()
@@ -517,12 +538,36 @@ private fun surroundings(world: PaintedWorld): List<PaintedBatch> {
     return all
 }
 
-private fun copy(b: PaintedBatch, x: Float, y: Float, z: Float, yaw: Float, scale: Float): PaintedBatch {
+private fun carpetAt(world: PaintedWorld, eye: FloatArray, target: FloatArray): List<PaintedBatch> {
+    val carpet = world.carpet ?: return emptyList()
+    val dx = target[0] - eye[0]; val dz = target[2] - eye[2]
+    val line = max(hypot(dx, dz), 1e-5f)
+    return buildList {
+        for ((i, ring) in carpet.rings.withIndex()) {
+            val layout = CarpetLayout(ring, carpet.open[i], carpet.ground, carpet.clear)
+            layout.follow(eye[0], eye[2]) { _, _, _ -> }
+            for ((s, sector) in layout.copies.withIndex()) {
+                if (!layout.seen(s, dx / line, dz / line)) continue
+                for (c in sector.filterNotNull()) {
+                    add(copy(world.carpetBatches[i], c.x, c.y, c.z, c.yaw, 1f, c.height, if (c.mirrored) -1f else 1f))
+                }
+            }
+        }
+        for ((i, ribbon) in carpet.ribbonMeshes.withIndex()) {
+            if (ribbon.seen(eye[0], eye[2], dx / line, dz / line)) add(world.carpetBatches[carpet.rings.size + i])
+        }
+    }
+}
+
+private fun copy(
+    b: PaintedBatch, x: Float, y: Float, z: Float, yaw: Float, scale: Float,
+    height: Float = scale, width: Float = scale,
+): PaintedBatch {
     val c = cos(yaw); val s = sin(yaw)
     val p = FloatArray(b.positions.size)
     for (k in p.indices step 3) {
-        val px = b.positions[k] * scale; val pz = b.positions[k + 2] * scale
-        p[k] = x + px * c + pz * s; p[k + 1] = y + b.positions[k + 1] * scale; p[k + 2] = z + pz * c - px * s
+        val px = b.positions[k] * scale; val pz = b.positions[k + 2] * width
+        p[k] = x + px * c + pz * s; p[k + 1] = y + b.positions[k + 1] * height; p[k + 2] = z + pz * c - px * s
     }
     return PaintedBatch(b.texture, b.layer, p, b.uvs, b.colors, b.inkColors, b.indices, b.transparent, b.twoSided)
 }

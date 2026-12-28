@@ -5,6 +5,7 @@ import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
+import dev.inkweaver.app.form.sceneryApproach
 import java.util.IdentityHashMap
 import kotlin.math.PI
 import kotlin.math.abs
@@ -233,7 +234,9 @@ internal object SkyPlan {
         val grounded = ArrayList<WorldItem>()
         val away = if (atan2(sunRay[0], -sunRay[2]) >= 0f) -1f else 1f
 
+        val hasScenery = world.items.firstOrNull()?.drawnScenery == true
         for (raw in world.items) {
+            if (raw.drawnScenery || hasScenery && raw.nearAnswer != null) { map[raw] = raw; continue }
             if (WorldKit.moves(raw.kind)) { map[raw] = raw; continue }
             val dx0 = raw.x - VIEWER_X; val dz0 = raw.z - VIEWER_Z; val dV0 = hypot(dx0, dz0)
             val baseA = if (dV0 > 0.2f) atan2(dz0, dx0) else -PI.toFloat() * 0.5f + away * 0.9f
@@ -281,6 +284,7 @@ internal object SkyPlan {
             }
             fun clear(c: WorldItem, sep: Boolean): Boolean {
                 val e = envelope(c)
+                if (hasScenery && !isCloud && sceneryApproach(c.x, c.z, c.reach)) return false
                 if (!isCloud && hypot(c.x, c.z) < WorldLayout.RING_OUTER) return false
                 if (hitsSunCylinder(c.x, c.z, e[0], e[1], e[2], sunRay) || hitsMiddleCorridor(c.x, c.z, e[0], e[2])) return false
                 return !(sep && !isCloud && raw.kind != WorldKind.MOUNTAIN && grounded.any { hypot(it.x - c.x, it.z - c.z) < 2.2f })
@@ -655,6 +659,7 @@ internal object SkyPlan {
         for ((idx, raw) in world.items.withIndex()) {
             // What floats on its own, as a sky lantern does, has nothing to stand on.
             if (raw.kind.airborne || WorldKit.moves(raw.kind) || raw.kind == WorldKind.MOUNTAIN) continue
+            if (raw.drawnScenery && raw.reach < CRAG_LEAST_REACH && raw.kind !in TREES && raw.kind !in BUILDINGS && raw.kind !in ROCKS) continue
             val item = adjusted[raw] ?: raw
             val dV = hypot(item.x - VIEWER_X, item.z - VIEWER_Z)
             if (dV < summitRimRadius(atan2(item.z - VIEWER_Z, item.x - VIEWER_X), seed) * 1.05f) continue

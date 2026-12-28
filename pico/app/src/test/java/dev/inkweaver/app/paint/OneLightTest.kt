@@ -54,6 +54,27 @@ class OneLightTest {
         assertTrue("$seed $mood shadow away from the sun", x / n * plan.lightDir[0] + z / n * plan.lightDir[2] < -0.2f)
     }
 
+    @Test
+    fun lowLightCastsLongFixedShadowsWithoutStackingTheirOpacity() {
+        val palette = MoodPalette.DUSK
+        for ((seed, kind) in listOf(19L to WorldKind.WILLOW, 26L to WorldKind.HOUSE, 37L to WorldKind.PAGODA)) {
+            val light = PlacePlan.of(seed, Mood.DUSK, SkyPanorama.DUSK).lightDir
+            val (sx, sz) = Painter.shadowDir(light)
+            val item = WorldItem(kind, 1f, 0f, -2f, 0f, 0.85f)
+            fun shadow(items: List<WorldItem>) = ContactShadows.of(
+                Footprint(emptyList()), items, Ground.GRASS, palette, light = light, longCast = true,
+            ).items!!
+            val single = shadow(listOf(item))
+            val overlap = shadow(listOf(item, item))
+            assertTrue(single.positions.contentEquals(overlap.positions))
+            assertTrue(single.colors.contentEquals(overlap.colors))
+            val cast = (0 until single.positions.size / 3).filter { single.colors[it * 4 + 3] > 0.1f }.maxOf {
+                (single.positions[it * 3] - item.x) * sx + (single.positions[it * 3 + 2] - item.z) * sz
+            }
+            assertTrue("shadow of $kind reaches $cast m", cast > 2f * kind.height * item.scale)
+        }
+    }
+
     /**
      * The same ranges with the light on the other side. Where a mountain keeps its shape in both, the one that faces
      * the sun is the paler.
@@ -99,7 +120,8 @@ class OneLightTest {
         val drawing = FormEngine.inflate(strokes("beast"))!!
         for (seed in listOf(2L, 7L, 12L, 33L)) {
             val world = PaintedWorld.of(drawing, seed, setting = Setting.LAND)
-            val plan = PlacePlan.of(seed, world.mood)
+            val sky = SkyPanorama.of(world.mood, world.light, world.setting, world.ground)
+            val plan = PlacePlan.of(seed, world.mood, sky)
             assertTrue("$seed", plan.lightDir.contentEquals(world.sunDir))
             val at = world.subjectShadow!!.positions
             var x = 0f

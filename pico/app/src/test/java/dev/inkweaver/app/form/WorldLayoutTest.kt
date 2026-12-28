@@ -16,10 +16,14 @@ class WorldLayoutTest {
         for ((n, i) in w.items.withIndex()) {
             assertTrue("$label $i", listOf(i.x, i.y, i.z, i.yaw, i.scale).all { it.isFinite() } && i.scale > 0)
             val r = hypot(i.x, i.z)
-            if (i.piece !in nearPieces) {
+            if (!i.drawnScenery && i.piece !in nearPieces) {
                 assertTrue("$label ring $i", r + i.reach <= WorldLayout.RING_INNER || r - i.reach >= WorldLayout.RING_OUTER)
             }
-            for (m in w.items.drop(n + 1)) assertTrue("$label $i overlaps $m", !overlaps(i, m))
+            for (m in w.items.drop(n + 1)) {
+                // The painted-surface check covers the clearance between the two front groups.
+                if (i.drawnScenery && m.piece in nearPieces) continue
+                assertTrue("$label $i overlaps $m", !overlaps(i, m))
+            }
             for (mesh in meshes) for (v in mesh.positions.indices step 3) {
                 val d = hypot(mesh.positions[v] - i.x, mesh.positions[v + 2] - i.z)
                 assertTrue("$label $i touches the sculpture", d >= i.reach - 0.01f)
@@ -116,8 +120,8 @@ class WorldLayoutTest {
     }
 
     @Test
-    fun placedItemsStayNearWhereTheyWereAsked() {
-        val d = design("land")
+    fun placementsAroundASculptureStayNearWhereTheyWereAsked() {
+        val d = design("fish")
         val w = WorldLayout.of(d, 1)
         assertTrue(w.items.size > d.world.place.size)
         d.world.place.forEachIndexed { n, p ->
@@ -160,7 +164,7 @@ class WorldLayoutTest {
             }
         }
         // One that stands clear stays where it was asked for.
-        val far = parsed("""{"world":{"ground":"grass","place":[{"k":"mountain","x":20,"z":-40,"s":4}]}}""")
+        val far = parsed("""{"parts":[{"k":"ball","c":[0,1,0],"s":[1,1,1]}],"world":{"ground":"grass","place":[{"k":"mountain","x":20,"z":-40,"s":4}]}}""")
         val kept = FormEngine.build(far, 1).world.items.first { it.kind == WorldKind.MOUNTAIN }
         assertEquals(20f, kept.x, 0f); assertEquals(-40f, kept.z, 0f)
     }
