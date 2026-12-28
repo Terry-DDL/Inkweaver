@@ -72,7 +72,7 @@ class SkyCelestialTest {
             Triple(Mood.NIGHT, SkyLight.MOON, 0.347f),
         )
         for ((mood, light, elevation) in cases) {
-            val panorama = checkNotNull(SkyPanorama.of(mood, light, Setting.LAND, Ground.GRASS))
+            val panorama = checkNotNull(SkyPanorama.of(mood, light, Setting.LAND))
             for (seed in listOf(14L, 53L, 96L, 127L)) {
                 val plan = PlacePlan.of(seed, mood, panorama)
                 val original = PlacePlan.of(seed, mood)
@@ -89,11 +89,12 @@ class SkyCelestialTest {
                     assertTrue(core.red >= core.green && core.green >= core.blue && core.green > 0.60f)
                 }
             }
-            assertNull(SkyPanorama.of(mood, SkyLight.NONE, Setting.LAND, Ground.GRASS))
-            assertNull(SkyPanorama.of(mood, light, Setting.LAND, Ground.SAND))
-            assertNull(SkyPanorama.of(mood, light, Setting.LAND, Ground.SNOW))
-            assertNull(SkyPanorama.of(mood, light, Setting.WATER, Ground.WATER))
-            assertNull(SkyPanorama.of(mood, light, Setting.UNDERWATER, Ground.SAND))
+            assertNull(SkyPanorama.of(mood, SkyLight.NONE, Setting.LAND))
+            // Land, water, the legacy worlds that name no setting and the air above: one sky each.
+            for (setting in listOf(Setting.WATER, Setting.AIR, null)) assertEquals(panorama, SkyPanorama.of(mood, light, setting))
+            assertNull(SkyPanorama.of(mood, light, Setting.UNDERWATER))
+            assertNull(SkyPanorama.of(Mood.STORM, light, Setting.WATER))
+            assertNull(SkyPanorama.of(Mood.SNOW, light, Setting.LAND))
         }
     }
 

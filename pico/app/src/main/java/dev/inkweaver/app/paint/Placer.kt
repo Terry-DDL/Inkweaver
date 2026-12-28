@@ -77,7 +77,7 @@ internal class Placer(
     private val c = cos(yaw)
     private val s = sin(yaw)
     /** On a slope the plinth of a building reaches down to the ground; the layout has set the building on its terrace. */
-    private val skirtFloor = if (!land.flat && p.item.kind in WorldLayout.TERRACED) {
+    private val skirtFloor = if (!land.flat && !p.item.adrift && p.item.kind in WorldLayout.TERRACED) {
         min(WorldLayout.around(p.item, land).min(), land.lowest(p.item.x, p.item.z, WorldLayout.footing(p.item))) - 0.12f * p.item.scale
     } else Float.POSITIVE_INFINITY
 

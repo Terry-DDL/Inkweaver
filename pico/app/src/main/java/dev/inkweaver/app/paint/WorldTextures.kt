@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Color
 import android.graphics.Rect
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
@@ -445,7 +446,33 @@ object WorldTextures {
             }
             strip(0, w - shift, shift)
             strip(w - shift, w, 0)
+            drawSea(resources, key, color)
             return color
+        } finally {
+            source.recycle()
+        }
+    }
+
+    /** Paints the sea of cloud over the lower half of [sky], turned as far as the sky above it. */
+    internal fun drawSea(resources: Resources, key: SkyKey, sky: Bitmap) {
+        val sea = key.sea ?: return
+        val id = when (sea) {
+            CloudSea.DAWN -> R.drawable.sea_dawn
+            CloudSea.NOON -> R.drawable.sea_noon
+            CloudSea.DUSK -> R.drawable.sea_dusk
+            CloudSea.NIGHT -> R.drawable.sea_night
+            CloudSea.STORM -> R.drawable.sea_storm
+        }
+        val source = BitmapFactory.decodeResource(resources, id) ?: return
+        try {
+            val w = sky.width
+            val half = sky.height / 2
+            val canvas = Canvas(sky)
+            val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
+            val shift = Math.floorMod(kotlin.math.round(sea.sky.offsetU(key.toward.toFloatArray()) * w).toInt(), w)
+            for (left in intArrayOf(shift - w, shift)) {
+                canvas.drawBitmap(source, null, Rect(left, half, left + w, sky.height), smooth)
+            }
         } finally {
             source.recycle()
         }
@@ -612,14 +639,33 @@ object WorldTextures {
     }
 
     /** Ground disc bitmaps porting all 5 grounds (`WATER`, `GRASS`, `SAND`, `SNOW`, `CLOUD`). */
-    fun buildGroundBitmaps(
+    internal fun buildGroundBitmaps(
         ground: Ground,
         palette: MoodPalette,
         patches: GroundLight? = null,
         w: Int = 1024,
         h: Int = 1024,
         light: FloatArray = Painter.LIGHT,
+        /** The painted sky over it, which water reflects. */
+        sky: SkyPanorama? = null,
     ): GroundBitmaps {
+        val (color, ink) = groundPixels(ground, palette, patches, w, h, light, sky)
+        fun bitmap(px: IntArray) = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply { isPremultiplied = false }
+        return GroundBitmaps(color = bitmap(color), ink = bitmap(ink))
+    }
+
+    /** The colour and the ink picture of the ground, as straight ARGB. */
+
+    internal fun groundPixels(
+        ground: Ground,
+        palette: MoodPalette,
+        patches: GroundLight? = null,
+        w: Int = 1024,
+        h: Int = 1024,
+        light: FloatArray = Painter.LIGHT,
+        /** The painted sky over it, which water reflects. */
+        sky: SkyPanorama? = null,
+    ): Pair<IntArray, IntArray> {
         val pxC = IntArray(w * h)
         val pxM = IntArray(w * h)
         val maxR = WorldSkyGround.GROUND_RADIUS
@@ -627,6 +673,7 @@ object WorldTextures {
         val mPap = rgb(palette.inkPaper)
         val ink = floatArrayOf(0.11f, 0.10f, 0.09f)
         val tintBuf = FloatArray(3)
+        val horizon = FloatArray(3)
         val meadow = if (ground == Ground.GRASS && patches != null) MeadowLight.forPalette(palette) else null
 
         fun dryGroundSample(
@@ -650,13 +697,6 @@ object WorldTextures {
                 mr, mg, mb,
             )
         }
-
-        // The sea of clouds is lit from one side. Its sample offset turns with the light.
-        val level = hypot(light[0], light[2]).coerceAtLeast(1e-6f) * hypot(Painter.LIGHT[0], Painter.LIGHT[2])
-        val turnCos = (light[0] * Painter.LIGHT[0] + light[2] * Painter.LIGHT[2]) / level
-        val turnSin = (Painter.LIGHT[0] * light[2] - Painter.LIGHT[2] * light[0]) / level
-        val litX = 1.2f * turnCos + 1.2f * turnSin
-        val litZ = 1.2f * turnSin - 1.2f * turnCos
 
         for (y in 0 until h) {
             val tv = 1f - y.toFloat() / (h - 1)
@@ -686,16 +726,20 @@ object WorldTextures {
                         // Broken horizontal sun-reflection shimmer strokes stretching toward the sun or moon (IW-69 Point 5).
                         val invR = 1f / maxOf(r, 1f)
                         val sunAlign = (dx * light[0] + dz * light[2]) * invR
-                        val sunCol = if (palette == MoodPalette.NIGHT || palette == MoodPalette.SEA_NIGHT) MOON else rgb(palette.sun)
+                        val sunCol = if (sky != null) rgb(sky.discColor)
+                            else if (palette == MoodPalette.NIGHT || palette == MoodPalette.SEA_NIGHT) MOON else rgb(palette.sun)
                         val glintBand = smoothstep(0.76f, 0.99f, sunAlign) * smoothstep(3.5f, 11f, r) * (1f - smoothstep(45f, 88f, r))
                         val glintStroke = smoothstep(0.54f, 0.76f, fb2(dx * 0.42f + 1.7f, dz * 4.6f - 0.9f, 2, 71))
                         val glint = glintBand * glintStroke * 0.58f
                         val ton = (smoothstep(0.42f, 0.80f, b) * 0.30f + ring * 0.36f + line * 0.18f) * fadeDist
-                        val pf = smoothstep(4f, 62f, r) * 0.86f
-                        val br = 0.30f + (pap[0] - 0.30f) * pf + 0.18f * brush
-                        val bg = 0.57f + (pap[1] - 0.57f) * pf + 0.17f * brush
-                        val bb = 0.55f + (pap[2] - 0.55f) * pf + 0.14f * brush
-                        val ct = (ton * 0.62f).coerceIn(0f, 0.78f)
+                        // Far off, water under a painted sky is wholly that sky's horizon, so no edge parts the two.
+                        sky?.horizonToward(dx, dz, light, horizon)
+                        val far = if (sky == null) pap else horizon
+                        val pf = smoothstep(4f, 62f, r) * (if (sky == null) 0.86f else 1f)
+                        val br = 0.30f + (far[0] - 0.30f) * pf + 0.18f * brush
+                        val bg = 0.57f + (far[1] - 0.57f) * pf + 0.17f * brush
+                        val bb = 0.55f + (far[2] - 0.55f) * pf + 0.14f * brush
+                        val ct = (ton * 0.62f).coerceIn(0f, 0.78f) * (if (sky == null) 1f else 1f - pf)
                         val mt = (ton * 0.70f).coerceIn(0f, 0.82f)
                         val wr = br + (0.06f - br) * ct
                         val wg = bg + (0.28f - bg) * ct
@@ -709,7 +753,7 @@ object WorldTextures {
                             mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
                         )
                     }
-                    Ground.GRASS -> {
+                    Ground.GRASS, Ground.CLOUD -> {
                         val blade = smoothstep(0.58f, 0.84f, n2(dx * 6.5f, dz * 1.9f, 2)) * 0.32f * (1f - smoothstep(4f, 26f, r))
                         val ton = (smoothstep(0.40f, 0.80f, b) * 0.28f + blade) * fadeDist
                         val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
@@ -757,56 +801,12 @@ object WorldTextures {
                             dx, dz,
                         )
                     }
-                    Ground.CLOUD -> {
-                        // Sea of clouds: distinct billowing sunlit banks, cool slate undersides, and open deep gaps (IW-80).
-                        val puff = fb2(dx * 0.10f + 2f, dz * 0.10f + 4f, 4, 7)
-                        val billow = fb2(dx * 0.24f + puff * 1.3f, dz * 0.24f - puff * 1.1f, 3, 23)
-                        val puffLit = fb2((dx + litX) * 0.10f + 2f, (dz + litZ) * 0.10f + 4f, 3, 7)
-                        val density = puff * 0.62f + billow * 0.38f
-                        val bank = smoothstep(0.41f, 0.59f, density)
-                        val rim = smoothstep(0.38f, 0.52f, density) * (1f - smoothstep(0.56f, 0.72f, density))
-                        val slope = ((puffLit - puff) * 3.8f + 0.5f).coerceIn(0f, 1f)
-                        val peak = smoothstep(0.42f, 0.76f, fb2(dx * 0.15f + 9f, dz * 0.15f - 3f, 2, 41))
-                        // Cloud bank body: cool slate-blue shadowed edge rising into luminous warm-ivory sunlit crests.
-                        val shade = (smoothstep(0.35f, 0.75f, billow) * 0.65f + slope * 0.35f).coerceIn(0f, 1f)
-                        var br = 0.66f + (0.99f - 0.66f) * shade
-                        var bg = 0.74f + (0.98f - 0.74f) * shade
-                        var bb = 0.85f + (0.95f - 0.85f) * shade
-                        // Bright crisp rim where cloud billow catches the sun along a gap edge.
-                        br += (1.0f - br) * rim * slope * 0.55f
-                        bg += (0.99f - bg) * rim * slope * 0.55f
-                        bb += (0.96f - bb) * rim * slope * 0.55f
-                        // Deep misty blue-slate peaks far below in the open gaps.
-                        val vr = 0.25f + (0.44f - 0.25f) * peak
-                        val vg = 0.37f + (0.55f - 0.37f) * peak
-                        val vb = 0.51f + (0.66f - 0.51f) * peak
-                        val gapBlend = (1f - bank) * smoothstep(2.5f, 7.5f, r)
-                        var lr = br + (vr - br) * gapBlend * 0.90f
-                        var lg = bg + (vg - bg) * gapBlend * 0.90f
-                        var lb = bb + (vb - bb) * gapBlend * 0.90f
-                        val distFade = smoothstep(38f, 118f, r) * 0.52f
-                        lr += (pap[0] - lr) * distFade; lg += (pap[1] - lg) * distFade; lb += (pap[2] - lb) * distFade
-                        val mt = ((1f - bank) * 0.56f + rim * 0.16f).coerceIn(0f, 0.74f)
-                        floatArrayOf(
-                            lr, lg, lb,
-                            mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
-                            mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
-                            mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
-                        )
-                    }
                 }
                 pxC[rowOff + x] = packArgb(c6[0], c6[1], c6[2], edgeAlpha)
                 pxM[rowOff + x] = packArgb(c6[3], c6[4], c6[5], edgeAlpha)
             }
         }
-        return GroundBitmaps(
-            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888).apply {
-                isPremultiplied = false
-            },
-            ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888).apply {
-                isPremultiplied = false
-            },
-        )
+        return pxC to pxM
     }
 
     /**

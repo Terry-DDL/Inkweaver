@@ -43,9 +43,10 @@ class MeadowTest {
         for (ground in Ground.entries) for (mood in Mood.entries) {
             val w = paint(on("beast", ground, mood))
             checkWorld("$ground $mood", w)
-            assertEquals("$ground", ground == Ground.CLOUD, w.fields.isEmpty())
-            assertEquals("$ground", ground in dry, w.shadows != null)
-            assertEquals("$ground", ground in dry, w.patches != null)
+            assertTrue("$ground has nothing growing", ground == Ground.WATER || w.fields.isNotEmpty())
+            // On a summit every item may lie past the rim, and then there is no item shadow.
+            if (ground != Ground.CLOUD) assertEquals("$ground", ground in dry, w.shadows != null)
+            assertEquals("$ground", ground in dry || ground == Ground.CLOUD, w.patches != null)
         }
         for (name in FIXTURES) for (seed in 0L..2L) checkWorld("$name $seed", paint(on(name, Ground.GRASS), seed))
     }

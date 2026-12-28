@@ -31,7 +31,7 @@ object Settings {
             // Two kinds may become the same one, and then grow together.
             w.scatter.mapNotNull { s -> swap(setting, s.kind)?.let { it to s.count } }.groupBy({ it.first }, { it.second })
                 .map { (kind, counts) -> Scatter(kind, min(counts.sum(), DesignParser.most(kind)), rulesOf(kind)) },
-            w.place.mapNotNull { p -> swap(setting, p.kind)?.let { Placement(it, p.x, p.z, scale(p, it), p.rules) } },
+            w.place.mapNotNull { p -> placed(setting, p.kind)?.let { Placement(it, p.x, p.z, scale(p, it), p.rules) } },
             setting,
             w.space,
             w.landmark?.let { swap(setting, it) },
@@ -63,6 +63,10 @@ object Settings {
             else -> w.ground
         }
     }
+
+    /** A thing with its own place was drawn: in the air it is never left out. */
+    private fun placed(setting: Setting, kind: WorldKind) =
+        swap(setting, kind) ?: if (setting != Setting.AIR) null else if (kind.marine) WorldKind.ROCK else kind
 
     /** The kind to show instead of [kind], or null to leave it out. */
     internal fun swap(setting: Setting, kind: WorldKind): WorldKind? = when (setting) {
