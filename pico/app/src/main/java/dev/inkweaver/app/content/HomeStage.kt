@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
@@ -124,7 +123,6 @@ private fun deskDp(metres: Float) = (metres * DESK_PAD_DP / SEAL_PAD_M).dp
 
 /** The help beside the second seal is shown once. */
 private var endHinted = false
-private const val HOLD_TO_CALL_MS = 600L
 
 /**
  * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [DeskSeals],
@@ -212,7 +210,6 @@ fun HomeStage(
     // Where the red seal is carried, in the home's metres, and where the jade seal stands.
     val carried = remember { arrayOfNulls<Vector3>(1) }
     val jadeAt = remember { arrayOfNulls<P3>(1) }
-    val pressedAt = remember { longArrayOf(0L) }
     val onEnterDrawing: () -> Unit = {
         // Only a sheet that lies open goes: not one on its way, and not the one still coming back.
         if (!isEntered && deskFlow.depart()) {
@@ -770,31 +767,16 @@ fun HomeStage(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) pressedAt[0] = SystemClock.elapsedRealtime()
-                    }
-                }
-            }
-            .pointerInput(Unit) {
                 // Touch (IW-16A): a tap on an invisible world collider is reported once to the controller, which decides
                 // whether the world stands. Drawing on the paper, the desk's pads and the control bar keep their own input.
                 detectSpatialTapGesture(context, TargetEntity.any { it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
                     val hit = Vector3(tap.position.x, tap.position.y, tap.position.z)
                     val nowMs = SystemClock.elapsedRealtime()
-                    // Held long it is a call, let go soon a touch: one press does one of the two.
-                    val long = pressedAt[0] > 0L && nowMs - pressedAt[0] >= HOLD_TO_CALL_MS
-                    pressedAt[0] = 0L
                     val at = viewContent.value?.let { it.convertPosition(hit, ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
                     if (at != null) {
                         val off = stageOff()
-                        val where = P3(at.x - off.x, at.y, at.z - off.z)
-                        if (long) {
-                            hands.calledAt(where, nowMs)
-                            Log.i(TAG, "pointer call")
-                            return@detectSpatialTapGesture
-                        }
-                        if (!hands.tapped(where, nowMs)) return@detectSpatialTapGesture
+                        // A second tap soon after the first calls, and is not a touch too.
+                        if (!hands.tapped(P3(at.x - off.x, at.y, at.z - off.z), nowMs)) return@detectSpatialTapGesture
                     }
                     val w = subjectLocalOf(viewContent.value, worldController, hit)
                     worldController.reportTouch(tap.targetEntity, w?.x, w?.y, w?.z, moverTimeSec)?.let { Log.i(TAG, "touch $it") }

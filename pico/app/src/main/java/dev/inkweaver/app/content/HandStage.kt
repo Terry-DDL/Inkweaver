@@ -19,6 +19,7 @@ import dev.inkweaver.app.touch.Hands
 import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
 import dev.inkweaver.app.touch.plus
+import dev.inkweaver.app.touch.times
 import dev.inkweaver.app.touch.reaches
 import dev.inkweaver.app.touch.unit
 
@@ -62,7 +63,7 @@ internal class HandStage(context: Context) : AutoCloseable {
     var calling = false
         private set
     private var sealLetGoMs = -1_000L
-    private var pettedMs = -1_000L
+    private var strokedMs = -1_000L
     /** What a pointer's hand shows for a moment: a stroke of the being, or a palm held up. */
     private var shownAt: P3? = null
     private var shownUp = false
@@ -74,18 +75,19 @@ internal class HandStage(context: Context) : AutoCloseable {
     /** The system's pinch on the seal is the same pinch that took it: it does not act a second time. */
     fun sealTaken(nowMs: Long) = pinch.holding || nowMs - sealLetGoMs < ONE_ACT_MS
 
-    /** A plain tap on the being: false when a hand has just stroked it, so that one act is not two. */
+    /**
+     * A tap of the system's pointer or pinch on the world: true when it is a touch. A second one soon after calls the
+     * being, as a palm held up does; one that a stroking hand has already answered is nothing.
+     */
     fun tapped(at: P3, nowMs: Long): Boolean {
-        if (nowMs - pettedMs < ONE_ACT_MS) return false
-        pettedMs = nowMs
+        if (nowMs - strokedMs < ONE_ACT_MS) return false
+        if (call.tap(nowMs)) {
+            show(at, true, nowMs + CALL_SHOWN_MS)
+            Log.i(TAG, "tapped twice: call")
+            return false
+        }
         show(at, false, nowMs + STROKE_MS)
         return true
-    }
-
-    /** A pointer held on the world calls the being, as a palm held up does. */
-    fun calledAt(at: P3, nowMs: Long) {
-        call.call(nowMs)
-        show(at, true, nowMs + CALL_SHOWN_MS)
     }
 
     private fun show(at: P3, up: Boolean, until: Long) {
@@ -119,17 +121,20 @@ internal class HandStage(context: Context) : AutoCloseable {
         if (jadeHeld && !held) Log.i(TAG, "hand closed on the jade seal")
         jadeNear = jade != null && HandSide.entries.any { side -> live[side]?.let { (it.palm - jade).length() < JADE_REACH_M * 2f } == true }
 
-        petted = pet.update(live, scene.being)?.takeIf { nowMs - pettedMs >= ONE_ACT_MS }
-        if (petted != null) pettedMs = nowMs
+        petted = pet.update(live, scene.being)?.takeIf { nowMs - strokedMs >= ONE_ACT_MS }
+        if (petted != null) strokedMs = nowMs
         if (scene.being == null) call.reset()
         calling = scene.being != null && call.update(nowMs, live, scene.eyes.y)
 
         // The led hand: the pen first, then a seal, then what was last done in the world.
         val at = scene.pen ?: scene.pointerSeal ?: shownAt?.takeIf { nowMs < shownUntil && scene.being != null }
         val up = scene.pen == null && scene.pointerSeal == null && shownUp
-        var led = if (seen || at == null) null else leading(scene.eyes, at, pressed = !up, up = up)
-        if (led != null && scene.pen != null) {
-            val shift = scene.pen - HandModel.brushTip(led)
+        // Held a little before the thing along the same line of sight: the sheet's panel covers what is within a few
+        // centimetres of it.
+        val before = at?.let { it - ((it - scene.eyes).unit() ?: return@let it) * LIFT_M }
+        var led = if (seen || before == null) null else leading(scene.eyes, before, pressed = !up, up = up)
+        if (led != null && before != null && scene.pen != null) {
+            val shift = before - HandModel.brushTip(led)
             led = led.copy(joints = led.joints.map { it + shift })
         }
         val brush = if (scene.pen == null) null else when {
@@ -141,8 +146,11 @@ internal class HandStage(context: Context) : AutoCloseable {
     }
 
     private fun leading(eyes: P3, at: P3, pressed: Boolean, up: Boolean): HandPose? {
-        val way = at - eyes
-        return HandPose.fromPointer(HandRay(eyes, way.unit() ?: return null), way.length(), pressed, turnedUp = up)
+        val view = (at - eyes).unit() ?: return null
+        val right = P3(-view.z, 0f, view.x).unit() ?: return null
+        // It reaches in from the lower right, so that it is seen from the side and not down its own sleeve.
+        val way = (view * 0.6f - right * 0.7f + P3(0f, 0.4f, 0f)).unit() ?: return null
+        return HandPose.fromPointer(HandRay(at - way, way), 1f, pressed, turnedUp = up)
     }
 
     override fun close() {
@@ -154,6 +162,7 @@ internal class HandStage(context: Context) : AutoCloseable {
         const val TAG = "InkweaverHands"
         /** A seal is 5.5 cm wide; a finger finds it within a little more. */
         const val SEAL_REACH_M = 0.09f
+        const val LIFT_M = 0.15f
         const val JADE_REACH_M = 0.14f
         const val ONE_ACT_MS = 800L
         const val STROKE_MS = 700L

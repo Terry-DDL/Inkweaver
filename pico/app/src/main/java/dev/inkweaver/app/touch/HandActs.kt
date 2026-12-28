@@ -104,6 +104,15 @@ internal class HandPet {
 internal class HandCall {
     private var since = -1L
     private var until = -1L
+    private var tapped = -1L
+
+    /** True when this tap follows another closely: the two call, as a pointer has no palm to show. */
+    fun tap(nowMs: Long): Boolean {
+        val twice = tapped >= 0L && nowMs - tapped <= TWICE_MS
+        tapped = if (twice) -1L else nowMs
+        if (twice) call(nowMs)
+        return twice
+    }
 
     /** [eyes] is the height of the person's eyes: a palm that rests turned up lower down calls nobody. */
     fun update(nowMs: Long, hands: Hands, eyes: Float): Boolean {
@@ -124,6 +133,7 @@ internal class HandCall {
     fun reset() {
         since = -1L
         until = -1L
+        tapped = -1L
     }
 }
 
@@ -135,4 +145,5 @@ private const val ENTER_M = 0.1f
 private const val LEAVE_M = 0.22f
 private const val BELOW_EYES_M = 0.55f
 internal const val RAISED_MS = 400L
+internal const val TWICE_MS = 1_500L
 internal const val STAY_MS = 8_000L

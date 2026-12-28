@@ -132,6 +132,22 @@ class HandActsTest {
         assertFalse(run(Hands(), 1_000))
     }
 
+    @Test fun aSecondTapSoonCallsOnceAndALoneTapDoesNot() {
+        val random = Random(seed)
+        repeat(60) {
+            val call = HandCall()
+            var now = 10_000L
+            assertFalse(call.tap(now))
+            assertFalse("seed $seed", call.update(now + 11, Hands(), 1.6f))
+            now += TWICE_MS + 1 + random.nextInt(3_000)
+            assertFalse("seed $seed: too late", call.tap(now))
+            now += 1 + random.nextInt(TWICE_MS.toInt())
+            assertTrue("seed $seed", call.tap(now))
+            assertTrue("seed $seed", call.update(now + 11, Hands(), 1.6f))
+            assertFalse("a third starts again", call.tap(now + 100))
+        }
+    }
+
     @Test fun theLedHandTurnsItsPalmUpAndItsBrushEndsBelowThePinch() {
         val random = Random(seed)
         repeat(60) {
