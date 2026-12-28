@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.MeshBuffer
+import dev.inkweaver.app.form.WorldKind
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -11,6 +12,19 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+/** The immutable drawn mountain meshes shared by layout and painting for one build. */
+internal class MountainMeshes {
+    private data class Key(val variant: Int, val seed: Long, val level: Int, val habitat: WorldHabitat, val waterfall: Boolean)
+    private val meshes = HashMap<Key, ItemMesh>()
+
+    fun mesh(p: Placed, level: Int, habitat: WorldHabitat, waterfall: Boolean = p.item.waterfall): ItemMesh {
+        val terrain = if (habitat == WorldHabitat.DESERT) WorldHabitat.DESERT else WorldHabitat.LAND
+        return meshes.getOrPut(Key(p.variant, p.seed, level, terrain, waterfall)) {
+            WorldKit.build(WorldKind.MOUNTAIN, p.variant, level, p.seed, terrain, drawn = true, waterfall = waterfall)
+        }
+    }
+}
 
 /**
  * Seeded blue-green shan shui mountains (IW-67).

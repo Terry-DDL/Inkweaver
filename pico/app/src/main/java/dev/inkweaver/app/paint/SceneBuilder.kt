@@ -227,7 +227,8 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
                     val t0 = SystemClock.elapsedRealtime()
                     val builtWorld = FormEngine.build(design, seed, PaintLimits.FORM, cancel)
                     cancel.check()
-                    prepareFromWorld(PaintedWorld.of(builtWorld, design.skin, seed, PaintLimits(), cancel), design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
+                    val painted = PaintedWorld.ofOnTwoCores(builtWorld, design.skin, seed, PaintLimits(), cancel)
+                    prepareFromWorld(painted, design.skin, source = design, seed = seed, cancel = cancel, startMs = t0)
                         .also { built = it }
                 }
             }

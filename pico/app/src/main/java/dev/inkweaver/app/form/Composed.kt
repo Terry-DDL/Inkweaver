@@ -1,6 +1,7 @@
 package dev.inkweaver.app.form
 
 import dev.inkweaver.app.paint.ItemMesh
+import dev.inkweaver.app.paint.MountainMeshes
 import dev.inkweaver.app.paint.PlacePlan
 import dev.inkweaver.app.paint.SkyPlan
 import dev.inkweaver.app.paint.TouchWorld
@@ -457,13 +458,13 @@ private class SceneryExtent(
     /** A peak's rock at every detail level: x, and the z nearest the viewer of the triangles that reach it. */
     val solid: FloatArray,
 ) {
-    val front = outline.indices.step(2).maxOf { outline[it + 1] }
     // Keep the height of landmarks whose scale invites the visitor to look up.
     val grand = peak[1] - EYE_HEIGHT >= SCENERY_FOOT * SCENERY_RISE
 }
 
 internal fun composeScenery(
     items: List<WorldItem>, peaks: List<Int>, world: WorldPlan, land: Land, seed: Long, cancel: CancelCheck,
+    mountainMeshes: MountainMeshes = MountainMeshes(),
 ): List<WorldItem> {
     if (items.isEmpty()) return items
     val habitat = when {
@@ -477,7 +478,9 @@ internal fun composeScenery(
         val i = if (mountainScene && p.item.kind == WorldKind.MOUNTAIN) p.item.copy(yaw = 0f) else p.item
         val isPeak = mountainScene && i.kind == WorldKind.MOUNTAIN
         val measureLevel = if (isPeak) 0 else 1
-        val mesh = WorldKit.build(i.kind, p.variant, measureLevel, p.seed, habitat, drawn = true)
+        // Composition measures the mountain before the waterfall is painted on it.
+        val mesh = if (i.kind == WorldKind.MOUNTAIN) mountainMeshes.mesh(p, measureLevel, habitat, waterfall = false)
+            else WorldKit.build(i.kind, p.variant, measureLevel, p.seed, habitat, drawn = true)
         val c = cos(i.yaw) * i.scale
         val s = sin(i.yaw) * i.scale
         val solids = mesh.pieces.map { it.mesh.positions } +
@@ -498,7 +501,8 @@ internal fun composeScenery(
         var budgetedFront = 0f
         var solid = FloatArray(0)
         val minimumWidthScale = if (isPeak) (0..WorldKit.COARSEST).maxOf { level ->
-            val crag = if (level == measureLevel) mesh else WorldKit.build(i.kind, p.variant, level, p.seed, habitat, drawn = true)
+            cancel.check()
+            val crag = mountainMeshes.mesh(p, level, habitat, waterfall = false)
             val points = crag.pieces.map { it.mesh.positions }
             budgetedFront = maxOf(budgetedFront, points.maxOf { vertices ->
                 vertices.indices.step(3).maxOf { vertices[it + 2] * i.scale }
@@ -591,7 +595,7 @@ internal fun composeScenery(
     } else if (mountains.size > 1) {
         spaceSummits(mountains, arranged)
     }
-    if (mountains.isNotEmpty()) stageMountainScenery(extents, mountains, land, arranged)
+    if (mountains.isNotEmpty()) stageMountainScenery(extents, mountains, land, arranged, cancel)
     return extents.map { arranged.getValue(it) }
 }
 
@@ -605,6 +609,7 @@ private class CloudFaceLimits(val clear: Float, val preferred: Float, val reacha
 
 internal fun approachCloudScenery(
     items: List<WorldItem>, offshore: List<Int>, land: Land, seed: Long, cancel: CancelCheck,
+    mountainMeshes: MountainMeshes = MountainMeshes(),
 ): List<WorldItem> {
     if (offshore.isEmpty()) return items
     val approach = items.none { !it.adrift && SkyPlan.grounded(it) }
@@ -613,7 +618,8 @@ internal fun approachCloudScenery(
         val p = placements[i]
         (0..WorldKit.COARSEST).map { level ->
             cancel.check()
-            WorldKit.build(p.item.kind, p.variant, level, p.seed, WorldHabitat.LAND, drawn = true, waterfall = p.item.waterfall)
+            if (p.item.kind == WorldKind.MOUNTAIN) mountainMeshes.mesh(p, level, WorldHabitat.LAND)
+            else WorldKit.build(p.item.kind, p.variant, level, p.seed, WorldHabitat.LAND, drawn = true, waterfall = p.item.waterfall)
         }
     }
     val posed = items.toMutableList()
@@ -792,7 +798,7 @@ private fun spaceSummits(mountains: List<SceneryExtent>, arranged: MutableMap<Sc
 
 private fun stageMountainScenery(
     extents: List<SceneryExtent>, mountains: List<SceneryExtent>, land: Land,
-    arranged: MutableMap<SceneryExtent, WorldItem>,
+    arranged: MutableMap<SceneryExtent, WorldItem>, cancel: CancelCheck,
 ) {
     val main = mountains.maxBy { it.peak[1] }
     val summit = WorldLayout.stand(arranged.getValue(main), land)
@@ -818,6 +824,7 @@ private fun stageMountainScenery(
     val placed = ArrayList<WorldItem>()
     val axis = (mountains.minOf { it.item.x } + mountains.maxOf { it.item.x }) / 2f
     for (e in props) {
+        cancel.check()
         val item = arranged.getValue(e)
         val side = when {
             e.item.x < axis -> -1f
@@ -826,12 +833,13 @@ private fun stageMountainScenery(
             else -> 1f
         }
         val moved = stagePeakProp(e, item.copy(widthScale = 1f, depthScale = 1f), side, foot, lowSlope, summits,
-            rocks, placed, land)
+            rocks, placed, land, cancel)
         placed.add(moved)
         arranged[e] = moved
     }
 
     for (e in extents) {
+        cancel.check()
         if (!e.item.kind.airborne || e.item.kind == WorldKind.CLOUD) continue
         val item = arranged.getValue(e)
         val depth = maxOf(WorldLayout.VIEWER_Z - item.z, abs(item.x) / SIDE_SLOPE, FLYER_AHEAD + item.reach)
@@ -847,6 +855,7 @@ private fun stageMountainScenery(
     }
     val order = mountains.indices.sortedBy { tops[it][0] / (WorldLayout.VIEWER_Z - tops[it][1]) }
     for (e in extents) {
+        cancel.check()
         val (cloudWidth, cloudHeight) = e.cloudSize ?: continue
         val host = mountains.indices.minBy { abs(e.item.x - mountains[it].item.x) }
         val peak = arranged.getValue(mountains[host])
@@ -894,6 +903,7 @@ private fun stageMountainScenery(
 private fun stagePeakProp(
     extent: SceneryExtent, item: WorldItem, side: Float, foot: Float, lowSlope: Float,
     summits: List<Float>, rocks: List<Pair<WorldItem, FloatArray>>, placed: List<WorldItem>, land: Land,
+    cancel: CancelCheck,
 ): WorldItem {
     val preferred = (WorldLayout.VIEWER_Z - item.z).coerceIn(minOf(item.reach + 3f, foot), foot)
     // A building stands clear of the rock with its whole outline. Trees and stones may lean on it, as they grow.
@@ -967,6 +977,7 @@ private fun stagePeakProp(
     val depths = listOf(preferred) + (0..12).map { shallow + (foot - shallow) * it / 12f }
         .sortedBy { abs(it - preferred) }
     for (clearSummits in listOf(true, false)) for (depth in depths) {
+        cancel.check()
         val moved = slot(depth, side, clearSummits) ?: slot(depth, -side, clearSummits)
         if (moved != null) return moved
     }
@@ -974,6 +985,7 @@ private fun stagePeakProp(
     // A full foreground: rows farther out, at its own size. Each is wider than the last, so a free place always comes.
     var depth = foot
     while (true) {
+        cancel.check()
         depth += maxOf(item.core, 0.5f)
         val moved = slot(depth, side, false) ?: slot(depth, -side, false)
         if (moved != null) return moved

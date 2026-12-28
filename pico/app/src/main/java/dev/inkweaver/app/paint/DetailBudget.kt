@@ -76,6 +76,7 @@ internal class DetailBudget(
     cancel: CancelCheck,
     contourTriangles: IntArray = IntArray(solids.size) { i -> if (solids[i].line > 0) solids[i].mesh.triangleCount else 0 },
     private val habitat: WorldHabitat = WorldHabitat.LAND,
+    private val mountainMeshes: MountainMeshes = MountainMeshes(),
 ) {
     private val meshes = HashMap<Long, ItemMesh>()
     var ridgeDetail = 1f
@@ -119,7 +120,8 @@ internal class DetailBudget(
         p.item.kind.ordinal * 1_000_000L + p.seedBucket * 100L + p.variant * 10L + p.level +
             if (p.item.drawnScenery) 5L else 0L,
     ) {
-        val mesh = WorldKit.build(p.item.kind, p.variant, p.level, p.seed, habitat, p.item.drawnScenery, p.item.waterfall)
+        val mesh = if (p.item.drawnScenery && p.item.kind == WorldKind.MOUNTAIN) mountainMeshes.mesh(p, p.level, habitat)
+            else WorldKit.build(p.item.kind, p.variant, p.level, p.seed, habitat, p.item.drawnScenery, p.item.waterfall)
         if (snowy && p.level < WorldKit.COARSEST) Snow.cover(p.item.kind, mesh) else mesh
     }
 }

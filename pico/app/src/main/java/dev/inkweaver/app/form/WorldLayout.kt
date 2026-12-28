@@ -1,9 +1,11 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.paint.MountainMeshes
 import dev.inkweaver.app.paint.PlacePlan
 import dev.inkweaver.app.paint.SkyPanorama
 import dev.inkweaver.app.paint.SkyPlan
 import dev.inkweaver.app.paint.WorldKit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -78,7 +80,13 @@ class WorldLayout private constructor(
     val land: Land = Land.FLAT,
     /** Where the weight and the light of this place are. Made once, here, for everything that needs it (IW-88). */
     internal val plan: PlacePlan,
+    mountainMeshes: MountainMeshes? = null,
 ) {
+    private val measuredMountains = AtomicReference(mountainMeshes)
+
+    /** Hand off the measured meshes so the finished layout need not retain them. */
+    internal fun takeMountainMeshes(): MountainMeshes = measuredMountains.getAndSet(null) ?: MountainMeshes()
+
     companion object {
         /** The viewer walks between these radii. No item reaches into the ring. */
         const val RING_INNER = 5.5f
@@ -169,7 +177,7 @@ class WorldLayout private constructor(
                 val stays = staying(b.items, land)
                 val items = b.items.filter { it in stays }
                 val kept = b.items.take(left).count { it in stays }
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan)
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan, b.mountainMeshes)
             }
             // Above the clouds the drawing already stands, placed before the composition was chosen.
             if (scenery) {
@@ -203,7 +211,7 @@ class WorldLayout private constructor(
             val stays = staying(b.items, land)
             val items = b.items.filter { it in stays }
             val kept = b.items.take(left).count { it in stays }
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, filler.paths, kept, land = land, plan = plan)
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, filler.paths, kept, land = land, plan = plan, mountainMeshes = b.mountainMeshes)
         }
 
         /**
@@ -276,6 +284,7 @@ class WorldLayout private constructor(
         var land: Land = Land.FLAT
         private var mountainForeground = 0f
         var summit: Land? = null
+        val mountainMeshes = MountainMeshes()
 
         /** True when the tree or house [item], standing on its ground, would be before the sun from where the person stands. */
         private fun hidesSun(item: WorldItem): Boolean {
@@ -294,19 +303,19 @@ class WorldLayout private constructor(
             val top = summit
             if (top == null) {
                 val peaks = mountainSubject(drawn)
-                val posed = composeScenery(drawn, peaks, world, land, seed, cancel)
+                val posed = composeScenery(drawn, peaks, world, land, seed, cancel, mountainMeshes)
                 items.addAll(posed)
                 mountainForeground = peaks.maxOfOrNull { VIEWER_Z - posed[it].z } ?: 0f
             } else {
                 // Sunk before the scene is composed, so that a tall thing still stands as high before the person.
-                val composed = composeScenery(drawn.map { if (large(it)) sunk(it) else it }, emptyList(), world, top, seed, cancel)
+                val composed = composeScenery(drawn.map { if (large(it)) sunk(it) else it }, emptyList(), world, top, seed, cancel, mountainMeshes)
                 // The large ones first, so that the small ones look for room around them; the drawn order stays.
                 items.addAll(composed.filter { it.adrift })
                 val set = composed.map { item ->
                     if (item.adrift || !SkyPlan.grounded(item)) item else onMeadow(item, top).also { items.add(it) }
                 }
                 items.clear()
-                items.addAll(approachCloudScenery(set, composed.indices.filter { composed[it].adrift }, top, seed, cancel))
+                items.addAll(approachCloudScenery(set, composed.indices.filter { composed[it].adrift }, top, seed, cancel, mountainMeshes))
             }
             for (p in moving) {
                 cancel.check()

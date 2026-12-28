@@ -48,12 +48,14 @@ internal class AiCompletion<S : Any>(
     private val fallback: suspend () -> FormDesign? = { null },
     /** True while the person is playing with what stands there, which a change should not interrupt. */
     private val playedWith: () -> Boolean = { false },
-    /** How long the answer and the building of its world may take together. */
+    /** How long to wait for the AI's answer. Building is governed by the entry's lifetime. */
     private val patienceMs: Long = patienceMs(0),
     /** How long after [ask] an answer that missed its deadline still changes the world. */
     private val lateMs: Long = 0L,
     /** True while the person reaches for Return: no standing world begins to change then, however long that lasts. */
     private val leaving: () -> Boolean = { false },
+    /** How long to hold the first world in ink while preparing an answer that already arrived. */
+    private val buildWaitMs: Long = 45_000L,
 ) {
     private enum class Step { IDLE, READY, MOUNTING, CHANGING }
 
@@ -89,10 +91,27 @@ internal class AiCompletion<S : Any>(
             recovering { spare = ownBeing(); spare != null }
         }
         try {
-            // The AI's world first. A late answer is not cancelled by this: only the waiting for it ends, and begins again below.
-            val prepared = withTimeoutOrNull(patienceMs) { recovering { fromAi(designer()) } }
-            if (prepared == null) log("ai_unavailable reason=${AiResult.Reason.TOO_SLOW}")
-            if (prepared == true) {
+            // The request lives past this wait. Once an answer is in hand, preparation must not use the request's clock.
+            var answer: AiResult? = null
+            val received = withTimeoutOrNull(patienceMs) { recovering { answer = designer(); true } }
+            if (received == null) log("ai_unavailable reason=${AiResult.Reason.TOO_SLOW}")
+            val readyAnswer = answer.takeIf { received == true }
+            val release = if (readyAnswer is AiResult.Designed) {
+                ahead.cancel()
+                launch {
+                    delay(buildWaitMs)
+                    if (!over) {
+                        asking = false
+                        timeline.releaseWait(generation)
+                    }
+                }
+            } else null
+            val prepared = try {
+                readyAnswer != null && recovering { fromAi(readyAnswer) }
+            } finally {
+                release?.cancel()
+            }
+            if (prepared) {
                 ahead.cancelAndJoin()
                 spare?.let { second.free(it.scene) }
                 spare = null
@@ -110,7 +129,7 @@ internal class AiCompletion<S : Any>(
                 timeline.releaseWait(generation)
             }
             // No answer and no failure in time: it may still come. A failure is final.
-            if (prepared == null) changeLate(lateMs - asked.elapsedNow().inWholeMilliseconds)
+            if (received == null) changeLate(lateMs - asked.elapsedNow().inWholeMilliseconds)
         } finally {
             ahead.cancel()
             spare?.let { second.free(it.scene) }
@@ -248,10 +267,8 @@ internal class AiCompletion<S : Any>(
     companion object {
         const val MOST_WAIT_FOR_QUIET_SECONDS = 10f
 
-        /** From Enter to a being that stands alive, at most. Below the 60 s of the bridge. */
+        /** From Enter to the AI's answer. Below the 60 s of the bridge. */
         const val ENTRY_DEADLINE_MS = 45_000L
-        /** What changing to an own version that is built takes of that. */
-        const val STANDING_UP_MS = 6_000L
         /** This long before the patience ends the own version is built. It took up to 14 s on the emulator. */
         const val AHEAD_MS = 20_000L
 
@@ -261,7 +278,7 @@ internal class AiCompletion<S : Any>(
         fun lateMs(sinceEnterMs: Long) = (LAST_ANSWER_MS - sinceEnterMs).coerceAtLeast(0L)
 
         /** What is left for the AI, [sinceEnterMs] after Enter. */
-        fun patienceMs(sinceEnterMs: Long) = (ENTRY_DEADLINE_MS - STANDING_UP_MS - sinceEnterMs).coerceAtLeast(0L)
+        fun patienceMs(sinceEnterMs: Long) = (ENTRY_DEADLINE_MS - sinceEnterMs).coerceAtLeast(0L)
     }
 }
 
