@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import kotlin.math.hypot
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Composition
 import dev.inkweaver.app.form.Land
@@ -139,9 +140,13 @@ class SmallRepairsTest {
                     for (v in r.from until r.to) lo = minOf(lo, r.batch.positions[v * 3 + 1])
                     lo
                 } ?: drawn(item, world.land).min()
+                // What lies on another thing, as the guqin on its low table, is held by that thing's top and not by the ground.
+                val holds = world.worldItems.filter { it !== item && it.y < item.y && hypot(it.x - item.x, it.z - item.z) < 0.05f }
+                    .flatMap { world.itemRanges[it].orEmpty() }
+                    .maxOfOrNull { r -> (r.from until r.to).maxOf { r.batch.positions[it * 3 + 1] } }
                 assertTrue(
-                    "seed $seed world $wSeed ($way $groundKind): ${item.kind} at (${item.x}, ${item.y}, ${item.z}) floats: drawnLo=$drawnLo > gFoot=$gFoot",
-                    drawnLo <= gFoot + 0.05f,
+                    "seed $seed world $wSeed ($way $groundKind): ${item.kind} at (${item.x}, ${item.y}, ${item.z}) floats: drawnLo=$drawnLo > gFoot=$gFoot, holds=$holds",
+                    drawnLo <= maxOf(gFoot, holds ?: gFoot) + 0.05f,
                 )
                 if (item.kind in WorldLayout.TERRACED && abs(gCenter) > 0.2f) slopedBuildings++
             }
