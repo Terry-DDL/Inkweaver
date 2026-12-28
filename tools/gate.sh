@@ -20,4 +20,5 @@ if [ $STATUS -ne 0 ] || [ ! -s "$REPORT" ]; then
   echo "FAIL the gate did not run; see $LOG"
   exit 2
 fi
-tail -1 "$REPORT" | grep -qv "^FAIL" && "$ROOT/tools/fast.sh" check
+tail -1 "$REPORT" | grep -qv "^FAIL" || exit 1
+exec "$ROOT/tools/fast.sh" check

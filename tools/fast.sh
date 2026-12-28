@@ -34,14 +34,167 @@ JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 # Two cores and low priority, so that the emulator and the builds of others do not starve.
 JVM=(nice -n 10 "$JAVA" -XX:ActiveProcessorCount=2 -XX:+IgnoreUnrecognizedVMOptions -Xss4m)
 
-# What needs neither Android nor the PICO SDK is found by its imports. The named files import neither, but use
-# classes that do. InstancePose uses three names that fast/Stubs.kt stands in for.
+# Use the Kotlin compiler's parser so comments, strings and nested declarations aren't mistaken for dependencies.
+# Start with SDK references and follow their callers to a fixed point. The compiler still checks the selected files.
+select_app_sources() {
+  cat > "$OUT/FastSources.java" <<'JAVA'
+import java.nio.file.*;
+import java.util.*;
+import org.jetbrains.kotlin.cli.jvm.compiler.*;
+import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer;
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil;
+import org.jetbrains.kotlin.config.CompilerConfiguration;
+import org.jetbrains.kotlin.lexer.KtTokens;
+import org.jetbrains.kotlin.psi.*;
+
+class FastSources {
+    private static final String APP = "dev.inkweaver.app.";
+    private final Map<String, Set<Path>> owners = new HashMap<>();
+    private final Set<String> stubs = new HashSet<>();
+    private final Map<Path, KtFile> files = new TreeMap<>();
+
+    public static void main(String[] args) throws Exception {
+        var disposable = Disposer.newDisposable();
+        try {
+            var environment = KotlinCoreEnvironment.createForProduction(
+                disposable, new CompilerConfiguration(), EnvironmentConfigFiles.JVM_CONFIG_FILES);
+            var parser = new KtPsiFactory(environment.getProject(), false);
+            var selection = new FastSources();
+            selection.index(parser, Path.of("fast"), true);
+            selection.index(parser, Path.of("app/src/main/java"), false);
+            selection.printDesktopSources();
+        } finally {
+            Disposer.dispose(disposable);
+        }
+    }
+
+    private void index(KtPsiFactory parser, Path root, boolean stub) throws Exception {
+        try (var paths = Files.walk(root)) {
+            for (var path : paths.filter(p -> p.toString().endsWith(".kt")).toList()) {
+                if (stub && !path.getFileName().toString().startsWith("Stubs")) continue;
+                var file = parser.createFile(path.getFileName().toString(), Files.readString(path));
+                if (!stub) files.put(path, file);
+                for (var declaration : file.getDeclarations()) {
+                    if (!(declaration instanceof KtNamedDeclaration named) || named.getFqName() == null
+                        || named.hasModifier(KtTokens.PRIVATE_KEYWORD)) continue;
+                    var name = named.getFqName().asString();
+                    if (!stub) {
+                        owners.computeIfAbsent(name, key -> new HashSet<>()).add(path);
+                    } else {
+                        stubs.add(name);
+                        if (named instanceof KtClassOrObject type) {
+                            for (var member : type.getDeclarations()) {
+                                if (member instanceof KtNamedDeclaration m && m.getName() != null
+                                    && !m.hasModifier(KtTokens.PRIVATE_KEYWORD)) stubs.add(name + "." + m.getName());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean sdk(String name) {
+        return name.startsWith("android.") || name.startsWith("androidx.") || name.startsWith("com.pico.")
+            || name.equals(APP + "R") || name.startsWith(APP + "R.")
+            || name.equals(APP + "BuildConfig") || name.startsWith(APP + "BuildConfig.");
+    }
+
+    private void add(String name, Set<Path> needs) {
+        if (stubs.contains(name)) return;
+        if (sdk(name)) {
+            needs.add(Path.of("<SDK>"));
+            return;
+        }
+        for (var prefix = name; prefix.contains("."); prefix = prefix.substring(0, prefix.lastIndexOf('.'))) {
+            var paths = owners.get(prefix);
+            if (paths != null) {
+                needs.addAll(paths);
+                return;
+            }
+        }
+    }
+
+    private static String qualifiedPath(KtElement element) {
+        if (element instanceof KtSimpleNameExpression name) return name.getReferencedName();
+        if (element instanceof KtCallExpression call) return qualifiedPath(call.getCalleeExpression());
+        if (element instanceof KtQualifiedExpression access) {
+            var receiver = access.getReceiverExpression();
+            if (receiver instanceof KtCallExpression
+                || receiver instanceof KtQualifiedExpression qualified && qualified.getSelectorExpression() instanceof KtCallExpression) {
+                return "";
+            }
+            var prefix = qualifiedPath(receiver);
+            return prefix.isEmpty() ? "" : prefix + "." + qualifiedPath(access.getSelectorExpression());
+        }
+        if (element instanceof KtUserType type) {
+            var prefix = type.getQualifier() == null ? "" : qualifiedPath(type.getQualifier()) + ".";
+            return prefix + type.getReferencedName();
+        }
+        return "";
+    }
+
+    private Set<Path> dependencies(KtFile file) {
+        var needs = new HashSet<Path>();
+        var imports = new HashMap<String, String>();
+        var packages = new ArrayList<String>();
+        packages.add(file.getPackageFqName().asString());
+        for (var directive : file.getImportDirectives()) {
+            var fqName = directive.getImportedFqName();
+            if (fqName == null) continue;
+            var name = fqName.asString();
+            if (directive.isAllUnder() && !sdk(name + ".")) {
+                add(name, needs);
+                packages.add(name);
+            } else {
+                add(directive.isAllUnder() ? name + ".*" : name, needs);
+                if (!directive.isAllUnder()) {
+                    imports.put(directive.getAliasName() == null ? fqName.shortName().asString() : directive.getAliasName(), name);
+                }
+            }
+        }
+        for (var declaration : file.getDeclarations()) {
+            for (var name : PsiTreeUtil.findChildrenOfType(declaration, KtNameReferenceExpression.class)) {
+                if (!imports.containsKey(name.getReferencedName())) {
+                    for (var pkg : packages) add(pkg + "." + name.getReferencedName(), needs);
+                }
+            }
+            for (var access : PsiTreeUtil.findChildrenOfType(declaration, KtQualifiedExpression.class)) {
+                addQualified(qualifiedPath(access), imports, packages, needs);
+            }
+            for (var type : PsiTreeUtil.findChildrenOfType(declaration, KtUserType.class)) {
+                if (type.getQualifier() != null) addQualified(qualifiedPath(type), imports, packages, needs);
+            }
+        }
+        return needs;
+    }
+
+    private void addQualified(String name, Map<String, String> imports, List<String> packages, Set<Path> needs) {
+        add(name, needs);
+        int dot = name.indexOf('.');
+        if (dot <= 0) return;
+        var imported = imports.get(name.substring(0, dot));
+        if (imported != null) add(imported + name.substring(dot), needs);
+        else for (var pkg : packages) add(pkg + "." + name, needs);
+    }
+
+    private void printDesktopSources() {
+        var remaining = new TreeMap<Path, Set<Path>>();
+        files.forEach((path, file) -> remaining.put(path, dependencies(file)));
+        while (remaining.values().removeIf(needs -> !remaining.keySet().containsAll(needs))) {
+            // A file that used a removed declaration can itself have callers.
+        }
+        remaining.keySet().forEach(System.out::println);
+    }
+}
+JAVA
+  (cd "$ROOT/pico" && "${JVM[@]}" -cp "$COMPILER" "$OUT/FastSources.java")
+}
+
 sources() {
-  (cd "$ROOT/pico" && {
-    grep -rLE '^import (android|androidx|com\.pico)' app/src/main/java/dev/inkweaver/app/{form,touch,paint,geometry,sound,content} --include='*.kt' |
-      grep -vE '/(AiCompletion|EntryScenes|FreeInkSpatialMapping|StrokeToFormAdapter|ReturnPaintingSpec|WorldBuildGuard|NearGroundState|WorldCoordinates|ScrollDesk|SumiInkEngine|SealModels|SealPress|MusicPlan)\.kt$'
-    echo app/src/main/java/dev/inkweaver/app/paint/InstancePose.kt
-    ls fast/*.kt
+  (set -o pipefail; cd "$ROOT/pico" && {
+    select_app_sources || exit
+    printf '%s\n' fast/*.kt
     for t in gate/GateMeasures look/Renderer look/Look paint/FrontFacesTest paint/FullWorldTest paint/PaintTestSupport paint/LivingThingsTest paint/LocalDesignTest paint/MeadowPreviewTest form/FormTestSupport form/FormFixturesTest form/DisturbedAnswers form/DisturbedAnswersTest form/MadeUpHead CpuTime; do
       echo "app/src/test/java/dev/inkweaver/app/$t.kt"
     done
@@ -55,7 +208,7 @@ compile() { # <folder> <class path> <file list> [more words]
 
 [ -f "$OUT/lock" ] && kill -0 "$(cat "$OUT/lock")" 2>/dev/null && { echo "another lane of this clone is compiling"; exit 2; }
 echo $$ > "$OUT/lock"
-sources > "$OUT/sources.txt"
+sources > "$OUT/sources.txt" || exit 1
 (cd "$ROOT/pico" && tr '\n' '\0' < "$OUT/sources.txt" | xargs -0 shasum) > "$OUT/now.sha"
 # Lines whose change reaches into unchanged classes.
 (cd "$ROOT/pico" && tr '\n' '\0' < "$OUT/sources.txt" | xargs -0 grep -hE 'const val|inline fun') > "$OUT/now.inline"
