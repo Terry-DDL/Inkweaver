@@ -69,7 +69,7 @@ internal class BodyBend private constructor(
 
     /** Where one head sits on its body (canonical space), how soft its neck is and how far that bends, in radians. */
     private class Neck(
-        val head: List<Capsule>, val x: Float, val y: Float, val z: Float, val width: Float, val most: Float, val reach: Float,
+        val head: List<Capsule>, val x: Float, val y: Float, val z: Float, var width: Float, val most: Float, val reach: Float,
     ) {
         /** The tilt it has taken back so far, about the design's x and z axes. */
         var tiltX = 0f
@@ -120,6 +120,7 @@ internal class BodyBend private constructor(
     /** The flight whose path the body follows, height and all (IW-130); null on the ground. */
     var air: CreatureLife? = null
     private val climb = FloatArray(pieces)
+    private val beforeClimb = FloatArray(pieces)
     private val here = FloatArray(3)
     private val there = FloatArray(3)
 
@@ -217,7 +218,10 @@ internal class BodyBend private constructor(
         val tau = 2f * Math.PI.toFloat()
         // A thin body keeps a wider curve than its thickness asks for, or it looks broken; a sine of this many
         // waves may then swing this far.
-        val radius = max(BEND_RADIUS_LIVING * thick, (ROUND_OF_LENGTH + (AIR_ROUND - ROUND_OF_LENGTH) * aloft) * length)
+        val radius = maxOf(
+            BEND_RADIUS_LIVING * thick, girth / FOLD,
+            (ROUND_OF_LENGTH + (AIR_ROUND - ROUND_OF_LENGTH) * aloft) * length,
+        )
         val n = waves.coerceIn(0.6f, 2f - 0.9f * aloft)
         val most = min(MOST_SWAY, length / (tau * n * radius))
         val strength = wave.coerceIn(0f, 1f)
@@ -397,6 +401,8 @@ internal class BodyBend private constructor(
 
     /** Each piece takes the direction of the flown path where it is: the body goes where the head went. */
     private fun wind(dt: Float, path: CreatureLife, scale: Float) {
+        angle.copyInto(before)
+        climb.copyInto(beforeClimb)
         val ease = 1f - exp(-FOLLOW_RATE * dt)
         var s = 0f
         var sum = 0f
@@ -419,7 +425,17 @@ internal class BodyBend private constructor(
             there.copyInto(here)
         }
         oneCurve()
-        lay()
+        val far = lay()
+        val allowed = CHAIN_SPEED * dt
+        // The path can change direction quickly, but the tail still has to turn through the intervening space.
+        if (far > allowed) {
+            val share = allowed / far
+            for (i in angle.indices) {
+                angle[i] = before[i] + (angle[i] - before[i]) * share
+                climb[i] = beforeClimb[i] + (climb[i] - beforeClimb[i]) * share
+            }
+            lay()
+        }
         next.copyInto(chain)
         next.copyInto(laid)
         nextHeading.copyInto(heading)
@@ -914,6 +930,8 @@ internal class BodyBend private constructor(
             if (necks.isEmpty() && chain.isEmpty() && !sunk) return null
             val room = if (sunk) NECK_JOINT / 2 else Float.MAX_VALUE
             val winding = if (chain.isEmpty() || necks.size > 1) 0f else winding(design, frame, chain, thick, solids, head, eyes)
+            // A winding ground body needs room for the rigid head to hand its turn back to the spine.
+            if (winding > 0f && !flies) for (neck in necks) neck.width = max(neck.width, neck.reach)
             return BodyBend(frame, head, pivotX, pivotZ, width, most, reach, chain, stiff, girth, thick, necks, room, winding)
         }
 

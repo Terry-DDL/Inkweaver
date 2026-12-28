@@ -251,9 +251,10 @@ class Walker(val spec: BodySpec) {
         val none = FloatArray(spec.legs.size) { 1f } to 0f
         val clear = spec.belly - spec.ground
         if (!canWalk || !spec.belly.isFinite() || spec.legs.any(::sprawls)) return@run none
-        // One that lies: folded, or flat on its belly. One that stands has its legs as drawn.
+        // Growth belongs to a tucked stance. An already extended supporting leg sets the height,
+        // even when a low foot or another part of the skin was bound to the trunk.
         val natural = spec.legs.map { standingRise(it) }
-        if (natural.max() <= FOLDED * spec.legLength && clear >= LYING * spec.legLength) return@run none
+        if (natural.min() <= FOLDED * spec.legLength) return@run none
         val spine = (0..spec.trunkPieces).map { spec.trunk[it * 3 + 1] }.average().toFloat()
         val half = max(0f, spine - spec.belly)
         if (clear + natural.min() >= max(spec.legLength * CLEAR, half)) return@run none
@@ -316,15 +317,9 @@ class Walker(val spec: BodySpec) {
         val step = h / (if (narrows > 0f) SLOW_RISE_SEC else RISE_SEC) * if (hurry) 2.5f else 1f
         risen = (risen + if (rest) -step else step).coerceIn(0f, 1f)
         for (f in feet) {
-            val was = f.gathered
             f.up = stood
+            // Change the next foothold as it gets up or lies down. Each foot moves there in its swing.
             f.gathered = smooth(risen / FEET_FIRST)
-            // Coming in or going out, a foot is drawn over the ground, a little off it, not stepped.
-            if (f.gathered != was) {
-                f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading); f.heading = heading
-                f.swinging = false; f.pitch = 0f
-                f.lift = 4f * f.gathered * (1f - f.gathered) * DRAWN_IN_LIFT * f.length * size
-            }
         }
     }
 
@@ -405,10 +400,15 @@ class Walker(val spec: BodySpec) {
         }
         speed = if (s >= 0f) leapFar / flightSec else 0f
         velX = 0f; velZ = 0f; turn = 0f; going = false
-        // In the air and at the moment it comes down its feet go with it.
-        if (s >= 0f || before >= 0f) for (f in feet) {
+        if (s >= 0f) for (f in feet) {
             f.x = worldX(f.homeX, f.homeZ, x, heading); f.z = worldZ(f.homeX, f.homeZ, z, heading); f.heading = heading
             f.swinging = false; f.lift = 0f; f.pitch = 0f; f.load = 1f
+        }
+        if (before >= 0f && s < 0f) for ((i, f) in feet.withIndex()) {
+            // Set each foot down where the airborne pose reached, then let it support the landing.
+            val a = i * 9 + 6
+            f.x = worldX(joints[a], joints[a + 2], x, heading)
+            f.z = worldZ(joints[a], joints[a + 2], z, heading)
         }
         if (leapSec >= GATHER_SEC + flightSec + LAND_SEC) {
             leapSec = -1f; crouched = 0f; tilted = 0f; drawnOut = 1f
@@ -607,7 +607,6 @@ class Walker(val spec: BodySpec) {
         private const val FOLDED = 0.08f
         /** The share of getting up in which the feet come in. */
         private const val FEET_FIRST = 0.4f
-        private const val DRAWN_IN_LIFT = 0.08f
         /** Shares of a leg's length: how far out a sprawled leg's knee or foot is from its hip. */
         private const val SPRAWL = 0.25f
         /** Seconds it is seen as drawn, takes to get up, stands about before it rests, and rests. */
@@ -624,8 +623,7 @@ class Walker(val spec: BodySpec) {
         private const val LEAP_TIP_MOST = 0.4f
         private const val LEAP_DIP = 0.3f
         private const val LEAP_STRETCH = 0.15f
-        /** A belly lower than this share of a leg lies on the ground; its legs may then get this much longer. */
-        private const val LYING = 0.25f
+        /** The largest extension for a leg that must reach out of a tucked stance. */
         private const val MOST_GROWN = 1.3f
         private const val CLEAR = 0.5f
         private const val SLOW_RISE_SEC = 2.5f
