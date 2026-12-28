@@ -107,6 +107,24 @@ class CreatureLifeTest {
     }
 
     @Test
+    fun transitionFramesDoNotAdvanceALivingSubject() {
+        val life = life(Temper.FRIENDLY)
+        life.stands = false
+        life.touch(0f, head[0], head[2])
+        repeat(120) { frame ->
+            life.advance(frame * dt, head)
+            assertEquals(0f, hypot(life.offsetX, life.offsetZ), 0f)
+        }
+        life.stands = true
+        var away = 0f
+        repeat(600) { frame ->
+            life.advance((120 + frame) * dt, head)
+            away = maxOf(away, hypot(life.offsetX, life.offsetZ))
+        }
+        assertTrue(away > 1f)
+    }
+
+    @Test
     fun returnAtAnyMomentBringsItHomeAtOnce() {
         for (cut in listOf(10, 120, 300)) {
             val life = life(Temper.SHY)

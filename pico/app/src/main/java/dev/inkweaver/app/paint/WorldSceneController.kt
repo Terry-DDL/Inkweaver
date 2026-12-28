@@ -296,6 +296,7 @@ class WorldSceneController {
         environment.dropNext()
         standing?.let(::remove)
         standing = null
+        touch.setStanding(false)
         making.hide()
         makingLeft = 0f
         isBeingMade = false
@@ -313,6 +314,8 @@ class WorldSceneController {
         handover: Float = 0f,
         inColour: Boolean = false,
         worldGather: Float = 0f,
+        // The frame loop places the sculpture after both the transition and the motion have advanced.
+        deferPlacement: Boolean = false,
     ) {
         if (!environment.isReady) return
         val w = worldOpacity.coerceIn(0f, 1f)
@@ -340,7 +343,10 @@ class WorldSceneController {
         }
 
         if (h == 0f) standing?.swell(swellScaleZ)
-        if (abs(p - lastBloomProgress) < 0.002f && abs(w - lastWorldOpacity) < 0.002f && h == lastHandover) return
+        if (abs(p - lastBloomProgress) < 0.002f && abs(w - lastWorldOpacity) < 0.002f && h == lastHandover) {
+            if (!deferPlacement) standing?.placeSculpture()
+            return
+        }
         lastBloomProgress = p; lastWorldOpacity = w; lastHandover = h
         colourChange = inColour && h > 0f
 
@@ -356,6 +362,10 @@ class WorldSceneController {
             next?.arrive(h, w, swellScaleZ)
         }
 
+        if (!deferPlacement) {
+            standing?.placeSculpture()
+            if (h > 0f) next?.placeSculpture()
+        }
         val (drawnTris, drawnCalls) = computeDrawnStats()
         if (drawnTris > activePeakBloomTris) activePeakBloomTris = drawnTris
         if (drawnCalls > activePeakDrawCalls) activePeakDrawCalls = drawnCalls
@@ -459,7 +469,12 @@ class WorldSceneController {
         lastHead = head
         environment.nearGround.advance(timeSec)
         environment.advanceClouds(timeSec)
-        if (lastWorldOpacity <= 0.01f) return
+        if (lastWorldOpacity <= 0.01f) {
+            touch.setStanding(false)
+            standing?.setTouchActive(false)
+            standing?.placeSculpture()
+            return
+        }
         val inHandover = lastHandover > 0f
         if (waitingInk || (inHandover && !colourChange)) {
             val weight = if (inHandover) WorldInMaking.gather(lastHandover) else 1f
@@ -487,7 +502,11 @@ class WorldSceneController {
         standing?.setTouchActive(standsStill)
         if (standsStill) touch.settle(timeSec)
         standing?.animate(timeSec, touch.active.takeIf { standsStill }, if (waitingInk) null else head, suppressReactions = waitingInk)
-        if (inHandover) next?.animate(timeSec, suppressReactions = true)
+        standing?.placeSculpture()
+        if (inHandover) {
+            next?.animate(timeSec, suppressReactions = true)
+            next?.placeSculpture()
+        }
     }
 
     /** True while a touch is being answered or the person is within arm's reach of the subject. */

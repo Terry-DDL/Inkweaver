@@ -665,8 +665,9 @@ internal class CreatureLife(
         head: FloatArray?,
         onMotionSound: ((MotionSoundEvent) -> Unit)? = null,
     ): Boolean {
-        val dt = if (lastSec.isNaN()) 0f else (timeSec - lastSec).coerceIn(0f, 0.05f)
-        lastSec = timeSec
+        // Transition frames still evaluate visible breathing, but do not advance the motor or its timers.
+        val dt = if (!stands || lastSec.isNaN()) 0f else (timeSec - lastSec).coerceIn(0f, 0.05f)
+        lastSec = if (stands) timeSec else Float.NaN
         val headX = head?.getOrNull(0) ?: FAR
         val headZ = head?.getOrNull(2) ?: 0f
 
