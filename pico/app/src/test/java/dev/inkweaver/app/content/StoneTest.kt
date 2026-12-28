@@ -194,11 +194,6 @@ class StoneTest {
         assertTrue(brush.held)
         brush.tick(20_000 + BrushHold.BACK_AFTER_MS)
         assertFalse(brush.held)
-        brush.tapPot(40_000)
-        brush.press(40_100, at)
-        brush.tapPot(40_200)
-        assertFalse("a tap on the pot puts it back", brush.held)
-        assertEquals("the unfinished line is given up", LineStep.CANCEL, lines.last())
     }
 
     @Test fun aDragThatMissedTheGroundAtFirstDrawsFromWhereItFindsIt() {
@@ -206,7 +201,8 @@ class StoneTest {
             val lines = ArrayList<Pair<LineStep, P3?>>()
             val brush = BrushHold { step, at -> lines.add(step to at) }
             brush.tapPot(0)
-            // No press: the ground did not answer when the drag began. Then it does, some moves later.
+            // The ground does not answer when the drag begins. Then it does, some moves later.
+            brush.press(1, null)
             val places = List(1 + random.nextInt(20)) { P3(range(-3f, 3f), 0f, range(-3f, 3f)) }
             places.forEachIndexed { i, p -> brush.drag(10L + i, p) }
             brush.release(100); brush.release(101)
@@ -216,20 +212,48 @@ class StoneTest {
         }
     }
 
-    @Test fun putBackWhileItDrawsNoWayIsEverEnded() {
+    @Test fun whileADragHasTheBrushNoTimerAndNoPotTapTakesIt() {
         repeat(100) {
             val lines = ArrayList<LineStep>()
             val brush = BrushHold { step, _ -> lines.add(step) }
+            fun at() = P3(range(-3f, 3f), 0f, range(-3f, 3f))
             brush.tapPot(0)
-            brush.press(1, P3(range(-3f, 3f), 0f, range(-3f, 3f)))
-            repeat(random.nextInt(10)) { brush.drag(2, P3(range(-3f, 3f), 0f, range(-3f, 3f))) }
+            brush.press(1, at().takeIf { random.nextBoolean() })
+            var now = 1L
+            // It waits for the ground or draws, however long, and the other input taps the pot.
+            repeat(1 + random.nextInt(10)) {
+                now += random.nextLong(3 * BrushHold.BACK_AFTER_MS)
+                if (random.nextBoolean()) brush.tapPot(now)
+                brush.tick(now)
+                if (random.nextBoolean()) brush.drag(now, at().takeIf { random.nextBoolean() })
+                assertTrue("seed $seed: still in the hand", brush.held)
+            }
+            brush.drag(now, at())
+            brush.release(now)
+            assertEquals("seed $seed: $lines", listOf(LineStep.BEGIN), lines.filter { it != LineStep.MOVE && it != LineStep.END })
+            assertEquals("seed $seed: $lines", LineStep.END, lines.last())
+            brush.tick(now + BrushHold.BACK_AFTER_MS)
+            assertFalse("seed $seed: idle, it goes back", brush.held)
+        }
+    }
+
+    @Test fun onceTheBrushLeftTheHandThatDragIsOver() {
+        repeat(100) {
+            val lines = ArrayList<LineStep>()
+            val brush = BrushHold { step, _ -> lines.add(step) }
+            fun at() = P3(range(-3f, 3f), 0f, range(-3f, 3f))
+            brush.tapPot(0)
+            brush.press(1, at().takeIf { random.nextBoolean() })
+            repeat(random.nextInt(5)) { brush.drag(2, at()) }
+            // Return, pause or a cancelled drag; then the brush is taken again while the old drag still moves.
+            brush.drop()
             brush.tapPot(3)
-            // The drawing hand goes on and lets go afterwards.
-            brush.drag(4, P3(range(-3f, 3f), 0f, 0f))
+            val before = lines.toList()
+            repeat(1 + random.nextInt(5)) { brush.drag(4, at()) }
             brush.release(5)
-            assertFalse("seed $seed: ${lines}", LineStep.END in lines)
-            assertEquals("seed $seed", 1, lines.count { it == LineStep.CANCEL })
-            assertEquals("seed $seed", LineStep.CANCEL, lines.last())
+            assertEquals("seed $seed: a new line needs a new down", before, lines)
+            brush.press(6, at()); brush.release(7)
+            assertEquals("seed $seed", before + LineStep.BEGIN + LineStep.END, lines)
         }
     }
 

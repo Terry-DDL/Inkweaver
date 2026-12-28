@@ -246,7 +246,6 @@ fun HomeStage(
                 LineStep.BEGIN -> on?.let { groundLine.begin(it, feet(), seconds) }
                 LineStep.MOVE -> on?.let { groundLine.move(it, seconds) }
                 LineStep.END -> groundLine.end(feet())
-                LineStep.CANCEL -> groundLine.close()
             }
         }
     }
@@ -979,14 +978,14 @@ fun HomeStage(
                     TargetEntity.any { brush.held && (it.getName() == GroundLine.PAD || it.getName().startsWith(worldController.touchColliderPrefix)) },
                     onDragStart = { at, _ ->
                         taken = Vector3(at.x, at.y, at.z)
-                        if (brush.held && press.claim(PressFor.DRAW)) drawn()?.let { brush.press(SystemClock.elapsedRealtime(), it) }
+                        if (brush.held && press.claim(PressFor.DRAW)) brush.press(SystemClock.elapsedRealtime(), drawn())
                     },
                     onDragEnd = { brush.release(SystemClock.elapsedRealtime()) },
                     onDragCancel = { letGo(false) },
                 ) { value ->
                     val by = value.dragAmount
                     taken = Vector3(taken.x + by.x, taken.y + by.y, taken.z + by.z)
-                    if (brush.held && press.claim(PressFor.DRAW)) drawn()?.let { brush.drag(SystemClock.elapsedRealtime(), it) }
+                    if (brush.dragged) brush.drag(SystemClock.elapsedRealtime(), drawn())
                 }
             }
             .pointerInput(Unit) {
@@ -997,7 +996,7 @@ fun HomeStage(
                     if (!press.claim(PressFor.TAP)) return@detectSpatialTapGesture
                     // A hand that holds the brush draws; it touches nothing. A tap draws a gentle line to where it was.
                     if (brush.held) {
-                        if (brush.drawing) return@detectSpatialTapGesture
+                        if (brush.dragged) return@detectSpatialTapGesture
                         val off = stageOff()
                         val through = viewContent.value
                             ?.let { it.convertPosition(Vector3(tap.position.x, tap.position.y, tap.position.z), ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }

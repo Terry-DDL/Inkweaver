@@ -305,12 +305,20 @@ internal class StoneSpot(val x: Float, val z: Float, val yawDeg: Float) {
 }
 
 /** What a drag says to the line on the ground. */
-internal enum class LineStep { BEGIN, MOVE, END, CANCEL }
+internal enum class LineStep { BEGIN, MOVE, END }
 
-/** The brush stands in its pot until it is taken; only in the hand does a drag draw. */
+/**
+ * The brush stands in its pot until it is taken; only in the hand does a drag draw. A drag has the brush from its down
+ * to its up: no timer and no tap on the pot takes it away meanwhile, and once the brush has left the hand that drag is
+ * over for good.
+ */
 internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
     var held = false
         private set
+    /** A drag has the brush, whether or not it has found ground yet. */
+    var dragged = false
+        private set
+    /** That drag has begun a line. */
     var drawing = false
         private set
     var takenMs = 0L
@@ -322,7 +330,8 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
 
     /** A tap on the pot: the brush comes out, or goes back. */
     fun tapPot(nowMs: Long) {
-        if (held) putBack() else {
+        if (dragged) return
+        if (held) drop() else {
             held = true
             takenMs = nowMs
             usedMs = nowMs
@@ -331,45 +340,43 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
 
     /** Out of the hand without a word to the line: what is unfinished is nobody's way. */
     fun drop() {
+        dragged = false
         drawing = false
         held = false
         tip = null
     }
 
-    fun press(nowMs: Long, at: P3) {
-        if (!held || drawing) return
-        drawing = true
-        usedMs = nowMs
-        tip = at
-        line(LineStep.BEGIN, at)
+    /** A drag goes down, over the ground [at] or over none. */
+    fun press(nowMs: Long, at: P3?) {
+        if (!held || dragged) return
+        dragged = true
+        drag(nowMs, at)
     }
 
-    /** A drag that found no ground when it began starts its line at the first place that answers. */
-    fun drag(nowMs: Long, at: P3) {
-        if (!drawing) return press(nowMs, at)
+    /** The line begins at the first place that answers. A move of a drag that does not have the brush says nothing. */
+    fun drag(nowMs: Long, at: P3?) {
+        if (!dragged || at == null) return
         usedMs = nowMs
         tip = at
-        line(LineStep.MOVE, at)
+        val step = if (drawing) LineStep.MOVE else LineStep.BEGIN
+        drawing = true
+        line(step, at)
     }
 
     /** A line was drawn by a tap: the brush stays in the hand. */
     fun used(nowMs: Long) { usedMs = nowMs }
 
     fun release(nowMs: Long) {
+        if (!dragged) return
+        dragged = false
+        usedMs = nowMs
         if (!drawing) return
         drawing = false
-        usedMs = nowMs
         line(LineStep.END, tip)
     }
 
     fun tick(nowMs: Long) {
-        if (held && !drawing && nowMs - usedMs >= BACK_AFTER_MS) putBack()
-    }
-
-    /** Back into the pot. Only the release of the drawing press ends a line: one that is unfinished is given up. */
-    fun putBack() {
-        if (drawing) line(LineStep.CANCEL, null)
-        drop()
+        if (held && !dragged && nowMs - usedMs >= BACK_AFTER_MS) drop()
     }
 
     companion object {
