@@ -102,3 +102,11 @@ python3 tools/sound/mixes.py  pico/app/src/main/assets/audio OUT_DIR
 `SOURCE_DIR` holds the first cuts (the asset folder at commit 467c309). All
 scripts use only the Python standard library. Whether a loop wraps without a
 gap on the device is still to be heard there.
+
+## Paper (IW-237)
+
+The paper is recorded, never noise: `tools/sound/paper.py` deals the separate movements of three sheets like cards, a
+little slower than recorded so the sheet sounds large, over a soft slide. `PAPER_WIND` brings them closer together as
+it gets faster; `PAPER_UNWIND` spreads them out. `SEAL_STRIKE` carries the lift of the paper 0.27 s after the stone.
+`JADE_CRACK`, `JADE_BREAK` and `COLOUR_COMES` sit a little under the paper. `PAPER_UNWIND`, `SCROLL_ROLL`,
+`SCROLL_UNROLL`, `SCROLL_LAY` and `SHEET_OPEN` are in the kit; the renderer does not call them yet.
