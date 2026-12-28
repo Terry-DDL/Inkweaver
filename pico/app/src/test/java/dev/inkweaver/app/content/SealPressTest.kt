@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,7 +9,9 @@ import kotlin.math.hypot
 import kotlin.random.Random
 
 class SealPressTest {
-    private val seed = System.nanoTime()
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = TestSeed.value
 
     @Test
     fun onePinchStrikesOnceWithinHalfASecondAtAnyFrameRate() {

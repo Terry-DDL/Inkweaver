@@ -1,5 +1,6 @@
 package dev.inkweaver.app.look
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormDesign
@@ -35,6 +36,8 @@ import org.junit.Test
 
 /** What the answer says a being can do is seen in what it does (IW-190). */
 class DoesWhatItIsTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 30f
 
     private class Seen(var fast: Float = 0f, var high: Float = 0f, var low: Float = 0f, var idled: Boolean = false, var moved: Float = 0f, var jump: Float = 0f, var ran: Boolean = false, var runFast: Float = 0f)
@@ -75,7 +78,7 @@ class DoesWhatItIsTest {
         )
     }
 
-    private val seeds = listOf(12062L, 67710L, 24899L) + List(6) { Random.Default.nextLong(1, 100_000) }
+    private val seeds = listOf(12062L, 67710L, 24899L) + kotlin.random.Random(TestSeed.value).let { r -> List(6) { r.nextLong(1, 100_000) } }
 
     @Test
     fun idleGesturesPlay() {

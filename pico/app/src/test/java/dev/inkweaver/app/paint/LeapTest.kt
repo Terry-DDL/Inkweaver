@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.touch.BodySpec
 import dev.inkweaver.app.touch.Walker
 import kotlin.math.hypot
@@ -13,8 +14,10 @@ import org.junit.Test
 
 /** IW-196: short legs in a thick trunk grow to stand, and a leaping body leaves the ground. */
 class LeapTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 60f
-    private val seeds = List(16) { Random.nextInt(1, 1_000_000) }
+    private val seeds = kotlin.random.Random(TestSeed.value).let { r -> List(16) { r.nextInt(1, 1_000_000) } }
     private val ankle = 0.05f
 
     private class Made(val spec: BodySpec, val drawnBelly: Float)

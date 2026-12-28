@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
@@ -24,6 +25,8 @@ import org.junit.Test
  * and goes.
  */
 class OwnLifeTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 30f
 
     @Test
@@ -140,7 +143,7 @@ class OwnLifeTest {
     /** Made-up bodies, places and tempers: watched from afar, each does four things that fit it, and rests (IW-148). */
     @Test
     fun anyBodyLivesAVariedCalmLifeAmongAnyThings() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val rng = kotlin.random.Random(seed)
         val kinds = listOf(WorldKind.PINE, WorldKind.ROCK, WorldKind.PEONY, WorldKind.REED, WorldKind.BUTTERFLY, WorldKind.FERN)
         repeat(60) { n ->

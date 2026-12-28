@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.Composition
 import dev.inkweaver.app.form.DesignKind
@@ -32,6 +33,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SkyPlanTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
 
     private fun airDesign(mood: Mood, rng: Random, seed: Long, adversarial: Boolean = false, only: List<Placement>? = null): FormDesign {
         val places = buildList {
@@ -228,7 +231,7 @@ class SkyPlanTest {
 
     @Test
     fun noRockIsRaisedUnderWhatFloatsOrIsSmall() {
-        val seed = System.nanoTime() and 0x7ffffL
+        val seed = TestSeed.value and 0x7ffffL
         val rng = Random(seed)
         val kinds = listOf(WorldKind.LANTERN, WorldKind.STONE_LANTERN, WorldKind.PEONY, WorldKind.FERN, WorldKind.JAR, WorldKind.CUSHION)
         repeat(6) { n ->

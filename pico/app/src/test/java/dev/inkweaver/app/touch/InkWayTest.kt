@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Composition
 import dev.inkweaver.app.form.Gait
 import dev.inkweaver.app.form.Land
@@ -27,8 +28,10 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class InkWayTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     /** A new seed at each run; the message of a failure names it. */
-    private val seed = System.nanoTime() % 100_000
+    private val seed = TestSeed.value % 100_000
 
     private fun draw(way: InkWay, path: List<Pair<Float, Float>>, things: List<InkBlock>, speed: Float = 1.5f): InkLine? {
         var t = 0f

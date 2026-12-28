@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
@@ -21,6 +22,8 @@ import org.junit.Test
 
 /** IW-106: bodies that stand on legs walk toward a person and back, and the numbers of walking hold. */
 class WalkerTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     /** A person who stands, steps one metre at a time toward the body, goes back and runs in. */
     private fun walkZ(t: Float): Float {
         var z = 7f
@@ -185,7 +188,7 @@ class WalkerTest {
     fun bodiesWalk() {
         val film = System.getenv("INKWEAVER_FILM")
         val named = listOf("motion/lantern-cat", "motion/crab", "ai/answer-cat", "ai/answer-bird", "anything/a01", "anything/a04")
-        val seed = System.getenv("INKWEAVER_GATE_SEED")?.toInt() ?: kotlin.random.Random.nextInt(1, 1_000_000)
+        val seed = System.getenv("INKWEAVER_GATE_SEED")?.toInt() ?: TestSeed.int % 1_000_000
         println("seed $seed")
         val bodies = List(24) { "seed/${seed + it}" to random(seed + it) } + GateBodies.all(seed).filter { it.first in named }
         val bad = ArrayList<String>()

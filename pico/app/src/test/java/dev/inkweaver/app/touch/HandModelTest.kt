@@ -1,13 +1,16 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.P3
 import kotlin.random.Random
 import org.junit.Assert.*
 import org.junit.Test
 
 class HandModelTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test fun bothHandsStayWeldedAndWithinBudgetAcrossPosesAndSizes() {
-        val random = Random(System.nanoTime())
+        val random = Random(TestSeed.value)
         var firstIndices: IntArray? = null
         for (side in HandSide.entries) for (gesture in TestGesture.entries) repeat(6) {
             val points = handJoints(

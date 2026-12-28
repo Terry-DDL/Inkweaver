@@ -48,7 +48,10 @@ class OneMotorTest {
             val eyes = design.details.filterIsInstance<Eye>()
             val frontX = if (eyes.isEmpty()) 1f else if (eyes.map { it.center.x }.average() < 0) -1f else 1f
             val rig = PartRig.create(design, groundY = 0f, frontX = frontX)
-            if (motion.carry != MotionCarry.ROLL) {
+            // Faceless ink that is not alive stays in one rigid piece, without bones.
+            if (CreatureLife.rigid(design) && design.kind == dev.inkweaver.app.form.DesignKind.ABSTRACT) {
+                org.junit.Assert.assertNull("$name is one rigid piece", rig)
+            } else if (motion.carry != MotionCarry.ROLL) {
                 assertNotNull("$name should construct a PartRig", rig)
                 assertTrue("$name spine count ${rig!!.spineBoneCount} not in 5..7", rig.spineBoneCount in 5..7)
             }
@@ -314,7 +317,8 @@ class OneMotorTest {
                     code.contains("SMALL_FISH") || code.contains("STRIPED_FISH") || code.contains("KOI") ||
                     code.contains("CRANE") || code.contains("BUTTERFLY") || code.contains("CAMEL") ||
                     code.contains("STARFISH") || code.contains("JELLYFISH") || code.contains("DRAGONFLY") ||
-                    code.contains("SONGBIRD") || code.contains("enum class Voice")
+                    code.contains("SONGBIRD") || code.contains("enum class Voice") ||
+                    code.contains("NearSign") // the pictures of the near cues, scenery like the above
                 ) return@forEachIndexed
                 val m = forbidden.find(code)
                 if (m != null) {
