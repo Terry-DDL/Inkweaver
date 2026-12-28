@@ -3,6 +3,7 @@ package dev.inkweaver.app.content
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PenOnTheWayTest {
@@ -32,5 +33,18 @@ class PenOnTheWayTest {
         assertEquals(starts, ink.captureEntrySnapshot().strokes.map { it.points.first() })
         ink.washLast()
         assertEquals(2, ink.strokes.size)
+    }
+
+    @Test
+    fun aPenDownWhileTheOldSheetRollsAwayTakesTheBlankOne() {
+        val desk = ScrollDesk()
+        desk.skip()
+        val drawn = SheetKept(listOf(InkStroke(id = 1L, points = listOf(PaperPoint(0f, 0f), PaperPoint(0.1f, 0.1f)))))
+        assertTrue(desk.take(null, drawn))
+        desk.tick(0.02f)
+        assertTrue(desk.blankComing)
+        desk.hurry()
+        assertEquals(DeskStep.OPEN, desk.step)
+        assertEquals("the old one still lies on the desk", 1, desk.shelf.size)
     }
 }

@@ -537,7 +537,7 @@ fun HomeStage(
             val dust = crush.burst in 0f..SealCrush.DUST_SECONDS
             if (!isEntered && !dust) break
             if (wasHeld && !burstNow) {
-                if (heldSec == 0f) worldSound.play(SoundEvent.FX_WOOD)
+                if (heldSec == 0f) worldSound.play(SoundEvent.JADE_CRACK)
                 heldSec += dt
             } else if (!burstNow) {
                 if (heldSec > 0f && heldSec < SHORT_PINCH_SEC && !endHinted) { endHinted = true; hintSec = HINT_SEC }
@@ -545,8 +545,10 @@ fun HomeStage(
             }
             hintSec = (hintSec - dt).coerceAtLeast(0f)
             val eyes = headView(hmdTracking)
-            barFollow.makeWay(eyes, being(), dt)
-            val pose = barFollow.step(eyes, dt)
+            // A seal that is pointed at or held stays where the hand found it, however the being walks.
+            val engaged = barPose != null && (endPress.pointed || crush.cracks > 0f || crush.held)
+            if (!engaged) barFollow.makeWay(eyes, being(), dt)
+            val pose = barPose?.takeIf { engaged } ?: barFollow.step(eyes, dt)
             barPose = pose
             val off = stageOff()
             byHead.place(Home(-off.x, -off.z))
@@ -571,7 +573,7 @@ fun HomeStage(
                 it.show(crush.cracks)
             }
             if (burstNow) {
-                worldSound.play(SoundEvent.CHIME)
+                worldSound.play(SoundEvent.JADE_BREAK)
                 onStrike(SealStrike(SealKind.SECOND, seal.x, seal.y, seal.z))
             }
             // To the middle of the sheet, in these metres.
@@ -721,7 +723,7 @@ fun HomeStage(
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             val panel = sheetPanel(
                 deskFlow.step, proxyActive, w,
-                comingBack = isReturning && !deskFlow.ended, drawnSince = inkState.revision != returnedAt[0], swift = deskFlow.swift,
+                comingBack = isReturning && !deskFlow.ended, drawnSince = inkState.revision != returnedAt[0], swift = deskFlow.swift && !deskFlow.blankComing,
             )
             unseen = panel == SheetPanel.UNSEEN
             val showRealPanel = panel != SheetPanel.AWAY

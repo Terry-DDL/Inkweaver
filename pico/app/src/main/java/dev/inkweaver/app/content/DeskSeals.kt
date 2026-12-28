@@ -11,6 +11,7 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
+import com.pico.spatial.core.ecs.resource.MaterialTextureParameter
 import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
@@ -22,6 +23,12 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedMeshData
 import dev.inkweaver.app.paint.WorldTextures
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The character each seal carries. */
 internal val SealKind.sign: String get() = if (this == SealKind.FIRST) "\u5165" else "\u6B78"
@@ -46,6 +53,8 @@ internal class DeskSeals {
     private val materials = ArrayList<UnlitMaterial>()
     private val textures = ArrayList<TextureResource>()
     private val sampler by lazy { WorldTextures.makeClampSampler() }
+    private val painting = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val skins = HashMap<SealKind, UnlitMaterial>()
 
     /** A seal's stone, and the soft light round its foot while it is pointed at. */
     class Stone(val entity: Entity, private val light: Entity, private val lightInk: UnlitMaterial) {
@@ -56,11 +65,10 @@ internal class DeskSeals {
         }
     }
 
-    /** The seal of [kind] out of the pair [SEAL_SET]: the red one enters, the jade one returns. */
+    /** The seal of [kind]: the red one enters, the jade one returns. */
     fun stone(kind: SealKind): Stone {
         val group = Entity().apply { setName("InkSeal$kind") }
-        val model = SealModels.seal(SEAL_SET, kind)
-        add(group, "SealStone$kind", data(model.mesh), Vector3(0f, 0f, 0f), material = stoneSkin(model, kind))
+        add(group, "SealStone$kind", data(SealModels.mesh(kind)), Vector3(0f, 0f, 0f), material = stoneSkin(kind))
         val lightInk = unlit()
         val light = Entity().apply { setName("SealLightHolder") }.also { group.addChild(it) }
         add(
@@ -77,8 +85,8 @@ internal class DeskSeals {
 
     /** The jade seal in its pieces, for breaking it: hang them in a group standing where the seal stood. */
     fun shards(): List<Piece> {
-        val skin = stoneSkin(SealModels.seal(SEAL_SET, SealKind.SECOND), SealKind.SECOND)
-        return SealModels.shards(SEAL_SET).mapIndexed { i, shard ->
+        val skin = stoneSkin(SealKind.SECOND)
+        return SealModels.shards().mapIndexed { i, shard ->
             val group = Entity().apply { setName("InkSealPiece$i") }
             val (x, y, z) = shard.centre
             add(group, "SealShard$i", data(shard.mesh, x, y, z), Vector3(0f, 0f, 0f), material = skin)
@@ -102,7 +110,7 @@ internal class DeskSeals {
         val light = unlit().also { it.setBaseColor(Color4(1f, 0.97f, 0.82f, 1f)) }
         val steps = (1..CRACK_STEPS).map { i ->
             val step = Entity().apply { setName("InkSealCrack$i") }.also { group.addChild(it) }
-            val lines = SealModels.cracks(SEAL_SET, i / CRACK_STEPS.toFloat())
+            val lines = SealModels.cracks(i / CRACK_STEPS.toFloat())
             // The first step may hold no line yet, and the engine takes no empty mesh.
             if (lines.indices.isNotEmpty()) add(step, "SealCrack$i", data(lines), Vector3(0f, 0f, 0f), material = light, order = 98)
             step.enabled = false
@@ -115,14 +123,24 @@ internal class DeskSeals {
     fun mark(kind: SealKind, px: Int = 256): Bitmap =
         Bitmap.createBitmap(SealModels.mark(kind, px), px, px, Bitmap.Config.ARGB_8888)
 
-    private fun stoneSkin(model: SealModel, kind: SealKind): UnlitMaterial {
-        val px = SealModels.TEXTURE_PX
-        val bitmap = Bitmap.createBitmap(model.texture, px, px, Bitmap.Config.ARGB_8888)
-        val texture = WorldTextures.uploadBitmap(bitmap, "inkweaver_seal_stone_$kind").also { textures += it }
-        return PaintedBatchRenderer.makeMaterial(
-            tex = texture, sampler = sampler, blending = BlendingMode.OPAQUE,
+    /** The stone of [kind]: one plain colour at once, its painting as soon as it is done beside the main thread. */
+    private fun stoneSkin(kind: SealKind): UnlitMaterial = skins.getOrPut(kind) {
+        val material = PaintedBatchRenderer.makeMaterial(
+            tex = null, sampler = null, blending = BlendingMode.OPAQUE,
             culling = MaterialCullingMode.BACK, depthWrite = true, opacity = 1f,
         ).also { materials += it }
+        val plain = SealModels.plain(kind)
+        material.setBaseColor(Color4((plain shr 16 and 255) / 255f, (plain shr 8 and 255) / 255f, (plain and 255) / 255f, 1f))
+        painting.launch {
+            val px = SealModels.TEXTURE_PX
+            val bitmap = withContext(Dispatchers.Default) {
+                Bitmap.createBitmap(SealModels.texture(kind), px, px, Bitmap.Config.ARGB_8888)
+            }
+            val texture = WorldTextures.uploadBitmap(bitmap, "inkweaver_seal_stone_$kind").also { textures += it }
+            material.setBaseColorTextureParameter(MaterialTextureParameter(texture, sampler))
+            material.setBaseColor(Color4(1f, 1f, 1f, 1f))
+        }
+        material
     }
 
     /** [mesh] as the engine takes it, moved so that [x], [y], [z] is its origin. */
@@ -176,6 +194,8 @@ internal class DeskSeals {
     }
 
     fun release() {
+        painting.cancel()
+        skins.clear()
         materials.forEach { it.close() }; materials.clear()
         meshes.forEach { it.close() }; meshes.clear()
         textures.forEach { it.close() }; textures.clear()

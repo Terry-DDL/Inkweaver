@@ -3,7 +3,6 @@ package dev.inkweaver.app.look
 import dev.inkweaver.app.content.SealKind
 import dev.inkweaver.app.content.SealMesh
 import dev.inkweaver.app.content.SealModels
-import dev.inkweaver.app.content.SealSet
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintTexture
 import dev.inkweaver.app.paint.PaintedBatch
@@ -22,9 +21,19 @@ class SealPicturesTest {
 
     /** v = 0 is the bottom row, as on the headset. */
     private fun sampler(px: IntArray, side: Int): (Float, Float, FloatArray) -> Unit = { u, v, out ->
-        val x = (u * side).toInt().coerceIn(0, side - 1)
-        val y = ((1f - v) * side).toInt().coerceIn(0, side - 1)
-        linear(px[y * side + x], out)
+        // Smoothed between texels, as the headset does.
+        val x = (u * side - 0.5f).coerceIn(0f, side - 1.001f)
+        val y = ((1f - v) * side - 0.5f).coerceIn(0f, side - 1.001f)
+        val i = x.toInt()
+        val j = y.toInt()
+        val corner = FloatArray(4)
+        out.fill(0f)
+        for (k in 0 until 4) {
+            linear(px[(j + k / 2) * side + i + k % 2], corner)
+            val wx = if (k % 2 == 0) 1f - (x - i) else x - i
+            val wy = if (k / 2 == 0) 1f - (y - j) else y - j
+            for (c in 0 until 4) out[c] += corner[c] * wx * wy
+        }
     }
 
     private fun batch(mesh: SealMesh, dx: Float = 0f, dy: Float = 0f, dz: Float = 0f, rgb: FloatArray = floatArrayOf(1f, 1f, 1f)): PaintedBatch {
@@ -50,25 +59,26 @@ class SealPicturesTest {
         return r
     }
 
-    private fun near(set: SealSet, kind: SealKind, w: Int, h: Int, fov: Float): Picture {
-        val model = SealModels.seal(set, kind)
+    private fun near(kind: SealKind, w: Int, h: Int, fov: Float): Picture {
+        val model = SealModels.seal(kind)
         val r = view(w, h, fov)
         r.draw(batch(model.mesh), sampler(model.texture, SealModels.TEXTURE_PX))
         return r.picture()
     }
 
     @Test
-    fun `every seal is within its budget, its size and the texture`() {
-        for (set in SealSet.entries) for (kind in SealKind.entries) {
-            val mesh = SealModels.seal(set, kind).mesh
+    fun `both seals stand equally high within their budget, size and texture`() {
+        val high = SealKind.entries.map { kind ->
+            val mesh = SealModels.mesh(kind)
             val triangles = mesh.indices.size / 3
             val (x, y) = (0..1).map { axis -> (0 until mesh.positions.size / 3).map { mesh.positions[it * 3 + axis] } }
-            println("$set $kind: $triangles triangles, ${(x.max() - x.min()) * 100} cm wide, ${y.max() * 100} cm high")
-            assertTrue("$set $kind has $triangles triangles", triangles <= SealModels.MAX_TRIANGLES)
-            assertTrue("$set $kind is ${x.max() - x.min()} wide", x.max() - x.min() in 0.048f..0.068f)
-            assertTrue("$set $kind is ${y.max()} high", y.max() in 0.09f..0.115f)
+            println("$kind: $triangles triangles, ${(x.max() - x.min()) * 100} cm wide, ${y.max() * 100} cm high")
+            assertTrue("$kind has $triangles triangles", triangles <= SealModels.MAX_TRIANGLES)
+            assertTrue("$kind is ${x.max() - x.min()} wide", x.max() - x.min() in 0.048f..0.068f)
             assertTrue(mesh.uvs.all { it in 0f..1f })
+            y.max()
         }
+        for (h in high) assertEquals(SealModels.HIGH_M, h, 0.002f)
     }
 
     /** Six times the volume a closed surface holds. */
@@ -80,65 +90,49 @@ class SealPicturesTest {
 
     @Test
     fun `the pieces of the jade seal fit together and the cracks grow`() {
-        for (set in SealSet.entries) {
-            val pieces = SealModels.shards(set)
-            assertTrue("$set breaks into ${pieces.size}", pieces.size in 14..20)
-            // Together they hold what the whole seal holds: no gap and nothing twice.
-            val whole = volume(SealModels.seal(set, SealKind.SECOND).mesh)
-            val parts = pieces.sumOf { volume(it.mesh) }
-            assertEquals("$set body and pieces: whole $whole parts $parts", whole, parts, abs(whole) * 0.01)
-            val grown = listOf(0f, 0.25f, 0.5f, 1f).map { SealModels.cracks(set, it).indices.size }
-            assertTrue("$set cracks $grown", grown[0] == 0 && grown[1] > 0 && grown[2] > grown[1] && grown[3] > grown[2])
-        }
+        val pieces = SealModels.shards()
+        assertTrue("breaks into ${pieces.size}", pieces.size in 14..20)
+        // Together they hold what the whole seal holds: no gap and nothing twice.
+        val whole = volume(SealModels.mesh(SealKind.SECOND))
+        val parts = pieces.sumOf { volume(it.mesh) }
+        assertEquals("body and pieces: whole $whole parts $parts", whole, parts, abs(whole) * 0.01)
+        val grown = listOf(0f, 0.25f, 0.5f, 1f).map { SealModels.cracks(it).indices.size }
+        assertTrue("cracks $grown", grown[0] == 0 && grown[1] > 0 && grown[2] > grown[1] && grown[3] > grown[2])
     }
 
+    /** The pair, each near, the jade one cracked and broken, and the pair as it is seen from the seat. */
     @Test
-    fun `the choice is drawn`() {
-        val w = 420
-        val heights = listOf(330, 520, 520, 210, 520)
-        val all = Picture(w * 3 + 16, heights.sum() + 4 * 8)
-        for ((column, set) in SealSet.entries.withIndex()) {
-            val x = column * (w + 8)
-            var y = 0
-            fun place(picture: Picture) { all.put(picture, x, y); y += picture.h + 8 }
-            val pair = view(w, heights[0], 17f)
-            for (kind in SealKind.entries) {
-                val model = SealModels.seal(set, kind)
-                pair.draw(batch(model.mesh, dx = if (kind == SealKind.FIRST) -0.045f else 0.045f), sampler(model.texture, SealModels.TEXTURE_PX))
+    fun `the pair is drawn`() {
+        val w = 520
+        val all = Picture(w * 2 + 8, 420 + 640 + 520 + 420 + 3 * 8)
+        val models = SealKind.entries.associateWith { SealModels.seal(it) }
+        fun pairInto(r: Renderer, apart: Float): Picture {
+            for ((kind, model) in models) {
+                r.draw(batch(model.mesh, dx = if (kind == SealKind.FIRST) -apart else apart), sampler(model.texture, SealModels.TEXTURE_PX))
             }
-            place(pair.picture())
-            place(near(set, SealKind.FIRST, w, heights[1], 16f))
-            place(near(set, SealKind.SECOND, w, heights[2], 16f))
-            place(marks(w, heights[3]))
-            val broken = view(w, heights[4], 26f)
-            val model = SealModels.seal(set, SealKind.SECOND)
-            broken.draw(batch(model.mesh, dx = -0.058f), sampler(model.texture, SealModels.TEXTURE_PX))
-            broken.draw(batch(SealModels.cracks(set, 1f), dx = -0.058f, rgb = floatArrayOf(1f, 0.93f, 0.65f)), null)
-            // Beside it the pieces, a little apart.
-            for (piece in SealModels.shards(set)) {
-                val c = piece.centre
-                broken.draw(batch(piece.mesh, 0.045f + c[0] * 1.3f, (c[1] - 0.05f) * 0.55f + 0.028f, c[2] * 1.3f), sampler(model.texture, SealModels.TEXTURE_PX))
-            }
-            place(broken.picture())
+            return r.picture()
         }
+        all.put(pairInto(view(all.w, 420, 17f, 0.055f), 0.045f), 0, 0)
+        for ((i, kind) in SealKind.entries.withIndex()) all.put(near(kind, w, 640, 15f), i * (w + 8), 428)
+        val jade = models.getValue(SealKind.SECOND)
+        val cracked = view(w, 520, 17f, 0.055f)
+        cracked.draw(batch(jade.mesh), sampler(jade.texture, SealModels.TEXTURE_PX))
+        cracked.draw(batch(SealModels.cracks(1f), rgb = floatArrayOf(1f, 0.93f, 0.65f)), null)
+        all.put(cracked.picture(), 0, 1076)
+        val broken = view(w, 520, 22f)
+        for (piece in SealModels.shards()) {
+            val c = piece.centre
+            broken.draw(batch(piece.mesh, c[0] * 1.3f, (c[1] - 0.05f) * 0.55f + 0.028f, c[2] * 1.3f), sampler(jade.texture, SealModels.TEXTURE_PX))
+        }
+        all.put(broken.picture(), w + 8, 1076)
+        // From the seat both are small: the view of a headset, some twenty pixels to a degree, then doubled.
+        val seat = pairInto(view(all.w / 2, 210, 17f, 0.055f), 0.09f)
+        val twice = Picture(all.w, 420)
+        for (y in 0 until 420) for (x in 0 until seat.w * 2) {
+            System.arraycopy(seat.rgb, (y / 2 * seat.w + x / 2) * 3, twice.rgb, (y * twice.w + x) * 3, 3)
+        }
+        all.put(twice, 0, 1604)
         val dir = File("build/seal-look").apply { mkdirs() }
-        writePng(File(dir, "choice.png"), all)
-    }
-
-    /** The two prints side by side on paper. */
-    private fun marks(w: Int, h: Int): Picture {
-        val out = Picture(w, h)
-        val side = 170
-        val prints = SealKind.entries.map { SealModels.mark(it, side) }
-        val paper = intArrayOf(0xe9, 0xdf, 0xc8)
-        for (y in 0 until h) for (x in 0 until w) {
-            val i = if (x < w / 2) 0 else 1
-            val px = x - i * (w / 2) - (w / 2 - side) / 2
-            val py = y - (h - side) / 2
-            val ink = if (px in 0 until side && py in 0 until side) prints[i][py * side + px] else 0
-            val a = (ink ushr 24) / 255f
-            for (c in 0 until 3) out.rgb[(y * w + x) * 3 + c] = (paper[c] + ((ink shr (16 - c * 8) and 255) - paper[c]) * a).toInt().toByte()
-        }
-        return out
+        writePng(File(dir, "pair.png"), all)
     }
 }

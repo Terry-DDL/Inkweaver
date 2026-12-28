@@ -146,6 +146,7 @@ internal class TransitionDriver(
         val enterStartMs = SystemClock.elapsedRealtime()
         timeline.onEnter()
         worldSound.onEnter()
+        worldSound.play(dev.inkweaver.app.sound.SoundEvent.PAPER_WIND)
         val gen = timeline.generation
         onFrame(snapshotFrame())
 
@@ -227,7 +228,7 @@ internal class TransitionDriver(
             var uploadStartMs = SystemClock.elapsedRealtime()
             var lastNanos = System.nanoTime()
             var uploadedLogged = false; var completeLogged = false; var sunChimed = false
-            var madeSec = 0f; var lastStrokeMs = 0L
+            var madeSec = 0f; var lastStrokeMs = 0L; var windingOn = false
             while (isActive) {
                 val now = withFrameNanos { it }
                 if (paused()) { lastNanos = 0L; continue }
@@ -287,13 +288,18 @@ internal class TransitionDriver(
                     timeline.tick(dt)
                     worldSound.tick(dt)
                     completion?.frame(dt)
+                    // The winding that outlasts its sound goes on softly.
+                    if (!windingOn && timeline.phase == EnterWorldTimeline.Phase.ENTERING_BUILD && timeline.waySec >= CocoonMotion.WIND_SECONDS) {
+                        windingOn = true
+                        worldSound.play(dev.inkweaver.app.sound.SoundEvent.PAPER_WIND_TAIL)
+                    }
                     // A stroke is heard as it sets down; when the rest runs up they are not all heard at once.
                     if (timeline.isWaitingInk) {
                         val sets = BrushPlan.strokes(gen).any { it.atSec > madeSec && it.atSec <= timeline.makingSec }
                         val ms = SystemClock.elapsedRealtime()
                         if (sets && ms - lastStrokeMs > 1500L) {
                             lastStrokeMs = ms
-                            worldSound.play(dev.inkweaver.app.sound.SoundEvent.BRUSH)
+                            worldSound.play(dev.inkweaver.app.sound.SoundEvent.BRUSH_STROKE)
                             Log.i(TRANSITION_TAG, "writing at=${timeline.makingSec} since_enter_ms=${ms - enterStartMs} drawn=${worldController.computeDrawnStats()}")
                         }
                         madeSec = timeline.makingSec
@@ -318,7 +324,10 @@ internal class TransitionDriver(
                             prevPhase == EnterWorldTimeline.Phase.SWELL_AND_HOLD ||
                             prevPhase == EnterWorldTimeline.Phase.WAITING_INK ||
                             prevPhase == EnterWorldTimeline.Phase.HANDING_OVER
-                        ) worldSound.onBloom()
+                        ) {
+                            worldSound.onBloom()
+                            worldSound.play(dev.inkweaver.app.sound.SoundEvent.COLOUR_COMES)
+                        }
                         Log.i(TRANSITION_TAG, "bloom_spread_start mounted_s=${timeline.mountedElapsedSec}")
                     }
                     if (timeline.phase == EnterWorldTimeline.Phase.BLOOMING && !sunChimed && timeline.bloomProgress >= 0.82f) {

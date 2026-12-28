@@ -50,6 +50,8 @@ internal class DeskFlow(
         private set
     /** A touched scroll is on its way. */
     val swift: Boolean get() = desk.swift
+    /** See [ScrollDesk.blankComing]. */
+    val blankComing: Boolean get() = desk.blankComing
     /** The scroll the person points at: its id, [BLANK] or null. */
     var pointed: Int? = null
     /** Seconds the finished sheet has lain; below zero there is none. */

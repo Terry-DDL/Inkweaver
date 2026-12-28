@@ -2,6 +2,7 @@
 """Make Inkweaver's own sounds with the Python standard library only.
 
     python3 tools/sound/synth.py pico/app/src/main/assets/audio
+    python3 tools/sound/synth.py pico/app/src/main/assets/audio --silk
 
 Every file it writes is our own work under CC0 and is the same on every run. The files cut from recordings are made by
 refine.py; this script never touches them.
@@ -218,30 +219,88 @@ def fx_whoosh(rng, v):
     return fade([x * math.sin(math.pi * i / n) ** 1.8 for i, x in enumerate(nz)], 0.04, 0.1)
 
 
-def world_blow(rng, v):
-    """The blow that makes the world: a low, wide drum with an earth rumble and a long tail."""
-    seconds = 3.4 + 0.4 * v
-    n = int(seconds * RATE)
-    base = (62.0, 54.0)[v]
-    body = tone(seconds, lambda t: base * (1.0 + 0.9 * math.exp(-9.0 * t)))
-    rumble = low(noise(n, rng), 120)
-    out = []
-    for i in range(n):
-        t = i / RATE
-        hit = math.exp(-1.7 * t) * min(1.0, t / 0.012)
-        out.append(body[i] * 0.8 * hit + rumble[i] * 1.6 * math.exp(-1.1 * t) * min(1.0, t / 0.05))
-    return fade(out, 0.004, 0.9)
-
-
 def seal_strike(rng, v):
-    """A seal set down: wood on paper on stone, a dry knock with a soft slap and a short low thud."""
-    seconds = 0.6
-    out = struck(seconds, (196.0, 175.0)[v], [(1.0, 0.7, 26.0), (1.9, 0.25, 40.0), (3.1, 0.08, 60.0)])
-    slap = band(noise(len(out), rng), 900, 3800)
-    thud = tone(seconds, lambda t: 82.0 - 30.0 * min(1.0, t * 12.0))
-    out = [s + 0.35 * slap[i] * math.exp(-95.0 * i / RATE) + 0.5 * thud[i] * math.exp(-22.0 * i / RATE)
-           for i, s in enumerate(out)]
-    return fade(out, 0.002, 0.12)
+    """A brief, damped wood contact with a little paper compression."""
+    out = struck(0.32, (325.0, 348.0)[v], [(1.0, 0.15, 65.0), (1.68, 0.05, 90.0)])
+    paper = band(noise(len(out), rng), 380, 1800)
+    for i, sample in enumerate(paper):
+        t = i / RATE
+        out[i] += sample * 0.7 * (1 - math.exp(-t * 120)) * math.exp(-t * 42)
+    return fade(out, 0.011, 0.11)
+
+
+def paper_wind(rng, _):
+    """A circling paper edge whose passes grow closer and then settle."""
+    out = silence(6.4)
+    air = noise(len(out), rng)
+    movement = [math.sin(math.pi * i / len(out)) ** 1.6 for i in range(len(out))]
+    soft = high(sweep_low(air, lambda _: 660), 150)
+    edge = high(sweep_low(air, lambda t: 800 + 1050 * math.sin(math.pi * t) ** 2), 540)
+    phase = 0.0
+    for i, speed in enumerate(movement):
+        phase += TAU * (0.55 + 2.2 * speed) / RATE
+        turn = (0.5 + 0.5 * math.sin(phase)) ** 2
+        out[i] = (soft[i] + (0.20 + 0.33 * speed) * edge[i]) * (0.23 + 0.77 * speed) * (0.57 + 0.43 * turn)
+    return fade(out, 0.40, 0.85)
+
+
+def paper_wind_tail(rng, seconds):
+    """A quiet continuation with a crossfaded seam and no discrete flutter hits."""
+    air = airy(seconds, rng, 155, 740, 0.32, cycles=(2, 3, 5), overlap=0.55)
+    fiber = airy(seconds, rng, 520, 1350, 0.21, cycles=(1, 4), overlap=0.55)
+    return [a + 0.23 * b for a, b in zip(air, fiber)]
+
+
+def brush_stroke(rng, v):
+    """Wet bristle drag, from first contact through a broad sweep to a fine lifted tip."""
+    seconds = (1.10, 1.45, 1.85, 2.35)[v]
+    src = noise(int(seconds * RATE), rng)
+    wet = high(sweep_low(src, lambda t: 620 + 700 * math.sin(math.pi * t)), 155)
+    fiber = band(src, 690, 2050)
+    drag = waver(seconds, rng, cycles=(2, 5, 9, 15))
+    out = []
+    for i, (body, edge, texture) in enumerate(zip(wet, fiber, drag)):
+        p = i / len(wet)
+        pressure = min(1.0, p / 0.26) * (1.0 - p) ** 0.85
+        out.append((body + edge * (0.11 + 0.15 * p) * texture) * pressure * (0.54 + 0.46 * texture))
+    return fade(out, 0.055, 0.20)
+
+
+def jade_crack(rng, _):
+    """Brittle, irregular ticks that gather as the fissure spreads."""
+    out = silence(0.60)
+    for i, at in enumerate((0.04, 0.17, 0.29, 0.38, 0.45, 0.50, 0.55)):
+        tick = struck(0.036, rng.uniform(1700, 3100), [(1.0, 1.0, 180.0), (1.54, 0.36, 260.0)])
+        mix(out, round(at * RATE), fade(tick, 0.002, 0.010), 0.16 + 0.11 * i)
+    return out
+
+
+# Pitch classes shared with Lotus Pond (A minor), using original chime and string gestures.
+def note(midi):
+    return 440.0 * 2 ** ((midi - 69) / 12)
+
+
+def jade_break(rng, _):
+    """One short glass break scattering into A-minor dust chimes."""
+    out = silence(2.20)
+    attack = band(noise(int(0.075 * RATE), rng), 1450, 4700)
+    mix(out, 0, fade(attack, 0.003, 0.065), 0.40)
+    for at, pitch, gain in ((0.02, 81, 0.62), (0.064, 88, 0.48), (0.12, 84, 0.40),
+                            (0.25, 93, 0.28), (0.42, 88, 0.17), (0.63, 81, 0.11)):
+        bell = struck(1.45, note(pitch), [(1.0, 0.6, 4.4), (2.0, 0.15, 11.0), (2.73, 0.07, 26.0)])
+        mix(out, round(at * RATE), fade(bell, 0.012, 0.23), gain)
+    return fade(out, 0.004, 0.24)
+
+
+def colour_comes(_, __):
+    """Soft harmonics of two implied guqin strings opening upward."""
+    out = silence(3.0)
+    for at, pitch, harmonic, gain in ((0.0, 45, 2, 0.45), (0.37, 52, 2, 0.62), (0.86, 45, 4, 0.48),
+                                       (1.28, 52, 4, 0.35), (1.64, 45, 8, 0.19)):
+        string = struck(3.0 - at, harmonic * note(pitch),
+                        [(1.0, 1.0, 2.1), (2.0, 0.32, 4.0), (3.0, 0.13, 7.0), (5.0, 0.04, 11.0)])
+        mix(out, round(at * RATE), fade(string, 0.16, 0.35), gain)
+    return fade(out, 0.06, 0.42)
 
 
 # --- loops -------------------------------------------------------------------
@@ -467,9 +526,28 @@ SHORT = {
     'fx_stone': (fx_stone, 3, EVENT_DB),
     'fx_metal': (fx_metal, 3, EVENT_DB),
     'fx_whoosh': (fx_whoosh, 3, EVENT_DB),
-    'world_blow': (world_blow, 2, EVENT_DB),
-    'seal_strike': (seal_strike, 2, EVENT_DB),
 }
+
+
+def build_silk(out_dir):
+    os.makedirs(out_dir, exist_ok=True)
+    rate = 16000
+    events = {
+        'seal_strike': (seal_strike, 2, -30.0),
+        'paper_wind': (paper_wind, 1, -23.0),
+        'brush_stroke': (brush_stroke, 4, -27.0),
+        'jade_crack': (jade_crack, 1, -32.0),
+        'jade_break': (jade_break, 1, -23.0),
+        'colour_comes': (colour_comes, 1, -23.0),
+    }
+    for name, (maker, count, db) in events.items():
+        for v in range(count):
+            label = f'{name}_{v + 1}' if count > 1 else name
+            buf = resample(maker(rng_for(label), v), RATE, rate)
+            write_wav(os.path.join(out_dir, label + '.wav'), level(buf, db, rate, window=0.2), rate)
+    tail = resample(paper_wind_tail(rng_for('paper_wind_tail'), 3.2), RATE, rate, wrap=True)
+    tail = best_seam(tail, rate)
+    write_wav(os.path.join(out_dir, 'paper_wind_tail.wav'), level(tail, -35.0, rate), rate)
 
 
 def build(out_dir):
@@ -487,7 +565,10 @@ def build(out_dir):
     for name, (maker, seconds, rate, db) in LOOPS.items():
         buf = best_seam(resample(maker(rng_for(name), seconds), RATE, rate, wrap=True), rate)
         write_wav(os.path.join(out_dir, name + '.wav'), level(buf, db, rate), rate)
+    build_silk(out_dir)
 
 
 if __name__ == '__main__':
-    build(sys.argv[1] if len(sys.argv) > 1 else 'pico/app/src/main/assets/audio')
+    args = [arg for arg in sys.argv[1:] if arg != '--silk']
+    render = build_silk if '--silk' in sys.argv[1:] else build
+    render(args[0] if args else 'pico/app/src/main/assets/audio')
