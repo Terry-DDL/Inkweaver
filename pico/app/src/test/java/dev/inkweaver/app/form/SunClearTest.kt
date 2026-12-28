@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.paint.SkyCelestial
 import dev.inkweaver.app.paint.SkyPlan
 import dev.inkweaver.app.paint.WorldKit
@@ -13,9 +14,11 @@ import org.junit.Test
 
 /** IW-213: from where the person stands no tree and no house is before the sun or moon, measured on the built meshes. */
 class SunClearTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test
     fun noTreeAndNoRoofBeforeTheSun() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val random = Random(seed)
         val tall = (SkyPlan.TREES + SkyPlan.BUILDINGS).filter { it != WorldKind.OLD_TREE }
         var seen = 0

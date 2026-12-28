@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Composition
 import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.WorldItem
@@ -15,13 +16,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmallRepairsTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private fun top(mesh: ItemMesh) = (mesh.pieces.map { it.mesh.positions } + mesh.foliage.map { it.positions })
         .maxOf { p -> (1 until p.size step 3).maxOf { p[it] } }
 
     /** Level 3 is the bare thing: nothing grows on it there. */
     @Test
     fun growthNeverMakesAThingMuchTaller() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val random = Random(seed)
         for (kind in listOf(WorldKind.ROCK, WorldKind.REEF_ARCH, WorldKind.COLUMN)) repeat(40) {
             val variant = random.nextInt(WorldKit.variants(kind))
@@ -46,7 +49,7 @@ class SmallRepairsTest {
 
     @Test
     fun whatStandsOnAThingMovesWithItOnASlope() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val random = Random(seed)
         fun range(from: Float, to: Float) = from + (to - from) * random.nextFloat()
         var moved = 0
@@ -87,7 +90,7 @@ class SmallRepairsTest {
 
     @Test
     fun nothingStandsInTheAirOnRandomSlopes() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val random = Random(seed)
         fun range(from: Float, to: Float) = from + (to - from) * random.nextFloat()
         val floats = setOf(

@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
@@ -23,6 +24,8 @@ import org.junit.Test
 
 /** Every kept drawing is first seen as it was drawn, from the side it was drawn from. */
 class AsDrawnTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val all: List<Pair<String, FormDesign>> = listOf("rough", "rough2").flatMap { dir ->
         File("src/test/resources", dir).listFiles { f -> f.extension == "json" }!!.sorted().mapNotNull { f ->
             (DesignParser.parse(f.readText()) as? DesignResult.Success)?.let { "$dir/${f.name}" to it.design }
@@ -132,7 +135,7 @@ class AsDrawnTest {
     }
 
     @Test fun whoComesToStandByThePersonStaysFarEnoughToBeSeenWholeAndInFront() {
-        val seeds = java.util.Random()
+        val seeds = java.util.Random(TestSeed.value)
         val bad = ArrayList<String>()
         var came = 0
         for ((name, d) in all.filter { !CreatureLife.rigid(it.second) && !CreatureLife.flies(it.second) }) {

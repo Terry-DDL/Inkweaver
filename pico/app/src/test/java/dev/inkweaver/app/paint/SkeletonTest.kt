@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.Sculptor
@@ -14,9 +15,11 @@ import org.junit.Test
 
 /** IW-106: the bones bend where the sculpted skin bends. */
 class SkeletonTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test
     fun everyKneeOfTheSkinIsAtTheJointOfItsBones() {
-        val seed = System.getenv("INKWEAVER_GATE_SEED")?.toInt() ?: kotlin.random.Random.nextInt(1, 1_000_000)
+        val seed = System.getenv("INKWEAVER_GATE_SEED")?.toInt() ?: TestSeed.int % 1_000_000
         println("seed $seed")
         var knees = 0
         val off = ArrayList<String>()

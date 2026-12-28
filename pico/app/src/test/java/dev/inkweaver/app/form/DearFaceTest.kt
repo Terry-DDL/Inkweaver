@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sqrt
@@ -10,7 +11,9 @@ import org.junit.Test
 
 /** The face rules of IW-107, measured on the built skin and eyes of heads from a new seed at each run. */
 class DearFaceTest {
-    private val seed = System.getenv("FACE_SEED")?.toLong() ?: (System.nanoTime() and 0xffffff)
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = System.getenv("FACE_SEED")?.toLong() ?: (TestSeed.value and 0xffffff)
 
     private fun read(text: String, stand: Boolean = true) =
         (DesignParser.parse(text, stand) as DesignResult.Success).design

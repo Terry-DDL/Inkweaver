@@ -1,11 +1,14 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.hypot
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The legs go only where the one clearance check lets the body be (IW-115b). */
 class OnePositionTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 72
 
     @Test

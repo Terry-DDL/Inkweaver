@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
@@ -13,6 +14,8 @@ import org.junit.Test
 
 /** The laws of walking, over beings and ways nobody chose. */
 class WalkLawsTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private class Numbers {
         var slip = 0f; var under = 0f; var bone = 0f; var tooFew = 0; var jerkTrunk = 0f; var jerkFoot = 0f; var jerkKnee = 0f
         var restless = 0f; var over = 0; var left = 0f; var beat = 0f; var way = 0f

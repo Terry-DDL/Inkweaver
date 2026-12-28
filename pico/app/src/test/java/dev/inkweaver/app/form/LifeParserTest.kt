@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.paint.CreatureLife
 import dev.inkweaver.app.paint.PartRig
 import org.junit.Assert.assertEquals
@@ -10,6 +11,8 @@ import kotlin.random.Random
 
 /** IW-33 / IW-39: untrusted `life` & `life.motion` JSON parsing, clamping, and shape-based movement. */
 class LifeParserTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
 
     private fun parse(json: String): FormDesign = (DesignParser.parse(json) as DesignResult.Success).design
 
@@ -57,7 +60,7 @@ class LifeParserTest {
 
     @Test
     fun aZeroWaveDoesNotFreezeALongLeglessSpine() {
-        val random = Random(System.nanoTime())
+        val random = Random(TestSeed.value)
         repeat(21) { index ->
             val span = 2f + random.nextFloat() * 2f
             val rise = 0.1f + random.nextFloat() * 0.4f

@@ -146,7 +146,7 @@ class FineFormTest {
         val crabStickers = crab.details.filter { it is Curl || it is Orb }
         assertTrue("crab fixture has sticker curls/orbs", crabStickers.size == 5)
         val crabNonEyes = DetailBuilder.build(crabStickers + crab.details.filterIsInstance<Eye>(), crabSc, PaintLimits.FORM)
-            .filter { !it.eyes }
+            .filter { !it.eyes && it.mouthParts.isEmpty() } // the mouth that opens is no sticker
         assertTrue("crab face stickers omitted (got ${crabNonEyes.size} non-eye groups)", crabNonEyes.isEmpty())
 
         // Fish has a floating golden crest pearl (kept) and a stray white fake-highlight orb on its eye (omitted).

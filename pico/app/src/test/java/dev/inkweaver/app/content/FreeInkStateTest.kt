@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.FormEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +11,8 @@ import org.junit.Test
 import kotlin.math.abs
 
 class FreeInkStateTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
 
     @Test
     fun coldStartIsBlankWithNoTemplateOrDebugState() {
@@ -66,7 +69,7 @@ class FreeInkStateTest {
     @Test
     fun washingTakesTheLastStrokeOffAsOftenAsThereAreStrokes() {
         val state = FreeInkState()
-        val random = kotlin.random.Random(System.nanoTime())
+        val random = kotlin.random.Random(TestSeed.value)
         val drawn = List(1 + random.nextInt(80)) {
             state.beginStroke(PaperPoint(random.nextFloat() - 0.5f, random.nextFloat() * 0.5f - 0.25f))
             state.appendStrokePoint(PaperPoint(random.nextFloat() - 0.5f, random.nextFloat() * 0.5f - 0.25f))

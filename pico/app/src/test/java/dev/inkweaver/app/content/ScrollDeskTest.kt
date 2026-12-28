@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScrollDeskTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private fun ScrollDesk.run(seconds: Float) {
         var t = 0f
         while (t < seconds) { tick(1f / 60f); t += 1f / 60f }
@@ -80,7 +83,7 @@ class ScrollDeskTest {
         assertTrue(desk.take(null, drawn(sealed = false)))
         desk.run(3f)
         val begun = desk.shelf.single()
-        val finished = DeskLayout.FINISHED + 1 + Random.nextInt(10)
+        val finished = DeskLayout.FINISHED + 1 + kotlin.random.Random(TestSeed.value).nextInt(10)
         repeat(finished) { assertTrue(desk.take(null, drawn())); desk.run(3f) }
         assertEquals(DeskLayout.FINISHED, desk.shelf.count { it.kept.sealed })
         assertTrue(begun in desk.shelf)
@@ -88,7 +91,7 @@ class ScrollDeskTest {
 
     @Test
     fun noDrawingIsLostInAnyOrderOfTouches() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         repeat(200) { order -> Visit(Random(seed + order), "seed=${seed + order}").run() }
     }
 
@@ -203,7 +206,7 @@ class ScrollDeskTest {
 
     @Test
     fun finishedScrollsStayOnTheTableClearOfTheSheetAndTheOldestCrowd() {
-        for (n in listOf(1, DeskLayout.ROOM, DeskLayout.ROOM + 1, 9 + Random.nextInt(40))) {
+        for (n in listOf(1, DeskLayout.ROOM, DeskLayout.ROOM + 1, 9 + kotlin.random.Random(TestSeed.value).nextInt(40))) {
             val xs = (0 until n).map { DeskLayout.finishedSlot(it, n).x }
             for (i in 1 until n) assertTrue("in order n=$n", xs[i] > xs[i - 1])
             assertTrue("beside the sheet n=$n", xs.first() - DeskLayout.ROLL_R > ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f)
@@ -237,7 +240,7 @@ class ScrollDeskTest {
 
     @Test
     fun theStoryDrawsItselfStrokeByStroke() {
-        val random = Random(System.nanoTime())
+        val random = Random(TestSeed.value)
         val strokes = List(2 + random.nextInt(5)) { i ->
             InkStroke(id = i.toLong(), points = List(2 + random.nextInt(30)) { PaperPoint(it * 0.001f, 0f) })
         }

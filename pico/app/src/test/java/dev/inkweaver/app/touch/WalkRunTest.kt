@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -8,6 +9,8 @@ import org.junit.Test
 
 /** Who flees leaves the ground if it is built for it, and does not fake it if not. */
 class WalkRunTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private class Flight(val speed: Float, val air: Float, val longestAir: Float, val brake: Float, val bent: Float, val heel: Float)
 
     /** Flees far ahead; speed in sqrt(g leg), the share of time with no foot down, and the longest such time in seconds. */

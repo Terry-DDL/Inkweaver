@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -12,7 +13,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CarpetTest {
-    private val seed = Random.nextInt()
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = TestSeed.int
     private val random = Random(seed)
 
     private fun laid(ring: CarpetRing) = CarpetLayout(ring, { _, _ -> true }, { _, _ -> 0f })
