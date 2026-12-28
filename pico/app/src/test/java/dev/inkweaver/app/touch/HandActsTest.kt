@@ -203,11 +203,13 @@ class HandActsTest {
             val rules = TapRules(HandCall())
             var now = 10_000L
             assertTrue("seed $seed", rules.stroked(now))
-            now += random.nextInt(800)
+            now += random.nextInt(250)
             assertEquals("seed $seed: a tap elsewhere is never held back", Tap.TOUCH, rules.tapped(false, now))
             assertEquals("seed $seed", Tap.NONE, rules.tapped(true, now))
             now += 2_000
-            assertEquals("seed $seed", Tap.TOUCH, rules.tapped(true, now))
+            assertTrue("seed $seed", rules.stroked(now))
+            now += 260 + random.nextInt(500)
+            assertEquals("seed $seed: a tap made after a stroke is its own act", Tap.TOUCH, rules.tapped(true, now))
             assertFalse("seed $seed: the tap has answered", rules.stroked(now + random.nextInt(800)))
             now += 900 + random.nextInt(500)
             assertEquals("seed $seed: elsewhere", Tap.TOUCH, rules.tapped(false, now))

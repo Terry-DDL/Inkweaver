@@ -22,14 +22,14 @@ class TouchState(private val onTouch: (TouchEvent) -> Unit = {}) {
     }
 
     /**
-     * Reports a touch, once. It is taken only while the world stands and no reaction is still running, so a second tap is
-     * ignored until the first is done. On success the listener is told at once. Returns the event, or null when refused.
+     * Reports a touch, once. It is taken only while the world stands and the same thing is not still reacting, so a second tap on
+     * it is ignored until the first is done. On success the listener is told at once. Returns the event, or null when refused.
      */
     fun report(target: TouchTarget, x: Float, y: Float, z: Float, nowSec: Float): TouchEvent? {
         if (!standing) return null
         val current = active
         // What one has drawn answers every touch at once (IW-250).
-        if (current != null && target.kind != TouchKind.CREATURE && target.kind != TouchKind.SUBJECT && TouchReaction.isRunning(current.target.kind, nowSec - current.atSec)) return null
+        if (current != null && current.target == target && target.kind != TouchKind.CREATURE && target.kind != TouchKind.SUBJECT && TouchReaction.isRunning(current.target.kind, nowSec - current.atSec)) return null
         val event = TouchEvent(target, x, y, z, nowSec)
         active = event
         onTouch(event)

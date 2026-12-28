@@ -131,7 +131,8 @@ internal class TapRules(private val call: HandCall) {
 
     fun tapped(onBeing: Boolean, nowMs: Long): Tap {
         if (!onBeing) return Tap.TOUCH
-        if (nowMs - strokedMs < ONE_ACT_MS) return Tap.NONE
+        // Only a tap that comes with the stroke is the same act; a tap made after it is another and goes through.
+        if (nowMs - strokedMs < SAME_ACT_MS) return Tap.NONE
         tappedMs = nowMs
         return if (call.tap(nowMs)) Tap.CALL else Tap.TOUCH
     }
@@ -186,6 +187,7 @@ internal const val LET_GO_MS = 200L
 /** Longer than a gesture takes to be told (90 ms). */
 private const val OPEN_MS = 150L
 private const val ONE_ACT_MS = 800L
+private const val SAME_ACT_MS = 250L
 private const val ENTER_M = 0.1f
 private const val LEAVE_M = 0.22f
 private const val STROKE_STEP_M = 0.04f
