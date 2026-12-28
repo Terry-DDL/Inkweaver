@@ -1,0 +1,45 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [feat/body, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - run: pip install -q ruff && ruff check --select E9,F --output-format github tools tests
+      - run: git ls-files '*.sh' | while read -r f; do bash -n "$f" || exit 1; done
+      - run: python3 tools/ai-bridge/check_bridge.py
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Compile
+        working-directory: pico
+        run: ./gradlew --console=plain :app:compileDebugUnitTestKotlin
+      - name: Unit tests, part ${{ matrix.part }} of 3
+        working-directory: pico
+        env:
+          FORKS: 3
+        run: ./gradlew --init-script ../tools/studio/fast.gradle --console=plain :app:testDebugUnitTest --continue -Ppart=${{ matrix.part }} || echo "red tests are judged in the next step"
+      - name: Nothing newly red
+        if: ${{ !cancelled() }}
+        run: python3 tools/studio/reds.py ${{ matrix.part }}

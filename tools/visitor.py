@@ -16,14 +16,12 @@ Plays one whole visit on the emulator:
 import argparse
 import json
 import math
-import os
 import random
 import re
 import shutil
 import struct
 import subprocess
 import sys
-import threading
 import time
 import zlib
 from pathlib import Path
