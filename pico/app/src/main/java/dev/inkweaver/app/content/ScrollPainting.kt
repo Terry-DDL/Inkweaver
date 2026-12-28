@@ -55,8 +55,8 @@ internal object ScrollPainting {
             if (d > 0f) high = maxOf(high, tall * d * sqrtSoft(d))
         }
         val fromMiddle = if (side == 0) x else 1f - x
-        val calm = 0.2f + 0.8f * smoothstep(0.08f, 0.2f, fromMiddle)
-        val rough = 0.018f * sin(x * 97f + layer * 2.3f + side) + 0.01f * sin(x * 263f + layer)
+        val calm = smoothstep(0.03f, 0.2f, fromMiddle)
+        val rough = (0.018f * sin(x * 97f + layer * 2.3f + side) + 0.01f * sin(x * 263f + layer)) * smoothstep(0f, 0.05f, fromMiddle)
         return (BASE[layer] + TALL[layer] * high * calm + rough).coerceIn(FOOT[layer] + 0.05f, 0.95f)
     }
 

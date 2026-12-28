@@ -185,6 +185,7 @@ fun HomeStage(
             if (firstPress.press()) {
                 worldSound.play(SoundEvent.FX_WOOD)
                 driver.askEarly(inkState.revision, inkState.strokes.toList())
+                paperProxy.prepareLines(inkState.strokes.toList(), canvasBounds)
             }
         } else firstPress.rock()
     }
@@ -641,7 +642,8 @@ fun HomeStage(
             val padZ = c.z + DeskLayout.SEAL_Z + 0.04f
             val usable = onDesk && deskFlow.step == DeskStep.OPEN && !deskFlow.ended
             deskPadsEntity.layPad(usable, Vector3(c.x + DESK_PADS_X, padY, padZ), padScale)
-            desk[0]?.show(w <= 0.5f)
+            // They go with the desk.
+            desk[0]?.show(w <= 0.5f && !(proxyActive && frame.paperOpacity < 0.5f))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false }
             skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
             paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())

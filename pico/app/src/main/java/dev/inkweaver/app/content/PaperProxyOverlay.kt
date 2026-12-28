@@ -70,6 +70,7 @@ internal class PaperProxyOverlay {
     private var heart: HeartLines? = null
     private var scrollTex: TextureResource? = null
     private var linesTex: TextureResource? = null
+    private var linesOf: List<InkStroke> = emptyList()
     private var handedOver = false
 
     fun attachTo(addEntity: (Entity) -> Unit) {
@@ -114,8 +115,9 @@ internal class PaperProxyOverlay {
         }
 
         attachStrips(addEntity)
-        scroll = ScrollWayIn(sampler).also { addEntity(it.holder) }
-        heart = HeartLines(sampler).also { addEntity(it.holder) }
+        val way = ScrollWayIn(sampler).also { addEntity(it.holder) }
+        scroll = way
+        heart = HeartLines(sampler, way.order).also { addEntity(it.holder) }
         quadMesh = mesh
         proxyMat = pMat
         waitMat = wMat
@@ -172,6 +174,16 @@ internal class PaperProxyOverlay {
     }
 
     /** Shows the upper [open] share of the last snapshot; below zero nothing of it. */
+    /** The picture of the lines alone, made at the pinch so that the strike has nothing left to wait for. */
+    fun prepareLines(strokes: List<InkStroke>, bounds: CanvasPanelBounds) {
+        if (strokes.isEmpty() || strokes == linesOf) return
+        val lines = WorldTextures.uploadBitmap(renderLines(strokes, bounds), "inkweaver_heart_lines", premultiplied = false)
+        heart?.take(lines, middleOf(strokes, bounds))
+        linesTex?.close()
+        linesTex = lines
+        linesOf = strokes.toList()
+    }
+
     /** Where the first seal struck: the red ring runs out from there. */
     fun struckAt(place: Vector3) { scroll?.struck = place }
 
@@ -203,12 +215,7 @@ internal class PaperProxyOverlay {
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
         // Once: the same paper and the same land for every drawing.
         if (scrollTex == null) scrollTex = WorldTextures.uploadBitmap(ScrollPainting.bake(brushes), "inkweaver_scroll_painting").also { scroll?.paint(it) }
-        if (strokes.isNotEmpty()) {
-            val lines = WorldTextures.uploadBitmap(renderLines(strokes, bounds), "inkweaver_heart_lines", premultiplied = false)
-            heart?.take(lines, middleOf(strokes, bounds))
-            linesTex?.close()
-            linesTex = lines
-        }
+        prepareLines(strokes, bounds)
     }
 
     /** [being] is where the being of the standing world is over the floor (stage x, z), if it is known. */
@@ -331,6 +338,7 @@ internal class PaperProxyOverlay {
         scroll?.release(); scroll = null
         heart?.release(); heart = null
         linesTex?.close(); linesTex = null
+        linesOf = emptyList()
         scrollTex?.close(); scrollTex = null
         proxyMat?.close(); proxyMat = null
         waitMat?.close(); waitMat = null

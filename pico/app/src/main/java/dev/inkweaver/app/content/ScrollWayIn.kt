@@ -59,7 +59,7 @@ internal object ScrollMotion {
 
     /** How far the [layer]th range (0 the farthest) has stood up. It begins to leave the paper while the world is awaited. */
     fun standing(layer: Int, s: Float, out: Float): Float {
-        val early = 0.05f * (1f - exp(-(s - CLOSED_AT - 0.4f * layer).coerceAtLeast(0f) / 4f))
+        val early = 0.012f * (1f - exp(-(s - CLOSED_AT - 0.4f * layer).coerceAtLeast(0f) / 4f))
         val from = 0.14f * layer
         return early + (1f - early) * smoothstep(from, from + 0.65f, out)
     }
@@ -78,7 +78,7 @@ internal object ScrollMotion {
  */
 internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     private val eyeY = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y
-    private val order = DrawOrderGroup.create()
+    val order: DrawOrderGroup = DrawOrderGroup.create()
     val holder = Entity().apply { setName("InkScroll") }
     private val pieces = ArrayList<InkPiece>()
     private val halfHigh = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f / ScrollMotion.START_SCALE
@@ -246,8 +246,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
  * The person's lines, the heart of the wait (IW-227): they lift off the paper, float before the person as thick wet
  * ink, tremble at each blow, draw ink in from all round, and go to where the being appears.
  */
-internal class HeartLines(private val sampler: MaterialTextureSampler) {
-    private val order = DrawOrderGroup.create()
+internal class HeartLines(private val sampler: MaterialTextureSampler, private val order: DrawOrderGroup) {
     val holder = Entity().apply { setName("InkHeart") }
     private var lines: List<InkPiece> = emptyList()
     private var drawn: List<InkPiece> = emptyList()

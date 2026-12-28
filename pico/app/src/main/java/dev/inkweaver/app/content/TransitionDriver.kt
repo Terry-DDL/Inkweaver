@@ -215,12 +215,6 @@ internal class TransitionDriver(
                 completion = ai
                 launch { ai.ask() }
             }
-            if (ready != null) {
-                if (!isActive) return@runEnterWithGuard false
-                mount(ready)
-                mountedFirst = true
-            }
-
             var uploadStartMs = SystemClock.elapsedRealtime()
             var lastNanos = System.nanoTime()
             var uploadedLogged = false; var completeLogged = false; var sunChimed = false
@@ -228,7 +222,9 @@ internal class TransitionDriver(
             while (isActive) {
                 val now = withFrameNanos { it }
                 if (paused()) { lastNanos = 0L; continue }
-                if (!mountedFirst && firstJob?.isCompleted == true) {
+                // A large mesh can hold the main thread for a second: not before the rods have run round.
+                val unrolled = timeline.waySec >= ScrollMotion.CLOSED_AT
+                if (!mountedFirst && unrolled && firstJob?.isCompleted == true) {
                     val built = firstJob.await()
                     firstJob = null
                     if (built == null) {
@@ -238,6 +234,12 @@ internal class TransitionDriver(
                     ready = built
                     uploadStartMs = SystemClock.elapsedRealtime()
                     mount(built)
+                    mountedFirst = true
+                }
+                val cached = ready
+                if (!mountedFirst && unrolled && firstJob == null && cached != null) {
+                    uploadStartMs = SystemClock.elapsedRealtime()
+                    mount(cached)
                     mountedFirst = true
                 }
                 val activeReady = ready
