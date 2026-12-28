@@ -24,7 +24,7 @@ internal data class PlacePlan(
     val sunAzimuth: Float get() = atan2(lightDir[0], -lightDir[2])
 
     companion object {
-        fun of(seed: Long, mood: Mood): PlacePlan {
+        fun of(seed: Long, mood: Mood, panorama: SkyPanorama? = null): PlacePlan {
             val d = Dice(seed * 7919L + 31L)
             val heavySide = if ((seed and 1L) == 0L) -1f else 1f
             // Light stands generally opposite the heavy framing mass, with organic variation per seed.
@@ -46,7 +46,7 @@ internal data class PlacePlan(
             val openingAngle = d.range(-0.28f, 0.28f)
             return PlacePlan(
                 heavySide = heavySide,
-                lightDir = floatArrayOf(lx / len, elev / len, lz / len),
+                lightDir = panorama?.direction(az) ?: floatArrayOf(lx / len, elev / len, lz / len),
                 horizonScale = horizonScale,
                 openingAngle = openingAngle,
             )

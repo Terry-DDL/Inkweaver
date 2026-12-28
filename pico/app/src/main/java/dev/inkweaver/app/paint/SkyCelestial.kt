@@ -43,17 +43,19 @@ object SkyCelestial {
         inkOnly: Boolean,
         segments: Int = SEGMENTS,
         dir: FloatArray = sunDirFor(mood),
+        paintedColor: Int? = null,
     ): PreparedMeshData? {
         if (light == SkyLight.NONE) return null
         val moon = light == SkyLight.MOON
         val base = when {
+            paintedColor != null && !inkOnly -> rgb(paintedColor)
             moon -> MOON
             inkOnly -> rgb(inkSunColor(mood))
             else -> rgb(palette.sun)
         }
         // Keep the cinnabar red sun as the vivid accent of the painting while softening its edge into warm glow (IW-64 PM #1).
         val coreRgb = when {
-            moon || inkOnly -> base
+            moon || inkOnly || paintedColor != null -> base
             else -> floatArrayOf(
                 base[0] * 0.88f + SUN_CORE[0] * 0.12f,
                 base[1] * 0.88f + SUN_CORE[1] * 0.12f,
@@ -81,10 +83,22 @@ object SkyCelestial {
         val up = cross(dir, right)
 
         val baseDiscR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
-        val discR = if (moon) baseDiscR * 0.82f else baseDiscR * 0.88f
-        val glowR = discR * if (moon) 1.55f else 1.95f
+        // A 27 px radius in a 1080 px, 90 degree perspective view subtends atan(27/540).
+        val discR = if (paintedColor != null && !inkOnly && !moon) CELESTIAL_DIST * 0.05f
+            else if (moon) baseDiscR * 0.82f else baseDiscR * 0.88f
+        val lowPaintedSun = paintedColor != null && !inkOnly && !moon && (mood == Mood.DAWN || mood == Mood.DUSK)
+        // The corona reaches above the ridgeline when the low disc is behind it.
+        val glowR = discR * when {
+            lowPaintedSun -> 4.8f
+            moon -> 1.55f
+            else -> 1.95f
+        }
         val coreAlpha = if (inkOnly) 0.86f else if (moon) 0.96f else 0.98f
-        val glowAlpha = if (moon) 0.08f else 0.16f
+        val glowAlpha = when {
+            lowPaintedSun -> 0.23f
+            moon -> 0.08f
+            else -> 0.16f
+        }
 
         val positions = ArrayList<Vector3>(1 + segments * 4)
         val colors = ArrayList<Color4>(1 + segments * 4)
@@ -103,7 +117,7 @@ object SkyCelestial {
         positions += pt(0f, 0f)
         colors += Color4(coreRgb[0], coreRgb[1], coreRgb[2], coreAlpha)
 
-        // Rings: 0 = vivid cinnabar body (0.68 R), 1 = soft brushed edge (0.98 R), 2 = atmospheric mist halo (1.28 R), 3 = wide glow (3.4 R).
+        // Rings carry the disc body, brushed edge, inner corona, and transparent outer edge.
         val ringStart = 1
         for (i in 0 until segments) {
             val a = i.toFloat() / segments * (2f * PI.toFloat())

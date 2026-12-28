@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import android.content.Context
+import android.content.res.Resources
 import android.util.Log
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -170,7 +171,22 @@ internal class SharedEnvironment(
     var isReady: Boolean = false; private set
     var waterRingOverlayTris: Int = 0; private set
 
+    @Volatile private var skyResources: Resources? = null
+
+    fun buildSky(
+        key: SkyKey, xuanPixels: IntArray, xuanW: Int, xuanH: Int, dir: FloatArray,
+    ): WorldTextures.SkyBitmaps {
+        val color = skyResources?.let { WorldTextures.decodeSky(it, key) }
+        return try {
+            WorldTextures.buildSkyBitmaps(key.palette.mood, key.light, key.palette, xuanPixels, xuanW, xuanH, sunDir = dir, paintedColor = color)
+        } catch (t: Throwable) {
+            color?.recycle()
+            throw t
+        }
+    }
+
     suspend fun prepare(context: Context): SharedAssets = withContext(Dispatchers.Default) {
+        skyResources = context.resources
         val shared = WorldTextures.prepareSharedBitmaps(context)
         val skyDome = WorldSkyGround.buildSkyDome()
         val discMesh = WorldSkyGround.buildGroundDisc()
@@ -188,7 +204,7 @@ internal class SharedEnvironment(
             bitmaps = shared,
             meshes = listOf(skyDome, discMesh) + rings + listOf(cloudHigh, cloudLow),
             rippleDiscMesh = WorldSkyGround.buildNearRippleDisc(),
-            defaultSky = WorldTextures.buildSkyBitmaps(Mood.DAWN, SkyLight.SUN, defaultPalette, shared.xuanPixels, shared.xuanW, shared.xuanH),
+            defaultSky = buildSky(defaultSkyKey(), shared.xuanPixels, shared.xuanW, shared.xuanH, SkyPanorama.DAWN.direction()),
             defaultGround = WorldTextures.buildGroundBitmaps(Ground.WATER, defaultPalette),
             ripples = WorldTextures.buildNearRippleBitmaps(),
             nearGroundMeshes = NearGround.prepareMeshes(),
@@ -312,9 +328,12 @@ internal class SharedEnvironment(
         }
     }
 
-    private fun skyKeyOf(scene: PreparedKitScene) = SkyKey.of(scene.palette, scene.light, scene.sunDir)
+    private fun skyKeyOf(scene: PreparedKitScene) = SkyKey.of(
+        scene.palette, scene.light, scene.sunDir,
+        SkyPanorama.of(scene.palette.mood, scene.light, scene.layout?.setting, scene.ground),
+    )
 
-    private fun defaultSkyKey() = SkyKey.of(MoodPalette.of(Mood.DAWN), SkyLight.SUN, SkyCelestial.sunDirFor(Mood.DAWN))
+    private fun defaultSkyKey() = SkyKey.of(MoodPalette.of(Mood.DAWN), SkyLight.SUN, SkyPanorama.DAWN.direction(), SkyPanorama.DAWN)
 
     private fun enqueueSky(queue: ArrayDeque<UploadTask>, key: SkyKey, bitmaps: WorldTextures.SkyBitmaps) {
         queue += UploadTask("tex_sky_c") { sky.addColor(WorldTextures.uploadBitmap(bitmaps.color, "inkweaver_sky_c")) }
@@ -407,7 +426,7 @@ internal class SharedEnvironment(
         val mood = key.palette.mood
         val dir = if (key.toward.isEmpty()) SkyCelestial.sunDirFor(mood) else key.toward.toFloatArray()
         val inkData = SkyCelestial.buildDisc(mood, key.light, key.palette, inkOnly = true, dir = dir) ?: return null
-        val colData = SkyCelestial.buildDisc(mood, key.light, key.palette, inkOnly = false, dir = dir) ?: return null
+        val colData = SkyCelestial.buildDisc(mood, key.light, key.palette, inkOnly = false, dir = dir, paintedColor = key.panorama?.discColor) ?: return null
         val inkMesh = PaintedBatchRenderer.uploadMesh(inkData, "inkweaver_celest_m")
         val colorMesh = PaintedBatchRenderer.uploadMesh(colData, "inkweaver_celest_c")
         val inkMat = PaintedBatchRenderer.makeMaterial(null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
@@ -500,7 +519,10 @@ internal class SharedEnvironment(
         // Two slow drifting cloud depths behind mountains (hidden underwater where palette.water != null).
         val pal = sky.key?.palette
         cloudsAllowed = pal?.water == null
-        val cloudTint = when (pal?.mood) {
+        val paintedClouds = if (sky.key?.panorama != null) 1f else 0f
+        val incomingClouds = if (nextCelestKey?.panorama != null) 1f else 0f
+        val painted = if (sky.hasNext && handover > 0f) Painter.mix(paintedClouds, incomingClouds, skyK) else paintedClouds * skyK
+        val cloudTint = (1f - 0.94f * painted) * when (pal?.mood) {
             Mood.STORM -> 0.50f
             Mood.NIGHT -> 0.34f
             else -> 1f
