@@ -120,6 +120,10 @@ internal class MountedWorld(
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
     private val touchTargets: List<TouchTarget> = prepared.touchTargets
     private var touchColliders: TouchColliders? = null
+    /** The world clock when it first stood, and the near things that have introduced themselves since (IW-240). */
+    private var stoodAtSec = Float.NaN
+    private var timeStoodSec = 0f
+    private val introduced = HashSet<TouchTarget>()
     /** Empty in a release build. */
     private val debugScenery: List<Pair<String, FloatArray>> = debugSceneryOf(prepared)
     /** Bubbles that rise where the seabed is touched, reusing the pearl mesh. Null on land. */
@@ -941,6 +945,7 @@ internal class MountedWorld(
         if (!suppressReactions && !lastAnimateSec.isNaN() && timeSec == lastAnimateSec && touch === lastRigTouchRef) return
         if (dt > 0f) avgFrameMs += (dt * 1000f - avgFrameMs) * 0.12f
         lastAnimateSec = timeSec
+        if (standing) introduce(timeSec)
         carpet?.follow(head)
         seaLight?.animate(timeSec)
         weatherCurtain?.animate(timeSec)
@@ -1132,6 +1137,18 @@ internal class MountedWorld(
         }
     }
 
+    /** Each near thing answers once by itself when its moment on the world clock has come. */
+    private fun introduce(timeSec: Float) {
+        if (stoodAtSec.isNaN()) stoodAtSec = timeSec
+        timeStoodSec = timeSec - stoodAtSec
+        for (target in touchTargets) {
+            val cue = target.nearCue ?: continue
+            if (timeStoodSec < cue.atSec || !introduced.add(target)) continue
+            acts.clock = timeSec
+            if (target.kind != TouchKind.SCHOOL) acts.touchScenery(target.x, target.z)
+        }
+    }
+
     private fun animateMovers(timeSec: Float, dt: Float, head: FloatArray?, schoolTouch: TouchEvent?, shortOfRoom: Boolean) {
         val sinceAmbient = timeSec - lastAmbientMoverSec
         val ambientDue = !shortOfRoom || sinceAmbient.isNaN() || sinceAmbient < 0f || sinceAmbient >= AMBIENT_STEP_SEC
@@ -1163,6 +1180,17 @@ internal class MountedWorld(
                 for (i in school.members) {
                     val pose = MoverAnimator.computePose(kind, mover.basePoses[i], i, timeSec, mover.turns?.get(i) ?: 0f)
                     live[i] = if (flock != null) steerFlock(mover, flock, i, pose, timeSec, elapsed) else pose
+                }
+                // The near school, or the near crane, passes close by once it has introduced itself.
+                val cue = touchTargets.firstOrNull { it.nearCue != null && (it === target || kind == WorldKind.CRANE && it.nearCue.scenery == kind) }?.nearCue
+                if (cue != null && timeStoodSec >= cue.atSec) {
+                    val since = timeStoodSec - cue.atSec
+                    val pass = TouchReaction.nearPass(kind, since)
+                    val grown = 1f + 0.15f * TouchReaction.nearStir(since)
+                    for (i in school.members) {
+                        val p = live[i]
+                        live[i] = InstancePose(p.x + pass[0], p.y + pass[1], p.z + pass[2], p.yawRad, p.scale * grown, p.pitchRad, p.noseZ)
+                    }
                 }
                 if (target != null) followTarget(target, school.members, live)
                 for (i in school.members) {

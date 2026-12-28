@@ -338,13 +338,14 @@ class EnterWorldTimeline {
                 val drainK = smoothstep(0f, RETURN_DRAIN_SECONDS, returnElapsedSec)
                 bloomProgress = returnStartBloom * (1f - drainK)
 
-                worldGather = dev.inkweaver.app.paint.Metamorphosis.returnGather(returnElapsedSec)
+                // By silk nothing gathers or folds towards the person: it would stand before the eyes as a huge shape.
+                worldGather = if (silk) 0f else dev.inkweaver.app.paint.Metamorphosis.returnGather(returnElapsedSec)
 
                 // Fade the world out completely before the room & resting miniature card appear (zero lingering sea/streak bands).
                 // By silk the world first stands behind the cocoon, and the sheet lies down at the very end.
                 val backK = if (silk) smoothstep(0.7f, 1.7f, returnElapsedSec) else smoothstep(0.30f, 1.15f, returnElapsedSec)
                 val sheetK = if (silk) smoothstep(2.2f, 2.75f, returnElapsedSec) else backK
-                swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
+                swellScaleZ = if (silk) returnStartSwell else returnStartSwell + (0.04f - returnStartSwell) * backK
                 worldOpacity = returnStartWorldOpacity * (1f - backK)
                 paperOpacity = returnStartPaper + (1f - returnStartPaper) * sheetK
 

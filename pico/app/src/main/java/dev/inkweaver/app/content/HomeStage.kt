@@ -79,6 +79,8 @@ private const val SHORT_PINCH_SEC = 0.25f
 /** The stone's middle is at the middle of its pad. */
 private const val STONE_DROP_M = 0.045f
 private const val HINT_ABOVE_M = 0.085f
+/** Well under the eyes, clear of the middle of the picture: what [BarFollow] takes for a level look. */
+private val SEAL_UNDER_EYES_M = BarFollow.DISTANCE_M * sin(BarFollow.BELOW_DEG * (Math.PI / 180.0).toFloat())
 /** How far a shard flies out before it turns towards the sheet. */
 private const val SCATTER = 2.5f
 private const val WORLD_PADS_WIDE_M = 0.34f
@@ -183,6 +185,15 @@ fun HomeStage(
             }
             override fun lift(pointed: Int?, dtSec: Float) = paperDeskProp.lift(pointed, dtSec)
             override fun log(line: String) { Log.i(TAG, line) }
+            override fun heard(from: DeskStep, to: DeskStep) {
+                if (from == DeskStep.LEAVING) worldSound.play(SoundEvent.SCROLL_LAY)
+                when (to) {
+                    DeskStep.ROLLING -> worldSound.play(SoundEvent.SCROLL_ROLL)
+                    DeskStep.OPENING -> worldSound.play(SoundEvent.SCROLL_UNROLL)
+                    DeskStep.OPEN -> worldSound.play(SoundEvent.SHEET_OPEN)
+                    else -> Unit
+                }
+            }
         }
         DeskFlow(inkState, stage) { worldSound.play(SoundEvent.FX_WOOD) }
     }
@@ -502,6 +513,10 @@ fun HomeStage(
         Entity().apply { setName("InkPaperEntity"); components[AttachmentPanelComponent::class.java] = paperPanel }
     }
     LaunchedEffect(Unit) { deskFlow.run() }
+    // While the person draws, the cocoon is made ready, a little in each frame.
+    LaunchedEffect(Unit) {
+        while (!paperProxy.buildAhead()) withFrameNanos { }
+    }
 
     val desk = remember { arrayOfNulls<DeskThings>(1) }
     val scrollState by rememberUpdatedState(inscription.buttonState)
@@ -526,6 +541,8 @@ fun HomeStage(
         if (isEntered) crush.mend()
         var seal = Vector3(0f, 0f, 0f)
         var sealYaw = 0f
+        // The jade stands at one height for the whole visit: under the eyes as they were when it began.
+        var level: Float? = null
         while (isActive) {
             val now = withFrameNanos { it }
             val things = inside[0] ?: continue
@@ -548,7 +565,10 @@ fun HomeStage(
             // A seal that is pointed at or held stays where the hand found it, however the being walks.
             val engaged = barPose != null && (endPress.pointed || crush.cracks > 0f || crush.held)
             if (!engaged) barFollow.makeWay(eyes, being(), dt)
-            val pose = barPose?.takeIf { engaged } ?: barFollow.step(eyes, dt)
+            val followed = barPose?.takeIf { engaged } ?: barFollow.step(eyes, dt)
+            val high = level ?: ((eyes?.y ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.y) - SEAL_UNDER_EYES_M)
+            if (eyes != null) level = high
+            val pose = BarPose(followed.x, high, followed.z, followed.yawDeg, followed.pitchDeg)
             barPose = pose
             val off = stageOff()
             byHead.place(Home(-off.x, -off.z))
@@ -559,7 +579,7 @@ fun HomeStage(
             if (crush.burst < 0f) {
                 seal = Vector3(
                     pose.x + come * sin(ahead),
-                    pose.y + SealPress.LIFT_M * maxOf(endPress.hover, smoothstep(0f, 0.3f, crush.cracks)) - STONE_DROP_M,
+                    pose.y - STONE_DROP_M,
                     pose.z + come * cos(ahead),
                 )
                 sealYaw = pose.yawDeg
@@ -738,6 +758,7 @@ fun HomeStage(
             desk[0]?.show(w <= 0.5f && !(proxyActive && frame.paperOpacity < 0.5f))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
             paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
+            paperDeskProp.takeRods(paperProxy.rodsOut)
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)

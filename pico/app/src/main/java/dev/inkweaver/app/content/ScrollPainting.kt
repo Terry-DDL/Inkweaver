@@ -24,19 +24,28 @@ import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 
 /**
- * The ink landscape of the unrolled scroll (IW-227), baked once. Each half of the ring has its own band of the
- * texture, the right one on top; `x` runs along a band from left to right as the person sees it, `h` from its foot (0)
- * to its top (1). It is what the paper of the cocoon (IW-232) is painted with.
+ * The painted band of the cocoon (IW-240): any picture of [WIDTH] by [HEIGHT] that goes all round the person in one
+ * piece, `x` from behind over the left, the front and the right to behind again, [HEIGHT_M] high on the paper. [bake]
+ * lays it on the paper [LEVELS] times, thinner for the later turns. [standIn] is the ink landscape of the unrolled
+ * scroll (IW-227), painted by code until real paintings take its place.
  */
 internal object ScrollPainting {
-    const val WIDTH = 2048
-    const val BAND = 256
+    const val WIDTH = 4096
+    const val HEIGHT = 512
+    const val HEIGHT_M = 0.875f
+    const val LEVELS = 2
+    private val STRENGTH = floatArrayOf(1f, 0.45f)
+    /** The stand-in is painted half as high and drawn out. */
+    private const val BAND = HEIGHT / 2
     const val LAYERS = 3
 
     /** Where the mist takes each layer, far to near. */
     val FOOT = floatArrayOf(0.44f, 0.22f, 0.02f)
     private val BASE = floatArrayOf(0.55f, 0.33f, 0.11f)
     private val TALL = floatArrayOf(0.34f, 0.30f, 0.24f)
+
+    /** Where in the texture the height [up] of the painting at [level] lies. */
+    fun v(level: Int, up: Float): Float = (LEVELS - 1 - level + up.coerceIn(0.006f, 0.994f)) / LEVELS
 
     /** Peaks of both halves: centre, height, half width. */
     private val peaks = Array(2) { side ->
@@ -62,20 +71,20 @@ internal object ScrollPainting {
 
     private fun sqrtSoft(d: Float) = 0.45f + 0.55f * d
 
-    /** The whole texture, on the paper of the sheet. */
-    fun bake(brushes: InkPaperBrushes): Bitmap {
-        val image = ImageBitmap(WIDTH, BAND * 2)
-        // The sheet is 680 units high and so is a band: the grain is the same.
+    /** The whole texture: [painting], [WIDTH] by [HEIGHT], on the paper of the sheet. It is recycled. */
+    fun bake(brushes: InkPaperBrushes, painting: Bitmap): Bitmap {
+        val image = ImageBitmap(WIDTH, HEIGHT * LEVELS)
+        // The grain is that of the sheet, which is 680 units high.
         val k = BAND / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
         val flat = Brush.radialGradient(listOf(Color.Transparent, Color.Transparent))
-        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(image), Size(WIDTH.toFloat(), BAND * 2f)) {
-            for (side in 0..1) translate(top = side * BAND.toFloat()) {
-                clipRect(0f, 0f, WIDTH.toFloat(), BAND.toFloat()) {
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(image), Size(WIDTH.toFloat(), HEIGHT.toFloat() * LEVELS)) {
+            for (level in 0 until LEVELS) translate(top = level * HEIGHT.toFloat()) {
+                clipRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat()) {
                     scale(k, pivot = androidx.compose.ui.geometry.Offset.Zero) {
                         // Larger than the band, so that the wooden rim and the torn edge of the sheet fall outside.
                         translate(-60f, -60f) {
                             val w = WIDTH / k + 120f
-                            val h = BAND / k + 120f
+                            val h = HEIGHT / k + 120f
                             CanvasDrawScope().draw(this, layoutDirection, drawContext.canvas, Size(w, h)) {
                                 drawPaperSheetBackground(brushes.xuanBrush, flat)
                             }
@@ -86,14 +95,40 @@ internal object ScrollPainting {
         }
         val bitmap = image.asAndroidBitmap()
         val canvas = AndroidCanvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        for (level in 0 until LEVELS) {
+            canvas.save()
+            canvas.translate(0f, level * HEIGHT.toFloat())
+            canvas.clipRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat())
+            paint.alpha = (STRENGTH[level] * 255).toInt()
+            canvas.drawBitmap(painting, 0f, 0f, paint)
+            // The paper's own winding: faint level bands, never upright ones.
+            val random = Random(97L + level)
+            paint.style = Paint.Style.FILL
+            repeat(14) {
+                val y = random.nextFloat() * HEIGHT
+                paint.color = argb(if (it % 2 == 0) GREY else 0xFFFBF0, 0.05f + 0.06f * random.nextFloat())
+                canvas.drawRect(0f, y, WIDTH.toFloat(), y + 4f + 18f * random.nextFloat(), paint)
+            }
+            canvas.restore()
+        }
+        painting.recycle()
+        return bitmap
+    }
+
+    /** Each half is painted from the middle outwards, where the land is calm and both meet. */
+    fun standIn(): Bitmap {
+        val land = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(land)
+        canvas.scale(1f, HEIGHT / BAND.toFloat())
         for (side in 0..1) {
             canvas.save()
-            canvas.translate(0f, side * BAND.toFloat())
-            canvas.clipRect(0f, 0f, WIDTH.toFloat(), BAND.toFloat())
+            canvas.translate(if (side == 0) WIDTH * 0.5f else 0f, 0f)
+            canvas.clipRect(0f, 0f, WIDTH * 0.5f, BAND.toFloat())
             landscape(canvas, side)
             canvas.restore()
         }
-        return bitmap
+        return land
     }
 
     private const val INK = 0x2F2D2A
@@ -104,6 +139,8 @@ internal object ScrollPainting {
     private fun argb(rgb: Int, alpha: Float) = ((alpha.coerceIn(0f, 1f) * 255).toInt() shl 24) or rgb
 
     private fun row(h: Float) = (1f - h) * BAND
+
+    private const val HALF = WIDTH / 2
 
     private fun landscape(canvas: AndroidCanvas, side: Int) {
         val random = Random(41L + side)
@@ -121,7 +158,7 @@ internal object ScrollPainting {
             canvas.drawCircle(0f, 0f, radius, paint)
             canvas.restore()
         }
-        fun yAt(layer: Int, x: Float) = row(crest(side, layer, x / WIDTH))
+        fun yAt(layer: Int, x: Float) = row(crest(side, layer, x / HALF))
 
         for (layer in 0 until LAYERS) {
             val near = layer.toFloat() / (LAYERS - 1)
@@ -129,7 +166,7 @@ internal object ScrollPainting {
             val wash = if (layer == 1) GREEN else GREY
             // The body: dense under the crest, lost in mist towards its foot.
             var x = 0f
-            while (x < WIDTH) {
+            while (x < HALF) {
                 val top = yAt(layer, x)
                 paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.BUTT; paint.strokeWidth = 2.2f
                 paint.color = -0x1000000
@@ -143,14 +180,14 @@ internal object ScrollPainting {
             }
             // Dry brush along the crest: broken hairs, heavier at the peaks.
             repeat(520) {
-                val from = random.nextFloat() * WIDTH
+                val from = random.nextFloat() * HALF
                 val length = 5f + 26f * random.nextFloat()
                 val drop = random.nextFloat() * random.nextFloat() * 9f
                 line(from, yAt(layer, from) + drop + 0.8f, from + length, yAt(layer, from + length) + drop + 0.8f, 0.7f + 2.6f * random.nextFloat() * (0.4f + near * 0.6f), INK, (0.2f + 0.6f * random.nextFloat()) * (0.55f + 0.45f * near))
             }
             // Texture strokes down the slopes.
             repeat(650) {
-                val from = random.nextFloat() * WIDTH
+                val from = random.nextFloat() * HALF
                 val top = yAt(layer, from)
                 val y = top + 3f + random.nextFloat() * random.nextFloat() * (bottom - top) * 0.6f
                 val lean = if (yAt(layer, from + 8f) > yAt(layer, from - 8f)) 1f else -1f
@@ -158,8 +195,8 @@ internal object ScrollPainting {
                 line(from, y, from + lean * length * 0.55f, y + length * 0.8f, 0.6f + 1.8f * random.nextFloat(), INK, 0.1f + 0.28f * random.nextFloat() * (0.5f + near))
             }
             if (layer > 0) repeat(if (layer == 1) 34 else 26) {
-                val from = random.nextFloat() * WIDTH
-                val fromMiddle = if (side == 0) from / WIDTH else 1f - from / WIDTH
+                val from = random.nextFloat() * HALF
+                val fromMiddle = if (side == 0) from / HALF else 1f - from / HALF
                 if (fromMiddle < 0.1f) return@repeat
                 val root = yAt(layer, from) + 16f + random.nextFloat() * 14f
                 val tall = (13f + 17f * random.nextFloat()) * (0.6f + 0.6f * near)
@@ -175,7 +212,7 @@ internal object ScrollPainting {
             }
             // A waterfall in the middle range: bare paper between two wet edges.
             if (layer == 1) {
-                val at = WIDTH * (if (side == 0) 0.27f else 0.38f)
+                val at = HALF * (if (side == 0) 0.27f else 0.38f)
                 val top = yAt(layer, at) + 5f
                 val foot = bottom - 8f
                 var y = top
@@ -191,15 +228,15 @@ internal object ScrollPainting {
                 }
                 mist(at, foot, 46f, 1f)
             }
-            repeat(9) { mist(random.nextFloat() * WIDTH, bottom - 4f - random.nextFloat() * 14f, 90f + 170f * random.nextFloat(), 0.75f) }
+            repeat(9) { mist(random.nextFloat() * HALF, bottom - 4f - random.nextFloat() * 14f, 90f + 170f * random.nextFloat(), 0.75f) }
         }
         // Water at the foot, and a small boat on it.
         repeat(150) {
-            val x = random.nextFloat() * WIDTH
+            val x = random.nextFloat() * HALF
             val y = BAND - 4f - random.nextFloat() * 20f
             line(x, y, x + 8f + 30f * random.nextFloat(), y, 0.7f + random.nextFloat(), GREY, 0.3f + 0.3f * random.nextFloat())
         }
-        val bx = WIDTH * (if (side == 0) 0.55f else 0.8f)
+        val bx = HALF * (if (side == 0) 0.55f else 0.8f)
         val by = BAND - 26f
         mist(bx, by, 80f, 1f)
         paint.shader = null; paint.style = Paint.Style.FILL; paint.color = argb(INK, 0.9f)

@@ -70,8 +70,6 @@ internal class PaperProxyOverlay {
     private var heart: HeartLines? = null
     private var scrollTex: TextureResource? = null
     private var linesTex: TextureResource? = null
-    private var writing: BrushWriting? = null
-    private var seed = 0
     /** How far the cocoon has drawn back into depth; it only ever grows on the way in. */
     private var drawnBack = 0f
     private var linesOf: List<InkStroke> = emptyList()
@@ -121,7 +119,6 @@ internal class PaperProxyOverlay {
         attachStrips(addEntity)
         val way = ScrollWayIn(sampler).also { addEntity(it.holder) }
         scroll = way
-        writing = BrushWriting(way.order).also { addEntity(it.holder) }
         heart = HeartLines(sampler, way.order).also { addEntity(it.holder) }
         quadMesh = mesh
         proxyMat = pMat
@@ -133,7 +130,7 @@ internal class PaperProxyOverlay {
         addEntity(wEnt)
     }
 
-    /** The sheet in bands, top first, so that it can hang out of a rolled scroll as far as that has turned. */
+    /** The sheet in upright bands, so that it can open from its middle as far as the two rods have parted. */
     private fun attachStrips(addEntity: (Entity) -> Unit) {
         val material = PaintedBatchRenderer.makeMaterial(
             tex = null,
@@ -144,25 +141,25 @@ internal class PaperProxyOverlay {
             opacity = 1f,
         )
         rollMat = material
-        val hw = ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f
+        val w = ContractToWorldTransform.PAPER_PANEL_WIDTH_M
         val h = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
         for (i in 0 until STRIPS) {
-            val high = 1f - i.toFloat() / STRIPS
-            val low = 1f - (i + 1f) / STRIPS
+            val left = i.toFloat() / STRIPS
+            val right = (i + 1f) / STRIPS
             val mesh = PaintedBatchRenderer.uploadMesh(
                 PreparedMeshData(
                     MeshModel(
                         positions = listOf(
-                            Vector3(-hw, (low - 0.5f) * h, 0f), Vector3(hw, (low - 0.5f) * h, 0f),
-                            Vector3(hw, (high - 0.5f) * h, 0f), Vector3(-hw, (high - 0.5f) * h, 0f),
+                            Vector3((left - 0.5f) * w, -h * 0.5f, 0f), Vector3((right - 0.5f) * w, -h * 0.5f, 0f),
+                            Vector3((right - 0.5f) * w, h * 0.5f, 0f), Vector3((left - 0.5f) * w, h * 0.5f, 0f),
                         ),
                         triangleIndices = listOf(0, 1, 2, 0, 2, 3),
                         normals = null,
-                        uv0 = listOf(Vector2(0f, low), Vector2(1f, low), Vector2(1f, high), Vector2(0f, high)),
+                        uv0 = listOf(Vector2(left, 0f), Vector2(right, 0f), Vector2(right, 1f), Vector2(left, 1f)),
                         colors = null,
                     ),
-                    BoundingBox(Vector3.ZERO, Vector3(hw, h * 0.5f, 0.02f)),
+                    BoundingBox(Vector3.ZERO, Vector3(w * 0.5f, h * 0.5f, 0.02f)),
                 ),
                 "inkweaver_sheet_strip_$i",
             )
@@ -178,7 +175,6 @@ internal class PaperProxyOverlay {
         }
     }
 
-    /** Shows the upper [open] share of the last snapshot; below zero nothing of it. */
     /** The picture of the lines alone, made at the pinch so that the strike has nothing left to wait for. */
     fun prepareLines(strokes: List<InkStroke>, bounds: CanvasPanelBounds) {
         if (strokes.isEmpty() || strokes == linesOf) return
@@ -189,12 +185,20 @@ internal class PaperProxyOverlay {
         linesOf = strokes.toList()
     }
 
-    /** Each way in is wound and written anew. */
-    fun writingSeed(of: Int) { seed = of }
+    /** A frame's share of the cocoon's meshes; true once all of them are there. */
+    fun buildAhead(): Boolean {
+        val way = scroll ?: return false
+        way.build(1)
+        return way.painted && way.built
+    }
 
+    /** The wood of the cocoon is out: the desk's rods are these now. */
+    val rodsOut: Boolean get() = scroll?.rodsOut == true
+
+    /** Shows the middle [open] share of the last snapshot; below zero nothing of it. */
     fun showRolled(open: Float) {
         for ((i, strip) in strips.withIndex()) {
-            strip.components[ModelComponent::class.java]?.isVisible = (i + 0.5f) / strips.size <= open
+            strip.components[ModelComponent::class.java]?.isVisible = kotlin.math.abs((i + 0.5f) / strips.size - 0.5f) * 2f <= open
         }
     }
 
@@ -219,7 +223,7 @@ internal class PaperProxyOverlay {
         waitTex = newSpreadTex
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
         // Once: the same paper and the same land for every drawing.
-        if (scrollTex == null) scrollTex = WorldTextures.uploadBitmap(ScrollPainting.bake(brushes), "inkweaver_scroll_painting").also { scroll?.paint(it) }
+        if (scrollTex == null) scrollTex = WorldTextures.uploadBitmap(ScrollPainting.bake(brushes, ScrollPainting.standIn()), "inkweaver_scroll_painting").also { scroll?.paint(it) }
         prepareLines(strokes, bounds)
     }
 
@@ -271,7 +275,7 @@ internal class PaperProxyOverlay {
         }
     }
 
-    /** The cocoon, what is written in it, and the person's lines from the seal until the being has them. */
+    /** The cocoon and the person's lines from the seal until the being has them. */
     private fun showWayIn(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase, being: FloatArray?) {
         val entering = phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN
         val inWorld = phase == EnterWorldTimeline.Phase.SWELL_AND_HOLD || phase == EnterWorldTimeline.Phase.WAITING_INK ||
@@ -279,13 +283,16 @@ internal class PaperProxyOverlay {
         if (entering) handedOver = false
         if (phase == EnterWorldTimeline.Phase.ENTERING_BUILD) drawnBack = 0f
         val back = frame.returnSec
+        val being3 = Vector3(being?.get(0) ?: 0f, 1.0f, being?.get(1) ?: -4f)
         if (proxyActive && back >= 0f) {
-            // The crushed seal: the silk closes round again and unwinds, stroke by stroke, down to the sheet.
+            // The crushed seal: the silk closes round again and unwinds down to the sheet, and the rods come home.
             val unwound = smoothstep(0.6f, 2.6f, back)
-            val there = smoothstep(0f, 0.6f, back) * (1f - smoothstep(2.55f, 2.8f, back))
-            scroll?.show(CocoonMotion.WIND_SECONDS * (1f - unwound), 0f, there)
-            writing?.show(BrushPlan.END_SEC * (1f - smoothstep(0.4f, 2.3f, back)), there, seed)
-            heart?.show(0f, 0f, 0f, Vector3.ZERO)
+            val there = smoothstep(0f, 0.6f, back) * (1f - smoothstep(2.3f, 2.75f, back))
+            val s = CocoonMotion.WIND_SECONDS * (1f - unwound)
+            scroll?.show(s, 0f, there)
+            // The being goes back into its lines where it stands, and they go home to the sheet with the silk.
+            val home = smoothstep(1.3f, 2.6f, back)
+            heart?.show(smoothstep(0.1f, 0.7f, back) * (1f - smoothstep(2.6f, 2.8f, back)), 2f * (1f - home), 1f - home, being3)
             return
         }
         // Back by the key during the way in: what is there stays as it is and goes as the sheet comes back.
@@ -300,10 +307,11 @@ internal class PaperProxyOverlay {
         val waiting = if (entering) smoothstep(CocoonMotion.WIND_SECONDS - 1f, CocoonMotion.WIND_SECONDS + 2f, s) * (1f - frame.wayOut) else 0f
         // In a world that stands whole none of it is left.
         val gone = !there || phase == EnterWorldTimeline.Phase.HANDING_OVER && frame.inColour
-        scroll?.show(if (gone) -1f else s, drawnBack, fade, waiting, seed)
-        writing?.show(if (gone) -1f else making, fade * (1f - smoothstep(0.15f, 0.7f, colour)), seed)
+        // Back by the key the wood goes home the way it came.
+        val rodS = if (returning) minOf(s, CocoonMotion.WIND_SECONDS) * (1f - frame.paperOpacity.coerceIn(0f, 1f)) else s
+        val melt = smoothstep(CocoonMotion.WIND_SECONDS, CocoonMotion.WIND_SECONDS + 6f, s)
+        scroll?.show(if (gone) -1f else s, drawnBack, fade, waiting, rodS, melt)
         val going = maxOf(frame.handover, smoothstep(0f, 0.25f, colour))
-        val being3 = Vector3(being?.get(0) ?: 0f, 1.0f, being?.get(1) ?: -4f)
         val alpha = if (!there || handedOver) 0f else 1f - smoothstep(0.55f, 1f, going)
         heart?.show(alpha * fade, s, going, being3)
         if (frame.handover >= 0.98f || colour >= 0.3f) handedOver = true
@@ -351,7 +359,6 @@ internal class PaperProxyOverlay {
 
     fun release() {
         scroll?.release(); scroll = null
-        writing?.release(); writing = null
         heart?.release(); heart = null
         linesTex?.close(); linesTex = null
         linesOf = emptyList()

@@ -18,6 +18,8 @@ internal interface DeskStage {
     /** Every frame: the scroll [pointed] at (an id, [DeskFlow.BLANK] or null) rises a little. */
     fun lift(pointed: Int?, dtSec: Float)
     fun log(line: String)
+    /** The desk went from one step to the next, to be heard. */
+    fun heard(from: DeskStep, to: DeskStep) {}
 }
 
 /** Joins the [ScrollDesk] to the sheet the person draws on and to the [DeskStage]. */
@@ -209,6 +211,7 @@ internal class DeskFlow(
         step = now
         shelf = desk.shelf
         show()
+        stage.heard(before, now)
         stage.log("desk step=$now lying=${desk.shelf.size} finished=${desk.shelf.count { it.kept.sealed }}")
     }
 

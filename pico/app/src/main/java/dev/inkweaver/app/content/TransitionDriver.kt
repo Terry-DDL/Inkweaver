@@ -175,7 +175,6 @@ internal class TransitionDriver(
             onCancel = { freeUnshown(); completion?.cancel() },
         ) {
             paperProxy.uploadSnapshot(brushes, snap.strokes, bounds, story, marks)
-            paperProxy.writingSeed(gen)
             // The rods are off already and wind while the shared pictures are still on their way.
             var waited = 0L
             val unroll: suspend () -> Unit = {
@@ -228,7 +227,7 @@ internal class TransitionDriver(
             var uploadStartMs = SystemClock.elapsedRealtime()
             var lastNanos = System.nanoTime()
             var uploadedLogged = false; var completeLogged = false; var sunChimed = false
-            var madeSec = 0f; var lastStrokeMs = 0L; var windingOn = false
+            var windingOn = false
             while (isActive) {
                 val now = withFrameNanos { it }
                 if (paused()) { lastNanos = 0L; continue }
@@ -292,17 +291,6 @@ internal class TransitionDriver(
                     if (!windingOn && timeline.phase == EnterWorldTimeline.Phase.ENTERING_BUILD && timeline.waySec >= CocoonMotion.WIND_SECONDS) {
                         windingOn = true
                         worldSound.play(dev.inkweaver.app.sound.SoundEvent.PAPER_WIND_TAIL)
-                    }
-                    // A stroke is heard as it sets down; when the rest runs up they are not all heard at once.
-                    if (timeline.isWaitingInk) {
-                        val sets = BrushPlan.strokes(gen).any { it.atSec > madeSec && it.atSec <= timeline.makingSec }
-                        val ms = SystemClock.elapsedRealtime()
-                        if (sets && ms - lastStrokeMs > 1500L) {
-                            lastStrokeMs = ms
-                            worldSound.play(dev.inkweaver.app.sound.SoundEvent.BRUSH_STROKE)
-                            Log.i(TRANSITION_TAG, "writing at=${timeline.makingSec} since_enter_ms=${ms - enterStartMs} drawn=${worldController.computeDrawnStats()}")
-                        }
-                        madeSec = timeline.makingSec
                     }
                     val steady = timeline.phase == EnterWorldTimeline.Phase.STEADY
                     val design = activeReady?.design ?: completion?.shown

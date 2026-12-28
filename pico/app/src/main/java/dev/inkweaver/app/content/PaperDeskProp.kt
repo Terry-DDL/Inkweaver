@@ -35,11 +35,13 @@ internal class PaperDeskProp {
     private val entities = ArrayList<Entity>()
     private var visibleNow = true
     private var backing: Entity? = null
-    /** The bar at the head of the sheet, and the rest of its frame: apart, for the sheet comes and goes. */
-    private val head = group("InkDeskHead")
+    /** What backs the open sheet, and its two rods, which part as it opens. */
     private val frame = group("InkDeskFrame")
-    private val roll = group("InkDeskRoll")
-    /** The scroll in flight closed, blank or with its seal; [roll] is what hangs under the sheet as it unrolls. */
+    private val leftRod = group("InkDeskRodLeft")
+    private val rightRod = group("InkDeskRodRight")
+    private var rodsTaken = false
+    private var rodsThere = false
+    /** The scroll in flight closed, blank or with its seal. */
     private lateinit var closedBlank: Entity
     private lateinit var closedSealed: Entity
     private val blanks = ArrayList<Entity>()
@@ -62,21 +64,17 @@ internal class PaperDeskProp {
         val tray = buildBox(w * 0.514f, h * 0.512f, 0.008f, 0x24170f, 0x3b271a)
         backing = addPart("ScrollTrayBack", tray, Vector3(0f, 0f, -0.018f), parent = frame)
 
-        // Round rosewood top & bottom scroll rods wrapped cleanly along the paper edges, with turned end knobs.
+        // The two upright rods of the hand scroll at the sheet's left and right edge (IW-240), the same wood that goes
+        // round the person.
         val rodHalfW = DeskLayout.ROD_HALF_M
-        val rodTopY = h * 0.506f
-        val rodBotY = -h * 0.506f
-        val rodZ = 0.006f
-        addPart("ScrollRodTop", buildCylinderX(rodHalfW, 0.016f, 0x2e1b11, 0x6b452d, segs = 20), Vector3(0f, rodTopY, rodZ), parent = head)
-        addPart("ScrollRodBot", buildCylinderX(rodHalfW, 0.017f, 0x29180f, 0x603e28, segs = 20), Vector3(0f, rodBotY, rodZ), parent = frame)
-        for ((tag, y) in listOf("Top" to rodTopY, "Bot" to rodBotY)) {
-            val on = if (tag == "Top") head else frame
-            addPart("ScrollKnob${tag}L", buildKnobX(sign = -1f, baseR = 0.015f), Vector3(-rodHalfW, y, rodZ), parent = on)
-            addPart("ScrollKnob${tag}R", buildKnobX(sign = 1f, baseR = 0.015f), Vector3(rodHalfW, y, rodZ), parent = on)
+        val wood = scrollRod().data()
+        for ((i, rod) in listOf(leftRod, rightRod).withIndex()) {
+            addPart("ScrollRod$i", wood, Vector3.ZERO, parent = rod)
         }
+        standRods(1f)
 
         // Solid walnut writing ledge directly under the bottom rod so inkstone, rest, and brush all sit on wood.
-        val shelfTopY = rodBotY - 0.017f
+        val shelfTopY = DeskLayout.LEDGE_TOP
         val shelfHalfH = 0.011f
         val shelfCenterY = shelfTopY - shelfHalfH
         val shelfZ = 0.068f
@@ -119,7 +117,7 @@ internal class PaperDeskProp {
         addPart("RestingBrushTip", buildConeX(0.028f, 0.0064f, 0x0d0b0a, 0x26211d, segs = 14, pointRight = true), Vector3(brushCenterX + 0.124f, brushY, brushZ))
 
         addTable(w, c.y)
-        addScrolls(rodHalfW)
+        addScrolls()
 
         PaintedBatchRenderer.setTransform(root, pos = Vector3(c.x, c.y, c.z))
         addEntity(root)
@@ -135,12 +133,7 @@ internal class PaperDeskProp {
         }
     }
 
-    private fun addScrolls(rodHalfW: Float) {
-        val r = DeskLayout.ROLL_R
-        // What unrolls is as long as the sheet is wide.
-        addPart("RollPaper", buildCylinderX(rodHalfW, r, 0xb9ac92, 0xf0e6d2, segs = 16), Vector3.ZERO, parent = roll)
-        addPart("RollKnobL", buildKnobX(sign = -1f, baseR = 0.015f), Vector3(-rodHalfW, 0f, 0f), parent = roll)
-        addPart("RollKnobR", buildKnobX(sign = 1f, baseR = 0.015f), Vector3(rodHalfW, 0f, 0f), parent = roll)
+    private fun addScrolls() {
         plain = shared("ScrollPlain", buildScroll(sealed = false))
         sealed = shared("ScrollSealed", buildScroll(sealed = true))
         closedBlank = scroll(plain!!)
@@ -179,16 +172,16 @@ internal class PaperDeskProp {
     fun show(desk: ScrollDesk, pose: RollPose?) {
         val open = desk.step == DeskStep.OPEN || desk.step == DeskStep.STAMPED
         frame.enabled = open
-        head.enabled = open || (pose != null && pose.open >= 0f)
         val unrolling = pose != null && pose.open >= 0f
         val closed = pose != null && !unrolling
-        roll.enabled = unrolling
+        rodsThere = open || unrolling
+        standRods(if (unrolling) pose!!.open else 1f)
+        showRods()
         closedBlank.enabled = closed && !desk.flightSealed
         closedSealed.enabled = closed && desk.flightSealed
         pose?.let {
-            place(roll, it)
-            place(closedBlank, it)
-            place(closedSealed, it)
+            fly(closedBlank, it)
+            fly(closedSealed, it)
         }
         // The top one of the blank pile is the one that is on its way.
         blanks.lastOrNull()?.enabled = !desk.blankAway
@@ -199,6 +192,37 @@ internal class PaperDeskProp {
             for (one in shelf) lying.getOrPut(one.id) { scroll(if (one.kept.sealed) sealed!! else plain!!) }
             standShelf()
         }
+    }
+
+    /** The wood is on its way round the person, or back on the desk. */
+    fun takeRods(taken: Boolean) {
+        if (taken == rodsTaken) return
+        rodsTaken = taken
+        showRods()
+    }
+
+    private fun showRods() {
+        leftRod.enabled = rodsThere && !rodsTaken
+        rightRod.enabled = rodsThere && !rodsTaken
+    }
+
+    /** [open] 0 both rods side by side in the middle, 1 at the sheet's edges. */
+    private fun standRods(open: Float) {
+        val half = maxOf(ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f * open, CocoonMotion.ROD_RADIUS)
+        PaintedBatchRenderer.setTransform(leftRod, pos = Vector3(-half, 0f, CocoonMotion.ROD_FORWARD))
+        PaintedBatchRenderer.setTransform(rightRod, pos = Vector3(half, 0f, CocoonMotion.ROD_FORWARD))
+    }
+
+    /** The closed scroll lies on the desk and stands up as it comes to the sheet, between whose edges it then opens. */
+    private fun fly(entity: Entity, at: RollPose) {
+        val up = 1f - at.along
+        val upright = CocoonMotion.ROD_HALF_HIGH / DeskLayout.ROD_HALF_M
+        PaintedBatchRenderer.setTransform(
+            entity,
+            pos = Vector3(at.x, at.y - up * ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f, at.z),
+            eulerDeg = EulerAngles(0f, 90f * at.along, 90f * up),
+            scale = Vector3(at.length * (1f + (upright - 1f) * up), 1f, 1f),
+        )
     }
 
     /** The scroll pointed at rises a little, so that one sees it can be taken; the others sink back. */
