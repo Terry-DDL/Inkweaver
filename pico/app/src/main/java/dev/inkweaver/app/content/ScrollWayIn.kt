@@ -56,13 +56,19 @@ internal object CocoonMotion {
         return SHEET_BAND + (wide - SHEET_BAND) * smoothstep(HALF_SHEET, 2f * PI.toFloat(), a)
     }
 
-    /** How strong the paper is at the middle and at the edges of the [turn]th turn: each paler than the last. */
-    fun core(turn: Int): Float = 1f - 0.04f * turn
-    fun edge(turn: Int): Float = 0.55f * (1f - 0.3f * turn)
+    /**
+     * How strong the paper is at the middle and at the edges, [turns] times round: each turn paler than the last, and
+     * without a step, where the two halves of the circle meet straight ahead.
+     */
+    fun core(turns: Float): Float = 1f - 0.04f * (turns - 0.5f).coerceIn(0f, TURNS - 1f)
+    fun edge(turns: Float): Float = 0.55f * (1f - 0.3f * (turns - 0.5f).coerceIn(0f, TURNS - 1f))
 
-    /** How far the [turn]th turn has drawn back into depth when the whole has drawn back [out]: the newest first. */
-    fun drawnBack(turn: Int, out: Float): Float {
-        val from = 0.27f * (TURNS - 1 - turn)
+    /**
+     * How far the paper [turns] times round has drawn back into depth when the whole has drawn back [out]: the newest
+     * first, piece after piece, so that no hard edge stands in the picture.
+     */
+    fun drawnBack(turns: Float, out: Float): Float {
+        val from = 0.54f * (1f - (turns / TURNS).coerceIn(0f, 1f))
         return smoothstep(from, from + 0.46f, out)
     }
 
@@ -103,8 +109,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         val a = CocoonMotion.angle(s)
         for ((i, part) in paper.withIndex()) {
             val n = i / 2
-            val turn = n / PER_TURN
-            val back = CocoonMotion.drawnBack(turn, out)
+            val back = CocoonMotion.drawnBack((n + 0.5f) / PER_TURN, out)
             // The piece at the rod comes in as the rod passes over it.
             val there = ((a - n * STEP) / STEP).coerceIn(0f, 1f)
             val ahead = if ((n + 1) * STEP <= CocoonMotion.HALF_SHEET + STEP) 1f else there
@@ -175,8 +180,8 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
                 // Above and below the picture there is bare paper and mist.
                 val up = (0.5f + el / (2f * CocoonMotion.SHEET_BAND)).coerceIn(0.004f, 0.996f)
                 uvs += Vector2(x, (if (right) 0.5f else 0f) + up * 0.5f)
-                val core = CocoonMotion.core(turn)
-                val alpha = core + (CocoonMotion.edge(turn) - core) * smoothstep(0.6f, 1f, kotlin.math.abs(h))
+                val core = CocoonMotion.core(a / TAU)
+                val alpha = core + (CocoonMotion.edge(a / TAU) - core) * smoothstep(0.6f, 1f, kotlin.math.abs(h))
                 point(sin(az) * cos(el) * r, sin(el) * r, -cos(az) * cos(el) * r, WHITE, alpha)
             }
         }

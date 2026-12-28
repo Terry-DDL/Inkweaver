@@ -219,51 +219,6 @@ def fx_whoosh(rng, v):
     return fade([x * math.sin(math.pi * i / n) ** 1.8 for i, x in enumerate(nz)], 0.04, 0.1)
 
 
-def seal_strike(rng, v):
-    """A brief, damped wood contact with a little paper compression."""
-    out = struck(0.32, (325.0, 348.0)[v], [(1.0, 0.15, 65.0), (1.68, 0.05, 90.0)])
-    paper = band(noise(len(out), rng), 380, 1800)
-    for i, sample in enumerate(paper):
-        t = i / RATE
-        out[i] += sample * 0.7 * (1 - math.exp(-t * 120)) * math.exp(-t * 42)
-    return fade(out, 0.011, 0.11)
-
-
-def paper_wind(rng, _):
-    """A circling paper edge whose passes grow closer and then settle."""
-    out = silence(6.4)
-    air = noise(len(out), rng)
-    movement = [math.sin(math.pi * i / len(out)) ** 1.6 for i in range(len(out))]
-    soft = high(sweep_low(air, lambda _: 660), 150)
-    edge = high(sweep_low(air, lambda t: 800 + 1050 * math.sin(math.pi * t) ** 2), 540)
-    phase = 0.0
-    for i, speed in enumerate(movement):
-        phase += TAU * (0.55 + 2.2 * speed) / RATE
-        turn = (0.5 + 0.5 * math.sin(phase)) ** 2
-        out[i] = (soft[i] + (0.20 + 0.33 * speed) * edge[i]) * (0.23 + 0.77 * speed) * (0.57 + 0.43 * turn)
-    return fade(out, 0.40, 0.85)
-
-
-def paper_wind_tail(rng, seconds):
-    """A quiet continuation with a crossfaded seam and no discrete flutter hits."""
-    air = airy(seconds, rng, 155, 740, 0.32, cycles=(2, 3, 5), overlap=0.55)
-    fiber = airy(seconds, rng, 520, 1350, 0.21, cycles=(1, 4), overlap=0.55)
-    return [a + 0.23 * b for a, b in zip(air, fiber)]
-
-
-def brush_stroke(rng, v):
-    """Wet bristle drag, from first contact through a broad sweep to a fine lifted tip."""
-    seconds = (1.10, 1.45, 1.85, 2.35)[v]
-    src = noise(int(seconds * RATE), rng)
-    wet = high(sweep_low(src, lambda t: 620 + 700 * math.sin(math.pi * t)), 155)
-    fiber = band(src, 690, 2050)
-    drag = waver(seconds, rng, cycles=(2, 5, 9, 15))
-    out = []
-    for i, (body, edge, texture) in enumerate(zip(wet, fiber, drag)):
-        p = i / len(wet)
-        pressure = min(1.0, p / 0.26) * (1.0 - p) ** 0.85
-        out.append((body + edge * (0.11 + 0.15 * p) * texture) * pressure * (0.54 + 0.46 * texture))
-    return fade(out, 0.055, 0.20)
 
 
 def jade_crack(rng, _):
@@ -489,16 +444,16 @@ def thunder(rng, v):
 # name -> (maker, seconds, rate, loudness). A maker of noise cross-fades its own seam. Lengths differ on purpose, so
 # that two layers never come round together.
 LOOPS = {
-    'chimes': (chimes, 14.0, 24000, LOOP_DB),
+    'chimes': (chimes, 14.0, 16000, LOOP_DB),
     'sea': (sea, 21.0, 16000, LOOP_DB),
     'waves': (waves, 19.0, 16000, LOOP_DB),
     'storm': (storm, 17.0, 16000, LOOP_DB + 2),
     'rain': (rain, 11.0, 24000, LOOP_DB),
-    'night': (night, 13.0, 24000, LOOP_DB - 4),
+    'night': (night, 13.0, 16000, LOOP_DB - 4),
     'night_air': (night_air, 15.0, 16000, LOOP_DB - 6),
     'snowfall': (snowfall, 15.0, 16000, LOOP_DB - 8),
     'leaves': (leaves, 12.0, 24000, LOOP_DB - 2),
-    'reeds': (reeds, 16.0, 24000, LOOP_DB - 2),
+    'reeds': (reeds, 16.0, 16000, LOOP_DB - 2),
 }
 
 # name -> (maker, how many variants, loudness, rate)
@@ -533,9 +488,6 @@ def build_silk(out_dir):
     os.makedirs(out_dir, exist_ok=True)
     rate = 16000
     events = {
-        'seal_strike': (seal_strike, 2, -30.0),
-        'paper_wind': (paper_wind, 1, -23.0),
-        'brush_stroke': (brush_stroke, 4, -27.0),
         'jade_crack': (jade_crack, 1, -32.0),
         'jade_break': (jade_break, 1, -23.0),
         'colour_comes': (colour_comes, 1, -23.0),
@@ -545,9 +497,6 @@ def build_silk(out_dir):
             label = f'{name}_{v + 1}' if count > 1 else name
             buf = resample(maker(rng_for(label), v), RATE, rate)
             write_wav(os.path.join(out_dir, label + '.wav'), level(buf, db, rate, window=0.2), rate)
-    tail = resample(paper_wind_tail(rng_for('paper_wind_tail'), 3.2), RATE, rate, wrap=True)
-    tail = best_seam(tail, rate)
-    write_wav(os.path.join(out_dir, 'paper_wind_tail.wav'), level(tail, -35.0, rate), rate)
 
 
 def build(out_dir):

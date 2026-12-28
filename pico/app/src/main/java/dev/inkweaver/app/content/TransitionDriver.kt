@@ -355,6 +355,7 @@ internal class TransitionDriver(
         if (!timeline.isActiveWorld) return
         timeline.onReturn(silk)
         worldSound.onReturn()
+        if (silk) worldSound.play(dev.inkweaver.app.sound.SoundEvent.PAPER_UNWIND)
         onFrame(snapshotFrame().copy(inkWaitProgress = 0f))
         var lastNanos = 0L
         while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) {

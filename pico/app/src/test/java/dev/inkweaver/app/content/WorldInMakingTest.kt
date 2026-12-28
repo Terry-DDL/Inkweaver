@@ -187,8 +187,14 @@ class WorldInMakingTest {
         assertTrue(CocoonMotion.RADIUS - 0.02f >= 1.6f)
         assertEquals(0f, CocoonMotion.middle(0, Math.PI.toFloat()), 0f)
         assertEquals(0f, CocoonMotion.middle(1, Math.PI.toFloat()), 0f)
-        for (turn in 1 until CocoonMotion.TURNS) assertTrue(CocoonMotion.edge(turn) < CocoonMotion.edge(turn - 1))
-        for (turn in 0 until CocoonMotion.TURNS) assertEquals(1f, CocoonMotion.drawnBack(turn, 1f), 0f)
+        for (turn in 1 until CocoonMotion.TURNS) assertTrue(CocoonMotion.edge(turn + 0.5f) < CocoonMotion.edge(turn - 0.5f))
+        for (turn in 0 until CocoonMotion.TURNS) assertEquals(1f, CocoonMotion.drawnBack(turn.toFloat(), 1f), 0f)
+        // Neighbouring pieces stay alike while the paper draws back, also straight ahead where one turn ends.
+        for (i in 0 until CocoonMotion.TURNS * 16) for (out in floatArrayOf(0.2f, 0.5f, 0.8f)) {
+            val here = CocoonMotion.drawnBack(i / 16f, out)
+            assertTrue(abs(here - CocoonMotion.drawnBack((i + 1) / 16f, out)) < 0.1f)
+            assertTrue(abs(CocoonMotion.edge(i / 16f) - CocoonMotion.edge((i + 1) / 16f)) < 0.02f)
+        }
     }
 
     @Test

@@ -40,7 +40,7 @@ enum class SoundEvent(vararg val files: String) {
     FROG("audio/frog_1.wav", "audio/frog_2.wav", "audio/frog_3.wav"),
     THUNDER("audio/thunder_1.wav", "audio/thunder_2.wav"),
 
-    /** A seal settling softly onto paper. */
+    /** A stone seal set down softly on paper on wood, and the little lift of the paper as it comes off. */
     SEAL_STRIKE("audio/seal_strike_1.wav", "audio/seal_strike_2.wav"),
 
     /** The scroll circling from slow to fast, then settling. */
@@ -48,6 +48,17 @@ enum class SoundEvent(vararg val files: String) {
 
     /** A seamless continuation for winding that outlasts the opening cue. */
     PAPER_WIND_TAIL("audio/paper_wind_tail.wav"),
+
+    /** The way back: the large sheet unwinds, its turns coming further apart. */
+    PAPER_UNWIND("audio/paper_unwind.wav"),
+
+    /** The scroll on the desk: rolled up, unrolled, laid down. */
+    SCROLL_ROLL("audio/scroll_roll.wav"),
+    SCROLL_UNROLL("audio/scroll_unroll.wav"),
+    SCROLL_LAY("audio/scroll_lay.wav"),
+
+    /** A large soft sheet that opens. */
+    SHEET_OPEN("audio/sheet_open.wav"),
 
     /** Wet brush marks made as the world takes shape. */
     BRUSH_STROKE("audio/brush_stroke_1.wav", "audio/brush_stroke_2.wav", "audio/brush_stroke_3.wav", "audio/brush_stroke_4.wav"),
