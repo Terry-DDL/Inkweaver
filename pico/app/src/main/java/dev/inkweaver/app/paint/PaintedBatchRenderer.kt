@@ -160,7 +160,39 @@ class MountedMover(
     val basePoses: List<InstancePose>,
     val instanced: MountedInstancedBatch,
     val turns: FloatArray?,
-)
+) {
+    internal val frames = MoverFrames(basePoses, kind.schooling)
+}
+
+/** Last applied local transform for one entity or a trio whose transforms move together. */
+internal class MountedTransform {
+    private val changes = TransformChanges()
+
+    fun apply(
+        entity: Entity, color: Entity? = null, opaque: Entity? = null,
+        x: Float = 0f, y: Float = 0f, z: Float = 0f,
+        pitch: Float = 0f, yaw: Float = 0f, roll: Float = 0f,
+        sx: Float = 1f, sy: Float = 1f, sz: Float = 1f,
+    ) {
+        val move = changes.position(x, y, z)
+        val turn = changes.rotation(pitch, yaw, roll)
+        val resize = changes.scale(sx, sy, sz)
+        if (!move && !turn && !resize) return
+        val position = if (move) Vector3(x, y, z) else null
+        val angles = if (turn) EulerAngles(pitch, yaw, roll) else null
+        val scale = if (resize) Vector3(sx, sy, sz) else null
+        fun write(target: Entity) {
+            target.components[TransformComponent::class.java]?.apply {
+                if (position != null) setPosition(position)
+                if (angles != null) setEulerAngles(angles)
+                if (scale != null) setScaleVector(scale)
+            }
+        }
+        write(entity)
+        if (color != null) write(color)
+        if (opaque != null) write(opaque)
+    }
+}
 
 /** Group of mounted batches & GPU-instanced groups released together without leaking. */
 class BatchGroup(val name: String) {

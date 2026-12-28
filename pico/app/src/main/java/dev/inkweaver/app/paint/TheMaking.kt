@@ -61,6 +61,7 @@ internal class InkPiece(
     private val material: UnlitMaterial =
         PaintedBatchRenderer.makeMaterial(picture, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
     private var opacity = 0f
+    private val placement = MountedTransform()
     val triangles = shape.triangles
     val entity: Entity = ModelEntity(mesh, material).apply {
         setName(name)
@@ -69,22 +70,15 @@ internal class InkPiece(
     }.also { parent.addChild(it) }
     val shown: Boolean get() = opacity > 0f
 
-    fun show(alpha: Float, pos: Vector3 = Vector3.ZERO, scale: Vector3 = Vector3.ONE) {
+    fun show(alpha: Float, pos: Vector3 = Vector3.ZERO, scale: Vector3 = Vector3.ONE) =
+        showAt(alpha, pos.x, pos.y, pos.z, scale.x, scale.y, scale.z)
+
+    fun showAt(alpha: Float, x: Float, y: Float, z: Float, sx: Float = 1f, sy: Float = 1f, sz: Float = 1f) {
         val a = if (alpha < 0.004f) 0f else alpha.coerceAtMost(1f)
         if ((a > 0f) != (opacity > 0f)) entity.components[ModelComponent::class.java]?.isVisible = a > 0f
         if (a != opacity) material.setOpacity(a)
         opacity = a
-        // Only what has moved is written.
-        if (a > 0f && !placedAt(pos, scale)) PaintedBatchRenderer.setTransform(entity, pos = pos, scale = scale)
-    }
-
-    private val placed = FloatArray(6) { Float.NaN }
-
-    private fun placedAt(pos: Vector3, scale: Vector3): Boolean {
-        val now = floatArrayOf(pos.x, pos.y, pos.z, scale.x, scale.y, scale.z)
-        if (now.contentEquals(placed)) return true
-        now.copyInto(placed)
-        return false
+        if (a > 0f) placement.apply(entity, x = x, y = y, z = z, sx = sx, sy = sy, sz = sz)
     }
 
     fun release() { material.close(); mesh.close() }
@@ -112,15 +106,23 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
     private var gate: InkPiece? = null
     private var shown = false
     private var land: Land? = null
+    private var fallsGround = 0f
+    private var gateGround = 0f
+    private val holderPlacement = MountedTransform()
 
     /** The land of the world that is being made: what stands near stands on it. */
-    fun standOn(terrain: Land?) { land = terrain }
+    fun standOn(terrain: Land?) {
+        if (land === terrain) return
+        land = terrain
+        fallsGround = height(FALLS_AZ, 46f)
+        gateGround = height(GATE_AZ, 34f)
+    }
 
     private fun height(azimuthDeg: Float, radius: Float): Float =
         spot(azimuthDeg, radius, 0f).let { land?.height(it.x, it.z) ?: 0f }
 
     /** The world's own origin within the stage's world root. */
-    fun holderAt(origin: Vector3) = PaintedBatchRenderer.setTransform(holder, pos = origin)
+    fun holderAt(origin: Vector3) = holderPlacement.apply(holder, x = origin.x, y = origin.y, z = origin.z)
 
     fun enqueue(queue: ArrayDeque<UploadTask>) {
         queue += UploadTask("making_ground") {
@@ -151,17 +153,17 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
         val front = WorldInMaking.front(t)
         val ground = WorldInMaking.groundShare(t)
         val still = t >= WorldInMaking.END && t < WorldInMaking.END + 0.01f
-        wash?.show((1f - ground) * weight * if (front > 0.1f) 0.9f else 0f, at(0f, 0f, 0f), Vector3(front, 1f, front))
-        edge?.show((1f - smoothstep(55f, 88f, front)) * weight * if (front > 0.1f) 1f else 0f, at(0f, 0.01f, 0f), Vector3(front, 1f, front))
+        wash?.showAt((1f - ground) * weight * if (front > 0.1f) 0.9f else 0f, 0f, 0f, PERSON_Z, front, 1f, front)
+        edge?.showAt((1f - smoothstep(55f, 88f, front)) * weight * if (front > 0.1f) 1f else 0f, 0f, 0.01f, PERSON_Z, front, 1f, front)
 
         // The dust ring of the latest blow runs over the ground.
         val blow = WorldInMaking.BLOWS.lastOrNull { it.atSec <= t }
         val since = blow?.let { t - it.atSec } ?: 9f
         val r = 2f + 38f * since
-        ring?.show(if (still || blow == null || blow.part == Part.GROUND) 0f else blow.strength * (1f - since / 1.3f) * 0.7f * weight, at(0f, 0.04f, 0f), Vector3(r, 1f, r))
+        ring?.showAt(if (still || blow == null || blow.part == Part.GROUND) 0f else blow.strength * (1f - since / 1.3f) * 0.7f * weight, 0f, 0.04f, PERSON_Z, r, 1f, r)
 
         val up = WorldInMaking.rise(t, WorldInMaking.at(Part.SKY_WASH), 2.2f, 0f)
-        skyWash?.show(up * (1f - WorldInMaking.skyShare(t)) * weight, at(0f, 0f, 0f), Vector3(1f, up.coerceAtLeast(0.01f), 1f))
+        skyWash?.showAt(up * (1f - WorldInMaking.skyShare(t)) * weight, 0f, 0f, PERSON_Z, sy = up.coerceAtLeast(0.01f))
 
         var puffs = 0
         fun pour(since: Float, az: Float, radius: Float, height: Float, size: Float) {
@@ -182,13 +184,13 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
             // It crosses the sky, hangs, then comes down into the place of its ridge.
             val squash = 1f - 0.85f * sink
             val down = -STROKE_HIGH * squash * sink + 3f * sink
+            val alpha = (1f - smoothstep(1.7f, 2.4f, since2)) * weight
             for ((k, part) in parts.withIndex()) {
-                val on = since2 >= 0f && k < drawn
-                part.show(if (on) (1f - smoothstep(1.7f, 2.4f, since2)) * weight else 0f, at(0f, down, 0f), Vector3(1f, squash, 1f))
+                part.showAt(if (since2 >= 0f && k < drawn) alpha else 0f, 0f, down, PERSON_Z, sy = squash)
             }
             val h = WorldInMaking.rise(t, WorldInMaking.at(Part.SKY_STROKE, i) + 1.4f, 1.3f, 1.4f)
             val tr = WorldInMaking.tremble(t, 60f)
-            ridges.getOrNull(i)?.show(smoothstep(0f, 0.4f, h) * weight, at(tr * 0.4f, 0f, 0f), Vector3(1f, (h * (1f + 0.04f * tr)).coerceAtLeast(0.01f), 1f))
+            ridges.getOrNull(i)?.showAt(smoothstep(0f, 0.4f, h) * weight, tr * 0.4f, 0f, PERSON_Z, sy = (h * (1f + 0.04f * tr)).coerceAtLeast(0.01f))
         }
         // Mist pours off the newest heights.
         val newest = WorldInMaking.BLOWS.lastOrNull { (it.part == Part.SKY_STROKE && it.atSec + 1.6f <= t) || (it.part == Part.RANGE && it.atSec + 0.5f <= t) }
@@ -208,11 +210,11 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
         }
 
         val c = WorldInMaking.rise(t, WorldInMaking.at(Part.WATERFALL), 1.4f, 1.2f)
-        cliff?.show(smoothstep(0f, 0.3f, c) * weight, at(WorldInMaking.tremble(t, 46f) * 0.25f, height(FALLS_AZ, 46f), 0f), Vector3(1f, c.coerceAtLeast(0.01f), 1f))
+        cliff?.showAt(smoothstep(0f, 0.3f, c) * weight, WorldInMaking.tremble(t, 46f) * 0.25f, fallsGround, PERSON_Z, sy = c.coerceAtLeast(0.01f))
         val pourDown = smoothstep(0f, 1.6f, t - WorldInMaking.at(Part.WATERFALL) - 1.2f)
-        falls?.show(pourDown * weight * (0.85f + 0.15f * sin(t * 9f)), spot(FALLS_AZ, 45f, FALLS_TOP + height(FALLS_AZ, 46f)), Vector3(1f, pourDown.coerceAtLeast(0.01f), 1f))
+        falls?.show(pourDown * weight * (0.85f + 0.15f * sin(t * 9f)), spot(FALLS_AZ, 45f, FALLS_TOP + fallsGround), Vector3(1f, pourDown.coerceAtLeast(0.01f), 1f))
         val g = WorldInMaking.rise(t, WorldInMaking.at(Part.GATE), 1.8f, 1.1f)
-        gate?.show(smoothstep(0f, 0.3f, g) * weight, spot(GATE_AZ, 34f, height(GATE_AZ, 34f)), Vector3(1f, g.coerceAtLeast(0.01f), 1f))
+        gate?.show(smoothstep(0f, 0.3f, g) * weight, spot(GATE_AZ, 34f, gateGround), Vector3(1f, g.coerceAtLeast(0.01f), 1f))
     }
 
     fun hide() {
@@ -229,8 +231,6 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
         holder.destroy(true)
         shown = false
     }
-
-    private fun at(x: Float, y: Float, z: Float) = Vector3(x, y, z + PERSON_Z)
 
     /** [azimuthDeg] from straight ahead, to the right positive. */
     private fun spot(azimuthDeg: Float, radius: Float, y: Float): Vector3 {

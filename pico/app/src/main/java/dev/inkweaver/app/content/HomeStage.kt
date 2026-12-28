@@ -706,7 +706,10 @@ fun HomeStage(
             worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)
             worldController.paperPlace.setRangesShown(!(worldController.isBeingMade && frame.makingElapsedSec > WorldInMaking.at(WorldInMaking.Part.RANGE)))
             if (sharedReady) {
-                worldController.applyState(frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather)
+                worldController.applyState(
+                    frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
+                    deferPlacement = true,
+                )
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
                 worldController.animate(moverTimeSec, head, frame.waitingInk, frame.makingElapsedSec)
                 if (isEntered && !frame.waitingInk) worldController.tellStory(visit[0])

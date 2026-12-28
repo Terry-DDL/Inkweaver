@@ -15,7 +15,6 @@ import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
-import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.content.smoothstep
@@ -72,7 +71,6 @@ internal class MountedWorld(
     /** The subject's own contact shadow stays flat on the ground but follows the creature's place and turn (IW-30C). */
     private val subjectShadowRoot = Entity().apply { setName("SubjectShadowRoot") }.also { group.rootEntity.addChild(it) }
     private val lines = ArrayList<FadingInk>()
-    private var moverScale = 1f
     private var skin: TextureResource? = null
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
@@ -90,7 +88,16 @@ internal class MountedWorld(
     private var lastRunGustSec = -1f
     private var lastWaveGustBloom = -1f
     private val mistBatches = ArrayList<Pair<Int, MountedBatch>>()
-    private data class FieldMeta(val meanX: Float, val meanZ: Float, val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean)
+    private class FieldMeta(val meanX: Float, val meanZ: Float, val meanRadius: Float, val seedFrac: Float, val isFlower: Boolean) {
+        val ink = MountedTransform()
+        val color = MountedTransform()
+
+        fun inkAt(batch: MountedInstancedBatch, width: Float = 1f, height: Float = 1f) =
+            ink.apply(batch.inkEntity, sx = width, sy = height, sz = width)
+
+        fun colorAt(batch: MountedInstancedBatch, width: Float = 1f, height: Float = 1f, sway: Float = 0f) =
+            color.apply(batch.colorEntity, opaque = batch.colorOpaqueEntity, x = sway, sx = width, sy = height, sz = width)
+    }
     private val fieldMetas = HashMap<MountedInstancedBatch, FieldMeta>()
     private var heartGlowEnt: Entity? = null
     private var heartGlowMat: UnlitMaterial? = null
@@ -99,14 +106,12 @@ internal class MountedWorld(
     private var lastMistUpdateSec = -1f
     private var lastCurrentUpdateSec = -1f
     private var makingActive = false
-    private var stepped = -1
     /** Where each static batch stands, seen from the person, and its step among the ranges. */
     private class Piece(val batch: MountedBatch, val distance: Float, var step: Int = 0, var made: Float = 1f) {
-        /** The shudder and height last written while the world was being made. */
-        var shiftX = Float.NaN
-        var high = Float.NaN
+        val ink = MountedTransform()
     }
-    private val pieces = ArrayList<Piece>()
+    private val pieces = LinkedHashMap<MountedBatch, Piece>()
+    private var sculptureInk = emptyList<Pair<Entity, MountedTransform>>()
     private var madeOpacity = -1f
     /** How far each layer has come out of the mist, and the bloom and opacity it was last shown with. */
     private val made = FloatArray(PaintLayer.entries.size) { 1f }
@@ -124,14 +129,12 @@ internal class MountedWorld(
     /** The darted directions of the touched school, computed once per touch. */
     private var lastSchoolTouch: TouchEvent? = null
     private val flocks = HashMap<MountedMover, Flock>()
-    /** School target -> owning mover, and precomputed instance ID strings, built once at mount. */
-    private var targetMovers: Map<TouchTarget, MountedMover> = emptyMap()
-    private var moverIds: Map<MountedMover, Array<String>> = emptyMap()
+    private val schoolTargets = HashMap<MoverFrames.School, TouchTarget>()
     private var lastAnimateSec: Float = Float.NaN
     private var lastRigUpdateSec: Float = -1f
-    private var lastSchoolUpdateSec: Float = -1f
+    private var lastAmbientMoverSec = Float.NaN
+    private var lastContourDistance = Float.NaN
     private var lastRigTouchRef: TouchEvent? = null
-    private var lastSchoolTouchRef: TouchEvent? = null
     private var avgFrameMs: Float = 16.6f
 
     /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
@@ -155,7 +158,8 @@ internal class MountedWorld(
     /** The batches of further subjects that hang from a root of their own. */
     private val ownRoots = HashMap<String, Entity>()
     /** Rules run only while the world stands. */
-    private var standing = false
+    private val standingState = StandingState()
+    private val standing get() = standingState.active
 
     /** Read-only pose magnitude used by debug latency checks to detect the first frame of visible motion. */
     fun subjectPoseKey(): Float {
@@ -176,6 +180,10 @@ internal class MountedWorld(
             onFxSound = { action -> LifeWorldFx.soundFor(action)?.let { onFxSound?.invoke(it) } },
         )
     }
+    private val avoidance = AvoidancePositions(others.size + 1, others.size)
+    private val round = List((others.size - 1).coerceAtLeast(0) + if (subjectTarget != null) 1 else 0) { FloatArray(3) }
+    private val companionColliders = Array(others.size) { TransformChanges() }
+
     /** The walking pose of the first sculpture; [acts] writes it to the meshes. */
     private val rig = RigDrive(partRig)
     private val rigPose = rig.pose
@@ -216,6 +224,10 @@ internal class MountedWorld(
     private var lastFollowX = 0f
     private var lastFollowY = Float.NaN
     private var lastFollowZ = 0f
+    private var lastFollowScale = Float.NaN
+    private val subjectPlacement = MountedTransform()
+    private val othersPlacement = MountedTransform()
+    private val shadowPlacement = MountedTransform()
     /** Rest axle height (m) for rolling objects so rotation spins cleanly in place on the ground instead of cartwheeling. */
     private val rollAxleY: Float = run {
         var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
@@ -510,17 +522,23 @@ internal class MountedWorld(
         queue += UploadTask("touch_colliders") {
             acts.bind()
             for (other in others) other.bind()
-            val ids = HashMap<MountedMover, Array<String>>(group.movers.size)
-            for (m in group.movers) ids[m] = Array(m.basePoses.size) { it.toString() }
-            moverIds = ids
-            val byTarget = HashMap<TouchTarget, MountedMover>()
-            for (t in touchTargets) {
-                if (t.kind == TouchKind.SCHOOL) {
-                    val found = group.movers.firstOrNull { m -> m.basePoses.any { it.x == t.anchorX && it.z == t.anchorZ } }
-                    if (found != null) byTarget[t] = found
+            sculptureInk = group.batches.filter { it.layer == PaintLayer.SCULPTURE }
+                .map { it.inkEntity to (pieces[it]?.ink ?: MountedTransform()) }
+            val ranges = pieces.values.filter { it.batch.layer == PaintLayer.RIDGES }
+            val far = ranges.maxOfOrNull { it.distance } ?: 0f
+            val near = ranges.minOfOrNull { it.distance } ?: 0f
+            for (p in ranges) p.step = rangeStep(p.distance, near, far)
+            for (target in touchTargets) if (target.kind == TouchKind.SCHOOL) {
+                for (mover in group.movers) {
+                    if (!mover.kind.schooling) continue
+                    val school = mover.frames.schools.firstOrNull { school ->
+                        val first = mover.basePoses[school.members.first()]
+                        first.x == target.anchorX && first.z == target.anchorZ && school.members.contentEquals(target.members)
+                    } ?: continue
+                    schoolTargets[school] = target
+                    break
                 }
             }
-            targetMovers = byTarget
             if (touchTargets.isNotEmpty()) touchColliders = TouchColliders.mount(group.rootEntity, touchTargets)
         }
     }
@@ -593,7 +611,7 @@ internal class MountedWorld(
         val batch = models.batch
         var sum = 0f
         for (i in batch.indices) sum += kotlin.math.hypot(batch.positions[i * 3], batch.positions[i * 3 + 2] - TheMaking.PERSON_Z)
-        group.batches.lastOrNull()?.let { pieces += Piece(it, sum / batch.indices.size.coerceAtLeast(1)) }
+        group.batches.lastOrNull()?.let { pieces[it] = Piece(it, sum / batch.indices.size.coerceAtLeast(1)) }
     }
 
     private fun optionalOrnament(name: String, tasks: ArrayDeque<UploadTask>, onSkip: () -> Unit = {}): List<UploadTask> =
@@ -613,7 +631,13 @@ internal class MountedWorld(
     }
 
     /** [FLAT] is the drawing on its plane, 1 the full body. */
-    fun swell(scaleZ: Float) = placeSculpture(Vector3(1f, 1f, scaleZ.coerceIn(FLAT, 1f)), behind = 0f)
+    fun swell(scaleZ: Float) {
+        val depth = scaleZ.coerceIn(FLAT, 1f)
+        if (sculptureScale.x != 1f || sculptureScale.y != 1f || sculptureScale.z != depth) {
+            sculptureScale = Vector3(1f, 1f, depth)
+        }
+        behind = 0f
+    }
 
     /** The one place that sets where the subject is: its swell scale, its float lift, its handover push-back and its touch turn. */
     private fun moveThing(air: ThingAir, dt: Float, head: FloatArray?) {
@@ -624,12 +648,11 @@ internal class MountedWorld(
         if (!away && !thingMoved) return
         thingMoved = away
         subjectTarget?.let { touchColliders?.follow(it, air.x, it.y + air.y, air.z, 1f) }
-        PaintedBatchRenderer.setTransform(subjectShadowRoot, pos = Vector3(air.x, 0f, air.z))
+        shadowPlacement.apply(subjectShadowRoot, x = air.x, z = air.z)
     }
 
-    private fun placeSculpture(scale: Vector3 = sculptureScale, behind: Float = this.behind) {
-        sculptureScale = scale
-        this.behind = behind
+    fun placeSculpture() {
+        val scale = sculptureScale
         val yawDeg = ((if (creatureMoves && life != null) life.yaw else subjectTurn) + acts.turn) * 180f / PI.toFloat()
         val ox = (if (creatureMoves) life?.offsetX ?: 0f else 0f) + (thing?.x ?: 0f)
         val oy = (if (creatureMoves) life?.offsetY ?: 0f else 0f) + (thing?.y ?: 0f)
@@ -644,7 +667,6 @@ internal class MountedWorld(
         val sq = (life?.squashY ?: 1f).coerceIn(0.6f, 1.45f)
         val xz = sm / kotlin.math.sqrt(sq)
         val bz = if (isRawDrawing) drawingBreathZ else 1f
-        val sc = if (sm == 1f && sq == 1f && bz == 1f) scale else Vector3(scale.x * xz, scale.y * sm * sq, scale.z * xz * bz)
         // Compensate pivot offset when rolling so the body spins around its axle height (0, rollAxleY, 0) instead of y=0.
         var px = ox; var py = lift + oy; var pz = oz - behind
         if (kotlin.math.abs(rollSpin) > 0.01f) {
@@ -656,8 +678,9 @@ internal class MountedWorld(
             py += ly
             pz -= lx * sin(ay)
         }
-        PaintedBatchRenderer.setTransform(swellRoot, pos = Vector3(px, py, pz), eulerDeg = EulerAngles(pitch, yawDeg, roll), scale = sc)
-        PaintedBatchRenderer.setTransform(othersRoot, pos = Vector3(0f, lift, -behind), scale = scale)
+        subjectPlacement.apply(swellRoot, x = px, y = py, z = pz, pitch = pitch, yaw = yawDeg, roll = roll,
+            sx = scale.x * xz, sy = scale.y * sm * sq, sz = scale.z * xz * bz)
+        othersPlacement.apply(othersRoot, y = lift, z = -behind, sx = scale.x, sy = scale.y, sz = scale.z)
     }
 
     /** Ink at [p] = 0, all colours at 1. */
@@ -691,7 +714,7 @@ internal class MountedWorld(
 
     private fun changeInColour(p: Float, w: Float, bodyOpacity: Float, layerOpacity: (PaintLayer) -> Float) {
         root.enabled = true
-        placeSculpture(Vector3.ONE, behind = 0f)
+        swell(1f)
         for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity, scale = Vector3.ONE)
         show(p, w, layerOpacity, lines = bodyOpacity)
     }
@@ -711,7 +734,8 @@ internal class MountedWorld(
     private fun change(w: Float, swell: Float, layerOpacity: (PaintLayer) -> Float, lines: Float, loose: Float, behind: Float) {
         root.enabled = true
         val depth = swell.coerceIn(FLAT, 1f)
-        placeSculpture(Vector3(loose, loose, depth), behind)
+        sculptureScale = Vector3(loose, loose, depth)
+        this.behind = behind
         for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity, scale = Vector3.ONE)
         show(0f, w, layerOpacity, lines)
     }
@@ -721,17 +745,14 @@ internal class MountedWorld(
         root.enabled = true
         lastHandoverGlow = 0f
         for (entity in sceneryRoots.values) PaintedBatchRenderer.setTransform(entity)
-        for (b in fieldMetas.keys) {
-            PaintedBatchRenderer.setTransform(b.inkEntity)
-            PaintedBatchRenderer.setTransform(b.colorEntity)
-            b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it) }
+        for ((b, meta) in fieldMetas) {
+            meta.inkAt(b)
+            meta.colorAt(b)
         }
-        moverScale = 1f
         lines.forEach { it.entity.components[ModelComponent::class.java]?.isVisible = false }
     }
 
     private fun show(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float) {
-        moverScale = 1f
         reflection?.let { r ->
             val k = smoothstep(0.02f, 0.28f, p)
             val o = w * lines
@@ -762,10 +783,9 @@ internal class MountedWorld(
     }
 
     private fun showScenery(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float) {
-        val own = if (makingActive) pieces.associate { it.batch to it.made } else emptyMap()
         for (b in group.batches) {
             val (a, z) = b.bloomWindow ?: MeadowMount.bloomWindowFor(b.layer)
-            val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer) * (own[b] ?: made[b.layer.ordinal])
+            val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer) * ((if (makingActive) pieces[b]?.made else null) ?: made[b.layer.ordinal])
             PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), op)
         }
         carpet?.rise(p, w * height(PaintLayer.NEAR))
@@ -775,10 +795,9 @@ internal class MountedWorld(
             if (meta != null) {
                 val s = if (meta.isFlower) Metamorphosis.flowerOpen(meta.seedFrac, meta.meanRadius, p)
                 else Metamorphosis.grassRise(meta.meanRadius, p)
-                val sc = if (meta.isFlower) Vector3(s, s, s) else Vector3(1f, s, 1f)
-                PaintedBatchRenderer.setTransform(b.inkEntity, scale = sc)
-                PaintedBatchRenderer.setTransform(b.colorEntity, scale = sc)
-                b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, scale = sc) }
+                val width = if (meta.isFlower) s else 1f
+                meta.inkAt(b, width, s)
+                meta.colorAt(b, width, s)
             }
             val k = smoothstep(a, z, p)
             // In ink, blades and blossoms are a faint trace, not black splinters; they gain their weight with their colour.
@@ -841,25 +860,26 @@ internal class MountedWorld(
 
     /** Enables colliders only while the world stands, and stops any active bubble burst/reaction cleanly when it leaves. */
     fun setTouchActive(standsStill: Boolean) {
-        standing = standsStill
+        if (!standingState.change(standsStill)) return
         touchColliders?.setEnabled(standsStill)
         if (!standsStill) {
             touchBubbles?.stop()
             lifeFx.clear()
             if (rig.rest()) rigChanged = true
+            lastContourDistance = Float.NaN
             for (other in others) other.reset()
             acts.reset(rigChanged)
             rigChanged = false
             lastSeabedTouch = null
             flocks.values.forEach { it.reset() }
+            for (mover in group.movers) for (school in mover.frames.schools) school.cadence.reset()
             lastSchoolTouch = null
             // Return, Reset and the AI's handover bring the living subject and its shadow home at once (IW-30).
             life?.reset()
             thing?.reset()
             thingMoved = false
             lastFollowY = Float.NaN
-            PaintedBatchRenderer.setTransform(subjectShadowRoot, pos = Vector3.ZERO, eulerDeg = EulerAngles(0f, 0f, 0f), scale = Vector3.ONE)
-            placeSculpture()
+            shadowPlacement.apply(subjectShadowRoot)
         }
     }
 
@@ -873,17 +893,13 @@ internal class MountedWorld(
             if (isRawDrawing) {
                 // Subtle breathing thickness on the waiting ink drawing (IW-77).
                 drawingBreathZ = 1f + sin(elapsedSec * 1.45f) * 0.16f * w
-                placeSculpture()
             }
-            for ((idx, b) in group.batches.withIndex()) {
-                if (b.layer != PaintLayer.SCULPTURE) continue
-                val tx = WorldInMaking.inkTrembleShift(elapsedSec, 0.4f) * w * 0.55f
-                val tz = WorldInMaking.inkTrembleShift(elapsedSec, 1.97f) * w * 0.55f
-                PaintedBatchRenderer.setTransform(b.inkEntity, pos = Vector3(tx, 0f, tz))
-            }
+            val tx = WorldInMaking.inkTrembleShift(elapsedSec, 0.4f) * w * 0.55f
+            val tz = WorldInMaking.inkTrembleShift(elapsedSec, 1.97f) * w * 0.55f
+            for ((ink, placement) in sculptureInk) placement.apply(ink, x = tx, z = tz)
         } else if (makingActive) {
-            if (isRawDrawing) { drawingBreathZ = 1f; placeSculpture() }
-            for (b in group.batches) if (b.layer == PaintLayer.SCULPTURE) PaintedBatchRenderer.setTransform(b.inkEntity)
+            if (isRawDrawing) drawingBreathZ = 1f
+            for ((ink, placement) in sculptureInk) placement.apply(ink)
         }
         val was = makingActive
         makingActive = making
@@ -894,16 +910,8 @@ internal class MountedWorld(
 
     /** Ranges push up one behind another, far first; trees and rocks are written up from the root, the near first. */
     private fun rise(t: Float) {
-        // Which step each range belongs to is worked out once.
-        if (stepped != pieces.size) {
-        stepped = pieces.size
-        val ranges = pieces.filter { it.batch.layer == PaintLayer.RIDGES }
-        val far = ranges.maxOfOrNull { it.distance } ?: 0f
-        val near = ranges.minOfOrNull { it.distance } ?: 0f
-        for (p in ranges) p.step = if (far - near < 1f) 0 else ((far - p.distance) / (far - near) * 3f).toInt().coerceIn(0, 2)
-        }
         var changed = false
-        for (p in pieces) {
+        for (p in pieces.values) {
             val layer = p.batch.layer
             if (layer == PaintLayer.SCULPTURE) continue
             val h = when (layer) {
@@ -917,17 +925,14 @@ internal class MountedWorld(
             // The far shake by more metres, so that the eye sees near and far move one after another.
             val shiftX = tr * (0.04f + p.distance * 0.006f)
             val high = (h * (1f + 0.05f * tr)).coerceAtLeast(0.001f)
-            if (shiftX != p.shiftX || high != p.high) {
-                p.shiftX = shiftX; p.high = high
-                PaintedBatchRenderer.setTransform(p.batch.inkEntity, pos = Vector3(shiftX, 0f, 0f), scale = Vector3(1f, high, 1f))
-            }
+            p.ink.apply(p.batch.inkEntity, x = shiftX, sy = high)
         }
         // Grass stands up where the ink has passed; what else moves comes with the trees.
         val front = WorldInMaking.front(t)
         for ((b, meta) in fieldMetas) {
             val up = ((front - meta.meanRadius) / 6f).coerceIn(0f, 1f)
             val s = up * (1f + 0.3f * WorldInMaking.tremble(t, meta.meanRadius))
-            PaintedBatchRenderer.setTransform(b.inkEntity, scale = Vector3(1f, s.coerceAtLeast(0.001f), 1f))
+            meta.inkAt(b, height = s.coerceAtLeast(0.001f))
         }
         val middle = smoothstep(0f, 1.5f, t - WorldInMaking.at(WorldInMaking.Part.TREES))
         val close = smoothstep(0f, 1.5f, t - WorldInMaking.at(WorldInMaking.Part.GROUND))
@@ -939,8 +944,11 @@ internal class MountedWorld(
     }
 
     private fun standComplete() {
-        for (p in pieces) if (p.batch.layer != PaintLayer.SCULPTURE) { p.made = 1f; p.high = Float.NaN; PaintedBatchRenderer.setTransform(p.batch.inkEntity) }
-        for (b in fieldMetas.keys) PaintedBatchRenderer.setTransform(b.inkEntity)
+        for (p in pieces.values) if (p.batch.layer != PaintLayer.SCULPTURE) {
+            p.made = 1f
+            p.ink.apply(p.batch.inkEntity)
+        }
+        for ((b, meta) in fieldMetas) meta.inkAt(b)
         made.fill(1f)
         showScenery(shownBloom, shownOpacity, { 1f }, lines = 1f)
     }
@@ -978,10 +986,10 @@ internal class MountedWorld(
             if (!makingActive && standing) {
                 for ((b, meta) in fieldMetas) {
                     val localGust = airField.sampleAt(meta.meanX, meta.meanZ)
-                    val sway = if (kotlin.math.abs(localGust) > 0.004f) Vector3(localGust * 0.20f, 0f, 0f) else Vector3.ZERO
-                    val crouch = if (kotlin.math.abs(localGust) > 0.004f) Vector3(1f, (1f - kotlin.math.abs(localGust) * 0.55f).coerceIn(0.84f, 1f), 1f) else Vector3.ONE
-                    PaintedBatchRenderer.setTransform(b.colorEntity, pos = sway, scale = crouch)
-                    b.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, pos = sway, scale = crouch) }
+                    val strength = kotlin.math.abs(localGust)
+                    if (strength > 0.004f) {
+                        meta.colorAt(b, height = (1f - strength * 0.55f).coerceIn(0.84f, 1f), sway = localGust * 0.20f)
+                    } else meta.colorAt(b)
                 }
             }
         }
@@ -989,7 +997,7 @@ internal class MountedWorld(
             lastMistUpdateSec = timeSec
             for ((idx, mb) in mistBatches) {
                 val drift = sin(timeSec * 0.14f + idx * 0.9f) * 0.55f
-                PaintedBatchRenderer.setTransform(mb.inkEntity, pos = Vector3(drift, 0f, 0f))
+                pieces[mb]?.ink?.apply(mb.inkEntity, x = drift)
                 PaintedBatchRenderer.setTransform(mb.colorEntity, pos = Vector3(drift, 0f, 0f))
                 mb.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, pos = Vector3(drift, 0f, 0f)) }
             }
@@ -1033,23 +1041,18 @@ internal class MountedWorld(
                 // Keep the collider over the moving body only when its position actually changed.
                 subjectTarget?.let {
                     val fy = it.y * life.scale + life.offsetY
-                    if (life.offsetX != lastFollowX || fy != lastFollowY || life.offsetZ != lastFollowZ) {
-                        lastFollowX = life.offsetX; lastFollowY = fy; lastFollowZ = life.offsetZ
+                    if (life.offsetX != lastFollowX || fy != lastFollowY || life.offsetZ != lastFollowZ || life.scale != lastFollowScale) {
+                        lastFollowX = life.offsetX; lastFollowY = fy; lastFollowZ = life.offsetZ; lastFollowScale = life.scale
                         touchColliders?.follow(it, life.offsetX, fy, life.offsetZ, life.scale)
                     }
                 }
                 // Keep the baked sun-projected shadow oriented away from Painter.LIGHT (never rotating into the sun with life.yaw).
                 val airLift = (life.offsetY - 0.14f).coerceAtLeast(0f)
                 val airShrink = (1f - (airLift / SHADOW_AIR_FADE)).coerceIn(SHADOW_MIN_SCALE, 1f)
-                PaintedBatchRenderer.setTransform(
-                    subjectShadowRoot,
-                    pos = Vector3(life.offsetX, 0f, life.offsetZ),
-                    eulerDeg = EulerAngles(0f, 0f, 0f),
-                    scale = Vector3(airShrink * life.scale, 1f, airShrink * life.scale),
-                )
+                val shadowScale = airShrink * life.scale
+                shadowPlacement.apply(subjectShadowRoot, x = life.offsetX, z = life.offsetZ, sx = shadowScale, sz = shadowScale)
             }
             thing?.let { moveThing(it, dt, head) }
-            placeSculpture()
         }
         acts.clock = timeSec
         val localHead = head?.let { h ->
@@ -1078,7 +1081,10 @@ internal class MountedWorld(
                         (head[1] - oy - 0.5f) * (head[1] - oy - 0.5f) +
                         (head[2] - oz) * (head[2] - oz),
                 )
-                if (rig.updateContourDistance(distM, contourBatches)) rigChanged = true
+                if (distM != lastContourDistance) {
+                    lastContourDistance = distM
+                    if (rig.updateContourDistance(distM, contourBatches)) rigChanged = true
+                }
             }
             if (rig.update(rigDt, life, debugWalkPhase, localHead)) rigChanged = true
             if (standing) {
@@ -1088,10 +1094,6 @@ internal class MountedWorld(
             rigChanged = false
         }
         animateOthers(timeSec, dt, head)
-        for (other in others) {
-            val t = other.prepared.target
-            touchColliders?.follow(t, t.x + other.x - other.prepared.homeX, t.y, t.z + other.z - other.prepared.homeZ)
-        }
         lifeFx.animate(timeSec, head) { bodyPlace() }
         val target = if (!fixedSubjectFacing && !creatureMoves && creatureTouch != null && head != null) {
             TouchReaction.creatureTurnAngle(creatureTouch.target.frontAngle, head[0], head[2], timeSec - creatureTouch.atSec)
@@ -1105,15 +1107,9 @@ internal class MountedWorld(
             drawingBreathZ = 1f + sin(timeSec * 1.35f) * 0.12f
         }
         if (floats) lift = FLOAT * sin(timeSec * FLOAT_PACE)
-        if (floats || isRawDrawing || subjectTurn != 0f || target != 0f) placeSculpture()
 
         val schoolTouch = touch?.takeIf { it.target.kind == TouchKind.SCHOOL }
-        if (!shortOfRoom || lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec || (timeSec - lastSchoolUpdateSec) >= SCHOOL_STEP_SEC || schoolTouch !== lastSchoolTouchRef) {
-            val schDt = if (lastSchoolUpdateSec < 0f || timeSec < lastSchoolUpdateSec) dt else (timeSec - lastSchoolUpdateSec).coerceIn(0f, 0.05f)
-            lastSchoolUpdateSec = timeSec
-            lastSchoolTouchRef = schoolTouch
-            animateSchools(timeSec, schDt, head, schoolTouch)
-        }
+        animateMovers(timeSec, dt, head, schoolTouch, shortOfRoom)
         animateTouchBubbles(timeSec, touch?.takeIf { it.target.kind == TouchKind.SEABED })
     }
 
@@ -1126,85 +1122,102 @@ internal class MountedWorld(
 
     /** Each further subject moves, going round where the others are now. */
     private fun animateOthers(timeSec: Float, dt: Float, head: FloatArray?) {
+        if (others.isEmpty()) return
+        if (subjectTarget != null) avoidance.update(0, life?.offsetX ?: 0f, life?.offsetZ ?: 0f, subjectRadius)
+        // Resets and handovers can move a companion before it takes its turn.
+        for ((n, other) in others.withIndex()) avoidance.update(n + 1, other.x, other.z, other.reach)
         for ((n, other) in others.withIndex()) {
-            val round = ArrayList<FloatArray>(others.size)
-            fun add(x: Float, z: Float, reach: Float) {
-                // Never so wide that two which were drawn close together start inside each other.
-                val d = kotlin.math.hypot(x - other.prepared.homeX, z - other.prepared.homeZ)
-                round += floatArrayOf(x, z, minOf(reach * 0.7f, d * 0.45f))
+            if (avoidance.refresh(n)) {
+                var slot = 0
+                val first = if (subjectTarget == null) 1 else 0
+                for (i in first until avoidance.bodies.size) {
+                    if (i == n + 1) continue
+                    val body = avoidance.bodies[i]
+                    val d = kotlin.math.hypot(body[0] - other.prepared.homeX, body[1] - other.prepared.homeZ)
+                    val point = round[slot++]
+                    point[0] = body[0]; point[1] = body[1]; point[2] = minOf(body[2] * 0.7f, d * 0.45f)
+                }
+                other.keepClearOf(round)
             }
-            if (subjectTarget != null) add(life?.offsetX ?: 0f, life?.offsetZ ?: 0f, subjectRadius)
-            for ((m, o) in others.withIndex()) if (m != n) add(o.x, o.z, o.reach)
-            other.keepClearOf(round)
             other.animate(timeSec, dt, head, standing, ::motionSound)
+            avoidance.update(n + 1, other.x, other.z, other.reach)
+            val target = other.prepared.target
+            val x = target.x + other.x - other.prepared.homeX
+            val z = target.z + other.z - other.prepared.homeZ
+            touchColliders?.let { colliders ->
+                if (companionColliders[n].position(x, target.y, z)) colliders.follow(target, x, target.y, z)
+            }
         }
     }
 
-    private fun animateSchools(timeSec: Float, dt: Float, head: FloatArray?, schoolTouch: TouchEvent?) {
-        val touchedMover = schoolTouch?.let { targetMovers[it.target] }
+    private fun animateMovers(timeSec: Float, dt: Float, head: FloatArray?, schoolTouch: TouchEvent?, shortOfRoom: Boolean) {
+        val sinceAmbient = timeSec - lastAmbientMoverSec
+        val ambientDue = !shortOfRoom || sinceAmbient.isNaN() || sinceAmbient < 0f || sinceAmbient >= AMBIENT_STEP_SEC
+        val ambientDt = if (sinceAmbient.isNaN() || sinceAmbient < 0f) dt else sinceAmbient.coerceAtMost(0.05f)
+        if (ambientDue) lastAmbientMoverSec = timeSec
+        val hx = head?.get(0) ?: 0f
+        val hy = head?.get(1) ?: 1.65f
+        val hz = head?.get(2) ?: TheMaking.PERSON_Z
         for (mover in group.movers) {
-            val live = Array(mover.basePoses.size) { idx ->
-                MoverAnimator.computePose(mover.kind, mover.basePoses[idx], idx, timeSec, mover.turns?.get(idx) ?: 0f)
-            }
-            if (standing && (mover.kind.schooling || mover.kind == WorldKind.BUTTERFLY || mover.kind == WorldKind.CRANE)) {
-                val flock = flocks.getOrPut(mover) { Flock(live.size) }
-                if (mover === touchedMover && schoolTouch !== lastSchoolTouch) {
+            val kind = mover.kind
+            if (!kind.schooling && !ambientDue) continue
+            val frames = mover.frames
+            val live = frames.live
+            val flock = if (standing && (kind.schooling || kind == WorldKind.BUTTERFLY || kind == WorldKind.CRANE)) {
+                flocks.getOrPut(mover) { Flock(live.size) }
+            } else null
+            val moverDt = if (kind.schooling) dt else ambientDt
+            if (head != null) flock?.person(moverDt, hx, hy, hz)
+            for (school in frames.schools) {
+                val target = schoolTargets[school]
+                val touched = schoolTouch != null && schoolTouch.target === target
+                if (touched && schoolTouch !== lastSchoolTouch && flock != null) {
                     lastSchoolTouch = schoolTouch
-                    flock.burst(schoolTouch!!.target.members)
+                    flock.burst(school.members)
                 }
-                steerFlock(mover, flock, live, timeSec, dt, head)
-            }
-            followEachSchool(mover, live)
-            if (mover.kind.schooling) {
-                for (idx in live.indices) {
-                    val p = live[idx]
-                    // Scroll bottom sits around y=2.72 m, x=1.7..4.0 m, z=+0.7 m local; keep fish cleanly below it.
-                    if (p.x > 1.2f && p.z > -0.8f && p.z < 2.2f && p.y > 2.25f) {
-                        live[idx] = p.copy(y = 2.25f)
-                    }
+                val fullRate = !kind.schooling || touched || school.near(live, hx, hy, hz) ||
+                    (flock != null && school.members.any(flock::disturbed))
+                val elapsed = school.cadence.elapsed(timeSec, moverDt, fullRate) ?: continue
+                for (i in school.members) {
+                    val pose = MoverAnimator.computePose(kind, mover.basePoses[i], i, timeSec, mover.turns?.get(i) ?: 0f)
+                    live[i] = if (flock != null) steerFlock(mover, flock, i, pose, timeSec, elapsed) else pose
                 }
-            }
-            val ids = moverIds[mover]
-            for (idx in live.indices) {
-                val p = live[idx]
-                val id = ids?.getOrNull(idx) ?: idx.toString()
-                mover.instanced.instances.update(id, p.copy(scale = p.scale * moverScale.coerceAtLeast(InkHandover.GONE)).toTransform())
+                if (target != null) followTarget(target, school.members, live)
+                for (i in school.members) {
+                    val p = live[i]
+                    // Keep the fish below the bottom of the scroll.
+                    val pose = if (kind.schooling && p.x > 1.2f && p.z > -0.8f && p.z < 2.2f && p.y > 2.25f) {
+                        p.copy(y = 2.25f)
+                    } else p
+                    mover.instanced.instances.update(frames.ids[i], pose.toTransform())
+                }
             }
         }
     }
 
     /** Lays the flock's own movement over the path, with every nose along the way it really goes. */
-    private fun steerFlock(mover: MountedMover, flock: Flock, live: Array<InstancePose>, timeSec: Float, dt: Float, head: FloatArray?) {
-        if (head != null) flock.person(dt, head[0], head[1], head[2])
+    private fun steerFlock(mover: MountedMover, flock: Flock, i: Int, path: InstancePose, timeSec: Float, dt: Float): InstancePose {
         val noseZ = mover.kind == WorldKind.BUTTERFLY || mover.kind == WorldKind.CRANE
-        for (i in live.indices) {
-            val path = live[i]
-            flock.step(i, dt, path.x, path.y, path.z)
-            if (!flock.disturbed(i)) continue
-            val before = MoverAnimator.computePose(mover.kind, mover.basePoses[i], i, timeSec - PATH_DT, mover.turns?.get(i) ?: 0f)
-            val o = i * 3
-            val vx = flock.velocity[o] + (path.x - before.x) / PATH_DT
-            val vy = flock.velocity[o + 1] + (path.y - before.y) / PATH_DT
-            val vz = flock.velocity[o + 2] + (path.z - before.z) / PATH_DT
-            val flat = kotlin.math.hypot(vx, vz)
-            val moving = flat * flat + vy * vy > 0.0025f
-            fun yawAlong(x: Float, z: Float) = if (noseZ) kotlin.math.atan2(x, z) else kotlin.math.atan2(-z, x)
-            val going = if (moving) yawAlong(vx, vz) else path.yawRad
-            // The head leads: the nose is away from the person before the body follows.
-            val yaw = going + LifePlayer.wrapAngle(yawAlong(flock.leadX[i], flock.leadZ[i]) - going) * flock.lead[i]
-            live[i] = InstancePose(
-                path.x + flock.offset[o], path.y + flock.offset[o + 1], path.z + flock.offset[o + 2],
-                yaw,
-                path.scale,
-                if (moving) kotlin.math.atan2(vy, flat) else 0f,
-                noseZ,
-            )
-        }
-    }
-
-    /** Each school target carried by [mover] follows the live centre of its own members. */
-    private fun followEachSchool(mover: MountedMover, live: Array<InstancePose>) {
-        for ((t, m) in targetMovers) if (m === mover) followTarget(t, t.members, live)
+        flock.step(i, dt, path.x, path.y, path.z)
+        if (!flock.disturbed(i)) return path
+        val before = MoverAnimator.computePose(mover.kind, mover.basePoses[i], i, timeSec - PATH_DT, mover.turns?.get(i) ?: 0f)
+        val o = i * 3
+        val vx = flock.velocity[o] + (path.x - before.x) / PATH_DT
+        val vy = flock.velocity[o + 1] + (path.y - before.y) / PATH_DT
+        val vz = flock.velocity[o + 2] + (path.z - before.z) / PATH_DT
+        val flat = kotlin.math.hypot(vx, vz)
+        val moving = flat * flat + vy * vy > 0.0025f
+        fun yawAlong(x: Float, z: Float) = if (noseZ) kotlin.math.atan2(x, z) else kotlin.math.atan2(-z, x)
+        val going = if (moving) yawAlong(vx, vz) else path.yawRad
+        // The head leads: the nose is away from the person before the body follows.
+        val yaw = going + LifePlayer.wrapAngle(yawAlong(flock.leadX[i], flock.leadZ[i]) - going) * flock.lead[i]
+        return InstancePose(
+            path.x + flock.offset[o], path.y + flock.offset[o + 1], path.z + flock.offset[o + 2],
+            yaw,
+            path.scale,
+            if (moving) kotlin.math.atan2(vy, flat) else 0f,
+            noseZ,
+        )
     }
 
     private fun followTarget(target: TouchTarget, members: IntArray, live: Array<InstancePose>) {
@@ -1239,19 +1252,18 @@ internal class MountedWorld(
         reflection = null
         currents.clear()
         lines.clear()
+        pieces.clear()
+        sculptureInk = emptyList()
         touchColliders?.release()
         touchColliders = null
         touchBubbles = null
         lastSeabedTouch = null
         flocks.clear()
         lastSchoolTouch = null
-        targetMovers = emptyMap()
-        moverIds = emptyMap()
+        schoolTargets.clear()
         lastAnimateSec = Float.NaN
         lastRigUpdateSec = -1f
-        lastSchoolUpdateSec = -1f
         lastRigTouchRef = null
-        lastSchoolTouchRef = null
         avgFrameMs = 16.6f
         group.release()
         seaLight?.release()
@@ -1277,9 +1289,9 @@ internal class MountedWorld(
         private const val SHADOW_AIR_FADE = 4.2f
         private const val SHADOW_MIN_SCALE = 0.72f
 
-        /** Only pace idle pose/school updates when smoothed frame time exceeds this threshold (never while walking). */
+        /** Only pace idle rig updates when smoothed frame time exceeds this threshold (never while walking). */
         private const val PACE_TRIGGER_MS = 24f
         private const val RIG_STEP_SEC = 0.036f
-        private const val SCHOOL_STEP_SEC = 0.033f
+        private const val AMBIENT_STEP_SEC = 0.033f
     }
 }

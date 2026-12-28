@@ -51,6 +51,7 @@ internal class ActStage(
 ) {
     private class Shell(val of: ActShell, val mesh: MeshResource, val material: UnlitMaterial, val entity: Entity) {
         val points = FloatArray(of.positions.size)
+        val uploaded = UploadedVertices(of.positions)
     }
 
     private class SubjectGlow(val rule: Int, val entity: Entity, val material: UnlitMaterial)
@@ -185,6 +186,7 @@ internal class ActStage(
             val ink = entity.inkEntity.components[ModelComponent::class.java]?.mesh ?: continue
             val color = entity.colorEntity.components[ModelComponent::class.java]?.mesh ?: continue
             meshes[i] = ink to color
+            if (i in prepared.subjectBatches) uploaded[i] = UploadedVertices(batches[i].batch.positions)
         }
     }
 
@@ -371,7 +373,9 @@ internal class ActStage(
                 shell.points[p] = shell.of.positions[p] + pose[from] - base[from]
             }
             plan.deform(shell.of.mesh, shell.points, player::value, shell.of.source)
-            shell.mesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(shell.points); true }
+            shell.uploaded.write(shell.points) {
+                shell.mesh.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(shell.points); true }
+            }
         }
         drawExtras()
         val bc = plan?.bodyCentre
@@ -634,10 +638,18 @@ internal class ActStage(
             group.entities += this
         }
 
+    private val uploaded = HashMap<Int, UploadedVertices>()
+
     private fun write(batch: Int, points: FloatArray) {
         val (ink, color) = meshes[batch] ?: return
-        ink.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(points); true }
-        color.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(points); true }
+        val applied = uploaded[batch]
+        if (applied == null) upload(ink, color, points) else applied.write(points) { upload(ink, color, points) }
+    }
+
+    private fun upload(ink: MeshResource, color: MeshResource, points: FloatArray): Boolean {
+        val inkWritten = ink.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(points); true }
+        val colorWritten = color.updateRawMeshVertexBuffer(0) { buf -> buf.asFloatBuffer().put(points); true }
+        return inkWritten && colorWritten
     }
 
     /** Each batch with a moved item is written once a frame, however many of its items move. */
