@@ -79,6 +79,8 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
     private var personZ = 0f
     private var known = false
     private var closing = 0f
+    private var approaching = 0f
+    private var left = false
     private var frontX = 0f
     private var frontZ = 1f
     private var hurried = false
@@ -96,7 +98,7 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         x = hx; y = hy; z = hz; heading = h
         points = 0; newest = 0
         for (i in TRAIL - 1 downTo 0) push(hx - cos(h) * step * i, hy, hz - sin(h) * step * i)
-        way = Way.CIRCLE; since = 0f; clock = 0f; speed = 0f; bank = 0f; known = false; closing = 0f; hurried = false; heed = 0f
+        way = Way.CIRCLE; since = 0f; clock = 0f; speed = 0f; bank = 0f; known = false; closing = 0f; hurried = false; heed = 0f; approaching = 0f; left = false
         still = 0f; stir = 0f; visited = false; fronted = false; lostFor = 0f; returning = false
     }
 
@@ -127,6 +129,7 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
             stir += ((if (moved > 1f) 0f else moved / dt) - stir) * (1f - exp(-3f * dt))
         }
         still = if (present && stir < STILL) still + dt else 0f
+        if (still > 0f) left = false
         val looked = hypot(lookX, lookZ) > 1e-3f
         val gaze = atan2(lookZ, lookX)
         val outOfSight = company && looked && !visible(x, z, ax, az, gaze) && run {
@@ -134,7 +137,9 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
             behind(length * 0.5f, viewCenter)
             !visible(viewCenter[0], viewCenter[2], ax, az, gaze)
         }
-        lostFor = if (outOfSight) lostFor + dt else 0f
+        // While its arc lies aside of their look, a swing through the picture does not make up for the time it was gone.
+        val aside = looked && abs(CreatureLife.wrapAngle(atan2(frontZ, frontX) - gaze)) > IN_VIEW
+        lostFor = if (outOfSight) lostFor + dt else if (aside) lostFor else 0f
         if (!outOfSight) returning = false
         if (company && !fronted) {
             var fx = homeX - px; var fz = homeZ - pz
@@ -147,6 +152,7 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
             setRoute(px, pz, if (looked) lookX else x - px, if (looked) lookZ else z - pz)
             way = Way.CIRCLE; since = 0f; heed = 0f; returning = true
         }
+        if (System.getProperty("fdbg") != null && (clock * 60).toInt() % 30 == 0) println("FDBG way=$way lost=$lostFor out=$outOfSight ret=$returning head=${abs(CreatureLife.wrapAngle(atan2(z - az, x - ax) - gaze))} d=$away front=${abs(CreatureLife.wrapAngle(atan2(frontZ, frontX) - gaze))} still=$still")
         personX = ax; personZ = az; personY = if (present) py.coerceIn(0.6f, 2.2f) else EYES
         known = present
 
@@ -176,12 +182,18 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         val lap = max(6f, (2f * PI.toFloat() * ring / cruise) * 0.75f)
         val rest = if (visited) lap / visitPace else 1f
         val coming = closing in HEED..HURRY && closing > 0.65f * stir
-        if (company && visits && !returning && way == Way.CIRCLE && since > rest && (coming || still > PATIENCE)) {
+        // Walking straight at it, for more than the first moment of a rush, asks for its eyes whenever it happens.
+        approaching = if (coming && closing > STRAIGHT * stir) approaching + dt else 0f
+        val walksUp = approaching > APPROACH
+        if (company && visits && !returning && way == Way.CIRCLE && (walksUp && !left || since > rest && (coming || still > PATIENCE))) {
             setRoute(px, pz, if (looked) lookX else frontX, if (looked) lookZ else frontZ)
+            println("FDBG come walks=$walksUp since=$since still=$still coming=$coming left=$left")
             way = Way.COME; since = 0f; hurried = false
             if (coming) heed = HEED_SEC
         }
-        val walkedAway = hypot(px - meetX, pz - meetZ) > MEET_STEP
+        if (walksUp && way != Way.CIRCLE) heed = HEED_SEC
+        // Coming nearer is not walking away.
+        val walkedAway = !(walksUp && !left) && hypot(px - meetX, pz - meetZ) > MEET_STEP
         val rushing = present && closing > HURRY && away < stand + 2f
         if (rushing) {
             heed = 0f
@@ -190,6 +202,10 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         } else if (way == Way.LOOK && (since > LOOK_SEC || walkedAway || !present) ||
             way == Way.COME && (!present || stir > STILL && !coming && heed <= 0f)
         ) {
+            // Who walks off from a visit and goes on walking is not coming up to it again.
+            if (way == Way.LOOK && walkedAway) left = true
+            // After a visit it flies where they look now, not where they looked before it came.
+            if (way == Way.LOOK && looked && !walkedAway) setRoute(px, pz, lookX, lookZ)
             way = Way.CIRCLE; since = 0f; heed = 0f
         }
 
@@ -230,7 +246,8 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         val looking = way == Way.LOOK
         val heeding = heed > 0f && way != Way.CIRCLE
         val wantHeading = if (looking || heeding) atan2(az - z, ax - x) + 0.08f * sin(clock * 0.9f) else atan2(dz, dx)
-        val most = max(1.2f, cruise / (0.3f * length + 0.3f))
+        // A head turns to who is there faster than a flying body banks round.
+        val most = max(if (heeding) HEED_TURN else 1.2f, cruise / (0.3f * length + 0.3f))
         val turn = (CreatureLife.wrapAngle(wantHeading - heading) * 2.5f).coerceIn(-most, most)
         heading = CreatureLife.wrapAngle(heading + turn * dt)
         bank += ((if (looking) 0f else -turn * 0.3f).coerceIn(-0.4f, 0.4f) - bank) * (1f - exp(-3f * dt))
@@ -243,6 +260,8 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         speed += (wantSpeed - speed).coerceIn(-2f * dt, 2f * dt)
         var mx = cos(heading) * speed * dt
         var mz = sin(heading) * speed * dt
+        // Its face is on them: it comes by drifting there and does not fly on past the way it looks.
+        if (heeding) { mx = 0f; mz = 0f }
         if ((looking || heeding) && flat > 1e-3f) {
             // Hovering, it settles over the place where it came to meet them.
             val go = min(cruise, flat * 1.5f) * dt / flat
@@ -301,7 +320,9 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
 
     private fun visible(x: Float, z: Float, px: Float, pz: Float, gaze: Float): Boolean {
         val d = hypot(x - px, z - pz)
-        return d <= FARTHEST && (d <= BY_THEM || abs(CreatureLife.wrapAngle(atan2(z - pz, x - px) - gaze)) <= IN_VIEW)
+        val off = abs(CreatureLife.wrapAngle(atan2(z - pz, x - px) - gaze))
+        // Right by them it is big enough to be seen farther to the side, out to about the edge of what the eyes take in.
+        return d <= FARTHEST && (off <= IN_VIEW || d <= BY_THEM && off <= BY_THEM_VIEW)
     }
 
     /**
@@ -387,11 +408,17 @@ internal class Flight(bodyLength: Float, temper: LifeTemper = LifeTemper()) {
         /** And from this speed they are coming up to it; how long it heeds them. */
         private const val HEED = 0.25f
         private const val HEED_SEC = 6f
+        /** Coming at it within about 25 degrees of straight, for this long. */
+        private const val STRAIGHT = 0.9f
+        private const val APPROACH = 0.4f
+        /** Radians a second: half a turn in about a second and a half. */
+        private const val HEED_TURN = 2.2f
         private const val LOOK_SEC = 9f
         private const val LOST_MOMENT = 1.5f
         private const val MEET_STEP = 0.4f
         /** Farther than this off where they look, it is out of their view; and how fast it then comes back. */
         private const val IN_VIEW = 0.5f
+        private const val BY_THEM_VIEW = 0.8f
         /** Metres from the person it never flies beyond; the middle of its arc, and its half breadth against that. */
         private const val FARTHEST = 7f
         private const val ARC_AHEAD = 4.5f
