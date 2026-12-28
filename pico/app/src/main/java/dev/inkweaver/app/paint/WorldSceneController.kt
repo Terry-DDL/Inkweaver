@@ -13,6 +13,9 @@ import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.form.Land
+import dev.inkweaver.app.touch.InkBlock
+import dev.inkweaver.app.touch.InkLine
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.form.LifeStep
@@ -144,7 +147,7 @@ class WorldSceneController {
         if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 
     /** The ground of the standing world round a place of the stage: its height, what it is, and whether it is free. */
-    class Footing(val y: Float, val underWater: Boolean, val sand: Boolean, val clear: Boolean)
+    class Footing(val y: Float, val top: Float, val underWater: Boolean, val sand: Boolean, val clear: Boolean)
 
     /**
      * How far a thing reaches where the stone would stand. A building keeps all of it. Of the others it is at most
@@ -156,17 +159,24 @@ class WorldSceneController {
     }
 
     private val LOW_REACH_M = 0.7f
+    private val STEEP_M = 0.15f
+
+    /** The world that now stands and is seen, or null: what was measured on one holds only for it. */
+    val standingKey: Any? get() = standing?.takeIf { worldVisible }
 
     /** The ground under a thing [wide] metres round at [x], [z] of the stage, or null while no world stands. */
     fun footing(x: Float, z: Float, wide: Float): Footing? {
         val world = standing?.takeIf { worldVisible } ?: return null
         val local = world.root.convertPositionFrom(Vector3(x, 0f, z), null) ?: return null
-        val high = world.terrain?.lowest(local.x, local.z, wide) ?: 0f
-        val at = world.root.convertPositionTo(Vector3(local.x, high, local.z), null) ?: return null
-        val clear = world.obstacles.none {
+        val low = world.terrain?.lowest(local.x, local.z, wide) ?: 0f
+        val high = world.terrain?.highest(local.x, local.z, wide) ?: 0f
+        val at = world.root.convertPositionTo(Vector3(local.x, low, local.z), null) ?: return null
+        val top = world.root.convertPositionTo(Vector3(local.x, high, local.z), null) ?: return null
+        // Free of what stands there, and level enough that the ground does not swallow one side.
+        val clear = high - low <= STEEP_M && world.obstacles.none {
             it.kind?.airborne != true && kotlin.math.hypot(local.x - it.x, local.z - it.z) < footprint(it) + wide
         }
-        return Footing(at.y, world.underWater, world.ground == Ground.SAND, clear)
+        return Footing(at.y, top.y, world.underWater, world.ground == Ground.SAND, clear)
     }
 
     /**
@@ -191,6 +201,21 @@ class WorldSceneController {
         val sub = if (found.startsWith("SUB")) found.removePrefix("SUB").toInt() else -1
         world.debugTouch(sub, at[0], at[1], timeSec)
         return "$found at=%.1f,%.1f".format(at[0], at[1])
+    }
+
+    /** The standing world as a ground to draw on: its root, its hills, what stands there and where the being is. */
+    internal class LineGround(val root: Entity, val land: Land, val things: List<InkBlock>, val beingX: Float, val beingZ: Float)
+
+    internal fun lineGround(): LineGround? {
+        val world = standing?.takeIf { worldStands() } ?: return null
+        val things = world.obstacles.filter { it.kind?.airborne != true && it.kind?.schooling != true }
+            .map { InkBlock(it.x, it.z, it.kind?.core ?: it.radius) }
+        val being = world.creaturePlace()
+        return LineGround(world.root, world.terrain ?: Land.FLAT, things, being?.x ?: 0f, being?.z ?: 0f)
+    }
+
+    internal fun follow(line: InkLine, personX: Float, personZ: Float) {
+        if (worldStands()) standing?.follow(line, personX, personZ)
     }
 
     /** Calls the standing being over to the person; taken only when it is free to answer. */

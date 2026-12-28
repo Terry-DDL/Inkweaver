@@ -9,6 +9,8 @@ import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Gait
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.touch.InkLine
+import dev.inkweaver.app.touch.InkRun
 import dev.inkweaver.app.form.LifeCan
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
@@ -281,6 +283,13 @@ internal class CreatureLife(
         player.length = drawnLongest * k
         player.frame.scale = k
         player.frame.front = drawn[0] * k; player.frame.across = drawn[1] * k; player.frame.top = drawn[2] * k
+    }
+
+    private var run: InkRun? = null
+    /** Runs along [line] (world metres) to its end near the person; what never leaves its place stays. */
+    fun follow(gait: Gait, line: InkLine, personX: Float, personZ: Float) {
+        run = InkRun.of(gait, line, offsetX, offsetZ, personX, personZ, pace = 1f, turn = 3f, keepOff = LED_KEEP_OFF)
+        if (run == null) player.leadEnd()
     }
 
     /** One smooth move out of the drawing: it comes to its own size on the way to its place before the person. */
@@ -712,6 +721,10 @@ internal class CreatureLife(
         }
         player.lookX = head?.getOrNull(3) ?: 0f
         player.lookZ = head?.getOrNull(4) ?: 0f
+        run?.let {
+            it.step(dt, homeX + player.posX, homeZ + player.posZ, player.heading)
+            if (it.resting) { run = null; player.leadEnd() } else player.lead(it.aimX - homeX, it.aimZ - homeZ)
+        }
         if (!held) player.advance(dt, headX - homeX, headZ - homeZ)
         if (hovering) beat = nextBeat(dt)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
@@ -932,6 +945,8 @@ internal class CreatureLife(
                 design.nature.gait != Gait.NONE || design.effectiveLife().effectiveMotion(design).carry == MotionCarry.ROLL ||
                 // The answer gave it both a way of travelling and steps that travel.
                 (design.effectiveLife().motion != null && design.effectiveLife().moves)
+
+        private const val LED_KEEP_OFF = 1.2f
 
         fun wrapAngle(a: Float): Float {
             val twoPi = (2.0 * PI).toFloat()

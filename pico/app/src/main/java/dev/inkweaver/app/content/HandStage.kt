@@ -17,13 +17,14 @@ import dev.inkweaver.app.touch.HandSide
 import dev.inkweaver.app.touch.HandSource
 import dev.inkweaver.app.touch.Tap
 import dev.inkweaver.app.touch.TapRules
+import dev.inkweaver.app.touch.cross
+import dev.inkweaver.app.touch.dot
 import dev.inkweaver.app.touch.Hands
 import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
 import dev.inkweaver.app.touch.plus
 import dev.inkweaver.app.touch.pointedAt
 import dev.inkweaver.app.touch.times
-import dev.inkweaver.app.touch.reaches
 import dev.inkweaver.app.touch.unit
 
 /** What the hands find before them in one frame, in the metres they are measured in; null is not there. */
@@ -81,7 +82,17 @@ internal class HandStage(context: Context) : AutoCloseable {
     private var shownUntil = 0L
 
     fun resume() { source?.start() }
-    fun pause() { source?.close() }
+    /** Whatever was held is let go of without acting, and every gesture has to be begun anew. */
+    fun pause() {
+        source?.close()
+        pinch.drop()
+        fist.drop()
+        call.reset()
+        sealAt = null
+        sealLetGo = false
+        jadeHeld = false
+        shownAt = null
+    }
 
     /** The system's pinch on the seal is the same pinch that took it: it does not act a second time. */
     fun sealTaken(nowMs: Long) = pinch.holding || nowMs - sealLetGoMs < ONE_ACT_MS
@@ -121,7 +132,8 @@ internal class HandStage(context: Context) : AutoCloseable {
         val red = scene.redSeal
         val had = sealAt != null
         sealAt = if (red == null) { pinch.drop(); null } else {
-            pinch.update(nowMs, live) { it.reaches(red, SEAL_REACH_M, it.pinchPoint) }?.pinchPoint
+            // The fingers have to be at it: a pinch in the air, far from it, takes nothing.
+            pinch.update(nowMs, live) { (it.pinchPoint - red).length() <= SEAL_REACH_M }?.pinchPoint
         }
         // Only a hand that is seen to open presses; one that is lost leaves the seal where it was.
         sealLetGo = had && sealAt == null && pinch.released
@@ -153,6 +165,8 @@ internal class HandStage(context: Context) : AutoCloseable {
         val before = at?.let { it - ((it - scene.eyes).unit() ?: return@let it) * LIFT_M }
         val long = if (scene.longBrush) LONG_BRUSH else 1f
         var led = if (seen || before == null) null else leading(scene.eyes, before, pressed = !up, up = up)
+        // With the long brush the led hand is smaller, so that the brush is what is seen.
+        if (scene.longBrush) led = led?.let { holding(it, scene.eyes) }
         if (led != null && before != null && scene.pen != null) {
             val shift = before - HandModel.brushTip(led, long)
             led = led.copy(joints = led.joints.map { it + shift })
@@ -163,6 +177,28 @@ internal class HandStage(context: Context) : AutoCloseable {
             else -> HandSide.RIGHT
         }
         entity.frame(live, led, brush, long)
+    }
+
+    /**
+     * The led hand with the brush: a quarter smaller, and turned about its pinch so that the brush hangs across the view,
+     * hair down, where all its length is seen and not end on.
+     */
+    private fun holding(hand: HandPose, eyes: P3): HandPose {
+        val grip = hand.pinchPoint
+        val small = hand.copy(joints = hand.joints.map { grip + (it - grip) * BRUSH_HAND })
+        val view = (grip - eyes).unit() ?: return small
+        val right = P3(-view.z, 0f, view.x).unit() ?: return small
+        val from = (HandModel.brushTip(small) - small.pinchPoint).unit() ?: return small
+        val to = (view * 0.25f - right * 0.4f - P3(0f, 0.88f, 0f)).unit() ?: return small
+        // The turn that takes the one direction into the other (Rodrigues).
+        val about = from.cross(to)
+        val c = from.dot(to)
+        if (c < -0.99f) return small
+        val pivot = small.pinchPoint
+        return small.copy(joints = small.joints.map {
+            val v = it - pivot
+            pivot + v * c + about.cross(v) + about * (about.dot(v) / (1f + c))
+        })
     }
 
     private fun leading(eyes: P3, at: P3, pressed: Boolean, up: Boolean): HandPose? {
@@ -187,8 +223,9 @@ internal class HandStage(context: Context) : AutoCloseable {
         const val ONE_ACT_MS = 800L
         const val STROKE_MS = 700L
         const val TAP_MARGIN_M = 0.25f
-        /** As long as the brush that stands in the pot. */
-        const val LONG_BRUSH = 1.55f
+        /** By the hand's width: about 0.4 m of brush in the led hand. */
+        const val LONG_BRUSH = 2.8f
+        const val BRUSH_HAND = 0.75f
         const val CALL_SHOWN_MS = 2_000L
 
         fun activityOf(context: Context): Activity? =

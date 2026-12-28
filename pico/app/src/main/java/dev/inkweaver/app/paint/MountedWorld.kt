@@ -605,6 +605,15 @@ internal class MountedWorld(
     /** The touch target of a tapped collider entity, or null if the tap missed this world's colliders. */
     fun touchTargetOf(entity: Entity?): TouchTarget? = touchColliders?.targetOf(entity)
 
+    /** The being takes the line drawn on the ground, as its way of moving allows. */
+    internal fun follow(line: dev.inkweaver.app.touch.InkLine, personX: Float, personZ: Float) {
+        val gait = gaitOfBeing
+        android.util.Log.i("InkweaverFreeInk", "line follow gait=$gait being=${life != null}")
+        life?.follow(gait, line, personX, personZ)
+    }
+    // With no answer of what it is, a body that moves of itself goes along the line as on its own legs.
+    private val gaitOfBeing = prepared.design?.nature?.gait ?: dev.inkweaver.app.form.Gait.WALK
+
     /** It comes over, as far as it ever comes; while it is doing something else nothing happens. */
     fun beckon() { life?.play(dev.inkweaver.app.form.LifeStep(dev.inkweaver.app.form.LifeAction.COME)) }
     fun pointAt(hit: Vector3?) {

@@ -188,6 +188,16 @@ class LifePlayer(
     private var carryZ = 0f
     /** Walking out of the drawing: this frame the ground under it has moved by so much, and its own motor rests. */
     fun carry(dx: Float, dz: Float) { carryX = dx; carryZ = dz }
+
+    /** A drawn line leads the body (IW-259): while [leading] it makes for this place, whatever it would do of itself. */
+    private var leading = false
+    private var leadX = 0f
+    private var leadZ = 0f
+    fun lead(x: Float, z: Float) {
+        if (!leading) { activeSteps = emptyList(); stepIdx = -1 }
+        leading = true; leadX = x; leadZ = z
+    }
+    fun leadEnd() { leading = false }
     /** How it carries itself near someone, from what its bond is made of. */
     private val carriage: Character = when {
         bond.has(BondWord.ROAR, BondWord.LUNGE, BondWord.STALK) -> Character.BOLD
@@ -808,6 +818,14 @@ class LifePlayer(
         } else if (!carried) {
             // Keep the breadth already presented to the visitor while getting off their line.
             if (!bodyX.isNaN() && passSide != 0f) { goalOn = false; faceOn = false }
+            if (leading) {
+                // Aimed past the place, so that it does not slow before each point of the line.
+                val far = hypot(leadX - posX, leadZ - posZ).coerceAtLeast(1e-3f)
+                val reach = maxOf(far, LED_AIM) / far
+                goalOn = true; faceOn = false; spin = 0f
+                wantX = posX + (leadX - posX) * reach; wantZ = posZ + (leadZ - posZ) * reach
+                wantSpeed = CreatureNumbers.SPEED * sizeSpeedScale * paceScale * LED_PACE
+            }
             steer(dt, headX, headZ)
             drift(dt, headX, headZ)
             if (staged && !thing && (showing || galloping || flying)) stayInView(dt, prevX, prevZ, headX, headZ)
@@ -1793,8 +1811,11 @@ class LifePlayer(
         val out = hypot(nx, nz)
         val view = viewDist(headX, headZ)
         // A big one may go as far out as it takes to stand before them.
-        return staged && out <= hypot(headX, headZ) + front.far + GIVE_GROUND || out <= maxOf(leashLimit, if (view > 0f) hypot(headX, headZ) + view + GIVE_GROUND else 0f) || out < hypot(fromX, fromZ)
+        return leading || staged && out <= hypot(headX, headZ) + front.far + GIVE_GROUND || out <= maxOf(leashLimit, if (view > 0f) hypot(headX, headZ) + view + GIVE_GROUND else 0f) || out < hypot(fromX, fromZ)
     }
+
+    private val LED_PACE = 1.8f
+    private val LED_AIM = 1f
 
     private val leashLimit: Float get() = (if (own != null) OWN_LEASH else LEASH) + 0.5f
 
