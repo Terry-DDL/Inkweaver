@@ -1,6 +1,10 @@
 package dev.inkweaver.app.form
 
 import kotlin.math.hypot
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import java.util.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -8,14 +12,55 @@ import org.junit.Test
 
 class WorldLayoutTest {
     private fun check(label: String, w: WorldLayout, meshes: List<FormMesh> = emptyList()) {
+        val nearPieces = w.items.filter { it.nearAnswer != null }.map { it.piece }.toSet()
         for ((n, i) in w.items.withIndex()) {
             assertTrue("$label $i", listOf(i.x, i.y, i.z, i.yaw, i.scale).all { it.isFinite() } && i.scale > 0)
             val r = hypot(i.x, i.z)
-            assertTrue("$label ring $i", r + i.reach <= WorldLayout.RING_INNER || r - i.reach >= WorldLayout.RING_OUTER)
+            if (i.piece !in nearPieces) {
+                assertTrue("$label ring $i", r + i.reach <= WorldLayout.RING_INNER || r - i.reach >= WorldLayout.RING_OUTER)
+            }
             for (m in w.items.drop(n + 1)) assertTrue("$label $i overlaps $m", !overlaps(i, m))
             for (mesh in meshes) for (v in mesh.positions.indices step 3) {
                 val d = hypot(mesh.positions[v] - i.x, mesh.positions[v + 2] - i.z)
                 assertTrue("$label $i touches the sculpture", d >= i.reach - 0.01f)
+            }
+        }
+    }
+
+    @Test
+    fun twoAnswersStayBesideTheStartAcrossTwoHundredWorlds() {
+        val random = Random(238L)
+        val habitats = listOf("land" to "grass", "land" to "sand", "land" to "snow", "water" to "water",
+            "underwater" to "sand", "air" to "cloud")
+        repeat(200) { n ->
+            val (setting, ground) = habitats[n % habitats.size]
+            val kind = if (n % 3 == 0) "landscape" else "object"
+            val d = parsed("""{"kind":"$kind","parts":[{"k":"ball","c":[0,1,0],"s":[${0.3f + random.nextFloat() * 2.5f},1,1]}],"world":{"setting":"$setting","ground":"$ground","place":[{"k":"rock","x":${random.nextFloat() * 16f - 8f},"z":${random.nextFloat() * 13f - 3f},"s":0.55}]}}""")
+            val w = WorldLayout.of(d, random.nextLong())
+            val answers = w.items.filter { it.nearAnswer != null }.groupBy { it.nearAnswer }
+            val label = "world $n $setting/$ground"
+            assertEquals(label, 2, answers.size)
+            val sides = answers.values.map { group ->
+                val x = group.map { it.x }.average()
+                val z = group.map { it.z }.average()
+                val bearing = Math.toDegrees(atan2(x, 7.0 - z))
+                assertTrue("$label bearing $bearing", abs(bearing) in 24.999..75.001)
+                assertTrue("$label distance", hypot(x, z - 7.0) in 0.999..2.201)
+                x
+            }
+            assertTrue("$label answers stand on opposite sides", sides[0] * sides[1] < 0)
+            val near = w.items.filter { it.piece in answers.values.flatten().map(WorldItem::piece) }
+            for (i in near) {
+                val distance = hypot(i.x, 7f - i.z)
+                assertTrue("$label viewer clearance $i", distance - i.reach >= 0.8f)
+                val innerEdge = abs(atan2(i.x, 7f - i.z)) - asin(i.reach / distance)
+                assertTrue("$label subject clearance $i", innerEdge > asin(w.sculptureReach / 7f))
+                for (other in w.items) if (other !== i) {
+                    assertTrue("$label $i overlaps $other", !overlaps(i, other))
+                }
+                for (path in w.paths) for (p in path.points.indices step 2) {
+                    assertTrue("$label path clearance $i", hypot(i.x - path.points[p], i.z - path.points[p + 1]) >= path.width / 2 + i.core)
+                }
             }
         }
     }

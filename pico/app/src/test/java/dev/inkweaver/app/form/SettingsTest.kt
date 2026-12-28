@@ -180,10 +180,12 @@ class SettingsTest {
     }
 
     private fun checkLayout(label: String, w: WorldLayout, meshes: List<FormMesh>) {
+        val nearPieces = w.items.filter { it.nearAnswer != null }.map { it.piece }.toSet()
         for ((n, i) in w.items.withIndex()) {
-            if (i.kind.schooling && abs(i.yaw - WorldLayout.NEAR_SCHOOL_YAW) < 1e-4f) continue
             val r = hypot(i.x, i.z)
-            assertTrue("$label ring $i", r + i.reach <= WorldLayout.RING_INNER || r - i.reach >= WorldLayout.RING_OUTER)
+            if (i.piece !in nearPieces) {
+                assertTrue("$label ring $i", r + i.reach <= WorldLayout.RING_INNER || r - i.reach >= WorldLayout.RING_OUTER)
+            }
             for (m in w.items.drop(n + 1)) assertTrue("$label $i overlaps $m", !overlaps(i, m))
             for (m in meshes) for (v in m.positions.indices step 3) {
                 assertTrue("$label $i touches the subject", hypot(m.positions[v] - i.x, m.positions[v + 2] - i.z) >= i.reach - 0.01f)

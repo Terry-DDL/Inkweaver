@@ -3,6 +3,7 @@ package dev.inkweaver.app.form
 import dev.inkweaver.app.paint.PlacePlan
 import dev.inkweaver.app.paint.SkyPlan
 import kotlin.math.PI
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -22,6 +23,8 @@ data class WorldItem(
     val piece: Int = 0,
     /** Painted deep and dark, to stand in front of everything else (IW-53). */
     val dark: Boolean = false,
+    /** The order in which this visitor-side answer introduces itself. Unset for its support and for scenery. */
+    val nearAnswer: Int? = null,
 ) {
     val reach: Float get() = kind.reach * scale
     val core: Float get() = kind.core * scale
@@ -109,6 +112,7 @@ class WorldLayout private constructor(
                 b.land = land
                 val composer = Composer(b, world, way, plan, cancel)
                 composer.fill()
+                b.nearAnswers(world, composer.paths, plan.heavySide)
                 return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(b.items, land), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
             }
             for (p in world.place) {
@@ -132,6 +136,7 @@ class WorldLayout private constructor(
             val planned = b.items.size
             val filler = Filler(b, world, cancel)
             filler.fill()
+            b.nearAnswers(world, filler.paths, plan.heavySide)
             return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan)
         }
 
@@ -187,6 +192,8 @@ class WorldLayout private constructor(
             WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.PAGODA,
             WorldKind.HUT, WorldKind.GATE, WorldKind.STONE_LANTERN,
         )
+
+        internal fun fromStart(x: Float, z: Float) = hypot(x, z - VIEWER_Z)
     }
 
     internal class Builder(val shadow: Shadow, val random: Random, val limit: Int) {
@@ -374,22 +381,56 @@ class WorldLayout private constructor(
             dropped++
         }
 
-        /** A loose school: the first underwater school passes close to the person; the rest circle further out (IW-37). */
-        private var placedNearSchool = false
-
-        fun school(kind: WorldKind, size: Int, nth: Int) {
-            if (!placedNearSchool && kind.schooling) {
-                placedNearSchool = true
-                // Centered 2.05 m in front of the person (at (0, 1.6, 7.0) facing -z), at chest/eye height.
-                val count = size.coerceIn(5, 8)
-                repeat(count) { n ->
-                    val along = (n - (count - 1) * 0.5f) * 0.30f
-                    val across = (random.next() - 0.5f) * 0.72f
-                    val high = 1.48f + (random.next() - 0.5f) * 0.40f
-                    add(WorldItem(kind, along, high, NEAR_SCHOOL_Z + across, NEAR_SCHOOL_YAW, 1.08f + random.next() * 0.22f))
+        /** Add the answers after the composition, so its placements and paths take precedence. */
+        fun nearAnswers(world: WorldPlan, paths: List<WorldPath>, heavySide: Float) {
+            val pieces = SetPieces.nearAnswers(world)
+            val firstPiece = (items.maxOfOrNull { it.piece } ?: 0) + 1
+            if (items.size + pieces.sumOf { it.size } > limit) return
+            fun sites(slot: Int, side: Float, compact: Float): Sequence<List<WorldItem>> = sequence {
+                val props = pieces[slot]
+                // Start inside the first view, then look farther to the side if a path or the subject fills it.
+                val preferred = if (slot == 0) 31 else 34
+                val angles = (preferred..75 step 2).toList() + (preferred - 1 downTo 25).toList() + 75
+                val distances = listOf(2.1f, 2f, 2.2f) + (38 downTo 20).map { it * 0.05f }
+                for (degrees in angles) {
+                    val a = degrees * PI.toFloat() / 180f
+                    for (distance in distances) {
+                        val x = side * sin(a) * distance
+                        val z = VIEWER_Z - cos(a) * distance
+                        val group = props.map { p ->
+                            val yaw = if (p.kind.schooling) NEAR_SCHOOL_YAW else p.turn - side * a
+                            val y = if (p.kind == WorldKind.GUQIN) p.y * compact else p.y
+                            WorldItem(p.kind, x + side * p.x, y, z + p.z, yaw, p.scale * compact, firstPiece + slot, nearAnswer = slot.takeUnless { p.kind == WorldKind.LOW_TABLE })
+                        }
+                        // Include room for the modest movement of the school and the crane.
+                        if (group.all { item ->
+                            val padding = if (item.kind.schooling || item.kind == WorldKind.CRANE) 0.18f else 0f
+                            val reach = item.reach + padding
+                            fromStart(item.x, item.z) - reach >= 0.8f &&
+                                shadow.leavesView(item.x, item.z, reach) &&
+                                fits(item, inNearRing = true) &&
+                                items.none { other -> hypot(item.x - other.x, item.z - other.z) < reach + other.reach } &&
+                                paths.none { path -> (path.points.indices step 2).any { i ->
+                                    hypot(item.x - path.points[i], item.z - path.points[i + 1]) < item.core + padding + path.width / 2
+                                } }
+                        }) yield(group)
+                    }
                 }
+            }
+            // On a tightly curved path the same two shapes can fit with a smaller footprint.
+            val scales = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(1f, 0.8f, 0.66f, 0.52f) else listOf(1f)
+            for (compact in scales) for (side in listOf(heavySide, -heavySide)) {
+                val second = sites(1, -side, compact).firstOrNull() ?: continue
+                val first = sites(0, side, compact).firstOrNull { group ->
+                    group.none { a -> second.any { b -> hypot(a.x - b.x, a.z - b.z) < a.reach + b.reach } }
+                } ?: continue
+                items.addAll(first)
+                items.addAll(second)
                 return
             }
+        }
+
+        fun school(kind: WorldKind, size: Int, nth: Int) {
             val center = nth * 2.399f + 0.6f + random.next() * 0.8f
             val r = max(11.5f, shadow.reach + 2.5f) + random.next() * 8f
             // Some schools pass overhead.
@@ -443,12 +484,12 @@ class WorldLayout private constructor(
             )
         }
 
-        fun fits(item: WorldItem): Boolean {
+        fun fits(item: WorldItem, inNearRing: Boolean = false): Boolean {
             if (items.size >= limit || hidesSun(item)) return false
             val r = hypot(item.x, item.z)
-            if (r + item.reach > RING_INNER && r - item.reach < RING_OUTER) return false
+            if (!inNearRing && r + item.reach > RING_INNER && r - item.reach < RING_OUTER) return false
             // A fish swims all the way round, so its whole circle must clear the subject.
-            if (item.kind.schooling && r - item.reach < shadow.reach) return false
+            if (!inNearRing && item.kind.schooling && r - item.reach < shadow.reach) return false
             if (r - item.reach < shadow.reach && shadow.distance(item.x, item.z) < item.reach) return false
             return items.none { overlaps(it, item) }
         }
@@ -523,6 +564,29 @@ class WorldLayout private constructor(
             var best = Float.MAX_VALUE
             for (i in 0 until capsules.size step 5) best = min(best, distance(i, x, z))
             return best
+        }
+
+        /** Reject a footprint whose viewing wedge could cover any part of a subject capsule behind it. */
+        fun leavesView(x: Float, z: Float, radius: Float): Boolean {
+            if (distance(x, z) < radius) return false
+            val depth = VIEWER_Z - z
+            val length = hypot(x, depth)
+            val a = atan2(x, depth)
+            val half = asin((radius / length).coerceAtMost(1f))
+            val left = a - half
+            val right = a + half
+            val c = capsules.data
+            for (i in 0 until capsules.size step 5) {
+                val ax = c[i]; val az = VIEWER_Z - c[i + 1]
+                val bx = c[i + 2]; val bz = VIEWER_Z - c[i + 3]
+                val r = c[i + 4]
+                if (max(hypot(ax, az), hypot(bx, bz)) + r < length - radius) continue
+                if (max(ax * cos(left) - az * sin(left), bx * cos(left) - bz * sin(left)) < -r) continue
+                if (min(ax * cos(right) - az * sin(right), bx * cos(right) - bz * sin(right)) > r) continue
+                if (max(ax * sin(a) + az * cos(a), bx * sin(a) + bz * cos(a)) < -r) continue
+                return false
+            }
+            return true
         }
 
         private fun distance(i: Int, x: Float, z: Float): Float {
