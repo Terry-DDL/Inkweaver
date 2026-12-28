@@ -53,7 +53,9 @@ object WorldSkyGround {
             }
         }
         return PreparedMeshData(
-            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = null),
+            // The painted image ends at the horizon. Negative V samples its edge via CLAMP_TO_EDGE.
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv,
+                uv1 = uv.map { Vector2(it.x, 2f * it.y - 1f) }, colors = null),
             bounds = BoundingBox(Vector3.ZERO, Vector3(SKY_RADIUS, SKY_RADIUS, SKY_RADIUS)),
         )
     }

@@ -13,6 +13,9 @@ internal object BubbleColumn {
     const val PEARL = 0.075f
     const val HEIGHT = 3.3f
 
+    /** How far a climbing pearl strays to either side of its place, in metres. */
+    const val WANDER = 0.05f
+
     /** Metres per second. */
     private const val CLIMB = 0.16f
 
@@ -32,7 +35,7 @@ internal object BubbleColumn {
         val rise = (start + timeSec * CLIMB / HEIGHT).let { it - floor(it) }
         val seen = Painter.step(0f, 0.08f, rise) * (1 - Painter.step(0.88f, 1f, rise))
         // Ends of the path are out of sight, so the wander may start again there too.
-        val aside = 0.05f * sin(rise * 14f + index)
+        val aside = WANDER * sin(rise * 14f + index)
         return base.copy(x = base.x + aside, y = rise * HEIGHT, z = base.z + aside * 0.6f, scale = base.scale * width(rise) / width(start) * seen)
     }
 

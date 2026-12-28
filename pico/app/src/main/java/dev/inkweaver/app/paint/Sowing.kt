@@ -26,12 +26,12 @@ internal class Sowing(
     private val ceiling: Float = Float.MAX_VALUE,
     /** Plants and stones stand on it, however they were sown. */
     private val land: Land = Land.FLAT,
+    private val scenery: Boolean,
 ) {
     val dice = Dice(seed * 17 + 11)
     /** Differs with the seed. Turns the arrangement and shifts the noise. */
     val shift = dice.range(0f, 300f)
     private val beds = ArrayList<Bed>()
-    private val scenery = items.firstOrNull()?.drawnScenery == true
 
     /** One mesh and the copies planted so far. */
     class Bed(val name: String, val plant: Foliage, val haze: Float, val thinFirst: Boolean) {

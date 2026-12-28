@@ -4,8 +4,11 @@ import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
+import dev.inkweaver.app.touch.ItemInput
 import dev.inkweaver.app.touch.MoverFish
 import dev.inkweaver.app.touch.NearCue
 import dev.inkweaver.app.touch.NearSign
@@ -14,6 +17,7 @@ import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
 import dev.inkweaver.app.touch.TouchTargets
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -24,39 +28,7 @@ internal object TouchWorld {
 
     /** The touchable things of [world], in pure data. A school target is matched to its mounted mover by its anchor fish. */
     fun targetsOf(world: PaintedWorld, design: FormDesign?): List<TouchTarget> {
-        val fish = world.movers.filter { m -> m.kind.schooling && m.items.any { it.nearAnswer != null } }.associateBy { m ->
-            MoverFish(
-                FloatArray(m.items.size) { m.items[it].x },
-                FloatArray(m.items.size) { m.items[it].y },
-                FloatArray(m.items.size) { m.items[it].z },
-                FloatArray(m.items.size) { m.items[it].yaw },
-            )
-        }
-        val nearFish = fish.values.flatMap { it.items }.filter { it.nearAnswer != null }
-        val isCreature = design?.kind == DesignKind.CREATURE && BodyFront.hasEyes(design)
-        val frontAngle = if (design != null && (isCreature || BodyFront.drawnFront(design))) BodyFront.angle(design) else 0f
-        val subjectsAndSchools = TouchTargets.build(
-            subjectReach = world.sculptureReach,
-            subjectY = sculptureMidY(world),
-            creatureFrontX = creatureFrontX(design),
-            movers = fish.keys.toList(),
-            items = emptyList(),
-            hasSeabed = false,
-            // Group a mover's fish into schools exactly as the renderer does, so one target matches one school.
-            groupSchool = { mf ->
-                val copies = fish.getValue(mf).items
-                MoverAnimator.schools(InstancePose.fromWorldItems(copies))
-                    .filter { members -> members.all { copies[it].nearAnswer != null } }
-            },
-            creatureFrontAngle = frontAngle,
-            isCreature = isCreature,
-        ).map { target ->
-            if (target.kind != TouchKind.SCHOOL) target else {
-                val anchor = nearFish.first { it.x == target.anchorX && it.z == target.anchorZ }
-                target.copy(nearCue = cue(anchor, NearSign.FISH))
-            }
-        }
-        val stationary = world.worldItems.mapNotNull { i ->
+        val stationary = world.touchItems.mapNotNull { i ->
             if (i.nearAnswer == null || i.kind.schooling) return@mapNotNull null
             val (sign, height) = when (i.kind) {
                 WorldKind.GUQIN -> NearSign.STRING to 0.07f
@@ -75,13 +47,93 @@ internal object TouchWorld {
             val r = i.reach.coerceIn(0.18f, 0.6f)
             TouchTarget(kind, i.x, i.y + height * i.scale, i.z, r, r * 2, TouchShape.SPHERE, nearCue = cue(i, sign))
         }
-        val scenery = world.worldItems.any { it.drawnScenery }
-        return if (scenery) listOfNotNull(sceneryTarget(world)) + subjectsAndSchools.drop(1) + stationary
-        else subjectsAndSchools + stationary
+        val fish = world.movers.filter { it.kind.schooling }.sortedBy { m -> m.items.none { it.drawnScenery || it.nearAnswer != null } }
+            .associateBy { m ->
+                MoverFish(
+                    FloatArray(m.items.size) { m.items[it].x },
+                    FloatArray(m.items.size) { m.items[it].y },
+                    FloatArray(m.items.size) { m.items[it].z },
+                    FloatArray(m.items.size) { m.items[it].yaw },
+                )
+            }
+        val nearFish = fish.values.flatMap { it.items }.filter { it.nearAnswer != null }.associateBy { it.x to it.z }
+        val hasSeabed = world.setting == Setting.UNDERWATER
+        val scenery = sceneryTarget(world)
+        val hasSubject = scenery != null || !world.scenerySubject
+        val room = TouchTargets.MAX - 1 - stationary.size - nearFish.values.map { it.nearAnswer }.distinct().size -
+            (if (hasSeabed) 1 else 0)
+        fun drawnTargets(movers: List<PaintedMover>) = movers.flatMap { mover ->
+            mover.drawnAnchors.map { index ->
+                val item = mover.items[index]
+                val radius = item.reach.coerceAtLeast(0.25f)
+                TouchTarget(TouchKind.ITEM, item.x, item.y, item.z, radius, radius * 2f, TouchShape.SPHERE,
+                    members = intArrayOf(index))
+            }
+        }.sortedBy { WorldLayout.fromStart(it.x, it.z) }
+        val (bubbles, otherMovers) = world.movers.filterNot { it.kind.schooling }.partition { it.kind == WorldKind.BUBBLES }
+        val drawnMovers = drawnTargets(otherMovers).take(room)
+        val remaining = room - drawnMovers.size
+        val items = world.touchItems.mapNotNull { i ->
+            val isTree = i.kind == WorldKind.OLD_TREE
+            val isGuqin = i.kind == WorldKind.GUQIN && i.nearAnswer == null
+            if (isTree || isGuqin) ItemInput(isTree, isGuqin, i.x, i.y + i.reach * 0.5f, i.z, i.reach, i.core) else null
+        }.take(remaining)
+        var freeTargets = remaining - items.size
+        val isCreature = design?.kind == DesignKind.CREATURE && BodyFront.hasEyes(design)
+        val frontAngle = if (design != null && (isCreature || BodyFront.drawnFront(design))) BodyFront.angle(design) else 0f
+        val targets = TouchTargets.build(
+            subjectReach = world.sculptureReach,
+            subjectY = sculptureMidY(world),
+            creatureFrontX = creatureFrontX(design),
+            movers = fish.keys.toList(),
+            items = items,
+            hasSeabed = hasSeabed,
+            // Group a mover's fish exactly as the renderer does, retaining its member indices.
+            groupSchool = { mf ->
+                val copies = fish.getValue(mf).items
+                val groups = MoverAnimator.schools(InstancePose.fromWorldItems(copies))
+                val (near, far) = groups.partition { copies[it.first()].nearAnswer != null }
+                near + far.sortedBy { school -> school.none { copies[it].drawnScenery } }
+                    .take(freeTargets).also { freeTargets -= it.size }
+            },
+            creatureFrontAngle = frontAngle,
+            isCreature = isCreature,
+        ).map { target ->
+            val anchor = if (target.kind == TouchKind.SCHOOL) nearFish[target.anchorX to target.anchorZ] else null
+            if (anchor == null) target else target.copy(nearCue = cue(anchor, NearSign.FISH))
+        }
+        val subject = scenery ?: targets.first().takeIf { hasSubject }
+        return listOfNotNull(subject) + targets.drop(1) + stationary + drawnMovers + columnTargets(bubbles).take(freeTargets)
+    }
+
+    /** One standing box round each drawn column, so that a tap anywhere on it answers, wherever its pearls have climbed to. */
+    private fun columnTargets(movers: List<PaintedMover>) = movers.flatMap { mover ->
+        mover.drawnAnchors.map { anchor ->
+            // The anchor is the middle copy of its column.
+            val members = IntArray(BubbleColumn.COUNT) { anchor - BubbleColumn.COUNT / 2 + it }
+            val pearls = members.map(mover.items::get)
+            val x = (pearls.minOf { it.x } + pearls.maxOf { it.x }) / 2
+            val z = (pearls.minOf { it.z } + pearls.maxOf { it.z }) / 2
+            val pearl = BubbleColumn.PEARL * pearls.maxOf { it.scale }
+            val half = pearls.maxOf { maxOf(abs(it.x - x), abs(it.z - z)) } + BubbleColumn.WANDER + pearl
+            TouchTarget(TouchKind.ITEM, x, BubbleColumn.HEIGHT / 2, z, half.coerceAtLeast(0.25f),
+                BubbleColumn.HEIGHT / 2 + pearl, TouchShape.BOX, members = members)
+        }
+    }.sortedBy { WorldLayout.fromStart(it.x, it.z) }
+
+    /** Whether the copies that [target] answers for belong to the mover of [kind] that shows [items]. */
+    fun answersFor(target: TouchTarget, kind: WorldKind, items: List<WorldItem>): Boolean {
+        if (target.kind != TouchKind.ITEM || target.members.isEmpty()) return false
+        if (target.members.any { items.getOrNull(it)?.drawnScenery != true }) return false
+        if (target.shape == TouchShape.BOX) return kind == WorldKind.BUBBLES
+        val item = items[target.members.single()]
+        return item.x == target.x && item.y == target.y && item.z == target.z
     }
 
     /** Sample painted surfaces, favouring faces within reach from the summit. */
     private fun sceneryTarget(world: PaintedWorld): TouchTarget? {
+        val items = world.touchItems.filter { it.drawnScenery && !WorldKit.moves(it.kind) }
+        if (items.isEmpty()) return null
         val eye = NearOutline.visitor
         val faces = world.itemRanges.flatMap { (item, ranges) ->
             if (!item.drawnScenery) return@flatMap emptyList()
@@ -104,10 +156,15 @@ internal object TouchWorld {
                 }
             }
             nearest.values.sortedBy { it.first }.take(5)
-        }.sortedBy { it.first }.take(24).map { it.second }
-        val first = faces.firstOrNull() ?: return null
+        }.sortedBy { it.first }.take(TouchTargets.MAX).map { it.second }
+        val hitAreas = faces.ifEmpty {
+            // Mist and other transparent scenery supply no opaque face, so cover their painted centres.
+            items.sortedBy { kotlin.math.hypot(it.x - eye[0], it.z - eye[2]) - it.reach }
+                .take(TouchTargets.MAX).map { TouchFace(it.x, it.y, it.z, (it.reach * 0.45f).coerceAtLeast(0.25f)) }
+        }
+        val first = hitAreas.first()
         return TouchTarget(TouchKind.SUBJECT, first.x, first.y, first.z, first.radius, first.radius * 2f,
-            TouchShape.SPHERE, faces = faces)
+            TouchShape.SPHERE, faces = hitAreas)
     }
 
     private fun cue(item: WorldItem, sign: NearSign) = NearCue(item.kind, sign, 4f + 6f * checkNotNull(item.nearAnswer))

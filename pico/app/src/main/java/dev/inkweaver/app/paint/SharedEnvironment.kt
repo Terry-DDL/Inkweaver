@@ -104,12 +104,14 @@ internal class SharedEnvironment(
 
     val nearGround = NearGround(rootEntity, drawOrderGroup, kitOriginOffset)
 
+    private class SkyTexture(val resource: TextureResource, val upperHemisphere: Boolean = false)
+
     /** By palette, because one mood has another sky over the desert and under water. */
-    private val sky = SurfacePictures<SkyKey, TextureResource>(
-        showInk = { bind(skyInkMat, it, repeatUClampVSampler) },
-        showColor = { bind(skyColorMat, it, repeatUClampVSampler) },
-        showCover = { bind(skyColorMat, it, repeatUClampVSampler) },
-        close = { it.close() },
+    private val sky = SurfacePictures<SkyKey, SkyTexture>(
+        showInk = { bindSky(skyInkMat, it) },
+        showColor = { bindSky(skyColorMat, it) },
+        showCover = { bindSky(skyColorMat, it) },
+        close = { it.resource.close() },
     )
     private val groundDisc = SurfacePictures<GroundTextureKey, TextureResource>(
         showInk = { bind(groundInkMat, it, clampSampler) },
@@ -324,9 +326,9 @@ internal class SharedEnvironment(
         val preSky = prepared.takeSkyTextures()
         val sc = preSky?.takeColor()
         val sm = preSky?.takeInk()
-        if (sc != null && sm != null) {
-            sky.addColor(sc)
-            sky.addInk(skyKeyOf(prepared), sm)
+        if (preSky != null && sc != null && sm != null) {
+            sky.addColor(SkyTexture(sc, preSky.upperHemisphere))
+            sky.addInk(skyKeyOf(prepared), SkyTexture(sm))
         } else {
             sc?.close(); sm?.close()
             prepared.skyBitmaps?.let { enqueueSky(queue, skyKeyOf(prepared), it) }
@@ -354,8 +356,10 @@ internal class SharedEnvironment(
     private fun defaultSkyKey() = SkyKey.of(MoodPalette.of(Mood.DAWN), SkyLight.SUN, SkyPanorama.DAWN.direction(), SkyPanorama.DAWN)
 
     private fun enqueueSky(queue: ArrayDeque<UploadTask>, key: SkyKey, bitmaps: WorldTextures.SkyBitmaps) {
-        queue += UploadTask("tex_sky_c") { sky.addColor(WorldTextures.uploadBitmap(bitmaps.color, "inkweaver_sky_c")) }
-        queue += UploadTask("tex_sky_m") { sky.addInk(key, WorldTextures.uploadBitmap(bitmaps.ink, "inkweaver_sky_m")) }
+        queue += UploadTask("tex_sky_c") {
+            sky.addColor(SkyTexture(WorldTextures.uploadBitmap(bitmaps.color, "inkweaver_sky_c"), bitmaps.upperHemisphere))
+        }
+        queue += UploadTask("tex_sky_m") { sky.addInk(key, SkyTexture(WorldTextures.uploadBitmap(bitmaps.ink, "inkweaver_sky_m"))) }
     }
 
     private fun enqueueGround(queue: ArrayDeque<UploadTask>, key: GroundTextureKey, bitmaps: WorldTextures.GroundBitmaps) {
@@ -636,6 +640,11 @@ internal class SharedEnvironment(
         sharedTextures.forEach { it.close() }; sharedTextures.clear()
         groundRings.clear()
         isReady = false
+    }
+
+    private fun bindSky(material: UnlitMaterial?, sky: SkyTexture) {
+        val uvIndex = if (sky.upperHemisphere) 1 else 0
+        material?.setBaseColorTextureParameter(MaterialTextureParameter(sky.resource, repeatUClampVSampler!!, uvIndex))
     }
 
     private fun bind(material: UnlitMaterial?, texture: TextureResource, sampler: MaterialTextureSampler?) {

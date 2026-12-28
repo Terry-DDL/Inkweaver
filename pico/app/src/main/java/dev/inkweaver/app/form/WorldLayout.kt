@@ -3,6 +3,7 @@ package dev.inkweaver.app.form
 import dev.inkweaver.app.paint.PlacePlan
 import dev.inkweaver.app.paint.SkyPanorama
 import dev.inkweaver.app.paint.SkyPlan
+import dev.inkweaver.app.paint.WorldKit
 import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -26,7 +27,7 @@ data class WorldItem(
     val dark: Boolean = false,
     /** The order in which this visitor-side answer introduces itself. Unset for its support and for scenery. */
     val nearAnswer: Int? = null,
-    /** A named placement in the drawing when there is no sculpture. */
+    /** A still, named placement in the drawing when there is no sculpture. */
     val drawnScenery: Boolean = false,
     val widthScale: Float = 1f,
     val depthScale: Float = 1f,
@@ -145,7 +146,7 @@ class WorldLayout private constructor(
                 Land(null, Land.RIM_AHEAD, seed = seed, summit = true)
             } else null
             b.summit = summit
-            if (scenery) b.drawnScenery(world, seed, cancel)
+            if (scenery) b.drawnScenery(world, seed, cancel).also { b.items.replaceAll { it.copy(drawnScenery = true) } }
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
                 // The design's own placements and flyers stay; the rest is composed, without stock furniture.
@@ -281,7 +282,8 @@ class WorldLayout private constructor(
         }
 
         fun drawnScenery(world: WorldPlan, seed: Long, cancel: CancelCheck) {
-            val drawn = world.place.take(limit).map { item(it.kind, it.x, it.z, it.scale).copy(drawnScenery = true) }
+            val (moving, still) = world.place.take(limit).partition { WorldKit.moves(it.kind) }
+            val drawn = still.map { item(it.kind, it.x, it.z, it.scale).copy(drawnScenery = true) }
             val top = summit
             if (top == null) items.addAll(composeScenery(drawn, world, seed, cancel)) else {
                 // Sunk before the scene is composed, so that a tall thing still stands as high before the person.
@@ -297,24 +299,45 @@ class WorldLayout private constructor(
                 items.clear()
                 items.addAll(set)
             }
-            dropped += world.place.size - drawn.size
+            for (p in moving) {
+                cancel.check()
+                place(p, drawn = true)
+            }
+            dropped += world.place.size - moving.size - still.size
         }
 
-        fun place(p: Placement) {
-            if (p.kind == WorldKind.CRANE || p.kind == WorldKind.BUTTERFLY) return flyer(p.kind)
-            val item = item(p.kind, p.x, p.z, p.scale)
-            summit?.let { top ->
-                if (SkyPlan.grounded(item)) return add(headed(if (large(item)) beyond(sunk(item), top) else onMeadow(item, top)))
+        fun place(p: Placement, drawn: Boolean = false) {
+            if (items.size >= limit) {
+                dropped++
+                return
             }
+            val placed = item(p.kind, p.x, p.z, p.scale)
+            when {
+                p.kind == WorldKind.CRANE -> {
+                    // Use the same flight band as flyer(), keeping the drawing's direction around the subject.
+                    val angle = if (p.x == 0f && p.z == 0f) (-PI / 2).toFloat() else atan2(p.z, p.x)
+                    val radius = hypot(p.x, p.z).coerceIn(18f, 32f)
+                    add(placed.copy(x = cos(angle) * radius, z = sin(angle) * radius, yaw = -angle))
+                }
+                drawn && p.kind == WorldKind.BUTTERFLY -> add(placed)
+                else -> {
+                    val top = summit
+                    if (top == null || !SkyPlan.grounded(placed)) place(placed)
+                    else add(headed(if (large(placed)) beyond(sunk(placed), top) else onMeadow(placed, top)))
+                }
+            }
+        }
+
+        private fun place(item: WorldItem) {
             // Move the item by as little as possible, trying outward from the centre first.
             // A mountain also keeps out of the space inside the ring, however small it is, so its foot never touches the subject.
-            val clear = if (p.kind == WorldKind.MOUNTAIN) max(RING_OUTER, shadow.reach) else 0f
-            val outward = if (hypot(p.x, p.z) > 1e-3f) atan2(p.z, p.x) else (-PI / 2).toFloat()
+            val clear = if (item.kind == WorldKind.MOUNTAIN) max(RING_OUTER, shadow.reach) else 0f
+            val outward = if (hypot(item.x, item.z) > 1e-3f) atan2(item.z, item.x) else (-PI / 2).toFloat()
             for (n in 0..140) {
                 val distance = n * 0.5f
                 for (turn in 0 until if (n == 0) 1 else 16) {
                     val a = outward + (PI / 8).toFloat() * (if (turn % 2 == 0) -(turn / 2) else turn / 2 + 1)
-                    val moved = item.copy(x = p.x + cos(a) * distance, z = p.z + sin(a) * distance)
+                    val moved = item.copy(x = item.x + cos(a) * distance, z = item.z + sin(a) * distance)
                     if (hypot(moved.x, moved.z).let { it < 100f && it - moved.reach >= clear } && fits(moved)) return add(headed(moved))
                 }
             }
@@ -440,6 +463,7 @@ class WorldLayout private constructor(
             val y = when (kind) {
                 WorldKind.CLOUD -> 2f + random.next() * 9f
                 WorldKind.LANTERN -> 2.2f + random.next() * 5f
+                WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY -> flightHeight(kind)
                 WorldKind.ROCK -> -0.1f * scale
                 WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI -> 1f + random.next() * 2.5f
                 WorldKind.JELLYFISH -> 2.2f + random.next() * 3.8f
@@ -621,11 +645,20 @@ class WorldLayout private constructor(
             repeat(TRIES) {
                 val a = random.next() * 2 * PI.toFloat()
                 val r = near + (far - near) * random.next()
-                val y = (if (crane) 10f else 1.5f) * (0.8f + random.next() * 0.6f)
+                val y = flightHeight(kind)
                 val item = WorldItem(kind, cos(a) * r, y, sin(a) * r, -a, if (crane) 0.9f else 1f)
                 if (fits(item)) return add(item)
             }
             dropped++
+        }
+
+        private fun flightHeight(kind: WorldKind): Float {
+            val height = when (kind) {
+                WorldKind.CRANE -> 10f
+                WorldKind.DRAGONFLY -> 1f
+                else -> 1.5f
+            }
+            return height * (0.8f + random.next() * 0.6f)
         }
 
         /**
