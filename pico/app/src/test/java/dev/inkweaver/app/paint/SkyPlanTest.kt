@@ -92,7 +92,13 @@ class SkyPlanTest {
         return min(segDist(ax, ay, bx, by), min(segDist(bx, by, cx, cy), segDist(cx, cy, ax, ay)))
     }
 
-    /** Counts triangles in non-ridge, non-sculpture batches whose projection from viewer eye covers the celestial disc. */
+    private fun PaintedWorld.drawnSpans(includeSideAnswers: Boolean = false): Map<PaintedBatch, List<ItemRange>> {
+        val hasScenery = worldItems.any { it.drawnScenery }
+        return itemRanges.filterKeys { it.drawnScenery || hasScenery && includeSideAnswers && it.nearAnswer != null }
+            .values.flatten().groupBy { it.batch }
+    }
+
+    /** Counts background triangles whose projection from viewer eye covers the celestial disc. */
     private fun countSunBlockingTriangles(world: PaintedWorld): Int {
         val ex = 0f; val ey = 1.65f; val ez = 7f
         val d = world.sunDir
@@ -108,13 +114,16 @@ class SkyPlanTest {
         val discTan = tan(SkyCelestial.DISC_ANGLE_RAD)
 
         var blocked = 0
+        val drawn = world.drawnSpans()
         for (b in world.batches) {
             if (b.layer == PaintLayer.RIDGES || b.layer == PaintLayer.SCULPTURE) continue
             val pos = b.positions
             val idx = b.indices
+            val spans = drawn[b].orEmpty()
             var i = 0
             while (i + 2 < idx.size) {
-                val i0 = idx[i] * 3; val i1 = idx[i + 1] * 3; val i2 = idx[i + 2] * 3
+                val i0 = idx[i++] * 3; val i1 = idx[i++] * 3; val i2 = idx[i++] * 3
+                if (spans.any { i0 / 3 in it.from until it.to }) continue
                 val d0x = pos[i0] - ex; val d0y = pos[i0 + 1] - ey; val d0z = pos[i0 + 2] - ez
                 val d1x = pos[i1] - ex; val d1y = pos[i1 + 1] - ey; val d1z = pos[i1 + 2] - ez
                 val d2x = pos[i2] - ex; val d2y = pos[i2 + 1] - ey; val d2z = pos[i2 + 2] - ez
@@ -130,7 +139,6 @@ class SkyPlanTest {
                     val v2 = (d2x * ux + d2y * uy + d2z * uz) / z2
                     if (originToTri2D(u0, v0, u1, v1, u2, v2) < discTan) blocked++
                 }
-                i += 3
             }
         }
         return blocked
@@ -158,7 +166,8 @@ class SkyPlanTest {
             val sunBlocked = countSunBlockingTriangles(world)
             assertEquals("seed=$seed mood=$mood had $sunBlocked triangles blocking the sun", 0, sunBlocked)
 
-            val middleHits = world.countMiddleIntruders()
+            // The drawing and its two nearby answers are allowed in the previously empty flight stage.
+            val middleHits = world.countMiddleIntruders(world.drawnSpans(includeSideAnswers = true))
             assertEquals("seed=$seed mood=$mood had $middleHits tall vertices in the open middle", 0, middleHits)
 
             for (b in world.batches) {

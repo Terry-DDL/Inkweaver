@@ -390,16 +390,16 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
     val (width, height) = (o["size"] ?: "640x480").split("x").map { it.toInt() }
     val being = "being" in o
     val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
-    val stage = SubjectStage(d, world, seed)
-    val midX = stage.midX; val midY = stage.midY; val midZ = stage.midZ
-    val front = stage.front; val reach = stage.reach
+    val stage = if (world.batches.any { it.layer == PaintLayer.SCULPTURE && it.subject == 0 }) SubjectStage(d, world, seed) else null
+    val midX = stage?.midX ?: 0f; val midY = stage?.midY ?: 0f; val midZ = stage?.midZ ?: 0f
+    val front = stage?.front ?: 0f; val reach = stage?.reach ?: 0f
 
     // Where the person stands: at the start of the app, or [at] metres from the middle of the being, never inside it.
     val from = o["from"] ?: "person"
     val turn = when (from) { "front" -> 0f; "three" -> 35f; "side" -> 90f; "head" -> 35f; "headfront" -> 0f; "person" -> null; else -> error("--from $from") }
     val angle = if (turn == null) (PI / 2).toFloat() else front + turn * PI.toFloat() / 180f
     val at = o["at"]?.toFloat()
-    val away = max(at ?: if (turn == null) 7f - midZ else reach * 2f + 1.5f, max(stage.x1 - stage.x0, stage.z1 - stage.z0) / 2 + 0.15f)
+    val away = max(at ?: if (turn == null) 7f - midZ else reach * 2f + 1.5f, (stage?.let { max(it.x1 - it.x0, it.z1 - it.z0) } ?: 0f) / 2 + 0.15f)
     // A close view of the head: the middle of the eyes, seen from level with it.
     val eyes = d.details.filterIsInstance<Eye>().flatMap { e -> (if (e.mirror) listOf(1f, -1f) else listOf(1f)).map { P3(e.center.x, e.center.y, e.center.z * it) } }
     val face = if (from.startsWith("head") && eyes.isNotEmpty()) P3(eyes.map { it.x }.average().toFloat(), eyes.map { it.y }.average().toFloat(), eyes.map { it.z }.average().toFloat()) else null
@@ -428,22 +428,23 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         while (first || t < moment - dt / 2) {
             if (!first) t += dt
             first = false
-            stage.step(dt, t, eye)
+            stage?.step(dt, t, eye)
         }
-        val posed = stage.posedBatches(away)
-        val life = stage.life
-        val squash = life.squashY.coerceIn(0.6f, 1.45f)
+        val posed = stage?.posedBatches(away).orEmpty()
+        val life = stage?.life
+        val squash = life?.squashY?.coerceIn(0.6f, 1.45f) ?: 1f
         val target = if (near != null) floatArrayOf(near.x, near.y, near.z)
+        else if (life == null) floatArrayOf(eye[0], eye[1] + 2.1f, eye[2] - 7f)
         else if (face != null) floatArrayOf(face.x + life.offsetX, life.offsetY + (face.y - headR * 0.15f) * life.scaleMul * squash, face.z + life.offsetZ)
         else floatArrayOf(midX + life.offsetX, life.offsetY + midY * life.scaleMul * squash, midZ + life.offsetZ)
-        val render = Renderer(width, height, eye, target, if (face != null) 40f else if (away < 1.5f) 70f else 55f)
+        val render = Renderer(width, height, eye, target, if (stage == null) 74f else if (face != null) 40f else if (away < 1.5f) 70f else 55f)
         val palette = world.palette
         if (being) Painter.rgb(0xece5d4).let { render.sky(it, it, it) }
         else render.sky(Painter.rgb(palette.top), Painter.rgb(palette.paper), Painter.rgb(palette.paper))
         ground?.let { (mesh, texture) -> render.draw(mesh, texture) }
         val all = around + posed
         for (b in all.filter { !it.transparent } + all.filter { it.transparent }) {
-            render.draw(b, if (b.texture == PaintTexture.SKIN && stage.skin != null) stage.skin else sheetTexture(b.texture))
+            render.draw(b, if (b.texture == PaintTexture.SKIN && stage?.skin != null) stage.skin else sheetTexture(b.texture))
         }
         for (outline in warm) render.draw(outline, null)
         pictures += render.picture()

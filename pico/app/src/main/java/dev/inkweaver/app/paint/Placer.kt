@@ -69,10 +69,11 @@ internal class Placer(
     private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
     // Mist wisps are flat, so they face the middle of the ring.
     private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
-    private val sways = WorldKit.sways(p.item.kind)
+    private val sways = !p.item.drawnScenery && WorldKit.sways(p.item.kind)
     private val sandy = (p.item.kind == WorldKind.MOUNTAIN || p.item.kind == WorldKind.ROCK) && palette.sand && composed
     private val grassMountainFoot = p.item.kind == WorldKind.MOUNTAIN && !palette.sand && palette.water == null && palette != MoodPalette.SNOW
     private val snowMountainFoot = p.item.kind == WorldKind.MOUNTAIN && palette == MoodPalette.SNOW
+    private val viewer = if (p.item.drawnScenery) NearOutline.visitor else CENTER
     private val c = cos(yaw)
     private val s = sin(yaw)
     /** On a slope the plinth of a building reaches down to the ground; the layout has set the building on its terrace. */
@@ -88,9 +89,13 @@ internal class Placer(
             val positions = place(m.positions)
             val normals = FloatArray(m.normals.size)
             for (i in normals.indices step 3) {
-                normals[i] = m.normals[i] * c + m.normals[i + 2] * s
-                normals[i + 1] = m.normals[i + 1]
-                normals[i + 2] = m.normals[i + 2] * c - m.normals[i] * s
+                val nx = (m.normals[i] * c + m.normals[i + 2] * s) / p.item.widthScale
+                val ny = m.normals[i + 1]
+                val nz = (m.normals[i + 2] * c - m.normals[i] * s) / p.item.depthScale
+                val length = if (p.item.drawnScenery) kotlin.math.sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f) else 1f
+                normals[i] = nx / length
+                normals[i + 1] = ny / length
+                normals[i + 2] = nz / length
             }
             // Shifted sideways, so that two copies of one variant are not washed alike.
             val local = FloatArray(positions.size) { m.positions[it] + if (it % 3 == 1) 0f else p.offset }
@@ -113,12 +118,12 @@ internal class Placer(
                 }
                 else -> piece.pigment
             }
-            val paint = painter.paint(positions, normals, pigment, CENTER, local, piece.brush)
+            val paint = painter.paint(positions, normals, pigment, viewer, local, piece.brush)
             if (p.item.dark) deepen(paint)
             if (piece.clear) rim(positions, normals, paint, CENTER)
             out.of(PaintTexture.GRAIN, layer, piece.clear, open = piece.open, sways = sways).addMetric(positions, normals, m.indices, paint)
             if (warm != null && !piece.clear && (piece.line > 0f || !paintedLines)) {
-                val view = if (paintedLines) CENTER else NearOutline.visitor
+                val view = if (paintedLines) viewer else NearOutline.visitor
                 NearOutline.add(warm, painter, positions, normals, m.indices, view, piece.line * p.line)
             }
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
@@ -171,10 +176,10 @@ internal class Placer(
         val out = FloatArray(v.size)
         val k = p.item.scale
         for (i in v.indices step 3) {
-            out[i] = (v[i] * c + v[i + 2] * s) * k + p.item.x
+            out[i] = (v[i] * c + v[i + 2] * s) * k * p.item.widthScale + p.item.x
             val localY = v[i + 1]
             out[i + 1] = if (localY < -0.01f) min(localY * k + p.item.y, skirtFloor) else localY * k + p.item.y
-            out[i + 2] = (v[i + 2] * c - v[i] * s) * k + p.item.z
+            out[i + 2] = (v[i + 2] * c - v[i] * s) * k * p.item.depthScale + p.item.z
         }
         return out
     }
