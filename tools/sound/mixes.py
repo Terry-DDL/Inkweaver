@@ -4,6 +4,7 @@
     python3 tools/sound/mixes.py <asset_dir> <out_dir>                the same two-minute walk as <out_dir>/after.wav
     python3 tools/sound/mixes.py <asset_dir> <out_dir> --first-kit    the walk with the files of the first kit,
                                                                       as <out_dir>/before.wav
+    python3 tools/sound/mixes.py <asset_dir> <out_dir> --way          the silk passage, as <out_dir>/way.wav
 
 The walk: paper, waiting, the change, a meadow, a being comes near, night, rain, the sea, the way back. Each new world
 also gets a short file of its own. Volumes and fade times follow SoundTuning.kt; distance and direction are not
@@ -15,13 +16,17 @@ import os
 import random
 import sys
 
-from dsp import read_wav, resample, write_wav
+from check import read as read_pcm
+from dsp import fade, read_wav, resample, write_wav
 
 RATE = 24000
 AMBIENT, MIDDLE, POINT = 0.28, 0.20, 0.50 * 0.3
 VOLUME = {'brush': 0.35, 'enter': 0.55, 'bloom': 0.50, 'sun': 0.38, 'return': 0.45, 'bubble': 0.35, 'chime': 0.40,
           'guqin_pluck': 0.60, 'guqin': 0.55, 'far_bird': 0.34, 'drop': 0.30, 'gust': 0.34, 'frog': 0.28,
-          'thunder': 0.50, 'voice': 0.45, 'fx': 0.30, 'creature': 0.45}
+          'thunder': 0.50, 'voice': 0.45, 'fx': 0.30, 'creature': 0.45,
+          'seal_strike': 0.34, 'paper_wind': 0.42, 'brush_stroke': 0.36,
+          'jade_crack': 0.40, 'jade_break': 0.42, 'colour_comes': 0.45}
+MUSIC_DESK_LEVEL = 0.20
 # The whole mix is raised by this much, the same before and after, so that it is comfortable on a computer.
 MASTER = 2.0
 
@@ -67,8 +72,31 @@ class Mix:
             out.append(src[i % len(src)] * g * g)
         self.add(start, out, volume)
 
-    def save(self, path):
-        write_wav(path, [max(-0.99, min(0.99, s * MASTER)) for s in self.buf], RATE)
+    def save(self, path, master=MASTER):
+        write_wav(path, [max(-0.99, min(0.99, s * master)) for s in self.buf], RATE)
+
+
+def way(assets, out_dir):
+    """Seal, six-second wind, eight marks, colour, jade and the paper settling back."""
+    mix = Mix(assets, 27.0, False)
+    rate, channels, samples = read_pcm(os.path.join(assets, 'music_lotus_pond.wav'))
+    # The listening mixes are mono. Take only the frames needed for this passage.
+    music = [sum(samples[i:i + channels]) / (32768.0 * channels)
+             for i in range(0, len(mix.buf) * rate // RATE * channels, channels)]
+    mix.add(0, fade(resample(music, rate, RATE), 3.0, 1.8), MUSIC_DESK_LEVEL)
+    mix.play(3.0, 'seal_strike_1')
+    mix.play(3.2, 'paper_wind')
+    for at, variant in ((9.5, 3), (10.9, 2), (12.0, 4), (13.8, 3),
+                        (15.1, 1), (15.9, 4), (17.4, 2), (18.4, 1)):
+        mix.play(at, f'brush_stroke_{variant}')
+    mix.play(19.6, 'colour_comes')
+    mix.play(22.7, 'jade_crack')
+    mix.play(23.3, 'jade_break')
+    paper = mix.load('paper_wind')
+    unwind = fade(paper[int(0.6 * RATE):int(3.6 * RATE)][::-1], 0.24, 0.62)
+    mix.add(23.4, unwind, VOLUME['paper_wind'] * 0.75)
+    os.makedirs(out_dir, exist_ok=True)
+    mix.save(os.path.join(out_dir, 'way.wav'), master=1.0)
 
 
 def walk(mix):
@@ -175,5 +203,8 @@ def main(assets, out_dir, first_kit):
 
 
 if __name__ == '__main__':
-    args = [a for a in sys.argv[1:] if a != '--first-kit']
-    main(args[0], args[1], '--first-kit' in sys.argv[1:])
+    args = [a for a in sys.argv[1:] if a not in ('--first-kit', '--way')]
+    if '--way' in sys.argv[1:]:
+        way(args[0], args[1])
+    else:
+        main(args[0], args[1], '--first-kit' in sys.argv[1:])
