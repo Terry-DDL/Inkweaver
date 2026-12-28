@@ -21,6 +21,8 @@ import kotlin.math.sqrt
  * real sea or land world with [PaintedWorld.of] and check the targets against the actual places of the fish, tree and guqin.
  */
 internal object TouchWorld {
+    const val FACE_LOW = -0.15f
+    const val FACE_AHEAD = 3f
 
     /** The touchable things of [world], in pure data. A school target is matched to its mounted mover by its anchor fish. */
     fun targetsOf(world: PaintedWorld, design: FormDesign?): List<TouchTarget> {
@@ -93,7 +95,7 @@ internal object TouchWorld {
                 for (v in range.from * 3 until range.to * 3 step 3) {
                     val x = positions[v]; val y = positions[v + 1]; val z = positions[v + 2]
                     val ahead = eye[2] - z
-                    if (y < -0.15f || (ahead < 3f && (!world.land.summit || item.adrift))) continue
+                    if (y < FACE_LOW || (ahead < FACE_AHEAD && (!world.land.summit || item.adrift))) continue
                     val dx = x - eye[0]; val dy = y - eye[1]
                     val distanceSquared = dx * dx + ahead * ahead + dy * dy
                     val score = if (world.land.summit) sqrt(distanceSquared) - radius else distanceSquared + 2f * dy * dy

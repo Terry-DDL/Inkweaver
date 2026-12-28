@@ -102,8 +102,6 @@ class WorldLayout private constructor(
         private const val SUNK_LEAST = 0.8f
         private const val SUNK_MOST = 4f
         private const val CLOUD_LIFT = 0.3f
-        /** Bring scenes with no meadow subject one metre closer across the cloud gap. */
-        private const val CLOUD_SCENE_APPROACH = 1f
         /** The widest bearing from straight ahead, and the farthest, at which a large thing is set. */
         private const val AHEAD = 0.87f
         private const val FARTHEST = 60f
@@ -300,16 +298,13 @@ class WorldLayout private constructor(
             } else {
                 // Sunk before the scene is composed, so that a tall thing still stands as high before the person.
                 val composed = composeScenery(drawn.map { if (large(it)) sunk(it) else it }, emptyList(), world, top, seed, cancel)
-                val scene = if (composed.none { !it.adrift && SkyPlan.grounded(it) }) composed.map {
-                    if (it.adrift) it.copy(z = it.z + CLOUD_SCENE_APPROACH) else it
-                } else composed
                 // The large ones first, so that the small ones look for room around them; the drawn order stays.
-                items.addAll(scene.filter { it.adrift })
-                val set = scene.map { item ->
+                items.addAll(composed.filter { it.adrift })
+                val set = composed.map { item ->
                     if (item.adrift || !SkyPlan.grounded(item)) item else onMeadow(item, top).also { items.add(it) }
                 }
                 items.clear()
-                items.addAll(set)
+                items.addAll(approachCloudScenery(set, composed.indices.filter { composed[it].adrift }, top, seed, cancel))
             }
             dropped += world.place.size - drawn.size
         }

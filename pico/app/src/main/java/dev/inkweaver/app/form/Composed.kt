@@ -2,6 +2,8 @@ package dev.inkweaver.app.form
 
 import dev.inkweaver.app.paint.ItemMesh
 import dev.inkweaver.app.paint.PlacePlan
+import dev.inkweaver.app.paint.SkyPlan
+import dev.inkweaver.app.paint.TouchWorld
 import dev.inkweaver.app.paint.WorldHabitat
 import dev.inkweaver.app.paint.WorldKit
 import dev.inkweaver.app.paint.placedItems
@@ -12,6 +14,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
@@ -590,6 +593,118 @@ internal fun composeScenery(
     }
     if (mountains.isNotEmpty()) stageMountainScenery(extents, mountains, land, arranged)
     return extents.map { arranged.getValue(it) }
+}
+
+private const val CLOUD_FACE_NEAR = 5f
+private const val CLOUD_FACE_FAR = 5.8f
+
+/** Forward shifts measured from the same opaque grain geometry that supplies a scenery touch target. */
+private class CloudFaceLimits(val clear: Float, val preferred: Float, val reachable: Float) {
+    val fits get() = reachable <= clear
+}
+
+internal fun approachCloudScenery(
+    items: List<WorldItem>, offshore: List<Int>, land: Land, seed: Long, cancel: CancelCheck,
+): List<WorldItem> {
+    if (offshore.isEmpty()) return items
+    val approach = items.none { !it.adrift && SkyPlan.grounded(it) }
+    val placements = placedItems(items, seed)
+    val meshes = offshore.filter { approach || items[it].waterfall }.associateWith { i ->
+        val p = placements[i]
+        (0..WorldKit.COARSEST).map { level ->
+            cancel.check()
+            WorldKit.build(p.item.kind, p.variant, level, p.seed, WorldHabitat.LAND, drawn = true, waterfall = p.item.waterfall)
+        }
+    }
+    val posed = items.toMutableList()
+    if (approach) {
+        var side = 0f
+        fun atDepth(item: WorldItem, depth: Float) = item.copy(
+            x = item.x + side,
+            z = WorldLayout.VIEWER_Z + (item.z - WorldLayout.VIEWER_Z) * depth,
+            depthScale = item.depthScale * depth,
+        )
+        fun limits(depth: Float): CloudFaceLimits {
+            val faces = meshes.map { (i, levels) -> cloudFaceLimits(atDepth(items[i], depth), levels, land) }
+            return CloudFaceLimits(faces.minOf { it.clear }, faces.minOf { it.preferred }, faces.minOf { it.reachable })
+        }
+        var depth = 1f
+        var face = limits(depth)
+        if (!face.fits && !limits(0f).fits) {
+            // A wide drawing can leave both sides outside reach. Centre the closest placement that offers a face.
+            for (i in offshore.sortedBy { abs(items[it].x) }) {
+                cancel.check()
+                side = -items[i].x
+                if (limits(0f).fits) break
+                side = 0f
+            }
+            face = limits(depth)
+        }
+        // A long skirt can reach the rim while the face is still too far away. Keep as much drawn depth as fits.
+        if (!face.fits) {
+            var tooDeep = depth
+            var fits = 0f
+            repeat(8) {
+                cancel.check()
+                val choice = (tooDeep + fits) / 2f
+                val candidate = limits(choice)
+                if (candidate.fits) {
+                    fits = choice
+                    face = candidate
+                } else tooDeep = choice
+            }
+            if (fits > 0f) depth = fits
+        }
+        val shift = maxOf(face.preferred, face.reachable).coerceAtMost(face.clear)
+        if (shift.isFinite()) for (i in offshore) {
+            val item = atDepth(items[i], depth)
+            posed[i] = SkyPlan.clearSummitRim(item.copy(z = item.z + shift), land)
+        }
+    }
+    for ((i, levels) in meshes) {
+        val item = posed[i]
+        if (item.kind != WorldKind.MOUNTAIN || !item.waterfall) continue
+        // The waterfall is painted on local +z. Account for the stretch applied after rotation.
+        val toward = atan2(-item.x / item.widthScale, (WorldLayout.VIEWER_Z - item.z) / item.depthScale)
+        val facing = item.copy(yaw = toward)
+        val turned = cloudFaceLimits(facing, levels, land)
+        if (0f in turned.reachable..turned.clear) posed[i] = facing
+    }
+    return posed
+}
+
+private fun cloudFaceLimits(item: WorldItem, meshes: List<ItemMesh>, land: Land): CloudFaceLimits {
+    val c = cos(item.yaw)
+    val s = sin(item.yaw)
+    val middle = (CLOUD_FACE_NEAR + CLOUD_FACE_FAR) / 2f
+    var clear = Float.POSITIVE_INFINITY
+    var preferred = Float.POSITIVE_INFINITY
+    var reachable = Float.NEGATIVE_INFINITY
+    for (mesh in meshes) {
+        var levelReach = Float.POSITIVE_INFINITY
+        val points = mesh.pieces.filterNot { it.clear }.map { it.mesh.positions } + mesh.foliage.map { it.positions }
+        for (positions in points) for (v in positions.indices step 3) {
+            val x = (positions[v] * c + positions[v + 2] * s) * item.scale * item.widthScale + item.x
+            val y = positions[v + 1] * item.heightScale * item.scale + item.y
+            val z = (positions[v + 2] * c - positions[v] * s) * item.scale * item.depthScale + item.z
+            val ahead = WorldLayout.VIEWER_Z - z
+            // Keep the skirt past the nominal rim, even where it is too low to offer a touch face.
+            clear = minOf(clear, ahead - sqrt((land.level * land.level - x * x).coerceAtLeast(0f)))
+            if (y < TouchWorld.FACE_LOW) continue
+            val dy = y - SkyPlan.VIEWER_Y
+            val across = x * x + dy * dy
+            // Solve x² + dy² + (ahead - shift)² = range² on the forward side of the visitor.
+            if (across < CLOUD_FACE_NEAR * CLOUD_FACE_NEAR) clear = minOf(clear, ahead - sqrt(CLOUD_FACE_NEAR * CLOUD_FACE_NEAR - across))
+            if (across < middle * middle) preferred = minOf(preferred, ahead - sqrt(middle * middle - across))
+            if (across < CLOUD_FACE_FAR * CLOUD_FACE_FAR) {
+                val depth = sqrt(CLOUD_FACE_FAR * CLOUD_FACE_FAR - across)
+                if (depth >= TouchWorld.FACE_AHEAD) levelReach = minOf(levelReach, ahead - depth)
+            }
+        }
+        // The triangle budget can choose any level. Every level needs a face in range.
+        reachable = maxOf(reachable, levelReach)
+    }
+    return CloudFaceLimits(clear, preferred, reachable)
 }
 
 private fun solidPlan(positions: FloatArray, indices: IntArray, scale: Float): FloatArray {
