@@ -330,8 +330,10 @@ class WorldSceneController {
         world.standAlone()
         // In ink after a change in ink, in all colours after one in colour.
         val bloom = lastBloomProgress.coerceIn(0f, 1f)
+        // As much in view as before: an unseen change must not flash for a frame.
+        val seen = lastWorldOpacity.coerceIn(0f, 1f)
         redraw()
-        applyState(bloomProgress = bloom, worldOpacity = 1f, swellScaleZ = 1f)
+        applyState(bloomProgress = bloom, worldOpacity = seen, swellScaleZ = 1f)
         old?.let(::remove)
     }
 

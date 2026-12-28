@@ -20,7 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val TRANSITION_TAG = "InkweaverFreeInk"
-/** The first half turn of the winding: nothing heavy goes to the GPU before. */
+/** The first turn of the winding: nothing heavy goes to the GPU before. */
 private const val MOUNT_AT_SEC = 2f
 
 /** Waits for the shared assets. False when they will never come. */
@@ -47,8 +47,6 @@ internal data class TransitionFrame(
     val painting: Boolean = false,
     /** True while the own world waits in pure ink for the AI (IW-49). */
     val waitingInk: Boolean = false,
-    /** Seconds spent in pure ink waiting for the AI (drives world-in-the-making motion). */
-    val makingElapsedSec: Float = 0f,
     /** World gathering pull toward the floating sheet on Return (`0..1`, IW-82). */
     val worldGather: Float = 0f,
     /** The name of the completed drawing, once its world stands in all its colours. */
@@ -61,8 +59,12 @@ internal data class TransitionFrame(
     val waitElapsedSec: Float = 0f,
     /** Seconds since the strike on the paper. */
     val waySec: Float = 0f,
-    /** How far the world behind the closed cocoon has come up. */
-    val wayOut: Float = 0f,
+    /** How strong the thin paper is. */
+    val windOpacity: Float = 0f,
+    /** Seconds since the true world began to show. */
+    val revealSec: Float = 0f,
+    /** Goes to nothing on the way back. */
+    val returnFade: Float = 1f,
     /** Seconds since the seal was crushed; below zero on any other way. */
     val returnSec: Float = -1f,
 )
@@ -122,8 +124,9 @@ internal class TransitionDriver(
         inColour = timeline.inColour,
         worldGather = timeline.worldGather,
         waySec = timeline.waySec,
-        wayOut = timeline.wayOut,
-        makingElapsedSec = timeline.makingSec,
+        windOpacity = timeline.windOpacity,
+        revealSec = timeline.revealSec,
+        returnFade = timeline.returnFade,
         returnSec = timeline.returnSec,
     )
 
@@ -231,7 +234,7 @@ internal class TransitionDriver(
             while (isActive) {
                 val now = withFrameNanos { it }
                 if (paused()) { lastNanos = 0L; continue }
-                // A large mesh can hold the main thread for a second: not before the rods have gone half round.
+                // A large mesh can hold the main thread for a second: not before the paper has gone round.
                 val unrolled = timeline.waySec >= MOUNT_AT_SEC
                 if (!mountedFirst && unrolled && firstJob?.isCompleted == true) {
                     val built = firstJob.await()
@@ -288,7 +291,7 @@ internal class TransitionDriver(
                     worldSound.tick(dt)
                     completion?.frame(dt)
                     // The winding that outlasts its sound goes on softly.
-                    if (!windingOn && timeline.phase == EnterWorldTimeline.Phase.ENTERING_BUILD && timeline.waySec >= CocoonMotion.WIND_SECONDS) {
+                    if (!windingOn && !timeline.phase.let { it == EnterWorldTimeline.Phase.BLOOMING || it == EnterWorldTimeline.Phase.STEADY } && timeline.waySec >= CocoonMotion.WIND_SECONDS) {
                         windingOn = true
                         worldSound.play(dev.inkweaver.app.sound.SoundEvent.PAPER_WIND_TAIL)
                     }
@@ -299,7 +302,6 @@ internal class TransitionDriver(
                         snapshotFrame(dt).copy(
                             painting = (waitingInk || steady) && completion?.isPainting == true,
                             waitingInk = waitingInk,
-                            makingElapsedSec = timeline.makingSec,
                             title = design?.name.takeIf { steady },
                             story = design?.story.takeIf { steady },
                             mood = design?.life?.mood.takeIf { steady },

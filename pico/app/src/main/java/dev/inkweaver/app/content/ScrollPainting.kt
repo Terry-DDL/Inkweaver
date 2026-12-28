@@ -26,7 +26,7 @@ import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 /**
  * The painted band of the cocoon (IW-240): any picture of [WIDTH] by [HEIGHT] that goes all round the person in one
  * piece, `x` from behind over the left, the front and the right to behind again, [HEIGHT_M] high on the paper. [bake]
- * lays it on the paper [LEVELS] times, thinner for the later turns. [standIn] is the ink landscape of the unrolled
+ * lays it on the paper [LEVELS] times: with the painting, and bare. [standIn] is the ink landscape of the unrolled
  * scroll (IW-227), painted by code until real paintings take its place.
  */
 internal object ScrollPainting {
@@ -34,7 +34,7 @@ internal object ScrollPainting {
     const val HEIGHT = 512
     const val HEIGHT_M = 0.875f
     const val LEVELS = 2
-    private val STRENGTH = floatArrayOf(1f, 0.45f)
+    private val STRENGTH = floatArrayOf(1f, 0f)
     /** The stand-in is painted half as high and drawn out. */
     private const val BAND = HEIGHT / 2
     const val LAYERS = 3
