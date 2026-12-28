@@ -16,10 +16,6 @@ import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
-import dev.inkweaver.app.content.smoothstep
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** Vertex-coloured triangles of one ink shape. Pure Kotlin. */
 internal class InkShape {
@@ -81,55 +77,7 @@ internal class InkPiece(
     fun release() { material.close(); mesh.close() }
 }
 
-/**
- * The wash of ink that runs out softly over the ground while the AI works (IW-223, IW-232). In the world's metres; the
- * person stands at (0, 0, [PERSON_Z]) and looks toward -z. What is written round the person is BrushWriting's.
- */
-internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
-    private val holder = Entity().apply { setName("TheMaking") }.also { root.addChild(it) }
-    private var wash: InkPiece? = null
-    private val holderPlacement = MountedTransform()
-
-    /** The world's own origin within the stage's world root. */
-    fun holderAt(origin: Vector3) = holderPlacement.apply(holder, x = origin.x, y = origin.y, z = origin.z)
-
-    fun enqueue(queue: ArrayDeque<UploadTask>) {
-        queue += UploadTask("making_ground") { wash = InkPiece("making_wash", disc(), order, EnvironmentOrder.GROUND_INK, holder) }
-    }
-
-    /** Everything at [t] seconds of the making, [weight] of it left. */
-    fun advance(t: Float, weight: Float) {
-        val front = WorldInMaking.front(t)
-        wash?.showAt((1f - WorldInMaking.groundShare(t)) * weight * smoothstep(0.1f, 6f, front) * 0.8f, 0f, 0f, PERSON_Z, front, 1f, front)
-    }
-
-    fun hide() { wash?.show(0f) }
-
-    fun accumulateDrawn(add: (Entity?, Int) -> Unit) { wash?.let { if (it.shown) add(it.entity, it.triangles) } }
-
-    fun release() {
-        wash?.release(); wash = null
-        holder.destroy(true)
-    }
-
-    private fun disc(): InkShape = InkShape().apply {
-        val tone = PaperPlaceTones.linear(0xA79E8D)
-        val pale = PaperPlaceTones.linear(0xC4BCA9)
-        val centre = point(0f, 0.012f, 0f, pale, 0.75f)
-        for (i in 0..AROUND) {
-            val a = i * 2f * PI.toFloat() / AROUND
-            point(sin(a) * 0.82f, 0.012f, cos(a) * 0.82f, pale, 0.8f)
-            point(sin(a) * 0.985f, 0.012f, cos(a) * 0.985f, tone, 0.95f)
-        }
-        for (i in 0 until AROUND) {
-            val k = centre + 1 + i * 2
-            tri(centre, k, k + 2)
-            quad(k, k + 1, k + 3, k + 2)
-        }
-    }
-
-    companion object {
-        const val PERSON_Z = 7f
-        private const val AROUND = 72
-    }
+/** Where the person stands in a world's own metres: at (0, 0, [PERSON_Z]), looking toward -z. */
+internal object TheMaking {
+    const val PERSON_Z = 7f
 }

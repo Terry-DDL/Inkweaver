@@ -1080,7 +1080,7 @@ fun HomeStage(
             paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
-            worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)
+            worldController.paperPlace.setShown(w < 0.999f)
             worldController.paperPlace.setRangesShown(true)
             if (sharedReady) {
                 worldController.applyState(

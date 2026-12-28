@@ -42,19 +42,19 @@ internal object CocoonMotion {
     fun turned(turn: Int, s: Float): Float = TAU * (s / TURN_SECONDS[turn] + turn / 3f)
 
     /** Every turn adds a little white to the sum behind, which never closes. */
-    const val VEIL_MOST = 0.56f
+    const val VEIL_MOST = 0.4f
     fun veil(s: Float): Float = VEIL_MOST * (1f - exp(-s.coerceAtLeast(0f) / 6f))
 
     /** The faint hills in the paper: they grow slowly and are never finished, for nobody knows the world yet. */
     const val HILLS_MOST = 0.22f
     fun hills(s: Float): Float = HILLS_MOST * (1f - exp(-s.coerceAtLeast(0f) / 25f))
 
-    const val RING_ALPHA = 0.33f
+    const val RING_ALPHA = 0.42f
     /** The rings come one after another. */
     fun ring(turn: Int, s: Float): Float = RING_ALPHA * smoothstep(turn * 0.5f, turn * 0.5f + 1f, s)
 
     /** A ring's strength along itself, 0 its leading edge: full behind the edge, then lost in the sum. */
-    fun along(u: Float): Float = smoothstep(0f, 0.04f, u) * (1f - smoothstep(0.2f, 0.95f, u))
+    fun along(u: Float): Float = smoothstep(0f, 0.04f, u) * (1f - smoothstep(0.45f, 0.95f, u))
 }
 
 /** One wooden rod of the hand scroll, upright about its own middle: the same wood on the desk and on its way round. */
@@ -142,9 +142,10 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         if (!visible) return
         build(1)
         val centre = Vector3(0f, eyeY, 0f)
-        veil?.show(CocoonMotion.veil(s) * (1f - 0.45f * world) * cover, centre)
+        // The bare paper gives way to the world: white over faint ink would hide it.
+        veil?.show(CocoonMotion.veil(s) * (1f - world) * cover, centre)
         // The true outlines take the place of the guessed hills.
-        hills?.show(CocoonMotion.hills(s) * (1f - world) * cover, centre)
+        hills?.show(CocoonMotion.hills(s) * (1f - smoothstep(0f, 0.3f, world)) * cover, centre)
         for ((i, ring) in rings.withIndex()) {
             ring.show(CocoonMotion.ring(i, s) * (1f - 0.3f * world) * cover)
             if (ring.shown) PaintedBatchRenderer.setTransform(
@@ -201,13 +202,14 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     private fun ringShape(i: Int): InkShape = InkShape().apply {
         val middle = RING_MIDDLES[i]
         val half = 0.2f
+        // A wash of paper with a soft line along its lower edge: the line is what one sees travel round.
         val rows = listOf(
-            floatArrayOf(middle - half - 0.04f, 0f, 0.6f, 0f), floatArrayOf(middle - half, 0.02f, 0.55f, 1f),
-            floatArrayOf(middle - half + 0.02f, 0.05f, 1.06f, 1f), floatArrayOf(middle + half * 0.5f, 0.7f, 1.04f, 0.8f),
+            floatArrayOf(middle - half - 0.05f, 0f, 0.5f, 0f), floatArrayOf(middle - half - 0.012f, 0.02f, 0.42f, 1f),
+            floatArrayOf(middle - half + 0.012f, 0.05f, 1.08f, 0.9f), floatArrayOf(middle + half * 0.5f, 0.7f, 1.04f, 0.45f),
             floatArrayOf(middle + half, 1f, 1f, 0f),
         )
         // The head is where the ring begins; it leads as the ring turns.
-        sheet(1, rows, CocoonMotion.RADIUS - 0.03f - 0.02f * i, from = 0f, wave = 0.13f, shift = i * 2.1f) { CocoonMotion.along(it) }
+        sheet(1, rows, CocoonMotion.RADIUS - 0.03f - 0.02f * i, from = 0f, wave = 0.17f, shift = i * 2.1f) { CocoonMotion.along(it) }
     }
 
     private companion object {

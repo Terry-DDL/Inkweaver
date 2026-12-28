@@ -40,13 +40,16 @@ internal class EntryScenes(
     private val designer: AiDesigner,
     private val onWorldCommitted: (SoundPlan) -> Unit = {},
 ) {
-    /** The AI's world when its answer is known already, otherwise the person's own world to wait in, with nobody in it yet. */
+    /** The AI's world when its answer is known already, otherwise the person's own world, the drawn being in it. */
     suspend fun first(strokes: List<InkStroke>): PreparedKitScene? {
         val known = designer.remembered(StrokeToFormAdapter.toFormStrokes(strokes))
         // A remembered design that cannot be built is asked for like a new drawing, and so ends in the person's own version.
-        val built = known?.let { runWorldBuildSafely("remembered", { Log.w("InkweaverFreeInk", it) }) { completed(it, strokes) } }
-        return built ?: worlds.prepareDrawingScene(strokes, cancel(), body = false)
+        return known?.let { answered(it, strokes, "remembered") } ?: own(strokes)
     }
+
+    /** The world of an answer, or null when it cannot be built. */
+    suspend fun answered(design: FormDesign, strokes: List<InkStroke>, stage: String = "answered"): PreparedKitScene? =
+        runWorldBuildSafely(stage, { Log.w("InkweaverFreeInk", it) }) { completed(design, strokes) }
 
     suspend fun own(strokes: List<InkStroke>): PreparedKitScene? = worlds.prepareDrawingScene(strokes, cancel())
 

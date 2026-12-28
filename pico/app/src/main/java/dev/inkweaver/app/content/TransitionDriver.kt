@@ -228,6 +228,7 @@ internal class TransitionDriver(
                 launch { ai.ask() }
             }
             var uploadStartMs = SystemClock.elapsedRealtime()
+            var answerTaken = false
             var lastNanos = System.nanoTime()
             var uploadedLogged = false; var completeLogged = false; var sunChimed = false
             var windingOn = false
@@ -236,6 +237,17 @@ internal class TransitionDriver(
                 if (paused()) { lastNanos = 0L; continue }
                 // A large mesh can hold the main thread for a second: not before the paper has gone round.
                 val unrolled = timeline.waySec >= MOUNT_AT_SEC
+                // The answer before the own world stands: the own one is given up and only the answer's is built.
+                if (!mountedFirst && !answerTaken && firstJob != null && request.isCompleted) {
+                    answerTaken = true
+                    val design = (request.await().getOrNull() as? AiResult.Designed)?.design
+                    if (design != null) {
+                        firstJob?.cancel()
+                        unshown.free()
+                        firstJob = with(unshown) { build { scenes.answered(design, snap.strokes) ?: scenes.own(snap.strokes) } }
+                        Log.i(TRANSITION_TAG, "ai_before_own since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs}")
+                    }
+                }
                 if (!mountedFirst && unrolled && firstJob?.isCompleted == true) {
                     val built = firstJob.await()
                     firstJob = null

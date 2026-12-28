@@ -109,17 +109,8 @@ internal class MountedWorld(
     private var lastHandoverGlow: Float = 0f
     private var lastMistUpdateSec = -1f
     private var lastCurrentUpdateSec = -1f
-    private var makingActive = false
-    /** Where each static batch stands, seen from the person, and its step among the ranges. */
-    private class Piece(val batch: MountedBatch, val distance: Float, var step: Int = 0, var made: Float = 1f) {
-        val ink = MountedTransform()
-    }
-    private val pieces = LinkedHashMap<MountedBatch, Piece>()
-    private var madeOpacity = -1f
-    /** How far each layer has come out of the mist, and the bloom and opacity it was last shown with. */
-    private val made = FloatArray(PaintLayer.entries.size) { 1f }
-    private var shownBloom = 0f
-    private var shownOpacity = 0f
+    /** Where each static batch is placed, for what of it drifts. */
+    private val pieces = LinkedHashMap<MountedBatch, MountedTransform>()
 
     /** The touchable things of this world and their invisible colliders (IW-16A). Mounted last, freed in [release]. */
     private val touchTargets: List<TouchTarget> = prepared.touchTargets
@@ -426,7 +417,7 @@ internal class MountedWorld(
                         val (sliced, window) = pair
                         val subPm = PreparedBatchModels(sliced, pm.bounds, pm.order + si, isDynamic = false)
                         PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, subPm, "b_${idx}_s$si", parent, texture, sampler, bloomWindow = window)
-                        queue += measured(subPm)
+                        queue += measured()
                     }
                 } else if (
                     (pm.batch.layer == PaintLayer.MIDDLE || pm.batch.layer == PaintLayer.NEAR) &&
@@ -440,23 +431,23 @@ internal class MountedWorld(
                             val (sliced, window) = pair
                             val subPm = PreparedBatchModels(sliced, pm.bounds, pm.order + bi, isDynamic = false)
                             PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, subPm, "b_${idx}_r$bi", parent, texture, sampler, bloomWindow = window)
-                            queue += measured(subPm)
+                            queue += measured()
                         }
                     } else {
                         PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler, bloomWindow = bands[0].second)
-                        queue += measured(pm)
+                        queue += measured()
                     }
                 } else if (pm.batch.texture == PaintTexture.MIST) {
                     val sub = ArrayDeque<UploadTask>()
                     PaintedBatchRenderer.enqueueBatch(sub, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler)
-                    sub += measured(pm)
+                    sub += measured()
                     sub += UploadTask("mist_track_$idx") {
                         group.batches.lastOrNull()?.let { mistBatches += idx to it }
                     }
                     queue += optionalOrnament("mist_$idx", sub)
                 } else {
                     PaintedBatchRenderer.enqueueBatch(queue, group, drawOrderGroup, pm, "b_$idx", parent, texture, sampler)
-                    queue += measured(pm)
+                    queue += measured()
                 }
             }
         }
@@ -553,10 +544,6 @@ internal class MountedWorld(
         queue += UploadTask("touch_colliders") {
             acts.bind()
             for (other in others) other.bind()
-            val ranges = pieces.values.filter { it.batch.layer == PaintLayer.RIDGES }
-            val far = ranges.maxOfOrNull { it.distance } ?: 0f
-            val near = ranges.minOfOrNull { it.distance } ?: 0f
-            for (p in ranges) p.step = rangeStep(p.distance, near, far)
             for (target in touchTargets) if (target.kind == TouchKind.SCHOOL) {
                 for (mover in group.movers) {
                     if (!mover.kind.schooling) continue
@@ -675,12 +662,9 @@ internal class MountedWorld(
     private fun parentOf(layer: PaintLayer): Entity = sceneryRoots[layer] ?: swellRoot
 
     /** Wraps an optional ornament's upload tasks so any failure logs and leaves it out without stopping the world (IW-76 PM #1). */
-    /** Queued right after a batch: remembers how far from the person it stands. */
-    private fun measured(models: PreparedBatchModels) = UploadTask("measure") {
-        val batch = models.batch
-        var sum = 0f
-        for (i in batch.indices) sum += kotlin.math.hypot(batch.positions[i * 3], batch.positions[i * 3 + 2] - TheMaking.PERSON_Z)
-        group.batches.lastOrNull()?.let { pieces[it] = Piece(it, sum / batch.indices.size.coerceAtLeast(1)) }
+    /** Queued right after a batch: a place of its own for it. */
+    private fun measured() = UploadTask("measure") {
+        group.batches.lastOrNull()?.let { pieces[it] = MountedTransform() }
     }
 
     private fun optionalOrnament(name: String, tasks: ArrayDeque<UploadTask>, onSkip: () -> Unit = {}): List<UploadTask> =
@@ -754,8 +738,6 @@ internal class MountedWorld(
 
     /** Ink at [p] = 0, all colours at 1. */
     fun apply(p: Float, w: Float) {
-        shownBloom = p
-        shownOpacity = w
         show(p, w, height = { 1f }, lines = 1f)
     }
 
@@ -857,7 +839,7 @@ internal class MountedWorld(
     private fun showScenery(p: Float, w: Float, height: (PaintLayer) -> Float, lines: Float) {
         for (b in group.batches) {
             val (a, z) = b.bloomWindow ?: MeadowMount.bloomWindowFor(b.layer)
-            val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer) * ((if (makingActive) pieces[b]?.made else null) ?: made[b.layer.ordinal])
+            val op = if (b.layer == PaintLayer.SCULPTURE) w * lines else w * height(b.layer)
             PaintedBatchRenderer.applyBloom(b, smoothstep(a, z, p), op)
         }
         carpet?.rise(p, w * height(PaintLayer.NEAR))
@@ -873,8 +855,8 @@ internal class MountedWorld(
             }
             val k = smoothstep(a, z, p)
             // In ink, blades and blossoms are a faint trace, not black splinters; they gain their weight with their colour.
-            val trace = if (meta == null) 1f else WorldInMaking.inkShare(meta.isFlower, k)
-            PaintedBatchRenderer.applyInstancedBloom(b, k, w * height(b.layer) * made[b.layer.ordinal] * trace)
+            val trace = if (meta == null) 1f else inkShare(meta.isFlower, k)
+            PaintedBatchRenderer.applyInstancedBloom(b, k, w * height(b.layer) * trace)
         }
     }
 
@@ -957,61 +939,6 @@ internal class MountedWorld(
         }
     }
 
-    /**
-     * While the AI works the being's lines breathe and the world is made around it, by the schedule of [WorldInMaking].
-     */
-    fun applyMaking(elapsedSec: Float, weight: Float, inHandover: Boolean = false) {
-        val w = weight.coerceIn(0f, 1f)
-        val making = w > 1e-4f
-        // Subtle breathing thickness on the waiting ink drawing (IW-77).
-        if (isRawDrawing && (making || makingActive)) drawingBreathZ = if (making) 1f + sin(elapsedSec * 1.45f) * 0.16f * w else 1f
-        val was = makingActive
-        makingActive = making
-        // While one world passes into another, what is in view stays as it was.
-        if (inHandover) return
-        if (making) rise(elapsedSec) else if (was) standComplete()
-    }
-
-    /** Ranges push up one behind another, far first; trees and rocks are written up from the root, the near first. */
-    private fun rise(t: Float) {
-        var changed = false
-        for (p in pieces.values) {
-            val layer = p.batch.layer
-            if (layer == PaintLayer.SCULPTURE) continue
-            val h = when (layer) {
-                PaintLayer.RIDGES -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.RANGE, p.step), 4f)
-                PaintLayer.MIDDLE -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.TREES) + p.distance / 30f, 3f)
-                else -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.ROCKS) + p.distance / 30f, 3f)
-            }
-            val now = smoothstep(0f, 0.6f, h)
-            if (now != p.made) { p.made = now; changed = true }
-            p.ink.apply(p.batch.inkEntity, sy = h.coerceAtLeast(0.001f))
-        }
-        // Grass stands up where the ink has passed; what else moves comes with the trees.
-        val front = WorldInMaking.front(t)
-        for ((b, meta) in fieldMetas) {
-            val up = ((front - meta.meanRadius) / 6f).coerceIn(0f, 1f)
-            meta.inkAt(b, height = up.coerceAtLeast(0.001f))
-        }
-        val middle = smoothstep(0f, 1.5f, t - WorldInMaking.at(WorldInMaking.Part.TREES))
-        val close = smoothstep(0f, 1.5f, t - WorldInMaking.at(WorldInMaking.Part.GROUND))
-        if (middle != made[PaintLayer.MIDDLE.ordinal] || close != made[PaintLayer.NEAR.ordinal]) changed = true
-        made[PaintLayer.MIDDLE.ordinal] = middle
-        made[PaintLayer.NEAR.ordinal] = close
-        // Opacities only while something comes in: the transforms above are cheap, this is not.
-        if (changed || shownOpacity != madeOpacity) { madeOpacity = shownOpacity; showScenery(shownBloom, shownOpacity, { 1f }, lines = 1f) }
-    }
-
-    private fun standComplete() {
-        for (p in pieces.values) if (p.batch.layer != PaintLayer.SCULPTURE) {
-            p.made = 1f
-            p.ink.apply(p.batch.inkEntity)
-        }
-        for ((b, meta) in fieldMetas) meta.inkAt(b)
-        made.fill(1f)
-        showScenery(shownBloom, shownOpacity, { 1f }, lines = 1f)
-    }
-
     /** [head] is the person's head in this world's local metres, or null when it is unknown. */
     fun animate(timeSec: Float, touch: TouchEvent? = null, head: FloatArray? = null, suppressReactions: Boolean = false) {
         val dt = if (lastAnimateSec.isNaN()) 0f else (timeSec - lastAnimateSec).coerceIn(0f, 0.05f)
@@ -1043,7 +970,7 @@ internal class MountedWorld(
                 c.animate(timeSec, if (layer == PaintLayer.NEAR) nearLean else 0f, storm = isStorm, gustShare = gust * layerScale)
             }
             // Local grass bend sampled per field position so the viewer sees where the being runs/calls.
-            if (!makingActive && standing) {
+            if (standing) {
                 for ((b, meta) in fieldMetas) {
                     val localGust = airField.sampleAt(meta.meanX, meta.meanZ)
                     val strength = kotlin.math.abs(localGust)
@@ -1053,11 +980,11 @@ internal class MountedWorld(
                 }
             }
         }
-        if (!makingActive && mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
+        if (mistBatches.isNotEmpty() && (timeSec - lastMistUpdateSec >= 0.10f || timeSec < lastMistUpdateSec)) {
             lastMistUpdateSec = timeSec
             for ((idx, mb) in mistBatches) {
                 val drift = sin(timeSec * 0.14f + idx * 0.9f) * 0.55f
-                pieces[mb]?.ink?.apply(mb.inkEntity, x = drift)
+                pieces[mb]?.apply(mb.inkEntity, x = drift)
                 PaintedBatchRenderer.setTransform(mb.colorEntity, pos = Vector3(drift, 0f, 0f))
                 mb.colorOpaqueEntity?.let { PaintedBatchRenderer.setTransform(it, pos = Vector3(drift, 0f, 0f)) }
             }
@@ -1162,7 +1089,7 @@ internal class MountedWorld(
         val alpha = if (dt <= 0f) 0f else 1f - exp(-TouchNumbers.CREATURE_TURN_RATE * dt)
         subjectTurn += (target - subjectTurn) * alpha
         if (kotlin.math.abs(subjectTurn) < 1e-4f) subjectTurn = 0f
-        if (isRawDrawing && !makingActive) {
+        if (isRawDrawing) {
             // Gentle breathing thickness when the drawing stands on its own with no AI answer (IW-77).
             drawingBreathZ = 1f + sin(timeSec * 1.35f) * 0.12f
         }
@@ -1394,3 +1321,11 @@ internal class MountedWorld(
         private const val AMBIENT_STEP_SEC = 0.033f
     }
 }
+
+/** How much of a blade or blossom shows at [bloom] of its colour: faint and few in ink, whole in colour. */
+internal fun inkShare(flower: Boolean, bloom: Float): Float {
+    val ink = if (flower) 0f else INK_GRASS
+    return ink + (1f - ink) * bloom.coerceIn(0f, 1f)
+}
+
+private const val INK_GRASS = 0.3f

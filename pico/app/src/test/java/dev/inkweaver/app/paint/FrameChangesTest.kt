@@ -173,9 +173,4 @@ class FrameChangesTest {
         assertTrue(ink.scale(1f, 1f, 1f))
         assertFalse(ink.scale(1f, 1f, 1f))
     }
-
-    @Test fun ridgeStepsFollowMountedDistance() {
-        assertEquals(listOf(0, 1, 2), listOf(72f, 54f, 30f).map { rangeStep(it, 30f, 72f) })
-        assertEquals(0, rangeStep(72f, 72f, 72.5f))
-    }
 }

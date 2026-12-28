@@ -1,7 +1,7 @@
 package dev.inkweaver.app.content
 
 import dev.inkweaver.app.content.EnterWorldTimeline.Phase
-import dev.inkweaver.app.paint.WorldInMaking
+import dev.inkweaver.app.paint.inkShare
 import dev.inkweaver.app.TestSeed
 import kotlin.math.abs
 import kotlin.random.Random
@@ -11,7 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** IW-49: black-and-white world in the making while waiting for the AI. */
-class WorldInMakingTest {
+class WayInTest {
     @get:org.junit.Rule val seedSaid = TestSeed
 
     private fun advance(tl: EnterWorldTimeline, seconds: Float, dt: Float = 0.05f, check: () -> Unit = {}) {
@@ -91,7 +91,7 @@ class WorldInMakingTest {
         assertTrue(tl.onWorldUploaded(tl.generation))
         advance(tl, 60.0f) {
             assertEquals(0f, tl.bloomProgress, 0f)
-            assertEquals("the own world is not the answer", 0f, tl.worldOpacity, 0f)
+            assertTrue("the own world stays in ink behind the paper", tl.worldOpacity <= EnterWorldTimeline.INK_WAIT_MOST)
         }
         assertEquals(Phase.WAITING_INK, tl.phase)
         advance(tl, 2.0f + EnterWorldTimeline.INK_HOLD_SECONDS + 0.5f)
@@ -144,11 +144,32 @@ class WorldInMakingTest {
                 assertTrue("$said: the world cuts in at $t", tl.worldOpacity - seen < 0.05f)
                 assertTrue("$said: the paper returns or cuts at $t", tl.windOpacity <= cover && cover - tl.windOpacity < 0.05f)
                 if (tl.worldOpacity < 0.5f) assertEquals("$said: nothing but sheet at $t", 1f, tl.windOpacity, 0f)
-                if (t < minOf(delay, 60f)) assertEquals("$said: a world nobody knows at $t", 0f, tl.worldOpacity, 0f)
+                if (t < minOf(delay, 60f)) assertTrue("$said: clear before the answer at $t", tl.worldOpacity <= EnterWorldTimeline.INK_WAIT_MOST)
                 wound = tl.waySec; seen = tl.worldOpacity; cover = tl.windOpacity
                 assertTrue("$said: never ends", t < 80f)
             }
             assertEquals(said, 0f, tl.windOpacity, 0f)
+        }
+    }
+
+    /** One picture every two seconds: however long the wait, each shows more of the person's own world than the last. */
+    @Test
+    fun whileTheAnswerIsAwaitedEveryPictureShowsMoreOfTheOwnWorld() {
+        val random = Random(TestSeed.value)
+        repeat(20) { run ->
+            val tl = EnterWorldTimeline()
+            tl.onEnter(waitForAi = true)
+            advance(tl, random.nextFloat() * 6f)
+            assertTrue(tl.onWorldUploaded(tl.generation))
+            var before = 0f
+            repeat(22) { picture ->
+                advance(tl, 2f)
+                val said = "seed ${TestSeed.value} run $run picture $picture: ${tl.worldOpacity} after $before"
+                assertTrue(said, tl.worldOpacity > before + 0.003f && tl.worldOpacity <= EnterWorldTimeline.INK_WAIT_MOST)
+                assertEquals(said, 1f - tl.worldOpacity, tl.paperOpacity, 1e-6f)
+                before = tl.worldOpacity
+            }
+            assertTrue("half clear in the end: $before", before >= 0.5f)
         }
     }
 
@@ -204,23 +225,6 @@ class WorldInMakingTest {
             assertEquals(0f, tl.waySec, 0f)
             assertFalse(tl.waitForAi)
         }
-    }
-
-    @Test
-    fun theWorldOnlyEverGrowsAndComesSoftly() {
-        var front = 0f
-        var stands = 0f
-        var t = 0f
-        while (t < 90f) {
-            assertTrue("the ink goes back at $t", WorldInMaking.front(t) >= front)
-            front = WorldInMaking.front(t)
-            val now = WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.RANGE, 1))
-            assertTrue("shakes or overshoots at $t", now >= stands && now <= 1f && now - stands < 0.05f)
-            stands = now
-            t += 0.05f
-        }
-        assertEquals(WorldInMaking.GROUND_REACH, front, 1e-3f)
-        assertEquals(1f, stands, 0f)
     }
 
     /** A picture every three seconds, from any moment on: every ring has moved. */
@@ -297,14 +301,8 @@ class WorldInMakingTest {
 
     @Test
     fun inInkBladesAreFaintAndInColourWhole() {
-        assertTrue(WorldInMaking.inkShare(flower = false, bloom = 0f) < 0.5f)
-        assertEquals(0f, WorldInMaking.inkShare(flower = true, bloom = 0f), 0f)
-        for (flower in listOf(true, false)) assertEquals(1f, WorldInMaking.inkShare(flower, 1f), 1e-6f)
-    }
-
-    @Test
-    fun theWaitingMotionComesToRest() {
-        assertEquals(1f, WorldInMaking.gather(0f), 1e-4f)
-        assertEquals(0f, WorldInMaking.gather(0.5f), 1e-4f)
+        assertTrue(inkShare(flower = false, bloom = 0f) < 0.5f)
+        assertEquals(0f, inkShare(flower = true, bloom = 0f), 0f)
+        for (flower in listOf(true, false)) assertEquals(1f, inkShare(flower, 1f), 1e-6f)
     }
 }
