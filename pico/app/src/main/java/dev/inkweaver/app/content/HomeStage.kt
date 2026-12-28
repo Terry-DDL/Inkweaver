@@ -932,8 +932,7 @@ fun HomeStage(
                         val event = awaitPointerEvent()
                         // One owner for each press, from the first finger down to the last one up.
                         if (event.type == PointerEventType.Press && event.changes.count { it.pressed } == 1) {
-                            val by = handTouching(event.changes.first { it.pressed }.interactionKindExtra)
-                            press.down(hands.pressIsStroke(by), by)
+                            press.down(handTouching(event.changes.first { it.pressed }.interactionKindExtra))
                         }
                         if (event.type == PointerEventType.Release && event.changes.none { it.pressed }) press.up()
                         // With the brush in the hand a drag draws, and neither strokes nor points.
