@@ -168,4 +168,53 @@ class HandActsTest {
             }
         }
     }
+
+    @Test fun onlyAHandSeenToOpenLetsGoAndADropForgetsWhatWasOpen() {
+        val random = Random(seed)
+        val open = handJoints(TestGesture.OPEN)
+        val pinch = handJoints(TestGesture.PINCH)
+        repeat(40) {
+            val lost = Run()
+            lost.play(open, 200)
+            lost.play(pinch, 300)
+            lost.play(pinch, 500L + random.nextInt(2_000), lost = true)
+            assertEquals("seed $seed", 1, lost.letsGo)
+            assertFalse("seed $seed: a lost hand presses nothing", lost.grip.released)
+            val opened = Run()
+            opened.play(open, 200)
+            opened.play(pinch, 300)
+            var released = false
+            repeat(60) {
+                opened.play(open, 11)
+                released = released || opened.grip.released
+            }
+            assertTrue("seed $seed", released)
+            val gone = Run()
+            gone.play(open, 200)
+            gone.grip.drop()
+            gone.play(pinch, 300L + random.nextInt(600))
+            assertEquals("seed $seed: it was closed already when the thing came", 0, gone.takes)
+        }
+    }
+
+    @Test fun oneActIsAnsweredOnceAndOnlyTapsOnTheBeingCall() {
+        val random = Random(seed)
+        repeat(100) {
+            val rules = TapRules(HandCall())
+            var now = 10_000L
+            assertTrue("seed $seed", rules.stroked(now))
+            now += random.nextInt(800)
+            assertEquals("seed $seed: a tap elsewhere is never held back", Tap.TOUCH, rules.tapped(false, now))
+            assertEquals("seed $seed", Tap.NONE, rules.tapped(true, now))
+            now += 2_000
+            assertEquals("seed $seed", Tap.TOUCH, rules.tapped(true, now))
+            assertFalse("seed $seed: the tap has answered", rules.stroked(now + random.nextInt(800)))
+            now += 900 + random.nextInt(500)
+            assertEquals("seed $seed: elsewhere", Tap.TOUCH, rules.tapped(false, now))
+            assertEquals("seed $seed", Tap.CALL, rules.tapped(true, now + 50))
+            now += 5_000
+            assertEquals(Tap.TOUCH, rules.tapped(false, now))
+            assertEquals("seed $seed: two things are no call", Tap.TOUCH, rules.tapped(true, now + 100))
+        }
+    }
 }

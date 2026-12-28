@@ -25,20 +25,32 @@ internal class HandGrip(private val closed: (HandPose) -> Boolean) {
     private var closedAt = 0L
     /** Since when each hand has been open. A hand just found reads as open until its gesture has had time to show. */
     private val open = HashMap<HandSide, Long>()
+    /** Since when the holding hand has been seen open. */
+    private var openSeen = -1L
+
+    /** The last [update] let go because a hand that is seen opened; a hand that was only lost did not. */
+    var released = false
+        private set
 
     val holding: Boolean get() = side != null
 
-    /** The holding hand, or null. A hand that is lost or opens for less than [LET_GO_MS] does not let go. */
+    /** The holding hand, or null. A hand that is lost or opens for less than [OPEN_MS] does not let go. */
     fun update(nowMs: Long, hands: Hands, reaches: (HandPose) -> Boolean): HandPose? {
+        released = false
         side?.let { held ->
             val pose = hands[held]
             if (pose != null && closed(pose)) {
                 closedAt = nowMs
+                openSeen = -1L
                 last = pose
                 return pose
             }
-            if (nowMs - closedAt <= LET_GO_MS) return pose ?: last
-            drop()
+            val seenOpen = pose?.tracked == true
+            if (!seenOpen) openSeen = -1L else if (openSeen < 0L) openSeen = nowMs
+            if (nowMs - closedAt <= LET_GO_MS || seenOpen && nowMs - openSeen < OPEN_MS) return pose ?: last
+            released = seenOpen
+            side = null
+            last = null
         }
         for (each in HandSide.entries) {
             val pose = hands[each]
@@ -48,15 +60,19 @@ internal class HandGrip(private val closed: (HandPose) -> Boolean) {
                 side = each
                 last = pose
                 closedAt = nowMs
+                openSeen = -1L
                 return pose
             }
         }
         return null
     }
 
+    /** The thing is gone: nothing is held, and a hand has to be seen open anew. */
     fun drop() {
         side = null
         last = null
+        released = false
+        open.clear()
     }
 }
 
@@ -102,6 +118,32 @@ internal class HandPet {
     }
 }
 
+/** What a tap of the system's pointer or pinch on the world is. */
+internal enum class Tap { NONE, TOUCH, CALL }
+
+/**
+ * Keeps one act one act. A tap and a stroke of the being that come together are answered once, and only two taps on the
+ * being, one soon after the other, call it. What a tap does elsewhere is never held back.
+ */
+internal class TapRules(private val call: HandCall) {
+    private var tappedMs = -ONE_ACT_MS
+    private var strokedMs = -ONE_ACT_MS
+
+    fun tapped(onBeing: Boolean, nowMs: Long): Tap {
+        if (!onBeing) return Tap.TOUCH
+        if (nowMs - strokedMs < ONE_ACT_MS) return Tap.NONE
+        tappedMs = nowMs
+        return if (call.tap(nowMs)) Tap.CALL else Tap.TOUCH
+    }
+
+    /** True when a stroke at [nowMs] is not the act that a tap or a stroke has just been. */
+    fun stroked(nowMs: Long): Boolean {
+        if (nowMs - tappedMs < ONE_ACT_MS || nowMs - strokedMs < ONE_ACT_MS) return false
+        strokedMs = nowMs
+        return true
+    }
+}
+
 /** An open palm held up calls; the call stays for a while after the hand has gone down. */
 internal class HandCall {
     private var since = -1L
@@ -143,6 +185,7 @@ private const val AIM_SHARE = 0.7f
 internal const val LET_GO_MS = 200L
 /** Longer than a gesture takes to be told (90 ms). */
 private const val OPEN_MS = 150L
+private const val ONE_ACT_MS = 800L
 private const val ENTER_M = 0.1f
 private const val LEAVE_M = 0.22f
 private const val STROKE_STEP_M = 0.04f

@@ -50,15 +50,17 @@ internal object HandModel {
     private fun brushAxis(pose: HandPose, frame: HandFrame) =
         (pose.palmNormal + frame.forward * 0.56f + frame.across * 0.65f).unit()!!
 
-    private const val BRUSH_TIP = 1.16f
+    const val BRUSH_TIP = 1.16f
 
     fun brush(pose: HandPose): PaintedBatch {
         val frame = handFrame(pose.side, pose.joints)!!
-        val center = pose.pinchPoint
         val axis = brushAxis(pose, frame)
-        val across = frame.across.reject(axis).unit()!!
+        return brushAlong(pose.pinchPoint, axis, frame.across.reject(axis).unit()!!, frame.width)
+    }
+
+    /** A brush held at [center] by a hand [w] wide: [axis] runs from the handle to the hairs, [across] square to it. */
+    fun brushAlong(center: P3, axis: P3, across: P3, w: Float): PaintedBatch {
         val depth = axis.cross(across)
-        val w = frame.width
         val points = mutableListOf<P3>()
         val colors = mutableListOf<P3>()
         val faces = mutableListOf<Int>()

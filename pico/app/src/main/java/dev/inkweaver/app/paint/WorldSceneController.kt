@@ -12,6 +12,7 @@ import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
+import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.form.LifeStep
@@ -141,6 +142,19 @@ class WorldSceneController {
      */
     fun stageToSubjectLocal(point: Vector3): Vector3? =
         if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
+
+    /** The ground of the standing world round a place of the stage: its height, what it is, and whether it is free. */
+    class Footing(val y: Float, val underWater: Boolean, val sand: Boolean, val clear: Boolean)
+
+    /** The ground under a thing [wide] metres round at [x], [z] of the stage, or null while no world stands. */
+    fun footing(x: Float, z: Float, wide: Float): Footing? {
+        val world = standing?.takeIf { worldVisible } ?: return null
+        val local = world.root.convertPositionFrom(Vector3(x, 0f, z), null) ?: return null
+        val high = world.terrain?.lowest(local.x, local.z, wide) ?: 0f
+        val at = world.root.convertPositionTo(Vector3(local.x, high, local.z), null) ?: return null
+        val clear = world.obstacles.none { it.kind?.airborne != true && kotlin.math.hypot(local.x - it.x, local.z - it.z) < it.radius + wide }
+        return Footing(at.y, world.underWater, world.ground == Ground.SAND, clear)
+    }
 
     /**
      * Reports a touch on the standing world's first target of [kindName] (the enum name), at [x]/[y]/[z] when given or

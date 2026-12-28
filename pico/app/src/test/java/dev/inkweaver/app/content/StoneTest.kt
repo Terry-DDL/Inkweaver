@@ -1,0 +1,151 @@
+package dev.inkweaver.app.content
+
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.touch.minus
+import dev.inkweaver.app.touch.plus
+import dev.inkweaver.app.touch.times
+import dev.inkweaver.app.touch.unit
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.random.Random
+import org.junit.Assert.*
+import org.junit.Test
+
+class StoneTest {
+    private val seed = System.nanoTime()
+    private val random = Random(seed)
+    private fun range(a: Float, b: Float) = a + (b - a) * random.nextFloat()
+
+    private fun head(x: Float = range(-3f, 3f), z: Float = range(-3f, 3f), turn: Float = range(-3.14f, 3.14f), down: Float = range(-0.6f, 0.2f)) =
+        HeadView(x, range(1.0f, 1.8f), z, -sin(turn) * cos(down), sin(down), -cos(turn) * cos(down), cos(turn), -sin(turn))
+
+    private fun points(mesh: StoneMesh) = List(mesh.positions.size / 3) { P3(mesh.positions[it * 3], mesh.positions[it * 3 + 1], mesh.positions[it * 3 + 2]) }
+
+    @Test fun stoneAndPotAreSmallMeshesOfTheAskedSize() {
+        for (land in StoneLand.entries) {
+            val stone = StoneShapes.stone(land)
+            val pot = StoneShapes.pot()
+            assertTrue("${stone.triangles} + ${pot.triangles}", stone.triangles + pot.triangles <= 2_500)
+            for (mesh in listOf(stone, pot, StoneShapes.shadow())) {
+                assertEquals(mesh.positions.size / 3 * 4, mesh.colors.size)
+                assertTrue(mesh.indices.all { it in 0 until mesh.positions.size / 3 })
+            }
+            val p = points(stone)
+            assertEquals(StoneShapes.TOP_M, p.maxOf { it.y }, 1e-4f)
+            assertTrue("it reaches into the ground", p.minOf { it.y } < -0.1f)
+            val top = p.filter { it.y == StoneShapes.TOP_M }
+            assertTrue("width", top.maxOf { it.x } - top.minOf { it.x } in 0.22f..0.4f)
+        }
+    }
+
+    @Test fun theStoneFacesOutward() {
+        // The signed volume of the closed side of the rock and of the pot's wall: faces wound outward count as positive.
+        val mesh = StoneShapes.stone(StoneLand.MEADOW)
+        val p = points(mesh)
+        var volume = 0f
+        for (t in 0 until 36 * 2 * 14) {
+            val a = p[mesh.indices[t * 3]]; val b = p[mesh.indices[t * 3 + 1]]; val c = p[mesh.indices[t * 3 + 2]]
+            volume += (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)) / 6f
+        }
+        assertTrue("volume $volume", volume > 0.03f)
+    }
+
+    @Test fun itStandsAheadAndToTheRightAndClearOfWhatGrows() {
+        repeat(300) {
+            val head = head()
+            val spot = StoneSpot.beside(head) { _, _ -> true }
+            val dx = spot.x - head.x; val dz = spot.z - head.z
+            assertEquals("seed $seed", 1.0f, dx * head.rz - dz * head.rx, 1e-3f)
+            assertEquals("seed $seed", 0.7f, dx * head.rx + dz * head.rz, 1e-3f)
+            // Its front is towards the person.
+            val front = spot.at(P3(0f, 0f, 1f), 0f) - P3(spot.x, 0f, spot.z)
+            assertTrue("seed $seed", front.x * -dx + front.z * -dz > 0.99f * hypot(dx, dz))
+            // A tree stands where it would be.
+            val clear = { x: Float, z: Float -> hypot(x - spot.x, z - spot.z) > 0.4f }
+            val moved = StoneSpot.beside(head, clear)
+            assertTrue("seed $seed", clear(moved.x, moved.z))
+            assertTrue("seed $seed: still at the right", (moved.x - head.x) * head.rx + (moved.z - head.z) * head.rz > 0.5f)
+            val nowhere = StoneSpot.beside(head) { _, _ -> false }
+            assertEquals("seed $seed", spot.x, nowhere.x, 1e-4f)
+        }
+    }
+
+    @Test fun itIsLeftBehindOnlyWhenFarAndUnseen() {
+        repeat(300) {
+            val spot = StoneSpot(range(-2f, 2f), range(-2f, 2f), 0f)
+            val way = range(-3.14f, 3.14f)
+            fun looking(far: Float, at: Boolean): HeadView {
+                val x = spot.x + far * sin(way); val z = spot.z + far * cos(way)
+                val view = (P3(spot.x - x, StoneShapes.TOP_M - 1.6f, spot.z - z)).unit()!! * if (at) 1f else -1f
+                return HeadView(x, 1.6f, z, view.x, view.y, view.z)
+            }
+            assertFalse("seed $seed", spot.leftBehind(looking(range(0.3f, 5.9f), at = false)))
+            assertFalse("seed $seed: seen", spot.leftBehind(looking(range(6.1f, 30f), at = true)))
+            assertTrue("seed $seed", spot.leftBehind(looking(range(6.1f, 30f), at = false)))
+        }
+    }
+
+    @Test fun onASlopeEverythingStandsOnTheStone() {
+        repeat(100) {
+            val spot = StoneSpot(range(-4f, 4f), range(-4f, 4f), range(-180f, 180f))
+            val ground = range(-2f, 3f)
+            val on = spot.at(StoneThings.SEAL, ground)
+            assertEquals("seed $seed", ground + StoneShapes.TOP_M, on.y, 1e-4f)
+            assertTrue("seed $seed", hypot(on.x - spot.x, on.z - spot.z) < StoneShapes.HALF_WIDE_M)
+        }
+    }
+
+    @Test fun thePadsLieOverTheThingsAsThePersonSeesThem() {
+        repeat(300) {
+            val middle = P3(range(-2f, 2f), range(0f, 1f), range(-2f, 2f))
+            val eyes = middle + P3(range(-2f, 2f), range(0.3f, 1.5f), range(-2f, 2f))
+            val thing = middle + P3(range(-0.1f, 0.1f), range(-0.1f, 0.1f), range(-0.1f, 0.1f))
+            val (right, up) = onPad(thing, middle, eyes) ?: return@repeat
+            val n = (eyes - middle).unit()!!
+            val side = P3(n.z, 0f, -n.x).unit()!!
+            val high = P3(n.y * side.z - n.z * side.y, n.z * side.x - n.x * side.z, n.x * side.y - n.y * side.x)
+            val place = middle + side * right + high * up
+            val a = (place - eyes).unit()!!; val b = (thing - eyes).unit()!!
+            assertTrue("seed $seed: ${a.x - b.x} ${a.y - b.y}", abs(a.x - b.x) + abs(a.y - b.y) + abs(a.z - b.z) < 1e-3f)
+            assertTrue("seed $seed: up is up", high.y >= 0f)
+        }
+    }
+
+    @Test fun onlyAHeldBrushDrawsAndItGoesBack() {
+        val lines = ArrayList<LineStep>()
+        val brush = BrushHold { step, _ -> lines.add(step) }
+        val at = P3(0f, 0f, -1f)
+        brush.press(0, at); brush.drag(10, at); brush.release(20)
+        assertTrue("an empty hand draws nothing", lines.isEmpty())
+        brush.tapPot(100)
+        assertTrue(brush.held)
+        brush.press(200, at); brush.drag(300, at)
+        brush.tick(20_000)
+        assertTrue("not while it draws", brush.held)
+        brush.release(20_000)
+        assertEquals(listOf(LineStep.BEGIN, LineStep.MOVE, LineStep.END), lines)
+        brush.tick(20_000 + BrushHold.BACK_AFTER_MS - 1)
+        assertTrue(brush.held)
+        brush.tick(20_000 + BrushHold.BACK_AFTER_MS)
+        assertFalse(brush.held)
+        brush.tapPot(40_000)
+        brush.press(40_100, at)
+        brush.tapPot(40_200)
+        assertFalse("a tap on the pot puts it back", brush.held)
+        assertEquals("the line is ended", LineStep.END, lines.last())
+    }
+
+    /** The way back: whatever is done with the brush, holding the seal breaks it. */
+    @Test fun theSealStillBreaksWithTheBrushInTheHand() {
+        val brush = BrushHold { _, _ -> }
+        brush.tapPot(0)
+        brush.press(1, P3(0f, 0f, -1f))
+        val crush = SealCrush()
+        crush.held = true
+        var burst = false
+        repeat(600) { burst = crush.tick(1f / 60f) || burst }
+        assertTrue(burst)
+    }
+}

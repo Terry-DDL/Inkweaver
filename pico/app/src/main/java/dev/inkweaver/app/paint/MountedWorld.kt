@@ -45,6 +45,9 @@ internal class MountedWorld(
 ) {
     val ground: Ground = prepared.ground
     val terrain = prepared.terrain
+    /** What stands in this world, for whatever else has to stand on its ground. */
+    val obstacles = prepared.obstacles
+    val underWater = prepared.palette.water != null
     val nearGround: NearGroundKey = prepared.nearGround.key
 
     /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */
