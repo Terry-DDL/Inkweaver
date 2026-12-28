@@ -89,7 +89,8 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     /** The paper, once its picture is on the GPU. */
     fun paint(picture: TextureResource) {
         if (painted) return
-        paper = List(2 * SEGMENTS) { piece("paper_$it", band(it % 2, it / 2), 110, picture) }
+        // Pieces at one distance are drawn in any order, and show as patches: each ribbon of each turn has its own place.
+        paper = List(2 * SEGMENTS) { piece("paper_$it", band(it % 2, it / 2), PAPER_ORDER + 2 * (it / 2 / PER_TURN) + it % 2, picture) }
     }
 
     /**
@@ -214,6 +215,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         const val SEGMENTS = PER_TURN * CocoonMotion.TURNS
         val STEP = 2f * PI.toFloat() / PER_TURN
         const val THREADS = 5
+        const val PAPER_ORDER = 104
         const val DEG = (180.0 / PI).toFloat()
         /** Heights across the band, and whether the paper is whole there. */
         val ROWS = listOf(-1f to false, -0.62f to true, 0f to true, 0.62f to true, 1f to false)

@@ -83,7 +83,15 @@ internal object BrushPlan {
                 }
                 Written.BLOSSOM -> {
                     val y = next(0.02f, 0.14f)
-                    stroke(line(21) { u -> val a = u * 5.2f; round + 0.05f * cos(a) * (1f - 0.45f * u) to y + 0.045f * sin(a) * (1f - 0.45f * u) }, 0.028f, 0xB5402F, 0.88f, 4f)
+                    // Five petals in one stroke.
+                    stroke(
+                        line(61) { u ->
+                            val a = u * 2f * PI.toFloat() + lean
+                            val r = 0.012f + 0.05f * kotlin.math.abs(sin(2.5f * a))
+                            round + r * cos(a) to y + r * sin(a)
+                        },
+                        0.017f, 0xB5402F, 0.88f, 4f,
+                    )
                 }
                 Written.REEDS -> {
                     val tall = next(0.14f, 0.24f)

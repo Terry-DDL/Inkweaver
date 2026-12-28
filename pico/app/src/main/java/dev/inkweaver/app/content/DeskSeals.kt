@@ -102,7 +102,9 @@ internal class DeskSeals {
         val light = unlit().also { it.setBaseColor(Color4(1f, 0.97f, 0.82f, 1f)) }
         val steps = (1..CRACK_STEPS).map { i ->
             val step = Entity().apply { setName("InkSealCrack$i") }.also { group.addChild(it) }
-            add(step, "SealCrack$i", data(SealModels.cracks(SEAL_SET, i / CRACK_STEPS.toFloat())), Vector3(0f, 0f, 0f), material = light, order = 98)
+            val lines = SealModels.cracks(SEAL_SET, i / CRACK_STEPS.toFloat())
+            // The first step may hold no line yet, and the engine takes no empty mesh.
+            if (lines.indices.isNotEmpty()) add(step, "SealCrack$i", data(lines), Vector3(0f, 0f, 0f), material = light, order = 98)
             step.enabled = false
             step
         }
