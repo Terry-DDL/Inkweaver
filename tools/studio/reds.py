@@ -23,8 +23,8 @@ def why():
     """What Gradle said when nothing ran, so that it can be read without the log."""
     log = Path("/tmp/tests.log")
     lines = log.read_text(errors="replace").splitlines() if log.exists() else []
-    told = [n for n, s in enumerate(lines) if s.startswith("e: ") or "went wrong" in s or "Caused by" in s or "OutOfMemory" in s or "exit value" in s]
-    return [lines[m][:300] for n in told[:8] for m in range(n, min(n + 3, len(lines)))] or lines[-15:]
+    told = [n for n, s in enumerate(lines) if s.startswith("e: ") or any(w in s for w in ("went wrong", "OutOfMemory", "exit value", "Could not", "No space"))]
+    return [lines[m][:300] for n in told[:8] for m in range(n, min(n + 4, len(lines)))] + lines[-12:]
 
 
 known = {s.strip() for s in KNOWN.read_text().splitlines() if s.strip() and not s.startswith("#")}
