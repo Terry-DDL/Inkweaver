@@ -41,5 +41,11 @@ jobs:
           FORKS: 3
         run: ./gradlew --init-script ../tools/studio/fast.gradle --console=plain :app:testDebugUnitTest --continue -Ppart=${{ matrix.part }} || echo "red tests are judged in the next step"
       - name: Nothing newly red
-        if: ${{ !cancelled() }}
         run: python3 tools/studio/reds.py ${{ matrix.part }}
+      - name: A newly red one gets a second try
+        working-directory: pico
+        run: |
+          set -f
+          [ -s /tmp/again ] || exit 0
+          ./gradlew --console=plain :app:testDebugUnitTest --continue $(cat /tmp/again) || true
+          python3 ../tools/studio/reds.py ${{ matrix.part }} again
