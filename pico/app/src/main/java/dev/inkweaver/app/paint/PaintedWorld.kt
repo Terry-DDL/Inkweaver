@@ -28,6 +28,11 @@ import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.WorldPlan
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.hypot
 
 class PaintLimits(
     /**
@@ -62,6 +67,8 @@ class PaintLimits(
 class PaintedMover(
     val kind: WorldKind, val batch: PaintedBatch, val items: List<WorldItem>,
     internal val nearOutline: PaintedBatch? = null,
+    /** One rendered copy to follow for each placement from the drawing. */
+    internal val drawnAnchors: List<Int> = emptyList(),
 )
 
 /** The vertices [from] until [to] of [batch] that one standing item added. */
@@ -130,8 +137,15 @@ class PaintedWorld private constructor(
     internal var itemRanges: Map<WorldItem, List<ItemRange>> = emptyMap()
         private set
 
-    /** The standing items the touch layer may make into targets, in layout order (IW-16A). */
+    /** The items in layout order, before cloud-world adjustments. */
     internal val worldItems: List<WorldItem> get() = layout.items
+
+    internal var scenerySubject: Boolean = false
+        private set
+
+    /** Where those items were painted, for touch targets that follow the visible world. */
+    internal var touchItems: List<WorldItem> = layout.items
+        private set
 
     /** Eye mesh vertex ranges for runtime gaze tracking and blinking (IW-65). */
     internal var eyeBindings: List<EyeBatchBinding> = emptyList()
@@ -149,6 +163,8 @@ class PaintedWorld private constructor(
     val batchCount get() = batches.size + movers.size + (if (shadows == null) 0 else 1) + (if (subjectShadow == null) 0 else 1)
 
     companion object {
+        /** A person's reach, in metres. */
+        private const val ARM_M = 0.6f
         /** Items nearer to the middle than this can act when touched. */
         const val ACT_RING = 30f
 
@@ -309,6 +325,7 @@ class PaintedWorld private constructor(
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
+            val scenerySubject = skinDesign?.parts?.isEmpty() == true
             // The summit above the clouds is painted and planted as meadow.
             val ground = if (world.land.summit) Ground.GRASS else world.ground
             val sun = world.plan.lightDir
@@ -386,7 +403,11 @@ class PaintedWorld private constructor(
                 dry && ground == Ground.SAND -> WorldHabitat.DESERT
                 else -> WorldHabitat.LAND
             }
-            val plan = DetailBudget(solids, world.items, seed, kit, dry && ground == Ground.SNOW, cancel, contourCounts, habitat)
+            // The budget treats drawn scenery as one mesh. A moving placement can expand into several copies.
+            val drawnMovers = world.items.filter { it.drawnScenery && WorldKit.moves(it.kind) }
+                .associateBy { it.copy(drawnScenery = false) }
+            val budgetItems = world.items.map { if (it.drawnScenery && WorldKit.moves(it.kind)) it.copy(drawnScenery = false) else it }
+            val plan = DetailBudget(solids, budgetItems, seed, kit, dry && ground == Ground.SNOW, cancel, contourCounts, habitat)
             val out = Batches()
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
@@ -436,7 +457,7 @@ class PaintedWorld private constructor(
             } else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             val nearOutlines = LinkedHashMap<WorldItem, PaintedBatch>()
-            for (p in plan.items) if (p.item.drawnScenery || !WorldKit.moves(p.item.kind)) {
+            for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
                 cancel.check()
                 val near = p.item.drawnScenery || p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
@@ -457,7 +478,7 @@ class PaintedWorld private constructor(
                 rawDrawing != null && !sea -> Ridges.build(Ridge.PEAKS, palette, PaperPlace.SEED, plan.ridgeDetail, cancel).map { PaperPlaceTones.soften(it, palette) }
                 else -> Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
             }
-            val movers = plan.items.filter { !it.item.drawnScenery && WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
+            val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val pieces = plan.mesh(group.first()).pieces
                 val clear = pieces.any { it.clear }
@@ -478,7 +499,22 @@ class PaintedWorld private constructor(
                     if (piece.clear) rim(m.positions, m.normals, paint, HOME)
                     b.addMetric(m.positions, m.normals, m.indices, paint)
                 }
-                PaintedMover(kind, b.build()!!, group.flatMap { WorldKit.copies(it.item) }, warm?.build())
+                val drawnAnchors = ArrayList<Int>()
+                val copies = buildList {
+                    for (placed in group) {
+                        val item = drawnMovers[placed.item] ?: placed.item
+                        val pose = when {
+                            kind == WorldKind.BUTTERFLY && item.drawnScenery -> clearOfRockAndFace(item, world.items)
+                            sea && item.drawnScenery && kind.schooling -> MoverAnimator.faceOrbit(item)
+                            kind == WorldKind.SONGBIRD && item.y == 0f -> item.copy(y = world.land.height(item.x, item.z))
+                            else -> item
+                        }
+                        val placementCopies = WorldKit.copies(pose)
+                        if (item.drawnScenery) drawnAnchors += size + placementCopies.size / 2
+                        addAll(placementCopies)
+                    }
+                }
+                PaintedMover(kind, b.build()!!, copies, warm?.build(), drawnAnchors)
             }
             val patches = if (dry) GroundLight(ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()
@@ -492,7 +528,7 @@ class PaintedWorld private constructor(
                 solids.map { it.mesh } + others.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } },
             )
             val sow = Sowing(under, world.items, world.paths, painter, seed, cancel,
-                if (sea) Seabed.CEILING else Float.MAX_VALUE, world.land, DrawnRock(plan, world.land, cancel))
+                if (sea) Seabed.CEILING else Float.MAX_VALUE, world.land, DrawnRock(plan, world.land, cancel), scenerySubject)
             when {
                 sea -> Seabed(sow).plant()
                 desert && patches != null -> DesertSand(patches, sow).plant()
@@ -523,6 +559,7 @@ class PaintedWorld private constructor(
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
             return PaintedWorld(world.mood, ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
                 .also { w ->
+                    w.scenerySubject = scenerySubject
                     w.itemRanges = ranges
                     w.nearOutlines = nearOutlines
                     w.eyeBindings = eyeSpecs
@@ -540,6 +577,27 @@ class PaintedWorld private constructor(
         private class ContourMetrics(val refDistance: Float, val worldScale: Float, val trueSize: Float)
 
         /** Computes true world scale, body size, and close-approach reference distance for subject contours (IW-77). */
+        /**
+         * Where a drawn butterfly starts: at its drawn place, or at the nearest one from which its whole flight stays out
+         * of every rock and an arm's length from the person.
+         */
+        private fun clearOfRockAndFace(item: WorldItem, items: List<WorldItem>): WorldItem {
+            // How far MoverAnimator takes a butterfly from its place: 0.55 m each way along x and z.
+            val flight = 0.55f * sqrt(2f) + item.reach
+            val rocks = items.filter {
+                it.kind == WorldKind.ROCK || it.kind == WorldKind.SCHOLAR_ROCK || it.kind == WorldKind.MOUNTAIN
+            }
+            fun clear(x: Float, z: Float) = hypot(x, z - WorldLayout.VIEWER_Z) > flight + ARM_M &&
+                rocks.none { hypot(x - it.x, z - it.z) <= it.core + flight }
+            for (n in 0..140) for (turn in 0 until if (n == 0) 1 else 16) {
+                val a = turn * (PI / 8).toFloat()
+                val x = item.x + cos(a) * n * 0.5f
+                val z = item.z + sin(a) * n * 0.5f
+                if (clear(x, z)) return item.copy(x = x, z = z)
+            }
+            return item
+        }
+
         private fun subjectContourMetrics(solids: List<Solid>, design: FormDesign?): ContourMetrics? {
             if (design == null || solids.isEmpty()) return null
             var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE

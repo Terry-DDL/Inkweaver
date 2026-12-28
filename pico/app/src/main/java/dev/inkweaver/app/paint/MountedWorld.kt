@@ -28,6 +28,7 @@ import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchNumbers
 import dev.inkweaver.app.touch.TouchReaction
+import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
 import kotlin.math.PI
 import kotlin.math.exp
@@ -136,6 +137,8 @@ internal class MountedWorld(
     private var lastSchoolTouch: TouchEvent? = null
     private val flocks = HashMap<MountedMover, Flock>()
     private val schoolTargets = HashMap<MoverFrames.School, TouchTarget>()
+    private val moverTargets = HashMap<MountedMover, List<TouchTarget>>()
+    private val moverReplies = HashMap<TouchTarget, Float>()
     private var lastAnimateSec: Float = Float.NaN
     private var lastRigUpdateSec: Float = -1f
     private var lastAmbientMoverSec = Float.NaN
@@ -145,7 +148,7 @@ internal class MountedWorld(
 
     /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
     private val otherTargets = prepared.others.map { it.target }
-    private val scenerySubject = prepared.layout?.items?.firstOrNull()?.drawnScenery == true
+    private val scenerySubject = prepared.design?.parts?.isEmpty() == true
     private val subjectTarget: TouchTarget? =
         touchTargets.firstOrNull { (it.kind == TouchKind.CREATURE || it.kind == TouchKind.SUBJECT) && it !in otherTargets }
     /** Procedural leg/wing/tail rig bound to dynamic sculpture batches (IW-35). Active only while moving. */
@@ -565,6 +568,12 @@ internal class MountedWorld(
                     break
                 }
             }
+            for (mover in group.movers) {
+                val index = mover.instanced.label.removePrefix("mv_").toIntOrNull() ?: continue
+                val model = prepared.movers.getOrNull(index) ?: continue
+                val targets = touchTargets.filter { TouchWorld.answersFor(it, mover.kind, model.items) }
+                if (targets.isNotEmpty()) moverTargets[mover] = targets
+            }
             if (touchTargets.isNotEmpty()) touchColliders = TouchColliders.mount(group.rootEntity, touchTargets)
             nearOutlines.ready()
         }
@@ -572,6 +581,10 @@ internal class MountedWorld(
 
     /** A tap on [target] at a point of this world, for the rules of the subject or the scenery (IW-43). */
     fun tapped(target: TouchTarget, x: Float, y: Float, z: Float, timeSec: Float) {
+        if (target.kind == TouchKind.ITEM && target.members.isNotEmpty()) {
+            moverReplies[target] = timeSec
+            return
+        }
         nearOutlines.touch(timeSec, target)
         if (target.faces.isNotEmpty()) return
         acts.clock = timeSec
@@ -934,6 +947,7 @@ internal class MountedWorld(
             flocks.values.forEach { it.reset() }
             for (mover in group.movers) for (school in mover.frames.schools) school.cadence.reset()
             lastSchoolTouch = null
+            moverReplies.clear()
             // Return, Reset and the AI's handover bring the living subject and its shadow home at once (IW-30).
             life?.reset()
             thing?.reset()
@@ -1252,22 +1266,37 @@ internal class MountedWorld(
                         live[i] = InstancePose(p.x + pass[0], p.y + pass[1], p.z + pass[2], p.yawRad, p.scale * grown, p.pitchRad, p.noseZ)
                     }
                 }
-                if (target != null) followTarget(target, school.members, live)
+                moverTargets[mover]?.forEach { movingTarget ->
+                    val replyAt = moverReplies[movingTarget]
+                    val reply = if (replyAt == null) 0f else TouchReaction.nearStir(timeSec - replyAt)
+                    // Only the copies just posed, so that no copy swells twice.
+                    for (i in movingTarget.members) if (i in school.members) {
+                        val p = live[i]
+                        val scale = p.scale * (1f + 0.2f * reply)
+                        live[i] = p.copy(scale = scale)
+                        // A box stands round a whole column and stays where it is.
+                        if (movingTarget.shape != TouchShape.BOX) {
+                            touchColliders?.follow(movingTarget, p.x, p.y, p.z, scale / mover.basePoses[i].scale)
+                        }
+                    }
+                }
                 for (i in school.members) {
                     val p = live[i]
                     // Keep the fish below the bottom of the scroll.
                     val pose = if (kind.schooling && p.x > 1.2f && p.z > -0.8f && p.z < 2.2f && p.y > 2.25f) {
                         p.copy(y = 2.25f)
                     } else p
+                    live[i] = pose
                     mover.instanced.instances.update(frames.ids[i], pose.toTransform())
                 }
+                if (target != null) followTarget(target, school.members, live)
             }
         }
     }
 
     /** Lays the flock's own movement over the path, with every nose along the way it really goes. */
     private fun steerFlock(mover: MountedMover, flock: Flock, i: Int, path: InstancePose, timeSec: Float, dt: Float): InstancePose {
-        val noseZ = mover.kind == WorldKind.BUTTERFLY || mover.kind == WorldKind.CRANE
+        val noseZ = mover.kind.schooling || mover.kind == WorldKind.BUTTERFLY || mover.kind == WorldKind.CRANE
         flock.step(i, dt, path.x, path.y, path.z)
         if (!flock.disturbed(i)) return path
         val before = MoverAnimator.computePose(mover.kind, mover.basePoses[i], i, timeSec - PATH_DT, mover.turns?.get(i) ?: 0f)
@@ -1329,6 +1358,8 @@ internal class MountedWorld(
         flocks.clear()
         lastSchoolTouch = null
         schoolTargets.clear()
+        moverTargets.clear()
+        moverReplies.clear()
         lastAnimateSec = Float.NaN
         lastRigUpdateSec = -1f
         lastRigTouchRef = null

@@ -1,8 +1,10 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
 import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Placement
 import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.SetPieces
 import dev.inkweaver.app.form.Setting
@@ -14,6 +16,8 @@ import dev.inkweaver.app.form.design
 import dev.inkweaver.app.form.parsed
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchReaction
+import dev.inkweaver.app.touch.TouchShape
+import dev.inkweaver.app.touch.TouchTargets
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -27,6 +31,107 @@ import org.junit.Test
 class TouchWorldTest {
 
     private fun built(name: String) = design(name).let { d -> d to PaintedWorld.of(FormEngine.build(d, 7, PaintLimits.FORM), d.skin, 7) }
+
+    @Test
+    fun drawnMoversHaveTargetsAtTheirPaintedCopies() {
+        val random = kotlin.random.Random(274)
+        repeat(8) { trial ->
+            val hill = if (trial % 2 == 0) """{"k":"mountain","x":0,"z":-25,"s":14},""" else ""
+            val scale = 0.65f + random.nextFloat() * 0.3f
+            val d = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"grass","place":[
+                ${hill}{"k":"butterfly","x":-3,"z":-2,"s":$scale},
+                {"k":"lantern","x":3,"z":-3,"s":$scale}]}}""")
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val targets = TouchWorld.targetsOf(world, d)
+            for (kind in listOf(WorldKind.BUTTERFLY, WorldKind.LANTERN)) {
+                val mover = world.movers.single { it.kind == kind }
+                val index = mover.items.indexOfFirst { it.scale == scale }
+                assertTrue("$kind is painted", index >= 0)
+                val item = mover.items[index]
+                assertTrue("$kind is tappable", targets.any {
+                    it.kind == TouchKind.ITEM && it.members.contentEquals(intArrayOf(index)) &&
+                        it.x == item.x && it.y == item.y && it.z == item.z
+                })
+            }
+            assertEquals(if (hill.isEmpty()) 0 else 1, targets.count { it.kind == TouchKind.SUBJECT })
+        }
+    }
+
+    @Test
+    fun bubbleColumnsUseOneTargetEachWithoutCrowdingOutCreatures() {
+        val random = kotlin.random.Random(283)
+        for (count in listOf(1, 4, 6, 30)) {
+            val columns = List(count) { i ->
+                val x = (i % 6 - 2.5f) * 1.3f + random.nextFloat() * 0.1f
+                val z = -12f - i / 6 * 1.3f - random.nextFloat() * 0.1f
+                """{"k":"bubbles","x":$x,"z":$z}"""
+            }.joinToString(",")
+            val base = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"underwater","ground":"sand",
+                "place":[$columns,{"k":"jellyfish","x":-10,"z":-22},{"k":"koi","x":10,"z":-22}],
+                "scatter":[{"k":"small_fish","n":18}]}}""")
+            val w = base.world
+            val plan = WorldPlan(w.mood, w.ground, w.ridge, w.light, w.scatter,
+                w.place + Placement(WorldKind.GUQIN, 8f, -24f, 1f), w.setting)
+            val d = FormDesign(base.name, base.story, base.kind, base.viewDistance, base.skin, base.parts, base.details, plan)
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val targets = TouchWorld.targetsOf(world, d)
+            assertTrue(targets.size <= TouchTargets.MAX)
+            val pearls = world.movers.single { it.kind == WorldKind.BUBBLES }.items
+            assertEquals("the fixture paints every column", count * BubbleColumn.COUNT, pearls.count { it.drawnScenery })
+            val columns3d = pearls.indices.filter { pearls[it].drawnScenery }.chunked(BubbleColumn.COUNT)
+            val bubbleTargets = targets.filter { TouchWorld.answersFor(it, WorldKind.BUBBLES, pearls) && it.shape == TouchShape.BOX }
+            val hitColumns = bubbleTargets.map { target ->
+                val column = columns3d.indexOfFirst { it == target.members.toList() }
+                assertTrue("one target answers for a whole column", column >= 0)
+                for (i in target.members) repeat(200) { step ->
+                    val rest = pearls[i]
+                    val pose = BubbleColumn.climb(InstancePose(rest.x, rest.y, rest.z, rest.yaw, rest.scale), i, step * 0.11f)
+                    assertTrue("pearl $i lies inside its target",
+                        abs(pose.x - target.x) <= target.radius && abs(pose.z - target.z) <= target.radius &&
+                            abs(pose.y - target.y) <= target.height)
+                }
+                column
+            }
+            assertTrue("drawn bubbles are tappable", hitColumns.isNotEmpty())
+            assertEquals("one target per column", hitColumns.distinct(), hitColumns)
+            if (count < 10) assertEquals("all columns fit", count, hitColumns.size)
+            val jellyfish = world.movers.single { it.kind == WorldKind.JELLYFISH }.items.single { it.drawnScenery }
+            assertTrue("the farther jellyfish stays tappable", targets.any {
+                it.kind == TouchKind.ITEM && it.x == jellyfish.x && it.y == jellyfish.y && it.z == jellyfish.z
+            })
+            assertTrue("far fish schools stay tappable", targets.any { it.kind == TouchKind.SCHOOL && it.nearCue == null })
+            assertTrue("the guqin stays tappable", targets.any { it.kind == TouchKind.GUQIN && it.nearCue == null })
+        }
+    }
+
+    @Test
+    fun drawnButterfliesKeepOutOfRockAndOutOfTheFace() {
+        val random = kotlin.random.Random(293)
+        val path = 0.55f * kotlin.math.sqrt(2f)
+        repeat(12) { trial ->
+            val rock = listOf("rock", "scholar_rock", "mountain")[trial % 3]
+            val x = random.nextFloat() * 8f - 4f
+            val z = -9f - random.nextFloat() * 10f
+            val size = if (rock == "mountain") 6f + random.nextFloat() * 8f else 0.8f + random.nextFloat()
+            val atFace = """{"k":"butterfly","x":${random.nextFloat() - 0.5f},"z":${6.5f + random.nextFloat()},"s":0.8}"""
+            val d = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"grass","place":[
+                {"k":"$rock","x":$x,"z":$z,"s":$size},{"k":"butterfly","x":$x,"z":$z,"s":1.1},$atFace]}}""")
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val butterflies = world.movers.single { it.kind == WorldKind.BUTTERFLY }.items.filter { it.drawnScenery }
+            assertEquals(2, butterflies.size)
+            val rocks = world.layout.items.filter {
+                it.kind == WorldKind.ROCK || it.kind == WorldKind.SCHOLAR_ROCK || it.kind == WorldKind.MOUNTAIN
+            }
+            assertTrue(rocks.isNotEmpty())
+            for (b in butterflies) {
+                assertTrue("trial $trial face", kotlin.math.hypot(b.x, b.z - 7f) > path + 0.5f)
+                for (r in rocks) assertTrue("trial $trial rock", kotlin.math.hypot(b.x - r.x, b.z - r.z) > r.core + path)
+            }
+        }
+    }
 
     @Test
     fun drawingsWithoutSculpturesBeginAtTheVisitorsFeetAndShareOneTouchTarget() {
@@ -234,25 +339,65 @@ class TouchWorldTest {
     }
 
     @Test
-    fun aSeaWorldHasATargetOverTheNearSchoolAndTheShell() {
+    fun aCloudDrawingCanBeTappedAtTheClouds() {
+        val random = kotlin.random.Random(260)
+        repeat(8) {
+            val d = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"air","place":[
+                {"k":"cloud","x":${random.nextFloat() * 6 - 3},"z":-18,"s":${0.4f + random.nextFloat() * 0.4f}},
+                {"k":"cloud","x":6,"z":-24,"s":0.7}]}}""")
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val clouds = world.worldItems.filter { it.drawnScenery }
+            assertEquals(2, clouds.size)
+            assertTrue(clouds.flatMap { world.itemRanges.getValue(it) }.all { it.batch.texture == PaintTexture.MIST })
+            val target = TouchWorld.targetsOf(world, d).single { it.kind == TouchKind.SUBJECT }
+            val attention = dev.inkweaver.app.touch.NearAttention(listOf(target))
+            for (cloud in clouds) assertEquals(target, attention.targetAt(cloud.x, cloud.y, cloud.z))
+        }
+    }
+
+    @Test
+    fun theOldTreeAndPlacedGuqinHaveTargetsAlongsideTheNearAnswers() {
+        val base = design("land")
+        val plan = WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(),
+            listOf(Placement(WorldKind.GUQIN, 3f, -12f, 1f)))
+        val d = FormDesign(base.name, base.story, base.kind, base.viewDistance, base.skin, base.parts, base.details, plan)
+        val world = PaintedWorld.of(FormEngine.build(d, 27, PaintLimits.FORM), d.skin, 27)
+        val targets = TouchWorld.targetsOf(world, d)
+        for ((kind, touch) in listOf(WorldKind.OLD_TREE to TouchKind.OLD_TREE, WorldKind.GUQIN to TouchKind.GUQIN)) {
+            val items = world.worldItems.filter { it.kind == kind && it.nearAnswer == null }
+            assertTrue("the fixture has a $kind", items.isNotEmpty())
+            val hits = targets.filter { it.kind == touch && it.nearCue == null }
+            assertEquals("$kind touch centres", items.map { it.x to it.z }, hits.map { it.x to it.z })
+        }
+        assertTrue(targets.any { it.nearCue != null })
+    }
+
+    @Test
+    fun aSeaWorldHasTargetsOverNearAndFarSchoolsAndTheWholeSeabed() {
         val (d, world) = built("carp")
         val targets = TouchWorld.targetsOf(world, d)
         assertEquals("the carp is a creature", TouchKind.CREATURE, targets.first().kind)
-        assertEquals(3, targets.size)
-        val shell = targets.single { it.kind == TouchKind.SEABED }
+        val shell = targets.single { it.kind == TouchKind.SEABED && it.nearCue != null }
         assertEquals(WorldKind.GIANT_CLAM, shell.nearCue?.scenery)
-        assertTrue("the shell replaces the broad seabed collider", shell.radius < 0.6f)
+        assertTrue(shell.radius < 0.6f)
+        val seabed = targets.single { it.kind == TouchKind.SEABED && it.nearCue == null }
+        assertEquals(TouchShape.BOX, seabed.shape)
 
         val schools = targets.filter { it.kind == TouchKind.SCHOOL }
-        assertEquals(1, schools.size)
+        assertEquals(1, schools.count { it.nearCue != null })
+        assertTrue(schools.any { it.nearCue == null })
         val fishKinds = world.movers.filter { it.kind.schooling && it.items.isNotEmpty() }
         assertTrue("there are fish to school", fishKinds.isNotEmpty())
         // Every school target sits over the average place of its own member fish, not the middle of the world.
         for (t in schools) {
             val mover = world.movers.first { m -> m.items.any { it.x == t.anchorX && it.z == t.anchorZ } }
-            val matched = NearOutline.members(t, mover.kind, mover.items)
+            val matched = MoverAnimator.schools(InstancePose.fromWorldItems(mover.items)).single { t.members.first() in it }
             assertEquals(t.members.toList(), matched)
-            assertTrue(checkNotNull(mover.nearOutline).triangles > 0)
+            if (t.nearCue != null) {
+                assertEquals(matched, NearOutline.members(t, mover.kind, mover.items))
+                assertTrue(checkNotNull(mover.nearOutline).triangles > 0)
+            }
             val members = matched.map { mover.items[it] }
             val cx = members.map { it.x }.average().toFloat(); val cz = members.map { it.z }.average().toFloat()
             assertEquals("school x", cx, t.x, 1e-3f); assertEquals("school z", cz, t.z, 1e-3f)
@@ -285,7 +430,7 @@ class TouchWorldTest {
     @Test
     fun theNearSchoolPassDataKeepsItsFishWithinReach() {
         val (d, world) = built("carp")
-        val targets = TouchWorld.targetsOf(world, d).filter { it.kind == TouchKind.SCHOOL }
+        val targets = TouchWorld.targetsOf(world, d).filter { it.kind == TouchKind.SCHOOL && it.nearCue != null }
         assertTrue(targets.isNotEmpty())
         val t = targets.first()
         val mover = world.movers.first { m -> m.items.any { it.x == t.anchorX && it.z == t.anchorZ } }
