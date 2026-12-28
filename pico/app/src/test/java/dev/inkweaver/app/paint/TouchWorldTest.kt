@@ -25,6 +25,70 @@ class TouchWorldTest {
     private fun built(name: String) = design(name).let { d -> d to PaintedWorld.of(FormEngine.build(d, 7, PaintLimits.FORM), d.skin, 7) }
 
     @Test
+    fun drawingsWithoutSculpturesBeginAtTheVisitorsFeetAndShareOneTouchTarget() {
+        val random = kotlin.random.Random(254)
+        val ordinary = listOf("pavilion", "pine", "hut", "bamboo", "scholar_rock", "gate", "willow")
+        repeat(40) { trial ->
+            val grand = trial % 2 == 0
+            val setting = if (trial % 5 == 0) "air" else "land"
+            val ground = if (setting == "air") "cloud" else "grass"
+            val center = if (grand) "mountain" else ordinary.random(random)
+            val places = (-2..2).joinToString(",") { n ->
+                val kind = if (n == 0) center else ordinary.random(random)
+                val scale = if (grand && n == 0) 14 + random.nextFloat() * 11 else 0.8f + random.nextFloat() * 0.4f
+                val x = n * (4 + random.nextFloat() * 4)
+                val z = -20 - random.nextFloat() * 25
+                """{"k":"$kind","x":$x,"z":$z,"s":$scale}"""
+            }
+            val kind = if (trial % 3 == 0) "object" else "landscape"
+            val d = parsed("""{"kind":"$kind","parts":[],"world":{"setting":"$setting","ground":"$ground","place":[$places]}}""")
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val subject = world.worldItems.filter { it.drawnScenery }
+            assertEquals("trial $trial named placements", d.world.place.size, subject.size)
+            assertEquals(d.world.place.map { it.scale }, subject.map { it.scale })
+            assertEquals(d.world.place.indices.sortedBy { d.world.place[it].x }, subject.indices.sortedBy { subject[it].x })
+            assertEquals(d.world.place.indices.sortedBy { d.world.place[it].z }, subject.indices.sortedBy { subject[it].z })
+            assertEquals("trial $trial near answers", setOf(0, 1), world.worldItems.mapNotNull { it.nearAnswer }.toSet())
+            val vertices = subject.flatMap { item ->
+                world.itemRanges.getValue(item).filter { !it.batch.transparent && it.batch.texture == PaintTexture.GRAIN }.flatMap { range ->
+                    (range.from until range.to).map { v ->
+                        val p = range.batch.positions
+                        floatArrayOf(p[v * 3], p[v * 3 + 1], p[v * 3 + 2])
+                    }
+                }
+            }
+            val nearest = vertices.minOf { hypot(it[0], it[2] - 7f) }
+            assertTrue("trial $trial rendered foot is $nearest metres away", nearest in 5f..6f)
+            val angles = vertices.map { Math.toDegrees(kotlin.math.atan2(it[0], 7f - it[2]).toDouble()) }
+            assertTrue("trial $trial spans ${angles.min()} to ${angles.max()} degrees",
+                angles.min() in -55.0..-28.0 && angles.max() in 28.0..55.0)
+            if (grand) {
+                val peak = vertices.maxBy { it[1] }
+                val rise = Math.toDegrees(kotlin.math.atan2(peak[1] - 1.6f, hypot(peak[0], 7f - peak[2])).toDouble())
+                assertTrue("trial $trial peak is $rise degrees above eye level", rise in 35.0..50.0)
+            }
+            val blocker = world.worldItems.firstOrNull { item ->
+                !item.drawnScenery && !item.kind.airborne && item.nearAnswer == null &&
+                    item.kind != WorldKind.LOW_TABLE && item.kind.height * item.scale > 0.55f &&
+                    hypot(item.x, 7f - item.z) - item.core < 5f &&
+                    kotlin.math.abs(kotlin.math.atan2(item.x, 7f - item.z)) < 0.7f
+            }
+            assertTrue("trial $trial approach blocked by $blocker", blocker == null)
+            assertTrue("trial $trial reserved stone pocket", world.worldItems.none { !it.drawnScenery && !it.kind.airborne && hypot(it.x - 0.7f, it.z - 6f) < 0.6f + it.core })
+            val target = TouchWorld.targetsOf(world, d).single { it.kind == TouchKind.SUBJECT }
+            assertTrue("trial $trial near face within pointer range",
+                target.faces.any { hypot(hypot(it.x, it.y - 1.6f), 7f - it.z) - it.radius <= 6f })
+            val attention = dev.inkweaver.app.touch.NearAttention(listOf(target))
+            for (face in target.faces) assertEquals(target, attention.targetAt(face.x, face.y, face.z))
+            attention.touched(1f, target)
+            assertTrue(attention.strength(target, 1.15f) > 0f)
+            val triangles = world.triangles + world.nearOutlines.values.sumOf { it.triangles }
+            assertTrue("trial $trial draws $triangles triangles", triangles <= 350_000)
+        }
+    }
+
+    @Test
     fun aSeaWorldHasATargetOverTheNearSchoolAndTheShell() {
         val (d, world) = built("carp")
         val targets = TouchWorld.targetsOf(world, d)

@@ -37,6 +37,9 @@ enum class TouchKind {
 /** The shape of an invisible collider, kept simple so collision stays cheap (no mesh colliders). */
 enum class TouchShape { BOX, SPHERE, CAPSULE }
 
+/** A near surface of one stationary subject that has several separate pieces. */
+data class TouchFace(val x: Float, val y: Float, val z: Float, val radius: Float)
+
 /**
  * One touchable thing of the finished world, in pure data. [x], [y], [z] is its centre in the world's local metres and
  * [radius] its simple half-size. A [TouchShape.CAPSULE] stands [radius] wide and [height] tall.
@@ -61,6 +64,8 @@ data class TouchTarget(
     /** Horizontal front angle in radians (`atan2(z, x)`). Defaults to matching [frontX] (+x or -x) for legacy callers. */
     val frontAngle: Float = if (frontX < 0f) kotlin.math.PI.toFloat() else 0f,
     val nearCue: NearCue? = null,
+    /** The individual colliders that report one stationary scenery subject. */
+    val faces: List<TouchFace> = emptyList(),
 ) {
     // data class with an array field: identity is enough for our use (one instance per target), so keep the defaults off.
     override fun equals(other: Any?) = this === other

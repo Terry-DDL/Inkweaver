@@ -50,6 +50,19 @@ internal class Placed(
     }
 }
 
+/** Shared variant and geometry seeds for layout measurements and painting. */
+internal fun placedItems(items: List<WorldItem>, seed: Long): List<Placed> {
+    val dice = Dice(seed * 7 + 3)
+    return items.mapIndexed { idx, it ->
+        val v = (dice.next() * WorldKit.variants(it.kind)).toInt()
+        val off = dice.range(0f, 40f)
+        val unique = it.kind == WorldKind.MOUNTAIN || it.kind == WorldKind.REEF_ARCH || it.kind == WorldKind.SCHOLAR_ROCK
+        val bucket = if (unique) idx else v
+        val itemSeed = seed * 1009L + bucket * 97L + it.kind.ordinal * 31L + v
+        Placed(it, v, off, itemSeed, bucket)
+    }
+}
+
 /**
  * Chooses how fine each item is, so that everything stays within [limit] triangles. Distant items lose detail first,
  * the old tree last, and nothing is left out. With [snowy], items also carry snow.
@@ -71,15 +84,7 @@ internal class DetailBudget(
     val items: List<Placed>
 
     init {
-        val dice = Dice(seed * 7 + 3)
-        this.items = items.mapIndexed { idx, it ->
-            val v = (dice.next() * WorldKit.variants(it.kind)).toInt()
-            val off = dice.range(0f, 40f)
-            val unique = it.kind == WorldKind.MOUNTAIN || it.kind == WorldKind.REEF_ARCH || it.kind == WorldKind.SCHOLAR_ROCK
-            val bucket = if (unique) idx else v
-            val itemSeed = seed * 1009L + bucket * 97L + it.kind.ordinal * 31L + v
-            Placed(it, v, off, itemSeed, bucket)
-        }
+        this.items = placedItems(items, seed)
             // Farthest first, which is also the order in which transparent leaves must be drawn.
             .sortedByDescending { it.distance }
         var used = solids.indices.sumOf { i -> solids[i].mesh.triangleCount + contourTriangles[i] } + this.items.sumOf(::cost)
@@ -108,7 +113,7 @@ internal class DetailBudget(
 
     fun contours(s: Solid) = s !in bare
 
-    private fun cost(p: Placed) = mesh(p).triangles * WorldKit.copies(p.item).size
+    private fun cost(p: Placed) = mesh(p).triangles * if (p.item.drawnScenery) 1 else WorldKit.copies(p.item).size
 
     fun mesh(p: Placed): ItemMesh = meshes.getOrPut(
         p.item.kind.ordinal * 1_000_000L + p.seedBucket * 100L + p.variant * 10L + p.level,

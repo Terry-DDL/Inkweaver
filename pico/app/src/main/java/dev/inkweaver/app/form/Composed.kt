@@ -1,6 +1,9 @@
 package dev.inkweaver.app.form
 
 import dev.inkweaver.app.paint.PlacePlan
+import dev.inkweaver.app.paint.WorldHabitat
+import dev.inkweaver.app.paint.WorldKit
+import dev.inkweaver.app.paint.placedItems
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -364,5 +367,118 @@ internal class Composer(
         const val TURN = (2 * PI).toFloat()
         const val RAD = (PI / 180).toFloat()
         val BUILDINGS = setOf(WorldKind.PAGODA, WorldKind.PAVILION, WorldKind.HOUSE, WorldKind.GATE, WorldKind.HUT, WorldKind.BEACON, WorldKind.GROTTO)
+    }
+}
+
+/** The clear ground before the drawing. Close answers still live to either side. */
+internal fun sceneryApproach(x: Float, z: Float, reach: Float): Boolean {
+    val ahead = WorldLayout.VIEWER_Z - z
+    return ahead + reach > 0f && ahead - reach < SCENERY_FOOT &&
+        kotlin.math.abs(x) < SCENERY_FOOT * SCENERY_SLOPE + reach
+}
+
+internal fun sceneryPocket(x: Float, z: Float, reach: Float) =
+    hypot(x - 0.7f, z - (WorldLayout.VIEWER_Z - 1f)) < 0.6f + reach
+
+private const val SCENERY_FOOT = 5.5f
+private val SCENERY_SLOPE = kotlin.math.tan(40f * (PI / 180).toFloat())
+private val SCENERY_RISE = kotlin.math.tan(42f * (PI / 180).toFloat())
+private const val EYE_HEIGHT = 1.6f
+
+/** The painted outline in world axes before the group is positioned. */
+private class SceneryExtent(val item: WorldItem, val outline: FloatArray, val peak: FloatArray) {
+    // Keep the height of landmarks whose scale invites the visitor to look up.
+    val grand = peak[1] - EYE_HEIGHT >= SCENERY_FOOT * SCENERY_RISE
+}
+
+internal fun composeScenery(items: List<WorldItem>, world: WorldPlan, seed: Long, cancel: CancelCheck): List<WorldItem> {
+    if (items.isEmpty()) return items
+    val habitat = when {
+        world.setting == Setting.UNDERWATER -> WorldHabitat.SEA
+        world.ground == Ground.SAND -> WorldHabitat.DESERT
+        else -> WorldHabitat.LAND
+    }
+    val extents = placedItems(items, seed).map { p ->
+        cancel.check()
+        val i = p.item
+        val mesh = WorldKit.build(i.kind, p.variant, 1, p.seed, habitat)
+        val c = cos(i.yaw) * i.scale
+        val s = sin(i.yaw) * i.scale
+        val solids = mesh.pieces.map { it.mesh.positions } + mesh.foliage.map { it.positions }
+        val parts = solids.ifEmpty { mesh.sheets.map { it.positions } }
+        val outline = FloatArray(parts.sumOf { it.size / 3 * 2 })
+        val peak = floatArrayOf(0f, i.y, 0f)
+        var n = 0
+        for (pos in parts) for (v in pos.indices step 3) {
+            val x = pos[v] * c + pos[v + 2] * s
+            val z = pos[v + 2] * c - pos[v] * s
+            outline[n++] = x
+            outline[n++] = z
+            val y = i.y + pos[v + 1] * i.scale
+            if (y > peak[1]) { peak[0] = x; peak[1] = y; peak[2] = z }
+        }
+        SceneryExtent(i, outline, peak)
+    }
+    val grounded = extents.filterNot { it.item.kind.airborne }.ifEmpty { extents }
+    val center = (grounded.minOf { it.item.x } + grounded.maxOf { it.item.x }) / 2f
+    val nearest = grounded.maxOf { it.item.z }
+    val main = grounded.maxBy { it.peak[1] }
+    val span = nearest - grounded.minOf { it.item.z }
+    var width = 1f
+    var depth = minOf(1f, SCENERY_FOOT / span.coerceAtLeast(SCENERY_FOOT))
+    var shiftX = 0f
+    fun x(e: SceneryExtent) = (e.item.x - center) * width + shiftX
+    fun ahead(e: SceneryExtent) = (nearest - e.item.z) * depth
+    fun footprint(e: SceneryExtent, factor: Float) = if (e.grand) factor.coerceAtMost(1f) else 1f
+
+    fun frontOffset(): Float {
+        var front = 0f
+        for (e in grounded) {
+            val x = x(e); val ahead = ahead(e)
+            val wide = footprint(e, width); val deep = footprint(e, depth)
+            for (v in e.outline.indices step 2) {
+                val side = x + e.outline[v] * wide
+                val approach = kotlin.math.sqrt((SCENERY_FOOT * SCENERY_FOOT - side * side).coerceAtLeast(0f))
+                front = maxOf(front, maxOf(approach, 3f) - ahead + e.outline[v + 1] * deep)
+            }
+        }
+        return front
+    }
+
+    // Each update uses the angles at the viewer, allowing nearer pieces to fill more of the view.
+    repeat(14) {
+        val front = frontOffset()
+        var left = Float.POSITIVE_INFINITY
+        var right = Float.NEGATIVE_INFINITY
+        var leftDepth = SCENERY_FOOT
+        var rightDepth = SCENERY_FOOT
+        for (e in grounded) {
+            val x = x(e); val ahead = ahead(e) + front
+            val wide = footprint(e, width); val deep = footprint(e, depth)
+            for (v in e.outline.indices step 2) {
+                val z = ahead - e.outline[v + 1] * deep
+                val bearing = (x + e.outline[v] * wide) / z
+                if (bearing < left) { left = bearing; leftDepth = z }
+                if (bearing > right) { right = bearing; rightDepth = z }
+            }
+        }
+        shiftX -= 0.7f * (left + right) / (1f / leftDepth + 1f / rightDepth)
+        if (grounded.size > 1 || main.grand) {
+            val correction = 2f * SCENERY_SLOPE / (right - left).coerceAtLeast(0.05f)
+            width = (width * kotlin.math.sqrt(correction)).coerceIn(0.04f, 4f)
+        }
+        if (main.grand) {
+            val peakX = x(main) + main.peak[0] * footprint(main, width)
+            val peakDepth = ahead(main) + front - main.peak[2] * footprint(main, depth)
+            val targetRange = (main.peak[1] - EYE_HEIGHT) / SCENERY_RISE
+            depth = (depth * kotlin.math.sqrt(targetRange / hypot(peakX, peakDepth))).coerceIn(0.04f, 4f)
+        }
+    }
+    val front = frontOffset()
+    return extents.map { e ->
+        e.item.copy(
+            x = x(e), z = WorldLayout.VIEWER_Z - ahead(e) - front,
+            widthScale = footprint(e, width), depthScale = footprint(e, depth),
+        )
     }
 }

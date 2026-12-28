@@ -143,12 +143,13 @@ internal class MountedWorld(
 
     /** The subject target, so a touch on a creature or still object feeds its life plan as well as any turn. */
     private val otherTargets = prepared.others.map { it.target }
+    private val scenerySubject = prepared.layout?.items?.firstOrNull()?.drawnScenery == true
     private val subjectTarget: TouchTarget? =
         touchTargets.firstOrNull { (it.kind == TouchKind.CREATURE || it.kind == TouchKind.SUBJECT) && it !in otherTargets }
     /** Procedural leg/wing/tail rig bound to dynamic sculpture batches (IW-35). Active only while moving. */
     private val partRig: PreparedPartRig? = prepared.partRig
     /** Drives both moving and still subjects, plus the person's own drawing before AI answers (IW-34/IW-39/IW-40). */
-    private val life: CreatureLife? = prepared.design?.let {
+    private val life: CreatureLife? = if (scenerySubject) null else prepared.design?.let {
         val fa = subjectTarget?.frontAngle ?: dev.inkweaver.app.form.BodyFront.angle(it)
         CreatureLife(it, prepared.subjectRadius, prepared.obstacles, prepared.seed, frontX = subjectTarget?.frontX?.takeIf { f -> f != 0f } ?: 1f, legCount = partRig?.rig?.legCount ?: 0, frontAngle = fa)
     } ?: if (subjectTarget != null) CreatureLife.forRawDrawing(prepared.subjectRadius) else null
@@ -338,7 +339,11 @@ internal class MountedWorld(
     }
 
     /** Where the body is now, in the world's own metres: x, z, reach. A made thing may have gone off on its own. */
-    fun bodyPlace(): FloatArray = debugBodySnapshot().let { floatArrayOf(it.x + (thing?.x ?: 0f), it.z + (thing?.z ?: 0f), it.radius) }
+    fun bodyPlace(): FloatArray {
+        if (scenerySubject) subjectTarget?.let { return floatArrayOf(it.x, it.z, it.radius) }
+        val body = debugBodySnapshot()
+        return floatArrayOf(body.x + (thing?.x ?: 0f), body.z + (thing?.z ?: 0f), body.radius)
+    }
 
     /** Where the head is now, in the world's own metres: x, y, z, radius. */
     fun headPlace(): FloatArray? {
@@ -535,7 +540,7 @@ internal class MountedWorld(
         acts.enqueue(actsQ)
         queue += optionalOrnament("acts", actsQ)
         for (other in others) other.enqueue(queue)
-        for ((idx, entry) in prepared.nearOutlines.entries.withIndex()) {
+        for ((idx, entry) in prepared.nearOutlines.withIndex()) {
             val (target, outline) = entry
             val warm = ArrayDeque<UploadTask>()
             warm += UploadTask("near_item_$idx") {
@@ -570,7 +575,8 @@ internal class MountedWorld(
 
     /** A tap on [target] at a point of this world, for the rules of the subject or the scenery (IW-43). */
     fun tapped(target: TouchTarget, x: Float, y: Float, z: Float, timeSec: Float) {
-        nearOutlines.touch(timeSec)
+        nearOutlines.touch(timeSec, target)
+        if (target.faces.isNotEmpty()) return
         acts.clock = timeSec
         others.firstOrNull { it.prepared.target === target }?.let {
             it.tapped(x, y, z, timeSec)
@@ -675,7 +681,7 @@ internal class MountedWorld(
         val away = air.x != 0f || air.z != 0f
         if (!away && !thingMoved) return
         thingMoved = away
-        subjectTarget?.let { touchColliders?.follow(it, air.x, it.y + air.y, air.z, 1f) }
+        subjectTarget?.takeIf { it.faces.isEmpty() }?.let { touchColliders?.follow(it, air.x, it.y + air.y, air.z, 1f) }
         shadowPlacement.apply(subjectShadowRoot, x = air.x, z = air.z)
     }
 
@@ -755,6 +761,9 @@ internal class MountedWorld(
 
     /** True when [head], in world-local metres, is within arm's reach of the subject. */
     fun withinReach(head: FloatArray): Boolean {
+        subjectTarget?.faces?.takeIf { it.isNotEmpty() }?.let { faces ->
+            return faces.any { kotlin.math.hypot(head[0] - it.x, head[2] - it.z) < it.radius + ARMS_LENGTH }
+        }
         val at = creaturePlace()
         return kotlin.math.hypot(head[0] - (at?.x ?: 0f), head[2] - (at?.z ?: 0f)) < subjectRadius * (life?.scale ?: 1f) + ARMS_LENGTH
     }
