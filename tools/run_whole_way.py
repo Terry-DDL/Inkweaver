@@ -73,7 +73,6 @@ def run_one(device, repo, idx, name, fixture, delay, host_port, out_dir, snap_mo
     try:
         time.sleep(0.5)
         adb(device, "logcat", "-c")
-        t_enter = time.monotonic()
         send_cmd(device, f"enter:{idx}")
 
         # Wait until the person's own drawing finishes blooming so touch_own hits the standing own drawing.
