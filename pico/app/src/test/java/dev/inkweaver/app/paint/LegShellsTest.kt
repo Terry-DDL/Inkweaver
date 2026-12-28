@@ -21,6 +21,7 @@ import dev.inkweaver.app.form.Skin
 import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.WorldPlan
+import dev.inkweaver.app.TestSeed
 import java.util.Random
 import java.util.stream.Collectors
 import kotlin.math.abs
@@ -161,7 +162,7 @@ class LegShellsTest {
 
     @Test
     fun legHeadsStayInsideTheTrunkAsFortyMadeUpWalkersWalk() {
-        val first = System.getenv("HIP_SEED")?.toLong() ?: (System.nanoTime() % 1_000_000L)
+        val first = System.getenv("HIP_SEED")?.toLong() ?: TestSeed.value
         val all = (first until first + 40).toList().parallelStream().map { walk(it) }.collect(Collectors.toList()).filterNotNull()
         println("HIP seed=$first beings=${all.size} heads=${all.sumOf { it.heads }} out=${all.sumOf { it.out }} worstLeg=${"%.2f".format(all.maxOf { it.bad } * 100)}% worstTrunk=${"%.2f".format(all.maxOf { it.trunkBad } * 100)}% " +
             "meanLeg=${"%.2f".format(all.map { it.bad }.average() * 100)}% meanTrunk=${"%.2f".format(all.map { it.trunkBad }.average() * 100)}% " +
@@ -201,7 +202,7 @@ class LegShellsTest {
 
     @Test
     fun noHaunchSwellsOverTheLegs() {
-        val first = System.getenv("HIP_SEED")?.toLong() ?: (System.nanoTime() % 1_000_000L)
+        val first = System.getenv("HIP_SEED")?.toLong() ?: TestSeed.value
         val all = (first until first + 40).toList().parallelStream().map { it to haunch(it) }.collect(Collectors.toList())
         println("HAUNCH seed=$first mean=${all.map { it.second }.average()} worst=${all.maxOf { it.second }}")
         val fails = all.filter { it.second > 1f }

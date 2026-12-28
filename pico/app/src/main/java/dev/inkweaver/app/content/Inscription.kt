@@ -733,14 +733,14 @@ internal class ScrollController {
         }
     }
 
-    /** Interpolates smoothly between the rolled scroll on the left end of the control bar and [openPose]. */
-    fun transform(barPose: BarPose?, baseScale: Float): ScrollTransform {
+    /** Interpolates smoothly between the rolled scroll where it lies, [rest], and [openPose]. */
+    fun transform(rest: BarPose?, baseScale: Float): ScrollTransform {
         if (progress <= 0.01f || phase == ScrollPhase.HIDDEN || phase == ScrollPhase.ROLLED || phase == ScrollPhase.WAITING) {
             return ScrollTransform.HIDDEN
         }
         val t = progress * progress * (3f - 2f * progress)
-        val bar = barPose ?: BarFollow().step(null, 0f)
-        val anchor = bar.leftOf(ROLLED_ANCHOR_LEFT_M)
+        val bar = rest ?: LIES_UNSEEN
+        val anchor = floatArrayOf(bar.x, bar.y, bar.z)
         val x = anchor[0] + (openPose.x - anchor[0]) * t
         val y = anchor[1] + (openPose.y - anchor[1]) * t
         val z = anchor[2] + (openPose.z - anchor[2]) * t
@@ -762,8 +762,8 @@ internal class ScrollController {
     }
 
     companion object {
-        /** Distance from the control bar's centre to the rolled scroll button on its left end (metres). */
-        const val ROLLED_ANCHOR_LEFT_M = 0.12f
+        /** Where it opens from when nothing says where it lies. */
+        private val LIES_UNSEEN = BarPose(0f, 1.2f, -0.9f, 0f, -24f)
         const val OPEN_AT_LATEST_SECONDS = 8f
         private const val WATCH_SECONDS = 0.5f
         /** Less than this in [WATCH_SECONDS] is shifting on the spot, not going. */
@@ -771,7 +771,7 @@ internal class ScrollController {
     }
 }
 
-/** Holds the scroll entity and connects it to the control bar's rolled scroll button. */
+/** Holds the scroll entity and connects it to the rolled scroll on the stone. */
 internal class Inscription(
     val entity: Entity,
     val buttonState: ScrollButtonState,
@@ -787,7 +787,7 @@ internal class Inscription(
 
 /**
  * Mounts and drives the world's story scroll: unrolls before the person when the world stands in colour,
- * stays while read, rolls softly to the left end of the control bar, and opens again at a touch.
+ * stays while read, rolls softly back to where it lies, and opens again at a touch.
  */
 @Composable
 internal fun rememberInscription(
@@ -796,7 +796,7 @@ internal fun rememberInscription(
     story: String?,
     mood: String?,
     head: () -> HeadView?,
-    barPose: () -> BarPose?,
+    lies: () -> BarPose?,
     inPanel: @Composable () -> Unit,
     being: () -> FloatArray? = { null },
     ready: () -> Boolean = { true },
@@ -877,7 +877,7 @@ internal fun rememberInscription(
                 val seen = being()
                 controller.follow(head(), seen, ready(), dt)
                 controller.step(dt)
-                applyTransformSafely(entity, controller.transform(barPose(), baseScale))
+                applyTransformSafely(entity, controller.transform(lies(), baseScale))
                 val nextButton = controller.buttonState
                 if (controller.phase != told) {
                     told = controller.phase

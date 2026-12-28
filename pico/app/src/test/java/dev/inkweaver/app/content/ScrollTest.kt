@@ -325,10 +325,10 @@ class ScrollTest {
             }
         }
 
-        // Smooth glide from left end of control bar to open pose.
+        // Smooth glide from where it lies to the open pose.
         val ctrl = ScrollController()
-        val bar = BarFollow().step(head(0f, 1.64f, 0f, 0f, 0f), 0f)
-        val anchor = bar.leftOf(ScrollController.ROLLED_ANCHOR_LEFT_M)
+        val bar = BarPose(0.7f, 0.57f, -1f, -35f, -40f)
+        val anchor = floatArrayOf(bar.x, bar.y, bar.z)
         ctrl.onEnterWorld()
         ctrl.onContent(ScrollContent.of("Mist Crane", "A graceful paper crane.", "serene"))
         ctrl.follow(head(0f, 1.64f, 0f, 0f, 0f), null, true, 0.1f)
@@ -339,7 +339,7 @@ class ScrollTest {
         assertTrue(nearStart.visible && atOpen.visible)
         val dStart = sqrt((nearStart.x - anchor[0]).let { it * it } + (nearStart.y - anchor[1]).let { it * it } + (nearStart.z - anchor[2]).let { it * it })
         val dOpen = sqrt((atOpen.x - anchor[0]).let { it * it } + (atOpen.y - anchor[1]).let { it * it } + (atOpen.z - anchor[2]).let { it * it })
-        assertTrue("starts near left end of control bar ($dStart < $dOpen)", dStart < dOpen * 0.25f)
+        assertTrue("starts near where it lies ($dStart < $dOpen)", dStart < dOpen * 0.25f)
         assertTrue("unrolls horizontally (${nearStart.scaleX} < ${atOpen.scaleX})", nearStart.scaleX < atOpen.scaleX)
     }
 

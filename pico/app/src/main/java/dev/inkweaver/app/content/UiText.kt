@@ -8,6 +8,4 @@ internal object UiText {
     /** Faint on the empty sheet, until the first stroke. */
     const val INVITE = "Draw anything. Then press the red seal."
 
-    /** Beside the second seal in the world. */
-    const val END_HINT = "Hold to return"
 }

@@ -198,7 +198,7 @@ class LifePlayerTest {
     }
 
     @Test
-    fun touchMovesPromptlyAndSecondTouchQueuesForNextStep() {
+    fun aSecondTouchBreaksOffTheFirstAnswerAtOnce() {
         val plan = LifePlan(
             mood = "responsive",
             touch = listOf(
@@ -218,14 +218,15 @@ class LifePlayerTest {
         repeat(9) { player.advance(1f / 60f, 0f, 7f) } // 0.15 s
         assertTrue("The touch must show within 0.15 s, scale=${player.scaleMul}", player.scaleMul > 1.1f)
 
-        // Second touch while away queues to fire right when current step ends.
+        // Long after the first, while it is still busy with it: the next answer begins now.
+        repeat(111) { player.advance(1f / 60f, 0f, 7f) }
         player.triggerTouch(0f, 7f)
         var peakScale = 1f
-        repeat(120) {
+        repeat(30) {
             player.advance(1f / 60f, 0f, 7f)
             peakScale = maxOf(peakScale, player.scaleMul)
         }
-        assertTrue("Queued second touch must have triggered SWELL, peakScale=$peakScale", peakScale > 1.08f)
+        assertTrue("The second touch must SWELL within half a second, peakScale=$peakScale", peakScale > 1.08f)
     }
 
     @Test

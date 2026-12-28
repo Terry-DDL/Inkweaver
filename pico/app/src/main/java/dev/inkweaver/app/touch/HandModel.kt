@@ -40,25 +40,40 @@ internal object HandModel {
     }
 
     /** The shaft passes through the pinch midpoint. Tapered bristles point toward the writing surface. */
-    fun brush(pose: HandPose): PaintedBatch {
+    /** Where the brush in this hand ends. */
+    fun brushTip(pose: HandPose, long: Float = 1f): P3 {
         val frame = handFrame(pose.side, pose.joints)!!
-        val center = pose.pinchPoint
-        // The handle rises out past the thumb while the bristles lean into the writing surface.
-        val axis = (pose.palmNormal + frame.forward * 0.56f + frame.across * 0.65f).unit()!!
-        val across = frame.across.reject(axis).unit()!!
+        return pose.pinchPoint + brushAxis(pose, frame) * (BRUSH_TIP * frame.width * long)
+    }
+
+    /** The handle rises out past the thumb while the bristles lean into the writing surface. */
+    private fun brushAxis(pose: HandPose, frame: HandFrame) =
+        (pose.palmNormal + frame.forward * 0.56f + frame.across * 0.65f).unit()!!
+
+    const val BRUSH_TIP = 1.16f
+    /** The handle's end, as far the other way from where it is held. */
+    const val BRUSH_END = 1.65f
+
+    fun brush(pose: HandPose, long: Float = 1f): PaintedBatch {
+        val frame = handFrame(pose.side, pose.joints)!!
+        val axis = brushAxis(pose, frame)
+        return brushAlong(pose.pinchPoint, axis, frame.across.reject(axis).unit()!!, frame.width * long)
+    }
+
+    /** A brush held at [center] by a hand [w] wide: [axis] runs from the handle to the hairs, [across] square to it. */
+    fun brushAlong(center: P3, axis: P3, across: P3, w: Float): PaintedBatch {
         val depth = axis.cross(across)
-        val w = frame.width
         val points = mutableListOf<P3>()
         val colors = mutableListOf<P3>()
         val faces = mutableListOf<Int>()
         val bamboo = P3(0.53f, 0.30f, 0.12f)
         val collar = P3(0.24f, 0.28f, 0.17f)
-        val hair = P3(0.33f, 0.22f, 0.15f)
+        val hair = P3(0.09f, 0.075f, 0.07f)
         val stations = listOf(
-            Triple(-1.65f, 0.033f, bamboo), Triple(-1.58f, 0.059f, bamboo),
+            Triple(-BRUSH_END, 0.033f, bamboo), Triple(-1.58f, 0.059f, bamboo),
             Triple(0.57f, 0.062f, bamboo), Triple(0.59f, 0.072f, collar),
             Triple(0.73f, 0.069f, collar), Triple(0.75f, 0.074f, hair),
-            Triple(0.92f, 0.055f, hair), Triple(1.16f, 0.007f, ink),
+            Triple(0.92f, 0.055f, hair), Triple(BRUSH_TIP, 0.007f, ink),
         )
         val sides = 10
         for ((row, station) in stations.withIndex()) {
