@@ -186,17 +186,18 @@ internal class SharedEnvironment(
         return try {
             val built = WorldTextures.buildSkyBitmaps(key.palette.mood, key.light, key.palette, xuanPixels, xuanW, xuanH, sunDir = dir, paintedColor = color)
             val resources = skyResources
-            if (color == null && key.sea != null && resources != null) built.withSea(resources, key) else built
+            if (key.sea != null && resources != null) built.withSea(resources, key) else built
         } catch (t: Throwable) {
             color?.recycle()
             throw t
         }
     }
 
-    /** A sky without a painting (storm) gets its sea on a copy that is large enough for it. */
+    /** The sky and, below the horizon, the sea of cloud, in one picture of the whole sphere. */
     private fun WorldTextures.SkyBitmaps.withSea(resources: Resources, key: SkyKey): WorldTextures.SkyBitmaps {
-        val wide = Bitmap.createBitmap(2048, 1024, Bitmap.Config.ARGB_8888)
-        Canvas(wide).drawBitmap(color, null, Rect(0, 0, wide.width, wide.height), Paint(Paint.FILTER_BITMAP_FLAG))
+        val size = SeaSky.of(color.width, upperHemisphere)
+        val wide = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+        Canvas(wide).drawBitmap(color, null, Rect(0, 0, size.width, size.skyBottom), Paint(Paint.FILTER_BITMAP_FLAG))
         WorldTextures.drawSea(resources, key, wide)
         color.recycle()
         return WorldTextures.SkyBitmaps(wide, ink)

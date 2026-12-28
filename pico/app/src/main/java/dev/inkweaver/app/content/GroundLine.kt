@@ -7,6 +7,7 @@ import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.ecs.resource.ShapeResource
 import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.paint.InkWayMesh
 import dev.inkweaver.app.paint.PaintedBatchRenderer
@@ -17,6 +18,29 @@ import dev.inkweaver.app.touch.minus
 import kotlin.math.PI
 import kotlin.math.hypot
 import kotlin.math.sin
+
+/**
+ * Where the line is drawn for a pointer ray, in the world's metres. On a summit the ground ends a few metres ahead, so
+ * a ray that passes over the rim, or meets only the fall below it, would draw nothing that is seen: the line then runs
+ * along the rim, under where the person points. A ray that does not point down draws nothing.
+ */
+internal fun lineOnGround(ray: HandRay, land: Land): P3? {
+    val hit = InkWay.onGround(ray, land)
+    if (!land.summit || (hit != null && land.onTop(hit.x, hit.z))) return hit
+    val d = ray.direction
+    val flat = hypot(d.x, d.z)
+    if (d.y >= 0f || flat <= 0f) return null
+    fun at(s: Float) = P3(ray.origin.x + d.x / flat * s, 0f, ray.origin.z + d.z / flat * s)
+    fun on(s: Float) = at(s).let { land.onTop(it.x, it.z, InkWay.MARGIN) }
+    if (!on(0f)) return null
+    var inside = 0f
+    while (on(inside + RIM_STEP_M)) inside += RIM_STEP_M
+    var outside = inside + RIM_STEP_M
+    repeat(8) { val m = (inside + outside) / 2f; if (on(m)) inside = m else outside = m }
+    return at(inside).let { P3(it.x, land.height(it.x, it.z), it.z) }
+}
+
+private const val RIM_STEP_M = 0.25f
 
 /**
  * The line the brush draws on the ground (IW-259): [InkWay] makes it in the standing world's own metres, [InkWayMesh]
@@ -53,7 +77,7 @@ internal class GroundLine(private val controller: WorldSceneController) : AutoCl
         val at = controller.lineGround() ?: return null
         val from = local(at, eyes) ?: return null
         val to = local(at, through) ?: return null
-        val hit = InkWay.onGround(HandRay(from, to - from), at.land) ?: return null
+        val hit = lineOnGround(HandRay(from, to - from), at.land) ?: return null
         val back = at.root.convertPositionTo(Vector3(hit.x, hit.y, hit.z), null) ?: return null
         return P3(back.x, back.y, back.z)
     }
