@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.runtime.withFrameNanos
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -84,9 +85,12 @@ internal class DeskSeals {
     class Piece(val entity: Entity, val home: Vector3)
 
     /** The jade seal in its pieces, for breaking it: hang them in a group standing where the seal stood. */
-    fun shards(): List<Piece> {
+    suspend fun shards(): List<Piece> {
         val skin = stoneSkin(SealKind.SECOND)
-        return SealModels.shards().mapIndexed { i, shard ->
+        // Cut beside the main thread and uploaded one piece a frame: all at once held it for seconds.
+        val broken = withContext(Dispatchers.Default) { SealModels.shards() }
+        return broken.mapIndexed { i, shard ->
+            withFrameNanos { }
             val group = Entity().apply { setName("InkSealPiece$i") }
             val (x, y, z) = shard.centre
             add(group, "SealShard$i", data(shard.mesh, x, y, z), Vector3(0f, 0f, 0f), material = skin)
@@ -105,12 +109,14 @@ internal class DeskSeals {
         }
     }
 
-    fun cracks(): Cracks {
+    suspend fun cracks(): Cracks {
+        val grown = withContext(Dispatchers.Default) { (1..CRACK_STEPS).map { SealModels.cracks(it / CRACK_STEPS.toFloat()) } }
         val group = Entity().apply { setName("InkSealCracks") }
         val light = unlit().also { it.setBaseColor(Color4(1f, 0.97f, 0.82f, 1f)) }
         val steps = (1..CRACK_STEPS).map { i ->
             val step = Entity().apply { setName("InkSealCrack$i") }.also { group.addChild(it) }
-            val lines = SealModels.cracks(i / CRACK_STEPS.toFloat())
+            withFrameNanos { }
+            val lines = grown[i - 1]
             // The first step may hold no line yet, and the engine takes no empty mesh.
             if (lines.indices.isNotEmpty()) add(step, "SealCrack$i", data(lines), Vector3(0f, 0f, 0f), material = light, order = 98)
             step.enabled = false

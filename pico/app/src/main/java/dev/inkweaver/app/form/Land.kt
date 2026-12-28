@@ -49,6 +49,16 @@ class Land internal constructor(
         return (rise * (shape + lines)).coerceIn(-LIMIT, LIMIT)
     }
 
+    /** The highest ground under a thing [wide] metres round at [x], [z]. */
+    fun highest(x: Float, z: Float, wide: Float): Float {
+        var high = height(x, z)
+        for (ring in 1..2) for (i in 0 until 8) {
+            val a = i * (kotlin.math.PI.toFloat() / 4f)
+            high = maxOf(high, height(x + cos(a) * wide * ring / 2, z + sin(a) * wide * ring / 2))
+        }
+        return high
+    }
+
     /** The lowest ground within [wide] metres of a place, so that nothing set there has a side in the air. */
     fun lowest(x: Float, z: Float, wide: Float): Float {
         var low = height(x, z)

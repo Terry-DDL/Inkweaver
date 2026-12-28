@@ -36,10 +36,10 @@ data class WorldItem(
 }
 
 /** Where the stone with the brush stands as a visit begins: so far ahead of the person and to their right. */
-internal const val STONE_AHEAD_M = 1.5f
-internal const val STONE_ASIDE_M = 0.7f
+internal const val STONE_AHEAD_M = 2.45f
+internal const val STONE_ASIDE_M = 1.15f
 /** What the near things of a world leave free round the stone. */
-private const val STONE_ROOM_M = 0.2f
+private const val STONE_ROOM_M = 0.35f
 
 /** A trodden path. [points] holds x and z in metres, about 0.35 m apart, from the subject outward. */
 class WorldPath(val points: FloatArray, val width: Float)
@@ -408,10 +408,13 @@ class WorldLayout private constructor(
             fun sites(slot: Int, side: Float, compact: Float): Sequence<List<WorldItem>> = sequence {
                 val props = pieces[slot]
                 // Start inside the first view, then look farther to the side if a path or the subject fills it.
-                val preferred = if (slot == 0) 31 else 34
+                val guqin = props.any { it.kind == WorldKind.GUQIN }
+                // The guqin stands well to the left and farther off: the stone is what is to be seen first.
+                val preferred = if (guqin) 45 else if (slot == 0) 31 else 34
                 val angles = if (items.any { it.drawnScenery }) (50..75).toList() else
                     (preferred..75 step 2).toList() + (preferred - 1 downTo 25).toList() + 75
-                val distances = listOf(2.1f, 2f, 2.2f) + (38 downTo 20).map { it * 0.05f }
+                val near = listOf(2.1f, 2f, 2.2f) + (38 downTo 20).map { it * 0.05f }
+                val distances = if (guqin) listOf(2.7f, 2.8f, 2.6f, 2.5f, 2.4f) + near else near
                 for (degrees in angles) {
                     val a = degrees * PI.toFloat() / 180f
                     for (distance in distances) {
@@ -440,7 +443,7 @@ class WorldLayout private constructor(
                 }
             }
             // On a tightly curved path the same two shapes can fit with a smaller footprint.
-            val scales = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(1f, 0.8f, 0.66f, 0.52f) else listOf(1f)
+            val scales = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(0.8f, 0.66f, 0.52f) else listOf(1f)
             // A guqin goes to the left hand, for the stone has the right one.
             val sides = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(-1f) else listOf(heavySide, -heavySide)
             for (compact in scales) for (side in sides) {

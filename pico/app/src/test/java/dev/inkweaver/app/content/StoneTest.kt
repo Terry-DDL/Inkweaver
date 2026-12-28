@@ -27,7 +27,7 @@ class StoneTest {
         for (land in StoneLand.entries) {
             val stone = StoneShapes.stone(land)
             val pot = StoneShapes.pot()
-            assertTrue("${stone.triangles} + ${pot.triangles}", stone.triangles + pot.triangles <= 2_500)
+            assertTrue("${stone.triangles} + ${pot.triangles}", stone.triangles + pot.triangles <= 6_000)
             for (mesh in listOf(stone, pot, StoneShapes.shadow())) {
                 assertEquals(mesh.positions.size / 3 * 4, mesh.colors.size)
                 assertTrue(mesh.indices.all { it in 0 until mesh.positions.size / 3 })
@@ -36,7 +36,8 @@ class StoneTest {
             assertEquals(StoneShapes.TOP_M, p.maxOf { it.y }, 1e-4f)
             assertTrue("it reaches into the ground", p.minOf { it.y } < -0.1f)
             val top = p.filter { it.y == StoneShapes.TOP_M }
-            assertTrue("width", top.maxOf { it.x } - top.minOf { it.x } in 0.22f..0.4f)
+            assertTrue("width", top.maxOf { it.x } - top.minOf { it.x } in 0.3f..0.45f)
+            assertTrue("about 0.55 m wide", p.maxOf { it.x } - p.minOf { it.x } >= 0.5f)
         }
     }
 
@@ -45,11 +46,11 @@ class StoneTest {
         val mesh = StoneShapes.stone(StoneLand.MEADOW)
         val p = points(mesh)
         var volume = 0f
-        for (t in 0 until 36 * 2 * 14) {
+        for (t in 0 until StoneShapes.ROCK_TRIANGLES) {
             val a = p[mesh.indices[t * 3]]; val b = p[mesh.indices[t * 3 + 1]]; val c = p[mesh.indices[t * 3 + 2]]
             volume += (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)) / 6f
         }
-        assertTrue("volume $volume", volume > 0.03f)
+        assertTrue("volume $volume", volume > 0.07f)
     }
 
     @Test fun itStandsAheadAndToTheRightAndClearOfWhatGrows() {
@@ -57,8 +58,8 @@ class StoneTest {
             val head = head()
             val spot = StoneSpot.beside(head) { _, _ -> true }
             val dx = spot.x - head.x; val dz = spot.z - head.z
-            assertEquals("seed $seed", 1.5f, dx * head.rz - dz * head.rx, 1e-3f)
-            assertEquals("seed $seed", 0.7f, dx * head.rx + dz * head.rz, 1e-3f)
+            assertEquals("seed $seed", 2.45f, dx * head.rz - dz * head.rx, 1e-3f)
+            assertEquals("seed $seed", 1.15f, dx * head.rx + dz * head.rz, 1e-3f)
             // Its front is towards the person.
             val front = spot.at(P3(0f, 0f, 1f), 0f) - P3(spot.x, 0f, spot.z)
             assertTrue("seed $seed", front.x * -dx + front.z * -dz > 0.99f * hypot(dx, dz))
@@ -69,6 +70,20 @@ class StoneTest {
             assertTrue("seed $seed: still at the right", (moved.x - head.x) * head.rx + (moved.z - head.z) * head.rz > 0.5f)
             val nowhere = StoneSpot.beside(head) { _, _ -> false }
             assertEquals("seed $seed", spot.x, nowhere.x, 1e-4f)
+        }
+    }
+
+    @Test fun whereTheFirstPlacesAreTakenItFindsAnotherClearOne() {
+        repeat(300) {
+            val head = head()
+            // Everything within some way of the wanted place is taken: trees, or a steep slope.
+            val first = StoneSpot.beside(head) { _, _ -> true }
+            val taken = range(0.5f, 0.9f)
+            val clear = { x: Float, z: Float -> hypot(x - first.x, z - first.z) > taken }
+            val spot = StoneSpot.beside(head, clear)
+            assertTrue("seed $seed", clear(spot.x, spot.z))
+            assertTrue("seed $seed: at the right", (spot.x - head.x) * head.rx + (spot.z - head.z) * head.rz > 0f)
+            assertTrue("seed $seed: near", hypot(spot.x - head.x, spot.z - head.z) < 3.5f)
         }
     }
 

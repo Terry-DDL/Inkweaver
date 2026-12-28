@@ -51,6 +51,8 @@ internal object HandModel {
         (pose.palmNormal + frame.forward * 0.56f + frame.across * 0.65f).unit()!!
 
     const val BRUSH_TIP = 1.16f
+    /** The handle's end, as far the other way from where it is held. */
+    const val BRUSH_END = 1.65f
 
     fun brush(pose: HandPose, long: Float = 1f): PaintedBatch {
         val frame = handFrame(pose.side, pose.joints)!!
@@ -66,9 +68,9 @@ internal object HandModel {
         val faces = mutableListOf<Int>()
         val bamboo = P3(0.53f, 0.30f, 0.12f)
         val collar = P3(0.24f, 0.28f, 0.17f)
-        val hair = P3(0.33f, 0.22f, 0.15f)
+        val hair = P3(0.09f, 0.075f, 0.07f)
         val stations = listOf(
-            Triple(-1.65f, 0.033f, bamboo), Triple(-1.58f, 0.059f, bamboo),
+            Triple(-BRUSH_END, 0.033f, bamboo), Triple(-1.58f, 0.059f, bamboo),
             Triple(0.57f, 0.062f, bamboo), Triple(0.59f, 0.072f, collar),
             Triple(0.73f, 0.069f, collar), Triple(0.75f, 0.074f, hair),
             Triple(0.92f, 0.055f, hair), Triple(BRUSH_TIP, 0.007f, ink),

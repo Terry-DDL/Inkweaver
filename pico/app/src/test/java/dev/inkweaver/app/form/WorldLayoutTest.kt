@@ -49,7 +49,9 @@ class WorldLayoutTest {
                 val z = group.map { it.z }.average()
                 val bearing = Math.toDegrees(atan2(x, 7.0 - z))
                 assertTrue("$label bearing $bearing", abs(bearing) in 24.999..75.001)
-                assertTrue("$label distance", hypot(x, z - 7.0) in 0.999..2.201)
+                // The guqin stands farther off, so that the stone is what is seen first (IW-259).
+                val most = if (group.any { it.kind == WorldKind.GUQIN }) 2.801 else 2.201
+                assertTrue("$label distance", hypot(x, z - 7.0) in 0.999..most)
                 x
             }
             assertTrue("$label answers stand on opposite sides", sides[0] * sides[1] < 0)
