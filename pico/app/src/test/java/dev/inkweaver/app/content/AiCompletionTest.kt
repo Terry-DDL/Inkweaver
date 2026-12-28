@@ -100,6 +100,30 @@ class AiCompletionTest {
     }
 
     @Test
+    fun aTimelyAnswerCanFinishBuildingAfterTheAnswerDeadline() = runBlocking {
+        val stage = Stage()
+        val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+        val log = ArrayList<String>()
+        val ai = AiCompletion(timeline, stage, { AiResult.Designed(cat) }, { it.removeFirst().run() },
+            log::add, patienceMs = 50, lateMs = 5_000)
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        timeline.onWorldUploaded(timeline.generation)
+        delay(100)
+        repeat(300) { timeline.tick(0.05f); ai.frame() }
+        assertNull(ai.shown)
+        assertTrue(ai.isPainting)
+        assertEquals(0, stage.worlds)
+        assertEquals(listOf("ai_answered"), log)
+
+        stage.gate.complete(Unit)
+        repeat(400) { timeline.tick(0.05f); ai.frame() }
+        assertSame(cat, ai.shown)
+        assertEquals(1, stage.worlds)
+        assertEquals(listOf("ai_answered", "ai_change_start"), log)
+        asking.join()
+    }
+
+    @Test
     fun everyKindOfNoAnswerBringsTheBeingOfTheDevice() {
         for (reason in AiResult.Reason.entries) runBlocking {
             val stage = Stage().also { it.gate.complete(Unit) }
@@ -311,10 +335,29 @@ class AiCompletionTest {
     }
 
     @Test
-    fun aSecondWorldThatNeverGetsBuiltGivesWayToo() {
-        var first = true
+    fun aLongBuildLetsTheFirstWorldBloomAndStillChangesToTheAnswer() = runBlocking {
         val stage = Stage()
-        endsWell({ AiResult.Designed(cat) }, stage, { if (first) { first = false; stage.gate.complete(Unit) }; cat })
+        val timeline = EnterWorldTimeline().also { it.onEnter(); it.waitForAi = true }
+        val log = ArrayList<String>()
+        val ai = AiCompletion(timeline, stage, { AiResult.Designed(cat) }, { it.removeFirst().run() }, log::add,
+            fallback = { error("a timely answer has no fallback") }, patienceMs = 500, buildWaitMs = 50)
+        val asking = launch(Dispatchers.Unconfined) { ai.ask() }
+        timeline.onWorldUploaded(timeline.generation)
+        repeat(300) { timeline.tick(0.05f); ai.frame() }
+        assertEquals(Phase.WAITING_INK, timeline.phase)
+        delay(100)
+        repeat(300) { timeline.tick(0.05f); ai.frame() }
+        assertEquals(Phase.STEADY, timeline.phase)
+        assertEquals(1f, timeline.bloomProgress, 0f)
+        assertNull(ai.shown)
+        assertFalse(ai.isPainting)
+        assertEquals(0, stage.worlds)
+
+        stage.gate.complete(Unit)
+        repeat(300) { timeline.tick(0.05f); ai.frame() }
+        assertSame(cat, ai.shown)
+        assertEquals(listOf("ai_answered", "ai_change_start"), log)
+        asking.join()
     }
 
     @Test
@@ -394,9 +437,9 @@ class AiCompletionTest {
     }
 
     @Test
-    fun theDeadlineCountsFromEnterAndLeavesTimeToStandUp() {
-        assertTrue(AiCompletion.ENTRY_DEADLINE_MS < 60_000)
-        assertEquals(AiCompletion.ENTRY_DEADLINE_MS - AiCompletion.STANDING_UP_MS - 5_000, AiCompletion.patienceMs(5_000))
+    fun theAnswerHasFortyFiveSecondsFromEnter() {
+        assertEquals(45_000L, AiCompletion.patienceMs(0))
+        assertEquals(40_000L, AiCompletion.patienceMs(5_000))
         assertEquals(0L, AiCompletion.patienceMs(60_000))
     }
 

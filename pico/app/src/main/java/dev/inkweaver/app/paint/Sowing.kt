@@ -8,6 +8,7 @@ import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.sceneryPocket
 import dev.inkweaver.app.form.WorldPath
+import java.util.BitSet
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
@@ -154,7 +155,7 @@ internal class Sowing(
  * over the paper-thin foot and ends in the rock.
  */
 internal class DrawnRock(plan: DetailBudget, land: Land, cancel: CancelCheck) {
-    private val cells = HashSet<Long>()
+    private val rocks = ArrayList<RockCells>()
 
     init {
         for (p in plan.items) {
@@ -172,32 +173,60 @@ internal class DrawnRock(plan: DetailBudget, land: Land, cancel: CancelCheck) {
                     at[i + 2] = (v[i + 2] * c - v[i] * s) * item.scale * item.depthScale + item.z
                 }
                 val t = piece.mesh.indices
-                for (n in t.indices step 3) cover(at, t[n] * 3, t[n + 1] * 3, t[n + 2] * 3, land)
+                val cells = RockCells(at)
+                for (n in t.indices step 3) {
+                    if (n % 384 == 0) cancel.check()
+                    cells.cover(at, t[n] * 3, t[n + 1] * 3, t[n + 2] * 3, land)
+                }
+                if (!cells.empty) rocks.add(cells)
             }
         }
     }
 
-    fun at(x: Float, z: Float) = cells.isNotEmpty() && key(floor(x / CELL).toInt(), floor(z / CELL).toInt()) in cells
+    fun at(x: Float, z: Float): Boolean {
+        if (rocks.isEmpty()) return false
+        val i = cell(x)
+        val k = cell(z)
+        return rocks.any { it.at(i, k) }
+    }
 
-    /** Marks the cells whose middle lies under the triangle where it is higher than an ankle. */
-    private fun cover(v: FloatArray, a: Int, b: Int, c: Int, land: Land) {
-        val den = (v[b + 2] - v[c + 2]) * (v[a] - v[c]) + (v[c] - v[b]) * (v[a + 2] - v[c + 2])
-        if (abs(den) < 1e-9f) return
-        for (i in floor(minOf(v[a], v[b], v[c]) / CELL).toInt()..floor(maxOf(v[a], v[b], v[c]) / CELL).toInt()) {
-            for (k in floor(minOf(v[a + 2], v[b + 2], v[c + 2]) / CELL).toInt()..floor(maxOf(v[a + 2], v[b + 2], v[c + 2]) / CELL).toInt()) {
-                val x = (i + 0.5f) * CELL; val z = (k + 0.5f) * CELL
-                val p = ((v[b + 2] - v[c + 2]) * (x - v[c]) + (v[c] - v[b]) * (z - v[c + 2])) / den
-                val q = ((v[c + 2] - v[a + 2]) * (x - v[c]) + (v[a] - v[c]) * (z - v[c + 2])) / den
-                if (p < 0f || q < 0f || p + q > 1f) continue
-                val high = p * v[a + 1] + q * v[b + 1] + (1f - p - q) * v[c + 1]
-                if (high - land.height(x, z) > Meadow.ANKLE) cells.add(key(i, k))
+    /** Separate bounds keep distant peaks from allocating cells for the empty space between them. */
+    private class RockCells(vertices: FloatArray) {
+        private val columns = vertices.indices.step(3)
+        private val left = cell(columns.minOf { vertices[it] })
+        private val right = cell(columns.maxOf { vertices[it] })
+        private val back = cell(columns.minOf { vertices[it + 2] })
+        private val front = cell(columns.maxOf { vertices[it + 2] })
+        private val depth = front - back + 1
+        private val cells = BitSet()
+        val empty get() = cells.isEmpty
+
+        fun at(i: Int, k: Int) = i in left..right && k in back..front && cells[index(i, k)]
+
+        private fun index(i: Int, k: Int) = (i - left) * depth + k - back
+
+        /** Marks the cells whose middle lies under the triangle where it is higher than an ankle. */
+        fun cover(v: FloatArray, a: Int, b: Int, c: Int, land: Land) {
+            val den = (v[b + 2] - v[c + 2]) * (v[a] - v[c]) + (v[c] - v[b]) * (v[a + 2] - v[c + 2])
+            if (abs(den) < 1e-9f) return
+            for (i in cell(minOf(v[a], v[b], v[c]))..cell(maxOf(v[a], v[b], v[c]))) {
+                val x = (i + 0.5f) * CELL
+                for (k in cell(minOf(v[a + 2], v[b + 2], v[c + 2]))..cell(maxOf(v[a + 2], v[b + 2], v[c + 2]))) {
+                    val index = index(i, k)
+                    if (cells[index]) continue
+                    val z = (k + 0.5f) * CELL
+                    val p = ((v[b + 2] - v[c + 2]) * (x - v[c]) + (v[c] - v[b]) * (z - v[c + 2])) / den
+                    val q = ((v[c + 2] - v[a + 2]) * (x - v[c]) + (v[a] - v[c]) * (z - v[c + 2])) / den
+                    if (p < 0f || q < 0f || p + q > 1f) continue
+                    val high = p * v[a + 1] + q * v[b + 1] + (1f - p - q) * v[c + 1]
+                    if (high - land.height(x, z) > Meadow.ANKLE) cells.set(index)
+                }
             }
         }
     }
-
-    private fun key(i: Int, k: Int) = i.toLong() shl 32 or (k.toLong() and 0xffffffffL)
 
     private companion object {
         const val CELL = 0.3f
+        fun cell(value: Float) = floor(value / CELL).toInt()
     }
 }

@@ -41,7 +41,8 @@ internal class Batches {
         }
 
     /** How many vertices each buffer holds now, to find later what one item added. */
-    fun counts(): Map<BatchBuffer, Int> = all.values.associateWith { it.vertexCount }
+    fun counts(except: BatchBuffer? = null): Map<BatchBuffer, Int> =
+        all.values.filterNot { it === except }.associateWith { it.vertexCount }
 
     /** Solid things first, then leaves and mist from the far layer to the near one. [built] learns which batch came of which buffer. */
     fun build(built: MutableMap<BatchBuffer, PaintedBatch>? = null): List<PaintedBatch> = all.values

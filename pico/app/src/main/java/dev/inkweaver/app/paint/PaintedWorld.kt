@@ -28,6 +28,11 @@ import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.WorldPlan
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -184,6 +189,18 @@ class PaintedWorld private constructor(
         fun of(
             built: BuiltForm, skin: Skin, seed: Long,
             limits: PaintLimits = PaintLimits(), cancel: CancelCheck = CancelCheck.NEVER,
+        ): PaintedWorld = runBlocking { paintDesign(built, skin, seed, limits, cancel) }
+
+        /** The subject's skin and far ridges can be painted while the rest of the world is laid down. */
+        internal suspend fun ofOnTwoCores(
+            built: BuiltForm, skin: Skin, seed: Long, limits: PaintLimits, cancel: CancelCheck,
+        ): PaintedWorld = coroutineScope {
+            paintDesign(built, skin, seed, limits, CancelCheck { cancel.isCancelled() || !isActive }, this)
+        }
+
+        private suspend fun paintDesign(
+            built: BuiltForm, skin: Skin, seed: Long, limits: PaintLimits, cancel: CancelCheck,
+            worker: CoroutineScope? = null,
         ): PaintedWorld {
             val solids = ArrayList<Solid>()
             val others = built.others.map { s ->
@@ -246,6 +263,7 @@ class PaintedWorld private constructor(
                 skinDesign = built.design,
                 skinField = built.sculpture?.field,
                 skinSpec = skin,
+                worker = worker,
             ).also { w ->
                 w.legShells = shells
                 w.movingFans = (listOf(built.details) + built.others.map { it.details })
@@ -274,10 +292,12 @@ class PaintedWorld private constructor(
                 body?.let { Solid(it, PaintTexture.SKIN, Pigment.Light, Brush(subject = true), 0.45f) },
                 marks?.let { Solid(it, PaintTexture.GRAIN, Pigment.Flat(0x1e1a18), Brush(0.4f, subject = true), 0f) },
             )
-            return assemble(
-                solids, WorldLayout.of(quiet(setting), seed, meshes, cancel = cancel), seed, limits, cancel,
-                rawDrawing = liftedDrawing,
-            )
+            return runBlocking {
+                assemble(
+                    solids, WorldLayout.of(quiet(setting), seed, meshes, cancel = cancel), seed, limits, cancel,
+                    rawDrawing = liftedDrawing,
+                )
+            }
         }
 
         /** The world around a drawing that has no design. */
@@ -314,7 +334,7 @@ class PaintedWorld private constructor(
             Bounds(bounds.minX, bounds.minY + d, bounds.minZ, bounds.maxX, bounds.maxY + d, bounds.maxZ),
         )
 
-        private fun assemble(
+        private suspend fun assemble(
             solids: List<Solid>, world: WorldLayout, seed: Long, limits: PaintLimits, cancel: CancelCheck,
             others: List<Pair<BuiltSubject, List<Solid>>> = emptyList(),
             skinShapes: List<SkinUv.Shape>? = null,
@@ -322,6 +342,7 @@ class PaintedWorld private constructor(
             skinField: SculptField? = null,
             skinSpec: Skin? = null,
             rawDrawing: InflatedDrawing? = null,
+            worker: CoroutineScope? = null,
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
@@ -407,7 +428,7 @@ class PaintedWorld private constructor(
             val drawnMovers = world.items.filter { it.drawnScenery && WorldKit.moves(it.kind) }
                 .associateBy { it.copy(drawnScenery = false) }
             val budgetItems = world.items.map { if (it.drawnScenery && WorldKit.moves(it.kind)) it.copy(drawnScenery = false) else it }
-            val plan = DetailBudget(solids, budgetItems, seed, kit, dry && ground == Ground.SNOW, cancel, contourCounts, habitat)
+            val plan = DetailBudget(solids, budgetItems, seed, kit, dry && ground == Ground.SNOW, cancel, contourCounts, habitat, world.takeMountainMeshes())
             val out = Batches()
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
@@ -451,33 +472,38 @@ class PaintedWorld private constructor(
                     out.of(PaintTexture.SOLID, PaintLayer.SCULPTURE).addContour(c, painter.line(c.positions, floatArrayOf(0.10f, 0.10f, 0.11f), HOME))
                 }
             }
-            val skinPicture = drawingPicture ?: if (pendingSkin.isNotEmpty() && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
+            val skinTarget = if (pendingSkin.isEmpty()) null
+                else out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE, clear = translucentSubject)
+            fun paintSkin(): SkinPicture? = drawingPicture ?: if (skinTarget != null && skinDesign != null && !skinShapes.isNullOrEmpty() && skinSpec != null) {
                 cancel.check()
-                SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE, clear = translucentSubject), pendingSkin, skinDesign, skinField, skinShapes, skinSpec, cancel, seed)
+                SkinPainter.paintAndAdd(skinTarget, pendingSkin, skinDesign, skinField, skinShapes, skinSpec, cancel, seed)
             } else null
-            val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
-            val nearOutlines = LinkedHashMap<WorldItem, PaintedBatch>()
-            for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
-                cancel.check()
-                val near = p.item.drawnScenery || p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
-                val before = if (near) out.counts() else null
-                val outline: ((PaintedBatch) -> Unit)? = if (p.item.nearAnswer != null || p.item.drawnScenery && !p.item.kind.airborne) {
-                    { nearOutlines[p.item] = it }
-                } else null
-                Placer(p, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p), outline)
-                if (before != null) for ((buffer, now) in out.counts()) {
-                    val was = before[buffer] ?: 0
-                    if (now > was) added += Triple(p.item, buffer, was until now)
-                }
-            }
             val desert = dry && ground == Ground.SAND
-            // A desert ends in dunes, whatever hills the design names.
-            val ridges = when {
+            fun paintRidges(): List<PaintedBatch> = when {
                 desert -> FarDunes.build(palette, world.plan, seed, cancel)
                 // The world in which a drawing waits keeps the paper place's mountains, so that nobody has left it.
                 rawDrawing != null && !sea -> Ridges.build(Ridge.PEAKS, palette, PaperPlace.SEED, plan.ridgeDetail, cancel).map { PaperPlaceTones.soften(it, palette) }
                 else -> Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
             }
+            val distantWork = worker?.async { paintSkin() to paintRidges() }
+            val serialSkin = if (distantWork == null) paintSkin() else null
+            val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
+            val nearOutlines = LinkedHashMap<WorldItem, PaintedBatch>()
+            for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
+                cancel.check()
+                val near = p.item.drawnScenery || p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
+                // Item ranges never include the sculpture buffer, which may still be written by the skin painter.
+                val before = if (near) out.counts(except = skinTarget) else null
+                val outline: ((PaintedBatch) -> Unit)? = if (p.item.nearAnswer != null || p.item.drawnScenery && !p.item.kind.airborne) {
+                    { nearOutlines[p.item] = it }
+                } else null
+                Placer(p, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p), outline)
+                if (before != null) for ((buffer, now) in out.counts(except = skinTarget)) {
+                    val was = before[buffer] ?: 0
+                    if (now > was) added += Triple(p.item, buffer, was until now)
+                }
+            }
+            val serialRidges = if (distantWork == null) paintRidges() else null
             val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val pieces = plan.mesh(group.first()).pieces
@@ -517,12 +543,6 @@ class PaintedWorld private constructor(
                 PaintedMover(kind, b.build()!!, copies, warm?.build(), drawnAnchors)
             }
             val patches = if (dry) GroundLight(ground, palette, seed) else null
-            val built = HashMap<BatchBuffer, PaintedBatch>()
-            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + veil +
-                out.build(built) + extraSubjects.flatMap { it.second }
-            val ranges = added.mapNotNull { (item, buffer, span) -> built[buffer]?.let { item to ItemRange(it, span.first, span.last + 1) } }
-                .groupBy({ it.first }, { it.second })
-            val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.water - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0
             // Nothing grows under a further subject either.
             val under = if (others.isEmpty() || !(rich || wet)) foot else Footprint(
                 solids.map { it.mesh } + others.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } },
@@ -534,7 +554,6 @@ class PaintedWorld private constructor(
                 desert && patches != null -> DesertSand(patches, sow).plant()
                 else -> Meadow(patches ?: GroundLight(ground, palette, seed), sow).plant(ground)
             }
-            val fields = sow.fields(room)
             val carpet = if (!rich || ground != Ground.GRASS) null else {
                 val rings = Carpet.rings()
                 val height = { x: Float, z: Float -> if (world.land.flat) 0f else world.land.height(x, z) }
@@ -554,6 +573,14 @@ class PaintedWorld private constructor(
                 // Near tiles may reach a path's edge; the larger ones keep farther off.
                 Carpet(rings, listOf(0.45f, 0.75f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }, height, sow::clear, ribbons)
             }
+            val (skinPicture, ridges) = distantWork?.await() ?: (serialSkin to checkNotNull(serialRidges))
+            val built = HashMap<BatchBuffer, PaintedBatch>()
+            val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + veil +
+                out.build(built) + extraSubjects.flatMap { it.second }
+            val ranges = added.mapNotNull { (item, buffer, span) -> built[buffer]?.let { item to ItemRange(it, span.first, span.last + 1) } }
+                .groupBy({ it.first }, { it.second })
+            val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.water - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0
+            val fields = sow.fields(room)
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
