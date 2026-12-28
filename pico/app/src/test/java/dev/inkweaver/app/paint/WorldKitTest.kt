@@ -134,4 +134,49 @@ class WorldKitTest {
             }
         }
     }
+
+    /** Paint that stands off the rock shows against the sky as straw. */
+    @Test
+    fun inkOnAMountainLiesOnItsRock() {
+        val random = kotlin.random.Random(System.nanoTime())
+        repeat(12) {
+            val seed = random.nextLong(1, 1_000_000)
+            val variant = random.nextInt(WorldKit.variants(WorldKind.MOUNTAIN))
+            val level = random.nextInt(3)
+            val mesh = WorldKit.build(WorldKind.MOUNTAIN, variant, level, seed, WorldHabitat.LAND)
+            var worst = 0f
+            for (leaf in mesh.foliage) for (v in leaf.inks.indices) {
+                // Water is a sheet of its own width; only the dark brush marks are measured.
+                if (leaf.inks[v] < 0.5f) continue
+                val point = FloatArray(3) { leaf.positions[v * 3 + it] }
+                val off = mesh.pieces.minOf { piece ->
+                    val p = piece.mesh.positions
+                    val t = piece.mesh.indices
+                    (t.indices step 3).minOf { i -> distanceToTriangle(point, p, t[i] * 3, t[i + 1] * 3, t[i + 2] * 3) }
+                }
+                worst = maxOf(worst, off)
+            }
+            assertTrue("variant $variant level $level seed $seed: ink stands $worst of the height off the rock", worst < 0.012f)
+        }
+    }
+
+    private fun distanceToTriangle(q: FloatArray, p: FloatArray, a: Int, b: Int, c: Int): Float {
+        fun dot(u: FloatArray, v: FloatArray) = u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+        val ab = FloatArray(3) { p[b + it] - p[a + it] }
+        val ac = FloatArray(3) { p[c + it] - p[a + it] }
+        val aq = FloatArray(3) { q[it] - p[a + it] }
+        fun away(v: Float, w: Float) = FloatArray(3) { aq[it] - ab[it] * v - ac[it] * w }.let { kotlin.math.sqrt(dot(it, it)) }
+        // Inside the face if the foot of the perpendicular is; otherwise the nearest of the three edges.
+        val d00 = dot(ab, ab); val d01 = dot(ab, ac); val d11 = dot(ac, ac); val d20 = dot(aq, ab); val d21 = dot(aq, ac)
+        val area = d00 * d11 - d01 * d01
+        if (area > 1e-12f) {
+            val v = (d11 * d20 - d01 * d21) / area
+            val w = (d00 * d21 - d01 * d20) / area
+            if (v >= 0f && w >= 0f && v + w <= 1f) return away(v, w)
+        }
+        val onAb = (d20 / d00.coerceAtLeast(1e-12f)).coerceIn(0f, 1f)
+        val onAc = (d21 / d11.coerceAtLeast(1e-12f)).coerceIn(0f, 1f)
+        val onBc = ((d21 - d20 - d01 + d00) / (d00 - 2f * d01 + d11).coerceAtLeast(1e-12f)).coerceIn(0f, 1f)
+        return minOf(away(onAb, 0f), away(0f, onAc), away(1f - onBc, onBc))
+    }
 }
