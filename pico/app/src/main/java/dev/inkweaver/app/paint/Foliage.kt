@@ -10,13 +10,18 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /** Thin opaque shapes seen from both sides, with their light already in [colors] (sRGB) and [inks] (0 paper, 1 black). */
-internal class Foliage(val positions: FloatArray, val colors: FloatArray, val inks: FloatArray, val indices: IntArray) {
+internal class Foliage(
+    val positions: FloatArray, val colors: FloatArray, val inks: FloatArray, val indices: IntArray,
+    private val meadow: Boolean = false,
+) {
     val triangles get() = indices.size / 3
     val height = (1 until positions.size step 3).maxOf { positions[it] }
     val reach = (positions.indices step 3).maxOf { hypot(positions[it], positions[it + 2]) }
 
     /** Texture coordinates in metres, for the grain. */
     fun uvs(at: FloatArray = positions) = FloatArray(at.size / 3 * 2) { if (it % 2 == 0) at[it / 2 * 3] + at[it / 2 * 3 + 2] else at[it / 2 * 3 + 1] }
+
+    fun asMeadow() = Foliage(positions, colors, inks, indices, meadow = true)
 
     /** The shape on its own around its origin, for instanced copies. [haze] mixes in the colour of the air. */
     fun batch(painter: Painter, haze: Float, toned: Boolean = true): PaintedBatch {
@@ -26,7 +31,15 @@ internal class Foliage(val positions: FloatArray, val colors: FloatArray, val in
         } else {
             colors to inks
         }
-        out.addPlain(positions, uvs(), indices, painter.plain(litColors, litInks, toned) { haze })
+        val meadowLight = if (meadow) painter.meadowLight else null
+        val colour = if (meadowLight == null) litColors else litColors.copyOf().also { tinted ->
+            for (i in tinted.indices step 3) {
+                // The existing blue-green shade and yellow-green tip pigments carry their exposure.
+                val exposure = Painter.step(0.03f, 0.19f, litColors[i] - litColors[i + 2])
+                for (k in 0..2) tinted[i + k] *= meadowLight.gain(k, exposure)
+            }
+        }
+        out.addPlain(positions, uvs(), indices, painter.plain(colour, litInks, toned) { haze })
         return checkNotNull(out.build())
     }
 }

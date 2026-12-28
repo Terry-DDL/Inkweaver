@@ -165,8 +165,8 @@ class Carpet internal constructor(
          * rings and ribbons, and sixteen draw calls.
          */
         fun rings(): List<CarpetRing> = listOf(
-            CarpetRing(NEAR_TILE, 0f, 3.8f, 0.4f, 6, 8, Grasses.carpet(NEAR_TILE, 2120, 0.0076f, 0.06f, 0.18f, 1)),
-            CarpetRing(MID_TILE, 3.4f, 6.2f, 1.2f, 4, 10, Grasses.carpet(MID_TILE, 672, 0.0075f, 0.06f, 0.16f, 0)),
+            CarpetRing(NEAR_TILE, 0f, 3.8f, 0.4f, 6, 8, Grasses.carpet(NEAR_TILE, 2120, 0.0076f, 0.06f, 0.18f, 1).asMeadow()),
+            CarpetRing(MID_TILE, 3.4f, 6.2f, 1.2f, 4, 10, Grasses.carpet(MID_TILE, 672, 0.0075f, 0.06f, 0.16f, 0).asMeadow()),
         )
 
         const val LIMIT = 125_000
@@ -263,19 +263,19 @@ internal object Ribbons {
      */
     fun meshes(
         seed: Long, open: (Float, Float) -> Boolean, room: (Float, Float) -> Float, ground: (Float, Float) -> Float,
-        colour: (Float, Float) -> FloatArray,
+        light: FloatArray? = null, colour: (Float, Float) -> FloatArray,
     ): List<RibbonMesh> {
         val out = List(SECTORS) { FoliageBuilder() }
         val dice = Dice(seed * 31 + 7)
         // Metres between ribbons behind one another, between the blades of one, and the width of a blade at its foot.
-        band(out, dice, START, NEAR_END, 0.55f, 0.11f, 0.14f, open, room, ground, colour)
-        band(out, dice, NEAR_END, END, 1.5f, 0.24f, 0.3f, open, room, ground, colour)
-        return out.mapIndexedNotNull { sector, builder -> builder.build()?.let { RibbonMesh(sector, it) } }
+        band(out, dice, START, NEAR_END, 0.55f, 0.11f, 0.14f, open, room, ground, colour, light)
+        band(out, dice, NEAR_END, END, 1.5f, 0.24f, 0.3f, open, room, ground, colour, light)
+        return out.mapIndexedNotNull { sector, builder -> builder.build()?.let { RibbonMesh(sector, it.asMeadow()) } }
     }
 
     private fun band(
         out: List<FoliageBuilder>, d: Dice, from: Float, to: Float, apart: Float, step: Float, width: Float,
-        open: (Float, Float) -> Boolean, room: (Float, Float) -> Float, ground: (Float, Float) -> Float, colour: (Float, Float) -> FloatArray,
+        open: (Float, Float) -> Boolean, room: (Float, Float) -> Float, ground: (Float, Float) -> Float, colour: (Float, Float) -> FloatArray, light: FloatArray?,
     ) {
         val cell = sqrt(LENGTH * apart)
         val n = ceil(to / cell).toInt()
@@ -307,7 +307,16 @@ internal object Ribbons {
                 val rr = into.vertex(px + cx * half, ground(px + cx * half, pz + cz * half) - 0.01f, pz + cz * half, foot, 0.4f)
                 // Every tip bends with the one wind, toward +x, and a little out of the strip so that it shows from above.
                 val lean = h * d.range(0.1f, 0.6f)
-                into.triangle(l, rr, into.vertex(px + lean, ground(px, pz) + h, pz + d.range(-0.4f, 0.4f) * h, tip, 0.25f))
+                val dz = d.range(-0.4f, 0.4f) * h
+                if (light != null) {
+                    // The blade's tip leans toward or away from the light while its foot keeps the ground colour.
+                    val facing = (lean * light[0] + h * light[1] + dz * light[2]) / h
+                    val warm = Painter.step(-0.3f, 0.65f, facing)
+                    tip[0] *= Painter.mix(0.86f, 1.16f, warm)
+                    tip[1] *= Painter.mix(0.92f, 1.12f, warm)
+                    tip[2] *= Painter.mix(0.99f, 1.03f, warm)
+                }
+                into.triangle(l, rr, into.vertex(px + lean, ground(px, pz) + h, pz + dz, tip, 0.25f))
             }
         }
     }

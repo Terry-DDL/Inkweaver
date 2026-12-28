@@ -347,10 +347,13 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } ?: if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
-        val skyBmp = if (environment.skyKey != SkyKey.of(world.palette, world.light, world.sunDir)) {
+        val skyKey = SkyKey.of(
+            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting, world.ground),
+        )
+        val skyBmp = if (environment.skyKey != skyKey) {
             cancel.check()
             if (world.palette.water != null) WaterPictures.surround(world.palette)
-            else WorldTextures.buildSkyBitmaps(world.mood, world.light, world.palette, environment.xuanPixels, environment.xuanW, environment.xuanH, sunDir = world.sunDir)
+            else environment.buildSky(skyKey, environment.xuanPixels, environment.xuanW, environment.xuanH, world.sunDir)
         } else null
         val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir)
         val groundBmp = if (environment.groundKey != gKey) {

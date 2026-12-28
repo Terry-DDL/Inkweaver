@@ -45,28 +45,30 @@ internal object ContactShadows {
         land: Land = Land.FLAT,
         meshes: List<FormMesh> = emptyList(),
         light: FloatArray = Painter.LIGHT,
+        longCast: Boolean = false,
     ): Result {
-        val itemStains = Stains(ground, palette, land)
-        for (i in items) if (hypot(i.x, i.z) < FARTHEST) spot(itemStains, i, light)
+        val itemStains = Stains(ground, palette, land, longCast)
+        val nearby = items.filter { hypot(it.x, it.z) < FARTHEST }
+        if (longCast) castItems(itemStains, nearby, light) else for (i in nearby) spot(itemStains, i, light)
         still?.let { body(itemStains, it, light) }
         if (!splitSubject) {
-            if (meshes.isNotEmpty()) projectedBody(itemStains, foot, meshes, light) else body(itemStains, foot, light)
+            if (meshes.isNotEmpty()) projectedBody(itemStains, foot, meshes, light, longCast) else body(itemStains, foot, light)
             return Result(itemStains.buffer.build(), null)
         }
-        val bodyStains = Stains(ground, palette, land)
-        if (meshes.isNotEmpty()) projectedBody(bodyStains, foot, meshes, light) else body(bodyStains, foot, light)
+        val bodyStains = Stains(ground, palette, land, longCast)
+        if (meshes.isNotEmpty()) projectedBody(bodyStains, foot, meshes, light, longCast) else body(bodyStains, foot, light)
         return Result(itemStains.buffer.build(), bodyStains.buffer.build())
     }
 
     /** The batch and its one deep, cool colour. Only alpha varies. */
-    private class Stains(ground: Ground, palette: MoodPalette, private val land: Land) {
+    private class Stains(ground: Ground, palette: MoodPalette, private val land: Land, longCast: Boolean) {
         val buffer = BatchBuffer(PaintTexture.GRAIN, PaintLayer.NEAR, transparent = true, twoSided = true)
         private val dark = when (ground) {
             Ground.SNOW -> 0x4b6d96
             Ground.SAND -> 0x5d4228
             Ground.WATER -> 0x143840
             Ground.CLOUD -> 0x5b7294
-            else -> 0x223824
+            else -> if (longCast) 0x244747 else 0x223824
         }.let { c -> Painter.rgb(c).let { base -> Painter.rgb(palette.tone).let { tone -> FloatArray(3) { Painter.linear(base[it] * tone[it]) } } } }
 
         /** [at] holds x and z per vertex. */
@@ -77,10 +79,9 @@ internal object ContactShadows {
         }
     }
 
-    /** Projects every triangle of [meshes] along [light] onto a crisp true-size silhouette grid, capped below 2x height (IW-71 Step 2). */
-    private fun projectedBody(out: Stains, foot: Footprint, meshes: List<FormMesh>, l: FloatArray) {
-        // Elevation slope keeps the cast shadow clearly readable yet never longer than ~1.4x body height.
-        val sy = max(l[1], 0.68f)
+    /** Projects the silhouette along the light onto a bounded grid. */
+    private fun projectedBody(out: Stains, foot: Footprint, meshes: List<FormMesh>, l: FloatArray, longCast: Boolean) {
+        val sy = max(l[1], if (longCast) 0.12f else 0.68f)
         val kx = -l[0] / sy
         val kz = -l[2] / sy
 
@@ -180,7 +181,7 @@ internal object ContactShadows {
                 val nx = gx + dx; val nz = gz + dz
                 if (nx in 0 until w && nz in 0 until h) {
                     val add = 0.94f * exp(-(dx * dx + dz * dz) / 1.8f) * fc.closeness
-                    soft[nz * w + nx] = max(soft[nz * w + nx], min(1.35f, soft[nz * w + nx] + add))
+                    soft[nz * w + nx] = if (longCast) max(soft[nz * w + nx], add) else min(1.35f, soft[nz * w + nx] + add)
                 }
             }
         }
@@ -193,12 +194,18 @@ internal object ContactShadows {
                 val gx = v % w; val gz = v / w
                 val px = minX + (gx + 0.5f) * cell
                 val pz = minZ + (gz + 0.5f) * cell
-                val dist = hypot(px - footCx, pz - footCz)
-                val distFade = exp(-dist * 0.42f).coerceIn(0.22f, 1.0f)
+                val dist = if (foot.cells.isEmpty()) 0f else hypot(px - footCx, pz - footCz)
+                val distFade = if (longCast) {
+                    val t = (dist / spanRaw).coerceIn(0f, 1f)
+                    Painter.mix(1f, 0.42f, t)
+                } else exp(-dist * 0.42f).coerceIn(0.22f, 1.0f)
                 val edge = min(min(gx, w - 1 - gx), min(gz, h - 1 - gz))
                 val borderFade = (edge / 2f).coerceIn(0f, 1f)
                 at.add(px); at.add(pz)
-                alpha.add((soft[v] * 0.80f * distFade * borderFade).coerceIn(0f, 0.84f))
+                val opacity = if (longCast) Painter.mix(
+                    Painter.step(0.04f, 0.96f, soft[v]), soft[v], (dist / spanRaw).coerceIn(0f, 1f),
+                ) else soft[v]
+                alpha.add((opacity * 0.80f * distFade * borderFade).coerceIn(0f, 0.84f))
             }
             return slot[v]
         }
@@ -260,6 +267,70 @@ internal object ContactShadows {
             for (v in intArrayOf(a, e, b, b, e, f)) indices.add(corner(v))
         }
         out.add(at.toFloatArray(), alpha.toFloatArray(), indices.toIntArray())
+    }
+
+    /** One ground mesh for fixed casters, taking the maximum opacity at every shared sample. */
+    private fun castItems(out: Stains, items: List<WorldItem>, light: FloatArray) {
+        val (sx, sz) = Painter.shadowDir(light)
+        val slope = hypot(light[0], light[2]) / max(light[1], 0.12f)
+        // Ink and colour both draw during bloom. Bound the union mesh before it enters the world budget.
+        val maxCells = 4_000
+        fun raster(cell: Float): HashMap<Pair<Int, Int>, Float> {
+            val samples = HashMap<Pair<Int, Int>, Float>()
+            for (item in items) {
+                val r = radius(item.kind) * item.scale
+                if (r <= 0f) continue
+                val (bx, bz) = OldTree.foot(item)
+                val length = item.kind.height * item.scale * slope
+                val endX = bx + sx * length
+                val endZ = bz + sz * length
+                val pad = r * 1.25f
+                for (iz in floor((min(bz, endZ) - pad) / cell).toInt()..ceil((max(bz, endZ) + pad) / cell).toInt()) {
+                    val dz = iz * cell - bz
+                    for (ix in floor((min(bx, endX) - pad) / cell).toInt()..ceil((max(bx, endX) + pad) / cell).toInt()) {
+                        val dx = ix * cell - bx
+                        val along = dx * sx + dz * sz
+                        val t = (along / max(length, cell)).coerceIn(0f, 1f)
+                        val across = dx * sz - dz * sx
+                        val d = hypot(across, along - along.coerceIn(0f, length)) / r
+                        val opacity = Painter.mix(0.63f, 0.22f, t) * (1f - Painter.step(Painter.mix(0.69f, 0.14f, t), 1.2f, d))
+                        if (opacity > FAINT) {
+                            val key = ix to iz
+                            samples[key] = max(samples[key] ?: 0f, opacity)
+                        }
+                    }
+                }
+            }
+            return samples
+        }
+        var cell = 0.36f
+        var samples: HashMap<Pair<Int, Int>, Float>
+        val cells = HashSet<Pair<Int, Int>>()
+        while (true) {
+            samples = raster(cell)
+            cells.clear()
+            for ((x, z) in samples.keys) {
+                cells.add(x to z); cells.add(x - 1 to z); cells.add(x to z - 1); cells.add(x - 1 to z - 1)
+            }
+            if (cells.size <= maxCells) break
+            // Coarsen by the square root of the excess area, allowing for cells around the edges.
+            cell *= max(1.15f, kotlin.math.sqrt(cells.size.toFloat() / maxCells))
+        }
+        val slots = HashMap<Pair<Int, Int>, Int>()
+        val at = ArrayList<Float>()
+        val alpha = ArrayList<Float>()
+        fun vertex(x: Int, z: Int): Int = slots.getOrPut(x to z) {
+            at.add(x * cell); at.add(z * cell)
+            alpha.add(samples[x to z] ?: 0f)
+            alpha.lastIndex
+        }
+        val indices = ArrayList<Int>()
+        for ((x, z) in cells) {
+            val a = vertex(x, z); val b = vertex(x + 1, z)
+            val c = vertex(x, z + 1); val d = vertex(x + 1, z + 1)
+            indices.addAll(listOf(a, c, b, b, c, d))
+        }
+        if (indices.isNotEmpty()) out.add(at.toFloatArray(), alpha.toFloatArray(), indices.toIntArray())
     }
 
     private const val SIDES = 12

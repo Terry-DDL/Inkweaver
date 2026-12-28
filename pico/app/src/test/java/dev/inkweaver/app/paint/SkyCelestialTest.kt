@@ -1,8 +1,13 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.Ground
 import dev.inkweaver.app.form.Mood
+import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SkyLight
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -58,4 +63,38 @@ class SkyCelestialTest {
         val sunHalf = sqrt((sunOuter.x - sc.x) * (sunOuter.x - sc.x) + (sunOuter.y - sc.y) * (sunOuter.y - sc.y) + (sunOuter.z - sc.z) * (sunOuter.z - sc.z))
         assertTrue("moon halo ($moonHalf) should be tighter than sun halo ($sunHalf)", moonHalf < sunHalf)
     }
+    @Test
+    fun approvedPanoramasMoveTheGlowAndDiscToThePlansLight() {
+        val cases = listOf(
+            Triple(Mood.DAWN, SkyLight.SUN, 0.243f),
+            Triple(Mood.NOON, SkyLight.SUN, 0.669f),
+            Triple(Mood.DUSK, SkyLight.SUN, 0.161f),
+            Triple(Mood.NIGHT, SkyLight.MOON, 0.347f),
+        )
+        for ((mood, light, elevation) in cases) {
+            val panorama = checkNotNull(SkyPanorama.of(mood, light, Setting.LAND, Ground.GRASS))
+            for (seed in listOf(14L, 53L, 96L, 127L)) {
+                val plan = PlacePlan.of(seed, mood, panorama)
+                val original = PlacePlan.of(seed, mood)
+                assertEquals(original.sunAzimuth, plan.sunAzimuth, 1e-5f)
+                val data = SkyCelestial.buildDisc(mood, light, MoodPalette.of(mood), false,
+                    dir = plan.lightDir, paintedColor = panorama.discColor)!!
+                val center = data.bounds.center
+                val distance = SkyCelestial.CELESTIAL_DIST
+                assertEquals(elevation, asin(center.y / distance), 1e-5f)
+                val azimuth = atan2(center.x, -center.z)
+                assertEquals(azimuth, panorama.azimuth + panorama.offsetU(plan.lightDir) * (2f * PI.toFloat()), 1e-5f)
+                if (light == SkyLight.SUN) {
+                    val core = data.model.colors!![0]
+                    assertTrue(core.red >= core.green && core.green >= core.blue && core.green > 0.60f)
+                }
+            }
+            assertNull(SkyPanorama.of(mood, SkyLight.NONE, Setting.LAND, Ground.GRASS))
+            assertNull(SkyPanorama.of(mood, light, Setting.LAND, Ground.SAND))
+            assertNull(SkyPanorama.of(mood, light, Setting.LAND, Ground.SNOW))
+            assertNull(SkyPanorama.of(mood, light, Setting.WATER, Ground.WATER))
+            assertNull(SkyPanorama.of(mood, light, Setting.UNDERWATER, Ground.SAND))
+        }
+    }
+
 }

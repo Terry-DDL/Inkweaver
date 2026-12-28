@@ -1,9 +1,12 @@
 package dev.inkweaver.app.paint
 
 import android.content.Context
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.SamplerMagFilter
 import com.pico.spatial.core.ecs.resource.SamplerMinFilter
@@ -419,6 +422,35 @@ object WorldTextures {
         }
     }
 
+    /** Rotate the upper hemisphere in texture space and extend its horizon into the lower half. */
+    internal fun decodeSky(resources: Resources, key: SkyKey): Bitmap? {
+        val panorama = key.panorama ?: return null
+        val id = when (panorama) {
+            SkyPanorama.DAWN -> R.drawable.sky_dawn
+            SkyPanorama.NOON -> R.drawable.sky_noon
+            SkyPanorama.DUSK -> R.drawable.sky_dusk
+            SkyPanorama.NIGHT -> R.drawable.sky_night
+        }
+        val source = BitmapFactory.decodeResource(resources, id) ?: return null
+        try {
+            val w = source.width
+            val h = source.height
+            val color = Bitmap.createBitmap(w, 2 * h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(color)
+            val shift = Math.floorMod(kotlin.math.round(panorama.offsetU(key.toward.toFloatArray()) * w).toInt(), w)
+            fun strip(left: Int, right: Int, dest: Int) {
+                if (left == right) return
+                canvas.drawBitmap(source, Rect(left, 0, right, h), Rect(dest, 0, dest + right - left, h), null)
+                canvas.drawBitmap(source, Rect(left, h - 1, right, h), Rect(dest, h, dest + right - left, 2 * h), null)
+            }
+            strip(0, w - shift, shift)
+            strip(w - shift, w, 0)
+            return color
+        } finally {
+            source.recycle()
+        }
+    }
+
     /** Sky dome equirectangular bitmaps ported from `MOODC`/`MOOD` and `MoodPalette`. */
     fun buildSkyBitmaps(
         mood: Mood,
@@ -430,8 +462,9 @@ object WorldTextures {
         w: Int = 1024,
         h: Int = 512,
         sunDir: FloatArray = SkyCelestial.sunDirFor(mood),
+        paintedColor: Bitmap? = null,
     ): SkyBitmaps {
-        val pxC = IntArray(w * h)
+        val pxC = if (paintedColor == null) IntArray(w * h) else null
         val pxM = IntArray(w * h)
         val isStorm = mood == Mood.STORM
         val isNight = mood == Mood.NIGHT
@@ -568,12 +601,12 @@ object WorldTextures {
                     ((Color.red(xc) + Color.green(xc) + Color.blue(xc)) / (3f * 255f) - 0.92f) * 0.24f
                 } else 0f
                 val weave = 0.965f + 0.055f * periodicNoise(x.toFloat() / w, y.toFloat() / h, 44f, 5) + xuan
-                pxC[rowOff + x] = packArgb(cr * weave, cg * weave, cb * weave, 1f)
+                if (pxC != null) pxC[rowOff + x] = packArgb(cr * weave, cg * weave, cb * weave, 1f)
                 pxM[rowOff + x] = packArgb(mr * weave, mg * weave, mb * weave, 1f)
             }
         }
         return SkyBitmaps(
-            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888),
+            color = paintedColor ?: Bitmap.createBitmap(checkNotNull(pxC), w, h, Bitmap.Config.ARGB_8888),
             ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888),
         )
     }
@@ -594,6 +627,7 @@ object WorldTextures {
         val mPap = rgb(palette.inkPaper)
         val ink = floatArrayOf(0.11f, 0.10f, 0.09f)
         val tintBuf = FloatArray(3)
+        val meadow = if (ground == Ground.GRASS && patches != null) MeadowLight.forPalette(palette) else null
 
         fun dryGroundSample(
             lr0: Float, lg0: Float, lb0: Float,
@@ -681,12 +715,19 @@ object WorldTextures {
                         val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
                         // Grown over to the hills, not a smooth sheet (IW-220).
                         val grown = Sward.tint(dx, dz)
+                        val fade = smoothstep(15f, 95f, r) * 0.70f
+                        val valleyHaze = if (meadow == null) 0f
+                            else smoothstep(28f, 55f, r) * (1f - smoothstep(66f, 98f, r)) * 0.28f
+                        if (meadow != null && patches != null) {
+                            val exposure = patches.sun(dx, dz)
+                            for (k in 0..2) grown[k] *= meadow.gain(k, exposure)
+                        }
                         dryGroundSample(
                             (0.50f + (0.24f - 0.50f) * ct) * grown[0],
                             (0.62f + (0.42f - 0.62f) * ct) * grown[1],
                             (0.40f + (0.30f - 0.40f) * ct) * grown[2],
                             (ton * 0.68f).coerceIn(0f, 0.78f),
-                            smoothstep(15f, 95f, r) * 0.70f,
+                            fade + (1f - fade) * valleyHaze,
                             dx, dz,
                         )
                     }
