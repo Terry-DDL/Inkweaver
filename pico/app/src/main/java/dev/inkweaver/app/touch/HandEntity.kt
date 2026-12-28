@@ -20,7 +20,10 @@ internal class HandEntity : AutoCloseable {
     private val left = Part("LeftHand")
     private val right = Part("RightHand")
     private val brush = Part("WritingBrush")
+    private val leftSkin = HandModel.Skin()
+    private val rightSkin = HandModel.Skin()
     private var material: UnlitMaterial? = null
+    private var seeThrough: UnlitMaterial? = null
     private var closed = false
 
     /** Returns the poses displayed, including the pointer fallback when neither tracked hand is present. */
@@ -29,8 +32,8 @@ internal class HandEntity : AutoCloseable {
         val shown = if (hands.left == null && hands.right == null && pointer != null) {
             if (pointer.side == HandSide.LEFT) Hands(left = pointer) else Hands(right = pointer)
         } else hands
-        left.show(shown.left, HandModel::mesh)
-        right.show(shown.right, HandModel::mesh)
+        left.show(shown.left, leftSkin::mesh)
+        right.show(shown.right, rightSkin::mesh)
         brush.show(held)
         return shown
     }
@@ -44,12 +47,19 @@ internal class HandEntity : AutoCloseable {
         brush.release()
         material?.close()
         material = null
+        seeThrough?.close()
+        seeThrough = null
     }
 
     private fun paint() = material ?: PaintedBatchRenderer.makeMaterial(
         tex = null, sampler = null, blending = BlendingMode.OPAQUE,
         culling = MaterialCullingMode.BACK, depthWrite = true,
     ).also { material = it }
+
+    private fun veil() = seeThrough ?: PaintedBatchRenderer.makeMaterial(
+        tex = null, sampler = null, blending = BlendingMode.TRANSPARENT,
+        culling = MaterialCullingMode.BACK, depthWrite = true,
+    ).also { seeThrough = it }
 
     /** A part of the stage whose shape is made anew as it moves. */
     private inner class Part(private val name: String) {
@@ -85,7 +95,7 @@ internal class HandEntity : AutoCloseable {
                 val prepared = PreparedBatchModels(batch, bounds, order = 0, isDynamic = true)
                 val upload = PaintedBatchRenderer.uploadBatchRawMesh(prepared, isInk = false, "inkweaver_$name")
                 mesh = upload
-                ModelEntity(upload, paint()).also {
+                ModelEntity(upload, if (batch.transparent) veil() else paint()).also {
                     it.setName(name)
                     root.addChild(it)
                     entity = it

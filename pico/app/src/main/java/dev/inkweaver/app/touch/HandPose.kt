@@ -1,7 +1,10 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.form.P3
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** Stage-space metres, +Y up. Joint order follows PICO's 26 named joints. */
@@ -38,7 +41,10 @@ internal data class HandPose(
 
     companion object {
         /** [distance] is the stage hit distance along the ray. The button has immediate semantics. */
-        fun fromPointer(ray: HandRay, distance: Float, pressed: Boolean, side: HandSide = HandSide.RIGHT, turnedUp: Boolean = false): HandPose? {
+        fun fromPointer(
+            ray: HandRay, distance: Float, pressed: Boolean, side: HandSide = HandSide.RIGHT, turnedUp: Boolean = false,
+            shape: HandShape = if (pressed) HandShape.BRUSH else if (turnedUp) HandShape.PALM_UP else HandShape.POINT,
+        ): HandPose? {
             if (!ray.origin.finite() || !ray.direction.finite() || !distance.isFinite() || distance < 0f) return null
             val forward = ray.direction.unit() ?: return null
             val horizontal = forward.cross(UP).unit() ?: P3(1f, 0f, 0f)
@@ -46,28 +52,7 @@ internal data class HandPose(
             val roll = if (turnedUp) -1f else 1f
             val across = horizontal * (if (side == HandSide.RIGHT) roll else -roll)
             val normal = horizontal.cross(forward) * roll
-            fun at(x: Float, y: Float, z: Float) = across * x + normal * y + forward * z
-            val joints = mutableListOf(at(0f, 0f, 0.045f), at(0f, 0f, 0f))
-            joints += at(-0.024f, -0.006f, 0.023f)
-            joints += at(-0.042f, -0.009f, 0.046f)
-            joints += at(-0.048f, -0.018f, 0.068f)
-            joints += if (pressed) at(-0.035f, -0.028f, 0.086f) else at(-0.055f, -0.024f, 0.079f)
-            for (finger in 0..3) {
-                val x = (finger - 1.5f) * 0.019f
-                val length = listOf(0.066f, 0.078f, 0.071f, 0.055f)[finger]
-                val knuckle = 0.082f - finger * 0.004f
-                joints += at(x * 0.64f, 0f, 0.018f)
-                joints += at(x, 0f, knuckle)
-                if (pressed && finger == 0) {
-                    joints += at(x, 0.003f, 0.107f)
-                    joints += at(x, -0.013f, 0.106f)
-                    joints += at(-0.028f, -0.027f, 0.087f)
-                } else {
-                    joints += at(x * 1.08f, -length * 0.20f, knuckle + length * 0.48f)
-                    joints += at(x * 1.13f, -length * 0.39f, knuckle + length * 0.66f)
-                    joints += at(x * 1.16f, -length * 0.59f, knuckle + length * 0.73f)
-                }
-            }
+            val joints = shape.joints().map { across * it.x + normal * it.y + forward * it.z }
             val anchor = if (pressed) mix(joints[5], joints[10], 0.5f) else joints[10]
             val offset = ray.origin + forward * distance - anchor
             if (!(anchor + offset).finite()) return null
@@ -78,6 +63,73 @@ internal data class HandPose(
     }
 }
 
+/**
+ * How the fingers are bent, in degrees: flex, spread and twist of every joint. Any two shapes blend into each other.
+ * Positive flex bends towards the palm.
+ */
+internal class HandShape(private val angles: FloatArray) {
+    fun blend(other: HandShape, weight: Float) =
+        HandShape(FloatArray(angles.size) { angles[it] + (other.angles[it] - angles[it]) * weight })
+
+    /** The 26 joints of the skin's own skeleton in this shape, wrist at zero: x towards the little finger, y out of the back, z forward. */
+    fun joints(): List<P3> {
+        val rest = HandModel.rest(HandSide.RIGHT)
+        val points = rest.joints.toMutableList()
+        val axes = rest.axes.toMutableList()
+        for (chain in FINGER_CHAINS) for ((k, joint) in chain.withIndex()) {
+            val flex = radians(angles[joint * 3])
+            val spread = radians(angles[joint * 3 + 1])
+            val twist = radians(angles[joint * 3 + 2])
+            if (flex == 0f && spread == 0f && twist == 0f) continue
+            val x = axes[joint * 3]
+            val y = axes[joint * 3 + 1]
+            val z = axes[joint * 3 + 2]
+            fun turned(v: P3) = v.turned(z, twist).turned(y, spread).turned(x, -flex)
+            val pivot = points[joint]
+            for (child in chain.subList(k, chain.size)) {
+                points[child] = pivot + turned(points[child] - pivot)
+                for (i in child * 3 until child * 3 + 3) axes[i] = turned(axes[i])
+            }
+        }
+        val frame = handFrame(HandSide.RIGHT, rest.joints)!!
+        val wrist = points[HandJoint.WRIST.ordinal]
+        points[HandJoint.PALM.ordinal] = mix(wrist, points[HandJoint.MIDDLE_PROXIMAL.ordinal], 0.5f)
+        return points.map {
+            val d = it - wrist
+            P3(d.dot(frame.across), -d.dot(frame.normal), d.dot(frame.forward))
+        }
+    }
+
+    private fun radians(degrees: Float) = degrees * (PI.toFloat() / 180f)
+
+    private fun P3.turned(axis: P3, angle: Float) =
+        this * cos(angle) + axis.cross(this) * sin(angle) + axis * (axis.dot(this) * (1f - cos(angle)))
+
+    companion object {
+        val REST = of(floatArrayOf(0f, 0f, 0f, 8f, 10f), floatArrayOf(14f, 18f, 10f, 22f, 26f, 14f, 28f, 30f, 16f, 32f, 30f, 16f), 2f, -4f)
+        val POINT = of(floatArrayOf(8f, 6f, 0f, 18f, 22f), floatArrayOf(6f, 8f, 6f, 58f, 72f, 42f, 66f, 76f, 42f, 70f, 72f, 40f))
+        val OPEN = of(floatArrayOf(0f, 0f, 0f, 0f, 0f), floatArrayOf(0f, 2f, 2f, 0f, 2f, 2f, 0f, 2f, 2f, 0f, 2f, 2f), 4f, -6f)
+        val BRUSH = of(floatArrayOf(28f, 12f, -3f, 22f, 14f), floatArrayOf(46f, 40f, 13f, 50f, 50f, 20f, 62f, 66f, 34f, 68f, 68f, 36f))
+        val PINCH = of(floatArrayOf(36f, 16f, 0f, 12f, 14f), floatArrayOf(46f, 44f, 16f, 30f, 32f, 18f, 36f, 36f, 20f, 40f, 36f, 20f))
+        val PALM_UP = of(floatArrayOf(0f, -6f, 0f, 6f, 8f), floatArrayOf(8f, 12f, 8f, 14f, 16f, 10f, 18f, 20f, 12f, 22f, 22f, 12f), 3f, -5f)
+
+        /** [thumb]: flex, spread, twist of its root, then the flex of the two joints after it. [fingers]: three flexes each, index first. */
+        private fun of(thumb: FloatArray, fingers: FloatArray, indexSpread: Float = 0f, littleSpread: Float = 0f): HandShape {
+            val angles = FloatArray(HandJoint.entries.size * 3)
+            val root = HandJoint.THUMB_METACARPAL.ordinal
+            thumb.copyInto(angles, root * 3, 0, 3)
+            angles[(root + 1) * 3] = thumb[3]
+            angles[(root + 2) * 3] = thumb[4]
+            for (finger in 0..3) for (bone in 0..2) angles[(FINGER_KNUCKLES[finger] + bone) * 3] = fingers[finger * 3 + bone]
+            angles[FINGER_KNUCKLES[0] * 3 + 1] = indexSpread
+            angles[FINGER_KNUCKLES[3] * 3 + 1] = littleSpread
+            return HandShape(angles)
+        }
+    }
+}
+
+/** Every finger from its root to its tip; the thumb has one bone less. */
+internal val FINGER_CHAINS = listOf((2..5).toList(), (6..10).toList(), (11..15).toList(), (16..20).toList(), (21..25).toList())
 internal val FINGER_KNUCKLES = listOf(7, 12, 17, 22)
 internal val UP = P3(0f, 1f, 0f)
 

@@ -302,19 +302,62 @@ internal class Follow {
     }
 }
 
-/** The hand with all but its forefinger folded to the palm: it points. */
-internal fun HandPose.pointing(): HandPose {
-    val frame = handFrame(side, joints) ?: return this
-    // The thumb's tip lies on the palm's side.
-    val palmSide = (this[HandJoint.THUMB_TIP] - palm).reject(frame.forward).reject(frame.across).unit() ?: return this
-    val folded = joints.toMutableList()
-    val unit = frame.width / 0.057f
-    for (knuckle in FINGER_KNUCKLES.drop(1)) {
-        val base = joints[knuckle]
-        fun put(i: Int, ahead: Float, down: Float) { folded[knuckle + i] = base + (frame.forward * ahead + palmSide * down) * unit }
-        put(1, 0.022f, 0.010f)
-        put(2, 0.012f, 0.028f)
-        put(3, -0.008f, 0.025f)
+/** The shapes the pointer's hand takes. [pinched] ones lie with the pinch on the pointer, the others with the forefinger's tip. */
+internal enum class Shape(val bend: () -> HandShape, val pinched: Boolean = false) {
+    POINT({ HandShape.POINT }), OPEN({ HandShape.OPEN }), PINCH({ HandShape.PINCH }, pinched = true),
+    PALM_UP({ HandShape.PALM_UP }), BRUSH({ HandShape.BRUSH }, pinched = true);
+
+    /** The joints about the point that lies on the pointer, made once. */
+    val joints: List<P3> by lazy {
+        val points = bend().joints()
+        val anchor = if (pinched) mix(points[HandJoint.THUMB_TIP.ordinal], points[HandJoint.INDEX_TIP.ordinal], 0.5f) else points[HandJoint.INDEX_TIP.ordinal]
+        points.map { it - anchor }
     }
-    return copy(joints = folded)
+}
+
+/** The pointer's hand on its way from one shape into the next: there in about [BLEND_S] seconds, never at once. */
+internal class LedShape {
+    private val weights = FloatArray(Shape.entries.size).also { it[Shape.OPEN.ordinal] = 1f }
+
+    fun weight(shape: Shape) = weights[shape.ordinal]
+
+    fun step(wanted: Shape, dtSec: Float) {
+        val share = 1f - exp(-dtSec / (BLEND_S / 3f))
+        for (i in weights.indices) weights[i] += ((if (i == wanted.ordinal) 1f else 0f) - weights[i]) * share
+    }
+
+    fun reset() {
+        weights.fill(0f)
+        weights[Shape.OPEN.ordinal] = 1f
+    }
+
+    /** The right hand in this shape at [at], reaching along [way]; a calling palm turns up about that line. */
+    fun pose(at: P3, way: P3): HandPose? {
+        val forward = way.unit() ?: return null
+        val level = forward.cross(UP).unit() ?: P3(1f, 0f, 0f)
+        val top = level.cross(forward)
+        val turn = PI.toFloat() * weight(Shape.PALM_UP)
+        val across = level * cos(turn) + top * sin(turn)
+        val normal = top * cos(turn) - level * sin(turn)
+        val points = List(HandJoint.entries.size) { joint ->
+            var x = 0f
+            var y = 0f
+            var z = 0f
+            for (shape in Shape.entries) {
+                val w = weights[shape.ordinal]
+                if (w < 0.001f) continue
+                val p = shape.joints[joint]
+                x += w * p.x
+                y += w * p.y
+                z += w * p.z
+            }
+            at + across * x + normal * y + forward * z
+        }
+        val frame = handFrame(HandSide.RIGHT, points) ?: return null
+        return HandPose(HandSide.RIGHT, points, frame.normal, tracked = false)
+    }
+
+    companion object {
+        const val BLEND_S = 0.15f
+    }
 }

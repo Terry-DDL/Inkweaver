@@ -6,12 +6,11 @@ import dev.inkweaver.app.touch.BrushFlight
 import dev.inkweaver.app.touch.Follow
 import dev.inkweaver.app.touch.HandJoint
 import dev.inkweaver.app.touch.HandModel
-import dev.inkweaver.app.touch.HandPose
-import dev.inkweaver.app.touch.HandRay
+import dev.inkweaver.app.touch.LedShape
+import dev.inkweaver.app.touch.Shape
 import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
 import dev.inkweaver.app.touch.plus
-import dev.inkweaver.app.touch.pointing
 import dev.inkweaver.app.touch.times
 import dev.inkweaver.app.touch.unit
 import kotlin.random.Random
@@ -68,16 +67,26 @@ class OneHandTest {
         }
     }
 
-    @Test fun pointingKeepsTheForefingerAndFoldsTheOthers() {
-        repeat(200) {
+    @Test fun theLedHandHasItsPointOnThePointerAndBlendsFromShapeToShape() {
+        repeat(60) {
             val tip = point()
-            val flat = HandPose.fromPointer(HandRay(tip - way(), way()), 1f, false, turnedUp = random.nextBoolean())!!
-            val point = flat.pointing()
-            assertEquals("seed $seed", flat[HandJoint.INDEX_TIP], point[HandJoint.INDEX_TIP])
-            for (joint in listOf(HandJoint.MIDDLE_TIP, HandJoint.RING_TIP, HandJoint.LITTLE_TIP)) {
-                assertTrue("seed $seed $joint", (point[joint] - point.palm).length() < (flat[joint] - flat.palm).length() * 0.8f)
+            val way = P3(range(-1f, 1f), range(-0.5f, 0.5f), range(-1f, -0.2f))
+            val led = LedShape()
+            var last = led.pose(tip, way)!!
+            var wanted = Shape.OPEN
+            repeat(200) {
+                if (random.nextInt(25) == 0) wanted = Shape.entries.random(random)
+                led.step(wanted, 1f / 90f)
+                val now = led.pose(tip, way)!!
+                val most = now.joints.indices.maxOf { (now.joints[it] - last.joints[it]).length() }
+                assertTrue("seed $seed $wanted: $most", most < 0.07f)
+                last = now
             }
-            assertTrue(HandModel.mesh(point).positions.all { it.isFinite() })
+            repeat(30) { led.step(wanted, 1f / 90f) }
+            val there = led.pose(tip, way)!!
+            val on = if (wanted.pinched) there.pinchPoint else there[HandJoint.INDEX_TIP]
+            assertTrue("seed $seed $wanted: ${(on - tip).length()}", (on - tip).length() < 0.003f)
+            assertTrue(HandModel.Skin().mesh(there).positions.all { it.isFinite() })
         }
     }
 }

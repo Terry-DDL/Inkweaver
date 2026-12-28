@@ -879,6 +879,7 @@ fun HomeStage(
                     pen = pen,
                     far = { ray -> if (!isEntered) onPlane(ray)?.let { (it - ray.origin).length() } ?: 1.2f else near(ray) ?: WORLD_FAR_M },
                     open = !isEntered || aim?.let(::near) != null,
+                    takes = if (isEntered) padHeld[0] else firstPress.pressing || pressWaits[0],
                     brush = when {
                         isEntered -> Brush.STONE.takeIf { brush.held }
                         else -> Brush.DESK.takeIf { overPaper && !pressWaits[0] && !firstPress.pressing }

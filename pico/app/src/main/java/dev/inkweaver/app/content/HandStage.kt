@@ -8,9 +8,9 @@ import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.touch.BrushAt
 import dev.inkweaver.app.touch.BrushFlight
 import dev.inkweaver.app.touch.Follow
+import dev.inkweaver.app.touch.LedShape
+import dev.inkweaver.app.touch.Shape
 import dev.inkweaver.app.touch.mix
-import dev.inkweaver.app.touch.pointing
-import kotlin.math.exp
 import dev.inkweaver.app.touch.BeingSpace
 import dev.inkweaver.app.touch.HandCall
 import dev.inkweaver.app.touch.HandEntity
@@ -48,6 +48,8 @@ internal class HandScene(
     val far: (HandRay) -> Float = { 2f },
     /** The pointer's hand is open here; else it points. */
     val open: Boolean = true,
+    /** The pointer's hand is taking a seal. */
+    val takes: Boolean = false,
     /** The brush the hand should hold now. */
     val brush: Brush? = null,
     /** Where each brush lies when no hand has it. */
@@ -97,9 +99,7 @@ internal class HandStage(context: Context) : AutoCloseable {
     private var lastMs = 0L
     private var lastRay: HandRay? = null
     private var dozing = true
-    /** How far the led hand has opened and closed on the brush, 0 to 1. */
-    private var openShare = 1f
-    private var gripShare = 0f
+    private val ledShape = LedShape()
     private var homeSeen: BrushAt? = null
 
     /** The brush that is out of its home, or on its way. */
@@ -139,7 +139,7 @@ internal class HandStage(context: Context) : AutoCloseable {
         calling = false
         upUntil = 0L
         flight.home()
-        gripShare = 0f
+        ledShape.reset()
     }
 
     /** The hand that touched the being at [petted]. */
@@ -233,17 +233,23 @@ internal class HandStage(context: Context) : AutoCloseable {
         val right = P3(-view.z, 0f, view.x).unit() ?: return null
         // It reaches in from the lower right, so that it is seen from the side and not down its own sleeve.
         val way = (view * 0.6f - right * 0.7f + P3(0f, 0.4f, 0f)).unit() ?: return null
-        val ease = 1f - exp(-dt / SHAPE_S)
-        openShare += ((if (scene.open) 1f else 0f) - openShare) * ease
-        // It closes as the brush arrives.
-        gripShare += ((flight.share * 2f - 1f).coerceIn(0f, 1f) - gripShare) * ease
-        fun pose(pressed: Boolean) = HandPose.fromPointer(HandRay(tip - way, way), 1f, pressed, turnedUp = up && !pressed)
-        val flat = pose(false) ?: return null
-        val idle = flat.pointing().let { point -> point.copy(joints = point.joints.indices.map { mix(point.joints[it], flat.joints[it], openShare) }) }
-        if (gripShare < 0.001f) return idle
-        val grip = holding(pose(true) ?: return idle, eyes)
-        val shift = tip - HandModel.brushTip(grip, long)
-        return grip.copy(joints = grip.joints.indices.map { mix(idle.joints[it], grip.joints[it] + shift, gripShare) })
+        ledShape.step(
+            when {
+                up -> Shape.PALM_UP
+                flight.share >= 0.5f -> Shape.BRUSH
+                scene.takes -> Shape.PINCH
+                scene.open -> Shape.OPEN
+                else -> Shape.POINT
+            },
+            dt,
+        )
+        val grip = ledShape.weight(Shape.BRUSH)
+        val idle = ledShape.pose(tip, way) ?: return null
+        if (grip < 0.001f) return idle
+        // With the brush the hand is turned and moved so that the hairs, not a finger, lie on the pointer.
+        val held = holding(idle, eyes)
+        val shift = tip - HandModel.brushTip(held, long)
+        return idle.copy(joints = idle.joints.indices.map { mix(idle.joints[it], held.joints[it] + shift, grip) })
     }
 
     /**
@@ -280,7 +286,6 @@ internal class HandStage(context: Context) : AutoCloseable {
         const val LIFT_M = 0.12f
         /** The led hand is no farther from the eyes than this. */
         const val HAND_M = 0.72f
-        const val SHAPE_S = 0.06f
         const val DESK_BRUSH = 1.7f
         const val JADE_REACH_M = 0.14f
         const val ONE_ACT_MS = 800L
