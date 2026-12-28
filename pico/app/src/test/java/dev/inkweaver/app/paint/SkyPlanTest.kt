@@ -6,7 +6,6 @@ import kotlin.math.cos
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.PI
-import dev.inkweaver.app.touch.LifePlayer
 import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.Composition
@@ -111,44 +110,60 @@ class SkyPlanTest {
                 assertStands("$label ${item.kind}", land, item.x, item.z, wide)
             }
             assertTrue("$label has no meadow", w.fields.isNotEmpty())
-            var farthest = 0f
+            var ahead = 0; var behind = 0
             for (f in w.fields) for (c in f.items()) {
                 assertStands("$label ${f.name}", land, c.x, c.z, 0f)
-                farthest = max(farthest, hypot(c.x, c.z))
+                if (c.z < SkyPlan.VIEWER_Z - 1.5f) ahead++
+                if (c.z > SkyPlan.VIEWER_Z + 1.5f) behind++
             }
-            assertTrue("$label grass ends $farthest m out, short of the rim", farthest > Land.LEVEL - 0.5f)
+            assertTrue("$label grass: $ahead ahead of the person, $behind behind", ahead > 0 && behind > 0)
         }
     }
 
     @Test
-    fun theRimIsUnevenNineToElevenMetresThenFallsAndTheGroundEnds() {
+    fun theRimRunsCloseBeforeThePersonThenFallsAndTheGroundEnds() {
         val rng = Random(System.nanoTime())
         repeat(20) {
             val seed = rng.nextLong(1L, 1_000_000L)
-            val land = Land(null, Land.LEVEL, seed = seed, summit = true)
+            val land = Land(null, Land.RIM_AHEAD, seed = seed, summit = true)
+            val label = "seed=$seed"
             val rims = FloatArray(128) { land.edge(it * PI.toFloat() / 64f) }
-            assertTrue("seed=$seed rim ${rims.min()}..${rims.max()}", rims.min() >= 9f && rims.max() <= 11f && rims.max() - rims.min() > 0.4f)
+            assertTrue("$label rim is even", rims.max() - rims.min() > 2f)
             for ((n, rim) in rims.withIndex()) {
                 val a = n * PI.toFloat() / 64f
-                assertEquals(0f, land.height(cos(a) * (rim - 0.05f), sin(a) * (rim - 0.05f)), 1e-6f)
-                val foot = land.height(cos(a) * land.end(a), sin(a) * land.end(a))
-                assertTrue("seed=$seed falls $foot", foot in -10.001f..-5.999f)
+                fun high(r: Float) = land.height(cos(a) * r, SkyPlan.VIEWER_Z + sin(a) * r)
+                // Within 30 degrees of straight ahead (toward -z) and straight behind.
+                if (sin(a) < -0.87f) assertTrue("$label rim ahead $rim", rim in 3.5f..5f)
+                if (sin(a) > 0.87f) assertTrue("$label meadow behind $rim", rim in 6f..8f)
+                assertTrue("$label top ${high(rim - 0.05f)}", high(rim - 0.05f) in -0.01f..0.36f)
+                assertTrue("$label not steep ${high(rim + 1.5f)}", high(rim + 1.5f) < -2f)
+                assertTrue("$label falls ${high(land.end(a))}", high(land.end(a)) in -10.001f..-6f)
             }
+            assertTrue("$label sides are not higher", land.height(land.edge(0f) - 0.1f, SkyPlan.VIEWER_Z) > 0.2f)
             val meshes = WorldSkyGround.buildBloomRings(land) + WorldSkyGround.buildGroundDisc(land = land) + NearGround.prepareMeshes(land)
-            for (m in meshes) for (p in m.model.positions) {
-                assertTrue("seed=$seed ground beyond the summit", hypot(p.x, p.z) <= land.end(atan2(p.z, p.x)) + 0.01f)
+            for (m in meshes) for (i in m.model.triangleIndices) {
+                val p = m.model.positions[i]
+                val dz = p.z - SkyPlan.VIEWER_Z
+                assertTrue("$label ground beyond the summit", hypot(p.x, dz) <= land.end(atan2(dz, p.x)) + 0.01f)
+                assertEquals("$label mesh off the ground", land.height(p.x, p.z), p.y, 0.03f)
             }
         }
     }
 
     @Test
-    fun nobodyWalksOffTheSummit() {
+    fun thePersonIsHeldShortOfTheRimWhereverTheyWalk() {
         val rng = Random(System.nanoTime())
-        repeat(200) {
-            val land = Land(null, Land.LEVEL, seed = rng.nextLong(1L, 1_000_000L), summit = true)
-            // Where the person starts, and as far as a being goes from its home on its longest leash.
-            assertTrue(land.onTop(0f, SkyPlan.VIEWER_Z, 1f))
-            for (n in 0 until 64) assertTrue(land.edge(n * PI.toFloat() / 32f) > LifePlayer.OWN_LEASH + 1.5f)
+        repeat(50) {
+            val land = Land(null, Land.RIM_AHEAD, seed = rng.nextLong(1L, 1_000_000L), summit = true)
+            var shift = floatArrayOf(0f, 0f)
+            repeat(40) { step ->
+                // Where the person is in the room, and so in the world if it had not moved.
+                val x = rng.nextFloat() * 30f - 15f; val z = rng.nextFloat() * 30f - 8f
+                shift = SkyPlan.rimShift(land, floatArrayOf(x - shift[0], 1.65f, z - shift[1]), shift)
+                assertTrue("step $step: past the rim at $x, $z", land.onTop(x - shift[0], z - shift[1], 0.3f))
+                if (land.onTop(x, z, 0.5f)) assertEquals("the world stays moved", 0f, hypot(shift[0], shift[1]), 0f)
+            }
+            assertEquals(0f, hypot(SkyPlan.rimShift(land, null, shift)[0], 0f), 0f)
         }
     }
 

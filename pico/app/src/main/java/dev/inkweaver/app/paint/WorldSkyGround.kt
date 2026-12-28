@@ -6,6 +6,7 @@ import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Land
+import dev.inkweaver.app.form.WorldLayout
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -149,6 +150,7 @@ object WorldSkyGround {
         land: Land = Land.FLAT,
         light: FloatArray = Painter.LIGHT,
     ): PreparedMeshData {
+        if (land.summit) return summitRing(innerR, outerR, featherIn, featherOut, y, uvRadius, land)
         val radii = radii(innerR, outerR, segR, land)
         val around = if (land.flat) segU else LAND_SEG_U
         val rows = radii.size - 1
@@ -164,7 +166,7 @@ object WorldSkyGround {
                 val wobble = if (irregularAmp > 0f) {
                     (sin(ang * 3f + 0.7f) * 0.50f + sin(ang * 7f - 1.4f) * 0.32f + sin(ang * 11f + 2.3f) * 0.18f) * irregularAmp
                 } else 0f
-                val r = (baseR + wobble * (if (ir == 0 && innerR <= 0f) 0f else 1f)).coerceAtLeast(0f).coerceAtMost(land.end(ang))
+                val r = (baseR + wobble * (if (ir == 0 && innerR <= 0f) 0f else 1f)).coerceAtLeast(0f)
                 val x = cos(ang) * r
                 val z = sin(ang) * r
                 val high = land.height(x, z)
@@ -198,11 +200,57 @@ object WorldSkyGround {
         }
         return PreparedMeshData(
             model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
-            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(outerR + irregularAmp, if (land.flat) 0.1f else if (land.summit) Land.FALL else Land.LIMIT, outerR + irregularAmp)),
+            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(outerR + irregularAmp, if (land.flat) 0.1f else Land.LIMIT, outerR + irregularAmp)),
         )
     }
 
     private const val LAND_SEG_U = 128
+
+    /** Where the rows of a summit lie, as shares of the way to the rim and then down the fall. */
+    private val SUMMIT_TOP = floatArrayOf(0f, 0.2f, 0.4f, 0.55f, 0.65f, 0.75f, 0.85f, 0.93f, 1f)
+    private val SUMMIT_FALL = floatArrayOf(0.12f, 0.3f, 0.6f, 1f)
+
+    /**
+     * The part of a summit that lies between [innerR] and [outerR] metres from the middle of the stage. The summit is
+     * built about the person, so that its rim is a row of the mesh; a triangle that reaches into the range is kept.
+     */
+    private fun summitRing(innerR: Float, outerR: Float, featherIn: Float, featherOut: Float, y: Float, uvRadius: Float, land: Land): PreparedMeshData {
+        val rows = SUMMIT_TOP.size + SUMMIT_FALL.size - 1
+        val pos = ArrayList<Vector3>(); val uv = ArrayList<Vector2>(); val col = ArrayList<Color4>()
+        val far = ArrayList<Float>()
+        for (ir in 0..rows) for (iu in 0..LAND_SEG_U) {
+            val ang = iu.toFloat() / LAND_SEG_U * PI.toFloat() * 2f
+            val rim = land.edge(ang)
+            val r = if (ir < SUMMIT_TOP.size) rim * SUMMIT_TOP[ir] else rim + (land.end(ang) - rim) * SUMMIT_FALL[ir - SUMMIT_TOP.size]
+            val x = cos(ang) * r
+            val z = WorldLayout.VIEWER_Z + sin(ang) * r
+            pos.add(Vector3(x, y + land.height(x, z), z))
+            uv.add(Vector2(x / (uvRadius * 2f) + 0.5f, 0.5f - z / (uvRadius * 2f)))
+            val out = hypot(x, z)
+            far.add(out)
+            var alpha = 1f
+            if (featherIn > 0f) ((out - innerR) / featherIn).coerceIn(0f, 1f).let { alpha *= it * it * (3f - 2f * it) }
+            if (featherOut > 0f) ((outerR - out) / featherOut).coerceIn(0f, 1f).let { alpha *= it * it * (3f - 2f * it) }
+            col.add(Color4(1f, 1f, 1f, alpha))
+        }
+        val idx = ArrayList<Int>()
+        fun keep(a: Int, b: Int, c: Int) {
+            if (maxOf(far[a], far[b], far[c]) <= innerR || minOf(far[a], far[b], far[c]) >= outerR) return
+            idx.add(a); idx.add(b); idx.add(c)
+        }
+        val stride = LAND_SEG_U + 1
+        // Far rows first, as the person sees them.
+        for (ir in rows - 1 downTo 0) for (iu in 0 until LAND_SEG_U) {
+            val a = ir * stride + iu
+            keep(a, a + stride, a + 1)
+            keep(a + 1, a + stride, a + stride + 1)
+        }
+        val reach = pos.maxOf { hypot(it.x, it.z) }
+        return PreparedMeshData(
+            model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
+            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(reach, Land.FALL, reach)),
+        )
+    }
 
     /** Even steps, and with hills one metre wide where the ground is not level. */
     private fun radii(inner: Float, outer: Float, steps: Int, land: Land): FloatArray {

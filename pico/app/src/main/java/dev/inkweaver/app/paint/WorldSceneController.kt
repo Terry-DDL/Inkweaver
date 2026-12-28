@@ -6,6 +6,7 @@ import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.VisitStory
 import dev.inkweaver.app.content.InkStroke
@@ -139,6 +140,14 @@ class WorldSceneController {
      * The sculpture sits at the origin of the mounted world's root, which is offset from [rootEntity] by [kitOriginOffset];
      * both the head and the touched place go through here, so they share one frame. Null when no world stands.
      */
+    private var rimShift = floatArrayOf(0f, 0f)
+
+    /** Above the clouds the person cannot go past the rim: the world goes with them (IW-255b). */
+    fun holdAtRim(head: FloatArray?) {
+        rimShift = SkyPlan.rimShift(standing?.terrain, head, rimShift)
+        rootEntity.components[TransformComponent::class.java]?.setPosition(Vector3(rimShift[0], 0f, rimShift[1]))
+    }
+
     fun stageToSubjectLocal(point: Vector3): Vector3? =
         if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 

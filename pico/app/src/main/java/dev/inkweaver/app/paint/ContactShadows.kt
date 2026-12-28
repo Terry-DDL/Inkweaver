@@ -73,6 +73,8 @@ internal object ContactShadows {
 
         /** [at] holds x and z per vertex. */
         fun add(at: FloatArray, alpha: FloatArray, indices: IntArray) {
+            // Nothing past the rim of a summit takes a shadow.
+            val alpha = FloatArray(alpha.size) { if (land.onTop(at[it * 2], at[it * 2 + 1])) alpha[it] else 0f }
             val color = FloatArray(alpha.size * 4) { if (it % 4 == 3) alpha[it / 4] else dark[it % 4] }
             val ink = FloatArray(alpha.size * 4) { if (it % 4 == 3) alpha[it / 4] * 0.6f else Painter.linear(Painter.INK[it % 4]) }
             buffer.addPlain(FloatArray(alpha.size * 3) { if (it % 3 == 1) LIFT + land.height(at[it / 3 * 2], at[it / 3 * 2 + 1]) else at[it / 3 * 2 + it % 3 / 2] }, at, indices, Paint(color, ink))

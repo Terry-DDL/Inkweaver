@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import java.util.Random
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -43,7 +44,8 @@ class WorldLayoutTest {
             val w = WorldLayout.of(d, random.nextLong())
             val answers = w.items.filter { it.nearAnswer != null }.groupBy { it.nearAnswer }
             val label = "world $n $setting/$ground"
-            assertEquals(label, 2, answers.size)
+            // Above the clouds no lantern hangs before the person: the crane answers alone (IW-255b).
+            assertEquals(label, if (w.land.summit) 1 else 2, answers.size)
             val sides = answers.values.map { group ->
                 val x = group.map { it.x }.average()
                 val z = group.map { it.z }.average()
@@ -52,7 +54,7 @@ class WorldLayoutTest {
                 assertTrue("$label distance", hypot(x, z - 7.0) in 0.999..2.201)
                 x
             }
-            assertTrue("$label answers stand on opposite sides", sides[0] * sides[1] < 0)
+            if (sides.size > 1) assertTrue("$label answers stand on opposite sides", sides[0] * sides[1] < 0)
             val near = w.items.filter { it.piece in answers.values.flatten().map(WorldItem::piece) }
             for (i in near) {
                 val distance = hypot(i.x, 7f - i.z)
@@ -121,7 +123,8 @@ class WorldLayoutTest {
 
     @Test
     fun placementsAroundASculptureStayNearWhereTheyWereAsked() {
-        val d = design("fish")
+        // Over water: above the clouds what was asked beyond the rim is left out.
+        val d = parsed(File("src/test/resources/form/design-fish.json").readText().replace("\"cloud\"", "\"water\""))
         val w = WorldLayout.of(d, 1)
         assertTrue(w.items.size > d.world.place.size)
         d.world.place.forEachIndexed { n, p ->

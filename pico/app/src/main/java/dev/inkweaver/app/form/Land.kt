@@ -29,25 +29,38 @@ class Land internal constructor(
 
     val flat get() = way == null && !summit
 
-    /** Metres from the middle to the rim of a summit toward [angle]: from [level] to two metres more. */
+    /**
+     * Metres from where the person stands ([WorldLayout.VIEWER_Z]) to the rim of a summit toward [angle] (atan2 of
+     * z and x about that place): [level] ahead, [BEHIND] or as far at the back, uneven.
+     */
     fun edge(angle: Float): Float {
         if (!summit) return Float.MAX_VALUE
-        val uneven = 0.55f * sin(angle * 3f + turn) + 0.30f * sin(angle * 7f + 2f * turn) + 0.15f * sin(angle * 13f - turn)
-        return level + 1f + uneven
+        val back = (1f + sin(angle)) / 2f
+        val uneven = 0.28f * sin(angle * 3f + turn) + 0.15f * sin(angle * 7f + 2f * turn) + 0.07f * sin(angle * 13f - turn)
+        return level + (max(BEHIND, level) - level) * back + uneven
     }
 
-    /** Where the ground of a summit ends, at the foot of the fall. */
+    /** Where the ground of a summit ends, at the foot of the fall, measured like [edge]. */
     fun end(angle: Float): Float = if (summit) edge(angle) + FALL_WIDTH else Float.MAX_VALUE
 
-    /** Whether a circle of [wide] metres around the place lies on level ground, short of the rim. */
-    fun onTop(x: Float, z: Float, wide: Float = 0f): Boolean = !summit || hypot(x, z) + wide <= edge(atan2(z, x))
+    /** Whether a circle of [wide] metres around the place lies on the summit, short of the rim. */
+    fun onTop(x: Float, z: Float, wide: Float = 0f): Boolean {
+        if (!summit) return true
+        val dz = z - WorldLayout.VIEWER_Z
+        return hypot(x, dz) + wide <= edge(atan2(dz, x))
+    }
 
     fun height(x: Float, z: Float): Float {
         if (summit) {
-            val a = atan2(z, x)
-            val out = ((hypot(x, z) - edge(a)) / FALL_WIDTH).coerceIn(0f, 1f)
-            val deep = 8f + 2f * sin(a * 5f + 3f * turn)
-            return if (out <= 0f) 0f else -deep * out * sqrt(out)
+            val dz = z - WorldLayout.VIEWER_Z
+            val a = atan2(dz, x)
+            val r = hypot(x, dz)
+            val rim = edge(a)
+            // The meadow lifts a little toward the rim at both sides.
+            val lift = SIDE_LIFT * cos(a) * cos(a) * smooth(rim - LIFT_OVER, rim, r)
+            val out = ((r - rim) / FALL_WIDTH).coerceIn(0f, 1f)
+            val deep = 8.5f + 1.5f * sin(a * 5f + 3f * turn)
+            return lift - deep * out * sqrt(out)
         }
         val way = way ?: return 0f
         val r = hypot(x, z)
@@ -96,7 +109,12 @@ class Land internal constructor(
         const val END = 66f
         const val LIMIT = 4f
         /** How far out from its rim the side of a summit still has ground. */
-        const val FALL_WIDTH = 5f
+        const val FALL_WIDTH = 3f
+        /** Metres from the person to the rim of a summit, ahead and behind. */
+        const val RIM_AHEAD = 4f
+        const val BEHIND = 7f
+        private const val SIDE_LIFT = 0.35f
+        private const val LIFT_OVER = 2.5f
         /** The deepest a summit falls. */
         const val FALL = 10f
         val FLAT = Land(null)

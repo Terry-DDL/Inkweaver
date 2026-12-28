@@ -3,6 +3,8 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.sceneryPocket
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -31,10 +33,31 @@ internal object SkyPlan {
      * summit: the ranges beyond the cloud take its place.
      */
     internal fun onSummit(item: WorldItem, land: Land): Boolean {
-        if (!land.summit || item.kind.airborne || WorldKit.moves(item.kind)) return true
+        if (!land.summit) return true
+        // No lantern hangs close before the person above the clouds (IW-255b).
+        if (item.kind == WorldKind.LANTERN && item.nearAnswer != null) return false
+        if (item.kind.airborne || WorldKit.moves(item.kind)) return true
         if (item.kind == WorldKind.MOUNTAIN) return false
         val foot = if (item.kind == WorldKind.ROCK || item.kind.core >= 1f) item.reach else item.core
-        return land.onTop(item.x, item.z, foot)
+        // The place at the right hand stays free for the stone.
+        return land.onTop(item.x, item.z, foot) && (item.drawnScenery || !sceneryPocket(item.x, item.z, foot))
+    }
+
+    /** How short of the rim the person is held. */
+    private const val RIM_KEPT = 0.4f
+
+    /**
+     * How far the world has to go with a person at [head] (layout metres with the world already moved by [was]),
+     * so that they never stand past the rim of a summit: x and z. Nothing without a summit or a head.
+     */
+    internal fun rimShift(land: Land?, head: FloatArray?, was: FloatArray): FloatArray {
+        if (land == null || !land.summit || head == null) return floatArrayOf(0f, 0f)
+        val dx = head[0] + was[0] - VIEWER_X; val dz = head[2] + was[1] - VIEWER_Z
+        val far = hypot(dx, dz)
+        val most = land.edge(atan2(dz, dx)) - RIM_KEPT
+        if (far <= most) return floatArrayOf(0f, 0f)
+        val past = 1f - most / far
+        return floatArrayOf(dx * past, dz * past)
     }
 
     internal fun sunRayFromViewer(lightDir: FloatArray): FloatArray {

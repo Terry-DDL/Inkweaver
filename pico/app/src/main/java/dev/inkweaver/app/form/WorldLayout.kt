@@ -103,11 +103,11 @@ class WorldLayout private constructor(
             val b = Builder(shadow, random, limits.worldItems)
             // In a land world nothing tall may stand before the sun or moon (IW-213); SkyPlan does this for the clouds.
             if ((world.setting == Setting.LAND || world.ground == Ground.CLOUD) && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
-            // Above the clouds the person stands on a summit, level as far as the being needs.
-            val summit = if (world.ground == Ground.CLOUD && world.setting != Setting.UNDERWATER) {
-                Land(null, max(Land.LEVEL, shadow.reach + 1f), seed = seed, summit = true)
-            } else null
             val scenery = design.parts.isEmpty() && world.place.isNotEmpty()
+            // Above the clouds the person stands on a summit; a drawn scene needs it to reach as far as the scene.
+            val summit = if (world.ground == Ground.CLOUD && world.setting != Setting.UNDERWATER) {
+                Land(null, if (scenery) VIEWER_Z + Land.RIM_AHEAD else Land.RIM_AHEAD, seed = seed, summit = true)
+            } else null
             if (scenery) b.drawnScenery(world, seed, cancel)
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
