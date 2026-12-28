@@ -27,7 +27,7 @@ else
   if [ -n "$WHY" ]; then
     N="$(pr_of "$B")"; [ -n "$N" ] || die "no open pull request for $B"
     LAST="$(api "issues/$N/comments?per_page=100" --jq ".[] | select(.body | contains(\"Candidate: $SHA\")) | .body | capture(\"Verdict: (?<v>[A-Z]+)\").v" | tail -1)"
-    [ "$LAST" = PASS ] || die "NOT REVIEWED: $B ${SHA:0:7} ($WHY), verdict for this commit: ${LAST:-none}. Order a review from another maker, then verdict.sh."
+    [ "$LAST" = PASS ] || die "NOT REVIEWED: $B ${SHA:0:7} ($WHY), verdict for this commit: ${LAST:-none}. Order a review in a clean session, then verdict.sh."
   fi
   git checkout -q --detach "origin/$TRUNK" || die "checkout"
   printf '%s\n' "$B" "$SHA" "${TESTS[@]}" > "$STATE"
