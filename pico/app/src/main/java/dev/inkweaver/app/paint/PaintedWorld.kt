@@ -304,7 +304,9 @@ class PaintedWorld private constructor(
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
             val sun = world.plan.lightDir
-            val painter = Painter(palette, deep = world.composition != null, ground = world.ground, light = sun)
+            val panorama = SkyPanorama.of(world.mood, world.light, world.setting, world.ground)
+            val painter = Painter(palette, deep = world.composition != null, ground = world.ground, light = sun,
+                paintedLight = panorama != null)
             val primaryFace = skinDesign?.let { subjectFaceOf(it) }
             val sea = world.setting == Setting.UNDERWATER
             val dry = !sea && world.ground in DRY
@@ -319,13 +321,13 @@ class PaintedWorld private constructor(
                     still = if (standing.isEmpty()) null else Footprint(standing),
                     land = world.land,
                     meshes = solids.map { it.mesh },
-                    light = sun,
+                    light = sun, longCast = panorama != null,
                 )
                 wet -> ContactShadows.of(
                     foot, emptyList(), world.ground, palette, splitSubject = true,
                     land = world.land,
                     meshes = solids.map { it.mesh },
-                    light = sun,
+                    light = sun, longCast = panorama != null,
                 )
                 else -> ContactShadows.Result(null, null)
             }
@@ -346,7 +348,8 @@ class PaintedWorld private constructor(
                 }
                 // Only one that travels needs a shadow of its own; the others' lie with the items' shadows.
                 val shadow = if (dry && travels(subject.design)) {
-                    ContactShadows.of(Footprint(own.map { it.mesh }), emptyList(), world.ground, palette, splitSubject = true, light = sun).subject
+                    ContactShadows.of(Footprint(own.map { it.mesh }), emptyList(), world.ground, palette, splitSubject = true, meshes = if (panorama != null) own.map { it.mesh } else emptyList(),
+                        light = sun, longCast = panorama != null).subject
                 } else null
                 val circle = subject.circle()
                 Triple(PaintedSubject(subject.design, circle[0], circle[1], circle[2]), out.build().map { it.ownedBy(n + 1) }, shadow?.ownedBy(n + 1))
@@ -493,7 +496,7 @@ class PaintedWorld private constructor(
                     for (i in 0..2) c[i] = Painter.mix(c[i] * lit[i] * grown[i], paper[i], air)
                     c
                 }
-                val ribbons = Ribbons.meshes(seed, { x, z -> sow.open(x, z, 0.2f) && sow.clear(x, z) > 0.6f }, { x, z -> sow.clear(x, z) * RIBBON_SIGHT }, height, colour)
+                val ribbons = Ribbons.meshes(seed, { x, z -> sow.open(x, z, 0.2f) && sow.clear(x, z) > 0.6f }, { x, z -> sow.clear(x, z) * RIBBON_SIGHT }, height, light = sun.takeIf { panorama != null }, colour = colour)
                 // Near tiles may reach a path's edge; the larger ones keep farther off.
                 Carpet(rings, listOf(0.45f, 0.75f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }, height, sow::clear, ribbons)
             }

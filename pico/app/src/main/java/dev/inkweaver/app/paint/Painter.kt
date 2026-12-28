@@ -204,6 +204,7 @@ class Painter(
     private val ground: Ground = Ground.GRASS,
     /** Toward the sun or moon of the world that is painted. */
     internal val light: FloatArray = LIGHT,
+    internal val paintedLight: Boolean = false,
 ) {
     private val paper = rgb(palette.paper)
     private val inkPaper = rgb(palette.inkPaper)
@@ -211,6 +212,7 @@ class Painter(
     private val sea = palette.water != null
     private val night = WorldLight.isNight(palette)
     private val moonRim = if (palette == MoodPalette.NIGHT || palette == MoodPalette.DESERT_NIGHT) MOON_RIM else RIM_TINT
+    private val paintedSun = paintedLight && !night
     private val subjectRim = WorldLight.rimTint(palette)
     private val subjectMood = WorldLight.moodScale(palette)
     private val subjectBounce = WorldLight.groundBounce(palette, ground)
@@ -286,7 +288,7 @@ class Painter(
             if (pigment !== Pigment.Light) s = mix(s, floor(s * 4 + 0.5f) / 4, 0.35f)
             // Strong warm rim light along glancing edges facing the sun.
             val edge = (1f - front).coerceIn(0f, 1f)
-            val rimCurve = edge * sqrt(edge)
+            val rimCurve = if (paintedSun) edge * edge * edge * edge else edge * sqrt(edge)
             val rim = rimCurve * step(-0.20f, 0.45f, facing) * if (sea) 0.34f else 0.78f
             if (pigment === Pigment.Light || brush.subject) {
                 val faceW = if (face != null && face.radius > 0f) {
@@ -295,7 +297,11 @@ class Painter(
                     val fwd = nx * face.frontX + nz * face.frontZ
                     (1f - step(0.45f, 1.08f, df)) * step(-0.25f, 0.30f, fwd)
                 } else 0f
-                val sh = if (sea) WorldLight.SEA_SKIN_SHADOW else WorldLight.SKIN_SHADOW
+                val sh = when {
+                    sea -> WorldLight.SEA_SKIN_SHADOW
+                    paintedSun -> PAINTED_SKIN_SHADOW
+                    else -> WorldLight.SKIN_SHADOW
+                }
                 val litRamp = if (sea) WorldLight.SEA_SKIN_LIT else WorldLight.SKIN_LIT
                 // Face always stays the clearest place even when back-lit or at night.
                 val sEff = max(s, faceW * if (night) 0.80f else 0.70f)
@@ -432,6 +438,7 @@ class Painter(
     }
 
     companion object {
+        private val PAINTED_SKIN_SHADOW = floatArrayOf(0.80f, 0.87f, 0.88f)
         /**
          * The direction of a picture that has no world around it: single things, and the tones that a plant or a stone
          * holds in itself. A world has its own, from its [PlacePlan].

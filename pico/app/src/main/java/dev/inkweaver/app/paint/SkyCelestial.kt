@@ -43,17 +43,19 @@ object SkyCelestial {
         inkOnly: Boolean,
         segments: Int = SEGMENTS,
         dir: FloatArray = sunDirFor(mood),
+        paintedColor: Int? = null,
     ): PreparedMeshData? {
         if (light == SkyLight.NONE) return null
         val moon = light == SkyLight.MOON
         val base = when {
+            paintedColor != null && !inkOnly -> rgb(paintedColor)
             moon -> MOON
             inkOnly -> rgb(inkSunColor(mood))
             else -> rgb(palette.sun)
         }
         // Keep the cinnabar red sun as the vivid accent of the painting while softening its edge into warm glow (IW-64 PM #1).
         val coreRgb = when {
-            moon || inkOnly -> base
+            moon || inkOnly || paintedColor != null -> base
             else -> floatArrayOf(
                 base[0] * 0.88f + SUN_CORE[0] * 0.12f,
                 base[1] * 0.88f + SUN_CORE[1] * 0.12f,
@@ -81,7 +83,9 @@ object SkyCelestial {
         val up = cross(dir, right)
 
         val baseDiscR = CELESTIAL_DIST * sin(DISC_ANGLE_RAD)
-        val discR = if (moon) baseDiscR * 0.82f else baseDiscR * 0.88f
+        // A 27 px radius in a 1080 px, 90 degree perspective view subtends atan(27/540).
+        val discR = if (paintedColor != null && !inkOnly && !moon) CELESTIAL_DIST * 0.05f
+            else if (moon) baseDiscR * 0.82f else baseDiscR * 0.88f
         val glowR = discR * if (moon) 1.55f else 1.95f
         val coreAlpha = if (inkOnly) 0.86f else if (moon) 0.96f else 0.98f
         val glowAlpha = if (moon) 0.08f else 0.16f

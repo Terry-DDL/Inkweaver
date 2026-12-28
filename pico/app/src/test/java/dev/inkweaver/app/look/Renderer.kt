@@ -9,6 +9,9 @@ import java.io.File
 import java.util.zip.CRC32
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
+import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -55,6 +58,43 @@ class Renderer(private val w: Int, private val h: Int, private val eye: FloatArr
             val k = sqrt((up * 1.6f).coerceIn(0f, 1f))
             val c = FloatArray(3) { WorldLight.srgbToLinear(if (up < 0f) below[it] else horizon[it] + (top[it] - horizon[it]) * k) }
             for (x in 0 until w) c.copyInto(lin, (y * w + x) * 3)
+        }
+    }
+
+    /** Upper-hemisphere sky texture and its distant disc, sampled along the camera rays. */
+    internal fun panorama(image: Picture, offsetU: Float, light: FloatArray, disc: FloatArray, radius: Float) {
+        val turn = 2f * PI.toFloat()
+        val linear = FloatArray(256) { WorldLight.srgbToLinear(it / 255f) }
+        val sphere = 140f // WorldSkyGround.SKY_RADIUS, also used for parallax on PICO.
+        val eyeSquared = eye.sumOf { it.toDouble() * it }.toFloat()
+        for (y in 0 until h) for (x in 0 until w) {
+            val a = (x + 0.5f - w * 0.5f) / focal
+            val b = (h * 0.5f - y - 0.5f) / focal
+            val invLen = 1f / sqrt(1f + a * a + b * b)
+            val dx = (f[0] + a * r[0] + b * u[0]) * invLen
+            val dy = (f[1] + b * u[1]) * invLen
+            val dz = (f[2] + a * r[2] + b * u[2]) * invLen
+            val eyeRay = eye[0] * dx + eye[1] * dy + eye[2] * dz
+            val hit = sqrt(sphere * sphere - eyeSquared + eyeRay * eyeRay) - eyeRay
+            val tx = eye[0] + dx * hit; val ty = (eye[1] + dy * hit) / sphere; val tz = eye[2] + dz * hit
+            val longitude = atan2(tz, tx) / turn - offsetU
+            val elevation = asin(ty.coerceIn(0f, 1f))
+            val ix = floor(longitude * image.w).toInt().mod(image.w)
+            val iy = ((1f - elevation / (turn * 0.25f)) * image.h).toInt().coerceIn(0, image.h - 1)
+            val pixel = (iy * image.w + ix) * 3
+            val dist = dev.inkweaver.app.paint.SkyCelestial.CELESTIAL_DIST
+            val rayLight = dx * light[0] + dy * light[1] + dz * light[2]
+            val plane = (dist - eye[0] * light[0] - eye[1] * light[1] - eye[2] * light[2]) / rayLight
+            val ox = eye[0] + plane * dx - light[0] * dist
+            val oy = eye[1] + plane * dy - light[1] * dist
+            val oz = eye[2] + plane * dz - light[2] * dist
+            val d = sqrt(ox * ox + oy * oy + oz * oz) / dist
+            val glow = if (rayLight > 0f) 1f - dev.inkweaver.app.paint.Painter.step(radius * 0.84f, radius * 1.17f, d) else 0f
+            val out = (y * w + x) * 3
+            for (k in 0..2) {
+                val sky = linear[image.rgb[pixel + k].toInt() and 255]
+                lin[out + k] = sky + (disc[k] - sky) * glow
+            }
         }
     }
 

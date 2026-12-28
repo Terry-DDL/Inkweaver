@@ -1,6 +1,7 @@
 package dev.inkweaver.app.form
 
 import dev.inkweaver.app.paint.PlacePlan
+import dev.inkweaver.app.paint.SkyPanorama
 import dev.inkweaver.app.paint.SkyPlan
 import kotlin.math.PI
 import kotlin.math.asin
@@ -94,7 +95,7 @@ class WorldLayout private constructor(
             for (m in meshes) shadow.cover(m, cancel)
             val random = Random(seed)
             val world = design.world
-            val plan = PlacePlan.of(seed, world.mood)
+            val plan = PlacePlan.of(seed, world.mood, SkyPanorama.of(world.mood, world.light, world.setting, world.ground))
             val b = Builder(shadow, random, limits.worldItems)
             // In a land world nothing tall may stand before the sun or moon (IW-213); SkyPlan does this for the clouds.
             if (world.setting == Setting.LAND && world.ground != Ground.CLOUD && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
