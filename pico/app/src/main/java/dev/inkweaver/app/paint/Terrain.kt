@@ -62,8 +62,8 @@ internal object Terrain {
     }
 
     /** Seeded blue-green shan shui mountain, height ~1 at the summit. Scale is height in metres. */
-    fun mountain(b: ItemBuilder, variant: Int, seed: Long = variant.toLong() * 9973L + 7L) =
-        Mountains.build(b, variant, seed)
+    fun mountain(b: ItemBuilder, variant: Int, seed: Long = variant.toLong() * 9973L + 7L, drawn: Boolean = false) =
+        Mountains.build(b, variant, seed, drawn)
 
     private class Stroke(val width: Float, val at: (Float) -> FloatArray)
 

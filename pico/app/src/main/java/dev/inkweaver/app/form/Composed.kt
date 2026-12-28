@@ -389,6 +389,11 @@ private val SCENERY_SLOPE = kotlin.math.tan(40f * (PI / 180).toFloat())
 private val SCENERY_RISE = kotlin.math.tan(42f * (PI / 180).toFloat())
 private const val EYE_HEIGHT = 1.6f
 private val PEAK_VIEW_SLOPE = tan(25f * (PI / 180).toFloat())
+/** As far to the side as anything drawn is moved, so that it stays in view. */
+private val SIDE_SLOPE = tan(50f * (PI / 180).toFloat())
+private const val FLYER_AHEAD = 3f
+/** How far outside the outermost summit a tall thing stands, as a slope seen from the visitor. */
+private const val SUMMIT_MARGIN = 0.15f
 
 internal fun mountainSubject(items: List<WorldItem>): List<Int> {
     val tallest = items.maxByOrNull { it.kind.height * it.scale } ?: return emptyList()
@@ -450,7 +455,7 @@ internal fun composeScenery(
         val i = if (mountainScene && p.item.kind == WorldKind.MOUNTAIN) p.item.copy(yaw = 0f) else p.item
         val isPeak = mountainScene && i.kind == WorldKind.MOUNTAIN
         val measureLevel = if (isPeak) 0 else 1
-        val mesh = WorldKit.build(i.kind, p.variant, measureLevel, p.seed, habitat)
+        val mesh = WorldKit.build(i.kind, p.variant, measureLevel, p.seed, habitat, drawn = true)
         val c = cos(i.yaw) * i.scale
         val s = sin(i.yaw) * i.scale
         val solids = mesh.pieces.map { it.mesh.positions } + mesh.foliage.map { it.positions }
@@ -468,7 +473,7 @@ internal fun composeScenery(
         }
         val waist = if (isPeak) mountainWidth(mesh, (peak[1] - i.y) / i.scale) * i.scale else 0f
         val minimumWidthScale = if (isPeak) (0..WorldKit.COARSEST).maxOf { level ->
-            val crag = if (level == measureLevel) mesh else WorldKit.build(i.kind, p.variant, level, p.seed, habitat)
+            val crag = if (level == measureLevel) mesh else WorldKit.build(i.kind, p.variant, level, p.seed, habitat, drawn = true)
             val high = (crag.pieces.map { it.mesh.positions } + crag.foliage.map { it.positions })
                 .maxOf { points -> points.indices.step(3).maxOf { points[it + 1] } }
             0.555f * high / mountainWidth(crag, high).coerceAtLeast(0.01f)
@@ -646,6 +651,15 @@ private fun stageMountainScenery(
     val summitY = main.peak[1] + summit.y - main.item.y
     val lowSlope = tan(atan((summitY - EYE_HEIGHT).coerceAtLeast(0.5f) / peakRange) / 3f)
 
+    // Nothing drawn stands farther off than the foot of the near peaks.
+    val foot = maxOf(SCENERY_FOOT, mountains.minOf {
+        WorldLayout.VIEWER_Z - arranged.getValue(it).z - it.front * arranged.getValue(it).depthScale
+    })
+    val summits = mountains.map {
+        val m = arranged.getValue(it)
+        (m.x + it.peak[0] * m.widthScale) / (WorldLayout.VIEWER_Z - m.z - it.peak[2] * m.depthScale)
+    }
+
     val props = extents.filter { !it.item.kind.airborne && it !in mountains }
         .sortedBy { abs(arranged.getValue(it).x) }
     val placed = ArrayList<WorldItem>()
@@ -659,56 +673,68 @@ private fun stageMountainScenery(
             else -> 1f
         }
         val radius = item.kind.reach * item.scale
-        fun at(depth: Float): WorldItem {
-            val clearX = depth * PEAK_VIEW_SLOPE + radius * hypot(1f, PEAK_VIEW_SLOPE)
-            var x = maxOf(abs(item.x), clearX)
-            val z = WorldLayout.VIEWER_Z - depth
-            for (other in placed) {
-                val dz = abs(z - other.z)
-                val separation = item.core + other.core
-                if (dz >= separation || side * other.x < 0f) continue
-                val gap = kotlin.math.sqrt(separation * separation - dz * dz)
-                if (abs(x - abs(other.x)) < gap) x = abs(other.x) + gap + 0.01f
-            }
-            return item.copy(x = side * x, z = z, widthScale = 1f, depthScale = 1f)
-        }
+        val depth = minOf(WorldLayout.VIEWER_Z - item.z, foot).coerceAtLeast(radius + 3f)
+        val z = WorldLayout.VIEWER_Z - depth
+        fun edge(slope: Float) = depth * slope + radius * hypot(1f, slope)
+        val clearX = edge(PEAK_VIEW_SLOPE)
+        var x = abs(item.x).coerceIn(clearX, maxOf(clearX, depth * SIDE_SLOPE))
+        // Nothing comes nearer to the visitor than the entrance keeps free.
+        val free = SCENERY_FOOT + radius
+        x = maxOf(x, kotlin.math.sqrt((free * free - depth * depth).coerceAtLeast(0f)))
 
-        // A prop must fit both the horizontal opening and the lower third of the view on the terrain.
-        fun neededDepth(prop: WorldItem): Float {
-            val top = e.peak[1] + WorldLayout.stand(prop, land).y - item.y
-            val range = ((top - EYE_HEIGHT) / lowSlope).coerceAtLeast(0f)
-            val required = maxOf(range, SCENERY_FOOT) + radius
-            return kotlin.math.sqrt((required * required - prop.x * prop.x).coerceAtLeast(0f))
+        // What would rise out of the lower third of the view goes aside, beyond the summits on its side.
+        val top = e.peak[1] + WorldLayout.stand(item.copy(x = side * x, z = z), land).y - item.y
+        if (top - EYE_HEIGHT > (hypot(x, depth) - radius) * lowSlope) {
+            val outer = summits.maxOf { side * it } + SUMMIT_MARGIN
+            x = maxOf(x, edge(outer.coerceIn(PEAK_VIEW_SLOPE, SIDE_SLOPE)))
         }
-
-        var depth = maxOf(WorldLayout.VIEWER_Z - item.z, radius + 3f)
-        var moved = at(depth)
-        val highGround = if (land.flat) 0f else Land.LIMIT + 1.15f * item.scale
-        val farthest = maxOf(depth, radius + maxOf(SCENERY_FOOT, (e.peak[1] + highGround - EYE_HEIGHT) / lowSlope))
-        for (attempt in 0 until 5) {
-            val needed = neededDepth(moved)
-            if (needed <= depth + 0.005f) break
-            depth = minOf(needed + 0.2f, farthest)
-            moved = at(depth)
+        for (other in placed.sortedBy { abs(it.x) }) {
+            val dz = abs(z - other.z)
+            val separation = item.core + other.core
+            if (dz >= separation || side * other.x < 0f) continue
+            val gap = kotlin.math.sqrt(separation * separation - dz * dz)
+            if (abs(x - abs(other.x)) < gap) x = abs(other.x) + gap + 0.01f
         }
-        if (neededDepth(moved) > depth + 0.005f) moved = at(farthest)
+        val moved = item.copy(x = side * x, z = z, widthScale = 1f, depthScale = 1f)
         placed.add(moved)
         arranged[e] = moved
     }
 
+    for (e in extents) {
+        if (!e.item.kind.airborne || e.item.kind == WorldKind.CLOUD) continue
+        val item = arranged.getValue(e)
+        val depth = maxOf(WorldLayout.VIEWER_Z - item.z, abs(item.x) / SIDE_SLOPE, FLYER_AHEAD + item.reach)
+        arranged[e] = item.copy(z = WorldLayout.VIEWER_Z - depth)
+    }
+
+    // x, y, width and height of the cloud banks already laid
+    val banks = ArrayList<FloatArray>()
     for (e in extents) {
         val (cloudWidth, cloudHeight) = e.cloudSize ?: continue
         val host = mountains.minBy { abs(e.item.x - it.item.x) }
         val peak = arranged.getValue(host)
         val waist = (host.peak[1] - peak.y) / 2f
         val widthRatio = minOf(1f, 2f * waist / cloudWidth)
+        val x = peak.x + (e.item.x - host.item.x).coerceIn(-waist, waist)
+        val width = cloudWidth * widthRatio
+        val heightScale = minOf(1f, width / (5f * cloudHeight))
+        val height = cloudHeight * heightScale
+        // Two banks never lie in one place: a further one goes a step above the waist, the next one below it.
+        val level = WorldLayout.stand(peak, land).y + waist
+        var y = level
+        var step = 0
+        while (banks.any { abs(it[0] - x) < (it[2] + width) / 4f && abs(it[1] - y) < minOf(it[3], height) / 2f }) {
+            step++
+            y = level + (step + 1) / 2 * height * 0.6f * if (step % 2 == 1) 1f else -1f
+        }
+        banks.add(floatArrayOf(x, y, width, height))
         arranged[e] = e.item.copy(
-            x = peak.x + (e.item.x - host.item.x).coerceIn(-waist, waist),
-            y = WorldLayout.stand(peak, land).y + waist,
+            x = x,
+            y = y,
             z = peak.z + minOf(host.front * peak.depthScale, waist * 0.4f),
             widthScale = widthRatio,
             depthScale = widthRatio,
-            heightScale = minOf(1f, cloudWidth * widthRatio / (5f * cloudHeight)),
+            heightScale = heightScale,
         )
     }
 }

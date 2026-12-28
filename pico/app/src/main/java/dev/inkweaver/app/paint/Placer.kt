@@ -67,10 +67,12 @@ internal class Placer(
     land: Land = Land.FLAT,
 ) {
     private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
+    /** A drawn cloud flattened into a bank beside a peak. */
+    private val bank = p.item.kind == WorldKind.CLOUD && p.item.drawnScenery && p.item.heightScale < 1f
     // A drawn cloud bank lies across the entry view. Other wisps face the middle of the ring.
     private val yaw = when {
         p.item.kind != WorldKind.CLOUD -> p.item.yaw
-        p.item.heightScale < 1f -> 0f
+        bank -> 0f
         else -> atan2(-p.item.x, -p.item.z)
     }
     private val sways = !p.item.drawnScenery && WorldKit.sways(p.item.kind)
@@ -164,7 +166,7 @@ internal class Placer(
             for (i in color.indices) {
                 val k = i % 4
                 if (k == 3) {
-                    val alpha = if (p.item.heightScale < 1f) litSheet[i] * 0.68f else litSheet[i]
+                    val alpha = if (bank) litSheet[i] * 0.68f else litSheet[i]
                     color[i] = alpha
                     ink[i] = alpha
                     continue

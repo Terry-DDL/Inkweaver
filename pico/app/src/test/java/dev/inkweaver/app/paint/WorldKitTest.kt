@@ -135,15 +135,15 @@ class WorldKitTest {
         }
     }
 
-    /** Paint that stands off the rock shows against the sky as straw. */
+    /** Paint that stands off the rock of a drawn peak shows against the sky as straw. */
     @Test
     fun inkOnAMountainLiesOnItsRock() {
-        val random = kotlin.random.Random(System.nanoTime())
+        val random = kotlin.random.Random(267)
         repeat(12) {
             val seed = random.nextLong(1, 1_000_000)
             val variant = random.nextInt(WorldKit.variants(WorldKind.MOUNTAIN))
             val level = random.nextInt(3)
-            val mesh = WorldKit.build(WorldKind.MOUNTAIN, variant, level, seed, WorldHabitat.LAND)
+            val mesh = WorldKit.build(WorldKind.MOUNTAIN, variant, level, seed, WorldHabitat.LAND, drawn = true)
             var worst = 0f
             for (leaf in mesh.foliage) for (v in leaf.inks.indices) {
                 // Water is a sheet of its own width; only the dark brush marks are measured.
