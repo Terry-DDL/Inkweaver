@@ -100,8 +100,8 @@ private const val PADS_OVER_TOP_M = 0.07f
 private const val PAD_STEP_M = 0.005f
 /** How much room the stone asks round it. */
 private const val STONE_CLEAR_M = 0.2f
-/** The stone waits this long for the world, to stand clear of what grows there. */
-private const val STONE_WAIT_SEC = 20f
+/** The stone waits this long for the world, to stand clear of what grows there; a later world is looked at once. */
+private const val STONE_WAIT_SEC = 1.5f
 /** The brush goes from its pot to the hand in this time. */
 private const val BRUSH_COMES_MS = 350f
 /** How far a shard flies out before it turns towards the sheet. */
@@ -580,6 +580,7 @@ fun HomeStage(
         var spot: StoneSpot? = null
         var ground = 0f
         var told = false
+        var looked = false
         while (isActive) {
             val now = withFrameNanos { it }
             val things = inside[0] ?: continue
@@ -608,7 +609,15 @@ fun HomeStage(
                 val first = spot == null && (waited >= STONE_WAIT_SEC || footing(head.x, head.z) != null)
                 if (first || spot?.leftBehind(head) == true) {
                     spot = StoneSpot.beside(head) { x, z -> footing(x, z)?.clear != false }
-                    Log.i(TAG, "stone at x=${spot?.x} z=${spot?.z} after=$waited world=${footing(head.x, head.z) != null}")
+                    Log.i(TAG, "stone at x=${spot?.x} z=${spot?.z}")
+                }
+            }
+            // The world may come after the stone: where something of it stands in that place, the stone gives way, once.
+            if (isEntered && !looked) spot?.let { at ->
+                footing(at.x, at.z)?.let { under ->
+                    looked = true
+                    if (!under.clear) spot = StoneSpot.beside(head) { x, z -> footing(x, z)?.clear != false }
+                    Log.i(TAG, "stone looked at its world: clear=${under.clear} now x=${spot?.x} z=${spot?.z}")
                 }
             }
             val place = spot ?: continue
