@@ -946,6 +946,17 @@ internal class CreatureLife(
                 // The answer gave it both a way of travelling and steps that travel.
                 (design.effectiveLife().motion != null && design.effectiveLife().moves)
 
+        /** How it goes along a drawn line: whatever can move takes one, and only what truly cannot stays. */
+        fun lineGait(design: FormDesign): Gait {
+            if (design.nature.gait != Gait.NONE) return design.nature.gait
+            val carry = design.effectiveLife().effectiveMotion(design).carry
+            return when {
+                carry == MotionCarry.FLOAT -> Gait.FLY
+                isAlive(design) -> Gait.WALK
+                else -> Gait.NONE
+            }
+        }
+
         private const val LED_KEEP_OFF = 1.2f
 
         fun wrapAngle(a: Float): Float {

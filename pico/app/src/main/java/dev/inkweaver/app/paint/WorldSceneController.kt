@@ -12,9 +12,6 @@ import dev.inkweaver.app.content.VisitStory
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.Vec3
 import dev.inkweaver.app.form.WorldLayout
-import dev.inkweaver.app.form.stoneFootprint
-import dev.inkweaver.app.form.STONE_ASIDE_M
-import dev.inkweaver.app.form.STONE_AHEAD_M
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Ground
@@ -168,38 +165,18 @@ class WorldSceneController {
     fun stageToSubjectLocal(point: Vector3): Vector3? =
         if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 
-    /** The ground of the standing world round a place of the stage: its height, what it is, and whether it is free. */
-    class Footing(
-        val y: Float, val top: Float, val underWater: Boolean, val sand: Boolean, val clear: Boolean,
-        /** Nothing stands there, however steep it is. */
-        val free: Boolean,
-    )
-
-    private val STEEP_M = 0.15f
+    /** The ground of the standing world at a place of the stage: its height and what it is. */
+    class Footing(val y: Float, val underWater: Boolean, val sand: Boolean)
 
     /** The world that now stands and is seen, or null: what was measured on one holds only for it. */
     val standingKey: Any? get() = standing?.takeIf { worldVisible }
 
-    /** The ground under a thing [wide] metres round at [x], [z] of the stage, or null while no world stands. */
-    fun footing(x: Float, z: Float, wide: Float): Footing? {
+    /** The ground at [x], [z] of the stage and what lies there, or null while no world stands. */
+    fun footing(x: Float, z: Float): Footing? {
         val world = standing?.takeIf { worldVisible } ?: return null
         val local = world.root.convertPositionFrom(Vector3(x, 0f, z), null) ?: return null
-        val low = world.terrain?.lowest(local.x, local.z, wide) ?: 0f
-        val high = world.terrain?.highest(local.x, local.z, wide) ?: 0f
-        val at = world.root.convertPositionTo(Vector3(local.x, low, local.z), null) ?: return null
-        val top = world.root.convertPositionTo(Vector3(local.x, high, local.z), null) ?: return null
-        // Free of what stands there, and level enough that the ground does not swallow one side.
-        val free = world.obstacles.none {
-            it.kind?.airborne != true && it.kind?.schooling != true &&
-                kotlin.math.hypot(local.x - it.x, local.z - it.z) < (it.kind?.let { kind -> stoneFootprint(kind, it.radius) } ?: it.radius) + wide
-        }
-        return Footing(at.y, top.y, world.underWater, world.ground == Ground.SAND, free && high - low <= STEEP_M, free)
-    }
-
-    /** The place of the standing world that its layout keeps free for the stone, over the floor of the stage. */
-    fun stoneHome(): Vector3? {
-        val world = standing?.takeIf { worldVisible } ?: return null
-        return world.root.convertPositionTo(Vector3(STONE_ASIDE_M, 0f, WorldLayout.VIEWER_Z - STONE_AHEAD_M), null)
+        val at = world.root.convertPositionTo(Vector3(local.x, world.terrain?.lowest(local.x, local.z, 0f) ?: 0f, local.z), null) ?: return null
+        return Footing(at.y, world.underWater, world.ground == Ground.SAND)
     }
 
     /**

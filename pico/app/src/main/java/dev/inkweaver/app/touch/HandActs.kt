@@ -1,6 +1,11 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.form.P3
+import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
 import kotlin.math.hypot
 
 /*
@@ -237,3 +242,79 @@ private const val BELOW_EYES_M = 0.55f
 internal const val RAISED_MS = 400L
 internal const val TWICE_MS = 1_500L
 internal const val STAY_MS = 8_000L
+
+/** A brush somewhere: where it is held, the way from its handle to its hairs, and the width of the hand it fits. */
+internal data class BrushAt(val center: P3, val axis: P3, val wide: Float) {
+    val across: P3 get() = axis.cross(P3(0f, 0f, 1f)).unit() ?: P3(1f, 0f, 0f)
+}
+
+/**
+ * The way of a brush between its home and a hand: it is never here one moment and there the next. Turning round on the
+ * way it goes back from where it is. [share] is 0 at home and 1 in the hand.
+ */
+internal class BrushFlight {
+    var share = 0f
+        private set
+
+    fun step(dtSec: Float, toHand: Boolean) {
+        val by = dtSec.coerceAtLeast(0f) / SECONDS
+        share = if (toHand) minOf(1f, share + by) else maxOf(0f, share - by)
+    }
+
+    fun home() { share = 0f }
+
+    /** On its arc between [home] and [hand], turned evenly from the one lie into the other. */
+    fun at(home: BrushAt, hand: BrushAt): BrushAt {
+        val k = share * share * (3f - 2f * share)
+        val c = home.axis.dot(hand.axis).coerceIn(-1f, 1f)
+        val side = (hand.axis - home.axis * c).unit() ?: home.across
+        val turn = acos(c) * k
+        val center = mix(home.center, hand.center, k) + P3(0f, ARC_M * sin(k * PI.toFloat()), 0f)
+        return BrushAt(center, home.axis * cos(turn) + side * sin(turn), home.wide + (hand.wide - home.wide) * k)
+    }
+
+    companion object {
+        const val SECONDS = 0.5f
+        const val ARC_M = 0.12f
+    }
+}
+
+/**
+ * Follows the pointer: within a tenth of a second it is there, and what only trembles by less than [STILL_M] does not
+ * move it.
+ */
+internal class Follow {
+    var at: P3? = null
+        private set
+
+    fun to(target: P3, dtSec: Float): P3 {
+        val old = at ?: return target.also { at = it }
+        val away = target - old
+        val far = away.length()
+        if (far <= STILL_M) return old
+        val share = (1f - exp(-dtSec / TAU_S)) * ((far - STILL_M) / far).coerceAtLeast(0.5f)
+        return (old + away * share).also { at = it }
+    }
+
+    companion object {
+        const val STILL_M = 0.0015f
+        const val TAU_S = 0.03f
+    }
+}
+
+/** The hand with all but its forefinger folded to the palm: it points. */
+internal fun HandPose.pointing(): HandPose {
+    val frame = handFrame(side, joints) ?: return this
+    // The thumb's tip lies on the palm's side.
+    val palmSide = (this[HandJoint.THUMB_TIP] - palm).reject(frame.forward).reject(frame.across).unit() ?: return this
+    val folded = joints.toMutableList()
+    val unit = frame.width / 0.057f
+    for (knuckle in FINGER_KNUCKLES.drop(1)) {
+        val base = joints[knuckle]
+        fun put(i: Int, ahead: Float, down: Float) { folded[knuckle + i] = base + (frame.forward * ahead + palmSide * down) * unit }
+        put(1, 0.022f, 0.010f)
+        put(2, 0.012f, 0.028f)
+        put(3, -0.008f, 0.025f)
+    }
+    return copy(joints = folded)
+}

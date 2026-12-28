@@ -32,6 +32,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
 /** The character each seal carries. */
 internal val SealKind.sign: String get() = if (this == SealKind.FIRST) "\u5165" else "\u6B78"
@@ -188,6 +193,52 @@ internal class DeskSeals {
         return PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(BOUND_M, BOUND_M, BOUND_M)))
     }
 
+    /** A soft warm light that stands behind what comes next, turned to the person. */
+    class Halo(val entity: Entity, private val ink: UnlitMaterial) {
+        /** At [at] seen from [eyes], [wide] metres to each side; it breathes slowly and never goes out. */
+        fun show(at: Vector3, eyes: Vector3, wide: Float, seconds: Float, arrived: Float) {
+            val dx = eyes.x - at.x; val dy = eyes.y - at.y; val dz = eyes.z - at.z
+            val long = hypot(hypot(dx, dz), dy).coerceAtLeast(0.01f)
+            val behind = wide * 0.4f / long
+            entity.enabled = true
+            entity.stand(
+                at.x - dx * behind, at.y - dy * behind, at.z - dz * behind,
+                pitch = atan2(-dy, hypot(dx, dz)) * DEG, yaw = atan2(dx, dz) * DEG, scale = wide,
+            )
+            ink.setOpacity(arrived * (0.72f + 0.28f * sin(seconds * 2f * PI.toFloat() / BREATH_S)))
+        }
+    }
+
+    fun halo(): Halo {
+        val group = Entity().apply { setName("InkNextGlow") }
+        val sides = 32
+        val points = arrayListOf(Vector3(0f, 0f, 0f))
+        val colors = arrayListOf(Color4(1f, 0.86f, 0.5f, 0.85f))
+        val rings = listOf(0.45f to 0.7f, 0.7f to 0.35f, 1f to 0f)
+        for ((r, a) in rings) for (i in 0 until sides) {
+            val t = i * 2f * PI.toFloat() / sides
+            points += Vector3(cos(t) * r, sin(t) * r, 0f)
+            colors += Color4(1f, 0.72f, 0.3f, a)
+        }
+        val faces = ArrayList<Int>()
+        for (i in 0 until sides) {
+            val j = (i + 1) % sides
+            faces.addAll(listOf(0, 1 + i, 1 + j))
+            for (ring in 0 until rings.lastIndex) {
+                val a = 1 + ring * sides; val b = a + sides
+                faces.addAll(listOf(a + i, b + i, b + j, a + i, b + j, a + j))
+            }
+        }
+        val model = MeshModel(positions = points, triangleIndices = faces, normals = null, uv0 = points.map { Vector2(0f, 0f) }, colors = colors)
+        val ink = PaintedBatchRenderer.makeMaterial(
+            tex = null, sampler = null, blending = BlendingMode.TRANSPARENT,
+            culling = MaterialCullingMode.NONE, depthWrite = false, opacity = 1f,
+        ).also { materials += it }
+        add(group, "NextGlow", PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))), Vector3(0f, 0f, 0f), material = ink, order = 97)
+        group.enabled = false
+        return Halo(group, ink)
+    }
+
     fun bowl(): Entity {
         val group = Entity().apply { setName("InkWaterBowl") }
         add(group, "BowlFoot", PaperDeskProp.buildDiscY(0.022f, 0.008f, 0x6d7f86, 0x9fb0b4, segs = 24), Vector3(0f, 0.004f, 0f))
@@ -241,7 +292,9 @@ internal class DeskSeals {
         const val HALF_M = 0.0275f
         private const val BOUND_M = 0.13f
         private const val CRACK_STEPS = 8
-            }
+        private const val BREATH_S = 2.8f
+        private const val DEG = (180.0 / PI).toFloat()
+    }
 }
 
 /** Stands a small thing at [x], [y], [z], tipped by [pitch], turned by [yaw] and leaned by [roll] degrees. */
