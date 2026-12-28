@@ -135,7 +135,7 @@ class SkyPlanTest {
                 // Within 30 degrees of straight ahead (toward -z) and straight behind.
                 if (sin(a) < -0.87f) assertTrue("$label rim ahead $rim", rim in 3.5f..5f)
                 if (sin(a) > 0.87f) assertTrue("$label meadow behind $rim", rim in 6f..8f)
-                assertTrue("$label top ${high(rim - 0.05f)}", high(rim - 0.05f) in -0.01f..0.36f)
+                assertTrue("$label top ${high(rim - 0.05f)}", high(rim - 0.05f) in -0.01f..0.46f)
                 assertTrue("$label not steep ${high(rim + 1.5f)}", high(rim + 1.5f) < -2f)
                 assertTrue("$label falls ${high(land.end(a))}", high(land.end(a)) in -10.001f..-6f)
             }

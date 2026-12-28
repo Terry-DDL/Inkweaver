@@ -21,6 +21,7 @@ import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.paint.CloudSea
 import dev.inkweaver.app.paint.WorldLight
 import dev.inkweaver.app.form.WorldPlan
+import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.touch.ActPlayer
 import dev.inkweaver.app.paint.CarpetLayout
 import dev.inkweaver.app.paint.Contours
@@ -59,7 +60,7 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.system.exitProcess
 
-private const val USE = """look.sh <answer.json> [--from person|front|three|side] [--at metres] [--times 0,2,4] [--being] [--near-sign guqin]
+private const val USE = """look.sh <answer.json> [--from person|level|front|three|side] [--at metres] [--times 0,2,4] [--being] [--near-sign guqin]
     [--sky panorama.rgb] [--sea sea.rgb] [--fov 79] [--mood dawn] [--ground grass] [--light sun] [--setting land] [--seed 7] [--size 640x480] [--before name] [--from head|headfront] out.png (made-SEED.json is a made-up being)"""
 
 /** One picture of an answer as the app paints and moves it, without an emulator (docs/fast-loop.md). */
@@ -409,7 +410,7 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
 
     // Where the person stands: at the start of the app, or [at] metres from the middle of the being, never inside it.
     val from = o["from"] ?: "person"
-    val turn = when (from) { "front" -> 0f; "three" -> 35f; "side" -> 90f; "head" -> 35f; "headfront" -> 0f; "person" -> null; else -> error("--from $from") }
+    val turn = when (from) { "front" -> 0f; "three" -> 35f; "side" -> 90f; "head" -> 35f; "headfront" -> 0f; "person", "level" -> null; else -> error("--from $from") }
     val angle = if (turn == null) (PI / 2).toFloat() else front + turn * PI.toFloat() / 180f
     val at = o["at"]?.toFloat()
     val away = max(at ?: if (turn == null) 7f - midZ else reach * 2f + 1.5f, (stage?.let { max(it.x1 - it.x0, it.z1 - it.z0) } ?: 0f) / 2 + 0.15f)
@@ -462,14 +463,27 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         val posed = stage?.posedBatches(away).orEmpty()
         val life = stage?.life
         val squash = life?.squashY?.coerceIn(0.6f, 1.45f) ?: 1f
-        val target = if (near != null) floatArrayOf(near.x, near.y, near.z)
+        // --from level: the person looks straight ahead, as the headset does, not up at the being.
+        val target = if (from == "level") floatArrayOf(eye[0], eye[1], eye[2] - 7f)
+        else if (near != null) floatArrayOf(near.x, near.y, near.z)
         else if (life == null) floatArrayOf(eye[0], eye[1] + 2.1f, eye[2] - 7f)
         else if (face != null) floatArrayOf(face.x + life.offsetX, life.offsetY + (face.y - headR * 0.15f) * life.scaleMul * squash, face.z + life.offsetZ)
         else floatArrayOf(midX + life.offsetX, life.offsetY + midY * life.scaleMul * squash, midZ + life.offsetZ)
         val fov = o["fov"]?.toFloat() ?: if (stage == null) 74f else if (face != null) 40f else if (away < 1.5f) 70f else 55f
         val render = Renderer(width, height, eye, target, fov)
         val palette = world.palette
-        if (being) Painter.rgb(0xece5d4).let { render.sky(it, it, it) }
+        // Storm has no sky painting: its sea of cloud lies under the colours of the palette.
+        val stormSea = if (panorama == null && !being) o["sea"]?.let { readRawPicture(File(it)) } else null
+        if (stormSea != null) {
+            val upper = Painter.rgb(palette.top); val lower = Painter.rgb(palette.paper)
+            val bytes = ByteArray(stormSea.rgb.size * 2)
+            for (i in stormSea.rgb.indices) {
+                val k = i / 3 / stormSea.w / (stormSea.h - 1f)
+                bytes[i] = ((upper[i % 3] + (lower[i % 3] - upper[i % 3]) * k) * 255f).toInt().coerceIn(0, 255).toByte()
+            }
+            stormSea.rgb.copyInto(bytes, stormSea.rgb.size)
+            render.panorama(Picture(stormSea.w, stormSea.h * 2, bytes), 0f, world.sunDir, floatArrayOf(0f, 0f, 0f), 0f)
+        } else if (being) Painter.rgb(0xece5d4).let { render.sky(it, it, it) }
         else if (sky != null && panorama != null) {
             render.panorama(sky, panorama.offsetU(world.sunDir), world.sunDir,
                 Painter.rgb(panorama.discColor).map(WorldLight::srgbToLinear).toFloatArray(),
@@ -519,7 +533,8 @@ private fun ground(world: PaintedWorld): Pair<PaintedBatch, (Float, Float, Float
         val a = j * side + i
         // Beyond the foot of a summit there is no ground; the triangle stays empty.
         val x = i - reach + 0.5f; val z = j - reach + 0.5f
-        val gone = hypot(x, z) > world.land.end(atan2(z, x))
+        val ahead = z - WorldLayout.VIEWER_Z
+        val gone = hypot(x, ahead) > world.land.end(atan2(ahead, x))
         for (v in intArrayOf(a, a + side, a + 1, a + 1, a + side, a + side + 1)) idx[at++] = if (gone) a else v
     }
     val white = FloatArray(side * side * 4) { 1f }

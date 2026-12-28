@@ -113,7 +113,7 @@ class Land internal constructor(
         /** Metres from the person to the rim of a summit, ahead and behind. */
         const val RIM_AHEAD = 4f
         const val BEHIND = 7f
-        private const val SIDE_LIFT = 0.35f
+        private const val SIDE_LIFT = 0.45f
         private const val LIFT_OVER = 2.5f
         /** The deepest a summit falls. */
         const val FALL = 10f

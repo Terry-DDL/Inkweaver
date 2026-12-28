@@ -114,7 +114,7 @@ internal class Sowing(
 
     /** Whether ground is free of paths and of everything that stands on it, [margin] metres around included. */
     fun open(x: Float, z: Float, margin: Float) =
-        land.onTop(x, z, 0.1f) && paths.none { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 + margin } } &&
+        land.onTop(x, z, margin) && paths.none { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 + margin } } &&
             items.none { blocks(it, x, z, margin) }
 
     private fun trodden(x: Float, z: Float) = paths.any { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 } }
