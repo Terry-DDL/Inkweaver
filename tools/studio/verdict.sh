@@ -1,6 +1,6 @@
 #!/bin/bash
 # Writes an independent review onto its pull request. merge.sh lets nothing through without it.
-# tools/studio/verdict.sh BRANCH REPORT.md REVIEWER      REVIEWER is not the author: gpt | sonnet | claude1 | agy2
+# tools/studio/verdict.sh BRANCH REPORT.md REVIEWER      REVIEWER had a clean session, any model: gpt | sonnet | claude1 | agy2
 . "$(dirname "$0")/common.sh"
 [ $# -eq 3 ] || die "use: verdict.sh BRANCH REPORT.md REVIEWER"
 B="$1"; R="$2"; WHO="$3"
