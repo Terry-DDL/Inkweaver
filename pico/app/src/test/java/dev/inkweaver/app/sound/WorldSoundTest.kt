@@ -812,8 +812,43 @@ class WorldSoundTest {
 
     // ---- Stand-in fake backend ----
 
+    /** Who closes a sound: not the short-lived entity that played it; [WorldSound.release] does, once. */
+    @Test
+    fun aSoundPlayedByAShortLivedEntityStaysOpenUntilRelease() {
+        val seed = System.nanoTime().toInt()
+        val random = kotlin.random.Random(seed)
+        val fake = FakeSoundBackend()
+        val sound = WorldSound(originOffset, fake, random)
+        sound.preloadNow()
+        repeat(2) { world ->
+            sound.onEnter()
+            sound.setPlan(SoundPlan(AmbientLoop.MEADOW, emptyList()))
+            sound.onBloom()
+            repeat(200) {
+                val event = SoundEvent.entries.random(random)
+                if (random.nextBoolean()) sound.playMotionSound(SoundCue(event, 0.3f, 1f), Vec3(1f, 0f, 0f))
+                else sound.play(event)
+                // Some players end by themselves, some are still sounding.
+                fake.controllers.filter { !it.isLooping && random.nextInt(3) == 0 }.forEach { it.stop() }
+                sound.tick(random.nextFloat())
+            }
+            sound.onReturn()
+            fake.controllers.filter { !it.isLooping }.forEach { it.stop() }
+            repeat(40) { sound.tick(0.25f) }
+            assertEquals("seed $seed world $world: left open after Return", 0, sound.openControllerCount)
+        }
+        assertEquals("seed $seed", emptyList<String>(), fake.warnings.filter { "prepare_failed" in it })
+        assertEquals("seed $seed", emptyList<String>(), fake.assets.filter { it.closeCount > 0 }.map { it.label })
+        sound.release()
+        for (a in fake.assets) assertEquals("seed $seed: asset ${a.label}", 1, a.closeCount)
+    }
+
     private class FakeAsset(override val label: String) : SoundAssetHandle {
         var closeCount = 0
+        var global = false
+        /** Set when the SDK released it under the app: the entity that prepared it was destroyed. */
+        var released = false
+        override fun toGlobal() { global = true }
         override fun close() {
             closeCount++
         }
@@ -869,7 +904,12 @@ class WorldSoundTest {
         override fun setPosition(pos: Vec3) { this.pos = pos }
         override fun setComponentVolume(volume: Float) { this.volume = volume }
         override fun prepare(asset: SoundAssetHandle): SoundControllerHandle? = onPrepare(asset, this)
-        override fun destroy() { destroyCount++ }
+        val prepared = ArrayList<FakeAsset>()
+        override fun destroy() {
+            destroyCount++
+            // What the SDK does: the entity takes what it has prepared with it, unless that is global.
+            prepared.filterNot { it.global }.forEach { it.released = true }
+        }
     }
 
     private class FakeSoundBackend(
@@ -908,6 +948,9 @@ class WorldSoundTest {
                 rejectedPrepares++
                 return null
             }
+            val file = asset as FakeAsset
+            if (file.released || file.closeCount > 0) return null
+            entity.prepared += file
             return FakeController(asset.label, entity).also { controllers += it }
         }
 

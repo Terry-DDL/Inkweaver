@@ -22,6 +22,11 @@ private const val TAG = "InkweaverSound"
 /** Thin handle over a loaded SDK audio resource so unit tests run without native calls. */
 internal interface SoundAssetHandle {
     val label: String
+    /**
+     * Takes the asset away from the entities that play it. The SDK releases what an entity has prepared when that
+     * entity is destroyed; a global asset stays until [close].
+     */
+    fun toGlobal()
     fun close()
 }
 
@@ -134,6 +139,10 @@ internal class PicoSoundBackend : SoundBackend {
 }
 
 private class PicoAssetHandle(override val label: String, val asset: AudioAsset) : SoundAssetHandle {
+    override fun toGlobal() {
+        asset.toGlobal()
+    }
+
     override fun close() {
         asset.close()
     }

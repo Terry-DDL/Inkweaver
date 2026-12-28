@@ -36,6 +36,7 @@ class OneSoundTest {
 
     private class FakeHandle(override val label: String) : SoundAssetHandle {
         var closed = false
+        override fun toGlobal() {}
         override fun close() { closed = true }
     }
 
