@@ -707,17 +707,15 @@ internal object SealModels {
         return IntArray(count * 3) { sides[end(it / 3, it % 3 + 1) to end(it / 3, it % 3)] ?: -1 }
     }
 
-    /**
-     * The lines of light where the second seal will part, grown to [k] of the way, 0 to 1, from the middle of
-     * its face. Narrow strips just above the surface; uvs are unused.
-     */
-    fun cracks(k: Float): SealMesh {
+    private class CrackEdge(val distance: Float, val corners: List<V>)
+
+    private val crackEdges by lazy {
         val s = spec(SealKind.SECOND)
         val br = broken(breakable(s, listOf(body(s))))
         val body = br.body
         val near = across(body)
         val from = V(0f, s.bodyHigh * 0.55f, s.half)
-        val lines = ArrayList<Pair<V, Pair<V, V>>>()
+        val edges = ArrayList<CrackEdge>()
         for (t in br.owner.indices) for (i in 0 until 3) {
             val other = near[t * 3 + i]
             if (other <= t || br.owner[other] == br.owner[t]) continue
@@ -725,20 +723,31 @@ internal object SealModels {
             val b = corner(body, body.indices[t * 3 + (i + 1) % 3])
             val normal = (corner(body, body.indices[t * 3 + 1]) - corner(body, body.indices[t * 3]))
                 .cross(corner(body, body.indices[t * 3 + 2]) - corner(body, body.indices[t * 3])).unit()
-            lines += normal to (a to b)
-        }
-        val reach = lines.maxOf { (it.second.first - from).length() }
-        val positions = ArrayList<Float>()
-        val indices = ArrayList<Int>()
-        for ((normal, ends) in lines) {
-            val (a, b) = ends
-            if (k <= 0f || (a - from).length() > reach * k.coerceAtMost(1f) + 1e-5f) continue
             val side = normal.cross(b - a).unit() * 0.00045f
             val lift = normal * 0.00035f
+            edges += CrackEdge(
+                (a - from).length(),
+                listOf(a - side, b - side, b + side, a + side).map { it + lift },
+            )
+        }
+        edges
+    }
+    private val crackReach by lazy { crackEdges.maxOf { it.distance } }
+
+    /**
+     * The lines of light where the second seal will part, grown to [k] of the way, 0 to 1, from the middle of
+     * its face. Narrow strips just above the surface; uvs are unused.
+     */
+    fun cracks(k: Float): SealMesh {
+        if (k <= 0f) return SealMesh(FloatArray(0), FloatArray(0), IntArray(0))
+        val reach = crackReach * k.coerceAtMost(1f) + 1e-5f
+        val positions = ArrayList<Float>()
+        val indices = ArrayList<Int>()
+        for (edge in crackEdges) {
+            if (edge.distance > reach) continue
             val base = positions.size / 3
-            for (p in listOf(a - side, b - side, b + side, a + side)) {
-                val q = p + lift
-                positions += q.x; positions += q.y; positions += q.z
+            for (p in edge.corners) {
+                positions += p.x; positions += p.y; positions += p.z
             }
             for (i in intArrayOf(0, 1, 2, 0, 2, 3)) indices += base + i
         }

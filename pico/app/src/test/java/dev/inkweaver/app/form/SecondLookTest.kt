@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.abs
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -8,7 +9,9 @@ import org.junit.Test
 
 /** The laws of the second look (IW-165), on things and beings made up from a new seed at each run. */
 class SecondLookTest {
-    private val seed = Random.nextInt(1, 1_000_000)
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = TestSeed.int % 1_000_000
 
     private fun parse(kind: String, parts: String, details: String = "") = (
         DesignParser.parse("""{"name":"Made","kind":"$kind","parts":[$parts],"details":[$details],"world":{"setting":"land"}}""")

@@ -166,13 +166,12 @@ class FreeInkState {
     var statusNote by mutableStateOf("Blank paper")
         private set
 
-    fun captureEntrySnapshot(): FreeInkEntrySnapshot {
-        finishAnyActiveInteraction(cancelled = true)
-        return FreeInkEntrySnapshot(
+    /** Copies the committed ink without changing the pen gesture. */
+    fun captureEntrySnapshot(): FreeInkEntrySnapshot =
+        FreeInkEntrySnapshot(
             sourceRevision = revision,
             strokes = strokes.toList(),
         )
-    }
 
     // --- F1: Free Drawing ---
 

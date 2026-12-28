@@ -1,5 +1,7 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.SetPieces
 import dev.inkweaver.app.form.Composition
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
@@ -69,7 +71,11 @@ class LandTest {
             for (item in layout.items) if (!item.kind.airborne) {
                 // A building on a slope stands on its terrace; SmallRepairsTest checks that its plinth reaches the ground.
                 val ground = if (item.kind in WorldLayout.TERRACED) WorldLayout.around(item, layout.land).max() else layout.land.height(item.x, item.z)
-                assertTrue("$name $way ${item.kind} floats at ${item.x}, ${item.z}", item.y <= ground + 0.01f)
+                // What lies on a low table, as the guqin does, is held by the table.
+                val held = item.kind == WorldKind.GUQIN && layout.items.any {
+                    it.kind == WorldKind.LOW_TABLE && hypot(it.x - item.x, it.z - item.z) < 0.05f && item.y <= it.y + SetPieces.TABLE * it.scale + 0.01f
+                }
+                assertTrue("$name $way ${item.kind} floats at ${item.x}, ${item.z}", held || item.y <= ground + 0.01f)
             }
         }
     }

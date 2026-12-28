@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.Detail
@@ -39,7 +40,9 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class WalkingRigReviewTest {
-    private val seed = System.getenv("INKWEAVER_GATE_SEED")?.toInt() ?: Random.nextInt()
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = System.getenv("INKWEAVER_GATE_SEED")?.toInt() ?: TestSeed.int
     private val dt = 1f / 60f
     private val body = Ball(P3(0f, 0.8f, 0f), P3(0.9f, 0.32f, 0.36f), false, 0.03f, false)
 

@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScrollDeskTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private fun ScrollDesk.run(seconds: Float) {
         var t = 0f
         while (t < seconds) { tick(1f / 60f); t += 1f / 60f }
@@ -75,38 +78,97 @@ class ScrollDeskTest {
     }
 
     @Test
-    fun onlyTheOldestFinishedOneIsEverLetGo() {
+    fun everyFinishedScrollCanBeTakenFromTheBoundedShelf() {
         val desk = open()
-        assertTrue(desk.take(null, drawn(sealed = false)))
-        desk.run(3f)
-        val begun = desk.shelf.single()
-        val finished = DeskLayout.FINISHED + 1 + Random.nextInt(10)
-        repeat(finished) { assertTrue(desk.take(null, drawn())); desk.run(3f) }
-        assertEquals(DeskLayout.FINISHED, desk.shelf.count { it.kept.sealed })
-        assertTrue(begun in desk.shelf)
+        val random = Random(TestSeed.value)
+        val sheets = List(DeskLayout.ROOM + 1 + random.nextInt(10)) { drawn() }
+        val begun = drawn(sealed = false)
+        for (sheet in listOf(begun) + sheets) {
+            assertTrue(desk.take(null, sheet))
+            desk.run(3f)
+        }
+
+        // Take the oldest visible roll each time, shelving the one that was open.
+        var current = SheetKept()
+        val reopened = mutableListOf<SheetKept>()
+        repeat(sheets.size + 1) {
+            assertTrue(desk.shelf.size <= DeskLayout.ROOM)
+            val oldest = desk.shelf.first()
+            assertTrue(desk.take(oldest.id, current))
+            desk.run(3f)
+            current = desk.incoming!!.kept
+            reopened += current
+        }
+        assertEquals(listOf(begun) + sheets, reopened)
+        assertTrue(desk.shelf.size <= DeskLayout.ROOM)
+    }
+
+    @Test
+    fun aStrokeStartedAfterTheSealIsPressedSurvivesSealAndShelfTouches() {
+        val ink = FreeInkState()
+        var rolled: SheetKept? = null
+        val flow = DeskFlow(ink, object : DeskStage {
+            override fun picture(sheet: SheetKept): Boolean {
+                rolled = sheet
+                return true
+            }
+            override fun show(desk: ScrollDesk) = Unit
+            override fun lift(pointed: Int?, dtSec: Float) = Unit
+            override fun log(line: String) = Unit
+        }) {}
+        flow.skip()
+        val random = Random(TestSeed.value)
+        fun start() = PaperPoint(random.nextFloat() * 0.4f - 0.2f, 0f).also { ink.beginStroke(it) }
+        start()
+        val previous = ink.endStroke()!!
+        assertTrue(flow.mayEnter)
+
+        val press = SealPress()
+        assertTrue(press.press())
+        val first = start()
+        val struck = List(12) { press.tick(0.05f) }.count { it }
+        assertEquals(1, struck)
+        assertFalse("a strike cannot enter while the pen is down", flow.depart())
+        assertFalse("a shelf touch cannot roll while the pen is down", flow.take(null))
+        assertNull(rolled)
+
+        val last = first.copy(y = 0.15f)
+        ink.appendStrokePoint(last)
+        val stroke = ink.endStroke()!!
+        assertEquals(first, stroke.points.first())
+        assertEquals(last, stroke.points.last())
+
+        val dot = start()
+        assertFalse(flow.take(null))
+        val dotStroke = ink.endStroke()!!
+        assertEquals(listOf(dot), dotStroke.points)
+        assertTrue(flow.depart())
+        flow.returned()
+        assertTrue(flow.take(null))
+        assertEquals(listOf(previous, stroke, dotStroke), rolled!!.strokes)
     }
 
     @Test
     fun noDrawingIsLostInAnyOrderOfTouches() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         repeat(200) { order -> Visit(Random(seed + order), "seed=${seed + order}").run() }
     }
 
     /** One random order of everything a person can do at the desk, on the real flow without the room. */
     private class Visit(private val random: Random, private val name: String) {
         private val ink = FreeInkState()
+        private lateinit var desk: ScrollDesk
         private val flow = DeskFlow(
             ink,
             object : DeskStage {
                 override fun picture(sheet: SheetKept) = random.nextInt(20) != 0
-                override fun show(desk: ScrollDesk) = Unit
+                override fun show(desk: ScrollDesk) { this@Visit.desk = desk }
                 override fun lift(pointed: Int?, dtSec: Float) = Unit
                 override fun log(line: String) = Unit
             },
         ) {}
-        /** Every line drawn and not washed off, and those that carried a second seal when last seen. */
+        /** Every line drawn and not washed off. */
         private val drawn = HashSet<Long>()
-        private val sealedLines = HashSet<Long>()
         private var inWorld = false
 
         fun run() {
@@ -175,16 +237,11 @@ class ScrollDeskTest {
 
         private fun check() {
             val open = ink.strokes + listOfNotNull(ink.activeStroke)
-            val sealed = flow.shelf.filter { it.kept.sealed }
-            sealed.forEach { one -> sealedLines += one.kept.strokes.map { it.id } }
-            if (flow.marks.any { it.kind == SealKind.SECOND }) sealedLines += open.map { it.id }
             // While a sheet is on its way it is neither on the paper nor yet on the desk.
             if (flow.step != DeskStep.OPEN) return
-            val held = (open + flow.shelf.flatMap { it.kept.strokes }).map { it.id }
+            val held = (open + desk.keptScrolls.flatMap { it.kept.strokes }).map { it.id }
             assertEquals("no line twice $name", held.size, held.toSet().size)
-            val lost = drawn - held.toSet()
-            assertTrue("lost $lost $name", lost.all { it in sealedLines })
-            if (lost.isNotEmpty()) assertTrue("let go before the desk is full $name", sealed.size >= DeskLayout.FINISHED - 1)
+            assertEquals("all drawings are kept $name", drawn, held.toSet())
         }
     }
 
@@ -203,7 +260,7 @@ class ScrollDeskTest {
 
     @Test
     fun finishedScrollsStayOnTheTableClearOfTheSheetAndTheOldestCrowd() {
-        for (n in listOf(1, DeskLayout.ROOM, DeskLayout.ROOM + 1, 9 + Random.nextInt(40))) {
+        for (n in listOf(1, DeskLayout.ROOM, DeskLayout.ROOM + 1, 9 + kotlin.random.Random(TestSeed.value).nextInt(40))) {
             val xs = (0 until n).map { DeskLayout.finishedSlot(it, n).x }
             for (i in 1 until n) assertTrue("in order n=$n", xs[i] > xs[i - 1])
             assertTrue("beside the sheet n=$n", xs.first() - DeskLayout.ROLL_R > ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f)
@@ -237,7 +294,7 @@ class ScrollDeskTest {
 
     @Test
     fun theStoryDrawsItselfStrokeByStroke() {
-        val random = Random(System.nanoTime())
+        val random = Random(TestSeed.value)
         val strokes = List(2 + random.nextInt(5)) { i ->
             InkStroke(id = i.toLong(), points = List(2 + random.nextInt(30)) { PaperPoint(it * 0.001f, 0f) })
         }

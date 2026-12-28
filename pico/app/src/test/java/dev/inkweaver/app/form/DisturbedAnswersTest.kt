@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.look.SUBJECT_FORM_LIMITS
 import dev.inkweaver.app.look.SUBJECT_PAINT_LIMITS
 import dev.inkweaver.app.look.SubjectStage
@@ -13,9 +14,11 @@ import kotlin.random.Random
 import org.junit.Test
 
 class DisturbedAnswersTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test
     fun disturbedAnswersStayFiniteAndWithinBudget() {
-        val seed = System.getProperty("inkweaver.fuzz.seed")?.toInt() ?: Random.nextInt()
+        val seed = System.getProperty("inkweaver.fuzz.seed")?.toInt() ?: TestSeed.int
         val count = System.getProperty("inkweaver.fuzz.count")?.toInt() ?: 24
         require(count > 0)
         println("Disturbed answers seed=$seed count=$count")

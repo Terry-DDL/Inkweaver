@@ -1,0 +1,10 @@
+allprojects { p -> p.tasks.withType(Test).configureEach { t ->
+    t.maxParallelForks = (System.getenv("FORKS") ?: "2") as int
+    // Java 21's optimizing compiler itself crashes now and then on SkinUv.shapes (exit value 134): the simple one builds it.
+    t.jvmArgs('-XX:+UnlockDiagnosticVMOptions', "-XX:CompilerDirectivesFile=${p.rootDir}/../tools/studio/c2.json".toString())
+    def one = ['**/AnythingTest*', '**/SkinHoldsTest*'], two = ['**/PresenceTest*', '**/FullWorldTest*']
+    def part = p.findProperty('part')
+    if (part == '1') t.include(one)
+    if (part == '2') t.include(two)
+    if (part == '3') t.exclude(one + two)
+} }

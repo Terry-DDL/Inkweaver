@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
@@ -14,6 +15,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GestureTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 60f
 
     /** Every moment of a visit is held long, fully, after a wind-up, and ends softly. */
@@ -43,7 +46,7 @@ class GestureTest {
     /** A big wary one somebody crowds steps back until they see all of it, its head low meanwhile. */
     @Test
     fun aBigOneStepsBackFromWhoeverComesNearerThanItIsLong() {
-        val seed = Random.nextInt()
+        val seed = TestSeed.int
         val rng = Random(seed)
         repeat(20) {
             val length = 2f + rng.nextFloat() * 1.5f
@@ -67,7 +70,7 @@ class GestureTest {
     /** Walked up to, a flyer turns its head to the person within three seconds, wherever in its flight it is. */
     @Test
     fun aFlyerLooksAtWhoWalksUp() {
-        val seed = Random.nextInt()
+        val seed = TestSeed.int
         val rng = Random(seed)
         repeat(30) {
             val flight = Flight(3f + rng.nextFloat() * 3f)
@@ -91,7 +94,7 @@ class GestureTest {
     /** Rushed at, it flies off; whichever way they then look, it is there within eight seconds and comes down to them. */
     @Test
     fun aFlyerComesBackToWhereTheyLook() {
-        val seed = Random.nextInt()
+        val seed = TestSeed.int
         val rng = Random(seed)
         repeat(30) {
             val flight = Flight(2f + rng.nextFloat() * 4f)

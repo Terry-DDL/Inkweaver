@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.P3
 import kotlin.math.cos
 import kotlin.math.sin
@@ -8,6 +9,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HandPoseTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test fun pinchRequiresDwellAndUsesSeparateReleaseThreshold() {
         val hand = HandPoseFilter(HandSide.RIGHT)
         val pinch = handJoints(TestGesture.PINCH)
@@ -60,7 +63,7 @@ class HandPoseTest {
     }
 
     @Test fun jitterStaysQuietAndLargeMovementCatchesUpOnTheNextSample() {
-        val random = Random(System.nanoTime())
+        val random = Random(TestSeed.value)
         val hand = HandPoseFilter(HandSide.RIGHT)
         val open = handJoints(TestGesture.OPEN)
         val first = hand.sample(open, 0)!!

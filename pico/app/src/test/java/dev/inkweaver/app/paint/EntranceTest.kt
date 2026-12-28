@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.FormEngine
@@ -20,6 +21,8 @@ import org.junit.Test
 
 /** IW-195: the first half minute shows what a being is; measured on where the body really is and what form it takes. */
 class EntranceTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 30f
 
     /** The person stands [FAR] m off and looks at where the drawing stands. */
@@ -134,7 +137,7 @@ class EntranceTest {
     @Test fun somethingIsSeenFromAfarAgainAndAgainAlsoAfterATouch() {
         val all = stages().filter { it.second.life.alive && !it.second.life.flies }
         // A different draw at each run.
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val some = all.shuffled(Random(seed)).take(8)
         for ((name, stage) in some) {
             val touch = 9f + Random(seed).nextFloat() * 4f

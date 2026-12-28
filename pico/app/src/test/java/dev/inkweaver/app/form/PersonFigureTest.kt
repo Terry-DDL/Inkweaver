@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.random.Random
@@ -9,6 +10,8 @@ import org.junit.Test
 
 /** Made-up stick people from random seeds (IW-170), measured on the clay a person would see. */
 class PersonFigureTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private fun person(seed: Int): String {
         val r = Random(seed)
         fun f(a: Float, b: Float) = a + r.nextFloat() * (b - a)
@@ -40,7 +43,7 @@ class PersonFigureTest {
 
     @Test
     fun madeUpPeopleGetARoundHeadOnAShortNeck() {
-        val start = System.getenv("PERSON_SEED")?.toInt() ?: Random.nextInt(1_000_000)
+        val start = System.getenv("PERSON_SEED")?.toInt() ?: (TestSeed.int % 1_000_000)
         for (seed in start until start + 60) {
             val say = "seed $seed"
             val d = parsed(person(seed))

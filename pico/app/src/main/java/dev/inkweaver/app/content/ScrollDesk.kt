@@ -59,7 +59,10 @@ internal class ScrollDesk {
         private set
     var elapsed = 0f
         private set
-    /** Begun and finished sheets on the desk, in the order they were put there. */
+    private val stored = ArrayList<Lying>()
+    val keptScrolls: List<Lying> get() = stored
+
+    /** The oldest scroll and the most recent scrolls, in the order they were put there. */
     var shelf = emptyList<Lying>()
         private set
     /** The one that comes from the desk and is to lie open now; null for a blank one. */
@@ -117,7 +120,7 @@ internal class ScrollDesk {
         when (step) {
             DeskStep.STAMPED -> enter(DeskStep.ROLLING)
             DeskStep.ROLLING -> enter(DeskStep.LEAVING)
-            DeskStep.LEAVING -> { arrive(); fetch(); enter(DeskStep.OPENING) }
+            DeskStep.LEAVING -> { exchange(); enter(DeskStep.OPENING) }
             else -> { swift = false; enter(DeskStep.OPEN) }
         }
         return true
@@ -126,7 +129,7 @@ internal class ScrollDesk {
     /** At once to an open sheet, but not past a scroll that was touched. A stamped scroll still joins the finished ones. */
     fun skip() {
         if (step == DeskStep.OPEN || swift) return
-        if (step != DeskStep.OPENING) { arrive(); fetch() }
+        if (step != DeskStep.OPENING) exchange()
         enter(DeskStep.OPEN)
     }
 
@@ -139,24 +142,17 @@ internal class ScrollDesk {
         skip()
     }
 
-    private fun arrive() {
-        val sheet = leaving?.takeUnless { it.blank }
-        leaving = null
-        if (sheet == null) return
-        shelf = shelf + Lying(nextId++, sheet)
-        // Only finished ones are ever let go: a begun one would be a lost drawing.
-        while (shelf.count { it.kept.sealed } > DeskLayout.FINISHED) {
-            val oldest = shelf.first { it.kept.sealed && it.id != wanted }
-            shelf = shelf - oldest
-        }
-    }
-
-    private fun fetch() {
+    private fun exchange() {
         val at = shelf.indexOfFirst { it.id == wanted }
         incoming = shelf.getOrNull(at)
         from = if (incoming == null) DeskLayout.blankSlot(DeskLayout.BLANKS - 1) else DeskLayout.finishedSlot(at, shelf.size)
-        incoming?.let { shelf = shelf - it }
+        incoming?.let { stored.remove(it) }
+        leaving?.takeUnless { it.blank }?.let { stored.add(Lying(nextId++, it)) }
+        leaving = null
         wanted = null
+        // Taking the leftmost roll exposes the next oldest, even when the shelf is full.
+        shelf = if (stored.size <= DeskLayout.ROOM) stored.toList()
+        else listOf(stored.first()) + stored.takeLast(DeskLayout.ROOM - 1)
     }
 
     private fun enter(next: DeskStep) {
@@ -183,7 +179,10 @@ internal class ScrollDesk {
             DeskStep.LEAVING -> between(
                 RollPose(0f, top, ROLL_Z, 0f, 1f, -1f),
                 if (leaving?.blank != false) DeskLayout.blankSlot(DeskLayout.BLANKS - 1)
-                else DeskLayout.finishedSlot(shelf.size, shelf.size + 1),
+                else {
+                    val size = (stored.size + if (wanted == null) 1 else 0).coerceAtMost(DeskLayout.ROOM)
+                    DeskLayout.finishedSlot(size - 1, size)
+                },
                 elapsed / seconds,
             )
             else -> null
@@ -227,9 +226,7 @@ internal object DeskLayout {
     /** Half the length of a rod of the open sheet, and so of a rolled scroll in flight. */
     val ROD_HALF_M = w * 0.522f
     const val BLANKS = 5
-    /** At most this many finished scrolls are kept; the oldest goes. */
-    const val FINISHED = 12
-    /** Scrolls side by side at full spacing; with more, the older ones lie closer. */
+    /** The number of visible places on the shelf. */
     const val ROOM = 12
     const val GAP = 0.043f
     private const val PILE_Z = 0.08f

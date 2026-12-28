@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.BodyFrame
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
@@ -30,6 +31,8 @@ import kotlin.random.Random
 
 /** A long body lives with its whole length (IW-187), whatever shape it was drawn in. New bodies at each run. */
 class BodyWindsTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     /** A legless body of even thickness along a random crooked line: a corner, a front standing up, any heading. */
     private fun body(rng: Random, radius: Float): Pair<FormDesign, Float> {
         val front = rng.nextFloat() * 2f * PI.toFloat()
@@ -71,7 +74,7 @@ class BodyWindsTest {
 
     @Test
     fun onlyABodyWhoseOwnMassIsLongWinds() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val rng = Random(seed)
         var long = 0
         for (idx in 0 until 40) {
@@ -103,7 +106,7 @@ class BodyWindsTest {
 
     @Test
     fun beingPutDownElsewhereIsNoTurnToTrailBehind() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val rng = Random(seed)
         val (d, front) = body(rng, 0.1f)
         val bend = BodyBend.createCanonical(d, BodyFrame(front))!!
@@ -115,7 +118,7 @@ class BodyWindsTest {
 
     @Test
     fun aLongFlyerKeepsAllOfItselfAwayFromThePerson() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val rng = Random(seed)
         val at = FloatArray(3)
         for (idx in 0 until 20) {
@@ -141,7 +144,7 @@ class BodyWindsTest {
 
     @Test
     fun aWaveRunsFromHeadToTailAndNoCurveIsSharp() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val rng = Random(seed)
         var ran = 0
         var stoppedShare = 0f

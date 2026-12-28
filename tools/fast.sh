@@ -195,7 +195,7 @@ sources() {
   (set -o pipefail; cd "$ROOT/pico" && {
     select_app_sources || exit
     printf '%s\n' fast/*.kt
-    for t in gate/GateMeasures look/Renderer look/Look paint/FrontFacesTest paint/FullWorldTest paint/PaintTestSupport paint/LivingThingsTest paint/LocalDesignTest paint/MeadowPreviewTest form/FormTestSupport form/FormFixturesTest form/DisturbedAnswers form/DisturbedAnswersTest form/MadeUpHead CpuTime; do
+    for t in gate/GateMeasures look/Renderer look/Look paint/FrontFacesTest paint/FullWorldTest paint/PaintTestSupport paint/LivingThingsTest paint/LocalDesignTest paint/MeadowPreviewTest form/FormTestSupport form/FormFixturesTest form/DisturbedAnswers form/DisturbedAnswersTest form/MadeUpHead CpuTime TestSeed; do
       echo "app/src/test/java/dev/inkweaver/app/$t.kt"
     done
   } | sort)
