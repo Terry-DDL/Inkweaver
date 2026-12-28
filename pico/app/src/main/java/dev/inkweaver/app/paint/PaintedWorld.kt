@@ -90,7 +90,6 @@ class PaintedWorld private constructor(
     /** Baked per-subject painted body and dry-brush pattern atlas, or null for drawings/landscapes (IW-65). */
     val skinPicture: SkinPicture? = null,
     /** Slow-drifting thin mist ribbons for cloud worlds, or null. */
-    val airMist: PetalFall? = null,
     /** Short grass that goes with the person, or null (IW-204). */
     internal val carpet: Carpet? = null,
     /** The meshes of [carpet], one for each ring and then one for each sector of ribbons. */
@@ -310,28 +309,30 @@ class PaintedWorld private constructor(
         ): PaintedWorld {
             cancel.check()
             val palette = MoodPalette.of(world.mood, world.setting, world.ground)
+            // The summit above the clouds is painted and planted as meadow.
+            val ground = if (world.land.summit) Ground.GRASS else world.ground
             val sun = world.plan.lightDir
-            val panorama = SkyPanorama.of(world.mood, world.light, world.setting, world.ground)
-            val painter = Painter(palette, deep = world.composition != null, ground = world.ground, light = sun,
+            val panorama = SkyPanorama.of(world.mood, world.light, world.setting)
+            val painter = Painter(palette, deep = world.composition != null, ground = ground, light = sun,
                 paintedLight = panorama != null)
             val primaryFace = skinDesign?.let { subjectFaceOf(it) }
             val sea = world.setting == Setting.UNDERWATER
-            val dry = !sea && world.ground in DRY
-            val wet = !sea && world.ground == Ground.WATER
+            val dry = !sea && ground in DRY
+            val wet = !sea && ground == Ground.WATER
             val rich = dry || sea
             val foot = Footprint(if (rich || wet) solids.map { it.mesh } else emptyList())
             // Split the subject's foot shadow into its own batch so a living subject carries it (IW-30C); at rest identical.
             val standing = others.filterNot { travels(it.first.design) }.flatMap { (s, own) -> own.map { it.mesh.moved(s.design.atX, s.design.atZ) } }
             val shadowResult = when {
                 dry -> ContactShadows.of(
-                    foot, world.items, world.ground, palette, splitSubject = true,
+                    foot, world.items, ground, palette, splitSubject = true,
                     still = if (standing.isEmpty()) null else Footprint(standing),
                     land = world.land,
                     meshes = solids.map { it.mesh },
                     light = sun, longCast = panorama != null,
                 )
                 wet -> ContactShadows.of(
-                    foot, emptyList(), world.ground, palette, splitSubject = true,
+                    foot, emptyList(), ground, palette, splitSubject = true,
                     land = world.land,
                     meshes = solids.map { it.mesh },
                     light = sun, longCast = panorama != null,
@@ -355,18 +356,16 @@ class PaintedWorld private constructor(
                 }
                 // Only one that travels needs a shadow of its own; the others' lie with the items' shadows.
                 val shadow = if (dry && travels(subject.design)) {
-                    ContactShadows.of(Footprint(own.map { it.mesh }), emptyList(), world.ground, palette, splitSubject = true, meshes = if (panorama != null) own.map { it.mesh } else emptyList(),
+                    ContactShadows.of(Footprint(own.map { it.mesh }), emptyList(), ground, palette, splitSubject = true, meshes = if (panorama != null) own.map { it.mesh } else emptyList(),
                         light = sun, longCast = panorama != null).subject
                 } else null
                 val circle = subject.circle()
                 Triple(PaintedSubject(subject.design, circle[0], circle[1], circle[2]), out.build().map { it.ownedBy(n + 1) }, shadow?.ownedBy(n + 1))
             }
-            val mist = if (dry) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
+            val mist = if (dry && !world.land.summit) listOf(MIST_FAR, MIST_NEAR).map { HillMist.band(it, seed, painter, palette) } else listOf(emptyList(), emptyList())
             // A composed place has one more band, between the stage and the landmark (IW-46).
-            val veil = if (dry && world.composition != null) HillMist.band(MIST_STAGE, seed, painter, palette) else emptyList()
-            val sky = SkyPlan.build(world, painter, palette, seed, cancel)
+            val veil = if (dry && !world.land.summit && world.composition != null) HillMist.band(MIST_STAGE, seed, painter, palette) else emptyList()
             val extra = veil.sumOf { it.triangles } + (shadows?.triangles ?: 0) + (subjectShadow?.triangles ?: 0) + mist.sumOf { band -> band.sumOf { it.triangles } } +
-                (sky?.triangles ?: 0) +
                 extraSubjects.sumOf { s -> s.second.sumOf { it.triangles } + (s.third?.triangles ?: 0) }
             val kit = (if (rich) limits.land else if (wet) limits.water - limits.shore else limits.triangles) - extra
             val subjectMetrics = subjectContourMetrics(solids, skinDesign)
@@ -384,10 +383,10 @@ class PaintedWorld private constructor(
             val contourCounts = IntArray(solids.size) { i -> (solidContours[i]?.indices?.size ?: 0) / 3 }
             val habitat = when {
                 sea -> WorldHabitat.SEA
-                dry && world.ground == Ground.SAND -> WorldHabitat.DESERT
+                dry && ground == Ground.SAND -> WorldHabitat.DESERT
                 else -> WorldHabitat.LAND
             }
-            val plan = DetailBudget(solids, world.items, seed, kit, dry && world.ground == Ground.SNOW, cancel, contourCounts, habitat)
+            val plan = DetailBudget(solids, world.items, seed, kit, dry && ground == Ground.SNOW, cancel, contourCounts, habitat)
             val out = Batches()
 
             val pendingSkin = ArrayList<Pair<Solid, Paint>>()
@@ -441,17 +440,16 @@ class PaintedWorld private constructor(
                 cancel.check()
                 val near = p.item.drawnScenery || p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
-                val adjusted = if (sky != null) Placed(sky.adjustItem(p.item), p.variant, p.offset, p.seed, p.seedBucket).also { it.level = p.level } else p
                 val outline: ((PaintedBatch) -> Unit)? = if (p.item.nearAnswer != null || p.item.drawnScenery && !p.item.kind.airborne) {
                     { nearOutlines[p.item] = it }
                 } else null
-                Placer(adjusted, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p), outline)
+                Placer(p, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p), outline)
                 if (before != null) for ((buffer, now) in out.counts()) {
                     val was = before[buffer] ?: 0
                     if (now > was) added += Triple(p.item, buffer, was until now)
                 }
             }
-            val desert = dry && world.ground == Ground.SAND
+            val desert = dry && ground == Ground.SAND
             // A desert ends in dunes, whatever hills the design names.
             val ridges = when {
                 desert -> FarDunes.build(palette, world.plan, seed, cancel)
@@ -482,11 +480,10 @@ class PaintedWorld private constructor(
                 }
                 PaintedMover(kind, b.build()!!, group.flatMap { WorldKit.copies(it.item) }, warm?.build())
             }
-            val patches = if (dry) GroundLight(world.ground, palette, seed) else null
+            val patches = if (dry) GroundLight(ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()
             val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + veil +
-                (sky?.opaqueBatches ?: emptyList()) + (sky?.underBatches ?: emptyList()) +
-                out.build(built) + (sky?.overBatches ?: emptyList()) + extraSubjects.flatMap { it.second }
+                out.build(built) + extraSubjects.flatMap { it.second }
             val ranges = added.mapNotNull { (item, buffer, span) -> built[buffer]?.let { item to ItemRange(it, span.first, span.last + 1) } }
                 .groupBy({ it.first }, { it.second })
             val room = if (rich) limits.fields else if (wet) minOf(limits.shore, limits.water - still.sumOf { it.triangles } - movers.sumOf { it.batch.triangles * it.items.size }) else 0
@@ -498,13 +495,13 @@ class PaintedWorld private constructor(
             when {
                 sea -> Seabed(sow).plant()
                 desert && patches != null -> DesertSand(patches, sow).plant()
-                else -> Meadow(patches ?: GroundLight(world.ground, palette, seed), sow).plant(world.ground)
+                else -> Meadow(patches ?: GroundLight(ground, palette, seed), sow).plant(ground)
             }
             val fields = sow.fields(room)
-            val carpet = if (!rich || world.ground != Ground.GRASS) null else {
+            val carpet = if (!rich || ground != Ground.GRASS) null else {
                 val rings = Carpet.rings()
                 val height = { x: Float, z: Float -> if (world.land.flat) 0f else world.land.height(x, z) }
-                val light = patches ?: GroundLight(world.ground, palette, seed)
+                val light = patches ?: GroundLight(ground, palette, seed)
                 val shift = GroundPainting.shiftOf(seed)
                 val paper = Painter.rgb(palette.paper)
                 // The colour of the ground at a place, with the air that lies over it far off, as the ground picture has it.
@@ -523,7 +520,7 @@ class PaintedWorld private constructor(
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
-            return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
+            return PaintedWorld(world.mood, ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
                 .also { w ->
                     w.itemRanges = ranges
                     w.nearOutlines = nearOutlines

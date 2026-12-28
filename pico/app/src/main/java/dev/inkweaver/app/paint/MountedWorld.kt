@@ -78,7 +78,6 @@ internal class MountedWorld(
     private var skin: TextureResource? = null
     private var reflection: Reflection? = null
     private var petals: PetalEmitter? = null
-    private var airMist: PetalEmitter? = null
     private var weatherCurtain: WeatherCurtain? = null
     private val isNight = prepared.palette == MoodPalette.NIGHT || prepared.palette == MoodPalette.DESERT_NIGHT
     private val isStorm = prepared.palette == MoodPalette.STORM || prepared.palette == MoodPalette.DESERT_STORM
@@ -511,11 +510,6 @@ internal class MountedWorld(
             PetalEmitter.enqueue(petQ, group, pet) { petals = it }
             queue += optionalOrnament("petals", petQ) { petals = null }
         }
-        prepared.airMist?.let { mist ->
-            val mistQ = ArrayDeque<UploadTask>()
-            PetalEmitter.enqueueMist(mistQ, group, mist) { airMist = it }
-            queue += optionalOrnament("air_mist", mistQ) { airMist = null }
-        }
         if (isNight) {
             val ffQ = ArrayDeque<UploadTask>()
             WeatherCurtain.enqueueFireflies(ffQ, group, drawOrderGroup) { weatherCurtain = it }
@@ -900,7 +894,6 @@ internal class MountedWorld(
 
     fun letPetalsFall(fall: Boolean) {
         petals?.setEmitting(fall)
-        airMist?.setEmitting(fall)
         weatherCurtain?.setVisible(fall, if (fall) 1f else 0f)
     }
 
@@ -1316,7 +1309,6 @@ internal class MountedWorld(
     fun release() {
         letPetalsFall(false)
         petals = null
-        airMist = null
         weatherCurtain = null
         fieldMetas.clear()
         airField.clear()

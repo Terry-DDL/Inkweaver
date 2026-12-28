@@ -114,7 +114,7 @@ points, so a very tall one moves less. Kinds that do not belong are swapped or l
 | `air` | `kelp` to `bamboo`; corals to `rock`; `small_fish` to `crane`; `jellyfish` to `lantern` | `lotus`, `reed`, `sea_grass`, `bridge`, `boat`, `starfish`, `bubbles`, `camel`, `beacon`, `cart` |
 
 On `land`, on `water` and in the `air`, `seaweed` becomes `fern`, `reef_arch` and `tube_sponge` become `rock`, `striped_fish` and
-`koi` follow `small_fish`, and `giant_clam` is left out.
+`koi` follow `small_fish`, and `giant_clam` is left out. In the `air` nothing with its own `place` is left out: a sea thing that would be becomes a `rock`.
 
 Optional top-level `legs` (`0..40`) declares the intended leg count; `LegGuard` caps mirrored legs to it without any animal-word list (or splits doubled pairs when omitted).
 

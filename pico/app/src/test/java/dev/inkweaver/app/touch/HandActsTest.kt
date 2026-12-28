@@ -217,15 +217,11 @@ class HandActsTest {
         repeat(100) {
             val press = Press()
             val hand = HandSide.entries[random.nextInt(2)]
-            // A finger that pokes the being: the hand is there before the press is told of.
-            press.down(stroke = true, by = hand)
-            press.up()
-            assertFalse("seed $seed: the poke is no tap too", press.claim(PressFor.TAP))
-            // The hand comes while its press is already down: still one act.
+            // The hand strokes while its press is down: one act, also when it is told after the press is up.
             press.down(by = hand)
             assertTrue("seed $seed", press.stroke(hand))
-            assertFalse("seed $seed", press.claim(PressFor.TAP))
             press.up()
+            assertFalse("seed $seed", press.claim(PressFor.TAP))
             // A drag is no tap at its end, and a press that was tapped strokes no more while it is down.
             press.down(by = hand)
             assertTrue("seed $seed", press.claim(PressFor.DRAW))
@@ -239,41 +235,28 @@ class HandActsTest {
         }
     }
 
-    @Test fun onlyTheStrokingHandsOwnTouchIsNoTap() {
+    @Test fun aStrokeLeavesNothingBehindForALaterPress() {
         val random = Random(seed)
         val open = handJoints(TestGesture.OPEN)
         repeat(100) {
             val radius = 0.1f + random.nextFloat() * 0.6f
             val being = BeingSpace(random.nextFloat() - 0.5f, -1f, radius, radius * 2f)
-            val stroking = HandSide.entries[random.nextInt(2)]
-            val other = HandSide.entries.first { it != stroking }
-            val spot = P3(being.x, being.top * random.nextFloat(), being.z + radius)
-            fun hands(): Hands {
-                val pose = HandPose(stroking, at(open, spot), UP)
-                return if (stroking == HandSide.LEFT) Hands(left = pose) else Hands(right = pose)
-            }
+            val side = HandSide.entries[random.nextInt(2)]
             val pet = HandPet()
             val press = Press()
-            assertNotNull("seed $seed", pet.update(hands(), being))
-            assertEquals("seed $seed", stroking, pet.touchedBy)
-            // The hand stays near. A tap from afar, and a touch of the other hand, are their own.
-            for (by in listOf(null, other)) {
-                press.down(pet.pressIsStroke(by), by)
-                // And the stroke that goes on does not take it.
-                assertTrue("seed $seed", press.stroke(stroking))
-                assertTrue("seed $seed: $by is a tap", press.claim(PressFor.TAP))
-                press.up()
+            var spot = P3(being.x, being.top * random.nextFloat(), being.z + radius)
+            // It strokes for a while without pressing, and stays near.
+            repeat(1 + random.nextInt(6)) {
+                val pose = HandPose(side, at(open, spot), UP)
+                val touched = pet.update(if (side == HandSide.LEFT) Hands(left = pose) else Hands(right = pose), being)
+                if (touched != null) assertTrue("seed $seed", press.stroke(side))
+                spot += P3(0.05f, 0f, 0f) * if (it % 2 == 0) 1f else -1f
             }
-            // Its own touch is not a tap, the one after it is.
-            press.down(pet.pressIsStroke(stroking), stroking); press.up()
-            assertFalse("seed $seed", press.claim(PressFor.TAP))
-            press.down(pet.pressIsStroke(stroking), stroking); press.up()
-            assertTrue("seed $seed", press.claim(PressFor.TAP))
-            // A hand that is no longer tracked has no touch left to be counted.
-            pet.update(Hands(), being); assertNotNull("seed $seed", pet.update(hands(), being))
-            pet.update(Hands(), being)
-            assertFalse("seed $seed: lost", pet.touching)
-            assertFalse("seed $seed: lost", pet.pressIsStroke(stroking))
+            assertTrue("seed $seed", pet.touching)
+            // Its next press, direct or from afar, is a tap.
+            press.down(by = side.takeIf { random.nextBoolean() })
+            press.up()
+            assertTrue("seed $seed: a tap", press.claim(PressFor.TAP))
         }
     }
 }

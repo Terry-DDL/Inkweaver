@@ -30,6 +30,8 @@ data class WorldItem(
     val drawnScenery: Boolean = false,
     val widthScale: Float = 1f,
     val depthScale: Float = 1f,
+    /** A drawn thing too large for a summit: it stands beyond the rim, its foot down in the sea of cloud. */
+    val adrift: Boolean = false,
 ) {
     val reach: Float get() = kind.reach * scale * max(widthScale, depthScale)
     val core: Float get() = kind.core * scale * max(widthScale, depthScale)
@@ -90,6 +92,23 @@ class WorldLayout private constructor(
         private const val GROVES = 9
         private const val INNER = 5
 
+        /** Above the clouds a thing taller than a person twice over, or wider than this about its foot, is large. */
+        private const val TALL = 3.3f
+        private const val WIDE = 1.2f
+        /** How deep a large thing's foot lies under the meadow, as a share of its height and within bounds. */
+        private const val SUNK_SHARE = 0.2f
+        private const val SUNK_LEAST = 0.8f
+        private const val SUNK_MOST = 4f
+        private const val CLOUD_LIFT = 0.3f
+        /** Bring scenes with no meadow subject one metre closer across the cloud gap. */
+        private const val CLOUD_SCENE_APPROACH = 1f
+        /** The widest bearing from straight ahead, and the farthest, at which a large thing is set. */
+        private const val AHEAD = 0.87f
+        private const val FARTHEST = 60f
+        /** Metres of meadow left free between the person and a small thing. */
+        private const val MEADOW_NEAR = 1f
+        private const val TURNS = 36
+
         /** Degrees from the first line of sight, left first because the sun stands on the right. */
         private val TREE_ANGLES = intArrayOf(-33, -36, -39, -43, -47, -30, 40, 44, 48, 36, -54, 54, -62, 62, -75, 75, -95, 95)
         private const val TREE_SCALE = 1.3f
@@ -115,11 +134,17 @@ class WorldLayout private constructor(
             for (m in meshes) shadow.cover(m, cancel)
             val random = Random(seed)
             val world = design.world
-            val plan = PlacePlan.of(seed, world.mood, SkyPanorama.of(world.mood, world.light, world.setting, world.ground))
+            val plan = PlacePlan.of(seed, world.mood, SkyPanorama.of(world.mood, world.light, world.setting))
             val b = Builder(shadow, random, limits.worldItems)
             // In a land world nothing tall may stand before the sun or moon (IW-213); SkyPlan does this for the clouds.
-            if (world.setting == Setting.LAND && world.ground != Ground.CLOUD && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
+            // Nothing stands before the low sun, over water, sand and snow neither.
+            if (world.setting != Setting.UNDERWATER && (world.setting == Setting.LAND || world.ground != Ground.GRASS) && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
             val scenery = design.parts.isEmpty() && world.place.isNotEmpty()
+            // Above the clouds the person stands on a summit.
+            val summit = if (world.ground == Ground.CLOUD && world.setting != Setting.UNDERWATER) {
+                Land(null, Land.RIM_AHEAD, seed = seed, summit = true)
+            } else null
+            b.summit = summit
             if (scenery) b.drawnScenery(world, seed, cancel)
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
@@ -128,16 +153,21 @@ class WorldLayout private constructor(
                 for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(s.count) { b.flyer(s.kind) }
                 val planned = b.items.size
                 val sea = world.setting == Setting.UNDERWATER
-                // Water and clouds stay level.
-                val land = if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
+                // Water stays level.
+                val land = summit ?: if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
                     Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
                 } else Land.FLAT
                 b.land = land
                 val composer = Composer(b, world, way, plan, cancel)
                 composer.fill()
                 b.nearAnswers(world, composer.paths, plan.heavySide)
-                val kept = b.clearStone(planned)
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(b.items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan)
+                val left = b.clearStone(planned)
+                b.cloudFeet()
+                // What the layout added beyond the summit is left out; nothing that was drawn is.
+                val stays = staying(b.items, land)
+                val items = b.items.filter { it in stays }
+                val kept = b.items.take(left).count { it in stays }
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan)
             }
             if (!scenery) for (p in world.place) {
                 cancel.check()
@@ -158,17 +188,29 @@ class WorldLayout private constructor(
             }
             // Last, so that nothing the design asked for is ever moved or left out for them.
             val planned = b.items.size
+            summit?.let { b.land = it }
             val filler = Filler(b, world, cancel)
             filler.fill()
             b.nearAnswers(world, filler.paths, plan.heavySide)
-            val kept = b.clearStone(planned)
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, kept, plan = plan)
+            val left = b.clearStone(planned)
+            b.cloudFeet()
+            val land = summit ?: Land.FLAT
+            val stays = staying(b.items, land)
+            val items = b.items.filter { it in stays }
+            val kept = b.items.take(left).count { it in stays }
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, filler.paths, kept, land = land, plan = plan)
         }
 
         /**
          * Sets every item on the ground. What flies or swims keeps its height above it. A building on a slope stands on
          * a level terrace, and what rests on a thing, as a bird on a roof or a qin on its table, moves with that thing.
          */
+        /** What has ground under it, on its own or through what it rests on. */
+        private fun staying(items: List<WorldItem>, land: Land): Set<WorldItem> {
+            val off = items.filterNot { SkyPlan.onSummit(it, land) }
+            return items.filterTo(HashSet()) { item -> SkyPlan.onSummit(item, land) && off.none { restsOn(item, it) } }
+        }
+
         internal fun standAll(items: List<WorldItem>, land: Land): List<WorldItem> {
             if (land.flat) return items
             val stood = arrayOfNulls<WorldItem>(items.size)
@@ -191,8 +233,9 @@ class WorldLayout private constructor(
         }
 
         private fun stand(item: WorldItem, land: Land): WorldItem {
-            if (item.kind.airborne) return item
-            val y = item.y + land.lowest(item.x, item.z, footing(item))
+            if (item.kind.airborne || item.adrift) return item
+            val foot = if (land.summit) SkyPlan.foot(item) else footing(item)
+            val y = item.y + land.lowest(item.x, item.z, foot)
             if (item.kind !in TERRACED) return item.copy(y = y)
             // The terrace lies near the highest ground under the building, but never far above where it would sink to.
             val top = max(land.height(item.x, item.z), around(item, land).max() - 0.10f * item.scale)
@@ -226,6 +269,7 @@ class WorldLayout private constructor(
         var dropped = 0
         var sunRay: FloatArray? = null
         var land: Land = Land.FLAT
+        var summit: Land? = null
 
         /** True when the tree or house [item], standing on its ground, would be before the sun from where the person stands. */
         private fun hidesSun(item: WorldItem): Boolean {
@@ -238,13 +282,30 @@ class WorldLayout private constructor(
 
         fun drawnScenery(world: WorldPlan, seed: Long, cancel: CancelCheck) {
             val drawn = world.place.take(limit).map { item(it.kind, it.x, it.z, it.scale).copy(drawnScenery = true) }
-            items.addAll(composeScenery(drawn, world, seed, cancel))
+            val top = summit
+            if (top == null) items.addAll(composeScenery(drawn, world, seed, cancel)) else {
+                // Sunk before the scene is composed, so that a tall thing still stands as high before the person.
+                val composed = composeScenery(drawn.map { if (large(it)) sunk(it) else it }, world, seed, cancel)
+                val scene = if (composed.none { !it.adrift && SkyPlan.grounded(it) }) composed.map {
+                    if (it.adrift) it.copy(z = it.z + CLOUD_SCENE_APPROACH) else it
+                } else composed
+                // The large ones first, so that the small ones look for room around them; the drawn order stays.
+                items.addAll(scene.filter { it.adrift })
+                val set = scene.map { item ->
+                    if (item.adrift || !SkyPlan.grounded(item)) item else onMeadow(item, top).also { items.add(it) }
+                }
+                items.clear()
+                items.addAll(set)
+            }
             dropped += world.place.size - drawn.size
         }
 
         fun place(p: Placement) {
             if (p.kind == WorldKind.CRANE || p.kind == WorldKind.BUTTERFLY) return flyer(p.kind)
             val item = item(p.kind, p.x, p.z, p.scale)
+            summit?.let { top ->
+                if (SkyPlan.grounded(item)) return add(headed(if (large(item)) beyond(sunk(item), top) else onMeadow(item, top)))
+            }
             // Move the item by as little as possible, trying outward from the centre first.
             // A mountain also keeps out of the space inside the ring, however small it is, so its foot never touches the subject.
             val clear = if (p.kind == WorldKind.MOUNTAIN) max(RING_OUTER, shadow.reach) else 0f
@@ -258,6 +319,61 @@ class WorldLayout private constructor(
                 }
             }
             dropped++
+        }
+
+        /** A tower, a mountain, or whatever would take up the meadow before the person. */
+        private fun large(item: WorldItem) = SkyPlan.grounded(item) && (item.kind == WorldKind.MOUNTAIN ||
+            item.kind.height * item.scale > TALL || SkyPlan.foot(item) > WIDE)
+
+        private fun sunk(item: WorldItem): WorldItem {
+            val high = if (item.kind == WorldKind.MOUNTAIN) item.scale else item.kind.height * item.scale
+            return item.copy(y = item.y - (high * SUNK_SHARE).coerceIn(SUNK_LEAST, SUNK_MOST), adrift = true)
+        }
+
+        /** Before the person, past the rim and behind the sculpture, on the side where it was drawn. */
+        private fun beyond(item: WorldItem, top: Land): WorldItem {
+            val bearing = atan2(item.x, VIEWER_Z - item.z).coerceIn(-AHEAD, AHEAD)
+            val wide = min(SkyPlan.foot(item), FARTHEST / 2)
+            val rim = top.edge(atan2(-cos(bearing), sin(bearing)))
+            val far = max(fromStart(item.x, item.z), max(rim + wide + 1f, VIEWER_Z + shadow.reach + wide))
+                .coerceAtMost(FARTHEST)
+            return item.copy(x = sin(bearing) * far, z = VIEWER_Z - cos(bearing) * far)
+        }
+
+        /**
+         * A free place on the meadow, as near as may be to the direction in which the thing was drawn. When the meadow
+         * is full, the thing stands beyond the rim instead: it is never left out.
+         */
+        private fun onMeadow(item: WorldItem, top: Land): WorldItem {
+            val drawn = atan2(item.x, VIEWER_Z - item.z)
+            val wide = SkyPlan.foot(item)
+            for (step in 0..2 * TURNS) {
+                val bearing = drawn + (PI.toFloat() / TURNS) * (if (step % 2 == 0) step / 2 else -(step + 1) / 2)
+                var far = Land.BEHIND
+                while (far >= wide + MEADOW_NEAR) {
+                    val x = sin(bearing) * far
+                    val z = VIEWER_Z - cos(bearing) * far
+                    if (top.onTop(x, z, wide) && !sceneryPocket(x, z, wide) && (shadow.distance(x, z) >= wide) &&
+                        items.none { !it.adrift && !it.kind.airborne && hypot(x - it.x, z - it.z) < wide + SkyPlan.foot(it) }
+                    ) return item.copy(x = x, z = z)
+                    far -= 0.25f
+                }
+            }
+            return beyond(sunk(item), top)
+        }
+
+        /** Cloud about the foot of all that stands in the sea of cloud. */
+        fun cloudFeet() {
+            for (item in items.filter { it.adrift }) {
+                if (items.size >= limit) return
+                val wide = item.reach
+                val scale = (wide / WorldKind.CLOUD.reach).coerceIn(0.2f, 0.7f)
+                val toward = atan2(-item.x, VIEWER_Z - item.z)
+                val near = min(SkyPlan.foot(item), fromStart(item.x, item.z) / 3f)
+                items.add(
+                    WorldItem(WorldKind.CLOUD, item.x + sin(toward) * near, item.y + CLOUD_LIFT, item.z + cos(toward) * near, 0f, scale, adrift = true),
+                )
+            }
         }
 
         /**
@@ -446,7 +562,7 @@ class WorldLayout private constructor(
                                 hypot(item.x - STONE_ASIDE_M, item.z - (VIEWER_Z - STONE_AHEAD_M)) >= maxOf(reach + STONE_ROOM_M, stoneKeepOut(item)) &&
                                 shadow.leavesView(item.x, item.z, reach) &&
                                 fits(item, inNearRing = true) &&
-                                items.none { other -> !other.drawnScenery && hypot(item.x - other.x, item.z - other.z) < reach + other.reach } &&
+                                items.none { other -> !other.drawnScenery && !other.adrift && hypot(item.x - other.x, item.z - other.z) < reach + other.reach } &&
                                 paths.none { path -> (path.points.indices step 2).any { i ->
                                     hypot(item.x - path.points[i], item.z - path.points[i + 1]) < item.core + padding + path.width / 2
                                 } }
@@ -517,13 +633,15 @@ class WorldLayout private constructor(
          * in every world. What was drawn, buildings and mountains stay. Returns how many of the first [first] are left.
          */
         fun clearStone(first: Int): Int {
-            fun inTheWay(i: WorldItem) = !i.drawnScenery && !i.kind.airborne && i.kind !in TERRACED &&
+            // Above the clouds everything that was drawn stays (IW-279): the stone looks for another place there.
+            val stays = if (summit == null) emptySet() else items.take(first).toSet()
+            fun inTheWay(i: WorldItem) = !i.drawnScenery && i !in stays && !i.kind.airborne && i.kind !in TERRACED &&
                 i.kind != WorldKind.BRIDGE && i.kind != WorldKind.MOUNTAIN &&
                 hypot(i.x - STONE_ASIDE_M, i.z - (VIEWER_Z - STONE_AHEAD_M)) <
                 stoneKeepOut(i)
             // What belongs to one set piece goes with it, so that nothing is left in the air.
             val pieces = items.filter { it.piece > 0 && inTheWay(it) }.mapTo(HashSet()) { it.piece }
-            fun out(i: WorldItem) = inTheWay(i) || !i.drawnScenery && i.piece in pieces
+            fun out(i: WorldItem) = inTheWay(i) || !i.drawnScenery && i !in stays && i.piece in pieces
             val left = items.take(first).count { !out(it) }
             items.removeAll(::out)
             return left
@@ -670,6 +788,8 @@ class WorldLayout private constructor(
 
 /** Whether two items stand in the same place. Clouds and flyers only compete with each other. */
 internal fun overlaps(a: WorldItem, b: WorldItem): Boolean {
+    // What stands in the cloud takes nothing from the floor.
+    if (a.adrift != b.adrift) return false
     if (a.drawnScenery && b.drawnScenery || a.piece > 0 && a.piece == b.piece) return false
     if (a.kind.airborne != b.kind.airborne) return false
     // Two mountains may share their low skirts, which makes a range.

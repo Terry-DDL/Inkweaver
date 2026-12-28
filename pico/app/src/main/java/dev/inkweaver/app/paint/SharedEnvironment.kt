@@ -1,5 +1,9 @@
 package dev.inkweaver.app.paint
 
+import android.graphics.Rect
+import android.graphics.Paint
+import android.graphics.Canvas
+import android.graphics.Bitmap
 import android.content.Context
 import android.content.res.Resources
 import android.util.Log
@@ -178,11 +182,22 @@ internal class SharedEnvironment(
     ): WorldTextures.SkyBitmaps {
         val color = skyResources?.let { WorldTextures.decodeSky(it, key) }
         return try {
-            WorldTextures.buildSkyBitmaps(key.palette.mood, key.light, key.palette, xuanPixels, xuanW, xuanH, sunDir = dir, paintedColor = color)
+            val built = WorldTextures.buildSkyBitmaps(key.palette.mood, key.light, key.palette, xuanPixels, xuanW, xuanH, sunDir = dir, paintedColor = color)
+            val resources = skyResources
+            if (color == null && key.sea != null && resources != null) built.withSea(resources, key) else built
         } catch (t: Throwable) {
             color?.recycle()
             throw t
         }
+    }
+
+    /** A sky without a painting (storm) gets its sea on a copy that is large enough for it. */
+    private fun WorldTextures.SkyBitmaps.withSea(resources: Resources, key: SkyKey): WorldTextures.SkyBitmaps {
+        val wide = Bitmap.createBitmap(2048, 1024, Bitmap.Config.ARGB_8888)
+        Canvas(wide).drawBitmap(color, null, Rect(0, 0, wide.width, wide.height), Paint(Paint.FILTER_BITMAP_FLAG))
+        WorldTextures.drawSea(resources, key, wide)
+        color.recycle()
+        return WorldTextures.SkyBitmaps(wide, ink)
     }
 
     suspend fun prepare(context: Context): SharedAssets = withContext(Dispatchers.Default) {
@@ -205,7 +220,9 @@ internal class SharedEnvironment(
             meshes = listOf(skyDome, discMesh) + rings + listOf(cloudHigh, cloudLow),
             rippleDiscMesh = WorldSkyGround.buildNearRippleDisc(),
             defaultSky = buildSky(defaultSkyKey(), shared.xuanPixels, shared.xuanW, shared.xuanH, SkyPanorama.DAWN.direction()),
-            defaultGround = WorldTextures.buildGroundBitmaps(Ground.WATER, defaultPalette),
+            defaultGround = WorldTextures.buildGroundBitmaps(
+                Ground.WATER, defaultPalette, light = SkyPanorama.DAWN.direction(), sky = SkyPanorama.DAWN,
+            ),
             ripples = WorldTextures.buildNearRippleBitmaps(),
             nearGroundMeshes = NearGround.prepareMeshes(),
         )
@@ -289,7 +306,7 @@ internal class SharedEnvironment(
                 levelRingTris += rTris
             }
         }
-        enqueueGround(queue, GroundTextureKey.of(Ground.WATER, Mood.DAWN, null, 0L, hasPatches = false), assets.defaultGround)
+        enqueueGround(queue, GroundTextureKey.of(Ground.WATER, Mood.DAWN, null, 0L, hasPatches = false, light = SkyPanorama.DAWN.direction()), assets.defaultGround)
         queue += UploadTask("tex_gnd_pair") { groundDisc.settle() }
         nearGround.enqueueMeshes(queue, assets.nearGroundMeshes)
         queue += UploadTask("shared_done") {
@@ -330,7 +347,8 @@ internal class SharedEnvironment(
 
     private fun skyKeyOf(scene: PreparedKitScene) = SkyKey.of(
         scene.palette, scene.light, scene.sunDir,
-        SkyPanorama.of(scene.palette.mood, scene.light, scene.layout?.setting, scene.ground),
+        SkyPanorama.of(scene.palette.mood, scene.light, scene.layout?.setting),
+        scene.layout?.takeIf { it.land.summit }?.let { CloudSea.of(scene.palette.mood) },
     )
 
     private fun defaultSkyKey() = SkyKey.of(MoodPalette.of(Mood.DAWN), SkyLight.SUN, SkyPanorama.DAWN.direction(), SkyPanorama.DAWN)

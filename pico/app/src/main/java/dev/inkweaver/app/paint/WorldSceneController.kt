@@ -6,6 +6,7 @@ import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.VisitStory
 import dev.inkweaver.app.content.InkStroke
@@ -140,6 +141,23 @@ class WorldSceneController {
             val p = world.creaturePlace()
             voiceListener(if (p == null) Vec3(0f, 0f, 0f) else Vec3(p.x, p.y, p.z), voice)
         }
+    }
+
+    private var rimShift = floatArrayOf(0f, 0f)
+    private var onSummit = false
+
+    /**
+     * Above the clouds the person cannot go past the rim: the world goes with them (IW-255b). The shift is kept
+     * while there is no head, eases out as the world is gathered back and ends with the world.
+     */
+    fun holdAtRim(head: FloatArray?) {
+        val land = standing?.terrain
+        val moved = SkyPlan.rimShift(land, head, rimShift, entering = !onSummit)
+        if (land?.summit == true && head != null && head[0].isFinite() && head[2].isFinite()) onSummit = true
+        if (moved[0] == rimShift[0] && moved[1] == rimShift[1]) return
+        rimShift = moved
+        rootEntity.components[TransformComponent::class.java]
+            ?.setPosition(Vector3(walkOffset.x + moved[0], walkOffset.y, walkOffset.z + moved[1]))
     }
 
     /**
@@ -371,6 +389,11 @@ class WorldSceneController {
         activeSteadyTris = 0; activeDrawCalls = 0
         walkOffset = Vector3.ZERO
         walkYawDeg = 0f
+        onSummit = false
+        if (rimShift[0] != 0f || rimShift[1] != 0f) {
+            rimShift = floatArrayOf(0f, 0f)
+            rootEntity.components[TransformComponent::class.java]?.setPosition(Vector3(0f, 0f, 0f))
+        }
         redraw()
     }
 
@@ -395,9 +418,9 @@ class WorldSceneController {
             worldVisible = shouldShow
             lastGather = g
             val s = if (!shouldShow) 0.0001f else (1f - 0.84f * g).coerceAtLeast(0.08f)
-            val gx = walkOffset.x * (1f - g)
+            val gx = (walkOffset.x + rimShift[0]) * (1f - g)
             val gy = walkOffset.y * (1f - g) + 1.45f * g
-            val gz = walkOffset.z * (1f - g) + 4.4f * g
+            val gz = (walkOffset.z + rimShift[1]) * (1f - g) + 4.4f * g
             PaintedBatchRenderer.setTransform(
                 rootEntity,
                 pos = Vector3(gx, gy, gz),

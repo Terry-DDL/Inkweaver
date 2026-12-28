@@ -246,7 +246,6 @@ fun HomeStage(
                 LineStep.BEGIN -> on?.let { groundLine.begin(it, feet(), seconds) }
                 LineStep.MOVE -> on?.let { groundLine.move(it, seconds) }
                 LineStep.END -> groundLine.end(feet())
-                LineStep.CANCEL -> groundLine.close()
             }
         }
     }
@@ -573,8 +572,10 @@ fun HomeStage(
                 Modifier.offset(x = dpOf(right), y = -dpOf(up)).size(dpOf(wide), dpOf(high))
             }
             TapPad(on(2, POT_PAD_WIDE_M, POT_PAD_HIGH_M)) {
+                val was = brush.held
                 brush.tapPot(SystemClock.elapsedRealtime())
-                worldSound.play(SoundEvent.BRUSH)
+                // A drag that draws keeps the brush: then nothing is heard.
+                if (brush.held != was) worldSound.play(SoundEvent.BRUSH)
                 Log.i(TAG, "pot tapped: brush held=${brush.held}")
             }
             HoldPad(on(0, SEAL_PAD_WIDE_M, SEAL_PAD_HIGH_M), onPointed = { endPress.pointed = it }) {
@@ -670,7 +671,13 @@ fun HomeStage(
                 val sheet = homeRoot.convertPositionTo(at, null) ?: at
                 scatter(things.shards, crush.burst, kept.seal, kept.sealYaw, Vector3(sheet.x + off.x, sheet.y, sheet.z + off.z))
             }
-            // On the way back the stone is gone: only the dust of its seal still flies.
+            // The burst seal begins the way back. Its place is that of the last frame, in which it was held.
+            if (burstNow) {
+                worldSound.play(SoundEvent.JADE_BREAK)
+                onStrike(SealStrike(SealKind.SECOND, kept.seal.x, kept.seal.y, kept.seal.z))
+            }
+            // Once Return has begun, by the seal or otherwise, nothing on the stone is drawn or enabled again: only the
+            // dust of its seal still flies. Nothing below this line may begin the way back.
             if (!isEntered) { flyDust(); continue }
             fun footing(x: Float, z: Float) = worldController.footing(x + off.x, z + off.z, STONE_CLEAR_M)
             fun beside() = StoneSpot.beside(
@@ -713,31 +720,22 @@ fun HomeStage(
             // Held, the seal comes towards the person.
             val ahead = place.yawDeg * (Math.PI / 180.0).toFloat()
             val come = COME_M * smoothstep(0f, 0.5f, crush.cracks)
-            if (crush.burst < 0f) {
-                val on = place.at(StoneThings.SEAL, kept.ground)
-                kept.seal = Vector3(on.x + come * sin(ahead), on.y + 0.5f * come, on.z + come * cos(ahead))
-                kept.sealYaw = place.yawDeg
-            }
-            jadeAt[0] = if (crush.burst < 0f) P3(kept.seal.x, kept.seal.y + SEAL_MIDDLE_M, kept.seal.z) else null
+            val on = place.at(StoneThings.SEAL, kept.ground)
+            kept.seal = Vector3(on.x + come * sin(ahead), on.y + 0.5f * come, on.z + come * cos(ahead))
+            kept.sealYaw = place.yawDeg
+            jadeAt[0] = P3(kept.seal.x, kept.seal.y + SEAL_MIDDLE_M, kept.seal.z)
             things.stone.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, roll = endPress.rockDeg(), scale = StoneShapes.THINGS)
             things.stone.glow(maxOf(endPress.hover * 0.8f, crush.cracks))
-            things.stone.entity.enabled = crush.burst < 0f
+            things.stone.entity.enabled = true
             things.cracks?.let {
                 it.entity.enabled = crush.cracks > 0f
                 it.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, scale = StoneShapes.THINGS)
                 it.show(crush.cracks)
             }
-            if (burstNow) {
-                worldSound.play(SoundEvent.JADE_BREAK)
-                onStrike(SealStrike(SealKind.SECOND, kept.seal.x, kept.seal.y, kept.seal.z))
-            }
-            flyDust()
-            // A pad that goes away is told of no leaving.
-            if (crush.burst >= 0f) endPress.pointed = false
             // Laid anew only when the person, the stone or what is done with it has changed.
             val look = listOf(
                 place, kept.ground, (head.x * 50f).roundToInt(), (head.y * 50f).roundToInt(), (head.z * 50f).roundToInt(),
-                endPress.pointed || crush.held || crush.cracks > 0f, crush.burst < 0f,
+                endPress.pointed || crush.held || crush.cracks > 0f,
             )
             // The pads face the person; while the seal is pointed at or held they keep still.
             val eyes = P3(head.x, head.y, head.z)
@@ -756,9 +754,7 @@ fun HomeStage(
                     val (right, up) = onPad(place.at(thing, kept.ground), middle, eyes) ?: (0f to 0f)
                     (right / PAD_STEP_M).roundToInt() * PAD_STEP_M to (up / PAD_STEP_M).roundToInt() * PAD_STEP_M
                 }
-                worldPadsEntity.layPad(crush.burst < 0f, Vector3(middle.x, middle.y, middle.z), padScale, facing)
-            } else if (look != laid && crush.burst >= 0f) {
-                worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+                worldPadsEntity.layPad(true, Vector3(middle.x, middle.y, middle.z), padScale, facing)
             }
             laid = look
             val roll = place.at(StoneThings.SCROLL, kept.ground)
@@ -933,8 +929,7 @@ fun HomeStage(
                         val event = awaitPointerEvent()
                         // One owner for each press, from the first finger down to the last one up.
                         if (event.type == PointerEventType.Press && event.changes.count { it.pressed } == 1) {
-                            val by = handTouching(event.changes.first { it.pressed }.interactionKindExtra)
-                            press.down(hands.pressIsStroke(by), by)
+                            press.down(handTouching(event.changes.first { it.pressed }.interactionKindExtra))
                         }
                         if (event.type == PointerEventType.Release && event.changes.none { it.pressed }) press.up()
                         // With the brush in the hand a drag draws, and neither strokes nor points.
@@ -979,14 +974,14 @@ fun HomeStage(
                     TargetEntity.any { brush.held && (it.getName() == GroundLine.PAD || it.getName().startsWith(worldController.touchColliderPrefix)) },
                     onDragStart = { at, _ ->
                         taken = Vector3(at.x, at.y, at.z)
-                        if (brush.held && press.claim(PressFor.DRAW)) drawn()?.let { brush.press(SystemClock.elapsedRealtime(), it) }
+                        if (brush.held && press.claim(PressFor.DRAW)) brush.press(SystemClock.elapsedRealtime(), drawn())
                     },
                     onDragEnd = { brush.release(SystemClock.elapsedRealtime()) },
                     onDragCancel = { letGo(false) },
                 ) { value ->
                     val by = value.dragAmount
                     taken = Vector3(taken.x + by.x, taken.y + by.y, taken.z + by.z)
-                    if (brush.held && press.claim(PressFor.DRAW)) drawn()?.let { brush.drag(SystemClock.elapsedRealtime(), it) }
+                    if (brush.dragged) brush.drag(SystemClock.elapsedRealtime(), drawn())
                 }
             }
             .pointerInput(Unit) {
@@ -997,7 +992,7 @@ fun HomeStage(
                     if (!press.claim(PressFor.TAP)) return@detectSpatialTapGesture
                     // A hand that holds the brush draws; it touches nothing. A tap draws a gentle line to where it was.
                     if (brush.held) {
-                        if (brush.drawing) return@detectSpatialTapGesture
+                        if (brush.dragged) return@detectSpatialTapGesture
                         val off = stageOff()
                         val through = viewContent.value
                             ?.let { it.convertPosition(Vector3(tap.position.x, tap.position.y, tap.position.z), ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
@@ -1094,6 +1089,7 @@ fun HomeStage(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
                     deferPlacement = true,
                 )
+                worldController.holdAtRim(if (isEntered && !frame.waitingInk) debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController) else null)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
                 worldController.animate(moverTimeSec, head, frame.waitingInk, frame.makingElapsedSec)
                 if (isEntered && !frame.waitingInk) worldController.tellStory(visit[0])
