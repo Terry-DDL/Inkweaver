@@ -312,7 +312,7 @@ class PaintedWorld private constructor(
             // The summit above the clouds is painted and planted as meadow.
             val ground = if (world.land.summit) Ground.GRASS else world.ground
             val sun = world.plan.lightDir
-            val panorama = SkyPanorama.of(world.mood, world.light, world.setting, ground, world.land.summit)
+            val panorama = SkyPanorama.of(world.mood, world.light, world.setting)
             val painter = Painter(palette, deep = world.composition != null, ground = ground, light = sun,
                 paintedLight = panorama != null)
             val primaryFace = skinDesign?.let { subjectFaceOf(it) }

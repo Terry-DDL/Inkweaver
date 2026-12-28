@@ -220,7 +220,9 @@ internal class SharedEnvironment(
             meshes = listOf(skyDome, discMesh) + rings + listOf(cloudHigh, cloudLow),
             rippleDiscMesh = WorldSkyGround.buildNearRippleDisc(),
             defaultSky = buildSky(defaultSkyKey(), shared.xuanPixels, shared.xuanW, shared.xuanH, SkyPanorama.DAWN.direction()),
-            defaultGround = WorldTextures.buildGroundBitmaps(Ground.WATER, defaultPalette),
+            defaultGround = WorldTextures.buildGroundBitmaps(
+                Ground.WATER, defaultPalette, light = SkyPanorama.DAWN.direction(), sky = SkyPanorama.DAWN,
+            ),
             ripples = WorldTextures.buildNearRippleBitmaps(),
             nearGroundMeshes = NearGround.prepareMeshes(),
         )
@@ -304,7 +306,7 @@ internal class SharedEnvironment(
                 levelRingTris += rTris
             }
         }
-        enqueueGround(queue, GroundTextureKey.of(Ground.WATER, Mood.DAWN, null, 0L, hasPatches = false), assets.defaultGround)
+        enqueueGround(queue, GroundTextureKey.of(Ground.WATER, Mood.DAWN, null, 0L, hasPatches = false, light = SkyPanorama.DAWN.direction()), assets.defaultGround)
         queue += UploadTask("tex_gnd_pair") { groundDisc.settle() }
         nearGround.enqueueMeshes(queue, assets.nearGroundMeshes)
         queue += UploadTask("shared_done") {
@@ -345,7 +347,7 @@ internal class SharedEnvironment(
 
     private fun skyKeyOf(scene: PreparedKitScene) = SkyKey.of(
         scene.palette, scene.light, scene.sunDir,
-        SkyPanorama.of(scene.palette.mood, scene.light, scene.layout?.setting, scene.ground, scene.layout?.land?.summit == true),
+        SkyPanorama.of(scene.palette.mood, scene.light, scene.layout?.setting),
         scene.layout?.takeIf { it.land.summit }?.let { CloudSea.of(scene.palette.mood) },
     )
 

@@ -347,7 +347,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
         val skyKey = SkyKey.of(
-            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting, world.ground, world.land.summit),
+            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting),
             if (world.land.summit) CloudSea.of(world.mood) else null,
         )
         val skyBmp = if (environment.skyKey != skyKey) {
@@ -358,7 +358,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir)
         val groundBmp = if (environment.groundKey != gKey) {
             cancel.check()
-            if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir)
+            if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir, sky = skyKey.panorama)
         } else null
         val sculpBody = if (world.ground == Ground.WATER) {
             world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.subject == 0 && !it.transparent && it.texture != PaintTexture.SOLID }

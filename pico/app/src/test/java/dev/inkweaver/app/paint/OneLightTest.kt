@@ -120,7 +120,7 @@ class OneLightTest {
         val drawing = FormEngine.inflate(strokes("beast"))!!
         for (seed in listOf(2L, 7L, 12L, 33L)) {
             val world = PaintedWorld.of(drawing, seed, setting = Setting.LAND)
-            val sky = SkyPanorama.of(world.mood, world.light, world.setting, world.ground)
+            val sky = SkyPanorama.of(world.mood, world.light, world.setting)
             val plan = PlacePlan.of(seed, world.mood, sky)
             assertTrue("$seed", plan.lightDir.contentEquals(world.sunDir))
             val at = world.subjectShadow!!.positions

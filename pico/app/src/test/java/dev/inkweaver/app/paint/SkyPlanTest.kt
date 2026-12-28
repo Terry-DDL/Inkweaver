@@ -293,13 +293,6 @@ class SkyPlanTest {
     }
 
     @Test
-    fun airOverGrassGetsNoPaintedSky() {
-        assertNull(SkyPanorama.of(Mood.NOON, SkyLight.SUN, Setting.AIR, Ground.GRASS))
-        assertEquals(SkyPanorama.NOON, SkyPanorama.of(Mood.NOON, SkyLight.SUN, Setting.AIR, Ground.CLOUD))
-        assertEquals(SkyPanorama.NOON, SkyPanorama.of(Mood.NOON, SkyLight.SUN, Setting.AIR, Ground.GRASS, summit = true))
-    }
-
-    @Test
     fun theWayIntoTheCloudsAndBackChangesSkyAndGround() {
         for (mood in Mood.entries) {
             val cloud = world(101L, mood, Random(3))
@@ -315,7 +308,7 @@ class SkyPlanTest {
             )
             assertFalse(meadow.land.summit)
             fun key(p: PaintedWorld) = SkyKey.of(
-                p.palette, p.light, p.sunDir, SkyPanorama.of(p.mood, p.light, p.setting, p.ground, p.land.summit),
+                p.palette, p.light, p.sunDir, SkyPanorama.of(p.mood, p.light, p.setting),
                 if (p.land.summit) CloudSea.of(p.mood) else null,
             )
             assertNotEquals("$mood keeps one sky picture for both worlds", key(meadow), key(cloud))

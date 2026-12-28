@@ -639,14 +639,33 @@ object WorldTextures {
     }
 
     /** Ground disc bitmaps porting all 5 grounds (`WATER`, `GRASS`, `SAND`, `SNOW`, `CLOUD`). */
-    fun buildGroundBitmaps(
+    internal fun buildGroundBitmaps(
         ground: Ground,
         palette: MoodPalette,
         patches: GroundLight? = null,
         w: Int = 1024,
         h: Int = 1024,
         light: FloatArray = Painter.LIGHT,
+        /** The painted sky over it, which water reflects. */
+        sky: SkyPanorama? = null,
     ): GroundBitmaps {
+        val (color, ink) = groundPixels(ground, palette, patches, w, h, light, sky)
+        fun bitmap(px: IntArray) = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).apply { isPremultiplied = false }
+        return GroundBitmaps(color = bitmap(color), ink = bitmap(ink))
+    }
+
+    /** The colour and the ink picture of the ground, as straight ARGB. */
+
+    internal fun groundPixels(
+        ground: Ground,
+        palette: MoodPalette,
+        patches: GroundLight? = null,
+        w: Int = 1024,
+        h: Int = 1024,
+        light: FloatArray = Painter.LIGHT,
+        /** The painted sky over it, which water reflects. */
+        sky: SkyPanorama? = null,
+    ): Pair<IntArray, IntArray> {
         val pxC = IntArray(w * h)
         val pxM = IntArray(w * h)
         val maxR = WorldSkyGround.GROUND_RADIUS
@@ -654,6 +673,7 @@ object WorldTextures {
         val mPap = rgb(palette.inkPaper)
         val ink = floatArrayOf(0.11f, 0.10f, 0.09f)
         val tintBuf = FloatArray(3)
+        val horizon = FloatArray(3)
         val meadow = if (ground == Ground.GRASS && patches != null) MeadowLight.forPalette(palette) else null
 
         fun dryGroundSample(
@@ -706,16 +726,20 @@ object WorldTextures {
                         // Broken horizontal sun-reflection shimmer strokes stretching toward the sun or moon (IW-69 Point 5).
                         val invR = 1f / maxOf(r, 1f)
                         val sunAlign = (dx * light[0] + dz * light[2]) * invR
-                        val sunCol = if (palette == MoodPalette.NIGHT || palette == MoodPalette.SEA_NIGHT) MOON else rgb(palette.sun)
+                        val sunCol = if (sky != null) rgb(sky.discColor)
+                            else if (palette == MoodPalette.NIGHT || palette == MoodPalette.SEA_NIGHT) MOON else rgb(palette.sun)
                         val glintBand = smoothstep(0.76f, 0.99f, sunAlign) * smoothstep(3.5f, 11f, r) * (1f - smoothstep(45f, 88f, r))
                         val glintStroke = smoothstep(0.54f, 0.76f, fb2(dx * 0.42f + 1.7f, dz * 4.6f - 0.9f, 2, 71))
                         val glint = glintBand * glintStroke * 0.58f
                         val ton = (smoothstep(0.42f, 0.80f, b) * 0.30f + ring * 0.36f + line * 0.18f) * fadeDist
-                        val pf = smoothstep(4f, 62f, r) * 0.86f
-                        val br = 0.30f + (pap[0] - 0.30f) * pf + 0.18f * brush
-                        val bg = 0.57f + (pap[1] - 0.57f) * pf + 0.17f * brush
-                        val bb = 0.55f + (pap[2] - 0.55f) * pf + 0.14f * brush
-                        val ct = (ton * 0.62f).coerceIn(0f, 0.78f)
+                        // Far off, water under a painted sky is wholly that sky's horizon, so no edge parts the two.
+                        sky?.horizonToward(dx, dz, light, horizon)
+                        val far = if (sky == null) pap else horizon
+                        val pf = smoothstep(4f, 62f, r) * (if (sky == null) 0.86f else 1f)
+                        val br = 0.30f + (far[0] - 0.30f) * pf + 0.18f * brush
+                        val bg = 0.57f + (far[1] - 0.57f) * pf + 0.17f * brush
+                        val bb = 0.55f + (far[2] - 0.55f) * pf + 0.14f * brush
+                        val ct = (ton * 0.62f).coerceIn(0f, 0.78f) * (if (sky == null) 1f else 1f - pf)
                         val mt = (ton * 0.70f).coerceIn(0f, 0.82f)
                         val wr = br + (0.06f - br) * ct
                         val wg = bg + (0.28f - bg) * ct
@@ -782,14 +806,7 @@ object WorldTextures {
                 pxM[rowOff + x] = packArgb(c6[3], c6[4], c6[5], edgeAlpha)
             }
         }
-        return GroundBitmaps(
-            color = Bitmap.createBitmap(pxC, w, h, Bitmap.Config.ARGB_8888).apply {
-                isPremultiplied = false
-            },
-            ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888).apply {
-                isPremultiplied = false
-            },
-        )
+        return pxC to pxM
     }
 
     /**
