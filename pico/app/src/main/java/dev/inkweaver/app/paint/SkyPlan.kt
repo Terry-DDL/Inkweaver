@@ -33,7 +33,11 @@ internal object SkyPlan {
     internal fun grounded(item: WorldItem) = !item.kind.airborne && !WorldKit.moves(item.kind)
 
     /** How far from its place the foot of [item] reaches. */
-    internal fun foot(item: WorldItem) = if (item.kind == WorldKind.ROCK || item.kind.core >= 1f) item.reach else item.core
+    internal fun foot(item: WorldItem) = when {
+        item.kind in TREES -> item.core // Branches may overhang the rim, but the trunk and roots need ground.
+        item.kind == WorldKind.ROCK || item.kind.core >= 1f -> item.reach
+        else -> item.core
+    }
 
     /**
      * Whether [item] may be in a world with this [land]: it has ground under all of its foot, or it flies, or it was
