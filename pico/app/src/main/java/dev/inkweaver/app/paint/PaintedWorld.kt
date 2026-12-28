@@ -602,9 +602,9 @@ class PaintedWorld private constructor(
                 life.touch.any { seq -> seq.any { it.action == LifeAction.GLOW } } ||
                 life.rules.any { it.kind == ActKind.LIGHT }
             if (mat == SubjectMaterial.WATER) {
-                val floats = life.motion?.carry == MotionCarry.FLOAT
                 val smoothSkin = design.skin.pattern != SkinPattern.SCALES && design.skin.pattern != SkinPattern.PLANKS
-                return (hasGlow || floats) && smoothSkin
+                // Floating alone is no glass: a smooth swimmer is solid.
+                return hasGlow && smoothSkin
             }
             return mat == SubjectMaterial.AIR && hasGlow
         }
