@@ -1033,7 +1033,8 @@ class LifePlayer(
         headVelZ += ((if (jumped) 0f else (headZ - lastHeadAtZ) / dt) - headVelZ) * k
         stillSec = if (headSpeed < 0.15f) stillSec + dt else 0f
         // Who is suddenly there has not come gently: until it can be seen whole again, it is not left standing against them.
-        jumpedIn = (jumped || jumpedIn) && (jumpedIn && madeRoom || dist < viewDist(headX, headZ) - ROOM_SLACK)
+        // Seen whole, it goes on round to their eyes while they stand; who then walks up has come gently.
+        jumpedIn = (jumped || jumpedIn) && (dist < viewDist(headX, headZ) - ROOM_SLACK || jumpedIn && madeRoom && approach <= OWN_STARTLED)
         if (!jumped && mind.stage != Stage.ALONE) {
             // Only the person's own steps count, not the turning of the body under them.
             var turned = atan2(headZ - atZ, headX - atX) - atan2(lastHeadAtZ - atZ, lastHeadAtX - atX)

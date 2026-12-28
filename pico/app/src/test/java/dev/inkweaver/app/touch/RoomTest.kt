@@ -70,4 +70,55 @@ class RoomTest {
             assertTrue("no answer, $say", answered)
         }
     }
+
+    /** IW-301: once it can be seen again, who walks up slowly after a jump is let in like anybody else. */
+    @Test
+    fun aFriendlyOneLetsThemComeAgainAfterAJump() {
+        val seed = TestSeed.value
+        val rng = Random(seed)
+        fun f(a: Float, b: Float) = a + rng.nextFloat() * (b - a)
+        var walkedUp = 0
+        repeat(120) { n ->
+            val front = f(0.5f, 1.6f)
+            val across = f(0.3f, 0.6f) * front
+            val top = f(LifePlayer.BIG_STATURE, 3.2f)
+            val plan = LifePlan(stature = top, temper = LifeTemper(f(0f, 1f), f(0f, 1f), f(0f, 1f), f(0f, 1f)))
+            val player = LifePlayer(plan, radius = front, obstacles = emptyList(), long = front > 1.2f, seed = rng.nextLong())
+            player.frame.around = FloatArray(32) { i ->
+                val a = i * 2.0 * Math.PI / 32
+                (1.0 / hypot(cos(a) / front, sin(a) / across)).toFloat()
+            }
+            player.frame.front = front; player.frame.across = across; player.frame.top = top
+            player.span = front; player.length = 2f * front
+            val from = f(-3.14f, 3.14f)
+            val near = f(0f, 1f)
+            val gaze = f(-3.14f, 3.14f)
+            if (!player.friendly) return@repeat
+            val dt = 1f / 30f
+            repeat(90) { player.advance(dt, 0f, 9f) }
+            var hx = player.posX + cos(from) * near
+            var hz = player.posZ + sin(from) * near
+            player.lookX = cos(gaze); player.lookZ = sin(gaze)
+            fun d() = hypot(hx - player.posX, hz - player.posZ)
+            var frames = 0
+            do player.advance(dt, hx, hz) while (++frames < 600 && d() < player.viewDist(hx, hz) - 0.2f)
+            val say = "seed $seed being $n top=$top front=$front across=$across"
+            assertTrue("never seen whole, $say", frames < 600)
+            // Close contact holds its distance by a rule of its own.
+            if (player.relation.contact) return@repeat
+            walkedUp++
+            // Slowly up to it, on their own feet, looking a little beside it: it is never quite before their eyes.
+            val beside = if (rng.nextBoolean()) 0.7f else -0.7f
+            var walked = 0
+            while (walked++ < 900 && d() > player.standOff(hx, hz) + 0.3f) {
+                val k = 0.35f * dt / d()
+                hx += (player.posX - hx) * k; hz += (player.posZ - hz) * k
+                val to = atan2(player.posZ - hz, player.posX - hx) + beside
+                player.lookX = cos(to); player.lookZ = sin(to)
+                player.advance(dt, hx, hz)
+            }
+            assertTrue("kept away: d=${d()} stand=${player.standOff(hx, hz)} view=${player.viewDist(hx, hz)}, $say", walked < 900)
+        }
+        assertTrue("seed $seed: only $walkedUp walked up to", walkedUp > 10)
+    }
 }
