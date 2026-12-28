@@ -37,9 +37,10 @@ jobs:
         run: ./gradlew --console=plain :app:compileDebugUnitTestKotlin
       - name: Unit tests, part ${{ matrix.part }} of 3
         working-directory: pico
+        shell: bash
         env:
           FORKS: 3
-        run: ./gradlew --init-script ../tools/studio/fast.gradle --console=plain :app:testDebugUnitTest --continue -Ppart=${{ matrix.part }} || echo "red tests are judged in the next step"
+        run: ./gradlew --init-script ../tools/studio/fast.gradle --console=plain --stacktrace :app:testDebugUnitTest --continue -Ppart=${{ matrix.part }} 2>&1 | tee /tmp/tests.log || echo "red tests are judged in the next step"
       - name: Nothing newly red
         run: python3 tools/studio/reds.py ${{ matrix.part }}
       - name: A newly red one gets a second try
