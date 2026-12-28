@@ -2022,7 +2022,9 @@ object StoryStrokes {
                     }
                 }
 
-                val clusters = listOf(topCluster, leftCluster, rightCluster).filter { it.size >= 3 }
+                val pine = kind == WorldKind.PINE
+                val clusters = if (pine) listOf(canopyU.indices.toList(), canopyU.indices.toList())
+                else listOf(topCluster, leftCluster, rightCluster).filter { it.size >= 3 }
                 if (clusters.isEmpty()) return emptyList()
 
                 for ((clIdx, cl) in clusters.withIndex()) {
@@ -2038,15 +2040,18 @@ object StoryStrokes {
                     val ch = (v1 - v0).coerceAtLeast(spanV * 0.16f)
                     val cu = (u0 + u1) * 0.5f
                     val cv = (v0 + v1) * 0.5f
-                    if (kind == WorldKind.PINE) {
+                    if (pine) {
+                        val wide = (u1 - u0) * if (clIdx == 0) 0.9f else 0.55f
+                        val top = spine.last().y * normScale + vMin
+                        val low = top - (v1 - v0) * if (clIdx == 0) 0.3f else 0f
                         // Crisp flat-bottomed, softly arched sumi-e pine crown cap (never a squashed bar!).
-                        val padH = maxOf(ch * 0.55f, cw * 0.28f)
+                        val padH = wide * 0.22f
                         lines += RawLine(
                             listOf(
-                                pt(cu - cw * 0.50f, cv - padH * 0.25f),
-                                pt(cu - cw * 0.26f, cv + padH * 0.62f),
-                                pt(cu + cw * 0.12f, cv + padH * 0.72f),
-                                pt(cu + cw * 0.50f, cv - padH * 0.20f),
+                                pt(trunkTopU - wide * 0.50f, low - padH * 0.25f),
+                                pt(trunkTopU - wide * 0.26f, low + padH * 0.62f),
+                                pt(trunkTopU + wide * 0.12f, low + padH * 0.72f),
+                                pt(trunkTopU + wide * 0.50f, low - padH * 0.20f),
                             ),
                             closed = false,
                             forceCurved = true,

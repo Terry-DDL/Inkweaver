@@ -128,6 +128,9 @@ internal class TransitionDriver(
         brushes: InkPaperBrushes,
         bounds: CanvasPanelBounds,
         marks: List<SealMark> = emptyList(),
+        story: List<InkStroke> = emptyList(),
+        /** False for a sheet taken up again: only a kept answer is used. */
+        mayAsk: Boolean = true,
         onBuildFailed: () -> Unit,
         sharedFailed: () -> Boolean,
         /** True while the person looks down at Return. */
@@ -166,7 +169,7 @@ internal class TransitionDriver(
             onFailure = handleFailure,
             onCancel = { freeUnshown(); completion?.cancel() },
         ) {
-            paperProxy.uploadSnapshot(brushes, snap.strokes, bounds, marks = marks)
+            paperProxy.uploadSnapshot(brushes, snap.strokes, bounds, story, marks)
             // The scroll is struck already and runs while the shared pictures are still on their way.
             var waited = 0L
             val unroll: suspend () -> Unit = {
@@ -192,7 +195,8 @@ internal class TransitionDriver(
             }
             var mountedFirst = false
             // Asked at once: the answer is on its way while the first world is still built. A fault waits for its turn.
-            val request = requests.ask(snap.sourceRevision) { scenes.answer(snap.strokes) }
+            if (!mayAsk) Log.i(TRANSITION_TAG, "ai_call=none kept answer only")
+            val request = requests.ask(snap.sourceRevision) { if (mayAsk) scenes.answer(snap.strokes) else scenes.kept(snap.strokes) }
             var nearPainting: Job? = null
             val uploads = UploadMeter()
             fun mount(scene: PreparedKitScene) {

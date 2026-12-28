@@ -327,6 +327,26 @@ internal fun fineWhereSmall(lines: List<InkStroke>, drawn: List<InkStroke>): Lis
     }
     val high = lines.indices.groupBy { root(it) }.mapValues { (_, of) -> of.maxOf { boxes[it][3] } - of.minOf { boxes[it][1] } }
     return lines.mapIndexed { i, line -> if (high.getValue(root(i)) < being / 3f) line.copy(fine = FINE_BRUSH) else line }
+        // A crumb of a fine line is only a dot.
+        .filter { it.fine == 1f || length(it) >= being * FINE_LEAST }
+        .map { if (it.fine == 1f) it else smoothed(it) }
+}
+
+private fun length(line: InkStroke) = (1 until line.points.size).sumOf {
+    hypot(line.points[it].x - line.points[it - 1].x, line.points[it].y - line.points[it - 1].y).toDouble()
+}.toFloat()
+
+/** The hand's tremble does not show in a fine line: it is evened out, the ends stay. */
+private fun smoothed(line: InkStroke): InkStroke {
+    var points = line.points
+    repeat(3) {
+        points = points.mapIndexed { i, p ->
+            if (i == 0 || i == points.lastIndex) p
+            else PaperPoint((points[i - 1].x + 2f * p.x + points[i + 1].x) / 4f, (points[i - 1].y + 2f * p.y + points[i + 1].y) / 4f)
+        }
+    }
+    return line.copy(points = points)
 }
 
 private const val FINE_BRUSH = 0.5f
+private const val FINE_LEAST = 0.05f

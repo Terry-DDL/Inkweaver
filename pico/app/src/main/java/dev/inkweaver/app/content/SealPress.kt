@@ -89,12 +89,38 @@ internal class SealPress {
     }
 }
 
-/** Where on the sheet a mark covers the least of [strokes]; the first of [places] (in shares of the canvas) wins a tie. */
-internal fun freeSpot(strokes: List<InkStroke>, places: List<PaperSpot>): PaperSpot = places.minBy { place ->
-    val x = (place.u - 0.5f) * FreeInkState.PAPER_WIDTH
-    val y = (0.5f - place.v) * FreeInkState.PAPER_HEIGHT
-    strokes.sumOf { stroke -> stroke.points.count { hypot(it.x - x, it.y - y) < MARK_REACH } }
+/**
+ * Where on the sheet a mark covers nothing of [strokes] and none of the [taken] places: the first of [places] (in
+ * shares of the canvas) that is clear, else the clear spot nearest to the first of them, else the least covered of them.
+ */
+internal fun freeSpot(strokes: List<InkStroke>, places: List<PaperSpot>, taken: List<PaperSpot> = emptyList()): PaperSpot {
+    val marks = taken.map { onPaper(it) }
+    fun covers(place: PaperSpot): Int {
+        val at = onPaper(place)
+        return strokes.sumOf { stroke ->
+            val p = stroke.points
+            if (p.size == 1) (if (hypot(p[0].x - at.x, p[0].y - at.y) < MARK_REACH) 1 else 0)
+            else (1 until p.size).count { apart(at, p[it - 1], p[it]) < MARK_REACH }
+        } + marks.count { hypot(it.x - at.x, it.y - at.y) < MARK_REACH * 2f }
+    }
+    val first = places.first()
+    return places.firstOrNull { covers(it) == 0 }
+        ?: CLEAR_PLACES.sortedBy { hypot(it.u - first.u, it.v - first.v) }.firstOrNull { covers(it) == 0 }
+        ?: places.minBy { covers(it) }
 }
+
+private fun onPaper(spot: PaperSpot) =
+    PaperPoint((spot.u - 0.5f) * FreeInkState.PAPER_WIDTH, (0.5f - spot.v) * FreeInkState.PAPER_HEIGHT)
+
+private fun apart(p: PaperPoint, a: PaperPoint, b: PaperPoint): Float {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).coerceAtLeast(1e-9f)).coerceIn(0f, 1f)
+    return hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
+}
+
+/** All over the sheet, clear of its edge. */
+private val CLEAR_PLACES = (0..8).flatMap { i -> (0..6).map { j -> PaperSpot(0.1f + i * 0.1f, 0.15f + j * 0.12f) } }
 
 private const val MARK_REACH = 0.07f
 

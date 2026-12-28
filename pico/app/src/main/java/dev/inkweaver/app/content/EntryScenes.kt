@@ -52,6 +52,11 @@ internal class EntryScenes(
 
     suspend fun answer(strokes: List<InkStroke>): AiResult = designer.design(StrokeToFormAdapter.toFormStrokes(strokes))
 
+    /** The answer the app still has for [strokes]; never a call, which costs money. */
+    suspend fun kept(strokes: List<InkStroke>): AiResult =
+        designer.remembered(StrokeToFormAdapter.toFormStrokes(strokes))?.let { AiResult.Designed(it) }
+            ?: AiResult.Unavailable(AiResult.Reason.OFFLINE)
+
     /** The being that the device makes from the strokes alone, for every day on which the AI gives none. */
     suspend fun local(strokes: List<InkStroke>): FormDesign? = cancel().let { check ->
         withContext(Dispatchers.Default) {
