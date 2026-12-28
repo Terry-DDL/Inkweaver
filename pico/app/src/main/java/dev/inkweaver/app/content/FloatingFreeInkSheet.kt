@@ -1,6 +1,7 @@
 package dev.inkweaver.app.content
 
 import kotlinx.coroutines.launch
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
 import android.graphics.Bitmap
@@ -110,6 +111,11 @@ internal fun FloatingFreeInkSheet(
     val shownMarks = if (writing) marks.filter { it.kind != SealKind.SECOND } else marks
     if (inkState.strokes.isNotEmpty() || inkState.activeStroke != null) invited = true
     val density = LocalDensity.current.density.coerceAtLeast(0.5f)
+    // The whole sheet takes the pen, its margins too; the ink lies within the canvas, whose place and size these are.
+    val canvasAt = remember { arrayOf(Offset.Zero) }
+    val canvasMetrics = remember { arrayOf(FreeInkCanvasMetrics(1008f, 492f)) }
+    var lastPointInputNanos by remember { mutableLongStateOf(0L) }
+    val currentOnStrokeStart by rememberUpdatedState(onStrokeStart)
 
     Box(
         modifier = Modifier
@@ -119,6 +125,15 @@ internal fun FloatingFreeInkSheet(
             .drawBehind {
                 drawPaperSheetBackground(brushes.xuanBrush, brushes.vignetteBrush)
             }
+            .pointerInput(inkState) {
+                handleFreeInkPointerInput(
+                    inkState = inkState,
+                    metricsProvider = { canvasMetrics[0] },
+                    originProvider = { canvasAt[0] },
+                    onStrokeStart = { currentOnStrokeStart() },
+                    onPointEventNanos = { lastPointInputNanos = it },
+                )
+            }
             .padding(horizontal = 36.dp, vertical = 22.dp),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -127,7 +142,8 @@ internal fun FloatingFreeInkSheet(
                 FreeInkCanvas(
                     inkState = inkState,
                     sumiBrush = brushes.sumiBrush,
-                    onStrokeStart = onStrokeStart,
+                    onSize = { canvasMetrics[0] = it },
+                    lastPointInputNanos = { lastPointInputNanos },
                     additions = { metrics ->
                         drawSheetAdditions(metrics, storyInk.at(story, told.value), shownMarks, 1f + 0.25f * press.value)
                         val run = washing.value
@@ -146,6 +162,7 @@ internal fun FloatingFreeInkSheet(
                         .onGloballyPositioned { coords ->
                             val p = coords.positionInRoot()
                             val s = coords.size
+                            canvasAt[0] = p
                             if (s.width > 0 && s.height > 0) {
                                 onCanvasBounds(
                                     CanvasPanelBounds(
@@ -258,28 +275,16 @@ private class SumiInkSheet(val width: Int = 1008, val height: Int = 492) {
 private fun FreeInkCanvas(
     inkState: FreeInkState,
     @Suppress("UNUSED_PARAMETER") sumiBrush: ShaderBrush,
-    onStrokeStart: () -> Unit,
+    onSize: (FreeInkCanvasMetrics) -> Unit,
+    lastPointInputNanos: () -> Long,
     additions: DrawScope.(FreeInkCanvasMetrics) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var latestMetrics by remember { mutableStateOf(FreeInkCanvasMetrics(1008f, 492f)) }
-    val currentMetrics by rememberUpdatedState(latestMetrics)
-    val currentOnStrokeStart by rememberUpdatedState(onStrokeStart)
-    var lastPointInputNanos by remember { mutableLongStateOf(0L) }
     val sheet = remember { SumiInkSheet(1008, 492) }
 
-    Canvas(
-        modifier = modifier.pointerInput(inkState) {
-            handleFreeInkPointerInput(
-                inkState = inkState,
-                metricsProvider = { currentMetrics },
-                onStrokeStart = { currentOnStrokeStart() },
-                onPointEventNanos = { lastPointInputNanos = it },
-            )
-        },
-    ) {
+    Canvas(modifier = modifier) {
         val metrics = FreeInkCanvasMetrics(size.width, size.height)
-        latestMetrics = metrics
+        onSize(metrics)
 
         @Suppress("UNUSED_VARIABLE")
         val rev = inkState.revision
@@ -296,8 +301,9 @@ private fun FreeInkCanvas(
         )
         additions(metrics)
         inkState.activeStroke?.let { active ->
-            if (lastPointInputNanos > 0L) {
-                val latMs = (System.nanoTime() - lastPointInputNanos) / 1_000_000f
+            val inputNanos = lastPointInputNanos()
+            if (inputNanos > 0L) {
+                val latMs = (System.nanoTime() - inputNanos) / 1_000_000f
                 if (latMs in 0f..500f && active.points.size % 12 == 1) {
                     Log.i(TAG, String.format(Locale.US, "ink_latency_ms=%.2f pts=%d", latMs, active.points.size))
                 }
@@ -306,16 +312,21 @@ private fun FreeInkCanvas(
     }
 }
 
+/** Where on the paper the pen is at [onSheet]; in the margin round the canvas it is at the paper's nearest edge. */
+internal fun penOnPaper(onSheet: Offset, canvasAt: Offset, canvas: FreeInkCanvasMetrics): PaperPoint =
+    canvas.canvasToPaper(onSheet - canvasAt)
+
 private suspend fun PointerInputScope.handleFreeInkPointerInput(
     inkState: FreeInkState,
     metricsProvider: () -> FreeInkCanvasMetrics,
+    originProvider: () -> Offset,
     onStrokeStart: () -> Unit,
     onPointEventNanos: (Long) -> Unit,
 ) {
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        val metrics = metricsProvider()
-        val downPaper = metrics.canvasToPaper(down.position)
+        // What lies over the sheet (the story being written, a finished sheet) has consumed it.
+        val down = awaitFirstDown()
+        val downPaper = penOnPaper(down.position, originProvider(), metricsProvider())
         val downPress = down.pressure.takeIf { it.isFinite() && it > 0.05f } ?: 0.65f
         val downNs = System.nanoTime()
         down.consume()
@@ -334,12 +345,12 @@ private suspend fun PointerInputScope.handleFreeInkPointerInput(
                 val prs = change.pressure.takeIf { it.isFinite() && it > 0.05f } ?: 0.65f
                 if (change.changedToUpIgnoreConsumed() || !change.pressed) {
                     onPointEventNanos(tNs)
-                    inkState.appendStrokePoint(metricsProvider().canvasToPaper(change.position), pressure = prs, timeNanos = tNs)
+                    inkState.appendStrokePoint(penOnPaper(change.position, originProvider(), metricsProvider()), pressure = prs, timeNanos = tNs)
                     if (change.isConsumed) cancelled = true else change.consume()
                     break
                 }
                 onPointEventNanos(tNs)
-                inkState.appendStrokePoint(metricsProvider().canvasToPaper(change.position), pressure = prs, timeNanos = tNs)
+                inkState.appendStrokePoint(penOnPaper(change.position, originProvider(), metricsProvider()), pressure = prs, timeNanos = tNs)
                 change.consume()
             }
         } catch (t: Throwable) {
