@@ -101,7 +101,7 @@ private const val PAD_STEP_M = 0.005f
 /** How much room the stone asks round it. */
 private const val STONE_CLEAR_M = 0.3f
 /** The stone waits this long for the world, to stand clear of what grows there. */
-private const val STONE_WAIT_SEC = 8f
+private const val STONE_WAIT_SEC = 20f
 /** The brush goes from its pot to the hand in this time. */
 private const val BRUSH_COMES_MS = 350f
 /** How far a shard flies out before it turns towards the sheet. */
