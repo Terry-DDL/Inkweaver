@@ -10,7 +10,7 @@ import org.junit.runners.model.Statement
  * INKWEAVER_SEED tries another one. As a @get:Rule it writes the seed in front of a failure.
  */
 object TestSeed : TestRule {
-    val value: Long = System.getenv("INKWEAVER_SEED")?.toLong() ?: 20261228L
+    val value: Long = System.getenv("INKWEAVER_SEED")?.toLong() ?: 1L
     val int: Int get() = value.toInt()
 
     override fun apply(base: Statement, description: Description): Statement = object : Statement() {
