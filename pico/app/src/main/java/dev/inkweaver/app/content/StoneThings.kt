@@ -1,0 +1,105 @@
+package dev.inkweaver.app.content
+
+import androidx.compose.runtime.withFrameNanos
+import com.pico.spatial.core.ecs.BoundingBox
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.ModelEntity
+import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.MaterialCullingMode
+import com.pico.spatial.core.ecs.resource.MeshResource
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.paint.PaintLayer
+import dev.inkweaver.app.paint.PaintTexture
+import dev.inkweaver.app.paint.PaintedBatch
+import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.PreparedBatchModels
+import dev.inkweaver.app.touch.HandModel
+import dev.inkweaver.app.touch.cross
+import dev.inkweaver.app.touch.minus
+import dev.inkweaver.app.touch.plus
+import dev.inkweaver.app.touch.times
+import dev.inkweaver.app.touch.unit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The stone with its shadow, and the pot on it with the brush that stands in it. */
+internal class StoneThings : AutoCloseable {
+    /** Stands where the stone's foot is, turned to the person. */
+    val root = Entity().apply { setName("InkStone"); enabled = false }
+    /** Stands on the stone's top. */
+    private val pot = Entity().apply { setName("InkPot") }
+    private val brush = Entity().apply { setName("InkPotBrush") }
+    private val meshes = ArrayList<MeshResource>()
+    private val solid = material(BlendingMode.OPAQUE, MaterialCullingMode.BACK, depthWrite = true)
+    private val soft = material(BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false)
+    private val rocks = HashMap<StoneLand, ModelEntity>()
+    private var land: StoneLand? = null
+    var closed = false
+        private set
+
+    init {
+        root.addChild(pot)
+        pot.stand(POT.x, POT.y, POT.z, scale = StoneShapes.THINGS)
+        pot.addChild(entity("InkPotGlaze", batch(StoneShapes.pot()), solid))
+        root.addChild(entity("InkStoneShadow", batch(StoneShapes.shadow()), soft))
+        // It leans in the pot, its hair up where the dark tip is seen. The axis runs from the handle's end to the tip.
+        val axis = P3(-0.12f, 0.99f, 0f).unit()!!
+        val across = axis.cross(P3(0f, 0f, 1f)).unit()!!
+        val grip = BRUSH_FOOT + axis * (HandModel.BRUSH_END * BRUSH_WIDE_M)
+        brush.addChild(entity("InkPotBrushShaft", HandModel.brushAlong(grip, axis, across, BRUSH_WIDE_M), solid))
+        pot.addChild(brush)
+    }
+
+    /**
+     * The grass, the moss and the grey of the world it stands in. The rock is shaped beside the main thread, uploaded in
+     * a frame of its own and kept: a land seen again costs nothing and nothing piles up.
+     */
+    suspend fun grow(next: StoneLand) {
+        if (next == land) return
+        land = next
+        if (next !in rocks) {
+            val mesh = withContext(Dispatchers.Default) { StoneShapes.stone(next) }
+            withFrameNanos { }
+            if (closed) return
+            if (next !in rocks) rocks[next] = entity("InkStoneRock$next", batch(mesh), solid).also { it.enabled = false; root.addChild(it) }
+        }
+        rocks.forEach { (of, rock) -> rock.enabled = of == land }
+    }
+
+    fun brushInPot(there: Boolean) { brush.enabled = there }
+
+    private fun material(blending: BlendingMode, culling: MaterialCullingMode, depthWrite: Boolean) =
+        PaintedBatchRenderer.makeMaterial(tex = null, sampler = null, blending = blending, culling = culling, depthWrite = depthWrite)
+
+    private fun batch(mesh: StoneMesh) = PaintedBatch(
+        PaintTexture.SOLID, PaintLayer.NEAR, mesh.positions, FloatArray(mesh.positions.size / 3 * 2), mesh.colors, FloatArray(0), mesh.indices,
+    )
+
+    private fun entity(name: String, batch: PaintedBatch, material: com.pico.spatial.core.ecs.resource.UnlitMaterial): ModelEntity {
+        val prepared = PreparedBatchModels(batch, BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f)), order = 0)
+        val mesh = PaintedBatchRenderer.uploadBatchRawMesh(prepared, isInk = false, "inkweaver_$name").also { meshes += it }
+        return ModelEntity(mesh, material).apply { setName(name) }
+    }
+
+    override fun close() {
+        closed = true
+        root.destroy()
+        meshes.forEach { it.close() }
+        meshes.clear()
+        solid.close()
+        soft.close()
+    }
+
+    companion object {
+        /** The things on the stone, in its own frame; the heights are over the ground. The scroll lies in front. */
+        val POT = P3(-0.09f, StoneShapes.TOP_M, -0.045f)
+        val SEAL = P3(0.09f, StoneShapes.TOP_M, -0.045f)
+        val SCROLL = P3(0f, StoneShapes.TOP_M + 0.028f, 0.075f)
+        /** The rolled scroll's paper is this much longer than the shortest, across the stone. */
+        const val SCROLL_LONG = 2.2f
+        private val BRUSH_FOOT = P3(0.008f, 0.016f, 0f)
+        /** The brush is 0.3 m long on the stone; its width is what every measure of it goes by. */
+        private const val BRUSH_WIDE_M = 0.3f / (HandModel.BRUSH_END + HandModel.BRUSH_TIP) / StoneShapes.THINGS
+    }
+}

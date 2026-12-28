@@ -46,6 +46,9 @@ internal class MountedWorld(
 ) {
     val ground: Ground = prepared.ground
     val terrain = prepared.terrain
+    /** What stands in this world, for whatever else has to stand on its ground. */
+    val obstacles = prepared.obstacles
+    val underWater = prepared.palette.water != null
     val nearGround: NearGroundKey = prepared.nearGround.key
 
     /** A see-through twin of one solid ink part of the sculpture, for the moment when the drawing dissolves. */
@@ -585,6 +588,10 @@ internal class MountedWorld(
         nearOutlines.touch(timeSec, target)
         if (target.faces.isNotEmpty()) return
         acts.clock = timeSec
+        // Ink rises where the being is touched.
+        if (target.kind == TouchKind.CREATURE || target.kind == TouchKind.SUBJECT) {
+            lifeFx.trigger(dev.inkweaver.app.form.LifeAction.INK_RIPPLE, x, y, z, timeSec)
+        }
         others.firstOrNull { it.prepared.target === target }?.let {
             it.tapped(x, y, z, timeSec)
             return
@@ -605,7 +612,28 @@ internal class MountedWorld(
     /** The touch target of a tapped collider entity, or null if the tap missed this world's colliders. */
     fun touchTargetOf(entity: Entity?): TouchTarget? = touchColliders?.targetOf(entity)
 
-    fun pointAt(hit: Vector3?) { nearOutlines.pointer = hit }
+    /** The being takes the line drawn on the ground, as its way of moving allows. */
+    internal fun follow(line: dev.inkweaver.app.touch.InkLine, personX: Float, personZ: Float) {
+        val gait = gaitOfBeing
+        android.util.Log.i("InkweaverFreeInk", "line follow gait=$gait being=${life != null}")
+        life?.follow(gait, line, personX, personZ)
+    }
+    // With no answer of what it is, a body that moves of itself goes along the line as on its own legs.
+    private val gaitOfBeing = prepared.design?.nature?.gait ?: dev.inkweaver.app.form.Gait.WALK
+
+    /** It comes over, as far as it ever comes; while it is doing something else nothing happens. */
+    fun beckon() { life?.play(dev.inkweaver.app.form.LifeStep(dev.inkweaver.app.form.LifeAction.COME)) }
+    fun pointAt(hit: Vector3?) {
+        nearOutlines.pointer = hit
+        life?.point(hit?.x, hit?.z ?: 0f)
+    }
+
+    /** A hand or a held pointer moves over the being (IW-250). */
+    fun stroke(hit: Vector3, timeSec: Float): Boolean {
+        if (life?.stroke(hit.x, hit.z) != true) return false
+        lifeFx.trigger(dev.inkweaver.app.form.LifeAction.INK_RIPPLE, hit.x, hit.y, hit.z, timeSec)
+        return true
+    }
 
     /** Debug only: where this world's items, plants and further subjects stand, so each can be touched by name. */
     fun debugPlaces(): List<Pair<String, FloatArray>> = debugScenery + others.mapIndexed { n, o -> "SUB$n" to floatArrayOf(o.x, o.z) }

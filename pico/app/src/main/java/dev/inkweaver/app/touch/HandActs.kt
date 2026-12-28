@@ -1,0 +1,239 @@
+package dev.inkweaver.app.touch
+
+import dev.inkweaver.app.form.P3
+import kotlin.math.hypot
+
+/*
+ * What the hands do to things. All places are in the metres the hands are measured in; times are monotonic milliseconds.
+ */
+
+/** True when [from] is within [radius] of [target], or the hand's ray passes as near by it. */
+internal fun HandPose.reaches(target: P3, radius: Float, from: P3): Boolean {
+    if ((from - target).length() <= radius) return true
+    val ray = aim ?: return false
+    val along = (target - ray.origin).dot(ray.direction)
+    return along > 0f && (ray.origin + ray.direction * along - target).length() <= radius * AIM_SHARE
+}
+
+/**
+ * One hand takes hold of one thing with one gesture. Only a gesture begun at the thing takes it: a pinch that drew a
+ * line or did something else before takes nothing until the hand has opened again.
+ */
+internal class HandGrip(private val closed: (HandPose) -> Boolean) {
+    private var side: HandSide? = null
+    private var last: HandPose? = null
+    private var closedAt = 0L
+    /** Since when each hand has been open. A hand just found reads as open until its gesture has had time to show. */
+    private val open = HashMap<HandSide, Long>()
+    /** Since when the holding hand has been seen open. */
+    private var openSeen = -1L
+
+    /** The last [update] let go because a hand that is seen opened; a hand that was only lost did not. */
+    var released = false
+        private set
+
+    val holding: Boolean get() = side != null
+
+    /** The holding hand, or null. A hand that is lost or opens for less than [OPEN_MS] does not let go. */
+    fun update(nowMs: Long, hands: Hands, reaches: (HandPose) -> Boolean): HandPose? {
+        released = false
+        side?.let { held ->
+            val pose = hands[held]
+            if (pose != null && closed(pose)) {
+                closedAt = nowMs
+                openSeen = -1L
+                last = pose
+                return pose
+            }
+            val seenOpen = pose?.tracked == true
+            if (!seenOpen) openSeen = -1L else if (openSeen < 0L) openSeen = nowMs
+            if (nowMs - closedAt <= LET_GO_MS || seenOpen && nowMs - openSeen < OPEN_MS) return pose ?: last
+            released = seenOpen
+            side = null
+            last = null
+        }
+        for (each in HandSide.entries) {
+            val pose = hands[each]
+            if (pose == null) open -= each
+            else if (!closed(pose)) open.getOrPut(each) { nowMs }
+            else if (open.remove(each)?.let { nowMs - it >= OPEN_MS } == true && pose.tracked && reaches(pose)) {
+                side = each
+                last = pose
+                closedAt = nowMs
+                openSeen = -1L
+                return pose
+            }
+        }
+        return null
+    }
+
+    /** The thing is gone: nothing is held, and a hand has to be seen open anew. */
+    fun drop() {
+        side = null
+        last = null
+        released = false
+        open.clear()
+    }
+}
+
+/** Where a being is: a column of [radius] at [x], [z] up to [top], and its head where it has one. */
+internal data class BeingSpace(val x: Float, val z: Float, val radius: Float, val top: Float, val head: P3? = null, val headRadius: Float = 0f) {
+    fun near(p: P3, margin: Float): Boolean =
+        head != null && (p - head).length() <= headRadius + margin ||
+            hypot(p.x - x, p.z - z) <= radius + margin && p.y >= -margin && p.y <= top + margin
+
+    companion object {
+        /** From a span of x, z, radius and, where there is a head, its x, height, z and radius. */
+        fun of(span: FloatArray): BeingSpace {
+            val radius = span[2]
+            if (span.size < 7) return BeingSpace(span[0], span[1], radius, radius * 2f)
+            return BeingSpace(span[0], span[1], radius, span[4] + span[6], P3(span[3], span[4], span[5]), span[6])
+        }
+    }
+}
+
+/** A hand that comes to the being touches it; while it goes on moving over it, it strokes. */
+internal class HandPet {
+    /** Where each hand at the being last touched it. */
+    private val at = HashMap<HandSide, P3>()
+    /** The hand that made the last touch [update] told. */
+    var touchedBy: HandSide? = null
+        private set
+
+    /** A hand is at the being. */
+    val touching: Boolean get() = at.isNotEmpty()
+
+    /** Where it was just touched, or null. A pinching or calling hand does something else. */
+    fun update(hands: Hands, being: BeingSpace?): P3? {
+        if (being == null) {
+            at.clear()
+            return null
+        }
+        var touched: P3? = null
+        for (side in HandSide.entries) {
+            val pose = hands[side]
+            val last = at[side]
+            // A hand that is lost or gone away is at the being no more; a short dropout still has its pose.
+            if (pose == null || last != null && !being.near(pose.palm, LEAVE_M)) {
+                at -= side
+                continue
+            }
+            val open = pose.tracked && !pose.pinch && !pose.palmUp && !pose.fist
+            if (open && (if (last == null) being.near(pose.palm, ENTER_M) else (pose.palm - last).length() >= STROKE_STEP_M)) {
+                at[side] = pose.palm
+                touched = pose.palm
+                touchedBy = side
+            }
+        }
+        return touched
+    }
+}
+
+/** What a tap of the system's pointer or pinch on the world is. */
+internal enum class Tap { TOUCH, CALL }
+
+/** What a press is for: a tap, a stroke of the being, or a line of the brush. */
+internal enum class PressFor { TAP, STROKE, DRAW }
+
+/** One press, from down to up: whatever claims it first owns it, and nothing else may act on it. */
+internal class Press {
+    var down = false
+        private set
+    private var owner: PressFor? = null
+    /** The hand whose touch this press is; null for one from afar or from no hand. */
+    private var by: HandSide? = null
+
+    /** A new press [by] a touching hand. It owes nothing to what that hand did before it. */
+    fun down(by: HandSide? = null) {
+        down = true
+        this.by = by
+        owner = null
+    }
+
+    /** The owner stays until the next press: a tap is told after its press is up. */
+    fun up() { down = false }
+
+    /** True when this press is [by]'s. */
+    fun claim(by: PressFor): Boolean {
+        if (owner == null) owner = by
+        return owner == by
+    }
+
+    /** [hand] touched the being: only its own press, while that is down, is the same act and has to be the stroke's. */
+    fun stroke(hand: HandSide): Boolean = !down || by != hand || claim(PressFor.STROKE)
+}
+
+/** Only two taps on the being, one soon after the other, call it. What a tap does elsewhere is never held back. */
+internal class TapRules(private val call: HandCall) {
+    private var strokedMs = -ONE_ACT_MS
+    fun tapped(onBeing: Boolean, nowMs: Long): Tap =
+        if (!onBeing) Tap.TOUCH else if (call.tap(nowMs)) Tap.CALL else Tap.TOUCH
+
+    /** True when a stroke at [nowMs] is due: a hand that goes on moving does not touch in every frame. */
+    fun stroked(nowMs: Long): Boolean {
+        if (nowMs - strokedMs < ONE_ACT_MS) return false
+        strokedMs = nowMs
+        return true
+    }
+}
+
+/** An open palm held up calls; the call stays for a while after the hand has gone down. */
+internal class HandCall {
+    private var since = -1L
+    private var until = -1L
+    private var tapped = -1L
+
+    /** True when this tap follows another closely: the two call, as a pointer has no palm to show. */
+    fun tap(nowMs: Long): Boolean {
+        val twice = tapped >= 0L && nowMs - tapped <= TWICE_MS
+        tapped = if (twice) -1L else nowMs
+        if (twice) call(nowMs)
+        return twice
+    }
+
+    /** [eyes] is the height of the person's eyes: a palm that rests turned up lower down calls nobody. */
+    fun update(nowMs: Long, hands: Hands, eyes: Float): Boolean {
+        val up = HandSide.entries.any { side ->
+            val pose = hands[side]
+            pose != null && pose.palmUp && pose.palm.y >= eyes - BELOW_EYES_M
+        }
+        if (!up) since = -1L
+        else {
+            if (since < 0L) since = nowMs
+            if (nowMs - since >= RAISED_MS) call(nowMs)
+        }
+        return nowMs < until
+    }
+
+    fun call(nowMs: Long) { until = nowMs + STAY_MS }
+
+    fun reset() {
+        since = -1L
+        until = -1L
+        tapped = -1L
+    }
+}
+
+private const val AIM_SHARE = 0.7f
+internal const val LET_GO_MS = 200L
+/** Longer than a gesture takes to be told (90 ms). */
+private const val OPEN_MS = 150L
+private const val ONE_ACT_MS = 800L
+private const val ENTER_M = 0.1f
+private const val LEAVE_M = 0.22f
+private const val STROKE_STEP_M = 0.04f
+
+/** Where a hand that points from afar points at about the being, or null: its ray passes within a metre of it. */
+internal fun HandPose.pointedAt(being: BeingSpace): P3? {
+    val ray = aim ?: return null
+    if (!tracked || pinch || fist || palmUp || being.near(palm, LEAVE_M)) return null
+    val along = (P3(being.x, being.top / 2f, being.z) - ray.origin).dot(ray.direction)
+    if (along <= 0f) return null
+    val p = ray.origin + ray.direction * along
+    return p.takeIf { being.near(p, POINT_WIDE_M) }
+}
+private const val POINT_WIDE_M = 1f
+private const val BELOW_EYES_M = 0.55f
+internal const val RAISED_MS = 400L
+internal const val TWICE_MS = 1_500L
+internal const val STAY_MS = 8_000L

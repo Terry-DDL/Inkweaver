@@ -46,6 +46,29 @@ class LivingBodyTest {
         motion = MotionParams(headingDeg = rng.nextFloat() * 360f - 180f), alive = alive, seed = n.toLong(),
     )
 
+    /** IW-259: whatever the body does of itself, a drawn line takes it to the place it leads to. */
+    @Test
+    fun aLedBodyComesToWhereItIsLed() {
+        val seed = System.nanoTime()
+        val rng = Random(seed)
+        for (n in 0 until 200) {
+            val player = player(rng, plan(rng, true), true, n)
+            val way = rng.nextFloat() * 2f * PI.toFloat()
+            val far = 3f + rng.nextFloat() * 4f
+            val x = cos(way) * far; val z = sin(way) * far
+            // The person stands behind where it starts.
+            val hx = -cos(way) * 7f; val hz = -sin(way) * 7f
+            repeat(60) { player.advance(dt, hx, hz) }
+            var best = Float.MAX_VALUE
+            repeat(60 * 30) {
+                player.lead(x, z)
+                player.advance(dt, hx, hz)
+                best = minOf(best, hypot(player.posX - x, player.posZ - z))
+            }
+            assertTrue("seed $seed body $n stays $best m off", best < 0.6f)
+        }
+    }
+
     @Test
     fun itGoesWhereItsNosePointsAndTurnsGently() {
         val rng = Random(45)

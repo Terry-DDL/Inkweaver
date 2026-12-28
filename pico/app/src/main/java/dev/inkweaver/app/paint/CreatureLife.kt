@@ -9,6 +9,8 @@ import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Gait
 import dev.inkweaver.app.form.Ground
+import dev.inkweaver.app.touch.InkLine
+import dev.inkweaver.app.touch.InkRun
 import dev.inkweaver.app.form.LifeCan
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifePlan
@@ -28,6 +30,7 @@ import dev.inkweaver.app.sound.VoiceSounds
 import dev.inkweaver.app.touch.Character
 import dev.inkweaver.app.touch.CreatureNumbers
 import dev.inkweaver.app.touch.LifePlayer
+import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.Manners
 import dev.inkweaver.app.touch.MotionSoundEmitter
 import dev.inkweaver.app.touch.MotionSoundEvent
@@ -159,6 +162,7 @@ internal class CreatureLife(
         player.thing = rigid
         if (standsAcross && !rigid && !flyer) player.across = if (cos(frontAngle) >= 0f) ACROSS_TURN else -ACROSS_TURN
         player.legged = legCount > 0 || flyer
+        player.headed = legCount > 0
     }
     /** How far the drawn surface reaches from the middle (IW-62). */
     var span: Float
@@ -279,6 +283,13 @@ internal class CreatureLife(
         player.length = drawnLongest * k
         player.frame.scale = k
         player.frame.front = drawn[0] * k; player.frame.across = drawn[1] * k; player.frame.top = drawn[2] * k
+    }
+
+    private var run: InkRun? = null
+    /** Runs along [line] (world metres) to its end near the person; what never leaves its place stays. */
+    fun follow(gait: Gait, line: InkLine, personX: Float, personZ: Float) {
+        run = InkRun.of(gait, line, offsetX, offsetZ, personX, personZ, pace = 1f, turn = 3f, keepOff = LED_KEEP_OFF)
+        if (run == null) player.leadEnd()
     }
 
     /** One smooth move out of the drawing: it comes to its own size on the way to its place before the person. */
@@ -501,9 +512,21 @@ internal class CreatureLife(
             lastTouchEvent = event
             if (stands) untoldTouches++
             endHold()
-            touchCallPending = true
+            (event as? TouchEvent)?.let { player.feel(it.x - homeX, it.z - homeZ) }
+            touchCallPending = !player.stroked
         }
         player.forwardTouch(event, head?.getOrNull(0) ?: FAR, head?.getOrNull(2) ?: 0f)
+    }
+
+    /** One points at ([x], [z]) in the world, or no more where [x] is null. */
+    fun point(x: Float?, z: Float) { if (x == null) player.pointGone() else player.point(x - homeX, z - homeZ) }
+
+    /** A hand moves over it at ([x], [z]): false where that is beside it. */
+    fun stroke(x: Float, z: Float): Boolean {
+        if (hypot(x - offsetX, z - offsetZ) > player.frame.radius + STROKE_NEAR) return false
+        endHold()
+        player.stroke(x - homeX, z - homeZ)
+        return true
     }
 
     /** One body step asked for by a rule (IW-43). */
@@ -698,6 +721,10 @@ internal class CreatureLife(
         }
         player.lookX = head?.getOrNull(3) ?: 0f
         player.lookZ = head?.getOrNull(4) ?: 0f
+        run?.let {
+            it.step(dt, homeX + player.posX, homeZ + player.posZ, player.heading)
+            if (it.resting) { run = null; player.leadEnd() } else player.lead(it.aimX - homeX, it.aimZ - homeZ)
+        }
         if (!held) player.advance(dt, headX - homeX, headZ - homeZ)
         if (hovering) beat = nextBeat(dt)
         val moved = hypot(player.posX + homeX - prevX, player.posZ + homeZ - prevZ)
@@ -815,6 +842,7 @@ internal class CreatureLife(
     companion object {
         /** A person's easy walk, in m/s. */
         private const val BRISK = 1.2f
+        const val STROKE_NEAR = 0.3f
         /** Half the breadth of a person and how far a neck turns. */
         private const val PERSON = 0.3f
         private const val NECK = 1.2f
@@ -917,6 +945,8 @@ internal class CreatureLife(
                 design.nature.gait != Gait.NONE || design.effectiveLife().effectiveMotion(design).carry == MotionCarry.ROLL ||
                 // The answer gave it both a way of travelling and steps that travel.
                 (design.effectiveLife().motion != null && design.effectiveLife().moves)
+
+        private const val LED_KEEP_OFF = 1.2f
 
         fun wrapAngle(a: Float): Float {
             val twoPi = (2.0 * PI).toFloat()

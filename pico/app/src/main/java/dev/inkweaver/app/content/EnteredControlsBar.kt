@@ -10,12 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalView
 import kotlin.math.abs
-import kotlin.math.asin
 import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.hypot
-import kotlin.math.sin
 
 /** Where the person's head is and which way it looks, in stage metres; [fx], [fy], [fz] is one metre of view. */
 internal class HeadView(
@@ -33,16 +29,10 @@ internal class HeadView(
     }
 }
 
-/** Where the second seal stands in the world: its middle in stage metres, turned by [yawDeg] about up and then tipped by [pitchDeg]. */
-internal class BarPose(val x: Float, val y: Float, val z: Float, val yawDeg: Float, val pitchDeg: Float) {
-    /** Point [metersLeft] to the left of this bar's centre along its own plane. */
-    fun leftOf(metersLeft: Float): FloatArray {
-        val r = yawDeg * (Math.PI / 180.0).toFloat()
-        return floatArrayOf(x - metersLeft * cos(r), y, z + metersLeft * sin(r))
-    }
-}
+/** A place in the world in stage metres, turned by [yawDeg] about up and then tipped by [pitchDeg]. */
+internal class BarPose(val x: Float, val y: Float, val z: Float, val yawDeg: Float, val pitchDeg: Float)
 
-/** State of the story scroll that rests rolled beside the second seal. */
+/** State of the story scroll that rests rolled on the stone. */
 internal enum class ScrollButtonState { HIDDEN, ROLLED, OPEN }
 
 /**
@@ -96,130 +86,6 @@ internal object InView {
 
     private const val TALL = 1.4f
     private const val NEAR_SIDE = 0.5f
-}
-
-/**
- * Keeps the second seal within reach, low and at the side (IW-161, IW-224). It stands still while it can be seen, so
- * that it can be aimed at, and glides after the person only once they have clearly turned or walked away. It changes to
- * the other side rather than stand in front of the being.
- */
-internal class BarFollow {
-    private var seen = false
-    private var turning = false
-    private var walking = false
-    private var x = 0f
-    private var y = ContractToWorldTransform.REFERENCE_EYE_WORLD.y
-    private var z = 0f
-    private var yaw = 0f
-    private var elevation = -BELOW_DEG
-    private var drop = 0f
-    private var lowered = false
-    /** `1` at the person's right, `-1` at the left. */
-    private var side = 1f
-
-    /** [head] is null without head data: the bar then stays, or before any data stands before the reference eye. */
-    fun step(head: HeadView?, dtSec: Float): BarPose {
-        if (head != null) follow(head, dtSec)
-        return pose(elevation - drop)
-    }
-
-    private fun pose(deg: Float): BarPose {
-        val e = deg * RAD
-        val flat = DISTANCE_M * cos(e)
-        val turned = yaw - side * SIDE_DEG
-        return BarPose(x - flat * sin(turned * RAD), y + DISTANCE_M * sin(e), z - flat * cos(turned * RAD), turned, deg)
-    }
-
-    /**
-     * Sits lower while the being is where the bar would hang, so that the bar does not lie over it. [being] is as
-     * [InView] takes it. It does not move away from under a look that aims at it.
-     */
-    fun makeWay(head: HeadView?, being: FloatArray?, dtSec: Float) {
-        if (head == null || isAimedAt(head)) return
-        // Once low it stays so until the being is clearly out of the way.
-        val spare = if (lowered) SPARE_DEG else 0f
-        fun inTheWay(): Boolean {
-            val usual = pose(elevation)
-            val dx = usual.x - head.x; val dy = usual.y - head.y; val dz = usual.z - head.z
-            return InView.touches(
-                head, being,
-                bearing = atan2(-dx, -dz) / RAD, elevation = atan2(dy, hypot(dx, dz)) / RAD,
-                halfWide = HALF_WIDE_DEG + spare, halfHigh = HALF_HIGH_DEG + spare,
-            )
-        }
-        lowered = inTheWay()
-        if (lowered) {
-            side = -side
-            if (inTheWay()) side = -side else lowered = false
-        }
-        val wanted = if (lowered) DROP_DEG else 0f
-        drop += (wanted - drop) * (1f - exp(-dtSec.coerceAtLeast(0f) / DROP_SEC))
-    }
-
-    /** True while the person looks at the bar. */
-    fun isAimedAt(head: HeadView): Boolean {
-        val bar = step(null, 0f)
-        val dx = bar.x - head.x; val dy = bar.y - head.y; val dz = bar.z - head.z
-        val length = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.01f)
-        return (dx * head.fx + dy * head.fy + dz * head.fz) / length > AIMED_COS
-    }
-
-    private fun follow(head: HeadView, dtSec: Float) {
-        // Looking straight up or down there is no heading to speak of: the last one holds.
-        val heading = if (hypot(head.fx, head.fz) > 0.3f) atan2(-head.fx, -head.fz) / RAD else yaw
-        val pitch = asin(head.fy.coerceIn(-1f, 1f)) / RAD
-        val wanted = (pitch - BELOW_DEG).coerceIn(LOWEST_DEG, HIGHEST_DEG)
-        if (!seen) {
-            seen = true
-            x = head.x; y = head.y; z = head.z; yaw = heading; elevation = wanted
-            return
-        }
-        // Turning toward the seal at its side is not turning away from it.
-        val off = abs(turn(heading, yaw - side * SIDE_DEG))
-        if ((abs(turn(yaw, heading)) > TURN_DEG || off > OUT_DEG || elevation - pitch !in -SINK_DEG..RISE_DEG) && !isAimedAt(head)) turning = true
-        if (hypot(head.x - x, head.z - z) > WALK_M || abs(head.y - y) > WALK_M) walking = true
-        val k = 1f - exp(-dtSec.coerceAtLeast(0f) / GLIDE_SEC)
-        if (turning) {
-            yaw = turn(0f, yaw + turn(yaw, heading) * k)
-            elevation += (wanted - elevation) * k
-            turning = abs(turn(yaw, heading)) > 2f || abs(wanted - elevation) > 2f
-        }
-        if (walking) {
-            x += (head.x - x) * k; y += (head.y - y) * k; z += (head.z - z) * k
-            walking = hypot(head.x - x, head.z - z) > 0.03f || abs(head.y - y) > 0.03f
-        }
-    }
-
-    /** The shorter way round from [from] to [to], in degrees. */
-    private fun turn(from: Float, to: Float): Float = (((to - from) % 360f) + 540f) % 360f - 180f
-
-    companion object {
-        const val DISTANCE_M = 0.9f
-        /** At the side of where the person faces, clear of the being before them. */
-        const val SIDE_DEG = 20f
-        /** Farther than this to the side of the look it is brought back. */
-        const val OUT_DEG = 32f
-        /** Under the line of sight: clear of the middle of the picture, well inside its lower half. */
-        const val BELOW_DEG = 24f
-        /** A heading this far off would take the bar's outer end out of the picture. */
-        const val TURN_DEG = 22f
-        /** How far under or over the line of sight the bar may be left before it is brought back. */
-        const val SINK_DEG = 32f
-        const val RISE_DEG = 12f
-        /** A step, not a lean towards the button. */
-        const val WALK_M = 0.3f
-        private const val LOWEST_DEG = -60f
-        private const val HIGHEST_DEG = 35f
-        private const val GLIDE_SEC = 0.3f
-        private const val AIMED_COS = 0.97f
-        /** Lower still, its top edge stays under the feet of who stands [LifePlayer]'s seen-whole distance away. */
-        const val DROP_DEG = 10f
-        private const val DROP_SEC = 0.6f
-        private const val SPARE_DEG = 3f
-        private val HALF_WIDE_DEG = atan2(WORLD_SEAL_WIDE_M * 0.5f, DISTANCE_M) / RAD
-        private val HALF_HIGH_DEG = atan2(WORLD_SEAL_HIGH_M * 0.5f, DISTANCE_M) / RAD
-        private const val RAD = (Math.PI / 180.0).toFloat()
-    }
 }
 
 /**
