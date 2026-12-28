@@ -204,8 +204,8 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         val half = 0.2f
         // A wash of paper with a soft line along its lower edge: the line is what one sees travel round.
         val rows = listOf(
-            floatArrayOf(middle - half - 0.05f, 0f, 0.5f, 0f), floatArrayOf(middle - half - 0.012f, 0.02f, 0.42f, 1f),
-            floatArrayOf(middle - half + 0.012f, 0.05f, 1.08f, 0.9f), floatArrayOf(middle + half * 0.5f, 0.7f, 1.04f, 0.45f),
+            floatArrayOf(middle - half - 0.05f, 0f, 0.5f, 0f), floatArrayOf(middle - half - 0.016f, 0.02f, 0.3f, 1f),
+            floatArrayOf(middle - half + 0.016f, 0.05f, 1.1f, 0.85f), floatArrayOf(middle + half * 0.5f, 0.7f, 1.04f, 0.4f),
             floatArrayOf(middle + half, 1f, 1f, 0f),
         )
         // The head is where the ring begins; it leads as the ring turns.
