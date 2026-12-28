@@ -18,35 +18,47 @@ import org.junit.Rule
 import org.junit.Test
 
 class DrawnPeaksTest {
+    /** The part of a crag's foot that is rock; the rest runs out thin over the ground. */
+    private val solidPart = 0.76f
+
     @get:Rule val seed = TestSeed
 
     @Test
-    fun denseForegroundStaysInFrontAndInsideTheStagingAngle() {
+    fun denseForegroundStandsApartInFrontAndInsideTheStagingAngle() {
         val random = Random(TestSeed.value)
-        val kinds = listOf("house", "pine", "bamboo", "pavilion", "plum")
-        repeat(12) {
-            val height = 9f + random.nextFloat() * 5f
-            val props = List(12) {
-                val x = 0.4f + random.nextFloat() * 2f
-                val z = -16f - random.nextFloat() * 12f
-                val size = 0.55f + random.nextFloat() * 0.85f
-                """{"k":"${kinds.random(random)}","x":$x,"z":$z,"s":$size}"""
+        val kinds = listOf("house", "pine", "bamboo", "pavilion", "plum", "pagoda", "rock", "willow")
+        for (peaks in listOf(1, 3)) repeat(12) { run ->
+            val mountains = List(peaks) {
+                val x = if (peaks == 1) 0f else (it - 1) * 18f + random.nextFloat() * 4f
+                """{"k":"mountain","x":$x,"z":${-30 - random.nextInt(10)},"s":${10 + random.nextInt(14)}}"""
             }
-            val scene = paint("grass", random.nextLong(), """{"k":"mountain","x":0,"z":-30,"s":$height}""", *props.toTypedArray())
+            val count = if (run % 2 == 0) 12 else 5 + random.nextInt(7)
+            val props = List(count) {
+                """{"k":"${kinds.random(random)}","x":${random.nextInt(-15, 16)},"z":${-random.nextInt(8, 22)},"s":${0.7f + random.nextFloat() * 0.6f}}"""
+            }
+            val scene = paint("grass", random.nextLong(), *(mountains + props).toTypedArray())
             val drawn = scene.worldItems.filter { it.drawnScenery }
-            val peak = drawn.single { it.kind == WorldKind.MOUNTAIN }
-            val foot = scene.itemRanges.getValue(peak).filter { it.batch.texture == PaintTexture.GRAIN && !it.batch.twoSided }
-                .minOf { range -> (range.from until range.to).minOf { WorldLayout.VIEWER_Z - range.batch.positions[it * 3 + 2] } }
-                .coerceAtLeast(5.5f)
-            val foreground = drawn - peak
-            assertEquals(props.size, foreground.size)
+            val rocks = drawn.filter { it.kind == WorldKind.MOUNTAIN }
+            val foreground = drawn - rocks.toSet()
+            assertEquals("Nothing drawn is left out", count, foreground.size)
+            for (a in foreground.indices) for (b in a + 1 until foreground.size) {
+                val p = foreground[a]
+                val q = foreground[b]
+                val apart = hypot(p.x - q.x, p.z - q.z)
+                assertTrue("${p.kind} and ${q.kind} are $apart m apart", apart >= p.core + q.core)
+            }
             for (prop in foreground) {
                 val depth = WorldLayout.VIEWER_Z - prop.z
-                assertTrue("${prop.kind} at $depth, foot at $foot", depth > 0f && depth <= foot + 0.01f)
                 val angle = abs(atan2(prop.x, depth))
+                assertTrue("${prop.kind} at $depth", depth > 0f)
+                // Measured on the painted rock: nothing stands within its solid part, inside the thin apron.
+                for (rock in rocks) for (range in scene.itemRanges.getValue(rock)) {
+                    if (range.batch.texture != PaintTexture.GRAIN || range.batch.twoSided) continue
+                    assertTrue("${prop.kind} at ${prop.x}, $depth stands in the rock", !rockOver(range.batch,
+                        rock.x + (prop.x - rock.x) / solidPart, rock.z + (prop.z - rock.z) / solidPart, range.from until range.to))
+                }
                 assertTrue("${prop.kind} at ${Math.toDegrees(angle.toDouble())} degrees", angle <= Math.toRadians(50.01))
             }
-            assertTrue("The crowded flank should use the free side", foreground.any { it.x < 0f })
         }
     }
 
@@ -98,10 +110,11 @@ class DrawnPeaksTest {
         return PaintedWorld.of(FormEngine.build(design, seed, PaintLimits.FORM), design.skin, seed)
     }
 
-    private fun rockOver(batch: PaintedBatch, x: Float, z: Float): Boolean {
+    private fun rockOver(batch: PaintedBatch, x: Float, z: Float, vertices: IntRange = 0 until batch.positions.size / 3): Boolean {
         val p = batch.positions
         val indices = batch.indices
         for (i in indices.indices step 3) {
+            if (indices[i] !in vertices) continue
             val a = indices[i] * 3
             val b = indices[i + 1] * 3
             val c = indices[i + 2] * 3

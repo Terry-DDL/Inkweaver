@@ -451,6 +451,7 @@ private fun mountainWidth(mesh: ItemMesh, height: Float): Float {
 private class SceneryExtent(
     val item: WorldItem, val outline: FloatArray, val peak: FloatArray,
     val waist: Float, val minimumWidthScale: Float, val cloudSize: Pair<Float, Float>?, val budgetedFront: Float,
+    val budgetedSides: ClosedFloatingPointRange<Float>,
 ) {
     val front = outline.indices.step(2).maxOf { outline[it + 1] }
     // Keep the height of landmarks whose scale invites the visitor to look up.
@@ -491,12 +492,18 @@ internal fun composeScenery(
         }
         val waist = if (isPeak) mountainWidth(mesh, (peak[1] - i.y) / i.scale) * i.scale else 0f
         var budgetedFront = 0f
+        var left = 0f
+        var right = 0f
         val minimumWidthScale = if (isPeak) (0..WorldKit.COARSEST).maxOf { level ->
             val crag = if (level == measureLevel) mesh else WorldKit.build(i.kind, p.variant, level, p.seed, habitat, drawn = true)
             val points = crag.pieces.map { it.mesh.positions }
             budgetedFront = maxOf(budgetedFront, points.maxOf { vertices ->
                 vertices.indices.step(3).maxOf { vertices[it + 2] * i.scale }
             })
+            for (vertices in points) for (v in vertices.indices step 3) {
+                left = minOf(left, vertices[v] * i.scale)
+                right = maxOf(right, vertices[v] * i.scale)
+            }
             val high = points.maxOf { vertices -> vertices.indices.step(3).maxOf { vertices[it + 1] } }
             0.555f * high / mountainWidth(crag, high).coerceAtLeast(0.01f)
         } else 1f
@@ -506,7 +513,7 @@ internal fun composeScenery(
             val ys = points.indices.step(3).map { points[it + 1] }
             (xs.max() - xs.min()) * i.scale to (ys.max() - ys.min()) * i.scale
         } else null
-        SceneryExtent(i, outline, peak, waist, minimumWidthScale, cloudSize, budgetedFront)
+        SceneryExtent(i, outline, peak, waist, minimumWidthScale, cloudSize, budgetedFront, left..right)
     }
     val mountains = peaks.map { extents[it] }
     val grounded = if (mountains.size > 1) mountains else extents.filterNot { it.item.kind.airborne }.ifEmpty { extents }
@@ -673,13 +680,21 @@ private fun stageMountainScenery(
     val summitY = main.peak[1] + summit.y - main.item.y
     val lowSlope = tan(atan((summitY - EYE_HEIGHT).coerceAtLeast(0.5f) / peakRange) / 3f)
 
-    // Nothing drawn stands farther off than the foot of the near peaks.
+    // The rows end at the solid rock of the near peaks; the thin foot that runs out before it is free to stand on.
     val foot = mountains.minOf {
-        WorldLayout.VIEWER_Z - arranged.getValue(it).z - it.budgetedFront * arranged.getValue(it).depthScale
+        val m = arranged.getValue(it)
+        WorldLayout.VIEWER_Z - m.z - it.budgetedFront * THIN_FOOT * m.depthScale
     }.coerceAtLeast(SCENERY_FOOT)
     val summits = mountains.map {
         val m = arranged.getValue(it)
         (m.x + it.peak[0] * m.widthScale) / (WorldLayout.VIEWER_Z - m.z - it.peak[2] * m.depthScale)
+    }
+
+    // How far each rock reaches to the left and to the right. It is not round, and a coarser one can be wider.
+    val rocks = mountains.map { e ->
+        val m = arranged.getValue(e)
+        val wide = m.widthScale * THIN_FOOT
+        (m.x + e.budgetedSides.start * wide)..(m.x + e.budgetedSides.endInclusive * wide)
     }
 
     val props = extents.filter { !it.item.kind.airborne && it !in mountains }
@@ -694,7 +709,8 @@ private fun stageMountainScenery(
             placed.count { it.x < 0f } < placed.count { it.x > 0f } -> -1f
             else -> 1f
         }
-        val moved = stagePeakProp(e, item.copy(widthScale = 1f, depthScale = 1f), side, foot, lowSlope, summits, placed, land)
+        val moved = stagePeakProp(e, item.copy(widthScale = 1f, depthScale = 1f), side, foot, lowSlope, summits,
+            rocks, placed, land)
         placed.add(moved)
         arranged[e] = moved
     }
@@ -761,7 +777,7 @@ private fun stageMountainScenery(
 
 private fun stagePeakProp(
     extent: SceneryExtent, item: WorldItem, side: Float, foot: Float, lowSlope: Float,
-    summits: List<Float>, placed: List<WorldItem>, land: Land,
+    summits: List<Float>, rocks: List<ClosedFloatingPointRange<Float>>, placed: List<WorldItem>, land: Land,
 ): WorldItem {
     val preferred = (WorldLayout.VIEWER_Z - item.z).coerceIn(minOf(item.reach + 3f, foot), foot)
     fun slot(depth: Float, flank: Float, clearSummits: Boolean): WorldItem? {
@@ -801,6 +817,10 @@ private fun stagePeakProp(
         for (x in candidates.sortedBy { abs(it - target) }) {
             if (x !in first..last || gaps.any { (left, right) -> x > left && x < right }) continue
             if (clearSummits && x < outer && tall(x)) continue
+            // Up to the foot every row is open ground; farther out a thing stands beside the rock, never in it.
+            if (depth > foot && rocks.any {
+                    flank * x > it.start - item.core && flank * x < it.endInclusive + item.core
+                }) continue
             return item.copy(x = flank * x, z = z)
         }
         return null
@@ -815,10 +835,11 @@ private fun stagePeakProp(
         if (moved != null) return moved
     }
 
-    // An overfull foreground still keeps every centre inside the staging limits.
-    val x = foot * SIDE_SLOPE
-    val z = WorldLayout.VIEWER_Z - foot
-    return listOf(item.copy(x = side * x, z = z), item.copy(x = -side * x, z = z)).maxBy { candidate ->
-        placed.minOfOrNull { hypot(candidate.x - it.x, candidate.z - it.z) - it.core } ?: 0f
+    // A full foreground: rows farther out, at its own size. Each is wider than the last, so a free place always comes.
+    var depth = foot
+    while (true) {
+        depth += maxOf(item.core, 0.5f)
+        val moved = slot(depth, side, false) ?: slot(depth, -side, false)
+        if (moved != null) return moved
     }
 }

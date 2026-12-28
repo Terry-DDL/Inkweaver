@@ -163,7 +163,8 @@ class TouchWorldTest {
             assertTrue("trial $trial: separate summits $bearings", bearings.zipWithNext().all { (a, b) -> b - a > 0.09f })
             val highest = summits.maxBy { it[1] }
             val third = atan2(highest[1] - 1.6f, hypot(highest[0], 7f - highest[2])) / 3f
-            val foot = mountains.minOf { m -> vertices(m).minOf { 7f - it[2] } }
+            // The rows end at the solid rock: the thin outer quarter of a crag's foot is open ground.
+            val foot = mountains.minOf { m -> 7f - m.z - (vertices(m).maxOf { it[2] } - m.z) * 0.76f }
             for (prop in subject.filter { !it.kind.airborne && it.kind != WorldKind.MOUNTAIN }) {
                 val depth = 7f - prop.z
                 assertTrue("trial $trial: ${prop.kind} $depth m ahead, the peaks' foot is at $foot",
