@@ -572,8 +572,10 @@ fun HomeStage(
                 Modifier.offset(x = dpOf(right), y = -dpOf(up)).size(dpOf(wide), dpOf(high))
             }
             TapPad(on(2, POT_PAD_WIDE_M, POT_PAD_HIGH_M)) {
+                val was = brush.held
                 brush.tapPot(SystemClock.elapsedRealtime())
-                worldSound.play(SoundEvent.BRUSH)
+                // A drag that draws keeps the brush: then nothing is heard.
+                if (brush.held != was) worldSound.play(SoundEvent.BRUSH)
                 Log.i(TAG, "pot tapped: brush held=${brush.held}")
             }
             HoldPad(on(0, SEAL_PAD_WIDE_M, SEAL_PAD_HIGH_M), onPointed = { endPress.pointed = it }) {
@@ -669,7 +671,13 @@ fun HomeStage(
                 val sheet = homeRoot.convertPositionTo(at, null) ?: at
                 scatter(things.shards, crush.burst, kept.seal, kept.sealYaw, Vector3(sheet.x + off.x, sheet.y, sheet.z + off.z))
             }
-            // On the way back the stone is gone: only the dust of its seal still flies.
+            // The burst seal begins the way back. Its place is that of the last frame, in which it was held.
+            if (burstNow) {
+                worldSound.play(SoundEvent.JADE_BREAK)
+                onStrike(SealStrike(SealKind.SECOND, kept.seal.x, kept.seal.y, kept.seal.z))
+            }
+            // Once Return has begun, by the seal or otherwise, nothing on the stone is drawn or enabled again: only the
+            // dust of its seal still flies. Nothing below this line may begin the way back.
             if (!isEntered) { flyDust(); continue }
             fun footing(x: Float, z: Float) = worldController.footing(x + off.x, z + off.z, STONE_CLEAR_M)
             fun beside() = StoneSpot.beside(
@@ -712,31 +720,22 @@ fun HomeStage(
             // Held, the seal comes towards the person.
             val ahead = place.yawDeg * (Math.PI / 180.0).toFloat()
             val come = COME_M * smoothstep(0f, 0.5f, crush.cracks)
-            if (crush.burst < 0f) {
-                val on = place.at(StoneThings.SEAL, kept.ground)
-                kept.seal = Vector3(on.x + come * sin(ahead), on.y + 0.5f * come, on.z + come * cos(ahead))
-                kept.sealYaw = place.yawDeg
-            }
-            jadeAt[0] = if (crush.burst < 0f) P3(kept.seal.x, kept.seal.y + SEAL_MIDDLE_M, kept.seal.z) else null
+            val on = place.at(StoneThings.SEAL, kept.ground)
+            kept.seal = Vector3(on.x + come * sin(ahead), on.y + 0.5f * come, on.z + come * cos(ahead))
+            kept.sealYaw = place.yawDeg
+            jadeAt[0] = P3(kept.seal.x, kept.seal.y + SEAL_MIDDLE_M, kept.seal.z)
             things.stone.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, roll = endPress.rockDeg(), scale = StoneShapes.THINGS)
             things.stone.glow(maxOf(endPress.hover * 0.8f, crush.cracks))
-            things.stone.entity.enabled = crush.burst < 0f
+            things.stone.entity.enabled = true
             things.cracks?.let {
                 it.entity.enabled = crush.cracks > 0f
                 it.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, scale = StoneShapes.THINGS)
                 it.show(crush.cracks)
             }
-            if (burstNow) {
-                worldSound.play(SoundEvent.JADE_BREAK)
-                onStrike(SealStrike(SealKind.SECOND, kept.seal.x, kept.seal.y, kept.seal.z))
-            }
-            flyDust()
-            // A pad that goes away is told of no leaving.
-            if (crush.burst >= 0f) endPress.pointed = false
             // Laid anew only when the person, the stone or what is done with it has changed.
             val look = listOf(
                 place, kept.ground, (head.x * 50f).roundToInt(), (head.y * 50f).roundToInt(), (head.z * 50f).roundToInt(),
-                endPress.pointed || crush.held || crush.cracks > 0f, crush.burst < 0f,
+                endPress.pointed || crush.held || crush.cracks > 0f,
             )
             // The pads face the person; while the seal is pointed at or held they keep still.
             val eyes = P3(head.x, head.y, head.z)
@@ -755,9 +754,7 @@ fun HomeStage(
                     val (right, up) = onPad(place.at(thing, kept.ground), middle, eyes) ?: (0f to 0f)
                     (right / PAD_STEP_M).roundToInt() * PAD_STEP_M to (up / PAD_STEP_M).roundToInt() * PAD_STEP_M
                 }
-                worldPadsEntity.layPad(crush.burst < 0f, Vector3(middle.x, middle.y, middle.z), padScale, facing)
-            } else if (look != laid && crush.burst >= 0f) {
-                worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+                worldPadsEntity.layPad(true, Vector3(middle.x, middle.y, middle.z), padScale, facing)
             }
             laid = look
             val roll = place.at(StoneThings.SCROLL, kept.ground)
