@@ -106,6 +106,13 @@ private val DESK_PADS = run {
 /** A length in a pad panel, which is [SEAL_PAD_DP] wide for [SEAL_PAD_M]. */
 private fun dpOf(metres: Float) = (metres * SEAL_PAD_DP / SEAL_PAD_M).dp
 
+/**
+ * The desk's panel is wide and holds only clear places: it has fewer dp to the metre, for a panel some thousand dp wide
+ * is not served and then nothing on it answers.
+ */
+private const val DESK_PAD_DP = 40f
+private fun deskDp(metres: Float) = (metres * DESK_PAD_DP / SEAL_PAD_M).dp
+
 /** The help beside the second seal is shown once. */
 private var endHinted = false
 
@@ -424,11 +431,11 @@ fun HomeStage(
     // Few panels, each with several places: the engine does not serve many.
     var showHint by remember { mutableStateOf(false) }
     var storyRolled by remember { mutableStateOf(false) }
-    val deskPads = attachmentPanelComponent(size = panelSize(dpOf(DESK_PADS.wide), dpOf(DESK_PADS.high))) {
+    val deskPads = attachmentPanelComponent(size = panelSize(deskDp(DESK_PADS.wide), deskDp(DESK_PADS.high))) {
         returnOnBack()
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val place = { pad: DeskLayout.Pad ->
-                Modifier.offset(x = dpOf(pad.x - DESK_PADS.x), y = -dpOf(pad.y - DESK_PADS.y)).size(dpOf(pad.wide), dpOf(pad.high))
+                Modifier.offset(x = deskDp(pad.x - DESK_PADS.x), y = -deskDp(pad.y - DESK_PADS.y)).size(deskDp(pad.wide), deskDp(pad.high))
             }
             val at = { x: Float -> place(DeskLayout.Pad(x, SEAL_PAD_Y, SEAL_PAD_M, SEAL_PAD_M)) }
             // Every scroll that lies there can be taken.
@@ -462,6 +469,7 @@ fun HomeStage(
         }
     }
     val padScale = SEAL_PAD_M / converter.dpToLength(SEAL_PAD_DP.dp, LengthUnit.Meters).coerceAtLeast(0.005f)
+    val deskScale = SEAL_PAD_M / converter.dpToLength(DESK_PAD_DP.dp, LengthUnit.Meters).coerceAtLeast(0.002f)
     fun panelEntity(name: String, panel: AttachmentPanelComponent) =
         Entity().apply { setName(name); components[AttachmentPanelComponent::class.java] = panel }
     val deskPadsEntity = remember { panelEntity("InkDeskPads", deskPads) }
@@ -679,7 +687,7 @@ fun HomeStage(
             }
             val onDesk = !isEntered && !proxyActive && w <= 0.005f
             val usable = onDesk && deskFlow.step == DeskStep.OPEN
-            deskPadsEntity.layPad(usable, Vector3(c.x + DESK_PADS.x, c.y + DESK_PADS.y, c.z + DeskLayout.PADS_Z), padScale)
+            deskPadsEntity.layPad(usable, Vector3(c.x + DESK_PADS.x, c.y + DESK_PADS.y, c.z + DeskLayout.PADS_Z), deskScale)
             desk[0]?.show(w <= 0.5f)
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
             paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec, frame.wayIn)
