@@ -373,7 +373,7 @@ internal class InkStroke3d(
             val cx = line.x(i) + dx * t - dz / l * side
             val cz = line.z(i) + dz * t + dx / l * side
             val yaw = b * 2.4f
-            val s = (0.75f + 0.25f * ((b * 3) % 4) / 3f) * grown * (2f - grown)
+            val s = BLOOM_SIZE * (0.75f + 0.25f * ((b * 3) % 4) / 3f) * grown * (2f - grown)
             for (v in 0 until bloomVertices) {
                 val o = (RIBBON_VERTICES + b * bloomVertices + v) * 3
                 val px = bloomAt[v * 3]; val pz = bloomAt[v * 3 + 2]
@@ -449,6 +449,8 @@ internal class InkStroke3d(
         const val MOST_BLOOMS = 20
         const val BLOOM_APART = 0.55f
         private const val LIE = 0.02f
+        /** Larger than in the meadow, so that they are seen opening among its grass. */
+        private const val BLOOM_SIZE = 1.5f
         private const val ACROSS = 5
         private const val ROWS = InkWay.MOST + 1
         private const val HAIRS = 6

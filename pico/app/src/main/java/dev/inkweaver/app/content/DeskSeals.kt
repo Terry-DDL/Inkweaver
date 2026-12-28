@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.util.Log
+import androidx.compose.runtime.withFrameNanos
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -86,15 +87,31 @@ internal class DeskSeals {
     class Piece(val entity: Entity, val home: Vector3)
 
     /** The jade seal in its pieces, for breaking it: hang them in a group standing where the seal stood. */
-    fun shards(): List<Piece> {
+    suspend fun shards(): List<Piece> {
         val skin = stoneSkin(SealKind.SECOND)
-        return SealModels.shards().mapIndexed { i, shard ->
-            val group = Entity().apply { setName("InkSealPiece$i") }
-            val (x, y, z) = shard.centre
-            add(group, "SealShard$i", data(shard.mesh, x, y, z), Vector3(0f, 0f, 0f), material = skin)
-            val home = Vector3(x, y, z)
-            PaintedBatchRenderer.setTransform(group, pos = home)
-            Piece(group, home)
+        // Cut beside the main thread and uploaded one piece a frame: all at once held it for seconds.
+        val broken = withContext(Dispatchers.Default) { SealModels.shards() }
+        return allOrNone { made ->
+            broken.mapIndexed { i, shard ->
+                withFrameNanos { }
+                val group = Entity().apply { setName("InkSealPiece$i") }.also { made += it }
+                val (x, y, z) = shard.centre
+                add(group, "SealShard$i", data(shard.mesh, x, y, z), Vector3(0f, 0f, 0f), material = skin)
+                val home = Vector3(x, y, z)
+                PaintedBatchRenderer.setTransform(group, pos = home)
+                Piece(group, home)
+            }
+        }
+    }
+
+    /** Builds over several frames; where it is cancelled or fails, what it had made so far is destroyed. */
+    private inline fun <T> allOrNone(build: (MutableList<Entity>) -> T): T {
+        val made = ArrayList<Entity>()
+        var done = false
+        try {
+            return build(made).also { done = true }
+        } finally {
+            if (!done) made.forEach { it.destroy() }
         }
     }
 
@@ -107,12 +124,17 @@ internal class DeskSeals {
         }
     }
 
-    fun cracks(): Cracks {
-        val group = Entity().apply { setName("InkSealCracks") }
+    suspend fun cracks(): Cracks {
+        val grown = withContext(Dispatchers.Default) { (1..CRACK_STEPS).map { SealModels.cracks(it / CRACK_STEPS.toFloat()) } }
+        return allOrNone { made -> crackSteps(grown, Entity().apply { setName("InkSealCracks") }.also { made += it }) }
+    }
+
+    private suspend fun crackSteps(grown: List<SealMesh>, group: Entity): Cracks {
         val light = unlit().also { it.setBaseColor(Color4(1f, 0.97f, 0.82f, 1f)) }
         val steps = (1..CRACK_STEPS).map { i ->
             val step = Entity().apply { setName("InkSealCrack$i") }.also { group.addChild(it) }
-            val lines = SealModels.cracks(i / CRACK_STEPS.toFloat())
+            withFrameNanos { }
+            val lines = grown[i - 1]
             // The first step may hold no line yet, and the engine takes no empty mesh.
             if (lines.indices.isNotEmpty()) add(step, "SealCrack$i", data(lines), Vector3(0f, 0f, 0f), material = light, order = 98)
             step.enabled = false
@@ -174,13 +196,13 @@ internal class DeskSeals {
         return group
     }
 
-    /** The story scroll rolled up: what is seen of it is its end. */
-    fun rolledScroll(): Entity {
+    /** The story scroll rolled up, its paper [long] times its shortest. */
+    fun rolledScroll(long: Float = 1f): Entity {
         val group = Entity().apply { setName("InkRolledStory") }
-        add(group, "StoryPaper", PaperDeskProp.buildCylinderX(0.03f, 0.018f, 0xb9ac92, 0xf0e6d2, segs = 16), Vector3(0f, 0f, 0f))
+        add(group, "StoryPaper", PaperDeskProp.buildCylinderX(0.03f * long, 0.018f, 0xb9ac92, 0xf0e6d2, segs = 16), Vector3(0f, 0f, 0f))
         add(group, "StoryTie", PaperDeskProp.buildCylinderX(0.006f, 0.0195f, 0x7a2419, 0xb33626, segs = 16), Vector3(0f, 0f, 0f))
-        add(group, "StoryKnobL", PaperDeskProp.buildKnobX(sign = -1f, baseR = 0.012f), Vector3(-0.03f, 0f, 0f))
-        add(group, "StoryKnobR", PaperDeskProp.buildKnobX(sign = 1f, baseR = 0.012f), Vector3(0.03f, 0f, 0f))
+        add(group, "StoryKnobL", PaperDeskProp.buildKnobX(sign = -1f, baseR = 0.012f), Vector3(-0.03f * long, 0f, 0f))
+        add(group, "StoryKnobR", PaperDeskProp.buildKnobX(sign = 1f, baseR = 0.012f), Vector3(0.03f * long, 0f, 0f))
         return group
     }
 

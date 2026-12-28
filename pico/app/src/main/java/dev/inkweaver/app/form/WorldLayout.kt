@@ -37,6 +37,22 @@ data class WorldItem(
     val core: Float get() = kind.core * scale * max(widthScale, depthScale)
 }
 
+/** Where the stone with the brush stands as a visit begins: so far ahead of the person and to their right. */
+internal const val STONE_AHEAD_M = 2.45f
+internal const val STONE_ASIDE_M = 1.15f
+/** What the near things of a world leave free round the stone. */
+internal const val STONE_ROOM_M = 0.35f
+/** A low thing reaches well past its core, and the stone may well stand under a tree. */
+private const val LOW_REACH_M = 0.7f
+
+/** How far a thing that takes [radius] of the ground reaches where the stone would stand. */
+internal fun stoneFootprint(kind: WorldKind, radius: Float): Float =
+    if (kind.reach > 1f && radius == kind.reach) kind.reach else minOf(kind.reach, LOW_REACH_M)
+
+/** How near to the stone's place [item] may stand: as the stone's look for a free place counts it, or nearer. */
+internal fun stoneKeepOut(item: WorldItem): Float =
+    maxOf(stoneFootprint(item.kind, item.reach), stoneFootprint(item.kind, item.core)) + STONE_ROOM_M
+
 /** A trodden path. [points] holds x and z in metres, about 0.35 m apart, from the subject outward. */
 class WorldPath(val points: FloatArray, val width: Float)
 
@@ -145,11 +161,12 @@ class WorldLayout private constructor(
                 val composer = Composer(b, world, way, plan, cancel)
                 composer.fill()
                 b.nearAnswers(world, composer.paths, plan.heavySide)
+                val left = b.clearStone(planned)
                 b.cloudFeet()
                 // What the layout added beyond the summit is left out; nothing that was drawn is.
                 val stays = staying(b.items, land)
                 val items = b.items.filter { it in stays }
-                val kept = b.items.take(planned).count { it in stays }
+                val kept = b.items.take(left).count { it in stays }
                 return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan)
             }
             if (!scenery) for (p in world.place) {
@@ -175,11 +192,12 @@ class WorldLayout private constructor(
             val filler = Filler(b, world, cancel)
             filler.fill()
             b.nearAnswers(world, filler.paths, plan.heavySide)
+            val left = b.clearStone(planned)
             b.cloudFeet()
             val land = summit ?: Land.FLAT
             val stays = staying(b.items, land)
             val items = b.items.filter { it in stays }
-            val kept = b.items.take(planned).count { it in stays }
+            val kept = b.items.take(left).count { it in stays }
             return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, filler.paths, kept, land = land, plan = plan)
         }
 
@@ -518,10 +536,13 @@ class WorldLayout private constructor(
             fun sites(slot: Int, side: Float, compact: Float): Sequence<List<WorldItem>> = sequence {
                 val props = pieces[slot]
                 // Start inside the first view, then look farther to the side if a path or the subject fills it.
-                val preferred = if (slot == 0) 31 else 34
+                val guqin = props.any { it.kind == WorldKind.GUQIN }
+                // The guqin stands well to the left and farther off: the stone is what is to be seen first.
+                val preferred = if (guqin) 45 else if (slot == 0) 31 else 34
                 val angles = if (items.any { it.drawnScenery }) (50..75).toList() else
                     (preferred..75 step 2).toList() + (preferred - 1 downTo 25).toList() + 75
-                val distances = listOf(2.1f, 2f, 2.2f) + (38 downTo 20).map { it * 0.05f }
+                val near = listOf(2.1f, 2f, 2.2f) + (38 downTo 20).map { it * 0.05f }
+                val distances = if (guqin) listOf(2.7f, 2.8f, 2.6f, 2.5f, 2.4f) + near else near
                 for (degrees in angles) {
                     val a = degrees * PI.toFloat() / 180f
                     for (distance in distances) {
@@ -537,6 +558,8 @@ class WorldLayout private constructor(
                             val padding = if (item.kind.schooling || item.kind == WorldKind.CRANE) 0.18f else 0f
                             val reach = item.reach + padding
                             fromStart(item.x, item.z) - reach >= 0.8f &&
+                                // The stone with the brush stands at the person's right hand.
+                                hypot(item.x - STONE_ASIDE_M, item.z - (VIEWER_Z - STONE_AHEAD_M)) >= maxOf(reach + STONE_ROOM_M, stoneKeepOut(item)) &&
                                 shadow.leavesView(item.x, item.z, reach) &&
                                 fits(item, inNearRing = true) &&
                                 items.none { other -> !other.drawnScenery && !other.adrift && hypot(item.x - other.x, item.z - other.z) < reach + other.reach } &&
@@ -548,8 +571,10 @@ class WorldLayout private constructor(
                 }
             }
             // On a tightly curved path the same two shapes can fit with a smaller footprint.
-            val scales = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(1f, 0.8f, 0.66f, 0.52f) else listOf(1f)
-            for (compact in scales) for (side in listOf(heavySide, -heavySide)) {
+            val scales = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(0.8f, 0.66f, 0.52f) else listOf(1f)
+            // A guqin goes to the left hand, for the stone has the right one.
+            val sides = if (pieces.first().any { it.kind == WorldKind.GUQIN }) listOf(-1f) else listOf(heavySide, -heavySide)
+            for (compact in scales) for (side in sides) {
                 val second = sites(1, -side, compact).firstOrNull() ?: continue
                 val first = sites(0, side, compact).firstOrNull { group ->
                     group.none { a -> second.any { b -> hypot(a.x - b.x, a.z - b.z) < a.reach + b.reach } }
@@ -601,6 +626,25 @@ class WorldLayout private constructor(
                 if (fits(item)) return add(item)
             }
             dropped++
+        }
+
+        /**
+         * Leaves out the small scenery that stands where the stone can always go, so that it has a free place in reach
+         * in every world. What was drawn, buildings and mountains stay. Returns how many of the first [first] are left.
+         */
+        fun clearStone(first: Int): Int {
+            // Above the clouds everything that was drawn stays (IW-279): the stone looks for another place there.
+            val stays = if (summit == null) emptySet() else items.take(first).toSet()
+            fun inTheWay(i: WorldItem) = !i.drawnScenery && i !in stays && !i.kind.airborne && i.kind !in TERRACED &&
+                i.kind != WorldKind.BRIDGE && i.kind != WorldKind.MOUNTAIN &&
+                hypot(i.x - STONE_ASIDE_M, i.z - (VIEWER_Z - STONE_AHEAD_M)) <
+                stoneKeepOut(i)
+            // What belongs to one set piece goes with it, so that nothing is left in the air.
+            val pieces = items.filter { it.piece > 0 && inTheWay(it) }.mapTo(HashSet()) { it.piece }
+            fun out(i: WorldItem) = inTheWay(i) || !i.drawnScenery && i !in stays && i.piece in pieces
+            val left = items.take(first).count { !out(it) }
+            items.removeAll(::out)
+            return left
         }
 
         private fun add(item: WorldItem) {

@@ -137,7 +137,7 @@ internal class TransitionDriver(
         mayAsk: Boolean = true,
         onBuildFailed: () -> Unit,
         sharedFailed: () -> Boolean,
-        /** True while the person looks down at Return. */
+        /** True while the person is at the way back. */
         atReturn: () -> Boolean,
         /** True while the app is not in front: nothing of the way goes on. */
         paused: () -> Boolean,
