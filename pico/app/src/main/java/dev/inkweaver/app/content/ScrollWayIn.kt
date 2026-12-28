@@ -49,7 +49,7 @@ internal object CocoonMotion {
     const val HILLS_MOST = 0.22f
     fun hills(s: Float): Float = HILLS_MOST * (1f - exp(-s.coerceAtLeast(0f) / 25f))
 
-    const val RING_ALPHA = 0.3f
+    const val RING_ALPHA = 0.33f
     /** The rings come one after another. */
     fun ring(turn: Int, s: Float): Float = RING_ALPHA * smoothstep(turn * 0.5f, turn * 0.5f + 1f, s)
 
@@ -202,7 +202,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         val middle = RING_MIDDLES[i]
         val half = 0.2f
         val rows = listOf(
-            floatArrayOf(middle - half - 0.04f, 0f, 0.6f, 0f), floatArrayOf(middle - half, 0.02f, 0.7f, 0.8f),
+            floatArrayOf(middle - half - 0.04f, 0f, 0.6f, 0f), floatArrayOf(middle - half, 0.02f, 0.55f, 1f),
             floatArrayOf(middle - half + 0.02f, 0.05f, 1.06f, 1f), floatArrayOf(middle + half * 0.5f, 0.7f, 1.04f, 0.8f),
             floatArrayOf(middle + half, 1f, 1f, 0f),
         )

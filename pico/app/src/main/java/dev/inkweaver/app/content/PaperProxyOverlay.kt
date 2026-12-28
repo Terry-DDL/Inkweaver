@@ -221,7 +221,9 @@ internal class PaperProxyOverlay {
         val colour = if (phase == EnterWorldTimeline.Phase.BLOOMING || phase == EnterWorldTimeline.Phase.STEADY) frame.bloomProgress else 0f
         val going = smoothstep(0.15f, 0.8f, colour)
         // The strokes stay the longest: they lift off the sheet as the outlines come, and go into the being.
-        val alpha = if (!there || handedOver) 0f else smoothstep(0f, 0.4f, frame.revealSec) * (1f - smoothstep(0.55f, 1f, going))
+        // While the paper winds they lie on the sheet over it, so that it does not turn them pale.
+        val kept = maxOf(smoothstep(0.5f, 4f, frame.waySec), smoothstep(0f, 0.4f, frame.revealSec))
+        val alpha = if (!there || handedOver) 0f else kept * (1f - smoothstep(0.55f, 1f, going))
         heart?.show(alpha * frame.returnFade, frame.revealSec, going, being3)
         if (colour >= 0.8f) handedOver = true
     }
