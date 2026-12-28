@@ -14,6 +14,7 @@ import dev.inkweaver.app.form.parsed
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchReaction
 import kotlin.math.hypot
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,7 +41,10 @@ class TouchWorldTest {
         // Every school target sits over the average place of its own member fish, not the middle of the world.
         for (t in schools) {
             val mover = world.movers.first { m -> m.items.any { it.x == t.anchorX && it.z == t.anchorZ } }
-            val members = t.members.map { mover.items[it] }
+            val matched = NearOutline.members(t, mover.kind, mover.items)
+            assertEquals(t.members.toList(), matched)
+            assertTrue(checkNotNull(mover.nearOutline).triangles > 0)
+            val members = matched.map { mover.items[it] }
             val cx = members.map { it.x }.average().toFloat(); val cz = members.map { it.z }.average().toFloat()
             assertEquals("school x", cx, t.x, 1e-3f); assertEquals("school z", cz, t.z, 1e-3f)
         }
@@ -108,6 +112,9 @@ class TouchWorldTest {
         for (target in cues) {
             val cue = target.nearCue!!
             val item = world.worldItems.single { it.kind == cue.scenery && it.nearAnswer != null }
+            val outline = checkNotNull(world.nearOutlines[item])
+            assertTrue(outline.transparent && outline.triangles > 0)
+            assertTrue(outline.colors[0] > outline.colors[1] && outline.colors[1] > outline.colors[2])
             assertEquals(item.x, target.x, 1e-3f)
             assertEquals(item.z, target.z, 1e-3f)
             assertTrue(cue.atSec in 0f..18.8f)
@@ -116,6 +123,12 @@ class TouchWorldTest {
         assertEquals(0f, TouchReaction.nearStir(0f), 0f)
         assertEquals(1f, TouchReaction.nearStir(0.3f), 0f)
         assertEquals(0f, TouchReaction.nearStir(1.3f), 0f)
+    }
+
+    @Test
+    fun aSheetWithTwoCoincidentSidesDoesNotGetFilledWithGold() {
+        val sheetAndShell = intArrayOf(0, 1, 2, 3, 4, 5, 1, 0, 2, 5, 6, 3)
+        assertArrayEquals(intArrayOf(3, 4, 5, 5, 6, 3), NearOutline.shellFaces(sheetAndShell))
     }
 
     @Test
