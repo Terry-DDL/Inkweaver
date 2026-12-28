@@ -4,16 +4,20 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
+import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
+import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedMeshData
@@ -59,35 +63,81 @@ internal class DeskSeals {
         fun fade(opacity: Float) = material.setOpacity(opacity.coerceIn(0f, 1f))
     }
 
-    /** The first is square and of dark red stone, the second round, tall and of pale jade. */
+    /** The seal of [kind] out of the pair [SEAL_SET]: the red one enters, the jade one returns. */
     fun stone(kind: SealKind): Stone {
         val group = Entity().apply { setName("InkSeal$kind") }
-        val square = kind == SealKind.FIRST
-        val half = HALF_M
-        val high = if (square) 0.062f else 0.085f
-        if (square) {
-            add(group, "SealBody", PaperDeskProp.buildBox(half, high * 0.5f, half, 0x3f0d0a, 0x7c2219), Vector3(0f, high * 0.5f, 0f))
-            add(group, "SealCrown", PaperDeskProp.buildBox(half * 0.62f, 0.007f, half * 0.62f, 0x3f0d0a, 0x8a2a1f), Vector3(0f, high + 0.007f, 0f))
-        } else {
-            add(group, "SealBody", PaperDeskProp.buildDiscY(half, high, 0x6f9479, 0xc8dfc6, segs = 24), Vector3(0f, high * 0.5f, 0f))
-            add(group, "SealCrown", PaperDeskProp.buildDiscY(half * 0.62f, 0.012f, 0x86a98d, 0xdcecd8, segs = 24), Vector3(0f, high + 0.006f, 0f))
-        }
-        // The carved face toward the person.
-        val face = half * 1.6f
-        add(
-            group, "SealSign",
-            WorldSkyGround.buildPaperProxyQuad(face, face), Vector3(0f, high * 0.52f, half + 0.0008f),
-            material = painted(carved(kind), "inkweaver_seal_sign_$kind"), order = 97,
-        )
+        val model = SealModels.seal(SEAL_SET, kind)
+        add(group, "SealStone$kind", data(model.mesh), Vector3(0f, 0f, 0f), material = stoneSkin(model, kind))
         val lightInk = unlit()
         val light = Entity().apply { setName("SealLightHolder") }.also { group.addChild(it) }
         add(
             light, "SealLight",
-            PaperDeskProp.buildDiscY(half * 1.7f, 0.001f, 0xffd98a, 0xffe9b8, segs = 24), Vector3(0f, 0.001f, 0f),
+            PaperDeskProp.buildDiscY(HALF_M * 1.7f, 0.001f, 0xffd98a, 0xffe9b8, segs = 24), Vector3(0f, 0.001f, 0f),
             material = lightInk,
         )
         light.enabled = false
         return Stone(group, light, lightInk)
+    }
+
+    /** A piece of the broken jade seal: its entity's origin is the piece's middle, [home] is where that sat in the whole. */
+    class Piece(val entity: Entity, val home: Vector3)
+
+    /** The jade seal in its pieces, for breaking it: hang them in a group standing where the seal stood. */
+    fun shards(): List<Piece> {
+        val skin = stoneSkin(SealModels.seal(SEAL_SET, SealKind.SECOND), SealKind.SECOND)
+        return SealModels.shards(SEAL_SET).mapIndexed { i, shard ->
+            val group = Entity().apply { setName("InkSealPiece$i") }
+            val (x, y, z) = shard.centre
+            add(group, "SealShard$i", data(shard.mesh, x, y, z), Vector3(0f, 0f, 0f), material = skin)
+            val home = Vector3(x, y, z)
+            PaintedBatchRenderer.setTransform(group, pos = home)
+            Piece(group, home)
+        }
+    }
+
+    /** The lines of light on the jade seal before it breaks; stands where the seal stands. */
+    class Cracks(val entity: Entity, private val steps: List<Entity>) {
+        /** Grown to [k] of the way, 0 to 1. */
+        fun show(k: Float) {
+            val at = if (k <= 0f) -1 else (k.coerceAtMost(1f) * steps.size).toInt().coerceAtMost(steps.size - 1)
+            steps.forEachIndexed { i, step -> step.enabled = i == at }
+        }
+    }
+
+    fun cracks(): Cracks {
+        val group = Entity().apply { setName("InkSealCracks") }
+        val light = unlit().also { it.setBaseColor(Color4(1f, 0.97f, 0.82f, 1f)) }
+        val steps = (1..CRACK_STEPS).map { i ->
+            val step = Entity().apply { setName("InkSealCrack$i") }.also { group.addChild(it) }
+            add(step, "SealCrack$i", data(SealModels.cracks(SEAL_SET, i / CRACK_STEPS.toFloat())), Vector3(0f, 0f, 0f), material = light, order = 98)
+            step.enabled = false
+            step
+        }
+        return Cracks(group, steps)
+    }
+
+    /** The print of the seal of [kind] on paper, [px] square. */
+    fun mark(kind: SealKind, px: Int = 256): Bitmap =
+        Bitmap.createBitmap(SealModels.mark(kind, px), px, px, Bitmap.Config.ARGB_8888)
+
+    private fun stoneSkin(model: SealModel, kind: SealKind): UnlitMaterial {
+        val px = SealModels.TEXTURE_PX
+        val bitmap = Bitmap.createBitmap(model.texture, px, px, Bitmap.Config.ARGB_8888)
+        val texture = WorldTextures.uploadBitmap(bitmap, "inkweaver_seal_stone_$kind").also { textures += it }
+        return PaintedBatchRenderer.makeMaterial(
+            tex = texture, sampler = sampler, blending = BlendingMode.OPAQUE,
+            culling = MaterialCullingMode.BACK, depthWrite = true, opacity = 1f,
+        ).also { materials += it }
+    }
+
+    /** [mesh] as the engine takes it, moved so that [x], [y], [z] is its origin. */
+    private fun data(mesh: SealMesh, x: Float = 0f, y: Float = 0f, z: Float = 0f): PreparedMeshData {
+        val p = mesh.positions
+        val count = p.size / 3
+        val at = List(count) { Vector3(p[it * 3] - x, p[it * 3 + 1] - y, p[it * 3 + 2] - z) }
+        val uv = List(count) { Vector2(mesh.uvs[it * 2], mesh.uvs[it * 2 + 1]) }
+        val model = MeshModel(positions = at, triangleIndices = mesh.indices.toList(), normals = null, uv0 = uv, colors = List(count) { Color4(1f, 1f, 1f, 1f) })
+        return PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(BOUND_M, BOUND_M, BOUND_M)))
     }
 
     fun bowl(): Entity {
@@ -117,18 +167,6 @@ internal class DeskSeals {
         val material = painted(bitmap, "inkweaver_seal_ring")
         add(group, "Ring", WorldSkyGround.buildPaperProxyQuad(2f, 2f), Vector3(0f, 0f, 0f), material = material, order = 110)
         return Fading(group, material)
-    }
-
-    private fun carved(kind: SealKind): Bitmap {
-        val square = kind == SealKind.FIRST
-        val bitmap = Bitmap.createBitmap(SIGN_PX, SIGN_PX, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val mid = SIGN_PX * 0.5f
-        val high = SIGN_PX * 0.74f
-        // A lit lower edge under a dark cut reads as carved.
-        canvas.drawSign(kind.sign, mid + 2f, mid + 3f, high, if (square) 0xFFD98A70.toInt() else 0xFFF2FAEF.toInt())
-        canvas.drawSign(kind.sign, mid, mid, high, if (square) 0xFFF4DCC0.toInt() else 0xFF1F4A33.toInt())
-        return bitmap
     }
 
     private fun painted(bitmap: Bitmap, name: String): UnlitMaterial {
@@ -170,7 +208,8 @@ internal class DeskSeals {
     companion object {
         /** Half the width of a stone: 5.5 cm. */
         const val HALF_M = 0.0275f
-        private const val SIGN_PX = 160
+        private const val BOUND_M = 0.13f
+        private const val CRACK_STEPS = 8
         private const val RING_PX = 256
     }
 }
