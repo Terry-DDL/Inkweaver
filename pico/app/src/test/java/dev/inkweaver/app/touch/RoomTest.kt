@@ -17,6 +17,43 @@ class RoomTest {
     @get:org.junit.Rule val seedSaid = TestSeed
 
     @Test
+    fun aSecondJumpAwayEndsTheRoomMaking() {
+        val seed = TestSeed.value
+        val rng = Random(seed)
+        repeat(24) { n ->
+            val front = rng.nextFloat() + 0.6f
+            val across = front * (0.3f + 0.3f * rng.nextFloat())
+            val top = LifePlayer.BIG_STATURE + rng.nextFloat()
+            val player = LifePlayer(
+                LifePlan(stature = top),
+                radius = front, obstacles = emptyList(), long = front > 1.2f, seed = rng.nextLong(),
+            )
+            player.frame.front = front; player.frame.across = across; player.frame.top = top
+            player.span = front; player.length = 2f * front
+            val dt = 1f / 30f
+            val direction = rng.nextFloat() * 2f * Math.PI.toFloat()
+            val dx = cos(direction)
+            val dz = sin(direction)
+            val nearX = player.posX + dx * across * 0.5f
+            val nearZ = player.posZ + dz * across * 0.5f
+            val awayX = nearX + 12f * dx
+            val awayZ = nearZ + 12f * dz
+            player.lookX = dx; player.lookZ = dz
+            player.advance(dt, awayX, awayZ)
+            repeat(6) { player.advance(dt, nearX, nearZ) }
+
+            // Allow the creature to slow down after the first jump before measuring continued movement.
+            repeat(15) { player.advance(dt, awayX, awayZ) }
+            val startX = player.posX
+            val startZ = player.posZ
+            repeat(30) { player.advance(dt, awayX, awayZ) }
+            val moved = hypot(player.posX - startX, player.posZ - startZ)
+            // Ordinary steps can continue, but it should stop circling at the room-making pace.
+            assertTrue("seed $seed being $n kept making room after the second jump: moved $moved m", moved < 1.2f)
+        }
+    }
+
+    @Test
     fun aBigBeingMakesRoomToBeSeenAfterAJump() {
         val seed = TestSeed.value
         val rng = Random(seed)

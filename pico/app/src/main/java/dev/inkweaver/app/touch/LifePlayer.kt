@@ -1034,7 +1034,9 @@ class LifePlayer(
         stillSec = if (headSpeed < 0.15f) stillSec + dt else 0f
         // Who is suddenly there has not come gently: until it can be seen whole again, it is not left standing against them.
         // Seen whole, it goes on round to their eyes while they stand; who then walks up has come gently.
-        jumpedIn = (jumped || jumpedIn) && (dist < viewDist(headX, headZ) - ROOM_SLACK || jumpedIn && madeRoom && approach <= OWN_STARTLED)
+        // Let drift decide whether to make room at the new landing.
+        if (jumped) madeRoom = false
+        jumpedIn = (jumped || jumpedIn) && (dist < viewDist(headX, headZ) - ROOM_SLACK || madeRoom && approach <= OWN_STARTLED)
         if (!jumped && mind.stage != Stage.ALONE) {
             // Only the person's own steps count, not the turning of the body under them.
             var turned = atan2(headZ - atZ, headX - atX) - atan2(lastHeadAtZ - atZ, lastHeadAtX - atX)
