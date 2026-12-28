@@ -86,6 +86,7 @@ class PreparedKitScene(
     internal val land: LandData? = null,
     /** The shape of that land, for whatever has to stand on it later. */
     val terrain: dev.inkweaver.app.form.Land? = null,
+    internal val nearOutlines: Map<TouchTarget, PreparedBatchModels> = emptyMap(),
 ) : RecyclableScene {
     @Volatile var skinBitmap: Bitmap? = skinBitmap; private set
     @Volatile var skyBitmaps: WorldTextures.SkyBitmaps? = skyBitmaps; private set
@@ -110,7 +111,11 @@ class PreparedKitScene(
     internal fun preupload(cancel: CancelCheck) {
         for ((idx, pm) in batches.withIndex()) pm.preupload("b_$idx") { cancel.check() }
         for ((idx, pf) in fields.withIndex()) pf.models.preupload("fld_$idx") { cancel.check() }
-        for ((idx, mv) in movers.withIndex()) mv.models.preupload("mv_$idx") { cancel.check() }
+        for ((idx, mv) in movers.withIndex()) {
+            mv.models.preupload("mv_$idx") { cancel.check() }
+            mv.nearOutline?.preuploadColorOnly("near_mover_$idx") { cancel.check() }
+        }
+        for ((idx, outline) in nearOutlines.values.withIndex()) outline.preuploadColorOnly("near_item_$idx") { cancel.check() }
         shadows?.preupload("shd") { cancel.check() }
         subjectShadow?.preupload("shd_subject") { cancel.check() }
         sea?.pearl?.preupload("touch_bubbles") { cancel.check() }
@@ -151,7 +156,11 @@ class PreparedKitScene(
     override fun recycleUnusedBitmaps() {
         for (b in batches) b.closeMeshes()
         for (f in fields) f.models.closeMeshes()
-        for (m in movers) m.models.closeMeshes()
+        for (m in movers) {
+            m.models.closeMeshes()
+            m.nearOutline?.closeMeshes()
+        }
+        for (outline in nearOutlines.values) outline.closeMeshes()
         shadows?.closeMeshes()
         subjectShadow?.closeMeshes()
         skinTexRef.getAndSet(null)?.close()
@@ -317,6 +326,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             cancel.check()
             PreparedMoverModels(
                 m.kind, m.items, PaintedBatchRenderer.prepareModels(m.batch, order),
+                nearOutline = m.nearOutline?.let { PaintedBatchRenderer.prepareModels(it, EnvironmentOrder.LIGHT_SHAFTS - 1) },
                 turns = if (world.palette.water != null && m.kind.schooling) MoverAnimator.schoolTurns(InstancePose.fromWorldItems(m.items)) else null,
             )
         }
@@ -339,6 +349,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } else null
         val skyKey = SkyKey.of(
             world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting, world.ground),
+            if (world.land.summit) CloudSea.of(world.mood) else null,
         )
         val skyBmp = if (environment.skyKey != skyKey) {
             cancel.check()
@@ -361,6 +372,11 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             if (pearlBatch == null) Log.w("InkweaverWorld", "touch bubbles skipped: BUBBLES mesh missing")
             PreparedSea(SeaLight.prepare(world.palette, seed, world.land), floats = subjectFloats(world), pearl = pearlBatch?.let { PaintedBatchRenderer.prepareModels(it, order = 0) })
         } else null
+        val worldTargets = TouchWorld.targetsOf(world, source as? FormDesign)
+        val nearOutlines = world.nearOutlines.mapNotNull { (item, outline) ->
+            val target = worldTargets.firstOrNull { NearOutline.matches(it, item) } ?: return@mapNotNull null
+            target to PaintedBatchRenderer.prepareModels(outline, EnvironmentOrder.LIGHT_SHAFTS - 1)
+        }.toMap()
         val scene = PreparedKitScene(
             ground = world.ground,
             groundKey = gKey,
@@ -384,7 +400,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             sea = sea,
             design = source as? FormDesign,
             // A drawing made only of further subjects has no first one to touch.
-            touchTargets = TouchWorld.targetsOf(world, source as? FormDesign)
+            touchTargets = worldTargets
                 .filterNot { others.isNotEmpty() && acts.subjectBatches.isEmpty() && (it.kind == TouchKind.SUBJECT || it.kind == TouchKind.CREATURE) } +
                 others.map { it.target } + PreparedActs.targets(acts, world.setting),
             others = others,
@@ -399,6 +415,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             buildMs = SystemClock.elapsedRealtime() - startMs,
             land = if (world.land.flat) null else LandData.of(world.land, world.sunDir),
             terrain = world.land,
+            nearOutlines = nearOutlines,
         )
         // Register first inside scene, then upload, so recycleUnusedBitmaps() owns every cleanup path uniformly.
         try {

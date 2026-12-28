@@ -80,7 +80,9 @@ internal class Placer(
         min(WorldLayout.around(p.item, land).min(), land.lowest(p.item.x, p.item.z, WorldLayout.footing(p.item))) - 0.12f * p.item.scale
     } else Float.POSITIVE_INFINITY
 
-    fun add(mesh: ItemMesh) {
+    fun add(mesh: ItemMesh, nearOutline: ((PaintedBatch) -> Unit)? = null) {
+        val warm = nearOutline?.let { NearOutline.buffer(layer, sways) }
+        val paintedLines = warm != null && mesh.pieces.any { it.line > 0f && !it.clear }
         for (piece in mesh.pieces) {
             val m = piece.mesh
             val positions = place(m.positions)
@@ -115,8 +117,13 @@ internal class Placer(
             if (p.item.dark) deepen(paint)
             if (piece.clear) rim(positions, normals, paint, CENTER)
             out.of(PaintTexture.GRAIN, layer, piece.clear, open = piece.open, sways = sways).addMetric(positions, normals, m.indices, paint)
+            if (warm != null && !piece.clear && (piece.line > 0f || !paintedLines)) {
+                val view = if (paintedLines) CENTER else NearOutline.visitor
+                NearOutline.add(warm, painter, positions, normals, m.indices, view, piece.line * p.line)
+            }
             if (piece.line > 0) contour(painter, out.of(PaintTexture.SOLID, layer, sways = sways), positions, normals, m.indices, CENTER, piece.line * p.line)
         }
+        if (warm != null) warm.build()?.let { nearOutline?.invoke(it) }
         val sea = palette.water != null
         val seaLight = if (sea) Painter.refractSeaLight(painter.light) else painter.light
         for (leaf in mesh.foliage) {

@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Color
 import android.graphics.Rect
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
@@ -445,7 +446,33 @@ object WorldTextures {
             }
             strip(0, w - shift, shift)
             strip(w - shift, w, 0)
+            drawSea(resources, key, color)
             return color
+        } finally {
+            source.recycle()
+        }
+    }
+
+    /** Paints the sea of cloud over the lower half of [sky], turned as far as the sky above it. */
+    internal fun drawSea(resources: Resources, key: SkyKey, sky: Bitmap) {
+        val sea = key.sea ?: return
+        val id = when (sea) {
+            CloudSea.DAWN -> R.drawable.sea_dawn
+            CloudSea.NOON -> R.drawable.sea_noon
+            CloudSea.DUSK -> R.drawable.sea_dusk
+            CloudSea.NIGHT -> R.drawable.sea_night
+            CloudSea.STORM -> R.drawable.sea_storm
+        }
+        val source = BitmapFactory.decodeResource(resources, id) ?: return
+        try {
+            val w = sky.width
+            val half = sky.height / 2
+            val canvas = Canvas(sky)
+            val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
+            val shift = Math.floorMod(kotlin.math.round(sea.sky.offsetU(key.toward.toFloatArray()) * w).toInt(), w)
+            for (left in intArrayOf(shift - w, shift)) {
+                canvas.drawBitmap(source, null, Rect(left, half, left + w, sky.height), smooth)
+            }
         } finally {
             source.recycle()
         }

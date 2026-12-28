@@ -47,6 +47,9 @@ import com.pico.spatial.ui.foundation.content.attachmentPanelComponent
 import com.pico.spatial.ui.foundation.content.panelSize
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
+import com.pico.spatial.ui.input.pointer.InteractionKindExtra
+import com.pico.spatial.ui.input.pointer.interactionKindExtra
+import com.pico.spatial.ui.input.pointer.position3d
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
@@ -700,6 +703,22 @@ fun HomeStage(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        when (event.type) {
+                            PointerEventType.Enter, PointerEventType.Move -> {
+                                val hit = event.changes.firstOrNull { it.interactionKindExtra != InteractionKindExtra.Unknown }?.position3d()
+                                worldController.pointAt(hit?.let {
+                                    subjectLocalOf(viewContent.value, worldController, Vector3(it.x, it.y, it.z))
+                                })
+                            }
+                            PointerEventType.Exit -> worldController.pointAt(null)
+                        }
+                    }
+                }
+            }
+            .pointerInput(Unit) {
                 // Touch (IW-16A): a tap on an invisible world collider is reported once to the controller, which decides
                 // whether the world stands. Drawing on the paper, the desk's pads and the control bar keep their own input.
                 detectSpatialTapGesture(context, TargetEntity.any { it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
@@ -906,13 +925,17 @@ private fun subjectLocalOf(content: SpatialViewContent?, controller: WorldSceneC
 private fun headInSubjectLocal(provider: HMDTrackingProvider, controller: WorldSceneController): FloatArray? {
     val pose = provider.latestData?.hmdPose ?: return null
     val local = controller.stageToSubjectLocal(pose.position) ?: return null
-    // Where the head is turned, over the ground: a point a metre along the view, taken into the same frame.
+    // A point a metre along the view, taken into the same frame as the touch targets.
     val q = pose.rotation
     val at = pose.position
     val ahead = controller.stageToSubjectLocal(
-        Vector3(at.x - 2f * (q.x * q.z + q.w * q.y), at.y, at.z - (1f - 2f * (q.x * q.x + q.y * q.y))),
+        Vector3(
+            at.x - 2f * (q.x * q.z + q.w * q.y),
+            at.y - 2f * (q.y * q.z - q.w * q.x),
+            at.z - (1f - 2f * (q.x * q.x + q.y * q.y)),
+        ),
     ) ?: return floatArrayOf(local.x, local.y, local.z)
-    return floatArrayOf(local.x, local.y, local.z, ahead.x - local.x, ahead.z - local.z)
+    return floatArrayOf(local.x, local.y, local.z, ahead.x - local.x, ahead.z - local.z, ahead.y - local.y)
 }
 
 /** The person's head in stage metres, or null without head data. */

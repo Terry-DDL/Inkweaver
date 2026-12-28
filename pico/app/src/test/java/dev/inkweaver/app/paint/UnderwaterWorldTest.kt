@@ -38,11 +38,6 @@ class UnderwaterWorldTest {
 
     private fun check(label: String, w: PaintedWorld) {
         checkWorld(label, w)
-        if (SkyPlan.isActive(w.ground)) {
-            // The cloud world starts on a summit with foothill rocks and opens onto a flight corridor.
-            assertEquals("$label flight corridor must be open", 0, w.countMiddleIntruders())
-            return
-        }
         val nearPieces = w.worldItems.filter { it.nearAnswer != null }.map { it.piece }.toSet()
         val near = w.itemRanges.filterKeys { it.piece in nearPieces }.values.flatten().groupBy { it.batch }
         for (b in w.everything { it.piece !in nearPieces }) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) for (i in b.positions.indices step 3) {

@@ -18,6 +18,7 @@ import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.Mood
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.paint.CloudSea
 import dev.inkweaver.app.paint.WorldLight
 import dev.inkweaver.app.form.WorldPlan
 import dev.inkweaver.app.touch.ActPlayer
@@ -38,9 +39,14 @@ import dev.inkweaver.app.touch.ProximityState
 import dev.inkweaver.app.touch.ProximityZone
 import dev.inkweaver.app.paint.RigDrive
 import dev.inkweaver.app.paint.SubjectActPlan
+import dev.inkweaver.app.paint.NearOutline
+import dev.inkweaver.app.paint.TouchWorld
+import dev.inkweaver.app.touch.NearAttention
+import dev.inkweaver.app.touch.TouchTarget
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import kotlin.math.atan2
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -53,8 +59,8 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.system.exitProcess
 
-private const val USE = """look.sh <answer.json> [--from person|front|three|side] [--at metres] [--times 0,2,4] [--being]
-    [--sky panorama.rgb] [--fov 79] [--mood dawn] [--ground grass] [--light sun] [--setting land] [--seed 7] [--size 640x480] [--before name] [--from head|headfront] out.png (made-SEED.json is a made-up being)"""
+private const val USE = """look.sh <answer.json> [--from person|front|three|side] [--at metres] [--times 0,2,4] [--being] [--near-sign guqin]
+    [--sky panorama.rgb] [--sea sea.rgb] [--fov 79] [--mood dawn] [--ground grass] [--light sun] [--setting land] [--seed 7] [--size 640x480] [--before name] [--from head|headfront] out.png (made-SEED.json is a made-up being)"""
 
 /** One picture of an answer as the app paints and moves it, without an emulator (docs/fast-loop.md). */
 fun main(args: Array<String>) {
@@ -420,8 +426,27 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
 
     val ground = if (being) null else ground(world)
     val around = if (being) emptyList() else surroundings(world)
-    val sky = if (being) null else o["sky"]?.let { readRawPicture(File(it)) }
+    val above = if (being) null else o["sky"]?.let { readRawPicture(File(it)) }
     val panorama = SkyPanorama.of(world.mood, world.light, world.setting, world.ground)
+    // A sea of cloud fills the lower half of the sphere, turned until its light agrees with the sky's.
+    val sky = above?.let { top ->
+        val sea = o["sea"]?.let { readRawPicture(File(it)) } ?: return@let top
+        require(sea.w == top.w && sea.h == top.h) { "Sky and sea must be the same size" }
+        val turn = CloudSea.of(world.mood).sky.offsetU(world.sunDir) - (panorama ?: return@let top).offsetU(world.sunDir)
+        val shift = Math.floorMod(Math.round(turn * sea.w), sea.w) * 3
+        val row = sea.w * 3
+        val both = top.rgb.copyOf(row * top.h * 2)
+        for (y in 0 until sea.h) {
+            sea.rgb.copyInto(both, (top.h + y) * row + shift, y * row, (y + 1) * row - shift)
+            sea.rgb.copyInto(both, (top.h + y) * row, (y + 1) * row - shift, (y + 1) * row)
+        }
+        Picture(top.w, top.h * 2, both)
+    }
+    val near = o["near-sign"]?.let { name ->
+        TouchWorld.targetsOf(world, d).firstOrNull { it.nearCue?.scenery?.name.equals(name, ignoreCase = true) }
+            ?: error("No near target named $name")
+    }
+    val warm = near?.let { nearSignBatches(world, it, eye) }.orEmpty()
 
     val times = (o["times"] ?: "0").split(",").map { it.toFloat() }.sorted()
     val pictures = ArrayList<Picture>()
@@ -437,7 +462,8 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         val posed = stage.posedBatches(away)
         val life = stage.life
         val squash = life.squashY.coerceIn(0.6f, 1.45f)
-        val target = if (face != null) floatArrayOf(face.x + life.offsetX, life.offsetY + (face.y - headR * 0.15f) * life.scaleMul * squash, face.z + life.offsetZ)
+        val target = if (near != null) floatArrayOf(near.x, near.y, near.z)
+        else if (face != null) floatArrayOf(face.x + life.offsetX, life.offsetY + (face.y - headR * 0.15f) * life.scaleMul * squash, face.z + life.offsetZ)
         else floatArrayOf(midX + life.offsetX, life.offsetY + midY * life.scaleMul * squash, midZ + life.offsetZ)
         val fov = o["fov"]?.toFloat() ?: if (face != null) 40f else if (away < 1.5f) 70f else 55f
         val render = Renderer(width, height, eye, target, fov)
@@ -455,6 +481,7 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
         for (b in all.filter { !it.transparent } + all.filter { it.transparent }) {
             render.draw(b, if (b.texture == PaintTexture.SKIN && stage.skin != null) stage.skin else sheetTexture(b.texture))
         }
+        for (outline in warm) render.draw(outline, null)
         pictures += render.picture()
     }
     val row = Picture(width * pictures.size + 8 * (pictures.size - 1), height)
@@ -489,7 +516,10 @@ private fun ground(world: PaintedWorld): Pair<PaintedBatch, (Float, Float, Float
     var at = 0
     for (j in 0 until side - 1) for (i in 0 until side - 1) {
         val a = j * side + i
-        for (v in intArrayOf(a, a + side, a + 1, a + 1, a + side, a + side + 1)) idx[at++] = v
+        // Beyond the foot of a summit there is no ground; the triangle stays empty.
+        val x = i - reach + 0.5f; val z = j - reach + 0.5f
+        val gone = hypot(x, z) > world.land.end(atan2(z, x))
+        for (v in intArrayOf(a, a + side, a + 1, a + 1, a + side, a + side + 1)) idx[at++] = if (gone) a else v
     }
     val white = FloatArray(side * side * 4) { 1f }
     val mesh = PaintedBatch(PaintTexture.SOLID, PaintLayer.NEAR, pos, uv, white, white, idx)
@@ -558,4 +588,28 @@ private fun copy(
         p[k] = x + px * c + pz * s; p[k + 1] = y + b.positions[k + 1] * height; p[k + 2] = z + pz * c - px * s
     }
     return PaintedBatch(b.texture, b.layer, p, b.uvs, b.colors, b.inkColors, b.indices, b.transparent, b.twoSided)
+}
+
+/** Shows the actual outline batches at the peak of one attention cue. Movers are at their layout pose. */
+private fun nearSignBatches(world: PaintedWorld, target: TouchTarget, eye: FloatArray): List<PaintedBatch> {
+    val cue = NearAttention(listOf(target))
+    cue.advance(0f, target, null, 0f)
+    val opacity = cue.strength(target, 0.3f)
+    val still = world.nearOutlines.filterKeys { NearOutline.matches(target, it) }.values.map {
+        val d = NearOutline.depthOffset(target.x, target.y, target.z, eye)
+        copy(it, d[0], d[1], d[2], 0f, 1f)
+    }
+    val moving = world.movers.flatMap { mover ->
+        val shell = mover.nearOutline ?: return@flatMap emptyList()
+        NearOutline.members(target, mover.kind, mover.items).map { i ->
+            val item = mover.items[i]
+            val d = NearOutline.depthOffset(item.x, item.y, item.z, eye)
+            copy(shell, item.x + d[0], item.y + d[1], item.z + d[2], item.yaw, item.scale)
+        }
+    }
+    return (still + moving).map { b ->
+        val paint = b.colors.copyOf()
+        for (i in 3 until paint.size step 4) paint[i] *= opacity
+        PaintedBatch(b.texture, b.layer, b.positions, b.uvs, paint, b.inkColors, b.indices, transparent = true)
+    }.also { check(it.isNotEmpty()) { "No outline for ${target.nearCue?.scenery}" } }
 }

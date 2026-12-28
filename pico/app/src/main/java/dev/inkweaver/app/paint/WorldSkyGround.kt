@@ -164,7 +164,7 @@ object WorldSkyGround {
                 val wobble = if (irregularAmp > 0f) {
                     (sin(ang * 3f + 0.7f) * 0.50f + sin(ang * 7f - 1.4f) * 0.32f + sin(ang * 11f + 2.3f) * 0.18f) * irregularAmp
                 } else 0f
-                val r = (baseR + wobble * (if (ir == 0 && innerR <= 0f) 0f else 1f)).coerceAtLeast(0f)
+                val r = (baseR + wobble * (if (ir == 0 && innerR <= 0f) 0f else 1f)).coerceAtLeast(0f).coerceAtMost(land.end(ang))
                 val x = cos(ang) * r
                 val z = sin(ang) * r
                 val high = land.height(x, z)
@@ -198,7 +198,7 @@ object WorldSkyGround {
         }
         return PreparedMeshData(
             model = MeshModel(positions = pos, triangleIndices = idx, normals = null, uv0 = uv, colors = col),
-            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(outerR + irregularAmp, if (land.flat) 0.1f else Land.LIMIT, outerR + irregularAmp)),
+            bounds = BoundingBox(Vector3(0f, y, 0f), Vector3(outerR + irregularAmp, if (land.flat) 0.1f else if (land.summit) Land.FALL else Land.LIMIT, outerR + irregularAmp)),
         )
     }
 
@@ -219,7 +219,7 @@ object WorldSkyGround {
      * slopes turning away fall into shade. Level ground stays white.
      */
     private fun shade(land: Land, x: Float, z: Float, light: FloatArray): Float {
-        if (land.flat) return 1f
+        if (land.flat || land.summit) return 1f
         val dx = land.height(x + 0.5f, z) - land.height(x - 0.5f, z)
         val dz = land.height(x, z + 0.5f) - land.height(x, z - 0.5f)
         // Normal of heightfield is (-dx, 1, -dz); dot with Painter.LIGHT horizontal gives sun-facing slope.

@@ -65,7 +65,7 @@ class WorldLayout private constructor(
         /** Unique yaw grouping marker so the near school is always split into its own touchable school target (IW-37). */
         const val NEAR_SCHOOL_YAW = 0.137f
 
-        private const val VIEWER_Z = 7f
+        internal const val VIEWER_Z = 7f
         private const val TRIES = 24
         private const val GROVES = 9
         private const val INNER = 5
@@ -98,7 +98,11 @@ class WorldLayout private constructor(
             val plan = PlacePlan.of(seed, world.mood, SkyPanorama.of(world.mood, world.light, world.setting, world.ground))
             val b = Builder(shadow, random, limits.worldItems)
             // In a land world nothing tall may stand before the sun or moon (IW-213); SkyPlan does this for the clouds.
-            if (world.setting == Setting.LAND && world.ground != Ground.CLOUD && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
+            if ((world.setting == Setting.LAND || world.ground == Ground.CLOUD) && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
+            // Above the clouds the person stands on a summit, level as far as the being needs.
+            val summit = if (world.ground == Ground.CLOUD && world.setting != Setting.UNDERWATER) {
+                Land(null, max(Land.LEVEL, shadow.reach + 1f), seed = seed, summit = true)
+            } else null
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
                 // The design's own placements and flyers stay; the rest is composed, without stock furniture.
@@ -106,15 +110,18 @@ class WorldLayout private constructor(
                 for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(s.count) { b.flyer(s.kind) }
                 val planned = b.items.size
                 val sea = world.setting == Setting.UNDERWATER
-                // Water and clouds stay level.
-                val land = if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
+                // Water stays level.
+                val land = summit ?: if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
                     Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
                 } else Land.FLAT
                 b.land = land
                 val composer = Composer(b, world, way, plan, cancel)
                 composer.fill()
                 b.nearAnswers(world, composer.paths, plan.heavySide)
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(b.items, land), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
+                // What the design put farther out than a summit reaches is left out.
+                val items = b.items.filter { SkyPlan.onSummit(it, land) }
+                val kept = b.items.take(planned).count { SkyPlan.onSummit(it, land) }
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan)
             }
             for (p in world.place) {
                 cancel.check()
@@ -138,7 +145,10 @@ class WorldLayout private constructor(
             val filler = Filler(b, world, cancel)
             filler.fill()
             b.nearAnswers(world, filler.paths, plan.heavySide)
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan)
+            val land = summit ?: Land.FLAT
+            val items = b.items.filter { SkyPlan.onSummit(it, land) }
+            val kept = b.items.take(planned).count { SkyPlan.onSummit(it, land) }
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, items, b.dropped, shadow.reach, world.setting, filler.paths, kept, land = land, plan = plan)
         }
 
         /**
