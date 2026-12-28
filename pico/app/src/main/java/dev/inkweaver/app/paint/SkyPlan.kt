@@ -36,14 +36,14 @@ internal object SkyPlan {
     internal fun foot(item: WorldItem) = if (item.kind == WorldKind.ROCK || item.kind.core >= 1f) item.reach else item.core
 
     /**
-     * Whether [item] has ground under all of its foot. A mountain is never on a summit: the ranges beyond the cloud
-     * take its place.
+     * Whether [item] may be in a world with this [land]: it has ground under all of its foot, or it flies, or it was
+     * drawn and stands in the sea of cloud. A mountain that nobody drew is never there.
      */
     internal fun onSummit(item: WorldItem, land: Land): Boolean {
         if (!land.summit) return true
         // No lantern hangs close before the person above the clouds (IW-255b).
         if (item.kind == WorldKind.LANTERN && item.nearAnswer != null) return false
-        if (!grounded(item)) return true
+        if (item.adrift || !grounded(item)) return true
         if (item.kind == WorldKind.MOUNTAIN) return false
         // The place at the right hand stays free for the stone.
         return land.onTop(item.x, item.z, foot(item)) && (item.drawnScenery || !sceneryPocket(item.x, item.z, foot(item)))
@@ -56,13 +56,15 @@ internal object SkyPlan {
     /**
      * How far the world has to be moved for a person at [head] (layout metres with the world already moved by [was]),
      * so that they never stand past the rim of a summit: x and z. It stays [was] while the person is short of the rim,
-     * while there is no head, and without a summit. Past the rim the world goes to the nearest place of the rim, so
+     * while there is no head, and without a summit. When the person is [entering] past the rim, the summit is laid
+     * around them instead: its middle comes to where they stand. Past the rim the world goes to the nearest place of the rim, so
      * that it never moves farther than the person did.
      */
-    internal fun rimShift(land: Land?, head: FloatArray?, was: FloatArray): FloatArray {
+    internal fun rimShift(land: Land?, head: FloatArray?, was: FloatArray, entering: Boolean = false): FloatArray {
         if (land == null || !land.summit || head == null || !head[0].isFinite() || !head[2].isFinite()) return was
         val dx = head[0]; val dz = head[2] - VIEWER_Z
         if (hypot(dx, dz) <= land.edge(atan2(dz, dx)) - RIM_KEPT) return was
+        if (entering) return floatArrayOf(was[0] + dx, was[1] + dz)
         var nearX = dx; var nearZ = dz; var least = Float.MAX_VALUE
         var ax = land.edge(0f) - RIM_KEPT; var az = 0f
         for (i in 1..RIM_SIDES) {

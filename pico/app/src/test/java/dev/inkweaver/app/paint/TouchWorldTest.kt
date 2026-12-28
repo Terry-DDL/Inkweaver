@@ -45,18 +45,21 @@ class TouchWorldTest {
             val seed = random.nextLong()
             val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
             val subject = world.worldItems.filter { it.drawnScenery }
-            // Above the clouds the far ranges stand for a drawn mountain, and no lantern hangs close before the person.
-            val standing = d.world.place.filter { ground != "cloud" || it.kind != WorldKind.MOUNTAIN }
-            assertEquals("trial $trial named placements", standing.size, subject.size)
-            assertEquals(standing.map { it.scale }, subject.map { it.scale })
-            assertEquals(standing.indices.sortedBy { standing[it].x }, subject.indices.sortedBy { subject[it].x })
-            assertEquals(standing.indices.sortedBy { standing[it].z }, subject.indices.sortedBy { subject[it].z })
+            assertEquals("trial $trial named placements", d.world.place.size, subject.size)
+            assertEquals(d.world.place.map { it.scale }, subject.map { it.scale })
+            if (ground != "cloud") assertEquals(d.world.place.indices.sortedBy { d.world.place[it].x }, subject.indices.sortedBy { subject[it].x })
+            if (ground != "cloud") assertEquals(d.world.place.indices.sortedBy { d.world.place[it].z }, subject.indices.sortedBy { subject[it].z })
             val answers = world.worldItems.mapNotNull { it.nearAnswer }.toSet()
+            // Above the clouds no lantern hangs close before the person (IW-255b).
             if (ground == "cloud") assertTrue("trial $trial has no near answer", answers.isNotEmpty())
             else assertEquals("trial $trial near answers", setOf(0, 1), answers)
-            // Without its mountain the drawn scene has no middle to measure from.
-            if (standing.size < d.world.place.size) return@repeat
-            val vertices = subject.flatMap { item ->
+            // Above the clouds small things stand on the meadow and large ones rise beyond its rim; only the large ones
+            // keep the places of a drawn scene.
+            val cloudy = ground == "cloud"
+            if (cloudy) for (item in subject) assertTrue("trial $trial $item neither on the meadow nor in the cloud",
+                item.adrift || world.land.onTop(item.x, item.z, SkyPlan.foot(item)))
+            val scene = subject.filter { !cloudy || it.adrift }
+            val vertices = scene.flatMap { item ->
                 world.itemRanges.getValue(item).filter { !it.batch.transparent && it.batch.texture == PaintTexture.GRAIN }.flatMap { range ->
                     (range.from until range.to).map { v ->
                         val p = range.batch.positions
@@ -65,9 +68,10 @@ class TouchWorldTest {
                 }
             }
             val nearest = vertices.minOf { hypot(it[0], it[2] - 7f) }
-            assertTrue("trial $trial rendered foot is $nearest metres away", nearest in 5f..6f)
+            if (cloudy) assertTrue("trial $trial rendered foot is $nearest metres away", nearest >= world.land.level)
+            else assertTrue("trial $trial rendered foot is $nearest metres away", nearest in 5f..6f)
             val angles = vertices.map { Math.toDegrees(kotlin.math.atan2(it[0], 7f - it[2]).toDouble()) }
-            assertTrue("trial $trial spans ${angles.min()} to ${angles.max()} degrees",
+            if (!cloudy) assertTrue("trial $trial spans ${angles.min()} to ${angles.max()} degrees",
                 angles.min() in -55.0..-28.0 && angles.max() in 28.0..55.0)
             if (grand) {
                 val peak = vertices.maxBy { it[1] }

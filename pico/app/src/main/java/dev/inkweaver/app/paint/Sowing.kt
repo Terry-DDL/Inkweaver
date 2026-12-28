@@ -95,7 +95,7 @@ internal class Sowing(
         if (scenery && sceneryPocket(x, z, bed.plant.reach * scale)) return
         val plant = bed.plant
         val s = min(scale, room(x, z, plant.reach * scale) / plant.height)
-        if (!land.onTop(x, z, 0.1f) || s < scale * SMALLEST || trodden(x, z) || items.any { blocks(it, x, z) }) return
+        if (!land.onTop(x, z, 0.1f) || s < scale * SMALLEST || trodden(x, z) || items.any { !it.adrift && blocks(it, x, z) }) return
         for (v in floatArrayOf(x, 0f, z, yaw ?: dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
     }
 
@@ -105,7 +105,7 @@ internal class Sowing(
             val x = p.points[i] + dice.range(-0.06f, 0.06f); val z = p.points[i + 1] + dice.range(-0.06f, 0.06f)
             val s = dice.range(1.05f, 1.45f)
             if (scenery && sceneryPocket(x, z, bed.plant.reach * s)) continue
-            if (land.onTop(x, z, 0.1f) && items.none { blocks(it, x, z) }) for (v in floatArrayOf(x, 0f, z, dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
+            if (land.onTop(x, z, 0.1f) && items.none { !it.adrift && blocks(it, x, z) }) for (v in floatArrayOf(x, 0f, z, dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
         }
     }
 
@@ -115,7 +115,7 @@ internal class Sowing(
     /** Whether ground is free of paths and of everything that stands on it, [margin] metres around included. */
     fun open(x: Float, z: Float, margin: Float) =
         land.onTop(x, z, margin) && paths.none { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 + margin } } &&
-            items.none { blocks(it, x, z, margin) }
+            items.none { !it.adrift && blocks(it, x, z, margin) }
 
     private fun trodden(x: Float, z: Float) = paths.any { p -> p.points.indices.any { it % 2 == 0 && hypot(p.points[it] - x, p.points[it + 1] - z) < p.width / 2 } }
 

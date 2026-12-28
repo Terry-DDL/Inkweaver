@@ -136,13 +136,16 @@ class WorldSceneController {
     }
 
     private var rimShift = floatArrayOf(0f, 0f)
+    private var onSummit = false
 
     /**
      * Above the clouds the person cannot go past the rim: the world goes with them (IW-255b). The shift is kept
      * while there is no head, eases out as the world is gathered back and ends with the world.
      */
     fun holdAtRim(head: FloatArray?) {
-        val moved = SkyPlan.rimShift(standing?.terrain, head, rimShift)
+        val land = standing?.terrain
+        val moved = SkyPlan.rimShift(land, head, rimShift, entering = !onSummit)
+        if (land?.summit == true && head != null && head[0].isFinite() && head[2].isFinite()) onSummit = true
         if (moved[0] == rimShift[0] && moved[1] == rimShift[1]) return
         rimShift = moved
         rootEntity.components[TransformComponent::class.java]
@@ -318,6 +321,7 @@ class WorldSceneController {
         activeSteadyTris = 0; activeDrawCalls = 0
         walkOffset = Vector3.ZERO
         walkYawDeg = 0f
+        onSummit = false
         if (rimShift[0] != 0f || rimShift[1] != 0f) {
             rimShift = floatArrayOf(0f, 0f)
             rootEntity.components[TransformComponent::class.java]?.setPosition(Vector3(0f, 0f, 0f))

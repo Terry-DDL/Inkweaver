@@ -5,7 +5,6 @@ import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import java.util.Random
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -17,12 +16,13 @@ class WorldLayoutTest {
         for ((n, i) in w.items.withIndex()) {
             assertTrue("$label $i", listOf(i.x, i.y, i.z, i.yaw, i.scale).all { it.isFinite() } && i.scale > 0)
             val r = hypot(i.x, i.z)
-            if (!i.drawnScenery && i.piece !in nearPieces) {
+            // What stands in the sea of cloud is past the rim of a summit, where nobody walks.
+            if (!i.drawnScenery && !i.adrift && i.piece !in nearPieces) {
                 assertTrue("$label ring $i", r + i.reach <= WorldLayout.RING_INNER || r - i.reach >= WorldLayout.RING_OUTER)
             }
             for (m in w.items.drop(n + 1)) {
                 // The painted-surface check covers the clearance between the two front groups.
-                if (i.drawnScenery && m.piece in nearPieces) continue
+                if (i.drawnScenery && m.piece in nearPieces || i.adrift && m.adrift) continue
                 assertTrue("$label $i overlaps $m", !overlaps(i, m))
             }
             for (mesh in meshes) for (v in mesh.positions.indices step 3) {
@@ -84,8 +84,6 @@ class WorldLayoutTest {
                 } else {
                     d.world.place.size + d.world.scatter.filter { it.kind == WorldKind.CRANE || it.kind == WorldKind.BUTTERFLY }.sumOf { it.count }
                 }
-                // Above the clouds whatever lies beyond the rim is left out; SkyPlanTest measures that.
-                if (built.world.land.summit) continue
                 assertEquals("$name $seed", asked, built.world.items.take(built.world.planned).count { it.kind != WorldKind.OLD_TREE } + built.world.dropped)
                 if (asked > 0) assertTrue("$name $seed dropped ${built.world.dropped} of $asked", built.world.dropped <= asked / 10)
             }
@@ -123,8 +121,7 @@ class WorldLayoutTest {
 
     @Test
     fun placementsAroundASculptureStayNearWhereTheyWereAsked() {
-        // Over water: above the clouds what was asked beyond the rim is left out.
-        val d = parsed(File("src/test/resources/form/design-fish.json").readText().replace("\"cloud\"", "\"water\""))
+        val d = design("fish")
         val w = WorldLayout.of(d, 1)
         assertTrue(w.items.size > d.world.place.size)
         d.world.place.forEachIndexed { n, p ->

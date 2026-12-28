@@ -27,6 +27,7 @@ import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldPlan
+import dev.inkweaver.app.form.parsed
 import kotlin.math.hypot
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -110,7 +111,7 @@ class SkyPlanTest {
             assertTrue(label, land.summit)
             assertEquals(label, Ground.GRASS, w.ground)
             assertTrue("$label triangles ${w.triangles}", w.triangles <= PaintLimits().triangles)
-            for (item in w.worldItems) if (!item.kind.airborne && !WorldKit.moves(item.kind)) {
+            for (item in w.worldItems) if (!item.adrift && !item.kind.airborne && !WorldKit.moves(item.kind)) {
                 assertTrue("$label a mountain stands on the summit", item.kind != WorldKind.MOUNTAIN)
                 val wide = if (item.kind == WorldKind.ROCK || item.kind.core >= 1f) item.reach else item.core
                 assertStands("$label ${item.kind}", land, item.x, item.z, wide)
@@ -217,6 +218,63 @@ class SkyPlanTest {
             val layout = WorldLayout.of(FormDesign("Wide", "", DesignKind.LANDSCAPE, null, Skin(SkinPattern.NONE, 0, 0, 0f), emptyList(), emptyList(), plan), 1L + n)
             val pieces = layout.items.filter { it.drawnScenery }
             assertEquals("seed=${TestSeed.value} world $n lost a drawn piece", drawn.size, pieces.size)
+        }
+    }
+
+    /** Every thing with a place of its own was drawn. Above the clouds it is on the meadow or rises from the cloud. */
+    @Test
+    fun everyDrawnThingIsInTheWorldAboveTheClouds() {
+        val rng = Random(TestSeed.value)
+        val kinds = WorldKind.entries.filter { it.askable }
+        var beyond = 0; var meadow = 0
+        repeat(200) { n ->
+            val places = List(1 + rng.nextInt(if (n % 10 == 0) 30 else 6)) {
+                val kind = kinds[rng.nextInt(kinds.size)]
+                val scale = if (kind == WorldKind.MOUNTAIN) 4f + rng.nextFloat() * 20f else 0.4f + rng.nextFloat() * 1.6f
+                """{"k":"${kind.name.lowercase()}","x":${rng.nextFloat() * 60f - 30f},"z":${6f - rng.nextFloat() * 50f},"s":$scale}"""
+            }
+            val being = if (n % 3 == 0) """{"k":"ball","b":0,"c":[0,1.6,0],"s":[${0.3f + rng.nextFloat()},0.8,0.6]}""" else ""
+            val kind = if (being.isEmpty()) "landscape" else "creature"
+            val d = parsed("""{"kind":"$kind","parts":[$being],"world":{"setting":"air","place":[${places.joinToString(",")}]}}""")
+            val label = "seed=${TestSeed.value} drawing $n ${places.joinToString()}"
+            assertEquals("$label lost by the setting", places.size, d.world.place.size)
+            val layout = WorldLayout.of(d, rng.nextLong(1L, 1_000_000L))
+            val drawn = if (being.isEmpty()) layout.items.filter { it.drawnScenery } else layout.items.take(d.world.place.size)
+            assertEquals("$label is not in the world", d.world.place.map { it.kind }.sorted(), drawn.map { it.kind }.sorted())
+            val land = layout.land
+            for (item in drawn) if (SkyPlan.grounded(item)) {
+                val dz = item.z - SkyPlan.VIEWER_Z
+                val far = hypot(item.x, dz)
+                if (!item.adrift) {
+                    meadow++
+                    assertStands("$label ${item.kind}", land, item.x, item.z, SkyPlan.foot(item))
+                    continue
+                }
+                beyond++
+                val rim = land.edge(atan2(dz, item.x))
+                assertTrue("$label ${item.kind} is not before the person: $item", dz < 0f)
+                assertTrue("$label ${item.kind} is not beyond the rim: $far of $rim", far > rim)
+                assertTrue("$label ${item.kind} has its foot over the meadow: ${item.y}", item.y < -0.5f)
+                val high = if (item.kind == WorldKind.MOUNTAIN) item.scale else item.kind.height * item.scale
+                // The line of sight from the start over the rim: what lies below it cannot be seen.
+                val sight = SkyPlan.VIEWER_Y - far * SkyPlan.VIEWER_Y / rim
+                assertTrue("$label ${item.kind} is hidden behind the rim", item.y + high > sight)
+                if (high >= 5f) assertTrue("$label ${item.kind} does not stand high: ${item.y + high}", item.y + high > SkyPlan.VIEWER_Y)
+            }
+        }
+        assertTrue("$beyond beyond the rim, $meadow on the meadow", beyond > 100 && meadow > 20)
+    }
+
+    @Test
+    fun whoEntersFarPastTheRimFindsTheSummitAroundThem() {
+        val rng = Random(TestSeed.value)
+        repeat(100) {
+            val land = Land(null, Land.RIM_AHEAD, seed = rng.nextLong(1L, 1_000_000L), summit = true)
+            val a = rng.nextFloat() * 6.283f; val r = 9f + rng.nextFloat() * 20f
+            val head = floatArrayOf(cos(a) * r, 1.65f, SkyPlan.VIEWER_Z + sin(a) * r)
+            val shift = SkyPlan.rimShift(land, head, floatArrayOf(0f, 0f), entering = true)
+            assertEquals("seed=${TestSeed.value}", 0f, head[0] - shift[0], 1e-4f)
+            assertEquals("seed=${TestSeed.value}", SkyPlan.VIEWER_Z, head[2] - shift[1], 1e-4f)
         }
     }
 
