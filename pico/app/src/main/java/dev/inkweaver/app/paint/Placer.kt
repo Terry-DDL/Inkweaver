@@ -67,8 +67,12 @@ internal class Placer(
     land: Land = Land.FLAT,
 ) {
     private val layer = if (p.distance < NEAR && p.item.kind != WorldKind.MOUNTAIN) PaintLayer.NEAR else PaintLayer.MIDDLE
-    // Mist wisps are flat, so they face the middle of the ring.
-    private val yaw = if (p.item.kind == WorldKind.CLOUD) atan2(-p.item.x, -p.item.z) else p.item.yaw
+    // A drawn cloud bank lies across the entry view. Other wisps face the middle of the ring.
+    private val yaw = when {
+        p.item.kind != WorldKind.CLOUD -> p.item.yaw
+        p.item.heightScale < 1f -> 0f
+        else -> atan2(-p.item.x, -p.item.z)
+    }
     private val sways = !p.item.drawnScenery && WorldKit.sways(p.item.kind)
     private val sandy = (p.item.kind == WorldKind.MOUNTAIN || p.item.kind == WorldKind.ROCK) && palette.sand && composed
     private val grassMountainFoot = p.item.kind == WorldKind.MOUNTAIN && !palette.sand && palette.water == null && palette != MoodPalette.SNOW
@@ -90,7 +94,7 @@ internal class Placer(
             val normals = FloatArray(m.normals.size)
             for (i in normals.indices step 3) {
                 val nx = (m.normals[i] * c + m.normals[i + 2] * s) / p.item.widthScale
-                val ny = m.normals[i + 1]
+                val ny = m.normals[i + 1] / p.item.heightScale
                 val nz = (m.normals[i + 2] * c - m.normals[i] * s) / p.item.depthScale
                 val length = if (p.item.drawnScenery) kotlin.math.sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f) else 1f
                 normals[i] = nx / length
@@ -159,7 +163,12 @@ internal class Placer(
             val ink = FloatArray(litSheet.size)
             for (i in color.indices) {
                 val k = i % 4
-                if (k == 3) { color[i] = litSheet[i]; ink[i] = litSheet[i]; continue }
+                if (k == 3) {
+                    val alpha = if (p.item.heightScale < 1f) litSheet[i] * 0.68f else litSheet[i]
+                    color[i] = alpha
+                    ink[i] = alpha
+                    continue
+                }
                 val base = if (mist) Painter.mix(paper[k], 1f, 0.6f) else litSheet[i] * tone[k]
                 color[i] = Painter.linear(Painter.mix(base, paper[k], fade))
                 ink[i] = Painter.linear(Painter.mix(if (mist) Painter.mix(blank[k], 1f, 0.35f) else Painter.INK[k], blank[k], fade))
@@ -177,7 +186,7 @@ internal class Placer(
         val k = p.item.scale
         for (i in v.indices step 3) {
             out[i] = (v[i] * c + v[i + 2] * s) * k * p.item.widthScale + p.item.x
-            val localY = v[i + 1]
+            val localY = v[i + 1] * p.item.heightScale
             out[i + 1] = if (localY < -0.01f) min(localY * k + p.item.y, skirtFloor) else localY * k + p.item.y
             out[i + 2] = (v[i + 2] * c - v[i] * s) * k * p.item.depthScale + p.item.z
         }

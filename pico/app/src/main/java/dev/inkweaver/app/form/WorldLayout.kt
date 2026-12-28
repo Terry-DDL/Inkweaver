@@ -29,6 +29,7 @@ data class WorldItem(
     val drawnScenery: Boolean = false,
     val widthScale: Float = 1f,
     val depthScale: Float = 1f,
+    val heightScale: Float = 1f,
 ) {
     val reach: Float get() = kind.reach * scale * max(widthScale, depthScale)
     val core: Float get() = kind.core * scale * max(widthScale, depthScale)
@@ -103,25 +104,26 @@ class WorldLayout private constructor(
             // In a land world nothing tall may stand before the sun or moon (IW-213); SkyPlan does this for the clouds.
             if (world.setting == Setting.LAND && world.ground != Ground.CLOUD && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
             val scenery = design.parts.isEmpty() && world.place.isNotEmpty()
-            if (scenery) b.drawnScenery(world, seed, cancel)
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
                 // The design's own placements and flyers stay; the rest is composed, without stock furniture.
                 if (!scenery) for (p in world.place) b.place(p)
-                for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(s.count) { b.flyer(s.kind) }
-                val planned = b.items.size
                 val sea = world.setting == Setting.UNDERWATER
                 // Water and clouds stay level.
                 val land = if (sea || world.ground == Ground.GRASS || world.ground == Ground.SNOW || world.ground == Ground.SAND) {
                     Land(way, max(Land.LEVEL, shadow.reach + 1f), sea, seed)
                 } else Land.FLAT
                 b.land = land
+                if (scenery) b.drawnScenery(world, seed, cancel)
+                for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(s.count) { b.flyer(s.kind) }
+                val planned = b.items.size
                 val composer = Composer(b, world, way, plan, cancel)
                 composer.fill()
                 b.nearAnswers(world, composer.paths, plan.heavySide)
                 return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(b.items, land), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
             }
-            if (!scenery) for (p in world.place) {
+            if (scenery) b.drawnScenery(world, seed, cancel)
+            else for (p in world.place) {
                 cancel.check()
                 b.place(p)
             }
@@ -171,7 +173,7 @@ class WorldLayout private constructor(
             return item.y > 0f && item.y > host.y
         }
 
-        private fun stand(item: WorldItem, land: Land): WorldItem {
+        internal fun stand(item: WorldItem, land: Land): WorldItem {
             if (item.kind.airborne) return item
             val y = item.y + land.lowest(item.x, item.z, footing(item))
             if (item.kind !in TERRACED) return item.copy(y = y)
@@ -207,6 +209,7 @@ class WorldLayout private constructor(
         var dropped = 0
         var sunRay: FloatArray? = null
         var land: Land = Land.FLAT
+        private var mountainForeground = 0f
 
         /** True when the tree or house [item], standing on its ground, would be before the sun from where the person stands. */
         private fun hidesSun(item: WorldItem): Boolean {
@@ -219,7 +222,10 @@ class WorldLayout private constructor(
 
         fun drawnScenery(world: WorldPlan, seed: Long, cancel: CancelCheck) {
             val drawn = world.place.take(limit).map { item(it.kind, it.x, it.z, it.scale).copy(drawnScenery = true) }
-            items.addAll(composeScenery(drawn, world, seed, cancel))
+            val peaks = mountainSubject(drawn)
+            val posed = composeScenery(drawn, peaks, world, land, seed, cancel)
+            items.addAll(posed)
+            mountainForeground = peaks.maxOfOrNull { VIEWER_Z - posed[it].z } ?: 0f
             dropped += world.place.size - drawn.size
         }
 
@@ -502,6 +508,7 @@ class WorldLayout private constructor(
             if (items.firstOrNull()?.drawnScenery == true &&
                 (sceneryPocket(item.x, item.z, item.reach) ||
                     !inNearRing && !item.kind.airborne && sceneryApproach(item.x, item.z, item.reach))) return false
+            if (!inNearRing && !item.kind.airborne && inMountainForeground(item, mountainForeground)) return false
             val r = hypot(item.x, item.z)
             if (!inNearRing && r + item.reach > RING_INNER && r - item.reach < RING_OUTER) return false
             // A fish swims all the way round, so its whole circle must clear the subject.

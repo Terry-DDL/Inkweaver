@@ -809,24 +809,23 @@ internal object Mountains {
     /** A translucent bank of mist cutting across the waist and softly veiling the dissolving mountain foot. */
     private fun addMistBank(b: ItemBuilder, d: Dice, side: Float, level: Int) {
         val count = b.pick(6, 4, 3, 2)
-        val bandY = d.range(0.14f, 0.25f)
-        val tilt = side * d.range(0.05f, 0.10f)
+        val bandY = d.range(0.36f, 0.43f)
+        val tilt = side * d.range(0.005f, 0.02f)
         for (i in 0 until count) {
             val f = if (count == 1) 0f else (i.toFloat() / (count - 1) - 0.5f) * 2f
             // Wrap gently around the front/side arc of the mountain.
-            val ang = f * 0.96f + d.range(-0.10f, 0.10f)
+            val ang = f * 0.65f + d.range(-0.08f, 0.08f)
             val dist = d.range(0.66f, 0.90f)
             val x = sin(ang) * dist
             val z = cos(ang) * dist
-            val y = bandY + f * tilt + d.range(-0.04f, 0.04f)
-            val h = d.range(0.24f, 0.36f)
-            val w = d.range(0.72f, 1.04f)
-            // Tangent across the mountain flank so the mist reads both from eye level and from 45 degrees aside.
-            val sx = cos(ang); val sz = -sin(ang)
+            val y = bandY + f * tilt + d.range(-0.015f, 0.015f)
+            val w = d.range(0.85f, 1.10f)
+            val h = w * 0.075f
+            // Each wisp lies across the face, with the off-centre wisps wrapping back along the shoulders.
             b.sheet(
                 PaintTexture.MIST,
                 floatArrayOf(x, max(0.005f, y - h * 0.52f), z, x, y + h * 0.48f, z),
-                sx, sz, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.74f else 0.56f,
+                1f, 0f, w, MIST_WHITE, MIST_WHITE, if (level < 3) 0.50f else 0.42f,
             )
         }
     }

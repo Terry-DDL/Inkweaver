@@ -7,12 +7,15 @@ import dev.inkweaver.app.form.Ridge
 import dev.inkweaver.app.form.SetPieces
 import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.SkyLight
+import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldPlan
 import dev.inkweaver.app.form.design
 import dev.inkweaver.app.form.parsed
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchReaction
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.hypot
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -47,8 +50,10 @@ class TouchWorldTest {
             val subject = world.worldItems.filter { it.drawnScenery }
             assertEquals("trial $trial named placements", d.world.place.size, subject.size)
             assertEquals(d.world.place.map { it.scale }, subject.map { it.scale })
-            assertEquals(d.world.place.indices.sortedBy { d.world.place[it].x }, subject.indices.sortedBy { subject[it].x })
-            assertEquals(d.world.place.indices.sortedBy { d.world.place[it].z }, subject.indices.sortedBy { subject[it].z })
+            if (!grand) {
+                assertEquals(d.world.place.indices.sortedBy { d.world.place[it].x }, subject.indices.sortedBy { subject[it].x })
+                assertEquals(d.world.place.indices.sortedBy { d.world.place[it].z }, subject.indices.sortedBy { subject[it].z })
+            }
             assertEquals("trial $trial near answers", setOf(0, 1), world.worldItems.mapNotNull { it.nearAnswer }.toSet())
             val vertices = subject.flatMap { item ->
                 world.itemRanges.getValue(item).filter { !it.batch.transparent && it.batch.texture == PaintTexture.GRAIN }.flatMap { range ->
@@ -60,13 +65,16 @@ class TouchWorldTest {
             }
             val nearest = vertices.minOf { hypot(it[0], it[2] - 7f) }
             assertTrue("trial $trial rendered foot is $nearest metres away", nearest in 5f..6f)
-            val angles = vertices.map { Math.toDegrees(kotlin.math.atan2(it[0], 7f - it[2]).toDouble()) }
-            assertTrue("trial $trial spans ${angles.min()} to ${angles.max()} degrees",
-                angles.min() in -55.0..-28.0 && angles.max() in 28.0..55.0)
             if (grand) {
                 val peak = vertices.maxBy { it[1] }
-                val rise = Math.toDegrees(kotlin.math.atan2(peak[1] - 1.6f, hypot(peak[0], 7f - peak[2])).toDouble())
+                val bearing = abs(atan2(peak[0], 7f - peak[2]))
+                assertTrue("trial $trial summit is outside the central 50 degrees", bearing <= Math.toRadians(25.0))
+                val rise = Math.toDegrees(atan2(peak[1] - 1.6f, hypot(peak[0], 7f - peak[2])).toDouble())
                 assertTrue("trial $trial peak is $rise degrees above eye level", rise in 35.0..50.0)
+            } else {
+                val angles = vertices.map { Math.toDegrees(atan2(it[0], 7f - it[2]).toDouble()) }
+                assertTrue("trial $trial spans ${angles.min()} to ${angles.max()} degrees",
+                    angles.min() in -55.0..-28.0 && angles.max() in 28.0..55.0)
             }
             val blocker = world.worldItems.firstOrNull { item ->
                 !item.drawnScenery && !item.kind.airborne && item.nearAnswer == null &&
@@ -85,6 +93,80 @@ class TouchWorldTest {
             assertTrue(attention.strength(target, 1.15f) > 0f)
             val triangles = world.triangles + world.nearOutlines.values.sumOf { it.triangles }
             assertTrue("trial $trial draws $triangles triangles", triangles <= 350_000)
+        }
+    }
+
+    @Test
+    fun drawnRangesHaveSeparateSummitsAndKeepTheForegroundOpen() {
+        val random = kotlin.random.Random(9719)
+        repeat(20) { trial ->
+            val count = 2 + random.nextInt(4)
+            val mounts = (0 until count).map { n ->
+                val x = (n - (count - 1) / 2f) * (2f + random.nextFloat() * 7f)
+                val z = -18f - random.nextFloat() * 27f
+                val height = 8f + random.nextFloat() * 9f
+                """{"k":"mountain","x":$x,"z":$z,"s":$height}"""
+            }
+            val props = listOf("pine", "scholar_rock", "pavilion").map { kind ->
+                val x = random.nextFloat() * 12f - 6f
+                """{"k":"$kind","x":$x,"z":-13,"s":0.9}"""
+            }
+            val clouds = listOf("""{"k":"cloud","x":-3,"z":-10,"s":2}""", """{"k":"cloud","x":5,"z":-12,"s":2.2}""")
+            val places = (mounts + props + clouds).joinToString(",")
+            val way = listOf("peak", "valley", "shore")[trial % 3]
+            val d = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"grass","space":"$way","place":[$places]}}""")
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val subject = world.worldItems.filter { it.drawnScenery }
+            assertEquals(d.world.place.map { it.scale }, subject.map { it.scale })
+
+            fun vertices(item: WorldItem, mist: Boolean = false) = world.itemRanges.getValue(item)
+                .filter { r -> if (mist) r.batch.texture == PaintTexture.MIST else !r.batch.transparent }
+                .flatMap { r -> (r.from until r.to).map { v -> r.batch.positions.copyOfRange(v * 3, v * 3 + 3) } }
+
+            val mountains = subject.filter { it.kind == WorldKind.MOUNTAIN }
+            val summits = mountains.map { mountain ->
+                val peak = vertices(mountain).maxBy { it[1] }
+                val height = peak[1] - mountain.y
+                val waist = mountain.y + height * 0.5f
+                val crossSection = ArrayList<Float>()
+                for (r in world.itemRanges.getValue(mountain).filter { !it.batch.transparent && !it.batch.twoSided }) {
+                    val p = r.batch.positions
+                    val indices = r.batch.indices
+                    for (i in indices.indices) {
+                        val a = indices[i]
+                        val b = indices[if (i % 3 == 2) i - 2 else i + 1]
+                        if (a !in r.from until r.to || b !in r.from until r.to) continue
+                        val ay = p[a * 3 + 1]
+                        val by = p[b * 3 + 1]
+                        if ((ay < waist) == (by < waist)) continue
+                        crossSection.add(p[a * 3] + (p[b * 3] - p[a * 3]) * (waist - ay) / (by - ay))
+                    }
+                }
+                val width = crossSection.max() - crossSection.min()
+                assertTrue("trial $trial: width $width at half of height $height", width >= height * 0.55f)
+                peak
+            }
+            val bearings = summits.indices.sortedBy { d.world.place[it].x }
+                .map { i -> atan2(summits[i][0], 7f - summits[i][2]) }
+            assertTrue("trial $trial: separate summits $bearings", bearings.zipWithNext().all { (a, b) -> b - a > 0.09f })
+            val highest = summits.maxBy { it[1] }
+            val third = atan2(highest[1] - 1.6f, hypot(highest[0], 7f - highest[2])) / 3f
+            for (prop in subject.filter { !it.kind.airborne && it.kind != WorldKind.MOUNTAIN }) {
+                for ((x, y, z) in vertices(prop)) {
+                    assertTrue("trial $trial: ${prop.kind} in the middle", abs(atan2(x, 7f - z)) >= Math.toRadians(25.0) - 0.001)
+                    assertTrue("trial $trial: ${prop.kind} above the lower third", atan2(y - 1.6f, hypot(x, 7f - z)) <= third + 0.01f)
+                }
+            }
+            for (cloud in subject.filter { it.kind == WorldKind.CLOUD }) {
+                val points = vertices(cloud, mist = true)
+                val span = points.maxOf { it[0] } - points.minOf { it[0] }
+                val height = points.maxOf { it[1] } - points.minOf { it[1] }
+                assertTrue("trial $trial: cloud $span wide and $height high", span >= 4f * height)
+                assertTrue("trial $trial: cloud lies across a waist", mountains.zip(summits).any { (m, peak) ->
+                    abs(cloud.y - (m.y + peak[1]) / 2f) < 0.2f * (peak[1] - m.y)
+                })
+            }
         }
     }
 
