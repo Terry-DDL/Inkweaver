@@ -543,6 +543,8 @@ class WorldSceneController {
         if (worldStands()) standing?.pointAt(hit)
     }
 
+    internal fun stroke(hit: Vector3, timeSec: Float): Boolean = worldStands() && standing?.stroke(hit, timeSec) == true
+
     fun setOrbitView(orbitDeg: Float, lookAway: Boolean) {
         if (lookAway) {
             PaintedBatchRenderer.setTransform(rootEntity, walkOffset, EulerAngles(0f, 180f, 0f), Vector3.ONE)

@@ -344,9 +344,48 @@ class LifePlayer(
     private var stepIdx = -1
     private var stepSec = 0f
     private var answerSec = 0f
-    private var queuedTouch = false
-    private var queuedHeadX = 7f
-    private var queuedHeadZ = 0f
+    /** The hand (IW-250): where one points, and where and how often it was touched. */
+    private var pointX = 0f
+    private var pointZ = 0f
+    private var pointStill = POINT_QUIET
+    private var felt = FELT_OVER
+    private var feltX = Float.NaN
+    private var feltZ = 0f
+    private var fond = 0
+    /** It has a head that can turn by itself; told by the body. */
+    var headed = true
+    /** While one points at it or past it and the pointer moves. */
+    val pointing: Boolean get() = alive && !thing && pointStill < POINT_QUIET
+    /** It has been touched again and again, and not long ago: it stays for it. */
+    val stroked: Boolean get() = fond > 0 && felt < STROKE_GAP
+    /** How much it is enjoying it, 0 to 1. */
+    val fondness: Float get() = (fond / FOND_FULL).coerceAtMost(1f)
+
+    /** One points at ([x], [z]). A pointer that rests says nothing new. */
+    fun point(x: Float, z: Float) {
+        if (hypot(x - pointX, z - pointZ) < POINT_MOVED) return
+        // A thing has no eyes: it only stirs when it is first pointed at.
+        if (thing && pointStill >= POINT_QUIET) noticeSec = NOTICE_SEC
+        pointX = x; pointZ = z; pointStill = 0f
+    }
+
+    fun pointGone() { pointStill = POINT_QUIET }
+
+    /** A hand is at ([x], [z]), now: the body answers there. Again soon after, it is a stroke. */
+    fun feel(x: Float, z: Float) {
+        fond = if (felt < STROKE_GAP) fond + 1 else 0
+        // Within a stroke the body does not start anew.
+        felt = if (fond > 0) minOf(felt, FELT_IN) else 0f
+        feltX = x; feltZ = z
+    }
+
+    /** [feel], and nothing else it does goes on. */
+    fun stroke(x: Float, z: Float) {
+        feel(x, z)
+        if (fond == 0) return
+        endShow(); stopIdle(); stopRun()
+        activeSteps = emptyList(); stepIdx = -1
+    }
     private var touchCursor = 0
     private var nearAnswered = false
     private val greetSteps = plan.near.filter { it.action in BODY_STEPS || it.action in GOING_STEPS }.ifEmpty { manners.greet }
@@ -461,10 +500,15 @@ class LifePlayer(
     }
 
     /**
-     * Answers at once with a jolt that is seen from afar, then starts the next `plan.touch` list, or queues it to begin
-     * the instant the current step finishes (IW-39: never drops a second touch while away).
+     * Answers at once: a jolt that is seen from afar, the body leaning into the hand and the next `plan.touch` list.
+     * What it was doing is broken off; nothing waits (IW-250). Within a stroke it only goes on leaning.
      */
     fun triggerTouch(headX: Float, headZ: Float) {
+        if (felt > FELT_IN) feel(headX, headZ)
+        if (stroked) {
+            stroke(feltX, feltZ)
+            return
+        }
         joltSec = JOLT_SEC
         shuffle = 0f
         endShow()
@@ -472,12 +516,6 @@ class LifePlayer(
         turnForVisitor(atan2(headZ - atZ, headX - atX))
         if (plan.touch.isEmpty()) return
         touched = true
-        if (activeSteps.isNotEmpty()) {
-            queuedTouch = true
-            queuedHeadX = headX
-            queuedHeadZ = headZ
-            return
-        }
         startNextTouch(headX, headZ)
     }
 
@@ -659,7 +697,7 @@ class LifePlayer(
         effSpring = motion.spring; effTempo = motion.tempo; duty = computeDuty(motion.spring); effStride = motion.stride
         callNow = false; worldFx = null
         activeSteps = emptyList(); stepIdx = -1; stepSec = 0f; answerSec = 0f
-        queuedTouch = false
+        pointStill = POINT_QUIET; felt = FELT_OVER; feltX = Float.NaN; fond = 0
         idling = false; idleIn = IDLE_FIRST; runSec = -1f; runIn = RUN_FIRST; flyIn = FLY_FIRST; boundPhase = 0f; boundFront = 0f; boundRear = 0f
         leapSec = -1f; leapRest = 0f; leapt = false; diving = false; shifting = 0f
         nearAnswered = false; madeRoom = false
@@ -681,7 +719,7 @@ class LifePlayer(
         tip = 0f; lean = 0f; spread = 0f; gazeMoving = false
         rise = 0f; peer = 0f; curl = 0f; travel = 0f; carryX = 0f; carryZ = 0f; giveX = 0f; giveZ = 0f; giveSide = 0f; headVelX = 0f; headVelZ = 0f
         own?.reset(); pulsed = 0f
-        mind.reset(); relation.reset(); flankRad = 0f; glance = 0f; glanceIn = 6f; paced = 0f; hop = 0f
+        mind.reset(); relation.reset(); flankRad = 0f; glance = 0f; glanceIn = 6f; paced = 0f; hop = 0f; leant = 0f
     }
 
     /** Advances by [dtRaw] seconds with person's head at ([headX], [headZ]). Zero per-frame allocations. */
@@ -730,9 +768,10 @@ class LifePlayer(
                 if (entranceDue && entranceIn < 0f) entranceIn = LOOK_BEFORE
             }
         }
+        hand(dt)
         if (stepIdx in activeSteps.indices) {
             runStep(dt, headX, headZ, toward)
-        } else if (lookLeft > 0f && alive && !thing && !flying) {
+        } else if ((lookLeft > 0f || pointing || felt < STROKE_GAP) && alive && !thing && !flying) {
             own?.suspend()
             own?.rest(dt, headX, headZ)
             baseCrouchY = 0f; targetY = 0f
@@ -758,6 +797,7 @@ class LifePlayer(
 
         gestures(dt, dist)
         act(dt)
+        lean(headX, headZ)
         fly(dt, headX, headZ, engaged)
         look(dt, engaged, toward)
         val prevX = posX; val prevZ = posZ
@@ -913,6 +953,7 @@ class LifePlayer(
         tip += (targetTip - tip) * stanceAlpha
         lean += (targetLean - lean) * stanceAlpha
         spread += (targetSpread - spread) * stanceAlpha
+        flankRad -= leant
         val ownFlank = own?.takeIf { it.active }?.pose?.flank ?: 0f
         if (relation.word == BondWord.ROLL_OVER) flankRad = relation.flank
         else if (own?.active == true && own.word == OwnWord.ROLL_OVER) flankRad = ownFlank
@@ -920,6 +961,7 @@ class LifePlayer(
             flankRad = wrapAngle(flankRad)
             flankRad += (relation.flank + ownFlank - flankRad) * poseAlpha
         }
+        flankRad += leant
         // A very large body bends its neck down to the person, so that its face can be seen.
         val near = mind.stage == Stage.NEAR || mind.stage == Stage.REACH
         val bend = if (alive && frame.real && near && relation.word != BondWord.ROAR) ((frame.top - if (big && friendly) EYE else TOWERS) / 1.5f).coerceIn(0f, 1f) else 0f
@@ -939,7 +981,9 @@ class LifePlayer(
             else -> mine.pose.lift * (1f - 0.6f * bulk) * heightScale
         }
         hop += (relation.lift + ownLift + jump(dt) - hop) * poseAlpha
-        scaleMul = minOf(MAX_SIZE, poseScale + 0.12f * jolt + 0.1f * notice)
+        // A thing gives way where it is pressed and springs back; the living start up.
+        val bounce = if (thing || !alive) -sin(2f * PI.toFloat() * j) * (1f - j) * 0.2f else 0.12f * jolt
+        scaleMul = minOf(MAX_SIZE, poseScale + bounce + (if (thing) 0.05f else 0.1f) * notice)
         offsetY = poseY + hop + altitude + if (alive) 0.18f * jolt * (1f - 0.5f * bulk) * heightScale else 0f
         shape(dt)
         // It draws itself up and lifts its front: feet stay where they are.
@@ -1588,14 +1632,45 @@ class LifePlayer(
         val arrived = travels && hypot(wantX - atX, wantZ - atZ) <= CreatureNumbers.REACH_EPS
         if (instantCue || stepSec >= s.secs || arrived) {
             if (s.action == LifeAction.CALL || s.action == LifeAction.COME && arrived) turnForVisitor(toward)
-            if (queuedTouch && plan.touch.isNotEmpty()) {
-                queuedTouch = false
-                startNextTouch(queuedHeadX, queuedHeadZ)
-            } else {
-                advanceStep(headX, headZ)
-            }
+            advanceStep(headX, headZ)
         }
     }
+
+    /** Time goes by for the pointer and the hand; when a stroking hand stops, it looks after it and asks once. */
+    private fun hand(dt: Float) {
+        pointStill += dt
+        val before = felt
+        felt += dt
+        if (fond > 0 && before < STROKE_GAP && felt >= STROKE_GAP) {
+            fond = 0
+            if (!feltX.isNaN()) { pointX = feltX; pointZ = feltZ; pointStill = 0f }
+            nodSec = NOD_SEC
+            callNow = true
+        }
+    }
+
+    /**
+     * The body about a hand: it gives way where it is touched, then leans into it, the more the longer one strokes.
+     * A shy one draws back first and longer and then comes less far; a bold one comes farther.
+     */
+    private fun lean(headX: Float, headZ: Float) {
+        if (!alive || thing || felt >= STROKE_GAP + FADE) return
+        val x = if (feltX.isNaN() || hypot(feltX - atX, feltZ - atZ) < POINT_MOVED) headX else feltX
+        val z = if (x == headX) headZ else feltZ
+        val way = wrapAngle(atan2(z - atZ, x - atX) - heading - headingOffsetRad)
+        val shy = carriage == Character.SHY
+        val start = if (shy) 0.45f else 0.14f
+        val give = if (fond == 0 && felt < start) sin(PI.toFloat() * felt / start) else 0f
+        val into = ((felt - start) / 0.3f).coerceIn(0f, 1f) * (1f - (felt - STROKE_GAP) / FADE).coerceIn(0f, 1f)
+        val much = (if (shy) 0.08f else if (carriage == Character.BOLD) 0.15f else 0.12f) * (1f + fondness)
+        val towards = much * into - 0.1f * give
+        flankRad += towards * sin(way) - leant
+        leant = towards * sin(way)
+        targetLean += towards * cos(way)
+        targetTip += 0.7f * towards * cos(way)
+        targetSquashY *= 1f - 0.1f * give - 0.05f * fondness * into
+    }
+    private var leant = 0f
 
     /** The eyes lead the neck. Once the visitor is beyond its reach, it goes back to its own gaze. */
     private fun look(dt: Float, engaged: Boolean, toward: Float) {
@@ -1606,9 +1681,13 @@ class LifePlayer(
         val reach = if (relation.contact) CONTACT_LOOK else HEAD_REACH
         val release = ((HEAD_REACH + HEAD_RELEASE - abs(error)) / HEAD_RELEASE).coerceIn(0f, 1f)
         val tracking = if (person && engaged) error.coerceIn(-reach, reach) * release else 0f
-        val target = (tracking + relation.lookAside + glance + (own?.pose?.lookAside ?: 0f)).coerceIn(-reach, reach)
-        val step = (target - lookYaw) * (1f - exp(-HEAD_RESPONSE * dt))
-        lookYaw += step.coerceIn(-HEAD_RATE * dt, HEAD_RATE * dt)
+        val at = if (pointing) atan2(pointZ - atZ, pointX - atX) else 0f
+        val off = if (pointing) wrapAngle(at - heading - faceOff) else 0f
+        val target = if (pointing) off.coerceIn(-HEAD_REACH, HEAD_REACH)
+            else (tracking + relation.lookAside + glance + (own?.pose?.lookAside ?: 0f)).coerceIn(-reach, reach)
+        val quick = if (pointing) POINT_QUICK else 1f
+        val step = (target - lookYaw) * (1f - exp(-HEAD_RESPONSE * quick * dt))
+        lookYaw += step.coerceIn(-HEAD_RATE * quick * dt, HEAD_RATE * quick * dt)
         gazeMoving = abs(target - lookYaw) > 0.02f
 
         val rushing = mind.stage != Stage.ALONE && approach > Mind.RUSH
@@ -1624,6 +1703,10 @@ class LifePlayer(
         ) {
             curiousIn -= dt
             if (curiousIn <= 0f) turnForVisitor(toward)
+        }
+        // Where the head cannot reach, or there is none of its own, the front of the body goes.
+        if (pointing && canTurn && (!headed || long || abs(off) > POINT_HEAD_ALONE)) {
+            faceOn = true; watching = true; faceTo = wrapAngle(at - frontOff)
         }
         if (lookLeft > 0f) {
             lookLeft -= dt
@@ -1950,7 +2033,6 @@ class LifePlayer(
     private fun startNextTouch(headX: Float, headZ: Float) {
         val list = plan.touch[touchCursor % plan.touch.size]
         touchCursor++
-        queuedTouch = false
         startList(list, headX, headZ)
     }
 
@@ -2145,6 +2227,18 @@ class LifePlayer(
         private const val MAX_ANSWER_SEC = 12.0f
         private const val POSE_RATE = 7.0f
         private const val JOLT_SEC = 0.6f
+        /** A pointer quiet for this long points no more, and it moves only from this many metres on. */
+        private const val POINT_QUIET = 1.2f
+        private const val POINT_MOVED = 0.06f
+        private const val POINT_QUICK = 2f
+        /** Beyond this the body comes round after the head. */
+        private const val POINT_HEAD_ALONE = 0.7f
+        /** Touches closer than this are one stroke; a single touch's answer is over after it and [FADE]. */
+        private const val STROKE_GAP = 1.8f
+        private const val FADE = 0.6f
+        private const val FELT_IN = 0.5f
+        private const val FELT_OVER = 100f
+        private const val FOND_FULL = 4f
         private const val NOTICE_SEC = 0.9f
         private const val NEAR_EDGE = 4.5f
         private const val NOTICE_EDGE = 7.5f

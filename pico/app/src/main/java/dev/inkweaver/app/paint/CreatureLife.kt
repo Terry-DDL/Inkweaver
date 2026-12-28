@@ -28,6 +28,7 @@ import dev.inkweaver.app.sound.VoiceSounds
 import dev.inkweaver.app.touch.Character
 import dev.inkweaver.app.touch.CreatureNumbers
 import dev.inkweaver.app.touch.LifePlayer
+import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.Manners
 import dev.inkweaver.app.touch.MotionSoundEmitter
 import dev.inkweaver.app.touch.MotionSoundEvent
@@ -159,6 +160,7 @@ internal class CreatureLife(
         player.thing = rigid
         if (standsAcross && !rigid && !flyer) player.across = if (cos(frontAngle) >= 0f) ACROSS_TURN else -ACROSS_TURN
         player.legged = legCount > 0 || flyer
+        player.headed = legCount > 0
     }
     /** How far the drawn surface reaches from the middle (IW-62). */
     var span: Float
@@ -501,9 +503,21 @@ internal class CreatureLife(
             lastTouchEvent = event
             if (stands) untoldTouches++
             endHold()
-            touchCallPending = true
+            (event as? TouchEvent)?.let { player.feel(it.x - homeX, it.z - homeZ) }
+            touchCallPending = !player.stroked
         }
         player.forwardTouch(event, head?.getOrNull(0) ?: FAR, head?.getOrNull(2) ?: 0f)
+    }
+
+    /** One points at ([x], [z]) in the world, or no more where [x] is null. */
+    fun point(x: Float?, z: Float) { if (x == null) player.pointGone() else player.point(x - homeX, z - homeZ) }
+
+    /** A hand moves over it at ([x], [z]): false where that is beside it. */
+    fun stroke(x: Float, z: Float): Boolean {
+        if (hypot(x - offsetX, z - offsetZ) > player.frame.radius + STROKE_NEAR) return false
+        endHold()
+        player.stroke(x - homeX, z - homeZ)
+        return true
     }
 
     /** One body step asked for by a rule (IW-43). */
@@ -815,6 +829,7 @@ internal class CreatureLife(
     companion object {
         /** A person's easy walk, in m/s. */
         private const val BRISK = 1.2f
+        const val STROKE_NEAR = 0.3f
         /** Half the breadth of a person and how far a neck turns. */
         private const val PERSON = 0.3f
         private const val NECK = 1.2f

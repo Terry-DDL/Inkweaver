@@ -19,6 +19,7 @@ import dev.inkweaver.app.touch.Hands
 import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
 import dev.inkweaver.app.touch.plus
+import dev.inkweaver.app.touch.pointedAt
 import dev.inkweaver.app.touch.times
 import dev.inkweaver.app.touch.reaches
 import dev.inkweaver.app.touch.unit
@@ -62,6 +63,9 @@ internal class HandStage(context: Context) : AutoCloseable {
         private set
     var calling = false
         private set
+    /** Where a tracked hand points at about the being. */
+    var pointed: P3? = null
+        private set
     private var sealLetGoMs = -1_000L
     private var strokedMs = -1_000L
     /** What a pointer's hand shows for a moment: a stroke of the being, or a palm held up. */
@@ -77,16 +81,14 @@ internal class HandStage(context: Context) : AutoCloseable {
 
     /**
      * A tap of the system's pointer or pinch on the world: true when it is a touch. A second one soon after calls the
-     * being, as a palm held up does; one that a stroking hand has already answered is nothing.
+     * being too, as a palm held up does; one that a stroking hand has already answered is nothing.
      */
     fun tapped(at: P3, nowMs: Long): Boolean {
         if (nowMs - strokedMs < ONE_ACT_MS) return false
-        if (call.tap(nowMs)) {
-            show(at, true, nowMs + CALL_SHOWN_MS)
-            Log.i(TAG, "tapped twice: call")
-            return false
-        }
-        show(at, false, nowMs + STROKE_MS)
+        // The second tap calls as well as it touches.
+        val twice = call.tap(nowMs)
+        if (twice) Log.i(TAG, "tapped twice: call")
+        show(at, twice, nowMs + if (twice) CALL_SHOWN_MS else STROKE_MS)
         return true
     }
 
@@ -123,6 +125,7 @@ internal class HandStage(context: Context) : AutoCloseable {
 
         petted = pet.update(live, scene.being)?.takeIf { nowMs - strokedMs >= ONE_ACT_MS }
         if (petted != null) strokedMs = nowMs
+        pointed = scene.being?.let { being -> HandSide.entries.firstNotNullOfOrNull { live[it]?.pointedAt(being) } }
         if (scene.being == null) call.reset()
         calling = scene.being != null && call.update(nowMs, live, scene.eyes.y)
 

@@ -76,9 +76,10 @@ internal data class BeingSpace(val x: Float, val z: Float, val radius: Float, va
     }
 }
 
-/** A hand that comes to the being strokes it, once until it has drawn back again. */
+/** A hand that comes to the being touches it; while it goes on moving over it, it strokes. */
 internal class HandPet {
-    private val at = HashSet<HandSide>()
+    /** Where each hand at the being last touched it. */
+    private val at = HashMap<HandSide, P3>()
 
     /** Where it was just touched, or null. A pinching or calling hand does something else. */
     fun update(hands: Hands, being: BeingSpace?): P3? {
@@ -89,10 +90,11 @@ internal class HandPet {
         var touched: P3? = null
         for (side in HandSide.entries) {
             val pose = hands[side] ?: continue
-            if (side in at) {
-                if (!being.near(pose.palm, LEAVE_M)) at -= side
-            } else if (pose.tracked && !pose.pinch && !pose.palmUp && !pose.fist && being.near(pose.palm, ENTER_M)) {
-                at += side
+            val last = at[side]
+            val open = pose.tracked && !pose.pinch && !pose.palmUp && !pose.fist
+            if (last != null && !being.near(pose.palm, LEAVE_M)) at -= side
+            else if (open && (if (last == null) being.near(pose.palm, ENTER_M) else (pose.palm - last).length() >= STROKE_STEP_M)) {
+                at[side] = pose.palm
                 touched = pose.palm
             }
         }
@@ -143,6 +145,18 @@ internal const val LET_GO_MS = 200L
 private const val OPEN_MS = 150L
 private const val ENTER_M = 0.1f
 private const val LEAVE_M = 0.22f
+private const val STROKE_STEP_M = 0.04f
+
+/** Where a hand that points from afar points at about the being, or null: its ray passes within a metre of it. */
+internal fun HandPose.pointedAt(being: BeingSpace): P3? {
+    val ray = aim ?: return null
+    if (!tracked || pinch || fist || palmUp || being.near(palm, LEAVE_M)) return null
+    val along = (P3(being.x, being.top / 2f, being.z) - ray.origin).dot(ray.direction)
+    if (along <= 0f) return null
+    val p = ray.origin + ray.direction * along
+    return p.takeIf { being.near(p, POINT_WIDE_M) }
+}
+private const val POINT_WIDE_M = 1f
 private const val BELOW_EYES_M = 0.55f
 internal const val RAISED_MS = 400L
 internal const val TWICE_MS = 1_500L

@@ -572,6 +572,10 @@ internal class MountedWorld(
     fun tapped(target: TouchTarget, x: Float, y: Float, z: Float, timeSec: Float) {
         nearOutlines.touch(timeSec)
         acts.clock = timeSec
+        // Ink rises where the being is touched.
+        if (target.kind == TouchKind.CREATURE || target.kind == TouchKind.SUBJECT) {
+            lifeFx.trigger(dev.inkweaver.app.form.LifeAction.INK_RIPPLE, x, y, z, timeSec)
+        }
         others.firstOrNull { it.prepared.target === target }?.let {
             it.tapped(x, y, z, timeSec)
             return
@@ -594,7 +598,17 @@ internal class MountedWorld(
 
     /** It comes over, as far as it ever comes; while it is doing something else nothing happens. */
     fun beckon() { life?.play(dev.inkweaver.app.form.LifeStep(dev.inkweaver.app.form.LifeAction.COME)) }
-    fun pointAt(hit: Vector3?) { nearOutlines.pointer = hit }
+    fun pointAt(hit: Vector3?) {
+        nearOutlines.pointer = hit
+        life?.point(hit?.x, hit?.z ?: 0f)
+    }
+
+    /** A hand or a held pointer moves over the being (IW-250). */
+    fun stroke(hit: Vector3, timeSec: Float): Boolean {
+        if (life?.stroke(hit.x, hit.z) != true) return false
+        lifeFx.trigger(dev.inkweaver.app.form.LifeAction.INK_RIPPLE, hit.x, hit.y, hit.z, timeSec)
+        return true
+    }
 
     /** Debug only: where this world's items, plants and further subjects stand, so each can be touched by name. */
     fun debugPlaces(): List<Pair<String, FloatArray>> = debugScenery + others.mapIndexed { n, o -> "SUB$n" to floatArrayOf(o.x, o.z) }

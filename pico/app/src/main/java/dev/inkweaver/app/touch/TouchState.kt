@@ -28,7 +28,8 @@ class TouchState(private val onTouch: (TouchEvent) -> Unit = {}) {
     fun report(target: TouchTarget, x: Float, y: Float, z: Float, nowSec: Float): TouchEvent? {
         if (!standing) return null
         val current = active
-        if (current != null && TouchReaction.isRunning(current.target.kind, nowSec - current.atSec)) return null
+        // What one has drawn answers every touch at once (IW-250).
+        if (current != null && target.kind != TouchKind.CREATURE && target.kind != TouchKind.SUBJECT && TouchReaction.isRunning(current.target.kind, nowSec - current.atSec)) return null
         val event = TouchEvent(target, x, y, z, nowSec)
         active = event
         onTouch(event)

@@ -73,6 +73,8 @@ import java.util.Locale
 import kotlin.math.hypot
 
 private const val TAG = "InkweaverFreeInk"
+/** A held pointer strokes so often. */
+private const val STROKE_EVERY_MS = 450L
 /** The pad of the second seal in the world, larger than its stone. */
 internal const val WORLD_SEAL_WIDE_M = 0.09f
 internal const val WORLD_SEAL_HIGH_M = 0.12f
@@ -716,6 +718,7 @@ fun HomeStage(
                     ?: worldController.reportTouchOfKind("SUBJECT", moverTimeSec, at.x, at.y, at.z)
                 Log.i(TAG, "hand stroke ${hit ?: "refused"}")
             }
+            hands.pointed?.let { p -> worldController.pointAt(worldController.stageToSubjectLocal(Vector3(p.x + off.x, p.y, p.z + off.z))) }
             if (hands.calling) worldController.beckon()
         }
     }
@@ -771,8 +774,19 @@ fun HomeStage(
             .fillMaxSize()
             .pointerInput(Unit) {
                 awaitPointerEventScope {
+                    var strokedMs = 0L
                     while (true) {
                         val event = awaitPointerEvent()
+                        // Held down and moving over the being strokes it.
+                        val drag = event.changes.firstOrNull { it.pressed && it.interactionKindExtra != InteractionKindExtra.Unknown }
+                        val nowMs = SystemClock.elapsedRealtime()
+                        if (event.type == PointerEventType.Press) strokedMs = nowMs
+                        if (event.type == PointerEventType.Move && drag != null && nowMs - strokedMs >= STROKE_EVERY_MS) {
+                            val p = drag.position3d()
+                            subjectLocalOf(viewContent.value, worldController, Vector3(p.x, p.y, p.z))?.let {
+                                if (worldController.stroke(it, moverTimeSec)) strokedMs = nowMs
+                            }
+                        }
                         when (event.type) {
                             PointerEventType.Enter, PointerEventType.Move -> {
                                 val hit = event.changes.firstOrNull { it.interactionKindExtra != InteractionKindExtra.Unknown }?.position3d()

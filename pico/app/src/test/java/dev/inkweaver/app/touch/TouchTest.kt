@@ -123,7 +123,8 @@ class TouchTest {
         val creature = TouchTarget(TouchKind.CREATURE, 0f, 1f, 0f, 1f, 1f, TouchShape.SPHERE, frontX = -1f)
         state.setStanding(true)
         assertNotNull(state.report(creature, 0f, 1f, 0f, 0f))
-        assertNull(state.report(creature, 0f, 1f, 0f, 0.2f))
+        // A living being takes every touch (IW-250).
+        assertNotNull(state.report(creature, 0f, 1f, 0f, 0.2f))
         val after = TouchReaction.totalSeconds(TouchKind.CREATURE) + 0.1f
         state.settle(after)
         assertNotNull(state.report(creature, 0f, 1f, 0f, after))
