@@ -26,9 +26,13 @@ data class WorldItem(
     val dark: Boolean = false,
     /** The order in which this visitor-side answer introduces itself. Unset for its support and for scenery. */
     val nearAnswer: Int? = null,
+    /** A named placement in the drawing when there is no sculpture. */
+    val drawnScenery: Boolean = false,
+    val widthScale: Float = 1f,
+    val depthScale: Float = 1f,
 ) {
-    val reach: Float get() = kind.reach * scale
-    val core: Float get() = kind.core * scale
+    val reach: Float get() = kind.reach * scale * max(widthScale, depthScale)
+    val core: Float get() = kind.core * scale * max(widthScale, depthScale)
 }
 
 /** A trodden path. [points] holds x and z in metres, about 0.35 m apart, from the subject outward. */
@@ -103,10 +107,12 @@ class WorldLayout private constructor(
             val summit = if (world.ground == Ground.CLOUD && world.setting != Setting.UNDERWATER) {
                 Land(null, max(Land.LEVEL, shadow.reach + 1f), seed = seed, summit = true)
             } else null
+            val scenery = design.parts.isEmpty() && world.place.isNotEmpty()
+            if (scenery) b.drawnScenery(world, seed, cancel)
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
                 // The design's own placements and flyers stay; the rest is composed, without stock furniture.
-                for (p in world.place) b.place(p)
+                if (!scenery) for (p in world.place) b.place(p)
                 for (s in world.scatter) if (s.kind == WorldKind.CRANE || s.kind == WorldKind.BUTTERFLY) repeat(s.count) { b.flyer(s.kind) }
                 val planned = b.items.size
                 val sea = world.setting == Setting.UNDERWATER
@@ -124,7 +130,7 @@ class WorldLayout private constructor(
                 val kept = b.items.take(planned).count { it in stays }
                 return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan)
             }
-            for (p in world.place) {
+            if (!scenery) for (p in world.place) {
                 cancel.check()
                 b.place(p)
             }
@@ -228,6 +234,12 @@ class WorldLayout private constructor(
             val stood = item.copy(y = item.y + land.height(item.x, item.z))
             val (wide, low, high) = SkyPlan.envelope(stood)
             return SkyPlan.hitsSunCylinder(stood.x, stood.z, wide, low, high, ray)
+        }
+
+        fun drawnScenery(world: WorldPlan, seed: Long, cancel: CancelCheck) {
+            val drawn = world.place.take(limit).map { item(it.kind, it.x, it.z, it.scale).copy(drawnScenery = true) }
+            items.addAll(composeScenery(drawn, world, seed, cancel))
+            dropped += world.place.size - drawn.size
         }
 
         fun place(p: Placement) {
@@ -409,7 +421,8 @@ class WorldLayout private constructor(
                 val props = pieces[slot]
                 // Start inside the first view, then look farther to the side if a path or the subject fills it.
                 val preferred = if (slot == 0) 31 else 34
-                val angles = (preferred..75 step 2).toList() + (preferred - 1 downTo 25).toList() + 75
+                val angles = if (items.any { it.drawnScenery }) (50..75).toList() else
+                    (preferred..75 step 2).toList() + (preferred - 1 downTo 25).toList() + 75
                 val distances = listOf(2.1f, 2f, 2.2f) + (38 downTo 20).map { it * 0.05f }
                 for (degrees in angles) {
                     val a = degrees * PI.toFloat() / 180f
@@ -428,7 +441,7 @@ class WorldLayout private constructor(
                             fromStart(item.x, item.z) - reach >= 0.8f &&
                                 shadow.leavesView(item.x, item.z, reach) &&
                                 fits(item, inNearRing = true) &&
-                                items.none { other -> hypot(item.x - other.x, item.z - other.z) < reach + other.reach } &&
+                                items.none { other -> !other.drawnScenery && hypot(item.x - other.x, item.z - other.z) < reach + other.reach } &&
                                 paths.none { path -> (path.points.indices step 2).any { i ->
                                     hypot(item.x - path.points[i], item.z - path.points[i + 1]) < item.core + padding + path.width / 2
                                 } }
@@ -505,12 +518,15 @@ class WorldLayout private constructor(
 
         fun fits(item: WorldItem, inNearRing: Boolean = false): Boolean {
             if (items.size >= limit || hidesSun(item)) return false
+            if (items.firstOrNull()?.drawnScenery == true &&
+                (sceneryPocket(item.x, item.z, item.reach) ||
+                    !inNearRing && !item.kind.airborne && sceneryApproach(item.x, item.z, item.reach))) return false
             val r = hypot(item.x, item.z)
             if (!inNearRing && r + item.reach > RING_INNER && r - item.reach < RING_OUTER) return false
             // A fish swims all the way round, so its whole circle must clear the subject.
             if (!inNearRing && item.kind.schooling && r - item.reach < shadow.reach) return false
             if (r - item.reach < shadow.reach && shadow.distance(item.x, item.z) < item.reach) return false
-            return items.none { overlaps(it, item) }
+            return items.none { !(inNearRing && it.drawnScenery) && overlaps(it, item) }
         }
     }
 
@@ -630,7 +646,7 @@ class WorldLayout private constructor(
 
 /** Whether two items stand in the same place. Clouds and flyers only compete with each other. */
 internal fun overlaps(a: WorldItem, b: WorldItem): Boolean {
-    if (a.piece > 0 && a.piece == b.piece) return false
+    if (a.drawnScenery && b.drawnScenery || a.piece > 0 && a.piece == b.piece) return false
     if (a.kind.airborne != b.kind.airborne) return false
     // Two mountains may share their low skirts, which makes a range.
     val share = if (a.kind == WorldKind.MOUNTAIN && b.kind == WorldKind.MOUNTAIN) 0.5f else 1f

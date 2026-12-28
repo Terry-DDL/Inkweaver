@@ -58,7 +58,13 @@ internal class TouchColliders private constructor(
             }
             val map = LinkedHashMap<Entity, TouchTarget>()
             val shapes = ArrayList<ShapeResource>(targets.size)
-            for ((i, t) in targets.withIndex()) {
+            val surfaces = targets.flatMap { target ->
+                if (target.faces.isEmpty()) listOf(target to target) else target.faces.map {
+                    target to target.copy(x = it.x, y = it.y, z = it.z, radius = it.radius)
+                }
+            }
+            for ((i, pair) in surfaces.withIndex()) {
+                val (target, t) = pair
                 val shape = shapeOf(t) ?: continue
                 shapes += shape
                 val entity = Entity().apply {
@@ -69,7 +75,7 @@ internal class TouchColliders private constructor(
                 }
                 PaintedBatchRenderer.setTransform(entity, pos = Vector3(t.x, t.y, t.z))
                 parent.addChild(entity)
-                map[entity] = t
+                map[entity] = target
             }
             return TouchColliders(map, shapes, mat)
         }

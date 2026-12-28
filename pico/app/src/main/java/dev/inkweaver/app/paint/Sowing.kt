@@ -6,6 +6,7 @@ import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
+import dev.inkweaver.app.form.sceneryPocket
 import dev.inkweaver.app.form.WorldPath
 import kotlin.math.PI
 import kotlin.math.cos
@@ -30,6 +31,7 @@ internal class Sowing(
     /** Differs with the seed. Turns the arrangement and shifts the noise. */
     val shift = dice.range(0f, 300f)
     private val beds = ArrayList<Bed>()
+    private val scenery = items.firstOrNull()?.drawnScenery == true
 
     /** One mesh and the copies planted so far. */
     class Bed(val name: String, val plant: Foliage, val haze: Float, val thinFirst: Boolean) {
@@ -90,6 +92,7 @@ internal class Sowing(
 
     /** Plants a copy unless something stands there, made small enough for its place. Without a [yaw] it turns by chance. */
     fun put(bed: Bed, x: Float, z: Float, scale: Float, yaw: Float? = null) {
+        if (scenery && sceneryPocket(x, z, bed.plant.reach * scale)) return
         val plant = bed.plant
         val s = min(scale, room(x, z, plant.reach * scale) / plant.height)
         if (!land.onTop(x, z, 0.1f) || s < scale * SMALLEST || trodden(x, z) || items.any { blocks(it, x, z) }) return
@@ -101,6 +104,7 @@ internal class Sowing(
         for (p in paths) for (i in p.points.indices step 2) {
             val x = p.points[i] + dice.range(-0.06f, 0.06f); val z = p.points[i + 1] + dice.range(-0.06f, 0.06f)
             val s = dice.range(1.05f, 1.45f)
+            if (scenery && sceneryPocket(x, z, bed.plant.reach * s)) continue
             if (land.onTop(x, z, 0.1f) && items.none { blocks(it, x, z) }) for (v in floatArrayOf(x, 0f, z, dice.range(0f, 2 * PI.toFloat()), s)) bed.copies.add(v)
         }
     }

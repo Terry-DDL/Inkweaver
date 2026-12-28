@@ -85,7 +85,7 @@ class PreparedKitScene(
     internal val land: LandData? = null,
     /** The shape of that land, for whatever has to stand on it later. */
     val terrain: dev.inkweaver.app.form.Land? = null,
-    internal val nearOutlines: Map<TouchTarget, PreparedBatchModels> = emptyMap(),
+    internal val nearOutlines: List<Pair<TouchTarget, PreparedBatchModels>> = emptyList(),
 ) : RecyclableScene {
     @Volatile var skinBitmap: Bitmap? = skinBitmap; private set
     @Volatile var skyBitmaps: WorldTextures.SkyBitmaps? = skyBitmaps; private set
@@ -114,7 +114,7 @@ class PreparedKitScene(
             mv.models.preupload("mv_$idx") { cancel.check() }
             mv.nearOutline?.preuploadColorOnly("near_mover_$idx") { cancel.check() }
         }
-        for ((idx, outline) in nearOutlines.values.withIndex()) outline.preuploadColorOnly("near_item_$idx") { cancel.check() }
+        for ((idx, entry) in nearOutlines.withIndex()) entry.second.preuploadColorOnly("near_item_$idx") { cancel.check() }
         shadows?.preupload("shd") { cancel.check() }
         subjectShadow?.preupload("shd_subject") { cancel.check() }
         sea?.pearl?.preupload("touch_bubbles") { cancel.check() }
@@ -159,7 +159,7 @@ class PreparedKitScene(
             m.models.closeMeshes()
             m.nearOutline?.closeMeshes()
         }
-        for (outline in nearOutlines.values) outline.closeMeshes()
+        for ((_, outline) in nearOutlines) outline.closeMeshes()
         shadows?.closeMeshes()
         subjectShadow?.closeMeshes()
         skinTexRef.getAndSet(null)?.close()
@@ -373,9 +373,10 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } else null
         val worldTargets = TouchWorld.targetsOf(world, source as? FormDesign)
         val nearOutlines = world.nearOutlines.mapNotNull { (item, outline) ->
-            val target = worldTargets.firstOrNull { NearOutline.matches(it, item) } ?: return@mapNotNull null
+            val target = worldTargets.firstOrNull { NearOutline.matches(it, item) || item.drawnScenery && it.faces.isNotEmpty() }
+                ?: return@mapNotNull null
             target to PaintedBatchRenderer.prepareModels(outline, EnvironmentOrder.LIGHT_SHAFTS - 1)
-        }.toMap()
+        }
         val scene = PreparedKitScene(
             ground = world.ground,
             groundKey = gKey,
@@ -399,7 +400,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             design = source as? FormDesign,
             // A drawing made only of further subjects has no first one to touch.
             touchTargets = worldTargets
-                .filterNot { others.isNotEmpty() && acts.subjectBatches.isEmpty() && (it.kind == TouchKind.SUBJECT || it.kind == TouchKind.CREATURE) } +
+                .filterNot { others.isNotEmpty() && acts.subjectBatches.isEmpty() && it.faces.isEmpty() && (it.kind == TouchKind.SUBJECT || it.kind == TouchKind.CREATURE) } +
                 others.map { it.target } + PreparedActs.targets(acts, world.setting),
             others = others,
             acts = acts,

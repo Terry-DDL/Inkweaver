@@ -436,11 +436,11 @@ class PaintedWorld private constructor(
             } else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             val nearOutlines = LinkedHashMap<WorldItem, PaintedBatch>()
-            for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
+            for (p in plan.items) if (p.item.drawnScenery || !WorldKit.moves(p.item.kind)) {
                 cancel.check()
-                val near = p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
+                val near = p.item.drawnScenery || p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
-                val outline: ((PaintedBatch) -> Unit)? = if (p.item.nearAnswer != null) {
+                val outline: ((PaintedBatch) -> Unit)? = if (p.item.nearAnswer != null || p.item.drawnScenery && !p.item.kind.airborne) {
                     { nearOutlines[p.item] = it }
                 } else null
                 Placer(p, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p), outline)
@@ -457,7 +457,7 @@ class PaintedWorld private constructor(
                 rawDrawing != null && !sea -> Ridges.build(Ridge.PEAKS, palette, PaperPlace.SEED, plan.ridgeDetail, cancel).map { PaperPlaceTones.soften(it, palette) }
                 else -> Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
             }
-            val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
+            val movers = plan.items.filter { !it.item.drawnScenery && WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val pieces = plan.mesh(group.first()).pieces
                 val clear = pieces.any { it.clear }

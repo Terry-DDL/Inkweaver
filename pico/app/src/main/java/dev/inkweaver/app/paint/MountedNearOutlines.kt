@@ -51,7 +51,7 @@ internal class MountedNearOutlines(private val group: BatchGroup, private val or
         attention = NearAttention(signs.map { it.target })
     }
 
-    fun touch(at: Float) { attention?.touched(at) }
+    fun touch(at: Float, target: TouchTarget) { attention?.touched(at, target) }
 
     fun hide() {
         pointer = null
