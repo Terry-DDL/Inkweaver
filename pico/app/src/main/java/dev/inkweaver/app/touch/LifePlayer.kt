@@ -1033,7 +1033,7 @@ class LifePlayer(
         headVelZ += ((if (jumped) 0f else (headZ - lastHeadAtZ) / dt) - headVelZ) * k
         stillSec = if (headSpeed < 0.15f) stillSec + dt else 0f
         // Who is suddenly there has not come gently: until it can be seen whole again, it is not left standing against them.
-        jumpedIn = (jumped || jumpedIn) && dist < viewDist(headX, headZ) - ROOM_SLACK
+        jumpedIn = (jumped || jumpedIn) && (jumpedIn && madeRoom || dist < viewDist(headX, headZ) - ROOM_SLACK)
         if (!jumped && mind.stage != Stage.ALONE) {
             // Only the person's own steps count, not the turning of the body under them.
             var turned = atan2(headZ - atZ, headX - atX) - atan2(lastHeadAtZ - atZ, lastHeadAtX - atX)
@@ -1732,7 +1732,7 @@ class LifePlayer(
             lookLeft <= 0f && mind.stage != Stage.ALONE && stillSec > REST_AFTER && roomToTurn() &&
             abs(restOff) > if (restTurning) REST_FACED else REST_TURN
         if (restTurning) { faceOn = true; watching = true; faceTo = wrapAngle(toward - frontOff) }
-        if (lookLeft <= 0f && settleLeft <= 0f && canTurn && !showing && (!busy || own?.between == true) &&
+        if ((!minds || own != null) && lookLeft <= 0f && settleLeft <= 0f && canTurn && !showing && (!busy || own?.between == true) &&
             engaged && mind.stage != Stage.ALONE && stillSec > USED_FAR && relation.word == null
         ) {
             curiousIn -= dt
@@ -1745,7 +1745,7 @@ class LifePlayer(
         if (lookLeft > 0f) {
             lookLeft -= dt
             if (canTurn && !faceOn) { faceOn = true; watching = true; faceTo = visitorTurn }
-            if (lookLeft <= 0f && (!minds || own != null)) settleLeft = LOOK_ONCE_SEC
+            if (lookLeft <= 0f) settleLeft = LOOK_ONCE_SEC
         } else if (settleLeft > 0f) {
             settleLeft = if (canTurn && !faceOn) settleLeft - dt else 0f
             if (settleLeft > 0f) { faceOn = true; watching = true; faceTo = settleTurn }
@@ -1873,7 +1873,7 @@ class LifePlayer(
         clearingVisitor = passing || (alive && short > 0f)
         pressed = false
         if (gentle) madeRoom = false
-        else if (view > 0f && short > SUDDEN) madeRoom = true
+        else if (view > 0f && (short > SUDDEN || jumpedIn)) madeRoom = true
         // Room that is made where they do not look is no use: it goes round them to where they do.
         var round = 0f
         if (madeRoom && (lookX != 0f || lookZ != 0f)) {
@@ -2338,10 +2338,10 @@ class LifePlayer(
         /** A level view takes in the ground from here on. */
         private const val SEEN_WHOLE = VIEW_FIT * EYE
         private const val LOOK_ONCE_SEC = 1.8f
-        /** A walker pauses shorter than this. Past [REST_TURN] off them a front shows less than half; it stops at [REST_FACED]. */
+        /** A walker pauses shorter than this. Past [REST_TURN] off them a front shows less than half; it stops at [REST_FACED], short of a stare. */
         private const val REST_AFTER = 1f
-        private const val REST_TURN = 0.4f
-        private const val REST_FACED = 0.05f
+        private const val REST_TURN = 0.42f
+        private const val REST_FACED = 0.35f
         private const val COMPANY_ANGLE = 1.05f
         /** So much nearer than its place it does not mind; so much nearer is no small shifting. */
         private const val ROOM_SLACK = 0.25f
