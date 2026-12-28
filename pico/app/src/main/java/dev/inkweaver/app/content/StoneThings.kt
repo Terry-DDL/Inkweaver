@@ -35,7 +35,8 @@ internal class StoneThings : AutoCloseable {
     private val soft = material(BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false)
     private val rocks = HashMap<StoneLand, ModelEntity>()
     private var land: StoneLand? = null
-    private var closed = false
+    var closed = false
+        private set
 
     init {
         root.addChild(pot)

@@ -97,6 +97,9 @@ internal class HandPet {
     /** Where each hand at the being last touched it. */
     private val at = HashMap<HandSide, P3>()
 
+    /** A hand is at the being. */
+    val touching: Boolean get() = at.isNotEmpty()
+
     /** Where it was just touched, or null. A pinching or calling hand does something else. */
     fun update(hands: Hands, being: BeingSpace?): P3? {
         if (being == null) {
@@ -119,29 +122,61 @@ internal class HandPet {
 }
 
 /** What a tap of the system's pointer or pinch on the world is. */
-internal enum class Tap { NONE, TOUCH, CALL }
+internal enum class Tap { TOUCH, CALL }
 
-/**
- * Keeps one act one act. A tap and a stroke of the being that come together are answered once, and only two taps on the
- * being, one soon after the other, call it. What a tap does elsewhere is never held back.
- */
-internal class TapRules(private val call: HandCall) {
-    private var tappedMs = -ONE_ACT_MS
-    private var strokedMs = -ONE_ACT_MS
+/** What a press is for: a tap, a stroke of the being, or a line of the brush. */
+internal enum class PressFor { TAP, STROKE, DRAW }
 
-    fun tapped(onBeing: Boolean, nowMs: Long): Tap {
-        if (!onBeing) return Tap.TOUCH
-        // Only a tap that comes with the stroke is the same act; a tap made after it is another and goes through.
-        if (nowMs - strokedMs < SAME_ACT_MS) return Tap.NONE
-        tappedMs = nowMs
-        return if (call.tap(nowMs)) Tap.CALL else Tap.TOUCH
+/** One press, from down to up: whatever claims it first owns it, and nothing else may act on it. */
+internal class Press {
+    var down = false
+        private set
+    private var owner: PressFor? = null
+
+    /** A new press; [stroke] when it is the touch of a hand that is already stroking. */
+    fun down(stroke: Boolean = false) {
+        down = true
+        owner = if (stroke) PressFor.STROKE else null
     }
 
-    /** True when a stroke at [nowMs] is not the act that a tap or a stroke has just been. */
+    /** The owner stays until the next press: a tap is told after its press is up. */
+    fun up() { down = false }
+
+    /** True when this press is [by]'s. */
+    fun claim(by: PressFor): Boolean {
+        if (owner == null) owner = by
+        return owner == by
+    }
+
+    /** A hand touched the being: while a press is down it is the same act, and has to be that press's. */
+    fun stroke(): Boolean = !down || claim(PressFor.STROKE)
+}
+
+/** Only two taps on the being, one soon after the other, call it. What a tap does elsewhere is never held back. */
+internal class TapRules(private val call: HandCall) {
+    private var strokedMs = -ONE_ACT_MS
+    /** A stroke that no press has been counted with yet. */
+    private var unpressed = false
+
+    fun tapped(onBeing: Boolean, nowMs: Long): Tap =
+        if (!onBeing) Tap.TOUCH else if (call.tap(nowMs)) Tap.CALL else Tap.TOUCH
+
+    /** True when a stroke at [nowMs] is due: a hand that goes on moving does not touch in every frame. */
     fun stroked(nowMs: Long): Boolean {
-        if (nowMs - tappedMs < ONE_ACT_MS || nowMs - strokedMs < ONE_ACT_MS) return false
+        if (nowMs - strokedMs < ONE_ACT_MS) return false
         strokedMs = nowMs
+        unpressed = true
         return true
+    }
+
+    /**
+     * A press begins, with [handThere] while a hand is still at the being. True when that press is the stroke's own
+     * touch: then it is not a tap too. Any later press is its own.
+     */
+    fun pressIsStroke(handThere: Boolean): Boolean {
+        val same = unpressed && handThere
+        unpressed = false
+        return same
     }
 }
 
@@ -187,7 +222,6 @@ internal const val LET_GO_MS = 200L
 /** Longer than a gesture takes to be told (90 ms). */
 private const val OPEN_MS = 150L
 private const val ONE_ACT_MS = 800L
-private const val SAME_ACT_MS = 250L
 private const val ENTER_M = 0.1f
 private const val LEAVE_M = 0.22f
 private const val STROKE_STEP_M = 0.04f

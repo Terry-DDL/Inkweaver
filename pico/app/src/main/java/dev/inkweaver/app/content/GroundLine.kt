@@ -28,6 +28,8 @@ internal class GroundLine(private val controller: WorldSceneController) : AutoCl
     private var shape: ShapeResource? = null
     private var surface: PhysicsMaterialResource? = null
     private var ground: WorldSceneController.LineGround? = null
+    /** The standing world the line lies on. */
+    private var world: Any? = null
     private var way: InkWay? = null
     private var mesh: InkWayMesh? = null
     /** Holds the mesh a little over the ground, among the tips of the grass and not under it. */
@@ -64,6 +66,7 @@ internal class GroundLine(private val controller: WorldSceneController) : AutoCl
         if (now.root !== ground?.root) {
             close()
             ground = now
+            world = controller.standingKey
             way = InkWay()
             val holder = Entity().apply { setName("InkWayLift") }.also { now.root.addChild(it); lifted = it }
             PaintedBatchRenderer.setTransform(holder, pos = Vector3(0f, LIFT_M, 0f))
@@ -108,7 +111,7 @@ internal class GroundLine(private val controller: WorldSceneController) : AutoCl
     /** Every frame: the line grows, opens its flowers and sinks. */
     fun frame(dt: Float) {
         val at = ground ?: return
-        if (controller.lineGround()?.root !== at.root) { close(); return }
+        if (controller.standingKey !== world) { close(); return }
         way?.let { mesh?.show(it, dt) }
     }
 
@@ -127,6 +130,7 @@ internal class GroundLine(private val controller: WorldSceneController) : AutoCl
         lifted = null
         way = null
         ground = null
+        world = null
     }
 
     companion object {

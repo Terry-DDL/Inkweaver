@@ -31,6 +31,30 @@ class WorldLayoutTest {
         }
     }
 
+    @Test fun thePlaceKeptForTheStoneIsFreeInEveryWorld() {
+        val seed = System.nanoTime()
+        val random = kotlin.random.Random(seed)
+        val habitats = listOf("land" to "grass", "land" to "sand", "land" to "snow", "underwater" to "sand", "land" to "water")
+        val kinds = listOf("rock", "pine", "plum", "bamboo", "reed", "lantern")
+        repeat(120) { n ->
+            val (setting, ground) = habitats[n % habitats.size]
+            val kind = if (n % 2 == 0) "landscape" else "object"
+            // The design asks for things right where the stone would go.
+            val asked = List(3) {
+                val x = STONE_ASIDE_M + random.nextFloat() * 0.6f - 0.3f
+                val z = 7f - STONE_AHEAD_M + random.nextFloat() * 0.6f - 0.3f
+                """{"k":"${kinds.random(random)}","x":$x,"z":$z,"s":${0.5f + random.nextFloat()}}"""
+            }.joinToString(",")
+            val d = parsed("""{"kind":"$kind","parts":[{"k":"ball","c":[0,1,0],"s":[1,1,1]}],"world":{"setting":"$setting","ground":"$ground","place":[$asked]}}""")
+            val w = WorldLayout.of(d, random.nextLong())
+            for (i in w.items) {
+                if (i.drawnScenery || i.kind.airborne || i.kind in WorldLayout.TERRACED || i.kind == WorldKind.BRIDGE || i.kind == WorldKind.MOUNTAIN) continue
+                val far = hypot(i.x - STONE_ASIDE_M, i.z - (7f - STONE_AHEAD_M))
+                assertTrue("seed $seed world $n: $i", far >= stoneFootprint(i.kind, i.core) + STONE_ROOM_M)
+            }
+        }
+    }
+
     @Test
     fun twoAnswersStayBesideTheStartAcrossTwoHundredWorlds() {
         val random = Random(238L)

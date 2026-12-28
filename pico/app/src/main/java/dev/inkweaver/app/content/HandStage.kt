@@ -82,37 +82,45 @@ internal class HandStage(context: Context) : AutoCloseable {
     private var shownUntil = 0L
 
     fun resume() { source?.start() }
-    /** Whatever was held is let go of without acting, and every gesture has to be begun anew. */
     fun pause() {
         source?.close()
+        letGo()
+    }
+
+    /** Whatever is held is let go of without acting, and every gesture has to be begun anew. */
+    fun letGo() {
         pinch.drop()
         fist.drop()
         call.reset()
         sealAt = null
         sealLetGo = false
         jadeHeld = false
+        jadeNear = false
+        petted = null
+        pointed = null
+        calling = false
         shownAt = null
     }
+
+    /** A press begins: true when it is the touch of a hand that strokes the being. */
+    fun pressIsStroke(): Boolean = taps.pressIsStroke(pet.touching)
 
     /** The system's pinch on the seal is the same pinch that took it: it does not act a second time. */
     fun sealTaken(nowMs: Long) = pinch.holding || nowMs - sealLetGoMs < ONE_ACT_MS
 
     /**
      * A tap of the system's pointer or pinch on the world: true when it is a touch. A second one on the being soon after
-     * calls it too, as a palm held up does; one that a stroking hand has already answered is nothing.
+     * calls it, as a palm held up does, and is not a touch.
      */
     fun tapped(at: P3, nowMs: Long): Boolean {
         val onBeing = being?.near(at, TAP_MARGIN_M) == true
-        val tap = taps.tapped(onBeing, nowMs)
-        if (tap == Tap.NONE) return false
-        // The second tap calls as well as it touches.
-        val twice = tap == Tap.CALL
+        val twice = taps.tapped(onBeing, nowMs) == Tap.CALL
         if (twice) {
             Log.i(TAG, "tapped twice: call")
             wasCalling = false
         }
         show(at, twice, nowMs + if (twice) CALL_SHOWN_MS else STROKE_MS)
-        return true
+        return !twice
     }
 
     private fun show(at: P3, up: Boolean, until: Long) {
@@ -150,10 +158,10 @@ internal class HandStage(context: Context) : AutoCloseable {
         jadeNear = jade != null && HandSide.entries.any { side -> live[side]?.let { (it.palm - jade).length() < JADE_REACH_M * 2f } == true }
 
         being = scene.being
-        petted = pet.update(live, scene.being)?.takeIf { taps.stroked(nowMs) }
+        petted = pet.update(live, scene.being.takeUnless { scene.longBrush })?.takeIf { taps.stroked(nowMs) }
         pointed = scene.being?.let { being -> HandSide.entries.firstNotNullOfOrNull { live[it]?.pointedAt(being) } }
-        if (scene.being == null) call.reset()
-        val called = scene.being != null && call.update(nowMs, live, scene.eyes.y)
+        if (scene.being == null || scene.longBrush) call.reset()
+        val called = scene.being != null && !scene.longBrush && call.update(nowMs, live, scene.eyes.y)
         calling = called && !wasCalling
         wasCalling = called
 

@@ -1,6 +1,7 @@
 package dev.inkweaver.app.content
 
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.touch.Press
 import dev.inkweaver.app.touch.minus
 import dev.inkweaver.app.touch.plus
 import dev.inkweaver.app.touch.times
@@ -65,7 +66,7 @@ class StoneTest {
             assertTrue("seed $seed", front.x * -dx + front.z * -dz > 0.99f * hypot(dx, dz))
             // A tree stands where it would be.
             val clear = { x: Float, z: Float -> hypot(x - spot.x, z - spot.z) > 0.4f }
-            val moved = StoneSpot.beside(head, clear)
+            val moved = StoneSpot.beside(head, clear = clear)
             assertTrue("seed $seed", clear(moved.x, moved.z))
             assertTrue("seed $seed: still at the right", (moved.x - head.x) * head.rx + (moved.z - head.z) * head.rz > 0.5f)
             val nowhere = StoneSpot.beside(head) { _, _ -> false }
@@ -80,11 +81,59 @@ class StoneTest {
             val first = StoneSpot.beside(head) { _, _ -> true }
             val taken = range(0.5f, 0.9f)
             val clear = { x: Float, z: Float -> hypot(x - first.x, z - first.z) > taken }
-            val spot = StoneSpot.beside(head, clear)
+            val spot = StoneSpot.beside(head, clear = clear)
             assertTrue("seed $seed", clear(spot.x, spot.z))
             assertTrue("seed $seed: at the right", (spot.x - head.x) * head.rx + (spot.z - head.z) * head.rz > 0f)
             assertTrue("seed $seed: near", hypot(spot.x - head.x, spot.z - head.z) < 3.5f)
         }
+    }
+
+    @Test fun whereNoPlaceIsClearItStandsFreeAndInReach() {
+        repeat(300) {
+            val head = head()
+            // The place the world keeps free: somewhere before the person.
+            val kept = StoneSpot.beside(head) { _, _ -> true }.let { it.x + range(-0.5f, 0.5f) to it.z + range(-0.5f, 0.5f) }
+            val free = { x: Float, z: Float -> hypot(x - kept.first, z - kept.second) < 0.05f }
+            val spot = StoneSpot.beside(head, kept, free) { _, _ -> false }
+            assertEquals("seed $seed", kept.first, spot.x, 1e-4f)
+            assertEquals("seed $seed", kept.second, spot.z, 1e-4f)
+            // Far from it, the left side is taken before anything that is not clear.
+            val far = head.x + 20f to head.z
+            val left = { x: Float, z: Float -> (x - head.x) * head.rx + (z - head.z) * head.rz < -0.3f }
+            val other = StoneSpot.beside(head, far, free, left)
+            assertTrue("seed $seed", left(other.x, other.z))
+            assertTrue("seed $seed: near", hypot(other.x - head.x, other.z - head.z) < StoneSpot.REACH_M)
+        }
+    }
+
+    @Test fun lettingGoLeavesNothingHeldAndDrawsNoWay() {
+        val lines = ArrayList<LineStep>()
+        val brush = BrushHold { step, _ -> lines.add(step) }
+        val crush = SealCrush()
+        val press = Press()
+        val pads = booleanArrayOf(true)
+        val seal = SealPress().also { it.pointed = true }
+        brush.tapPot(0)
+        brush.press(1, P3(0f, 0f, -1f))
+        brush.drag(2, P3(range(-1f, 1f), 0f, -2f))
+        crush.held = true
+        repeat(10) { crush.tick(1f / 60f) }
+        press.down()
+        letGoOfHolds(brush, crush, pads, press, listOf(seal))
+        brush.release(3)
+        assertEquals("seed $seed: an unfinished line is not ended", listOf(LineStep.BEGIN, LineStep.MOVE), lines)
+        assertFalse(brush.held || brush.drawing || crush.held || pads[0] || press.down || seal.pointed)
+        assertEquals(0f, crush.cracks, 0f)
+        // Nothing breaks it unless it is pressed anew.
+        repeat(600) { assertFalse(crush.tick(1f / 60f)) }
+    }
+
+    @Test fun aBrokenSealStaysBrokenWhenLetGo() {
+        val crush = SealCrush().also { it.held = true }
+        repeat(600) { crush.tick(1f / 60f) }
+        val burst = crush.burst
+        letGoOfHolds(BrushHold { _, _ -> }, crush, booleanArrayOf(false), Press(), emptyList())
+        assertEquals(burst, crush.burst, 0f)
     }
 
     @Test fun itIsLeftBehindOnlyWhenFarAndUnseen() {

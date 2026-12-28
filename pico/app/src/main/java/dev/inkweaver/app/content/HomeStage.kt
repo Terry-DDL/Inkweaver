@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
 import kotlin.math.cos
 import kotlin.math.sin
+import dev.inkweaver.app.touch.Press
+import dev.inkweaver.app.touch.PressFor
 import dev.inkweaver.app.touch.minus
 import dev.inkweaver.app.touch.plus
 import dev.inkweaver.app.touch.times
@@ -18,6 +20,7 @@ import kotlin.math.atan2
 import kotlin.math.roundToInt
 import android.util.Log
 import dev.inkweaver.app.touch.BeingSpace
+import dev.inkweaver.app.form.STONE_ROOM_M
 import dev.inkweaver.app.form.P3
 import android.os.SystemClock
 import androidx.compose.foundation.layout.fillMaxSize
@@ -100,7 +103,7 @@ private const val PADS_OVER_TOP_M = 0.07f
 /** A pad that is not on the stone is laid aside, out of reach. */
 private const val PAD_STEP_M = 0.005f
 /** How much room the stone asks round it. */
-private const val STONE_CLEAR_M = 0.35f
+private const val STONE_CLEAR_M = STONE_ROOM_M
 /** The stone waits this long for the world, to stand clear of what grows there; a later world is looked at once. */
 private const val STONE_WAIT_SEC = 1.5f
 /** Between the parts of the stage, as it is mounted, the main thread is given back for this long. */
@@ -246,6 +249,9 @@ fun HomeStage(
         }
     }
     val potTop = remember { arrayOfNulls<P3>(1) }
+    // Who owns the press that is down on the world.
+    val press = remember { Press() }
+    val stood = remember { arrayOf(Stood()) }
     // Where the red seal is carried, in the home's metres, and where the jade seal stands.
     val carried = remember { arrayOfNulls<Vector3>(1) }
     val jadeAt = remember { arrayOfNulls<P3>(1) }
@@ -260,6 +266,11 @@ fun HomeStage(
         }
     }
     val seals = remember { DeskSeals() }
+    val desk = remember { arrayOfNulls<DeskThings>(1) }
+    val inside = remember { arrayOfNulls<InsideThings>(1) }
+    var scrollRest by remember { mutableStateOf<BarPose?>(null) }
+    // The stone's pads, and the stone itself unless its dust still flies: nothing of them is left to be hit.
+    val putAway = remember { arrayOf<() -> Unit>({}) }
     val inFront = remember { booleanArrayOf(true) }
     val firstPress = remember { SealPress() }
     // The second seal stands on the desk and, inside, in the world, where it is held until it bursts.
@@ -268,6 +279,21 @@ fun HomeStage(
     val endPress = remember { SealPress() }
     // The way back was begun by the seal, not by the back key.
     val crushed = remember { booleanArrayOf(false) }
+    // Return, pause, a cancelled drag and closing all let go of everything here, and nowhere else.
+    val letGo = { leaving: Boolean ->
+        letGoOfHolds(brush, crush, padHeld, press, listOf(firstPress, restingPress, endPress))
+        groundLine.lay(false, 0f, 0f, 0f)
+        groundLine.close()
+        hands.letGo()
+        carried[0] = null
+        deskFlow.pointed = null
+        if (leaving) putAway[0]()
+    }
+    // The way back: the stone is done with before the desk takes input.
+    val leave = {
+        letGo(true)
+        isEntered = false
+    }
     // Every strike comes here, with its place: the way into the world is built upon this.
     val onStrike: (SealStrike) -> Unit = { strike ->
         Log.i(TAG, "seal strike ${strike.kind} x=${strike.x} y=${strike.y} z=${strike.z}")
@@ -283,7 +309,7 @@ fun HomeStage(
                 deskFlow.mark(SealMark(freeSpot(strokes, SECOND_MARK_PLACES, deskFlow.marks.map { it.at }), SealKind.SECOND))
             }
             crushed[0] = true
-            isEntered = false
+            leave()
         }
     }
     // A seal with nothing to do only rocks.
@@ -310,7 +336,7 @@ fun HomeStage(
         rawHmdHead = { headInSubjectLocal(hmdTracking, worldController) },
         hmdStatus = { "state=${hmdTracking.state} support=${hmdTracking.supportState}" },
         onEnter = { deskFlow.skip(); onEnterDrawing() },
-        onReturn = { isEntered = false },
+        onReturn = { leave() },
         onDesk = { command ->
             when (command) {
                 "seal" -> pressFirst()
@@ -390,7 +416,7 @@ fun HomeStage(
                     mayAsk = !deskFlow.revisit,
                     onBuildFailed = {
                         deskFlow.stayed()
-                        isEntered = false
+                        leave()
                         entrySnapshot = null
                         isReturning = false
                         proxyActive = false
@@ -460,11 +486,10 @@ fun HomeStage(
     // only on a sheet that lies still is it left to the system.
     val returnOnBack = @Composable {
         SystemBack(enabled = isEntered || deskFlow.away || deskFlow.step != DeskStep.OPEN) {
-            if (isEntered) { isEntered = false; Log.i(TAG, "Return to paper by back key") } else Log.i(TAG, "back key held")
+            if (isEntered) { leave(); Log.i(TAG, "Return to paper by back key") } else Log.i(TAG, "back key held")
         }
     }
     returnOnBack()
-    var scrollRest by remember { mutableStateOf<BarPose?>(null) }
     // Measured by the drawn places, told in those of the head.
     val being = {
         worldController.subjectStageSpan()?.also { span ->
@@ -579,9 +604,14 @@ fun HomeStage(
         while (!paperProxy.buildAhead()) withFrameNanos { }
     }
 
-    val desk = remember { arrayOfNulls<DeskThings>(1) }
     val scrollState by rememberUpdatedState(inscription.buttonState)
-    val inside = remember { arrayOfNulls<InsideThings>(1) }
+    putAway[0] = {
+        scrollRest = null
+        jadeAt[0] = null
+        potTop[0] = null
+        if (crush.burst !in 0f..SealCrush.DUST_SECONDS) inside[0]?.hide()
+        worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+    }
 
     // The jade seal's pieces and cracks, made once the shared pictures are there and no way in is running.
     LaunchedEffect(sharedReady) {
@@ -600,18 +630,15 @@ fun HomeStage(
         var last = 0L
         var heldSec = 0f
         var waited = 0f
-        if (isEntered) { crush.mend(); padHeld[0] = false }
-        brush.putBack()
-        var seal = Vector3(0f, 0f, 0f)
-        var sealYaw = 0f
-        var spot: StoneSpot? = null
-        var ground = 0f
+        if (isEntered) { crush.mend(); padHeld[0] = false; stood[0] = Stood() }
+        val kept = stood[0]
         var told = false
         var looked = false
         // What the ground said, and for which place and world: asked again only when one of them changes.
         var groundFor: Triple<Any, Float, Float>? = null
         var measured: WorldSceneController.Footing? = null
         var laid: List<Any>? = null
+        var grownAsked: StoneLand? = null
         while (isActive) {
             val now = withFrameNanos { it }
             val things = inside[0] ?: continue
@@ -635,24 +662,29 @@ fun HomeStage(
             byHead.place(Home(-off.x, -off.z))
             if (hypot(off.x, off.z) > 0.01f && !told) { told = true; Log.i(TAG, "by_head off x=${off.x} z=${off.z}") }
             fun footing(x: Float, z: Float) = worldController.footing(x + off.x, z + off.z, STONE_CLEAR_M)
+            fun beside() = StoneSpot.beside(
+                head,
+                home = worldController.stoneHome()?.let { it.x - off.x to it.z - off.z },
+                free = { x, z -> footing(x, z)?.free != false },
+            ) { x, z -> footing(x, z)?.clear != false }
             // It never follows: it stands anew only once it is far behind and out of sight.
             if (isEntered) {
                 waited += dt
-                val first = spot == null && (waited >= STONE_WAIT_SEC || worldController.standingKey != null)
-                if (first || spot?.leftBehind(head) == true) {
-                    spot = StoneSpot.beside(head) { x, z -> footing(x, z)?.clear != false }
-                    Log.i(TAG, "stone at x=${spot?.x} z=${spot?.z}")
+                val first = kept.spot == null && (waited >= STONE_WAIT_SEC || worldController.standingKey != null)
+                if (first || kept.spot?.leftBehind(head) == true) {
+                    kept.spot = beside()
+                    Log.i(TAG, "stone at x=${kept.spot?.x} z=${kept.spot?.z}")
                 }
             }
             // The world may come after the stone: where something of it stands in that place, the stone gives way, once.
-            if (isEntered && !looked) spot?.let { at ->
-                footing(at.x, at.z)?.let { under ->
+            if (isEntered && !looked) kept.spot?.let { was ->
+                footing(was.x, was.z)?.let { under ->
                     looked = true
-                    if (!under.clear) spot = StoneSpot.beside(head) { x, z -> footing(x, z)?.clear != false }
-                    Log.i(TAG, "stone looked at its world: clear=${under.clear} now x=${spot?.x} z=${spot?.z}")
+                    if (!under.clear) kept.spot = beside()
+                    Log.i(TAG, "stone looked at its world: clear=${under.clear} now x=${kept.spot?.x} z=${kept.spot?.z}")
                 }
             }
-            val place = spot ?: continue
+            val place = kept.spot ?: continue
             // While the world goes into the sheet the stone stays where it was.
             val world = worldController.standingKey.takeIf { isEntered }
             val asked = world?.let { Triple(it, place.x + off.x, place.z + off.z) }
@@ -660,52 +692,52 @@ fun HomeStage(
             val under = measured
             if (under != null) {
                 // Where no place was clear it stands on the highest ground there: never buried.
-                ground = if (under.clear) under.y else under.top
+                kept.ground = if (under.clear) under.y else under.top
                 val grown = if (under.underWater) StoneLand.SEABED else if (under.sand) StoneLand.SAND else StoneLand.MEADOW
-                scope.launch { things.props.grow(grown) }
+                if (grown != grownAsked) { grownAsked = grown; scope.launch { things.props.grow(grown) } }
             }
             things.props.root.enabled = true
-            things.props.root.stand(place.x, ground, place.z, yaw = place.yawDeg)
+            things.props.root.stand(place.x, kept.ground, place.z, yaw = place.yawDeg)
             things.props.brushInPot(!brush.held)
-            groundLine.lay(isEntered && brush.held, head.x, ground, head.z)
+            groundLine.lay(isEntered && brush.held, head.x, kept.ground, head.z)
             groundLine.frame(dt)
-            potTop[0] = place.at(StoneThings.POT + P3(0f, POT_MIDDLE_M, 0f), ground)
+            potTop[0] = place.at(StoneThings.POT + P3(0f, POT_MIDDLE_M, 0f), kept.ground)
             // Held, the seal comes towards the person.
             val ahead = place.yawDeg * (Math.PI / 180.0).toFloat()
             val come = COME_M * smoothstep(0f, 0.5f, crush.cracks)
             if (crush.burst < 0f) {
-                val on = place.at(StoneThings.SEAL, ground)
-                seal = Vector3(on.x + come * sin(ahead), on.y + 0.5f * come, on.z + come * cos(ahead))
-                sealYaw = place.yawDeg
+                val on = place.at(StoneThings.SEAL, kept.ground)
+                kept.seal = Vector3(on.x + come * sin(ahead), on.y + 0.5f * come, on.z + come * cos(ahead))
+                kept.sealYaw = place.yawDeg
             }
-            jadeAt[0] = if (isEntered && crush.burst < 0f) P3(seal.x, seal.y + SEAL_MIDDLE_M, seal.z) else null
-            things.stone.entity.stand(seal.x, seal.y, seal.z, yaw = sealYaw, roll = endPress.rockDeg(), scale = StoneShapes.THINGS)
+            jadeAt[0] = if (isEntered && crush.burst < 0f) P3(kept.seal.x, kept.seal.y + SEAL_MIDDLE_M, kept.seal.z) else null
+            things.stone.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, roll = endPress.rockDeg(), scale = StoneShapes.THINGS)
             things.stone.glow(maxOf(endPress.hover * 0.8f, crush.cracks))
             things.stone.entity.enabled = isEntered && crush.burst < 0f
             things.cracks?.let {
                 it.entity.enabled = crush.cracks > 0f
-                it.entity.stand(seal.x, seal.y, seal.z, yaw = sealYaw, scale = StoneShapes.THINGS)
+                it.entity.stand(kept.seal.x, kept.seal.y, kept.seal.z, yaw = kept.sealYaw, scale = StoneShapes.THINGS)
                 it.show(crush.cracks)
             }
             if (burstNow) {
                 worldSound.play(SoundEvent.JADE_BREAK)
-                onStrike(SealStrike(SealKind.SECOND, seal.x, seal.y, seal.z))
+                onStrike(SealStrike(SealKind.SECOND, kept.seal.x, kept.seal.y, kept.seal.z))
             }
             // To the middle of the sheet, in these metres.
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             val at = Vector3(c.x, c.y, c.z)
             val sheet = homeRoot.convertPositionTo(at, null) ?: at
-            scatter(things.shards, crush.burst, seal, sealYaw, Vector3(sheet.x + off.x, sheet.y, sheet.z + off.z))
+            scatter(things.shards, crush.burst, kept.seal, kept.sealYaw, Vector3(sheet.x + off.x, sheet.y, sheet.z + off.z))
             // A pad that goes away is told of no leaving.
             if (!isEntered || crush.burst >= 0f) endPress.pointed = false
             // Laid anew only when the person, the stone or what is done with it has changed.
             val look = listOf(
-                place, ground, (head.x * 50f).roundToInt(), (head.y * 50f).roundToInt(), (head.z * 50f).roundToInt(),
+                place, kept.ground, (head.x * 50f).roundToInt(), (head.y * 50f).roundToInt(), (head.z * 50f).roundToInt(),
                 endPress.pointed || crush.held || crush.cracks > 0f, isEntered && crush.burst < 0f,
             )
             // The pads face the person; while the seal is pointed at or held they keep still.
             val eyes = P3(head.x, head.y, head.z)
-            val middle = place.at(P3(0f, StoneShapes.TOP_M + PADS_OVER_TOP_M, 0f), ground)
+            val middle = place.at(P3(0f, StoneShapes.TOP_M + PADS_OVER_TOP_M, 0f), kept.ground)
             val to = eyes - middle
             val facing = BarPose(
                 middle.x, middle.y, middle.z,
@@ -717,7 +749,7 @@ fun HomeStage(
                     StoneThings.SCROLL,
                     StoneThings.POT + P3(0f, POT_MIDDLE_M, 0f),
                 ).map { thing ->
-                    val (right, up) = onPad(place.at(thing, ground), middle, eyes) ?: (0f to 0f)
+                    val (right, up) = onPad(place.at(thing, kept.ground), middle, eyes) ?: (0f to 0f)
                     (right / PAD_STEP_M).roundToInt() * PAD_STEP_M to (up / PAD_STEP_M).roundToInt() * PAD_STEP_M
                 }
                 worldPadsEntity.layPad(isEntered && crush.burst < 0f, Vector3(middle.x, middle.y, middle.z), padScale, facing)
@@ -725,21 +757,14 @@ fun HomeStage(
                 worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
             }
             laid = look
-            val roll = place.at(StoneThings.SCROLL, ground)
+            val roll = place.at(StoneThings.SCROLL, kept.ground)
             scrollRest = BarPose(roll.x, roll.y, roll.z, place.yawDeg, facing.pitchDeg)
             val rolled = isEntered && scrollState == ScrollButtonState.ROLLED
             things.story.enabled = rolled
             things.story.stand(roll.x, roll.y, roll.z, yaw = place.yawDeg, scale = StoneShapes.THINGS)
             storyRolled = rolled
         }
-        brush.putBack()
-        groundLine.lay(false, 0f, 0f, 0f)
-        groundLine.close()
-        scrollRest = null
-        jadeAt[0] = null
-        potTop[0] = null
-        inside[0]?.hide()
-        worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
+        putAway[0]()
     }
 
     // The things on the desk: the first seal flies to the sheet and strikes it.
@@ -752,6 +777,8 @@ fun HomeStage(
         while (isActive) {
             val now = withFrameNanos { it }
             val things = desk[0] ?: continue
+            // Nothing on the desk goes on while the app is away.
+            if (!inFront[0]) { last = 0L; continue }
             val dt = if (last == 0L) 0f else (now - last) / 1e9f
             last = now
             if (firstPress.pressing && !flying) spot = freeSpot(inkState.strokes, FIRST_MARK_PLACES)
@@ -834,6 +861,7 @@ fun HomeStage(
             carried[0] = hands.sealAt?.let { homeRoot.convertPositionFrom(Vector3(it.x + off.x, it.y, it.z + off.z), null) }
             if (hands.sealLetGo && overSheet) pressFirst()
             hands.petted?.let { p ->
+                if (!press.stroke()) return@let
                 val at = worldController.stageToSubjectLocal(Vector3(p.x + off.x, p.y, p.z + off.z)) ?: return@let
                 val hit = worldController.reportTouchOfKind("CREATURE", moverTimeSec, at.x, at.y, at.z)
                     ?: worldController.reportTouchOfKind("SUBJECT", moverTimeSec, at.x, at.y, at.z)
@@ -856,10 +884,8 @@ fun HomeStage(
                     inFront[0] = false
                     worldSound.setForeground(false)
                     hmdTracking.stop()
+                    letGo(false)
                     hands.pause()
-                    brush.putBack()
-                    padHeld[0] = false
-                    endPress.pointed = false
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     hands.resume()
@@ -889,7 +915,7 @@ fun HomeStage(
         // Painted world FX cues play gentle paired one-shots (IW-34).
         worldController.onLifeFxSound { ev -> worldSound.play(ev) }
         onDispose {
-            driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); seals.release(); inside[0]?.props?.close(); groundLine.release(); hands.close(); worldSound.release(); worldController.release()
+            letGo(true); driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); seals.release(); inside[0]?.props?.close(); groundLine.release(); hands.close(); worldSound.release(); worldController.release()
         }
     }
 
@@ -901,6 +927,9 @@ fun HomeStage(
                     var strokedMs = 0L
                     while (true) {
                         val event = awaitPointerEvent()
+                        // One owner for each press, from the first finger down to the last one up.
+                        if (event.type == PointerEventType.Press && event.changes.count { it.pressed } == 1) press.down(hands.pressIsStroke())
+                        if (event.type == PointerEventType.Release && event.changes.none { it.pressed }) press.up()
                         // With the brush in the hand a drag draws, and neither strokes nor points.
                         if (brush.held) continue
                         // Held down and moving over the being strokes it.
@@ -910,7 +939,7 @@ fun HomeStage(
                         if (event.type == PointerEventType.Move && drag != null && nowMs - strokedMs >= STROKE_EVERY_MS) {
                             val p = drag.position3d()
                             subjectLocalOf(viewContent.value, worldController, Vector3(p.x, p.y, p.z))?.let {
-                                if (worldController.stroke(it, moverTimeSec)) strokedMs = nowMs
+                                if (worldController.stroke(it, moverTimeSec)) { strokedMs = nowMs; press.claim(PressFor.STROKE) }
                             }
                         }
                         when (event.type) {
@@ -943,10 +972,10 @@ fun HomeStage(
                     TargetEntity.any { brush.held && (it.getName() == GroundLine.PAD || it.getName().startsWith(worldController.touchColliderPrefix)) },
                     onDragStart = { at, _ ->
                         taken = Vector3(at.x, at.y, at.z)
-                        if (brush.held) drawn()?.let { brush.press(SystemClock.elapsedRealtime(), it) }
+                        if (brush.held && press.claim(PressFor.DRAW)) drawn()?.let { brush.press(SystemClock.elapsedRealtime(), it) }
                     },
                     onDragEnd = { brush.release(SystemClock.elapsedRealtime()) },
-                    onDragCancel = { brush.release(SystemClock.elapsedRealtime()) },
+                    onDragCancel = { letGo(false) },
                 ) { value ->
                     val by = value.dragAmount
                     taken = Vector3(taken.x + by.x, taken.y + by.y, taken.z + by.z)
@@ -957,8 +986,11 @@ fun HomeStage(
                 // Touch (IW-16A): a tap on an invisible world collider is reported once to the controller, which decides
                 // whether the world stands. Drawing on the paper, the desk's pads and the control bar keep their own input.
                 detectSpatialTapGesture(context, TargetEntity.any { it.getName() == GroundLine.PAD || it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
+                    // A press that drew or stroked is no tap too.
+                    if (!press.claim(PressFor.TAP)) return@detectSpatialTapGesture
                     // A hand that holds the brush draws; it touches nothing. A tap draws a gentle line to where it was.
                     if (brush.held) {
+                        if (brush.drawing) return@detectSpatialTapGesture
                         val off = stageOff()
                         val through = viewContent.value
                             ?.let { it.convertPosition(Vector3(tap.position.x, tap.position.y, tap.position.z), ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
@@ -1012,9 +1044,11 @@ fun HomeStage(
             delay(STEP_MS)
             val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(StoneThings.SCROLL_LONG), StoneThings())
             within.hide()
+            // Owned before the wait below, so that closing during it closes these too.
+            inside[0] = within
             // The meadow's rock is there before the first way in.
             within.props.grow(StoneLand.MEADOW)
-            inside[0] = within
+            if (within.props.closed) return@SpatialView
             for (thing in listOf(within.props.root, within.stone.entity, within.story, worldPadsEntity, groundLine.pad)) byHead.addChild(thing)
             worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
             // The scroll is placed before the head in stage metres too: under the home it would be moved twice.
@@ -1111,7 +1145,7 @@ private fun HoldPad(place: Modifier, onPointed: (Boolean) -> Unit, onHeld: (Bool
                     }
                 }
             }
-            .pointerInput(Unit) { detectTapGestures(onPress = { held(true); tryAwaitRelease(); held(false) }) },
+            .pointerInput(Unit) { detectTapGestures(onPress = { try { held(true); tryAwaitRelease() } finally { held(false) } }) },
     )
 }
 
@@ -1153,6 +1187,14 @@ private fun onSheet(spot: PaperSpot, canvas: CanvasPanelBounds): Vector3 {
         c.y + y * ContractToWorldTransform.PAPER_PANEL_HEIGHT_M,
         c.z + 0.006f,
     )
+}
+
+/** Where the stone stands and its seal; kept while the dust flies after the way back has begun. */
+private class Stood {
+    var spot: StoneSpot? = null
+    var ground = 0f
+    var seal = Vector3(0f, 0f, 0f)
+    var sealYaw = 0f
 }
 
 private class DeskThings(val first: DeskSeals.Stone, val second: DeskSeals.Stone, val bowl: Entity) {

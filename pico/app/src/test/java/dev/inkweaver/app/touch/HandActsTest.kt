@@ -197,26 +197,54 @@ class HandActsTest {
         }
     }
 
-    @Test fun oneActIsAnsweredOnceAndOnlyTapsOnTheBeingCall() {
+    @Test fun onlyTapsOnTheBeingCallAndNoTapIsHeldBackByTheClock() {
         val random = Random(seed)
         repeat(100) {
             val rules = TapRules(HandCall())
             var now = 10_000L
             assertTrue("seed $seed", rules.stroked(now))
+            // The hand has left the being: whenever the tap comes, it is its own act.
+            assertFalse("seed $seed", rules.pressIsStroke(false))
             now += random.nextInt(250)
-            assertEquals("seed $seed: a tap elsewhere is never held back", Tap.TOUCH, rules.tapped(false, now))
-            assertEquals("seed $seed", Tap.NONE, rules.tapped(true, now))
-            now += 2_000
-            assertTrue("seed $seed", rules.stroked(now))
-            now += 260 + random.nextInt(500)
-            assertEquals("seed $seed: a tap made after a stroke is its own act", Tap.TOUCH, rules.tapped(true, now))
-            assertFalse("seed $seed: the tap has answered", rules.stroked(now + random.nextInt(800)))
-            now += 900 + random.nextInt(500)
-            assertEquals("seed $seed: elsewhere", Tap.TOUCH, rules.tapped(false, now))
-            assertEquals("seed $seed", Tap.CALL, rules.tapped(true, now + 50))
+            assertEquals("seed $seed", Tap.TOUCH, rules.tapped(true, now))
             now += 5_000
-            assertEquals(Tap.TOUCH, rules.tapped(false, now))
-            assertEquals("seed $seed: two things are no call", Tap.TOUCH, rules.tapped(true, now + 100))
+            assertEquals("seed $seed: elsewhere", Tap.TOUCH, rules.tapped(false, now))
+            assertEquals("seed $seed", Tap.TOUCH, rules.tapped(true, now + 50))
+            assertEquals("seed $seed", Tap.CALL, rules.tapped(true, now + 100 + random.nextInt(1_000)))
+        }
+    }
+
+    @Test fun aPressHasOneOwnerFromDownToUp() {
+        val random = Random(seed)
+        repeat(100) {
+            val rules = TapRules(HandCall())
+            val press = Press()
+            var now = 10_000L
+            // A finger that pokes the being: the hand is there before the press is told of.
+            assertTrue("seed $seed", rules.stroked(now))
+            press.down(rules.pressIsStroke(true))
+            press.up()
+            assertFalse("seed $seed: the poke is no tap too", press.claim(PressFor.TAP))
+            // The next press is its own, at once and with the hand still there.
+            press.down(rules.pressIsStroke(true))
+            press.up()
+            assertTrue("seed $seed", press.claim(PressFor.TAP))
+            // The hand comes while the press is already down: still one act.
+            press.down()
+            assertTrue("seed $seed", press.stroke())
+            assertFalse("seed $seed", press.claim(PressFor.TAP))
+            press.up()
+            // A drag is no tap at its end, and a press that was tapped strokes no more while it is down.
+            press.down()
+            assertTrue("seed $seed", press.claim(PressFor.DRAW))
+            press.up()
+            assertFalse("seed $seed", press.claim(PressFor.TAP))
+            press.down()
+            assertTrue("seed $seed", press.claim(PressFor.TAP))
+            assertFalse("seed $seed", press.stroke())
+            press.up()
+            assertTrue("seed $seed: between presses a hand strokes freely", press.stroke())
+            now += 1_000L + random.nextInt(500)
         }
     }
 }

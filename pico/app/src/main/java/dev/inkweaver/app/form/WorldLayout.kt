@@ -39,7 +39,17 @@ data class WorldItem(
 internal const val STONE_AHEAD_M = 2.45f
 internal const val STONE_ASIDE_M = 1.15f
 /** What the near things of a world leave free round the stone. */
-private const val STONE_ROOM_M = 0.35f
+internal const val STONE_ROOM_M = 0.35f
+/** A low thing reaches well past its core, and the stone may well stand under a tree. */
+private const val LOW_REACH_M = 0.7f
+
+/** How far a thing that takes [radius] of the ground reaches where the stone would stand. */
+internal fun stoneFootprint(kind: WorldKind, radius: Float): Float =
+    if (kind.reach > 1f && radius == kind.reach) kind.reach else minOf(kind.reach, LOW_REACH_M)
+
+/** How near to the stone's place [item] may stand: as the stone's look for a free place counts it, or nearer. */
+internal fun stoneKeepOut(item: WorldItem): Float =
+    maxOf(stoneFootprint(item.kind, item.reach), stoneFootprint(item.kind, item.core)) + STONE_ROOM_M
 
 /** A trodden path. [points] holds x and z in metres, about 0.35 m apart, from the subject outward. */
 class WorldPath(val points: FloatArray, val width: Float)
@@ -126,7 +136,8 @@ class WorldLayout private constructor(
                 val composer = Composer(b, world, way, plan, cancel)
                 composer.fill()
                 b.nearAnswers(world, composer.paths, plan.heavySide)
-                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(b.items, land), b.dropped, shadow.reach, world.setting, composer.paths, planned, way, land, plan)
+                val kept = b.clearStone(planned)
+                return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(b.items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan)
             }
             if (!scenery) for (p in world.place) {
                 cancel.check()
@@ -150,7 +161,8 @@ class WorldLayout private constructor(
             val filler = Filler(b, world, cancel)
             filler.fill()
             b.nearAnswers(world, filler.paths, plan.heavySide)
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, planned, plan = plan)
+            val kept = b.clearStone(planned)
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, b.items, b.dropped, shadow.reach, world.setting, filler.paths, kept, plan = plan)
         }
 
         /**
@@ -431,7 +443,7 @@ class WorldLayout private constructor(
                             val reach = item.reach + padding
                             fromStart(item.x, item.z) - reach >= 0.8f &&
                                 // The stone with the brush stands at the person's right hand.
-                                hypot(item.x - STONE_ASIDE_M, item.z - (VIEWER_Z - STONE_AHEAD_M)) >= reach + STONE_ROOM_M &&
+                                hypot(item.x - STONE_ASIDE_M, item.z - (VIEWER_Z - STONE_AHEAD_M)) >= maxOf(reach + STONE_ROOM_M, stoneKeepOut(item)) &&
                                 shadow.leavesView(item.x, item.z, reach) &&
                                 fits(item, inNearRing = true) &&
                                 items.none { other -> !other.drawnScenery && hypot(item.x - other.x, item.z - other.z) < reach + other.reach } &&
@@ -498,6 +510,23 @@ class WorldLayout private constructor(
                 if (fits(item)) return add(item)
             }
             dropped++
+        }
+
+        /**
+         * Leaves out the small scenery that stands where the stone can always go, so that it has a free place in reach
+         * in every world. What was drawn, buildings and mountains stay. Returns how many of the first [first] are left.
+         */
+        fun clearStone(first: Int): Int {
+            fun inTheWay(i: WorldItem) = !i.drawnScenery && !i.kind.airborne && i.kind !in TERRACED &&
+                i.kind != WorldKind.BRIDGE && i.kind != WorldKind.MOUNTAIN &&
+                hypot(i.x - STONE_ASIDE_M, i.z - (VIEWER_Z - STONE_AHEAD_M)) <
+                stoneKeepOut(i)
+            // What belongs to one set piece goes with it, so that nothing is left in the air.
+            val pieces = items.filter { it.piece > 0 && inTheWay(it) }.mapTo(HashSet()) { it.piece }
+            fun out(i: WorldItem) = inTheWay(i) || !i.drawnScenery && i.piece in pieces
+            val left = items.take(first).count { !out(it) }
+            items.removeAll(::out)
+            return left
         }
 
         private fun add(item: WorldItem) {

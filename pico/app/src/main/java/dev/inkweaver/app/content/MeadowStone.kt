@@ -5,6 +5,7 @@ import dev.inkweaver.app.form.STONE_AHEAD_M
 import dev.inkweaver.app.form.STONE_ASIDE_M
 import dev.inkweaver.app.paint.Noise
 import dev.inkweaver.app.paint.Painter
+import dev.inkweaver.app.touch.Press
 import dev.inkweaver.app.touch.cross
 import dev.inkweaver.app.touch.dot
 import dev.inkweaver.app.touch.minus
@@ -257,17 +258,25 @@ internal class StoneSpot(val x: Float, val z: Float, val yawDeg: Float) {
         const val LEFT_BEHIND_M = 6f
         private const val SEEN_COS = 0.5f
 
-        /** Beside the person at [head], on the first of the places that [clear] allows. */
-        fun beside(head: HeadView, clear: (Float, Float) -> Boolean): StoneSpot {
+        /** A place farther from the person than this is not in reach. */
+        const val REACH_M = 3.5f
+
+        /**
+         * Beside the person at [head], on the first of the places to their right that [clear] allows. Where there is none,
+         * it stands on [home], the place the world keeps free for it, if that is in reach, then on a clear place to their
+         * left, and last on one that is [free] of things however steep.
+         */
+        fun beside(
+            head: HeadView, home: Pair<Float, Float>? = null, free: (Float, Float) -> Boolean = { _, _ -> false },
+            clear: (Float, Float) -> Boolean,
+        ): StoneSpot {
             // By the head's right side, which stays level however deeply the person looks down.
             val long = hypot(head.rx, head.rz)
             val rx = if (long > 0.1f) head.rx / long else 1f
             val rz = if (long > 0.1f) head.rz / long else 0f
-            fun spot(place: Pair<Float, Float>): StoneSpot {
-                val x = head.x + rz * place.first + rx * place.second
-                val z = head.z - rx * place.first + rz * place.second
-                return StoneSpot(x, z, kotlin.math.atan2(head.x - x, head.z - z) / RAD)
-            }
+            fun facing(x: Float, z: Float) = StoneSpot(x, z, kotlin.math.atan2(head.x - x, head.z - z) / RAD)
+            fun spot(place: Pair<Float, Float>) =
+                facing(head.x + rz * place.first + rx * place.second, head.z - rx * place.first + rz * place.second)
             // Then ever wider round the person's right: from straight before them to their side, near and far.
             val wider = sequence {
                 for (far in intArrayOf(20, 18, 22, 16, 24, 14, 26, 12, 28)) for (turn in intArrayOf(28, 40, 20, 52, 12, 64, 76)) {
@@ -275,7 +284,13 @@ internal class StoneSpot(val x: Float, val z: Float, val yawDeg: Float) {
                     yield(far * 0.1f * cos(a) to far * 0.1f * sin(a))
                 }
             }
-            return (PLACES.asSequence() + wider).map(::spot).firstOrNull { clear(it.x, it.z) } ?: spot(PLACES[0])
+            val right = PLACES.asSequence() + wider
+            val left = right.map { it.first to -it.second }
+            right.map(::spot).firstOrNull { clear(it.x, it.z) }?.let { return it }
+            home?.takeIf { hypot(it.first - head.x, it.second - head.z) <= REACH_M && free(it.first, it.second) }
+                ?.let { return facing(it.first, it.second) }
+            left.map(::spot).firstOrNull { clear(it.x, it.z) }?.let { return it }
+            return (right + left).map(::spot).firstOrNull { free(it.x, it.z) } ?: spot(PLACES[0])
         }
     }
 
@@ -312,6 +327,13 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
             takenMs = nowMs
             usedMs = nowMs
         }
+    }
+
+    /** Out of the hand without a word to the line: what is unfinished is nobody's way. */
+    fun drop() {
+        drawing = false
+        held = false
+        tip = null
     }
 
     fun press(nowMs: Long, at: P3) {
@@ -353,6 +375,18 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
     companion object {
         const val BACK_AFTER_MS = 6_000L
     }
+}
+
+/**
+ * Lets go of everything that is held, without acting on any of it: the line, the brush, the jade seal, the pads and the
+ * press. A broken seal stays broken.
+ */
+internal fun letGoOfHolds(brush: BrushHold, crush: SealCrush, padHeld: BooleanArray, press: Press, seals: List<SealPress>) {
+    brush.drop()
+    if (crush.burst < 0f) crush.mend()
+    padHeld.fill(false)
+    press.up()
+    seals.forEach { it.pointed = false }
 }
 
 /**

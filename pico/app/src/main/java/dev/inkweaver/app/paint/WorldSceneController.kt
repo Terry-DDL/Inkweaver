@@ -10,6 +10,10 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.VisitStory
 import dev.inkweaver.app.content.InkStroke
 import dev.inkweaver.app.content.Vec3
+import dev.inkweaver.app.form.WorldLayout
+import dev.inkweaver.app.form.stoneFootprint
+import dev.inkweaver.app.form.STONE_ASIDE_M
+import dev.inkweaver.app.form.STONE_AHEAD_M
 import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.Ground
@@ -147,18 +151,12 @@ class WorldSceneController {
         if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 
     /** The ground of the standing world round a place of the stage: its height, what it is, and whether it is free. */
-    class Footing(val y: Float, val top: Float, val underWater: Boolean, val sand: Boolean, val clear: Boolean)
+    class Footing(
+        val y: Float, val top: Float, val underWater: Boolean, val sand: Boolean, val clear: Boolean,
+        /** Nothing stands there, however steep it is. */
+        val free: Boolean,
+    )
 
-    /**
-     * How far a thing reaches where the stone would stand. A building keeps all of it. Of the others it is at most
-     * [LOW_REACH_M]: a low one reaches well past its core, and the stone may well stand under a tree.
-     */
-    private fun footprint(thing: dev.inkweaver.app.touch.Obstacle): Float {
-        val reach = thing.kind?.reach ?: return thing.radius
-        return if (reach > 1f && thing.radius == reach) reach else minOf(reach, LOW_REACH_M)
-    }
-
-    private val LOW_REACH_M = 0.7f
     private val STEEP_M = 0.15f
 
     /** The world that now stands and is seen, or null: what was measured on one holds only for it. */
@@ -173,10 +171,17 @@ class WorldSceneController {
         val at = world.root.convertPositionTo(Vector3(local.x, low, local.z), null) ?: return null
         val top = world.root.convertPositionTo(Vector3(local.x, high, local.z), null) ?: return null
         // Free of what stands there, and level enough that the ground does not swallow one side.
-        val clear = high - low <= STEEP_M && world.obstacles.none {
-            it.kind?.airborne != true && kotlin.math.hypot(local.x - it.x, local.z - it.z) < footprint(it) + wide
+        val free = world.obstacles.none {
+            it.kind?.airborne != true && it.kind?.schooling != true &&
+                kotlin.math.hypot(local.x - it.x, local.z - it.z) < (it.kind?.let { kind -> stoneFootprint(kind, it.radius) } ?: it.radius) + wide
         }
-        return Footing(at.y, top.y, world.underWater, world.ground == Ground.SAND, clear)
+        return Footing(at.y, top.y, world.underWater, world.ground == Ground.SAND, free && high - low <= STEEP_M, free)
+    }
+
+    /** The place of the standing world that its layout keeps free for the stone, over the floor of the stage. */
+    fun stoneHome(): Vector3? {
+        val world = standing?.takeIf { worldVisible } ?: return null
+        return world.root.convertPositionTo(Vector3(STONE_ASIDE_M, 0f, WorldLayout.VIEWER_Z - STONE_AHEAD_M), null)
     }
 
     /**
@@ -206,10 +211,14 @@ class WorldSceneController {
     /** The standing world as a ground to draw on: its root, its hills, what stands there and where the being is. */
     internal class LineGround(val root: Entity, val land: Land, val things: List<InkBlock>, val beingX: Float, val beingZ: Float)
 
+    private var lineThings: Pair<Any, List<InkBlock>>? = null
+
     internal fun lineGround(): LineGround? {
         val world = standing?.takeIf { worldStands() } ?: return null
-        val things = world.obstacles.filter { it.kind?.airborne != true && it.kind?.schooling != true }
+        val things = lineThings?.takeIf { it.first === world }?.second ?: world.obstacles
+            .filter { it.kind?.airborne != true && it.kind?.schooling != true }
             .map { InkBlock(it.x, it.z, it.kind?.core ?: it.radius) }
+            .also { lineThings = world to it }
         val being = world.creaturePlace()
         return LineGround(world.root, world.terrain ?: Land.FLAT, things, being?.x ?: 0f, being?.z ?: 0f)
     }
