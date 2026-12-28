@@ -120,8 +120,17 @@ test above still passes.
 | `audio/music_lotus_pond.wav` | "Lotus Pond", the desk music (stereo, loops, 64 s) | BiteMe Games, "Chinese Game Music" | [bitemegames.itch.io/chinese-game-music](https://bitemegames.itch.io/chinese-game-music) | CC0 1.0 | 2026-12-27 | the looping version, resampled to 32 kHz, level changed |
 | `audio/world_blow_1.wav` | A blow that makes the world: low drum, earth rumble, long tail | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
 | `audio/world_blow_2.wav` | A blow that makes the world: low drum, earth rumble, long tail | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
-| `audio/seal_strike_1.wav` | The strike of a seal: wood on paper on stone | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
-| `audio/seal_strike_2.wav` | The strike of a seal: wood on paper on stone | Inkweaver (synth.py) | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/seal_strike_1.wav` | A seal settling onto paper, variant 1 | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/seal_strike_2.wav` | A seal settling onto paper, variant 2 | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/paper_wind.wav` | Paper circling and settling | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/paper_wind_tail.wav` | Quiet paper winding during a longer wait | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated, looped |
+| `audio/brush_stroke_1.wav` | Wet brush on paper, variant 1 | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/brush_stroke_2.wav` | Wet brush on paper, variant 2 | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/brush_stroke_3.wav` | Wet brush on paper, variant 3 | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/brush_stroke_4.wav` | Wet brush on paper, variant 4 | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/jade_crack.wav` | Fine jade cracks gathering | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/jade_break.wav` | A jade break and dust chimes in A minor | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
+| `audio/colour_comes.wav` | Rising guqin harmonics tuned to A minor | Inkweaver | this repo, `tools/sound/synth.py` | CC0 1.0 | 2026-12-27 | generated |
 
 ## CC BY 4.0 attribution
 These files are used under the Creative Commons Attribution 4.0 International

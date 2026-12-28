@@ -43,8 +43,21 @@ enum class SoundEvent(vararg val files: String) {
     /** The blows that make the world (IW-223): a low, wide drum or earth rumble with a tail. */
     WORLD_BLOW("audio/world_blow_1.wav", "audio/world_blow_2.wav"),
 
-    /** The strike of a seal: wood on paper on stone. */
+    /** A seal settling softly onto paper. */
     SEAL_STRIKE("audio/seal_strike_1.wav", "audio/seal_strike_2.wav"),
+
+    /** The scroll circling from slow to fast, then settling. */
+    PAPER_WIND("audio/paper_wind.wav"),
+
+    /** A seamless continuation for winding that outlasts the opening cue. */
+    PAPER_WIND_TAIL("audio/paper_wind_tail.wav"),
+
+    /** Wet brush marks made as the world takes shape. */
+    BRUSH_STROKE("audio/brush_stroke_1.wav", "audio/brush_stroke_2.wav", "audio/brush_stroke_3.wav", "audio/brush_stroke_4.wav"),
+
+    JADE_CRACK("audio/jade_crack.wav"),
+    JADE_BREAK("audio/jade_break.wav"),
+    COLOUR_COMES("audio/colour_comes.wav"),
 
     /** One friendly creature sound, for a later touch. */
     CREATURE("audio/creature_1.wav", "audio/creature_2.wav", "audio/creature_3.wav"),
@@ -69,7 +82,7 @@ enum class SoundEvent(vararg val files: String) {
     FX_METAL("audio/fx_metal_1.wav", "audio/fx_metal_2.wav", "audio/fx_metal_3.wav"),
     FX_WHOOSH("audio/fx_whoosh_1.wav", "audio/fx_whoosh_2.wav", "audio/fx_whoosh_3.wav");
 
-    /** Sounds with a note in them keep their speed; the others may wander a little. */
+    /** Tuned and timed cues keep their speed. Everyday foley may wander a little. */
     val pitched: Boolean get() = this != BRUSH && this != BUBBLE && this != CREATURE && this != DROP && this != GUST && this != FROG && this != THUNDER && !name.startsWith("FX_")
 
     companion object {
