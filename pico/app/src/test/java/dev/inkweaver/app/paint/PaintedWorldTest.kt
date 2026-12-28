@@ -68,7 +68,7 @@ class PaintedWorldTest {
     }
 
     @Test
-    fun drawnFlyersAndSwimmersAnimateAboveGround() {
+    fun drawnMoversAnimateAtTheirPlacementHeights() {
         val random = kotlin.random.Random(261)
         val habitats = listOf(
             Setting.LAND to listOf(WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY, WorldKind.SONGBIRD),
@@ -94,7 +94,13 @@ class PaintedWorldTest {
                 val a = MoverAnimator.computePose(kind, basePose, index, 0f)
                 val b = MoverAnimator.computePose(kind, basePose, index, 12f)
                 assertTrue("drawn $kind moves", a != b)
-                assertTrue("drawn $kind stays above the ground", minOf(a.y, b.y) > 0.25f)
+                if (kind == WorldKind.SONGBIRD) {
+                    val ground = world.layout.land.height(a.x, a.z)
+                    assertEquals("the songbird sits on the ground", ground, a.y, 1e-5f)
+                    assertEquals("the songbird stays seated", ground, b.y, 1e-5f)
+                } else {
+                    assertTrue("drawn $kind stays above the ground", minOf(a.y, b.y) > 0.25f)
+                }
                 assertTrue("drawn $kind keeps its height", kotlin.math.abs(a.y - b.y) < 1.1f)
             }
         }

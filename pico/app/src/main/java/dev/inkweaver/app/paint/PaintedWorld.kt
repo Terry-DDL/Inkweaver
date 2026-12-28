@@ -62,6 +62,8 @@ class PaintLimits(
 class PaintedMover(
     val kind: WorldKind, val batch: PaintedBatch, val items: List<WorldItem>,
     internal val nearOutline: PaintedBatch? = null,
+    /** One rendered copy to follow for each placement from the drawing. */
+    internal val drawnAnchors: List<Int> = emptyList(),
 )
 
 /** The vertices [from] until [to] of [batch] that one standing item added. */
@@ -492,11 +494,21 @@ class PaintedWorld private constructor(
                     if (piece.clear) rim(m.positions, m.normals, paint, HOME)
                     b.addMetric(m.positions, m.normals, m.indices, paint)
                 }
-                val copies = group.flatMap { placed ->
-                    val item = drawnMovers[placed.item] ?: placed.item
-                    WorldKit.copies(if (sea && item.drawnScenery && kind.schooling) MoverAnimator.faceOrbit(item) else item)
+                val drawnAnchors = ArrayList<Int>()
+                val copies = buildList {
+                    for (placed in group) {
+                        val item = drawnMovers[placed.item] ?: placed.item
+                        val pose = when {
+                            sea && item.drawnScenery && kind.schooling -> MoverAnimator.faceOrbit(item)
+                            kind == WorldKind.SONGBIRD && item.y == 0f -> item.copy(y = world.land.height(item.x, item.z))
+                            else -> item
+                        }
+                        val placementCopies = WorldKit.copies(pose)
+                        if (item.drawnScenery) drawnAnchors += size + placementCopies.size / 2
+                        addAll(placementCopies)
+                    }
                 }
-                PaintedMover(kind, b.build()!!, copies, warm?.build())
+                PaintedMover(kind, b.build()!!, copies, warm?.build(), drawnAnchors)
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()

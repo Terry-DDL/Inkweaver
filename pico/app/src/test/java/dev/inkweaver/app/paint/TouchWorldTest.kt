@@ -16,6 +16,7 @@ import dev.inkweaver.app.form.parsed
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchReaction
 import dev.inkweaver.app.touch.TouchShape
+import dev.inkweaver.app.touch.TouchTargets
 import kotlin.math.hypot
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -50,6 +51,46 @@ class TouchWorldTest {
                 })
             }
             assertEquals(if (hill.isEmpty()) 0 else 1, targets.count { it.kind == TouchKind.SUBJECT })
+        }
+    }
+
+    @Test
+    fun bubbleColumnsUseOneTargetEachWithoutCrowdingOutCreatures() {
+        val random = kotlin.random.Random(283)
+        for (count in listOf(1, 4, 6, 30)) {
+            val columns = List(count) { i ->
+                val x = (i % 6 - 2.5f) * 1.3f + random.nextFloat() * 0.1f
+                val z = -12f - i / 6 * 1.3f - random.nextFloat() * 0.1f
+                """{"k":"bubbles","x":$x,"z":$z}"""
+            }.joinToString(",")
+            val base = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"underwater","ground":"sand",
+                "place":[$columns,{"k":"jellyfish","x":-10,"z":-22},{"k":"koi","x":10,"z":-22}],
+                "scatter":[{"k":"small_fish","n":18}]}}""")
+            val w = base.world
+            val plan = WorldPlan(w.mood, w.ground, w.ridge, w.light, w.scatter,
+                w.place + Placement(WorldKind.GUQIN, 8f, -24f, 1f), w.setting)
+            val d = FormDesign(base.name, base.story, base.kind, base.viewDistance, base.skin, base.parts, base.details, plan)
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val targets = TouchWorld.targetsOf(world, d)
+            assertTrue(targets.size <= TouchTargets.MAX)
+            val pearls = world.movers.single { it.kind == WorldKind.BUBBLES }.items
+            assertEquals("the fixture paints every column", count * BubbleColumn.COUNT, pearls.count { it.drawnScenery })
+            val bubbleTargets = targets.filter { target ->
+                target.kind == TouchKind.ITEM && target.members.singleOrNull()?.let { index ->
+                    pearls.getOrNull(index)?.let { it.x == target.x && it.y == target.y && it.z == target.z }
+                } == true
+            }
+            val hitColumns = bubbleTargets.map { it.members.single() / BubbleColumn.COUNT }
+            assertTrue("drawn bubbles are tappable", hitColumns.isNotEmpty())
+            assertEquals("one target per column", hitColumns.distinct(), hitColumns)
+            if (count < 10) assertEquals("all columns fit", count, hitColumns.size)
+            val jellyfish = world.movers.single { it.kind == WorldKind.JELLYFISH }.items.single { it.drawnScenery }
+            assertTrue("the farther jellyfish stays tappable", targets.any {
+                it.kind == TouchKind.ITEM && it.x == jellyfish.x && it.y == jellyfish.y && it.z == jellyfish.z
+            })
+            assertTrue("far fish schools stay tappable", targets.any { it.kind == TouchKind.SCHOOL && it.nearCue == null })
+            assertTrue("the guqin stays tappable", targets.any { it.kind == TouchKind.GUQIN && it.nearCue == null })
         }
     }
 

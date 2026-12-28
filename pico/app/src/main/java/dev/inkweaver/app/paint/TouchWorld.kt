@@ -60,21 +60,23 @@ internal object TouchWorld {
         val hasSubject = scenery != null || !world.scenerySubject
         val room = TouchTargets.MAX - 1 - stationary.size - nearFish.values.map { it.nearAnswer }.distinct().size -
             (if (hasSeabed) 1 else 0)
-        val drawnMovers = world.movers.filterNot { it.kind.schooling }.flatMap { mover ->
-            mover.items.mapIndexedNotNull { index, item ->
-                if (!item.drawnScenery) return@mapIndexedNotNull null
+        fun drawnTargets(movers: List<PaintedMover>) = movers.flatMap { mover ->
+            mover.drawnAnchors.map { index ->
+                val item = mover.items[index]
                 val radius = item.reach.coerceAtLeast(0.25f)
                 TouchTarget(TouchKind.ITEM, item.x, item.y, item.z, radius, radius * 2f, TouchShape.SPHERE,
                     members = intArrayOf(index))
             }
-        }.sortedBy { kotlin.math.hypot(it.x, it.z - WorldLayout.VIEWER_Z) }.take(room)
+        }.sortedBy { WorldLayout.fromStart(it.x, it.z) }
+        val (bubbles, otherMovers) = world.movers.filterNot { it.kind.schooling }.partition { it.kind == WorldKind.BUBBLES }
+        val drawnMovers = drawnTargets(otherMovers).take(room)
         val remaining = room - drawnMovers.size
         val items = world.touchItems.mapNotNull { i ->
             val isTree = i.kind == WorldKind.OLD_TREE
             val isGuqin = i.kind == WorldKind.GUQIN && i.nearAnswer == null
             if (isTree || isGuqin) ItemInput(isTree, isGuqin, i.x, i.y + i.reach * 0.5f, i.z, i.reach, i.core) else null
         }.take(remaining)
-        var farSchools = remaining - items.size
+        var freeTargets = remaining - items.size
         val isCreature = design?.kind == DesignKind.CREATURE && BodyFront.hasEyes(design)
         val frontAngle = if (design != null && (isCreature || BodyFront.drawnFront(design))) BodyFront.angle(design) else 0f
         val targets = TouchTargets.build(
@@ -90,7 +92,7 @@ internal object TouchWorld {
                 val groups = MoverAnimator.schools(InstancePose.fromWorldItems(copies))
                 val (near, far) = groups.partition { copies[it.first()].nearAnswer != null }
                 near + far.sortedBy { school -> school.none { copies[it].drawnScenery } }
-                    .take(farSchools).also { farSchools -= it.size }
+                    .take(freeTargets).also { freeTargets -= it.size }
             },
             creatureFrontAngle = frontAngle,
             isCreature = isCreature,
@@ -99,7 +101,7 @@ internal object TouchWorld {
             if (anchor == null) target else target.copy(nearCue = cue(anchor, NearSign.FISH))
         }
         val subject = scenery ?: targets.first().takeIf { hasSubject }
-        return listOfNotNull(subject) + targets.drop(1) + stationary + drawnMovers
+        return listOfNotNull(subject) + targets.drop(1) + stationary + drawnMovers + drawnTargets(bubbles).take(freeTargets)
     }
 
     /** Sample the painted front surfaces around eye height, using the same geometry the visitor sees. */

@@ -1,5 +1,7 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.paint.PaintLimits
+import dev.inkweaver.app.paint.PaintedWorld
 import kotlin.math.hypot
 import kotlin.math.abs
 import kotlin.math.asin
@@ -138,6 +140,57 @@ class WorldLayoutTest {
         check("hostile", w)
         assertTrue(w.items.size <= FormLimits().worldItems)
         assertTrue(w.dropped > 0)
+    }
+
+    @Test
+    fun drawnFlyersKeepTheirStartingDirection() {
+        val random = Random(283L)
+        repeat(24) { trial ->
+            val x = (2f + random.nextFloat() * 45f) * if (trial % 2 == 0) 1f else -1f
+            val z = -4f - random.nextFloat() * 8f
+            val sx = (6f + random.nextFloat()) * if (trial % 2 == 0) -1f else 1f
+            val sz = -2f - random.nextFloat()
+            val parts = if (trial % 3 == 0) """{"k":"ball","c":[0,1,0],"s":[1,1,1]}""" else ""
+            val d = parsed("""{"kind":"landscape","parts":[$parts],"world":{"place":[
+                {"k":"mountain","x":$x,"z":$z,"s":10},
+                {"k":"crane","x":$x,"z":$z,"s":1.2},
+                {"k":"butterfly","x":$sx,"z":$sz,"s":0.75}]}}""")
+            val w = WorldLayout.of(d, random.nextLong())
+            val crane = w.items.take(w.planned).single { it.kind == WorldKind.CRANE }
+            val bearing = atan2(z, x)
+            assertEquals("trial $trial crane bearing", bearing, atan2(crane.z, crane.x), 1e-5f)
+            assertEquals("trial $trial crane flight radius", hypot(x, z).coerceIn(18f, 32f), hypot(crane.x, crane.z), 1e-4f)
+            assertEquals(1.2f, crane.scale, 1e-5f)
+            val butterfly = w.items.take(w.planned).single { it.kind == WorldKind.BUTTERFLY }
+            if (parts.isEmpty()) {
+                assertEquals("trial $trial butterfly x", sx, butterfly.x, 1e-5f)
+                assertEquals("trial $trial butterfly z", sz, butterfly.z, 1e-5f)
+            }
+        }
+    }
+
+    @Test
+    fun placedSongbirdsDoNotStartAtFlightHeight() {
+        val random = Random(284L)
+        val skin = design("land").skin
+        repeat(24) { trial ->
+            val parts = if (trial % 2 == 0) emptyList() else listOf(Ball(P3(0f, 1f, 0f), P3(1f, 1f, 1f), false, 0f, false))
+            val birdPlace = Placement(WorldKind.SONGBIRD, random.nextFloat() * 20f - 10f, -18f - random.nextFloat() * 9f, 0.73f)
+            val plan = WorldPlan(Mood.DAWN, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), listOf(birdPlace),
+                Setting.LAND, Composition.OPEN_SHORE)
+            val d = FormDesign("", "", DesignKind.LANDSCAPE, null, skin, parts, emptyList(), plan)
+            val seed = random.nextLong()
+            val w = WorldLayout.of(d, seed)
+            val bird = w.items.take(w.planned).single { it.kind == WorldKind.SONGBIRD }
+            assertEquals("trial $trial songbird height", 0f, bird.y, 1e-5f)
+            if (trial < 2) {
+                val painted = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), skin, seed)
+                val copy = painted.movers.single { it.kind == WorldKind.SONGBIRD }.items.single { it.scale == birdPlace.scale }
+                val ground = painted.layout.land.height(copy.x, copy.z)
+                assertNotEquals("the fixture has uneven ground", 0f, ground, 1e-5f)
+                assertEquals("the rendered songbird stands on the terrain", ground, copy.y, 1e-5f)
+            }
+        }
     }
 
     @Test

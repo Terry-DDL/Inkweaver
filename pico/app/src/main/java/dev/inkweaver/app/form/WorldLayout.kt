@@ -225,14 +225,27 @@ class WorldLayout private constructor(
             items.addAll(composeScenery(drawn, world, seed, cancel))
             for (p in moving) {
                 cancel.check()
-                place(item(p.kind, p.x, p.z, p.scale))
+                place(p, drawn = true)
             }
             dropped += world.place.size - moving.size - still.size
         }
 
-        fun place(p: Placement) {
-            if (p.kind == WorldKind.CRANE || p.kind == WorldKind.BUTTERFLY) return flyer(p.kind)
-            place(item(p.kind, p.x, p.z, p.scale))
+        fun place(p: Placement, drawn: Boolean = false) {
+            if (items.size >= limit) {
+                dropped++
+                return
+            }
+            val placed = item(p.kind, p.x, p.z, p.scale)
+            when {
+                p.kind == WorldKind.CRANE -> {
+                    // Use the same flight band as flyer(), keeping the drawing's direction around the subject.
+                    val angle = if (p.x == 0f && p.z == 0f) (-PI / 2).toFloat() else atan2(p.z, p.x)
+                    val radius = hypot(p.x, p.z).coerceIn(18f, 32f)
+                    add(placed.copy(x = cos(angle) * radius, z = sin(angle) * radius, yaw = -angle))
+                }
+                drawn && p.kind == WorldKind.BUTTERFLY -> add(placed)
+                else -> place(placed)
+            }
         }
 
         private fun place(item: WorldItem) {
@@ -315,7 +328,7 @@ class WorldLayout private constructor(
             val y = when (kind) {
                 WorldKind.CLOUD -> 2f + random.next() * 9f
                 WorldKind.LANTERN -> 2.2f + random.next() * 5f
-                WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.SONGBIRD, WorldKind.DRAGONFLY -> flightHeight(kind)
+                WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY -> flightHeight(kind)
                 WorldKind.ROCK -> -0.1f * scale
                 WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI -> 1f + random.next() * 2.5f
                 WorldKind.JELLYFISH -> 2.2f + random.next() * 3.8f
