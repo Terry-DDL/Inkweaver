@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.util.Log
 import androidx.compose.runtime.withFrameNanos
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
@@ -24,6 +25,7 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedMeshData
 import dev.inkweaver.app.paint.WorldTextures
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -138,13 +140,24 @@ internal class DeskSeals {
         val plain = SealModels.plain(kind)
         material.setBaseColor(Color4((plain shr 16 and 255) / 255f, (plain shr 8 and 255) / 255f, (plain and 255) / 255f, 1f))
         painting.launch {
-            val px = SealModels.TEXTURE_PX
-            val bitmap = withContext(Dispatchers.Default) {
-                Bitmap.createBitmap(SealModels.texture(kind), px, px, Bitmap.Config.ARGB_8888)
+            try {
+                val px = SealModels.TEXTURE_PX
+                val bitmap = withContext(Dispatchers.Default) {
+                    Bitmap.createBitmap(SealModels.texture(kind), px, px, Bitmap.Config.ARGB_8888)
+                }
+                val texture = try {
+                    WorldTextures.uploadBitmap(bitmap, "inkweaver_seal_stone_$kind")
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+                textures += texture
+                material.setBaseColorTextureParameter(MaterialTextureParameter(texture, sampler))
+                material.setBaseColor(Color4(1f, 1f, 1f, 1f))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w("DeskSeals", "Could not paint $kind seal", failure)
             }
-            val texture = WorldTextures.uploadBitmap(bitmap, "inkweaver_seal_stone_$kind").also { textures += it }
-            material.setBaseColorTextureParameter(MaterialTextureParameter(texture, sampler))
-            material.setBaseColor(Color4(1f, 1f, 1f, 1f))
         }
         material
     }
