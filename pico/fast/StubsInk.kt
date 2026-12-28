@@ -18,7 +18,3 @@ object FreeInkState {
     const val PAPER_MIN_Y = -0.26f
     const val PAPER_MAX_Y = 0.26f
 }
-
-internal data class PaperSpot(val u: Float, val v: Float)
-
-internal enum class SealKind { FIRST, SECOND }
