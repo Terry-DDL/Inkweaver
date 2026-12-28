@@ -513,6 +513,10 @@ fun HomeStage(
         Entity().apply { setName("InkPaperEntity"); components[AttachmentPanelComponent::class.java] = paperPanel }
     }
     LaunchedEffect(Unit) { deskFlow.run() }
+    // While the person draws, the cocoon is made ready, a little in each frame.
+    LaunchedEffect(Unit) {
+        while (!paperProxy.buildAhead()) withFrameNanos { }
+    }
 
     val desk = remember { arrayOfNulls<DeskThings>(1) }
     val scrollState by rememberUpdatedState(inscription.buttonState)

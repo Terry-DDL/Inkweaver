@@ -24,15 +24,19 @@ import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 
 /**
- * The ink landscape of the unrolled scroll (IW-227), baked once, all round the person in one piece: `x` runs from
- * behind over the left, the front and the right to behind again, `h` from the foot (0) to the top (1). The texture holds
- * it [LEVELS] times, ever thinner, for the turns of the cocoon (IW-240).
+ * The painted band of the cocoon (IW-240): any picture of [WIDTH] by [HEIGHT] that goes all round the person in one
+ * piece, `x` from behind over the left, the front and the right to behind again, [HEIGHT_M] high on the paper. [bake]
+ * lays it on the paper [LEVELS] times, thinner for the later turns. [standIn] is the ink landscape of the unrolled
+ * scroll (IW-227), painted by code until real paintings take its place.
  */
 internal object ScrollPainting {
     const val WIDTH = 4096
-    const val BAND = 256
-    const val LEVELS = 3
-    private val STRENGTH = floatArrayOf(1f, 0.6f, 0.32f)
+    const val HEIGHT = 512
+    const val HEIGHT_M = 0.875f
+    const val LEVELS = 2
+    private val STRENGTH = floatArrayOf(1f, 0.45f)
+    /** The stand-in is painted half as high and drawn out. */
+    private const val BAND = HEIGHT / 2
     const val LAYERS = 3
 
     /** Where the mist takes each layer, far to near. */
@@ -67,20 +71,20 @@ internal object ScrollPainting {
 
     private fun sqrtSoft(d: Float) = 0.45f + 0.55f * d
 
-    /** The whole texture, on the paper of the sheet. */
-    fun bake(brushes: InkPaperBrushes): Bitmap {
-        val image = ImageBitmap(WIDTH, BAND * LEVELS)
-        // The sheet is 680 units high and so is a band: the grain is the same.
+    /** The whole texture: [painting], [WIDTH] by [HEIGHT], on the paper of the sheet. It is recycled. */
+    fun bake(brushes: InkPaperBrushes, painting: Bitmap): Bitmap {
+        val image = ImageBitmap(WIDTH, HEIGHT * LEVELS)
+        // The grain is that of the sheet, which is 680 units high.
         val k = BAND / ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP
         val flat = Brush.radialGradient(listOf(Color.Transparent, Color.Transparent))
-        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(image), Size(WIDTH.toFloat(), BAND.toFloat() * LEVELS)) {
-            for (level in 0 until LEVELS) translate(top = level * BAND.toFloat()) {
-                clipRect(0f, 0f, WIDTH.toFloat(), BAND.toFloat()) {
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(image), Size(WIDTH.toFloat(), HEIGHT.toFloat() * LEVELS)) {
+            for (level in 0 until LEVELS) translate(top = level * HEIGHT.toFloat()) {
+                clipRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat()) {
                     scale(k, pivot = androidx.compose.ui.geometry.Offset.Zero) {
                         // Larger than the band, so that the wooden rim and the torn edge of the sheet fall outside.
                         translate(-60f, -60f) {
                             val w = WIDTH / k + 120f
-                            val h = BAND / k + 120f
+                            val h = HEIGHT / k + 120f
                             CanvasDrawScope().draw(this, layoutDirection, drawContext.canvas, Size(w, h)) {
                                 drawPaperSheetBackground(brushes.xuanBrush, flat)
                             }
@@ -91,32 +95,40 @@ internal object ScrollPainting {
         }
         val bitmap = image.asAndroidBitmap()
         val canvas = AndroidCanvas(bitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         for (level in 0 until LEVELS) {
             canvas.save()
-            canvas.translate(0f, level * BAND.toFloat())
-            canvas.clipRect(0f, 0f, WIDTH.toFloat(), BAND.toFloat())
-            canvas.saveLayerAlpha(0f, 0f, WIDTH.toFloat(), BAND.toFloat(), (STRENGTH[level] * 255).toInt())
-            // Each half is painted from the middle outwards, where the land is calm and both meet.
-            for (side in 0..1) {
-                canvas.save()
-                canvas.translate(if (side == 0) WIDTH * 0.5f else 0f, 0f)
-                canvas.clipRect(0f, 0f, WIDTH * 0.5f, BAND.toFloat())
-                landscape(canvas, side)
-                canvas.restore()
-            }
-            canvas.restore()
+            canvas.translate(0f, level * HEIGHT.toFloat())
+            canvas.clipRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat())
+            paint.alpha = (STRENGTH[level] * 255).toInt()
+            canvas.drawBitmap(painting, 0f, 0f, paint)
             // The paper's own winding: faint level bands, never upright ones.
             val random = Random(97L + level)
             paint.style = Paint.Style.FILL
             repeat(14) {
-                val y = random.nextFloat() * BAND
+                val y = random.nextFloat() * HEIGHT
                 paint.color = argb(if (it % 2 == 0) GREY else 0xFFFBF0, 0.05f + 0.06f * random.nextFloat())
-                canvas.drawRect(0f, y, WIDTH.toFloat(), y + 2f + 9f * random.nextFloat(), paint)
+                canvas.drawRect(0f, y, WIDTH.toFloat(), y + 4f + 18f * random.nextFloat(), paint)
             }
             canvas.restore()
         }
+        painting.recycle()
         return bitmap
+    }
+
+    /** Each half is painted from the middle outwards, where the land is calm and both meet. */
+    fun standIn(): Bitmap {
+        val land = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(land)
+        canvas.scale(1f, HEIGHT / BAND.toFloat())
+        for (side in 0..1) {
+            canvas.save()
+            canvas.translate(if (side == 0) WIDTH * 0.5f else 0f, 0f)
+            canvas.clipRect(0f, 0f, WIDTH * 0.5f, BAND.toFloat())
+            landscape(canvas, side)
+            canvas.restore()
+        }
+        return land
     }
 
     private const val INK = 0x2F2D2A

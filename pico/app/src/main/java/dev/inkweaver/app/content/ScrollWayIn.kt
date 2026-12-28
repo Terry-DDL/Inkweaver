@@ -47,9 +47,9 @@ internal object CocoonMotion {
     private val TAU = 2f * PIF
     val END_ANGLE = PIF + TURNS * TAU
 
-    /** Half the height of the wound band, and how far it climbs in one turn: each turn lies over a third of the last. */
-    const val BAND_HALF = 0.25f
-    const val CLIMB = BAND_HALF * 4f / 3f
+    /** Half the angle of the wound band, and how far it climbs in one turn: each turn lies over a third of the last. */
+    val BAND_HALF = ScrollPainting.HEIGHT_M * 0.5f / RADIUS
+    val CLIMB = BAND_HALF * 4f / 3f
 
     private val times = FloatArray(TURNS + 2).also {
         it[1] = GLIDE_SECONDS
@@ -141,43 +141,55 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     val holder = Entity().apply { setName("InkScroll") }
     private val pieces = ArrayList<InkPiece>()
 
-    private class Stretch(val turns: Float, val from: Int, val parts: List<InkPiece>, val paper: InkPiece, val edges: InkPiece?)
+    private class Stretch(val turns: Float, val from: Int, count: Int) {
+        val parts = arrayOfNulls<InkPiece>(count)
+        var paper: InkPiece? = null
+        var edges: InkPiece? = null
+    }
 
     private var stretches: List<Stretch> = emptyList()
     private val rods = List(2) { piece("rod_$it", scrollRod(), ROD_ORDER) }
     private val threads = List(THREADS) { piece("thread_$it", thread(31L + it), THREAD_ORDER) }
 
+    /** What is still to be uploaded, in the order it will be seen. */
+    private val waiting = ArrayDeque<() -> Unit>()
+
     val painted: Boolean get() = stretches.isNotEmpty()
+    val built: Boolean get() = waiting.isEmpty()
     /** The rods are out on their way, so that the desk has none. */
     val rodsOut: Boolean get() = rods.any { it.shown }
 
     /** The paper, once its picture is on the GPU. */
     fun paint(picture: TextureResource) {
         if (painted) return
-        stretches = (0..1).flatMap { side ->
-            List(GROUPS) { group ->
-                val from = if (group == 0) 0 else PER_TURN / 2 + (group - 1) * PER_TURN
-                val count = if (group == 0) PER_TURN / 2 else PER_TURN
-                // Each later turn lies over the one before.
-                val at = PAPER_ORDER + 2 * group + side
-                val name = "${side}_$group"
-                Stretch(
-                    turns = (from + count * 0.5f) / PER_TURN, from = from,
-                    parts = List(count) { piece("part_${name}_$it", band(side, from + it, from + it + 1, paper = true, edges = group > 0), at, picture) },
-                    paper = piece("paper_$name", band(side, from, from + count, paper = true, edges = false), at, picture),
-                    edges = if (group == 0) null else piece("edges_$name", band(side, from, from + count, paper = false, edges = true), at, picture),
-                )
+        val all = ArrayList<Stretch>()
+        for (group in 0 until GROUPS) for (side in 0..1) {
+            val from = if (group == 0) 0 else PER_TURN / 2 + (group - 1) * PER_TURN
+            val count = if (group == 0) PER_TURN / 2 else PER_TURN
+            // Each later turn lies over the one before.
+            val at = PAPER_ORDER + 2 * group + side
+            val name = "${side}_$group"
+            val stretch = Stretch((from + count * 0.5f) / PER_TURN, from, count).also { all += it }
+            for (i in 0 until count) waiting.add {
+                stretch.parts[i] = piece("part_${name}_$i", band(side, from + i, from + i + 1, paper = true, edges = group > 0), at, picture)
             }
+            waiting.add { stretch.paper = piece("paper_$name", band(side, from, from + count, paper = true, edges = false), at, picture) }
+            if (group > 0) waiting.add { stretch.edges = piece("edges_$name", band(side, from, from + count, paper = false, edges = true), at, picture) }
         }
+        stretches = all
     }
+
+    /** Uploads the next [many] pieces: all at once would hold the main thread for seconds. */
+    fun build(many: Int) { repeat(many) { waiting.removeFirstOrNull()?.invoke() } }
 
     /**
      * The winding [s] seconds after the seal, [out] of it drawn back into depth; [s] below zero and nothing of it is
      * there. [rodS] is where the rods stand, [melt] how far the turns have melted into one. [waiting] is how strongly
-     * the fine threads go on while the world is not up yet, [seed] sets them anew.
+     * the fine threads go on while the world is not up yet.
      */
-    fun show(s: Float, out: Float, fade: Float, waiting: Float = 0f, seed: Int = 0, rodS: Float = s, melt: Float = 0f) {
+    fun show(s: Float, out: Float, fade: Float, waiting: Float = 0f, rodS: Float = s, melt: Float = 0f) {
         if (s < 0f || !painted) { pieces.forEach { it.show(0f) }; return }
+        build(PER_FRAME_SEEN)
         val k = CocoonMotion.scale(s)
         val a = CocoonMotion.angle(s)
         val centre = Vector3(0f, eyeY, 0f)
@@ -187,17 +199,17 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
             val r = k * (1f + 4f * back * back)
             val size = Vector3(r, r, r)
             val done = a >= (stretch.from + stretch.parts.size) * STEP - 0.01f
-            stretch.paper.show(if (done) alpha else 0f, centre, size)
+            stretch.paper?.show(if (done) alpha else 0f, centre, size)
             stretch.edges?.show(if (done) alpha * (1f - 0.7f * melt) else 0f, centre, size)
             // The band's head is where its rod is.
             for ((i, part) in stretch.parts.withIndex()) {
                 val n = stretch.from + i
                 val there = !done && ((n + 0.5f) * STEP <= a || (n + 1) * STEP <= CocoonMotion.HALF_SHEET + STEP)
-                part.show(if (there) alpha else 0f, centre, size)
+                part?.show(if (there) alpha else 0f, centre, size)
             }
         }
         for ((side, rod) in rods.withIndex()) showRod(rod, side, rodS, out)
-        val random = Random(seed * 977L + 5L)
+        val random = Random(5L)
         for ((i, piece) in threads.withIndex()) {
             val start = random.nextFloat() * 6.28f
             val speed = (0.25f + 0.35f * random.nextFloat()) * if (i % 2 == 0) 1f else -1f
@@ -240,6 +252,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     fun release() {
         pieces.forEach { it.release() }; pieces.clear()
         stretches = emptyList()
+        waiting.clear()
     }
 
     private fun piece(name: String, shape: InkShape, at: Int, picture: TextureResource? = null) =
@@ -255,7 +268,7 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         val inward = if (side == 0) 1f else -1f
         for (n in first until end) {
             val group = if (n < PER_TURN / 2) 0 else 1 + (n - PER_TURN / 2) / PER_TURN
-            val level = if (group == 0) 0 else if (group <= 2) 1 else 2
+            val level = if (group <= 1) 0 else 1
             // No piece reaches across the back of the person, where the painting's two ends meet.
             val middleAz = (turned * (n + 0.5f) * STEP + PI.toFloat()).mod(TAU) - PI.toFloat()
             val whole = turned * (n + 0.5f) * STEP - middleAz
@@ -310,7 +323,8 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     }
 
     private companion object {
-        const val PER_TURN = 18
+        const val PER_TURN = 12
+        const val PER_FRAME_SEEN = 4
         const val GROUPS = CocoonMotion.TURNS + 1
         const val COLUMNS = 3
         val STEP = 2f * PI.toFloat() / PER_TURN

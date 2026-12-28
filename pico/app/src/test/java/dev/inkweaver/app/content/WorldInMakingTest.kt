@@ -210,34 +210,6 @@ class WorldInMakingTest {
     }
 
     @Test
-    fun aStrokeSetsDownOftenEnoughAndNoneCrossesThePersonsLines() {
-        for (seed in 1..200) {
-            val strokes = BrushPlan.strokes(seed)
-            for (stroke in strokes) {
-                assertTrue(stroke.seconds in 1f..2.5f)
-                val most = (0..20).maxOf { stroke.width(it / 20f) }
-                assertTrue(stroke.width(0f) in 0.3f * most..0.8f * most)
-                assertTrue(stroke.width(1f) < 0.15f * most)
-                for (p in 0 until stroke.path.size / 2) {
-                    val az = stroke.path[p * 2]
-                    val el = stroke.path[p * 2 + 1]
-                    assertTrue(
-                        "seed $seed: a ${stroke.kind} stroke crosses the lines at $az $el",
-                        abs(az) - stroke.wide > CocoonMotion.HALF_SHEET || abs(el) - stroke.wide > CocoonMotion.SHEET_BAND,
-                    )
-                }
-            }
-            val times = strokes.map { it.atSec }.sorted().filter { it < BrushPlan.END_SEC - 3f }
-            for ((a, b) in times.zipWithNext()) assertTrue("a pause at $a", b - a <= 1.5f)
-            assertTrue("written too soon or too late: ${times.last()}", times.last() in 24f..WorldInMaking.END)
-            assertEquals("a pavilion in eight strokes", 8, strokes.count { it.kind == Written.PAVILION })
-            assertEquals("each thing's strokes follow one another", strokes.map { it.thing }, strokes.map { it.thing }.sorted())
-            assertTrue("colour comes as the paper draws back", strokes.filter { it.kind == Written.WASH }.all { it.atSec >= WorldInMaking.DRAW_BACK_FROM })
-            assertTrue("never the same twice", BrushPlan.strokes(seed + 1).first().path.toList() != strokes.first().path.toList())
-        }
-    }
-
-    @Test
     fun theSealBurstsOnlyWhenHeldLongEnough() {
         val crush = SealCrush()
         crush.held = true
