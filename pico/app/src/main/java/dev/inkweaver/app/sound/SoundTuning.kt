@@ -126,7 +126,6 @@ object SoundTuning {
         SoundEvent.GUST to 0.34f,
         SoundEvent.FROG to 0.28f,
         SoundEvent.THUNDER to 0.50f,
-        SoundEvent.WORLD_BLOW to 0.60f,
         SoundEvent.SEAL_STRIKE to 0.50f,
         SoundEvent.VOICE_CAT to 0.45f,
         SoundEvent.VOICE_DOG to 0.45f,

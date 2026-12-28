@@ -7,7 +7,6 @@ import dev.inkweaver.app.ai.AiResult
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedKitScene
 import dev.inkweaver.app.paint.UploadTask
-import dev.inkweaver.app.paint.WorldInMaking
 import dev.inkweaver.app.paint.WorldSceneController
 import dev.inkweaver.app.paint.runEnterWithGuard
 import dev.inkweaver.app.paint.runWorldBuildSafely
@@ -21,6 +20,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val TRANSITION_TAG = "InkweaverFreeInk"
+/** The first half turn of the winding: nothing heavy goes to the GPU before. */
+private const val MOUNT_AT_SEC = 2f
 
 /** Waits for the shared assets. False when they will never come. */
 internal suspend fun awaitShared(ready: () -> Boolean, failed: () -> Boolean, nextFrame: suspend () -> Unit): Boolean {
@@ -60,8 +61,10 @@ internal data class TransitionFrame(
     val waitElapsedSec: Float = 0f,
     /** Seconds since the strike on the paper. */
     val waySec: Float = 0f,
-    /** How far the painted ranges have stood up and the paper has torn away. */
+    /** How far the world behind the closed cocoon has come up. */
     val wayOut: Float = 0f,
+    /** Seconds since the seal was crushed; below zero on any other way. */
+    val returnSec: Float = -1f,
 )
 
 /** Drains uploads a little in each frame and remembers the longest step. */
@@ -121,6 +124,7 @@ internal class TransitionDriver(
         waySec = timeline.waySec,
         wayOut = timeline.wayOut,
         makingElapsedSec = timeline.makingSec,
+        returnSec = timeline.returnSec,
     )
 
     suspend fun CoroutineScope.runEnter(
@@ -170,7 +174,8 @@ internal class TransitionDriver(
             onCancel = { freeUnshown(); completion?.cancel() },
         ) {
             paperProxy.uploadSnapshot(brushes, snap.strokes, bounds, story, marks)
-            // The scroll is struck already and runs while the shared pictures are still on their way.
+            paperProxy.writingSeed(gen)
+            // The rods are off already and wind while the shared pictures are still on their way.
             var waited = 0L
             val unroll: suspend () -> Unit = {
                 val now = withFrameNanos { it }
@@ -222,12 +227,12 @@ internal class TransitionDriver(
             var uploadStartMs = SystemClock.elapsedRealtime()
             var lastNanos = System.nanoTime()
             var uploadedLogged = false; var completeLogged = false; var sunChimed = false
-            var madeSec = 0f; var lastBlowMs = 0L
+            var madeSec = 0f; var lastStrokeMs = 0L
             while (isActive) {
                 val now = withFrameNanos { it }
                 if (paused()) { lastNanos = 0L; continue }
-                // A large mesh can hold the main thread for a second: not before the rods have run round.
-                val unrolled = timeline.waySec >= ScrollMotion.CLOSED_AT
+                // A large mesh can hold the main thread for a second: not before the rods have gone half round.
+                val unrolled = timeline.waySec >= MOUNT_AT_SEC
                 if (!mountedFirst && unrolled && firstJob?.isCompleted == true) {
                     val built = firstJob.await()
                     firstJob = null
@@ -282,14 +287,14 @@ internal class TransitionDriver(
                     timeline.tick(dt)
                     worldSound.tick(dt)
                     completion?.frame(dt)
-                    // Each step of the making has its blow; when the rest runs up they are not all heard at once.
+                    // A stroke is heard as it sets down; when the rest runs up they are not all heard at once.
                     if (timeline.isWaitingInk) {
-                        val blow = WorldInMaking.BLOWS.lastOrNull { it.atSec > madeSec && it.atSec <= timeline.makingSec }
+                        val sets = BrushPlan.strokes(gen).any { it.atSec > madeSec && it.atSec <= timeline.makingSec }
                         val ms = SystemClock.elapsedRealtime()
-                        if (blow != null && ms - lastBlowMs > 250L) {
-                            lastBlowMs = ms
-                            worldSound.play(dev.inkweaver.app.sound.SoundEvent.WORLD_BLOW)
-                            Log.i(TRANSITION_TAG, "world_blow ${blow.part} strength=${blow.strength} at=${blow.atSec} since_enter_ms=${ms - enterStartMs} drawn=${worldController.computeDrawnStats()}")
+                        if (sets && ms - lastStrokeMs > 1500L) {
+                            lastStrokeMs = ms
+                            worldSound.play(dev.inkweaver.app.sound.SoundEvent.BRUSH)
+                            Log.i(TRANSITION_TAG, "writing at=${timeline.makingSec} since_enter_ms=${ms - enterStartMs} drawn=${worldController.computeDrawnStats()}")
                         }
                         madeSec = timeline.makingSec
                     }
@@ -333,11 +338,13 @@ internal class TransitionDriver(
     }
 
     suspend fun runReturn(
+        /** The seal was crushed: the world goes back by silk. */
+        silk: Boolean,
         paused: () -> Boolean,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         if (!timeline.isActiveWorld) return
-        timeline.onReturn()
+        timeline.onReturn(silk)
         worldSound.onReturn()
         onFrame(snapshotFrame().copy(inkWaitProgress = 0f))
         var lastNanos = 0L

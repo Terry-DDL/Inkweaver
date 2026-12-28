@@ -70,6 +70,10 @@ internal class PaperProxyOverlay {
     private var heart: HeartLines? = null
     private var scrollTex: TextureResource? = null
     private var linesTex: TextureResource? = null
+    private var writing: BrushWriting? = null
+    private var seed = 0
+    /** How far the cocoon has drawn back into depth; it only ever grows on the way in. */
+    private var drawnBack = 0f
     private var linesOf: List<InkStroke> = emptyList()
     private var handedOver = false
 
@@ -117,6 +121,7 @@ internal class PaperProxyOverlay {
         attachStrips(addEntity)
         val way = ScrollWayIn(sampler).also { addEntity(it.holder) }
         scroll = way
+        writing = BrushWriting(way.order).also { addEntity(it.holder) }
         heart = HeartLines(sampler, way.order).also { addEntity(it.holder) }
         quadMesh = mesh
         proxyMat = pMat
@@ -184,8 +189,8 @@ internal class PaperProxyOverlay {
         linesOf = strokes.toList()
     }
 
-    /** Where the first seal struck: the red ring runs out from there. */
-    fun struckAt(place: Vector3) { scroll?.struck = place }
+    /** Each way in is wound and written anew. */
+    fun writingSeed(of: Int) { seed = of }
 
     fun showRolled(open: Float) {
         for ((i, strip) in strips.withIndex()) {
@@ -225,7 +230,7 @@ internal class PaperProxyOverlay {
         val inkWaitProgress = frame.inkWaitProgress
         val waitElapsedSec = frame.waitElapsedSec
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-        // From the strike on the sheet is one with the paper of the scroll.
+        // From the seal on the sheet is one with the paper of the cocoon.
         val struck = proxyActive && (phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN) &&
             scroll?.painted == true
         showWayIn(proxyActive, frame, phase, being)
@@ -266,32 +271,42 @@ internal class PaperProxyOverlay {
         }
     }
 
-    /** The scroll, and the person's lines from the strike until the being has them. */
+    /** The cocoon, what is written in it, and the person's lines from the seal until the being has them. */
     private fun showWayIn(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase, being: FloatArray?) {
         val entering = phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN
         val inWorld = phase == EnterWorldTimeline.Phase.SWELL_AND_HOLD || phase == EnterWorldTimeline.Phase.WAITING_INK ||
             phase == EnterWorldTimeline.Phase.HANDING_OVER || phase == EnterWorldTimeline.Phase.BLOOMING
         if (entering) handedOver = false
-        // Back during the way in: what is there stays as it is and goes as the sheet comes back.
-        val returning = phase == EnterWorldTimeline.Phase.RETURNING && frame.wayOut < 1f
+        if (phase == EnterWorldTimeline.Phase.ENTERING_BUILD) drawnBack = 0f
+        val back = frame.returnSec
+        if (proxyActive && back >= 0f) {
+            // The crushed seal: the silk closes round again and unwinds, stroke by stroke, down to the sheet.
+            val unwound = smoothstep(0.6f, 2.6f, back)
+            val there = smoothstep(0f, 0.6f, back) * (1f - smoothstep(2.55f, 2.8f, back))
+            scroll?.show(CocoonMotion.WIND_SECONDS * (1f - unwound), 0f, there)
+            writing?.show(BrushPlan.END_SEC * (1f - smoothstep(0.4f, 2.3f, back)), there, seed)
+            heart?.show(0f, 0f, 0f, Vector3.ZERO)
+            return
+        }
+        // Back by the key during the way in: what is there stays as it is and goes as the sheet comes back.
+        val returning = phase == EnterWorldTimeline.Phase.RETURNING
         val there = proxyActive && (entering || inWorld || returning)
         val fade = if (returning) 1f - frame.paperOpacity.coerceIn(0f, 1f) else 1f
         val s = frame.waySec
         val making = frame.makingElapsedSec
-        // The painted ranges stay until those of the world stand in their places.
-        val colour = if (phase == EnterWorldTimeline.Phase.BLOOMING) smoothstep(0f, 0.3f, frame.bloomProgress) else 0f
-        val over = maxOf(frame.handover, colour, if (handedOver) 1f else 0f)
-        scroll?.show(if (there) s else -1f, if (entering || returning) frame.wayOut else 1f, fade) { layer ->
-            if (entering || returning) 0f else {
-                val at = WorldInMaking.at(WorldInMaking.Part.RANGE, layer)
-                maxOf(smoothstep(at + 0.3f, at + 2.8f, making), smoothstep(0f, 0.3f, over))
-            }
-        }
-        val shudder = if (frame.waitingInk) WorldInMaking.tremble(making, 0f) else 0f
+        val colour = if (phase == EnterWorldTimeline.Phase.BLOOMING) frame.bloomProgress else 0f
+        if (!returning) drawnBack = maxOf(drawnBack, WorldInMaking.drawnBack(making), smoothstep(0f, 0.7f, colour))
+        // While the world is not up, fine threads go on winding.
+        val waiting = if (entering) smoothstep(CocoonMotion.WIND_SECONDS - 1f, CocoonMotion.WIND_SECONDS + 2f, s) * (1f - frame.wayOut) else 0f
+        // In a world that stands whole none of it is left.
+        val gone = !there || phase == EnterWorldTimeline.Phase.HANDING_OVER && frame.inColour
+        scroll?.show(if (gone) -1f else s, drawnBack, fade, waiting, seed)
+        writing?.show(if (gone) -1f else making, fade * (1f - smoothstep(0.15f, 0.7f, colour)), seed)
+        val going = maxOf(frame.handover, smoothstep(0f, 0.25f, colour))
         val being3 = Vector3(being?.get(0) ?: 0f, 1.0f, being?.get(1) ?: -4f)
-        val alpha = if (!there || handedOver) 0f else 1f - smoothstep(0.55f, 1f, maxOf(frame.handover, colour * 3f))
-        heart?.show(alpha * fade, s, shudder, maxOf(frame.handover, colour), being3)
-        if (frame.handover >= 0.98f || colour >= 0.98f) handedOver = true
+        val alpha = if (!there || handedOver) 0f else 1f - smoothstep(0.55f, 1f, going)
+        heart?.show(alpha * fade, s, going, being3)
+        if (frame.handover >= 0.98f || colour >= 0.3f) handedOver = true
     }
 
     /** The lines of the drawing alone, as thick wet ink. */
@@ -336,6 +351,7 @@ internal class PaperProxyOverlay {
 
     fun release() {
         scroll?.release(); scroll = null
+        writing?.release(); writing = null
         heart?.release(); heart = null
         linesTex?.close(); linesTex = null
         linesOf = emptyList()

@@ -65,7 +65,8 @@ internal class SealPress {
         t < RISE_SEC + STAND_SEC -> STAND_SHARE
         t < STRIKE_SEC -> {
             val k = (t - RISE_SEC - STAND_SEC) / FALL_SEC
-            STAND_SHARE + (1f - STAND_SHARE) * k * k
+            // Softly down onto the paper.
+            STAND_SHARE + (1f - STAND_SHARE) * smoothstep(0f, 1f, k)
         }
         else -> 1f - smoothstep(STRIKE_SEC, STRIKE_SEC + BACK_SEC, t)
     }
@@ -86,6 +87,43 @@ internal class SealPress {
         private const val ROCK_SEC = 0.5f
         /** How high a pointed seal is lifted. */
         const val LIFT_M = 0.015f
+    }
+}
+
+/**
+ * The crushing of the seal in the world (IW-232): while it is held, cracks of light run through it, and after
+ * [CRACK_SECONDS] it bursts. Let go before and they close again.
+ */
+internal class SealCrush {
+    var held = false
+    /** Seconds of holding, run back again when let go. */
+    private var t = 0f
+    /** Seconds since it burst; below zero it is whole. */
+    var burst = -1f
+        private set
+    /** How far the cracks have run, `0..1`. */
+    val cracks: Float get() = if (burst >= 0f) 0f else t / CRACK_SECONDS
+
+    /** True in the one step in which it bursts. */
+    fun tick(dtSec: Float): Boolean {
+        val dt = dtSec.coerceIn(0f, 0.05f)
+        if (burst >= 0f) {
+            burst += dt
+            return false
+        }
+        t = (t + if (held) dt else -dt * 2f).coerceIn(0f, CRACK_SECONDS)
+        if (t < CRACK_SECONDS) return false
+        burst = 0f
+        held = false
+        return true
+    }
+
+    fun mend() { t = 0f; burst = -1f; held = false }
+
+    companion object {
+        const val CRACK_SECONDS = 0.6f
+        /** How long its dust flies. */
+        const val DUST_SECONDS = 2.4f
     }
 }
 

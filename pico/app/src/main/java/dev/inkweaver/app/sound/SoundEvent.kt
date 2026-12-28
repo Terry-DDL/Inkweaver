@@ -40,9 +40,6 @@ enum class SoundEvent(vararg val files: String) {
     FROG("audio/frog_1.wav", "audio/frog_2.wav", "audio/frog_3.wav"),
     THUNDER("audio/thunder_1.wav", "audio/thunder_2.wav"),
 
-    /** The blows that make the world (IW-223): a low, wide drum or earth rumble with a tail. */
-    WORLD_BLOW("audio/world_blow_1.wav", "audio/world_blow_2.wav"),
-
     /** The strike of a seal: wood on paper on stone. */
     SEAL_STRIKE("audio/seal_strike_1.wav", "audio/seal_strike_2.wav"),
 
