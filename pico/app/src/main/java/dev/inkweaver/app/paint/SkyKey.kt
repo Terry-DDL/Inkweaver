@@ -22,6 +22,23 @@ internal data class SkyKey(
     }
 }
 
+/**
+ * The picture of a whole sky with a sea of cloud under it: twice as wide as high, the sky above the middle and the sea
+ * below. [skyBottom] is the row where the given sky ends. A painting of the sky covers only the upper half; a sky made
+ * here covers all, and the sea is then laid over its lower half.
+ */
+internal class SeaSky(val width: Int, val height: Int, val skyBottom: Int) {
+    companion object {
+        fun of(skyWidth: Int, upperOnly: Boolean): SeaSky {
+            val width = if (upperOnly) skyWidth else MADE_WIDE
+            return SeaSky(width, width / 2, if (upperOnly) width / 4 else width / 2)
+        }
+
+        /** A sky made here is small; the sea needs more. */
+        private const val MADE_WIDE = 2048
+    }
+}
+
 /** The paintings of the sea of cloud, each lit from the azimuth of the sky painting it goes with. */
 internal enum class CloudSea(val sky: SkyPanorama) {
     DAWN(SkyPanorama.DAWN), NOON(SkyPanorama.NOON), DUSK(SkyPanorama.DUSK), NIGHT(SkyPanorama.NIGHT), STORM(SkyPanorama.NIGHT);

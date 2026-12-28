@@ -448,7 +448,6 @@ object WorldTextures {
             }
             strip(0, w - shift, shift)
             strip(w - shift, w, 0)
-            drawSea(resources, key, color)
             return color
         } finally {
             source.recycle()
