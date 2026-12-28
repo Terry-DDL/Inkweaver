@@ -347,7 +347,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
         val skyKey = SkyKey.of(
-            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting, world.ground),
+            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting, world.ground, world.land.summit),
             if (world.land.summit) CloudSea.of(world.mood) else null,
         )
         val skyBmp = if (environment.skyKey != skyKey) {

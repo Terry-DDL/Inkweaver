@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
@@ -24,6 +25,8 @@ import org.junit.Test
 
 /** What flies, of any shape: its body goes where its head went, and neither into the ground nor into the person. */
 class FlightTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test
     fun aFloatingThingShowsItsEdgeAndBackWithoutTurning() {
         val seed = MadeUpBeings.seed()

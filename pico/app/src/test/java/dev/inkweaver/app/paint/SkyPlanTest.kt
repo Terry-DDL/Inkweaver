@@ -8,6 +8,8 @@ import kotlin.math.max
 import kotlin.math.PI
 import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.Land
+import dev.inkweaver.app.TestSeed
+import dev.inkweaver.app.form.CancelCheck
 import dev.inkweaver.app.form.Composition
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.DesignParser
@@ -31,8 +33,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Rule
+import org.junit.Assert.assertNull
 
 class SkyPlanTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
 
     private fun airDesign(mood: Mood, rng: Random, seed: Long, adversarial: Boolean = false, only: List<Placement>? = null): FormDesign {
         val places = buildList {
@@ -151,20 +157,88 @@ class SkyPlanTest {
     }
 
     @Test
-    fun thePersonIsHeldShortOfTheRimWhereverTheyWalk() {
-        val rng = Random(System.nanoTime())
-        repeat(50) {
-            val land = Land(null, Land.RIM_AHEAD, seed = rng.nextLong(1L, 1_000_000L), summit = true)
+    fun theWorldNeverStepsFartherThanThePersonAndKeepsThemOnTheSummit() {
+        val rng = Random(TestSeed.value)
+        repeat(30) { n ->
+            val seed = rng.nextLong(1L, 1_000_000L)
+            val land = Land(null, Land.RIM_AHEAD, seed = seed, summit = true)
+            // The person in the room, and so in the world if it had not moved.
+            var x = 0f; var z = SkyPlan.VIEWER_Z
             var shift = floatArrayOf(0f, 0f)
-            repeat(40) { step ->
-                // Where the person is in the room, and so in the world if it had not moved.
-                val x = rng.nextFloat() * 30f - 15f; val z = rng.nextFloat() * 30f - 8f
-                shift = SkyPlan.rimShift(land, floatArrayOf(x - shift[0], 1.65f, z - shift[1]), shift)
-                assertTrue("step $step: past the rim at $x, $z", land.onTop(x - shift[0], z - shift[1], 0.3f))
-                if (land.onTop(x, z, 0.5f)) assertEquals("the world stays moved", 0f, hypot(shift[0], shift[1]), 0f)
+            var heading = rng.nextFloat() * 6.283f
+            repeat(600) { step ->
+                heading += rng.nextFloat() - 0.5f
+                val pace = 0.002f + rng.nextFloat() * 0.15f
+                x = (x + cos(heading) * pace).coerceIn(-20f, 20f); z = (z + sin(heading) * pace).coerceIn(-13f, 27f)
+                val was = shift
+                val inside = land.onTop(x - was[0], z - was[1], 0.5f)
+                shift = SkyPlan.rimShift(land, floatArrayOf(x - was[0], 1.65f, z - was[1]), was)
+                val label = "seed=${TestSeed.value} walk $n step $step"
+                val moved = hypot(shift[0] - was[0], shift[1] - was[1])
+                assertTrue("$label world stepped $moved for a step of $pace", moved <= pace + 0.001f)
+                val lx = x - shift[0]; val lz = z - shift[1] - SkyPlan.VIEWER_Z
+                assertTrue("$label past the rim", hypot(lx, lz) <= land.edge(atan2(lz, lx)) - 0.35f)
+                if (inside) assertEquals("$label world moved under a person short of the rim", 0f, moved, 0f)
             }
-            assertEquals(0f, hypot(SkyPlan.rimShift(land, null, shift)[0], 0f), 0f)
+            // Lost tracking keeps the world where it is.
+            assertTrue(shift === SkyPlan.rimShift(land, null, shift))
+            assertTrue(shift === SkyPlan.rimShift(land, floatArrayOf(Float.NaN, 1.65f, 0f), shift))
+            assertTrue(shift === SkyPlan.rimShift(null, floatArrayOf(90f, 1.65f, 90f), shift))
         }
+    }
+
+    @Test
+    fun aFootNeverHangsOverTheCliff() {
+        val rng = Random(TestSeed.value)
+        var passed = 0
+        repeat(4000) {
+            val land = Land(null, Land.RIM_AHEAD, seed = rng.nextLong(1L, 1_000_000L), summit = true)
+            val a = rng.nextFloat() * 6.283f; val r = rng.nextFloat() * 8f; val wide = 0.1f + rng.nextFloat() * 1.5f
+            val x = cos(a) * r; val z = SkyPlan.VIEWER_Z + sin(a) * r
+            if (!land.onTop(x, z, wide)) return@repeat
+            passed++
+            for (k in 0 until 90) {
+                val b = k * PI.toFloat() / 45f
+                assertTrue("seed=${TestSeed.value} overhang at $x, $z wide $wide", land.onTop(x + cos(b) * (wide - 0.01f), z + sin(b) * (wide - 0.01f)))
+            }
+        }
+        assertTrue(passed > 200)
+    }
+
+    @Test
+    fun aWideDrawingKeepsAllItsPiecesOnTheSummit() {
+        val rng = Random(TestSeed.value)
+        val kinds = listOf(WorldKind.PINE, WorldKind.ROCK, WorldKind.HOUSE, WorldKind.PEONY, WorldKind.WILLOW, WorldKind.PAVILION)
+        repeat(12) { n ->
+            val drawn = List(2 + rng.nextInt(4)) {
+                Placement(kinds[rng.nextInt(kinds.size)], rng.nextFloat() * 40f - 20f, -4f - rng.nextFloat() * 40f, 0.7f + rng.nextFloat())
+            }
+            val plan = WorldPlan(Mood.NOON, Ground.CLOUD, Ridge.PEAKS, SkyLight.SUN, emptyList(), drawn, Setting.LAND)
+            val layout = WorldLayout.of(FormDesign("Wide", "", DesignKind.LANDSCAPE, null, Skin(SkinPattern.NONE, 0, 0, 0f), emptyList(), emptyList(), plan), 1L + n)
+            val pieces = layout.items.filter { it.drawnScenery }
+            assertEquals("seed=${TestSeed.value} world $n lost a drawn piece", drawn.size, pieces.size)
+        }
+    }
+
+    @Test
+    fun aCloudWorldWithoutACompositionStandsOnItsSummit() {
+        val rng = Random(TestSeed.value)
+        var raised = 0
+        repeat(12) { n ->
+            val scatter = listOf(Scatter(WorldKind.PEONY, 12), Scatter(WorldKind.ROCK, 8), Scatter(WorldKind.PINE, 6))
+            val plan = WorldPlan(Mood.NOON, Ground.CLOUD, Ridge.PEAKS, SkyLight.SUN, scatter, emptyList(), Setting.LAND)
+            val layout = WorldLayout.of(FormDesign("Bare", "", DesignKind.LANDSCAPE, null, Skin(SkinPattern.NONE, 0, 0, 0f), emptyList(), emptyList(), plan), rng.nextLong(1L, 1_000_000L) + n)
+            val flat = layout.items.filter { SkyPlan.grounded(it) && it.kind == WorldKind.PEONY }
+            raised += flat.count { layout.land.height(it.x, it.z) > 0.1f }
+            for (i in flat) assertEquals("seed=${TestSeed.value} ${i.kind} off the ground at ${i.x}, ${i.z}", layout.land.lowest(i.x, i.z, SkyPlan.foot(i)), i.y, 0.05f)
+        }
+    }
+
+    @Test
+    fun airOverGrassGetsNoPaintedSky() {
+        assertNull(SkyPanorama.of(Mood.NOON, SkyLight.SUN, Setting.AIR, Ground.GRASS))
+        assertEquals(SkyPanorama.NOON, SkyPanorama.of(Mood.NOON, SkyLight.SUN, Setting.AIR, Ground.CLOUD))
+        assertEquals(SkyPanorama.NOON, SkyPanorama.of(Mood.NOON, SkyLight.SUN, Setting.AIR, Ground.GRASS, summit = true))
     }
 
     @Test
@@ -183,7 +257,7 @@ class SkyPlanTest {
             )
             assertFalse(meadow.land.summit)
             fun key(p: PaintedWorld) = SkyKey.of(
-                p.palette, p.light, p.sunDir, SkyPanorama.of(p.mood, p.light, p.setting, p.ground),
+                p.palette, p.light, p.sunDir, SkyPanorama.of(p.mood, p.light, p.setting, p.ground, p.land.summit),
                 if (p.land.summit) CloudSea.of(p.mood) else null,
             )
             assertNotEquals("$mood keeps one sky picture for both worlds", key(meadow), key(cloud))

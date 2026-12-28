@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Bond
 import dev.inkweaver.app.form.BondSpace
 import dev.inkweaver.app.form.LegOrder
@@ -30,6 +31,8 @@ import org.junit.Test
 
 /** IW-33 / IW-39: tests 200 random & hostile `life` objects with random `motion`, touch timing, and voice mapping. */
 class LifePlayerTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 60f
     private val quietBond = Bond(BondSpace(give = 0f, follow = 0f), emptyMap())
 

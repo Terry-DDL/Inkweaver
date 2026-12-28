@@ -71,6 +71,7 @@ class WorldLayout private constructor(
 
         internal const val VIEWER_Z = 7f
         private const val TRIES = 24
+        private const val SUMMIT_MOST = 200f
         private const val GROVES = 9
         private const val INNER = 5
 
@@ -104,11 +105,11 @@ class WorldLayout private constructor(
             // In a land world nothing tall may stand before the sun or moon (IW-213); SkyPlan does this for the clouds.
             if ((world.setting == Setting.LAND || world.ground == Ground.CLOUD) && world.light != SkyLight.NONE) b.sunRay = SkyPlan.sunRayFromViewer(plan.lightDir)
             val scenery = design.parts.isEmpty() && world.place.isNotEmpty()
+            if (scenery) b.drawnScenery(world, seed, cancel)
             // Above the clouds the person stands on a summit; a drawn scene needs it to reach as far as the scene.
             val summit = if (world.ground == Ground.CLOUD && world.setting != Setting.UNDERWATER) {
-                Land(null, if (scenery) VIEWER_Z + Land.RIM_AHEAD else Land.RIM_AHEAD, seed = seed, summit = true)
+                if (scenery) summitFor(b.items, seed) else Land(null, Land.RIM_AHEAD, seed = seed, summit = true)
             } else null
-            if (scenery) b.drawnScenery(world, seed, cancel)
             val chosen = composition ?: world.space ?: if (design.kind == DesignKind.LANDSCAPE) null else Composition.fromSeed(seed)
             chosen?.let { way ->
                 // The design's own placements and flyers stay; the rest is composed, without stock furniture.
@@ -149,6 +150,7 @@ class WorldLayout private constructor(
             }
             // Last, so that nothing the design asked for is ever moved or left out for them.
             val planned = b.items.size
+            summit?.let { b.land = it }
             val filler = Filler(b, world, cancel)
             filler.fill()
             b.nearAnswers(world, filler.paths, plan.heavySide)
@@ -156,7 +158,18 @@ class WorldLayout private constructor(
             val stays = staying(b.items, land)
             val items = b.items.filter { it in stays }
             val kept = b.items.take(planned).count { it in stays }
-            return WorldLayout(world.mood, world.ground, world.ridge, world.light, items, b.dropped, shadow.reach, world.setting, filler.paths, kept, land = land, plan = plan)
+            return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, filler.paths, kept, land = land, plan = plan)
+        }
+
+        /** A summit with ground under all that was drawn, and never smaller than the one of a drawn scene. */
+        private fun summitFor(drawn: List<WorldItem>, seed: Long): Land {
+            val standing = drawn.filter { SkyPlan.grounded(it) && it.kind != WorldKind.MOUNTAIN }
+            var level = VIEWER_Z + Land.RIM_AHEAD
+            while (true) {
+                val land = Land(null, level, seed = seed, summit = true)
+                if (level >= SUMMIT_MOST || standing.all { land.onTop(it.x, it.z, SkyPlan.foot(it)) }) return land
+                level += 0.5f
+            }
         }
 
         /**

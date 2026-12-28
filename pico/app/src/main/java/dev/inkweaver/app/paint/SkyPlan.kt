@@ -8,6 +8,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -28,36 +29,54 @@ internal object SkyPlan {
     )
     private val ROCKS = setOf(WorldKind.ROCK, WorldKind.SCHOLAR_ROCK)
 
+    /** Whether [item] needs ground to stand on. What flies or floats does not. */
+    internal fun grounded(item: WorldItem) = !item.kind.airborne && !WorldKit.moves(item.kind)
+
+    /** How far from its place the foot of [item] reaches. */
+    internal fun foot(item: WorldItem) = if (item.kind == WorldKind.ROCK || item.kind.core >= 1f) item.reach else item.core
+
     /**
-     * Whether [item] has ground under all of its foot. What flies or floats needs none. A mountain is never on a
-     * summit: the ranges beyond the cloud take its place.
+     * Whether [item] has ground under all of its foot. A mountain is never on a summit: the ranges beyond the cloud
+     * take its place.
      */
     internal fun onSummit(item: WorldItem, land: Land): Boolean {
         if (!land.summit) return true
         // No lantern hangs close before the person above the clouds (IW-255b).
         if (item.kind == WorldKind.LANTERN && item.nearAnswer != null) return false
-        if (item.kind.airborne || WorldKit.moves(item.kind)) return true
+        if (!grounded(item)) return true
         if (item.kind == WorldKind.MOUNTAIN) return false
-        val foot = if (item.kind == WorldKind.ROCK || item.kind.core >= 1f) item.reach else item.core
         // The place at the right hand stays free for the stone.
-        return land.onTop(item.x, item.z, foot) && (item.drawnScenery || !sceneryPocket(item.x, item.z, foot))
+        return land.onTop(item.x, item.z, foot(item)) && (item.drawnScenery || !sceneryPocket(item.x, item.z, foot(item)))
     }
 
     /** How short of the rim the person is held. */
     private const val RIM_KEPT = 0.4f
+    private const val RIM_SIDES = 720
 
     /**
-     * How far the world has to go with a person at [head] (layout metres with the world already moved by [was]),
-     * so that they never stand past the rim of a summit: x and z. Nothing without a summit or a head.
+     * How far the world has to be moved for a person at [head] (layout metres with the world already moved by [was]),
+     * so that they never stand past the rim of a summit: x and z. It stays [was] while the person is short of the rim,
+     * while there is no head, and without a summit. Past the rim the world goes to the nearest place of the rim, so
+     * that it never moves farther than the person did.
      */
     internal fun rimShift(land: Land?, head: FloatArray?, was: FloatArray): FloatArray {
-        if (land == null || !land.summit || head == null) return floatArrayOf(0f, 0f)
-        val dx = head[0] + was[0] - VIEWER_X; val dz = head[2] + was[1] - VIEWER_Z
-        val far = hypot(dx, dz)
-        val most = land.edge(atan2(dz, dx)) - RIM_KEPT
-        if (far <= most) return floatArrayOf(0f, 0f)
-        val past = 1f - most / far
-        return floatArrayOf(dx * past, dz * past)
+        if (land == null || !land.summit || head == null || !head[0].isFinite() || !head[2].isFinite()) return was
+        val dx = head[0]; val dz = head[2] - VIEWER_Z
+        if (hypot(dx, dz) <= land.edge(atan2(dz, dx)) - RIM_KEPT) return was
+        var nearX = dx; var nearZ = dz; var least = Float.MAX_VALUE
+        var ax = land.edge(0f) - RIM_KEPT; var az = 0f
+        for (i in 1..RIM_SIDES) {
+            val a = i * (2f * PI.toFloat() / RIM_SIDES)
+            val r = land.edge(a) - RIM_KEPT
+            val bx = cos(a) * r; val bz = sin(a) * r
+            val sx = bx - ax; val sz = bz - az
+            val t = (((dx - ax) * sx + (dz - az) * sz) / (sx * sx + sz * sz)).coerceIn(0f, 1f)
+            val x = ax + sx * t; val z = az + sz * t
+            val far = hypot(dx - x, dz - z)
+            if (far < least) { least = far; nearX = x; nearZ = z }
+            ax = bx; az = bz
+        }
+        return floatArrayOf(was[0] + dx - nearX, was[1] + dz - nearZ)
     }
 
     internal fun sunRayFromViewer(lightDir: FloatArray): FloatArray {

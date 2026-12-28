@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeTemper
 import kotlin.math.abs
@@ -13,9 +14,11 @@ import org.junit.Test
 
 /** IW-152: who suddenly stands against a big being gets to see it. */
 class RoomTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test
     fun aBigBeingMakesRoomToBeSeenAfterAJump() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val rng = Random(seed)
         fun f(a: Float, b: Float) = a + rng.nextFloat() * (b - a)
         repeat(80) { n ->

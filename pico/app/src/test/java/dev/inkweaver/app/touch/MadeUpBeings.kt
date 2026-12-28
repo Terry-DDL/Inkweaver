@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -103,5 +104,5 @@ object MadeUpBeings {
     )
 
     /** The seed of this run: given, or a new one each time. */
-    fun seed(): Int = System.getenv("INKWEAVER_GATE_SEED")?.toIntOrNull() ?: ((System.currentTimeMillis() / 1000L % 1_000_000L).toInt())
+    fun seed(): Int = System.getenv("INKWEAVER_GATE_SEED")?.toIntOrNull() ?: ((TestSeed.value % 1_000_000L).toInt())
 }

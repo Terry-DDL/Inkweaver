@@ -345,7 +345,7 @@ internal class SharedEnvironment(
 
     private fun skyKeyOf(scene: PreparedKitScene) = SkyKey.of(
         scene.palette, scene.light, scene.sunDir,
-        SkyPanorama.of(scene.palette.mood, scene.light, scene.layout?.setting, scene.ground),
+        SkyPanorama.of(scene.palette.mood, scene.light, scene.layout?.setting, scene.ground, scene.layout?.land?.summit == true),
         scene.layout?.takeIf { it.land.summit }?.let { CloudSea.of(scene.palette.mood) },
     )
 

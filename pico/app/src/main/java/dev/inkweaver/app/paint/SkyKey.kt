@@ -51,9 +51,10 @@ internal enum class SkyPanorama(val azimuth: Float, val elevation: Float, val di
     fun offsetU(toward: FloatArray): Float = (atan2(toward[0], -toward[2]) - azimuth) / (2f * PI.toFloat())
 
     companion object {
-        fun of(mood: Mood, light: SkyLight, setting: Setting?, ground: Ground): SkyPanorama? {
+        fun of(mood: Mood, light: SkyLight, setting: Setting?, ground: Ground, summit: Boolean = false): SkyPanorama? {
             // Above the clouds the sky is the same painting as over a meadow.
-            val cloud = ground == Ground.CLOUD || setting == Setting.AIR
+            // A summit is painted as meadow, so its ground alone does not tell.
+            val cloud = ground == Ground.CLOUD || (summit && setting == Setting.AIR)
             if (setting != null && setting != Setting.LAND && !(setting == Setting.AIR && cloud)) return null
             if (ground != Ground.GRASS && ground != Ground.CLOUD) return null
             return when {

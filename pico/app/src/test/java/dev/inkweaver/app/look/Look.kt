@@ -428,7 +428,7 @@ private fun frames(d: FormDesign, o: Map<String, String>): Picture {
     val ground = if (being) null else ground(world)
     val around = if (being) emptyList() else surroundings(world)
     val above = if (being) null else o["sky"]?.let { readRawPicture(File(it)) }
-    val panorama = SkyPanorama.of(world.mood, world.light, world.setting, world.ground)
+    val panorama = SkyPanorama.of(world.mood, world.light, world.setting, world.ground, world.land.summit)
     // A sea of cloud fills the lower half of the sphere, turned until its light agrees with the sky's.
     val sky = above?.let { top ->
         val sea = o["sea"]?.let { readRawPicture(File(it)) } ?: return@let top

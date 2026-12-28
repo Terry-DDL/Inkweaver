@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
@@ -21,8 +22,10 @@ import org.junit.Test
 
 /** IW-194: a body drawn lying, sitting or crouched gets up on its own legs and lies down again. */
 class GetsUpTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 30f
-    private val seeds = List(12) { Random.nextInt(1, 1_000_000) }
+    private val seeds = kotlin.random.Random(TestSeed.value).let { r -> List(12) { r.nextInt(1, 1_000_000) } }
 
     /** One to four rows of legs under a level trunk, each folded so that the hip is [fold] of the leg over the foot. */
     private fun spec(r: Random, fold: Float): BodySpec {

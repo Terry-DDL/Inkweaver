@@ -28,7 +28,7 @@ class AnswersTest {
             checkWorld(name, world)
             // Only the visitor-side set pieces may stand in the walking ring.
             val nearPieces = world.worldItems.filter { it.nearAnswer != null }.map { it.piece }.toSet()
-            val near = world.itemRanges.filterKeys { it.piece in nearPieces }.values.flatten().groupBy { it.batch }
+            val near = world.itemRanges.filterKeys { it.piece in nearPieces || it.drawnScenery }.values.flatten().groupBy { it.batch }
             val standing = world.batches + world.movers.flatMap { m -> m.items.filter { it.piece !in nearPieces }.map { m.batch.at(it) } }
             for (b in standing) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) {
                 for (i in b.positions.indices step 3) {

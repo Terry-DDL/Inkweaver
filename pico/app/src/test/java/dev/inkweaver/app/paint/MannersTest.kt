@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.DesignParser
 import dev.inkweaver.app.form.DesignResult
 import dev.inkweaver.app.form.LifeAction
@@ -15,9 +16,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MannersTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test
     fun anyBodyHasFourDifferentAnswersItCanShow() {
-        val seed = Random.nextInt()
+        val seed = TestSeed.int
         val rng = Random(seed)
         repeat(500) {
             val legs = rng.nextInt(13)

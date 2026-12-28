@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -13,8 +14,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BarFollowTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val rad = (Math.PI / 180.0).toFloat()
-    private val seed = System.nanoTime()
+    private val seed = TestSeed.value
 
     private fun head(x: Float, y: Float, z: Float, yaw: Float, pitch: Float) = HeadView(
         x, y, z, -sin(yaw * rad) * cos(pitch * rad), sin(pitch * rad), -cos(yaw * rad) * cos(pitch * rad),

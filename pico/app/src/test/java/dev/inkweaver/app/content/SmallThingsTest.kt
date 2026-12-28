@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.LifeParser
 import dev.inkweaver.app.paint.hillHeight
 import kotlin.math.abs
@@ -12,7 +13,9 @@ import org.junit.Test
 
 /** IW-213: what a person sees of the scroll and of the passing into a world. Made-up words and beings from random seeds. */
 class SmallThingsTest {
-    private val seed = System.nanoTime()
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = TestSeed.value
     private val rad = (Math.PI / 180.0).toFloat()
 
     @Test

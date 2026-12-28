@@ -4,6 +4,7 @@ import kotlin.math.sqrt
 import kotlin.math.atan2
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -47,7 +48,18 @@ class Land internal constructor(
     fun onTop(x: Float, z: Float, wide: Float = 0f): Boolean {
         if (!summit) return true
         val dz = z - WorldLayout.VIEWER_Z
-        return hypot(x, dz) + wide <= edge(atan2(dz, x))
+        val r = hypot(x, dz)
+        val to = atan2(dz, x)
+        if (wide <= 0f) return r <= edge(to)
+        // Well inside the least the rim can be.
+        if (r + wide <= level - UNEVEN) return true
+        // The circle's far side along every direction that it covers, not only the one of its middle.
+        val span = if (r > wide) asin(wide / r) else PI.toFloat()
+        return (-SPAN_STEPS..SPAN_STEPS).all {
+            val d = span * it / SPAN_STEPS
+            val across = r * sin(d)
+            r * cos(d) + sqrt(max(0f, wide * wide - across * across)) <= edge(to + d)
+        }
     }
 
     fun height(x: Float, z: Float): Float {
@@ -113,6 +125,9 @@ class Land internal constructor(
         /** Metres from the person to the rim of a summit, ahead and behind. */
         const val RIM_AHEAD = 4f
         const val BEHIND = 7f
+        /** The most the rim falls short of its radius. */
+        private const val UNEVEN = 0.5f
+        private const val SPAN_STEPS = 24
         private const val SIDE_LIFT = 0.45f
         private const val LIFT_OVER = 2.5f
         /** The deepest a summit falls. */

@@ -1,5 +1,8 @@
 package dev.inkweaver.app.paint
 
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.math.cos
 import dev.inkweaver.app.cpuNanos
 import dev.inkweaver.app.form.FIXTURES
 import dev.inkweaver.app.form.FormDesign
@@ -24,6 +27,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MeadowTest {
+    /** The most a drift raises a carpet tile (CarpetLayout), and the height a standing blade stays under. */
+    private val TALLEST_DRIFT = 1.14f
+    private val SHIN = 0.22f
+
     private val dry = listOf(Ground.GRASS, Ground.SNOW, Ground.SAND)
 
     private fun on(name: String, ground: Ground, mood: Mood = Mood.DAWN): FormDesign {
@@ -73,8 +80,24 @@ class MeadowTest {
                     if (y > Meadow.ANKLE + 1e-3f) throw AssertionError("$ground ${f.name} is $y m high at $r")
                 }
             }
-            if (ground == Ground.GRASS) assertTrue("only $inside vertices of grass in the ring", inside > 5000)
+            // On grass the ground around the person is the carpet that goes with them, not planted tufts.
+            if (ground == Ground.GRASS) shortGrassAroundThePerson(name, paint(on(name, ground)))
         }
+    }
+
+    private fun shortGrassAroundThePerson(name: String, w: PaintedWorld) {
+        val carpet = w.carpet
+        assertNotNull("$name has no grass carpet", carpet)
+        assertEquals("$name grass begins at the feet", 0f, carpet!!.rings.first().inner, 0f)
+        for (ring in carpet.rings) assertTrue("$name grass ${ring.mesh.height} m high", ring.mesh.height * TALLEST_DRIFT <= SHIN)
+        var places = 0; var grown = 0
+        for (a in 0 until 72) for (step in 0..6) {
+            val r = WorldLayout.RING_INNER + (WorldLayout.RING_OUTER - WorldLayout.RING_INNER) * step / 6f
+            val x = r * cos(a * PI.toFloat() / 36f); val z = r * sin(a * PI.toFloat() / 36f)
+            places++
+            if (carpet.open.first()(x, z)) grown++
+        }
+        assertTrue("$name grass at $grown of $places places of the ring", grown > places * 0.9f)
     }
 
     @Test
