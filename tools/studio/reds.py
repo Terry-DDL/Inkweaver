@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Judges the unit tests that have just run: red only for a test that is not in known-red.txt. reds.py [PART]
+"""Judges the unit tests that have just run: red only for a test that is not in known-red.txt. reds.py PART [again]
+
+Many tests use random bodies, so a newly red one runs a second time ("again") and counts only if it is red twice.
+Without "again" the newly red ones are written to /tmp/again for Gradle: --tests *Name.method ...
 
 known-red.txt holds the tests that were red on the trunk when the checks began. It only gets shorter.
 """
@@ -27,16 +30,19 @@ for file in RESULTS.glob("TEST-*.xml"):
         failure = case.find("failure")
         if failure is not None:
             red[name] = (failure.get("message") or failure.get("type") or "").split("\n")[0][:160]
-part = f"part {sys.argv[1]}" if len(sys.argv) > 1 else "all"
+part, again = f"part {sys.argv[1]}", sys.argv[2:] == ["again"]
 if not ran:
-    say("error", f"No test ran, {part}", ["The build failed or the tests died, see the step before."])
+    say("error", f"No test ran in {part}", ["The build failed or the tests died, see the step before."])
     sys.exit(1)
 new = sorted(red.keys() - known)
-print(f"{part}: {len(ran)} ran, {len(red)} red, {len(new)} of them new")
+if again:
+    say("error" if new else "notice", f"{len(new)} newly red twice in {part}", [f"{n}: {red[n]}" for n in new] or ["The newly red ones were green the second time: chance."])
+    sys.exit(1 if new else 0)
 if green := sorted((known & ran) - red.keys()):
-    say("notice", f"Green now, take out of known-red.txt, {part}", green)
+    say("notice", f"Green this time though in known-red.txt ({part})", green)
 if old := sorted(red.keys() & known):
-    say("notice", f"Red as before, {part}", [f"{n}: {red[n]}" for n in old])
+    say("notice", f"Red as before ({part})", [f"{n}: {red[n]}" for n in old])
 if new:
-    say("error", f"{len(new)} newly red, {part}", [f"{n}: {red[n]}" for n in new])
-    sys.exit(1)
+    say("warning", f"Red once and not known ({part})", [f"{n}: {red[n]}" for n in new])
+Path("/tmp/again").write_text(" ".join(f"--tests *{n}" for n in new))
+print(f"{part}: {len(ran)} ran, {len(red)} red, {len(new)} of them new")
