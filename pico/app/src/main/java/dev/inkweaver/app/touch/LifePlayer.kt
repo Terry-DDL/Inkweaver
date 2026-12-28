@@ -1668,7 +1668,7 @@ class LifePlayer(
     }
 
     /**
-     * The body about a hand: it gives way where it is touched, then leans into it, the more the longer one strokes.
+     * The body about a hand: it ducks and sways aside where it is touched, then leans into it, the more the longer one strokes.
      * A shy one draws back first and longer and then comes less far; a bold one comes farther.
      */
     private fun lean(headX: Float, headZ: Float) {
@@ -1684,8 +1684,8 @@ class LifePlayer(
         val towards = much * into - 0.1f * give
         flankRad += towards * sin(way) - leant
         leant = towards * sin(way)
-        targetLean += towards * cos(way)
-        targetTip += 0.7f * towards * cos(way)
+        // Forwards only into the hand, and the face stays level: a flinch that throws the head up hides the mouth that opens to call (IW-277).
+        targetLean += much * into * cos(way)
         targetSquashY *= 1f - 0.1f * give - 0.05f * fondness * into
     }
     private var leant = 0f
