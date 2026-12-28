@@ -752,10 +752,10 @@ fun HomeStage(
             val resting = Vector3(c.x + DeskLayout.SEAL_X, c.y + DeskLayout.LEDGE_TOP + DeskSeals.HALF_M, c.z + DeskLayout.SEAL_Z)
             brush.tick(nowMs)
             val pen = if (brush.held) {
-                // Where it draws, or at rest before the person's right side; it comes there from its pot.
+                // Where it draws, or at rest before the person, clear of the pot it goes back to; it comes there from the pot.
                 val rest = brush.tip ?: headView(hmdTracking)?.let {
-                    P3(it.x + it.rz * 0.6f + it.rx * 0.2f, it.y - 0.4f, it.z - it.rx * 0.6f + it.rz * 0.2f)
-                } ?: P3(eyes.x + 0.2f, eyes.y - 0.4f, eyes.z - 0.6f)
+                    P3(it.x + it.rz * 0.6f - it.rx * 0.08f, it.y - 0.4f, it.z - it.rx * 0.6f - it.rz * 0.08f)
+                } ?: P3(eyes.x - 0.08f, eyes.y - 0.4f, eyes.z - 0.6f)
                 val from = potTop[0] ?: rest
                 from + (rest - from) * smoothstep(0f, 1f, (nowMs - brush.takenMs) / BRUSH_COMES_MS)
             } else if (!atDesk) null else inkState.activeStroke?.points?.lastOrNull()?.let {
