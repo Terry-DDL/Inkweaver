@@ -78,6 +78,8 @@ class WorldLayoutTest {
                 } else {
                     d.world.place.size + d.world.scatter.filter { it.kind == WorldKind.CRANE || it.kind == WorldKind.BUTTERFLY }.sumOf { it.count }
                 }
+                // Above the clouds whatever lies beyond the rim is left out; SkyPlanTest measures that.
+                if (built.world.land.summit) continue
                 assertEquals("$name $seed", asked, built.world.items.take(built.world.planned).count { it.kind != WorldKind.OLD_TREE } + built.world.dropped)
                 if (asked > 0) assertTrue("$name $seed dropped ${built.world.dropped} of $asked", built.world.dropped <= asked / 10)
             }

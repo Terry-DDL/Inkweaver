@@ -119,8 +119,9 @@ class WorldLayout private constructor(
                 composer.fill()
                 b.nearAnswers(world, composer.paths, plan.heavySide)
                 // What the design put farther out than a summit reaches is left out.
-                val items = b.items.filter { SkyPlan.onSummit(it, land) }
-                val kept = b.items.take(planned).count { SkyPlan.onSummit(it, land) }
+                val stays = staying(b.items, land)
+                val items = b.items.filter { it in stays }
+                val kept = b.items.take(planned).count { it in stays }
                 return WorldLayout(world.mood, world.ground, world.ridge, world.light, standAll(items, land), b.dropped, shadow.reach, world.setting, composer.paths, kept, way, land, plan)
             }
             for (p in world.place) {
@@ -146,8 +147,9 @@ class WorldLayout private constructor(
             filler.fill()
             b.nearAnswers(world, filler.paths, plan.heavySide)
             val land = summit ?: Land.FLAT
-            val items = b.items.filter { SkyPlan.onSummit(it, land) }
-            val kept = b.items.take(planned).count { SkyPlan.onSummit(it, land) }
+            val stays = staying(b.items, land)
+            val items = b.items.filter { it in stays }
+            val kept = b.items.take(planned).count { it in stays }
             return WorldLayout(world.mood, world.ground, world.ridge, world.light, items, b.dropped, shadow.reach, world.setting, filler.paths, kept, land = land, plan = plan)
         }
 
@@ -155,6 +157,12 @@ class WorldLayout private constructor(
          * Sets every item on the ground. What flies or swims keeps its height above it. A building on a slope stands on
          * a level terrace, and what rests on a thing, as a bird on a roof or a qin on its table, moves with that thing.
          */
+        /** What has ground under it, on its own or through what it rests on. */
+        private fun staying(items: List<WorldItem>, land: Land): Set<WorldItem> {
+            val off = items.filterNot { SkyPlan.onSummit(it, land) }
+            return items.filterTo(HashSet()) { item -> SkyPlan.onSummit(item, land) && off.none { restsOn(item, it) } }
+        }
+
         internal fun standAll(items: List<WorldItem>, land: Land): List<WorldItem> {
             if (land.flat) return items
             val stood = arrayOfNulls<WorldItem>(items.size)

@@ -90,7 +90,6 @@ class PaintedWorld private constructor(
     /** Baked per-subject painted body and dry-brush pattern atlas, or null for drawings/landscapes (IW-65). */
     val skinPicture: SkinPicture? = null,
     /** Slow-drifting thin mist ribbons for cloud worlds, or null. */
-    val airMist: PetalFall? = null,
     /** Short grass that goes with the person, or null (IW-204). */
     internal val carpet: Carpet? = null,
     /** The meshes of [carpet], one for each ring and then one for each sector of ribbons. */
@@ -521,7 +520,7 @@ class PaintedWorld private constructor(
             val petals = world.items.find { it.kind == WorldKind.OLD_TREE }?.let { PetalFall.under(it, painter, palette) }
             val eyeSpecs = pendingEyes.mapNotNull { (buf, off, ep) -> built[buf]?.let { EyeBatchBinding(it, off, ep) } }
             val mouthSpecs = pendingMouths.mapNotNull { (buf, off, mp) -> built[buf]?.let { MouthBatchBinding(it, off, mp) } }
-            return PaintedWorld(world.mood, ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, null, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
+            return PaintedWorld(world.mood, ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
                 .also { w ->
                     w.itemRanges = ranges
                     w.nearOutlines = nearOutlines

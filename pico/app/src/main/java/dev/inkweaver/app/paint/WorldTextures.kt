@@ -678,13 +678,6 @@ object WorldTextures {
             )
         }
 
-        // The sea of clouds is lit from one side. Its sample offset turns with the light.
-        val level = hypot(light[0], light[2]).coerceAtLeast(1e-6f) * hypot(Painter.LIGHT[0], Painter.LIGHT[2])
-        val turnCos = (light[0] * Painter.LIGHT[0] + light[2] * Painter.LIGHT[2]) / level
-        val turnSin = (Painter.LIGHT[0] * light[2] - Painter.LIGHT[2] * light[0]) / level
-        val litX = 1.2f * turnCos + 1.2f * turnSin
-        val litZ = 1.2f * turnSin - 1.2f * turnCos
-
         for (y in 0 until h) {
             val tv = 1f - y.toFloat() / (h - 1)
             val dz = (0.5f - tv) * 2f * maxR
@@ -736,7 +729,7 @@ object WorldTextures {
                             mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
                         )
                     }
-                    Ground.GRASS -> {
+                    Ground.GRASS, Ground.CLOUD -> {
                         val blade = smoothstep(0.58f, 0.84f, n2(dx * 6.5f, dz * 1.9f, 2)) * 0.32f * (1f - smoothstep(4f, 26f, r))
                         val ton = (smoothstep(0.40f, 0.80f, b) * 0.28f + blade) * fadeDist
                         val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
@@ -782,43 +775,6 @@ object WorldTextures {
                             (ton * 0.55f).coerceIn(0f, 0.50f),
                             0.22f,
                             dx, dz,
-                        )
-                    }
-                    Ground.CLOUD -> {
-                        // Sea of clouds: distinct billowing sunlit banks, cool slate undersides, and open deep gaps (IW-80).
-                        val puff = fb2(dx * 0.10f + 2f, dz * 0.10f + 4f, 4, 7)
-                        val billow = fb2(dx * 0.24f + puff * 1.3f, dz * 0.24f - puff * 1.1f, 3, 23)
-                        val puffLit = fb2((dx + litX) * 0.10f + 2f, (dz + litZ) * 0.10f + 4f, 3, 7)
-                        val density = puff * 0.62f + billow * 0.38f
-                        val bank = smoothstep(0.41f, 0.59f, density)
-                        val rim = smoothstep(0.38f, 0.52f, density) * (1f - smoothstep(0.56f, 0.72f, density))
-                        val slope = ((puffLit - puff) * 3.8f + 0.5f).coerceIn(0f, 1f)
-                        val peak = smoothstep(0.42f, 0.76f, fb2(dx * 0.15f + 9f, dz * 0.15f - 3f, 2, 41))
-                        // Cloud bank body: cool slate-blue shadowed edge rising into luminous warm-ivory sunlit crests.
-                        val shade = (smoothstep(0.35f, 0.75f, billow) * 0.65f + slope * 0.35f).coerceIn(0f, 1f)
-                        var br = 0.66f + (0.99f - 0.66f) * shade
-                        var bg = 0.74f + (0.98f - 0.74f) * shade
-                        var bb = 0.85f + (0.95f - 0.85f) * shade
-                        // Bright crisp rim where cloud billow catches the sun along a gap edge.
-                        br += (1.0f - br) * rim * slope * 0.55f
-                        bg += (0.99f - bg) * rim * slope * 0.55f
-                        bb += (0.96f - bb) * rim * slope * 0.55f
-                        // Deep misty blue-slate peaks far below in the open gaps.
-                        val vr = 0.25f + (0.44f - 0.25f) * peak
-                        val vg = 0.37f + (0.55f - 0.37f) * peak
-                        val vb = 0.51f + (0.66f - 0.51f) * peak
-                        val gapBlend = (1f - bank) * smoothstep(2.5f, 7.5f, r)
-                        var lr = br + (vr - br) * gapBlend * 0.90f
-                        var lg = bg + (vg - bg) * gapBlend * 0.90f
-                        var lb = bb + (vb - bb) * gapBlend * 0.90f
-                        val distFade = smoothstep(38f, 118f, r) * 0.52f
-                        lr += (pap[0] - lr) * distFade; lg += (pap[1] - lg) * distFade; lb += (pap[2] - lb) * distFade
-                        val mt = ((1f - bank) * 0.56f + rim * 0.16f).coerceIn(0f, 0.74f)
-                        floatArrayOf(
-                            lr, lg, lb,
-                            mPap[0] * 0.97f + (ink[0] - mPap[0] * 0.97f) * mt,
-                            mPap[1] * 0.97f + (ink[1] - mPap[1] * 0.97f) * mt,
-                            mPap[2] * 0.97f + (ink[2] - mPap[2] * 0.97f) * mt,
                         )
                     }
                 }

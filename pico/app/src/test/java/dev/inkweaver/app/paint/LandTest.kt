@@ -65,7 +65,7 @@ class LandTest {
         for (name in names) for (way in Composition.entries) {
             val layout = WorldLayout.of(design(name).withSpace(way), 7L)
             val dry = layout.setting == Setting.UNDERWATER || layout.ground == Ground.GRASS || layout.ground == Ground.SAND || layout.ground == Ground.SNOW
-            assertEquals("$name $way", !dry, layout.land.flat)
+            assertEquals("$name $way", !dry && !layout.land.summit, layout.land.flat)
             for (item in layout.items) if (!item.kind.airborne) {
                 // A building on a slope stands on its terrace; SmallRepairsTest checks that its plinth reaches the ground.
                 val ground = if (item.kind in WorldLayout.TERRACED) WorldLayout.around(item, layout.land).max() else layout.land.height(item.x, item.z)

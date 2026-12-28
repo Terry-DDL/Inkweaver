@@ -45,6 +45,8 @@ class FullWorldTest {
         // and still check clear(first-view sightline) on every composed world.
         (0L..9L).toList().parallelStream().forEach { seed ->
             val w = paint(d, seed)
+            // Beyond the rim of a summit there is nothing but the picture of the cloud.
+            if (w.land.summit) return@forEach
             val still = w.batches.filter { it.layer != PaintLayer.RIDGES && it.layer != PaintLayer.SCULPTURE }
             clear("$name $seed", w, still)
             if (d.kind == DesignKind.LANDSCAPE) full("$name $seed", w) else full("$name uncomposed $seed", paint(uncomposed(d), seed))
@@ -117,6 +119,8 @@ class FullWorldTest {
         // IW-54/IW-61: composed worlds omit stock Filler set pieces; keep the 5-set-piece check on the uncomposed path.
         for ((name, d) in grounds + answers + ("SEA" to design("carp"))) for (seed in 0L..9L) {
             val w = FormEngine.build(uncomposed(d), seed, PaintLimits.FORM).world
+            // A summit holds only what fits on it.
+            if (w.land.summit) continue
             val placed = w.items.drop(w.planned).filter { it.piece in 1..20 }.groupBy { it.piece }
             assertTrue("$name $seed has only ${placed.size}", placed.size >= 5)
             for (p in placed.values) assertTrue("$name $seed", p.size in 3..8)
