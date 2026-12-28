@@ -58,10 +58,13 @@ class PreparedActs(
             return PreparedActs(subject, sculpture.toIntArray(), items, kindRules)
         }
 
+        /** Farther from the person than this nothing of the ground answers a touch (IW-240). */
+        private const val TOUCH_REACH_M = 6f
+
         /** Colliders for the tallest near items and, on dry ground or water, one for the ground itself. */
         internal fun targets(acts: PreparedActs, setting: Setting?): List<TouchTarget> {
             val out = acts.items.asSequence().map { it.item }
-                .filter { it.kind.height * it.scale >= ITEM_HEIGHT && !it.kind.airborne }
+                .filter { it.kind.height * it.scale >= ITEM_HEIGHT && !it.kind.airborne && hypot(it.x, it.z - TheMaking.PERSON_Z) <= TOUCH_REACH_M }
                 .sortedBy { hypot(it.x, it.z) }
                 .take(ITEM_TARGETS)
                 .map {
@@ -71,8 +74,8 @@ class PreparedActs(
                 }.toMutableList()
             if (setting != Setting.UNDERWATER) {
                 out += TouchTarget(
-                    TouchKind.GROUND, 0f, 0f, 0f,
-                    radius = TouchNumbers.SEABED_HALF, height = TouchNumbers.SEABED_THIN, shape = TouchShape.BOX,
+                    TouchKind.GROUND, 0f, 0f, TheMaking.PERSON_Z,
+                    radius = minOf(TouchNumbers.SEABED_HALF, TOUCH_REACH_M), height = TouchNumbers.SEABED_THIN, shape = TouchShape.BOX,
                 )
             }
             return out
