@@ -175,13 +175,14 @@ class WorldInMakingTest {
         for (elDeg in -45..89) for (azDeg in -179..179 step 3) {
             val el = Math.toRadians(elDeg.toDouble()).toFloat()
             val az = Math.toRadians(azDeg.toDouble()).toFloat()
-            val covered = (0..1).any { side ->
-                (0..CocoonMotion.TURNS).any { turn ->
+            val layers = (0..1).sumOf { side ->
+                (0..CocoonMotion.TURNS).count { turn ->
                     val a = (if (side == 0) az else -az).mod(2f * Math.PI.toFloat()) + turn * 2f * Math.PI.toFloat()
                     a <= CocoonMotion.END_ANGLE && abs(el - CocoonMotion.middle(side, a)) <= CocoonMotion.half(side, a)
                 }
             }
-            assertTrue("open at azimuth $azDeg elevation $elDeg", covered)
+            assertTrue("open at azimuth $azDeg elevation $elDeg", layers >= 1)
+            assertTrue("$layers see-through layers at azimuth $azDeg elevation $elDeg", layers <= 3)
         }
         assertTrue(CocoonMotion.RADIUS - 0.02f >= 1.6f)
         assertEquals(0f, CocoonMotion.middle(0, Math.PI.toFloat()), 0f)

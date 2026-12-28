@@ -52,7 +52,7 @@ internal object CocoonMotion {
 
     /** Half the height of the band at [a]. */
     fun half(side: Int, a: Float): Float {
-        val wide = if (side == 0) 0.5f else 0.34f
+        val wide = if (side == 0) 0.5f else 0.3f
         return SHEET_BAND + (wide - SHEET_BAND) * smoothstep(HALF_SHEET, 2f * PI.toFloat(), a)
     }
 
@@ -67,7 +67,7 @@ internal object CocoonMotion {
     }
 
     private const val RISE_TO = 1.8f
-    private const val SINK_TO = 0.74f
+    private const val SINK_TO = 0.9f
 }
 
 /**
@@ -148,29 +148,39 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     private fun piece(name: String, shape: InkShape, at: Int, picture: TextureResource? = null) =
         InkPiece("scroll_$name", shape, order, at, holder, picture, sampler).also { pieces += it }
 
-    /** One piece of the wound band, from the rod's angle `n * STEP` to the next; pale towards its two edges. */
+    /**
+     * One piece of the wound band, from the rod's angle `n * STEP` to the next; pale towards its two edges. The painting
+     * belongs to the direction, not to the ribbon: layers that lie over one another show the same, and no patch.
+     */
     private fun band(side: Int, n: Int): InkShape = InkShape().apply {
         val columns = 3
         val turn = n / PER_TURN
+        val turned = if (side == 0) 1f else -1f
+        // Which half of the circle this piece lies in; no piece reaches across from one to the other.
+        val middleAz = ((turned * (n + 0.5f) * STEP).mod(TAU))
+        val right = middleAz < PI.toFloat()
+        val halfStart = turned * (n + 0.5f) * STEP - if (right) middleAz else middleAz - TAU
         val columnsOf = (0..columns).map { c ->
             val a = (n + c.toFloat() / columns) * STEP
-            val az = if (side == 0) a else -a
-            // The painting goes to and fro, so that it has no seam.
-            val along = (a / PI.toFloat()) % 2f
-            val there = if (along > 1f) 2f - along else along
-            val x = if (side == 0) there else 1f - there
+            val az = turned * a
+            val from = (kotlin.math.abs(az - halfStart) / PI.toFloat()).coerceIn(0f, 1f)
+            val x = if (right) from else 1f - from
             val middle = CocoonMotion.middle(side, a)
             val half = CocoonMotion.half(side, a)
             // A later turn lies a hair inside the earlier one.
             val r = CocoonMotion.RADIUS - 0.004f * turn - 0.002f * side
-            ROWS.map { (h, strong) ->
+            (0..ROWS).map { row ->
+                val h = row * 2f / ROWS - 1f
                 val el = (middle + half * h).coerceIn(-1.45f, PI.toFloat() * 0.5f)
-                uvs += Vector2(x, (if (side == 0) 0.5f else 0f) + (h + 1f) * 0.25f)
-                val alpha = if (strong) CocoonMotion.core(turn) else CocoonMotion.edge(turn)
+                // Above and below the picture there is bare paper and mist.
+                val up = (0.5f + el / (2f * CocoonMotion.SHEET_BAND)).coerceIn(0.004f, 0.996f)
+                uvs += Vector2(x, (if (right) 0.5f else 0f) + up * 0.5f)
+                val core = CocoonMotion.core(turn)
+                val alpha = core + (CocoonMotion.edge(turn) - core) * smoothstep(0.6f, 1f, kotlin.math.abs(h))
                 point(sin(az) * cos(el) * r, sin(el) * r, -cos(az) * cos(el) * r, WHITE, alpha)
             }
         }
-        for (c in 0 until columns) for (row in 0 until ROWS.size - 1) {
+        for (c in 0 until columns) for (row in 0 until ROWS) {
             quad(columnsOf[c][row], columnsOf[c + 1][row], columnsOf[c + 1][row + 1], columnsOf[c][row + 1])
         }
     }
@@ -217,8 +227,9 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         const val THREADS = 5
         const val PAPER_ORDER = 104
         const val DEG = (180.0 / PI).toFloat()
-        /** Heights across the band, and whether the paper is whole there. */
-        val ROWS = listOf(-1f to false, -0.62f to true, 0f to true, 0.62f to true, 1f to false)
+        /** Strips across the band: enough for the picture to keep its shape where the band is higher than it. */
+        const val ROWS = 12
+        val TAU = 2f * PI.toFloat()
         val WHITE = floatArrayOf(1f, 1f, 1f)
     }
 }
