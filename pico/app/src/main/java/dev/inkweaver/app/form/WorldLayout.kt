@@ -79,8 +79,10 @@ class WorldLayout private constructor(
         /** Above the clouds a thing taller than a person twice over, or wider than this about its foot, is large. */
         private const val TALL = 3.3f
         private const val WIDE = 1.2f
-        /** How far a large thing's foot lies under the meadow: the rim hides so much from where the person begins. */
-        private const val SUNK = 0.8f
+        /** How deep a large thing's foot lies under the meadow, as a share of its height and within bounds. */
+        private const val SUNK_SHARE = 0.2f
+        private const val SUNK_LEAST = 0.8f
+        private const val SUNK_MOST = 4f
         private const val CLOUD_LIFT = 0.3f
         /** The widest bearing from straight ahead, and the farthest, at which a large thing is set. */
         private const val AHEAD = 0.87f
@@ -298,7 +300,10 @@ class WorldLayout private constructor(
         private fun large(item: WorldItem) = SkyPlan.grounded(item) && (item.kind == WorldKind.MOUNTAIN ||
             item.kind.height * item.scale > TALL || SkyPlan.foot(item) > WIDE)
 
-        private fun sunk(item: WorldItem) = item.copy(y = item.y - SUNK, adrift = true)
+        private fun sunk(item: WorldItem): WorldItem {
+            val high = if (item.kind == WorldKind.MOUNTAIN) item.scale else item.kind.height * item.scale
+            return item.copy(y = item.y - (high * SUNK_SHARE).coerceIn(SUNK_LEAST, SUNK_MOST), adrift = true)
+        }
 
         /** Before the person, past the rim and behind the sculpture, on the side where it was drawn. */
         private fun beyond(item: WorldItem, top: Land): WorldItem {
