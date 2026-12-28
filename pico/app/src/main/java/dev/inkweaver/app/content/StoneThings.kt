@@ -70,6 +70,17 @@ internal class StoneThings : AutoCloseable {
 
     fun brushInPot(there: Boolean) { brush.enabled = there }
 
+    /** Hangs the light of what comes next on the pot and on the brush in it, so that it goes where they go. */
+    fun light(make: (name: String, positions: FloatArray, indices: IntArray) -> Entity): List<Entity> {
+        val glaze = StoneShapes.pot()
+        val axis = BRUSH_AXIS
+        val shaft = HandModel.brushAlong(BRUSH_HELD, axis, axis.cross(P3(0f, 0f, 1f)).unit()!!, BRUSH_WIDE_M)
+        return listOf(
+            make("Pot", glaze.positions, glaze.indices).also(pot::addChild),
+            make("PotBrush", shaft.positions, shaft.indices).also(brush::addChild),
+        )
+    }
+
     private fun material(blending: BlendingMode, culling: MaterialCullingMode, depthWrite: Boolean) =
         PaintedBatchRenderer.makeMaterial(tex = null, sampler = null, blending = blending, culling = culling, depthWrite = depthWrite)
 

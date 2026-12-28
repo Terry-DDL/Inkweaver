@@ -33,9 +33,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.sin
 
 /** The character each seal carries. */
@@ -193,54 +190,36 @@ internal class DeskSeals {
         return PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(BOUND_M, BOUND_M, BOUND_M)))
     }
 
-    /** A soft warm ring of light round what comes next, turned to the person; its middle leaves the thing clear. */
-    class Halo(val entity: Entity, private val ink: UnlitMaterial) {
-        /** At [at] seen from [eyes], [wide] metres to each side; it breathes slowly and never goes out. */
-        fun show(at: Vector3, eyes: Vector3, wide: Float, seconds: Float, arrived: Float) {
-            val dx = eyes.x - at.x; val dy = eyes.y - at.y; val dz = eyes.z - at.z
-            val long = hypot(hypot(dx, dz), dy).coerceAtLeast(0.01f)
-            // Well before the thing, so that the light does not dip into what it stands on; as large to the eye as there.
-            val before = minOf(wide * 2.6f / long, 0.4f)
-            entity.enabled = true
-            entity.stand(
-                at.x + dx * before, at.y + dy * before, at.z + dz * before,
-                pitch = atan2(-dy, hypot(dx, dz)) * DEG, yaw = atan2(dx, dz) * DEG, scale = wide * (1f - before),
-            )
-            ink.setOpacity(arrived * (0.72f + 0.28f * sin(seconds * 2f * PI.toFloat() / BREATH_S)))
-        }
+    private val glowInk by lazy {
+        PaintedBatchRenderer.makeMaterial(
+            tex = null, sampler = null, blending = BlendingMode.TRANSPARENT,
+            culling = MaterialCullingMode.BACK, depthWrite = false, opacity = 1f,
+        ).also { materials += it }
     }
 
-    /** [desk] is the group the desk is painted in. */
-    fun halo(desk: DrawOrderGroup): Halo {
-        val group = Entity().apply { setName("InkNextGlow") }
-        val sides = 32
-        val points = arrayListOf(Vector3(0f, 0f, 0f))
-        val colors = arrayListOf(Color4(1f, 0.8f, 0.4f, 0f))
-        val rings = listOf(0.4f to 0.12f, 0.68f to 0.75f, 1f to 0f)
-        for ((r, a) in rings) for (i in 0 until sides) {
-            val t = i * 2f * PI.toFloat() / sides
-            points += Vector3(cos(t) * r, sin(t) * r, 0f)
-            colors += Color4(1f, 0.72f, 0.3f, a)
-        }
-        val faces = ArrayList<Int>()
-        for (i in 0 until sides) {
-            val j = (i + 1) % sides
-            faces.addAll(listOf(0, 1 + i, 1 + j))
-            for (ring in 0 until rings.lastIndex) {
-                val a = 1 + ring * sides; val b = a + sides
-                faces.addAll(listOf(a + i, b + i, b + j, a + i, b + j, a + j))
-            }
-        }
-        val model = MeshModel(positions = points, triangleIndices = faces, normals = null, uv0 = points.map { Vector2(0f, 0f) }, colors = colors)
-        val ink = PaintedBatchRenderer.makeMaterial(
-            tex = null, sampler = null, blending = BlendingMode.TRANSPARENT,
-            culling = MaterialCullingMode.NONE, depthWrite = false, opacity = 1f,
-        ).also { materials += it }
-        add(group, "NextGlow", PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))), Vector3(0f, 0f, 0f), material = ink, order = 97)
+    /**
+     * The light of what comes next, in the shape of the thing itself ([glowShell]): hang it where the thing's mesh hangs.
+     * [width] is in that mesh's metres; [desk] is the group the desk is painted in. Off until it is its turn.
+     */
+    fun light(name: String, positions: FloatArray, indices: IntArray, width: Float, desk: DrawOrderGroup): Entity {
+        val shell = glowShell(positions, indices, width)
+        val count = shell.alphas.size
+        val at = List(count) { Vector3(shell.positions[it * 3], shell.positions[it * 3 + 1], shell.positions[it * 3 + 2]) }
+        val model = MeshModel(
+            positions = at, triangleIndices = shell.indices.toList(), normals = null, uv0 = List(count) { Vector2(0f, 0f) },
+            colors = List(count) { Color4(1f, 0.62f, 0.18f, shell.alphas[it]) },
+        )
+        val group = Entity().apply { setName("InkNextGlow$name") }
+        add(group, "NextGlow$name", PreparedMeshData(model, BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))), Vector3(0f, 0f, 0f), material = glowInk, order = 97)
         // Painted after the desk, which would otherwise paint over what stands before it.
         group.getChildren().forEach { it.components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(desk, 99) }
         group.enabled = false
-        return Halo(group, ink)
+        return group
+    }
+
+    /** It breathes slowly and never goes out; [arrived] is 0 when its turn begins. */
+    fun breathe(seconds: Float, arrived: Float) {
+        glowInk.setOpacity(arrived * (0.78f + 0.22f * sin(seconds * 2f * PI.toFloat() / BREATH_S)))
     }
 
     fun bowl(): Entity {
@@ -297,7 +276,6 @@ internal class DeskSeals {
         private const val BOUND_M = 0.13f
         private const val CRACK_STEPS = 8
         private const val BREATH_S = 2.8f
-        private const val DEG = (180.0 / PI).toFloat()
     }
 }
 

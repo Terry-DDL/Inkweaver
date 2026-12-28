@@ -344,6 +344,16 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
 }
 
 /**
+ * The jade seal is taken while the brush is out: the brush goes back first, then the seal can be crushed. True when it
+ * was sent back now.
+ */
+internal fun brushBackFirst(sealTaken: Boolean, brush: BrushHold): Boolean {
+    if (!sealTaken || !brush.held) return false
+    brush.tapPot()
+    return !brush.held
+}
+
+/**
  * Lets go of everything that is held, without acting on any of it: the line, the brush, the jade seal, the pads and the
  * press. A broken seal stays broken.
  */

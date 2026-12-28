@@ -137,11 +137,28 @@ private val BLANK_PAD = (0 until DeskLayout.BLANKS).map { DeskLayout.padOver(Des
     val top = pile.maxOf { it.top }
     DeskLayout.Pad((left + right) * 0.5f, (bottom + top) * 0.5f, right - left, top - bottom)
 }
-/** The middle of the pile of blank paper, from the sheet's middle. */
-private val PILE = (0 until DeskLayout.BLANKS).map(DeskLayout::blankSlot).let { rolls ->
-    Vector3(rolls.map { it.x }.average().toFloat(), rolls.map { it.y }.average().toFloat(), rolls.map { it.z }.average().toFloat())
+/** The pile of blank paper as one mesh, from the sheet's middle: every roll where it lies. */
+private fun pileShape(): Pair<FloatArray, IntArray> {
+    val roll = PaperDeskProp.buildScroll(sealed = false).model
+    val positions = ArrayList<Float>()
+    val indices = ArrayList<Int>()
+    for (i in 0 until DeskLayout.BLANKS) {
+        val at = DeskLayout.blankSlot(i)
+        val base = positions.size / 3
+        val turn = 90f * at.along * (Math.PI / 180.0).toFloat()
+        for (p in roll.positions) {
+            val x = p.x * at.length
+            positions += listOf(at.x + x * cos(turn) + p.z * sin(turn), at.y + p.y, at.z - x * sin(turn) + p.z * cos(turn))
+        }
+        for (corner in roll.triangleIndices) indices += base + corner
+    }
+    return positions.toFloatArray() to indices.toIntArray()
 }
-private const val PILE_GLOW_M = 0.17f
+/** How far the light of what comes next reaches past a thing's outline: on the desk, and on the stone. */
+private const val DESK_LIGHT_M = 0.009f
+private const val WORLD_LIGHT_M = 0.012f
+/** The stone is this far from its pads: it has left them. */
+private const val PADS_LEFT_M = 0.15f
 private val LAST_PAD = DeskLayout.padOver(DeskLayout.finishedSlot(DeskLayout.ROOM - 1, DeskLayout.ROOM))
 private val DESK_PADS = run {
     val left = BLANK_PAD.left
@@ -284,8 +301,8 @@ fun HomeStage(
     val seals = remember { DeskSeals() }
     val desk = remember { arrayOfNulls<DeskThings>(1) }
     val inside = remember { arrayOfNulls<InsideThings>(1) }
-    // One light on the desk, in the desk's own metres, and one by the floating stone; only one of them shines.
-    val glow = remember { arrayOfNulls<DeskSeals.Halo>(2) }
+    // The lights of what comes next, each hung on its own thing; only those of one thing shine.
+    val lights = remember { ArrayList<Pair<Next, Entity>>() }
     var scrollRest by remember { mutableStateOf<BarPose?>(null) }
     // The stone's pads, and the stone itself unless its dust still flies: nothing of them is left to be hit.
     val putAway = remember { arrayOf<() -> Unit>({}) }
@@ -302,7 +319,8 @@ fun HomeStage(
         letGoOfHolds(brush, crush, padHeld, press, listOf(firstPress, restingPress, endPress))
         groundLine.lay(false, 0f, 0f, 0f)
         groundLine.close()
-        hands.letGo()
+        // A cancelled drag leaves the person where they are: they see the brush fly back.
+        hands.letGo(flying = !leaving)
         paperDeskProp.brushThere(true)
         pressWaits[0] = false
         carried[0] = null
@@ -605,7 +623,7 @@ fun HomeStage(
                 if (it && !padHeld[0]) {
                     endPress.rock(); worldSound.play(SoundEvent.FX_WOOD)
                     // With the brush in the hand it flies back first; then the seal is taken.
-                    if (brush.held) { brush.tapPot(); worldSound.play(SoundEvent.BRUSH) }
+                    if (brushBackFirst(true, brush)) worldSound.play(SoundEvent.BRUSH)
                 }
                 padHeld[0] = it
             }
@@ -666,6 +684,7 @@ fun HomeStage(
         var groundFor: Triple<Any, Int, Int>? = null
         var under: WorldSceneController.Footing? = null
         var laid: List<Any>? = null
+        var laidAt: P3? = null
         var grownAsked: StoneLand? = null
         while (isActive) {
             val now = withFrameNanos { it }
@@ -673,6 +692,7 @@ fun HomeStage(
             if (!inFront[0]) { last = 0L; continue }
             val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
             last = now
+            if (brushBackFirst(isEntered && hands.jadeHeld, brush)) worldSound.play(SoundEvent.BRUSH)
             crush.held = isEntered && (padHeld[0] || hands.jadeHeld) && hands.brushHome
             val wasHeld = crush.held
             val burstNow = crush.tick(dt)
@@ -752,7 +772,10 @@ fun HomeStage(
                 middle.x, middle.y, middle.z,
                 atan2(to.x, to.z) * (180f / Math.PI.toFloat()), atan2(-to.y, hypot(to.x, to.z)) * (180f / Math.PI.toFloat()),
             )
+            // The stone follows the head. A pointer whose leaving never came would keep the pads where the stone was.
+            if (!crush.held && laidAt?.let { (middle - it).length() > PADS_LEFT_M } == true) endPress.pointed = false
             if (look != laid && !(endPress.pointed || crush.held || crush.cracks > 0f)) {
+                laidAt = middle
                 stonePads = listOf(
                     StoneThings.SEAL + P3(0f, SEAL_MIDDLE_M, 0f),
                     StoneThings.SCROLL,
@@ -889,6 +912,8 @@ fun HomeStage(
                 ),
             )
             paperDeskProp.brushThere(hands.out != Brush.DESK || hands.brushHome)
+            // Who draws on while the brush is on its way back has not finished: the seal does not strike into that line.
+            if (active != null) pressWaits[0] = false
             if (pressWaits[0] && hands.brushHome) {
                 pressWaits[0] = false
                 pressFirst()
@@ -921,21 +946,8 @@ fun HomeStage(
             if (next != guide.shown) { guide.shown = next; guide.arrived = 0f; Log.i(TAG, "next glows: $next") }
             guide.arrived = minOf(1f, guide.arrived + dt)
             guide.seconds += dt
-            val target = when (next) {
-                Next.RED_SEAL -> P3(resting.x, resting.y, resting.z) to DeskSeals.HALF_M * 3f
-                Next.PAPER -> P3(c.x + PILE.x, c.y + PILE.y, c.z + PILE.z) to PILE_GLOW_M
-                Next.BRUSH -> stone?.let { it.at(StoneThings.POT + P3(0f, StoneShapes.POT_HIGH_M * StoneShapes.THINGS, 0f)) to 0.11f }
-                Next.JADE_SEAL -> jadeAt[0]?.let { it to 0.075f }
-                null -> null
-            }
-            val onDesk = next == Next.RED_SEAL || next == Next.PAPER
-            val eyesAtHome = homeRoot.convertPositionFrom(Vector3(eyes.x + off.x, eyes.y, eyes.z + off.z), null)
-            glow.forEachIndexed { i, halo ->
-                val from = if (i == 0) eyesAtHome else Vector3(eyes.x, eyes.y, eyes.z)
-                if (halo == null) return@forEachIndexed
-                if (target == null || from == null || onDesk != (i == 0)) halo.entity.enabled = false
-                else halo.show(Vector3(target.first.x, target.first.y, target.first.z), from, target.second, guide.seconds, guide.arrived)
-            }
+            for ((of, light) in lights) light.enabled = of == next
+            seals.breathe(guide.seconds, guide.arrived)
             val overSheet = carried[0]?.let {
                 kotlin.math.abs(it.x - c.x) <= ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f &&
                     kotlin.math.abs(it.y - c.y) <= ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f &&
@@ -1126,13 +1138,25 @@ fun HomeStage(
             content.addEntity(byHead)
             // The hands are seen where they are measured.
             byHead.addChild(hands.root)
-            glow[0] = seals.halo(paperDeskProp.drawOrder).also { homeRoot.addChild(it.entity) }
-            glow[1] = seals.halo(paperDeskProp.drawOrder).also { byHead.addChild(it.entity) }
             delay(STEP_MS)
             val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(StoneThings.SCROLL_LONG), StoneThings())
             within.hide()
             // Owned before the wait below, so that closing during it closes these too.
             inside[0] = within
+            fun light(name: String, positions: FloatArray, indices: IntArray, widthM: Float) =
+                seals.light(name, positions, indices, widthM, paperDeskProp.drawOrder)
+            val red = SealModels.mesh(SealKind.FIRST)
+            lights += Next.RED_SEAL to light("RedSeal", red.positions, red.indices, DESK_LIGHT_M).also(onDesk.first.entity::addChild)
+            val (pile, pileFaces) = pileShape()
+            val paper = light("Paper", pile, pileFaces, DESK_LIGHT_M).also(homeRoot::addChild)
+            PaintedBatchRenderer.setTransform(paper, pos = Vector3(c2.x, c2.y, c2.z))
+            lights += Next.PAPER to paper
+            // In the world the things are smaller and farther off: the light is wider there, in the things' own metres.
+            val onStoneM = WORLD_LIGHT_M / (StoneShapes.THINGS * StoneShapes.SIZE)
+            val jade = SealModels.mesh(SealKind.SECOND)
+            lights += Next.JADE_SEAL to light("JadeSeal", jade.positions, jade.indices, onStoneM).also(within.stone.entity::addChild)
+            within.props.light { name, positions, indices -> light(name, positions, indices, onStoneM) }
+                .forEach { lights += Next.BRUSH to it }
             // The meadow's rock is there before the first way in.
             within.props.grow(StoneLand.MEADOW)
             if (within.props.closed) return@SpatialView

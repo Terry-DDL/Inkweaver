@@ -221,4 +221,19 @@ class StoneTest {
         repeat(600) { burst = crush.tick(1f / 60f) || burst }
         assertTrue(burst)
     }
+
+    @Test
+    fun aSealTakenWithTheBrushOutSendsTheBrushHomeAndThenCracks() {
+        val brush = BrushHold { _, _ -> }
+        val crush = SealCrush()
+        brush.tapPot()
+        var burst = false
+        repeat(60) {
+            brushBackFirst(true, brush)
+            crush.held = !brush.held
+            burst = crush.tick(0.05f) || burst
+        }
+        assertFalse("the brush is home", brush.held)
+        assertTrue("the seal broke", burst)
+    }
 }

@@ -125,8 +125,11 @@ internal class HandStage(context: Context) : AutoCloseable {
         letGo()
     }
 
-    /** Whatever is held is let go of without acting, and every gesture has to be begun anew. */
-    fun letGo() {
+    /**
+     * Whatever is held is let go of without acting, and every gesture has to be begun anew. A brush that is out is at
+     * home at once, or with [flying] flies there as the person sees it.
+     */
+    fun letGo(flying: Boolean = false) {
         pinch.drop()
         fist.drop()
         call.reset()
@@ -138,7 +141,7 @@ internal class HandStage(context: Context) : AutoCloseable {
         pointed = null
         calling = false
         upUntil = 0L
-        flight.home()
+        if (!flying) flight.home()
         ledShape.reset()
     }
 
