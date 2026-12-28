@@ -1,12 +1,15 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StoryOnSheetTest {
-    private val seed = Random.nextInt()
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = TestSeed.int
     private val rng = Random(seed)
 
     private fun FreeInkState.draw(strokes: Int) {

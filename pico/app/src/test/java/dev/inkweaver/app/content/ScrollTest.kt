@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import java.io.File
 import kotlin.math.atan
 import kotlin.math.PI
@@ -15,8 +16,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScrollTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val rad = (Math.PI / 180.0).toFloat()
-    private val seed = System.nanoTime()
+    private val seed = TestSeed.value
 
     private fun head(x: Float, y: Float, z: Float, yaw: Float, pitch: Float) = HeadView(
         x, y, z, -sin(yaw * rad) * cos(pitch * rad), sin(pitch * rad), -cos(yaw * rad) * cos(pitch * rad),
@@ -342,7 +345,7 @@ class ScrollTest {
 
     @Test
     fun theScrollStandsOnTheSideTheBeingIsNot() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val rng = java.util.Random(seed)
         repeat(200) { n ->
             val h = HeadView.of(0f, 1.6f, 0f, 0f, 0f, 0f, 1f)

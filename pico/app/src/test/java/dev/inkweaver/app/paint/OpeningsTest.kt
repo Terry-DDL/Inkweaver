@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.Box
 import dev.inkweaver.app.form.DesignParser
@@ -16,11 +17,13 @@ import org.junit.Test
 
 /** IW-145: what opens shows a warm dark inside, a pane glows up to its frame, wood is quiet. */
 class OpeningsTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private fun f(v: Float) = "%.3f".format(Locale.ROOT, v)
 
     @Test
     fun anyDoorAndWindowInAnyWallOpensAndGlows() {
-        val seed = System.nanoTime()
+        val seed = TestSeed.value
         val rng = Random(seed)
         fun r(lo: Float, hi: Float) = lo + rng.nextFloat() * (hi - lo)
         repeat(12) { n ->
@@ -91,7 +94,7 @@ class OpeningsTest {
 
     @Test
     fun aDrawnFrameIsTheEdgeOfThePane() {
-        val rng = Random(System.nanoTime())
+        val rng = Random(TestSeed.value)
         repeat(6) { n ->
             // A frame of any size round a small carved hole.
             val fw = 0.22f + rng.nextFloat() * 0.16f
@@ -141,7 +144,7 @@ class OpeningsTest {
 
     @Test
     fun woodGrainRunsAlongTheLengthWithoutDarkLines() {
-        val rng = Random(System.nanoTime())
+        val rng = Random(TestSeed.value)
         var along = 0f
         var across = 0f
         repeat(2000) {

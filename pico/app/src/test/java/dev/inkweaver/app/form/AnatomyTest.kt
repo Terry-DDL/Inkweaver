@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.paint.BodyBend
 import kotlin.math.cos
 import kotlin.math.sin
@@ -18,6 +19,8 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 class AnatomyTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private fun read(text: String, stand: Boolean = true): FormDesign =
         (DesignParser.parse(text, stand) as DesignResult.Success).design
 
@@ -105,7 +108,7 @@ class AnatomyTest {
     }
 
     /** A new seed at each run, so that no rule can hold for one drawing only; ANATOMY_SEED repeats a run. */
-    private val seed = System.getenv("ANATOMY_SEED")?.toLong() ?: (System.nanoTime() and 0xffffff)
+    private val seed = System.getenv("ANATOMY_SEED")?.toLong() ?: (TestSeed.value and 0xffffff)
 
     private class Being(
         val name: String, val text: String, val heads: Int, val facing: Boolean, val legs: Int, val neck: Boolean,

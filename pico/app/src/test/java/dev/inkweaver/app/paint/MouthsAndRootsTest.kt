@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
@@ -46,6 +47,8 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 class MouthsAndRootsTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
 
     data class SubjectCase(val label: String, val design: FormDesign)
 
@@ -654,7 +657,7 @@ class MouthsAndRootsTest {
 
     @Test
     fun dearFaceSmileReplacedByOpeningMouthOnRandomSeeds() {
-        val baseSeed = System.getenv("FINER_SEED")?.toLong() ?: (System.nanoTime() and 0xffffff)
+        val baseSeed = System.getenv("FINER_SEED")?.toLong() ?: (TestSeed.value and 0xffffff)
         val rng = kotlin.random.Random(baseSeed)
         fun f(a: Float, b: Float) = a + rng.nextFloat() * (b - a)
         fun pick(vararg s: String) = s[rng.nextInt(s.size)]

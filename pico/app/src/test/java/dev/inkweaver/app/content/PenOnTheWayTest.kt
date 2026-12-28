@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -7,6 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PenOnTheWayTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     @Test
     fun thePanelStandsReadyWhileASheetOpensAndComesBack() {
         for (step in DeskStep.entries) assertNotEquals("$step", SheetPanel.AWAY, sheetPanel(step, false, 0f, false, false))
@@ -18,7 +21,7 @@ class PenOnTheWayTest {
 
     @Test
     fun strokesAcrossTheOpeningAreWholeAndCanBeWashed() {
-        val random = Random(System.nanoTime())
+        val random = Random(TestSeed.value)
         val ink = FreeInkState()
         val desk = ScrollDesk()
         repeat(random.nextInt(60)) { desk.tick(1f / 60f) }

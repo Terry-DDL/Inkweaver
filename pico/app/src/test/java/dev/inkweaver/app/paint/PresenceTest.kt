@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import java.util.stream.Collectors
 import dev.inkweaver.app.form.Ball
 import dev.inkweaver.app.form.BodyFront
@@ -51,6 +52,8 @@ import org.junit.Test
  * written out to be drawn.
  */
 class PresenceTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 60f
     private val grid = 320
 
@@ -384,7 +387,7 @@ class PresenceTest {
 
     private val coarse = FormLimits(sculptureTriangles = 1200, sculptureStep = 0.08f, fieldCells = 12_000, fieldSamples = 500_000)
 
-    private fun newSeed(): Long = (System.getenv("PRESENCE_SEED")?.toLong() ?: (System.nanoTime() % 1_000_000L))
+    private fun newSeed(): Long = (System.getenv("PRESENCE_SEED")?.toLong() ?: (TestSeed.value % 1_000_000L))
         .also { println("PRESENCE_SEED $it") }
 
     private fun randomBodies(sized: Boolean) {
