@@ -533,6 +533,11 @@ class WorldSceneController {
         return touch.report(target, wx, wy, wz, timeSec)?.target?.kind?.name
     }
 
+    /** The SDK's current pointer hit in world-local metres, while the world is available to play with. */
+    internal fun pointAt(hit: Vector3?) {
+        if (worldStands()) standing?.pointAt(hit)
+    }
+
     fun setOrbitView(orbitDeg: Float, lookAway: Boolean) {
         if (lookAway) {
             PaintedBatchRenderer.setTransform(rootEntity, walkOffset, EulerAngles(0f, 180f, 0f), Vector3.ONE)

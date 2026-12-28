@@ -64,7 +64,7 @@ class WorldLayout private constructor(
         /** Unique yaw grouping marker so the near school is always split into its own touchable school target (IW-37). */
         const val NEAR_SCHOOL_YAW = 0.137f
 
-        private const val VIEWER_Z = 7f
+        internal const val VIEWER_Z = 7f
         private const val TRIES = 24
         private const val GROVES = 9
         private const val INNER = 5

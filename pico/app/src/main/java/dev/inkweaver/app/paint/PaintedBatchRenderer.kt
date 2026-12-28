@@ -114,6 +114,7 @@ class PreparedMoverModels(
     val models: PreparedBatchModels,
     /** Set for schools under water, see [MoverAnimator.schoolTurns]. */
     val turns: FloatArray?,
+    internal val nearOutline: PreparedBatchModels? = null,
 )
 
 /** Live GPU resources belonging to one mounted static batch pair (ink + colour + optional opaque colour). */

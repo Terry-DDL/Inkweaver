@@ -59,7 +59,10 @@ class PaintLimits(
 }
 
 /** One mesh around its own origin, shown once at each of [items]: turn by yaw around y, scale, then move to x, y, z. */
-class PaintedMover(val kind: WorldKind, val batch: PaintedBatch, val items: List<WorldItem>)
+class PaintedMover(
+    val kind: WorldKind, val batch: PaintedBatch, val items: List<WorldItem>,
+    internal val nearOutline: PaintedBatch? = null,
+)
 
 /** The vertices [from] until [to] of [batch] that one standing item added. */
 class ItemRange(val batch: PaintedBatch, val from: Int, val to: Int)
@@ -119,6 +122,10 @@ class PaintedWorld private constructor(
 
     /** Horizontal reach of the first sculpture, for the touch target of the subject (IW-16A). */
     internal val sculptureReach: Float get() = firstReach ?: layout.sculptureReach
+
+    /** The optional gold contour pass of each visitor-side standing item. */
+    internal var nearOutlines: Map<WorldItem, PaintedBatch> = emptyMap()
+        private set
 
     /** Where the items near the middle lie in the merged batches, so that one of them can move by itself (IW-43). */
     internal var itemRanges: Map<WorldItem, List<ItemRange>> = emptyMap()
@@ -426,12 +433,16 @@ class PaintedWorld private constructor(
                 SkinPainter.paintAndAdd(out.of(PaintTexture.SKIN, PaintLayer.SCULPTURE, clear = translucentSubject), pendingSkin, skinDesign, skinField, skinShapes, skinSpec, cancel, seed)
             } else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
+            val nearOutlines = LinkedHashMap<WorldItem, PaintedBatch>()
             for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
                 cancel.check()
                 val near = p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
                 val adjusted = if (sky != null) Placed(sky.adjustItem(p.item), p.variant, p.offset, p.seed, p.seedBucket).also { it.level = p.level } else p
-                Placer(adjusted, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p))
+                val outline: ((PaintedBatch) -> Unit)? = if (p.item.nearAnswer != null) {
+                    { nearOutlines[p.item] = it }
+                } else null
+                Placer(adjusted, painter, palette, out, composed = world.composition != null, land = world.land).add(plan.mesh(p), outline)
                 if (before != null) for ((buffer, now) in out.counts()) {
                     val was = before[buffer] ?: 0
                     if (now > was) added += Triple(p.item, buffer, was until now)
@@ -450,14 +461,23 @@ class PaintedWorld private constructor(
                 val pieces = plan.mesh(group.first()).pieces
                 val clear = pieces.any { it.clear }
                 val b = BatchBuffer(PaintTexture.GRAIN, PaintLayer.MIDDLE, transparent = clear, twoSided = !clear && kind != WorldKind.LANTERN)
+                val near = group.firstOrNull { it.item.nearAnswer != null }?.item
+                val warm = near?.let { NearOutline.buffer(PaintLayer.MIDDLE) }
+                val viewer = near?.let {
+                    val eye = NearOutline.visitor
+                    floatArrayOf((eye[0] - it.x) / it.scale, (eye[1] - it.y) / it.scale, (eye[2] - it.z) / it.scale)
+                }
                 for (piece in pieces) {
                     val m = piece.mesh
+                    if (warm != null && viewer != null && !piece.clear) {
+                        NearOutline.add(warm, painter, m.positions, m.normals, m.indices, viewer, piece.line)
+                    }
                     // Far enough to be out of the mist, because the same mesh serves near and far copies.
                     val paint = painter.paint(m.positions, m.normals, piece.pigment, HOME, brush = piece.brush)
                     if (piece.clear) rim(m.positions, m.normals, paint, HOME)
                     b.addMetric(m.positions, m.normals, m.indices, paint)
                 }
-                PaintedMover(kind, b.build()!!, group.flatMap { WorldKit.copies(it.item) })
+                PaintedMover(kind, b.build()!!, group.flatMap { WorldKit.copies(it.item) }, warm?.build())
             }
             val patches = if (dry) GroundLight(world.ground, palette, seed) else null
             val built = HashMap<BatchBuffer, PaintedBatch>()
@@ -503,6 +523,7 @@ class PaintedWorld private constructor(
             return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
                 .also { w ->
                     w.itemRanges = ranges
+                    w.nearOutlines = nearOutlines
                     w.eyeBindings = eyeSpecs
                     w.mouthBindings = mouthSpecs
                     w.others = extraSubjects.map { it.first }
