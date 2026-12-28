@@ -12,7 +12,10 @@ if [ "${1:-}" = --go ]; then
   mapfile -t A < "$STATE"; B="${A[0]}"; SHA="${A[1]}"; TESTS=("${A[@]:2}")
   git diff --name-only --diff-filter=U | grep -q . && die "still conflicts"
   git grep -nE '^(<<<<<<<|>>>>>>>)' -- pico | head -3 | grep . && die "conflict marks left"
-  git commit -q --no-edit || die "commit"
+  # A first --go may have committed the merge already and stopped at a red test: what was repaired since goes into it.
+  if [ -e "$(git rev-parse --git-path MERGE_HEAD)" ]; then git commit -q --no-edit || die "commit"
+  elif [ "$(git rev-parse -q --verify 'HEAD^2')" != "$SHA" ]; then die "HEAD is not the merge of $B, start again"
+  elif ! git diff --cached --quiet; then git commit -q --amend --no-edit || die "commit"; fi
 else
   [ $# -ge 2 ] || die "use: merge.sh BRANCH 'TestName*' ...  (at least one test of what changed)"
   B="$1"; shift; TESTS=("$@")
