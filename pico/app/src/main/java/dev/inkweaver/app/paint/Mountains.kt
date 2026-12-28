@@ -164,21 +164,15 @@ internal object Mountains {
         addMistBank(b, d, sideSign, level)
     }
 
-    /** The paint of a drawn peak: a few strokes down the folds, on some a waterfall, mist at waist and foot. */
+    /** The paint of a drawn peak: on some a waterfall, mist at waist and foot. */
     private fun ItemBuilder.paintDrawn(
         b: ItemBuilder, crags: List<CragSpec>, skins: List<Skin>, variant: Int, seed: Long, mixSeed: Long,
         side: Float, d: Dice,
     ) {
-        val perFold = pick(3, 2, 2, 0)
-        if (perFold > 0) {
+        // No ink strokes: on a near face they read as scratches. The wash of the rock itself models the folds.
+        if (level < 3 && Math.floorMod(seed + variant * 3L, 5L).toInt().let { it == 1 || it == 3 }) {
             val fol = FoliageBuilder()
-            val (main, guest) = skins
-            addSkinFoldStrokes(fol, main, perFold, d)
-            addSkinFoldStrokes(fol, guest, max(1, perFold - 1), d)
-            if (Math.floorMod(seed + variant * 3L, 5L).toInt().let { it == 1 || it == 3 }) {
-                addWaterfall(fol, b, main.spec, main, side, d)
-            }
-            skins.getOrNull(2)?.let { addSkinFoldStrokes(fol, it, max(1, perFold - 1), d) }
+            addWaterfall(fol, b, skins[0].spec, skins[0], side, d)
             foliage(fol)
         }
         // Their own dice: the clouds stay where they are, however much is painted on the rock.
@@ -508,7 +502,8 @@ internal object Mountains {
         // Thin, pale bare-paper run-out at the foot so any ground can meet it; ochre only as a gentle breath.
         val hWarp = (hNorm + n1 * 0.14f).coerceIn(0f, 1f)
         val ochreBreath = Painter.step(0.06f, 0.18f, hWarp) * Painter.step(0.42f, 0.20f, hWarp) * 0.36f
-        val malachiteW = Painter.step(0.14f, 0.44f, hNorm + n1 * 0.20f)
+        // A drawn peak stands near, with no air to pale it: the paper of its foot climbs higher.
+        val malachiteW = if (spec.drawn) Painter.step(0.22f, 0.52f, hNorm + n1 * 0.20f) else Painter.step(0.14f, 0.44f, hNorm + n1 * 0.20f)
         val azuriteW = Painter.step(0.48f, 0.84f, hNorm + n2 * 0.24f)
 
         val ribBoost = (p.ribVal * 2.2f).coerceIn(0f, 1f)
@@ -743,26 +738,6 @@ internal object Mountains {
                     fol.triangle(prevL, r, l)
                 }
                 prevL = l; prevR = r
-            }
-        }
-    }
-
-    /** A few texture strokes (*cunfa*) in the shaded flank of each fold, running down it. */
-    private fun addSkinFoldStrokes(fol: FoliageBuilder, skin: Skin, perFold: Int, d: Dice) {
-        val spec = skin.spec
-        val col = FoliageBuilder.blend(INK_STROKE, CREVICE_INK, 0.8f)
-        val halfGap = PI.toFloat() / spec.ribs.size
-        for ((index, rib) in spec.ribs.withIndex()) {
-            val shade = if (index % 2 == 0) 1f else -1f
-            val start = d.range(0.16f, 0.40f)
-            for (k in 0 until perFold) {
-                val off = shade * halfGap * (0.55f + 0.16f * k) + d.range(-0.03f, 0.03f)
-                val u0 = start + 0.07f * k + d.range(-0.03f, 0.03f)
-                val u1 = (u0 + d.range(0.26f, 0.40f)).coerceAtMost(0.80f)
-                addSkinStroke(fol, skin, 10, d.range(0.004f, 0.007f), col, 0.55f) { t ->
-                    val u = Painter.mix(u0, u1, t)
-                    u to rib.angle + rib.bend * u + off
-                }
             }
         }
     }

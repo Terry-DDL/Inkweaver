@@ -726,13 +726,34 @@ private fun stageMountainScenery(
 
     // x, y, width and height of the cloud banks already laid
     val banks = ArrayList<FloatArray>()
+    // Summits from left to right as the visitor sees them: x, z, and half the drawn width at the waist.
+    val tops = mountains.map {
+        val m = arranged.getValue(it)
+        floatArrayOf(m.x + it.peak[0] * m.widthScale, m.z + it.peak[2] * m.depthScale, it.waist * m.widthScale / 2f)
+    }
+    val order = mountains.indices.sortedBy { tops[it][0] / (WorldLayout.VIEWER_Z - tops[it][1]) }
     for (e in extents) {
         val (cloudWidth, cloudHeight) = e.cloudSize ?: continue
-        val host = mountains.minBy { abs(e.item.x - it.item.x) }
-        val peak = arranged.getValue(host)
-        val waist = (host.peak[1] - peak.y) / 2f
+        val host = mountains.indices.minBy { abs(e.item.x - mountains[it].item.x) }
+        val peak = arranged.getValue(mountains[host])
+        val waist = (mountains[host].peak[1] - peak.y) / 2f
         val widthRatio = minOf(1f, 2f * waist / cloudWidth)
-        val x = peak.x + (e.item.x - host.item.x).coerceIn(-waist, waist)
+        // Mist never lies on a face. It stands in a gap between two peaks, as deep as the farther one, so that the
+        // rock hides where it runs into them; beside a lone peak, behind its front.
+        val side = if (e.item.x < mountains[host].item.x) -1f else 1f
+        val gap = order.zipWithNext().minByOrNull { (a, b) ->
+            abs(e.item.x - (mountains[a].item.x + mountains[b].item.x) / 2f)
+        }
+        val x: Float
+        val z: Float
+        if (gap != null) {
+            val (a, b) = gap
+            x = (tops[a][0] + tops[b][0]) / 2f
+            z = minOf(tops[a][1], tops[b][1])
+        } else {
+            x = tops[host][0] + side * tops[host][2]
+            z = tops[host][1]
+        }
         val width = cloudWidth * widthRatio
         val heightScale = minOf(1f, width / (5f * cloudHeight))
         val height = cloudHeight * heightScale
@@ -748,7 +769,7 @@ private fun stageMountainScenery(
         arranged[e] = e.item.copy(
             x = x,
             y = y,
-            z = peak.z + minOf(host.front * peak.depthScale, waist * 0.4f),
+            z = z,
             widthScale = widthRatio,
             depthScale = widthRatio,
             heightScale = heightScale,

@@ -51,6 +51,7 @@ internal class Batches {
 
 private val SAND_PEAK = Pigment.Gradient(0xe8cf9c, 0xb07f68, 0.6f)
 private val SAND_LINE = Pigment.Flat(0x8a5f48)
+private val DRAWN_GREEN_FOOT = 0.12f
 private val GRASS_FOOT = Painter.rgb(0x76985e)
 private val SNOW_FOOT = Painter.rgb(0xeef4fa)
 
@@ -114,7 +115,8 @@ internal class Placer(
                     val blended = FloatArray(src.size)
                     for (i in src.indices step 3) {
                         val h = m.positions[i + 1]
-                        val t = Painter.step(0.02f, 0.28f, h)
+                        // A drawn peak keeps a pale foot above the green of the ground.
+                        val t = Painter.step(0.02f, if (p.item.drawnScenery) DRAWN_GREEN_FOOT else 0.28f, h)
                         val k = 1f - t
                         blended[i] = Painter.mix(src[i], footRgb[0], k * 0.85f)
                         blended[i + 1] = Painter.mix(src[i + 1], footRgb[1], k * 0.85f)
