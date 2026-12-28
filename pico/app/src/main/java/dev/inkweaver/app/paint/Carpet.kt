@@ -165,8 +165,8 @@ class Carpet internal constructor(
          * rings and ribbons, and sixteen draw calls.
          */
         fun rings(): List<CarpetRing> = listOf(
-            CarpetRing(NEAR_TILE, 0f, 3.8f, 0.4f, 6, 8, Grasses.carpet(NEAR_TILE, 2120, 0.0076f, 0.06f, 0.18f, 1)),
-            CarpetRing(MID_TILE, 3.4f, 6.2f, 1.2f, 4, 10, Grasses.carpet(MID_TILE, 672, 0.0075f, 0.06f, 0.16f, 0)),
+            CarpetRing(NEAR_TILE, 0f, 3.8f, 0.4f, 6, 8, Grasses.carpet(NEAR_TILE, 2120, 0.0076f, 0.06f, 0.18f, 1).asMeadow()),
+            CarpetRing(MID_TILE, 3.4f, 6.2f, 1.2f, 4, 10, Grasses.carpet(MID_TILE, 672, 0.0075f, 0.06f, 0.16f, 0).asMeadow()),
         )
 
         const val LIMIT = 125_000
@@ -270,7 +270,7 @@ internal object Ribbons {
         // Metres between ribbons behind one another, between the blades of one, and the width of a blade at its foot.
         band(out, dice, START, NEAR_END, 0.55f, 0.11f, 0.14f, open, room, ground, colour, light)
         band(out, dice, NEAR_END, END, 1.5f, 0.24f, 0.3f, open, room, ground, colour, light)
-        return out.mapIndexedNotNull { sector, builder -> builder.build()?.let { RibbonMesh(sector, it) } }
+        return out.mapIndexedNotNull { sector, builder -> builder.build()?.let { RibbonMesh(sector, it.asMeadow()) } }
     }
 
     private fun band(

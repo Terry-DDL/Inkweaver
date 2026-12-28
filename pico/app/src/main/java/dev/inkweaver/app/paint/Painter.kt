@@ -46,9 +46,9 @@ enum class MoodPalette(
     /** The same water in the ink version: washes on paper. */
     val inkWater: WaterColors? = null,
 ) {
-    DAWN(0xf3dfc0, 0xa9c4bd, 0xcf4a2c, 0xe9e2d2),
+    DAWN(0xf6dfb5, 0xa9c4bd, 0xcf4a2c, 0xe9e2d2),
     NOON(0xefe6cb, 0x8dbcc0, 0xd9793a, 0xece7da),
-    DUSK(0xf4c795, 0xa07f92, 0xcc3f26, 0xecd3b8),
+    DUSK(0xf8c993, 0xa07f92, 0xcc3f26, 0xecd3b8),
     NIGHT(0x5a7393, 0x17284a, 0xeaf0f8, 0x8c98ab, 0x566c96),
     STORM(0x9ca4a8, 0x3b4852, 0xd0d4d4, 0xb0b4b6, 0x9aa6b0),
     SNOW(0xefeee6, 0xa9c4d2, 0xcf5a48, 0xeef0ef),
@@ -193,6 +193,23 @@ object WorldLight {
     }
 }
 
+/** sRGB gains for low sunlight on meadow pigments, shared by the blades and the distant ground. */
+internal class MeadowLight private constructor(private val sun: FloatArray) {
+    fun gain(channel: Int, exposure: Float): Float = Painter.mix(SHADE[channel], sun[channel], exposure)
+
+    companion object {
+        private val SHADE = floatArrayOf(0.92f, 1.02f, 1.10f)
+        private val DAWN = MeadowLight(floatArrayOf(1.21f, 1.14f, 0.96f))
+        private val DUSK = MeadowLight(floatArrayOf(1.34f, 1.13f, 0.82f))
+
+        fun forPalette(palette: MoodPalette): MeadowLight? = when (palette) {
+            MoodPalette.DAWN -> DAWN
+            MoodPalette.DUSK -> DUSK
+            else -> null
+        }
+    }
+}
+
 /**
  * Bakes the blue-green painting into vertices: an uneven stepped wash, cool shadows, brush strokes, gold on lit
  * crests, and warm mist with distance. The maths follows the prototype's shader, which works on
@@ -213,6 +230,7 @@ class Painter(
     private val night = WorldLight.isNight(palette)
     private val moonRim = if (palette == MoodPalette.NIGHT || palette == MoodPalette.DESERT_NIGHT) MOON_RIM else RIM_TINT
     private val paintedSun = paintedLight && !night
+    internal val meadowLight = if (paintedSun && ground == Ground.GRASS) MeadowLight.forPalette(palette) else null
     private val subjectRim = WorldLight.rimTint(palette)
     private val subjectMood = WorldLight.moodScale(palette)
     private val subjectBounce = WorldLight.groundBounce(palette, ground)

@@ -627,6 +627,7 @@ object WorldTextures {
         val mPap = rgb(palette.inkPaper)
         val ink = floatArrayOf(0.11f, 0.10f, 0.09f)
         val tintBuf = FloatArray(3)
+        val meadow = if (ground == Ground.GRASS && patches != null) MeadowLight.forPalette(palette) else null
 
         fun dryGroundSample(
             lr0: Float, lg0: Float, lb0: Float,
@@ -714,12 +715,19 @@ object WorldTextures {
                         val ct = (ton * 0.72f).coerceIn(0f, 0.82f)
                         // Grown over to the hills, not a smooth sheet (IW-220).
                         val grown = Sward.tint(dx, dz)
+                        val fade = smoothstep(15f, 95f, r) * 0.70f
+                        val valleyHaze = if (meadow == null) 0f
+                            else smoothstep(28f, 55f, r) * (1f - smoothstep(66f, 98f, r)) * 0.28f
+                        if (meadow != null && patches != null) {
+                            val exposure = patches.sun(dx, dz)
+                            for (k in 0..2) grown[k] *= meadow.gain(k, exposure)
+                        }
                         dryGroundSample(
                             (0.50f + (0.24f - 0.50f) * ct) * grown[0],
                             (0.62f + (0.42f - 0.62f) * ct) * grown[1],
                             (0.40f + (0.30f - 0.40f) * ct) * grown[2],
                             (ton * 0.68f).coerceIn(0f, 0.78f),
-                            smoothstep(15f, 95f, r) * 0.70f,
+                            fade + (1f - fade) * valleyHaze,
                             dx, dz,
                         )
                     }
