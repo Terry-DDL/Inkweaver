@@ -102,7 +102,7 @@ internal object Mountains {
      */
     private class Skin(val spec: CragSpec, val rings: Int, val sides: Int)
 
-    fun build(b: ItemBuilder, variant: Int, seed: Long, drawn: Boolean = false) = with(b) {
+    fun build(b: ItemBuilder, variant: Int, seed: Long, drawn: Boolean = false, waterfall: Boolean = false) = with(b) {
         val mixSeed = seed * 6364136223846793005L + variant * 1442695040888963407L + 0x9e3779b9L
         val d = Dice(abs(mixSeed % 2_000_000_000L) + 17L)
         val character = Character.entries[Math.floorMod(variant, Character.entries.size)]
@@ -126,7 +126,7 @@ internal object Mountains {
         }
 
         if (drawn) {
-            paintDrawn(b, crags, skins, variant, seed, mixSeed, sideSign, d)
+            paintDrawn(b, crags, skins, waterfall, mixSeed, sideSign, d)
             return@with
         }
 
@@ -166,11 +166,11 @@ internal object Mountains {
 
     /** The paint of a drawn peak: on some a waterfall, mist at waist and foot. */
     private fun ItemBuilder.paintDrawn(
-        b: ItemBuilder, crags: List<CragSpec>, skins: List<Skin>, variant: Int, seed: Long, mixSeed: Long,
+        b: ItemBuilder, crags: List<CragSpec>, skins: List<Skin>, waterfall: Boolean, mixSeed: Long,
         side: Float, d: Dice,
     ) {
         // No ink strokes: on a near face they read as scratches. The wash of the rock itself models the folds.
-        if (level < 3 && Math.floorMod(seed + variant * 3L, 5L).toInt().let { it == 1 || it == 3 }) {
+        if (waterfall) {
             val fol = FoliageBuilder()
             addWaterfall(fol, b, skins[0].spec, skins[0], side, d)
             foliage(fol)
@@ -179,6 +179,61 @@ internal object Mountains {
         val mist = Dice(abs(mixSeed % 2_000_000_000L) + 41L)
         crags.forEach { addFootMist(b, it, mist) }
         addWaistMist(b, mist, side, level)
+    }
+
+    /** Follow the front of the tallest sandstone tower at the selected detail level. */
+    fun desertWaterfall(mesh: ItemMesh, level: Int): ItemMesh {
+        val rock = mesh.pieces.first().mesh
+        val p = rock.positions
+        val top = p.indices.step(3).maxBy { p[it + 1] }
+        fun face(x: Float, y: Float): Float {
+            var front = Float.NEGATIVE_INFINITY
+            val triangles = rock.indices
+            for (i in triangles.indices step 3) {
+                val a = triangles[i] * 3
+                val b = triangles[i + 1] * 3
+                val c = triangles[i + 2] * 3
+                val abX = p[b] - p[a]
+                val abY = p[b + 1] - p[a + 1]
+                val acX = p[c] - p[a]
+                val acY = p[c + 1] - p[a + 1]
+                val area = abX * acY - abY * acX
+                if (abs(area) < 1e-8f) continue
+                val u = ((x - p[a]) * acY - (y - p[a + 1]) * acX) / area
+                val v = (abX * (y - p[a + 1]) - abY * (x - p[a])) / area
+                if (u >= 0f && v >= 0f && u + v <= 1f) {
+                    front = maxOf(front, p[a + 2] + u * (p[b + 2] - p[a + 2]) + v * (p[c + 2] - p[a + 2]))
+                }
+            }
+            return front
+        }
+        val water = FoliageBuilder()
+        val steps = 18 - 3 * level
+        var left = -1
+        var right = -1
+        for (i in 0..steps) {
+            val t = i.toFloat() / steps
+            val y = p[top + 1] * Painter.mix(0.82f, 0.08f, t)
+            val x = p[top]
+            val width = Painter.mix(0.018f, 0.042f, t)
+            val z = face(x, y)
+            if (!z.isFinite()) {
+                left = -1
+                continue
+            }
+            val lz = face(x - width, y).takeIf { it.isFinite() } ?: z
+            val rz = face(x + width, y).takeIf { it.isFinite() } ?: z
+            val l = water.vertex(x - width, y, lz + STROKE_LIFT, WATER_EDGE, 0.14f)
+            val r = water.vertex(x + width, y, rz + STROKE_LIFT, WATER_CORE, 0.04f)
+            if (left >= 0) {
+                water.triangle(left, right, r)
+                water.triangle(left, r, l)
+            }
+            left = l
+            right = r
+        }
+        val fall = water.build() ?: return mesh
+        return ItemMesh(mesh.pieces, mesh.sheets, mesh.foliage + fall)
     }
 
     private fun makeCrags(character: Character, d: Dice, yaw: Float, side: Float): List<CragSpec> {
@@ -859,7 +914,7 @@ internal object Mountains {
         // With sa = -sin(theta), front (+z) is at theta = -PI/2 (3*PI/2).
         val fallAngle = -PI.toFloat() * 0.5f + side * d.range(0.08f, 0.42f)
         val nrm = FloatArray(3)
-        val steps = b.pick(11, 8, 5, 0)
+        val steps = b.pick(11, 8, 5, if (skin == null) 0 else 4)
         if (steps == 0) return
         val uStart = d.range(0.24f, 0.36f)
         val uEnd = 0.90f

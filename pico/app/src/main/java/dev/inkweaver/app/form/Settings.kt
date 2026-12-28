@@ -31,7 +31,9 @@ object Settings {
             // Two kinds may become the same one, and then grow together.
             w.scatter.mapNotNull { s -> swap(setting, s.kind)?.let { it to s.count } }.groupBy({ it.first }, { it.second })
                 .map { (kind, counts) -> Scatter(kind, min(counts.sum(), DesignParser.most(kind)), rulesOf(kind)) },
-            w.place.mapNotNull { p -> swap(setting, p.kind)?.let { Placement(it, p.x, p.z, scale(p, it), p.rules) } },
+            w.place.mapNotNull { p -> swap(setting, p.kind)?.let {
+                Placement(it, p.x, p.z, scale(p, it), p.rules, waterfall = it == WorldKind.MOUNTAIN && p.waterfall)
+            } },
             setting,
             w.space,
             w.landmark?.let { swap(setting, it) },

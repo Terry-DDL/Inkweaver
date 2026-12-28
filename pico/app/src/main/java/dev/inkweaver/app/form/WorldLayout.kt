@@ -31,6 +31,7 @@ data class WorldItem(
     val widthScale: Float = 1f,
     val depthScale: Float = 1f,
     val heightScale: Float = 1f,
+    val waterfall: Boolean = false,
 ) {
     val reach: Float get() = kind.reach * scale * max(widthScale, depthScale)
     val core: Float get() = kind.core * scale * max(widthScale, depthScale)
@@ -222,7 +223,9 @@ class WorldLayout private constructor(
         }
 
         fun drawnScenery(world: WorldPlan, seed: Long, cancel: CancelCheck) {
-            val drawn = world.place.take(limit).map { item(it.kind, it.x, it.z, it.scale).copy(drawnScenery = true) }
+            val drawn = world.place.take(limit).map {
+                item(it.kind, it.x, it.z, it.scale).copy(drawnScenery = true, waterfall = it.waterfall)
+            }
             val peaks = mountainSubject(drawn)
             val posed = composeScenery(drawn, peaks, world, land, seed, cancel)
             items.addAll(posed)

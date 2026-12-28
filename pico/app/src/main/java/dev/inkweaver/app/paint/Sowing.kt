@@ -27,14 +27,14 @@ internal class Sowing(
     /** Highest plant between the ring and the subject. Under water the subject floats, and has no feet to measure from. */
     private val ceiling: Float = Float.MAX_VALUE,
     /** Plants and stones stand on it, however they were sown. */
-    private val land: Land = Land.FLAT,
+    private val land: Land,
+    private val rock: DrawnRock,
 ) {
     val dice = Dice(seed * 17 + 11)
     /** Differs with the seed. Turns the arrangement and shifts the noise. */
     val shift = dice.range(0f, 300f)
     private val beds = ArrayList<Bed>()
     private val scenery = items.firstOrNull()?.drawnScenery == true
-    private val rock = DrawnRock(items, seed, land, cancel)
 
     /** One mesh and the copies planted so far. */
     class Bed(val name: String, val plant: Foliage, val haze: Float, val thinFirst: Boolean) {
@@ -153,22 +153,23 @@ internal class Sowing(
  * The ground that the drawn mountains take: where their own triangles stand more than an ankle above it. Grass runs
  * over the paper-thin foot and ends in the rock.
  */
-internal class DrawnRock(items: List<WorldItem>, seed: Long, land: Land, cancel: CancelCheck) {
+internal class DrawnRock(plan: DetailBudget, land: Land, cancel: CancelCheck, sky: SkyResult? = null) {
     private val cells = HashSet<Long>()
 
     init {
-        if (items.any { it.drawnScenery && it.kind == WorldKind.MOUNTAIN }) for (p in placedItems(items, seed)) {
-            val item = p.item
+        for (p in plan.items) {
+            val item = sky?.adjustItem(p.item) ?: p.item
             if (!item.drawnScenery || item.kind != WorldKind.MOUNTAIN) continue
             cancel.check()
-            val c = cos(item.yaw) * item.scale; val s = sin(item.yaw) * item.scale
-            for (piece in WorldKit.build(item.kind, p.variant, 1, p.seed, drawn = true).pieces) {
+            val c = cos(item.yaw)
+            val s = sin(item.yaw)
+            for (piece in plan.mesh(p).pieces) {
                 val v = piece.mesh.positions
                 val at = FloatArray(v.size)
                 for (i in v.indices step 3) {
-                    at[i] = (v[i] * c + v[i + 2] * s) * item.widthScale + item.x
-                    at[i + 1] = item.y + v[i + 1] * item.scale * item.heightScale
-                    at[i + 2] = (v[i + 2] * c - v[i] * s) * item.depthScale + item.z
+                    at[i] = (v[i] * c + v[i + 2] * s) * item.scale * item.widthScale + item.x
+                    at[i + 1] = item.y + v[i + 1] * item.heightScale * item.scale
+                    at[i + 2] = (v[i + 2] * c - v[i] * s) * item.scale * item.depthScale + item.z
                 }
                 val t = piece.mesh.indices
                 for (n in t.indices step 3) cover(at, t[n] * 3, t[n + 1] * 3, t[n + 2] * 3, land)

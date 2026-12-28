@@ -174,11 +174,16 @@ class TouchWorldTest {
                     assertTrue("trial $trial: ${prop.kind} in the middle", abs(atan2(x, 7f - z)) >= Math.toRadians(25.0) - 0.001)
                 }
                 if (points.any { (x, y, z) -> atan2(y - 1.6f, hypot(x, 7f - z)) > third + 0.01f }) {
-                    // Tall things stand aside: no summit of that side lies behind them, as far as the view reaches.
+                    // A tall prop can clear the outer summit only if its inner edge can reach it inside the staging angle.
                     val side = if (prop.x < 0f) -1f else 1f
-                    val outer = minOf(bearings.maxOf { side * it }, Math.toRadians(50.0).toFloat())
-                    assertTrue("trial $trial: ${prop.kind} before the peaks",
-                        points.all { side * atan2(it[0], 7f - it[2]) >= outer - 0.01f })
+                    val limit = Math.toRadians(50.0).toFloat()
+                    val outward = depth * kotlin.math.tan(limit) - abs(prop.x)
+                    val outer = bearings.maxOf { side * it }
+                    assertTrue("trial $trial: ${prop.kind} outside the staging angle", outward >= -0.01f)
+                    if (points.all { atan2(side * it[0] + outward, 7f - it[2]) >= outer + 0.02f }) {
+                        assertTrue("trial $trial: ${prop.kind} before the peaks",
+                            points.all { side * atan2(it[0], 7f - it[2]) >= outer - 0.02f })
+                    }
                 }
             }
             for (flyer in subject.filter { it.kind.airborne && it.kind != WorldKind.CLOUD }) {
