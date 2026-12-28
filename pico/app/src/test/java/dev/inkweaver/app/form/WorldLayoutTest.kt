@@ -18,12 +18,13 @@ class WorldLayoutTest {
         for ((n, i) in w.items.withIndex()) {
             assertTrue("$label $i", listOf(i.x, i.y, i.z, i.yaw, i.scale).all { it.isFinite() } && i.scale > 0)
             val r = hypot(i.x, i.z)
-            if (!i.drawnScenery && i.piece !in nearPieces) {
+            // What stands in the sea of cloud is past the rim of a summit, where nobody walks.
+            if (!i.drawnScenery && !i.adrift && i.piece !in nearPieces) {
                 assertTrue("$label ring $i", r + i.reach <= WorldLayout.RING_INNER || r - i.reach >= WorldLayout.RING_OUTER)
             }
             for (m in w.items.drop(n + 1)) {
                 // The painted-surface check covers the clearance between the two front groups.
-                if (i.drawnScenery && m.piece in nearPieces) continue
+                if (i.drawnScenery && m.piece in nearPieces || i.adrift && m.adrift) continue
                 assertTrue("$label $i overlaps $m", !overlaps(i, m))
             }
             for (mesh in meshes) for (v in mesh.positions.indices step 3) {
@@ -45,7 +46,8 @@ class WorldLayoutTest {
             val w = WorldLayout.of(d, random.nextLong())
             val answers = w.items.filter { it.nearAnswer != null }.groupBy { it.nearAnswer }
             val label = "world $n $setting/$ground"
-            assertEquals(label, 2, answers.size)
+            // Above the clouds no lantern hangs before the person: the crane answers alone (IW-255b).
+            assertEquals(label, if (w.land.summit) 1 else 2, answers.size)
             val sides = answers.values.map { group ->
                 val x = group.map { it.x }.average()
                 val z = group.map { it.z }.average()
@@ -54,7 +56,7 @@ class WorldLayoutTest {
                 assertTrue("$label distance", hypot(x, z - 7.0) in 0.999..2.201)
                 x
             }
-            assertTrue("$label answers stand on opposite sides", sides[0] * sides[1] < 0)
+            if (sides.size > 1) assertTrue("$label answers stand on opposite sides", sides[0] * sides[1] < 0)
             val near = w.items.filter { it.piece in answers.values.flatten().map(WorldItem::piece) }
             for (i in near) {
                 val distance = hypot(i.x, 7f - i.z)

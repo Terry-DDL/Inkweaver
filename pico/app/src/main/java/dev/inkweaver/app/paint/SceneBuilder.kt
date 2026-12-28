@@ -49,7 +49,6 @@ class PreparedKitScene(
     /** The subject's own contact shadow (IW-30C), mounted on a root that follows a living subject. */
     val subjectShadow: PreparedBatchModels?,
     val petals: PreparedPetalEmitter?,
-    val airMist: PreparedPetalEmitter? = null,
     skinBitmap: Bitmap?,
     skyBitmaps: WorldTextures.SkyBitmaps?,
     groundBitmaps: WorldTextures.GroundBitmaps?,
@@ -348,7 +347,8 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
         val skyKey = SkyKey.of(
-            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting, world.ground),
+            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting),
+            if (world.land.summit) CloudSea.of(world.mood) else null,
         )
         val skyBmp = if (environment.skyKey != skyKey) {
             cancel.check()
@@ -358,7 +358,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir)
         val groundBmp = if (environment.groundKey != gKey) {
             cancel.check()
-            if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir)
+            if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir, sky = skyKey.panorama)
         } else null
         val sculpBody = if (world.ground == Ground.WATER) {
             world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.subject == 0 && !it.transparent && it.texture != PaintTexture.SOLID }
@@ -390,7 +390,6 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             shadows = preparedShadows,
             subjectShadow = preparedSubjectShadow,
             petals = world.petals?.let { PetalEmitter.prepare(it) },
-            airMist = world.airMist?.let { PetalEmitter.prepare(it) },
             skinBitmap = skinBmp,
             skyBitmaps = skyBmp,
             groundBitmaps = groundBmp,

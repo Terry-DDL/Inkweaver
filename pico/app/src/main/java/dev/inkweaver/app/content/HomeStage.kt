@@ -787,6 +787,7 @@ fun HomeStage(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
                     deferPlacement = true,
                 )
+                worldController.holdAtRim(if (isEntered && !frame.waitingInk) debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController) else null)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
                 worldController.animate(moverTimeSec, head, frame.waitingInk, frame.makingElapsedSec)
                 if (isEntered && !frame.waitingInk) worldController.tellStory(visit[0])

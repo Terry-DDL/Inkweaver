@@ -18,6 +18,7 @@ import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
 import dev.inkweaver.app.touch.TouchTargets
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Reads the touch targets out of a finished [PaintedWorld] (IW-16A). Kept apart from [SceneBuilder] so a test can build a
@@ -129,7 +130,7 @@ internal object TouchWorld {
         return item.x == target.x && item.y == target.y && item.z == target.z
     }
 
-    /** Sample the painted front surfaces around eye height, using the same geometry the visitor sees. */
+    /** Sample painted surfaces, favouring faces within reach from the summit. */
     private fun sceneryTarget(world: PaintedWorld): TouchTarget? {
         val items = world.touchItems.filter { it.drawnScenery && !WorldKit.moves(it.kind) }
         if (items.isEmpty()) return null
@@ -144,9 +145,10 @@ internal object TouchWorld {
                 for (v in range.from * 3 until range.to * 3 step 3) {
                     val x = positions[v]; val y = positions[v + 1]; val z = positions[v + 2]
                     val ahead = eye[2] - z
-                    if (ahead < 3f || y < -0.15f) continue
+                    if (y < -0.15f || (ahead < 3f && (!world.land.summit || item.adrift))) continue
                     val dx = x - eye[0]; val dy = y - eye[1]
-                    val score = dx * dx + ahead * ahead + 3f * dy * dy
+                    val distanceSquared = dx * dx + ahead * ahead + dy * dy
+                    val score = if (world.land.summit) sqrt(distanceSquared) - radius else distanceSquared + 2f * dy * dy
                     val band = kotlin.math.floor(x / (radius * 2f)).toInt()
                     if (score < (nearest[band]?.first ?: Float.POSITIVE_INFINITY)) {
                         nearest[band] = score to TouchFace(x, y, z, radius)

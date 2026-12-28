@@ -67,8 +67,9 @@ class LandTest {
         for (name in names) for (way in Composition.entries) {
             val layout = WorldLayout.of(design(name).withSpace(way), 7L)
             val dry = layout.setting == Setting.UNDERWATER || layout.ground == Ground.GRASS || layout.ground == Ground.SAND || layout.ground == Ground.SNOW
-            assertEquals("$name $way", !dry, layout.land.flat)
-            for (item in layout.items) if (!item.kind.airborne) {
+            assertEquals("$name $way", !dry && !layout.land.summit, layout.land.flat)
+            // What answers a touch beside the person is held at hand height on purpose.
+            for (item in layout.items) if (!item.kind.airborne && item.nearAnswer == null) {
                 // A building on a slope stands on its terrace; SmallRepairsTest checks that its plinth reaches the ground.
                 val ground = if (item.kind in WorldLayout.TERRACED) WorldLayout.around(item, layout.land).max() else layout.land.height(item.x, item.z)
                 // What lies on a low table, as the guqin does, is held by the table.
