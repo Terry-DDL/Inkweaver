@@ -162,6 +162,7 @@ fun HomeStage(
         }
     }
     val seals = remember { DeskSeals() }
+    val inFront = remember { booleanArrayOf(true) }
     val firstPress = remember { SealPress() }
     // The second seal stands on the desk and, inside, in the world.
     val restingPress = remember { SealPress() }
@@ -171,6 +172,7 @@ fun HomeStage(
         Log.i(TAG, "seal strike ${strike.kind} x=${strike.x} y=${strike.y} z=${strike.z}")
         if (strike.kind == SealKind.FIRST && canEnterWorld(inkState.strokes)) {
             deskFlow.mark(SealMark(strike.onPaper!!, strike.kind))
+            paperProxy.struckAt(Vector3(strike.x, strike.y, strike.z))
             onEnterDrawing()
         } else if (strike.kind == SealKind.SECOND && isEntered) {
             deskFlow.end()
@@ -180,7 +182,11 @@ fun HomeStage(
     // A seal with nothing to do only rocks.
     val pressFirst = {
         if (deskFlow.step == DeskStep.OPEN && !deskFlow.ended && !away && canEnterWorld(inkState.strokes)) {
-            if (firstPress.press()) worldSound.play(SoundEvent.FX_WOOD)
+            if (firstPress.press()) {
+                worldSound.play(SoundEvent.FX_WOOD)
+                driver.askEarly(inkState.revision, inkState.strokes.toList())
+                paperProxy.prepareLines(inkState.strokes.toList(), canvasBounds)
+            }
         } else firstPress.rock()
     }
     val pressSecond = { if (isEntered) { if (endPress.press()) worldSound.play(SoundEvent.FX_WOOD) } else restingPress.rock() }
@@ -281,6 +287,7 @@ fun HomeStage(
                     },
                     sharedFailed = { sharedFailed },
                     atReturn = { headView(hmdTracking)?.let(barFollow::isAimedAt) == true },
+                    paused = { !inFront[0] },
                 ) { next ->
                     moverTimeSec += next.moverDeltaSec
                     frame = next
@@ -309,7 +316,7 @@ fun HomeStage(
                 }
                 if (frame.paperOpacity <= 0.5f) { moveHome(); carry(1f) }
                 isReturning = true; proxyActive = true
-                driver.runReturn { next ->
+                driver.runReturn({ !inFront[0] }) { next ->
                     // Taken again in every frame before the sheet shows, so that it is where the person is then.
                     if (next.paperOpacity <= SHEET_UNSEEN) moveHome()
                     frame = next
@@ -545,10 +552,12 @@ fun HomeStage(
             logStage(event.name)
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    inFront[0] = false
                     worldSound.setForeground(false)
                     hmdTracking.stop()
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    inFront[0] = true
                     worldSound.setForeground(true)
                     val res = hmdTracking.start()
                     Log.i(TAG, "hmd_tracking start=$res support=${hmdTracking.supportState}")
@@ -633,10 +642,11 @@ fun HomeStage(
             val padZ = c.z + DeskLayout.SEAL_Z + 0.04f
             val usable = onDesk && deskFlow.step == DeskStep.OPEN && !deskFlow.ended
             deskPadsEntity.layPad(usable, Vector3(c.x + DESK_PADS_X, padY, padZ), padScale)
-            desk[0]?.show(w <= 0.5f)
+            // They go with the desk.
+            desk[0]?.show(w <= 0.5f && !(proxyActive && frame.paperOpacity < 0.5f))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false }
             skipPadEntity.layPad(onDesk && !deskFlow.sheetThere, Vector3(c.x, c.y, c.z + 0.04f), paperBaseScale)
-            paperProxy.update(proxyActive, frame.paperOpacity.coerceIn(0f, 1f), w, timeline.phase, frame.inkWaitProgress, frame.waitElapsedSec, frame.wayIn)
+            paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
             paperDeskProp.setVisible(w <= 0.85f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f || worldController.isBeingMade)

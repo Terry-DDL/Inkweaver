@@ -1,13 +1,10 @@
 package dev.inkweaver.app.content
 
-import kotlin.math.exp
-import kotlin.math.atan2
-import kotlin.math.abs
-import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
-import dev.inkweaver.app.paint.PaperPlaceTones
-import dev.inkweaver.app.paint.InkShape
-import dev.inkweaver.app.paint.InkPiece
 import android.graphics.Bitmap
+import com.pico.spatial.core.ecs.BoundingBox
+import com.pico.spatial.core.ecs.resource.MeshModel
+import dev.inkweaver.app.paint.PreparedMeshData
+import dev.inkweaver.app.paint.WorldInMaking
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
@@ -23,10 +20,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import dev.inkweaver.app.paint.PreparedMeshData
 import com.pico.spatial.core.math.Vector2
-import com.pico.spatial.core.ecs.resource.MeshModel
-import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
 import com.pico.spatial.core.ecs.Entity
@@ -42,9 +36,7 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.WorldSkyGround
 import dev.inkweaver.app.paint.WorldTextures
-import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Owns the 3D paper-proxy quad and stroke-spread waiting overlay used during Enter/Return
@@ -70,10 +62,16 @@ internal class PaperProxyOverlay {
     private var proxyEntity: Entity? = null
     private var waitEntity: Entity? = null
 
-    private var scroll: ScrollWayIn? = null
     private var rollMat: UnlitMaterial? = null
     private val stripMeshes = ArrayList<MeshResource>()
     private val strips = ArrayList<Entity>()
+
+    private var scroll: ScrollWayIn? = null
+    private var heart: HeartLines? = null
+    private var scrollTex: TextureResource? = null
+    private var linesTex: TextureResource? = null
+    private var linesOf: List<InkStroke> = emptyList()
+    private var handedOver = false
 
     fun attachTo(addEntity: (Entity) -> Unit) {
         val quadData = WorldSkyGround.buildPaperProxyQuad(
@@ -117,7 +115,9 @@ internal class PaperProxyOverlay {
         }
 
         attachStrips(addEntity)
-        scroll = ScrollWayIn(sampler).also { addEntity(it.holder) }
+        val way = ScrollWayIn(sampler).also { addEntity(it.holder) }
+        scroll = way
+        heart = HeartLines(sampler, way.order).also { addEntity(it.holder) }
         quadMesh = mesh
         proxyMat = pMat
         waitMat = wMat
@@ -174,6 +174,19 @@ internal class PaperProxyOverlay {
     }
 
     /** Shows the upper [open] share of the last snapshot; below zero nothing of it. */
+    /** The picture of the lines alone, made at the pinch so that the strike has nothing left to wait for. */
+    fun prepareLines(strokes: List<InkStroke>, bounds: CanvasPanelBounds) {
+        if (strokes.isEmpty() || strokes == linesOf) return
+        val lines = WorldTextures.uploadBitmap(renderLines(strokes, bounds), "inkweaver_heart_lines", premultiplied = false)
+        heart?.take(lines, middleOf(strokes, bounds))
+        linesTex?.close()
+        linesTex = lines
+        linesOf = strokes.toList()
+    }
+
+    /** Where the first seal struck: the red ring runs out from there. */
+    fun struckAt(place: Vector3) { scroll?.struck = place }
+
     fun showRolled(open: Float) {
         for ((i, strip) in strips.withIndex()) {
             strip.components[ModelComponent::class.java]?.isVisible = (i + 0.5f) / strips.size <= open
@@ -200,23 +213,23 @@ internal class PaperProxyOverlay {
         waitTex?.close()
         waitTex = newSpreadTex
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
-        scroll?.paint(newProxyTex)
+        // Once: the same paper and the same land for every drawing.
+        if (scrollTex == null) scrollTex = WorldTextures.uploadBitmap(ScrollPainting.bake(brushes), "inkweaver_scroll_painting").also { scroll?.paint(it) }
+        prepareLines(strokes, bounds)
     }
 
-    fun update(
-        proxyActive: Boolean,
-        paperOpacity: Float,
-        worldOpacity: Float,
-        phase: EnterWorldTimeline.Phase,
-        inkWaitProgress: Float,
-        waitElapsedSec: Float = 0f,
-        wayIn: Float = 0f,
-    ) {
+    /** [being] is where the being of the standing world is over the floor (stage x, z), if it is known. */
+    fun update(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase, being: FloatArray? = null) {
+        val paperOpacity = frame.paperOpacity.coerceIn(0f, 1f)
+        val worldOpacity = frame.worldOpacity.coerceIn(0f, 1f)
+        val inkWaitProgress = frame.inkWaitProgress
+        val waitElapsedSec = frame.waitElapsedSec
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-        // The way in has the sheet in its own hands: no flat sheet beside the scroll.
-        val unrolling = proxyActive && phase == EnterWorldTimeline.Phase.FADING_IN
-        scroll?.show(if (unrolling) wayIn * EnterWorldTimeline.WAY_IN_SECONDS else -1f)
-        val showProxy = proxyActive && !unrolling && paperOpacity > 0.005f
+        // From the strike on the sheet is one with the paper of the scroll.
+        val struck = proxyActive && (phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN) &&
+            scroll?.painted == true
+        showWayIn(proxyActive, frame, phase, being)
+        val showProxy = proxyActive && !struck && paperOpacity > 0.005f
         val lift = (1f - paperOpacity) * 0.36f + worldOpacity * 0.16f
         val proxyZ = c.z - lift
         proxyEntity?.let { ent ->
@@ -253,8 +266,80 @@ internal class PaperProxyOverlay {
         }
     }
 
+    /** The scroll, and the person's lines from the strike until the being has them. */
+    private fun showWayIn(proxyActive: Boolean, frame: TransitionFrame, phase: EnterWorldTimeline.Phase, being: FloatArray?) {
+        val entering = phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN
+        val inWorld = phase == EnterWorldTimeline.Phase.SWELL_AND_HOLD || phase == EnterWorldTimeline.Phase.WAITING_INK ||
+            phase == EnterWorldTimeline.Phase.HANDING_OVER || phase == EnterWorldTimeline.Phase.BLOOMING
+        if (entering) handedOver = false
+        // Back during the way in: what is there stays as it is and goes as the sheet comes back.
+        val returning = phase == EnterWorldTimeline.Phase.RETURNING && frame.wayOut < 1f
+        val there = proxyActive && (entering || inWorld || returning)
+        val fade = if (returning) 1f - frame.paperOpacity.coerceIn(0f, 1f) else 1f
+        val s = frame.waySec
+        val making = frame.makingElapsedSec
+        // The painted ranges stay until those of the world stand in their places.
+        val colour = if (phase == EnterWorldTimeline.Phase.BLOOMING) smoothstep(0f, 0.3f, frame.bloomProgress) else 0f
+        val over = maxOf(frame.handover, colour, if (handedOver) 1f else 0f)
+        scroll?.show(if (there) s else -1f, if (entering || returning) frame.wayOut else 1f, fade) { layer ->
+            if (entering || returning) 0f else {
+                val at = WorldInMaking.at(WorldInMaking.Part.RANGE, layer)
+                maxOf(smoothstep(at + 0.3f, at + 2.8f, making), smoothstep(0f, 0.3f, over))
+            }
+        }
+        val shudder = if (frame.waitingInk) WorldInMaking.tremble(making, 0f) else 0f
+        val being3 = Vector3(being?.get(0) ?: 0f, 1.0f, being?.get(1) ?: -4f)
+        val alpha = if (!there || handedOver) 0f else 1f - smoothstep(0.55f, 1f, maxOf(frame.handover, colour * 3f))
+        heart?.show(alpha * fade, s, shudder, maxOf(frame.handover, colour), being3)
+        if (frame.handover >= 0.98f || colour >= 0.98f) handedOver = true
+    }
+
+    /** The lines of the drawing alone, as thick wet ink. */
+    private fun renderLines(strokes: List<InkStroke>, bounds: CanvasPanelBounds): Bitmap {
+        val w = ContractToWorldTransform.PAPER_PANEL_WIDTH_DP.toInt()
+        val h = ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP.toInt()
+        val image = ImageBitmap(w, h)
+        val metrics = FreeInkCanvasMetrics(bounds.width, bounds.height)
+        val layer = renderInkLayerImage(strokes, bounds.width.toInt(), bounds.height.toInt())
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(image), Size(w.toFloat(), h.toFloat())) {
+            translate(left = bounds.left, top = bounds.top) {
+                for (stroke in strokes) {
+                    if (stroke.points.isEmpty()) continue
+                    val ink = PaperSheetStyle.InkPrimary
+                    if (stroke.points.size == 1) {
+                        drawCircle(ink, radius = 9f, center = metrics.paperToCanvas(stroke.points[0]))
+                    } else {
+                        val path = buildSmoothStrokePath(stroke.points, metrics)
+                        drawPath(path, ink, style = Stroke(width = 15f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        // The light that lies on wet ink.
+                        translate(-2.5f, -3f) {
+                            drawPath(path, Color(0x668E887E), style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        }
+                    }
+                }
+                drawImage(layer)
+            }
+        }
+        return image.asAndroidBitmap().apply { isPremultiplied = false }
+    }
+
+    /** Where the middle of the drawing lies, in metres from the middle of the sheet. */
+    private fun middleOf(strokes: List<InkStroke>, bounds: CanvasPanelBounds): Vector2 {
+        val metrics = FreeInkCanvasMetrics(bounds.width, bounds.height)
+        val points = strokes.flatMap { it.points }.map { metrics.paperToCanvas(it) }
+        if (points.isEmpty()) return Vector2(0f, 0f)
+        val x = (points.minOf { it.x } + points.maxOf { it.x }) * 0.5f + bounds.left
+        val y = (points.minOf { it.y } + points.maxOf { it.y }) * 0.5f + bounds.top
+        val m = ContractToWorldTransform.PAPER_PANEL_WIDTH_M / ContractToWorldTransform.PAPER_PANEL_WIDTH_DP
+        return Vector2((x - ContractToWorldTransform.PAPER_PANEL_WIDTH_DP * 0.5f) * m, (ContractToWorldTransform.PAPER_PANEL_HEIGHT_DP * 0.5f - y) * m)
+    }
+
     fun release() {
         scroll?.release(); scroll = null
+        heart?.release(); heart = null
+        linesTex?.close(); linesTex = null
+        linesOf = emptyList()
+        scrollTex?.close(); scrollTex = null
         proxyMat?.close(); proxyMat = null
         waitMat?.close(); waitMat = null
         quadMesh?.close(); quadMesh = null
@@ -346,220 +431,5 @@ internal class PaperProxyOverlay {
             }
         }
         return imageBitmap.asAndroidBitmap().apply { isPremultiplied = false }
-    }
-}
-
-/** Where the paper of the way in is [s] seconds after it was struck. Pure Kotlin. */
-internal object ScrollMotion {
-    /** The ring of paper stands this far from the eye; the sheet starts nearer, at its own place. */
-    const val RADIUS = 1.75f
-    val START_SCALE = -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z / RADIUS
-    /** Half of the sheet's own angle, in radians. */
-    val HALF_SHEET = atan2(ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f, -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z)
-    const val CLOSED_AT = 2.5f
-
-    /** How big the scroll is about the eye: it dents, springs, and draws back to [RADIUS]. Never nearer than at first. */
-    fun scale(s: Float): Float {
-        val spring = 0.07f * exp(-s / 0.18f) * abs(sin(s * 16f))
-        return START_SCALE + (1f - START_SCALE) * smoothstep(0.15f, 0.65f, s) + spring
-    }
-
-    /** How far round, from straight ahead to each side, the paper has unrolled. */
-    fun front(s: Float): Float = HALF_SHEET + (PI.toFloat() - HALF_SHEET) * smoothstep(0.65f, CLOSED_AT, s)
-
-    /** How deep the [layer]th painted range has drawn back, as a multiple of [RADIUS]: far first, then the nearer. */
-    fun depth(layer: Int, s: Float): Float {
-        val from = CLOSED_AT + 0.05f + 0.35f * layer
-        return 1f + floatArrayOf(13f, 7f, 3f)[layer] * smoothstep(from, from + 1.2f, s)
-    }
-}
-
-/**
- * Into the scroll (IW-223): the two rods fly apart, the paper unrolls and closes in a ring round the person with a
- * painted landscape on it and the person's own drawing in the middle, then it gains depth layer by layer and is gone.
- * Everything is built about the eye, so that growing it moves it away without changing how it looks.
- */
-private class ScrollWayIn(private val sampler: MaterialTextureSampler) {
-    private val eyeY = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y
-    private val order = DrawOrderGroup.create()
-    val holder = Entity().apply { setName("InkScroll") }
-    private val pieces = ArrayList<InkPiece>()
-    private val halfHigh = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f / ScrollMotion.START_SCALE
-
-    /** The paper of both sides, in the order in which it unrolls, with its painting on it. */
-    private val sides = List(2 * PER_SIDE) { i ->
-        val side = if (i % 2 == 0) 1f else -1f
-        val (from, to) = span(i / 2)
-        piece("paper_$i", InkShape().also { band(it, side * from, side * to); for (layer in 0..2) range(it, layer, side * from, side * to) }, 110)
-    }
-    private val ring = piece("ring_paper", InkShape().also { band(it, ScrollMotion.HALF_SHEET, 2f * PI.toFloat() - ScrollMotion.HALF_SHEET) }, 110)
-    private val layers = List(3) { layer ->
-        piece("layer_$layer", InkShape().also { range(it, layer, ScrollMotion.HALF_SHEET, 2f * PI.toFloat() - ScrollMotion.HALF_SHEET) }, 111 + layer)
-    }
-    private val rods = List(2) { piece("rod_$it", rod(), 116) }
-    private val seal = piece("seal_ring", sealRing(), 117)
-
-    private var sheetMesh: MeshResource? = null
-    private var sheetMat: UnlitMaterial? = null
-    private var sheet: Entity? = null
-    private var sheetShown = false
-
-    init {
-        val mat = PaintedBatchRenderer.makeMaterial(null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 1f)
-        val positions = ArrayList<Vector3>()
-        val uvs = ArrayList<Vector2>()
-        val indices = ArrayList<Int>()
-        val n = 12
-        for (k in 0..n) {
-            val u = k.toFloat() / n
-            // The drawing keeps its own look: even across the flat sheet, bent onto the ring.
-            val half = ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f / -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z
-            val a = atan2((u * 2f - 1f) * half, 1f)
-            val x = sin(a) * ScrollMotion.RADIUS; val z = -cos(a) * ScrollMotion.RADIUS
-            val h = halfHigh * cos(a)
-            positions += Vector3(x, -h, z); uvs += Vector2(u, 0f)
-            positions += Vector3(x, h, z); uvs += Vector2(u, 1f)
-        }
-        for (k in 0 until n) {
-            val i = k * 2
-            indices += listOf(i, i + 2, i + 3, i, i + 3, i + 1)
-        }
-        val mesh = PaintedBatchRenderer.uploadMesh(
-            PreparedMeshData(
-                MeshModel(positions = positions, triangleIndices = indices, normals = null, uv0 = uvs, colors = null),
-                BoundingBox(Vector3.ZERO, Vector3(ScrollMotion.RADIUS, halfHigh, ScrollMotion.RADIUS)),
-            ),
-            "inkweaver_scroll_sheet",
-        )
-        sheet = ModelEntity(mesh, mat).apply {
-            setName("InkScrollSheet")
-            components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(order, 115)
-            components[ModelComponent::class.java]?.isVisible = false
-        }.also { holder.addChild(it) }
-        sheetMesh = mesh
-        sheetMat = mat
-    }
-
-    fun paint(picture: TextureResource) {
-        sheetMat?.setBaseColorTextureParameter(MaterialTextureParameter(picture, sampler))
-    }
-
-    /** The way in [s] seconds after the strike; below zero nothing of it is there. */
-    fun show(s: Float) {
-        val on = s >= 0f
-        if (on != sheetShown) { sheet?.components?.get(ModelComponent::class.java)?.isVisible = on; sheetShown = on }
-        if (!on) {
-            pieces.forEach { it.show(0f) }
-            return
-        }
-        val eye = Vector3(0f, eyeY, 0f)
-        val k = ScrollMotion.scale(s)
-        val size = Vector3(k)
-        val front = ScrollMotion.front(s)
-        val closed = s >= ScrollMotion.CLOSED_AT
-        for ((i, part) in sides.withIndex()) part.show(if (!closed && span(i / 2).first < front) 1f else 0f, eye, size)
-        ring.show(if (closed) 1f - smoothstep(2.9f, 3.9f, s) else 0f, eye, size)
-        for ((i, layer) in layers.withIndex()) layer.show(if (closed) 1f - smoothstep(3.5f, 4.45f, s) else 0f, eye, Vector3(k * ScrollMotion.depth(i, s)))
-        // The rods fly apart at the leading edges and meet again behind, where they are gone.
-        val rodThere = if (s < ScrollMotion.CLOSED_AT) smoothstep(0.5f, 0.65f, s) else 0f
-        for ((i, rod) in rods.withIndex()) {
-            val a = front * if (i == 0) 1f else -1f
-            rod.show(rodThere, Vector3(sin(a) * ScrollMotion.RADIUS * k, eyeY, -cos(a) * ScrollMotion.RADIUS * k), size)
-        }
-        val struck = (s / 0.9f).coerceIn(0f, 1f)
-        val grow = 0.08f + 1.25f * (1f - (1f - struck) * (1f - struck))
-        seal.show(1f - smoothstep(0.35f, 0.9f, s), Vector3(0f, eyeY, -ScrollMotion.RADIUS * k + 0.02f), Vector3(grow, grow, 1f))
-        // The drawing stays to the last, going back to where it will stand.
-        val leave = smoothstep(3.3f, 4.5f, s)
-        PaintedBatchRenderer.setTransform(sheet ?: return, pos = eye, scale = Vector3(k * (1f + 2.6f * leave)))
-        sheetMat?.setOpacity(1f - smoothstep(3.8f, 4.48f, s))
-    }
-
-    fun release() {
-        pieces.forEach { it.release() }; pieces.clear()
-        sheetMat?.close(); sheetMat = null
-        sheetMesh?.close(); sheetMesh = null
-        sheet = null
-    }
-
-    private fun piece(name: String, shape: InkShape, at: Int) = InkPiece("scroll_$name", shape, order, at, holder).also { pieces += it }
-
-    /** The angles of the [n]th part of one side. */
-    private fun span(n: Int): Pair<Float, Float> {
-        val step = (PI.toFloat() - ScrollMotion.HALF_SHEET) / PER_SIDE
-        return ScrollMotion.HALF_SHEET + n * step to ScrollMotion.HALF_SHEET + (n + 1) * step
-    }
-
-    private fun column(shape: InkShape, a: Float, y: Float, rgb: FloatArray, alpha: Float, radius: Float = ScrollMotion.RADIUS) =
-        shape.point(sin(a) * radius, y, -cos(a) * radius, rgb, alpha)
-
-    private fun band(shape: InkShape, from: Float, to: Float) {
-        val paper = PaperPlaceTones.linear(0xF0E6D2)
-        val border = PaperPlaceTones.linear(0x6E5B47)
-        val n = (abs(to - from) / 0.1f).toInt() + 1
-        for (k in 0 until n) {
-            val a = from + (to - from) * k / n; val b = from + (to - from) * (k + 1) / n
-            // The sheet's height, bare paper between two thin silk borders.
-            val edges = floatArrayOf(-halfHigh, -halfHigh * 0.9f, halfHigh * 0.9f, halfHigh)
-            for (row in 0..2) {
-                val rgb = if (row == 1) paper else border
-                shape.quad(column(shape, a, edges[row], rgb, 1f), column(shape, b, edges[row], rgb, 1f), column(shape, b, edges[row + 1], rgb, 1f), column(shape, a, edges[row + 1], rgb, 1f))
-            }
-        }
-    }
-
-    /** One painted range along the scroll: green and blue-green running into mist at its foot (rule 21). */
-    private fun range(shape: InkShape, layer: Int, from: Float, to: Float) {
-        val crest = PaperPlaceTones.linear(intArrayOf(0x7FA0A3, 0x4F8076, 0x4E6B3A)[layer])
-        val foot = PaperPlaceTones.linear(intArrayOf(0xC9D3CC, 0xA8C0A8, 0x8DA468)[layer])
-        fun height(a: Float): Float {
-            val base = floatArrayOf(0.34f, 0.02f, -0.36f)[layer]
-            val tall = floatArrayOf(0.34f, 0.3f, 0.2f)[layer]
-            val wave = abs(sin(a * (3.1f + layer) + layer * 1.9f)) * 0.7f + 0.3f * sin(a * (8.7f + 2f * layer) + layer)
-            return halfHigh * (base + tall * wave)
-        }
-        val n = (abs(to - from) / 0.04f).toInt() + 1
-        for (k in 0 until n) {
-            val a = from + (to - from) * k / n; val b = from + (to - from) * (k + 1) / n
-            val low = -halfHigh * 0.88f
-            shape.quad(column(shape, a, low, foot, 0.25f), column(shape, b, low, foot, 0.25f), column(shape, b, height(b), crest, 0.95f), column(shape, a, height(a), crest, 0.95f))
-        }
-    }
-
-    private fun rod(): InkShape = InkShape().apply {
-        val wood = PaperPlaceTones.linear(0x4A2C1E)
-        val light = PaperPlaceTones.linear(0x8A5A38)
-        val high = halfHigh * 1.14f
-        val n = 8
-        for (k in 0 until n) {
-            val a = k * 2f * PI.toFloat() / n; val b = (k + 1) * 2f * PI.toFloat() / n
-            val r = 0.025f
-            val rgb = if (k % n < 3) light else wood
-            quad(point(cos(a) * r, -high, sin(a) * r, rgb, 1f), point(cos(b) * r, -high, sin(b) * r, rgb, 1f), point(cos(b) * r, high, sin(b) * r, wood, 1f), point(cos(a) * r, high, sin(a) * r, wood, 1f))
-        }
-    }
-
-    /** The red-black ring that runs out from the strike, a quarter metre in radius. */
-    private fun sealRing(): InkShape = InkShape().apply {
-        val red = PaperPlaceTones.linear(0xA32A1E)
-        val ink = PaperPlaceTones.linear(0x1E1612)
-        val n = 48
-        for (k in 0..n) {
-            val a = k * 2f * PI.toFloat() / n
-            val ragged = 1f + 0.05f * sin(a * 9f) + 0.03f * sin(a * 23f)
-            val x = cos(a) * 0.25f * ragged; val y = sin(a) * 0.25f * ragged
-            point(x * 0.78f, y * 0.78f, 0f, red, 0f)
-            point(x * 0.92f, y * 0.92f, 0f, red, 0.95f)
-            point(x, y, 0f, ink, 0.9f)
-            point(x * 1.06f, y * 1.06f, 0f, ink, 0f)
-        }
-        for (k in 0 until n) {
-            val i = k * 4
-            for (r in 0..2) quad(i + r, i + r + 1, i + r + 5, i + r + 4)
-        }
-    }
-
-    private companion object {
-        const val PER_SIDE = 8
     }
 }

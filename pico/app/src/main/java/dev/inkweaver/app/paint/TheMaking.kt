@@ -8,10 +8,13 @@ import com.pico.spatial.core.ecs.ModelComponent
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.MaterialCullingMode
+import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
+import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.content.smoothstep
 import dev.inkweaver.app.form.Land
@@ -26,6 +29,8 @@ internal class InkShape {
     val positions = ArrayList<Vector3>()
     val colors = ArrayList<Color4>()
     val indices = ArrayList<Int>()
+    /** One for each point, only for a shape that shows a picture. */
+    val uvs = ArrayList<Vector2>()
     val triangles: Int get() = indices.size / 3
 
     fun point(x: Float, y: Float, z: Float, rgb: FloatArray, alpha: Float): Int {
@@ -41,17 +46,20 @@ internal class InkShape {
         var x = 0.01f; var y = 0.01f; var z = 0.01f
         for (p in positions) { x = maxOf(x, kotlin.math.abs(p.x)); y = maxOf(y, kotlin.math.abs(p.y)); z = maxOf(z, kotlin.math.abs(p.z)) }
         return PreparedMeshData(
-            MeshModel(positions = positions, triangleIndices = indices, normals = null, uv0 = null, colors = colors),
+            MeshModel(positions = positions, triangleIndices = indices, normals = null, uv0 = uvs.takeIf { it.size == positions.size }, colors = colors),
             BoundingBox(Vector3.ZERO, Vector3(x, y, z)),
         )
     }
 }
 
 /** A drawn ink mesh that is shown only while it can be seen. */
-internal class InkPiece(name: String, shape: InkShape, order: DrawOrderGroup, at: Int, parent: Entity) {
+internal class InkPiece(
+    name: String, shape: InkShape, order: DrawOrderGroup, at: Int, parent: Entity,
+    picture: TextureResource? = null, sampler: MaterialTextureSampler? = null,
+) {
     private val mesh: MeshResource = PaintedBatchRenderer.uploadMesh(shape.data(), "inkweaver_$name")
     private val material: UnlitMaterial =
-        PaintedBatchRenderer.makeMaterial(null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
+        PaintedBatchRenderer.makeMaterial(picture, sampler, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, false, 0f)
     private var opacity = 0f
     val triangles = shape.triangles
     val entity: Entity = ModelEntity(mesh, material).apply {
@@ -66,7 +74,17 @@ internal class InkPiece(name: String, shape: InkShape, order: DrawOrderGroup, at
         if ((a > 0f) != (opacity > 0f)) entity.components[ModelComponent::class.java]?.isVisible = a > 0f
         if (a != opacity) material.setOpacity(a)
         opacity = a
-        if (a > 0f) PaintedBatchRenderer.setTransform(entity, pos = pos, scale = scale)
+        // Only what has moved is written.
+        if (a > 0f && !placedAt(pos, scale)) PaintedBatchRenderer.setTransform(entity, pos = pos, scale = scale)
+    }
+
+    private val placed = FloatArray(6) { Float.NaN }
+
+    private fun placedAt(pos: Vector3, scale: Vector3): Boolean {
+        val now = floatArrayOf(pos.x, pos.y, pos.z, scale.x, scale.y, scale.z)
+        if (now.contentEquals(placed)) return true
+        now.copyInto(placed)
+        return false
     }
 
     fun release() { material.close(); mesh.close() }
@@ -118,7 +136,7 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
         queue += UploadTask("making_small") {
             repeat(MISTS) { mist += piece("mist_$it", puff(), MIST_ORDER) }
             repeat(3) { birds += piece("birds_$it", flock(5L + it), MIST_ORDER) }
-            cliff = piece("cliff", ridge(77L, FALLS_AZ, 46f, 20f, 13f), RIDGE_ORDER)
+            cliff = piece("cliff", ridge(77L, FALLS_AZ, 46f, 44f, 10.5f), RIDGE_ORDER)
             falls = piece("falls", waterfall(), MIST_ORDER)
             gate = piece("gate", paifang(), RIDGE_ORDER)
         }
@@ -255,23 +273,35 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
         }
     }
 
-    /** The wash that climbs the sky from the horizon, one metre tall before it is scaled. */
+    /** The wash that climbs the sky: many long dry strokes, thick low down and thinner above. */
     private fun skyBand(): InkShape = InkShape().apply {
-        val low = PaperPlaceTones.linear(0xB9B8AE)
-        val high = PaperPlaceTones.linear(0x8E938F)
         val random = Random(5L)
-        val top = FloatArray(AROUND) { 48f + random.nextFloat() * 22f }
-        for (i in 0..AROUND) {
-            val a = i * 2f * PI.toFloat() / AROUND
-            val x = sin(a) * 108f; val z = cos(a) * 108f
-            point(x, -1f, z, low, 0.05f)
-            point(x, 14f, z, low, 0.55f)
-            point(x, top[i % AROUND], z, high, 0f)
-        }
-        for (i in 0 until AROUND) {
-            val k = i * 3
-            quad(k, k + 3, k + 4, k + 1)
-            quad(k + 1, k + 4, k + 5, k + 2)
+        val tones = listOf(PaperPlaceTones.linear(0x9A9D96), PaperPlaceTones.linear(0x7F8884), PaperPlaceTones.linear(0xB4B2A6))
+        repeat(90) {
+            val rise = random.nextFloat()
+            val y = 5f + 46f * rise * rise
+            val from = random.nextFloat() * 360f
+            val span = 14f + 30f * random.nextFloat()
+            val half = 0.3f + 1.5f * random.nextFloat()
+            val tone = tones[random.nextInt(tones.size)]
+            val dense = (0.16f + 0.3f * random.nextFloat()) * (1f - 0.5f * rise)
+            val bow = (random.nextFloat() - 0.5f) * 5f
+            var before = -1
+            for (s in 0..10) {
+                val u = s / 10f
+                val a = (from + span * u) * RAD
+                val press = sin(PI.toFloat() * u)
+                val mid = y + bow * press
+                val x = sin(a) * 108f; val z = cos(a) * 108f
+                val low = point(x, mid - half * press, z, tone, 0f)
+                point(x, mid + (random.nextFloat() - 0.5f) * 0.4f, z, tone, dense * press)
+                point(x, mid + half * press * 0.6f, z, tone, 0f)
+                if (before >= 0) {
+                    quad(before, low, low + 1, before + 1)
+                    quad(before + 1, low + 1, low + 2, before + 2)
+                }
+                before = low
+            }
         }
     }
 
@@ -357,16 +387,26 @@ internal class TheMaking(root: Entity, private val order: DrawOrderGroup) {
         }
     }
 
-    /** Falling water as pale streaks hanging from its top at (0, 0). */
+    /** Falling water as thin threads that wander and part, hanging from their top at (0, 0). */
     private fun waterfall(): InkShape = InkShape().apply {
         val water = PaperPlaceTones.linear(0xF4F1E8)
         val random = Random(9L)
-        repeat(9) {
-            val x = (it - 4) * 0.24f + random.nextFloat() * 0.12f
-            val length = FALLS_TOP * (0.75f + 0.25f * random.nextFloat())
-            val a = point(x - 0.11f, 0f, 0f, water, 0.95f); val b = point(x + 0.11f, 0f, 0f, water, 0.95f)
-            val c = point(x * 1.5f + 0.2f, -length, 0f, water, 0.25f); val d = point(x * 1.5f - 0.2f, -length, 0f, water, 0.25f)
-            quad(a, b, c, d)
+        repeat(11) {
+            val x = (random.nextFloat() - 0.5f) * 0.9f
+            val top = -random.nextFloat() * random.nextFloat() * 2.5f
+            val length = FALLS_TOP * (0.55f + 0.45f * random.nextFloat())
+            val wide = 0.025f + 0.05f * random.nextFloat()
+            val phase = random.nextFloat() * 6f
+            var before = -1
+            for (s in 0..10) {
+                val u = s / 10f
+                val at = x * (1f + 1.3f * u) + 0.14f * sin(u * 7f + phase) * u
+                val thick = wide * (0.4f + 1.2f * u)
+                val low = point(at - thick, top - (length + top) * u, 0f, water, (1f - u) * 0.85f + 0.05f)
+                point(at + thick, top - (length + top) * u, 0f, water, (1f - u) * 0.85f + 0.05f)
+                if (before >= 0) quad(before, before + 1, low + 1, low)
+                before = low
+            }
         }
     }
 

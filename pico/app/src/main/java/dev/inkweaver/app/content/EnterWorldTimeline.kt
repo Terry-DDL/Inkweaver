@@ -32,8 +32,12 @@ class EnterWorldTimeline {
     }
 
     companion object {
-        /** The way in, into the scroll (IW-223). */
-        const val WAY_IN_SECONDS = 4.5f
+        /** The rods have run round: the soonest the paper tears away. */
+        const val OPEN_SECONDS = 2.3f
+        /** The painted ranges stand up and the paper tears. */
+        const val PART_SECONDS = 2.2f
+        /** The shortest way in, into the scroll (IW-227). */
+        const val WAY_IN_SECONDS = OPEN_SECONDS + PART_SECONDS
         const val SWELL_SECONDS = 0.55f
         /** Includes [SWELL_SECONDS] plus a calm held breath before the first colour ignites (IW-82). */
         const val INK_HOLD_SECONDS = dev.inkweaver.app.paint.Metamorphosis.INK_HOLD_SECONDS
@@ -95,8 +99,12 @@ class EnterWorldTimeline {
     var makingElapsedSec: Float = 0f
         private set
 
-    /** How far the way into the scroll has come, `0f..1f`. */
-    var wayIn: Float = 0f
+    /** Seconds since Enter struck the paper: the scroll unrolls at once, whatever still has to be loaded. */
+    var waySec: Float = 0f
+        private set
+
+    /** How far the painted ranges have stood up and the paper has torn away, `0f..1f`. */
+    var wayOut: Float = 0f
         private set
 
     /** Seconds of the world being made since the person stands in it (IW-223); it runs ahead once the answer is here. */
@@ -143,23 +151,23 @@ class EnterWorldTimeline {
     val isActiveWorld: Boolean
         get() = phase != Phase.PAPER
 
-    private var fadeElapsedSec = 0f
     private var changeElapsedSec = 0f
     private var returnElapsedSec = 0f
     private var returnStartWorldOpacity = 0f
     private var returnStartBloom = 0f
     private var returnStartSwell = 0.04f
+    private var returnStartPaper = 0f
 
     fun onEnter(waitForAi: Boolean = false) {
         generation++
         phase = Phase.ENTERING_BUILD
         this.waitForAi = waitForAi
-        fadeElapsedSec = 0f
         waitElapsedSec = 0f
         mountedElapsedSec = 0f
         makingElapsedSec = 0f
         resetMaking()
-        wayIn = 0f
+        waySec = 0f
+        wayOut = 0f
         bloomProgress = 0f
         handover = 0f
         inColour = false
@@ -174,10 +182,8 @@ class EnterWorldTimeline {
     fun onWorldUploaded(forGeneration: Int): Boolean {
         if (forGeneration != generation || phase != Phase.ENTERING_BUILD) return false
         phase = Phase.FADING_IN
-        fadeElapsedSec = 0f
         mountedElapsedSec = 0f
         worldOpacity = 0f
-        paperOpacity = 1f
         swellScaleZ = 0.04f
         bloomProgress = 0f
         return true
@@ -233,6 +239,8 @@ class EnterWorldTimeline {
         returnStartWorldOpacity = worldOpacity
         returnStartBloom = bloomProgress
         returnStartSwell = swellScaleZ
+        // Back during the way in starts from the paper as it is, not from a whole sheet.
+        returnStartPaper = paperOpacity
     }
 
     /** Advances the active transition by [dtSec] (clamped safely to avoid frame spikes). */
@@ -252,23 +260,23 @@ class EnterWorldTimeline {
             }
             Phase.ENTERING_BUILD -> {
                 waitElapsedSec += dt
+                waySec += dt
                 // Keep world strictly hidden until ALL uploads complete.
                 worldOpacity = 0f
-                paperOpacity = 1f
+                paperOpacity = 1f - smoothstep(0.2f, 0.9f, waySec)
                 swellScaleZ = 0.04f
                 bloomProgress = 0f
                 inkWaitProgress = (waitElapsedSec / 2.2f).coerceIn(0f, 1f)
             }
             Phase.FADING_IN -> {
-                fadeElapsedSec += dt
-                wayIn = (fadeElapsedSec / WAY_IN_SECONDS).coerceIn(0f, 1f)
-                // The world comes up behind the unrolled paper; the desk leaves as the rods fly.
-                worldOpacity = smoothstep(2.9f, 4.2f, fadeElapsedSec)
-                paperOpacity = 1f - smoothstep(0.2f, 0.9f, fadeElapsedSec)
+                waySec += dt
+                if (waySec >= OPEN_SECONDS) wayOut = (wayOut + dt / PART_SECONDS).coerceAtMost(1f)
+                // The world comes up behind the tearing paper; the desk leaves as the rods run.
+                worldOpacity = smoothstep(0.15f, 0.75f, wayOut)
+                paperOpacity = 1f - smoothstep(0.2f, 0.9f, waySec)
                 swellScaleZ = 0.04f
                 bloomProgress = 0f
-                if (fadeElapsedSec >= WAY_IN_SECONDS) {
-                    wayIn = 1f
+                if (wayOut >= 1f) {
                     worldOpacity = 1f
                     paperOpacity = 0f
                     mountedElapsedSec = 0f
@@ -279,6 +287,8 @@ class EnterWorldTimeline {
                 worldOpacity = 1f
                 paperOpacity = 0f
 
+                // The lines and the painted ranges are still on their way.
+                waySec += dt
                 mountedElapsedSec += dt
                 val swellK = smoothstep(0f, SWELL_SECONDS, mountedElapsedSec)
                 swellScaleZ = 0.04f + 0.96f * swellK
@@ -327,7 +337,7 @@ class EnterWorldTimeline {
                 val backK = smoothstep(0.30f, 1.15f, returnElapsedSec)
                 swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
                 worldOpacity = returnStartWorldOpacity * (1f - backK)
-                paperOpacity = 1f - worldOpacity
+                paperOpacity = returnStartPaper + (1f - returnStartPaper) * backK
 
                 if (returnElapsedSec >= RETURN_SECONDS) {
                     phase = Phase.PAPER
@@ -338,7 +348,8 @@ class EnterWorldTimeline {
                     mountedElapsedSec = 0f
                     makingElapsedSec = 0f
                     resetMaking()
-                    wayIn = 0f
+                    waySec = 0f
+        wayOut = 0f
                     waitForAi = false
                     inkWaitProgress = 0f
                     handover = 0f

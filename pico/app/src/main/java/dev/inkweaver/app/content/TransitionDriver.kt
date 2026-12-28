@@ -58,8 +58,10 @@ internal data class TransitionFrame(
     val mood: String? = null,
     /** Total seconds spent waiting in `ENTERING_BUILD` (keeps the ink wash gently breathing on slow builds). */
     val waitElapsedSec: Float = 0f,
-    /** How far the way into the scroll has come. */
-    val wayIn: Float = 0f,
+    /** Seconds since the strike on the paper. */
+    val waySec: Float = 0f,
+    /** How far the painted ranges have stood up and the paper has torn away. */
+    val wayOut: Float = 0f,
 )
 
 /** Drains uploads a little in each frame and remembers the longest step. */
@@ -99,6 +101,9 @@ internal class TransitionDriver(
     private val requestScope = CoroutineScope(SupervisorJob())
     private val requests = LatestRequest<AiResult>(requestScope)
 
+    /** The pinch on the seal: the answer is asked for before the seal has struck. */
+    fun askEarly(revision: Int, strokes: List<InkStroke>) { requests.ask(revision) { scenes.answer(strokes) } }
+
     /** When the stage closes. */
     fun dispose() = requestScope.cancel()
 
@@ -113,7 +118,9 @@ internal class TransitionDriver(
         handover = timeline.handover,
         inColour = timeline.inColour,
         worldGather = timeline.worldGather,
-        wayIn = timeline.wayIn,
+        waySec = timeline.waySec,
+        wayOut = timeline.wayOut,
+        makingElapsedSec = timeline.makingSec,
     )
 
     suspend fun CoroutineScope.runEnter(
@@ -125,6 +132,8 @@ internal class TransitionDriver(
         sharedFailed: () -> Boolean,
         /** True while the person looks down at Return. */
         atReturn: () -> Boolean,
+        /** True while the app is not in front: nothing of the way goes on. */
+        paused: () -> Boolean,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         val enterStartMs = SystemClock.elapsedRealtime()
@@ -158,7 +167,17 @@ internal class TransitionDriver(
             onCancel = { freeUnshown(); completion?.cancel() },
         ) {
             paperProxy.uploadSnapshot(brushes, snap.strokes, bounds, marks = marks)
-            if (!awaitShared({ worldController.isSharedReady }, sharedFailed) { withFrameNanos { } }) {
+            // The scroll is struck already and runs while the shared pictures are still on their way.
+            var waited = 0L
+            val unroll: suspend () -> Unit = {
+                val now = withFrameNanos { it }
+                if (waited != 0L && !paused()) {
+                    timeline.tick((now - waited) / 1_000_000_000f)
+                    onFrame(snapshotFrame())
+                }
+                waited = now
+            }
+            if (!awaitShared({ worldController.isSharedReady }, sharedFailed, unroll)) {
                 handleFailure()
                 return@runEnterWithGuard false
             }
@@ -196,19 +215,16 @@ internal class TransitionDriver(
                 completion = ai
                 launch { ai.ask() }
             }
-            if (ready != null) {
-                if (!isActive) return@runEnterWithGuard false
-                mount(ready)
-                mountedFirst = true
-            }
-
             var uploadStartMs = SystemClock.elapsedRealtime()
             var lastNanos = System.nanoTime()
             var uploadedLogged = false; var completeLogged = false; var sunChimed = false
             var madeSec = 0f; var lastBlowMs = 0L
             while (isActive) {
                 val now = withFrameNanos { it }
-                if (!mountedFirst && firstJob?.isCompleted == true) {
+                if (paused()) { lastNanos = 0L; continue }
+                // A large mesh can hold the main thread for a second: not before the rods have run round.
+                val unrolled = timeline.waySec >= ScrollMotion.CLOSED_AT
+                if (!mountedFirst && unrolled && firstJob?.isCompleted == true) {
                     val built = firstJob.await()
                     firstJob = null
                     if (built == null) {
@@ -218,6 +234,12 @@ internal class TransitionDriver(
                     ready = built
                     uploadStartMs = SystemClock.elapsedRealtime()
                     mount(built)
+                    mountedFirst = true
+                }
+                val cached = ready
+                if (!mountedFirst && unrolled && firstJob == null && cached != null) {
+                    uploadStartMs = SystemClock.elapsedRealtime()
+                    mount(cached)
                     mountedFirst = true
                 }
                 val activeReady = ready
@@ -307,6 +329,7 @@ internal class TransitionDriver(
     }
 
     suspend fun runReturn(
+        paused: () -> Boolean,
         onFrame: (TransitionFrame) -> Unit,
     ) {
         if (!timeline.isActiveWorld) return
@@ -316,6 +339,7 @@ internal class TransitionDriver(
         var lastNanos = 0L
         while (timeline.phase == EnterWorldTimeline.Phase.RETURNING) {
             val now = withFrameNanos { it }
+            if (paused()) { lastNanos = 0L; continue }
             if (lastNanos != 0L) {
                 val dt = (now - lastNanos) / 1_000_000_000f
                 timeline.tick(dt)

@@ -99,8 +99,13 @@ internal class MountedWorld(
     private var lastMistUpdateSec = -1f
     private var lastCurrentUpdateSec = -1f
     private var makingActive = false
+    private var stepped = -1
     /** Where each static batch stands, seen from the person, and its step among the ranges. */
-    private class Piece(val batch: MountedBatch, val distance: Float, var step: Int = 0, var made: Float = 1f)
+    private class Piece(val batch: MountedBatch, val distance: Float, var step: Int = 0, var made: Float = 1f) {
+        /** The shudder and height last written while the world was being made. */
+        var shiftX = Float.NaN
+        var high = Float.NaN
+    }
     private val pieces = ArrayList<Piece>()
     private var madeOpacity = -1f
     /** How far each layer has come out of the mist, and the bloom and opacity it was last shown with. */
@@ -889,10 +894,14 @@ internal class MountedWorld(
 
     /** Ranges push up one behind another, far first; trees and rocks are written up from the root, the near first. */
     private fun rise(t: Float) {
+        // Which step each range belongs to is worked out once.
+        if (stepped != pieces.size) {
+        stepped = pieces.size
         val ranges = pieces.filter { it.batch.layer == PaintLayer.RIDGES }
         val far = ranges.maxOfOrNull { it.distance } ?: 0f
         val near = ranges.minOfOrNull { it.distance } ?: 0f
         for (p in ranges) p.step = if (far - near < 1f) 0 else ((far - p.distance) / (far - near) * 3f).toInt().coerceIn(0, 2)
+        }
         var changed = false
         for (p in pieces) {
             val layer = p.batch.layer
@@ -906,11 +915,12 @@ internal class MountedWorld(
             val now = smoothstep(0f, 0.25f, h)
             if (now != p.made) { p.made = now; changed = true }
             // The far shake by more metres, so that the eye sees near and far move one after another.
-            PaintedBatchRenderer.setTransform(
-                p.batch.inkEntity,
-                pos = Vector3(tr * (0.04f + p.distance * 0.006f), 0f, 0f),
-                scale = Vector3(1f, (h * (1f + 0.05f * tr)).coerceAtLeast(0.001f), 1f),
-            )
+            val shiftX = tr * (0.04f + p.distance * 0.006f)
+            val high = (h * (1f + 0.05f * tr)).coerceAtLeast(0.001f)
+            if (shiftX != p.shiftX || high != p.high) {
+                p.shiftX = shiftX; p.high = high
+                PaintedBatchRenderer.setTransform(p.batch.inkEntity, pos = Vector3(shiftX, 0f, 0f), scale = Vector3(1f, high, 1f))
+            }
         }
         // Grass stands up where the ink has passed; what else moves comes with the trees.
         val front = WorldInMaking.front(t)
@@ -929,7 +939,7 @@ internal class MountedWorld(
     }
 
     private fun standComplete() {
-        for (p in pieces) if (p.batch.layer != PaintLayer.SCULPTURE) { p.made = 1f; PaintedBatchRenderer.setTransform(p.batch.inkEntity) }
+        for (p in pieces) if (p.batch.layer != PaintLayer.SCULPTURE) { p.made = 1f; p.high = Float.NaN; PaintedBatchRenderer.setTransform(p.batch.inkEntity) }
         for (b in fieldMetas.keys) PaintedBatchRenderer.setTransform(b.inkEntity)
         made.fill(1f)
         showScenery(shownBloom, shownOpacity, { 1f }, lines = 1f)

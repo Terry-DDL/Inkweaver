@@ -16,27 +16,31 @@ internal object WorldInMaking {
     /** [index] counts the blows of one [part]. [strength] is `0..1`. */
     data class Blow(val atSec: Float, val strength: Float, val part: Part, val index: Int = 0)
 
-    /** Great steps within the first 20 seconds, then smaller and smaller ones that still add. */
+    /**
+     * One step at least every three seconds until the answer is due, the greatest, the near peak and the sky, at about
+     * 12 and 24 seconds; after 35 seconds small ones.
+     */
     val BLOWS = listOf(
-        Blow(0.3f, 1f, Part.GROUND),
-        Blow(2.6f, 0.9f, Part.RANGE, 0),
-        Blow(4.4f, 0.95f, Part.RANGE, 1),
-        Blow(6.2f, 1f, Part.RANGE, 2),
-        Blow(8.2f, 0.8f, Part.SKY_STROKE, 0),
-        Blow(10.4f, 0.85f, Part.TREES),
-        Blow(12.4f, 0.75f, Part.SKY_STROKE, 1),
-        Blow(14.2f, 0.7f, Part.SKY_WASH),
-        Blow(16f, 0.8f, Part.ROCKS),
-        Blow(18.2f, 0.65f, Part.SKY_STROKE, 2),
-        Blow(22f, 0.55f, Part.WATERFALL),
-        Blow(27f, 0.45f, Part.BIRDS, 0),
-        Blow(32f, 0.45f, Part.SKY_STROKE, 3),
-        Blow(37f, 0.4f, Part.GATE),
-        Blow(43f, 0.35f, Part.SKY_STROKE, 4),
-        Blow(49f, 0.3f, Part.BIRDS, 1),
-        Blow(54f, 0.3f, Part.SKY_STROKE, 5),
-        Blow(62f, 0.22f, Part.BIRDS, 2),
-        Blow(71f, 0.2f, Part.SKY_STROKE, 6),
+        Blow(0.3f, 0.9f, Part.GROUND),
+        Blow(2.6f, 0.8f, Part.RANGE, 0),
+        Blow(5.2f, 0.85f, Part.RANGE, 1),
+        Blow(7.8f, 0.7f, Part.SKY_STROKE, 0),
+        Blow(10f, 0.7f, Part.TREES),
+        Blow(12.2f, 1f, Part.RANGE, 2),
+        Blow(14.8f, 0.6f, Part.SKY_STROKE, 1),
+        Blow(17.2f, 0.7f, Part.ROCKS),
+        Blow(19.6f, 0.6f, Part.SKY_STROKE, 2),
+        Blow(22f, 0.6f, Part.WATERFALL),
+        Blow(24.2f, 1f, Part.SKY_WASH),
+        Blow(26.8f, 0.5f, Part.BIRDS, 0),
+        Blow(29.4f, 0.65f, Part.SKY_STROKE, 3),
+        Blow(32f, 0.6f, Part.GATE),
+        Blow(34.6f, 0.5f, Part.BIRDS, 1),
+        Blow(38f, 0.3f, Part.SKY_STROKE, 4),
+        Blow(43f, 0.3f, Part.SKY_STROKE, 5),
+        Blow(49f, 0.25f, Part.BIRDS, 2),
+        Blow(56f, 0.2f, Part.SKY_STROKE, 6),
+        Blow(64f, 0.15f, Part.GROUND, 1),
     )
 
     /** An early answer runs the making up to here. */
