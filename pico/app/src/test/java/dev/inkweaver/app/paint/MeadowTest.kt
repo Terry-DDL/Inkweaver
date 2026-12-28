@@ -44,9 +44,10 @@ class MeadowTest {
         for (ground in Ground.entries) for (mood in Mood.entries) {
             val w = paint(on("beast", ground, mood))
             checkWorld("$ground $mood", w)
-            assertEquals("$ground", ground == Ground.CLOUD, w.fields.isEmpty())
-            assertEquals("$ground", ground in dry, w.shadows != null)
-            assertEquals("$ground", ground in dry, w.patches != null)
+            assertTrue("$ground has nothing growing", ground == Ground.WATER || w.fields.isNotEmpty())
+            // On a summit every item may lie past the rim, and then there is no item shadow.
+            if (ground != Ground.CLOUD) assertEquals("$ground", ground in dry, w.shadows != null)
+            assertEquals("$ground", ground in dry || ground == Ground.CLOUD, w.patches != null)
         }
         for (name in FIXTURES) for (seed in 0L..2L) checkWorld("$name $seed", paint(on(name, Ground.GRASS), seed))
     }
@@ -73,11 +74,17 @@ class MeadowTest {
     fun nothingTallerThanTheAnkleGrowsInTheRing() {
         for (ground in Ground.entries) for (name in listOf("beast", "land")) {
             var inside = 0
-            paint(on(name, ground)).eachPlant { f, x, y, z ->
-                val r = hypot(x, z)
-                if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER) {
-                    inside++
-                    if (y > Meadow.ANKLE + 1e-3f) throw AssertionError("$ground ${f.name} is $y m high at $r")
+            val planted = paint(on(name, ground))
+            for (f in planted.fields) for (copy in f.items()) {
+                // Measured from its own root: a summit lifts toward its rim.
+                val at = f.batch.at(copy).positions
+                for (v in at.indices step 3) {
+                    val y = at[v + 1] - copy.y
+                    val r = hypot(at[v], at[v + 2])
+                    if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER) {
+                        inside++
+                        if (y > Meadow.ANKLE + 1e-3f) throw AssertionError("$ground ${f.name} is $y m high at $r")
+                    }
                 }
             }
             // On grass the ground around the person is the carpet that goes with them, not planted tufts.

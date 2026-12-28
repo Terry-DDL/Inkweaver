@@ -78,7 +78,9 @@ internal class InkWayMesh(
                 }
             }
             val paint = PaintedBatchRenderer.makeMaterial(
-                null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = false,
+                // The water is see-through and may be drawn after the line, which lies above it: only the line's own
+                // depth then keeps it from being painted over.
+                null, null, BlendingMode.TRANSPARENT, MaterialCullingMode.NONE, depthWrite = true,
             )
             mesh = resource
             material = paint

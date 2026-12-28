@@ -78,9 +78,11 @@ class Renderer(private val w: Int, private val h: Int, private val eye: FloatArr
             val hit = sqrt(sphere * sphere - eyeSquared + eyeRay * eyeRay) - eyeRay
             val tx = eye[0] + dx * hit; val ty = (eye[1] + dy * hit) / sphere; val tz = eye[2] + dz * hit
             val longitude = atan2(tz, tx) / turn - offsetU
-            val elevation = asin(ty.coerceIn(0f, 1f))
+            // Twice as high as an upper half is a whole sphere, down to the nadir.
+            val whole = 2 * image.h >= image.w
+            val elevation = asin(ty.coerceIn(if (whole) -1f else 0f, 1f))
             val ix = floor(longitude * image.w).toInt().mod(image.w)
-            val iy = ((1f - elevation / (turn * 0.25f)) * image.h).toInt().coerceIn(0, image.h - 1)
+            val iy = ((1f - elevation / (turn * 0.25f)) * if (whole) image.h / 2 else image.h).toInt().coerceIn(0, image.h - 1)
             val pixel = (iy * image.w + ix) * 3
             val dist = dev.inkweaver.app.paint.SkyCelestial.CELESTIAL_DIST
             val rayLight = dx * light[0] + dy * light[1] + dz * light[2]

@@ -17,6 +17,7 @@ import dev.inkweaver.app.touch.TouchReaction
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.tan
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,13 +53,21 @@ class TouchWorldTest {
             val subject = world.worldItems.filter { it.drawnScenery }
             assertEquals("trial $trial named placements", d.world.place.size, subject.size)
             assertEquals(d.world.place.map { it.scale }, subject.map { it.scale })
-            if (!grand) {
+            // Above the clouds small things stand on the meadow and large ones rise beyond its rim; only the large ones
+            // keep the places of a drawn scene. Great peaks have their own places (below).
+            val cloudy = ground == "cloud"
+            if (!cloudy && !grand) {
                 assertEquals(d.world.place.indices.sortedBy { d.world.place[it].x }, subject.indices.sortedBy { subject[it].x })
                 assertEquals(d.world.place.indices.sortedBy { d.world.place[it].z }, subject.indices.sortedBy { subject[it].z })
             }
             val answers = world.worldItems.mapNotNull { it.nearAnswer }.toSet()
-            if (answers.isEmpty()) unanswered++ else assertEquals("trial $trial near answers", setOf(0, 1), answers)
-            val vertices = subject.flatMap { item ->
+            // Above the clouds no lantern hangs close before the person (IW-255b).
+            if (cloudy) assertTrue("trial $trial has no near answer", answers.isNotEmpty())
+            else if (answers.isEmpty()) unanswered++ else assertEquals("trial $trial near answers", setOf(0, 1), answers)
+            if (cloudy) for (item in subject) assertTrue("trial $trial $item neither on the meadow nor in the cloud",
+                item.adrift || world.land.onTop(item.x, item.z, SkyPlan.foot(item)))
+            val scene = subject.filter { !cloudy || it.adrift }
+            val vertices = scene.flatMap { item ->
                 world.itemRanges.getValue(item).filter { !it.batch.transparent && it.batch.texture == PaintTexture.GRAIN }.flatMap { range ->
                     (range.from until range.to).map { v ->
                         val p = range.batch.positions
@@ -67,14 +76,15 @@ class TouchWorldTest {
                 }
             }
             val nearest = vertices.minOf { hypot(it[0], it[2] - 7f) }
-            assertTrue("trial $trial rendered foot is $nearest metres away", nearest in 5f..6f)
-            if (grand) {
+            if (cloudy) assertTrue("trial $trial rendered foot is $nearest metres away", nearest >= world.land.level)
+            else assertTrue("trial $trial rendered foot is $nearest metres away", nearest in 5f..6f)
+            if (!cloudy && grand) {
                 val peak = vertices.maxBy { it[1] }
                 val bearing = abs(atan2(peak[0], 7f - peak[2]))
                 assertTrue("trial $trial summit is outside the central 50 degrees", bearing <= Math.toRadians(25.0))
                 val rise = Math.toDegrees(atan2(peak[1] - 1.6f, hypot(peak[0], 7f - peak[2])).toDouble())
                 assertTrue("trial $trial peak is $rise degrees above eye level", rise in 35.0..50.0)
-            } else {
+            } else if (!cloudy) {
                 val angles = vertices.map { Math.toDegrees(atan2(it[0], 7f - it[2]).toDouble()) }
                 assertTrue("trial $trial spans ${angles.min()} to ${angles.max()} degrees",
                     angles.min() in -55.0..-28.0 && angles.max() in 28.0..55.0)
@@ -167,8 +177,14 @@ class TouchWorldTest {
             val foot = mountains.minOf { m -> 7f - m.z - (vertices(m).maxOf { it[2] } - m.z) * 0.76f }
             for (prop in subject.filter { !it.kind.airborne && it.kind != WorldKind.MOUNTAIN }) {
                 val depth = 7f - prop.z
-                assertTrue("trial $trial: ${prop.kind} $depth m ahead, the peaks' foot is at $foot",
-                    depth <= maxOf(6f, foot + 0.5f, prop.reach + 3f) + 0.01f)
+                // A building stands clear of the rock with its whole outline (IW-299). Where the near rows have no room
+                // for that, it goes to the side in a farther row: the first from which the view reaches past the rock.
+                val rows = maxOf(6f, foot + 0.5f, prop.reach + 3f)
+                val past = mountains.maxOf { m -> vertices(m).maxOf { abs(m.x + (it[0] - m.x) * 0.76f) } }
+                val far = if (prop.kind != WorldKind.PAVILION) rows else
+                    maxOf(rows, (past + 2f * prop.reach) / tan(Math.toRadians(50.0)).toFloat() + prop.reach)
+                assertTrue("trial $trial: ${prop.kind} $depth m ahead, the peaks' foot is at $foot, allowed $far",
+                    depth <= far + 0.01f)
                 assertTrue("trial $trial: ${prop.kind} lost in the distance", hypot(prop.x, depth) <= 30f)
                 val points = vertices(prop)
                 for ((x, _, z) in points) {

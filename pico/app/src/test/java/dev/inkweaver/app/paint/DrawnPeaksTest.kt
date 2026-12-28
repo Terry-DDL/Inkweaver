@@ -63,6 +63,38 @@ class DrawnPeaksTest {
     }
 
     @Test
+    fun aBuildingKeepsItsWholeOutlineOutOfTheRock() {
+        val random = Random(TestSeed.value)
+        val buildings = listOf("house", "pavilion", "pagoda", "hut", "gate")
+        repeat(16) {
+            // Drawn behind the peaks, so the layout brings them forward as far as the foot of the rock.
+            val peaks = if (it % 2 == 0) 1 else 3
+            val mountains = List(peaks) { n ->
+                val x = if (peaks == 1) 0f else (n - 1) * 14f + random.nextFloat() * 4f
+                """{"k":"mountain","x":$x,"z":${-30 - random.nextInt(10)},"s":${14 + random.nextInt(12)}}"""
+            }
+            val props = List(1 + random.nextInt(8)) {
+                """{"k":"${buildings.random(random)}","x":${random.nextInt(-9, 10)},"z":${-random.nextInt(10, 60)},"s":${0.7f + random.nextFloat() * 0.6f}}"""
+            }
+            val scene = paint("grass", random.nextLong(), *(mountains + props).toTypedArray())
+            val drawn = scene.worldItems.filter { item -> item.drawnScenery }
+            val rocks = drawn.filter { item -> item.kind == WorldKind.MOUNTAIN }
+            for (prop in drawn - rocks.toSet()) {
+                // Every painted point of the building, not only its middle.
+                val walls = scene.itemRanges.getValue(prop).filter { r -> !r.batch.transparent }
+                    .flatMap { r -> (r.from until r.to).map { v -> r.batch.positions[v * 3] to r.batch.positions[v * 3 + 2] } }
+                for (rock in rocks) for (range in scene.itemRanges.getValue(rock)) {
+                    if (range.batch.texture != PaintTexture.GRAIN || range.batch.twoSided) continue
+                    for ((x, z) in walls) {
+                        assertTrue("scene $it: ${prop.kind} at ${prop.x}, ${prop.z} reaches into the rock at $x, $z", !rockOver(range.batch,
+                            rock.x + (x - rock.x) / solidPart, rock.z + (z - rock.z) / solidPart, range.from until range.to))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun thePaintedDesertFootprintMatchesTheBudgetedRock() {
         val random = Random(TestSeed.value)
         for (limit in listOf(0, Int.MAX_VALUE)) repeat(4) {
