@@ -6,7 +6,9 @@ import dev.inkweaver.app.form.BuiltForm
 import dev.inkweaver.app.form.FIXTURES
 import dev.inkweaver.app.form.FormDesign
 import dev.inkweaver.app.form.FormEngine
+import dev.inkweaver.app.form.Placement
 import dev.inkweaver.app.form.Scatter
+import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldPlan
@@ -24,6 +26,39 @@ class PaintedWorldTest {
     private val preview = File("build/paint-preview")
 
     private fun built(name: String) = FormEngine.build(design(name), 7, PaintLimits.FORM)
+
+    @Test
+    fun drawnFlyersAndSwimmersAnimateAboveGround() {
+        val random = kotlin.random.Random(261)
+        val habitats = listOf(
+            Setting.LAND to listOf(WorldKind.CRANE, WorldKind.BUTTERFLY, WorldKind.DRAGONFLY, WorldKind.SONGBIRD),
+            Setting.UNDERWATER to listOf(WorldKind.SMALL_FISH, WorldKind.STRIPED_FISH, WorldKind.KOI, WorldKind.JELLYFISH),
+        )
+        for ((setting, kinds) in habitats) repeat(8) {
+            val base = design("land")
+            val w = base.world
+            val placements = listOf(Placement(WorldKind.ROCK, 0f, -22f, 2f)) + kinds.mapIndexed { n, kind ->
+                Placement(kind, (n - 1.5f) * 5f, -12f - random.nextFloat() * 8f, 0.65f + random.nextFloat() * 0.3f)
+            }
+            val plan = WorldPlan(w.mood, w.ground, w.ridge, w.light, emptyList(), placements, setting)
+            val d = FormDesign(base.name, base.story, base.kind, base.viewDistance, base.skin, base.parts, base.details, plan)
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            assertTrue(world.worldItems.any { it.kind == WorldKind.ROCK && it.drawnScenery })
+            for (placement in placements.drop(1)) {
+                val kind = placement.kind
+                val mover = world.movers.single { it.kind == kind }
+                val index = mover.items.indexOfFirst { it.nearAnswer == null && it.scale == placement.scale }
+                assertTrue("drawn $kind is a mover with its requested scale", index >= 0)
+                val basePose = InstancePose.fromWorldItems(mover.items)[index]
+                val a = MoverAnimator.computePose(kind, basePose, index, 0f)
+                val b = MoverAnimator.computePose(kind, basePose, index, 12f)
+                assertTrue("drawn $kind moves", a != b)
+                assertTrue("drawn $kind stays above the ground", minOf(a.y, b.y) > 0.25f)
+                assertTrue("drawn $kind keeps its height", kotlin.math.abs(a.y - b.y) < 1.1f)
+            }
+        }
+    }
 
     @Test
     fun everySceneBuildsWithinBudget() {

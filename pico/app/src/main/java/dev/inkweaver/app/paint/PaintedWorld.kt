@@ -131,8 +131,12 @@ class PaintedWorld private constructor(
     internal var itemRanges: Map<WorldItem, List<ItemRange>> = emptyMap()
         private set
 
-    /** The standing items the touch layer may make into targets, in layout order (IW-16A). */
+    /** The items in layout order, before cloud-world adjustments. */
     internal val worldItems: List<WorldItem> get() = layout.items
+
+    /** Where those items were painted, for touch targets that follow the visible world. */
+    internal var touchItems: List<WorldItem> = layout.items
+        private set
 
     /** Eye mesh vertex ranges for runtime gaze tracking and blinking (IW-65). */
     internal var eyeBindings: List<EyeBatchBinding> = emptyList()
@@ -437,7 +441,7 @@ class PaintedWorld private constructor(
             } else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             val nearOutlines = LinkedHashMap<WorldItem, PaintedBatch>()
-            for (p in plan.items) if (p.item.drawnScenery || !WorldKit.moves(p.item.kind)) {
+            for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
                 cancel.check()
                 val near = p.item.drawnScenery || p.item.x * p.item.x + p.item.z * p.item.z < ACT_RING * ACT_RING
                 val before = if (near) out.counts() else null
@@ -459,7 +463,7 @@ class PaintedWorld private constructor(
                 rawDrawing != null && !sea -> Ridges.build(Ridge.PEAKS, palette, PaperPlace.SEED, plan.ridgeDetail, cancel).map { PaperPlaceTones.soften(it, palette) }
                 else -> Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
             }
-            val movers = plan.items.filter { !it.item.drawnScenery && WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
+            val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val pieces = plan.mesh(group.first()).pieces
                 val clear = pieces.any { it.clear }
@@ -526,6 +530,7 @@ class PaintedWorld private constructor(
             return PaintedWorld(world.mood, world.ground, world.light, palette, still, movers, world.setting, fields, shadows, subjectShadow, patches, petals, world, seed, skinPicture, sky?.mistDrift, carpet, carpet?.let { c -> c.rings.map { it.mesh.batch(painter, 0f) } + c.ribbons.map { it.batch(painter, 0f, toned = false) } }.orEmpty())
                 .also { w ->
                     w.itemRanges = ranges
+                    if (sky != null) w.touchItems = world.items.map(sky::adjustItem)
                     w.nearOutlines = nearOutlines
                     w.eyeBindings = eyeSpecs
                     w.mouthBindings = mouthSpecs

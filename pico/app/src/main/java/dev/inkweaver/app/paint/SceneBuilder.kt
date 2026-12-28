@@ -133,7 +133,7 @@ class PreparedKitScene(
                 WorldTextures.uploadBitmap(sb.ink, "inkweaver_sky_m")
             } catch (t: Throwable) { sc.close(); throw t }
             skyBitmaps = null
-            skyTexRef.getAndSet(WorldTextures.UploadedTexPair(sc, sm))?.close()
+            skyTexRef.getAndSet(WorldTextures.UploadedTexPair(sc, sm, sb.upperHemisphere))?.close()
         }
         groundBitmaps?.let { gb ->
             cancel.check()

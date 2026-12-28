@@ -62,10 +62,12 @@ object WorldTextures {
     class UploadedTexPair(
         private val colorRef: java.util.concurrent.atomic.AtomicReference<TextureResource?>,
         private val inkRef: java.util.concurrent.atomic.AtomicReference<TextureResource?>,
+        val upperHemisphere: Boolean,
     ) {
-        constructor(color: TextureResource, ink: TextureResource) : this(
+        constructor(color: TextureResource, ink: TextureResource, upperHemisphere: Boolean = false) : this(
             java.util.concurrent.atomic.AtomicReference(color),
             java.util.concurrent.atomic.AtomicReference(ink),
+            upperHemisphere,
         )
 
         fun takeColor(): TextureResource? = colorRef.getAndSet(null)
@@ -76,7 +78,7 @@ object WorldTextures {
         }
     }
 
-    class SkyBitmaps(val color: Bitmap, val ink: Bitmap)
+    class SkyBitmaps(val color: Bitmap, val ink: Bitmap, val upperHemisphere: Boolean = false)
     class GroundBitmaps(val color: Bitmap, val ink: Bitmap) {
         fun recycle() {
             for (b in listOf(color, ink)) if (!b.isRecycled) b.recycle()
@@ -422,7 +424,7 @@ object WorldTextures {
         }
     }
 
-    /** Rotate the upper hemisphere in texture space and extend its horizon into the lower half. */
+    /** Rotate the upper hemisphere at the original resolution. The dome sampler extends the horizon. */
     internal fun decodeSky(resources: Resources, key: SkyKey): Bitmap? {
         val panorama = key.panorama ?: return null
         val id = when (panorama) {
@@ -432,16 +434,16 @@ object WorldTextures {
             SkyPanorama.NIGHT -> R.drawable.sky_night
         }
         val source = BitmapFactory.decodeResource(resources, id) ?: return null
+        val w = source.width
+        val h = source.height
+        val shift = Math.floorMod(kotlin.math.round(panorama.offsetU(key.toward.toFloatArray()) * w).toInt(), w)
+        if (shift == 0) return source
         try {
-            val w = source.width
-            val h = source.height
-            val color = Bitmap.createBitmap(w, 2 * h, Bitmap.Config.ARGB_8888)
+            val color = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(color)
-            val shift = Math.floorMod(kotlin.math.round(panorama.offsetU(key.toward.toFloatArray()) * w).toInt(), w)
             fun strip(left: Int, right: Int, dest: Int) {
                 if (left == right) return
                 canvas.drawBitmap(source, Rect(left, 0, right, h), Rect(dest, 0, dest + right - left, h), null)
-                canvas.drawBitmap(source, Rect(left, h - 1, right, h), Rect(dest, h, dest + right - left, 2 * h), null)
             }
             strip(0, w - shift, shift)
             strip(w - shift, w, 0)
@@ -608,6 +610,7 @@ object WorldTextures {
         return SkyBitmaps(
             color = paintedColor ?: Bitmap.createBitmap(checkNotNull(pxC), w, h, Bitmap.Config.ARGB_8888),
             ink = Bitmap.createBitmap(pxM, w, h, Bitmap.Config.ARGB_8888),
+            upperHemisphere = paintedColor != null,
         )
     }
 
