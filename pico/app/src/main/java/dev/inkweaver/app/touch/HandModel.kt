@@ -4,40 +4,249 @@ import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintTexture
 import dev.inkweaver.app.paint.PaintedBatch
+import java.io.DataInputStream
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
-/** A single watertight control cage. The finger loops share palm edges before subdivision. */
+/**
+ * The generic hand of the WebXR input profiles (MIT, see docs/third-party.md), skinned on 26 joint positions.
+ * Written by tools/art/hand_mesh.py; joint and vertex numbers are its.
+ */
 internal object HandModel {
-    private val zero = P3(0f, 0f, 0f)
     private val light = P3(-0.38f, 0.85f, 0.36f).unit()!!
     private val ink = P3(0.095f, 0.061f, 0.046f)
-    private val template = HandPose.fromPointer(HandRay(zero, P3(0f, 0f, -1f)), 0.5f, false)!!
-    private val surface = mutableListOf<IntArray>().let { faces -> Subdivision(cage(template, faces).size, faces) }
-    // The first two ten-vertex bands belong to the cloth. Subdivide the dye with the geometry.
-    private val cloth = surface.smooth(List(surface.cageSize) { i -> P3(if (i < 20) 1f else 0f, 0f, 0f) })
-    internal val skinTriangles get() = surface.indices.size / 3
-    private val inkIndices = IntArray(surface.indices.size) { i ->
-        val slot = i % 3
-        surface.vertexCount + surface.indices[if (slot == 0) i else i + if (slot == 1) 1 else -1]
-    }
-    private val indices = surface.indices + inkIndices
+    /** Pale and neutral: it darkens white paper and lightens a night sky. Linear colour. */
+    private val tone = P3(0.46f, 0.50f, 0.49f)
+    private val edge = P3(0.11f, 0.12f, 0.13f)
+    private const val SEE = 0.45f
+    private const val OUTLINE = 0.012f
+    private const val FADE_M = 0.055f
 
-    fun mesh(pose: HandPose): PaintedBatch {
-        val skin = surface.smooth(cage(pose))
-        val normals = normals(skin, surface.indices)
-        val width = (pose.joints[22] - pose.joints[7]).length()
-        val rim = skin.indices.map { skin[it] + normals[it] * (width * 0.010f) }
-        val colors = FloatArray(skin.size * 8)
-        for (i in skin.indices) {
-            val wash = 0.72f + 0.28f * (normals[i].dot(light) * 0.5f + 0.5f)
-            val pigment = mix(P3(0.88f, 0.65f, 0.49f), P3(0.75f, 0.76f, 0.65f), cloth[i].x)
-            setColor(colors, i, pigment * wash)
-            setColor(colors, i + skin.size, ink)
+    /** The skin as it was modelled. */
+    internal class Rest(
+        val vertices: FloatArray, val bones: IntArray, val weights: FloatArray, val faces: IntArray,
+        val joints: List<P3>, val axes: List<P3>,
+    ) {
+        val count = vertices.size / 3
+        val width = (joints[HandJoint.LITTLE_PROXIMAL.ordinal] - joints[HandJoint.INDEX_PROXIMAL.ordinal]).length()
+        val frames = FloatArray(26 * STRIDE)
+        /** Every vertex along, out of the back of and beside each of its four bones. */
+        val local = FloatArray(count * 12)
+        /** 0 at the open end behind the wrist, 1 from a little before it. */
+        val fade: FloatArray
+
+        init {
+            val forward = requireNotNull(handFrame(HandSide.RIGHT, joints)) { "hand file" }.forward
+            val wrist = joints[HandJoint.WRIST.ordinal]
+            val along = FloatArray(count) {
+                (P3(vertices[it * 3], vertices[it * 3 + 1], vertices[it * 3 + 2]) - wrist).dot(forward)
+            }
+            val end = along.min()
+            fade = FloatArray(count) {
+                val t = ((along[it] - end) / FADE_M).coerceIn(0f, 1f)
+                t * t * (3f - 2f * t)
+            }
         }
-        return batch(skin + rim, colors, indices)
+
+        /** The skin's frames depend on which hand it is, so they are taken for its own side. */
+        fun bind(hand: HandSide) = apply {
+            frames(hand, joints, frames)
+            for (v in 0 until count) for (k in 0..3) {
+                val f = bones[v * 4 + k] * STRIDE
+                val x = vertices[v * 3] - frames[f]
+                val y = vertices[v * 3 + 1] - frames[f + 1]
+                val z = vertices[v * 3 + 2] - frames[f + 2]
+                for (axis in 0..2) {
+                    local[v * 12 + k * 3 + axis] =
+                        x * frames[f + 3 + axis * 3] + y * frames[f + 4 + axis * 3] + z * frames[f + 5 + axis * 3]
+                }
+            }
+        }
     }
+
+    private val rests: List<Rest> by lazy {
+        val stream = requireNotNull(HandModel::class.java.getResourceAsStream("/hand/hands.bin")) { "no hand file" }
+        DataInputStream(stream.buffered()).use { data ->
+            // The file holds the right hand first; the list goes by HandSide, left first.
+            val right = read(data).bind(HandSide.RIGHT)
+            listOf(read(data).bind(HandSide.LEFT), right)
+        }
+    }
+
+    internal fun rest(side: HandSide) = rests[side.ordinal]
+
+    private fun read(data: DataInputStream): Rest {
+        val count = data.readInt()
+        val triangles = data.readInt()
+        val vertices = FloatArray(count * 3) { data.readFloat() }
+        val bones = IntArray(count * 4)
+        val weights = FloatArray(count * 4)
+        for (v in 0 until count) {
+            for (k in 0..3) bones[v * 4 + k] = data.readByte().toInt()
+            for (k in 0..3) weights[v * 4 + k] = data.readFloat()
+        }
+        val faces = IntArray(triangles * 3) { data.readShort().toInt() }
+        fun point() = P3(data.readFloat(), data.readFloat(), data.readFloat())
+        val joints = List(26) { point() }
+        return Rest(vertices, bones, weights, faces, joints, List(26 * 3) { point() })
+    }
+
+    /** Origin, along, up (out of the back), beside and length of the bone that starts at each joint. */
+    private const val STRIDE = 13
+
+    private fun frames(side: HandSide, joints: List<P3>, out: FloatArray) {
+        val hand = handFrame(side, joints)!!
+        fun put(joint: Int, along: P3, up: P3, length: Float) {
+            val o = joints[joint]
+            val beside = along.cross(up)
+            val f = joint * STRIDE
+            out[f] = o.x; out[f + 1] = o.y; out[f + 2] = o.z
+            out[f + 3] = along.x; out[f + 4] = along.y; out[f + 5] = along.z
+            out[f + 6] = up.x; out[f + 7] = up.y; out[f + 8] = up.z
+            out[f + 9] = beside.x; out[f + 10] = beside.y; out[f + 11] = beside.z
+            out[f + 12] = length
+        }
+        val back = hand.normal * -1f
+        put(HandJoint.WRIST.ordinal, hand.forward, back, 0f)
+        for (chain in FINGER_CHAINS) {
+            var along = hand.forward
+            var up = back
+            for ((k, joint) in chain.withIndex()) {
+                val bone = if (k + 1 < chain.size) joints[chain[k + 1]] - joints[joint] else null
+                val next = bone?.unit() ?: along
+                // Carried from bone to bone by the smallest turn, so that a finger bent right round does not flip.
+                val cos = along.dot(next)
+                if (cos > -0.99f) {
+                    val about = along.cross(next)
+                    up = up * cos + about.cross(up) + about * (about.dot(up) / (1f + cos))
+                }
+                up = up.reject(next).unit() ?: back.reject(next).unit() ?: hand.across.reject(next).unit()!!
+                along = next
+                put(joint, along, up, bone?.length() ?: 0f)
+            }
+        }
+    }
+
+    /**
+     * One hand's skin, moved in place: the same batch every time. Three layers of the surface are drawn in turn:
+     * depth alone, so that only the front of the see-through hand is coloured; the colour; and, turned inside out
+     * and a little larger, the darker outline.
+     */
+    class Skin {
+        private var side: HandSide? = null
+        private var batch: PaintedBatch? = null
+        private val frames = FloatArray(26 * STRIDE)
+        private var normals = FloatArray(0)
+
+        fun mesh(pose: HandPose): PaintedBatch {
+            val rest = rest(pose.side)
+            val out = batch?.takeIf { side == pose.side } ?: empty(rest).also {
+                batch = it
+                side = pose.side
+                normals = FloatArray(rest.count * 3)
+            }
+            frames(pose.side, pose.joints, frames)
+            val width = (pose.joints[HandJoint.LITTLE_PROXIMAL.ordinal] - pose.joints[HandJoint.INDEX_PROXIMAL.ordinal]).length()
+            val wide = width / rest.width
+            val p = out.positions
+            for (v in 0 until rest.count) {
+                var x = 0f
+                var y = 0f
+                var z = 0f
+                for (k in 0..3) {
+                    val weight = rest.weights[v * 4 + k]
+                    if (weight == 0f) continue
+                    val f = rest.bones[v * 4 + k] * STRIDE
+                    val modelled = rest.frames[f + 12]
+                    val long = if (modelled > 0f) frames[f + 12] / modelled else wide
+                    val a = rest.local[v * 12 + k * 3] * long
+                    val b = rest.local[v * 12 + k * 3 + 1] * wide
+                    val c = rest.local[v * 12 + k * 3 + 2] * wide
+                    x += weight * (frames[f] + frames[f + 3] * a + frames[f + 6] * b + frames[f + 9] * c)
+                    y += weight * (frames[f + 1] + frames[f + 4] * a + frames[f + 7] * b + frames[f + 10] * c)
+                    z += weight * (frames[f + 2] + frames[f + 5] * a + frames[f + 8] * b + frames[f + 11] * c)
+                }
+                p[v * 3] = x
+                p[v * 3 + 1] = y
+                p[v * 3 + 2] = z
+            }
+            normals(rest, p)
+            val colors = out.colors
+            for (v in 0 until rest.count) {
+                val i = v * 3
+                val wash = 0.80f + 0.20f * ((normals[i] * light.x + normals[i + 1] * light.y + normals[i + 2] * light.z) * 0.5f + 0.5f)
+                val alpha = SEE * rest.fade[v]
+                set(colors, v, tone, wash, 0f)
+                set(colors, v + rest.count, tone, wash, alpha)
+                set(colors, v + rest.count * 2, edge, 1f, alpha)
+                for (axis in 0..2) {
+                    p[rest.count * 3 + i + axis] = p[i + axis]
+                    p[rest.count * 6 + i + axis] = p[i + axis] + normals[i + axis] * width * OUTLINE
+                }
+            }
+            return out
+        }
+
+        private fun set(colors: FloatArray, i: Int, pigment: P3, wash: Float, alpha: Float) {
+            colors[i * 4] = pigment.x * wash
+            colors[i * 4 + 1] = pigment.y * wash
+            colors[i * 4 + 2] = pigment.z * wash
+            colors[i * 4 + 3] = alpha
+        }
+
+        private fun normals(rest: Rest, p: FloatArray) {
+            normals.fill(0f)
+            val faces = rest.faces
+            for (i in faces.indices step 3) {
+                val a = faces[i] * 3
+                val b = faces[i + 1] * 3
+                val c = faces[i + 2] * 3
+                val ux = p[b] - p[a]
+                val uy = p[b + 1] - p[a + 1]
+                val uz = p[b + 2] - p[a + 2]
+                val vx = p[c] - p[a]
+                val vy = p[c + 1] - p[a + 1]
+                val vz = p[c + 2] - p[a + 2]
+                val x = uy * vz - uz * vy
+                val y = uz * vx - ux * vz
+                val z = ux * vy - uy * vx
+                for (j in 0..2) {
+                    val n = faces[i + j] * 3
+                    normals[n] += x
+                    normals[n + 1] += y
+                    normals[n + 2] += z
+                }
+            }
+            for (n in normals.indices step 3) {
+                val length = sqrt(normals[n] * normals[n] + normals[n + 1] * normals[n + 1] + normals[n + 2] * normals[n + 2])
+                if (length > 0f) for (axis in 0..2) normals[n + axis] /= length
+            }
+        }
+
+        private fun empty(rest: Rest): PaintedBatch {
+            val faces = rest.faces
+            // The outline layer is wound the other way, so that only its far side shows, round the silhouette.
+            val indices = IntArray(faces.size * 3) {
+                val layer = it / faces.size
+                val i = it % faces.size
+                val corner = i % 3
+                val from = if (layer < 2 || corner == 0) i else i + if (corner == 1) 1 else -1
+                faces[from] + layer * rest.count
+            }
+            val count = rest.count * 3
+            return PaintedBatch(
+                PaintTexture.SOLID, PaintLayer.SCULPTURE, FloatArray(count * 3), FloatArray(count * 2),
+                FloatArray(count * 4), FloatArray(0), indices, transparent = true,
+            )
+        }
+    }
+
+    /** Triangles of one layer of the surface. */
+    internal val skinTriangles get() = rest(HandSide.RIGHT).faces.size / 3
+
+    fun mesh(pose: HandPose): PaintedBatch = Skin().mesh(pose)
 
     /** The shaft passes through the pinch midpoint. Tapered bristles point toward the writing surface. */
     /** Where the brush in this hand ends. */
@@ -95,89 +304,6 @@ internal object HandModel {
         }, faces.toIntArray())
     }
 
-    private fun cage(pose: HandPose, faces: MutableList<IntArray>? = null): List<P3> {
-        val joints = pose.joints
-        val frame = handFrame(pose.side, joints)!!
-        val (forward, across, _, width) = frame
-        // This geometric normal gives the same winding on both hands.
-        val height = forward.cross(across)
-        val wrist = joints[1]
-        val palm = joints[0]
-        val knuckles = FINGER_KNUCKLES.map(joints::get)
-        val points = mutableListOf<P3>()
-        fun point(value: P3) = points.size.also { points += value }
-        fun face(vararg corners: Int) { faces?.add(corners) }
-        fun join(a: List<Int>, b: List<Int>, skip: Int = -1) {
-            for (i in a.indices) {
-                if (i == skip) continue
-                val next = (i + 1) % a.size
-                face(a[i], b[i], b[next], a[next])
-            }
-        }
-        fun ring(edge: List<P3>, thickness: Float): List<Int> =
-            edge.map { point(it + height * thickness) } + edge.asReversed().map { point(it - height * thickness) }
-
-        fun straight(center: P3, span: Float) = List(5) { i -> center + across * ((i / 4f - 0.5f) * span) }
-        val cuff = ring(straight(wrist - forward * (width * 0.98f), width * 1.44f), width * 0.43f)
-        val sleeve = ring(straight(wrist - forward * (width * 0.12f), width * 1.18f), width * 0.30f)
-        val wristRing = ring(straight(wrist, width * 0.89f), width * 0.23f)
-        val mid = ring(straight(palm, width * 1.24f), width * 0.34f)
-        val borders = listOf(knuckles[0] - (knuckles[1] - knuckles[0]) * 0.57f) +
-            knuckles.zipWithNext { a, b -> mix(a, b, 0.5f) } +
-            listOf(knuckles[3] + (knuckles[3] - knuckles[2]) * 0.55f)
-        val end = ring(borders, width * 0.22f)
-        for (i in 0..3) face(cuff[i], cuff[i + 1], cuff[8 - i], cuff[9 - i])
-        join(cuff, sleeve)
-        join(sleeve, wristRing)
-        join(wristRing, mid, skip = 9)
-        join(mid, end)
-
-        fun digit(socket: List<Int>, path: List<P3>, radii: List<Float>) {
-            var previous = socket
-            var previousCenter = average(socket.map(points::get))
-            var up = (points[socket[2]] + points[socket[3]] - points[socket[0]] - points[socket[1]]).unit() ?: height
-            for (i in path.indices) {
-                val center = path[i]
-                val along = (center - previousCenter).unit() ?: forward
-                val next = path.getOrNull(i + 1)?.let { (it - center).unit() } ?: along
-                val tangent = (along + next).unit() ?: along
-                up = up.reject(tangent).unit() ?: height.reject(tangent).unit()
-                    ?: across.reject(tangent).unit()!!
-                val side = up.cross(tangent)
-                val radius = width * radii[i]
-                val a = side * radius
-                val b = up * radius
-                val ring = listOf(point(center - a - b), point(center + a - b), point(center + a + b), point(center - a + b))
-                // The socket is ordered outward. Reverse the bridge's first edge to keep shared winding.
-                for (j in 0..3) {
-                    val k = (j + 1) % 4
-                    face(previous[j], previous[k], ring[k], ring[j])
-                }
-                previous = ring
-                previousCenter = center
-            }
-            face(*previous.toIntArray())
-        }
-
-        digit(
-            listOf(wristRing[9], mid[9], mid[0], wristRing[0]),
-            listOf(mix(joints[2], joints[3], 0.52f), joints[3], joints[4], joints[5]),
-            listOf(0.27f, 0.24f, 0.20f, 0.11f),
-        )
-        for ((i, knuckle) in FINGER_KNUCKLES.withIndex()) {
-            val taper = if (i == 3) 0.82f else 1f
-            digit(
-                listOf(end[i + 1], end[i], end[9 - i], end[8 - i]),
-                listOf(
-                    mix(joints[knuckle], joints[knuckle + 1], 0.29f),
-                    joints[knuckle + 1], joints[knuckle + 2], joints[knuckle + 3],
-                ),
-                listOf(0.177f, 0.158f, 0.138f, 0.079f).map { it * taper },
-            )
-        }
-        return points
-    }
-
     private fun batch(points: List<P3>, colors: FloatArray, indices: IntArray): PaintedBatch {
         val positions = FloatArray(points.size * 3)
         points.forEachIndexed { i, p ->
@@ -193,84 +319,5 @@ internal object HandModel {
         colors[i * 4 + 1] = pigment.y
         colors[i * 4 + 2] = pigment.z
         colors[i * 4 + 3] = 1f
-    }
-
-    private fun normals(points: List<P3>, indices: IntArray): List<P3> {
-        val sum = Array(points.size) { zero }
-        for (i in indices.indices step 3) {
-            val a = indices[i]
-            val b = indices[i + 1]
-            val c = indices[i + 2]
-            val normal = (points[b] - points[a]).cross(points[c] - points[a])
-            sum[a] = sum[a] + normal
-            sum[b] = sum[b] + normal
-            sum[c] = sum[c] + normal
-        }
-        return sum.map { it.unit() ?: UP }
-    }
-
-    private fun average(points: List<P3>) = points.fold(zero) { sum, p -> sum + p } * (1f / points.size)
-
-    /** One Catmull–Clark step on the same cage for every pose. Each welded edge gets one vertex. */
-    private class Subdivision(val cageSize: Int, private val faces: List<IntArray>) {
-        private class Edge(val a: Int, val b: Int, val firstFace: Int, var secondFace: Int = -1)
-
-        private val edges = mutableListOf<Edge>()
-        private val faceEdges: List<List<Int>>
-        private val aroundFaces = List(cageSize) { mutableListOf<Int>() }
-        private val aroundEdges = List(cageSize) { mutableListOf<Int>() }
-        val indices: IntArray
-        val vertexCount get() = cageSize + faces.size + edges.size
-
-        init {
-            val byEnds = mutableMapOf<Pair<Int, Int>, Int>()
-            faceEdges = faces.mapIndexed { face, corners ->
-                corners.indices.map { i ->
-                    val a = corners[i]
-                    val b = corners[(i + 1) % corners.size]
-                    aroundFaces[a] += face
-                    val key = minOf(a, b) to maxOf(a, b)
-                    val existing = byEnds[key]
-                    if (existing == null) {
-                        val next = edges.size
-                        byEnds[key] = next
-                        edges += Edge(a, b, face)
-                        aroundEdges[a] += next
-                        aroundEdges[b] += next
-                        next
-                    } else {
-                        val edge = edges[existing]
-                        check(edge.secondFace == -1 && edge.a == b && edge.b == a)
-                        edge.secondFace = face
-                        existing
-                    }
-                }
-            }
-            check(edges.all { it.secondFace >= 0 })
-            val triangles = mutableListOf<Int>()
-            for ((f, corners) in faces.withIndex()) {
-                for (i in corners.indices) {
-                    val before = (i + corners.size - 1) % corners.size
-                    val e0 = cageSize + faces.size + faceEdges[f][i]
-                    val e1 = cageSize + faces.size + faceEdges[f][before]
-                    triangles.addAll(listOf(corners[i], e0, cageSize + f, corners[i], cageSize + f, e1))
-                }
-            }
-            indices = triangles.toIntArray()
-        }
-
-        fun smooth(points: List<P3>): List<P3> {
-            val centers = faces.map { face -> average(face.map(points::get)) }
-            val edgeCenters = edges.map { mix(points[it.a], points[it.b], 0.5f) }
-            val corners = points.indices.map { i ->
-                val n = aroundFaces[i].size
-                val f = average(aroundFaces[i].map(centers::get))
-                val r = average(aroundEdges[i].map(edgeCenters::get))
-                (f + r * 2f + points[i] * (n - 3f)) * (1f / n)
-            }
-            return corners + centers + edges.mapIndexed { i, edge ->
-                mix(edgeCenters[i], mix(centers[edge.firstFace], centers[edge.secondFace], 0.5f), 0.5f)
-            }
-        }
     }
 }
