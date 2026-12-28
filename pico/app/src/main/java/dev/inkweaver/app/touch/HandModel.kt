@@ -17,11 +17,12 @@ import kotlin.math.sqrt
 internal object HandModel {
     private val light = P3(-0.38f, 0.85f, 0.36f).unit()!!
     private val ink = P3(0.095f, 0.061f, 0.046f)
-    /** Pale and neutral: it darkens white paper and lightens a night sky. Linear colour. */
-    private val tone = P3(0.31f, 0.35f, 0.35f)
-    private val edge = P3(0.11f, 0.12f, 0.13f)
-    private const val SEE = 0.45f
-    private const val OUTLINE = 0.012f
+    /** Dull and neutral, dark enough to be seen on pale paper and on clouds. Linear colour. */
+    private val tone = P3(0.19f, 0.23f, 0.24f)
+    private val edge = P3(0.022f, 0.028f, 0.033f)
+    private const val SEE = 0.6f
+    private const val EDGE_SEE = 0.95f
+    private const val OUTLINE = 0.022f
     private const val FADE_M = 0.055f
 
     /** The skin as it was modelled. */
@@ -180,7 +181,7 @@ internal object HandModel {
                 val alpha = SEE * rest.fade[v]
                 set(colors, v, tone, wash, 0f)
                 set(colors, v + rest.count, tone, wash, alpha)
-                set(colors, v + rest.count * 2, edge, 1f, alpha)
+                set(colors, v + rest.count * 2, edge, 1f, EDGE_SEE * rest.fade[v])
                 for (axis in 0..2) {
                     p[rest.count * 3 + i + axis] = p[i + axis]
                     p[rest.count * 6 + i + axis] = p[i + axis] + normals[i + axis] * width * OUTLINE
