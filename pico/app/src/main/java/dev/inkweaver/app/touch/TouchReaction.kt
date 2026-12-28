@@ -1,7 +1,9 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.form.WorldKind
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * How a touch moves things, as pure functions of the seconds since the touch. Every reaction begins and ends at rest, so
@@ -9,6 +11,16 @@ import kotlin.math.hypot
  * [TouchNumbers]; IW-16B shapes the feel by changing them, not this logic.
  */
 object TouchReaction {
+
+    /** The same small rise and fall drives a point highlight and the movement of its sign. */
+    fun nearStir(seconds: Float): Float = envelope(seconds, 0.25f, 0.2f, 0.75f)
+
+    /** Local movement around the near placement. All members of one group get the same horizontal offset. */
+    fun nearPass(kind: WorldKind, seconds: Float): FloatArray {
+        if (!kind.schooling && kind != WorldKind.CRANE) return FloatArray(3)
+        val phase = seconds * if (kind.schooling) 0.68f else 0.48f
+        return floatArrayOf(0.15f * sin(phase), 0.12f * sin(phase), 0.06f * sin(phase * 2f))
+    }
 
     /** True while a reaction of [kind] is still running at [sinceSec] after the touch. */
     fun isRunning(kind: TouchKind, sinceSec: Float): Boolean = sinceSec >= 0f && sinceSec < totalSeconds(kind)

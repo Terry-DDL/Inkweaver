@@ -18,7 +18,6 @@ import dev.inkweaver.app.form.SkinPattern
 import dev.inkweaver.app.form.SkyLight
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldPlan
-import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -137,20 +136,6 @@ class SkyPlanTest {
         return blocked
     }
 
-    /** Counts vertices of non-ridge, non-sculpture batches that sit tall between the viewer `(0, 7)` and flight space `(0, 0)`. */
-    private fun countMiddleIntruders(world: PaintedWorld): Int {
-        var hits = 0
-        for (b in world.batches) {
-            if (b.layer == PaintLayer.RIDGES || b.layer == PaintLayer.SCULPTURE) continue
-            val pos = b.positions
-            for (i in pos.indices step 3) {
-                val x = pos[i]; val y = pos[i + 1]; val z = pos[i + 2]
-                if (y > 0.75f && z in -3.5f..6.2f && abs(x) < 2.8f) hits++
-            }
-        }
-        return hits
-    }
-
     @Test
     fun sunAndMiddleStayClearAcrossAllMoodsAnd200RandomSeeds() {
         val limits = PaintLimits()
@@ -173,7 +158,7 @@ class SkyPlanTest {
             val sunBlocked = countSunBlockingTriangles(world)
             assertEquals("seed=$seed mood=$mood had $sunBlocked triangles blocking the sun", 0, sunBlocked)
 
-            val middleHits = countMiddleIntruders(world)
+            val middleHits = world.countMiddleIntruders()
             assertEquals("seed=$seed mood=$mood had $middleHits tall vertices in the open middle", 0, middleHits)
 
             for (b in world.batches) {
@@ -279,7 +264,7 @@ class SkyPlanTest {
         assertTrue("Dragon triangles=${world.triangles} > ${limits.triangles}", world.triangles <= limits.triangles)
         assertNotNull(world.airMist)
         assertEquals("Dragon sun must be completely unobstructed", 0, countSunBlockingTriangles(world))
-        assertEquals("Dragon middle corridor must be open", 0, countMiddleIntruders(world))
+        assertEquals("Dragon middle corridor must be open", 0, world.countMiddleIntruders())
 
         val opaqueNear = world.batches.filter { !it.transparent && it.layer == PaintLayer.NEAR }
         var summitVerts = 0

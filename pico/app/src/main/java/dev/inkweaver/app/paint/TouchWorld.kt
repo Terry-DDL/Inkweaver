@@ -4,10 +4,13 @@ import dev.inkweaver.app.form.BodyFront
 import dev.inkweaver.app.form.DesignKind
 import dev.inkweaver.app.form.Eye
 import dev.inkweaver.app.form.FormDesign
-import dev.inkweaver.app.form.Setting
+import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
-import dev.inkweaver.app.touch.ItemInput
 import dev.inkweaver.app.touch.MoverFish
+import dev.inkweaver.app.touch.NearCue
+import dev.inkweaver.app.touch.NearSign
+import dev.inkweaver.app.touch.TouchKind
+import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
 import dev.inkweaver.app.touch.TouchTargets
 
@@ -19,34 +22,61 @@ internal object TouchWorld {
 
     /** The touchable things of [world], in pure data. A school target is matched to its mounted mover by its anchor fish. */
     fun targetsOf(world: PaintedWorld, design: FormDesign?): List<TouchTarget> {
-        val fish = world.movers.mapNotNull { m ->
-            if (!m.kind.schooling || m.items.isEmpty()) null
-            else MoverFish(
+        val fish = world.movers.filter { m -> m.kind.schooling && m.items.any { it.nearAnswer != null } }.associateBy { m ->
+            MoverFish(
                 FloatArray(m.items.size) { m.items[it].x },
                 FloatArray(m.items.size) { m.items[it].y },
                 FloatArray(m.items.size) { m.items[it].z },
                 FloatArray(m.items.size) { m.items[it].yaw },
             )
         }
-        val items = world.worldItems.mapNotNull { i ->
-            val isTree = i.kind == WorldKind.OLD_TREE; val isGuqin = i.kind == WorldKind.GUQIN
-            if (isTree || isGuqin) ItemInput(isTree, isGuqin, i.x, i.y + i.reach * 0.5f, i.z, i.reach, i.core) else null
-        }
+        val nearFish = fish.values.flatMap { it.items }.filter { it.nearAnswer != null }
         val isCreature = design?.kind == DesignKind.CREATURE && BodyFront.hasEyes(design)
         val frontAngle = if (design != null && (isCreature || BodyFront.drawnFront(design))) BodyFront.angle(design) else 0f
-        return TouchTargets.build(
+        val subjectsAndSchools = TouchTargets.build(
             subjectReach = world.sculptureReach,
             subjectY = sculptureMidY(world),
             creatureFrontX = creatureFrontX(design),
-            movers = fish,
-            items = items,
-            hasSeabed = world.setting == Setting.UNDERWATER,
+            movers = fish.keys.toList(),
+            items = emptyList(),
+            hasSeabed = false,
             // Group a mover's fish into schools exactly as the renderer does, so one target matches one school.
-            groupSchool = { mf -> MoverAnimator.schools(InstancePose.fromFieldCopies(packFish(mf))) },
+            groupSchool = { mf ->
+                val copies = fish.getValue(mf).items
+                MoverAnimator.schools(InstancePose.fromWorldItems(copies))
+                    .filter { members -> members.all { copies[it].nearAnswer != null } }
+            },
             creatureFrontAngle = frontAngle,
             isCreature = isCreature,
-        )
+        ).map { target ->
+            if (target.kind != TouchKind.SCHOOL) target else {
+                val anchor = nearFish.first { it.x == target.anchorX && it.z == target.anchorZ }
+                target.copy(nearCue = cue(anchor, NearSign.FISH))
+            }
+        }
+        val stationary = world.worldItems.mapNotNull { i ->
+            if (i.nearAnswer == null || i.kind.schooling) return@mapNotNull null
+            val (sign, height) = when (i.kind) {
+                WorldKind.GUQIN -> NearSign.STRING to 0.07f
+                WorldKind.PLUM -> NearSign.PETAL to 2.4f
+                WorldKind.LOTUS -> NearSign.RIPPLE to 0.35f
+                WorldKind.GIANT_CLAM -> NearSign.SHELL to 0.28f
+                WorldKind.LANTERN -> NearSign.LANTERN to 0.2f
+                WorldKind.CRANE -> NearSign.WING to 0f
+                else -> return@mapNotNull null
+            }
+            val kind = when (i.kind) {
+                WorldKind.GUQIN -> TouchKind.GUQIN
+                WorldKind.GIANT_CLAM -> TouchKind.SEABED
+                else -> TouchKind.ITEM
+            }
+            val r = i.reach.coerceIn(0.18f, 0.6f)
+            TouchTarget(kind, i.x, i.y + height * i.scale, i.z, r, r * 2, TouchShape.SPHERE, nearCue = cue(i, sign))
+        }
+        return subjectsAndSchools + stationary
     }
+
+    private fun cue(item: WorldItem, sign: NearSign) = NearCue(item.kind, sign, 4f + 6f * checkNotNull(item.nearAnswer))
 
     /** The mean height of the sculpture's vertices, the centre of the subject's touch sphere, on land as under water. */
     private fun sculptureMidY(world: PaintedWorld): Float {
@@ -63,14 +93,4 @@ internal object TouchWorld {
         return if (eyes.map { it.center.x }.average() < 0) -1f else 1f
     }
 
-    /** Packs one mover's fish into the [x, y, z, yaw, scale] buffer that [MoverAnimator.schools] groups by yaw. */
-    private fun packFish(mf: MoverFish): FloatArray {
-        val n = mf.xs.size
-        val out = FloatArray(n * InstancePose.FIELD_STRIDE)
-        for (i in 0 until n) {
-            val o = i * InstancePose.FIELD_STRIDE
-            out[o] = mf.xs[i]; out[o + 1] = mf.ys[i]; out[o + 2] = mf.zs[i]; out[o + 3] = mf.yaws[i]; out[o + 4] = 1f
-        }
-        return out
-    }
 }

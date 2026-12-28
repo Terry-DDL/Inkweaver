@@ -18,18 +18,18 @@ class NearSchoolTest {
     ) as DesignResult.Success).design
 
     @Test
-    fun underwaterWorldPlacesOneLargeSchoolNearThePersonAndOthersFurtherOut() {
+    fun underwaterWorldPlacesOneSmallSchoolNearThePersonAndOthersFurtherOut() {
         val layout = WorldLayout.of(carpDesign(), seed = 101L)
         val allFish = layout.items.filter { it.kind.schooling }
-        val near = allFish.filter { abs(it.yaw - WorldLayout.NEAR_SCHOOL_YAW) < 1e-4f }
-        val far = allFish.filter { abs(it.yaw - WorldLayout.NEAR_SCHOOL_YAW) >= 1e-4f }
-        assertTrue("Expected a near school of 5..8 fish, got ${near.size}", near.size in 5..8)
+        val near = allFish.filter { it.nearAnswer != null }
+        val far = allFish.filter { it.nearAnswer == null }
+        assertEquals("one small school", 4, near.size)
+        assertTrue(near.all { abs(it.yaw - WorldLayout.NEAR_SCHOOL_YAW) < 1e-4f })
         assertTrue("Expected far schools to stay further out", far.isNotEmpty())
         for (f in near) {
             val distToPerson = hypot(f.x, f.z - 7.0f)
-            assertTrue("Near fish should pass 1.5..3.0 m from person, got $distToPerson", distToPerson in 1.2f..3.2f)
-            assertTrue("Near fish should sit at chest/eye height, got y=${f.y}", f.y in 1.2f..1.8f)
-            assertTrue("Near fish should be large enough to see/hit, got scale=${f.scale}", f.scale >= 1.05f)
+            assertTrue("Near fish pass within two steps, got $distToPerson", distToPerson in 1.2f..2.5f)
+            assertTrue("Near fish should sit at chest height, got y=${f.y}", f.y in 1.1f..1.6f)
         }
         val farMinR = far.minOf { hypot(it.x, it.z) }
         assertTrue("Far schools should stay well outside viewer ring, minR=$farMinR", farMinR >= 8f)
