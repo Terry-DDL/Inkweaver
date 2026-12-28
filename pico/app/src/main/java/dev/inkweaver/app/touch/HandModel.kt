@@ -18,7 +18,7 @@ internal object HandModel {
     private val light = P3(-0.38f, 0.85f, 0.36f).unit()!!
     private val ink = P3(0.095f, 0.061f, 0.046f)
     /** Pale and neutral: it darkens white paper and lightens a night sky. Linear colour. */
-    private val tone = P3(0.46f, 0.50f, 0.49f)
+    private val tone = P3(0.31f, 0.35f, 0.35f)
     private val edge = P3(0.11f, 0.12f, 0.13f)
     private const val SEE = 0.45f
     private const val OUTLINE = 0.012f
