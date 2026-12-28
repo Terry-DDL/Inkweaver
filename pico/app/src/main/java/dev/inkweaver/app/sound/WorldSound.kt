@@ -38,7 +38,7 @@ class WorldSound internal constructor(
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
     private companion object {
-        val STRIKES = listOf(SoundEvent.WORLD_BLOW, SoundEvent.SEAL_STRIKE)
+        val STRIKES = listOf(SoundEvent.SEAL_STRIKE)
     }
 
     /** Creates a [WorldSound] backed by the PICO Spatial SDK. */
@@ -358,7 +358,6 @@ class WorldSound internal constructor(
     /** Called when Return (or Reset) begins from any active phase. Fades out loops and plays [SoundEvent.RETURN]. */
     fun onReturn() {
         if (released) return
-        pendingStrikes.remove(SoundEvent.WORLD_BLOW)
         pendingPlan = null
         activePlan = null
         middleDueSec = null
@@ -641,7 +640,6 @@ class WorldSound internal constructor(
 
     /** Immediately stops and closes all active/fading world loop and motion controllers. */
     fun silenceWorld() {
-        pendingStrikes.remove(SoundEvent.WORLD_BLOW)
         pendingPlan = null
         activePlan = null
         middleDueSec = null

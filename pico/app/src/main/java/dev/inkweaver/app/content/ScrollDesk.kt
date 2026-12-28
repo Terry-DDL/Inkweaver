@@ -130,9 +130,12 @@ internal class ScrollDesk {
         enter(DeskStep.OPEN)
     }
 
+    /** A blank sheet is on its way while the old one still rolls off: a pen may take it already. */
+    val blankComing: Boolean get() = wanted == null && (step == DeskStep.ROLLING || step == DeskStep.LEAVING)
+
     /** The pen came down on the sheet that is unrolling: it lies open at once, also one that was touched. */
     fun hurry() {
-        if (step == DeskStep.OPENING) swift = false
+        if (step == DeskStep.OPENING || blankComing) swift = false
         skip()
     }
 

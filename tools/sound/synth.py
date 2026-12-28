@@ -219,19 +219,6 @@ def fx_whoosh(rng, v):
     return fade([x * math.sin(math.pi * i / n) ** 1.8 for i, x in enumerate(nz)], 0.04, 0.1)
 
 
-def world_blow(rng, v):
-    """The blow that makes the world: a low, wide drum with an earth rumble and a long tail."""
-    seconds = 3.4 + 0.4 * v
-    n = int(seconds * RATE)
-    base = (62.0, 54.0)[v]
-    body = tone(seconds, lambda t: base * (1.0 + 0.9 * math.exp(-9.0 * t)))
-    rumble = low(noise(n, rng), 120)
-    out = []
-    for i in range(n):
-        t = i / RATE
-        hit = math.exp(-1.7 * t) * min(1.0, t / 0.012)
-        out.append(body[i] * 0.8 * hit + rumble[i] * 1.6 * math.exp(-1.1 * t) * min(1.0, t / 0.05))
-    return fade(out, 0.004, 0.9)
 
 
 def jade_crack(rng, _):
@@ -494,7 +481,6 @@ SHORT = {
     'fx_stone': (fx_stone, 3, EVENT_DB),
     'fx_metal': (fx_metal, 3, EVENT_DB),
     'fx_whoosh': (fx_whoosh, 3, EVENT_DB),
-    'world_blow': (world_blow, 2, EVENT_DB),
 }
 
 

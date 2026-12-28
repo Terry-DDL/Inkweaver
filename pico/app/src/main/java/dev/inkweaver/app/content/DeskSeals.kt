@@ -22,7 +22,6 @@ import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.PreparedMeshData
-import dev.inkweaver.app.paint.WorldSkyGround
 import dev.inkweaver.app.paint.WorldTextures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +45,7 @@ internal fun Canvas.drawSign(sign: String, cx: Float, cy: Float, high: Float, co
 }
 
 /**
- * The carved stone seals and the other small things that are touched: the water bowl, the rolled story scroll and the
- * ring that runs out from a strike in the air. Each is a group whose base is at its origin.
+ * The carved stone seals and the other small things that are touched: the water bowl and the rolled story scroll. Each is a group whose base is at its origin.
  */
 internal class DeskSeals {
     private val drawOrder = DrawOrderGroup.create()
@@ -65,11 +63,6 @@ internal class DeskSeals {
             light.enabled = share > 0.02f
             lightInk.setOpacity(share.coerceIn(0f, 1f))
         }
-    }
-
-    /** A thing that fades as a whole. */
-    class Fading(val entity: Entity, private val material: UnlitMaterial) {
-        fun fade(opacity: Float) = material.setOpacity(opacity.coerceIn(0f, 1f))
     }
 
     /** The seal of [kind]: the red one enters, the jade one returns. */
@@ -117,7 +110,9 @@ internal class DeskSeals {
         val light = unlit().also { it.setBaseColor(Color4(1f, 0.97f, 0.82f, 1f)) }
         val steps = (1..CRACK_STEPS).map { i ->
             val step = Entity().apply { setName("InkSealCrack$i") }.also { group.addChild(it) }
-            add(step, "SealCrack$i", data(SealModels.cracks(i / CRACK_STEPS.toFloat())), Vector3(0f, 0f, 0f), material = light, order = 98)
+            val lines = SealModels.cracks(i / CRACK_STEPS.toFloat())
+            // The first step may hold no line yet, and the engine takes no empty mesh.
+            if (lines.indices.isNotEmpty()) add(step, "SealCrack$i", data(lines), Vector3(0f, 0f, 0f), material = light, order = 98)
             step.enabled = false
             step
         }
@@ -176,25 +171,6 @@ internal class DeskSeals {
         return group
     }
 
-    /** A thin ring of radius one in the plane across the view. */
-    fun ring(): Fading {
-        val group = Entity().apply { setName("InkStrikeRing") }
-        val bitmap = Bitmap.createBitmap(RING_PX, RING_PX, Bitmap.Config.ARGB_8888)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF9FC7A8.toInt(); strokeWidth = RING_PX * 0.035f }
-        Canvas(bitmap).drawCircle(RING_PX * 0.5f, RING_PX * 0.5f, RING_PX * 0.46f, paint)
-        val material = painted(bitmap, "inkweaver_seal_ring")
-        add(group, "Ring", WorldSkyGround.buildPaperProxyQuad(2f, 2f), Vector3(0f, 0f, 0f), material = material, order = 110)
-        return Fading(group, material)
-    }
-
-    private fun painted(bitmap: Bitmap, name: String): UnlitMaterial {
-        val texture = WorldTextures.uploadBitmap(bitmap, name, premultiplied = false).also { textures += it }
-        return PaintedBatchRenderer.makeMaterial(
-            tex = texture, sampler = sampler, blending = BlendingMode.TRANSPARENT,
-            culling = MaterialCullingMode.NONE, depthWrite = false, opacity = 1f,
-        ).also { materials += it }
-    }
-
     private fun unlit() = PaintedBatchRenderer.makeMaterial(
         tex = null, sampler = null, blending = BlendingMode.TRANSPARENT,
         culling = MaterialCullingMode.BACK, depthWrite = true, opacity = 1f,
@@ -230,8 +206,7 @@ internal class DeskSeals {
         const val HALF_M = 0.0275f
         private const val BOUND_M = 0.13f
         private const val CRACK_STEPS = 8
-        private const val RING_PX = 256
-    }
+            }
 }
 
 /** Stands a small thing at [x], [y], [z], tipped by [pitch], turned by [yaw] and leaned by [roll] degrees. */

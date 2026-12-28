@@ -49,7 +49,7 @@ class WorldInMakingTest {
 
         // The answer arrives early: the rest runs up, the world holds its breath, then it changes.
         val took = answer(tl, gen)
-        assertTrue("run up and breath took $took s", took in 2.5f..3.2f)
+        assertTrue("run up took $took s", took in 0.5f..1.3f)
         assertEquals(Phase.HANDING_OVER, tl.phase)
         assertEquals(0f, tl.bloomProgress, 0f)
         advance(tl, EnterWorldTimeline.HANDOVER_SECONDS + 0.05f)
@@ -70,7 +70,7 @@ class WorldInMakingTest {
         }
         assertEquals(Phase.WAITING_INK, tl.phase)
         assertTrue(tl.makingElapsedSec > 25f)
-        assertTrue(answer(tl, gen) <= 3.2f)
+        assertTrue(answer(tl, gen) <= 1.3f)
         assertEquals(Phase.HANDING_OVER, tl.phase)
         advance(tl, EnterWorldTimeline.HANDOVER_SECONDS + EnterWorldTimeline.BLOOM_SECONDS + 0.2f)
         assertEquals(Phase.STEADY, tl.phase)
@@ -85,7 +85,7 @@ class WorldInMakingTest {
             assertEquals(0f, tl.bloomProgress, 0f)
         }
         assertEquals(Phase.WAITING_INK, tl.phase)
-        advance(tl, 5.0f)
+        advance(tl, 3.0f)
         assertEquals(Phase.BLOOMING, tl.phase)
         assertTrue("expected colour blooming after timeout, got ${tl.bloomProgress}", tl.bloomProgress > 0.1f)
         advance(tl, EnterWorldTimeline.BLOOM_SECONDS + 0.5f)
@@ -102,9 +102,9 @@ class WorldInMakingTest {
         advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + 5f)
         assertEquals(Phase.WAITING_INK, tl.phase)
         assertTrue(tl.releaseWait(gen))
-        advance(tl, 2.4f)
-        assertEquals("still making or holding its breath", Phase.WAITING_INK, tl.phase)
         advance(tl, 0.8f)
+        assertEquals("still writing the rest", Phase.WAITING_INK, tl.phase)
+        advance(tl, 0.6f)
         assertEquals(Phase.BLOOMING, tl.phase)
         advance(tl, EnterWorldTimeline.BLOOM_SECONDS + 0.1f)
         assertEquals(Phase.STEADY, tl.phase)
@@ -131,69 +131,122 @@ class WorldInMakingTest {
     }
 
     @Test
-    fun theWorldOnlyEverGrowsAndTheBigStepsComeFirst() {
+    fun theWorldOnlyEverGrowsAndComesSoftly() {
         var front = 0f
+        var stands = 0f
         var t = 0f
         while (t < 90f) {
-            val now = WorldInMaking.front(t)
-            assertTrue("the ink goes back at $t", now >= front)
-            front = now
+            assertTrue("the ink goes back at $t", WorldInMaking.front(t) >= front)
+            front = WorldInMaking.front(t)
+            val now = WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.RANGE, 1))
+            assertTrue("shakes or overshoots at $t", now >= stands && now <= 1f && now - stands < 0.05f)
+            stands = now
             t += 0.05f
         }
         assertEquals(WorldInMaking.GROUND_REACH, front, 1e-3f)
-        val blows = WorldInMaking.BLOWS
-        assertEquals("in order of time", blows.sortedBy { it.atSec }, blows)
-        for (from in 0 until 70 step 10) assertTrue("nothing new after $from s", blows.any { it.atSec > from && it.atSec <= from + 10 })
-        for ((a, b) in blows.filter { it.atSec <= 35f }.zipWithNext()) assertTrue("still between ${a.atSec} and ${b.atSec}", b.atSec - a.atSec <= 3f)
-        assertTrue(blows.last { it.atSec <= 35f }.atSec >= 32f)
-        val greatest = blows.filter { it.strength == blows.maxOf { b -> b.strength } }
-        assertEquals(listOf(WorldInMaking.Part.RANGE, WorldInMaking.Part.SKY_WASH), greatest.map { it.part })
-        assertTrue(greatest[0].atSec in 11f..13f && greatest[1].atSec in 23f..25f)
-        assertTrue(blows.filter { it.atSec > 35f }.maxOf { it.strength } < blows.filter { it.atSec <= 35f }.minOf { it.strength })
+        assertEquals(1f, stands, 0f)
     }
 
     @Test
-    fun aRangeOvershootsAndSettlesAndTheShudderDiesAway() {
-        assertEquals(0f, WorldInMaking.rise(1f, 2f), 0f)
-        assertTrue((0..30).maxOf { WorldInMaking.rise(2f + it * 0.05f, 2f) } > 1.02f)
-        assertEquals(1f, WorldInMaking.rise(3.5f, 2f), 1e-6f)
-        val blow = WorldInMaking.BLOWS.first()
-        assertTrue((1..10).any { abs(WorldInMaking.tremble(blow.atSec + it * 0.02f, 0f)) > 0.2f })
-        assertEquals("it has not reached 30 m yet", 0f, WorldInMaking.tremble(blow.atSec + 0.2f, 30f), 0f)
-        assertEquals(0f, WorldInMaking.tremble(100f, 0f), 0f)
+    fun theWindingIsOneCurveSlowThenFastAndSoftAtTheEnd() {
+        val angle = { s: Float -> CocoonMotion.angle(s) }
+        assertEquals("the first half turn takes two seconds", Math.PI.toFloat(), angle(2f), 0.5f)
+        var before = angle(0f)
+        var speed = 0f
+        var fastest = 0f
+        var s = 0.05f
+        while (s <= CocoonMotion.WIND_SECONDS - 0.01f) {
+            val now = (angle(s) - before) / 0.05f
+            assertTrue("back or standing still at $s", now > 0f || s < 0.2f)
+            assertTrue("a jolt at $s", abs(now - speed) < 0.7f)
+            speed = now
+            fastest = maxOf(fastest, now)
+            before = angle(s)
+            s += 0.05f
+        }
+        assertTrue("fast in the middle", fastest > 4f * (angle(2f) - angle(0f)) / 2f)
+        assertTrue("soft at the end: $speed", speed < 0.2f * fastest)
+        assertEquals(CocoonMotion.END_ANGLE, angle(CocoonMotion.WIND_SECONDS), 1e-3f)
+    }
+
+    /** Every direction from the eye, down to near the feet, is painted paper once the winding ends, and never nearer than 1.6 m. */
+    @Test
+    fun theClosedCocoonLeavesNoPlaceOpen() {
+        for (elDeg in -45..89) for (azDeg in -179..179 step 3) {
+            val el = Math.toRadians(elDeg.toDouble()).toFloat()
+            val az = Math.toRadians(azDeg.toDouble()).toFloat()
+            val layers = (0..1).sumOf { side ->
+                (0..CocoonMotion.TURNS).count { turn ->
+                    val a = (if (side == 0) az else -az).mod(2f * Math.PI.toFloat()) + turn * 2f * Math.PI.toFloat()
+                    a <= CocoonMotion.END_ANGLE && abs(el - CocoonMotion.middle(side, a)) <= CocoonMotion.half(side, a)
+                }
+            }
+            assertTrue("open at azimuth $azDeg elevation $elDeg", layers >= 1)
+            assertTrue("$layers see-through layers at azimuth $azDeg elevation $elDeg", layers <= 3)
+        }
+        assertTrue(CocoonMotion.RADIUS - 0.02f >= 1.6f)
+        assertEquals(0f, CocoonMotion.middle(0, Math.PI.toFloat()), 0f)
+        assertEquals(0f, CocoonMotion.middle(1, Math.PI.toFloat()), 0f)
+        for (turn in 1 until CocoonMotion.TURNS) assertTrue(CocoonMotion.edge(turn + 0.5f) < CocoonMotion.edge(turn - 0.5f))
+        for (turn in 0 until CocoonMotion.TURNS) assertEquals(1f, CocoonMotion.drawnBack(turn.toFloat(), 1f), 0f)
+        // Neighbouring pieces stay alike while the paper draws back, also straight ahead where one turn ends.
+        for (i in 0 until CocoonMotion.TURNS * 16) for (out in floatArrayOf(0.2f, 0.5f, 0.8f)) {
+            val here = CocoonMotion.drawnBack(i / 16f, out)
+            assertTrue(abs(here - CocoonMotion.drawnBack((i + 1) / 16f, out)) < 0.1f)
+            assertTrue(abs(CocoonMotion.edge(i / 16f) - CocoonMotion.edge((i + 1) / 16f)) < 0.02f)
+        }
     }
 
     @Test
-    fun theScrollPassesAtOneAndAHalfMetresOrMoreAndCloses() {
-        var front = 0f
-        var s = 0f
-        while (s <= EnterWorldTimeline.WAY_IN_SECONDS) {
-            val radius = ScrollMotion.RADIUS * ScrollMotion.scale(s)
-            assertTrue("nearer than the sheet at $s", radius >= 1.3f)
-            val now = ScrollMotion.front(s)
-            assertTrue("the paper rolls up again at $s", now >= front || s > ScrollMotion.CLOSED_AT && now > Math.PI - 0.2)
-            // Once paper is beside the person it is at arm's length and more.
-            if (now > ScrollMotion.HALF_SHEET + 0.01f) assertTrue("near paper at $s: $radius", radius >= 1.5f)
-            front = now
-            s += 0.02f
+    fun eachStrokeSetsDownSwellsAndEndsThinAndTheNextBeginsBeforeItEnds() {
+        for (seed in 1..20) {
+            val strokes = BrushPlan.strokes(seed)
+            for (stroke in strokes) {
+                assertTrue(stroke.seconds in 1f..2.5f)
+                val most = (0..20).maxOf { stroke.width(it / 20f) }
+                assertTrue(stroke.width(0f) in 0.3f * most..0.8f * most)
+                assertTrue(stroke.width(1f) < 0.15f * most)
+            }
+            val first = strokes.filter { it.atSec < BrushPlan.END_SEC - 3f }
+            for ((a, b) in first.zipWithNext()) assertTrue("a gap after ${a.atSec}", b.atSec < a.endSec)
+            assertTrue("green and red come early", first.first { it.kind == Written.GREEN }.atSec < 4f && first.first { it.kind == Written.BLOSSOM }.atSec < 6f)
+            assertTrue("the whole is written in about half a minute", first.last().endSec in 26f..WorldInMaking.END + 1f)
+            assertTrue("never the same twice", BrushPlan.strokes(seed + 1).first().path.toList() != strokes.first().path.toList())
         }
-        assertEquals(Math.PI.toFloat(), front, 1e-3f)
-        assertEquals(Math.PI.toFloat(), ScrollMotion.front(ScrollMotion.CLOSED_AT), 1e-3f)
     }
 
     @Test
-    fun theRangesStandUpFarthestFirstAndThePaperTearsFromTheMiddle() {
-        var out = 0f
-        while (out <= 1f) {
-            for (layer in 0..1) assertTrue("a nearer range leads at $out", ScrollMotion.standing(layer, 2.3f, out) >= ScrollMotion.standing(layer + 1, 2.3f, out))
-            assertTrue(ScrollMotion.paperLeft(0.3f, out) <= ScrollMotion.paperLeft(2.8f, out))
-            out += 0.02f
+    fun theSealBurstsOnlyWhenHeldLongEnough() {
+        val crush = SealCrush()
+        crush.held = true
+        repeat(20) { assertFalse(crush.tick(0.02f)) }
+        assertTrue(crush.cracks > 0.5f)
+        crush.held = false
+        repeat(20) { assertFalse(crush.tick(0.02f)) }
+        assertEquals("the cracks close again", 0f, crush.cracks, 0f)
+        crush.held = true
+        var bursts = 0
+        var at = 0f
+        for (i in 1..100) if (crush.tick(0.02f)) { bursts++; at = i * 0.02f }
+        assertEquals(1, bursts)
+        assertEquals(SealCrush.CRACK_SECONDS, at, 0.03f)
+    }
+
+    @Test
+    fun theSilkWayBackTakesUnderThreeSecondsAndTheSheetComesLast() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter(waitForAi = true)
+        assertTrue(tl.onWorldUploaded(tl.generation))
+        advance(tl, EnterWorldTimeline.WAY_IN_SECONDS + 4f)
+        tl.onReturn(silk = true)
+        var took = 0f
+        while (tl.phase == Phase.RETURNING) {
+            tl.tick(1f / 60f); took += 1f / 60f
+            if (tl.returnSec in 0f..2.1f) assertEquals("the sheet shows too early", 0f, tl.paperOpacity, 0f)
         }
-        for (layer in 0..2) assertEquals(1f, ScrollMotion.standing(layer, 4.5f, 1f), 1e-4f)
-        assertEquals(0f, ScrollMotion.paperLeft(Math.PI.toFloat(), 1f), 0f)
-        for (side in 0..1) for (layer in 0..2) for (i in 0..100) {
-            assertTrue(ScrollPainting.crest(side, layer, i / 100f) > ScrollPainting.FOOT[layer])
-        }
+        assertTrue("took $took", took in 2.5f..3f)
+        assertEquals(1f, tl.paperOpacity, 0f)
+        assertEquals(-1f, tl.returnSec, 0f)
     }
 
     @Test
@@ -204,16 +257,7 @@ class WorldInMakingTest {
     }
 
     @Test
-    fun theLinesOfTheBeingBreatheCalmly() {
-        var previous = WorldInMaking.inkTrembleShift(0f)
-        var t = 0f
-        while (t < 60f) {
-            val tr = WorldInMaking.inkTrembleShift(t)
-            assertTrue("tremble shift too large: $tr", tr in -0.012f..0.012f)
-            assertTrue("tremble flickers too fast", abs(tr - previous) < 0.005f)
-            previous = tr
-            t += 0.05f
-        }
+    fun theWaitingMotionComesToRest() {
         assertEquals(1f, WorldInMaking.gather(0f), 1e-4f)
         assertEquals(0f, WorldInMaking.gather(0.5f), 1e-4f)
     }

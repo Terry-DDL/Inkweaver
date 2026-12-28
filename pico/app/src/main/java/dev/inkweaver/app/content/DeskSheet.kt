@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -7,11 +8,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 
 /** A small red seal with a cut brush stroke instead of characters, [side] wide from [at], on the story scroll. */
@@ -26,17 +25,20 @@ internal fun DrawScope.drawRedSeal(at: Offset, side: Float) {
     cut(1.6f, 6.3f, 4.8f, 0.7f)
 }
 
-/** A seal's mark, [side] wide from [at]: the first cut out of a red square, the second red lines in a ring. */
+/** The two seals' own prints, painted once. */
+private val PRINTS = HashMap<SealKind, ImageBitmap>()
+
+private fun print(kind: SealKind): ImageBitmap = PRINTS.getOrPut(kind) {
+    Bitmap.createBitmap(SealModels.mark(kind, PRINT_PX), PRINT_PX, PRINT_PX, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+private const val PRINT_PX = 128
+
+/** A seal's mark, [side] wide from [at], as its stone prints it. */
 internal fun DrawScope.drawSealMark(kind: SealKind, at: Offset, side: Float) {
-    val red = PaperSheetStyle.SealVermilion
-    val centre = at + Offset(side / 2, side / 2)
-    if (kind == SealKind.FIRST) {
-        drawRect(red, at, Size(side, side))
-    } else {
-        drawCircle(red, side * 0.47f, centre, style = Stroke(side * 0.06f))
-    }
-    val ink = if (kind == SealKind.FIRST) PaperSheetStyle.PaperWarmFallback else red
-    drawIntoCanvas { it.nativeCanvas.drawSign(kind.sign, centre.x, centre.y, side * if (kind == SealKind.FIRST) 0.8f else 0.64f, ink.toArgb()) }
+    drawImage(
+        print(kind), dstOffset = IntOffset(at.x.toInt(), at.y.toInt()), dstSize = IntSize(side.toInt().coerceAtLeast(1), side.toInt().coerceAtLeast(1)),
+    )
 }
 
 /** The mark's side as a share of the canvas's width. */

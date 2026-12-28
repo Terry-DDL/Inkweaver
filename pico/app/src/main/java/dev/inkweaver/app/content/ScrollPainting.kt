@@ -26,7 +26,7 @@ import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 /**
  * The ink landscape of the unrolled scroll (IW-227), baked once. Each half of the ring has its own band of the
  * texture, the right one on top; `x` runs along a band from left to right as the person sees it, `h` from its foot (0)
- * to its top (1). The crests are also the shape of the layers that stand up from the paper.
+ * to its top (1). It is what the paper of the cocoon (IW-232) is painted with.
  */
 internal object ScrollPainting {
     const val WIDTH = 2048

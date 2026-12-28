@@ -107,8 +107,8 @@ internal fun FloatingFreeInkSheet(
     val washing = remember(washed) { Animatable(if (washed == null) 1f else 0f) }
     LaunchedEffect(washed) { washing.animateTo(1f, tween(WASH_MS, easing = LinearEasing)) }
     val washedInk = remember(washed) { washed?.let { StoryInk().at(listOf(it), 1f) } }
-    // The second seal's mark comes under the story when that is written.
-    val shownMarks = if (writing) marks.filter { it.kind != SealKind.SECOND } else marks
+    // Both marks are on the sheet when it is first seen again: the sign that one was in that world.
+    val shownMarks = marks
     if (inkState.strokes.isNotEmpty() || inkState.activeStroke != null) invited = true
     val density = LocalDensity.current.density.coerceAtLeast(0.5f)
     // The whole sheet takes the pen, its margins too; the ink lies within the canvas, whose place and size these are.

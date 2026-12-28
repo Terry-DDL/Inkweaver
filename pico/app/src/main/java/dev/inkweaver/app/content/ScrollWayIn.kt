@@ -1,198 +1,210 @@
 package dev.inkweaver.app.content
 
-import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
+import com.pico.spatial.core.math.EulerAngles
+import dev.inkweaver.app.paint.PaintedBatchRenderer
+import kotlin.math.pow
 import dev.inkweaver.app.paint.InkPiece
 import dev.inkweaver.app.paint.InkShape
 import dev.inkweaver.app.paint.PaperPlaceTones
-import dev.inkweaver.app.paint.WorldInMaking
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Where the paper of the way in is [s] seconds after it was struck, and [out] of its way off (0..1). Pure Kotlin. */
-internal object ScrollMotion {
-    /** The ring of paper stands this far from the eye; the sheet starts nearer, at its own place. */
+/**
+ * The course of the cocoon (IW-232): two rods carry the painted paper round and round the person, one winding slowly
+ * upward, the other downward. Angles are in radians about the eye, `side` 0 goes right and up, 1 left and down. Pure Kotlin.
+ */
+internal object CocoonMotion {
+    /** The wound paper stands this far from the eye; the sheet starts nearer, at its own place. */
     const val RADIUS = 1.75f
     val START_SCALE = -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z / RADIUS
-    /** Half of the sheet's own angle, in radians. */
+    /** Half of the sheet's own angle. */
     val HALF_SHEET = atan2(ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f, -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z)
+    /** Half of the sheet's height as an angle: the band begins as high as the sheet. */
+    val SHEET_BAND = atan2(ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f, -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z)
 
-    private const val OFF_AT = 0.12f
-    const val ROD_SECONDS = 1.6f
-    /** The rods meet behind the person. */
-    const val CLOSED_AT = OFF_AT + ROD_SECONDS
+    const val WIND_SECONDS = 6f
+    const val TURNS = 3
+    val END_ANGLE = TURNS * 2f * PI.toFloat()
 
-    /** How big the scroll is about the eye: it dents, springs, and draws back to [RADIUS]. Never nearer than at first. */
-    fun scale(s: Float): Float {
-        val spring = 0.07f * exp(-s / 0.18f) * abs(sin(s * 16f))
-        return START_SCALE + (1f - START_SCALE) * smoothstep(0.02f, 0.22f, s) + spring
+    /** The sheet draws back to [RADIUS] while the rods set off. */
+    fun scale(s: Float): Float = START_SCALE + (1f - START_SCALE) * smoothstep(0f, 1.2f, s)
+
+    /** How far round each rod has come [s] seconds after the seal: one curve, slow, then fast, soft at the end. */
+    fun angle(s: Float): Float {
+        val u = (s / WIND_SECONDS).coerceIn(0f, 1f).toDouble().pow(1.15).toFloat()
+        return HALF_SHEET + (END_ANGLE - HALF_SHEET) * u * u * u * (u * (u * 6f - 15f) + 10f)
     }
 
-    /** How far round, from straight ahead to each side, the paper has unrolled: fast off, and a spring at the end. */
-    fun front(s: Float): Float {
-        if (s >= CLOSED_AT) {
-            val t = s - CLOSED_AT
-            return PI.toFloat() - 0.14f * exp(-t / 0.2f) * abs(sin(t * 13f))
-        }
-        val u = 1f - ((s - OFF_AT) / ROD_SECONDS).coerceIn(0f, 1f)
-        return HALF_SHEET + (PI.toFloat() - HALF_SHEET) * (1f - u * u * sqrt(u))
+    /** The height of the band's middle at [a]: level for the first half turn, so that the two meet behind. */
+    fun middle(side: Int, a: Float): Float {
+        val turns = (a - PI.toFloat()).coerceAtLeast(0f) / (END_ANGLE - PI.toFloat())
+        return if (side == 0) RISE_TO * turns else -SINK_TO * turns
     }
 
-    private fun sqrt(x: Float) = kotlin.math.sqrt(x)
-
-    /** The wave the paper makes behind the rods, as a share of the radius at the angle [a]. */
-    fun wave(a: Float, s: Float): Float {
-        val behind = front(s) - a
-        if (behind <= 0f || a <= HALF_SHEET) return 0f
-        return 0.07f * sin(behind * 9f) * exp(-behind * 1.8f) * exp(-(s - CLOSED_AT).coerceAtLeast(0f) / 0.35f) * smoothstep(HALF_SHEET, HALF_SHEET + 0.4f, a)
+    /** Half the height of the band at [a]. */
+    fun half(side: Int, a: Float): Float {
+        val wide = if (side == 0) 0.5f else 0.3f
+        return SHEET_BAND + (wide - SHEET_BAND) * smoothstep(HALF_SHEET, 2f * PI.toFloat(), a)
     }
 
-    /** How far the [layer]th range (0 the farthest) has stood up. It begins to leave the paper while the world is awaited. */
-    fun standing(layer: Int, s: Float, out: Float): Float {
-        val early = 0.012f * (1f - exp(-(s - CLOSED_AT - 0.4f * layer).coerceAtLeast(0f) / 4f))
-        val from = 0.14f * layer
-        return early + (1f - early) * smoothstep(from, from + 0.65f, out)
+    /**
+     * How strong the paper is at the middle and at the edges, [turns] times round: each turn paler than the last, and
+     * without a step, where the two halves of the circle meet straight ahead.
+     */
+    fun core(turns: Float): Float = 1f - 0.04f * (turns - 0.5f).coerceIn(0f, TURNS - 1f)
+    fun edge(turns: Float): Float = 0.55f * (1f - 0.3f * (turns - 0.5f).coerceIn(0f, TURNS - 1f))
+
+    /**
+     * How far the paper [turns] times round has drawn back into depth when the whole has drawn back [out]: the newest
+     * first, piece after piece, so that no hard edge stands in the picture.
+     */
+    fun drawnBack(turns: Float, out: Float): Float {
+        val from = 0.54f * (1f - (turns / TURNS).coerceIn(0f, 1f))
+        return smoothstep(from, from + 0.46f, out)
     }
 
-    /** How much of the paper at the angle [a] is left: it tears away from the middle. */
-    fun paperLeft(a: Float, out: Float): Float {
-        val at = 0.2f + 0.68f * a / PI.toFloat()
-        return 1f - ((out - at) / 0.12f).coerceIn(0f, 1f)
-    }
+    private const val RISE_TO = 1.8f
+    private const val SINK_TO = 0.9f
 }
 
 /**
- * Into the scroll (IW-227): two rods run round to behind the person with the painted paper between them; its ranges
- * stand up from it one behind another and become the ranges of the ink world, and the paper tears away from the middle.
- * Everything is built about the eye, so that growing it moves it away without changing how it looks.
+ * The cocoon itself. Everything is built about the eye, so that growing it moves it away without changing how it looks.
  */
 internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     private val eyeY = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y
     val order: DrawOrderGroup = DrawOrderGroup.create()
     val holder = Entity().apply { setName("InkScroll") }
     private val pieces = ArrayList<InkPiece>()
-    private val halfHigh = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f / ScrollMotion.START_SCALE
-    private val step = PI.toFloat() / PER_SIDE
+    private val halfHigh = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f / CocoonMotion.START_SCALE
 
     private var paper: List<InkPiece> = emptyList()
-    private var layers: List<InkPiece> = emptyList()
     private val rods = List(2) { piece("rod_$it", rod(), 116) }
-    private val seal = piece("seal_ring", sealRing(), 117)
+    private val threads = List(THREADS) { piece("thread_$it", thread(31L + it), 112) }
 
     val painted: Boolean get() = paper.isNotEmpty()
 
-    /** Where the seal struck, for the red ring. */
-    var struck: Vector3? = null
-
-    /** The paper and its ranges, once their picture is on the GPU. */
+    /** The paper, once its picture is on the GPU. */
     fun paint(picture: TextureResource) {
         if (painted) return
-        paper = List(2 * PER_SIDE) { piece("paper_$it", sheet(it % 2, it / 2), 110, picture) }
-        layers = List(ScrollPainting.LAYERS * 2) { piece("layer_$it", range(it % 2, it / 2), 111 + it / 2, picture) }
+        // Pieces at one distance are drawn in any order, and show as patches: each ribbon of each turn has its own place.
+        paper = List(2 * SEGMENTS) { piece("paper_$it", band(it % 2, it / 2), PAPER_ORDER + 2 * (it / 2 / PER_TURN) + it % 2, picture) }
     }
 
     /**
-     * The way in [s] seconds after the strike and [out] of its way off; [s] below zero and nothing of it is there.
-     * [gone] is how far the world's own range has taken the place of each painted one.
+     * The winding [s] seconds after the seal, [out] of it drawn back into depth; [s] below zero and nothing of it is
+     * there. [waiting] is how strongly the fine threads go on while the world is not up yet, [seed] sets them anew.
      */
-    fun show(s: Float, out: Float, fade: Float, gone: (Int) -> Float) {
+    fun show(s: Float, out: Float, fade: Float, waiting: Float = 0f, seed: Int = 0) {
         if (s < 0f || !painted) { pieces.forEach { it.show(0f) }; return }
-        val k = ScrollMotion.scale(s)
-        val front = ScrollMotion.front(s)
-        val closed = s >= ScrollMotion.CLOSED_AT
+        val k = CocoonMotion.scale(s)
+        val a = CocoonMotion.angle(s)
         for ((i, part) in paper.withIndex()) {
-            val from = (i / 2) * step
-            val mid = from + step * 0.5f
-            val there = from < ScrollMotion.HALF_SHEET || closed || mid < front
-            val left = ScrollMotion.paperLeft(mid, out)
-            // A torn piece falls outwards and down.
-            val torn = 1f - left
-            val r = k * (1f + ScrollMotion.wave(mid, s) + 0.45f * torn)
-            part.show(if (there) left * fade else 0f, Vector3(0f, eyeY - 0.35f * torn * torn, 0f), Vector3(r, k, r))
-        }
-        for ((i, layer) in layers.withIndex()) {
             val n = i / 2
-            val up = ScrollMotion.standing(n, s, out)
-            val far = 1f + (DEPTH[n] - 1f) * up
-            val high = 1f + (DEPTH[n] * TALLER - 1f) * up
-            // The vertices are heights from the eye; standing, the foot of the range comes down to the ground.
-            val foot = (ScrollPainting.FOOT[n] * 2f - 1f) * halfHigh
-            val footY = (eyeY + foot) * (1f - up)
-            val there = out > 0f || s > ScrollMotion.CLOSED_AT + 0.4f * n
-            layer.show(if (there) (1f - gone(n)) * fade else 0f, Vector3(0f, footY - foot * high, 0f), Vector3(k * far, high, k * far))
+            val back = CocoonMotion.drawnBack((n + 0.5f) / PER_TURN, out)
+            // The piece at the rod comes in as the rod passes over it.
+            val there = ((a - n * STEP) / STEP).coerceIn(0f, 1f)
+            val ahead = if ((n + 1) * STEP <= CocoonMotion.HALF_SHEET + STEP) 1f else there
+            val r = k * (1f + 4f * back * back)
+            part.show(ahead * (1f - back) * fade, Vector3(0f, eyeY, 0f), Vector3(r, r, r))
         }
-        val rodThere = smoothstep(0.04f, 0.14f, s) * (1f - smoothstep(0.8f, 0.95f, out)) * fade
-        for ((i, rod) in rods.withIndex()) {
+        val rodThere = smoothstep(0.05f, 0.4f, s) * (1f - smoothstep(4.6f, CocoonMotion.WIND_SECONDS, s)) * fade
+        for ((side, rod) in rods.withIndex()) {
             // Side by side where they meet, not one in the other.
-            val a = minOf(front, PI.toFloat() - 0.025f) * if (i == 0) 1f else -1f
-            val r = ScrollMotion.RADIUS * k * 0.985f
-            rod.show(rodThere, Vector3(sin(a) * r, eyeY, -cos(a) * r), Vector3(k))
+            val az = a * (if (side == 0) 1f else -1f) + if (side == 0) -0.012f else 0.012f
+            val el = CocoonMotion.middle(side, a)
+            val r = CocoonMotion.RADIUS * k * 0.985f
+            rod.show(rodThere)
+            if (rod.shown) PaintedBatchRenderer.setTransform(
+                rod.entity,
+                pos = Vector3(sin(az) * cos(el) * r, eyeY + sin(el) * r, -cos(az) * cos(el) * r),
+                eulerDeg = EulerAngles(el * DEG, -az * DEG, 0f),
+                scale = Vector3(k, k * CocoonMotion.half(side, a) / CocoonMotion.SHEET_BAND, k),
+            )
         }
-        val run = (s / 0.9f).coerceIn(0f, 1f)
-        val grow = 0.08f + 1.25f * (1f - (1f - run) * (1f - run))
-        val from = struck ?: Vector3(0f, eyeY, -ScrollMotion.RADIUS * k + 0.02f)
-        seal.show((1f - smoothstep(0.35f, 0.9f, s)) * fade, from, Vector3(grow, grow, 1f))
+        val random = Random(seed * 977L + 5L)
+        for ((i, piece) in threads.withIndex()) {
+            val start = random.nextFloat() * 6.28f
+            val speed = (0.25f + 0.35f * random.nextFloat()) * if (i % 2 == 0) 1f else -1f
+            val el = (random.nextFloat() - 0.4f) * 1.1f + 0.2f * sin(s * (0.21f + 0.07f * i) + start)
+            piece.show(waiting * fade * (0.6f + 0.4f * sin(s * 0.8f + start)))
+            if (piece.shown) PaintedBatchRenderer.setTransform(
+                piece.entity,
+                pos = Vector3(0f, eyeY, 0f),
+                eulerDeg = EulerAngles(el * DEG * 0.35f, (start + speed * s) * DEG, el * DEG * 0.2f),
+                scale = Vector3(k, k, k),
+            )
+        }
     }
 
     fun release() {
         pieces.forEach { it.release() }; pieces.clear()
-        paper = emptyList(); layers = emptyList()
+        paper = emptyList()
     }
 
     private fun piece(name: String, shape: InkShape, at: Int, picture: TextureResource? = null) =
         InkPiece("scroll_$name", shape, order, at, holder, picture, sampler).also { pieces += it }
 
-    /** A point of the ring at the angle [a] to the [side] (0 right, 1 left), [h] up the band, with its place in the picture. */
-    private fun InkShape.at(side: Int, a: Float, h: Float, alpha: Float, radius: Float = ScrollMotion.RADIUS): Int {
-        val signed = if (side == 0) a else -a
-        val along = (a / PI.toFloat()).coerceIn(0f, 1f)
-        val x = if (side == 0) along else 1f - along
-        uvs += Vector2(x, (if (side == 0) 0.5f else 0f) + h * 0.5f)
-        return point(sin(signed) * radius, (h * 2f - 1f) * halfHigh, -cos(signed) * radius, WHITE, alpha)
-    }
-
-    /** One strip of paper; its long edges are ragged and fit those of its neighbours. */
-    private fun sheet(side: Int, n: Int): InkShape = InkShape().apply {
-        val rows = 7
-        fun edge(k: Int, row: Int): Float =
-            if (k == 0 || k == PER_SIDE) k * step else k * step + (Random(k * 131L + row * 17L + side).nextFloat() - 0.5f) * step * 0.7f
-        val columns = (0..2).map { c ->
-            (0..rows).map { row ->
-                val a = edge(n, row) + (edge(n + 1, row) - edge(n, row)) * c / 2f
-                at(side, a, row.toFloat() / rows, 1f)
+    /**
+     * One piece of the wound band, from the rod's angle `n * STEP` to the next; pale towards its two edges. The painting
+     * belongs to the direction, not to the ribbon: layers that lie over one another show the same, and no patch.
+     */
+    private fun band(side: Int, n: Int): InkShape = InkShape().apply {
+        val columns = 3
+        val turn = n / PER_TURN
+        val turned = if (side == 0) 1f else -1f
+        // Which half of the circle this piece lies in; no piece reaches across from one to the other.
+        val middleAz = ((turned * (n + 0.5f) * STEP).mod(TAU))
+        val right = middleAz < PI.toFloat()
+        val halfStart = turned * (n + 0.5f) * STEP - if (right) middleAz else middleAz - TAU
+        val columnsOf = (0..columns).map { c ->
+            val a = (n + c.toFloat() / columns) * STEP
+            val az = turned * a
+            val from = (kotlin.math.abs(az - halfStart) / PI.toFloat()).coerceIn(0f, 1f)
+            val x = if (right) from else 1f - from
+            val middle = CocoonMotion.middle(side, a)
+            val half = CocoonMotion.half(side, a)
+            // A later turn lies a hair inside the earlier one.
+            val r = CocoonMotion.RADIUS - 0.004f * turn - 0.002f * side
+            (0..ROWS).map { row ->
+                val h = row * 2f / ROWS - 1f
+                val el = (middle + half * h).coerceIn(-1.45f, PI.toFloat() * 0.5f)
+                // Above and below the picture there is bare paper and mist.
+                val up = (0.5f + el / (2f * CocoonMotion.SHEET_BAND)).coerceIn(0.004f, 0.996f)
+                uvs += Vector2(x, (if (right) 0.5f else 0f) + up * 0.5f)
+                val core = CocoonMotion.core(a / TAU)
+                val alpha = core + (CocoonMotion.edge(a / TAU) - core) * smoothstep(0.6f, 1f, kotlin.math.abs(h))
+                point(sin(az) * cos(el) * r, sin(el) * r, -cos(az) * cos(el) * r, WHITE, alpha)
             }
         }
-        for (c in 0 until 2) for (row in 0 until rows) quad(columns[c][row], columns[c + 1][row], columns[c + 1][row + 1], columns[c][row + 1])
+        for (c in 0 until columns) for (row in 0 until ROWS) {
+            quad(columnsOf[c][row], columnsOf[c + 1][row], columnsOf[c + 1][row + 1], columnsOf[c][row + 1])
+        }
     }
 
-    /** The painted range [layer] of one side, cut along its crest and losing itself towards its foot. */
-    private fun range(side: Int, layer: Int): InkShape = InkShape().apply {
-        val n = 160
-        val foot = ScrollPainting.FOOT[layer]
-        for (k in 0..n) {
-            val a = PI.toFloat() * k / n
-            val x = if (side == 0) k.toFloat() / n else 1f - k.toFloat() / n
-            val crest = ScrollPainting.crest(side, layer, x)
-            val r = ScrollMotion.RADIUS - 0.004f * (layer + 1)
-            at(side, a, foot, 0f, r)
-            at(side, a, foot + (crest - foot) * 0.55f, 0.85f, r)
-            at(side, a, crest + 0.006f, 1f, r)
+    /** A fine pale thread of silk, a third of the way round, losing itself at both ends. */
+    private fun thread(seed: Long): InkShape = InkShape().apply {
+        val silk = PaperPlaceTones.linear(0xF6EFDD)
+        val random = Random(seed)
+        val span = 1.6f + random.nextFloat()
+        val n = 24
+        for (i in 0..n) {
+            val u = i.toFloat() / n
+            val az = span * u
+            val half = 0.004f + 0.012f * sin(u * PI.toFloat())
+            val el = 0.08f * sin(u * 5f + seed)
+            val r = CocoonMotion.RADIUS - 0.02f
+            for (h in floatArrayOf(-half, half)) point(sin(az) * cos(el + h) * r, sin(el + h) * r, -cos(az) * cos(el + h) * r, silk, 0.7f * sin(u * PI.toFloat()))
         }
-        for (k in 0 until n) {
-            val i = k * 3
-            quad(i, i + 3, i + 4, i + 1)
-            quad(i + 1, i + 4, i + 5, i + 2)
-        }
+        for (i in 0 until n) quad(i * 2, i * 2 + 2, i * 2 + 3, i * 2 + 1)
     }
 
     private fun rod(): InkShape = InkShape().apply {
@@ -208,48 +220,32 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
                 quad(point(cos(a) * r, y0, sin(a) * r, rgb, 1f), point(cos(b) * r, y0, sin(b) * r, rgb, 1f), point(cos(b) * r, y1, sin(b) * r, dark, 1f), point(cos(a) * r, y1, sin(a) * r, dark, 1f))
             }
         }
-        drum(0.032f, -high, high, light, wood)
-        drum(0.046f, high, high + 0.04f, wood, knob)
-        drum(0.046f, -high - 0.04f, -high, wood, knob)
-    }
-
-    /** The red-black ring that runs out from the strike, a quarter metre in radius. */
-    private fun sealRing(): InkShape = InkShape().apply {
-        val red = PaperPlaceTones.linear(0xA32A1E)
-        val ink = PaperPlaceTones.linear(0x1E1612)
-        val n = 48
-        for (k in 0..n) {
-            val a = k * 2f * PI.toFloat() / n
-            val ragged = 1f + 0.05f * sin(a * 9f) + 0.03f * sin(a * 23f)
-            val x = cos(a) * 0.25f * ragged; val y = sin(a) * 0.25f * ragged
-            point(x * 0.78f, y * 0.78f, 0f, red, 0f)
-            point(x * 0.92f, y * 0.92f, 0f, red, 0.95f)
-            point(x, y, 0f, ink, 0.9f)
-            point(x * 1.06f, y * 1.06f, 0f, ink, 0f)
-        }
-        for (k in 0 until n) {
-            val i = k * 4
-            for (r in 0..2) quad(i + r, i + r + 1, i + r + 5, i + r + 4)
-        }
+        drum(0.024f, -high, high, light, wood)
+        drum(0.036f, high, high + 0.03f, wood, knob)
+        drum(0.036f, -high - 0.03f, -high, wood, knob)
     }
 
     private companion object {
-        const val PER_SIDE = 24
-        /** How many times farther than the paper each range stands, far to near, and how much taller than that. */
-        val DEPTH = floatArrayOf(30f, 21f, 13f)
-        const val TALLER = 1.1f
+        const val PER_TURN = 16
+        const val SEGMENTS = PER_TURN * CocoonMotion.TURNS
+        val STEP = 2f * PI.toFloat() / PER_TURN
+        const val THREADS = 5
+        const val PAPER_ORDER = 104
+        const val DEG = (180.0 / PI).toFloat()
+        /** Strips across the band: enough for the picture to keep its shape where the band is higher than it. */
+        const val ROWS = 12
+        val TAU = 2f * PI.toFloat()
         val WHITE = floatArrayOf(1f, 1f, 1f)
     }
 }
 
 /**
- * The person's lines, the heart of the wait (IW-227): they lift off the paper, float before the person as thick wet
- * ink, tremble at each blow, draw ink in from all round, and go to where the being appears.
+ * The person's lines, the heart of the wait (IW-227): they lift off the paper, hang still before the person as wet
+ * ink, and go to where the being appears.
  */
 internal class HeartLines(private val sampler: MaterialTextureSampler, private val order: DrawOrderGroup) {
     val holder = Entity().apply { setName("InkHeart") }
     private var lines: List<InkPiece> = emptyList()
-    private var drawn: List<InkPiece> = emptyList()
     private var centre = Vector3.ZERO
 
     /** [picture] shows the lines alone on a sheet; [middle] is where their middle lies on it, from the sheet's middle. */
@@ -267,63 +263,33 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
         }
         // Three skins one behind another give the ink its body.
         lines = List(3) { InkPiece("heart_line_$it", quad, order, 122 - it, holder, picture, sampler) }
-        drawn = List(STREAMS) { InkPiece("heart_stream_$it", stream(227L + it), order, 119, holder) }
     }
 
-    /** [s] seconds after the strike, [shudder] of the latest blow, [going] 0..1 towards [being]. */
-    fun show(alpha: Float, s: Float, shudder: Float, going: Float, being: Vector3) {
-        if (alpha <= 0f) { lines.forEach { it.show(0f) }; drawn.forEach { it.show(0f) }; return }
+    /** [s] seconds after the seal, [going] 0..1 towards [being]. The lines hang still before the person. */
+    fun show(alpha: Float, s: Float, going: Float, being: Vector3) {
+        if (alpha <= 0f) { lines.forEach { it.show(0f) }; return }
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-        val up = smoothstep(0.05f, 1.3f, s)
-        val struck = 0.02f * exp(-s / 0.25f) * sin(s * 40f)
+        val up = smoothstep(0.1f, 2f, s)
         val from = Vector3(c.x + centre.x, c.y + centre.y, c.z + 0.004f)
-        val floating = Vector3(centre.x * 0.7f, c.y - 0.02f + 0.012f * sin(s * 1.3f), -1.45f)
+        val floating = Vector3(centre.x * 0.7f, c.y - 0.02f, -1.45f)
         val go = smoothstep(0f, 1f, going)
         fun mix(a: Float, b: Float, k: Float) = a + (b - a) * k
         val at = Vector3(
-            mix(mix(from.x, floating.x, up), being.x, go) + shudder * 0.018f + struck,
-            mix(mix(from.y, floating.y, up), being.y, go) + shudder * 0.012f,
+            mix(mix(from.x, floating.x, up), being.x, go),
+            mix(mix(from.y, floating.y, up), being.y, go),
             mix(mix(from.z, floating.z, up), being.z, go),
         )
-        val size = mix(1f, 1.12f, up) * (1f + 0.06f * abs(shudder)) * (1f + 0.012f * sin(s * 2.3f))
+        val size = mix(1f, 1.12f, up)
+        // Thin while it waits; it fills with ink as it sets off to become the being.
+        val full = smoothstep(0f, 0.35f, going)
         for ((i, line) in lines.withIndex()) {
             val behind = Vector3(at.x, at.y - 0.0015f * i * up, at.z - 0.012f * i * up)
-            line.show(alpha * if (i == 0) 1f else 0.75f * up, behind, Vector3(size, size, 1f))
-        }
-        // Ink comes from all round and goes into the lines.
-        for ((i, piece) in drawn.withIndex()) {
-            val phase = (s / STREAM_SECONDS + i.toFloat() / STREAMS).rem(1f)
-            val reach = 1.3f - 1.2f * phase * phase
-            piece.show(alpha * up * (1f - go) * sin(phase * PI.toFloat()) * 0.85f, Vector3(at.x, at.y, at.z - 0.02f), Vector3(reach, reach, 1f))
+            line.show(alpha * if (i == 0) 0.8f + 0.2f * full else (0.25f + 0.65f * full) * up, behind, Vector3(size, size, 1f))
         }
     }
 
     fun release() {
-        (lines + drawn).forEach { it.release() }
-        lines = emptyList(); drawn = emptyList()
-    }
-
-    /** Drops with tails, pointing to the middle, on a ring of half a metre. */
-    private fun stream(seed: Long): InkShape = InkShape().apply {
-        val ink = PaperPlaceTones.linear(0x1B1815)
-        val random = Random(seed)
-        repeat(9) {
-            val a = (it + random.nextFloat()) * 2f * PI.toFloat() / 9f
-            val r = 0.34f + 0.22f * random.nextFloat()
-            val w = 0.006f + 0.009f * random.nextFloat()
-            val long = 0.06f + 0.1f * random.nextFloat()
-            val x = cos(a); val y = sin(a)
-            val head = point(x * r - y * w, y * r + x * w, 0f, ink, 0.95f)
-            val other = point(x * r + y * w, y * r - x * w, 0f, ink, 0.95f)
-            val nose = point(x * (r - w * 2f), y * (r - w * 2f), 0f, ink, 0.95f)
-            val tail = point(x * (r + long) - y * w * 2f, y * (r + long) + x * w * 2f, 0f, ink, 0f)
-            tri(head, nose, other)
-            tri(head, other, tail)
-        }
-    }
-
-    private companion object {
-        const val STREAMS = 5
-        const val STREAM_SECONDS = 2.4f
+        lines.forEach { it.release() }
+        lines = emptyList()
     }
 }

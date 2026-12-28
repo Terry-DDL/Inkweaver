@@ -9,5 +9,5 @@ internal object UiText {
     const val INVITE = "Draw anything. Then press the red seal."
 
     /** Beside the second seal in the world. */
-    const val END_HINT = "Press to end this world."
+    const val END_HINT = "Hold to return"
 }

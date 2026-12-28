@@ -479,7 +479,6 @@ class WorldSceneController {
         if (waitingInk || (inHandover && !colourChange)) {
             val weight = if (inHandover) WorldInMaking.gather(lastHandover) else 1f
             standing?.applyMaking(makingElapsedSec, weight, inHandover)
-            making.standOn(standing?.terrain)
             making.advance(makingElapsedSec, weight * lastWorldOpacity)
             makingLeft = weight; madeAt = makingElapsedSec
             if (!inHandover) {

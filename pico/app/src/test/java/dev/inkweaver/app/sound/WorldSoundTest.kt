@@ -651,26 +651,26 @@ class WorldSoundTest {
         })
         var now = 0L
         val sound = WorldSound(originOffset, fake, nanoTime = { now })
-        sound.play(SoundEvent.WORLD_BLOW)
+        sound.play(SoundEvent.SEAL_STRIKE)
         val preload = async { sound.preload() }
         try {
             withTimeout(5000) { musicLoading.await() }
             assertFalse(sound.isLoaded)
-            assertEquals(1, fake.eventsPlayed.count { it == "ev_world_blow" })
+            assertEquals(1, fake.eventsPlayed.count { it == "ev_seal_strike" })
 
             sound.setForeground(false)
             sound.play(SoundEvent.SEAL_STRIKE)
             now += 300_000_000L
             sound.setForeground(true)
-            assertEquals(1, fake.eventsPlayed.count { it == "ev_seal_strike" })
+            assertEquals(2, fake.eventsPlayed.count { it == "ev_seal_strike" })
             sound.onReturn()
-            assertTrue(fake.controllers.single { it.label.startsWith("ev_seal_strike_") }.isPlaying)
+            assertTrue(fake.controllers.any { it.label.startsWith("ev_seal_strike_") && it.isPlaying })
 
             sound.setForeground(false)
             sound.play(SoundEvent.SEAL_STRIKE)
             now += 301_000_000L
             sound.setForeground(true)
-            assertEquals(1, fake.eventsPlayed.count { it == "ev_seal_strike" })
+            assertEquals(2, fake.eventsPlayed.count { it == "ev_seal_strike" })
         } finally {
             preload.cancel()
             finishMusic.countDown()
@@ -705,7 +705,7 @@ class WorldSoundTest {
         assertTrue(musicAssets.all { it.closeCount == 1 })
         sound.preload()
         assertTrue(sound.isLoaded)
-        assertEquals(1, fake.assets.count { it.label == "ev_world_blow_0" })
+        assertEquals(1, fake.assets.count { it.label == "ev_seal_strike_0" })
         sound.release()
         fake.assertEverythingClosedOnce()
     }

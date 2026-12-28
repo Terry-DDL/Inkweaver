@@ -32,17 +32,20 @@ class EnterWorldTimeline {
     }
 
     companion object {
-        /** The rods have run round: the soonest the paper tears away. */
-        const val OPEN_SECONDS = 2.3f
-        /** The painted ranges stand up and the paper tears. */
-        const val PART_SECONDS = 2.2f
-        /** The shortest way in, into the scroll (IW-227). */
+        /** The cocoon has closed round the person (IW-232): the soonest the writing begins. */
+        const val OPEN_SECONDS = CocoonMotion.WIND_SECONDS
+        /** The world comes up behind the closed cocoon, unseen. */
+        const val PART_SECONDS = 0.6f
+        /** The shortest way in. */
         const val WAY_IN_SECONDS = OPEN_SECONDS + PART_SECONDS
+        /** The way back by the crushed seal: the world unwinds and lies down on the sheet. */
+        const val SILK_RETURN_SECONDS = 2.8f
         const val SWELL_SECONDS = 0.55f
-        /** Includes [SWELL_SECONDS] plus a calm held breath before the first colour ignites (IW-82). */
+        /** Includes [SWELL_SECONDS]: a world that was ready at once gets its colour after this. */
         const val INK_HOLD_SECONDS = dev.inkweaver.app.paint.Metamorphosis.INK_HOLD_SECONDS
-        const val BLOOM_SECONDS = dev.inkweaver.app.paint.Metamorphosis.BLOOM_SECONDS
-        const val HANDOVER_SECONDS = dev.inkweaver.app.paint.Metamorphosis.HANDOVER_SECONDS
+        /** With [HANDOVER_SECONDS], the whole change into colour: six and a half seconds. */
+        const val BLOOM_SECONDS = 4.5f
+        const val HANDOVER_SECONDS = 2f
         /** The calm sweeping pigment wave of one coloured world turning into another (IW-82). */
         const val COLOUR_HANDOVER_SECONDS = dev.inkweaver.app.paint.Metamorphosis.COLOUR_HANDOVER_SECONDS
         const val RETURN_SECONDS = dev.inkweaver.app.paint.Metamorphosis.RETURN_SECONDS
@@ -103,27 +106,30 @@ class EnterWorldTimeline {
     var waySec: Float = 0f
         private set
 
-    /** How far the painted ranges have stood up and the paper has torn away, `0f..1f`. */
+    /** How far the world behind the closed cocoon has come up, `0f..1f`. */
     var wayOut: Float = 0f
         private set
 
-    /** Seconds of the world being made since the person stands in it (IW-223); it runs ahead once the answer is here. */
+    /** Seconds of the world being written since the cocoon closed; it runs ahead once the answer is here. */
     var makingSec: Float = 0f
         private set
 
     /** The pace of [makingSec] once the wait ends; 0 while nothing has come. */
     private var rush = 0f
-    private var stillSec = 0f
     private var released = false
 
-    /** True once the whole world stands and has held its breath. */
-    private val made: Boolean get() = makingSec >= WorldInMaking.END && stillSec >= WorldInMaking.STILL_SECONDS
+    /** True once the whole world is written. */
+    private val made: Boolean get() = makingSec >= WorldInMaking.END
+
+    /** Seconds since the seal was crushed, while the way back is the silk one; below zero otherwise. */
+    val returnSec: Float get() = if (silk && phase == Phase.RETURNING) returnElapsedSec else -1f
+    private var silk = false
 
     private fun endMaking() {
         if (rush == 0f) rush = maxOf(1f, (WorldInMaking.END - makingSec) / WorldInMaking.RUSH_SECONDS)
     }
 
-    private fun resetMaking() { makingSec = 0f; rush = 0f; stillSec = 0f; released = false }
+    private fun resetMaking() { makingSec = 0f; rush = 0f; released = false }
 
     /** When true, the timeline holds in [Phase.WAITING_INK] with zero colour until [onChange] or [releaseWait]. */
     var waitForAi: Boolean = false
@@ -230,8 +236,10 @@ class EnterWorldTimeline {
         phase = Phase.BLOOMING
     }
 
-    fun onReturn() {
+    /** [silk] is the way back by the crushed seal; else the short one of the back key. */
+    fun onReturn(silk: Boolean = false) {
         if (phase == Phase.PAPER || phase == Phase.RETURNING) return
+        this.silk = silk
         generation++
         phase = Phase.RETURNING
         returnElapsedSec = 0f
@@ -302,7 +310,6 @@ class EnterWorldTimeline {
                     bloomProgress = 0f
                     phase = Phase.WAITING_INK
                     if (makingElapsedSec >= WAIT_TIMEOUT_SECONDS) { released = true; endMaking() }
-                    if (makingSec >= WorldInMaking.END && rush > 0f) stillSec += dt
                 } else {
                     if (waitForAi) {
                         waitForAi = false
@@ -334,12 +341,14 @@ class EnterWorldTimeline {
                 worldGather = dev.inkweaver.app.paint.Metamorphosis.returnGather(returnElapsedSec)
 
                 // Fade the world out completely before the room & resting miniature card appear (zero lingering sea/streak bands).
-                val backK = smoothstep(0.30f, 1.15f, returnElapsedSec)
+                // By silk the world first stands behind the cocoon, and the sheet lies down at the very end.
+                val backK = if (silk) smoothstep(0.7f, 1.7f, returnElapsedSec) else smoothstep(0.30f, 1.15f, returnElapsedSec)
+                val sheetK = if (silk) smoothstep(2.2f, 2.75f, returnElapsedSec) else backK
                 swellScaleZ = returnStartSwell + (0.04f - returnStartSwell) * backK
                 worldOpacity = returnStartWorldOpacity * (1f - backK)
-                paperOpacity = returnStartPaper + (1f - returnStartPaper) * backK
+                paperOpacity = returnStartPaper + (1f - returnStartPaper) * sheetK
 
-                if (returnElapsedSec >= RETURN_SECONDS) {
+                if (returnElapsedSec >= if (silk) SILK_RETURN_SECONDS else RETURN_SECONDS) {
                     phase = Phase.PAPER
                     worldOpacity = 0f
                     paperOpacity = 1f

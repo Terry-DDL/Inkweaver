@@ -111,7 +111,6 @@ internal class MountedWorld(
         val ink = MountedTransform()
     }
     private val pieces = LinkedHashMap<MountedBatch, Piece>()
-    private var sculptureInk = emptyList<Pair<Entity, MountedTransform>>()
     private var madeOpacity = -1f
     /** How far each layer has come out of the mist, and the bloom and opacity it was last shown with. */
     private val made = FloatArray(PaintLayer.entries.size) { 1f }
@@ -522,8 +521,6 @@ internal class MountedWorld(
         queue += UploadTask("touch_colliders") {
             acts.bind()
             for (other in others) other.bind()
-            sculptureInk = group.batches.filter { it.layer == PaintLayer.SCULPTURE }
-                .map { it.inkEntity to (pieces[it]?.ink ?: MountedTransform()) }
             val ranges = pieces.values.filter { it.batch.layer == PaintLayer.RIDGES }
             val far = ranges.maxOfOrNull { it.distance } ?: 0f
             val near = ranges.minOfOrNull { it.distance } ?: 0f
@@ -889,18 +886,8 @@ internal class MountedWorld(
     fun applyMaking(elapsedSec: Float, weight: Float, inHandover: Boolean = false) {
         val w = weight.coerceIn(0f, 1f)
         val making = w > 1e-4f
-        if (making) {
-            if (isRawDrawing) {
-                // Subtle breathing thickness on the waiting ink drawing (IW-77).
-                drawingBreathZ = 1f + sin(elapsedSec * 1.45f) * 0.16f * w
-            }
-            val tx = WorldInMaking.inkTrembleShift(elapsedSec, 0.4f) * w * 0.55f
-            val tz = WorldInMaking.inkTrembleShift(elapsedSec, 1.97f) * w * 0.55f
-            for ((ink, placement) in sculptureInk) placement.apply(ink, x = tx, z = tz)
-        } else if (makingActive) {
-            if (isRawDrawing) drawingBreathZ = 1f
-            for ((ink, placement) in sculptureInk) placement.apply(ink)
-        }
+        // Subtle breathing thickness on the waiting ink drawing (IW-77).
+        if (isRawDrawing && (making || makingActive)) drawingBreathZ = if (making) 1f + sin(elapsedSec * 1.45f) * 0.16f * w else 1f
         val was = makingActive
         makingActive = making
         // While one world passes into another, what is in view stays as it was.
@@ -915,24 +902,19 @@ internal class MountedWorld(
             val layer = p.batch.layer
             if (layer == PaintLayer.SCULPTURE) continue
             val h = when (layer) {
-                PaintLayer.RIDGES -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.RANGE, p.step), 1.5f, 1.2f + 0.5f * p.step)
-                PaintLayer.MIDDLE -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.TREES) + p.distance / 30f, 1.8f)
-                else -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.ROCKS) + p.distance / 30f, 1.8f)
+                PaintLayer.RIDGES -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.RANGE, p.step), 4f)
+                PaintLayer.MIDDLE -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.TREES) + p.distance / 30f, 3f)
+                else -> WorldInMaking.rise(t, WorldInMaking.at(WorldInMaking.Part.ROCKS) + p.distance / 30f, 3f)
             }
-            val tr = WorldInMaking.tremble(t, p.distance)
-            val now = smoothstep(0f, 0.25f, h)
+            val now = smoothstep(0f, 0.6f, h)
             if (now != p.made) { p.made = now; changed = true }
-            // The far shake by more metres, so that the eye sees near and far move one after another.
-            val shiftX = tr * (0.04f + p.distance * 0.006f)
-            val high = (h * (1f + 0.05f * tr)).coerceAtLeast(0.001f)
-            p.ink.apply(p.batch.inkEntity, x = shiftX, sy = high)
+            p.ink.apply(p.batch.inkEntity, sy = h.coerceAtLeast(0.001f))
         }
         // Grass stands up where the ink has passed; what else moves comes with the trees.
         val front = WorldInMaking.front(t)
         for ((b, meta) in fieldMetas) {
             val up = ((front - meta.meanRadius) / 6f).coerceIn(0f, 1f)
-            val s = up * (1f + 0.3f * WorldInMaking.tremble(t, meta.meanRadius))
-            meta.inkAt(b, height = s.coerceAtLeast(0.001f))
+            meta.inkAt(b, height = up.coerceAtLeast(0.001f))
         }
         val middle = smoothstep(0f, 1.5f, t - WorldInMaking.at(WorldInMaking.Part.TREES))
         val close = smoothstep(0f, 1.5f, t - WorldInMaking.at(WorldInMaking.Part.GROUND))
@@ -1253,7 +1235,6 @@ internal class MountedWorld(
         currents.clear()
         lines.clear()
         pieces.clear()
-        sculptureInk = emptyList()
         touchColliders?.release()
         touchColliders = null
         touchBubbles = null

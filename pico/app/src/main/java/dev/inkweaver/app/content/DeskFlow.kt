@@ -5,8 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 
-/** The story writes itself for four seconds, and the finished sheet then stays open for six. */
-private const val HOLD_SEC = 10f
+/** So long a finished sheet lies before the topmost blank scroll begins to show itself. */
+private const val GLOW_AFTER_SEC = 8f
+/** A pen on a finished sheet makes the blank scroll rise for so long. */
+private const val NUDGE_SEC = 1f
 
 /** What the [DeskFlow] shows: the things in the room. Apart, so that the flow can be run without them. */
 internal interface DeskStage {
@@ -48,9 +50,16 @@ internal class DeskFlow(
         private set
     /** A touched scroll is on its way. */
     val swift: Boolean get() = desk.swift
+    /** See [ScrollDesk.blankComing]. */
+    val blankComing: Boolean get() = desk.blankComing
     /** The scroll the person points at: its id, [BLANK] or null. */
     var pointed: Int? = null
-    private var holdLeft = 0f
+    /** Seconds the finished sheet has lain; below zero there is none. */
+    private var lain = -1f
+    private var nudge = 0f
+    /** The topmost blank scroll shows itself. */
+    var blankCalls by mutableStateOf(false)
+        private set
     private val onSheet = StoryOnSheet(inkState)
     /** Strokes that draw themselves in round the person's own lines once the sheet has come back. */
     val story: List<InkStroke> get() = onSheet.lines
@@ -82,11 +91,11 @@ internal class DeskFlow(
     }
 
     fun advance(dt: Float) {
-        stage.lift(pointed.takeIf { mayTake }, dt)
-        if (holdLeft > 0f) {
-            holdLeft -= dt.coerceAtMost(0.05f)
-            if (holdLeft <= 0f) roll()
-        }
+        val step = dt.coerceAtMost(0.05f)
+        if (lain >= 0f) lain += step
+        nudge = (nudge - step).coerceAtLeast(0f)
+        blankCalls = lain >= GLOW_AFTER_SEC && mayTake
+        stage.lift((pointed ?: BLANK.takeIf { nudge > 0f || blankCalls }).takeIf { mayTake }, dt)
         if (desk.step == DeskStep.OPEN) return
         val before = desk.step
         if (desk.tick(dt)) changed(before) else show()
@@ -131,19 +140,19 @@ internal class DeskFlow(
         ended = true
     }
 
-    /** The finished sheet is back: it takes the second seal's [mark], stays open and then goes. */
+    /** The finished sheet is back: it takes the second seal's [mark] and stays until another scroll is taken. */
     fun hold(mark: SealMark) {
         if (!ended || desk.step != DeskStep.OPEN) return
         mark(mark)
         onStamped()
-        holdLeft = HOLD_SEC
+        lain = 0f
     }
 
-    /** A person in a hurry touches: the finished sheet rolls up, or on to the next open sheet. */
+    /** A touch or the pen on a finished sheet shows the way on; on a sheet still on its way it hurries it. */
     fun skip() {
         val before = desk.step
         if (before == DeskStep.OPEN) {
-            if (holdLeft > 0f) roll() else if (revisit) take(null)
+            if (ended) nudge = NUDGE_SEC
             return
         }
         if (desk.swift) return
@@ -162,13 +171,6 @@ internal class DeskFlow(
     /** Once the story is there: a mark it was drawn over moves to where nothing is. */
     fun clearMarks(lines: List<InkStroke>) {
         marks = marks.map { it.copy(at = freeSpot(lines, listOf(it.at) + FIRST_MARK_PLACES)) }
-    }
-
-    private fun roll() {
-        holdLeft = 0f
-        val sheet = onTheSheet()
-        if (!desk.stamp(sheet) { stage.picture(sheet) }) return
-        changed(DeskStep.OPEN)
     }
 
     /** The sheet is back from its world. */
@@ -200,7 +202,7 @@ internal class DeskFlow(
             ended = false
             revisit = false
             washed = null
-            holdLeft = 0f
+            lain = -1f
             onSheet.drop()
         }
         if (now == DeskStep.OPENING) lay(desk.incoming?.kept ?: SheetKept())
@@ -217,6 +219,7 @@ internal class DeskFlow(
             marks = sheet.marks
             ended = sheet.sealed
             revisit = sheet.sealed
+            if (sheet.sealed) lain = 0f
             onSheet.lay(sheet.story, inkState.revision)
         }
         stage.picture(sheet)
