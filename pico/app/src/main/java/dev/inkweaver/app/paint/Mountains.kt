@@ -912,8 +912,8 @@ internal object Mountains {
             cragNormal(main, 0.55f, fallAngle, nrm)
             addRibbonStroke(fol, pts, nrm, 0.0045f, WATER_THREAD, 0.55f)
         }
-        // Spray mist at the waterfall foot.
-        b.sheet(
+        // Spray mist at the waterfall foot. On a near drawn peak it would swell to a cloud lying on the face.
+        if (skin == null) b.sheet(
             PaintTexture.MIST,
             floatArrayOf(footPt.x, max(0.02f, footPt.y - 0.04f), footPt.z + 0.06f, footPt.x, footPt.y + 0.24f, footPt.z + 0.06f),
             1f, 0f, 0.42f, MIST_WHITE, MIST_WHITE, 0.72f,
