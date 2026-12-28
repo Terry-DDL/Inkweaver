@@ -4,6 +4,7 @@
 
     <!-- For the design service. Without one in the build, nothing is sent. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="com.picovr.permission.HAND_TRACKING" />
 
     <application
         android:allowBackup="false"

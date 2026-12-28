@@ -1,0 +1,112 @@
+package dev.inkweaver.app.touch
+
+import com.pico.spatial.core.ecs.BoundingBox
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.ModelComponent
+import com.pico.spatial.core.ecs.ModelEntity
+import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.MaterialCullingMode
+import com.pico.spatial.core.ecs.resource.MeshResource
+import com.pico.spatial.core.ecs.resource.UnlitMaterial
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.paint.PaintedBatch
+import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.PreparedBatchModels
+
+/** Mount [root] in stage space, with no world-scale transform. Use on the stage thread. */
+internal class HandEntity : AutoCloseable {
+    val root = Entity().apply { setName("InkweaverHands") }
+    private val left = Part("LeftHand")
+    private val right = Part("RightHand")
+    private val brush = Part("WritingBrush")
+    private var material: UnlitMaterial? = null
+    private var closed = false
+
+    /** Returns the poses displayed, including the pointer fallback when neither tracked hand is present. */
+    fun frame(hands: Hands, pointer: HandPose? = null, brushSide: HandSide? = null): Hands {
+        check(!closed)
+        val shown = if (hands.left == null && hands.right == null && pointer != null) {
+            if (pointer.side == HandSide.LEFT) Hands(left = pointer) else Hands(right = pointer)
+        } else hands
+        left.show(shown.left, HandModel::mesh)
+        right.show(shown.right, HandModel::mesh)
+        brush.show(brushSide?.let(shown::get), HandModel::brush)
+        return shown
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        root.destroy()
+        left.release()
+        right.release()
+        brush.release()
+        material?.close()
+        material = null
+    }
+
+    private fun paint() = material ?: PaintedBatchRenderer.makeMaterial(
+        tex = null, sampler = null, blending = BlendingMode.OPAQUE,
+        culling = MaterialCullingMode.BACK, depthWrite = true,
+    ).also { material = it }
+
+    private inner class Part(private val name: String) {
+        private var entity: ModelEntity? = null
+        private var mesh: MeshResource? = null
+        private var last: HandPose? = null
+
+        fun show(pose: HandPose?, geometry: (HandPose) -> PaintedBatch) {
+            if (pose == null) {
+                entity?.components?.get(ModelComponent::class.java)?.isVisible = false
+                last = null
+                return
+            }
+            if (last?.side == pose.side && last?.joints == pose.joints) return
+            val batch = geometry(pose)
+            val pivot = pose[HandJoint.WRIST]
+            center(batch, pivot)
+            val existing = mesh
+            val model = if (existing == null) {
+                // Wrist-local bounds cover the sleeve, extended fingers and brush as the joint angles change.
+                val bounds = BoundingBox(Vector3.ZERO, Vector3(1f, 1f, 1f))
+                val prepared = PreparedBatchModels(batch, bounds, order = 0, isDynamic = true)
+                val upload = PaintedBatchRenderer.uploadBatchRawMesh(prepared, isInk = false, "inkweaver_$name")
+                mesh = upload
+                ModelEntity(upload, paint()).also {
+                    it.setName(name)
+                    root.addChild(it)
+                    entity = it
+                }
+            } else {
+                val moved = existing.updateRawMeshVertexBuffer(0) { it.asFloatBuffer().put(batch.positions); true }
+                val shaded = existing.updateRawMeshVertexBuffer(2) { it.asFloatBuffer().put(batch.colors); true }
+                if (!moved || !shaded) {
+                    entity?.components?.get(ModelComponent::class.java)?.isVisible = false
+                    last = null
+                    return
+                }
+                requireNotNull(entity)
+            }
+            PaintedBatchRenderer.setTransform(model, pos = Vector3(pivot.x, pivot.y, pivot.z))
+            model.components[ModelComponent::class.java]?.isVisible = true
+            last = pose
+        }
+
+        fun release() {
+            entity = null
+            last = null
+            mesh?.close()
+            mesh = null
+        }
+
+        private fun center(batch: PaintedBatch, pivot: P3) {
+            val p = batch.positions
+            for (i in p.indices step 3) {
+                p[i] -= pivot.x
+                p[i + 1] -= pivot.y
+                p[i + 2] -= pivot.z
+            }
+        }
+    }
+}
