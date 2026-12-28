@@ -18,6 +18,7 @@ import dev.inkweaver.app.touch.TouchReaction
 import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTargets
 import kotlin.math.hypot
+import kotlin.math.abs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -76,12 +77,20 @@ class TouchWorldTest {
             assertTrue(targets.size <= TouchTargets.MAX)
             val pearls = world.movers.single { it.kind == WorldKind.BUBBLES }.items
             assertEquals("the fixture paints every column", count * BubbleColumn.COUNT, pearls.count { it.drawnScenery })
-            val bubbleTargets = targets.filter { target ->
-                target.kind == TouchKind.ITEM && target.members.singleOrNull()?.let { index ->
-                    pearls.getOrNull(index)?.let { it.x == target.x && it.y == target.y && it.z == target.z }
-                } == true
+            val columns3d = pearls.indices.filter { pearls[it].drawnScenery }.chunked(BubbleColumn.COUNT)
+            val bubbleTargets = targets.filter { TouchWorld.answersFor(it, WorldKind.BUBBLES, pearls) && it.shape == TouchShape.BOX }
+            val hitColumns = bubbleTargets.map { target ->
+                val column = columns3d.indexOfFirst { it == target.members.toList() }
+                assertTrue("one target answers for a whole column", column >= 0)
+                for (i in target.members) repeat(200) { step ->
+                    val rest = pearls[i]
+                    val pose = BubbleColumn.climb(InstancePose(rest.x, rest.y, rest.z, rest.yaw, rest.scale), i, step * 0.11f)
+                    assertTrue("pearl $i lies inside its target",
+                        abs(pose.x - target.x) <= target.radius && abs(pose.z - target.z) <= target.radius &&
+                            abs(pose.y - target.y) <= target.height)
+                }
+                column
             }
-            val hitColumns = bubbleTargets.map { it.members.single() / BubbleColumn.COUNT }
             assertTrue("drawn bubbles are tappable", hitColumns.isNotEmpty())
             assertEquals("one target per column", hitColumns.distinct(), hitColumns)
             if (count < 10) assertEquals("all columns fit", count, hitColumns.size)
@@ -91,6 +100,33 @@ class TouchWorldTest {
             })
             assertTrue("far fish schools stay tappable", targets.any { it.kind == TouchKind.SCHOOL && it.nearCue == null })
             assertTrue("the guqin stays tappable", targets.any { it.kind == TouchKind.GUQIN && it.nearCue == null })
+        }
+    }
+
+    @Test
+    fun drawnButterfliesKeepOutOfRockAndOutOfTheFace() {
+        val random = kotlin.random.Random(293)
+        val path = 0.55f * kotlin.math.sqrt(2f)
+        repeat(12) { trial ->
+            val rock = listOf("rock", "scholar_rock", "mountain")[trial % 3]
+            val x = random.nextFloat() * 8f - 4f
+            val z = -9f - random.nextFloat() * 10f
+            val size = if (rock == "mountain") 6f + random.nextFloat() * 8f else 0.8f + random.nextFloat()
+            val atFace = """{"k":"butterfly","x":${random.nextFloat() - 0.5f},"z":${6.5f + random.nextFloat()},"s":0.8}"""
+            val d = parsed("""{"kind":"landscape","parts":[],"world":{"setting":"land","ground":"grass","place":[
+                {"k":"$rock","x":$x,"z":$z,"s":$size},{"k":"butterfly","x":$x,"z":$z,"s":1.1},$atFace]}}""")
+            val seed = random.nextLong()
+            val world = PaintedWorld.of(FormEngine.build(d, seed, PaintLimits.FORM), d.skin, seed)
+            val butterflies = world.movers.single { it.kind == WorldKind.BUTTERFLY }.items.filter { it.drawnScenery }
+            assertEquals(2, butterflies.size)
+            val rocks = world.layout.items.filter {
+                it.kind == WorldKind.ROCK || it.kind == WorldKind.SCHOLAR_ROCK || it.kind == WorldKind.MOUNTAIN
+            }
+            assertTrue(rocks.isNotEmpty())
+            for (b in butterflies) {
+                assertTrue("trial $trial face", kotlin.math.hypot(b.x, b.z - 7f) > path + 0.5f)
+                for (r in rocks) assertTrue("trial $trial rock", kotlin.math.hypot(b.x - r.x, b.z - r.z) > r.core + path)
+            }
         }
     }
 

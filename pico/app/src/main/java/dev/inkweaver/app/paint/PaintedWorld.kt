@@ -28,6 +28,11 @@ import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.form.WorldPlan
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.hypot
 
 class PaintLimits(
     /**
@@ -159,6 +164,8 @@ class PaintedWorld private constructor(
     val batchCount get() = batches.size + movers.size + (if (shadows == null) 0 else 1) + (if (subjectShadow == null) 0 else 1)
 
     companion object {
+        /** A person's reach, in metres. */
+        private const val ARM_M = 0.6f
         /** Items nearer to the middle than this can act when touched. */
         const val ACT_RING = 30f
 
@@ -499,6 +506,7 @@ class PaintedWorld private constructor(
                     for (placed in group) {
                         val item = drawnMovers[placed.item] ?: placed.item
                         val pose = when {
+                            kind == WorldKind.BUTTERFLY && item.drawnScenery -> clearOfRockAndFace(item, world.items)
                             sea && item.drawnScenery && kind.schooling -> MoverAnimator.faceOrbit(item)
                             kind == WorldKind.SONGBIRD && item.y == 0f -> item.copy(y = world.land.height(item.x, item.z))
                             else -> item
@@ -572,6 +580,27 @@ class PaintedWorld private constructor(
         private class ContourMetrics(val refDistance: Float, val worldScale: Float, val trueSize: Float)
 
         /** Computes true world scale, body size, and close-approach reference distance for subject contours (IW-77). */
+        /**
+         * Where a drawn butterfly starts: at its drawn place, or at the nearest one from which its whole flight stays out
+         * of every rock and an arm's length from the person.
+         */
+        private fun clearOfRockAndFace(item: WorldItem, items: List<WorldItem>): WorldItem {
+            // How far MoverAnimator takes a butterfly from its place: 0.55 m each way along x and z.
+            val flight = 0.55f * sqrt(2f) + item.reach
+            val rocks = items.filter {
+                it.kind == WorldKind.ROCK || it.kind == WorldKind.SCHOLAR_ROCK || it.kind == WorldKind.MOUNTAIN
+            }
+            fun clear(x: Float, z: Float) = hypot(x, z - WorldLayout.VIEWER_Z) > flight + ARM_M &&
+                rocks.none { hypot(x - it.x, z - it.z) <= it.core + flight }
+            for (n in 0..140) for (turn in 0 until if (n == 0) 1 else 16) {
+                val a = turn * (PI / 8).toFloat()
+                val x = item.x + cos(a) * n * 0.5f
+                val z = item.z + sin(a) * n * 0.5f
+                if (clear(x, z)) return item.copy(x = x, z = z)
+            }
+            return item
+        }
+
         private fun subjectContourMetrics(solids: List<Solid>, design: FormDesign?): ContourMetrics? {
             if (design == null || solids.isEmpty()) return null
             var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE

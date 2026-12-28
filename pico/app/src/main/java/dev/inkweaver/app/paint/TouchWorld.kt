@@ -17,6 +17,7 @@ import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
 import dev.inkweaver.app.touch.TouchTargets
+import kotlin.math.abs
 
 /**
  * Reads the touch targets out of a finished [PaintedWorld] (IW-16A). Kept apart from [SceneBuilder] so a test can build a
@@ -101,7 +102,31 @@ internal object TouchWorld {
             if (anchor == null) target else target.copy(nearCue = cue(anchor, NearSign.FISH))
         }
         val subject = scenery ?: targets.first().takeIf { hasSubject }
-        return listOfNotNull(subject) + targets.drop(1) + stationary + drawnMovers + drawnTargets(bubbles).take(freeTargets)
+        return listOfNotNull(subject) + targets.drop(1) + stationary + drawnMovers + columnTargets(bubbles).take(freeTargets)
+    }
+
+    /** One standing box round each drawn column, so that a tap anywhere on it answers, wherever its pearls have climbed to. */
+    private fun columnTargets(movers: List<PaintedMover>) = movers.flatMap { mover ->
+        mover.drawnAnchors.map { anchor ->
+            // The anchor is the middle copy of its column.
+            val members = IntArray(BubbleColumn.COUNT) { anchor - BubbleColumn.COUNT / 2 + it }
+            val pearls = members.map(mover.items::get)
+            val x = (pearls.minOf { it.x } + pearls.maxOf { it.x }) / 2
+            val z = (pearls.minOf { it.z } + pearls.maxOf { it.z }) / 2
+            val pearl = BubbleColumn.PEARL * pearls.maxOf { it.scale }
+            val half = pearls.maxOf { maxOf(abs(it.x - x), abs(it.z - z)) } + BubbleColumn.WANDER + pearl
+            TouchTarget(TouchKind.ITEM, x, BubbleColumn.HEIGHT / 2, z, half.coerceAtLeast(0.25f),
+                BubbleColumn.HEIGHT / 2 + pearl, TouchShape.BOX, members = members)
+        }
+    }.sortedBy { WorldLayout.fromStart(it.x, it.z) }
+
+    /** Whether the copies that [target] answers for belong to the mover of [kind] that shows [items]. */
+    fun answersFor(target: TouchTarget, kind: WorldKind, items: List<WorldItem>): Boolean {
+        if (target.kind != TouchKind.ITEM || target.members.isEmpty()) return false
+        if (target.members.any { items.getOrNull(it)?.drawnScenery != true }) return false
+        if (target.shape == TouchShape.BOX) return kind == WorldKind.BUBBLES
+        val item = items[target.members.single()]
+        return item.x == target.x && item.y == target.y && item.z == target.z
     }
 
     /** Sample the painted front surfaces around eye height, using the same geometry the visitor sees. */

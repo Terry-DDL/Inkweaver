@@ -28,6 +28,7 @@ import dev.inkweaver.app.touch.TouchEvent
 import dev.inkweaver.app.touch.TouchKind
 import dev.inkweaver.app.touch.TouchNumbers
 import dev.inkweaver.app.touch.TouchReaction
+import dev.inkweaver.app.touch.TouchShape
 import dev.inkweaver.app.touch.TouchTarget
 import kotlin.math.PI
 import kotlin.math.exp
@@ -573,12 +574,7 @@ internal class MountedWorld(
             for (mover in group.movers) {
                 val index = mover.instanced.label.removePrefix("mv_").toIntOrNull() ?: continue
                 val model = prepared.movers.getOrNull(index) ?: continue
-                val targets = touchTargets.filter { target ->
-                    val copy = target.members.singleOrNull()
-                    val item = copy?.let(model.items::getOrNull)
-                    target.kind == TouchKind.ITEM && item?.drawnScenery == true &&
-                        item.x == target.x && item.y == target.y && item.z == target.z
-                }
+                val targets = touchTargets.filter { TouchWorld.answersFor(it, mover.kind, model.items) }
                 if (targets.isNotEmpty()) moverTargets[mover] = targets
             }
             if (touchTargets.isNotEmpty()) touchColliders = TouchColliders.mount(group.rootEntity, touchTargets)
@@ -1250,13 +1246,18 @@ internal class MountedWorld(
                     }
                 }
                 moverTargets[mover]?.forEach { movingTarget ->
-                    val i = movingTarget.members.single()
-                    val p = live[i]
                     val replyAt = moverReplies[movingTarget]
                     val reply = if (replyAt == null) 0f else TouchReaction.nearStir(timeSec - replyAt)
-                    val scale = p.scale * (1f + 0.2f * reply)
-                    live[i] = p.copy(scale = scale)
-                    touchColliders?.follow(movingTarget, p.x, p.y, p.z, scale / mover.basePoses[i].scale)
+                    // Only the copies just posed, so that no copy swells twice.
+                    for (i in movingTarget.members) if (i in school.members) {
+                        val p = live[i]
+                        val scale = p.scale * (1f + 0.2f * reply)
+                        live[i] = p.copy(scale = scale)
+                        // A box stands round a whole column and stays where it is.
+                        if (movingTarget.shape != TouchShape.BOX) {
+                            touchColliders?.follow(movingTarget, p.x, p.y, p.z, scale / mover.basePoses[i].scale)
+                        }
+                    }
                 }
                 for (i in school.members) {
                     val p = live[i]
