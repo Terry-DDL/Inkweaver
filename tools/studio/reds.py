@@ -19,6 +19,14 @@ def say(kind, title, lines):
     print(f"::{kind} title={title}::" + "%0A".join(lines))      # an annotation: can be read without the log
 
 
+def why():
+    """What Gradle said when nothing ran, so that it can be read without the log."""
+    log = Path("/tmp/tests.log")
+    lines = log.read_text(errors="replace").splitlines() if log.exists() else []
+    told = [n for n, s in enumerate(lines) if s.startswith("e: ") or "went wrong" in s or "Caused by" in s or "OutOfMemory" in s or "exit value" in s]
+    return [lines[m][:300] for n in told[:8] for m in range(n, min(n + 3, len(lines)))] or lines[-15:]
+
+
 known = {s.strip() for s in KNOWN.read_text().splitlines() if s.strip() and not s.startswith("#")}
 ran, red = set(), {}
 for file in RESULTS.glob("TEST-*.xml"):
@@ -32,7 +40,7 @@ for file in RESULTS.glob("TEST-*.xml"):
             red[name] = (failure.get("message") or failure.get("type") or "").split("\n")[0][:160]
 part, again = f"part {sys.argv[1]}", sys.argv[2:] == ["again"]
 if not ran:
-    say("error", f"No test ran in {part}", ["The build failed or the tests died, see the step before."])
+    say("error", f"No test ran in {part}", ["The build failed or the tests died:"] + why())
     sys.exit(1)
 new = sorted(red.keys() - known)
 if again:
