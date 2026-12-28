@@ -86,6 +86,15 @@ internal class MusicLayer(
 ) {
     private class Slot(val asset: SoundAssetHandle) {
         var ctrl: SoundControllerHandle? = null
+        var retryLeft = 0f
+        var durationMs = 0L
+
+        fun close() {
+            val controller = ctrl ?: return
+            ctrl = null
+            runCatching { controller.stop() }
+            runCatching { controller.close() }
+        }
     }
 
     private enum class State { OFF, ON, FADING_OUT, PAUSED }
@@ -93,13 +102,14 @@ internal class MusicLayer(
     private class Voice(val piece: MusicPiece, val slots: List<Slot>) {
         var state = State.OFF
         var lead = 0
-        var clock = 0f
-        var crossLeft = 0f
+        var overlapping = false
         var outLeft = 0f
         var level = 0f
 
         val playing: Boolean get() = state == State.ON || state == State.FADING_OUT
-        val controllers: Int get() = slots.count { it.ctrl != null && (it.ctrl?.isPlaying == true) }
+        val leadSlot: Slot get() = slots[lead]
+        val otherSlot: Slot get() = slots[1 - lead]
+        val controllers: Int get() = slots.count { it.ctrl?.isPlaying == true }
     }
 
     private val voices = HashMap<MusicPiece, Voice>()
@@ -122,7 +132,7 @@ internal class MusicLayer(
     var onStandInPhrase: (Float) -> Unit = {}
 
     /** The piece that is in the air, or null. */
-    val audiblePiece: MusicPiece? get() = voices.values.firstOrNull { it.state == State.ON }?.piece
+    val audiblePiece: MusicPiece? get() = voices.values.firstOrNull { it.state == State.ON && it.controllers > 0 }?.piece
         ?: if (standInSounding()) MusicPiece.STAND_IN else null
 
     /** Number of players that are playing now (two while a loop cross-fades). */
@@ -130,9 +140,6 @@ internal class MusicLayer(
 
     /** Number of pieces whose players are playing at once, for the "never two at once" check. */
     val pieceCount: Int get() = voices.values.count { it.controllers > 0 }
-
-    /** The paused or playing position of the desk piece, in seconds into its loop. */
-    fun position(piece: MusicPiece): Float = voices[piece]?.clock ?: 0f
 
     /** Called after loading with two assets per file piece (two players need two resources). */
     fun setAssets(assets: Map<MusicPiece, List<SoundAssetHandle>>) {
@@ -184,11 +191,13 @@ internal class MusicLayer(
         foreground = value
         for (v in voices.values) {
             if (!v.playing) continue
-            for ((i, s) in v.slots.withIndex()) {
-                val c = s.ctrl ?: continue
-                if (!value) { if (c.isPlaying) c.pause() } else if (i == v.lead || v.crossLeft > 0f) c.resume()
+            if (value) {
+                resumePlayingVoice(v)
+            } else {
+                for (slot in v.slots) slot.ctrl?.takeIf { it.isPlaying }?.pause()
             }
         }
+        if (value) reconcile()
     }
 
     fun tick(dt: Float) {
@@ -255,92 +264,132 @@ internal class MusicLayer(
     }
 
     private fun startVoice(v: Voice) {
-        val level = wantedLevel()
-        v.level = level
-        if (v.state == State.PAUSED) {
-            val c = v.slots[v.lead].ctrl
-            if (c != null) {
-                c.setVolume(0f)
-                c.resume()
-                c.fade(level, SoundTuning.MUSIC_FADE_IN_MS)
-                v.state = State.ON
-                backend.logInfo("music_resume piece=${v.piece.name.lowercase()} at=${"%.1f".format(v.clock)}")
-                return
-            }
+        v.level = wantedLevel()
+        if (v.state == State.PAUSED && resumeSlot(v.leadSlot)) {
+            v.state = State.ON
+            v.leadSlot.ctrl?.fade(v.level, SoundTuning.MUSIC_FADE_IN_MS)
+            backend.logInfo("music_resume piece=${v.piece.name.lowercase()}")
+            return
         }
-        v.clock = 0f
-        v.crossLeft = 0f
-        v.lead = 0
-        if (!startSlot(v, v.slots[0], level, SoundTuning.MUSIC_FADE_IN_MS)) return
+        v.state = State.OFF
+        if (!startSlot(v.leadSlot, v.level, SoundTuning.MUSIC_FADE_IN_MS)) {
+            if (!startSlot(v.otherSlot, v.level, SoundTuning.MUSIC_FADE_IN_MS)) return
+            v.lead = 1 - v.lead
+        }
         v.state = State.ON
         backend.logInfo("music_start piece=${v.piece.name.lowercase()}")
     }
 
-    private fun startSlot(v: Voice, slot: Slot, level: Float, fadeMs: Long): Boolean {
-        val ent = entity ?: makeEntity().also { entity = it }
-        val c = slot.ctrl ?: ent.prepare(slot.asset)?.also { slot.ctrl = it } ?: run {
-            backend.logWarn("sound_prepare_failed label=mus_${v.piece.name.lowercase()}")
-            return false
+    private fun startSlot(slot: Slot, level: Float, fadeMs: Long): Boolean {
+        if (slot.retryLeft > 0f) return false
+        val started = runCatching {
+            val ent = entity ?: makeEntity().also { entity = it }
+            val c = slot.ctrl ?: ent.prepare(slot.asset)?.also { slot.ctrl = it } ?: return@runCatching false
+            c.stop()
+            c.setLoop(false)
+            c.setVolume(0f)
+            c.play()
+            if (!c.isPlaying) return@runCatching false
+            slot.durationMs = c.durationMs
+            c.fade(level, fadeMs)
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            slot.close()
+            slot.retryLeft = SoundTuning.MUSIC_RETRY_SEC
+            backend.logWarn("sound_start_failed label=${slot.asset.label}")
         }
-        if (c.isPlaying) c.stop()
-        c.setLoop(false)
-        c.setVolume(0f)
-        c.play()
-        c.fade(level, fadeMs)
-        return true
+        return started
+    }
+
+    private fun resumeSlot(slot: Slot): Boolean {
+        val ctrl = slot.ctrl ?: return false
+        val resumed = runCatching {
+            ctrl.setVolume(0f)
+            ctrl.resume()
+            ctrl.isPlaying
+        }.getOrDefault(false)
+        if (!resumed) slot.close()
+        return resumed
+    }
+
+    private fun resumePlayingVoice(v: Voice) {
+        if (v.state == State.FADING_OUT) {
+            finishFade(v)
+            return
+        }
+        if (resumeSlot(v.leadSlot)) {
+            if (v.overlapping) v.otherSlot.ctrl?.stop()
+        } else if (v.overlapping && resumeSlot(v.otherSlot)) {
+            v.lead = 1 - v.lead
+        }
+        v.overlapping = false
+        val lead = v.leadSlot.ctrl
+        if (lead == null) closeVoice(v) else lead.fade(v.level, SoundTuning.MUSIC_FADE_IN_MS)
     }
 
     private fun tickVoice(v: Voice, dt: Float) {
+        for (slot in v.slots) slot.retryLeft = (slot.retryLeft - dt).coerceAtLeast(0f)
+        if (!v.playing) return
+
+        if (v.leadSlot.ctrl?.isPlaying != true) {
+            v.leadSlot.close()
+            if (v.overlapping && v.otherSlot.ctrl?.isPlaying == true) {
+                v.lead = 1 - v.lead
+                if (v.state == State.ON) v.leadSlot.ctrl?.setVolume(v.level)
+            } else {
+                closeVoice(v)
+            }
+            v.overlapping = false
+        }
+        if (v.overlapping && v.otherSlot.ctrl?.isPlaying != true) {
+            v.otherSlot.ctrl?.stop()
+            v.overlapping = false
+        }
+
         when (v.state) {
             State.FADING_OUT -> {
                 v.outLeft -= dt
-                if (v.outLeft <= 0f) {
-                    // The desk piece is kept where it was; any other piece is let go.
-                    if (v.piece == table.getValue(MusicPlace.DESK)) pauseVoice(v) else closeVoice(v)
-                }
+                if (v.outLeft <= 0f) finishFade(v)
             }
             State.ON -> {
-                v.clock += dt
-                if (v.crossLeft > 0f) {
-                    v.crossLeft -= dt
-                    if (v.crossLeft <= 0f) v.slots[1 - v.lead].ctrl?.stop()
+                if (v.overlapping) return
+                val lead = v.leadSlot.ctrl ?: return
+                val duration = v.leadSlot.durationMs.takeIf { it > 0 } ?: (v.piece.lengthSec * 1000).toLong()
+                val remaining = duration - lead.playbackPositionMs
+                if (remaining in 1..SoundTuning.MUSIC_CROSSFADE_MS) {
+                    crossfade(v, lead, remaining)
                 }
-                if (v.crossLeft <= 0f && v.clock >= v.piece.lengthSec - SoundTuning.MUSIC_CROSSFADE_MS / 1000f) crossfade(v)
             }
             else -> Unit
         }
     }
 
-    /** The other player starts from the top while this one runs out: the loop has no joint. */
-    private fun crossfade(v: Voice) {
-        val old = v.slots[v.lead]
-        val next = v.slots[1 - v.lead]
-        if (!startSlot(v, next, v.level, SoundTuning.MUSIC_CROSSFADE_MS)) return
-        old.ctrl?.fade(0f, SoundTuning.MUSIC_CROSSFADE_MS)
+    /** The second player starts at the actual playhead's last few seconds. */
+    private fun crossfade(v: Voice, lead: SoundControllerHandle, durationMs: Long) {
+        if (!startSlot(v.otherSlot, v.level, durationMs)) return
+        lead.fade(0f, durationMs)
         v.lead = 1 - v.lead
-        v.clock = 0f
-        v.crossLeft = SoundTuning.MUSIC_CROSSFADE_MS / 1000f
+        v.overlapping = true
     }
 
-    private fun pauseVoice(v: Voice) {
-        // Only the lead keeps its place; a player still running out is let go.
-        v.slots[1 - v.lead].ctrl?.stop()
-        v.slots[v.lead].ctrl?.pause()
-        v.crossLeft = 0f
-        v.state = State.PAUSED
-        backend.logInfo("music_pause piece=${v.piece.name.lowercase()} at=${"%.1f".format(v.clock)}")
+    private fun finishFade(v: Voice) {
+        if (v.piece == table.getValue(MusicPlace.DESK)) {
+            // Only the lead keeps its place; an outgoing loop player is let go.
+            if (v.overlapping) v.otherSlot.ctrl?.stop()
+            v.leadSlot.ctrl?.pause()
+            v.overlapping = false
+            v.state = State.PAUSED
+            backend.logInfo("music_pause piece=${v.piece.name.lowercase()}")
+        } else {
+            closeVoice(v)
+        }
     }
 
     private fun closeVoice(v: Voice) {
-        for (s in v.slots) {
-            val c = s.ctrl ?: continue
-            runCatching { c.stop() }
-            runCatching { c.close() }
-            s.ctrl = null
-        }
+        for (slot in v.slots) slot.close()
         v.state = State.OFF
-        v.clock = 0f
-        v.crossLeft = 0f
+        v.overlapping = false
     }
 
     private fun applyLevel() {

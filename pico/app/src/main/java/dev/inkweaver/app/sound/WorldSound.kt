@@ -6,7 +6,11 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -23,7 +27,7 @@ internal fun planPointToStage(point: PointSound, worldOriginOffset: Vec3): Vec3 
 /**
  * Single owner of every sound asset, controller, and entity in the app.
  *
- * Resource loading runs off the main thread in [preload] after shared picture assets are ready;
+ * Resource loading runs off the main thread in [preload];
  * playback control, SDK fades (`AudioPlayerController.fade`), and release run on the main thread.
  */
 class WorldSound internal constructor(
@@ -31,7 +35,12 @@ class WorldSound internal constructor(
     private val backend: SoundBackend,
     private val random: Random = Random.Default,
     private val musicTable: Map<MusicPlace, MusicPiece> = MusicPlan.PIECES,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
+    private companion object {
+        val STRIKES = listOf(SoundEvent.WORLD_BLOW, SoundEvent.SEAL_STRIKE)
+    }
+
     /** Creates a [WorldSound] backed by the PICO Spatial SDK. */
     constructor(worldOriginOffset: Vec3) : this(worldOriginOffset, PicoSoundBackend())
 
@@ -43,7 +52,6 @@ class WorldSound internal constructor(
         val points: Map<PointFile, SoundAssetHandle>,
         val events: Map<SoundEvent, List<SoundAssetHandle>>,
         val music: Map<MusicPiece, List<SoundAssetHandle>>,
-        val allResources: List<SoundAssetHandle>,
     )
 
     private class ActiveLoop<K>(
@@ -70,6 +78,7 @@ class WorldSound internal constructor(
     private val middleResources = HashMap<MiddleLoop, SoundAssetHandle>()
     private val pointResources = HashMap<PointFile, SoundAssetHandle>()
     private val eventResources = HashMap<SoundEvent, List<SoundAssetHandle>>()
+    private val pendingStrikes = HashMap<SoundEvent, Long>()
     private val lastVariant = HashMap<SoundEvent, Int>()
     private val controllerVariant = HashMap<SoundEvent, Int>()
     private val ownedResources = ArrayList<SoundAssetHandle>()
@@ -99,6 +108,7 @@ class WorldSound internal constructor(
     private var activePlan: SoundPlan? = null
 
     private var preloadStarted = false
+    private var strikesLoaded = false
     private var loaded = false
     private var released = false
     private var foreground = true
@@ -136,66 +146,86 @@ class WorldSound internal constructor(
         for (p in activePoints.values) backend.attachToWorld(p.entity)
     }
 
-    /** Loads all audio files in the background after shared picture assets finish uploading. */
-    suspend fun preload() {
-        if (preloadStarted || released) return
-        preloadStarted = true
-        val built = withContext(Dispatchers.IO) { loadAllAssets() }
-        withContext(Dispatchers.Main.immediate) {
-            if (released) {
-                built.allResources.asReversed().forEach { closeSafely(it) }
-                return@withContext
-            }
-            applyLoaded(built)
-        }
-    }
+    /** Call from the stage thread. Strike assets are available while the rest of the audio is still loading. */
+    suspend fun preload() = preloadOn(Dispatchers.IO)
 
     /** Synchronous preload helper for unit tests running with a fake [SoundBackend]. */
-    internal fun preloadNow() {
-        if (preloadStarted || released) return
+    internal fun preloadNow() = runBlocking { preloadOn(Dispatchers.Unconfined) }
+
+    private suspend fun preloadOn(dispatcher: CoroutineDispatcher) {
+        if (preloadStarted || loaded || released) return
         preloadStarted = true
-        applyLoaded(loadAllAssets())
+        // The caller retains ownership even if cancellation prevents withContext from returning its result.
+        val unadopted = ArrayList<SoundAssetHandle>()
+        suspend fun <T> loadBatch(build: ((String, String) -> SoundAssetHandle?) -> T): T =
+            withContext(dispatcher) {
+                build { name, path ->
+                    ensureActive()
+                    tryLoad(name, path)?.also(unadopted::add)
+                }
+            }
+        fun adoptBatch() {
+            ownedResources.addAll(unadopted)
+            unadopted.clear()
+        }
+
+        try {
+            if (!strikesLoaded) {
+                val strikes = loadBatch { load -> loadEvents(STRIKES, load) }
+                if (released) return
+                eventResources.putAll(strikes)
+                adoptBatch()
+                strikesLoaded = true
+                flushStrikes()
+            }
+            val rest = loadBatch { load -> loadRemainingAssets(load, unadopted) }
+            if (released) return
+            adoptBatch()
+            applyLoaded(rest)
+        } finally {
+            unadopted.asReversed().forEach(::closeSafely)
+            preloadStarted = false
+        }
     }
 
-    private fun loadAllAssets(): LoadedAssets {
-        val all = ArrayList<SoundAssetHandle>()
-        val ambient = HashMap<AmbientLoop, SoundAssetHandle>()
-        for (loop in AmbientLoop.entries) {
-            if (loop.silent) continue
-            tryLoad("amb_${loop.name.lowercase()}", "asset://${loop.file}")?.let {
-                ambient[loop] = it
-                all += it
+    private fun loadEvents(
+        events: Iterable<SoundEvent>,
+        load: (String, String) -> SoundAssetHandle?,
+    ): Map<SoundEvent, List<SoundAssetHandle>> = buildMap {
+        for (ev in events) {
+            val variants = ev.files.mapIndexedNotNull { i, f -> load("ev_${ev.name.lowercase()}_$i", "asset://$f") }
+            if (variants.isNotEmpty()) put(ev, variants)
+        }
+    }
+
+    private fun loadRemainingAssets(
+        load: (String, String) -> SoundAssetHandle?,
+        unadopted: MutableList<SoundAssetHandle>,
+    ): LoadedAssets {
+        val ambient = AmbientLoop.entries.filterNot { it.silent }.mapNotNull { loop ->
+            load("amb_${loop.name.lowercase()}", "asset://${loop.file}")?.let { loop to it }
+        }.toMap()
+        val middles = MiddleLoop.entries.filterNot { it.silent }.mapNotNull { loop ->
+            load("mid_${loop.name.lowercase()}", "asset://${loop.file}")?.let { loop to it }
+        }.toMap()
+        val points = PointFile.entries.mapNotNull { file ->
+            load("pt_${file.name.lowercase()}", "asset://${file.file}")?.let { file to it }
+        }.toMap()
+        val events = loadEvents(SoundEvent.entries.filterNot { it in STRIKES }, load)
+        // Each side of the loop crossfade needs its own resource.
+        val musicAssets = buildMap {
+            for (piece in MusicPlan.filePieces(musicTable)) {
+                val first = load("mus_${piece.name.lowercase()}_0", "asset://${piece.file}") ?: continue
+                val second = load("mus_${piece.name.lowercase()}_1", "asset://${piece.file}")
+                if (second == null) {
+                    unadopted.remove(first)
+                    closeSafely(first)
+                } else {
+                    put(piece, listOf(first, second))
+                }
             }
         }
-        val middles = HashMap<MiddleLoop, SoundAssetHandle>()
-        for (loop in MiddleLoop.entries) {
-            if (loop.silent) continue
-            tryLoad("mid_${loop.name.lowercase()}", "asset://${loop.file}")?.let {
-                middles[loop] = it
-                all += it
-            }
-        }
-        val points = HashMap<PointFile, SoundAssetHandle>()
-        for (pf in PointFile.entries) {
-            tryLoad("pt_${pf.name.lowercase()}", "asset://${pf.file}")?.let {
-                points[pf] = it
-                all += it
-            }
-        }
-        val events = HashMap<SoundEvent, List<SoundAssetHandle>>()
-        for (ev in SoundEvent.entries) {
-            val variants = ev.files.mapIndexedNotNull { i, f -> tryLoad("ev_${ev.name.lowercase()}_$i", "asset://$f") }
-            if (variants.isNotEmpty()) events[ev] = variants
-            all += variants
-        }
-        // Two players per piece cross-fade at the joint of the loop, and each needs its own resource.
-        val musicAssets = HashMap<MusicPiece, List<SoundAssetHandle>>()
-        for (piece in MusicPlan.filePieces(musicTable)) {
-            val pair = (0..1).mapNotNull { tryLoad("mus_${piece.name.lowercase()}_$it", "asset://${piece.file}") }
-            if (pair.size == 2) musicAssets[piece] = pair
-            all += pair
-        }
-        return LoadedAssets(ambient, middles, points, events, musicAssets, all)
+        return LoadedAssets(ambient, middles, points, events, musicAssets)
     }
 
     private fun applyLoaded(built: LoadedAssets) {
@@ -204,7 +234,6 @@ class WorldSound internal constructor(
         pointResources.putAll(built.points)
         eventResources.putAll(built.events)
         music.setAssets(built.music)
-        ownedResources.addAll(built.allResources)
         loaded = true
         backend.logInfo(
             "sound_preloaded resources=${ownedResources.size} ambient=${ambientResources.size} " +
@@ -329,6 +358,7 @@ class WorldSound internal constructor(
     /** Called when Return (or Reset) begins from any active phase. Fades out loops and plays [SoundEvent.RETURN]. */
     fun onReturn() {
         if (released) return
+        pendingStrikes.remove(SoundEvent.WORLD_BLOW)
         pendingPlan = null
         activePlan = null
         middleDueSec = null
@@ -360,13 +390,38 @@ class WorldSound internal constructor(
             )
         }
         stopAllMotions()
-        stopAllEvents()
+        stopAllEvents(keep = SoundEvent.SEAL_STRIKE)
         play(SoundEvent.RETURN)
     }
 
     /** Plays any one-shot [SoundEvent] through `ChannelAudioComponent`. An event never overlaps itself. */
     fun play(event: SoundEvent) {
-        if (released || !foreground || !loaded) return
+        if (released) return
+        if (event in STRIKES) {
+            pendingStrikes[event] = nanoTime()
+            flushStrikes()
+        } else if (foreground && loaded) {
+            playOneShot(event)
+        }
+    }
+
+    private fun flushStrikes() {
+        if (pendingStrikes.isEmpty()) return
+        val pending = pendingStrikes.iterator()
+        while (pending.hasNext()) {
+            val (event, firedAt) = pending.next()
+            if (strikeExpired(firedAt)) {
+                pending.remove()
+            } else if (foreground && strikesLoaded) {
+                pending.remove()
+                playOneShot(event, firedAt)
+            }
+        }
+    }
+
+    private fun strikeExpired(firedAt: Long) = nanoTime() - firedAt > SoundTuning.STRIKE_CUE_MAX_DELAY_NS
+
+    private fun playOneShot(event: SoundEvent, firedAt: Long? = null) {
         val variant = nextVariant(event) ?: return
         val asset = eventResources.getValue(event)[variant]
         evictOldestIfFull()
@@ -394,6 +449,7 @@ class WorldSound internal constructor(
         val wander = if (event.pitched) 0f else (random.nextFloat() * 2f - 1f) * SoundTuning.EVENT_SPEED_WANDER
         controller.setPlaybackSpeed(1f + wander)
         controller.setVolume(SoundTuning.eventVolume(event).coerceIn(0f, 1f))
+        if (firedAt != null && strikeExpired(firedAt)) return
         controller.play()
         backend.logInfo("sound_start label=$label variant=$variant ${counts()}")
     }
@@ -508,6 +564,7 @@ class WorldSound internal constructor(
     fun tick(dtSec: Float) {
         if (released) return
         val dt = dtSec.coerceAtLeast(0f)
+        flushStrikes()
         music.tick(dt)
         var i = fadingOut.size - 1
         while (i >= 0) {
@@ -577,12 +634,14 @@ class WorldSound internal constructor(
                 for (p in activePoints.values) p.controller.resume()
                 startMissingWorldLoops(plan)
             }
+            flushStrikes()
             backend.logInfo("sound_resume ${counts()}")
         }
     }
 
     /** Immediately stops and closes all active/fading world loop and motion controllers. */
     fun silenceWorld() {
+        pendingStrikes.remove(SoundEvent.WORLD_BLOW)
         pendingPlan = null
         activePlan = null
         middleDueSec = null
@@ -596,6 +655,7 @@ class WorldSound internal constructor(
     fun release() {
         if (released) return
         released = true
+        pendingStrikes.clear()
         music.release()
         silenceWorld()
         val evs = eventControllers.entries.toList()
@@ -775,9 +835,9 @@ class WorldSound internal constructor(
         }
     }
 
-    private fun stopAllEvents() {
+    private fun stopAllEvents(keep: SoundEvent? = null) {
         for ((ev, ctrl) in eventControllers) {
-            if (ctrl.isPlaying) {
+            if (ev != keep && ctrl.isPlaying) {
                 ctrl.stop()
                 backend.logInfo("sound_stop label=ev_${ev.name.lowercase()} ${counts()}")
             }
@@ -794,6 +854,8 @@ class WorldSound internal constructor(
 
     private fun tryLoad(name: String, assetPath: String): SoundAssetHandle? = try {
         backend.loadAsset(name, assetPath)
+    } catch (t: CancellationException) {
+        throw t
     } catch (t: Throwable) {
         backend.logWarn("sound_load_failed file=$assetPath reason=${t.message ?: t.javaClass.simpleName}")
         null

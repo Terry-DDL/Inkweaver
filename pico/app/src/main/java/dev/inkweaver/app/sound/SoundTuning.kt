@@ -55,6 +55,9 @@ object SoundTuning {
     const val MUSIC_LEVEL_DOWN_MS = 600L
     const val MUSIC_LEVEL_UP_MS = 2500L
     const val MUSIC_CROSSFADE_MS = 3500L
+    const val MUSIC_RETRY_SEC = 0.5f
+
+    const val STRIKE_CUE_MAX_DELAY_NS = 300_000_000L
 
     /** STAND-IN for the world's music: a guqin phrase, far apart (first after a while, then gap + spread seconds). */
     const val MUSIC_STAND_IN_FIRST_SEC = 6.0f

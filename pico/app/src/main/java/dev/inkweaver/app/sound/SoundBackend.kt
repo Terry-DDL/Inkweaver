@@ -29,6 +29,8 @@ internal interface SoundAssetHandle {
 internal interface SoundControllerHandle {
     val isPlaying: Boolean
     val volume: Float
+    val playbackPositionMs: Long get() = 0L
+    val durationMs: Long get() = 0L
     fun setLoop(loop: Boolean)
     fun setVolume(volume: Float)
     fun setPlaybackSpeed(speed: Float) {}
@@ -140,6 +142,8 @@ private class PicoAssetHandle(override val label: String, val asset: AudioAsset)
 private class PicoControllerHandle(private val ctrl: AudioPlayerController) : SoundControllerHandle {
     override val isPlaying: Boolean get() = ctrl.isPlaying()
     override val volume: Float get() = ctrl.getVolume()
+    override val playbackPositionMs: Long get() = ctrl.getCurrentPosition()
+    override val durationMs: Long get() = ctrl.getDuration()
     override fun setLoop(loop: Boolean) { ctrl.setLoop(loop) }
     override fun setVolume(volume: Float) { ctrl.setVolume(volume.coerceIn(0f, 1f)) }
     override fun setPlaybackSpeed(speed: Float) {
