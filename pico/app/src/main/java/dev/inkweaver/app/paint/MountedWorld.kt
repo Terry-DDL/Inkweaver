@@ -55,6 +55,7 @@ internal class MountedWorld(
     private val isRawDrawing = prepared.design == null
     private var drawingBreathZ = 1f
     private val group = BatchGroup("KitWorld").also { PaintedBatchRenderer.setTransform(it.rootEntity, pos = origin) }
+    private val nearOutlines = MountedNearOutlines(group, drawOrderGroup)
     private val swellRoot = Entity().apply {
         setName("SculptureSwellRoot")
         PaintedBatchRenderer.setTransform(this, scale = Vector3(1f, 1f, FLAT))
@@ -472,6 +473,18 @@ internal class MountedWorld(
                 val sub = ArrayDeque<UploadTask>()
                 PaintedBatchRenderer.enqueueMover(sub, group, drawOrderGroup, mv, "mv_$idx", texture, sampler)
                 queue += optionalOrnament("mv_$idx", sub)
+                val outline = mv.nearOutline
+                if (outline != null) {
+                    val warm = ArrayDeque<UploadTask>()
+                    warm += UploadTask("near_mover_$idx") {
+                        val mover = group.movers.lastOrNull()?.takeIf { it.instanced.label == "mv_$idx" } ?: return@UploadTask
+                        for (target in touchTargets) {
+                            val members = NearOutline.members(target, mv.kind, mv.items)
+                            if (members.isNotEmpty()) nearOutlines.mount(target, outline, "near_mover_$idx", group.rootEntity, mover, members)
+                        }
+                    }
+                    queue += optionalOrnament("near_mover_$idx", warm)
+                }
             }
         }
         for ((_, enqueue) in MeadowMount.nearestFirst(mounts) { it.first }) enqueue()
@@ -522,6 +535,16 @@ internal class MountedWorld(
         acts.enqueue(actsQ)
         queue += optionalOrnament("acts", actsQ)
         for (other in others) other.enqueue(queue)
+        for ((idx, entry) in prepared.nearOutlines.entries.withIndex()) {
+            val (target, outline) = entry
+            val warm = ArrayDeque<UploadTask>()
+            warm += UploadTask("near_item_$idx") {
+                val batch = outline.batch
+                val parent = if (batch.sways) inCurrent(batch.layer) else parentOf(batch.layer)
+                nearOutlines.mount(target, outline, "near_item_$idx", parent)
+            }
+            queue += optionalOrnament("near_item_$idx", warm)
+        }
         queue += UploadTask("touch_colliders") {
             acts.bind()
             for (other in others) other.bind()
@@ -541,11 +564,13 @@ internal class MountedWorld(
                 }
             }
             if (touchTargets.isNotEmpty()) touchColliders = TouchColliders.mount(group.rootEntity, touchTargets)
+            nearOutlines.ready()
         }
     }
 
     /** A tap on [target] at a point of this world, for the rules of the subject or the scenery (IW-43). */
     fun tapped(target: TouchTarget, x: Float, y: Float, z: Float, timeSec: Float) {
+        nearOutlines.touch(timeSec)
         acts.clock = timeSec
         others.firstOrNull { it.prepared.target === target }?.let {
             it.tapped(x, y, z, timeSec)
@@ -569,6 +594,7 @@ internal class MountedWorld(
 
     /** It comes over, as far as it ever comes; while it is doing something else nothing happens. */
     fun beckon() { life?.play(dev.inkweaver.app.form.LifeStep(dev.inkweaver.app.form.LifeAction.COME)) }
+    fun pointAt(hit: Vector3?) { nearOutlines.pointer = hit }
 
     /** Debug only: where this world's items, plants and further subjects stand, so each can be touched by name. */
     fun debugPlaces(): List<Pair<String, FloatArray>> = debugScenery + others.mapIndexed { n, o -> "SUB$n" to floatArrayOf(o.x, o.z) }
@@ -844,6 +870,7 @@ internal class MountedWorld(
     }
 
     fun accumulateDrawn(addIfVisible: (Entity?, Int) -> Unit) {
+        nearOutlines.accumulateDrawn(addIfVisible)
         seaLight?.accumulateDrawn(addIfVisible)
         reflection?.let { r -> addIfVisible(r.ink, r.triangles); addIfVisible(r.color, r.triangles) }
         for (b in group.batches) for (e in listOf(b.inkEntity, b.colorEntity, b.colorOpaqueEntity)) addIfVisible(e, b.triangles)
@@ -867,6 +894,7 @@ internal class MountedWorld(
         if (!standingState.change(standsStill)) return
         touchColliders?.setEnabled(standsStill)
         if (!standsStill) {
+            nearOutlines.hide()
             touchBubbles?.stop()
             lifeFx.clear()
             if (rig.rest()) rigChanged = true
@@ -1100,6 +1128,7 @@ internal class MountedWorld(
 
         val schoolTouch = touch?.takeIf { it.target.kind == TouchKind.SCHOOL }
         animateMovers(timeSec, dt, head, schoolTouch, shortOfRoom)
+        if (standing) nearOutlines.animate(timeSec, head)
         animateTouchBubbles(timeSec, touch?.takeIf { it.target.kind == TouchKind.SEABED })
     }
 
