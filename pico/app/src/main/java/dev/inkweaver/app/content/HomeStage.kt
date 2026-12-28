@@ -99,7 +99,7 @@ private const val PADS_OVER_TOP_M = 0.07f
 /** A pad that is not on the stone is laid aside, out of reach. */
 private const val PAD_STEP_M = 0.005f
 /** How much room the stone asks round it. */
-private const val STONE_CLEAR_M = 0.3f
+private const val STONE_CLEAR_M = 0.2f
 /** The stone waits this long for the world, to stand clear of what grows there. */
 private const val STONE_WAIT_SEC = 20f
 /** The brush goes from its pot to the hand in this time. */

@@ -146,7 +146,16 @@ class WorldSceneController {
     /** The ground of the standing world round a place of the stage: its height, what it is, and whether it is free. */
     class Footing(val y: Float, val underWater: Boolean, val sand: Boolean, val clear: Boolean)
 
-    private val LOW_REACH_M = 0.8f
+    /**
+     * How far a thing reaches where the stone would stand. A building keeps all of it. Of the others it is at most
+     * [LOW_REACH_M]: a low one reaches well past its core, and the stone may well stand under a tree.
+     */
+    private fun footprint(thing: dev.inkweaver.app.touch.Obstacle): Float {
+        val reach = thing.kind?.reach ?: return thing.radius
+        return if (reach > 1f && thing.radius == reach) reach else minOf(reach, LOW_REACH_M)
+    }
+
+    private val LOW_REACH_M = 0.7f
 
     /** The ground under a thing [wide] metres round at [x], [z] of the stage, or null while no world stands. */
     fun footing(x: Float, z: Float, wide: Float): Footing? {
@@ -154,10 +163,8 @@ class WorldSceneController {
         val local = world.root.convertPositionFrom(Vector3(x, 0f, z), null) ?: return null
         val high = world.terrain?.lowest(local.x, local.z, wide) ?: 0f
         val at = world.root.convertPositionTo(Vector3(local.x, high, local.z), null) ?: return null
-        // A low thing reaches well past its core, which is only what a walking being keeps out of.
         val clear = world.obstacles.none {
-            val round = maxOf(it.radius, minOf(it.kind?.reach ?: 0f, LOW_REACH_M))
-            it.kind?.airborne != true && kotlin.math.hypot(local.x - it.x, local.z - it.z) < round + wide
+            it.kind?.airborne != true && kotlin.math.hypot(local.x - it.x, local.z - it.z) < footprint(it) + wide
         }
         return Footing(at.y, world.underWater, world.ground == Ground.SAND, clear)
     }
