@@ -1,0 +1,30 @@
+package dev.inkweaver.app.paint
+
+import dev.inkweaver.app.form.Gait
+import dev.inkweaver.app.form.parsed
+import kotlin.random.Random
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class LineGaitTest {
+    private val seed = System.nanoTime()
+    private val random = Random(seed)
+
+    private fun design(kind: String, setting: String, gait: String?) = parsed(
+        """{"kind":"$kind","parts":[{"k":"ball","c":[0,${0.4f + random.nextFloat() * 2f},0],"s":[${0.2f + random.nextFloat()},0.6,0.4]}],""" +
+            (if (gait == null) "" else x + """"world":{"setting":"$setting","ground":"grass"}}""",
+    )
+
+    @Test fun whateverCanMoveTakesALineAndOnlyWhatCannotStays() {
+        repeat(40) {
+            for (setting in listOf("land", "air", "underwater")) for (kind in listOf("creature", "abstract")) {
+                for (gait in listOf("none", null)) {
+                    assertNotEquals("seed $seed $kind $setting $gait", Gait.NONE, CreatureLife.lineGait(design(kind, setting, gait)))
+                }
+            }
+            assertEquals("seed $seed", Gait.NONE, CreatureLife.lineGait(design("object", "land", "none")))
+            assertEquals("seed $seed: its own way is kept", Gait.SWIM, CreatureLife.lineGait(design("creature", "land", "swim")))
+        }
+    }
+}

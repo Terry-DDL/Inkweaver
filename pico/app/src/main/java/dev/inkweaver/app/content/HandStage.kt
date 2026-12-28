@@ -95,6 +95,8 @@ internal class HandStage(context: Context) : AutoCloseable {
     private val follow = Follow()
     private val flight = BrushFlight()
     private var lastMs = 0L
+    private var lastRay: HandRay? = null
+    private var dozing = true
     /** How far the led hand has opened and closed on the brush, 0 to 1. */
     private var openShare = 1f
     private var gripShare = 0f
@@ -106,8 +108,16 @@ internal class HandStage(context: Context) : AutoCloseable {
     /** No brush is out of its home. */
     val brushHome: Boolean get() = flight.share == 0f
 
-    /** Where the pointer's ray goes, or null without one. */
-    fun aim(): HandRay? = source?.pointer()
+    /** Where the pointer's ray goes, or last went: a controller that dozes off takes the hand nowhere. */
+    fun aim(): HandRay? {
+        val now = source?.pointer()
+        if ((now == null) != dozing) {
+            dozing = now == null
+            Log.i(TAG, "pointer found=${!dozing}")
+        }
+        if (now != null) lastRay = now
+        return lastRay
+    }
 
     fun resume() { source?.start() }
     fun pause() {
@@ -198,7 +208,7 @@ internal class HandStage(context: Context) : AutoCloseable {
         flight.step(dt, scene.brush == out)
 
         val long = if (out == Brush.DESK) DESK_BRUSH else LONG_BRUSH
-        val led = if (seen) null else leading(scene, source?.pointer(), nowMs < upUntil, dt, long)
+        val led = if (seen) null else leading(scene, aim(), nowMs < upUntil, dt, long)
         val holder = led ?: live.right?.takeIf { it.tracked || live.left == null } ?: live.left
         val inAir = if (brushHome || holder == null) null else {
             val tip = HandModel.brushTip(holder, long) - holder.pinchPoint

@@ -31,7 +31,7 @@ import kotlin.math.sin
  * and a bamboo calligraphy brush resting on the rest — all grounded on the wood with shadows.
  */
 internal class PaperDeskProp {
-    private val drawOrder = DrawOrderGroup.create()
+    val drawOrder = DrawOrderGroup.create()
     private val root = Entity().apply { setName("InkPaperDeskProp") }
     private val meshes = ArrayList<MeshResource>()
     private val materials = ArrayList<UnlitMaterial>()
