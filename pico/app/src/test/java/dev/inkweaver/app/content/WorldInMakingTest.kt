@@ -148,25 +148,37 @@ class WorldInMakingTest {
     }
 
     @Test
-    fun theWindingIsOneCurveSlowThenFastAndSoftAtTheEnd() {
+    fun theRodsPartThenGoRoundFiveTimesEverFasterWithoutGoingBack() {
         val angle = { s: Float -> CocoonMotion.angle(s) }
-        assertEquals("the first half turn takes two seconds", Math.PI.toFloat(), angle(2f), 0.5f)
-        var before = angle(0f)
-        var speed = 0f
-        var fastest = 0f
-        var s = 0.05f
-        while (s <= CocoonMotion.WIND_SECONDS - 0.01f) {
-            val now = (angle(s) - before) / 0.05f
-            assertTrue("back or standing still at $s", now > 0f || s < 0.2f)
-            assertTrue("a jolt at $s", abs(now - speed) < 0.7f)
-            speed = now
-            fastest = maxOf(fastest, now)
-            before = angle(s)
-            s += 0.05f
+        val pi = Math.PI.toFloat()
+        assertEquals("they start at the sheet's edges", CocoonMotion.HALF_SHEET, angle(0f), 0f)
+        var at = CocoonMotion.GLIDE_SECONDS
+        assertEquals("parted and behind", pi, angle(at), 1e-3f)
+        for ((turn, seconds) in CocoonMotion.TURN_SECONDS.withIndex()) {
+            at += seconds
+            assertEquals("turn ${turn + 1} ends behind the person", pi + (turn + 1) * 2f * pi, angle(at), 1e-2f)
         }
-        assertTrue("fast in the middle", fastest > 4f * (angle(2f) - angle(0f)) / 2f)
-        assertTrue("soft at the end: $speed", speed < 0.2f * fastest)
-        assertEquals(CocoonMotion.END_ANGLE, angle(CocoonMotion.WIND_SECONDS), 1e-3f)
+        assertEquals(CocoonMotion.WIND_SECONDS, at, 1e-4f)
+        var s = 0.01f
+        while (s <= CocoonMotion.WIND_SECONDS) {
+            val speed = (angle(s) - angle(s - 0.01f)) / 0.01f
+            val before = (angle(s - 0.01f) - angle(s - 0.02f)) / 0.01f
+            assertTrue("back at $s", speed >= 0f)
+            assertTrue("a jolt at $s: $before to $speed", abs(speed - before) < 1f)
+            s += 0.01f
+        }
+    }
+
+    @Test
+    fun eachTurnLiesOverAThirdOfTheLastOneWindingUpOneDown() {
+        val pi = Math.PI.toFloat()
+        for (side in 0..1) for (turn in 1 until CocoonMotion.TURNS) {
+            val a = turn * 2f * pi
+            val apart = CocoonMotion.middle(side, a + 2f * pi) - CocoonMotion.middle(side, a)
+            assertEquals(if (side == 0) 1f else -1f, Math.signum(apart), 0f)
+            val shared = CocoonMotion.half(side, a) + CocoonMotion.half(side, a + 2f * pi) - abs(apart)
+            assertEquals(CocoonMotion.BAND_HALF * 2f / 3f, shared, 1e-3f)
+        }
     }
 
     /** Every direction from the eye, down to near the feet, is painted paper once the winding ends, and never nearer than 1.6 m. */
@@ -198,19 +210,29 @@ class WorldInMakingTest {
     }
 
     @Test
-    fun eachStrokeSetsDownSwellsAndEndsThinAndTheNextBeginsBeforeItEnds() {
-        for (seed in 1..20) {
+    fun aStrokeSetsDownOftenEnoughAndNoneCrossesThePersonsLines() {
+        for (seed in 1..200) {
             val strokes = BrushPlan.strokes(seed)
             for (stroke in strokes) {
                 assertTrue(stroke.seconds in 1f..2.5f)
                 val most = (0..20).maxOf { stroke.width(it / 20f) }
                 assertTrue(stroke.width(0f) in 0.3f * most..0.8f * most)
                 assertTrue(stroke.width(1f) < 0.15f * most)
+                for (p in 0 until stroke.path.size / 2) {
+                    val az = stroke.path[p * 2]
+                    val el = stroke.path[p * 2 + 1]
+                    assertTrue(
+                        "seed $seed: a ${stroke.kind} stroke crosses the lines at $az $el",
+                        abs(az) - stroke.wide > CocoonMotion.HALF_SHEET || abs(el) - stroke.wide > CocoonMotion.SHEET_BAND,
+                    )
+                }
             }
-            val first = strokes.filter { it.atSec < BrushPlan.END_SEC - 3f }
-            for ((a, b) in first.zipWithNext()) assertTrue("a gap after ${a.atSec}", b.atSec < a.endSec)
-            assertTrue("green and red come early", first.first { it.kind == Written.GREEN }.atSec < 4f && first.first { it.kind == Written.BLOSSOM }.atSec < 6f)
-            assertTrue("the whole is written in about half a minute", first.last().endSec in 26f..WorldInMaking.END + 1f)
+            val times = strokes.map { it.atSec }.sorted().filter { it < BrushPlan.END_SEC - 3f }
+            for ((a, b) in times.zipWithNext()) assertTrue("a pause at $a", b - a <= 1.5f)
+            assertTrue("written too soon or too late: ${times.last()}", times.last() in 24f..WorldInMaking.END)
+            assertEquals("a pavilion in eight strokes", 8, strokes.count { it.kind == Written.PAVILION })
+            assertEquals("each thing's strokes follow one another", strokes.map { it.thing }, strokes.map { it.thing }.sorted())
+            assertTrue("colour comes as the paper draws back", strokes.filter { it.kind == Written.WASH }.all { it.atSec >= WorldInMaking.DRAW_BACK_FROM })
             assertTrue("never the same twice", BrushPlan.strokes(seed + 1).first().path.toList() != strokes.first().path.toList())
         }
     }

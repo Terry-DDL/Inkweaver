@@ -8,7 +8,7 @@ import com.pico.spatial.core.math.Vector2
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.core.math.EulerAngles
 import dev.inkweaver.app.paint.PaintedBatchRenderer
-import kotlin.math.pow
+import kotlin.math.sign
 import dev.inkweaver.app.paint.InkPiece
 import dev.inkweaver.app.paint.InkShape
 import dev.inkweaver.app.paint.PaperPlaceTones
@@ -19,117 +19,184 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * The course of the cocoon (IW-232): two rods carry the painted paper round and round the person, one winding slowly
- * upward, the other downward. Angles are in radians about the eye, `side` 0 goes right and up, 1 left and down. Pure Kotlin.
+ * The course of the cocoon (IW-240): the two upright rods of the hand scroll glide apart from the sheet, meet behind the
+ * person and go round five times, ever faster, one winding rising, the other sinking. Angles are in radians about the
+ * eye, `side` 0 goes right and up, 1 left and down; `a` is how far a rod has come round. Pure Kotlin.
  */
 internal object CocoonMotion {
     /** The wound paper stands this far from the eye; the sheet starts nearer, at its own place. */
     const val RADIUS = 1.75f
-    val START_SCALE = -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z / RADIUS
+    private val DISTANCE = -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z
+    val START_SCALE = DISTANCE / RADIUS
     /** Half of the sheet's own angle. */
-    val HALF_SHEET = atan2(ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f, -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z)
+    val HALF_SHEET = atan2(ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f, DISTANCE)
     /** Half of the sheet's height as an angle: the band begins as high as the sheet. */
-    val SHEET_BAND = atan2(ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f, -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z)
+    val SHEET_BAND = atan2(ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f, DISTANCE)
+    /** Half the height of a rod of the hand scroll, knobs and all: it stands on the desk's ledge. */
+    val ROD_HALF_HIGH = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.506f + 0.017f
+    const val ROD_RADIUS = 0.016f
+    /** A rod stands this far before the sheet. */
+    const val ROD_FORWARD = 0.006f
 
-    const val WIND_SECONDS = 6f
-    const val TURNS = 3
-    val END_ANGLE = TURNS * 2f * PI.toFloat()
+    /** The two rods part and meet behind. */
+    const val GLIDE_SECONDS = 1.2f
+    val TURN_SECONDS = floatArrayOf(1.8f, 1.3f, 0.9f, 0.6f, 0.4f)
+    const val TURNS = 5
+    const val WIND_SECONDS = 6.2f
+    private val PIF = PI.toFloat()
+    private val TAU = 2f * PIF
+    val END_ANGLE = PIF + TURNS * TAU
 
-    /** The sheet draws back to [RADIUS] while the rods set off. */
-    fun scale(s: Float): Float = START_SCALE + (1f - START_SCALE) * smoothstep(0f, 1.2f, s)
+    /** Half the height of the wound band, and how far it climbs in one turn: each turn lies over a third of the last. */
+    const val BAND_HALF = 0.25f
+    const val CLIMB = BAND_HALF * 4f / 3f
 
-    /** How far round each rod has come [s] seconds after the seal: one curve, slow, then fast, soft at the end. */
-    fun angle(s: Float): Float {
-        val u = (s / WIND_SECONDS).coerceIn(0f, 1f).toDouble().pow(1.15).toFloat()
-        return HALF_SHEET + (END_ANGLE - HALF_SHEET) * u * u * u * (u * (u * 6f - 15f) + 10f)
+    private val times = FloatArray(TURNS + 2).also {
+        it[1] = GLIDE_SECONDS
+        for (i in 0 until TURNS) it[i + 2] = it[i + 1] + TURN_SECONDS[i]
+    }
+    private val angles = FloatArray(TURNS + 2) { if (it == 0) HALF_SHEET else PIF + (it - 1) * TAU }
+    /** One smooth curve through the knots that never goes back. */
+    private val slopes = FloatArray(TURNS + 2).also {
+        fun secant(i: Int) = (angles[i + 1] - angles[i]) / (times[i + 1] - times[i])
+        for (i in 1..TURNS) it[i] = 2f / (1f / secant(i - 1) + 1f / secant(i))
+        it[TURNS + 1] = secant(TURNS) * 0.5f
     }
 
-    /** The height of the band's middle at [a]: level for the first half turn, so that the two meet behind. */
+    /** The sheet draws back to [RADIUS] while the rods set off. */
+    fun scale(s: Float): Float = START_SCALE + (1f - START_SCALE) * smoothstep(0f, GLIDE_SECONDS, s)
+
+    /** How far round each rod has come [s] seconds after the seal. */
+    fun angle(s: Float): Float {
+        if (s <= 0f) return HALF_SHEET
+        if (s >= times[TURNS + 1]) return END_ANGLE
+        var i = 0
+        while (s > times[i + 1]) i++
+        val h = times[i + 1] - times[i]
+        val u = (s - times[i]) / h
+        val u2 = u * u
+        val u3 = u2 * u
+        return (2f * u3 - 3f * u2 + 1f) * angles[i] + (u3 - 2f * u2 + u) * h * slopes[i] +
+            (-2f * u3 + 3f * u2) * angles[i + 1] + (u3 - u2) * h * slopes[i + 1]
+    }
+
+    /** The height of the band's middle at [a]: level until the two have met behind, then it climbs or sinks evenly. */
     fun middle(side: Int, a: Float): Float {
-        val turns = (a - PI.toFloat()).coerceAtLeast(0f) / (END_ANGLE - PI.toFloat())
-        return if (side == 0) RISE_TO * turns else -SINK_TO * turns
+        val climbed = CLIMB * (a - PIF).coerceAtLeast(0f) / TAU
+        return if (side == 0) climbed else -climbed
     }
 
     /** Half the height of the band at [a]. */
-    fun half(side: Int, a: Float): Float {
-        val wide = if (side == 0) 0.5f else 0.3f
-        return SHEET_BAND + (wide - SHEET_BAND) * smoothstep(HALF_SHEET, 2f * PI.toFloat(), a)
-    }
+    fun half(side: Int, a: Float): Float = SHEET_BAND + (BAND_HALF - SHEET_BAND) * smoothstep(HALF_SHEET, PIF, a)
 
     /**
      * How strong the paper is at the middle and at the edges, [turns] times round: each turn paler than the last, and
      * without a step, where the two halves of the circle meet straight ahead.
      */
-    fun core(turns: Float): Float = 1f - 0.04f * (turns - 0.5f).coerceIn(0f, TURNS - 1f)
-    fun edge(turns: Float): Float = 0.55f * (1f - 0.3f * (turns - 0.5f).coerceIn(0f, TURNS - 1f))
+    fun core(turns: Float): Float = 1f - 0.03f * (turns - 0.5f).coerceIn(0f, TURNS - 0f)
+    fun edge(turns: Float): Float = 0.75f * (1f - 0.1f * (turns - 0.5f).coerceIn(0f, TURNS - 0f))
 
     /**
      * How far the paper [turns] times round has drawn back into depth when the whole has drawn back [out]: the newest
      * first, piece after piece, so that no hard edge stands in the picture.
      */
     fun drawnBack(turns: Float, out: Float): Float {
-        val from = 0.54f * (1f - (turns / TURNS).coerceIn(0f, 1f))
+        val from = 0.54f * (1f - (turns / (TURNS + 0.5f)).coerceIn(0f, 1f))
         return smoothstep(from, from + 0.46f, out)
     }
+}
 
-    private const val RISE_TO = 1.8f
-    private const val SINK_TO = 0.9f
+/** One wooden rod of the hand scroll, upright about its own middle: the same wood on the desk and on its way round. */
+internal fun scrollRod(): InkShape = InkShape().apply {
+    val wood = PaperPlaceTones.linear(0x4A2C1E)
+    val light = PaperPlaceTones.linear(0x8A5A38)
+    val knob = PaperPlaceTones.linear(0x1F1410)
+    val high = CocoonMotion.ROD_HALF_HIGH - 0.022f
+    val n = 12
+    fun drum(r: Float, y0: Float, y1: Float, lit: FloatArray, dark: FloatArray) {
+        for (k in 0 until n) {
+            val a = k * 2f * PI.toFloat() / n; val b = (k + 1) * 2f * PI.toFloat() / n
+            val rgb = if (k < n / 3) lit else dark
+            quad(point(cos(a) * r, y0, sin(a) * r, rgb, 1f), point(cos(b) * r, y0, sin(b) * r, rgb, 1f), point(cos(b) * r, y1, sin(b) * r, rgb, 1f), point(cos(a) * r, y1, sin(a) * r, rgb, 1f))
+        }
+        for (y in floatArrayOf(y0, y1)) {
+            val centre = point(0f, y, 0f, dark, 1f)
+            val rim = (0..n).map { point(cos(it * 2f * PI.toFloat() / n) * r, y, sin(it * 2f * PI.toFloat() / n) * r, dark, 1f) }
+            for (k in 0 until n) tri(centre, rim[k], rim[k + 1])
+        }
+    }
+    drum(CocoonMotion.ROD_RADIUS, -high, high, light, wood)
+    drum(CocoonMotion.ROD_RADIUS * 1.5f, high, high + 0.022f, wood, knob)
+    drum(CocoonMotion.ROD_RADIUS * 1.5f, -high - 0.022f, -high, wood, knob)
 }
 
 /**
  * The cocoon itself. Everything is built about the eye, so that growing it moves it away without changing how it looks.
+ * The band is in [GROUPS] stretches that end behind the person: the sheet's parting, then one for each turn. A stretch
+ * is shown piece by piece behind its rod, and in one once it is whole.
  */
 internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     private val eyeY = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y
     val order: DrawOrderGroup = DrawOrderGroup.create()
     val holder = Entity().apply { setName("InkScroll") }
     private val pieces = ArrayList<InkPiece>()
-    private val halfHigh = ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f / CocoonMotion.START_SCALE
 
-    private var paper: List<InkPiece> = emptyList()
-    private val rods = List(2) { piece("rod_$it", rod(), 116) }
-    private val threads = List(THREADS) { piece("thread_$it", thread(31L + it), 112) }
+    private class Stretch(val turns: Float, val from: Int, val parts: List<InkPiece>, val paper: InkPiece, val edges: InkPiece?)
 
-    val painted: Boolean get() = paper.isNotEmpty()
+    private var stretches: List<Stretch> = emptyList()
+    private val rods = List(2) { piece("rod_$it", scrollRod(), ROD_ORDER) }
+    private val threads = List(THREADS) { piece("thread_$it", thread(31L + it), THREAD_ORDER) }
+
+    val painted: Boolean get() = stretches.isNotEmpty()
+    /** The rods are out on their way, so that the desk has none. */
+    val rodsOut: Boolean get() = rods.any { it.shown }
 
     /** The paper, once its picture is on the GPU. */
     fun paint(picture: TextureResource) {
         if (painted) return
-        // Pieces at one distance are drawn in any order, and show as patches: each ribbon of each turn has its own place.
-        paper = List(2 * SEGMENTS) { piece("paper_$it", band(it % 2, it / 2), PAPER_ORDER + 2 * (it / 2 / PER_TURN) + it % 2, picture) }
+        stretches = (0..1).flatMap { side ->
+            List(GROUPS) { group ->
+                val from = if (group == 0) 0 else PER_TURN / 2 + (group - 1) * PER_TURN
+                val count = if (group == 0) PER_TURN / 2 else PER_TURN
+                // Each later turn lies over the one before.
+                val at = PAPER_ORDER + 2 * group + side
+                val name = "${side}_$group"
+                Stretch(
+                    turns = (from + count * 0.5f) / PER_TURN, from = from,
+                    parts = List(count) { piece("part_${name}_$it", band(side, from + it, from + it + 1, paper = true, edges = group > 0), at, picture) },
+                    paper = piece("paper_$name", band(side, from, from + count, paper = true, edges = false), at, picture),
+                    edges = if (group == 0) null else piece("edges_$name", band(side, from, from + count, paper = false, edges = true), at, picture),
+                )
+            }
+        }
     }
 
     /**
      * The winding [s] seconds after the seal, [out] of it drawn back into depth; [s] below zero and nothing of it is
-     * there. [waiting] is how strongly the fine threads go on while the world is not up yet, [seed] sets them anew.
+     * there. [rodS] is where the rods stand, [melt] how far the turns have melted into one. [waiting] is how strongly
+     * the fine threads go on while the world is not up yet, [seed] sets them anew.
      */
-    fun show(s: Float, out: Float, fade: Float, waiting: Float = 0f, seed: Int = 0) {
+    fun show(s: Float, out: Float, fade: Float, waiting: Float = 0f, seed: Int = 0, rodS: Float = s, melt: Float = 0f) {
         if (s < 0f || !painted) { pieces.forEach { it.show(0f) }; return }
         val k = CocoonMotion.scale(s)
         val a = CocoonMotion.angle(s)
-        for ((i, part) in paper.withIndex()) {
-            val n = i / 2
-            val back = CocoonMotion.drawnBack((n + 0.5f) / PER_TURN, out)
-            // The piece at the rod comes in as the rod passes over it.
-            val there = ((a - n * STEP) / STEP).coerceIn(0f, 1f)
-            val ahead = if ((n + 1) * STEP <= CocoonMotion.HALF_SHEET + STEP) 1f else there
+        val centre = Vector3(0f, eyeY, 0f)
+        for (stretch in stretches) {
+            val back = CocoonMotion.drawnBack(stretch.turns, out)
+            val alpha = (1f - back) * fade
             val r = k * (1f + 4f * back * back)
-            part.show(ahead * (1f - back) * fade, Vector3(0f, eyeY, 0f), Vector3(r, r, r))
+            val size = Vector3(r, r, r)
+            val done = a >= (stretch.from + stretch.parts.size) * STEP - 0.01f
+            stretch.paper.show(if (done) alpha else 0f, centre, size)
+            stretch.edges?.show(if (done) alpha * (1f - 0.7f * melt) else 0f, centre, size)
+            // The band's head is where its rod is.
+            for ((i, part) in stretch.parts.withIndex()) {
+                val n = stretch.from + i
+                val there = !done && ((n + 0.5f) * STEP <= a || (n + 1) * STEP <= CocoonMotion.HALF_SHEET + STEP)
+                part.show(if (there) alpha else 0f, centre, size)
+            }
         }
-        val rodThere = smoothstep(0.05f, 0.4f, s) * (1f - smoothstep(4.6f, CocoonMotion.WIND_SECONDS, s)) * fade
-        for ((side, rod) in rods.withIndex()) {
-            // Side by side where they meet, not one in the other.
-            val az = a * (if (side == 0) 1f else -1f) + if (side == 0) -0.012f else 0.012f
-            val el = CocoonMotion.middle(side, a)
-            val r = CocoonMotion.RADIUS * k * 0.985f
-            rod.show(rodThere)
-            if (rod.shown) PaintedBatchRenderer.setTransform(
-                rod.entity,
-                pos = Vector3(sin(az) * cos(el) * r, eyeY + sin(el) * r, -cos(az) * cos(el) * r),
-                eulerDeg = EulerAngles(el * DEG, -az * DEG, 0f),
-                scale = Vector3(k, k * CocoonMotion.half(side, a) / CocoonMotion.SHEET_BAND, k),
-            )
-        }
+        for ((side, rod) in rods.withIndex()) showRod(rod, side, rodS, out)
         val random = Random(seed * 977L + 5L)
         for ((i, piece) in threads.withIndex()) {
             val start = random.nextFloat() * 6.28f
@@ -145,48 +212,83 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         }
     }
 
+    /** From its place on the sheet, without a jump, to the head of its band. Wood neither fades in nor out. */
+    private fun showRod(rod: InkPiece, side: Int, s: Float, out: Float) {
+        val a = CocoonMotion.angle(s)
+        val gone = CocoonMotion.drawnBack(CocoonMotion.END_ANGLE / TAU, out) >= 1f
+        rod.show(if (gone) 0f else 1f)
+        if (gone) return
+        val parted = smoothstep(0f, CocoonMotion.GLIDE_SECONDS, s)
+        // Side by side where they meet, not one in the other.
+        val az = (if (side == 0) a else -a) + (if (side == 0) -0.012f else 0.012f) * parted
+        val el = CocoonMotion.middle(side, a).coerceIn(-1.45f, 1.45f)
+        val distance = -ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.z - CocoonMotion.ROD_FORWARD
+        val onSheet = kotlin.math.hypot(distance, ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f)
+        val r = onSheet + (CocoonMotion.RADIUS * 0.975f - onSheet) * parted
+        // The first place is exactly the desk's.
+        val bearing = if (s <= 0f) az.sign * atan2(ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f, distance) else az
+        val grown = r / onSheet
+        val long = grown * CocoonMotion.half(side, a) / CocoonMotion.SHEET_BAND
+        PaintedBatchRenderer.setTransform(
+            rod.entity,
+            pos = Vector3(sin(bearing) * cos(el) * r, eyeY + sin(el) * r, -cos(bearing) * cos(el) * r),
+            eulerDeg = EulerAngles(el * DEG, -bearing * DEG, 0f),
+            scale = Vector3(grown, long, grown),
+        )
+    }
+
     fun release() {
         pieces.forEach { it.release() }; pieces.clear()
-        paper = emptyList()
+        stretches = emptyList()
     }
 
     private fun piece(name: String, shape: InkShape, at: Int, picture: TextureResource? = null) =
         InkPiece("scroll_$name", shape, order, at, holder, picture, sampler).also { pieces += it }
 
     /**
-     * One piece of the wound band, from the rod's angle `n * STEP` to the next; pale towards its two edges. The painting
-     * belongs to the direction, not to the ribbon: layers that lie over one another show the same, and no patch.
+     * The wound band from the rod's angle `first * STEP` to `end * STEP`. Its inner edge, towards the turn before, casts
+     * a soft shadow on that turn and catches a thin line of light ([edges]); across the rest lies the painting, thinner
+     * with each turn.
      */
-    private fun band(side: Int, n: Int): InkShape = InkShape().apply {
-        val columns = 3
-        val turn = n / PER_TURN
+    private fun band(side: Int, first: Int, end: Int, paper: Boolean, edges: Boolean): InkShape = InkShape().apply {
         val turned = if (side == 0) 1f else -1f
-        // Which half of the circle this piece lies in; no piece reaches across from one to the other.
-        val middleAz = ((turned * (n + 0.5f) * STEP).mod(TAU))
-        val right = middleAz < PI.toFloat()
-        val halfStart = turned * (n + 0.5f) * STEP - if (right) middleAz else middleAz - TAU
-        val columnsOf = (0..columns).map { c ->
-            val a = (n + c.toFloat() / columns) * STEP
-            val az = turned * a
-            val from = (kotlin.math.abs(az - halfStart) / PI.toFloat()).coerceIn(0f, 1f)
-            val x = if (right) from else 1f - from
-            val middle = CocoonMotion.middle(side, a)
-            val half = CocoonMotion.half(side, a)
-            // A later turn lies a hair inside the earlier one.
-            val r = CocoonMotion.RADIUS - 0.004f * turn - 0.002f * side
-            (0..ROWS).map { row ->
-                val h = row * 2f / ROWS - 1f
-                val el = (middle + half * h).coerceIn(-1.45f, PI.toFloat() * 0.5f)
-                // Above and below the picture there is bare paper and mist.
-                val up = (0.5f + el / (2f * CocoonMotion.SHEET_BAND)).coerceIn(0.004f, 0.996f)
-                uvs += Vector2(x, (if (right) 0.5f else 0f) + up * 0.5f)
-                val core = CocoonMotion.core(a / TAU)
-                val alpha = core + (CocoonMotion.edge(a / TAU) - core) * smoothstep(0.6f, 1f, kotlin.math.abs(h))
-                point(sin(az) * cos(el) * r, sin(el) * r, -cos(az) * cos(el) * r, WHITE, alpha)
+        val inward = if (side == 0) 1f else -1f
+        for (n in first until end) {
+            val group = if (n < PER_TURN / 2) 0 else 1 + (n - PER_TURN / 2) / PER_TURN
+            val level = if (group == 0) 0 else if (group <= 2) 1 else 2
+            // No piece reaches across the back of the person, where the painting's two ends meet.
+            val middleAz = (turned * (n + 0.5f) * STEP + PI.toFloat()).mod(TAU) - PI.toFloat()
+            val whole = turned * (n + 0.5f) * STEP - middleAz
+            fun cross(rows: List<FloatArray>) {
+                val columns = (0..COLUMNS).map { c ->
+                    // The two halves lie a hair over one another straight ahead, so that no seam stands there.
+                    val a = if (n == 0 && c == 0) -0.003f else (n + c.toFloat() / COLUMNS) * STEP
+                    val az = turned * a
+                    val x = (0.5f + (az - whole) / TAU).coerceIn(0f, 1f)
+                    val half = CocoonMotion.half(side, a)
+                    // A later turn lies a hair inside the earlier one.
+                    val r = CocoonMotion.RADIUS - 0.004f * a / TAU - 0.002f * side
+                    // What an edge casts and catches grows as the band leaves the sheet's own half.
+                    val lit = smoothstep(PI.toFloat() * 0.5f, PI.toFloat() * 1.5f, a)
+                    rows.map { row ->
+                        val (h, tint, strength, kind) = row
+                        val el = (CocoonMotion.middle(side, a) + inward * half * h).coerceIn(-1.45f, PI.toFloat() * 0.5f)
+                        val up = if (side == 0) (h + 1f) * 0.5f else (1f - h) * 0.5f
+                        uvs += Vector2(x, ScrollPainting.v(level, up.coerceIn(0f, 1f)))
+                        val alpha = when (kind.toInt()) {
+                            PLAIN -> strength * CocoonMotion.core(a / TAU)
+                            FRAYED -> CocoonMotion.edge(a / TAU)
+                            else -> strength * lit
+                        }
+                        point(sin(az) * cos(el) * r, sin(el) * r, -cos(az) * cos(el) * r, floatArrayOf(tint, tint * 0.97f, tint * 0.92f), alpha)
+                    }
+                }
+                for (c in 0 until COLUMNS) for (row in 0 until rows.size - 1) {
+                    quad(columns[c][row], columns[c + 1][row], columns[c + 1][row + 1], columns[c][row + 1])
+                }
             }
-        }
-        for (c in 0 until columns) for (row in 0 until ROWS) {
-            quad(columnsOf[c][row], columnsOf[c + 1][row], columnsOf[c + 1][row + 1], columnsOf[c][row + 1])
+            if (paper) cross(PAPER_ROWS)
+            if (edges) { cross(SHADOW_ROWS); cross(LIGHT_ROWS) }
         }
     }
 
@@ -201,41 +303,33 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
             val az = span * u
             val half = 0.004f + 0.012f * sin(u * PI.toFloat())
             val el = 0.08f * sin(u * 5f + seed)
-            val r = CocoonMotion.RADIUS - 0.02f
+            val r = CocoonMotion.RADIUS - 0.04f
             for (h in floatArrayOf(-half, half)) point(sin(az) * cos(el + h) * r, sin(el + h) * r, -cos(az) * cos(el + h) * r, silk, 0.7f * sin(u * PI.toFloat()))
         }
         for (i in 0 until n) quad(i * 2, i * 2 + 2, i * 2 + 3, i * 2 + 1)
     }
 
-    private fun rod(): InkShape = InkShape().apply {
-        val wood = PaperPlaceTones.linear(0x4A2C1E)
-        val light = PaperPlaceTones.linear(0x8A5A38)
-        val knob = PaperPlaceTones.linear(0x1F1410)
-        val high = halfHigh * 1.14f
-        val n = 8
-        fun drum(r: Float, y0: Float, y1: Float, lit: FloatArray, dark: FloatArray) {
-            for (k in 0 until n) {
-                val a = k * 2f * PI.toFloat() / n; val b = (k + 1) * 2f * PI.toFloat() / n
-                val rgb = if (k < 3) lit else dark
-                quad(point(cos(a) * r, y0, sin(a) * r, rgb, 1f), point(cos(b) * r, y0, sin(b) * r, rgb, 1f), point(cos(b) * r, y1, sin(b) * r, dark, 1f), point(cos(a) * r, y1, sin(a) * r, dark, 1f))
-            }
-        }
-        drum(0.024f, -high, high, light, wood)
-        drum(0.036f, high, high + 0.03f, wood, knob)
-        drum(0.036f, -high - 0.03f, -high, wood, knob)
-    }
-
     private companion object {
-        const val PER_TURN = 16
-        const val SEGMENTS = PER_TURN * CocoonMotion.TURNS
+        const val PER_TURN = 18
+        const val GROUPS = CocoonMotion.TURNS + 1
+        const val COLUMNS = 3
         val STEP = 2f * PI.toFloat() / PER_TURN
         const val THREADS = 5
         const val PAPER_ORDER = 104
+        const val THREAD_ORDER = 116
+        const val ROD_ORDER = 119
         const val DEG = (180.0 / PI).toFloat()
-        /** Strips across the band: enough for the picture to keep its shape where the band is higher than it. */
-        const val ROWS = 12
         val TAU = 2f * PI.toFloat()
-        val WHITE = floatArrayOf(1f, 1f, 1f)
+
+        const val PLAIN = 0
+        const val FRAYED = 1
+        const val CAST = 2
+        /** Across the band from the inner edge (-1) to the outer: height, tint, strength, kind. */
+        fun row(h: Float, tint: Float, strength: Float, kind: Int) = floatArrayOf(h, tint, strength, kind.toFloat())
+        val PAPER_ROWS = listOf(-1f, -0.66f, -0.33f, 0f, 0.33f, 0.66f).map { row(it, 1f, 1f, PLAIN) } + listOf(row(1f, 1f, 1f, FRAYED))
+        /** On the turn below: dark at the edge, gone a third of the band's half further. */
+        val SHADOW_ROWS = listOf(row(-1.32f, 0.12f, 0f, CAST), row(-1.14f, 0.12f, 0.16f, CAST), row(-1f, 0.1f, 0.5f, CAST))
+        val LIGHT_ROWS = listOf(row(-1f, 1.3f, 1f, CAST), row(-0.955f, 1.3f, 0.9f, CAST), row(-0.91f, 1.1f, 0f, CAST))
     }
 }
 

@@ -55,7 +55,7 @@ class EnterWorldTimelineTest {
         assertEquals(0f, tl.paperOpacity, 1e-4f)
 
         // The cocoon closes; then the world comes up behind it.
-        advance(tl, 3.3f)
+        advance(tl, 3.5f)
         assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
         assertTrue("Expected the world half up behind the paper, got ${tl.worldOpacity}", tl.worldOpacity in 0.35f..0.75f)
         assertEquals(0.04f, tl.swellScaleZ, 1e-4f)
@@ -86,14 +86,14 @@ class EnterWorldTimelineTest {
     }
 
     @Test
-    fun theWayInTakesSixToSevenSecondsAndTheDeskLeavesFirst() {
+    fun theWayInTakesAboutSevenSecondsAndTheDeskLeavesFirst() {
         val tl = EnterWorldTimeline()
         tl.onEnter()
         assertTrue(tl.onWorldUploaded(tl.generation))
         advance(tl, 1.0f)
         assertEquals(0f, tl.paperOpacity, 1e-3f)
         assertEquals("the world is still behind the paper", 0f, tl.worldOpacity, 1e-3f)
-        advance(tl, 5.25f)
+        advance(tl, 5.45f)
         assertEquals(EnterWorldTimeline.Phase.FADING_IN, tl.phase)
         assertTrue(tl.wayOut in 0.3f..0.6f)
         advance(tl, 0.7f)
