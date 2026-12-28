@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.ActKind
 import dev.inkweaver.app.form.ActRule
 import dev.inkweaver.app.form.ActWhen
@@ -28,6 +29,8 @@ import org.junit.Test
 
 /** The scene-driving bridge (IW-30): movement stays bounded, Return at any moment brings the subject home at once. */
 class CreatureLifeTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 60f
     private val head = floatArrayOf(5f, 1.6f, 5f)
 
@@ -63,7 +66,7 @@ class CreatureLifeTest {
 
     @Test
     fun restingFramesReuseTranslatedObstaclesAndRefreshOnlyChangedInputs() {
-        val random = Random(Random.nextInt())
+        val random = Random(TestSeed.int)
         val world = MutableList(12) { Obstacle(random.nextFloat() * 10f, random.nextFloat() * 10f, 0.4f) }
         val life = CreatureLife(design(Temper.CALM, Gait.WALK), radius = 0.4f, obstacles = world, seed = random.nextLong())
         val field = CreatureLife::class.java.getDeclaredField("obstacles").apply { isAccessible = true }

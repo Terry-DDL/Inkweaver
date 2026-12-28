@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
@@ -12,6 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SoundBodyTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private fun good(): List<Pair<String, String>> {
         val root = File("src/test/resources")
         return root.walk().filter { it.isFile && it.extension == "json" }
@@ -81,7 +84,7 @@ class SoundBodyTest {
 
     /** Made-up heads: any number of eyes drawn at the front stays; a lone eye on one flank of a side view gets two. */
     @Test fun aLoneFlankEyeGetsItsPartnerAndNoOtherEyeDoes() {
-        val seed = System.nanoTime() and 0xffffff
+        val seed = TestSeed.value and 0xffffff
         val random = Random(seed)
         val bad = ArrayList<String>()
         repeat(SEEDS) { n ->
@@ -108,7 +111,7 @@ class SoundBodyTest {
 
     /** Made-up snails that lost a stalk (one eye on a stalk, one left in the air) get both; no wire neck stays. */
     @Test fun aLostEyeStalkReturnsAndNoNeckIsAWire() {
-        val seed = System.nanoTime() and 0xffffff
+        val seed = TestSeed.value and 0xffffff
         val random = Random(seed)
         val bad = ArrayList<String>()
         repeat(SEEDS) { n ->

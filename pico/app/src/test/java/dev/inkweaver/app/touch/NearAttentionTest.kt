@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.WorldKind
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -9,6 +10,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NearAttentionTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private fun target(x: Float, y: Float, z: Float, near: Boolean = true) = TouchTarget(
         TouchKind.ITEM, x, y, z, 0.25f, 0.5f, TouchShape.SPHERE,
         nearCue = if (near) NearCue(WorldKind.LANTERN, NearSign.LANTERN, 4f) else null,
@@ -55,7 +58,7 @@ class NearAttentionTest {
 
     @Test
     fun movedHitVolumesUsePitchAndPreferTheFirstVisibleSphere() {
-        val dice = Random(System.nanoTime())
+        val dice = Random(TestSeed.value)
         repeat(40) {
             val x = dice.nextFloat() - 0.5f
             val y = dice.nextFloat() - 0.5f

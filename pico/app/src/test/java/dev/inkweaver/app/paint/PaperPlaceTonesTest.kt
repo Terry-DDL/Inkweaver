@@ -1,11 +1,14 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.form.Ridge
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
 class PaperPlaceTonesTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     /** The colour of the sheet, PaperSheetStyle.PaperWarmFallback. */
     private val sheet = 0xF0E6D2
 
@@ -21,7 +24,7 @@ class PaperPlaceTonesTest {
 
     @Test
     fun theRangesArePaleAndFew() {
-        val seed = Random.nextLong()
+        val seed = TestSeed.value
         val ranges = Ridges.build(Ridge.PEAKS, MoodPalette.DAWN, seed, detail = 0.3f)
         val horizon = PaperPlaceTones.linear(PaperPlaceTones.HORIZON)
         assertTrue("triangles, seed=$seed", ranges.sumOf { it.triangles } in 1..10_000)
@@ -34,7 +37,7 @@ class PaperPlaceTonesTest {
 
     @Test
     fun aDrawingWaitsAmongThePaperPlacesMountains() {
-        val seed = Random.nextLong()
+        val seed = TestSeed.value
         val dice = Random(seed)
         val line = List(12) { floatArrayOf(dice.nextFloat() - 0.5f, dice.nextFloat()) }
         val stroke = FloatArray(line.size * 2) { line[it / 2][it % 2] }

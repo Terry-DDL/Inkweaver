@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -11,6 +12,8 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class SumiInkEngineTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val w = 320
     private val h = 180
     private val metrics = FreeInkCanvasMetrics(w.toFloat(), h.toFloat())
@@ -141,7 +144,7 @@ class SumiInkEngineTest {
 
     @Test
     fun randomFortyStrokeSheetRendersCleanlyAndPreservesAiOutlineInvariance() {
-        val rng = Random(System.nanoTime())
+        val rng = Random(TestSeed.value)
         val strokes = ArrayList<InkStroke>(40)
         for (id in 1L..40L) {
             val kind = id % 5
@@ -213,7 +216,7 @@ class SumiInkEngineTest {
 
     @Test
     fun compactingLongTwoThousandPointStrokeKeepsSpeedsPressuresAndLook() {
-        val rng = Random(System.nanoTime())
+        val rng = Random(TestSeed.value)
         val state = FreeInkState()
         val rawPts = ArrayList<PaperPoint>(2000)
         val rawSpds = ArrayList<Float>(2000)

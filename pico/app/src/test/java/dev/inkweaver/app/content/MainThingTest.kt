@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.paint.LifeFxLayer
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -12,7 +13,9 @@ import org.junit.Test
 
 /** IW-216: neither scroll, bar nor mist lies over the being. Beings are made up from a seed that changes each run. */
 class MainThingTest {
-    private val seed = System.nanoTime()
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = TestSeed.value
     private val dice = Random(seed)
     private val eye = HeadView(0f, 1.6f, 0f, 0f, 0f, -1f)
     private val words = ScrollContent.of("Some Name", "A story of a being that nobody drew before.", "calm")

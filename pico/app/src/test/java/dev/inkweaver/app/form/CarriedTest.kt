@@ -1,5 +1,6 @@
 package dev.inkweaver.app.form
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -9,8 +10,10 @@ import org.junit.Test
 
 /** IW-125: something carries every body. Measured on the skin of beings nobody drew. */
 class CarriedTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
 
-    private val seed = System.getenv("INKWEAVER_GATE_SEED")?.toIntOrNull() ?: (System.currentTimeMillis() / 1000L % 1_000_000L).toInt()
+
+    private val seed = System.getenv("INKWEAVER_GATE_SEED")?.toIntOrNull() ?: (TestSeed.value % 1_000_000L).toInt()
 
     /** A long trunk, a neck and a head toward +x, and legs set anywhere under it, often far behind. */
     private fun being(seed: Int, legs: Int): FormDesign {

@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.TestSeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,7 +10,9 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class HomeTest {
-    private val seed = System.nanoTime()
+    @get:org.junit.Rule val seedSaid = TestSeed
+
+    private val seed = TestSeed.value
     private val random = Random(seed)
     private val sheet = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
 

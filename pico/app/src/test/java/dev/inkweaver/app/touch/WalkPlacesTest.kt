@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.TestSeed
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -13,6 +14,8 @@ import org.junit.Test
 
 /** What a walk meets: stones, hills, being lifted, a new size, a turning head and things that drag. */
 class WalkPlacesTest {
+    @get:org.junit.Rule val seedSaid = TestSeed
+
     private val dt = 1f / 72
 
     /** Runs made-up beings through [one] and fails with what it says about them. */

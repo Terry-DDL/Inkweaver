@@ -40,11 +40,15 @@ class UnderwaterWorldTest {
         checkWorld(label, w)
         if (SkyPlan.isActive(w.ground)) {
             // The cloud world starts on a summit with foothill rocks and opens onto a flight corridor.
-            assertEquals("$label flight corridor must be open", 0, w.countMiddleIntruders())
+            // A drawn landscape is the subject itself and may stand there, with what answers it.
+            val scenery = w.worldItems.any { it.drawnScenery }
+            val drawn = w.itemRanges.filterKeys { it.drawnScenery || scenery && it.nearAnswer != null }.values.flatten().groupBy { it.batch }
+            assertEquals("$label flight corridor must be open", 0, w.countMiddleIntruders(drawn))
             return
         }
         val nearPieces = w.worldItems.filter { it.nearAnswer != null }.map { it.piece }.toSet()
-        val near = w.itemRanges.filterKeys { it.piece in nearPieces }.values.flatten().groupBy { it.batch }
+        // A drawn landscape is itself the subject and is brought within reach.
+        val near = w.itemRanges.filterKeys { it.piece in nearPieces || it.drawnScenery }.values.flatten().groupBy { it.batch }
         for (b in w.everything { it.piece !in nearPieces }) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) for (i in b.positions.indices step 3) {
             if (near[b]?.any { i / 3 in it.from until it.to } == true) continue
             val r = hypot(b.positions[i], b.positions[i + 2])
