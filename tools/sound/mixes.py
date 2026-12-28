@@ -4,7 +4,7 @@
     python3 tools/sound/mixes.py <asset_dir> <out_dir>                the same two-minute walk as <out_dir>/after.wav
     python3 tools/sound/mixes.py <asset_dir> <out_dir> --first-kit    the walk with the files of the first kit,
                                                                       as <out_dir>/before.wav
-    python3 tools/sound/mixes.py <asset_dir> <out_dir> --way          the silk passage, as <out_dir>/way.wav
+    python3 tools/sound/mixes.py <asset_dir> <out_dir> --way          the silk passage, as <out_dir>/way.wav, and its paper alone, paper.wav
 
 The walk: paper, waiting, the change, a meadow, a being comes near, night, rain, the sea, the way back. Each new world
 also gets a short file of its own. Volumes and fade times follow SoundTuning.kt; distance and direction are not
@@ -24,8 +24,9 @@ AMBIENT, MIDDLE, POINT = 0.28, 0.20, 0.50 * 0.3
 VOLUME = {'brush': 0.35, 'enter': 0.55, 'bloom': 0.50, 'sun': 0.38, 'return': 0.45, 'bubble': 0.35, 'chime': 0.40,
           'guqin_pluck': 0.60, 'guqin': 0.55, 'far_bird': 0.34, 'drop': 0.30, 'gust': 0.34, 'frog': 0.28,
           'thunder': 0.50, 'voice': 0.45, 'fx': 0.30, 'creature': 0.45,
-          'seal_strike': 0.34, 'paper_wind': 0.42, 'brush_stroke': 0.36,
-          'jade_crack': 0.40, 'jade_break': 0.42, 'colour_comes': 0.45}
+          'seal_strike': 0.38, 'paper_wind': 0.44, 'paper_unwind': 0.42, 'brush_stroke': 0.40,
+          'scroll_roll': 0.40, 'scroll_unroll': 0.40, 'scroll_lay': 0.38, 'sheet_open': 0.40,
+          'jade_crack': 0.30, 'jade_break': 0.32, 'colour_comes': 0.34}
 MUSIC_DESK_LEVEL = 0.20
 # The whole mix is raised by this much, the same before and after, so that it is comfortable on a computer.
 MASTER = 2.0
@@ -92,11 +93,23 @@ def way(assets, out_dir):
     mix.play(19.6, 'colour_comes')
     mix.play(22.7, 'jade_crack')
     mix.play(23.3, 'jade_break')
-    paper = mix.load('paper_wind')
-    unwind = fade(paper[int(0.6 * RATE):int(3.6 * RATE)][::-1], 0.24, 0.62)
-    mix.add(23.4, unwind, VOLUME['paper_wind'] * 0.75)
+    mix.play(23.4, 'paper_unwind')
     os.makedirs(out_dir, exist_ok=True)
     mix.save(os.path.join(out_dir, 'way.wav'), master=1.0)
+
+
+def paper(assets, out_dir):
+    """The paper alone, at the same volumes: seal, wind and its wait, brush, unwind, scroll and sheet."""
+    mix = Mix(assets, 31.0, False)
+    for at, name in ((0.5, 'seal_strike_1'), (1.6, 'seal_strike_2'), (2.8, 'paper_wind'), (9.2, 'paper_wind_tail'),
+                     (12.4, 'paper_wind_tail'), (16.0, 'brush_stroke_1'), (17.3, 'brush_stroke_2'),
+                     (18.8, 'brush_stroke_3'), (20.7, 'brush_stroke_4'), (23.0, 'paper_unwind'), (26.2, 'scroll_roll'),
+                     (27.9, 'scroll_unroll'), (30.0, 'scroll_lay')):
+        mix.play(at, name)
+    mix.buf += [0.0] * (2 * RATE)
+    mix.play(30.8, 'sheet_open')
+    os.makedirs(out_dir, exist_ok=True)
+    mix.save(os.path.join(out_dir, 'paper.wav'))
 
 
 def walk(mix):
@@ -206,5 +219,6 @@ if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if a not in ('--first-kit', '--way')]
     if '--way' in sys.argv[1:]:
         way(args[0], args[1])
+        paper(args[0], args[1])
     else:
         main(args[0], args[1], '--first-kit' in sys.argv[1:])

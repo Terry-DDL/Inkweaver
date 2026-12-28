@@ -6,12 +6,17 @@ nothing.
 
 SOURCE_DIR holds the first cuts, as committed before this script (git show 467c309:pico/app/src/main/assets/audio/X).
 Running it again on the same source gives the same files. Never point it at its own output.
+
+    python3 tools/sound/refine.py --paper SOURCE_DIR pico/app/src/main/assets/audio
+
+makes only the paper, seal and long brush sounds; paper.py says what SOURCE_DIR holds then.
 """
 
 import os
 import sys
 
 from dsp import best_seam, denoise, fade, high, level, low, read_wav, resample, rng_for, write_wav
+from paper import build_paper
 from synth import sun, wet_edge
 
 LOOP_DB = -24.0
@@ -138,6 +143,9 @@ def cut(src, dst, name):
 
 
 if __name__ == '__main__':
+    if sys.argv[1] == '--paper':
+        build_paper(sys.argv[2], sys.argv[3])
+        sys.exit()
     source, target = sys.argv[1], sys.argv[2]
     assert os.path.abspath(source) != os.path.abspath(target), 'the source must not be the target'
     for n in LOOPS:
