@@ -36,6 +36,8 @@ internal object StoneShapes {
     const val HALF_WIDE_M = 0.175f
     const val POT_HIGH_M = 0.11f
     private const val TAU = (2 * PI).toFloat()
+    /** Where the boulder is cut: the way the face looks, and how far out it is. */
+    private val CUTS = listOf(0.35f to 0.92f, 1.75f to 0.86f, 2.9f to 0.95f, 4.25f to 0.88f, 5.4f to 0.9f)
 
     private class Build {
         val points = ArrayList<Float>()
@@ -77,28 +79,36 @@ internal object StoneShapes {
     /** The boulder with its moss and the grass at its foot, one mesh. */
     fun stone(land: StoneLand, light: FloatArray = Painter.LIGHT): StoneMesh {
         val b = Build()
-        val grey = Painter.rgb(if (land == StoneLand.SAND) 0xa8957a else if (land == StoneLand.SEABED) 0x6c8084 else 0x8d938c)
+        val grey = Painter.rgb(if (land == StoneLand.SAND) 0xc0ac8c else if (land == StoneLand.SEABED) 0x7d969a else 0xaeb4ab)
         val dark = Painter.rgb(if (land == StoneLand.SAND) 0x6a5540 else 0x3d4a48)
-        val moss = Painter.rgb(if (land == StoneLand.SEABED) 0x3f7462 else 0x5f8a34)
-        // Height and half width from below the ground to the middle of the flat top.
+        val moss = Painter.rgb(if (land == StoneLand.SEABED) 0x3f7462 else 0x4f7d28)
+        val young = Painter.rgb(if (land == StoneLand.SEABED) 0x6aa488 else 0x93b842)
+        // Height and half width from below the ground to the middle of the flat top: a broad foot, a waist, a shoulder.
         val rows = listOf(
-            -0.16f to 0.19f, -0.05f to 0.2f, 0.05f to 0.198f, 0.12f to 0.188f, 0.19f to 0.181f, 0.26f to 0.178f,
-            0.33f to 0.172f, 0.4f to 0.168f, 0.46f to 0.17f, 0.505f to 0.166f, 0.535f to 0.158f, TOP_M to 0.142f,
+            -0.16f to 0.23f, -0.03f to 0.235f, 0.06f to 0.228f, 0.13f to 0.212f, 0.2f to 0.197f, 0.26f to 0.188f,
+            0.32f to 0.183f, 0.39f to 0.185f, 0.46f to 0.186f, 0.51f to 0.178f, 0.538f to 0.166f, TOP_M to 0.15f,
             TOP_M to 0.1f, TOP_M to 0.05f, TOP_M to 0.001f,
         )
         b.turned(36, rows, at = { a, y, r ->
-            val x = cos(a); val z = sin(a)
-            // Squarish, and broken: the same bumps at every height of one side make ledges and clefts.
-            val square = (abs(x).pow(3f) + abs(z).pow(3f)).pow(-1f / 3f)
-            val rough = 0.82f + 0.24f * Noise.value(x * 2.3f + 5f, y * 7f, z * 2.3f) + 0.1f * Noise.value(x * 6f, y * 17f, z * 6f)
+            val x = cos(a); val z = -sin(a)
+            // Squarish, and cut by a few upright faces, so that it has edges and clefts instead of being a post.
+            var k = (abs(x).pow(3f) + abs(z).pow(3f)).pow(-1f / 3f)
+            for (cut in CUTS) {
+                val facing = x * cos(cut.first) + z * sin(cut.first)
+                if (facing > 0.5f) k = minOf(k, cut.second / facing)
+            }
+            val rough = 0.8f + 0.3f * Noise.value(x * 1.9f + 5f, y * 6f, z * 1.9f) + 0.14f * Noise.value(x * 5f, y * 15f, z * 5f)
             // The top stays flat and wide enough for what lies on it.
-            val k = if (y >= TOP_M) 0.5f + 0.5f * rough else rough
-            P3(x * r * square * k, y, -z * r * square * k * 0.92f)
+            val wide = k * if (y >= TOP_M) 0.7f + 0.3f * rough else rough
+            P3(x * r * wide, y, z * r * wide * 0.92f)
         }) { p, n, _ ->
-            val patch = Noise.value(p.x * 13f, p.y * 13f, p.z * 13f) + 0.35f * Noise.value(p.x * 41f, p.y * 41f, p.z * 41f)
-            val grows = if (land == StoneLand.SAND) 0f else ((patch - 0.78f + 0.3f * (p.y / TOP_M - 0.5f)) * 5f)
-            val stone = mix(dark, grey, 0.25f + p.y / TOP_M + 0.3f * Noise.value(p.x * 29f, p.y * 29f, p.z * 29f))
-            mix(stone, moss, grows) to lit(n, light)
+            // Moss lies thick on the shoulder and runs down in tongues.
+            val patch = Noise.value(p.x * 9f + 3f, p.y * 9f, p.z * 9f) + 0.4f * Noise.value(p.x * 37f, p.y * 37f, p.z * 37f)
+            val grows = if (land == StoneLand.SAND) 0f else ((patch - 0.72f + 0.55f * (p.y / TOP_M - 0.55f) + 0.1f * n.y) * 6f)
+            val grain = Noise.value(p.x * 29f, p.y * 29f, p.z * 29f)
+            val stone = mix(dark, grey, 0.15f + 1.2f * p.y / TOP_M + 0.6f * (grain - 0.5f))
+            val green = mix(moss, young, Noise.value(p.x * 55f, p.y * 55f, p.z * 55f) * 1.6f - 0.4f)
+            mix(stone, green, grows) to lit(n, light)
         }
         // Grass round the foot; in the sea it is weed, on sand dry tufts.
         val low = Painter.rgb(if (land == StoneLand.SAND) 0x8f7a46 else if (land == StoneLand.SEABED) 0x1f5a52 else 0x3f6f26)
@@ -107,9 +117,9 @@ internal object StoneShapes {
         for (i in 0 until blades) {
             fun dice(k: Int) = Noise.value(i * 7.31f + k * 3.17f, k * 1.93f, i * 0.57f)
             val a = TAU * (i + dice(1)) / blades
-            val r = 0.185f + 0.09f * dice(2)
+            val r = 0.21f + 0.09f * dice(2)
             val x = cos(a) * r; val z = sin(a) * r
-            val high = 0.07f + 0.13f * dice(3)
+            val high = 0.09f + 0.15f * dice(3)
             val wide = 0.006f + 0.005f * dice(4)
             val bend = 0.02f + 0.07f * dice(5)
             val side = P3(-sin(a) * wide, 0f, cos(a) * wide)

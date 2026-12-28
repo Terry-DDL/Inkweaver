@@ -101,7 +101,7 @@ private const val PAD_STEP_M = 0.005f
 /** How much room the stone asks round it. */
 private const val STONE_CLEAR_M = 0.3f
 /** The stone waits this long for the world, to stand clear of what grows there. */
-private const val STONE_WAIT_SEC = 1.5f
+private const val STONE_WAIT_SEC = 8f
 /** The brush goes from its pot to the hand in this time. */
 private const val BRUSH_COMES_MS = 350f
 /** How far a shard flies out before it turns towards the sheet. */
@@ -529,6 +529,7 @@ fun HomeStage(
             TapPad(on(2, POT_PAD_WIDE_M, POT_PAD_HIGH_M)) {
                 brush.tapPot(SystemClock.elapsedRealtime())
                 worldSound.play(SoundEvent.BRUSH)
+                Log.i(TAG, "pot tapped: brush held=${brush.held}")
             }
             HoldPad(on(0, SEAL_PAD_WIDE_M, SEAL_PAD_HIGH_M), onPointed = { endPress.pointed = it }) { padHeld[0] = it }
             if (storyRolled) TapPad(on(1, SCROLL_PAD_WIDE_M, SCROLL_PAD_HIGH_M)) { inscription.onRolledScrollClick() }
@@ -607,7 +608,7 @@ fun HomeStage(
                 val first = spot == null && (waited >= STONE_WAIT_SEC || footing(head.x, head.z) != null)
                 if (first || spot?.leftBehind(head) == true) {
                     spot = StoneSpot.beside(head) { x, z -> footing(x, z)?.clear != false }
-                    Log.i(TAG, "stone at x=${spot?.x} z=${spot?.z}")
+                    Log.i(TAG, "stone at x=${spot?.x} z=${spot?.z} after=$waited world=${footing(head.x, head.z) != null}")
                 }
             }
             val place = spot ?: continue

@@ -146,13 +146,19 @@ class WorldSceneController {
     /** The ground of the standing world round a place of the stage: its height, what it is, and whether it is free. */
     class Footing(val y: Float, val underWater: Boolean, val sand: Boolean, val clear: Boolean)
 
+    private val LOW_REACH_M = 0.8f
+
     /** The ground under a thing [wide] metres round at [x], [z] of the stage, or null while no world stands. */
     fun footing(x: Float, z: Float, wide: Float): Footing? {
         val world = standing?.takeIf { worldVisible } ?: return null
         val local = world.root.convertPositionFrom(Vector3(x, 0f, z), null) ?: return null
         val high = world.terrain?.lowest(local.x, local.z, wide) ?: 0f
         val at = world.root.convertPositionTo(Vector3(local.x, high, local.z), null) ?: return null
-        val clear = world.obstacles.none { it.kind?.airborne != true && kotlin.math.hypot(local.x - it.x, local.z - it.z) < it.radius + wide }
+        // A low thing reaches well past its core, which is only what a walking being keeps out of.
+        val clear = world.obstacles.none {
+            val round = maxOf(it.radius, minOf(it.kind?.reach ?: 0f, LOW_REACH_M))
+            it.kind?.airborne != true && kotlin.math.hypot(local.x - it.x, local.z - it.z) < round + wide
+        }
         return Footing(at.y, world.underWater, world.ground == Ground.SAND, clear)
     }
 
