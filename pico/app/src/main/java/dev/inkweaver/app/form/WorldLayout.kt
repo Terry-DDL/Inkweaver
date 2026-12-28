@@ -639,5 +639,6 @@ internal fun overlaps(a: WorldItem, b: WorldItem): Boolean {
     if (a.kind.airborne != b.kind.airborne) return false
     // Two mountains may share their low skirts, which makes a range.
     val share = if (a.kind == WorldKind.MOUNTAIN && b.kind == WorldKind.MOUNTAIN) 0.5f else 1f
-    return hypot(a.x - b.x, a.z - b.z) < (a.core + b.core) * share
+    val dx = b.x - a.x; val dz = b.z - a.z
+    return hypot(dx, dz) < (footToward(a, a.kind.core, dx, dz) + footToward(b, b.kind.core, dx, dz)) * share
 }

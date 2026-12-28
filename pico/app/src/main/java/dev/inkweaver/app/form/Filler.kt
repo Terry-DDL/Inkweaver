@@ -53,6 +53,10 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
             // A crowded design leaves small places only.
             val taken = (listOf(SIZE, SMALL) + plants.hero).distinct().firstNotNullOfOrNull { size -> free.firstOrNull { put(piece, it, n + 1, TURN / SLOTS * 0.45f, size) } }
             taken?.let(slots::remove)
+            // Drawn mountains take most of the far side: look all the way round for a place at either side or behind.
+            if (taken == null && b.items.firstOrNull()?.drawnScenery == true) {
+                listOf(SIZE, SMALL).any { size -> (0 until AROUND).any { put(piece, start + it * TURN / AROUND, n + 1, TURN / AROUND / 2, size) } }
+            }
         }
     }
 
@@ -267,6 +271,7 @@ internal class Filler(private val b: WorldLayout.Builder, private val world: Wor
         private const val HOME = 7f
         private const val FAR = 11.5f
         private const val SLOTS = 7
+        private const val AROUND = 24
         /** Set pieces are a little larger than life, because they stand 10 to 20 m from the viewer. */
         internal const val SIZE = 1.18f
         internal const val SMALL = 0.85f

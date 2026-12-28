@@ -374,6 +374,21 @@ internal class Composer(
     }
 }
 
+/**
+ * How far the ground [item] stands on reaches toward ([dx], [dz]), at [share] of its kind's size. A drawn thing is
+ * stretched along the world's axes to the drawn width and depth, so its foot is an ellipse, not a circle. A drawn
+ * mountain's foot runs out thin over its outer part, where nothing is in the way.
+ */
+internal fun footToward(item: WorldItem, share: Float, dx: Float, dz: Float, margin: Float = 0f): Float {
+    val solid = if (item.drawnScenery && item.kind == WorldKind.MOUNTAIN) share * THIN_FOOT else share
+    val wide = solid * item.scale * item.widthScale + margin
+    val deep = solid * item.scale * item.depthScale + margin
+    if (wide == deep) return wide
+    val length = hypot(dx, dz)
+    if (length < 1e-4f) return minOf(wide, deep)
+    return length / hypot(dx / wide, dz / deep)
+}
+
 /** The clear ground before the drawing. Close answers still live to either side. */
 internal fun sceneryApproach(x: Float, z: Float, reach: Float): Boolean {
     val ahead = WorldLayout.VIEWER_Z - z
@@ -388,6 +403,8 @@ private const val SCENERY_FOOT = 5.5f
 private val SCENERY_SLOPE = kotlin.math.tan(40f * (PI / 180).toFloat())
 private val SCENERY_RISE = kotlin.math.tan(42f * (PI / 180).toFloat())
 private const val EYE_HEIGHT = 1.6f
+/** Where a crag's foot begins to run out into the ground, as a part of its radius (see Mountains). */
+private const val THIN_FOOT = 0.76f
 private val PEAK_VIEW_SLOPE = tan(25f * (PI / 180).toFloat())
 /** As far to the side as anything drawn is moved, so that it stays in view. */
 private val SIDE_SLOPE = tan(50f * (PI / 180).toFloat())
