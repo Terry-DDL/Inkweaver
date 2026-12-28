@@ -47,7 +47,7 @@ internal class DeskFlow(
     /** The stroke that was washed off last, to be seen running away. */
     var washed by mutableStateOf<InkStroke?>(null)
         private set
-    /** The scrolls that lie begun or finished. */
+    /** The scrolls currently visible on the desk. */
     var shelf by mutableStateOf(desk.shelf)
         private set
     /** A touched scroll is on its way. */
@@ -69,11 +69,13 @@ internal class DeskFlow(
     /** The sheet itself is there to be seen and touched. */
     val sheetThere: Boolean get() = step == DeskStep.OPEN || step == DeskStep.STAMPED
 
-    /** The first seal may strike: the sheet lies open and holds a drawing. */
-    val mayEnter: Boolean get() = step == DeskStep.OPEN && !away && (!ended || revisit) && canEnterWorld(inkState.strokes)
+    private val mayMoveSheet: Boolean get() = step == DeskStep.OPEN && !away && !inkState.isInteracting
+
+    /** The first seal may strike once the pen is up and the open sheet holds a drawing. */
+    val mayEnter: Boolean get() = mayMoveSheet && (!ended || revisit) && canEnterWorld(inkState.strokes)
 
     /** A scroll on the desk may be touched; not while the story of a sheet just ended is still on its way. */
-    val mayTake: Boolean get() = step == DeskStep.OPEN && !away && (!ended || marks.any { it.kind == SealKind.SECOND })
+    val mayTake: Boolean get() = mayMoveSheet && (!ended || marks.any { it.kind == SealKind.SECOND })
 
     /** When the desk stands in the room: the first blank scroll. */
     fun start() {
@@ -212,7 +214,7 @@ internal class DeskFlow(
         shelf = desk.shelf
         show()
         stage.heard(before, now)
-        stage.log("desk step=$now lying=${desk.shelf.size} finished=${desk.shelf.count { it.kept.sealed }}")
+        stage.log("desk step=$now lying=${desk.keptScrolls.size} finished=${desk.keptScrolls.count { it.kept.sealed }}")
     }
 
     /** Puts [sheet] as it was on the paper, before it is unrolled. */

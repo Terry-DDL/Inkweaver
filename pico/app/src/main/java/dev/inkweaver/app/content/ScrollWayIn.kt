@@ -1,5 +1,6 @@
 package dev.inkweaver.app.content
 
+import android.util.Log
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.resource.MaterialTextureSampler
@@ -148,20 +149,31 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     }
 
     private var stretches: List<Stretch> = emptyList()
-    private val rods = List(2) { piece("rod_$it", scrollRod(), ROD_ORDER) }
-    private val threads = List(THREADS) { piece("thread_$it", thread(31L + it), THREAD_ORDER) }
+    private var rods = emptyList<InkPiece>()
+    private var threads = emptyList<InkPiece>()
+    private var texture: TextureResource? = null
+    private var failed = false
 
     /** What is still to be uploaded, in the order it will be seen. */
     private val waiting = ArrayDeque<() -> Unit>()
 
-    val painted: Boolean get() = stretches.isNotEmpty()
-    val built: Boolean get() = waiting.isEmpty()
+    val painted: Boolean get() = !failed && stretches.isNotEmpty()
     /** The rods are out on their way, so that the desk has none. */
-    val rodsOut: Boolean get() = rods.any { it.shown }
+    val rodsOut: Boolean get() = holder.selfEnabled && rods.any { it.shown }
 
-    /** The paper, once its picture is on the GPU. */
-    fun paint(picture: TextureResource) {
-        if (painted) return
+    init {
+        holder.enabled = false
+        upload {
+            rods = List(2) { piece("rod_$it", scrollRod(), ROD_ORDER) }
+            threads = List(THREADS) { piece("thread_$it", thread(31L + it), THREAD_ORDER) }
+        }
+    }
+
+    /** Loads the paper's picture once, then queues the winding bands for upload. */
+    fun paint(loadPicture: () -> TextureResource) {
+        if (failed || painted) return
+        upload { texture = loadPicture() }
+        val picture = texture ?: return
         val all = ArrayList<Stretch>()
         for (group in 0 until GROUPS) for (side in 0..1) {
             val from = if (group == 0) 0 else PER_TURN / 2 + (group - 1) * PER_TURN
@@ -179,8 +191,23 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
         stretches = all
     }
 
-    /** Uploads the next [many] pieces: all at once would hold the main thread for seconds. */
-    fun build(many: Int) { repeat(many) { waiting.removeFirstOrNull()?.invoke() } }
+    /** Uploads up to [many] pieces. True when prebuilding is complete or the flat sheet must take over. */
+    fun build(many: Int): Boolean {
+        upload { repeat(many) { waiting.removeFirstOrNull()?.invoke() } }
+        return failed || painted && waiting.isEmpty()
+    }
+
+    private inline fun upload(action: () -> Unit) {
+        if (failed) return
+        try {
+            action()
+        } catch (failure: Exception) {
+            failed = true
+            holder.enabled = false
+            waiting.clear()
+            Log.w("ScrollWayIn", "Could not upload the cocoon", failure)
+        }
+    }
 
     /**
      * The winding [s] seconds after the seal, [out] of it drawn back into depth; [s] below zero and nothing of it is
@@ -188,8 +215,11 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
      * the fine threads go on while the world is not up yet.
      */
     fun show(s: Float, out: Float, fade: Float, waiting: Float = 0f, rodS: Float = s, melt: Float = 0f) {
-        if (s < 0f || !painted) { pieces.forEach { it.show(0f) }; return }
+        val visible = s >= 0f && painted
+        if (holder.selfEnabled != visible) holder.enabled = visible
+        if (!visible) return
         build(PER_FRAME_SEEN)
+        if (!painted) return
         val k = CocoonMotion.scale(s)
         val a = CocoonMotion.angle(s)
         val centre = Vector3(0f, eyeY, 0f)
@@ -250,9 +280,12 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
     }
 
     fun release() {
+        holder.enabled = false
         pieces.forEach { it.release() }; pieces.clear()
         stretches = emptyList()
         waiting.clear()
+        texture?.close()
+        texture = null
     }
 
     private fun piece(name: String, shape: InkShape, at: Int, picture: TextureResource? = null) =
@@ -353,11 +386,12 @@ internal class ScrollWayIn(private val sampler: MaterialTextureSampler) {
  */
 internal class HeartLines(private val sampler: MaterialTextureSampler, private val order: DrawOrderGroup) {
     val holder = Entity().apply { setName("InkHeart") }
-    private var lines: List<InkPiece> = emptyList()
+    private val lines = ArrayList<InkPiece>(3)
+    private var texture: TextureResource? = null
     private var centre = Vector3.ZERO
 
-    /** [picture] shows the lines alone on a sheet; [middle] is where their middle lies on it, from the sheet's middle. */
-    fun take(picture: TextureResource, middle: Vector2) {
+    /** The picture shows the lines alone on a sheet, centred on [middle] in the sheet's metres. */
+    fun take(middle: Vector2, loadPicture: () -> TextureResource): Boolean {
         release()
         centre = Vector3(middle.x, middle.y, 0f)
         val hw = ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f
@@ -370,7 +404,15 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
             quad(0, 1, 2, 3)
         }
         // Three skins one behind another give the ink its body.
-        lines = List(3) { InkPiece("heart_line_$it", quad, order, 122 - it, holder, picture, sampler) }
+        return try {
+            val picture = loadPicture().also { texture = it }
+            repeat(3) { lines += InkPiece("heart_line_$it", quad, order, 122 - it, holder, picture, sampler) }
+            true
+        } catch (failure: Exception) {
+            release()
+            Log.w("HeartLines", "Could not upload the floating ink", failure)
+            false
+        }
     }
 
     /** [s] seconds after the seal, [going] 0..1 towards [being]. The lines hang still before the person. */
@@ -397,7 +439,12 @@ internal class HeartLines(private val sampler: MaterialTextureSampler, private v
     }
 
     fun release() {
-        lines.forEach { it.release() }
-        lines = emptyList()
+        for (line in lines) {
+            line.entity.destroy(true)
+            line.release()
+        }
+        lines.clear()
+        texture?.close()
+        texture = null
     }
 }

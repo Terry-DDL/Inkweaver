@@ -68,8 +68,6 @@ internal class PaperProxyOverlay {
 
     private var scroll: ScrollWayIn? = null
     private var heart: HeartLines? = null
-    private var scrollTex: TextureResource? = null
-    private var linesTex: TextureResource? = null
     /** How far the cocoon has drawn back into depth; it only ever grows on the way in. */
     private var drawnBack = 0f
     private var linesOf: List<InkStroke> = emptyList()
@@ -178,19 +176,14 @@ internal class PaperProxyOverlay {
     /** The picture of the lines alone, made at the pinch so that the strike has nothing left to wait for. */
     fun prepareLines(strokes: List<InkStroke>, bounds: CanvasPanelBounds) {
         if (strokes.isEmpty() || strokes == linesOf) return
-        val lines = WorldTextures.uploadBitmap(renderLines(strokes, bounds), "inkweaver_heart_lines", premultiplied = false)
-        heart?.take(lines, middleOf(strokes, bounds))
-        linesTex?.close()
-        linesTex = lines
-        linesOf = strokes.toList()
+        val ready = heart?.take(middleOf(strokes, bounds)) {
+            WorldTextures.uploadBitmap(renderLines(strokes, bounds), "inkweaver_heart_lines", premultiplied = false)
+        }
+        linesOf = if (ready == true) strokes.toList() else emptyList()
     }
 
     /** A frame's share of the cocoon's meshes; true once all of them are there. */
-    fun buildAhead(): Boolean {
-        val way = scroll ?: return false
-        way.build(1)
-        return way.painted && way.built
-    }
+    fun buildAhead(): Boolean = scroll?.build(1) == true
 
     /** The wood of the cocoon is out: the desk's rods are these now. */
     val rodsOut: Boolean get() = scroll?.rodsOut == true
@@ -223,7 +216,7 @@ internal class PaperProxyOverlay {
         waitTex = newSpreadTex
         waitMat?.setBaseColorTextureParameter(MaterialTextureParameter(newSpreadTex, sampler))
         // Once: the same paper and the same land for every drawing.
-        if (scrollTex == null) scrollTex = WorldTextures.uploadBitmap(ScrollPainting.bake(brushes, ScrollPainting.standIn()), "inkweaver_scroll_painting").also { scroll?.paint(it) }
+        scroll?.paint { WorldTextures.uploadBitmap(ScrollPainting.bake(brushes, ScrollPainting.standIn()), "inkweaver_scroll_painting") }
         prepareLines(strokes, bounds)
     }
 
@@ -234,10 +227,10 @@ internal class PaperProxyOverlay {
         val inkWaitProgress = frame.inkWaitProgress
         val waitElapsedSec = frame.waitElapsedSec
         val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
-        // From the seal on the sheet is one with the paper of the cocoon.
+        showWayIn(proxyActive, frame, phase, being)
+        // From the seal on, a working cocoon takes the place of the flat paper.
         val struck = proxyActive && (phase == EnterWorldTimeline.Phase.ENTERING_BUILD || phase == EnterWorldTimeline.Phase.FADING_IN) &&
             scroll?.painted == true
-        showWayIn(proxyActive, frame, phase, being)
         val showProxy = proxyActive && !struck && paperOpacity > 0.005f
         val lift = (1f - paperOpacity) * 0.36f + worldOpacity * 0.16f
         val proxyZ = c.z - lift
@@ -360,9 +353,7 @@ internal class PaperProxyOverlay {
     fun release() {
         scroll?.release(); scroll = null
         heart?.release(); heart = null
-        linesTex?.close(); linesTex = null
         linesOf = emptyList()
-        scrollTex?.close(); scrollTex = null
         proxyMat?.close(); proxyMat = null
         waitMat?.close(); waitMat = null
         quadMesh?.close(); quadMesh = null
