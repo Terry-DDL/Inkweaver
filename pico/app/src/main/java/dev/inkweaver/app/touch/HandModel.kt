@@ -40,11 +40,22 @@ internal object HandModel {
     }
 
     /** The shaft passes through the pinch midpoint. Tapered bristles point toward the writing surface. */
+    /** Where the brush in this hand ends. */
+    fun brushTip(pose: HandPose): P3 {
+        val frame = handFrame(pose.side, pose.joints)!!
+        return pose.pinchPoint + brushAxis(pose, frame) * (BRUSH_TIP * frame.width)
+    }
+
+    /** The handle rises out past the thumb while the bristles lean into the writing surface. */
+    private fun brushAxis(pose: HandPose, frame: HandFrame) =
+        (pose.palmNormal + frame.forward * 0.56f + frame.across * 0.65f).unit()!!
+
+    private const val BRUSH_TIP = 1.16f
+
     fun brush(pose: HandPose): PaintedBatch {
         val frame = handFrame(pose.side, pose.joints)!!
         val center = pose.pinchPoint
-        // The handle rises out past the thumb while the bristles lean into the writing surface.
-        val axis = (pose.palmNormal + frame.forward * 0.56f + frame.across * 0.65f).unit()!!
+        val axis = brushAxis(pose, frame)
         val across = frame.across.reject(axis).unit()!!
         val depth = axis.cross(across)
         val w = frame.width
@@ -58,7 +69,7 @@ internal object HandModel {
             Triple(-1.65f, 0.033f, bamboo), Triple(-1.58f, 0.059f, bamboo),
             Triple(0.57f, 0.062f, bamboo), Triple(0.59f, 0.072f, collar),
             Triple(0.73f, 0.069f, collar), Triple(0.75f, 0.074f, hair),
-            Triple(0.92f, 0.055f, hair), Triple(1.16f, 0.007f, ink),
+            Triple(0.92f, 0.055f, hair), Triple(BRUSH_TIP, 0.007f, ink),
         )
         val sides = 10
         for ((row, station) in stations.withIndex()) {

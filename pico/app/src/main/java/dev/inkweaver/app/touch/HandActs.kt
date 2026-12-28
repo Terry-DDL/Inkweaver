@@ -1,0 +1,138 @@
+package dev.inkweaver.app.touch
+
+import dev.inkweaver.app.form.P3
+import kotlin.math.hypot
+
+/*
+ * What the hands do to things. All places are in the metres the hands are measured in; times are monotonic milliseconds.
+ */
+
+/** True when [from] is within [radius] of [target], or the hand's ray passes as near by it. */
+internal fun HandPose.reaches(target: P3, radius: Float, from: P3): Boolean {
+    if ((from - target).length() <= radius) return true
+    val ray = aim ?: return false
+    val along = (target - ray.origin).dot(ray.direction)
+    return along > 0f && (ray.origin + ray.direction * along - target).length() <= radius * AIM_SHARE
+}
+
+/**
+ * One hand takes hold of one thing with one gesture. Only a gesture begun at the thing takes it: a pinch that drew a
+ * line or did something else before takes nothing until the hand has opened again.
+ */
+internal class HandGrip(private val closed: (HandPose) -> Boolean) {
+    private var side: HandSide? = null
+    private var last: HandPose? = null
+    private var closedAt = 0L
+    /** Since when each hand has been open. A hand just found reads as open until its gesture has had time to show. */
+    private val open = HashMap<HandSide, Long>()
+
+    val holding: Boolean get() = side != null
+
+    /** The holding hand, or null. A hand that is lost or opens for less than [LET_GO_MS] does not let go. */
+    fun update(nowMs: Long, hands: Hands, reaches: (HandPose) -> Boolean): HandPose? {
+        side?.let { held ->
+            val pose = hands[held]
+            if (pose != null && closed(pose)) {
+                closedAt = nowMs
+                last = pose
+                return pose
+            }
+            if (nowMs - closedAt <= LET_GO_MS) return pose ?: last
+            drop()
+        }
+        for (each in HandSide.entries) {
+            val pose = hands[each]
+            if (pose == null) open -= each
+            else if (!closed(pose)) open.getOrPut(each) { nowMs }
+            else if (open.remove(each)?.let { nowMs - it >= OPEN_MS } == true && pose.tracked && reaches(pose)) {
+                side = each
+                last = pose
+                closedAt = nowMs
+                return pose
+            }
+        }
+        return null
+    }
+
+    fun drop() {
+        side = null
+        last = null
+    }
+}
+
+/** Where a being is: a column of [radius] at [x], [z] up to [top], and its head where it has one. */
+internal data class BeingSpace(val x: Float, val z: Float, val radius: Float, val top: Float, val head: P3? = null, val headRadius: Float = 0f) {
+    fun near(p: P3, margin: Float): Boolean =
+        head != null && (p - head).length() <= headRadius + margin ||
+            hypot(p.x - x, p.z - z) <= radius + margin && p.y >= -margin && p.y <= top + margin
+
+    companion object {
+        /** From a span of x, z, radius and, where there is a head, its x, height, z and radius. */
+        fun of(span: FloatArray): BeingSpace {
+            val radius = span[2]
+            if (span.size < 7) return BeingSpace(span[0], span[1], radius, radius * 2f)
+            return BeingSpace(span[0], span[1], radius, span[4] + span[6], P3(span[3], span[4], span[5]), span[6])
+        }
+    }
+}
+
+/** A hand that comes to the being strokes it, once until it has drawn back again. */
+internal class HandPet {
+    private val at = HashSet<HandSide>()
+
+    /** Where it was just touched, or null. A pinching or calling hand does something else. */
+    fun update(hands: Hands, being: BeingSpace?): P3? {
+        if (being == null) {
+            at.clear()
+            return null
+        }
+        var touched: P3? = null
+        for (side in HandSide.entries) {
+            val pose = hands[side] ?: continue
+            if (side in at) {
+                if (!being.near(pose.palm, LEAVE_M)) at -= side
+            } else if (pose.tracked && !pose.pinch && !pose.palmUp && !pose.fist && being.near(pose.palm, ENTER_M)) {
+                at += side
+                touched = pose.palm
+            }
+        }
+        return touched
+    }
+}
+
+/** An open palm held up calls; the call stays for a while after the hand has gone down. */
+internal class HandCall {
+    private var since = -1L
+    private var until = -1L
+
+    /** [eyes] is the height of the person's eyes: a palm that rests turned up lower down calls nobody. */
+    fun update(nowMs: Long, hands: Hands, eyes: Float): Boolean {
+        val up = HandSide.entries.any { side ->
+            val pose = hands[side]
+            pose != null && pose.palmUp && pose.palm.y >= eyes - BELOW_EYES_M
+        }
+        if (!up) since = -1L
+        else {
+            if (since < 0L) since = nowMs
+            if (nowMs - since >= RAISED_MS) call(nowMs)
+        }
+        return nowMs < until
+    }
+
+    fun call(nowMs: Long) { until = nowMs + STAY_MS }
+
+    fun reset() {
+        since = -1L
+        until = -1L
+    }
+}
+
+private const val AIM_SHARE = 0.7f
+internal const val LET_GO_MS = 200L
+/** Longer than a gesture takes to be told (90 ms). */
+private const val OPEN_MS = 150L
+private const val ENTER_M = 0.1f
+private const val LEAVE_M = 0.22f
+private const val BELOW_EYES_M = 0.55f
+internal const val RAISED_MS = 400L
+internal const val STAY_MS = 8_000L

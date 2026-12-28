@@ -38,12 +38,14 @@ internal data class HandPose(
 
     companion object {
         /** [distance] is the stage hit distance along the ray. The button has immediate semantics. */
-        fun fromPointer(ray: HandRay, distance: Float, pressed: Boolean, side: HandSide = HandSide.RIGHT): HandPose? {
+        fun fromPointer(ray: HandRay, distance: Float, pressed: Boolean, side: HandSide = HandSide.RIGHT, turnedUp: Boolean = false): HandPose? {
             if (!ray.origin.finite() || !ray.direction.finite() || !distance.isFinite() || distance < 0f) return null
             val forward = ray.direction.unit() ?: return null
             val horizontal = forward.cross(UP).unit() ?: P3(1f, 0f, 0f)
-            val across = horizontal * if (side == HandSide.RIGHT) 1f else -1f
-            val normal = horizontal.cross(forward)
+            // Turned up, the whole hand is rolled half round its own length.
+            val roll = if (turnedUp) -1f else 1f
+            val across = horizontal * (if (side == HandSide.RIGHT) roll else -roll)
+            val normal = horizontal.cross(forward) * roll
             fun at(x: Float, y: Float, z: Float) = across * x + normal * y + forward * z
             val joints = mutableListOf(at(0f, 0f, 0.045f), at(0f, 0f, 0f))
             joints += at(-0.024f, -0.006f, 0.023f)
@@ -71,7 +73,7 @@ internal data class HandPose(
             if (!(anchor + offset).finite()) return null
             val points = joints.map { it + offset }
             val frame = handFrame(side, points) ?: return null
-            return HandPose(side, points, frame.normal, pinch = pressed, aim = HandRay(ray.origin, forward), tracked = false)
+            return HandPose(side, points, frame.normal, pinch = pressed, palmUp = turnedUp, aim = HandRay(ray.origin, forward), tracked = false)
         }
     }
 }

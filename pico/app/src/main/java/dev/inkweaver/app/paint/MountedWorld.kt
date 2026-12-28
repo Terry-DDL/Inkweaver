@@ -567,6 +567,9 @@ internal class MountedWorld(
     /** The touch target of a tapped collider entity, or null if the tap missed this world's colliders. */
     fun touchTargetOf(entity: Entity?): TouchTarget? = touchColliders?.targetOf(entity)
 
+    /** It comes over, as far as it ever comes; while it is doing something else nothing happens. */
+    fun beckon() { life?.play(dev.inkweaver.app.form.LifeStep(dev.inkweaver.app.form.LifeAction.COME)) }
+
     /** Debug only: where this world's items, plants and further subjects stand, so each can be touched by name. */
     fun debugPlaces(): List<Pair<String, FloatArray>> = debugScenery + others.mapIndexed { n, o -> "SUB$n" to floatArrayOf(o.x, o.z) }
 

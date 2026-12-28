@@ -1,0 +1,155 @@
+package dev.inkweaver.app.touch
+
+import dev.inkweaver.app.form.P3
+import kotlin.random.Random
+import org.junit.Assert.*
+import org.junit.Test
+
+class HandActsTest {
+    private val seed = System.nanoTime()
+
+    private fun at(joints: List<P3>, palm: P3) = joints.map { it + (palm - joints[0]) }
+
+    /** A hand through the real filter, one frame each 11 ms, lost where [lost] says. */
+    private class Run(val grip: HandGrip = HandGrip { it.pinch }) {
+        val filter = HandPoseFilter(HandSide.RIGHT)
+        var now = 0L
+        var takes = 0
+        var letsGo = 0
+
+        fun play(joints: List<P3>, ms: Long, lost: Boolean = false, reaches: Boolean = true) {
+            val end = now + ms
+            while (now < end) {
+                now += 11
+                val had = grip.holding
+                val pose = if (lost) filter.apply { sample(null, now) }.current(now) else filter.sample(joints, now)
+                grip.update(now, Hands(right = pose)) { reaches }
+                if (!had && grip.holding) takes++
+                if (had && !grip.holding) letsGo++
+            }
+        }
+    }
+
+    @Test fun noHandsDoNothing() {
+        val grip = HandGrip { it.pinch }
+        val pet = HandPet()
+        val call = HandCall()
+        val being = BeingSpace(0f, 0f, 1f, 2f)
+        for (now in 0L..3_000L step 11) {
+            assertNull(grip.update(now, Hands()) { true })
+            assertNull(pet.update(Hands(), being))
+            assertFalse(call.update(now, Hands(), 1.6f))
+        }
+    }
+
+    @Test fun onePinchTakesOnceAndDropoutsDoNotLetGo() {
+        val random = Random(seed)
+        val open = handJoints(TestGesture.OPEN)
+        val pinch = handJoints(TestGesture.PINCH)
+        repeat(40) {
+            val run = Run()
+            run.play(open, 200)
+            run.play(pinch, 300L + random.nextInt(600))
+            repeat(1 + random.nextInt(4)) {
+                run.play(pinch, 1L + random.nextInt(200), lost = true)
+                run.play(pinch, 120L + random.nextInt(400))
+            }
+            assertEquals("seed $seed", 1, run.takes)
+            assertEquals("seed $seed", 0, run.letsGo)
+            run.play(open, 600)
+            assertEquals("seed $seed", 1, run.letsGo)
+            assertEquals("seed $seed", 1, run.takes)
+        }
+    }
+
+    @Test fun aPinchBegunElsewhereTakesNothing() {
+        val run = Run()
+        run.play(handJoints(TestGesture.OPEN), 200)
+        run.play(handJoints(TestGesture.PINCH), 400, reaches = false)
+        run.play(handJoints(TestGesture.PINCH), 400)
+        assertEquals(0, run.takes)
+        val appears = Run()
+        appears.play(handJoints(TestGesture.PINCH), 600)
+        assertEquals(0, appears.takes)
+    }
+
+    @Test fun reachIsNearTheThingOrAlongTheRay() {
+        val random = Random(seed)
+        repeat(60) {
+            fun r() = random.nextFloat() * 2f - 1f
+            val target = P3(r(), 1.2f + r() * 0.3f, -1f + r() * 0.3f)
+            val from = target + P3(r(), r(), 1.5f + random.nextFloat())
+            val pose = HandPose.fromPointer(HandRay(from, (target - from).unit()!!), 0.3f, true)!!
+            assertTrue("seed $seed", pose.reaches(target, 0.09f, pose.pinchPoint))
+            val past = pose.copy(aim = HandRay(from, (target + P3(0.3f, 0.3f, 0f) - from).unit()!!))
+            assertFalse("seed $seed", past.reaches(target, 0.09f, past.pinchPoint))
+            assertTrue("seed $seed", past.reaches(target, 0.09f, target + P3(0.05f, 0f, 0f)))
+        }
+    }
+
+    @Test fun aHandStrokesOnceForEachTimeItComes() {
+        val random = Random(seed)
+        val open = handJoints(TestGesture.OPEN)
+        repeat(60) {
+            val radius = 0.05f + random.nextFloat() * 2f
+            val x = random.nextFloat() * 4f - 2f
+            val z = random.nextFloat() * 4f - 2f
+            val top = 0.1f + random.nextFloat() * 1.5f
+            val head = P3(x + radius + 0.5f, top, z)
+            val being = BeingSpace.of(floatArrayOf(x, z, radius, head.x, head.y, head.z, 0.15f))
+            fun hand(palm: P3, pinch: Boolean = false) = Hands(
+                right = HandPose(HandSide.RIGHT, at(open, palm), UP, pinch = pinch),
+            )
+            val pet = HandPet()
+            val far = P3(x, top * 0.5f, z + radius + 1f)
+            for (spot in listOf(P3(x, top * 0.5f, z + radius), head)) {
+                assertNull("seed $seed", pet.update(hand(far), being))
+                assertNotNull("seed $seed", pet.update(hand(spot), being))
+                repeat(20) { assertNull("seed $seed", pet.update(hand(spot), being)) }
+                assertNull(pet.update(Hands(), being))
+                assertNull("seed $seed", pet.update(hand(spot), being))
+                pet.update(hand(far), being)
+            }
+            assertNull("a pinch is not a stroke", pet.update(hand(head, pinch = true), being))
+        }
+    }
+
+    @Test fun aRaisedOpenPalmCallsAndTheCallStays() {
+        val up = handJoints(TestGesture.OPEN, turnPalm = true)
+        fun hands(height: Float) = Hands(right = HandPose(HandSide.RIGHT, at(up, P3(0f, height, -0.3f)), UP, palmUp = true))
+        val call = HandCall()
+        var now = 0L
+        fun run(hands: Hands, ms: Long): Boolean {
+            var on = false
+            val end = now + ms
+            while (now < end) { now += 11; on = call.update(now, hands, 1.6f) }
+            return on
+        }
+        assertFalse("a palm in the lap", run(hands(0.7f), 2_000))
+        assertFalse("too short", run(hands(1.3f), RAISED_MS - 100))
+        assertTrue(run(hands(1.3f), 200))
+        assertTrue("it stays", run(Hands(), STAY_MS - 500))
+        assertFalse(run(Hands(), 1_000))
+    }
+
+    @Test fun theLedHandTurnsItsPalmUpAndItsBrushEndsBelowThePinch() {
+        val random = Random(seed)
+        repeat(60) {
+            val ray = HandRay(P3(0f, 1.6f, 0f), P3(random.nextFloat() - 0.5f, random.nextFloat() * 0.6f - 0.3f, -1f).unit()!!)
+            for (side in HandSide.entries) {
+                val down = HandPose.fromPointer(ray, 1f, false, side)!!
+                val up = HandPose.fromPointer(ray, 1f, false, side, turnedUp = true)!!
+                assertTrue("seed $seed", down.palmNormal.y < -0.9f)
+                assertTrue("seed $seed", up.palmNormal.y > 0.9f)
+                val pressed = HandPose.fromPointer(ray, 1f, true, side)!!
+                val tip = HandModel.brushTip(pressed)
+                val batch = HandModel.brush(pressed)
+                val nearest = (0 until batch.positions.size / 3).minOf { i ->
+                    (P3(batch.positions[i * 3], batch.positions[i * 3 + 1], batch.positions[i * 3 + 2]) - tip).length()
+                }
+                assertTrue("seed $seed tip $nearest", nearest < 0.004f)
+                assertTrue("seed $seed", tip.y < pressed.pinchPoint.y)
+            }
+        }
+    }
+}

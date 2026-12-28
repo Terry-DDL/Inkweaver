@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
@@ -12,6 +13,9 @@ import com.pico.spatial.ui.design.Text
 import kotlin.math.cos
 import kotlin.math.sin
 import android.util.Log
+import dev.inkweaver.app.touch.BeingSpace
+import dev.inkweaver.app.form.P3
+import android.os.SystemClock
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
@@ -120,6 +124,7 @@ private fun deskDp(metres: Float) = (metres * DESK_PAD_DP / SEAL_PAD_M).dp
 
 /** The help beside the second seal is shown once. */
 private var endHinted = false
+private const val HOLD_TO_CALL_MS = 600L
 
 /**
  * Thin coordinator connecting [FreeInkState], [FloatingFreeInkSheet], [DeskSeals],
@@ -201,6 +206,13 @@ fun HomeStage(
     val visit = remember { arrayOf(VisitStory()) }
     val storyJob = remember { arrayOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    val hands = remember { HandStage(context) }
+    // What the system's pointer and the hand hold of the jade seal; either one holds it.
+    val padHeld = remember { booleanArrayOf(false) }
+    // Where the red seal is carried, in the home's metres, and where the jade seal stands.
+    val carried = remember { arrayOfNulls<Vector3>(1) }
+    val jadeAt = remember { arrayOfNulls<P3>(1) }
+    val pressedAt = remember { longArrayOf(0L) }
     val onEnterDrawing: () -> Unit = {
         // Only a sheet that lies open goes: not one on its way, and not the one still coming back.
         if (!isEntered && deskFlow.depart()) {
@@ -249,7 +261,7 @@ fun HomeStage(
         } else firstPress.rock()
     }
     // Only the debug command holds it without a hand.
-    val pressSecond = { if (isEntered) crush.held = true else restingPress.rock() }
+    val pressSecond = { if (isEntered) padHeld[0] = true else restingPress.rock() }
     val wash = { if (deskFlow.wash()) worldSound.play(SoundEvent.BRUSH) }
     val debugHeadOverride = rememberDebugWholeWay(
         inkState = inkState,
@@ -481,7 +493,9 @@ fun HomeStage(
                 val wide = if (i < lying.lastIndex) DeskLayout.finishedSlot(i + 1, lying.size).x - slot.x else DeskLayout.GAP
                 key(one.id) { TapPad(place(DeskLayout.padOver(slot, wide)), onPointed = points(one.id)) { take(one.id) } }
             }
-            TapPad(at(DeskLayout.SEAL_X), onPointed = { firstPress.pointed = it }) { pressFirst() }
+            TapPad(at(DeskLayout.SEAL_X), onPointed = { firstPress.pointed = it }) {
+                if (!hands.sealTaken(SystemClock.elapsedRealtime())) pressFirst()
+            }
             TapPad(at(DeskLayout.SECOND_SEAL_X), onPointed = { restingPress.pointed = it }) { restingPress.rock() }
             TapPad(at(DeskLayout.BOWL_X)) { wash() }
         }
@@ -489,7 +503,7 @@ fun HomeStage(
     val worldPads = attachmentPanelComponent(size = panelSize(dpOf(WORLD_PADS_WIDE_M), dpOf(WORLD_PADS_HIGH_M))) {
         returnOnBack()
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            HoldPad(Modifier.size(dpOf(WORLD_SEAL_WIDE_M), dpOf(WORLD_SEAL_HIGH_M)), onPointed = { endPress.pointed = it }) { crush.held = it }
+            HoldPad(Modifier.size(dpOf(WORLD_SEAL_WIDE_M), dpOf(WORLD_SEAL_HIGH_M)), onPointed = { endPress.pointed = it }) { padHeld[0] = it }
             if (storyRolled) {
                 TapPad(Modifier.offset(x = -dpOf(ScrollController.ROLLED_ANCHOR_LEFT_M)).size(dpOf(SEAL_PAD_M))) { inscription.onRolledScrollClick() }
             }
@@ -538,7 +552,7 @@ fun HomeStage(
         var told = false
         var heldSec = 0f
         var hintSec = 0f
-        if (isEntered) crush.mend()
+        if (isEntered) { crush.mend(); padHeld[0] = false }
         var seal = Vector3(0f, 0f, 0f)
         var sealYaw = 0f
         // The jade stands at one height for the whole visit: under the eyes as they were when it began.
@@ -548,6 +562,7 @@ fun HomeStage(
             val things = inside[0] ?: continue
             val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.1f)
             last = now
+            crush.held = isEntered && (padHeld[0] || hands.jadeHeld)
             val wasHeld = crush.held
             val burstNow = crush.tick(dt)
             endPress.tick(dt)
@@ -563,7 +578,7 @@ fun HomeStage(
             hintSec = (hintSec - dt).coerceAtLeast(0f)
             val eyes = headView(hmdTracking)
             // A seal that is pointed at or held stays where the hand found it, however the being walks.
-            val engaged = barPose != null && (endPress.pointed || crush.cracks > 0f || crush.held)
+            val engaged = barPose != null && (endPress.pointed || crush.cracks > 0f || crush.held || hands.jadeNear)
             if (!engaged) barFollow.makeWay(eyes, being(), dt)
             val followed = barPose?.takeIf { engaged } ?: barFollow.step(eyes, dt)
             val high = level ?: ((eyes?.y ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.y) - SEAL_UNDER_EYES_M)
@@ -584,6 +599,7 @@ fun HomeStage(
                 )
                 sealYaw = pose.yawDeg
             }
+            jadeAt[0] = if (isEntered && crush.burst < 0f) P3(seal.x, seal.y + STONE_DROP_M, seal.z) else null
             things.stone.entity.stand(seal.x, seal.y, seal.z, yaw = sealYaw)
             things.stone.glow(maxOf(endPress.hover * 0.8f, crush.cracks))
             things.stone.entity.enabled = isEntered && crush.burst < 0f
@@ -612,6 +628,7 @@ fun HomeStage(
             showHint = isEntered && hintSec > 0f
         }
         barPose = null
+        jadeAt[0] = null
         showHint = false
         inside[0]?.hide()
         worldPadsEntity.layPad(false, Vector3(0f, 0f, 0f), padScale)
@@ -622,6 +639,8 @@ fun HomeStage(
         var last = 0L
         var spot = FIRST_MARK_PLACES[0]
         var flying = false
+        // Where the hand had it: from there it goes down, and not from its place on the desk.
+        var from: Vector3? = null
         while (isActive) {
             val now = withFrameNanos { it }
             val things = desk[0] ?: continue
@@ -636,10 +655,12 @@ fun HomeStage(
             val share = firstPress.share()
             fun mix(from: Float, to: Float) = from + (to - from) * share
             val restY = c.y + DeskLayout.LEDGE_TOP + SealPress.LIFT_M * firstPress.hover
+            val held = carried[0]
+            if (held != null) from = held else if (struck || !firstPress.pressing) from = null
             things.first.entity.stand(
-                mix(c.x + DeskLayout.SEAL_X, target.x),
-                mix(restY, target.y) + FLIGHT_ARC_M * sin(share * Math.PI.toFloat()),
-                mix(c.z + DeskLayout.SEAL_Z, target.z),
+                held?.x ?: mix(from?.x ?: (c.x + DeskLayout.SEAL_X), target.x),
+                held?.y ?: (mix(from?.y ?: restY, target.y) + FLIGHT_ARC_M * sin(share * Math.PI.toFloat())),
+                held?.z ?: mix(from?.z ?: (c.z + DeskLayout.SEAL_Z), target.z),
                 pitch = 90f * share, roll = firstPress.rockDeg(),
             )
             things.first.glow(firstPress.hover * 0.8f)
@@ -649,6 +670,53 @@ fun HomeStage(
             )
             things.second.glow(restingPress.hover * 0.8f)
             if (struck) onStrike(SealStrike(SealKind.FIRST, target.x, target.y, target.z, spot))
+        }
+    }
+
+    // The hands, once in every frame: what they see, and what they did.
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            withFrameNanos { }
+            val nowMs = SystemClock.elapsedRealtime()
+            val off = stageOff()
+            byHead.place(Home(-off.x, -off.z))
+            fun measured(at: Vector3): P3 {
+                val drawn = homeRoot.convertPositionTo(at, null) ?: at
+                return P3(drawn.x - off.x, drawn.y, drawn.z - off.z)
+            }
+            val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
+            val eyes = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
+                ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.let { P3(it.x, it.y, it.z) }
+            val atDesk = !isEntered && !proxyActive && deskFlow.step == DeskStep.OPEN
+            val resting = Vector3(c.x + DeskLayout.SEAL_X, c.y + DeskLayout.LEDGE_TOP + DeskSeals.HALF_M, c.z + DeskLayout.SEAL_Z)
+            val pen = if (!atDesk) null else inkState.activeStroke?.points?.lastOrNull()?.let {
+                val spot = PaperSpot(it.x / FreeInkState.PAPER_WIDTH + 0.5f, 0.5f - it.y / FreeInkState.PAPER_HEIGHT)
+                measured(onSheet(spot, canvasBounds))
+            }
+            val flying = if (!firstPress.pressing) null else {
+                desk[0]?.first?.entity?.components?.get(TransformComponent::class.java)?.position?.let(::measured)
+            }
+            val being = if (isEntered && !frame.waitingInk) being()?.let(BeingSpace::of) else null
+            hands.frame(
+                nowMs,
+                HandScene(
+                    eyes = eyes,
+                    redSeal = measured(resting).takeIf { atDesk && !firstPress.pressing },
+                    jadeSeal = jadeAt[0],
+                    being = being,
+                    pen = pen,
+                    pointerSeal = flying ?: jadeAt[0]?.takeIf { padHeld[0] },
+                ),
+            )
+            carried[0] = hands.sealAt?.let { homeRoot.convertPositionFrom(Vector3(it.x + off.x, it.y, it.z + off.z), null) }
+            if (hands.sealLetGo) pressFirst()
+            hands.petted?.let { p ->
+                val at = worldController.stageToSubjectLocal(Vector3(p.x + off.x, p.y, p.z + off.z)) ?: return@let
+                val hit = worldController.reportTouchOfKind("CREATURE", moverTimeSec, at.x, at.y, at.z)
+                    ?: worldController.reportTouchOfKind("SUBJECT", moverTimeSec, at.x, at.y, at.z)
+                Log.i(TAG, "hand stroke ${hit ?: "refused"}")
+            }
+            if (hands.calling) worldController.beckon()
         }
     }
 
@@ -664,8 +732,10 @@ fun HomeStage(
                     inFront[0] = false
                     worldSound.setForeground(false)
                     hmdTracking.stop()
+                    hands.pause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    hands.resume()
                     inFront[0] = true
                     worldSound.setForeground(true)
                     val res = hmdTracking.start()
@@ -692,7 +762,7 @@ fun HomeStage(
         // Painted world FX cues play gentle paired one-shots (IW-34).
         worldController.onLifeFxSound { ev -> worldSound.play(ev) }
         onDispose {
-            driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); seals.release(); worldSound.release(); worldController.release()
+            driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); seals.release(); hands.close(); worldSound.release(); worldController.release()
         }
     }
 
@@ -700,10 +770,33 @@ fun HomeStage(
         modifier = Modifier
             .fillMaxSize()
             .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) pressedAt[0] = SystemClock.elapsedRealtime()
+                    }
+                }
+            }
+            .pointerInput(Unit) {
                 // Touch (IW-16A): a tap on an invisible world collider is reported once to the controller, which decides
                 // whether the world stands. Drawing on the paper, the desk's pads and the control bar keep their own input.
                 detectSpatialTapGesture(context, TargetEntity.any { it.getName().startsWith(worldController.touchColliderPrefix) }) { tap ->
-                    val w = subjectLocalOf(viewContent.value, worldController, Vector3(tap.position.x, tap.position.y, tap.position.z))
+                    val hit = Vector3(tap.position.x, tap.position.y, tap.position.z)
+                    val nowMs = SystemClock.elapsedRealtime()
+                    // Held long it is a call, let go soon a touch: one press does one of the two.
+                    val long = pressedAt[0] > 0L && nowMs - pressedAt[0] >= HOLD_TO_CALL_MS
+                    pressedAt[0] = 0L
+                    val at = viewContent.value?.let { it.convertPosition(hit, ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
+                    if (at != null) {
+                        val off = stageOff()
+                        val where = P3(at.x - off.x, at.y, at.z - off.z)
+                        if (long) {
+                            hands.calledAt(where, nowMs)
+                            Log.i(TAG, "pointer call")
+                            return@detectSpatialTapGesture
+                        }
+                        if (!hands.tapped(where, nowMs)) return@detectSpatialTapGesture
+                    }
+                    val w = subjectLocalOf(viewContent.value, worldController, hit)
                     worldController.reportTouch(tap.targetEntity, w?.x, w?.y, w?.z, moverTimeSec)?.let { Log.i(TAG, "touch $it") }
                 }
             },
@@ -729,6 +822,8 @@ fun HomeStage(
             deskFlow.start()
             // The second seal follows the head in stage metres, so it hangs in the stage itself.
             content.addEntity(byHead)
+            // The hands are seen where they are measured.
+            byHead.addChild(hands.root)
             val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll())
             inside[0] = within
             within.hide()

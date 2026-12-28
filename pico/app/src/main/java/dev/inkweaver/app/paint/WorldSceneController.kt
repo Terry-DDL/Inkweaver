@@ -143,8 +143,8 @@ class WorldSceneController {
         if (!worldVisible) null else standing?.root?.convertPositionFrom(point, null)
 
     /**
-     * Debug only: reports a touch on the standing world's first target of [kindName] (the enum name), at [x]/[y]/[z]
-     * when given or at the target's own place, so the emulator can show each reaction without hand tracking.
+     * Reports a touch on the standing world's first target of [kindName] (the enum name), at [x]/[y]/[z] when given or
+     * at the target's own place: for a hand that strokes the being, and for the emulator's debug commands.
      */
     fun reportTouchOfKind(kindName: String, timeSec: Float, x: Float? = null, y: Float? = null, z: Float? = null): String? {
         if (!worldStands()) return null
@@ -164,6 +164,11 @@ class WorldSceneController {
         val sub = if (found.startsWith("SUB")) found.removePrefix("SUB").toInt() else -1
         world.debugTouch(sub, at[0], at[1], timeSec)
         return "$found at=%.1f,%.1f".format(at[0], at[1])
+    }
+
+    /** Calls the standing being over to the person; taken only when it is free to answer. */
+    fun beckon() {
+        if (worldStands()) standing?.beckon()
     }
 
     fun debugNames(): String =
