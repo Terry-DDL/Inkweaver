@@ -17,6 +17,28 @@ internal object SetPieces {
 
     private fun piece(name: String, vararg props: Prop, path: Boolean = false) = SetPiece(name, path, props.toList())
 
+    /** Compact pieces for the space beside the visitor, using the same meshes as the rest of the world. */
+    fun nearAnswers(world: WorldPlan): List<List<Prop>> = when {
+        world.ground == Ground.CLOUD || world.setting == Setting.AIR -> listOf(
+            listOf(Prop(LANTERN, 0f, 0f, 0.75f, y = 1.05f)),
+            listOf(Prop(CRANE, 0f, 0f, 0.53f, y = 1.95f)),
+        )
+        world.setting == Setting.UNDERWATER || world.setting == Setting.WATER || world.ground == Ground.WATER -> listOf(
+            listOf(
+                Prop(SMALL_FISH, -0.26f, 0f, 0.48f, y = 1.24f),
+                Prop(SMALL_FISH, 0f, -0.24f, 0.48f, y = 1.36f),
+                Prop(SMALL_FISH, 0.26f, 0f, 0.48f, y = 1.29f),
+                Prop(SMALL_FISH, 0f, 0.24f, 0.48f, y = 1.16f),
+            ),
+            if (world.setting == Setting.UNDERWATER) listOf(Prop(GIANT_CLAM, 0f, 0f, 0.65f, y = 0.86f))
+            else listOf(Prop(LOTUS, 0f, 0f, 0.55f, y = 0.65f)),
+        )
+        else -> listOf(
+            listOf(Prop(LOW_TABLE, 0f, 0f, 0.82f), Prop(GUQIN, 0f, 0f, 0.82f, y = TABLE * 0.82f)),
+            listOf(Prop(PLUM, 0f, 0f, 0.34f)),
+        )
+    }
+
     /** The guqin on its table, with a seat in front, incense beside it and a tree and a rock behind. */
     private fun guqin(tree: WorldKind, flower: WorldKind) = piece(
         "guqin", Prop(LOW_TABLE, 0f, 0.35f), Prop(GUQIN, 0f, 0.35f, y = TABLE), Prop(CUSHION, 0.05f, 1.1f, 1.1f),

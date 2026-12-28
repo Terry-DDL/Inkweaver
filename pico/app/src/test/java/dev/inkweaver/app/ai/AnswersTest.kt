@@ -26,10 +26,13 @@ class AnswersTest {
             val design = parsed(resource("answer-$name.json"))
             val world = PaintedWorld.of(FormEngine.build(design, 7, PaintLimits.FORM), design.skin, 7)
             checkWorld(name, world)
-            // Grass and flowers may grow where the viewer walks. Nothing else may stand there.
-            val standing = world.batches + world.movers.flatMap { m -> m.items.map { m.batch.at(it) } }
+            // Only the visitor-side set pieces may stand in the walking ring.
+            val nearPieces = world.worldItems.filter { it.nearAnswer != null }.map { it.piece }.toSet()
+            val near = world.itemRanges.filterKeys { it.piece in nearPieces }.values.flatten().groupBy { it.batch }
+            val standing = world.batches + world.movers.flatMap { m -> m.items.filter { it.piece !in nearPieces }.map { m.batch.at(it) } }
             for (b in standing) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) {
                 for (i in b.positions.indices step 3) {
+                    if (near[b]?.any { i / 3 in it.from until it.to } == true) continue
                     val r = hypot(b.positions[i], b.positions[i + 2])
                     if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER) throw AssertionError("$name stands in the ring at $r")
                 }

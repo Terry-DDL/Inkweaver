@@ -5,6 +5,7 @@ import dev.inkweaver.app.form.Setting
 import dev.inkweaver.app.form.WorldItem
 import dev.inkweaver.app.form.WorldKind
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
@@ -76,9 +77,25 @@ internal fun volume(positions: FloatArray, indices: IntArray): Double {
 }
 
 /** All batches in drawing order, with every copy of the moving items and of the fields put in its place. */
-internal fun PaintedWorld.everything(): List<PaintedBatch> {
+internal fun PaintedWorld.everything(): List<PaintedBatch> = everything { true }
+
+internal fun PaintedWorld.everything(includeMover: (WorldItem) -> Boolean): List<PaintedBatch> {
     val (clear, solid) = batches.partition { it.transparent }
-    return solid + movers.flatMap { m -> m.items.map { m.batch.at(it) } } + fields.map { it.planted() } + clear + listOfNotNull(shadows)
+    return solid + movers.flatMap { m -> m.items.filter(includeMover).map { m.batch.at(it) } } +
+        fields.map { it.planted() } + clear + listOfNotNull(shadows)
+}
+
+/** Tall scenery between the cloud summit at (0, 7) and the central flight space. */
+internal fun PaintedWorld.countMiddleIntruders(): Int {
+    var hits = 0
+    for (b in batches) {
+        if (b.layer == PaintLayer.RIDGES || b.layer == PaintLayer.SCULPTURE) continue
+        val pos = b.positions
+        for (i in pos.indices step 3) {
+            if (pos[i + 1] > 0.75f && pos[i + 2] in -3.5f..6.2f && abs(pos[i]) < 2.8f) hits++
+        }
+    }
+    return hits
 }
 
 /** The copies of a field as world items, so that tests can place them like any other. */

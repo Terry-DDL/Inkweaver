@@ -38,7 +38,15 @@ class UnderwaterWorldTest {
 
     private fun check(label: String, w: PaintedWorld) {
         checkWorld(label, w)
-        for (b in w.everything()) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) for (i in b.positions.indices step 3) {
+        if (SkyPlan.isActive(w.ground)) {
+            // The cloud world starts on a summit with foothill rocks and opens onto a flight corridor.
+            assertEquals("$label flight corridor must be open", 0, w.countMiddleIntruders())
+            return
+        }
+        val nearPieces = w.worldItems.filter { it.nearAnswer != null }.map { it.piece }.toSet()
+        val near = w.itemRanges.filterKeys { it.piece in nearPieces }.values.flatten().groupBy { it.batch }
+        for (b in w.everything { it.piece !in nearPieces }) if (b.layer != PaintLayer.SCULPTURE && b.layer != PaintLayer.RIDGES) for (i in b.positions.indices step 3) {
+            if (near[b]?.any { i / 3 in it.from until it.to } == true) continue
             val r = hypot(b.positions[i], b.positions[i + 2])
             if (r > WorldLayout.RING_INNER && r < WorldLayout.RING_OUTER && b.positions[i + 1] > Meadow.ANKLE + 1e-5f) throw AssertionError("$label ${b.texture} is ${b.positions[i + 1]} m high in the ring at $r")
         }

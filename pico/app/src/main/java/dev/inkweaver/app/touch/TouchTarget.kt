@@ -1,5 +1,12 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.form.WorldKind
+
+enum class NearSign { STRING, PETAL, RIPPLE, SHELL, FISH, LANTERN, WING }
+
+/** One introduction on the world clock, at the associated target's world-local position. */
+data class NearCue(val scenery: WorldKind, val sign: NearSign, val atSec: Float)
+
 /** What a touch can land on. Movement and, later, sound read the [TouchEvent] that carries it. */
 enum class TouchKind {
     /** The drawing itself, when it is a creature with eyes: it turns its front toward the person. */
@@ -53,6 +60,7 @@ data class TouchTarget(
     val frontX: Float = 0f,
     /** Horizontal front angle in radians (`atan2(z, x)`). Defaults to matching [frontX] (+x or -x) for legacy callers. */
     val frontAngle: Float = if (frontX < 0f) kotlin.math.PI.toFloat() else 0f,
+    val nearCue: NearCue? = null,
 ) {
     // data class with an array field: identity is enough for our use (one instance per target), so keep the defaults off.
     override fun equals(other: Any?) = this === other
