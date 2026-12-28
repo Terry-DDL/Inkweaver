@@ -358,7 +358,6 @@ def main():
     fixture_path = out_dir / f"design_{a.seed}.json"
     design = make_design_json(a.seed)
     fixture_path.write_text(json.dumps(design))
-    rng = random.Random(a.seed + 77)
 
     if not a.skip_install:
         apk = repo / "pico/app/build/outputs/apk/debug/app-debug.apk"
