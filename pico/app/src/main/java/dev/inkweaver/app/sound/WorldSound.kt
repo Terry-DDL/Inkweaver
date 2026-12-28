@@ -27,6 +27,9 @@ internal fun planPointToStage(point: PointSound, worldOriginOffset: Vec3): Vec3 
 /**
  * Single owner of every sound asset, controller, and entity in the app.
  *
+ * Who closes a sound: the entity of a single sound is destroyed when it ends, its asset lives on (it is made global
+ * as it loads) and is closed here alone, once, in [release].
+ *
  * Resource loading runs off the main thread in [preload];
  * playback control, SDK fades (`AudioPlayerController.fade`), and release run on the main thread.
  */
@@ -96,6 +99,8 @@ class WorldSound internal constructor(
     /** Seconds until the middle layer comes in, and until the next single sound; null while neither is due. */
     private var middleDueSec: Float? = null
     private var rareDueSec: Float? = null
+    /** Seconds after Return until the finished one-shots are closed; null while there is nothing to clear. */
+    private var clearAfterReturnSec: Float? = null
     private val pointEntities = HashMap<PointFile, SoundEntityHandle>()
     private val eventControllers = HashMap<SoundEvent, SoundControllerHandle>()
     private val activeMotions = ArrayList<ActiveMotion>() // FIFO: index 0 is oldest.
@@ -249,6 +254,7 @@ class WorldSound internal constructor(
     /** Called when Enter starts. Clears any previous world audio and plays [SoundEvent.ENTER]. */
     fun onEnter() {
         if (released) return
+        clearAfterReturnSec = null
         silenceWorld()
         music.setPlace(MusicPlace.WAIT)
         play(SoundEvent.ENTER)
@@ -391,6 +397,8 @@ class WorldSound internal constructor(
         stopAllMotions()
         stopAllEvents(keep = SoundEvent.SEAL_STRIKE)
         play(SoundEvent.RETURN)
+        // Once the longest fade of the world is over, nothing of it stays open.
+        clearAfterReturnSec = SoundTuning.AMBIENT_FADE_OUT_MS / 1000f
     }
 
     /** Plays any one-shot [SoundEvent] through `ChannelAudioComponent`. An event never overlaps itself. */
@@ -598,6 +606,10 @@ class WorldSound internal constructor(
             val due = pendingCalls.filter { it.remainingSec <= 0f }
             pendingCalls.removeAll(due)
             due.forEach(::playExtra)
+        }
+        clearAfterReturnSec?.let {
+            clearAfterReturnSec = (it - dt).coerceAtLeast(0f)
+            if (it - dt <= 0f) closeFinishedEvents()
         }
         var m = activeMotions.size - 1
         while (m >= 0) {
@@ -842,6 +854,16 @@ class WorldSound internal constructor(
         }
     }
 
+    /** Closes the players of events that have ended; one still sounding is looked at again in the next tick. */
+    private fun closeFinishedEvents() {
+        val finished = eventControllers.filterValues { !it.isPlaying }
+        for ((ev, ctrl) in finished) {
+            eventControllers.remove(ev)
+            stopAndClose("ev_${ev.name.lowercase()}", ctrl)
+        }
+        if (eventControllers.isEmpty()) clearAfterReturnSec = null
+    }
+
     private fun stopAndClose(label: String, controller: SoundControllerHandle) {
         val vol = runCatching { controller.volume }.getOrDefault(-1f)
         runCatching { controller.stop() }
@@ -851,7 +873,14 @@ class WorldSound internal constructor(
     }
 
     private fun tryLoad(name: String, assetPath: String): SoundAssetHandle? = try {
-        backend.loadAsset(name, assetPath)
+        val asset = backend.loadAsset(name, assetPath)
+        try {
+            asset.toGlobal()
+        } catch (t: Throwable) {
+            closeSafely(asset)
+            throw t
+        }
+        asset
     } catch (t: CancellationException) {
         throw t
     } catch (t: Throwable) {
