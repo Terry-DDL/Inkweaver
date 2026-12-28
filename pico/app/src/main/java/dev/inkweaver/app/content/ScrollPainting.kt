@@ -166,7 +166,8 @@ internal object ScrollPainting {
             val wash = if (layer == 1) GREEN else GREY
             // The body: dense under the crest, lost in mist towards its foot.
             var x = 0f
-            while (x < HALF) {
+            // Up to the far edge itself: one column short leaves bare paper where the halves meet.
+            while (x <= HALF) {
                 val top = yAt(layer, x)
                 paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.BUTT; paint.strokeWidth = 2.2f
                 paint.color = -0x1000000
