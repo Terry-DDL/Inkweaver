@@ -13,7 +13,7 @@ class LineGaitTest {
 
     private fun design(kind: String, setting: String, gait: String?) = parsed(
         """{"kind":"$kind","parts":[{"k":"ball","c":[0,${0.4f + random.nextFloat() * 2f},0],"s":[${0.2f + random.nextFloat()},0.6,0.4]}],""" +
-            (if (gait == null) "" else x + """"world":{"setting":"$setting","ground":"grass"}}""",
+            (if (gait == null) "" else """"nature":{"gait":"$gait"},""") + """"world":{"setting":"$setting","ground":"grass"}}""",
     )
 
     @Test fun whateverCanMoveTakesALineAndOnlyWhatCannotStays() {
