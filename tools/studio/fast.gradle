@@ -2,9 +2,17 @@ allprojects { p -> p.tasks.withType(Test).configureEach { t ->
     t.maxParallelForks = (System.getenv("FORKS") ?: "2") as int
     // Java 21's optimizing compiler itself crashes now and then on SkinUv.shapes (exit value 134): the simple one builds it.
     t.jvmArgs('-XX:+UnlockDiagnosticVMOptions', "-XX:CompilerDirectivesFile=${p.rootDir}/../tools/studio/c2.json".toString())
-    def one = ['**/AnythingTest*', '**/SkinHoldsTest*'], two = ['**/PresenceTest*', '**/FullWorldTest*']
+    // On GitHub each test class runs in exactly one part: the slow ones where ci-parts.txt puts them, every other by its name.
     def part = p.findProperty('part')
-    if (part == '1') t.include(one)
-    if (part == '2') t.include(two)
-    if (part == '3') t.exclude(one + two)
+    if (part) {
+        def parts = p.findProperty('parts') as int, placed = [:]
+        new File("${p.rootDir}/../tools/studio/ci-parts.txt").eachLine { line ->
+            if (line && !line.startsWith('#')) { def (n, names) = line.split(':', 2); names.trim().split(/\s+/).each { placed[it] = n as int } }
+        }
+        t.exclude { e ->
+            if (e.directory || !e.name.endsWith('.class')) return false
+            def name = e.name.replaceAll(/(\$.*)?\.class$/, '')
+            (placed[name] ?: Math.floorMod(name.hashCode(), parts) + 1) != (part as int)
+        }
+    }
 } }

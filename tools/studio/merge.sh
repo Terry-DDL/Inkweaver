@@ -1,6 +1,7 @@
 #!/bin/bash
 # The one way into the trunk. tools/studio/merge.sh BRANCH 'TestName*' ...
-# Refuses without a PASS for exactly this commit, runs the tests, refuses on a red one that is green on the trunk, pushes, writes it on the PR.
+# Refuses without a PASS for exactly this commit, waits for the checks on GitHub to end (exit 3: still running) and refuses when they
+# show a red test that is neither in known-red.txt nor red on the trunk; then runs the tests, refuses on a red one that is green on the trunk, pushes, writes it on the PR.
 # After solving a conflict by hand (git add): tools/studio/merge.sh --go
 # Runs from a copy: the checkout below may change this very file.
 if [ -z "${STUDIO_COPY:-}" ]; then STUDIO_COPY="$(mktemp -d)"; export STUDIO_COPY; cp -r "$(dirname "$0")/." "$STUDIO_COPY"; exec bash "$STUDIO_COPY/merge.sh" "$@"; fi
@@ -29,6 +30,7 @@ else
     LAST="$(api "issues/$N/comments?per_page=100" --jq ".[] | select(.body | contains(\"Candidate: $SHA\")) | .body | capture(\"Verdict: (?<v>[A-Z]+)\").v" | tail -1)"
     [ "$LAST" = PASS ] || die "NOT REVIEWED: $B ${SHA:0:7} ($WHY), verdict for this commit: ${LAST:-none}. Order a review in a clean session, then verdict.sh."
   fi
+  checks_allow "$SHA" "$(git rev-parse "origin/$TRUNK")" || exit $?
   git checkout -q --detach "origin/$TRUNK" || die "checkout"
   printf '%s\n' "$B" "$SHA" "${TESTS[@]}" > "$STATE"
   if ! git merge -q --no-ff -m "Merge ${B#feat/} into body" "$SHA"; then

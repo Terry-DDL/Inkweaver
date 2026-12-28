@@ -1,0 +1,5 @@
+# Where the slow test classes run on GitHub (part: classes). A class that is not here goes by its name. Times: the notice "Time by class".
+1: AnythingTest
+2: SkinHoldsTest
+3: PresenceTest
+4: FullWorldTest

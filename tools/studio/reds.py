@@ -28,9 +28,11 @@ def why():
 
 
 known = {s.strip() for s in KNOWN.read_text().splitlines() if s.strip() and not s.startswith("#")}
-ran, red = set(), {}
+ran, red, took = set(), {}, {}
 for file in RESULTS.glob("TEST-*.xml"):
-    for case in ET.parse(file).getroot().iter("testcase"):
+    suite = ET.parse(file).getroot()
+    took[suite.get("name", "").rsplit(".", 1)[-1]] = float(suite.get("time") or 0)
+    for case in suite.iter("testcase"):
         name = f"{case.get('classname').rsplit('.', 1)[-1]}.{case.get('name')}"
         if case.find("skipped") is not None:
             continue
@@ -46,6 +48,8 @@ new = sorted(red.keys() - known)
 if again:
     say("error" if new else "notice", f"{len(new)} newly red twice in {part}", [f"{n}: {red[n]}" for n in new] or ["The newly red ones were green the second time: chance."])
     sys.exit(1 if new else 0)
+slow = sorted(took.items(), key=lambda x: -x[1])
+say("notice", f"Time by class ({part})", [f"{sum(took.values()):.0f} s in {len(took)} classes"] + [f"{t:.0f} s {n}" for n, t in slow[:15]])
 if green := sorted((known & ran) - red.keys()):
     say("notice", f"Green this time though in known-red.txt ({part})", green)
 if old := sorted(red.keys() & known):
