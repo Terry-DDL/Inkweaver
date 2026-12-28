@@ -82,8 +82,8 @@ internal class StoneThings : AutoCloseable {
         val POT = P3(-0.065f, StoneShapes.TOP_M, -0.035f)
         val SEAL = P3(0.075f, StoneShapes.TOP_M, -0.03f)
         val SCROLL = P3(0f, StoneShapes.TOP_M + 0.02f, 0.07f)
-        /** The rolled scroll is made this much longer than it is thick, across the stone. */
-        const val SCROLL_LONG = 2.4f
+        /** The rolled scroll's paper is this much longer than the shortest, across the stone. */
+        const val SCROLL_LONG = 2.2f
         private val BRUSH_FOOT = P3(-0.008f, 0.016f, 0f)
         private const val BRUSH_WIDE_M = 0.09f
     }

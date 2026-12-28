@@ -161,13 +161,13 @@ internal class DeskSeals {
         return group
     }
 
-    /** The story scroll rolled up: what is seen of it is its end. */
-    fun rolledScroll(): Entity {
+    /** The story scroll rolled up, its paper [long] times its shortest. */
+    fun rolledScroll(long: Float = 1f): Entity {
         val group = Entity().apply { setName("InkRolledStory") }
-        add(group, "StoryPaper", PaperDeskProp.buildCylinderX(0.03f, 0.018f, 0xb9ac92, 0xf0e6d2, segs = 16), Vector3(0f, 0f, 0f))
+        add(group, "StoryPaper", PaperDeskProp.buildCylinderX(0.03f * long, 0.018f, 0xb9ac92, 0xf0e6d2, segs = 16), Vector3(0f, 0f, 0f))
         add(group, "StoryTie", PaperDeskProp.buildCylinderX(0.006f, 0.0195f, 0x7a2419, 0xb33626, segs = 16), Vector3(0f, 0f, 0f))
-        add(group, "StoryKnobL", PaperDeskProp.buildKnobX(sign = -1f, baseR = 0.012f), Vector3(-0.03f, 0f, 0f))
-        add(group, "StoryKnobR", PaperDeskProp.buildKnobX(sign = 1f, baseR = 0.012f), Vector3(0.03f, 0f, 0f))
+        add(group, "StoryKnobL", PaperDeskProp.buildKnobX(sign = -1f, baseR = 0.012f), Vector3(-0.03f * long, 0f, 0f))
+        add(group, "StoryKnobR", PaperDeskProp.buildKnobX(sign = 1f, baseR = 0.012f), Vector3(0.03f * long, 0f, 0f))
         return group
     }
 

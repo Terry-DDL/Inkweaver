@@ -684,9 +684,7 @@ fun HomeStage(
             scrollRest = BarPose(roll.x, roll.y, roll.z, place.yawDeg, facing.pitchDeg)
             val rolled = isEntered && scrollState == ScrollButtonState.ROLLED
             things.story.enabled = rolled
-            PaintedBatchRenderer.setTransform(
-                things.story, Vector3(roll.x, roll.y, roll.z), EulerAngles(0f, place.yawDeg, 0f), Vector3(StoneThings.SCROLL_LONG, 1f, 1f),
-            )
+            things.story.stand(roll.x, roll.y, roll.z, yaw = place.yawDeg)
             storyRolled = rolled
         }
         brush.putBack()
@@ -925,7 +923,7 @@ fun HomeStage(
             content.addEntity(byHead)
             // The hands are seen where they are measured.
             byHead.addChild(hands.root)
-            val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(), StoneThings())
+            val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(StoneThings.SCROLL_LONG), StoneThings())
             inside[0] = within
             within.hide()
             for (thing in listOf(within.props.root, within.stone.entity, within.story, worldPadsEntity)) byHead.addChild(thing)
