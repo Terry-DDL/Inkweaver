@@ -198,7 +198,39 @@ class StoneTest {
         brush.press(40_100, at)
         brush.tapPot(40_200)
         assertFalse("a tap on the pot puts it back", brush.held)
-        assertEquals("the line is ended", LineStep.END, lines.last())
+        assertEquals("the unfinished line is given up", LineStep.CANCEL, lines.last())
+    }
+
+    @Test fun aDragThatMissedTheGroundAtFirstDrawsFromWhereItFindsIt() {
+        repeat(100) {
+            val lines = ArrayList<Pair<LineStep, P3?>>()
+            val brush = BrushHold { step, at -> lines.add(step to at) }
+            brush.tapPot(0)
+            // No press: the ground did not answer when the drag began. Then it does, some moves later.
+            val places = List(1 + random.nextInt(20)) { P3(range(-3f, 3f), 0f, range(-3f, 3f)) }
+            places.forEachIndexed { i, p -> brush.drag(10L + i, p) }
+            brush.release(100); brush.release(101)
+            assertEquals("seed $seed", listOf(LineStep.BEGIN) + List(places.size - 1) { LineStep.MOVE } + LineStep.END, lines.map { it.first })
+            assertSame("seed $seed", places.first(), lines.first().second)
+            assertSame("seed $seed", places.last(), lines.last().second)
+        }
+    }
+
+    @Test fun putBackWhileItDrawsNoWayIsEverEnded() {
+        repeat(100) {
+            val lines = ArrayList<LineStep>()
+            val brush = BrushHold { step, _ -> lines.add(step) }
+            brush.tapPot(0)
+            brush.press(1, P3(range(-3f, 3f), 0f, range(-3f, 3f)))
+            repeat(random.nextInt(10)) { brush.drag(2, P3(range(-3f, 3f), 0f, range(-3f, 3f))) }
+            brush.tapPot(3)
+            // The drawing hand goes on and lets go afterwards.
+            brush.drag(4, P3(range(-3f, 3f), 0f, 0f))
+            brush.release(5)
+            assertFalse("seed $seed: ${lines}", LineStep.END in lines)
+            assertEquals("seed $seed", 1, lines.count { it == LineStep.CANCEL })
+            assertEquals("seed $seed", LineStep.CANCEL, lines.last())
+        }
     }
 
     /** The way back: whatever is done with the brush, holding the seal breaks it. */

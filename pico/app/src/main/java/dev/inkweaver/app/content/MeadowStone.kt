@@ -305,7 +305,7 @@ internal class StoneSpot(val x: Float, val z: Float, val yawDeg: Float) {
 }
 
 /** What a drag says to the line on the ground. */
-internal enum class LineStep { BEGIN, MOVE, END }
+internal enum class LineStep { BEGIN, MOVE, END, CANCEL }
 
 /** The brush stands in its pot until it is taken; only in the hand does a drag draw. */
 internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
@@ -344,8 +344,9 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
         line(LineStep.BEGIN, at)
     }
 
+    /** A drag that found no ground when it began starts its line at the first place that answers. */
     fun drag(nowMs: Long, at: P3) {
-        if (!drawing) return
+        if (!drawing) return press(nowMs, at)
         usedMs = nowMs
         tip = at
         line(LineStep.MOVE, at)
@@ -365,11 +366,10 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
         if (held && !drawing && nowMs - usedMs >= BACK_AFTER_MS) putBack()
     }
 
+    /** Back into the pot. Only the release of the drawing press ends a line: one that is unfinished is given up. */
     fun putBack() {
-        if (drawing) line(LineStep.END, tip)
-        drawing = false
-        held = false
-        tip = null
+        if (drawing) line(LineStep.CANCEL, null)
+        drop()
     }
 
     companion object {

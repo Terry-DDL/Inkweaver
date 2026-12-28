@@ -329,6 +329,8 @@ class WorldSceneController {
 
     private fun remove(world: MountedWorld) {
         rootEntity.removeChild(world.root)
+        // What was kept for drawing on it goes with it.
+        if (lineThings?.first === world) lineThings = null
         world.release()
     }
 

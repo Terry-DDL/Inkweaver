@@ -96,25 +96,44 @@ internal data class BeingSpace(val x: Float, val z: Float, val radius: Float, va
 internal class HandPet {
     /** Where each hand at the being last touched it. */
     private val at = HashMap<HandSide, P3>()
+    /** The hands that came to the being and have not had their press counted with it yet. */
+    private val unpressed = HashSet<HandSide>()
+    /** The hand that made the last touch [update] told. */
+    var touchedBy: HandSide? = null
+        private set
 
     /** A hand is at the being. */
     val touching: Boolean get() = at.isNotEmpty()
+
+    /**
+     * A press that [by] makes by touching begins; null is a press from afar or by no hand. True when it is the touch
+     * of a hand that already strokes: then it is not a tap too. That hand's next press is its own.
+     */
+    fun pressIsStroke(by: HandSide?): Boolean = by != null && unpressed.remove(by)
 
     /** Where it was just touched, or null. A pinching or calling hand does something else. */
     fun update(hands: Hands, being: BeingSpace?): P3? {
         if (being == null) {
             at.clear()
+            unpressed.clear()
             return null
         }
         var touched: P3? = null
         for (side in HandSide.entries) {
-            val pose = hands[side] ?: continue
+            val pose = hands[side]
             val last = at[side]
+            // A hand that is lost or gone away is at the being no more; a short dropout still has its pose.
+            if (pose == null || last != null && !being.near(pose.palm, LEAVE_M)) {
+                at -= side
+                unpressed -= side
+                continue
+            }
             val open = pose.tracked && !pose.pinch && !pose.palmUp && !pose.fist
-            if (last != null && !being.near(pose.palm, LEAVE_M)) at -= side
-            else if (open && (if (last == null) being.near(pose.palm, ENTER_M) else (pose.palm - last).length() >= STROKE_STEP_M)) {
+            if (open && (if (last == null) being.near(pose.palm, ENTER_M) else (pose.palm - last).length() >= STROKE_STEP_M)) {
+                if (last == null) unpressed += side
                 at[side] = pose.palm
                 touched = pose.palm
+                touchedBy = side
             }
         }
         return touched
@@ -132,10 +151,13 @@ internal class Press {
     var down = false
         private set
     private var owner: PressFor? = null
+    /** The hand whose touch this press is; null for one from afar or from no hand. */
+    private var by: HandSide? = null
 
-    /** A new press; [stroke] when it is the touch of a hand that is already stroking. */
-    fun down(stroke: Boolean = false) {
+    /** A new press [by] a touching hand; [stroke] when that hand is already stroking. */
+    fun down(stroke: Boolean = false, by: HandSide? = null) {
         down = true
+        this.by = by
         owner = if (stroke) PressFor.STROKE else null
     }
 
@@ -148,16 +170,13 @@ internal class Press {
         return owner == by
     }
 
-    /** A hand touched the being: while a press is down it is the same act, and has to be that press's. */
-    fun stroke(): Boolean = !down || claim(PressFor.STROKE)
+    /** [hand] touched the being: only its own press, while that is down, is the same act and has to be the stroke's. */
+    fun stroke(hand: HandSide): Boolean = !down || by != hand || claim(PressFor.STROKE)
 }
 
 /** Only two taps on the being, one soon after the other, call it. What a tap does elsewhere is never held back. */
 internal class TapRules(private val call: HandCall) {
     private var strokedMs = -ONE_ACT_MS
-    /** A stroke that no press has been counted with yet. */
-    private var unpressed = false
-
     fun tapped(onBeing: Boolean, nowMs: Long): Tap =
         if (!onBeing) Tap.TOUCH else if (call.tap(nowMs)) Tap.CALL else Tap.TOUCH
 
@@ -165,18 +184,7 @@ internal class TapRules(private val call: HandCall) {
     fun stroked(nowMs: Long): Boolean {
         if (nowMs - strokedMs < ONE_ACT_MS) return false
         strokedMs = nowMs
-        unpressed = true
         return true
-    }
-
-    /**
-     * A press begins, with [handThere] while a hand is still at the being. True when that press is the stroke's own
-     * touch: then it is not a tap too. Any later press is its own.
-     */
-    fun pressIsStroke(handThere: Boolean): Boolean {
-        val same = unpressed && handThere
-        unpressed = false
-        return same
     }
 }
 

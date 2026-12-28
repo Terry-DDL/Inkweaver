@@ -107,7 +107,7 @@ class HandActsTest {
                 assertNotNull("seed $seed", pet.update(hand(spot), being))
                 repeat(20) { assertNull("seed $seed", pet.update(hand(spot), being)) }
                 assertNull(pet.update(Hands(), being))
-                assertNull("seed $seed", pet.update(hand(spot), being))
+                assertNotNull("seed $seed: a hand that was lost comes anew", pet.update(hand(spot), being))
                 pet.update(hand(far), being)
             }
             assertNull("a pinch is not a stroke", pet.update(hand(head, pinch = true), being))
@@ -203,8 +203,6 @@ class HandActsTest {
             val rules = TapRules(HandCall())
             var now = 10_000L
             assertTrue("seed $seed", rules.stroked(now))
-            // The hand has left the being: whenever the tap comes, it is its own act.
-            assertFalse("seed $seed", rules.pressIsStroke(false))
             now += random.nextInt(250)
             assertEquals("seed $seed", Tap.TOUCH, rules.tapped(true, now))
             now += 5_000
@@ -217,34 +215,65 @@ class HandActsTest {
     @Test fun aPressHasOneOwnerFromDownToUp() {
         val random = Random(seed)
         repeat(100) {
-            val rules = TapRules(HandCall())
             val press = Press()
-            var now = 10_000L
+            val hand = HandSide.entries[random.nextInt(2)]
             // A finger that pokes the being: the hand is there before the press is told of.
-            assertTrue("seed $seed", rules.stroked(now))
-            press.down(rules.pressIsStroke(true))
+            press.down(stroke = true, by = hand)
             press.up()
             assertFalse("seed $seed: the poke is no tap too", press.claim(PressFor.TAP))
-            // The next press is its own, at once and with the hand still there.
-            press.down(rules.pressIsStroke(true))
-            press.up()
-            assertTrue("seed $seed", press.claim(PressFor.TAP))
-            // The hand comes while the press is already down: still one act.
-            press.down()
-            assertTrue("seed $seed", press.stroke())
+            // The hand comes while its press is already down: still one act.
+            press.down(by = hand)
+            assertTrue("seed $seed", press.stroke(hand))
             assertFalse("seed $seed", press.claim(PressFor.TAP))
             press.up()
             // A drag is no tap at its end, and a press that was tapped strokes no more while it is down.
-            press.down()
+            press.down(by = hand)
             assertTrue("seed $seed", press.claim(PressFor.DRAW))
             press.up()
             assertFalse("seed $seed", press.claim(PressFor.TAP))
-            press.down()
+            press.down(by = hand)
             assertTrue("seed $seed", press.claim(PressFor.TAP))
-            assertFalse("seed $seed", press.stroke())
+            assertFalse("seed $seed", press.stroke(hand))
             press.up()
-            assertTrue("seed $seed: between presses a hand strokes freely", press.stroke())
-            now += 1_000L + random.nextInt(500)
+            assertTrue("seed $seed: between presses a hand strokes freely", press.stroke(hand))
+        }
+    }
+
+    @Test fun onlyTheStrokingHandsOwnTouchIsNoTap() {
+        val random = Random(seed)
+        val open = handJoints(TestGesture.OPEN)
+        repeat(100) {
+            val radius = 0.1f + random.nextFloat() * 0.6f
+            val being = BeingSpace(random.nextFloat() - 0.5f, -1f, radius, radius * 2f)
+            val stroking = HandSide.entries[random.nextInt(2)]
+            val other = HandSide.entries.first { it != stroking }
+            val spot = P3(being.x, being.top * random.nextFloat(), being.z + radius)
+            fun hands(): Hands {
+                val pose = HandPose(stroking, at(open, spot), UP)
+                return if (stroking == HandSide.LEFT) Hands(left = pose) else Hands(right = pose)
+            }
+            val pet = HandPet()
+            val press = Press()
+            assertNotNull("seed $seed", pet.update(hands(), being))
+            assertEquals("seed $seed", stroking, pet.touchedBy)
+            // The hand stays near. A tap from afar, and a touch of the other hand, are their own.
+            for (by in listOf(null, other)) {
+                press.down(pet.pressIsStroke(by), by)
+                // And the stroke that goes on does not take it.
+                assertTrue("seed $seed", press.stroke(stroking))
+                assertTrue("seed $seed: $by is a tap", press.claim(PressFor.TAP))
+                press.up()
+            }
+            // Its own touch is not a tap, the one after it is.
+            press.down(pet.pressIsStroke(stroking), stroking); press.up()
+            assertFalse("seed $seed", press.claim(PressFor.TAP))
+            press.down(pet.pressIsStroke(stroking), stroking); press.up()
+            assertTrue("seed $seed", press.claim(PressFor.TAP))
+            // A hand that is no longer tracked has no touch left to be counted.
+            pet.update(Hands(), being); assertNotNull("seed $seed", pet.update(hands(), being))
+            pet.update(Hands(), being)
+            assertFalse("seed $seed: lost", pet.touching)
+            assertFalse("seed $seed: lost", pet.pressIsStroke(stroking))
         }
     }
 }

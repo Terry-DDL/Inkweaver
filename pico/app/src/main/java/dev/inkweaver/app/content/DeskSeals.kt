@@ -91,14 +91,27 @@ internal class DeskSeals {
         val skin = stoneSkin(SealKind.SECOND)
         // Cut beside the main thread and uploaded one piece a frame: all at once held it for seconds.
         val broken = withContext(Dispatchers.Default) { SealModels.shards() }
-        return broken.mapIndexed { i, shard ->
-            withFrameNanos { }
-            val group = Entity().apply { setName("InkSealPiece$i") }
-            val (x, y, z) = shard.centre
-            add(group, "SealShard$i", data(shard.mesh, x, y, z), Vector3(0f, 0f, 0f), material = skin)
-            val home = Vector3(x, y, z)
-            PaintedBatchRenderer.setTransform(group, pos = home)
-            Piece(group, home)
+        return allOrNone { made ->
+            broken.mapIndexed { i, shard ->
+                withFrameNanos { }
+                val group = Entity().apply { setName("InkSealPiece$i") }.also { made += it }
+                val (x, y, z) = shard.centre
+                add(group, "SealShard$i", data(shard.mesh, x, y, z), Vector3(0f, 0f, 0f), material = skin)
+                val home = Vector3(x, y, z)
+                PaintedBatchRenderer.setTransform(group, pos = home)
+                Piece(group, home)
+            }
+        }
+    }
+
+    /** Builds over several frames; where it is cancelled or fails, what it had made so far is destroyed. */
+    private inline fun <T> allOrNone(build: (MutableList<Entity>) -> T): T {
+        val made = ArrayList<Entity>()
+        var done = false
+        try {
+            return build(made).also { done = true }
+        } finally {
+            if (!done) made.forEach { it.destroy() }
         }
     }
 
@@ -113,7 +126,10 @@ internal class DeskSeals {
 
     suspend fun cracks(): Cracks {
         val grown = withContext(Dispatchers.Default) { (1..CRACK_STEPS).map { SealModels.cracks(it / CRACK_STEPS.toFloat()) } }
-        val group = Entity().apply { setName("InkSealCracks") }
+        return allOrNone { made -> crackSteps(grown, Entity().apply { setName("InkSealCracks") }.also { made += it }) }
+    }
+
+    private suspend fun crackSteps(grown: List<SealMesh>, group: Entity): Cracks {
         val light = unlit().also { it.setBaseColor(Color4(1f, 0.97f, 0.82f, 1f)) }
         val steps = (1..CRACK_STEPS).map { i ->
             val step = Entity().apply { setName("InkSealCrack$i") }.also { group.addChild(it) }

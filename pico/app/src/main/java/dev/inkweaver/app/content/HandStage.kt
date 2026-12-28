@@ -102,8 +102,11 @@ internal class HandStage(context: Context) : AutoCloseable {
         shownAt = null
     }
 
-    /** A press begins: true when it is the touch of a hand that strokes the being. */
-    fun pressIsStroke(): Boolean = taps.pressIsStroke(pet.touching)
+    /** A press begins that [by] makes by touching: true when it is the touch of that hand's stroke. */
+    fun pressIsStroke(by: HandSide?): Boolean = pet.pressIsStroke(by)
+
+    /** The hand that touched the being at [petted]. */
+    val pettedBy: HandSide? get() = pet.touchedBy
 
     /** The system's pinch on the seal is the same pinch that took it: it does not act a second time. */
     fun sealTaken(nowMs: Long) = pinch.holding || nowMs - sealLetGoMs < ONE_ACT_MS
