@@ -211,7 +211,9 @@ internal class HandStage(context: Context) : AutoCloseable {
         val holder = led ?: live.right?.takeIf { it.tracked || live.left == null } ?: live.left
         val inAir = if (brushHome || holder == null) null else {
             val tip = HandModel.brushTip(holder, long) - holder.pinchPoint
-            val inHand = BrushAt(holder.pinchPoint, tip.unit()!!, tip.length() / HandModel.BRUSH_TIP)
+            // The led hand's shaft lies a little deep in its grip, along the line of sight, so that the thumb is seen over it.
+            val deep = if (led == null) P3(0f, 0f, 0f) else (holder.pinchPoint - scene.eyes).unit()!! * GRIP_DEEP_M
+            val inHand = BrushAt(holder.pinchPoint + deep, tip.unit()!!, tip.length() / HandModel.BRUSH_TIP)
             flight.at(homeSeen ?: inHand, inHand)
         }
         entity.frame(live, led, inAir)
@@ -248,7 +250,10 @@ internal class HandStage(context: Context) : AutoCloseable {
         // With the brush the hand is turned and moved so that the hairs, not a finger, lie on the pointer.
         val held = holding(idle, eyes)
         val shift = tip - HandModel.brushTip(held, long)
-        return idle.copy(joints = idle.joints.indices.map { mix(idle.joints[it], held.joints[it] + shift, grip) })
+        return idle.copy(
+            joints = idle.joints.indices.map { mix(idle.joints[it], held.joints[it] + shift, grip) },
+            palmNormal = mix(idle.palmNormal, held.palmNormal, grip).unit() ?: held.palmNormal,
+        )
     }
 
     /**
@@ -267,10 +272,9 @@ internal class HandStage(context: Context) : AutoCloseable {
         val c = from.dot(to)
         if (c < -0.99f) return small
         val pivot = small.pinchPoint
-        return small.copy(joints = small.joints.map {
-            val v = it - pivot
-            pivot + v * c + about.cross(v) + about * (about.dot(v) / (1f + c))
-        })
+        fun turned(v: P3) = v * c + about.cross(v) + about * (about.dot(v) / (1f + c))
+        val hung = small.copy(joints = small.joints.map { pivot + turned(it - pivot) }, palmNormal = turned(small.palmNormal))
+        return HandModel.fingersOver(hung, eyes)
     }
 
     override fun close() {
@@ -292,6 +296,7 @@ internal class HandStage(context: Context) : AutoCloseable {
         /** By the hand's width: about 0.4 m of brush in the led hand. */
         const val LONG_BRUSH = 2.8f
         const val BRUSH_HAND = 0.8f
+        const val GRIP_DEEP_M = 0.014f
         const val CALL_SHOWN_MS = 2_000L
 
         fun activityOf(context: Context): Activity? =

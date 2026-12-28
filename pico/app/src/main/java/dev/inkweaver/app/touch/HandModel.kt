@@ -256,11 +256,32 @@ internal object HandModel {
         return pose.pinchPoint + brushAxis(pose, frame) * (BRUSH_TIP * frame.width * long)
     }
 
+    /**
+     * The hand with the brush, turned about the shaft until the arm comes in from the right of the person at [eyes]:
+     * the thumb then lies over the shaft and the fingers close behind it. The brush itself does not move.
+     */
+    fun fingersOver(pose: HandPose, eyes: P3): HandPose {
+        val grip = pose.pinchPoint
+        val axis = (brushTip(pose) - grip).unit() ?: return pose
+        val seen = (eyes - grip).let { it - axis * it.dot(axis) }.unit() ?: return pose
+        // Beside the shaft as the person sees it, on the side of their right hand.
+        val beside = axis.cross(seen).let { if (it.x * seen.z - it.z * seen.x >= 0f) it else it * -1f }
+        val arm = (pose[HandJoint.WRIST] - grip).let { it - axis * it.dot(axis) }.unit() ?: return pose
+        val to = (seen * ARM_BEFORE + beside * sqrt(1f - ARM_BEFORE * ARM_BEFORE)).unit() ?: return pose
+        val c = arm.dot(to)
+        val s = arm.cross(to).dot(axis)
+        fun turned(v: P3) = v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1f - c))
+        // The palm's way goes round with the joints: the brush's way is taken from both.
+        return pose.copy(joints = pose.joints.map { grip + turned(it - grip) }, palmNormal = turned(pose.palmNormal))
+    }
+
     /** The handle rises out past the thumb while the bristles lean into the writing surface. */
     private fun brushAxis(pose: HandPose, frame: HandFrame) =
         (pose.palmNormal + frame.forward * 0.56f + frame.across * 0.65f).unit()!!
 
     const val BRUSH_TIP = 1.16f
+    /** How far the arm comes towards the person rather than from the side: a cosine. */
+    private const val ARM_BEFORE = 0.42f
     /** The handle's end, as far the other way from where it is held. */
     const val BRUSH_END = 1.65f
 
