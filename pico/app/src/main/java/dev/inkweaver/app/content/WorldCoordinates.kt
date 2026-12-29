@@ -130,3 +130,70 @@ internal data class Home(val x: Float = 0f, val z: Float = 0f, val yawDeg: Float
         private fun wrap(deg: Float): Float = ((deg % 360f) + 540f) % 360f - 180f
     }
 }
+
+/**
+ * How high the desk stands: as the eyes are when one comes to it, so that sheet and desk are seen as from
+ * [LAID_OUT_M]. Only what belongs to the desk rises by [rise]; the floor and the world stay where the feet are.
+ */
+internal class DeskHeight {
+    var rise = 0f
+        private set
+    private var waiting = true
+    private var given = false
+    private var held = Float.NaN
+    private var stillSec = 0f
+    private var quiet: Float? = null
+
+    /** One has come to the desk anew: its height is looked for again. */
+    fun comeToDesk() {
+        waiting = true
+        stillSec = 0f
+        held = Float.NaN
+        quiet = null
+    }
+
+    /**
+     * Once a frame with the eyes' height, null without head data; true when the desk has to move. The first reading
+     * stands at once and the first quiet one settles it. Where [busy] (drawing, or away from the desk) nothing moves.
+     */
+    fun step(eyeY: Float?, dtSec: Float, busy: Boolean): Boolean {
+        val y = eyeY?.takeIf { it > NO_HEAD_M }
+        if (y != null) {
+            if (kotlin.math.abs(y - held) <= STILL_M) stillSec += dtSec else { held = y; stillSec = 0f }
+            if (stillSec >= QUIET_SEC) quiet = y
+        }
+        // Who has begun to draw keeps the desk as it is.
+        if (busy) { if (given) waiting = false; return false }
+        if (!waiting || y == null) return false
+        val settled = quiet
+        if (settled != null) waiting = false else if (given) return false
+        return stand(settled ?: y)
+    }
+
+    /** While the sheet is not seen, on the way home: the last quiet height, or else the one of this moment. */
+    fun take(eyeY: Float?): Boolean {
+        waiting = false
+        return stand(quiet ?: eyeY?.takeIf { it > NO_HEAD_M } ?: return false)
+    }
+
+    private fun stand(eyeY: Float): Boolean {
+        val to = riseFor(eyeY)
+        given = true
+        if (to == rise) return false
+        rise = to
+        return true
+    }
+
+    companion object {
+        /** The eye height the desk is laid out for. */
+        const val LAID_OUT_M = 1.6f
+        const val LOWEST_M = 0.9f
+        const val HIGHEST_M = 2.0f
+        const val QUIET_SEC = 0.5f
+        private const val STILL_M = 0.03f
+        /** Below this no head has been found yet. */
+        private const val NO_HEAD_M = 0.3f
+
+        fun riseFor(eyeY: Float): Float = eyeY.coerceIn(LOWEST_M, HIGHEST_M) - LAID_OUT_M
+    }
+}
