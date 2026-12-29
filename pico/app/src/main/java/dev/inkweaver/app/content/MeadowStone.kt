@@ -463,7 +463,7 @@ internal class StoneFloat {
 }
 
 /** What the person should do next; only it glows. */
-internal enum class Next { SHEET, RED_SEAL, HAND, BRUSH, JADE_SEAL, PAPER }
+internal enum class Next { SHEET, BOWL, RED_SEAL, HAND, BRUSH, PATH, FOLLOW, BLOOM, PUT_BACK, STORY, JADE_SEAL, PAPER }
 
 /** What [nextThing] goes by. */
 internal data class Doing(
@@ -483,26 +483,47 @@ internal data class Doing(
     val brushSec: Float? = null,
     /** Nobody has yet shown this person the resting hand, and there is a being to rest it on. */
     val handNew: Boolean = false,
+    /** Those that are only for who has not done them yet: the bowl, the first line, the way back and the story. */
+    val undoNew: Boolean = false,
+    val pathNew: Boolean = false,
+    val putBackNew: Boolean = false,
+    /** The story lies rolled on the stone, and nobody has opened one yet. */
+    val storyNew: Boolean = false,
+    /** Since a line was drawn whose words are still to be said; null when there is none. */
+    val followSec: Float? = null,
+    /** The being set out along that line; else only the line is there. */
+    val follows: Boolean = false,
+    /** The brush has been in the hand so long without drawing. */
+    val idleSec: Float = 0f,
     val busy: Boolean = false,
 )
 
 internal fun nextThing(d: Doing): Next? = when {
     !d.ready || d.busy -> null
     d.inWorld -> when {
-        d.brushUsed -> Next.JADE_SEAL
+        d.followSec != null && d.followSec < FOLLOW_SEC -> if (d.follows) Next.FOLLOW else Next.BLOOM
+        d.brushHeld && !d.brushUsed && d.pathNew -> Next.PATH
+        d.brushHeld && d.brushUsed && d.putBackNew && d.idleSec >= PUT_BACK_SEC -> Next.PUT_BACK
+        d.brushUsed -> goingHome(d)
         d.brushHeld -> null
         d.handNew && d.worldSec < HAND_FROM_SEC -> null
         d.handNew && d.worldSec < HAND_UNTIL_SEC -> Next.HAND
         (d.brushSec ?: d.worldSec) < BRUSH_GLOWS_SEC -> Next.BRUSH
-        else -> Next.JADE_SEAL
+        else -> goingHome(d)
     }
     d.finished -> Next.PAPER
     d.strokes == 0 && !d.marked -> Next.SHEET
+    d.strokes > 0 && !d.marked && d.undoNew -> Next.BOWL
     d.strokes > 0 && !d.marked && d.restSec >= REST_SEC -> Next.RED_SEAL
     else -> null
 }
 
+/** The jade seal's turn; a story that nobody has opened has its own first. */
+private fun goingHome(d: Doing) = if (d.storyNew) Next.STORY else Next.JADE_SEAL
+
 internal const val REST_SEC = 2f
+internal const val FOLLOW_SEC = 3f
+internal const val PUT_BACK_SEC = 10f
 internal const val BRUSH_GLOWS_SEC = 20f
 internal const val HAND_FROM_SEC = 3f
 internal const val HAND_UNTIL_SEC = 15f

@@ -231,6 +231,18 @@ internal class DeskSeals {
         return group
     }
 
+    /** The shapes the lights of the bowl and of the rolled story go round. */
+    fun bowlShape(): Pair<FloatArray, IntArray> = shape(DeskCraft.bowl(DeskLayout.BOWL_X))
+
+    fun rolledShape(long: Float): Pair<FloatArray, IntArray> =
+        shape(PaperDeskProp.buildCylinderX(0.03f * long + 0.012f, 0.0195f, 0, 0, segs = 16))
+
+    private fun shape(data: PreparedMeshData): Pair<FloatArray, IntArray> {
+        val at = data.model.positions
+        return FloatArray(at.size * 3) { val p = at[it / 3]; when (it % 3) { 0 -> p.x; 1 -> p.y; else -> p.z } } to
+            data.model.triangleIndices!!.toIntArray()
+    }
+
     /** The story scroll rolled up, its paper [long] times its shortest. */
     fun rolledScroll(long: Float = 1f): Entity {
         val group = Entity().apply { setName("InkRolledStory") }

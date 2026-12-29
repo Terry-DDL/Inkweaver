@@ -302,6 +302,9 @@ fun HomeStage(
     val context0 = LocalContext.current
     val learned = remember { AppFont.load(context0); Learned.of(context0) }
     val words = remember { arrayOfNulls<GuideWords>(1) }
+    val saying = remember { Saying(learned) }
+    // Where the grass is under the stone, in the measured places.
+    val groundY = remember { floatArrayOf(0f) }
     // The red seal was tapped while the desk's brush was out: it strikes once the brush lies again.
     val pressWaits = remember { booleanArrayOf(false) }
     // Who owns the press that is down on the world.
@@ -392,7 +395,7 @@ fun HomeStage(
     }
     // Only the debug command holds it without a hand.
     val pressSecond = { if (isEntered) padHeld[0] = true else restingPress.rock() }
-    val wash = { if (deskFlow.wash()) worldSound.play(SoundEvent.BRUSH) }
+    val wash = { if (deskFlow.wash()) { learned.did(Step.UNDO); worldSound.play(SoundEvent.BRUSH) } }
     val debugHeadOverride = rememberDebugWholeWay(
         inkState = inkState,
         isEntered = isEntered,
@@ -413,6 +416,12 @@ fun HomeStage(
                 "skip" -> deskFlow.skip()
                 "wash" -> wash()
                 "forget" -> learned.forget()
+                // A line with the brush in the hand, without a controller: two metres ahead and a little aside.
+                "line" -> if (isEntered && brush.held) headView(hmdTracking)?.let {
+                    val me = feet()
+                    groundLine.sweep(P3(me.x + it.fx * 2f - it.fz, 0f, me.z + it.fz * 2f + it.fx), me, SystemClock.elapsedRealtime() / 1000f)
+                    guide.brushUsed = true
+                }
             }
         },
     )
@@ -661,7 +670,7 @@ fun HomeStage(
                 }
                 padHeld[0] = it
             }
-            if (storyRolled) TapPad(on(1, SCROLL_PAD_WIDE_M * StoneShapes.SIZE, SCROLL_PAD_HIGH_M * StoneShapes.SIZE)) { inscription.onRolledScrollClick() }
+            if (storyRolled) TapPad(on(1, SCROLL_PAD_WIDE_M * StoneShapes.SIZE, SCROLL_PAD_HIGH_M * StoneShapes.SIZE)) { learned.did(Step.STORY); inscription.onRolledScrollClick() }
         }
     }
     val padScale = SEAL_PAD_M / converter.dpToLength(SEAL_PAD_DP.dp, LengthUnit.Meters).coerceAtLeast(0.005f)
@@ -786,6 +795,7 @@ fun HomeStage(
             things.props.root.there(share)
             things.props.root.stand(floats.x, floats.y, floats.z, yaw = floats.yawDeg, scale = StoneShapes.SIZE)
             things.props.brushInPot(hands.out != Brush.STONE || hands.brushHome)
+            groundY[0] = kept.ground
             groundLine.lay(brush.held, head.x, kept.ground, head.z)
             groundLine.frame(dt)
             // Held, the seal comes towards the person.
@@ -975,7 +985,19 @@ fun HomeStage(
             // What comes next glows, one thing at a time.
             val handNew = being != null && !learned.has(Step.HAND)
             if (inkState.strokes.isNotEmpty() || active != null) learned.did(Step.DRAW)
-            if (guide.brushUsed) learned.did(Step.BRUSH)
+            if (brush.held || guide.brushUsed) learned.did(Step.BRUSH)
+            if (guide.brushUsed) learned.did(Step.PATH)
+            // Put back, by whatever way: the person knows how.
+            if (isEntered && guide.wasHeld && !brush.held) learned.did(Step.PUT_BACK)
+            guide.wasHeld = isEntered && brush.held
+            guide.idleSec = if (brush.held && guide.brushUsed && !brush.dragged) guide.idleSec + dt else 0f
+            guide.followSec = guide.followSec?.plus(dt)
+            groundLine.took?.let {
+                groundLine.took = null
+                guide.follows = it
+                guide.followSec = 0f.takeIf { _ -> !learned.has(if (it) Step.FOLLOW else Step.BLOOM) }
+            }
+            if (!isEntered) guide.followSec = null
             if (!isEntered && deskFlow.step == DeskStep.OPEN) {
                 learned.sheet(deskFlow.marks.any { it.kind == SealKind.SECOND }, deskFlow.marks.isEmpty() && inkState.strokes.isEmpty())
             }
@@ -1008,6 +1030,13 @@ fun HomeStage(
                     worldSec = guide.worldSec,
                     brushSec = guide.brushSec,
                     handNew = handNew,
+                    undoNew = !learned.has(Step.UNDO),
+                    pathNew = !learned.has(Step.PATH),
+                    putBackNew = !learned.has(Step.PUT_BACK),
+                    storyNew = !learned.has(Step.STORY) && storyRolled,
+                    followSec = guide.followSec,
+                    follows = guide.follows,
+                    idleSec = guide.idleSec,
                     busy = active != null || firstPress.pressing || pressWaits[0] || crush.held || crush.cracks > 0f || carried[0] != null,
                 ),
             )
@@ -1024,11 +1053,17 @@ fun HomeStage(
                 // The story's card never lies on the signs: it stays closed while they are out.
                 inscription.entity.enabled = !choice.onScreen
             }
-            // While the signs are out, or something is in the hand, nothing else calls for the eye.
-            val silent = choosing[0]?.onScreen == true || brush.held || carried[0] != null || isReturning
-            for ((of, light) in lights) light.enabled = of == next && !silent
+            // While the signs are out, or something is in the hand, nothing else calls for the eye. What is said of the
+            // brush in the hand is the exception.
+            val covered = choosing[0]?.onScreen == true || carried[0] != null || isReturning
+            val ofBrush = next == Next.PATH || next == Next.FOLLOW || next == Next.BLOOM || next == Next.PUT_BACK
+            val silent = covered || (brush.held && !ofBrush)
+            val lit = if (next == Next.PUT_BACK) Next.BRUSH else next
+            for ((of, light) in lights) light.enabled = of == lit && !silent
             seals.breathe(guide.seconds, guide.arrived)
-            val line = learned.line(next, silent || !hands.brushHome || padHeld[0])
+            // Nothing is said over a line while it is drawn.
+            val line = learned.line(next, silent || padHeld[0] || (if (ofBrush) brush.dragged else !hands.brushHome))
+            saying.hear(line, dt, penDown = active != null)
             SheetWords.show = line == Step.DRAW
             // Where the line floats, and at the desk what its thread goes down to.
             fun besideDesk(x: Float, y: Float, z: Float) = measured(Vector3(c.x + x, c.y + y, c.z + z))
@@ -1039,20 +1074,32 @@ fun HomeStage(
                     tip = seal + P3(-0.035f, 0.035f, 0f)
                     besideDesk(-ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f - 0.21f, -ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.12f, DeskLayout.SEAL_Z)
                 }
+                Step.UNDO -> {
+                    tip = besideDesk(DeskLayout.BOWL_X, DeskLayout.LEDGE_TOP + 0.035f, DeskLayout.SEAL_Z)
+                    besideDesk(DeskLayout.BOWL_X + 0.1f, DeskLayout.LEDGE_TOP + 0.19f, DeskLayout.SEAL_Z)
+                }
                 Step.SCROLL -> {
                     val pile = DeskLayout.blankSlot(1)
                     tip = besideDesk(pile.x, pile.y + 0.06f, pile.z)
                     besideDesk(pile.x, pile.y + 0.24f, pile.z)
                 }
                 Step.HAND -> being?.let { P3(it.x, it.top + 0.2f, it.z) }
-                Step.BRUSH -> stone?.let(StoneThings::brushHome)?.center?.let { it + P3(0f, 0.2f, 0f) }
+                // Low before the person, over the grass they are to draw on; a little aside where the being stands there.
+                Step.PATH, Step.BLOOM -> headView(hmdTracking)?.let { seen ->
+                    val at = beforeThem(eyes, seen.fx, seen.fz, being?.let { it.x to it.z })
+                    tip = P3(at.first, groundY[0] + GRASS_M, at.second)
+                    P3(at.first, groundY[0] + PATH_WORDS_M, at.second)
+                }
+                Step.FOLLOW -> being?.let { P3(it.x, it.top + 0.2f, it.z) }
+                Step.STORY -> scrollRest?.let { P3(it.x, it.y + 0.2f, it.z) }
+                Step.BRUSH, Step.PUT_BACK -> stone?.let(StoneThings::brushHome)?.center?.let { it + P3(0f, 0.2f, 0f) }
                 Step.HOME -> jadeAt[0]?.let { it + P3(0f, 0.22f, 0f) }
                 else -> null
             }
             // What stands beside the person says it a little nearer to where they look, so that the line is seen whole.
             val look = headView(hmdTracking)
             val shownAt = place?.let { p ->
-                if (look == null || (line != Step.BRUSH && line != Step.HOME)) p else {
+                if (look == null || line !in NUDGED) p else {
                     val far = kotlin.math.hypot(p.x - eyes.x, p.z - eyes.z) / kotlin.math.hypot(look.fx, look.fz).coerceAtLeast(0.1f)
                     P3(p.x + (eyes.x + look.fx * far - p.x) * 0.3f, p.y, p.z + (eyes.z + look.fz * far - p.z) * 0.3f)
                 }
@@ -1276,10 +1323,14 @@ fun HomeStage(
             val frameLight = light("Sheet", rim, rimFaces, DESK_LIGHT_M).also(deskRise::addChild)
             PaintedBatchRenderer.setTransform(frameLight, pos = Vector3(c2.x, c2.y, c2.z + 0.004f))
             lights += Next.SHEET to frameLight
+            val (bowl, bowlFaces) = seals.bowlShape()
+            lights += Next.BOWL to light("Bowl", bowl, bowlFaces, DESK_LIGHT_M).also(onDesk.bowl::addChild)
             // In the world the things are smaller and farther off: the light is wider there, in the things' own metres.
             val onStoneM = WORLD_LIGHT_M / (StoneShapes.THINGS * StoneShapes.SIZE)
             val jade = SealModels.mesh(SealKind.SECOND)
             lights += Next.JADE_SEAL to light("JadeSeal", jade.positions, jade.indices, onStoneM).also(within.stone.entity::addChild)
+            val (rolled, rolledFaces) = seals.rolledShape(StoneThings.SCROLL_LONG)
+            lights += Next.STORY to light("Story", rolled, rolledFaces, onStoneM).also(within.story::addChild)
             within.props.light { name, positions, indices -> light(name, positions, indices, onStoneM) }
                 .forEach { lights += Next.BRUSH to it }
             // The meadow's rock is there before the first way in.
@@ -1449,6 +1500,10 @@ private class Guide {
     var brushSec = 0f
     var strokes = 0
     var restSec = 0f
+    var wasHeld = false
+    var idleSec = 0f
+    var followSec: Float? = null
+    var follows = false
     var seconds = 0f
     var shown: Next? = null
     var arrived = 0f

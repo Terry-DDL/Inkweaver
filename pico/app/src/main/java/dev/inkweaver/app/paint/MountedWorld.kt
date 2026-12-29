@@ -608,10 +608,10 @@ internal class MountedWorld(
     fun touchTargetOf(entity: Entity?): TouchTarget? = touchColliders?.targetOf(entity)
 
     /** The being takes the line drawn on the ground, as its way of moving allows. */
-    internal fun follow(line: dev.inkweaver.app.touch.InkLine, personX: Float, personZ: Float) {
+    internal fun follow(line: dev.inkweaver.app.touch.InkLine, personX: Float, personZ: Float): Boolean {
         val gait = gaitOfBeing
         android.util.Log.i("InkweaverFreeInk", "line follow gait=$gait being=${life != null}")
-        life?.follow(gait, line, personX, personZ)
+        return life?.follow(gait, line, personX, personZ) == true
     }
     // With no answer of what it is, a body that moves of itself goes along the line as on its own legs.
     private val gaitOfBeing = prepared.design?.let(CreatureLife::lineGait) ?: dev.inkweaver.app.form.Gait.WALK

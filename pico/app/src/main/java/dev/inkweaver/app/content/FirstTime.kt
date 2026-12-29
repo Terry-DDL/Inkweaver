@@ -5,11 +5,17 @@ import kotlin.math.PI
 import kotlin.math.cos
 
 /** A step of the first visit and the few words that go with it. */
-internal enum class Step(val words: String) {
+internal enum class Step(val words: String, /** Seen for so long, it counts as done. */ val lasts: Float? = null) {
     DRAW(UiText.DRAW),
+    UNDO(UiText.UNDO, 6f),
     SEAL(UiText.SEAL),
     HAND(UiText.HAND),
     BRUSH(UiText.BRUSH),
+    PATH(UiText.PATH),
+    FOLLOW(UiText.FOLLOW, FOLLOW_SEC),
+    BLOOM(UiText.BLOOM, FOLLOW_SEC),
+    PUT_BACK(UiText.PUT_BACK),
+    STORY(UiText.STORY, 6f),
     HOME(UiText.HOME),
     SCROLL(UiText.SCROLL),
 }
@@ -18,6 +24,12 @@ internal enum class Step(val words: String) {
 internal val Next.step: Step
     get() = when (this) {
         Next.SHEET -> Step.DRAW
+        Next.BOWL -> Step.UNDO
+        Next.PATH -> Step.PATH
+        Next.FOLLOW -> Step.FOLLOW
+        Next.BLOOM -> Step.BLOOM
+        Next.PUT_BACK -> Step.PUT_BACK
+        Next.STORY -> Step.STORY
         Next.RED_SEAL -> Step.SEAL
         Next.HAND -> Step.HAND
         Next.BRUSH -> Step.BRUSH
@@ -57,6 +69,22 @@ internal class Learned(saved: Set<String>, private val save: (Set<String>) -> Un
             val store = context.getSharedPreferences("first_time", Context.MODE_PRIVATE)
             return Learned(store.getStringSet("done", null).orEmpty()) { store.edit().putStringSet("done", it).apply() }
         }
+    }
+}
+
+/** How long the line that is being seen has been there, for those that go by themselves. */
+internal class Saying(private val learned: Learned) {
+    private var on: Step? = null
+    private var sec = 0f
+    private var undoSaid = false
+
+    /** Every frame, with the [line] that is to be seen. The next stroke after the bowl's words ends them. */
+    fun hear(line: Step?, dt: Float, penDown: Boolean) {
+        if (penDown && undoSaid) learned.did(Step.UNDO)
+        if (line != on) { on = line; sec = 0f } else sec += dt
+        if (line == Step.UNDO) undoSaid = true
+        val lasts = line?.lasts ?: return
+        if (sec >= lasts) learned.did(line)
     }
 }
 

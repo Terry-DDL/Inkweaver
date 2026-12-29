@@ -26,6 +26,11 @@ import dev.inkweaver.app.touch.minus
 import dev.inkweaver.app.touch.plus
 import dev.inkweaver.app.touch.times
 import dev.inkweaver.app.touch.unit
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** The one line that lies on the paper itself is drawn by the sheet; this says when. */
 internal object SheetWords {
@@ -55,7 +60,10 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         var age = 0f
         var gone = 0f
         var drift = P3(0f, 0f, 0f)
+        /** The example of a line, running over the grass. */
+        var dash: List<InkPiece> = emptyList()
     }
+    private var dashRun = false
 
     /**
      * [step] is the line to be seen, or none. It stands at [at] and follows it; at the desk it is ink, with a thin line
@@ -84,6 +92,13 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         val head = written(line.age) * (line.strips.size + SOFT)
         line.strips.forEachIndexed { i, strip ->
             strip.show(((head - i) / SOFT).coerceIn(0f, 1f) * there, Vector3(at.x, at.y - 0.012f * line.gone, at.z), scale)
+        }
+        // A short dash that runs along its way once: a piece is there while the dash passes it.
+        val run = line.age / DASH_S * (1f + DASH_LONG)
+        line.dash.forEachIndexed { i, piece ->
+            val behind = run - (i + 0.5f) / line.dash.size
+            val share = if (behind < 0f || behind > DASH_LONG) 0f else 1f - behind / DASH_LONG
+            piece.show(minOf(1f, share * 2f) * there, Vector3(0f, 0f, 0f))
         }
         line.thread?.show(written(line.age - WRITE_S * 0.5f) * there, Vector3(line.drift.x, line.drift.y, line.drift.z))
     }
@@ -116,7 +131,28 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
             val start = at - up * (high * 0.5f - PAD_PX * metres * 0.5f)
             piece("guide_thread", thread(start, tip, normal, em * 0.03f), true, null)
         }
-        return Shown(step, at, strips, thread)
+        val shown = Shown(step, at, strips, thread)
+        if (step == Step.PATH && tip != null && !dashRun) {
+            dashRun = true
+            shown.dash = dash(tip, right)
+        }
+        return shown
+    }
+
+    /** A faint stroke of ink lying at [middle], in pieces from the person's left to their right. */
+    private fun dash(middle: P3, right: P3): List<InkPiece> {
+        val near = P3(-right.z, 0f, right.x)
+        val ink = linear(ChoiceWordFont.INK_RGB)
+        fun at(t: Float) = middle + right * ((t - 0.5f) * DASH_WAY_M) + near * (0.12f * sin(t * PI.toFloat()))
+        return (0 until DASH_PIECES).map { i ->
+            val shape = InkShape()
+            val a = at(i / DASH_PIECES.toFloat())
+            val b = at((i + 1) / DASH_PIECES.toFloat())
+            val side = near * DASH_HALF_M
+            for (p in listOf(a + side, b + side, b - side, a - side)) shape.point(p.x, p.y, p.z, ink, DASH_ALPHA)
+            shape.quad(0, 1, 2, 3)
+            piece("guide_dash_$i", shape, false, null)
+        }
     }
 
     /** A thin line of ink, sagging a little, finer at its end. */
@@ -152,7 +188,7 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
     }
 
     private fun drop(line: Shown) {
-        for (piece in line.strips + listOfNotNull(line.thread)) {
+        for (piece in line.strips + line.dash + listOfNotNull(line.thread)) {
             piece.release()
             piece.entity.destroy(false)
         }
@@ -224,15 +260,19 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
             floatArrayOf(-1.3f, 0f, -0.6f, 0.6f, 0f, 0.75f, 0.6f, 0.6f, 1.3f, 0f, 0.6f, -0.6f, 0f, -0.75f, -0.6f, -0.6f, -1.3f, 0f),
             floatArrayOf(-0.12f, 0f, 0.12f, 0f),
         )
+        // A drop of water.
+        Step.UNDO -> listOf(
+            floatArrayOf(0f, 1f, -0.55f, 0f, -0.55f, -0.45f, 0f, -0.8f, 0.55f, -0.45f, 0.55f, 0f, 0f, 1f),
+        )
         // A way.
-        Step.BRUSH -> listOf(floatArrayOf(-1.3f, -0.5f, -0.8f, 0.2f, -0.3f, 0.3f, 0.2f, -0.2f, 0.7f, -0.3f, 1.3f, 0.5f))
+        Step.BRUSH, Step.PATH, Step.FOLLOW, Step.BLOOM -> listOf(floatArrayOf(-1.3f, -0.5f, -0.8f, 0.2f, -0.3f, 0.3f, 0.2f, -0.2f, 0.7f, -0.3f, 1.3f, 0.5f))
         // Back again.
-        Step.HOME -> listOf(
+        Step.HOME, Step.PUT_BACK -> listOf(
             floatArrayOf(0.8f, 0.55f, 0.1f, 0.75f, -0.5f, 0.45f, -0.6f, -0.1f, -0.45f, -0.6f),
             floatArrayOf(-0.95f, -0.2f, -0.45f, -0.6f, -0.1f, -0.1f),
         )
         // A rolled sheet, taken up.
-        Step.SCROLL -> listOf(
+        Step.SCROLL, Step.STORY -> listOf(
             floatArrayOf(-0.8f, -0.7f, 0.8f, -0.7f), floatArrayOf(0f, -0.35f, 0f, 0.9f), floatArrayOf(-0.45f, 0.45f, 0f, 0.9f, 0.45f, 0.45f),
         )
     }
@@ -254,7 +294,36 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
         const val STRIPS = 24
         const val SOFT = 3f
         const val THREAD_STEPS = 16
+        const val DASH_PIECES = 20
+        const val DASH_S = 2.4f
+        const val DASH_LONG = 0.35f
+        const val DASH_WAY_M = 1.1f
+        const val DASH_HALF_M = 0.03f
+        const val DASH_ALPHA = 0.6f
         const val DESK_ORDER = 101
         val WHITE = floatArrayOf(1f, 1f, 1f)
     }
+}
+
+/** How far before the person the words about the ground stand, how high, and how high its grass is. */
+private const val PATH_FAR_M = 2.4f
+internal const val PATH_WORDS_M = 0.45f
+internal const val GRASS_M = 0.12f
+private const val PATH_ASIDE = 0.5f
+
+/** These stand beside the person and are said a little nearer to where they look. */
+internal val NUDGED = setOf(Step.BRUSH, Step.PUT_BACK, Step.FOLLOW, Step.STORY, Step.HOME)
+
+/**
+ * A place (x, z) before [eye], who looks along [fx], [fz]; turned to a side where the [being] stands in that line, so
+ * that nothing lies over it.
+ */
+internal fun beforeThem(eye: P3, fx: Float, fz: Float, being: Pair<Float, Float>?): Pair<Float, Float> {
+    var bearing = atan2(fx, fz)
+    if (being != null) {
+        val to = atan2(being.first - eye.x, being.second - eye.z)
+        val off = atan2(sin(bearing - to), cos(bearing - to))
+        if (abs(off) < PATH_ASIDE) bearing = to + if (off < 0f) -PATH_ASIDE else PATH_ASIDE
+    }
+    return eye.x + sin(bearing) * PATH_FAR_M to eye.z + cos(bearing) * PATH_FAR_M
 }

@@ -1,5 +1,10 @@
 package dev.inkweaver.app.content
 
+import dev.inkweaver.app.form.P3
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -19,22 +24,90 @@ class NextThingTest {
         val desk = Doing(inWorld = false, ready = true)
         assertEquals(Step.DRAW, learned.line(desk))
         learned.did(Step.DRAW)
-        val drawn = desk.copy(strokes = 1 + random.nextInt(30), restSec = REST_SEC)
-        assertNull("still resting", learned.line(drawn.copy(restSec = REST_SEC * random.nextFloat() * 0.99f)))
-        assertEquals(Step.SEAL, learned.line(drawn))
+        // The first stroke, the pen up: the bowl, at once and not together with the seal.
+        val drawn = desk.copy(strokes = 1 + random.nextInt(30), restSec = REST_SEC, undoNew = true)
+        assertEquals(Step.UNDO, learned.line(drawn.copy(restSec = 0f)))
+        assertEquals(Step.UNDO, learned.line(drawn))
+        learned.did(Step.UNDO)
+        val washed = drawn.copy(undoNew = false)
+        assertNull("still resting", learned.line(washed.copy(restSec = REST_SEC * random.nextFloat() * 0.99f)))
+        assertEquals(Step.SEAL, learned.line(washed))
         learned.did(Step.SEAL)
-        val world = Doing(inWorld = true, ready = true, handNew = true, brushSec = 0f)
+        val world = Doing(inWorld = true, ready = true, handNew = true, brushSec = 0f, pathNew = true, putBackNew = true, storyNew = true)
         assertNull("not at once", learned.line(world.copy(worldSec = HAND_FROM_SEC * 0.9f)))
         assertEquals(Step.HAND, learned.line(world.copy(worldSec = HAND_FROM_SEC)))
         learned.did(Step.HAND)
         val after = world.copy(handNew = false, worldSec = 8f)
         assertEquals(Step.BRUSH, learned.line(after))
         learned.did(Step.BRUSH)
-        assertEquals(Step.HOME, learned.line(after.copy(brushUsed = true)))
+        val held = after.copy(brushHeld = true)
+        assertEquals(Step.PATH, learned.line(held))
+        learned.did(Step.PATH)
+        val drew = held.copy(pathNew = false, brushUsed = true)
+        assertEquals(Step.FOLLOW, learned.line(drew.copy(followSec = 0f, follows = true)))
+        assertEquals(Step.BLOOM, learned.line(drew.copy(followSec = 0f, follows = false)))
+        learned.did(Step.FOLLOW)
+        learned.did(Step.BLOOM)
+        assertNull("not yet", learned.line(drew.copy(followSec = FOLLOW_SEC, idleSec = PUT_BACK_SEC * random.nextFloat() * 0.99f), silent = false)
+            .takeIf { it == Step.PUT_BACK })
+        assertEquals(Step.PUT_BACK, learned.line(drew.copy(idleSec = PUT_BACK_SEC)))
+        learned.did(Step.PUT_BACK)
+        val back = drew.copy(brushHeld = false, putBackNew = false)
+        assertEquals(Step.STORY, learned.line(back))
+        learned.did(Step.STORY)
+        assertEquals(Step.HOME, learned.line(back.copy(storyNew = false)))
         learned.did(Step.HOME)
         assertEquals(Step.SCROLL, learned.line(desk.copy(strokes = 2, marked = true, finished = true)))
         learned.did(Step.SCROLL)
-        for (step in Step.entries) assertTrue(learned.has(step))
+        for (step in Step.entries) assertTrue(step.name, learned.has(step))
+    }
+
+    @Test
+    fun aStoryNobodyOpenedComesBeforeTheWayHomeAlsoWithoutTheBrush() {
+        val world = Doing(inWorld = true, ready = true, worldSec = BRUSH_GLOWS_SEC + random.nextFloat() * 100f, storyNew = true)
+        assertEquals(Next.STORY, nextThing(world))
+        assertEquals(Next.JADE_SEAL, nextThing(world.copy(storyNew = false)))
+    }
+
+    @Test
+    fun someLinesGoByThemselvesAndCountAsDone() {
+        for (step in Step.entries) {
+            saved = emptySet()
+            val learned = learned()
+            val saying = Saying(learned)
+            val dt = 0.02f + random.nextFloat() * 0.1f
+            var seen = 0f
+            saying.hear(step, dt, penDown = false)
+            while (!learned.has(step) && seen < 60f) { saying.hear(step, dt, penDown = false); seen += dt }
+            val lasts = step.lasts
+            if (lasts == null) assertTrue("$step stays", !learned.has(step)) else assertEquals("$step", lasts, seen, dt + 0.01f)
+        }
+    }
+
+    @Test
+    fun theNextStrokeEndsTheWordsOfTheBowlButOnlyIfTheyWereSeen() {
+        val learned = learned()
+        val saying = Saying(learned)
+        saying.hear(null, 0.02f, penDown = true)
+        assertTrue(!learned.has(Step.UNDO))
+        saying.hear(Step.UNDO, random.nextFloat(), penDown = false)
+        assertTrue(!learned.has(Step.UNDO))
+        saying.hear(null, 0.02f, penDown = true)
+        assertTrue(learned.has(Step.UNDO))
+    }
+
+    @Test
+    fun theWordsAboutTheGroundNeverStandInFrontOfTheBeing() {
+        repeat(500) {
+            val eye = P3(random.nextFloat() * 6f - 3f, 1.6f, random.nextFloat() * 6f - 3f)
+            val look = random.nextFloat() * 6.28f
+            val being = look + random.nextFloat() * 1.6f - 0.8f
+            val far = 1f + random.nextFloat() * 5f
+            val (x, z) = beforeThem(eye, sin(look), cos(look), eye.x + sin(being) * far to eye.z + cos(being) * far)
+            val at = atan2(x - eye.x, z - eye.z)
+            assertTrue("aside", abs(atan2(sin(at - being), cos(at - being))) > 0.45f)
+            assertTrue("in view", abs(atan2(sin(at - look), cos(at - look))) < 1.35f)
+        }
     }
 
     @Test

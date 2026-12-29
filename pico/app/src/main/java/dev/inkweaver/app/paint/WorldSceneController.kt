@@ -218,9 +218,8 @@ class WorldSceneController {
         return LineGround(world.root, world.terrain ?: Land.FLAT, things, being?.x ?: 0f, being?.z ?: 0f)
     }
 
-    internal fun follow(line: InkLine, personX: Float, personZ: Float) {
-        if (worldStands()) standing?.follow(line, personX, personZ)
-    }
+    internal fun follow(line: InkLine, personX: Float, personZ: Float): Boolean =
+        worldStands() && standing?.follow(line, personX, personZ) == true
 
     /** Calls the standing being over to the person; taken only when it is free to answer. */
     fun beckon() {
