@@ -117,18 +117,15 @@ internal class HandStage(context: Context) : AutoCloseable {
     private var sealLetGoMs = -1_000L
     /** The pointer's hand is turned palm up until then: it calls. */
     private var upUntil = 0L
-    private val follow = Follow()
     private val flight = BrushFlight()
+    private val lead = PointerLead()
     private var lastMs = 0L
     private var lastRay: HandRay? = null
     /** Where the person now points: a tracked hand's ray, else the pointer's. */
     var ray: HandRay? = null
         private set
     private var dozing = true
-    private val ledShape = LedShape()
     private var homeSeen: BrushAt? = null
-    /** How many times its real size the led hand is now made. */
-    private var ledSize = LED_SIZE
 
     /** The brush that is out of its home, or on its way. */
     var out: Brush = Brush.DESK
@@ -169,7 +166,7 @@ internal class HandStage(context: Context) : AutoCloseable {
         calling = false
         upUntil = 0L
         if (!flying) flight.home()
-        ledShape.reset()
+        lead.drop()
     }
 
     /** The hand that touched the being at [petted]. */
@@ -239,86 +236,115 @@ internal class HandStage(context: Context) : AutoCloseable {
 
         // The led hand is large enough as it is: either brush goes with it at the desk brush's measure.
         val long = if (!seen || out == Brush.DESK) DESK_BRUSH else LONG_BRUSH
-        val led = if (seen) null else leading(scene, aim(), nowMs < upUntil, dt, long)
+        val drawn = if (seen) null else lead.step(scene, aim(), nowMs < upUntil, dt, long, out, flight.share)
+        val led = drawn?.pose
         val holder = led ?: live.right?.takeIf { it.tracked || live.left == null } ?: live.left
         val inAir = if (brushHome || holder == null) null else {
-            val tip = HandModel.brushTip(holder, long) - holder.pinchPoint
-            // The led hand's shaft lies a little deep in its grip, along the line of sight, so that the thumb is seen over it.
-            val deep = if (led == null) P3(0f, 0f, 0f) else (holder.pinchPoint - scene.eyes).unit()!! * (GRIP_DEEP_M * ledSize)
-            val inHand = BrushAt(holder.pinchPoint + deep, tip.unit()!!, tip.length() / HandModel.BRUSH_TIP)
+            val inHand = drawn?.brush ?: brushIn(holder, long)
             flight.at(homeSeen ?: inHand, inHand)
         }
         entity.frame(live, led, inAir)
     }
 
-    /**
-     * The hand the pointer leads: always there while there is a pointer, its forefinger's tip, or the brush's hairs,
-     * where the pointer is seen to lie.
-     */
-    private fun leading(scene: HandScene, ray: HandRay?, up: Boolean, dt: Float, long: Float): HandPose? {
-        val eyes = scene.eyes
-        val target = scene.pen ?: ray?.let { it.origin + it.direction * scene.far(it) } ?: return null
-        val line = target - eyes
-        val sight = line.unit() ?: return null
-        // Before the thing along the line of sight: a sheet's panel covers what is within a few centimetres of it.
-        val tip = follow.to(eyes + sight * minOf(HAND_M, line.length() - LIFT_M).coerceAtLeast(0.3f), dt)
-        val view = (tip - eyes).unit() ?: return null
-        val right = P3(-view.z, 0f, view.x).unit() ?: return null
-        // It reaches in from the lower right, so that it is seen from the side and not down its own sleeve.
-        val way = (view * 0.6f - right * 0.7f + P3(0f, 0.4f, 0f)).unit() ?: return null
-        ledShape.step(
-            when {
-                up -> Shape.PALM_UP
-                flight.share >= 0.5f -> Shape.BRUSH
-                scene.takes -> Shape.PINCH
-                scene.open -> Shape.OPEN
-                else -> Shape.POINT
-            },
-            dt,
-        )
-        val grip = ledShape.weight(Shape.BRUSH)
-        val idle = ledShape.pose(tip, way) ?: return null
-        if (grip < 0.001f) return sized(idle, eyes, tip, 1f)
-        // With the brush the hand is turned and moved so that the hairs, not a finger, lie on the pointer.
-        val held = holding(idle, eyes)
-        val shift = tip - HandModel.brushTip(held, long)
-        val led = idle.copy(
-            joints = idle.joints.indices.map { mix(idle.joints[it], held.joints[it] + shift, grip) },
-            palmNormal = mix(idle.palmNormal, held.palmNormal, grip).unit() ?: held.palmNormal,
-        )
-        // At the desk the hairs go out to the sheet itself: from either eye they then lie where the ink lands.
-        val reach = if (out != Brush.DESK) 1f else (line.length() - PEN_LIFT_M) / (tip - eyes).length()
-        return sized(led, eyes, tip, 1f + (reach.coerceAtLeast(1f) - 1f) * grip)
+    /** A tracked hand's brush, held where the fingers pinch it. */
+    private fun brushIn(holder: HandPose, long: Float): BrushAt {
+        val tip = HandModel.brushTip(holder, long) - holder.pinchPoint
+        return BrushAt(holder.pinchPoint, tip.unit()!!, tip.length() / HandModel.BRUSH_TIP)
     }
 
-    /**
-     * The led hand made [LED_SIZE] times as large about [tip], which lies on the pointer, and then taken [farther] times
-     * as far from the eyes, larger by as much: it looks the same from there.
-     */
-    private fun sized(hand: HandPose, eyes: P3, tip: P3, farther: Float): HandPose {
-        ledSize = LED_SIZE * farther
-        return hand.copy(joints = hand.joints.map { eyes + (tip + (it - tip) * LED_SIZE - eyes) * farther })
-    }
+    /** The pose the stage draws for the pointer, and the brush in that hand. */
+    internal class Drawn(val pose: HandPose, val brush: BrushAt)
 
     /**
-     * The hand with the brush: a little smaller, and turned about its pinch so that the brush hangs across the view,
-     * hair down, where all its length is seen and not end on.
+     * The hand the pointer leads. The stage draws [step]; a test can ask the same question without a scene.
      */
-    private fun holding(hand: HandPose, eyes: P3): HandPose {
-        val grip = hand.pinchPoint
-        val small = hand.copy(joints = hand.joints.map { grip + (it - grip) * BRUSH_HAND })
-        val view = (grip - eyes).unit() ?: return small
-        val right = P3(-view.z, 0f, view.x).unit() ?: return small
-        val from = (HandModel.brushTip(small) - small.pinchPoint).unit() ?: return small
-        val to = (view * 0.25f - right * 0.4f - P3(0f, 0.88f, 0f)).unit() ?: return small
-        // The turn that takes the one direction into the other (Rodrigues).
-        val about = from.cross(to)
-        val c = from.dot(to)
-        if (c < -0.99f) return small
-        val pivot = small.pinchPoint
-        fun turned(v: P3) = v * c + about.cross(v) + about * (about.dot(v) / (1f + c))
-        val hung = small.copy(joints = small.joints.map { pivot + turned(it - pivot) }, palmNormal = turned(small.palmNormal))
-        return HandModel.fingersOver(hung, eyes)
+    internal class PointerLead {
+        private val follow = Follow()
+        private val ledShape = LedShape()
+        private var ledSize = LED_SIZE
+
+        fun drop() { ledShape.reset() }
+
+        /** The desk brush in the led hand: the length the stage uses while a pointer is drawing. */
+        fun desk(scene: HandScene, ray: HandRay?, up: Boolean, dt: Float, share: Float): Drawn? =
+            step(scene, ray, up, dt, DESK_BRUSH, Brush.DESK, share)
+
+        fun step(scene: HandScene, ray: HandRay?, up: Boolean, dt: Float, long: Float, out: Brush, share: Float): Drawn? {
+            val pose = place(scene, ray, up, dt, long, out, share) ?: return null
+            val tip = HandModel.brushTip(pose, long) - pose.pinchPoint
+            // The led hand's shaft lies a little deep in its grip, along the line of sight, so that the thumb is seen over it.
+            val deep = (pose.pinchPoint - scene.eyes).unit()!! * (GRIP_DEEP_M * ledSize)
+            return Drawn(pose, BrushAt(pose.pinchPoint + deep, tip.unit()!!, tip.length() / HandModel.BRUSH_TIP))
+        }
+
+        /**
+         * Always there while there is a pointer, its forefinger's tip, or the brush's hairs, where the pointer is seen to lie.
+         */
+        private fun place(scene: HandScene, ray: HandRay?, up: Boolean, dt: Float, long: Float, out: Brush, share: Float): HandPose? {
+            val eyes = scene.eyes
+            val target = scene.pen ?: ray?.let { it.origin + it.direction * scene.far(it) } ?: return null
+            val line = target - eyes
+            val sight = line.unit() ?: return null
+            // Before the thing along the line of sight: a sheet's panel covers what is within a few centimetres of it.
+            val tip = follow.to(eyes + sight * minOf(HAND_M, line.length() - LIFT_M).coerceAtLeast(0.3f), dt)
+            val view = (tip - eyes).unit() ?: return null
+            val right = P3(-view.z, 0f, view.x).unit() ?: return null
+            // It reaches in from the lower right, so that it is seen from the side and not down its own sleeve.
+            val way = (view * 0.6f - right * 0.7f + P3(0f, 0.4f, 0f)).unit() ?: return null
+            ledShape.step(
+                when {
+                    up -> Shape.PALM_UP
+                    share >= 0.5f -> Shape.BRUSH
+                    scene.takes -> Shape.PINCH
+                    scene.open -> Shape.OPEN
+                    else -> Shape.POINT
+                },
+                dt,
+            )
+            val grip = ledShape.weight(Shape.BRUSH)
+            val idle = ledShape.pose(tip, way) ?: return null
+            if (grip < 0.001f) return sized(idle, eyes, tip, 1f)
+            // With the brush the hand is turned and moved so that the hairs, not a finger, lie on the pointer.
+            val held = holding(idle, eyes)
+            val shift = tip - HandModel.brushTip(held, long)
+            val led = idle.copy(
+                joints = idle.joints.indices.map { mix(idle.joints[it], held.joints[it] + shift, grip) },
+                palmNormal = mix(idle.palmNormal, held.palmNormal, grip).unit() ?: held.palmNormal,
+            )
+            // At the desk the hairs go out to the sheet itself: from either eye they then lie where the ink lands.
+            val reach = if (out != Brush.DESK) 1f else (line.length() - PEN_LIFT_M) / (tip - eyes).length()
+            return sized(led, eyes, tip, 1f + (reach.coerceAtLeast(1f) - 1f) * grip)
+        }
+
+        /**
+         * The led hand made [LED_SIZE] times as large about [tip], which lies on the pointer, and then taken [farther] times
+         * as far from the eyes, larger by as much: it looks the same from there.
+         */
+        private fun sized(hand: HandPose, eyes: P3, tip: P3, farther: Float): HandPose {
+            ledSize = LED_SIZE * farther
+            return hand.copy(joints = hand.joints.map { eyes + (tip + (it - tip) * LED_SIZE - eyes) * farther })
+        }
+
+        /**
+         * The hand with the brush: a little smaller, and turned about its pinch so that the brush hangs across the view,
+         * hair down, where all its length is seen and not end on.
+         */
+        private fun holding(hand: HandPose, eyes: P3): HandPose {
+            val grip = hand.pinchPoint
+            val small = hand.copy(joints = hand.joints.map { grip + (it - grip) * BRUSH_HAND })
+            val view = (grip - eyes).unit() ?: return small
+            val right = P3(-view.z, 0f, view.x).unit() ?: return small
+            val from = (HandModel.brushTip(small) - small.pinchPoint).unit() ?: return small
+            val to = (view * 0.25f - right * 0.4f - P3(0f, 0.88f, 0f)).unit() ?: return small
+            // The turn that takes the one direction into the other (Rodrigues).
+            val about = from.cross(to)
+            val c = from.dot(to)
+            if (c < -0.99f) return small
+            val pivot = small.pinchPoint
+            fun turned(v: P3) = v * c + about.cross(v) + about * (about.dot(v) / (1f + c))
+            val hung = small.copy(joints = small.joints.map { pivot + turned(it - pivot) }, palmNormal = turned(small.palmNormal))
+            return HandModel.fingersOver(hung, eyes)
+        }
     }
 
     override fun close() {
