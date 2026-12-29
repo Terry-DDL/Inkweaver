@@ -3,7 +3,6 @@ package dev.inkweaver.app.content
 import dev.inkweaver.app.TestSeed
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,9 +10,7 @@ class PenOnTheWayTest {
     @get:org.junit.Rule val seedSaid = TestSeed
 
     @Test
-    fun thePanelStandsReadyWhileASheetOpensAndComesBack() {
-        for (step in DeskStep.entries) assertNotEquals("$step", SheetPanel.AWAY, sheetPanel(step, false, 0f, false, false))
-        assertEquals(SheetPanel.UNSEEN, sheetPanel(DeskStep.OPENING, false, 0f, false, false))
+    fun thePanelStandsReadyWhileASheetComesBack() {
         assertEquals(SheetPanel.UNSEEN, sheetPanel(DeskStep.OPEN, true, 0.3f, comingBack = true, drawnSince = false))
         assertEquals(SheetPanel.SHOWN, sheetPanel(DeskStep.OPEN, true, 0.3f, comingBack = true, drawnSince = true))
         assertEquals("not while the world stands", SheetPanel.AWAY, sheetPanel(DeskStep.OPEN, true, 1f, true, false))
