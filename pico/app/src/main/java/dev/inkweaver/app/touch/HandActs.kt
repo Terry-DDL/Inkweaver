@@ -1,5 +1,6 @@
 package dev.inkweaver.app.touch
 
+import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.P3
 import kotlin.math.PI
 import kotlin.math.acos
@@ -7,6 +8,8 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.hypot
+import kotlin.math.abs
+import kotlin.math.tan
 
 /*
  * What the hands do to things. All places are in the metres the hands are measured in; times are monotonic milliseconds.
@@ -370,5 +373,124 @@ internal class LedShape {
 
     companion object {
         const val BLEND_S = 0.15f
+    }
+}
+
+/** A thing the hand may rest on: the eight corners of its box, what it can do, and how one of those is done. */
+internal class HandThing(val key: Any, val corners: List<P3>, val choices: List<Choice>, val play: (Choice) -> Unit)
+
+/** The corners of a box at rest, made [scale] times as large, turned by [yaw] and put at [x], [y], [z]. */
+internal fun corners(
+    minX: Float, minY: Float, minZ: Float, maxX: Float, maxY: Float, maxZ: Float,
+    x: Float = 0f, y: Float = 0f, z: Float = 0f, yaw: Float = 0f, scale: Float = 1f,
+): List<P3> {
+    val c = cos(yaw); val s = sin(yaw)
+    return List(8) { i ->
+        val px = if (i and 1 == 0) minX else maxX
+        val py = if (i and 2 == 0) minY else maxY
+        val pz = if (i and 4 == 0) minZ else maxZ
+        P3(x + (px * c + pz * s) * scale, y + py * scale, z + (pz * c - px * s) * scale)
+    }
+}
+
+/** A thing as the eye sees it: [top] the middle of it at its highest, [halfWidth] half of how wide it looks. */
+internal class Seen(val top: P3, val bottom: Float, val halfWidth: Float) {
+    companion object {
+        fun of(corners: List<P3>, eye: P3): Seen {
+            val top = corners.maxOf { it.y }
+            val mid = P3((corners.minOf { it.x } + corners.maxOf { it.x }) / 2f, top, (corners.minOf { it.z } + corners.maxOf { it.z }) / 2f)
+            val right = P3(eye.z - mid.z, 0f, mid.x - eye.x).unit() ?: P3(1f, 0f, 0f)
+            return Seen(mid, corners.minOf { it.y }, corners.maxOf { abs((it - mid).dot(right)) })
+        }
+    }
+}
+
+/** How far along [ray] it meets the upright shape of [seen]; null where it passes by. */
+internal fun HandRay.meets(seen: Seen): Float? {
+    val along = (P3(seen.top.x, (seen.top.y + seen.bottom) / 2f, seen.top.z) - origin).dot(direction)
+    if (along <= 0f) return null
+    val p = origin + direction * along
+    return along.takeIf { hypot(p.x - seen.top.x, p.z - seen.top.z) <= seen.halfWidth && p.y >= seen.bottom && p.y <= seen.top.y }
+}
+
+/** Where [ray] goes through the upright sheet at [top] that faces [eye]: there the signs hang. */
+internal fun signSheet(ray: HandRay, top: P3, eye: P3): P3? {
+    val normal = (eye - top).unit() ?: return null
+    val into = ray.direction.dot(normal)
+    if (into > -0.05f) return null
+    val along = (top - ray.origin).dot(normal) / into
+    return if (along > 0f) ray.origin + ray.direction * along else null
+}
+
+/** How far the signs of a thing reach to each side of its top and above it, by how far off it is seen. */
+internal class SignRoom(val half: Float, val high: Float) {
+    /** Whether [at] on the sheet lies on the thing, on its signs or on the way between. */
+    fun holds(at: P3, seen: Seen, eye: P3): Boolean {
+        val right = P3(eye.z - seen.top.z, 0f, seen.top.x - eye.x).unit() ?: return false
+        return abs((at - seen.top).dot(right)) <= maxOf(half, seen.halfWidth) && at.y >= seen.bottom && at.y <= seen.top.y + high
+    }
+
+    companion object {
+        /** Three signs of three degrees with their words, as seen: 28 degrees wide and 10 high at the most. */
+        private const val HALF_DEG = 14f
+        private const val HIGH_DEG = 10f
+
+        fun of(top: P3, eye: P3): SignRoom {
+            val far = (top - eye).length()
+            fun at(deg: Float) = far * tan(deg * PI.toFloat() / 180f)
+            return SignRoom(at(HALF_DEG), at(HIGH_DEG))
+        }
+    }
+}
+
+/**
+ * Which thing's signs are out. They come after the hand has rested [REST_MS] on a thing and go [LEAVE_MS] after it has
+ * left the thing, its signs and the way between. One thing at a time.
+ */
+internal class HandRest {
+    var shown: Any? = null
+        private set
+    private var on: Any? = null
+    private var since = 0L
+    private var leftAt: Long? = null
+    /** Its sign was just clicked: no signs again before the hand has left it. */
+    private var spent: Any? = null
+
+    /**
+     * [under] is the thing the ray is on. [among] says that it is on the shown thing's signs or the way to them: the way
+     * may cross another thing. [blocked]: the brush or a seal is in the hand.
+     */
+    fun step(nowMs: Long, under: Any?, among: Boolean, blocked: Boolean): Any? {
+        if (blocked) { clear(); return null }
+        if (under != spent) spent = null
+        val kept = shown != null && (among || under == shown)
+        val resting = under.takeUnless { kept || it == spent }
+        if (resting != on) { on = resting; since = nowMs }
+        if (shown != null) {
+            if (kept) leftAt = null
+            else if (nowMs - (leftAt ?: nowMs.also { leftAt = it }) >= LEAVE_MS) shown = null
+        }
+        if (on != null && nowMs - since >= REST_MS) { shown = on; on = null; leftAt = null }
+        return shown
+    }
+
+    /** A sign of the shown thing was clicked. */
+    fun took() {
+        spent = shown
+        shown = null
+        on = null
+        leftAt = null
+    }
+
+    fun clear() {
+        shown = null
+        on = null
+        leftAt = null
+        spent = null
+    }
+
+    companion object {
+        const val REST_MS = 500L
+        const val LEAVE_MS = 800L
     }
 }

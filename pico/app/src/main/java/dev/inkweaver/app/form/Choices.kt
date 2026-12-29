@@ -53,6 +53,18 @@ fun choicesOf(design: FormDesign, canMove: Boolean): List<Choice> {
     return selected.values.toList()
 }
 
+/** Choices of scenery that has rules of its own: it stays where it stands, so only effects and a turning part. */
+fun choicesOfRules(rules: List<ActRule>): List<Choice> {
+    val selected = linkedMapOf<ChoiceEffect, Choice>()
+    for (rule in rules) {
+        val cue = rule.cue() ?: continue
+        if (cue.effect == ChoiceEffect.WORLD || rule.kind == ActKind.TURN && rule.target.isNotEmpty()) {
+            selected.putIfAbsent(cue.effect, Choice(cue.word, rule = rule))
+        }
+    }
+    return selected.values.toList()
+}
+
 private const val MIN_FLIGHT = 0.05f
 
 private enum class ChoiceEffect { TRAVEL, BODY, WORLD }

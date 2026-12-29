@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
 import kotlin.math.cos
 import kotlin.math.sin
+import dev.inkweaver.app.touch.HandThing
 import dev.inkweaver.app.touch.BrushAt
 import dev.inkweaver.app.touch.HandRay
 import dev.inkweaver.app.touch.HandSide
@@ -258,6 +259,8 @@ fun HomeStage(
     val storyJob = remember { arrayOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val hands = remember { HandStage(context) }
+    // The signs of what a thing under the resting hand can do; made with the stage.
+    val choosing = remember { arrayOfNulls<RestChoose>(1) }
     // What the system's pointer and the hand hold of the jade seal; either one holds it.
     val padHeld = remember { booleanArrayOf(false) }
     // The brush in the pot on the stone, and where it is while it is in the hand.
@@ -320,6 +323,7 @@ fun HomeStage(
         groundLine.close()
         // A cancelled drag leaves the person where they are: they see the brush fly back.
         hands.letGo(flying = !leaving)
+        choosing[0]?.clear()
         paperDeskProp.brushThere(true)
         pressWaits[0] = false
         carried[0] = null
@@ -957,7 +961,16 @@ fun HomeStage(
             if (next != guide.shown) { guide.shown = next; guide.arrived = 0f; Log.i(TAG, "next glows: $next") }
             guide.arrived = minOf(1f, guide.arrived + dt)
             guide.seconds += dt
-            for ((of, light) in lights) light.enabled = of == next
+            choosing[0]?.let { choice ->
+                val inWorld = isEntered && !frame.waitingInk
+                val things = if (!inWorld) emptyList() else worldController.handThings().map { t ->
+                    HandThing(t.key, t.corners.map { P3(it.x - off.x, it.y, it.z - off.z) }, t.choices, t.play)
+                }
+                val busy = brush.held || !hands.brushHome || crush.held || padHeld[0] || carried[0] != null
+                choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy)
+            }
+            // While the signs are out nothing else calls for the eye.
+            for ((of, light) in lights) light.enabled = of == next && choosing[0]?.showing != true
             seals.breathe(guide.seconds, guide.arrived)
             val overSheet = carried[0]?.let {
                 kotlin.math.abs(it.x - c.x) <= ContractToWorldTransform.PAPER_PANEL_WIDTH_M * 0.5f &&
@@ -1021,7 +1034,7 @@ fun HomeStage(
         // Painted world FX cues play gentle paired one-shots (IW-34).
         worldController.onLifeFxSound { ev -> worldSound.play(ev) }
         onDispose {
-            letGo(true); driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); seals.release(); inside[0]?.props?.close(); groundLine.release(); hands.close(); worldSound.release(); worldController.release()
+            letGo(true); driver.dispose(); sceneCache.clear()?.recycleUnusedBitmaps(); paperProxy.release(); paperDeskProp.release(); seals.release(); inside[0]?.props?.close(); groundLine.release(); choosing[0]?.close(); hands.close(); worldSound.release(); worldController.release()
         }
     }
 
@@ -1109,6 +1122,15 @@ fun HomeStage(
                         }
                         return@detectSpatialTapGesture
                     }
+                    choosing[0]?.takeIf { it.owns(tap.targetEntity) }?.let { choice ->
+                        val off = stageOff()
+                        val on = viewContent.value
+                            ?.let { it.convertPosition(Vector3(tap.position.x, tap.position.y, tap.position.z), ViewCoordinateSpace.Local, it.localSpatialCoordinateSpace) }
+                        val eyes = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
+                            ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.let { P3(it.x, it.y, it.z) }
+                        if (on != null) choice.tap(P3(on.x - off.x, on.y, on.z - off.z), eyes)
+                        return@detectSpatialTapGesture
+                    }
                     if (tap.targetEntity?.getName() == GroundLine.PAD) return@detectSpatialTapGesture
                     val hit = Vector3(tap.position.x, tap.position.y, tap.position.z)
                     val nowMs = SystemClock.elapsedRealtime()
@@ -1149,6 +1171,7 @@ fun HomeStage(
             content.addEntity(byHead)
             // The hands are seen where they are measured.
             byHead.addChild(hands.root)
+            choosing[0] = RestChoose(byHead)
             delay(STEP_MS)
             val within = InsideThings(seals.stone(SealKind.SECOND), seals.rolledScroll(StoneThings.SCROLL_LONG), StoneThings())
             within.hide()

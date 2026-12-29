@@ -1,5 +1,23 @@
 package dev.inkweaver.app.content
 
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Vector3
+import dev.inkweaver.app.form.Choice
+import dev.inkweaver.app.form.ChoiceSigns
+import dev.inkweaver.app.paint.PaintedBatchRenderer
+import dev.inkweaver.app.paint.TouchColliders
+import dev.inkweaver.app.touch.HandRest
+import dev.inkweaver.app.touch.HandThing
+import dev.inkweaver.app.touch.Seen
+import dev.inkweaver.app.touch.SignRoom
+import dev.inkweaver.app.touch.TouchKind
+import dev.inkweaver.app.touch.TouchShape
+import dev.inkweaver.app.touch.TouchTarget
+import dev.inkweaver.app.touch.meets
+import dev.inkweaver.app.touch.signSheet
+import kotlin.math.atan2
+import kotlin.math.hypot
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -96,6 +114,9 @@ internal class HandStage(context: Context) : AutoCloseable {
     private val flight = BrushFlight()
     private var lastMs = 0L
     private var lastRay: HandRay? = null
+    /** Where the person now points: a tracked hand's ray, else the pointer's. */
+    var ray: HandRay? = null
+        private set
     private var dozing = true
     private val ledShape = LedShape()
     private var homeSeen: BrushAt? = null
@@ -167,6 +188,7 @@ internal class HandStage(context: Context) : AutoCloseable {
 
     fun frame(nowMs: Long, scene: HandScene) {
         val live = source?.frame(nowMs) ?: Hands()
+        ray = (live.right?.aim ?: live.left?.aim) ?: aim()
         val seen = live.left != null || live.right != null
         if (seen != tracked) {
             tracked = seen
@@ -320,5 +342,100 @@ internal class HandStage(context: Context) : AutoCloseable {
 
         fun activityOf(context: Context): Activity? =
             generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
+    }
+}
+
+/** Build the signs from what the thing measures; ChoiceSigns places them over its top. */
+internal fun ChoiceSigns.show(choices: List<Choice>, top: Vector3, halfWidth: Float, eye: Vector3) = show(choices, top, eye)
+
+/**
+ * The signs of what the thing under a resting hand can do (IW-344), and the unseen pane over it that hears the click.
+ * All places are the hands' own metres; [parent] is where those are drawn. [frame] once per frame.
+ */
+internal class RestChoose(parent: Entity) : AutoCloseable {
+    private val signs = ChoiceSigns(parent)
+    private val pane = TouchColliders.mount(parent, listOf(TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX)))
+    private val rest = HandRest()
+    private var out: Out? = null
+
+    /** What is shown, as it stood when its signs came. */
+    private class Out(var thing: HandThing, val seen: Seen, val eye: P3, val room: SignRoom)
+
+    val showing: Boolean get() = out != null
+
+    fun owns(entity: Entity?): Boolean = entity != null && entity in pane.entities
+
+    fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean) {
+        val under = if (ray == null) null else things
+            .mapNotNull { thing -> ray.meets(Seen.of(thing.corners, eye))?.let { it to thing } }
+            .minByOrNull { it.first }?.second
+        val at = out?.let { o -> ray?.let { signSheet(it, o.seen.top, o.eye) } }
+        val among = out?.let { o -> at != null && o.room.holds(at, o.seen, o.eye) } == true
+        val key = rest.step(nowMs, under?.key, among, blocked)
+        val shown = things.firstOrNull { it.key == key }
+        val had = out
+        if (shown == null) {
+            if (had != null) away()
+        } else if (had == null || had.thing.key != shown.key) {
+            val seen = Seen.of(shown.corners, eye)
+            val room = SignRoom.of(seen.top, eye)
+            out = Out(shown, seen, eye, room)
+            signs.show(shown.choices, seen.top.vector(), seen.halfWidth, eye.vector())
+            layPane(seen, eye, room)
+            Log.i(TAG, "signs ${shown.choices.joinToString { it.word }}")
+        } else {
+            had.thing = shown
+        }
+        signs.resting(at?.vector())
+        signs.advance(dt)
+    }
+
+    /** A click on the pane at [point]: the sign there is taken. */
+    fun tap(point: P3, eye: P3) {
+        val o = out ?: return
+        val from = (point - eye).unit() ?: return
+        val at = signSheet(HandRay(eye, from), o.seen.top, o.eye) ?: return
+        val choice = o.thing.choices.getOrNull(signs.resting(at.vector())) ?: return
+        Log.i(TAG, "sign taken: ${choice.word}")
+        o.thing.play(choice)
+        rest.took()
+        away()
+    }
+
+    fun clear() {
+        rest.clear()
+        away()
+    }
+
+    private fun away() {
+        out = null
+        signs.hide()
+        pane.setEnabled(false)
+    }
+
+    /** From just above the thing to the top of the signs, so that the thing itself is still clicked as before. */
+    private fun layPane(seen: Seen, eye: P3, room: SignRoom) {
+        val middle = seen.top + P3(0f, room.high / 2f, 0f)
+        val to = eye - middle
+        val degrees = 180f / Math.PI.toFloat()
+        for (entity in pane.entities) PaintedBatchRenderer.setTransform(
+            entity,
+            pos = middle.vector(),
+            eulerDeg = EulerAngles(atan2(-to.y, hypot(to.x, to.z)) * degrees, atan2(to.x, to.z) * degrees, 0f),
+            scale = Vector3(maxOf(room.half, seen.halfWidth) * 2f, room.high, PANE_THICK_M),
+        )
+        pane.setEnabled(true)
+    }
+
+    override fun close() {
+        signs.release()
+        pane.release()
+    }
+
+    private fun P3.vector() = Vector3(x, y, z)
+
+    private companion object {
+        const val TAG = "InkweaverHands"
+        const val PANE_THICK_M = 0.02f
     }
 }

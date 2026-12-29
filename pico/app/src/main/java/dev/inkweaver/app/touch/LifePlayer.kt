@@ -543,6 +543,14 @@ class LifePlayer(
         startList(steps, headX, headZ)
     }
 
+    /** The person chose [steps]: whatever it was doing ends, its pose easing on into the first of them. */
+    fun choose(steps: List<LifeStep>, headX: Float, headZ: Float) {
+        endShow(); stopIdle(); stopRun()
+        lookIn = 0f; answerSec = 0f
+        activeSteps = emptyList(); stepIdx = -1
+        startList(steps, headX, headZ)
+    }
+
     /** How near its middle it comes of its own accord: feet and head are both in a level view there. */
     fun comeDist(headX: Float, headZ: Float): Float = maxOf(viewDist(headX, headZ), SEEN_WHOLE)
 

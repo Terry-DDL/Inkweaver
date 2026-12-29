@@ -55,6 +55,15 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
         return any
     }
 
+    /** The person asked for rule [i]: it begins now from where it is, waiting for nothing. A turn under way runs on. */
+    fun choose(i: Int) {
+        val run = runs[i]
+        val r = rules[i]
+        release(r)
+        if (run.active && isSpin(r)) return
+        if (run.active && r.stay && !run.returning) sendBack(i) else begin(i)
+    }
+
     private fun fireTouch(tag: String): Boolean {
         val heard = rules.indices.filter {
             val r = rules[it]

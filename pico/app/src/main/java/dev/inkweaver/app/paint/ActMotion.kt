@@ -33,6 +33,12 @@ class ActBox(
     companion object {
         const val SLENDER = 2.2f
 
+        /** The box round all of [boxes]; null for none. */
+        fun around(boxes: List<ActBox>): ActBox? = if (boxes.isEmpty()) null else ActBox(
+            boxes.minOf { it.minX }, boxes.minOf { it.minY }, boxes.minOf { it.minZ },
+            boxes.maxOf { it.maxX }, boxes.maxOf { it.maxY }, boxes.maxOf { it.maxZ },
+        )
+
         /** Around every vertex of [positions] in [from] until [to] whose [weight] is at least half; null if none. */
         fun of(positions: FloatArray, from: Int = 0, to: Int = positions.size / 3, weight: FloatArray? = null): ActBox? {
             var ax = Float.MAX_VALUE; var ay = Float.MAX_VALUE; var az = Float.MAX_VALUE
