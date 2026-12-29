@@ -89,7 +89,8 @@ internal class Placer(
         land.flat || p.item.adrift -> Float.POSITIVE_INFINITY
         p.item.kind in WorldLayout.TERRACED ->
             min(WorldLayout.around(p.item, land).min(), land.lowest(p.item.x, p.item.z, WorldLayout.footing(p.item))) - 0.12f * p.item.scale
-        p.item.kind == WorldKind.MOUNTAIN ->
+        // Drawn peaks already have their foot placed by the scenery layout, where touch samples it.
+        p.item.kind == WorldKind.MOUNTAIN && !p.item.drawnScenery ->
             land.lowest(p.item.x, p.item.z, 0.5f * p.item.core) - 0.02f * p.item.scale
         else -> Float.POSITIVE_INFINITY
     }
