@@ -30,6 +30,24 @@ class PaperLandTest {
 
     private fun bearing(v: FloatArray) = abs(atan2(v[0], -v[2]))
 
+    /** Every triangle is drawn once, in the step of the direction in which it lies. */
+    @Test
+    fun theStepsOfDirectionKeepEveryTriangle() {
+        for ((part, m) in land) {
+            fun triangles(mesh: InkMesh) = List(mesh.triangles) { t ->
+                List(3) { val v = mesh.indices[t * 3 + it]
+                    mesh.positions.copyOfRange(v * 3, v * 3 + 3).toList() + mesh.colors.copyOfRange(v * 4, v * 4 + 4).toList()
+                }
+            }
+            val pieces = m.byBand()
+            for ((band, piece) in pieces) for (t in triangles(piece)) {
+                val x = t.fold(0f) { s, v -> s + v[0] }; val z = t.fold(0f) { s, v -> s + v[2] }
+                assertEquals("$part seed=$seed", band, PaperPlaceTones.band(x, z))
+            }
+            assertEquals("$part seed=$seed", triangles(m).groupingBy { it }.eachCount(), pieces.values.flatMap { triangles(it) }.groupingBy { it }.eachCount())
+        }
+    }
+
     @Test
     fun itCostsNoMoreThanIsGiven() {
         val before = 32 * 16 * 2 + 48 * 8 * 2 + Ridges.build(Ridge.PEAKS, MoodPalette.DAWN, seed, detail = 0.3f).sumOf { it.triangles }

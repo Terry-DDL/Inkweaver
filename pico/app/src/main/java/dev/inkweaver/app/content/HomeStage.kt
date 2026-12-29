@@ -72,6 +72,7 @@ import com.pico.spatial.ui.input.pointer.position3d
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import dev.inkweaver.app.ai.AiDesigner
+import dev.inkweaver.app.paint.PaperPlaceTones
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.runWorldBuildSafely
 import dev.inkweaver.app.paint.PreparedKitScene
@@ -1242,6 +1243,8 @@ fun HomeStage(
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f)
             worldController.paperPlace.setRangesShown(true)
+            if (deskFlow.step == DeskStep.OPEN) worldController.paperPlace.open()
+            worldController.paperPlace.setLandShare(PaperPlaceTones.landShare(frame.paperOpacity, frame.waySec, isReturning))
             if (sharedReady) {
                 worldController.applyState(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,

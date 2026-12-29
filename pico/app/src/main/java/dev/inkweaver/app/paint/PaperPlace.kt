@@ -35,12 +35,19 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     private val meshes = ArrayList<MeshResource>()
     private val materials = ArrayList<UnlitMaterial>()
     private val sheets = ArrayList<Entity>()
-    private class Painted(val entity: Entity, val material: UnlitMaterial)
-    private val land = LinkedHashMap<InkPart, Painted>()
+    private class Painted(val entity: Entity, val material: UnlitMaterial) {
+        /** How far it has soaked into the paper. */
+        var soaked = 0f
+    }
+    /** Each part by the steps of direction in which it arrives. */
+    private val land = LinkedHashMap<InkPart, MutableMap<Int, Painted>>()
     /** Somebody can see the land. */
-    private val seen = MutableStateFlow(true)
+    private val seen = MutableStateFlow(false)
     private var shown = true
     private var rangesShown = true
+    private var share = 1f
+    /** The sheet has stood open once: from then on the land may come. */
+    private var opened = false
     private var released = false
 
     /** Sky and floor, at once: from the first frame there is paper all round. */
@@ -52,17 +59,17 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     }
 
     /**
-     * The painted land, worked out off the main thread. It soaks into the paper once, from the horizon inwards, and
+     * The painted land, worked out off the main thread. It soaks into the paper once, after [open], outward from
+     * behind the sheet, and
      * then stays alive for as long as the caller lets this run: mist drifts, cranes cross, the boat stirs.
      */
     suspend fun addRanges() {
         uploadLand()
-        val arrived = HashMap<InkPart, Float>()
         Log.i("InkweaverLand", "the land arrives")
         whileSeen(seen, { released }, System::nanoTime, { delay(TICK_MILLIS) }) { time ->
-            for ((part, painted) in land) {
-                val opacity = PaperPlaceTones.arrival(part, time)
-                if (arrived.put(part, opacity) != opacity) painted.material.setOpacity(opacity)
+            for ((part, bands) in land) for ((band, painted) in bands) {
+                val soaked = PaperPlaceTones.arrival(part, band, time)
+                if (soaked != painted.soaked) { painted.soaked = soaked; painted.material.setOpacity(soaked * share) }
             }
             turn(InkPart.MIST, time * MIST_DEGREES)
             // The cranes go to the right, the other way round from the angle.
@@ -74,25 +81,44 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     /** A function of its own, so that the land's vertices are let go once they are uploaded. */
     private suspend fun uploadLand() {
         val meshes = withContext(Dispatchers.Default) {
-            PaperLand(SEED, rangeOrigin.z).build().map { (part, mesh) -> part to prepare(mesh) }
+            PaperLand(SEED, rangeOrigin.z).build().flatMap { (part, mesh) ->
+                mesh.byBand().map { (band, piece) -> Triple(part, band, prepare(piece)) }
+            }
         }
-        for ((part, data) in meshes) {
+        for ((part, band, data) in meshes) {
             if (released) return
             val at = if (part == InkPart.WATER) Vector3(0f, WATER_Y, 0f) else rangeOrigin
-            land[part] = add("Paper_$part", data, BlendingMode.TRANSPARENT, RANGE_ORDER + part.ordinal, at, opacity = 0f)
+            land.getOrPut(part) { LinkedHashMap() }[band] =
+                add("Paper_${part}_$band", data, BlendingMode.TRANSPARENT, RANGE_ORDER + part.ordinal, at, opacity = 0f)
             yield()
         }
     }
 
     private fun turn(part: InkPart, degrees: Float) {
-        val entity = land[part]?.entity ?: return
-        PaintedBatchRenderer.setTransform(entity, pos = rangeOrigin, eulerDeg = EulerAngles(0f, degrees % 360f, 0f))
+        for (painted in land[part]?.values ?: return) {
+            PaintedBatchRenderer.setTransform(painted.entity, pos = rangeOrigin, eulerDeg = EulerAngles(0f, degrees % 360f, 0f))
+        }
     }
 
     /** The pale ranges go while a world pushes up its own in their place (IW-223). */
     fun setRangesShown(show: Boolean) {
         if (show == rangesShown) return
         rangesShown = show
+        showAll()
+    }
+
+    /** The sheet stands open. */
+    fun open() {
+        if (opened) return
+        opened = true
+        showAll()
+    }
+
+    /** How much of the arrived land is seen, see [PaperPlaceTones.landShare]. */
+    fun setLandShare(value: Float) {
+        if (value == share) return
+        share = value
+        for (bands in land.values) for (p in bands.values) p.material.setOpacity(p.soaked * share)
         showAll()
     }
 
@@ -104,8 +130,9 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
 
     private fun showAll() {
         for (e in sheets) e.components[ModelComponent::class.java]?.isVisible = shown
-        for (p in land.values) p.entity.components[ModelComponent::class.java]?.isVisible = shown && rangesShown
-        seen.value = shown && rangesShown
+        val landShown = shown && rangesShown && share > UNSEEN
+        for (bands in land.values) for (p in bands.values) p.entity.components[ModelComponent::class.java]?.isVisible = landShown
+        seen.value = landShown && opened
     }
 
     fun release() {
@@ -150,7 +177,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         val entity = ModelEntity(mesh, material).apply {
             setName(name)
             components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, order)
-            components[ModelComponent::class.java]?.isVisible = shown && (blending == BlendingMode.OPAQUE || rangesShown)
+            components[ModelComponent::class.java]?.isVisible = shown && (blending == BlendingMode.OPAQUE || (rangesShown && share > UNSEEN))
         }
         PaintedBatchRenderer.setTransform(entity, pos = at)
         root.addChild(entity)
@@ -176,5 +203,6 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         /** The boat swings by about a hand's breadth at arm's length, either way. */
         private const val BOAT_DEGREES = 0.5f
         private const val TICK_MILLIS = 33L
+        private const val UNSEEN = 0.005f
     }
 }
