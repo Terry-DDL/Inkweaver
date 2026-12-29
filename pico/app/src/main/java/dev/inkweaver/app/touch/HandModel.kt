@@ -4,7 +4,7 @@ import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintTexture
 import dev.inkweaver.app.paint.PaintedBatch
-import dev.inkweaver.app.paint.PaperPlaceTones
+import dev.inkweaver.app.paint.Painter
 import java.io.DataInputStream
 import kotlin.math.PI
 import kotlin.math.abs
@@ -29,7 +29,7 @@ internal object HandModel {
     private const val OUTLINE = 0.022f
     private const val FADE_M = 0.055f
 
-    private fun linear(hex: Int) = PaperPlaceTones.linear(hex).let { P3(it[0], it[1], it[2]) }
+    private fun linear(hex: Int) = Painter.rgb(hex).let { P3(Painter.linear(it[0]), Painter.linear(it[1]), Painter.linear(it[2])) }
 
     /** The skin as it was modelled. */
     internal class Rest(
