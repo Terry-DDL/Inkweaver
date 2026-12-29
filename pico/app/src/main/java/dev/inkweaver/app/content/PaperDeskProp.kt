@@ -78,6 +78,11 @@ internal class PaperDeskProp {
         private set
 
     /** The resting brush is here, or a hand has it. */
+    private val legs = mutableListOf<Pair<Entity, Vector3>>()
+    private var legLaid = 1f
+    private var floorBelow = 0f
+    private var rise = 0f
+
     fun brushThere(there: Boolean) {
         root.getChildren().forEach { if (it.getName().startsWith("RestingBrush") || it.getName() == "BrushShadow") it.enabled = there }
     }
@@ -167,12 +172,24 @@ internal class PaperDeskProp {
 
     /** The table that carries the tray, down to the floor [height] below the middle of the sheet. */
     private fun addTable(height: Float) {
+        floorBelow = height
         addPart("DeskTop", DeskCraft.tableTop(), Vector3.ZERO, material = wood, order = SURFACE)
         val top = DeskLayout.TABLE_TOP
-        val leg = (height + top - DeskCraft.TABLE_THICK) * 0.5f
+        val leg = legHalf(height)
+        legLaid = leg
         for ((i, side) in listOf(-1f, 1f).withIndex()) for ((j, z) in listOf(-0.11f, 0.23f).withIndex()) {
             val x = side * (DeskLayout.TABLE_HALF_W - 0.06f)
-            addPart("DeskLeg$i$j", DeskCraft.leg(0.022f, leg, x), Vector3(x, leg - height, z), material = wood, order = SURFACE)
+            legs += addPart("DeskLeg$i$j", DeskCraft.leg(0.022f, leg, x), Vector3(x, leg - height, z), material = wood, order = SURFACE) to Vector3(x, 0f, z)
+        }
+        standOn(rise)
+    }
+
+    /** The desk stands [rise] higher than it is laid out: its legs still end on the floor. */
+    fun standOn(rise: Float) {
+        this.rise = rise
+        val half = legHalf(floorBelow + rise)
+        for ((leg, at) in legs) {
+            PaintedBatchRenderer.setTransform(leg, pos = Vector3(at.x, half - floorBelow - rise, at.z), scale = Vector3(1f, half / legLaid, 1f))
         }
     }
 
@@ -324,7 +341,7 @@ internal class PaperDeskProp {
     }
 
     fun release() {
-        entities.forEach { it.destroy(true) }; entities.clear()
+        entities.forEach { it.destroy(true) }; entities.clear(); legs.clear()
         materials.forEach { it.close() }; materials.clear()
         meshes.forEach { it.close() }; meshes.clear()
         textures.forEach { it.close() }; textures.clear()
@@ -401,6 +418,9 @@ internal class PaperDeskProp {
         }
 
         /** The shape of a blank roll, for the light that shows it can be taken. */
+        /** Half the length of a leg of the desk whose sheet has its middle [height] above the floor. */
+        internal fun legHalf(height: Float): Float = (height + DeskLayout.TABLE_TOP - DeskCraft.TABLE_THICK) * 0.5f
+
         internal fun buildScroll(sealed: Boolean): PreparedMeshData = DeskCraft.roll(sealed, atX = 0f)
 
         internal fun buildBox(hx: Float, hy: Float, hz: Float, darkHex: Int, lightHex: Int): PreparedMeshData {
