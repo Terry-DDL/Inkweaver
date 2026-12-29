@@ -339,7 +339,10 @@ internal class PaperDeskProp {
         if (vis != visibleNow || vis) {
             visibleNow = vis
             for (e in entities) e.components[ModelComponent::class.java]?.isVisible = vis
-            for (m in materials) m.setOpacity(eff)
+            for (m in materials) {
+                m.setOpacity(eff)
+                if (m !== shadeInk) m.setDepthWrite(writesDepth(eff))
+            }
         }
     }
 
@@ -397,6 +400,9 @@ internal class PaperDeskProp {
         addPart(name, data, pos, euler, parent, shadeInk, SHADE)
 
     companion object {
+        /** A faint desk must not cut away what is behind it: only a solid one writes depth. */
+        fun writesDepth(opacity: Float): Boolean = opacity >= 0.999f
+
         /** The wood is painted first, the shadows on it next, the things over both. */
         private const val SURFACE = 93
         private const val SHADE = 94
