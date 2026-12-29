@@ -19,9 +19,12 @@ import dev.inkweaver.app.form.ActWhen
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.touch.ActPlayer
+import dev.inkweaver.app.touch.GlowFront
+import dev.inkweaver.app.touch.LifeWorldFx
 import dev.inkweaver.app.touch.Proximity
 import dev.inkweaver.app.touch.ProximityState
 import dev.inkweaver.app.touch.SceneryWake
+import dev.inkweaver.app.touch.placeGlowFront
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -56,6 +59,8 @@ internal class ActStage(
 
     private class SubjectGlow(val rule: Int, val entity: Entity, val material: UnlitMaterial)
 
+    private val glowFront = GlowFront()
+
     /** A mesh of its own: a leaf that turns, a dark inside, light on the ground, a pane, the mouth under a lid. */
     private class Extra(val rule: Int, val mesh: MeshResource, val material: UnlitMaterial, val entity: Entity, val of: FlatMesh) {
         val points = of.positions.copyOf()
@@ -72,7 +77,7 @@ internal class ActStage(
     var turn = 0f
         private set
 
-    private class Lamp(val entity: Entity, val material: UnlitMaterial, var owner: Any? = null)
+    private class Lamp(val entity: Entity, val material: UnlitMaterial, var rgb: Int, var owner: Any? = null)
 
     /** One item or one plant copy of the scenery that has been touched or entered proximity. */
     private inner class Actor(val item: ActItem?, val field: Int, val copy: Int, val box: ActBox, asked: List<ActRule>) {
@@ -101,10 +106,9 @@ internal class ActStage(
             shedCapable = shedRule != null,
             maxBendDeg = if (item == null) 26f else 18f,
         )
-        val lightRgb = if (lightRule?.kind == ActKind.COLOR) lightRule.color else LIGHT_RGB
+        val lightRgb = lightRule?.color ?: LIGHT_RGB
         val lightAmount = lightRule?.amount ?: 0f
         var shown = false
-        val lampY = centreY
         val lampSize = (radius * 1.6f).coerceIn(0.6f, 3f)
 
         fun triggerShed() {
@@ -143,6 +147,9 @@ internal class ActStage(
 
     private val plan = prepared.subject
     private val player = plan?.let { p -> ActPlayer(p.rules) { rule -> fireSubject(rule) } }
+    private val subjectGlowBounds = if (plan?.rules?.any { it.kind == ActKind.LIGHT } == true) {
+        ActBox.around(prepared.subjectBatches.asIterable().mapNotNull { ActBox.of(batches[it].batch.positions) })
+    } else null
 
     /** True while the subject or the scenery differs from rest. */
     val busy: Boolean get() = player?.busy == true || actors.values.any { it.player.busy || it.wake.visible } || retiring.values.any { it.player.busy || it.wake.visible }
@@ -288,8 +295,15 @@ internal class ActStage(
     /**
      * [rigChanged] is true when the walking pose of the sculpture was rewritten in this frame.
      * When [head] (world-local metres) is given, the nearest [MAX_ACTORS] scenery items and plants react continuously.
+     * [glowHead] also uses world-local metres and lets further subjects face the viewer with their halos.
      */
-    fun advance(dt: Float, rigChanged: Boolean, head: FloatArray? = null, hands: List<FloatArray> = emptyList()) {
+    fun advance(
+        dt: Float,
+        rigChanged: Boolean,
+        head: FloatArray? = null,
+        hands: List<FloatArray> = emptyList(),
+        glowHead: FloatArray? = head,
+    ) {
         if (head != null && dt > 0f) {
             scanTimer -= dt
             if (scanTimer <= 0f) {
@@ -299,13 +313,13 @@ internal class ActStage(
         }
         player?.advance(dt)
         heed(dt, head)
-        drawSubject(rigChanged)
+        drawSubject(rigChanged, glowHead)
         val toDrop = ArrayList<Any>()
         for ((key, actor) in actors) {
             if (actor.wake.advance(dt, head, hands)) actor.triggerShed()
             actor.player.proximity("", actor.wake.prox.zone, actor.wake.prox.rushing)
             actor.player.advance(dt)
-            drawActor(key, actor)
+            drawActor(key, actor, head)
             if (!actor.player.busy && !actor.wake.visible && actor.wake.prox.zone == dev.inkweaver.app.touch.ProximityZone.FAR) {
                 toDrop += key
             }
@@ -315,7 +329,7 @@ internal class ActStage(
         for ((key, actor) in retiring) {
             actor.wake.advance(dt, head = null)
             actor.player.advance(dt)
-            drawActor(key, actor)
+            drawActor(key, actor, head)
             if (!actor.player.busy && !actor.wake.visible) retDrop += key
         }
         for (key in retDrop) { retiring.remove(key)?.let { rest(key, it) } }
@@ -376,7 +390,7 @@ internal class ActStage(
         flush()
     }
 
-    private fun drawSubject(rigChanged: Boolean) {
+    private fun drawSubject(rigChanged: Boolean, head: FloatArray? = null) {
         val visible = player?.visible == true
         val changed = visible || subjectShown
         subjectShown = visible
@@ -414,33 +428,33 @@ internal class ActStage(
             }
         }
         drawExtras()
-        val bc = plan?.bodyCentre
+        val bounds = subjectGlowBounds
+        var eye: Vector3? = null
+        var eyeResolved = false
         for (g in subjectGlows) {
             val rule = plan!!.rules[g.rule]
-            val strength = player!!.value(g.rule) * rule.amount
-            val on = strength > 0.01f
+            val strength = (player!!.value(g.rule) * rule.amount).coerceIn(0f, 1f)
+            val pulse = player.shine(g.rule)
+            val opacity = LifeWorldFx.glowOpacity(
+                strength * if (translucentSubject) 0.35f else 0.78f,
+                pulse, if (translucentSubject) 0.52f else 0.95f,
+            )
+            val on = opacity > 0f && bounds != null
             g.entity.components[ModelComponent::class.java]?.isVisible = on
-            g.material.setOpacity(if (on) strength.coerceIn(0f, 1f) * (if (translucentSubject) 0.35f else 0.78f) else 0f)
+            g.material.setOpacity(opacity)
             if (!on) continue
-            val c = plan.centre(g.rule)
-            val dx = c[0] - (bc?.get(0) ?: 0f)
-            val dz = c[2] - (bc?.get(2) ?: 0f)
-            val adx = kotlin.math.abs(dx)
-            val adz = kotlin.math.abs(dz)
-            val nx: Float
-            val nz: Float
-            when {
-                adx < 0.05f && adz < 0.05f -> { nx = 0f; nz = 1f }
-                adz >= adx * 0.7f -> { nx = 0f; nz = if (dz >= 0f) 1f else -1f }
-                else -> { nx = if (dx >= 0f) 1f else -1f; nz = 0f }
+            if (!eyeResolved && head != null) {
+                eye = swellRoot.convertPositionFrom(Vector3(head[0], head[1], head[2]), group.rootEntity)
+                eyeResolved = true
             }
-            val push = if (rule.target.isEmpty()) 0.32f else (plan.size(g.rule) * 0.55f).coerceIn(0.14f, 0.22f)
-            val sc = (plan.size(g.rule) * 2.8f).coerceIn(0.55f, 1.55f) * (0.85f + 0.22f * strength.coerceIn(0f, 1f))
-            val yaw = kotlin.math.atan2(nx, nz) * 180f / PI.toFloat()
+            val anchor = plan.motions[g.rule].box
+            val front = glowFront
+            bounds.placeGlowFront(eye?.x ?: anchor.cx, eye?.z ?: anchor.cz + 1f, front, x = anchor.cx, z = anchor.cz)
+            val sc = (plan.size(g.rule) * 2.8f).coerceIn(0.55f, 1.55f) * (0.85f + 0.22f * maxOf(strength, pulse))
             PaintedBatchRenderer.setTransform(
                 g.entity,
-                pos = Vector3(c[0] + nx * push, c[1], c[2] + nz * push),
-                eulerDeg = EulerAngles(0f, yaw, 0f),
+                pos = Vector3(front.x, anchor.cy, front.z),
+                eulerDeg = EulerAngles(0f, front.yawDeg, 0f),
                 scale = Vector3(sc, sc, 1f),
             )
         }
@@ -507,7 +521,7 @@ internal class ActStage(
 
     private fun wrap(a: Float) = kotlin.math.atan2(sin(a), cos(a))
 
-    private fun drawActor(key: Any, actor: Actor) {
+    private fun drawActor(key: Any, actor: Actor, head: FloatArray? = null) {
         val visible = actor.player.visible || actor.wake.visible
         if (!visible && !actor.shown) return
         actor.shown = visible
@@ -560,12 +574,17 @@ internal class ActStage(
         }
         var light = if (actor.wake.lightCapable) actor.wake.light * actor.lightAmount else 0f
         var color = actor.lightRgb
+        var shine = 0f
+        var shineRgb = color
         for ((n, r) in actor.rules.withIndex()) {
             if (r.kind != ActKind.LIGHT && r.kind != ActKind.COLOR) continue
             val s = actor.player.value(n) * r.amount
-            if (s > light) { light = s; if (r.kind == ActKind.COLOR) color = r.color }
+            if (s > light) { light = s; color = r.color }
+            val pulse = actor.player.shine(n)
+            if (pulse > shine) { shine = pulse; shineRgb = r.color }
         }
-        lamp(key, actor, light, color)
+        val opacity = LifeWorldFx.glowOpacity(light.coerceIn(0f, 1f) * 0.70f, shine, 0.95f)
+        lamp(key, actor, opacity, if (light > 0f) color else shineRgb, head)
     }
 
     /** A plant copy moves as a whole: it bends away from the person, tips, hops or swells about its foot. */
@@ -606,29 +625,31 @@ internal class ActStage(
         drawActor(key, actor)
     }
 
-    private fun lamp(key: Any, actor: Actor, strength: Float, rgb: Int) {
+    private fun lamp(key: Any, actor: Actor, opacity: Float, rgb: Int, head: FloatArray?) {
         var lamp = lamps.firstOrNull { it.owner == key }
-        if (strength <= 0.01f) { lamp?.let { douse(it) }; return }
+        if (opacity <= 0f) { lamp?.let { douse(it) }; return }
         if (lamp == null) {
             lamp = lamps.firstOrNull { it.owner == null }
             if (lamp == null) {
                 if (lamps.size >= MAX_LAMPS) return
                 val material = material(PaintTexture.MIST)
-                lamp = Lamp(entity("ActLamp_${lamps.size}", lampMesh(rgb), material, group.rootEntity), material)
+                lamp = Lamp(entity("ActLamp_${lamps.size}", lampMesh(rgb), material, group.rootEntity), material, rgb)
                 lamps += lamp
             }
             lamp.owner = key
+        }
+        if (lamp.rgb != rgb) {
+            lamp.rgb = rgb
             lamp.entity.components[ModelComponent::class.java]?.mesh = lampMesh(rgb)
         }
-        lamp.material.setOpacity(strength.coerceIn(0f, 1f) * 0.7f)
+        lamp.material.setOpacity(opacity)
         lamp.entity.components[ModelComponent::class.java]?.isVisible = true
-        // Turned to the middle, where the person stands.
-        val yaw = kotlin.math.atan2(-actor.x, -actor.z) * 180f / PI.toFloat()
-        val d = hypot(actor.x, actor.z).coerceAtLeast(1e-3f)
+        val front = glowFront
+        actor.box.placeGlowFront(head?.get(0) ?: 0f, head?.get(2) ?: 0f, front)
         PaintedBatchRenderer.setTransform(
             lamp.entity,
-            pos = Vector3(actor.x - actor.x / d * 0.6f, actor.lampY, actor.z - actor.z / d * 0.6f),
-            eulerDeg = EulerAngles(0f, yaw, 0f),
+            pos = Vector3(front.x, actor.box.cy, front.z),
+            eulerDeg = EulerAngles(0f, front.yawDeg, 0f),
             scale = Vector3(actor.lampSize, actor.lampSize, 1f),
         )
     }

@@ -15,6 +15,8 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.LifeAction
 import dev.inkweaver.app.form.MeshBuffer
 import dev.inkweaver.app.touch.LifeWorldFx
+import dev.inkweaver.app.touch.GlowFront
+import dev.inkweaver.app.touch.placeGlowFront
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -43,9 +45,11 @@ internal class LifeFxLayer(
     private var glowMat: UnlitMaterial? = null
     private var glowTris = 0
     private val glowHalos = ArrayList<Entity>(2)
+    private val glowFront = GlowFront()
     private var glowHaloMat: UnlitMaterial? = null
     private var glowCenter = Vector3(0f, 0.9f, 0f)
     private var glowRadius = 0.8f
+    private var glowBounds: ActBox? = null
 
     // 2. PETALS: short fluttering blossom burst reusing FoliageBuilder.petal (capped at 2 bursts per world).
     private val petals = ArrayList<Entity>(PETAL_COUNT)
@@ -86,27 +90,17 @@ internal class LifeFxLayer(
         val glowSel = staticColored?.let {
             LifeWorldFx.selectGlowTriangles(it.batch.positions, it.batch.colors, it.batch.indices, inflate = 0.022f)
         }
+        val bounds = ActBox.around(sculptureBatches.mapNotNull { ActBox.of(it.batch.positions) })
+        glowBounds = bounds
         if (glowSel != null && glowSel.matchedBrightFaces) {
             glowCenter = Vector3(glowSel.centerX, glowSel.centerY, glowSel.centerZ)
             glowRadius = glowSel.radius
+        } else if (bounds != null) {
+            glowCenter = Vector3(bounds.cx, bounds.cy, bounds.cz)
+            val dx = bounds.size(0); val dy = bounds.size(1); val dz = bounds.size(2)
+            glowRadius = (0.5f * kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)).coerceIn(0.45f, 3f)
         } else {
-            val anyBody = sculptureBatches.firstOrNull { it.batch.texture != PaintTexture.SOLID } ?: sculptureBatches.firstOrNull()
-            val pos = anyBody?.batch?.positions
-            if (pos != null && pos.size >= 3) {
-                var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var minZ = Float.MAX_VALUE
-                var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
-                for (i in pos.indices step 3) {
-                    val x = pos[i]; val y = pos[i + 1]; val z = pos[i + 2]
-                    if (x < minX) minX = x; if (x > maxX) maxX = x
-                    if (y < minY) minY = y; if (y > maxY) maxY = y
-                    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
-                }
-                glowCenter = Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f)
-                val dx = (maxX - minX) * 0.5f; val dy = (maxY - minY) * 0.5f; val dz = (maxZ - minZ) * 0.5f
-                glowRadius = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz).coerceIn(0.45f, 3.0f)
-            } else {
-                glowRadius = subjectRadius.coerceIn(0.6f, 3.0f)
-            }
+            glowRadius = subjectRadius.coerceIn(0.6f, 3f)
         }
 
         queue += UploadTask("fx_glow") {
@@ -201,15 +195,17 @@ internal class LifeFxLayer(
             setEntVisible(glowEnt, s > 0.01f)
             glowMat?.setOpacity(s * if (translucent) 0.34f else 0.56f)
             glowHaloMat?.setOpacity(s * if (translucent) 0.38f else 0.42f)
-            val pulse = 1f + 0.14f * sin(glow.progress * PI.toFloat())
+            val pulse = 1f + 0.14f * s
+            val eye = subjectViewer(person)
+            val bounds = glowBounds
+            bounds?.placeGlowFront(eye?.x ?: glowCenter.x, eye?.z ?: glowCenter.z + 1f, glowFront, glowCenter.x, glowCenter.z)
             glowHalos.forEachIndexed { idx, ent ->
-                setEntVisible(ent, s > 0.01f)
+                setEntVisible(ent, s > 0f)
                 val sc = glowRadius * (if (idx == 0) 0.90f else 1.32f) * pulse
-                val zOff = if (idx == 0) 0.25f else -0.15f
                 PaintedBatchRenderer.setTransform(
                     ent,
-                    pos = Vector3(glowCenter.x, glowCenter.y, glowCenter.z + zOff),
-                    eulerDeg = EulerAngles(0f, (idx - 0.5f) * 10f, idx * 14f),
+                    pos = if (bounds != null) Vector3(glowFront.x, glowCenter.y, glowFront.z) else glowCenter,
+                    eulerDeg = EulerAngles(0f, if (bounds != null) glowFront.yawDeg else 0f, idx * 14f),
                     scale = Vector3(sc, sc * 0.82f, 1f),
                 )
             }
@@ -372,6 +368,10 @@ internal class LifeFxLayer(
             }
         }
     }
+
+    /** The world-local viewer, measured in the same metres as the subject's mesh. */
+    private fun subjectViewer(head: FloatArray?): Vector3? =
+        head?.let { swellRoot.convertPositionFrom(Vector3(it[0], it[1], it[2]), group.rootEntity) }
 
     private fun animateRings(
         fx: LifeWorldFx.ActiveFx?,
