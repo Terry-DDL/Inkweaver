@@ -344,7 +344,7 @@ class Painter(
                         val bounced = v * (0.86f + 0.34f * subjectBounce[k])
                         v = mix(v, bounced, bounceW)
                         // Screen-like warm rim glow along sun-facing contour without washing out core pigment.
-                        v = min(v + subRim * subjectRim[k] * 0.32f, 1.06f)
+                        v = if (evening) min(v + subRim * subjectRim[k] * 0.85f, 1.24f) else min(v + subRim * subjectRim[k] * 0.32f, 1.06f)
                         val moodK = if (night) mix(subjectMood[k], min(subjectMood[k] + 0.24f, 0.94f), faceW) else subjectMood[k]
                         c[k] = (v * moodK * min(depth, 1f)).coerceIn(0f, 1f)
                     }
