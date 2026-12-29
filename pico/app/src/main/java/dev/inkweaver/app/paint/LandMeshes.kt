@@ -24,6 +24,35 @@ internal class LandMeshes private constructor(
         near.forEach { it.close() }
     }
 
+    companion object {
+        private fun triangles(mesh: PreparedMeshData) = mesh.model.triangleIndices.size / 3
+
+        private fun parts(data: LandData) = listOf("disc" to data.disc) + data.rings.mapIndexed { i, m -> "ring_$i" to m } +
+            data.near.mapIndexed { i, m -> "near_$i" to m }
+
+        private fun of(data: LandData, up: List<MeshResource>): LandMeshes {
+            val rings = 1 + data.rings.size
+            return LandMeshes(
+                up[0], up.subList(1, rings).toList(), up.subList(rings, up.size).toList(),
+                triangles(data.disc), data.rings.map(::triangles), data.near.map(::triangles),
+            )
+        }
+
+        /** The whole set at once, off the main thread. After a failure nothing of it is left on the GPU. */
+        fun ahead(data: LandData): LandMeshes {
+            val up = ArrayList<MeshResource>()
+            try {
+                for ((name, mesh) in parts(data)) up += PaintedBatchRenderer.uploadMesh(mesh, "inkweaver_land_$name").also {
+                    try { it.toGlobal() } catch (t: Throwable) { it.close(); throw t }
+                }
+            } catch (t: Throwable) {
+                up.forEach { it.close() }
+                throw t
+            }
+            return of(data, up)
+        }
+    }
+
     /**
      * [data] going up, one mesh in each step: all of them in one step held the main thread for a quarter of a second.
      * [done] gets the whole set after the last step. [close] frees what is up of a set that is not whole, and ends it.
@@ -34,23 +63,20 @@ internal class LandMeshes private constructor(
         val steps: List<UploadTask>
 
         init {
-            val parts = listOf("disc" to data.disc) + data.rings.mapIndexed { i, m -> "ring_$i" to m } +
-                data.near.mapIndexed { i, m -> "near_$i" to m }
-            fun count(mesh: PreparedMeshData) = mesh.model.triangleIndices.size / 3
+            val parts = parts(data)
             steps = parts.mapIndexed { i, (name, mesh) ->
                 UploadTask("mesh_land_$name") {
                     if (over) return@UploadTask
-                    up += PaintedBatchRenderer.uploadMesh(mesh, "inkweaver_land_$name")
-                    if (i < parts.lastIndex) return@UploadTask
-                    over = true
-                    val rings = 1 + data.rings.size
-                    done(
-                        LandMeshes(
-                            up[0], up.subList(1, rings).toList(), up.subList(rings, up.size).toList(),
-                            count(data.disc), data.rings.map(::count), data.near.map(::count),
-                        ),
-                    )
-                    up = ArrayList()
+                    try {
+                        up += PaintedBatchRenderer.uploadMesh(mesh, "inkweaver_land_$name")
+                        if (i < parts.lastIndex) return@UploadTask
+                        over = true
+                        done(of(data, up))
+                        up = ArrayList()
+                    } catch (t: Throwable) {
+                        close()
+                        throw t
+                    }
                 }
             }
         }

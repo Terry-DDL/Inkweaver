@@ -23,6 +23,10 @@ import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.sound.SoundPlan
 import dev.inkweaver.app.touch.TouchTarget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 /** What only a world under water has. */
@@ -96,6 +100,10 @@ class PreparedKitScene(
     private val groundTexRef = java.util.concurrent.atomic.AtomicReference<WorldTextures.UploadedTexPair?>(null)
     private val seaNetTexRef = java.util.concurrent.atomic.AtomicReference<TextureResource?>(null)
 
+    private val landRef = java.util.concurrent.atomic.AtomicReference<LandMeshes?>(null)
+    /** The land on the GPU, when it went up ahead; the caller owns it from here. */
+    internal fun takeLandMeshes(): LandMeshes? = landRef.getAndSet(null)
+
     fun skyTexturesPresent(): Boolean = skyTexRef.get() != null
     fun groundTexturesPresent(): Boolean = groundTexRef.get() != null
     fun takeSkinTexture(): TextureResource? = skinTexRef.getAndSet(null)
@@ -104,52 +112,66 @@ class PreparedKitScene(
     fun takeSeaNetTexture(): TextureResource? = seaNetTexRef.getAndSet(null)
 
     /**
-     * Pre-uploads all immutable meshes and textures owned by this scene. Because every container is already registered
-     * here before uploading begins, [recycleUnusedBitmaps] is the single cleanup owner on cancel, failure, or eviction.
+     * Pre-uploads all immutable meshes and textures owned by this scene, several at a time. Because every container is
+     * already registered here before uploading begins, [recycleUnusedBitmaps] is the single cleanup owner on cancel,
+     * failure, or eviction: this returns or throws only when no upload is still running.
      */
-    internal fun preupload(cancel: CancelCheck) {
-        for ((idx, pm) in batches.withIndex()) pm.preupload("b_$idx") { cancel.check() }
-        for ((idx, pf) in fields.withIndex()) pf.models.preupload("fld_$idx") { cancel.check() }
+    internal suspend fun preupload(cancel: CancelCheck) {
+        val check = { cancel.check() }
+        val jobs = ArrayList<() -> Unit>()
+        fun both(models: PreparedBatchModels, name: String) { jobs.add { models.preupload(name, check) } }
+        fun colour(models: PreparedBatchModels, name: String) { jobs.add { models.preuploadColorOnly(name, check) } }
+        for ((idx, pm) in batches.withIndex()) both(pm, "b_$idx")
+        for ((idx, pf) in fields.withIndex()) both(pf.models, "fld_$idx")
         for ((idx, mv) in movers.withIndex()) {
-            mv.models.preupload("mv_$idx") { cancel.check() }
-            mv.nearOutline?.preuploadColorOnly("near_mover_$idx") { cancel.check() }
+            both(mv.models, "mv_$idx")
+            mv.nearOutline?.let { colour(it, "near_mover_$idx") }
         }
-        for ((idx, entry) in nearOutlines.withIndex()) entry.second.preuploadColorOnly("near_item_$idx") { cancel.check() }
-        shadows?.preupload("shd") { cancel.check() }
-        subjectShadow?.preupload("shd_subject") { cancel.check() }
-        sea?.pearl?.preupload("touch_bubbles") { cancel.check() }
+        for ((idx, entry) in nearOutlines.withIndex()) colour(entry.second, "near_item_$idx")
+        carpet?.second?.forEachIndexed { idx, models -> colour(models, "carpet_$idx") }
+        shadows?.let { both(it, "shd") }
+        subjectShadow?.let { both(it, "shd_subject") }
+        sea?.pearl?.let { both(it, "touch_bubbles") }
+        land?.let { data -> jobs.add { check(); landRef.set(LandMeshes.ahead(data)) } }
         skinBitmap?.let { bmp ->
-            cancel.check()
-            val tex = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c")
-            skinBitmap = null
-            skinTexRef.getAndSet(tex)?.close()
+            jobs.add {
+                check()
+                val tex = WorldTextures.uploadBitmap(bmp, "inkweaver_skin_c")
+                skinBitmap = null
+                skinTexRef.getAndSet(tex)?.close()
+            }
         }
         skyBitmaps?.let { sb ->
-            cancel.check()
-            val sc = WorldTextures.uploadBitmap(sb.color, "inkweaver_sky_c")
-            val sm = try {
-                cancel.check()
-                WorldTextures.uploadBitmap(sb.ink, "inkweaver_sky_m")
-            } catch (t: Throwable) { sc.close(); throw t }
-            skyBitmaps = null
-            skyTexRef.getAndSet(WorldTextures.UploadedTexPair(sc, sm, sb.upperHemisphere))?.close()
+            jobs.add {
+                check()
+                val sc = WorldTextures.uploadBitmap(sb.color, "inkweaver_sky_c")
+                val sm = try {
+                    check()
+                    WorldTextures.uploadBitmap(sb.ink, "inkweaver_sky_m")
+                } catch (t: Throwable) { sc.close(); throw t }
+                skyBitmaps = null
+                skyTexRef.getAndSet(WorldTextures.UploadedTexPair(sc, sm, sb.upperHemisphere))?.close()
+            }
         }
         groundBitmaps?.let { gb ->
-            cancel.check()
-            val gc = WorldTextures.uploadBitmap(gb.color, "inkweaver_gnd_c", premultiplied = false)
-            val gm = try {
-                cancel.check()
-                WorldTextures.uploadBitmap(gb.ink, "inkweaver_gnd_m", premultiplied = false)
-            } catch (t: Throwable) { gc.close(); throw t }
-            groundBitmaps = null
-            groundTexRef.getAndSet(WorldTextures.UploadedTexPair(gc, gm))?.close()
+            jobs.add {
+                check()
+                val gc = WorldTextures.uploadBitmap(gb.color, "inkweaver_gnd_c", premultiplied = false)
+                val gm = try {
+                    check()
+                    WorldTextures.uploadBitmap(gb.ink, "inkweaver_gnd_m", premultiplied = false)
+                } catch (t: Throwable) { gc.close(); throw t }
+                groundBitmaps = null
+                groundTexRef.getAndSet(WorldTextures.UploadedTexPair(gc, gm))?.close()
+            }
         }
-        sea?.light?.net?.let { net ->
-            cancel.check()
-            val tex = WorldTextures.uploadBitmap(net, "inkweaver_sea_net", premultiplied = false)
-            seaNetTexRef.getAndSet(tex)?.close()
+        sea?.light?.let { light ->
+            light.net?.let { net ->
+                jobs.add { check(); seaNetTexRef.getAndSet(WorldTextures.uploadBitmap(net, "inkweaver_sea_net", premultiplied = false))?.close() }
+            }
+            jobs.add { light.preupload(check) }
         }
-        sea?.light?.preupload { cancel.check() }
+        sideBySide(jobs)
     }
 
     override fun recycleUnusedBitmaps() {
@@ -166,6 +188,8 @@ class PreparedKitScene(
         skyTexRef.getAndSet(null)?.close()
         groundTexRef.getAndSet(null)?.close()
         seaNetTexRef.getAndSet(null)?.close()
+        landRef.getAndSet(null)?.close()
+        carpet?.second?.forEach { it.closeMeshes() }
         skinBitmap?.takeIf { !it.isRecycled }?.recycle(); skinBitmap = null
         skyBitmaps?.color?.takeIf { !it.isRecycled }?.recycle()
         skyBitmaps?.ink?.takeIf { !it.isRecycled }?.recycle()
@@ -235,14 +259,34 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         }
     }
 
-    private fun prepareFromWorld(
+    private suspend fun prepareFromWorld(
         world: PaintedWorld,
         skin: Skin?,
         source: Any,
         seed: Long,
         cancel: CancelCheck,
         startMs: Long,
-    ): PreparedKitScene {
+    ): PreparedKitScene = coroutineScope {
+        // The pictures and the land need only the painted world: they are made beside the meshes and the rig.
+        val skyKey = SkyKey.of(
+            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting),
+            if (world.land.summit) CloudSea.of(world.mood) else null,
+        )
+        val skyWork = async {
+            if (environment.skyKey == skyKey) null else {
+                cancel.check()
+                if (world.palette.water != null) WaterPictures.surround(world.palette)
+                else environment.buildSky(skyKey, environment.xuanPixels, environment.xuanW, environment.xuanH, world.sunDir)
+            }
+        }
+        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir)
+        val groundWork = async {
+            if (environment.groundKey == gKey) null else {
+                cancel.check()
+                if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir, sky = skyKey.panorama)
+            }
+        }
+        val landWork = async { if (world.land.flat) null else LandData.of(world.land, world.sunDir) }
         val plan = MeadowMount.assignDrawOrders(
             batches = world.batches,
             isTransparent = { it.transparent },
@@ -347,20 +391,6 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
         } ?: if (skin != null && skin.pattern != SkinPattern.NONE) {
             cancel.check(); WorldTextures.buildSkinBitmap(skin)
         } else null
-        val skyKey = SkyKey.of(
-            world.palette, world.light, world.sunDir, SkyPanorama.of(world.mood, world.light, world.setting),
-            if (world.land.summit) CloudSea.of(world.mood) else null,
-        )
-        val skyBmp = if (environment.skyKey != skyKey) {
-            cancel.check()
-            if (world.palette.water != null) WaterPictures.surround(world.palette)
-            else environment.buildSky(skyKey, environment.xuanPixels, environment.xuanW, environment.xuanH, world.sunDir)
-        } else null
-        val gKey = GroundTextureKey.of(world.ground, world.mood, world.setting, seed, world.patches != null, world.sunDir)
-        val groundBmp = if (environment.groundKey != gKey) {
-            cancel.check()
-            if (world.palette.water != null) WaterPictures.seabed(world.palette) else WorldTextures.buildGroundBitmaps(world.ground, world.palette, world.patches, light = world.sunDir, sky = skyKey.panorama)
-        } else null
         val sculpBody = if (world.ground == Ground.WATER) {
             world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.subject == 0 && !it.transparent && it.texture != PaintTexture.SOLID }
                 ?: world.batches.firstOrNull { it.layer == PaintLayer.SCULPTURE && it.subject == 0 && it.texture != PaintTexture.SOLID }
@@ -392,8 +422,8 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             subjectShadow = preparedSubjectShadow,
             petals = world.petals?.let { PetalEmitter.prepare(it) },
             skinBitmap = skinBmp,
-            skyBitmaps = skyBmp,
-            groundBitmaps = groundBmp,
+            skyBitmaps = skyWork.await(),
+            groundBitmaps = groundWork.await(),
             reflColorData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = false) },
             reflInkData = sculpBody?.let { WorldSkyGround.buildFaintReflection(it, inkOnly = true) },
             nearGround = NearGroundPicture(NearGroundKey(source, seed, gKey), world::paintGround),
@@ -413,7 +443,7 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             totalTris = world.triangles,
             carpet = world.carpet?.let { c -> c to world.carpetBatches.map { PaintedBatchRenderer.prepareModels(it, EnvironmentOrder.WORLD + 1) } },
             buildMs = SystemClock.elapsedRealtime() - startMs,
-            land = if (world.land.flat) null else LandData.of(world.land, world.sunDir),
+            land = landWork.await(),
             terrain = world.land,
             nearOutlines = nearOutlines,
         )
@@ -424,8 +454,21 @@ internal class SceneBuilder(private val environment: SharedEnvironment) {
             scene.recycleUnusedBitmaps()
             throw t
         }
-        return scene
+        scene
     }
+}
+
+/** How many meshes go to the GPU at a time, off the main thread: each one mostly waits for its answer. */
+private const val UPLOADS_AT_ONCE = 6
+
+/** Runs all [jobs] on several threads and comes back, also with a failure, only when none is running any more. */
+private suspend fun sideBySide(jobs: List<() -> Unit>) = coroutineScope {
+    val next = java.util.concurrent.atomic.AtomicInteger()
+    List(minOf(UPLOADS_AT_ONCE, jobs.size)) {
+        async(Dispatchers.IO) {
+            while (isActive) (jobs.getOrNull(next.getAndIncrement()) ?: break)()
+        }
+    }.awaitAll()
 }
 
 /** Makes the batches of one further subject writable and works out its rig, rules and collider. */

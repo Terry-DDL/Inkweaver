@@ -485,8 +485,9 @@ class PaintedWorld private constructor(
                 rawDrawing != null && !sea -> Ridges.build(Ridge.PEAKS, palette, PaperPlace.SEED, plan.ridgeDetail, cancel).map { PaperPlaceTones.soften(it, palette) }
                 else -> Ridges.build(world.ridge, palette, seed, plan.ridgeDetail, cancel, world.plan)
             }
-            val distantWork = worker?.async { paintSkin() to paintRidges() }
-            val serialSkin = if (distantWork == null) paintSkin() else null
+            val skinWork = worker?.async { paintSkin() }
+            val ridgeWork = worker?.async { paintRidges() }
+            val serialSkin = if (skinWork == null) paintSkin() else null
             val added = ArrayList<Triple<WorldItem, BatchBuffer, IntRange>>()
             val nearOutlines = LinkedHashMap<WorldItem, PaintedBatch>()
             for (p in plan.items) if (!WorldKit.moves(p.item.kind)) {
@@ -503,7 +504,7 @@ class PaintedWorld private constructor(
                     if (now > was) added += Triple(p.item, buffer, was until now)
                 }
             }
-            val serialRidges = if (distantWork == null) paintRidges() else null
+            val serialRidges = if (ridgeWork == null) paintRidges() else null
             val movers = plan.items.filter { WorldKit.moves(it.item.kind) }.groupBy { it.item.kind }.map { (kind, group) ->
                 cancel.check()
                 val pieces = plan.mesh(group.first()).pieces
@@ -573,7 +574,8 @@ class PaintedWorld private constructor(
                 // Near tiles may reach a path's edge; the larger ones keep farther off.
                 Carpet(rings, listOf(0.45f, 0.75f).map { margin -> { x: Float, z: Float -> sow.open(x, z, margin) } }, height, sow::clear, ribbons)
             }
-            val (skinPicture, ridges) = distantWork?.await() ?: (serialSkin to checkNotNull(serialRidges))
+            val skinPicture = if (skinWork != null) skinWork.await() else serialSkin
+            val ridges = ridgeWork?.await() ?: checkNotNull(serialRidges)
             val built = HashMap<BatchBuffer, PaintedBatch>()
             val still = ridges.take(2) + mist[0] + ridges.drop(2) + mist[1] + veil +
                 out.build(built) + extraSubjects.flatMap { it.second }

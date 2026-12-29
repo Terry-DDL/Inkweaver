@@ -325,7 +325,11 @@ internal class SharedEnvironment(
     /** Attaches pre-uploaded sky and ground textures immediately (owned by [SurfacePictures]), or queues bitmap uploads. */
     fun enqueuePictures(queue: ArrayDeque<UploadTask>, prepared: PreparedKitScene) {
         dropNextLand()
-        prepared.land?.let { data -> queue += LandMeshes.Upload(data) { nextLand = it }.also { risingLand = it }.steps }
+        // Gone up ahead as a rule; a scene that has been mounted before goes up again in steps.
+        nextLand = prepared.takeLandMeshes()
+        if (nextLand == null) prepared.land?.let { data ->
+            queue += LandMeshes.Upload(data) { nextLand = it; risingLand = null }.also { risingLand = it }.steps
+        }
         val preSky = prepared.takeSkyTextures()
         val sc = preSky?.takeColor()
         val sm = preSky?.takeInk()

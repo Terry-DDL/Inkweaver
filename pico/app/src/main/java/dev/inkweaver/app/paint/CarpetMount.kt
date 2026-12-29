@@ -44,9 +44,9 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
         for ((r, models) in meshes.take(carpet.rings.size).withIndex()) {
             val ring = carpet.rings[r]
             // One small step each: together they were the longest hold of the main thread on the way in.
-            var mesh: MeshResource? = null
+            var mesh: MeshResource? = models.takeColorMesh()?.also { group.meshes += it }
             var material: UnlitMaterial? = null
-            queue += UploadTask("carpet_${r}_mesh_t${models.batch.triangles}") {
+            if (mesh == null) queue += UploadTask("carpet_${r}_mesh_t${models.batch.triangles}") {
                 mesh = PaintedBatchRenderer.uploadBatchRawMesh(models, isInk = false, "carpet_$r").also { group.meshes += it }
             }
             queue += UploadTask("carpet_${r}_material") {
@@ -74,8 +74,9 @@ internal class CarpetMount(private val carpet: Carpet, private var px: Float, pr
         for ((index, shape) in carpet.ribbonMeshes.withIndex()) {
             val s = shape.sector
             val models = meshes[carpet.rings.size + index]
+            val ahead = models.takeColorMesh()?.also { group.meshes += it }
             queue += UploadTask("ribbons_${s}_t${models.batch.triangles}") {
-                val mesh = PaintedBatchRenderer.uploadBatchRawMesh(models, isInk = false, "ribbons_$s").also { group.meshes += it }
+                val mesh = ahead ?: PaintedBatchRenderer.uploadBatchRawMesh(models, isInk = false, "ribbons_$s").also { group.meshes += it }
                 val material = PaintedBatchRenderer.makeMaterial(
                     resolveTexture(models.batch.texture, false), resolveSampler(models.batch.texture),
                     BlendingMode.OPAQUE, MaterialCullingMode.NONE, depthWrite = true,
