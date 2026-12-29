@@ -4,6 +4,11 @@ import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.paint.PreparedMeshData
 import java.io.DataInputStream
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -83,6 +88,96 @@ class PaperDeskPropTest {
             assertEquals("soft at its edge", 0f, mesh.colors!![far].alpha, 0f)
         }
     }
+
+    @Test
+    fun aShadowOfAThingAskewTurnsItsFootAndNotTheWindow() {
+        val random = Random(TestSeed.value)
+        repeat(50) {
+            val turn = random.nextFloat() * 3f - 1.5f
+            val long = 0.06f + random.nextFloat() * 0.1f
+            val high = 0.004f + random.nextFloat() * 0.03f
+            val mesh = DeskCraft.shadow(long, long * 0.15f, high, square = 2f, turn = turn).model
+            var weight = 0f; var mx = 0f; var mz = 0f
+            mesh.positions.forEachIndexed { i, p -> val a = mesh.colors!![i].alpha; weight += a; mx += p.x * a; mz += p.z * a }
+            mx /= weight; mz /= weight
+            assertTrue("falls right and near, turn=$turn", mx > 0f && mz > 0f)
+            // Two soft ovals of four rings each; the outermost ring of the wide one is its shape.
+            val one = mesh.positions.size / 8
+            val rim = mesh.positions.subList(3 * one, 4 * one)
+            val cx = rim.map { it.x }.average().toFloat(); val cz = rim.map { it.z }.average().toFloat()
+            var xx = 0f; var zz = 0f; var xz = 0f
+            rim.forEach { xx += (it.x - cx) * (it.x - cx); zz += (it.z - cz) * (it.z - cz); xz += (it.x - cx) * (it.z - cz) }
+            assertEquals("lies as the thing does", turn, 0.5f * atan2(2f * xz, xx - zz), 0.05f)
+        }
+        // The mountain's ridge, measured on the mountain.
+        val ridge = DeskCraft.brushRest(0f).model.positions
+        val xz = ridge.sumOf { (it.x * it.z).toDouble() }
+        val xx = ridge.sumOf { (it.x * it.x - it.z * it.z).toDouble() }
+        assertEquals(DeskCraft.REST_TURN, (0.5 * kotlin.math.atan2(2 * xz, xx)).toFloat(), 0.1f)
+    }
+
+    /** As the desk lays it: turned a quarter turn for each step of [RollPose.along] about the upright. */
+    @Test
+    fun aLaidRollIsLitFromTheSideOfTheWindow() {
+        val places = (0 until DeskLayout.BLANKS).map { DeskLayout.blankSlot(it) } +
+            (0 until DeskLayout.ROOM).map { DeskLayout.finishedSlot(it, DeskLayout.ROOM) }
+        for (place in places) {
+            val yaw = (PI / 2 * place.along).toFloat()
+            val mesh = DeskCraft.roll(sealed = false, atX = place.x).model
+            var left = 0f; var right = 0f; var ofLeft = 0; var ofRight = 0
+            mesh.positions.forEachIndexed { i, p ->
+                val x = p.x * cos(yaw) + p.z * sin(yaw)
+                val c = mesh.colors!![i]
+                val bright = c.red + c.green + c.blue
+                if (x < -0.6f * DeskLayout.ROLL_R) { left += bright; ofLeft++ }
+                if (x > 0.6f * DeskLayout.ROLL_R) { right += bright; ofRight++ }
+            }
+            assertTrue("$place: ${left / ofLeft} left, ${right / ofRight} right", left / ofLeft > right / ofRight * 1.1f)
+        }
+    }
+
+    /** Only front faces are drawn: whatever one sees of the bowl first has to show its front. */
+    @Test
+    fun noLipOfTheBowlIsHidden() {
+        val random = Random(TestSeed.value)
+        val mesh = DeskCraft.bowl(0f).model
+        val p = mesh.positions
+        val triangles = mesh.triangleIndices.chunked(3)
+        var seen = 0; var backs = 0
+        repeat(600) {
+            // An eye above the desk, and a point of the bowl it looks at.
+            val around = random.nextFloat() * 2f * PI.toFloat()
+            val far = 0.15f + random.nextFloat() * 0.5f
+            val eye = floatArrayOf(far * cos(around), 0.06f + random.nextFloat() * 0.6f, far * sin(around))
+            val (a, b, c) = triangles[random.nextInt(triangles.size)]
+            val to = floatArrayOf((p[a].x + p[b].x + p[c].x) / 3f, (p[a].y + p[b].y + p[c].y) / 3f, (p[a].z + p[b].z + p[c].z) / 3f)
+            val ray = FloatArray(3) { to[it] - eye[it] }
+            var nearest = Float.MAX_VALUE; var front = true
+            for ((i, j, k) in triangles) {
+                val u = floatArrayOf(p[j].x - p[i].x, p[j].y - p[i].y, p[j].z - p[i].z)
+                val v = floatArrayOf(p[k].x - p[i].x, p[k].y - p[i].y, p[k].z - p[i].z)
+                val n = cross(u, v)
+                val across = dot(n, ray)
+                if (abs(across) < 1e-12f) continue
+                val start = floatArrayOf(eye[0] - p[i].x, eye[1] - p[i].y, eye[2] - p[i].z)
+                val t = -dot(n, start) / across
+                if (t <= 0f || t >= nearest) continue
+                val w = FloatArray(3) { start[it] + ray[it] * t }
+                val s = dot(cross(w, v), n) / dot(n, n)
+                val r = dot(cross(u, w), n) / dot(n, n)
+                if (s >= 0f && r >= 0f && s + r <= 1f) { nearest = t; front = across < 0f }
+            }
+            if (nearest < Float.MAX_VALUE) { seen++; if (!front) backs++ }
+        }
+        assertTrue("$seen seen", seen > 500)
+        // The foot is open underneath and the water meets the wall: a ray may slip through there.
+        assertTrue("$backs of $seen show their back", backs <= seen / 100)
+    }
+
+    private fun dot(a: FloatArray, b: FloatArray) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    private fun cross(a: FloatArray, b: FloatArray) =
+        floatArrayOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
     @Test
     fun theLightIsWarmAboveCoolAsideAndLessToTheRight() {

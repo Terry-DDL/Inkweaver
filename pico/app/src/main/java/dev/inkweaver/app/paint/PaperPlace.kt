@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import android.util.Log
 import com.pico.spatial.core.ecs.BoundingBox
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.DrawOrderGroupComponent
@@ -18,6 +19,7 @@ import com.pico.spatial.core.ecs.resource.UnlitMaterial
 import dev.inkweaver.app.content.smoothstep
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlin.math.abs
@@ -32,7 +34,11 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     val root = Entity().apply { setName("InkPaperPlace") }
     private val meshes = ArrayList<MeshResource>()
     private val materials = ArrayList<UnlitMaterial>()
-    private val parts = ArrayList<Entity>()
+    private val sheets = ArrayList<Entity>()
+    private class Painted(val entity: Entity, val material: UnlitMaterial)
+    private val land = LinkedHashMap<InkPart, Painted>()
+    /** Somebody can see the land. */
+    private val seen = MutableStateFlow(true)
     private var shown = true
     private var rangesShown = true
     private var released = false
@@ -40,9 +46,9 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     /** Sky and floor, at once: from the first frame there is paper all round. */
     fun build() {
         val sky = WorldSkyGround.buildSkyDome(segU = 44, segV = 22)
-        add("PaperSky", recolour(sky) { PaperPlaceTones.sky(it.x, it.y, it.z) }, BlendingMode.OPAQUE, SKY_ORDER)
+        sheets += add("PaperSky", recolour(sky) { PaperPlaceTones.sky(it.x, it.y, it.z) }, BlendingMode.OPAQUE, SKY_ORDER).entity
         val floor = WorldSkyGround.buildGroundDisc(segU = 48, segR = 8, y = FLOOR_Y)
-        add("PaperFloor", recolour(floor) { PaperPlaceTones.floor(it.x, it.z) }, BlendingMode.OPAQUE, FLOOR_ORDER)
+        sheets += add("PaperFloor", recolour(floor) { PaperPlaceTones.floor(it.x, it.z) }, BlendingMode.OPAQUE, FLOOR_ORDER).entity
     }
 
     /**
@@ -50,55 +56,64 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
      * then stays alive for as long as the caller lets this run: mist drifts, cranes cross, the boat stirs.
      */
     suspend fun addRanges() {
-        val land = withContext(Dispatchers.Default) {
-            PaperLand(SEED, rangeOrigin.z).build().map { (part, mesh) -> part to prepare(mesh) }
-        }
-        for ((part, data) in land) {
-            if (released) return
-            val at = if (part == InkPart.WATER) Vector3(0f, WATER_Y, 0f) else rangeOrigin
-            add("Paper_$part", data, BlendingMode.TRANSPARENT, RANGE_ORDER + part.ordinal, at, opacity = 0f)
-            yield()
-        }
-        val arrived = LinkedHashMap<InkPart, Float>()
-        val begun = System.nanoTime()
-        while (!released) {
-            val time = (System.nanoTime() - begun) / 1e9f
-            for ((part, _) in land) {
+        uploadLand()
+        val arrived = HashMap<InkPart, Float>()
+        Log.i("InkweaverLand", "the land arrives")
+        whileSeen(seen, { released }, System::nanoTime, { delay(TICK_MILLIS) }) { time ->
+            for ((part, painted) in land) {
                 val opacity = PaperPlaceTones.arrival(part, time)
-                if (arrived[part] != opacity) {
-                    arrived[part] = opacity
-                    materials[SHEETS + part.ordinal].setOpacity(opacity)
-                }
+                if (arrived.put(part, opacity) != opacity) painted.material.setOpacity(opacity)
             }
-            if (shown && rangesShown) {
-                turn(InkPart.MIST, time * MIST_DEGREES)
-                // The cranes go to the right, the other way round from the angle.
-                turn(InkPart.CRANES, -time * CRANE_DEGREES)
-                turn(InkPart.BOAT, BOAT_DEGREES * sin(time * 0.16f))
-            }
-            delay(TICK_MILLIS)
+            turn(InkPart.MIST, time * MIST_DEGREES)
+            // The cranes go to the right, the other way round from the angle.
+            turn(InkPart.CRANES, -time * CRANE_DEGREES)
+            turn(InkPart.BOAT, BOAT_DEGREES * sin(time * 0.16f))
         }
     }
 
-    private fun turn(part: InkPart, degrees: Float) =
-        PaintedBatchRenderer.setTransform(parts[SHEETS + part.ordinal], pos = rangeOrigin, eulerDeg = EulerAngles(0f, degrees % 360f, 0f))
+    /** A function of its own, so that the land's vertices are let go once they are uploaded. */
+    private suspend fun uploadLand() {
+        val meshes = withContext(Dispatchers.Default) {
+            PaperLand(SEED, rangeOrigin.z).build().map { (part, mesh) -> part to prepare(mesh) }
+        }
+        for ((part, data) in meshes) {
+            if (released) return
+            val at = if (part == InkPart.WATER) Vector3(0f, WATER_Y, 0f) else rangeOrigin
+            land[part] = add("Paper_$part", data, BlendingMode.TRANSPARENT, RANGE_ORDER + part.ordinal, at, opacity = 0f)
+            yield()
+        }
+    }
+
+    private fun turn(part: InkPart, degrees: Float) {
+        val entity = land[part]?.entity ?: return
+        PaintedBatchRenderer.setTransform(entity, pos = rangeOrigin, eulerDeg = EulerAngles(0f, degrees % 360f, 0f))
+    }
 
     /** The pale ranges go while a world pushes up its own in their place (IW-223). */
     fun setRangesShown(show: Boolean) {
         if (show == rangesShown) return
         rangesShown = show
-        for (e in parts.drop(SHEETS)) e.components[ModelComponent::class.java]?.isVisible = show && shown
+        showAll()
     }
 
     fun setShown(show: Boolean) {
         if (show == shown) return
         shown = show
-        for ((i, e) in parts.withIndex()) e.components[ModelComponent::class.java]?.isVisible = show && (i < SHEETS || rangesShown)
+        showAll()
+    }
+
+    private fun showAll() {
+        for (e in sheets) e.components[ModelComponent::class.java]?.isVisible = shown
+        for (p in land.values) p.entity.components[ModelComponent::class.java]?.isVisible = shown && rangesShown
+        seen.value = shown && rangesShown
     }
 
     fun release() {
         released = true
-        parts.clear()
+        // Whoever waits for the land to be seen wakes and ends.
+        seen.value = true
+        sheets.clear()
+        land.clear()
         root.destroy(true)
         meshes.forEach { it.close() }; meshes.clear()
         materials.forEach { it.close() }; materials.clear()
@@ -129,25 +144,22 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         )
     }
 
-    private fun add(name: String, data: PreparedMeshData, blending: BlendingMode, order: Int, at: Vector3 = Vector3.ZERO, opacity: Float = 1f) {
+    private fun add(name: String, data: PreparedMeshData, blending: BlendingMode, order: Int, at: Vector3 = Vector3.ZERO, opacity: Float = 1f): Painted {
         val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_$name").also { meshes += it }
         val material = PaintedBatchRenderer.makeMaterial(null, null, blending, MaterialCullingMode.NONE, false, opacity).also { materials += it }
         val entity = ModelEntity(mesh, material).apply {
             setName(name)
             components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, order)
-            components[ModelComponent::class.java]?.isVisible = shown
+            components[ModelComponent::class.java]?.isVisible = shown && (blending == BlendingMode.OPAQUE || rangesShown)
         }
         PaintedBatchRenderer.setTransform(entity, pos = at)
-        parts += entity
         root.addChild(entity)
+        return Painted(entity, material)
     }
 
     companion object {
         /** The ranges of the waiting world of a drawing are built from the same seed, so that they are these. */
         const val SEED = 201L
-
-        /** Sky and floor come first among the parts. */
-        private const val SHEETS = 2
 
         /** All before [EnvironmentOrder.SKY_INK]. */
         private const val SKY_ORDER = -20

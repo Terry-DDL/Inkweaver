@@ -131,8 +131,7 @@ internal class PaperDeskProp {
         val restX = w * 0.05f
         val restZ = 0.076f
         val restHalfH = 0.007f
-        val turn = -Math.toDegrees(DeskCraft.REST_TURN.toDouble()).toFloat()
-        addShadow("BrushRestShadow", DeskCraft.shadow(DeskCraft.REST_HALF_LONG, 0.009f, 0.018f, square = 2f), Vector3(restX, on, restZ), EulerAngles(0f, turn, 0f))
+        addShadow("BrushRestShadow", DeskCraft.shadow(DeskCraft.REST_HALF_LONG, 0.009f, 0.018f, square = 2f, turn = DeskCraft.REST_TURN), Vector3(restX, on, restZ))
         addPart("BrushRestMountain", DeskCraft.brushRest(restX), Vector3(restX, ledge, restZ), material = thingSkin)
 
         // The brush lies in the saddle between two peaks, clear of the inkstone.
