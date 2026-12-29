@@ -12,7 +12,8 @@ import com.pico.spatial.core.math.Vector3
 import dev.inkweaver.app.form.Choice
 import dev.inkweaver.app.form.ChoiceSigns
 import dev.inkweaver.app.form.ChoiceWordFont
-import dev.inkweaver.app.form.area
+import dev.inkweaver.app.form.signArea
+import dev.inkweaver.app.form.toVector
 import dev.inkweaver.app.form.signOrder
 import dev.inkweaver.app.paint.PaintedBatchRenderer
 import dev.inkweaver.app.paint.TouchColliders

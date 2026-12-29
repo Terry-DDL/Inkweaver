@@ -10,7 +10,7 @@ import dev.inkweaver.app.form.LifePlan
 import dev.inkweaver.app.form.LifeStep
 import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.form.SignV
-import dev.inkweaver.app.form.area
+import dev.inkweaver.app.form.signArea
 import dev.inkweaver.app.form.choicesOfRules
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
