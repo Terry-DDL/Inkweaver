@@ -40,12 +40,21 @@ class EnterWorldTimeline {
         const val BLOOM_SECONDS = 4.5f
         /** The own world in ink gives way softly to the answer's. */
         const val HANDOVER_SECONDS = 2.5f
+        /** A world that was never seen in ink, for the answer came first, takes longer to come through the paper. */
+        const val UNSEEN_INK_SECONDS = 3f
         /** How clear the own world gets while the answer is awaited. */
         const val INK_WAIT_MOST = 0.6f
+        /** The longest usual wait for the answer. */
+        const val LONGEST_WAIT_SECONDS = 45f
+        /** Seconds after the seal when desk, frame and sheet are half gone, also with no world behind them yet. */
+        const val DESK_HALF_SECONDS = 20f
 
-        /** The own world [s] seconds after it stood: fast at first, and still growing at the end of the longest wait. */
+        /** How much of desk, frame and sheet the winding alone leaves [s] seconds after the seal. */
+        fun deskLeft(s: Float): Float = 1f - ((s - OPEN_SECONDS) / (2f * (DESK_HALF_SECONDS - OPEN_SECONDS))).coerceIn(0f, 1f)
+
+        /** The own world [s] seconds after it stood: a first showing, then evenly clearer to the end of the longest wait. */
         fun inkWaiting(s: Float): Float = INK_WAIT_MOST * smoothstep(0f, 1f, s) *
-            (0.65f * (1f - kotlin.math.exp(-s.coerceAtLeast(0f) / 6f)) + 0.35f * (s / 45f).coerceIn(0f, 1f))
+            (0.25f * (1f - kotlin.math.exp(-s.coerceAtLeast(0f) / 4f)) + 0.75f * (s / LONGEST_WAIT_SECONDS).coerceIn(0f, 1f))
         /** The calm sweeping pigment wave of one coloured world turning into another (IW-82). */
         const val COLOUR_HANDOVER_SECONDS = dev.inkweaver.app.paint.Metamorphosis.COLOUR_HANDOVER_SECONDS
         const val RETURN_SECONDS = dev.inkweaver.app.paint.Metamorphosis.RETURN_SECONDS
@@ -156,6 +165,8 @@ class EnterWorldTimeline {
     private var inkSec = 0f
     private var revealFrom = 0f
     private var handoverFrom = 0f
+    /** How long the world that comes up now stays in ink. */
+    private var inkHold = INK_HOLD_SECONDS
     private var returnElapsedSec = 0f
     private var returnStartWorldOpacity = 0f
     private var returnStartBloom = 0f
@@ -172,6 +183,7 @@ class EnterWorldTimeline {
         released = false
         inkSec = 0f
         revealFrom = 0f
+        inkHold = INK_HOLD_SECONDS
         waySec = 0f
         windOpacity = 1f
         revealSec = 0f
@@ -199,6 +211,14 @@ class EnterWorldTimeline {
         return true
     }
 
+    /** True while nothing of the first world is seen: it is then given up, and another one goes up in its place. */
+    fun takeBack(): Boolean {
+        val early = phase == Phase.ENTERING_BUILD || phase == Phase.FADING_IN || phase == Phase.SWELL_AND_HOLD
+        if (!early || worldOpacity > 0f) return false
+        phase = Phase.ENTERING_BUILD
+        return true
+    }
+
     /** Starts the change into a second world, which must be on the GPU already: in ink while waiting, else in colour. */
     fun onChange(forGeneration: Int): Boolean {
         if (forGeneration != generation) return false
@@ -208,6 +228,7 @@ class EnterWorldTimeline {
             waitForAi = false
             makingElapsedSec = 0f
             bloomProgress = 0f
+            inkHold = INK_HOLD_SECONDS
             changeElapsedSec = 0f
             handoverFrom = worldOpacity
             phase = Phase.HANDING_OVER
@@ -216,6 +237,7 @@ class EnterWorldTimeline {
         if (phase != Phase.STEADY) return false
         phase = Phase.HANDING_OVER
         inColour = true
+        inkHold = INK_HOLD_SECONDS
         changeElapsedSec = 0f
         return true
     }
@@ -283,7 +305,7 @@ class EnterWorldTimeline {
                 waySec += dt
                 // Keep world strictly hidden until ALL uploads complete.
                 worldOpacity = 0f
-                paperOpacity = 1f
+                paperOpacity = deskLeft(waySec)
                 swellScaleZ = 0.04f
                 bloomProgress = 0f
                 inkWaitProgress = (waitElapsedSec / 2.2f).coerceIn(0f, 1f)
@@ -291,18 +313,19 @@ class EnterWorldTimeline {
             Phase.FADING_IN -> {
                 waySec += dt
                 worldOpacity = 0f
-                paperOpacity = 1f
+                paperOpacity = deskLeft(waySec)
                 swellScaleZ = 0.04f
                 bloomProgress = 0f
                 // Uploaded. A world that waits for the answer is kept unseen; a ready one shows after the first turns.
                 if (waitForAi || waySec >= OPEN_SECONDS) {
                     mountedElapsedSec = 0f
+                    inkHold = if (waitForAi) INK_HOLD_SECONDS else UNSEEN_INK_SECONDS
                     phase = Phase.SWELL_AND_HOLD
                 }
             }
             Phase.SWELL_AND_HOLD, Phase.WAITING_INK, Phase.BLOOMING, Phase.STEADY -> {
                 waySec += dt
-                if (waitForAi && released && waySec >= OPEN_SECONDS && mountedElapsedSec >= INK_HOLD_SECONDS) {
+                if (waitForAi && released && waySec >= OPEN_SECONDS && mountedElapsedSec >= inkHold) {
                     // No answer: the own world is the true one and comes up like any other.
                     waitForAi = false
                     makingElapsedSec = 0f
@@ -318,11 +341,11 @@ class EnterWorldTimeline {
                     inkSec += dt
                     maxOf(worldOpacity, inkWaiting(inkSec))
                 } else {
-                    revealFrom + (1f - revealFrom) * smoothstep(0f, INK_HOLD_SECONDS, mountedElapsedSec)
+                    revealFrom + (1f - revealFrom) * smoothstep(0f, inkHold, mountedElapsedSec)
                 }
-                paperOpacity = 1f - worldOpacity
+                paperOpacity = minOf(1f - worldOpacity, deskLeft(waySec))
 
-                if (mountedElapsedSec < INK_HOLD_SECONDS) {
+                if (mountedElapsedSec < inkHold) {
                     bloomProgress = 0f
                     phase = Phase.SWELL_AND_HOLD
                 } else if (waitForAi) {
@@ -331,7 +354,7 @@ class EnterWorldTimeline {
                     phase = Phase.WAITING_INK
                     if (makingElapsedSec >= WAIT_TIMEOUT_SECONDS) released = true
                 } else {
-                    val b = ((mountedElapsedSec - INK_HOLD_SECONDS) / BLOOM_SECONDS).coerceIn(0f, 1f)
+                    val b = ((mountedElapsedSec - inkHold) / BLOOM_SECONDS).coerceIn(0f, 1f)
                     bloomProgress = b
                     phase = if (b >= 1f) Phase.STEADY else Phase.BLOOMING
                 }
@@ -346,7 +369,7 @@ class EnterWorldTimeline {
                 // In ink the answer is already clearer than what it replaces.
                 if (!inColour) {
                     worldOpacity = handoverFrom + (maxOf(handoverFrom, INK_WAIT_MOST) - handoverFrom) * smoothstep(0f, 1f, handover)
-                    paperOpacity = 1f - worldOpacity
+                    paperOpacity = minOf(1f - worldOpacity, deskLeft(waySec))
                 }
                 if (handover >= 1f) {
                     handover = 0f

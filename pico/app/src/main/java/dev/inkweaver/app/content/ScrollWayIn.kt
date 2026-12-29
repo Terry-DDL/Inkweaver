@@ -45,9 +45,10 @@ internal object CocoonMotion {
     const val VEIL_MOST = 0.4f
     fun veil(s: Float): Float = VEIL_MOST * (1f - exp(-s.coerceAtLeast(0f) / 6f))
 
-    /** The faint hills in the paper: they grow slowly and are never finished, for nobody knows the world yet. */
-    const val HILLS_MOST = 0.22f
-    fun hills(s: Float): Float = HILLS_MOST * (1f - exp(-s.coerceAtLeast(0f) / 25f))
+    /** The ink hills in the paper: clearer with every turn and never finished, for nobody knows the world yet. */
+    const val HILLS_MOST = 0.5f
+    fun hills(s: Float): Float = HILLS_MOST *
+        (0.6f * (1f - exp(-s.coerceAtLeast(0f) / 10f)) + 0.4f * (s / EnterWorldTimeline.LONGEST_WAIT_SECONDS).coerceIn(0f, 1f))
 
     const val RING_ALPHA = 0.42f
     /** The rings come one after another. */

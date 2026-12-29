@@ -206,6 +206,9 @@ internal class TransitionDriver(
             if (!mayAsk) Log.i(TRANSITION_TAG, "ai_call=none kept answer only")
             val request = requests.ask(snap.sourceRevision) { if (mayAsk) scenes.answer(snap.strokes) else scenes.kept(snap.strokes) }
             var nearPainting: Job? = null
+            var asking: Job? = null
+            /** The answer's world could not be made: it is not tried a second time. */
+            var unbuildable = false
             val uploads = UploadMeter()
             fun mount(scene: PreparedKitScene) {
                 timeline.waitForAi = scene.design == null
@@ -216,7 +219,8 @@ internal class TransitionDriver(
                 if (scene.design != null) return
                 val second = UploadMeter()
                 val ai = AiCompletion(
-                    timeline, scenes.second(snap.strokes), { request.await().getOrThrow() }, second::drain,
+                    timeline, scenes.second(snap.strokes),
+                    { if (unbuildable) AiResult.Unavailable(AiResult.Reason.OFFLINE) else request.await().getOrThrow() }, second::drain,
                     log = { Log.i(TRANSITION_TAG, "$it since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs} $second") },
                     fallback = { scenes.local(snap.strokes) },
                     playedWith = worldController::isPlayedWith,
@@ -225,7 +229,7 @@ internal class TransitionDriver(
                     leaving = atReturn,
                 )
                 completion = ai
-                launch { ai.ask() }
+                asking = launch { ai.ask() }
             }
             var uploadStartMs = SystemClock.elapsedRealtime()
             var answerTaken = false
@@ -237,14 +241,24 @@ internal class TransitionDriver(
                 if (paused()) { lastNanos = 0L; continue }
                 // A large mesh can hold the main thread for a second: not before the paper has gone round.
                 val unrolled = timeline.waySec >= MOUNT_AT_SEC
-                // The answer before the own world stands: the own one is given up and only the answer's is built.
-                if (!mountedFirst && !answerTaken && firstJob != null && request.isCompleted) {
+                // The answer before anything is seen: the own world is given up, also when it was cached or is going up.
+                if (!answerTaken && request.isCompleted) {
                     answerTaken = true
                     val design = (request.await().getOrNull() as? AiResult.Designed)?.design
-                    if (design != null) {
+                    if (design != null && ready?.design == null && timeline.takeBack()) {
+                        asking?.cancel()
+                        completion?.cancel()
+                        completion = null
+                        nearPainting?.cancel()
+                        nearPainting = null
                         firstJob?.cancel()
-                        unshown.free()
-                        firstJob = with(unshown) { build { scenes.answered(design, snap.strokes) ?: scenes.own(snap.strokes) } }
+                        freeUnshown()
+                        if (mountedFirst) worldController.releaseDynamicWorld()
+                        mountedFirst = false
+                        ready = null
+                        firstJob = with(unshown) {
+                            build { scenes.answered(design, snap.strokes) ?: scenes.own(snap.strokes).also { unbuildable = true } }
+                        }
                         Log.i(TRANSITION_TAG, "ai_before_own since_enter_ms=${SystemClock.elapsedRealtime() - enterStartMs}")
                     }
                 }
@@ -278,6 +292,7 @@ internal class TransitionDriver(
                     if (activeReady.design == null) drain() else if (runWorldBuildSafely("ai_first", { Log.w(TRANSITION_TAG, it) }, block = drain) == null) {
                         nearPainting?.cancel()
                         freeUnshown()
+                        unbuildable = true
                         val own = scenes.own(snap.strokes).also { unshown.scene = it } ?: run {
                             handleFailure()
                             return@runEnterWithGuard false

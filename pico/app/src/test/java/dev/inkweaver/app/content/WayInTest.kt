@@ -166,11 +166,81 @@ class WayInTest {
                 advance(tl, 2f)
                 val said = "seed ${TestSeed.value} run $run picture $picture: ${tl.worldOpacity} after $before"
                 assertTrue(said, tl.worldOpacity > before + 0.003f && tl.worldOpacity <= EnterWorldTimeline.INK_WAIT_MOST)
-                assertEquals(said, 1f - tl.worldOpacity, tl.paperOpacity, 1e-6f)
+                assertTrue(said, tl.paperOpacity <= 1f - tl.worldOpacity + 1e-6f)
                 before = tl.worldOpacity
             }
             assertTrue("half clear in the end: $before", before >= 0.5f)
         }
+    }
+
+    /** The upload takes 20 seconds: from the third turn on, every picture still shows the desk fainter and the hills clearer. */
+    @Test
+    fun whileTheWorldIsStillBuiltTheDeskFadesAndTheHillsGrow() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter(waitForAi = true)
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS)
+        var paper = tl.paperOpacity
+        var hills = CocoonMotion.hills(tl.waySec)
+        repeat(8) { picture ->
+            advance(tl, 2.5f)
+            val said = "picture $picture at ${tl.waySec}"
+            assertEquals(said, EnterWorldTimeline.Phase.ENTERING_BUILD, tl.phase)
+            assertTrue("$said: the desk stands at ${tl.paperOpacity}", tl.paperOpacity < paper - 0.05f)
+            assertTrue("$said: the hills stand at ${CocoonMotion.hills(tl.waySec)}", CocoonMotion.hills(tl.waySec) > hills + 0.01f)
+            paper = tl.paperOpacity
+            hills = CocoonMotion.hills(tl.waySec)
+        }
+        // The upload ends: nothing jumps back.
+        assertTrue(tl.onWorldUploaded(tl.generation))
+        advance(tl, 0.1f)
+        assertTrue("the desk comes back: ${tl.paperOpacity} after $paper", tl.paperOpacity <= paper)
+        // Back from here brings the desk back softly.
+        var before = tl.paperOpacity
+        tl.onReturn()
+        while (tl.phase == EnterWorldTimeline.Phase.RETURNING) {
+            tl.tick(1f / 60f)
+            assertTrue("the desk cuts", abs(tl.paperOpacity - before) < 0.08f)
+            before = tl.paperOpacity
+        }
+        assertEquals(1f, tl.paperOpacity, 0f)
+    }
+
+    @Test
+    fun aWorldNeverSeenInInkTakesThreeSecondsToComeThrough() {
+        val tl = EnterWorldTimeline()
+        tl.onEnter()
+        assertTrue(tl.onWorldUploaded(tl.generation))
+        advance(tl, EnterWorldTimeline.OPEN_SECONDS + 1.7f)
+        assertTrue("there too soon: ${tl.worldOpacity}", tl.worldOpacity < 0.8f)
+        assertEquals(0f, tl.bloomProgress, 0f)
+        advance(tl, EnterWorldTimeline.UNSEEN_INK_SECONDS)
+        assertEquals(1f, tl.worldOpacity, 0f)
+        assertTrue(tl.bloomProgress > 0f)
+    }
+
+    /** An answer before anything is seen takes the own world's place, whether that was still going up or stood unseen. */
+    @Test
+    fun anAnswerBeforeAnythingIsSeenBringsTheFirstWorldSeen() {
+        for (uploaded in listOf(false, true)) {
+            val tl = EnterWorldTimeline()
+            tl.onEnter()
+            advance(tl, EnterWorldTimeline.OPEN_SECONDS)
+            tl.waitForAi = true
+            if (uploaded) assertTrue(tl.onWorldUploaded(tl.generation))
+            assertTrue("uploaded=$uploaded", tl.takeBack())
+            tl.waitForAi = false
+            advance(tl, 1f)
+            assertEquals("the own world is seen: uploaded=$uploaded", 0f, tl.worldOpacity, 0f)
+            assertTrue(tl.onWorldUploaded(tl.generation))
+            advance(tl, 1f)
+            assertTrue(tl.worldOpacity > 0f && !tl.isWaitingInk)
+            assertTrue("seen, so it stays", !tl.takeBack())
+        }
+        val own = EnterWorldTimeline()
+        own.onEnter(waitForAi = true)
+        assertTrue(own.onWorldUploaded(own.generation))
+        advance(own, 1f)
+        assertTrue("the own world is seen: it gives way softly, not by being taken back", !own.takeBack())
     }
 
     /** The way back at any moment of the way in, by key or by the crushed seal. */
@@ -253,7 +323,7 @@ class WayInTest {
             // The sum, the hills and two rings over one another.
             var through = (1f - CocoonMotion.veil(s)) * (1f - CocoonMotion.hills(s))
             through *= (1f - CocoonMotion.ring(0, s)) * (1f - CocoonMotion.ring(1, s))
-            assertTrue("an opaque sheet at $s", through > 0.15f)
+            assertTrue("an opaque sheet at $s", through > 0.1f)
             s += 0.5f
         }
         assertTrue("first turn", CocoonMotion.veil(CocoonMotion.TURN_SECONDS[0]) < 0.15f)
