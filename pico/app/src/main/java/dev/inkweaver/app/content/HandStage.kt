@@ -377,7 +377,7 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
         if (shown == null) {
             if (had != null) away()
         } else if (had == null || had.thing.key != shown.key) {
-            val seen = Seen.of(shown.corners, eye)
+            val seen = Seen.of(shown.corners, eye).within(eye, SIGNS_FAR_M)
             val room = SignRoom.of(seen.top, eye)
             out = Out(shown, seen, eye, room)
             signs.show(shown.choices, seen.top.vector(), seen.halfWidth, eye.vector())
@@ -437,5 +437,7 @@ internal class RestChoose(parent: Entity) : AutoCloseable {
     private companion object {
         const val TAG = "InkweaverHands"
         const val PANE_THICK_M = 0.02f
+        /** A little farther than the being usually stands. */
+        const val SIGNS_FAR_M = 6f
     }
 }

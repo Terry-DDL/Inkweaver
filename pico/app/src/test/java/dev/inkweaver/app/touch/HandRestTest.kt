@@ -84,6 +84,21 @@ class HandRestTest {
     }
 
     @Test
+    fun aFarThingsSignsHangNearerAndCoverTheSameOfTheView() {
+        val random = Random(seed.value)
+        repeat(200) {
+            val eye = P3(0f, 1.6f, 0f)
+            val far = Seen(P3(random.nextFloat() * 30f - 15f, random.nextFloat() * 12f, -8f - random.nextFloat() * 30f), 0f, 4f)
+            val near = far.within(eye, 6f)
+            assertEquals(6f, (near.top - eye).length(), 0.001f)
+            val a = (far.top - eye).unit()!!
+            val b = (near.top - eye).unit()!!
+            assertEquals(0f, (a - b).length(), 0.001f)
+            assertEquals(far.halfWidth / (far.top - eye).length(), near.halfWidth / 6f, 0.001f)
+        }
+    }
+
+    @Test
     fun everySignLiesInTheRoomThatKeepsThemOut() {
         val words = listOf("Come closer", "Move away", "Change color", "Shed petals", "Blow bubbles", "Turn away", "Make mist", "Spread out", "Shine")
             .filter { ChoiceStrokes.of(it) != null }

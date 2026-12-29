@@ -395,6 +395,14 @@ internal fun corners(
 
 /** A thing as the eye sees it: [top] the middle of it at its highest, [halfWidth] half of how wide it looks. */
 internal class Seen(val top: P3, val bottom: Float, val halfWidth: Float) {
+    /** The same to the eye, but no farther off than [far]: there its signs hang, before the hills and the mist. */
+    fun within(eye: P3, far: Float): Seen {
+        val away = (top - eye).length()
+        if (away <= far) return this
+        val k = far / away
+        return Seen(eye + (top - eye) * k, eye.y + (bottom - eye.y) * k, halfWidth * k)
+    }
+
     companion object {
         fun of(corners: List<P3>, eye: P3): Seen {
             val top = corners.maxOf { it.y }
