@@ -1003,6 +1003,7 @@ internal class BodyBend private constructor(
      */
     fun plantBelly(
         binds: Collection<PartRig.SkinBinding>, floor: Float, sink: Float, slopeX: Float = 0f, slopeZ: Float = 0f,
+        contactTime: Float = lived,
     ) {
         if (!comesDown) return
         fun floorAt(positions: FloatArray, o: Int) = floor + slopeX * positions[o] + slopeZ * positions[o + 2]
@@ -1021,7 +1022,7 @@ internal class BodyBend private constructor(
         // Stand the drawn pose on its skin during the opening, then take up contact along the body as it descends.
         val elapsed = lived - GROUND_HOLD
         val landing = smooth(elapsed / fallDuration)
-        val opening = smooth(lived / GROUND_STAGGER)
+        val opening = smooth(contactTime / GROUND_STAGGER)
         val first = skinFloor.indexOfFirst { it.isFinite() }
         if (first < 0) return
         val place = -max(0f, skinFloor.min()) * opening
@@ -1036,7 +1037,12 @@ internal class BodyBend private constructor(
                 skinFloor[left] + (skinFloor[right] - skinFloor[left]) * (j - left) / (right - left)
             }
             val neck = smooth(j.toFloat() / CONTACT_SAMPLES - contactStartsAt + 1f)
-            skinShift[j] = place * (1f - landing) - low * neck * landing
+            // Take up shallow belly clearance while the drawn pose is held. Stations that are high off
+            // the floor wait for the spine to carry them down, so they keep the drawn shape during the hold.
+            val gap = max(0f, low + place)
+            val early = 1f - smooth((gap - thick) / thick)
+            val support = smooth((j.toFloat() / CONTACT_SAMPLES - pieces * 0.25f) / 2f)
+            skinShift[j] = (place - gap * early * support * opening) * (1f - landing) - low * neck * landing
         }
         for (bind in binds) {
             val station = bind.bend?.station ?: continue
@@ -1478,12 +1484,13 @@ internal class BodyBend private constructor(
             val sunk = eyes.any { e -> necks.none { n -> n.head.any { it.distance(e.x, e.y, e.z) < 0.08f } } }
             if (necks.isEmpty() && chain.isEmpty() && !sunk) return null
             val room = if (sunk) NECK_JOINT / 2 else Float.MAX_VALUE
-            // A raised head belongs in the resting pose. Lower the body only when the middle is also raised.
+            // Judge the middle independently of either end so a raised head alone keeps its pose.
+            // Also admit shallow arches. Planting the posed skin determines which stations need support.
             val raised = freeGround && chain.isNotEmpty() && run {
                 val last = chain.size / 3 - 1
                 val low = (0..last).minOf { chain[it * 3 + 1] }
                 val middle = (last / 4..last * 3 / 4).maxOf { chain[it * 3 + 1] }
-                middle - low > 2f * thick
+                middle - low > thick
             }
             val winding = if (chain.isEmpty() || necks.size > 1) 0f else winding(design, frame, chain, thick, solids, head, eyes, raised)
             if (raised && winding > 0f) {

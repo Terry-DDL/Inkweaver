@@ -241,6 +241,7 @@ internal class CreatureLife(
     var planningOpeningDescent = false
     var openingRetreat: RigDrive.DescentRetreat? = null
     var openingDescentTime = 0f; private set
+    var openingGroundTime = 0f; private set
     private var openingMotorSec = 0f
     val retreating: Boolean get() = openingDescentTime < (openingRetreat?.end ?: 0f)
     private var retreatX = 0f
@@ -312,6 +313,7 @@ internal class CreatureLife(
             // The one the world was made for is never too small to be made out.
             val size = if (comesNearer) max(stature!!, SMALLEST_SEEN) else stature!!
             goalScale = (size / drawnLongest.coerceAtLeast(0.1f)).coerceIn(0.05f, if (flyer) 6f else 3f)
+            if (comesNearer) goalScale = maxOf(goalScale, openingRetreat?.visibleScale ?: 0f)
             if (openingRetreat == null) {
                 // Where it will stand: far enough for its own size, near enough to be well seen.
                 resize(goalScale)
@@ -608,6 +610,7 @@ internal class CreatureLife(
         walked = false
         seenSec = 0f; shown = false; lookedBack = false
         planningOpeningDescent = false; openingRetreat = null; openingDescentTime = 0f; retreatX = 0f; retreatZ = 0f
+        openingGroundTime = 0f
         openingMotorSec = 0f
         skinCenterX = 0f; skinCenterY = Float.NaN; skinCenterZ = 0f
         soundEmitter.reset()
@@ -738,7 +741,8 @@ internal class CreatureLife(
         lastHeadY = head?.getOrNull(1) ?: 1.65f
         val prevX = offsetX; val prevZ = offsetZ
         // The first frame only measures the meshes; it is shown from the second on.
-        if (firstSeen && !shown && head != null && dt > 0f && seenSec == 0f) showAsDrawn(headX, headZ)
+        if (firstSeen && !shown && head != null && dt > 0f) showAsDrawn(headX, headZ)
+        if (shown) openingGroundTime += dt
         val retreat = openingRetreat
         if (retreat != null && openingDescentTime < retreat.end && dt > 0f) {
             openingDescentTime = minOf(retreat.end, openingDescentTime + dt)
