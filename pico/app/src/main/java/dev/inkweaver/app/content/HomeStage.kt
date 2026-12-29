@@ -1086,8 +1086,10 @@ fun HomeStage(
                 Step.HAND -> being?.let { P3(it.x, it.top + 0.2f, it.z) }
                 // Low before the person, over the grass they are to draw on; a little aside where the being stands there.
                 Step.PATH, Step.BLOOM -> headView(hmdTracking)?.let { seen ->
-                    val at = beforeThem(eyes, seen.fx, seen.fz, being?.let { it.x to it.z })
-                    tip = P3(at.first, groundY[0] + GRASS_M, at.second)
+                    val stands = being?.let { it.x to it.z }
+                    val at = beforeThem(eyes, seen.fx, seen.fz, stands)
+                    val example = beforeThem(eyes, seen.fx, seen.fz, stands, DASH_BEYOND_M)
+                    tip = P3(example.first, groundY[0] + GRASS_M, example.second)
                     P3(at.first, groundY[0] + PATH_WORDS_M, at.second)
                 }
                 Step.FOLLOW -> being?.let { P3(it.x, it.top + 0.2f, it.z) }
@@ -1099,9 +1101,11 @@ fun HomeStage(
             // What stands beside the person says it a little nearer to where they look, so that the line is seen whole.
             val look = headView(hmdTracking)
             val shownAt = place?.let { p ->
-                if (look == null || line !in NUDGED) p else {
+                if (look == null || line == null || line !in NUDGED) p else {
                     val far = kotlin.math.hypot(p.x - eyes.x, p.z - eyes.z) / kotlin.math.hypot(look.fx, look.fz).coerceAtLeast(0.1f)
-                    P3(p.x + (eyes.x + look.fx * far - p.x) * 0.3f, p.y, p.z + (eyes.z + look.fz * far - p.z) * 0.3f)
+                    val pulled = P3(p.x + (eyes.x + look.fx * far - p.x) * 0.3f, p.y, p.z + (eyes.z + look.fz * far - p.z) * 0.3f)
+                    // Beside the being, never over it; what is said of the being itself stands over its top.
+                    clearOf(eyes, p, pulled, being.takeIf { line != Step.FOLLOW }, line)
                 }
             }
             words[0]?.frame(dt, line, shownAt, tip, eyes, inDesk = !isEntered)

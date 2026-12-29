@@ -20,6 +20,7 @@ import dev.inkweaver.app.paint.InkShape
 import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.paint.WorldTextures
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.touch.BeingSpace
 import dev.inkweaver.app.touch.cross
 import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
@@ -30,6 +31,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /** The one line that lies on the paper itself is drawn by the sheet; this says when. */
@@ -307,23 +309,49 @@ internal class GuideWords(parent: Entity, private val desk: DrawOrderGroup, priv
 
 /** How far before the person the words about the ground stand, how high, and how high its grass is. */
 private const val PATH_FAR_M = 2.4f
-internal const val PATH_WORDS_M = 0.45f
+internal const val PATH_WORDS_M = 0.35f
 internal const val GRASS_M = 0.12f
+/** The example runs so much farther off than the words, so that it is seen over them. */
+internal const val DASH_BEYOND_M = 0.9f
 private const val PATH_ASIDE = 0.5f
+/** A being this far off has its feet above the words as they are seen. */
+private const val BELOW_FEET_M = 3.2f
 
 /** These stand beside the person and are said a little nearer to where they look. */
 internal val NUDGED = setOf(Step.BRUSH, Step.PUT_BACK, Step.FOLLOW, Step.STORY, Step.HOME)
 
 /**
- * A place (x, z) before [eye], who looks along [fx], [fz]; turned to a side where the [being] stands in that line, so
- * that nothing lies over it.
+ * A place (x, z) [beyond] farther than the words about the ground, before [eye], who looks along [fx], [fz]. A far being
+ * is seen above it; where the [being] stands near in that line it is turned to a side, so that nothing lies over it.
  */
-internal fun beforeThem(eye: P3, fx: Float, fz: Float, being: Pair<Float, Float>?): Pair<Float, Float> {
+internal fun beforeThem(eye: P3, fx: Float, fz: Float, being: Pair<Float, Float>?, beyond: Float = 0f): Pair<Float, Float> {
     var bearing = atan2(fx, fz)
-    if (being != null) {
+    if (being != null && hypot(being.first - eye.x, being.second - eye.z) < BELOW_FEET_M) {
         val to = atan2(being.first - eye.x, being.second - eye.z)
-        val off = atan2(sin(bearing - to), cos(bearing - to))
+        val off = turn(bearing - to)
         if (abs(off) < PATH_ASIDE) bearing = to + if (off < 0f) -PATH_ASIDE else PATH_ASIDE
     }
-    return eye.x + sin(bearing) * PATH_FAR_M to eye.z + cos(bearing) * PATH_FAR_M
+    val far = PATH_FAR_M + beyond
+    return eye.x + sin(bearing) * far to eye.z + cos(bearing) * far
 }
+
+/**
+ * [pulled], the place of a line that was drawn nearer to where the person looks, but no nearer to the being than the
+ * two are wide, and never farther from it than [own], where the line belongs.
+ */
+internal fun clearOf(eye: P3, own: P3, pulled: P3, being: BeingSpace?, step: Step): P3 {
+    if (being == null) return pulled
+    val to = atan2(being.x - eye.x, being.z - eye.z)
+    val side = turn(atan2(own.x - eye.x, own.z - eye.z) - to)
+    val off = turn(atan2(pulled.x - eye.x, pulled.z - eye.z) - to)
+    // Half the line as it is seen: its letters are as large far off as near.
+    val words = step.words.length * HALF_LETTER
+    val apart = atan2(being.radius, hypot(being.x - eye.x, being.z - eye.z)) + words
+    if (off * side >= 0f && abs(off) >= apart) return pulled
+    val bearing = to + (if (side < 0f) -1f else 1f) * minOf(apart, abs(side))
+    val far = hypot(pulled.x - eye.x, pulled.z - eye.z)
+    return P3(eye.x + sin(bearing) * far, pulled.y, eye.z + cos(bearing) * far)
+}
+
+private const val HALF_LETTER = 0.0115f
+private fun turn(angle: Float) = atan2(sin(angle), cos(angle))

@@ -1,9 +1,11 @@
 package dev.inkweaver.app.content
 
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.touch.BeingSpace
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -97,7 +99,7 @@ class NextThingTest {
     }
 
     @Test
-    fun theWordsAboutTheGroundNeverStandInFrontOfTheBeing() {
+    fun theWordsAboutTheGroundLieUnderAFarBeingOrBesideANearOne() {
         repeat(500) {
             val eye = P3(random.nextFloat() * 6f - 3f, 1.6f, random.nextFloat() * 6f - 3f)
             val look = random.nextFloat() * 6.28f
@@ -105,8 +107,31 @@ class NextThingTest {
             val far = 1f + random.nextFloat() * 5f
             val (x, z) = beforeThem(eye, sin(look), cos(look), eye.x + sin(being) * far to eye.z + cos(being) * far)
             val at = atan2(x - eye.x, z - eye.z)
-            assertTrue("aside", abs(atan2(sin(at - being), cos(at - being))) > 0.45f)
+            val words = hypot(x - eye.x, z - eye.z)
+            val aside = abs(atan2(sin(at - being), cos(at - being)))
+            assertTrue("clear of it: far=$far aside=$aside", far - words > 0.7f || aside > 0.45f)
             assertTrue("in view", abs(atan2(sin(at - look), cos(at - look))) < 1.35f)
+        }
+    }
+
+    @Test
+    fun aLineDrawnTowardsTheViewNeverGoesOverTheBeing() {
+        repeat(500) {
+            val eye = P3(0f, 1.6f, 0f)
+            fun at(bearing: Float, far: Float) = P3(sin(bearing) * far, 0.5f, cos(bearing) * far)
+            val body = at(random.nextFloat() - 0.5f, 2f + random.nextFloat() * 3f)
+            val being = BeingSpace(body.x, body.z, 0.1f + random.nextFloat() * 0.8f, 1f)
+            val to = atan2(body.x, body.z)
+            // The thing stands to one side of the being, the person looks towards it.
+            val side = if (random.nextBoolean()) 1f else -1f
+            val own = to + side * (0.05f + random.nextFloat())
+            val pulled = own - side * random.nextFloat() * 1.5f
+            val step = Step.entries.random(random)
+            val result = clearOf(eye, at(own, 1.5f), at(pulled, 1.5f), being, step)
+            val got = atan2(result.x, result.z)
+            val apart = atan2(being.radius, hypot(body.x, body.z)) + step.words.length * 0.0115f
+            val want = minOf(apart, abs(own - to))
+            assertTrue("over the being", side * (got - to) >= want - 0.001f)
         }
     }
 
