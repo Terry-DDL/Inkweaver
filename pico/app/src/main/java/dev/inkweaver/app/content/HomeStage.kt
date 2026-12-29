@@ -1077,7 +1077,7 @@ fun HomeStage(
             // The resting hand's thing is the being: its own ink contour warms in the pulse.
             worldController.warmSubject(if (next == Next.HAND && !silent) pulse(guide.seconds) else 0f)
             // Nothing is said over a line while it is drawn.
-            val line = learned.line(next, silent || padHeld[0] || (if (ofBrush) brush.dragged else !hands.brushHome))
+            val line = learned.line(next, silent || padHeld[0] || drawsNow(isEntered, ofBrush, brush.dragged, active != null, hands.brushHome))
             saying.hear(line, dt, penDown = active != null)
             SheetWords.show = line == Step.DRAW
             // Where the line floats, and at the desk what its thread goes down to.

@@ -72,6 +72,16 @@ internal class Learned(saved: Set<String>, private val save: (Set<String>) -> Un
     }
 }
 
+/**
+ * Whether a line is being drawn now. At the desk the hand has the brush wherever it points at the paper, so there only
+ * the pen on the paper counts: who has just come with the hand over the sheet has to read what to do.
+ */
+internal fun drawsNow(inWorld: Boolean, ofBrush: Boolean, dragged: Boolean, penDown: Boolean, brushHome: Boolean): Boolean = when {
+    ofBrush -> dragged
+    !inWorld -> penDown
+    else -> !brushHome
+}
+
 /** How long the line that is being seen has been there, for those that go by themselves. */
 internal class Saying(private val learned: Learned) {
     private var on: Step? = null

@@ -163,7 +163,7 @@ internal class MusicLayer(
         if (released || next == place) return
         val old = place
         place = next
-        // The change to colour holds a short silence before the world's music comes in.
+        // The change to colour holds a short silence before what the world plays comes in.
         if (next == MusicPlace.WORLD && table.getValue(old) != table.getValue(next)) holdLeft = SoundTuning.MUSIC_BLOOM_SILENCE_SEC
         if (next == MusicPlace.WORLD) phraseDueSec = SoundTuning.MUSIC_STAND_IN_FIRST_SEC
         restLeft = 0f
