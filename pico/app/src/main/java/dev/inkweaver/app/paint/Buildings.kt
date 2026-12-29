@@ -354,7 +354,7 @@ internal object Buildings {
                 for (k in 0 until 6) {
                     val a = k * TURN / 6
                     val colBase = if ((i + k) % 2 == 0) WOOD_LACQUER else WOOD_CEDAR
-                    shadedColumn(cos(a) * 0.96f * s, y, y + 1.02f, -sin(a) * 0.96f * s, 0.055f, 0.055f, pick(5, 4, 3, 3), colBase, WOOD_EAVE_SHADE)
+                    shadedColumn(cos(a) * 0.96f * s, y, y + 1.02f, -sin(a) * 0.96f * s, 0.055f, 0.055f, pick(5, 4, 3, 3), colBase, WOOD_EAVE_SHADE, capped = level < 3)
                     if (level < 2) {
                         val f = a + TURN / 12
                         val r = 0.95f * s * cos(TURN / 12)
