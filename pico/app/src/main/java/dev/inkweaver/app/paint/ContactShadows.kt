@@ -93,7 +93,7 @@ internal object ContactShadows {
             Ground.SAND -> 0x5d4228
             Ground.WATER -> 0x143840
             Ground.CLOUD -> 0x5b7294
-            else -> if (longCast) 0x244747 else 0x223824
+            else -> if (longCast && WorldLight.isDusk(palette)) 0x2a2862 else if (longCast) 0x244747 else 0x223824
         }.let { c -> Painter.rgb(c).let { base -> Painter.rgb(palette.tone).let { tone -> FloatArray(3) { Painter.linear(base[it] * tone[it]) } } } }
 
         /** [at] holds x and z per vertex. */

@@ -103,4 +103,36 @@ class PainterTest {
             assertTrue("never collapsed", flat >= real * 0.45f)
         }
     }
+
+    @Test
+    fun theEveningIsGoldInTheSunAndBlueVioletInTheShade() {
+        val sun = SkyPanorama.DUSK.direction()
+        /** Red, green, blue of a grey thing, on the side toward the sun or away from it. */
+        fun side(mood: MoodPalette, toward: Boolean): FloatArray {
+            val c = Painter(mood, light = sun, paintedLight = true)
+                .paint(sphere.positions, sphere.normals, Pigment.Flat(0x999999), home).color
+            val at = (0 until sphere.vertexCount).filter { i ->
+                val q = (0..2).sumOf { (sphere.normals[i * 3 + it] * sun[it]).toDouble() }
+                if (toward) q > 0.6 else q < -0.6
+            }
+            return FloatArray(3) { k -> WorldLight.linearToSrgb(at.map { c[it * 4 + k] }.average().toFloat()) }
+        }
+        val lit = side(MoodPalette.DUSK, true)
+        val shade = side(MoodPalette.DUSK, false)
+        assertTrue("gold ${lit.toList()}", lit[0] > lit[1] && lit[1] > lit[2] * 1.2f)
+        assertTrue("blue violet ${shade.toList()}", shade[2] > shade[0] * 1.3f && shade[2] > shade[1] * 1.2f)
+        fun contrast(mood: MoodPalette) = side(mood, true).sum() / side(mood, false).sum()
+        assertTrue("stronger than at dawn", contrast(MoodPalette.DUSK) > contrast(MoodPalette.DAWN) * 1.05f)
+    }
+
+    @Test
+    fun onlyTheEveningSkyIsDeepenedAndNotAtItsHorizon() {
+        for (sky in SkyPanorama.entries) if (sky != SkyPanorama.DUSK) assertEquals(null, sky.grade)
+        val grade = SkyPanorama.DUSK.grade!!
+        assertEquals(SkyPanorama.GRADE_AT.size, grade.size)
+        fun light(c: Int) = (c shr 16 and 0xff) + (c shr 8 and 0xff) + (c and 0xff)
+        assertEquals("the horizon as painted", 0xffffff, grade.last())
+        for (i in 1 until grade.size) assertTrue(light(grade[i]) > light(grade[i - 1]))
+        assertTrue("blue overhead", (grade[0] and 0xff) > (grade[0] shr 16 and 0xff) * 1.5f)
+    }
 }

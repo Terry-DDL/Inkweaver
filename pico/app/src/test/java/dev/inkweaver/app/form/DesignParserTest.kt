@@ -209,4 +209,16 @@ class DesignParserTest {
             assertFalse(d.nature.moves)
         }
     }
+
+    @Test
+    fun theLightBelongsToTheHour() {
+        fun light(mood: String, asked: String) =
+            parsed("""{"kind":"creature","parts":[${ball()}],"world":{"mood":"$mood","light":"$asked"}}""").world.light
+        for (asked in listOf("sun", "moon", "none")) {
+            for (mood in listOf("dawn", "noon", "dusk")) assertEquals("$mood $asked", SkyLight.SUN, light(mood, asked))
+            assertEquals("night $asked", SkyLight.MOON, light("night", asked))
+        }
+        assertEquals(SkyLight.NONE, light("storm", "none"))
+        assertEquals(SkyLight.MOON, light("snow", "moon"))
+    }
 }

@@ -194,13 +194,14 @@ object WorldLight {
 }
 
 /** sRGB gains for low sunlight on meadow pigments, shared by the blades and the distant ground. */
-internal class MeadowLight private constructor(private val sun: FloatArray) {
-    fun gain(channel: Int, exposure: Float): Float = Painter.mix(SHADE[channel], sun[channel], exposure)
+internal class MeadowLight private constructor(private val sun: FloatArray, private val shade: FloatArray = SHADE) {
+    fun gain(channel: Int, exposure: Float): Float = Painter.mix(shade[channel], sun[channel], exposure)
 
     companion object {
         private val SHADE = floatArrayOf(0.92f, 1.02f, 1.10f)
         private val DAWN = MeadowLight(floatArrayOf(1.21f, 1.14f, 0.96f))
-        private val DUSK = MeadowLight(floatArrayOf(1.34f, 1.13f, 0.82f))
+        /** Gold tips over blue violet: the evening parts light from shade more than any other hour. */
+        private val DUSK = MeadowLight(floatArrayOf(1.50f, 1.10f, 0.66f), floatArrayOf(0.74f, 0.80f, 1.16f))
 
         fun forPalette(palette: MoodPalette): MeadowLight? = when (palette) {
             MoodPalette.DAWN -> DAWN
@@ -232,14 +233,16 @@ class Painter(
     private val paintedSun = paintedLight && !night
     internal val meadowLight = if (paintedSun && ground == Ground.GRASS) MeadowLight.forPalette(palette) else null
     private val subjectRim = WorldLight.rimTint(palette)
+    /** A low evening sun: gold on what faces it, blue violet on what does not, and a wider rim. */
+    private val evening = paintedSun && !sea && WorldLight.isDusk(palette)
     private val subjectMood = WorldLight.moodScale(palette)
     private val subjectBounce = WorldLight.groundBounce(palette, ground)
 
     // Under water, sunlight refracts through the surface (Snell's law) while keeping PlacePlan's light side.
     private val aim = if (sea) refractSeaLight(light) else light
-    private val shadow = if (sea) floatArrayOf(0.38f, 0.52f, 0.62f) else SHADOW
-    private val bright = if (sea) floatArrayOf(1.08f, 1.12f, 1.02f) else LIT
-    private val warm = if (sea) floatArrayOf(0.01f, 0.035f, 0.03f) else WARM
+    private val shadow = if (sea) floatArrayOf(0.38f, 0.52f, 0.62f) else if (evening) DUSK_SHADOW else SHADOW
+    private val bright = if (sea) floatArrayOf(1.08f, 1.12f, 1.02f) else if (evening) DUSK_LIT else LIT
+    private val warm = if (sea) floatArrayOf(0.01f, 0.035f, 0.03f) else if (evening) DUSK_WARM else WARM
     private val crest = if (sea) floatArrayOf(0.82f, 0.94f, 0.74f) else GOLD
 
     /** How much of a thing is lost at a distance in metres. Water swallows it much sooner than air. */
@@ -306,8 +309,8 @@ class Painter(
             if (pigment !== Pigment.Light) s = mix(s, floor(s * 4 + 0.5f) / 4, 0.35f)
             // Strong warm rim light along glancing edges facing the sun.
             val edge = (1f - front).coerceIn(0f, 1f)
-            val rimCurve = if (paintedSun) edge * edge * edge * edge else edge * sqrt(edge)
-            val rim = rimCurve * step(-0.20f, 0.45f, facing) * if (sea) 0.34f else 0.78f
+            val rimCurve = if (evening) edge * edge * sqrt(edge) else if (paintedSun) edge * edge * edge * edge else edge * sqrt(edge)
+            val rim = rimCurve * step(-0.20f, 0.45f, facing) * if (sea) 0.34f else if (evening) 0.92f else 0.78f
             if (pigment === Pigment.Light || brush.subject) {
                 val faceW = if (face != null && face.radius > 0f) {
                     val dfx = x - face.x; val dfy = y - face.y; val dfz = z - face.z
@@ -317,10 +320,11 @@ class Painter(
                 } else 0f
                 val sh = when {
                     sea -> WorldLight.SEA_SKIN_SHADOW
+                    evening -> DUSK_SKIN_SHADOW
                     paintedSun -> PAINTED_SKIN_SHADOW
                     else -> WorldLight.SKIN_SHADOW
                 }
-                val litRamp = if (sea) WorldLight.SEA_SKIN_LIT else WorldLight.SKIN_LIT
+                val litRamp = if (sea) WorldLight.SEA_SKIN_LIT else if (evening) DUSK_SKIN_LIT else WorldLight.SKIN_LIT
                 // Face always stays the clearest place even when back-lit or at night.
                 val sEff = max(s, faceW * if (night) 0.80f else 0.70f)
                 // Soft reflected bounce from ground (meadow green, gold sand, blue water) on undersides, kept off the face.
@@ -330,6 +334,7 @@ class Painter(
                 val subRim = rimCurve * step(-0.24f, 0.42f, facing) * when {
                     sea -> 0.32f
                     night -> 0.40f
+                    evening -> 0.95f
                     else -> 0.52f
                 }
                 if (pigment === Pigment.Light) {
@@ -339,7 +344,7 @@ class Painter(
                         val bounced = v * (0.86f + 0.34f * subjectBounce[k])
                         v = mix(v, bounced, bounceW)
                         // Screen-like warm rim glow along sun-facing contour without washing out core pigment.
-                        v = min(v + subRim * subjectRim[k] * 0.32f, 1.06f)
+                        v = if (evening) min(v + subRim * subjectRim[k] * 0.85f, 1.24f) else min(v + subRim * subjectRim[k] * 0.32f, 1.06f)
                         val moodK = if (night) mix(subjectMood[k], min(subjectMood[k] + 0.24f, 0.94f), faceW) else subjectMood[k]
                         c[k] = (v * moodK * min(depth, 1f)).coerceIn(0f, 1f)
                     }
@@ -372,7 +377,8 @@ class Painter(
                     val lit = b[k] * bright[k] + warm[k]
                     val coolShade = b[k] * shadow[k]
                     c[k] = mix(mix(coolShade, lit, s), paper[k], (if (sea) 0.10f else 0.06f) * s) * depth
-                    c[k] = mix(c[k], min(c[k] * 0.45f + moonRim[k] * (0.55f + 0.45f * b[k]), 1f), rim)
+                    val rimColor = if (evening) subjectRim[k] else moonRim[k]
+                    c[k] = mix(c[k], min(c[k] * 0.45f + rimColor * (0.55f + 0.45f * b[k]), 1f), rim)
                     c[k] = mix(b[k], c[k], brush.shade)
                 }
                 if (grade > 0f) {
@@ -457,6 +463,11 @@ class Painter(
 
     companion object {
         private val PAINTED_SKIN_SHADOW = floatArrayOf(0.80f, 0.87f, 0.88f)
+        private val DUSK_SKIN_SHADOW = floatArrayOf(0.72f, 0.74f, 0.94f)
+        private val DUSK_SKIN_LIT = floatArrayOf(1.06f, 0.97f, 0.82f)
+        private val DUSK_SHADOW = floatArrayOf(0.54f, 0.58f, 0.94f)
+        private val DUSK_LIT = floatArrayOf(1.42f, 1.12f, 0.74f)
+        private val DUSK_WARM = floatArrayOf(0.09f, 0.035f, -0.015f)
         /**
          * The direction of a picture that has no world around it: single things, and the tones that a plant or a stone
          * holds in itself. A world has its own, from its [PlacePlan].
