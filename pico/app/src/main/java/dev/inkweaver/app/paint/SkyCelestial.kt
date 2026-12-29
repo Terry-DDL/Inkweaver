@@ -21,9 +21,6 @@ object SkyCelestial {
     const val DISC_ANGLE_RAD = 0.080f
     const val SEGMENTS = 96
 
-    /** Radius of the painted evening sun in radians, so that the hills can leave it free. */
-    const val EVENING_DISC = 0.060f
-
     /** Mood-specific sun/moon elevation so dawn, noon, and dusk feel unmistakably distinct (IW-78 3d). */
     fun sunDirFor(mood: Mood): FloatArray = when (mood) {
         Mood.DAWN -> normalize(0.62f, 0.24f, -0.74f)

@@ -122,9 +122,9 @@ internal object Ridges {
         /** [m], no taller than leaves the low evening sun free over it. */
         fun underSun(m: Mountain): Mountain {
             val middle = wrap(sunAz - m.at) * range.radius / m.half
-            val wide = (SkyCelestial.EVENING_DISC + 0.03f) * range.radius / m.half
+            val wide = (EVENING_DISC + 0.03f) * range.radius / m.half
             val top = (0..8).maxOf { val u = middle + wide * (it / 4f - 1f); if (abs(u) > 1f) 0f else skyline(m, u) }
-            val free = SkyPlan.VIEWER_Y + range.radius * tan(SkyPanorama.DUSK.elevation - SkyCelestial.EVENING_DISC - 0.005f)
+            val free = SkyPlan.VIEWER_Y + range.radius * tan(SkyPanorama.DUSK.elevation - EVENING_DISC - 0.005f)
             if (top * m.height <= free) return m
             return Mountain(m.at, free / top, m.half, m.seed, m.tops, m.character, m.lean)
         }

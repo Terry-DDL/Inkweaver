@@ -173,10 +173,10 @@ class PainterTest {
                     val p = batch.positions
                     for (i in p.indices step 3) {
                         val off = kotlin.math.atan2(p[i], -p[i + 2]) - place.sunAzimuth
-                        if (abs(off) > SkyCelestial.EVENING_DISC * 0.7f) continue
+                        if (abs(off) > EVENING_DISC * 0.7f) continue
                         val up = kotlin.math.atan2(p[i + 1] - SkyPlan.VIEWER_Y, hypot(p[i], p[i + 2]))
                         // Brush marks and summit detail may rise a little over the skyline.
-                        assertTrue("seed $seed $style: $up over $disc", up < disc - SkyCelestial.EVENING_DISC * 0.5f)
+                        assertTrue("seed $seed $style: $up over $disc", up < disc - EVENING_DISC * 0.5f)
                     }
                 }
             }
