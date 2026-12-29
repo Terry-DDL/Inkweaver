@@ -383,9 +383,18 @@ object Anatomy {
     private fun legs(parts: List<Part>, details: List<Detail>, head: Head, front: Float): Pair<List<Part>, List<Detail>> {
         val (low, height) = extent(parts.filter { !(it is Ball && it.cut) })
         val ground = low + GROUND_SHARE * height
+        // A low joint with a continuation in a waving spine is part of the body.
+        fun spineJoint(p: Limb): Boolean {
+            if (p.move != PartMove.WAVE) return false
+            val n = p.nodes
+            val end = if (n[1] <= n[n.size - 3]) 0 else n.size - 4
+            val tip = P3(n[end], n[end + 1], n[end + 2])
+            return parts.any { it is Limb && it !== p && distance(it, tip) <= 0f }
+        }
         val legs = parts.indices.filter { i ->
             val p = parts[i]
-            p is Limb && p !== head.torso && p.move != PartMove.FLAP && p.nodes.size >= 12 && reachesGround(p, low, height)
+            p is Limb && p !== head.torso && p.move != PartMove.FLAP && p.nodes.size >= 12 &&
+                reachesGround(p, low, height) && !spineJoint(p)
         }
         if (legs.isEmpty()) return parts to details
         val count = legs.sumOf { (if (parts[it].mirror) 2 else 1).toInt() }

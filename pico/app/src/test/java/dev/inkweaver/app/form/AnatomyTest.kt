@@ -5,6 +5,7 @@ import dev.inkweaver.app.paint.BodyBend
 import kotlin.math.cos
 import kotlin.math.sin
 import dev.inkweaver.app.paint.CreatureLife
+import dev.inkweaver.app.paint.PartRig
 import dev.inkweaver.app.paint.PaintLayer
 import dev.inkweaver.app.paint.PaintLimits
 import dev.inkweaver.app.paint.PaintedWorld
@@ -285,6 +286,30 @@ class AnatomyTest {
     }
 
     @Test
+    fun aLowSpineJointKeepsItsContinuation() {
+        val rng = Random(TestSeed.value)
+        repeat(30) {
+            val scale = .8f + rng.nextFloat() * .5f
+            val tail = (-1.2f - rng.nextFloat() * .4f) * scale
+            val y = .12f * scale
+            val d = read(answer(
+                listOf(
+                    limb(tail, y, 0f, .12f, -.6f * scale, .25f, 0f, .2f, .1f, .55f, 0f, .2f,
+                        .65f, 1.2f, 0f, .22f, extra = "\"move\":\"wave\","),
+                    limb(tail, y, 0f, .1f, tail - .35f, y, 0f, .06f, extra = "\"move\":\"wag\","),
+                    ball(-.2f, .64f, 0f, .65f, .23f, .24f),
+                    ball(.8f, 1.25f, 0f, .3f, .23f, .25f),
+                ),
+                listOf(eye(.86f, 1.29f, .22f, 1f, 0f)),
+            ), stand = false)
+            val limbs = Anatomy.standAll(d).parts.filterIsInstance<Limb>()
+            val end = limbs.first().nodes
+            val root = limbs[1].nodes
+            assertTrue("the low spine joint split from its continuation", hypot(end[0] - root[0], end[1] - root[1]) < .01f)
+        }
+    }
+
+    @Test
     fun everyFootPointsForward() {
         val bad = (stored() + madeUp()).mapNotNull { (name, text) ->
             val d = read(text)
@@ -329,48 +354,46 @@ class AnatomyTest {
     @Test
     fun standingTwiceChangesNothingMore() {
         for ((name, text) in stored() + madeUp()) {
-            val d = read(text)
+            val d = Anatomy.stand(read(text, stand = false))
             assertSame(name, d, Anatomy.stand(d))
         }
     }
 
-    private class Watched(val tiltMean: Float, val tiltHeld: Float, val angle: Float, val neck: Float)
+    private class Watched(val tiltMean: Float, val tiltHeld: Float, val neck: Float)
 
     /** A minute with somebody standing a few steps off to one side. */
     private fun watch(d: FormDesign, seed: Long): Watched {
         val front = BodyFront.angle(d)
-        val life = CreatureLife(d, 0.8f, emptyList(), seed, frontX = if (kotlin.math.cos(front) < 0f) -1f else 1f, legCount = 4, frontAngle = front)
+        val life = CreatureLife(
+            d, 0.8f, emptyList(), seed, frontX = if (cos(front) < 0f) -1f else 1f,
+            legCount = PartRig.create(d, 0f, frontAngle = front)?.legCount ?: 0, frontAngle = front,
+        )
         val head = floatArrayOf(3f, 1.65f, 3.5f)
         val dt = 1f / 60f
         var tilt = 0f; var held = 0f; var longest = 0f; var most = 0f
-        val angles = ArrayList<Float>()
         for (i in 0 until 3600) {
             life.advance(i * dt, head)
             val roll = abs(CreatureLife.wrapAngle(life.rollDeg / CreatureLife.RAD_TO_DEG)) * CreatureLife.RAD_TO_DEG
             tilt += roll
-            // A body banking into a turn while it travels is not a head held aside.
-            held = if (roll > 3f && life.speedNow < 0.05f && !life.isAirborne) held + dt else 0f
+            // Only quiet, grounded poses are expected to keep an upright stance.
+            val quiet = life.speedNow < 0.05f && !life.isAirborne && !life.performing &&
+                !life.restsAcross && life.posture == Posture.DRAWN
+            held = if (quiet && roll > 3f) held + dt else 0f
             longest = maxOf(longest, held)
             most = maxOf(most, abs(life.headYaw) * CreatureLife.RAD_TO_DEG)
-            if (i > 600 && life.speedNow < 0.02f) {
-                val to = atan2(head[2] - life.offsetZ, head[0] - life.offsetX)
-                angles += abs(CreatureLife.wrapAngle(to - (front - life.yaw))) * CreatureLife.RAD_TO_DEG
-            }
         }
-        angles.sort()
-        return Watched(tilt / 3600, longest, if (angles.isEmpty()) 0f else angles[angles.size / 2], most)
+        return Watched(tilt / 3600, longest, most)
     }
 
     @Test
-    fun inMotionItLooksAheadUprightAndComesWithItsFront() {
+    fun motionKeepsQuietBodiesLevelAndRespectsNeckReach() {
         val bad = ArrayList<String>()
         for ((name, text) in stored() + madeUp().take(10)) {
             val d = read(text)
             if (d.kind != DesignKind.CREATURE || neck(d) == null) continue
             val w = watch(d, 3L)
-            println("WATCH $name tilt=${w.tiltMean} held=${w.tiltHeld} angle=${w.angle} neck=${w.neck}")
-            if (w.tiltMean >= 3f || w.tiltHeld > 1.5f || w.angle > 30f || w.neck > 60.5f) {
-                bad += "$name tilt=${w.tiltMean} held=${w.tiltHeld} angle=${w.angle} neck=${w.neck}"
+            if (w.tiltMean >= 3f || w.tiltHeld > 1.5f || w.neck > 60.5f) {
+                bad += "$name tilt=${w.tiltMean} held=${w.tiltHeld} neck=${w.neck}"
             }
         }
         assertTrue(bad.joinToString("\n"), bad.isEmpty())

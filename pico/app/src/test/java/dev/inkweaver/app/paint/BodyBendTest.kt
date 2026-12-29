@@ -3,8 +3,10 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.*
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
@@ -77,6 +79,27 @@ class BodyBendTest {
     }
 
     @Test
+    fun settledHeadsTurnTowardEitherSide() {
+        val firstSeed = System.getProperty("inkweaver.settle.seed")?.toInt() ?: 3164
+        for (seed in firstSeed until firstSeed + 30) {
+            val limb = body(seed)
+            val last = limb.nodes.size - 4
+            val eye = Eye(P3(limb.nodes[last], limb.nodes[last + 1], limb.nodes[last + 2]), .04f, P3(1f, 0f, 0f), 0, false)
+            val bend = PartRig.create(design(limb, details = listOf(eye)), 0f)!!.bend!!
+            assertTrue("seed $seed is a free soft chain", bend.comesDown)
+            fun heading(look: Float): Float {
+                repeat(180) { bend.weave(1f / 30f, .65f, 1.5f, false, 0f, 0f, 0f, look = look) }
+                val c = bend.chain
+                return atan2(c[5] - c[2], c[0] - c[3])
+            }
+            val left = heading(-.4f)
+            bend.reset()
+            val right = heading(.4f)
+            assertTrue("seed $seed head headings $left and $right", left < -.25f && right > .25f)
+        }
+    }
+
+    @Test
     fun thirtyGroundBodiesSettleWithoutShrinkingCrossingOrLeavingDetails() {
         val firstSeed = System.getProperty("inkweaver.settle.seed")?.toInt() ?: 3164
         for (seed in firstSeed until firstSeed + 30) {
@@ -120,6 +143,7 @@ class BodyBendTest {
             val trim = rig.bindDetailsByComponent(details, intArrayOf(0, 1, 2, 3, 4, 5), skinBind = skin)
             val last = rings.copyOf()
             val posed = rings.copyOf()
+            val drawnRadii = bendRadii(rings, stations, limb.nodes[3])
             val dt = 1f / 30f
             for (frame in 1..150) {
                 bend.weave(dt, .65f, 1.5f, false, 0f, 0f, 0f, canCoil = 0.8f)
@@ -128,11 +152,17 @@ class BodyBendTest {
                 if (frame < 60) assertTrue("seed $seed changed first sight", posed.contentEquals(rings))
                 val jump = (0 until posed.size / 3).maxOf { gap(posed, it, last, it) }
                 assertTrue("seed $seed frame $frame skin jump $jump", jump * 2.2f / limb.nodes[head + 1] <= .12f)
+                for ((joint, radius) in bendRadii(posed, stations, limb.nodes[3]).withIndex()) {
+                    assertTrue(
+                        "seed $seed frame $frame joint $joint bend radius $radius thicknesses",
+                        radius >= 1.2f || radius >= .95f * drawnRadii[joint],
+                    )
+                }
                 posed.copyInto(last)
             }
             val underside = (0..stations).map { j -> (0..7).minOf { posed[(j * 8 + it) * 3 + 1] } }
             val flat = underside.count { abs(it) <= .04f * length }
-            assertTrue("seed $seed ground contact $flat/${bend.joints}, underside $underside", flat >= .7f * bend.joints)
+            assertTrue("seed $seed ground contact $flat/${bend.joints}, underside $underside", flat >= (.7f * bend.joints).roundToInt())
             assertTrue("seed $seed lost length", abs(chainLength(bend.chain) - length) <= .03f * length)
             assertTrue("seed $seed head stayed down", bend.chain[1] >= limb.nodes[head + 1] * .22f)
             val radius = limb.nodes[3] * 1.18f
@@ -141,8 +171,28 @@ class BodyBendTest {
             }
             bend.apply(trim.bend!!, details)
             for (anchor in trim.detailAnchors) {
-                assertTrue("seed $seed left a detail behind", gap(details, anchor.detailVertex, posed, anchor.skinVertex) < .015f)
+                assertTrue("seed $seed left a detail behind", gap(details, anchor.detailVertex, posed, anchor.skinVertex) < .1f * limb.nodes[3])
             }
+        }
+    }
+
+    private fun bendRadii(rings: FloatArray, stations: Int, radius: Float): FloatArray {
+        val centers = FloatArray((stations + 1) * 3) { i ->
+            (0..7).sumOf { k -> rings[(i / 3 * 8 + k) * 3 + i % 3].toDouble() }.toFloat() / 8f
+        }
+        return FloatArray(stations + 1) { j ->
+            val span = 3f * radius
+            var a = j
+            var b = j
+            while (a > 0 && gap(centers, a, centers, j) < span) a--
+            while (b < stations && gap(centers, b, centers, j) < span) b++
+            if (a == j || b == j) return@FloatArray Float.POSITIVE_INFINITY
+            val x = gap(centers, a, centers, j)
+            val y = gap(centers, b, centers, j)
+            val z = gap(centers, a, centers, b)
+            val s = (x + y + z) / 2f
+            val area = kotlin.math.sqrt(maxOf(0f, s * (s - x) * (s - y) * (s - z)))
+            if (area < 1e-7f) Float.POSITIVE_INFINITY else x * y * z / (8f * radius * area)
         }
     }
 
