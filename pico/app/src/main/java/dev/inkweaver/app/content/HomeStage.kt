@@ -46,6 +46,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -259,6 +260,7 @@ fun HomeStage(
     val storyJob = remember { arrayOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val hands = remember { HandStage(context) }
+    val density = LocalDensity.current.density
     // The signs of what a thing under the resting hand can do; made with the stage.
     val choosing = remember { arrayOfNulls<RestChoose>(1) }
     // What the system's pointer and the hand hold of the jade seal; either one holds it.
@@ -843,6 +845,7 @@ fun HomeStage(
                 held?.z ?: mix(from?.z ?: (c.z + DeskLayout.SEAL_Z), target.z),
                 pitch = 90f * share, roll = firstPress.rockDeg(),
             )
+            paperDeskProp.sealHome(share <= 0f && held == null)
             things.first.glow(firstPress.hover * 0.8f)
             things.second.entity.stand(
                 c.x + DeskLayout.SECOND_SEAL_X, c.y + DeskLayout.LEDGE_TOP + SealPress.LIFT_M * restingPress.hover,
@@ -863,8 +866,9 @@ fun HomeStage(
             val off = stageOff()
             byHead.place(Home(-off.x, -off.z))
             fun measured(at: Vector3): P3 {
+                // What hangs under byHead is seen at its own numbers: the offset of the stage is not taken off a second time.
                 val drawn = homeRoot.convertPositionTo(at, null) ?: at
-                return P3(drawn.x - off.x, drawn.y, drawn.z - off.z)
+                return P3(drawn.x, drawn.y, drawn.z)
             }
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             val eyes = headView(hmdTracking)?.let { P3(it.x, it.y, it.z) }
@@ -875,7 +879,7 @@ fun HomeStage(
             handsMs = nowMs
             val active = inkState.activeStroke?.points?.lastOrNull()
             val pen = if (!atDesk) null else active?.let {
-                val spot = PaperSpot(it.x / FreeInkState.PAPER_WIDTH + 0.5f, 0.5f - it.y / FreeInkState.PAPER_HEIGHT)
+                val spot = inkSpot(it.x, it.y, canvasBounds.width * density, canvasBounds.height * density)
                 measured(onSheet(spot, canvasBounds))
             }
             val being = if (isEntered && !frame.waitingInk) being()?.let(BeingSpace::of) else null
@@ -915,6 +919,8 @@ fun HomeStage(
                     jadeSeal = jadeAt[0],
                     being = being,
                     pen = pen,
+                    // On the way in, from the seal until the world stands in colour.
+                    away = !isReturning && if (isEntered) frame.bloomProgress < 1f else deskFlow.step == DeskStep.STAMPED,
                     far = { ray -> if (!isEntered) onPlane(ray)?.let { (it - ray.origin).length() } ?: 1.2f else near(ray) ?: WORLD_FAR_M },
                     open = !isEntered || aim?.let(::near) != null,
                     takes = if (isEntered) padHeld[0] else firstPress.pressing || pressWaits[0],
@@ -977,7 +983,7 @@ fun HomeStage(
                     kotlin.math.abs(it.y - c.y) <= ContractToWorldTransform.PAPER_PANEL_HEIGHT_M * 0.5f &&
                     kotlin.math.abs(it.z - c.z) <= SEAL_OFF_SHEET_M
             } == true
-            carried[0] = hands.sealAt?.let { homeRoot.convertPositionFrom(Vector3(it.x + off.x, it.y, it.z + off.z), null) }
+            carried[0] = hands.sealAt?.let { homeRoot.convertPositionFrom(Vector3(it.x, it.y, it.z), null) }
             if (hands.sealLetGo && overSheet) pressFirst()
             hands.petted?.let { p ->
                 if (!press.stroke(hands.pettedBy ?: return@let)) return@let
@@ -1151,10 +1157,10 @@ fun HomeStage(
             worldSound.attachTo(homeRoot::addChild, worldController.rootEntity::addChild)
             paperProxy.attachTo { homeRoot.addChild(it) }
             delay(STEP_MS)
-            paperDeskProp.attachTo { homeRoot.addChild(it) }
+            paperDeskProp.attachTo(context) { homeRoot.addChild(it) }
             delay(STEP_MS)
             homeRoot.addChild(paperEntity)
-            val onDesk = DeskThings(seals.stone(SealKind.FIRST), seals.stone(SealKind.SECOND), seals.bowl())
+            val onDesk = DeskThings(seals.stone(SealKind.FIRST), seals.stone(SealKind.SECOND), seals.bowl(paperDeskProp.thingSkin))
             desk[0] = onDesk
             for (thing in listOf(onDesk.first.entity, onDesk.second.entity, onDesk.bowl)) homeRoot.addChild(thing)
             val c2 = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
@@ -1216,7 +1222,7 @@ fun HomeStage(
             // They go with the desk.
             desk[0]?.show(deskThingsShare(w, frame.paperOpacity))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
-            paperProxy.update(proxyActive, frame, timeline.phase, worldController.subjectStageSpan())
+            paperProxy.update(proxyActive, frame, timeline.phase)
             paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f)
@@ -1224,7 +1230,7 @@ fun HomeStage(
             if (sharedReady) {
                 worldController.applyState(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
-                    deferPlacement = true,
+                    deferPlacement = true, opening = frame.opening, openSolid = frame.openSolid,
                 )
                 worldController.holdAtRim(if (isEntered && !frame.waitingInk) debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController) else null)
                 val head = if (frame.waitingInk) null else (debugHeadOverride() ?: headInSubjectLocal(hmdTracking, worldController))
