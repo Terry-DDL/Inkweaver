@@ -47,7 +47,8 @@ class VillageTest {
     @Test
     fun everyHouseHasItsOwnTurnSoThatASideIsSeen() {
         for (case in cases()) {
-            val turns = houses(WorldLayout.of(case.design, case.seed)).map(::turn)
+            // A drawn house keeps the way it was drawn, but for a small turn.
+            val turns = houses(WorldLayout.of(case.design, case.seed)).filter { !it.drawnScenery }.map(::turn)
             for (t in turns) assertTrue("turned $t at ${case.seed}", abs(t) in 14.9f..50.1f)
             for (i in turns.indices) for (j in 0 until i) {
                 assertTrue("equal turn ${turns[i]} at ${case.seed}", abs(abs(turns[i]) - abs(turns[j])) > 1f)
@@ -60,6 +61,7 @@ class VillageTest {
         var villages = 0
         var inRow = 0
         var deep = 0
+        var asked = 0
         var seen = 0
         var stood = 0
         for (case in cases()) {
@@ -69,14 +71,80 @@ class VillageTest {
             villages++
             stood += all.size
             seen += all.count { abs(atan2(it.x, WorldLayout.VIEWER_Z - it.z)) <= 0.91f }
-            for (i in all.indices) for (j in 0 until i) for (k in 0 until j) if (WorldLayout.rowOf(all[i], all[j], all[k])) inRow++
+            // Three that were drawn in a row stay in a row.
+            for (i in all.indices) for (j in 0 until i) for (k in 0 until j) {
+                if (listOf(all[i], all[j], all[k]).all { it.drawnScenery }) continue
+                if (WorldLayout.rowOf(all[i], all[j], all[k])) inRow++
+            }
             val far = all.map { WorldLayout.fromStart(it.x, it.z) }
-            if (far.max() > far.min() * 1.35f) deep++
+            // Drawn houses stand as deep as they were drawn; only the asked ones are set near and far.
+            if (all.any { it.drawnScenery }) continue
+            asked++
+            if (far.max() > far.min() * 1.15f) deep++
         }
         assertTrue("only $villages villages", villages >= 12)
         assertEquals("rows of three", 0, inRow)
         assertTrue("$seen of $stood houses in the first view", seen * 10 >= stood * 8)
-        assertTrue("$deep of $villages villages reach from near to far", deep * 10 >= villages * 8)
+        assertTrue("$deep of $asked villages reach from near to far", asked >= 6 && deep * 10 >= asked * 6)
+    }
+
+    @Test
+    fun aDrawnHouseKeepsItsPlace() {
+        val places = listOf(-9f to -18f, 1f to -22f, 10f to -16f).map { Placement(WorldKind.HOUSE, it.first, it.second, 1f) }
+        val plan = WorldPlan(Mood.NOON, Ground.GRASS, Ridge.HILLS, SkyLight.SUN, emptyList(), places)
+        val design = FormDesign("", "", DesignKind.LANDSCAPE, null, Skin(SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f), emptyList(), emptyList(), plan)
+        val rng = Random(TestSeed.value)
+        repeat(8) {
+            val seed = rng.nextLong(1, 1_000_000)
+            val built = houses(WorldLayout.of(design, seed))
+            // The scene composer sets the drawing before the person; from there the village moves nothing.
+            val drawn = composeScenery(
+                places.map { WorldItem(it.kind, it.x, 0f, it.z, 0f, it.scale, drawnScenery = true) },
+                emptyList(), plan, Land.FLAT, seed, CancelCheck.NEVER,
+            )
+            for (p in drawn) assertTrue(
+                "drawn house at ${p.x}, ${p.z} moved at $seed: ${built.map { it.x to it.z }}",
+                built.any { hypot(it.x - p.x, it.z - p.z) < 0.5f },
+            )
+        }
+    }
+
+    @Test
+    fun theLongHouseIsNearestAndNoAskedHouseStandsFarAway() {
+        val rng = Random(TestSeed.value)
+        val grounds = listOf(Ground.GRASS to Ridge.HILLS, Ground.GRASS to Ridge.KARST, Ground.SNOW to Ridge.PEAKS)
+        repeat(18) { n ->
+            val (ground, ridge) = grounds[n % 3]
+            val plan = WorldPlan(Mood.NOON, ground, ridge, SkyLight.SUN, listOf(Scatter(WorldKind.HOUSE, 3), Scatter(WorldKind.ROCK, 4)), emptyList())
+            val design = FormDesign("", "", DesignKind.LANDSCAPE, null, Skin(SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f), emptyList(), emptyList(), plan)
+            val seed = rng.nextLong(1, 1_000_000)
+            val placed = placedItems(WorldLayout.of(design, seed).items, seed).filter { it.item.kind == WorldKind.HOUSE }
+                .sortedBy { WorldLayout.fromStart(it.item.x, it.item.z) }
+            assertEquals("near one at $seed", HouseCraft.LONG, placed.first().variant % HouseCraft.SHAPES)
+            val far = placed.map { WorldLayout.fromStart(it.item.x, it.item.z) }
+            assertTrue("too far $far at $seed", far.all { it <= 24.1f })
+        }
+    }
+
+    @Test
+    fun twoHousesAreReadInTheFirstViewOfEachDrawnWorld() {
+        // The three worlds of the picture sheet.
+        val worlds = listOf(
+            Triple(Ground.GRASS, Ridge.HILLS, listOf(-9f to -8f, 0f to -10f, 9f to -8f)),
+            Triple(Ground.GRASS, Ridge.KARST, listOf(-12f to -10f, -5f to -12f, 8f to -11f)),
+            Triple(Ground.SNOW, Ridge.PEAKS, listOf(3f to -9f, 10f to -10f, -10f to -12f)),
+        )
+        val rng = Random(TestSeed.value)
+        for ((ground, ridge, at) in worlds) repeat(6) {
+            val places = at.map { Placement(WorldKind.HOUSE, it.first, it.second, 1f) }
+            val plan = WorldPlan(Mood.NOON, ground, ridge, SkyLight.SUN, emptyList(), places)
+            val design = FormDesign("", "", DesignKind.LANDSCAPE, null, Skin(SkinPattern.NONE, 0xefe4cf, 0x2a2220, 0f), emptyList(), emptyList(), plan)
+            val seed = rng.nextLong(1, 1_000_000)
+            val read = houses(WorldLayout.of(design, seed)).count {
+                WorldLayout.fromStart(it.x, it.z) <= 19f && abs(atan2(it.x, WorldLayout.VIEWER_Z - it.z)) <= 0.75f
+            }
+            assertTrue("$read houses read on $ground $ridge at $seed", read >= 2)
+        }
     }
 
     @Test
