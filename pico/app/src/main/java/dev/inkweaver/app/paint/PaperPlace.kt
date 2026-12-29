@@ -16,7 +16,6 @@ import com.pico.spatial.core.ecs.resource.MaterialCullingMode
 import com.pico.spatial.core.ecs.resource.MeshModel
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.UnlitMaterial
-import dev.inkweaver.app.content.CocoonMotion
 import dev.inkweaver.app.content.smoothstep
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -50,9 +49,8 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
     /** The sheet has stood open once: from then on the land may come. */
     private var opened = false
     private var released = false
-    /** The sheet's panel has given way to paper that writes no depth. */
-    private var sheetAway = false
-    private var mask: Entity? = null
+    /** What a seal on its way down leaves of the land, see [PaperPlaceTones.landBeforeSeal]. */
+    private var beforeSeal = 1f
 
     /** Sky and floor, at once: from the first frame there is paper all round. */
     fun build() {
@@ -60,33 +58,6 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         sheets += add("PaperSky", recolour(sky) { PaperPlaceTones.sky(it.x, it.y, it.z) }, BlendingMode.OPAQUE, SKY_ORDER).entity
         val floor = WorldSkyGround.buildGroundDisc(segU = 48, segR = 8, y = FLOOR_Y)
         sheets += add("PaperFloor", recolour(floor) { PaperPlaceTones.floor(it.x, it.z) }, BlendingMode.OPAQUE, FLOOR_ORDER).entity
-        buildMask()
-    }
-
-    /**
-     * Unseen, just behind the sheet: it only writes depth, after the paper all round and before the land, so that no
-     * land is drawn over the sheet once the panel that hid it is gone (IW-434).
-     */
-    private fun buildMask() {
-        val columns = PaperPlaceTones.MASK_COLUMNS
-        val places = (0..columns).flatMap { c ->
-            listOf(-1f, 1f).map { side -> PaperPlaceTones.mask(2f * c / columns - 1f, side).let { Vector3(it[0], it[1], it[2]) } }
-        }
-        val triangles = (0 until columns).flatMap { c -> (c * 2).let { listOf(it, it + 2, it + 3, it, it + 3, it + 1) } }
-        val data = PreparedMeshData(
-            MeshModel(positions = places, triangleIndices = triangles, normals = null, uv0 = places.map { Vector2(0.5f, 0.5f) }, colors = places.map { Color4(1f, 1f, 1f, 1f) }),
-            BoundingBox(Vector3.ZERO, Vector3(CocoonMotion.RADIUS, places.maxOf { abs(it.y) }, CocoonMotion.RADIUS)),
-        )
-        val made = add("PaperSheetMask", data, BlendingMode.TRANSPARENT, FLOOR_ORDER, opacity = MASK_OPACITY, depthWrite = true)
-        made.entity.components[ModelComponent::class.java]?.isVisible = false
-        mask = made.entity
-    }
-
-    /** See [sheetAway]. */
-    fun setSheetAway(away: Boolean) {
-        if (away == sheetAway) return
-        sheetAway = away
-        showAll()
     }
 
     /**
@@ -99,7 +70,7 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         whileSeen(seen, { released }, System::nanoTime, { delay(TICK_MILLIS) }) { time ->
             for ((part, bands) in land) for ((band, painted) in bands) {
                 val soaked = PaperPlaceTones.arrival(part, band, time)
-                if (soaked != painted.soaked) { painted.soaked = soaked; painted.material.setOpacity(soaked * share) }
+                if (soaked != painted.soaked) { painted.soaked = soaked; painted.material.setOpacity(soaked * share * beforeSeal) }
             }
             turn(InkPart.MIST, time * MIST_DEGREES)
             // The cranes go to the right, the other way round from the angle.
@@ -145,11 +116,21 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         showAll()
     }
 
-    /** How much of the arrived land is seen, see [PaperPlaceTones.landShare]. */
+    /** How much of the arrived land is seen, see [PaperPlaceTones.land]. */
     fun setLandShare(value: Float) {
         if (value == share) return
         share = value
-        for (bands in land.values) for (p in bands.values) p.material.setOpacity(p.soaked * share)
+        shade()
+    }
+
+    fun setBeforeSeal(value: Float) {
+        if (value == beforeSeal) return
+        beforeSeal = value
+        shade()
+    }
+
+    private fun shade() {
+        for (bands in land.values) for (p in bands.values) p.material.setOpacity(p.soaked * share * beforeSeal)
         showAll()
     }
 
@@ -161,11 +142,9 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
 
     private fun showAll() {
         for (e in sheets) e.components[ModelComponent::class.java]?.isVisible = shown
-        val landShown = shown && rangesShown && share > UNSEEN
+        val landShown = shown && rangesShown && share * beforeSeal > UNSEEN
         for (bands in land.values) for (p in bands.values) p.entity.components[ModelComponent::class.java]?.isVisible = landShown
         seen.value = landShown && opened
-        // Only while there is land to keep off the sheet: nothing of a world is ever behind it.
-        mask?.components?.get(ModelComponent::class.java)?.isVisible = landShown && sheetAway
     }
 
     fun release() {
@@ -173,7 +152,6 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         // Whoever waits for the land to be seen wakes and ends.
         seen.value = true
         sheets.clear()
-        mask = null
         land.clear()
         root.destroy(true)
         meshes.forEach { it.close() }; meshes.clear()
@@ -205,9 +183,9 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         )
     }
 
-    private fun add(name: String, data: PreparedMeshData, blending: BlendingMode, order: Int, at: Vector3 = Vector3.ZERO, opacity: Float = 1f, depthWrite: Boolean = false): Painted {
+    private fun add(name: String, data: PreparedMeshData, blending: BlendingMode, order: Int, at: Vector3 = Vector3.ZERO, opacity: Float = 1f): Painted {
         val mesh = PaintedBatchRenderer.uploadMesh(data, "inkweaver_$name").also { meshes += it }
-        val material = PaintedBatchRenderer.makeMaterial(null, null, blending, MaterialCullingMode.NONE, depthWrite, opacity).also { materials += it }
+        val material = PaintedBatchRenderer.makeMaterial(null, null, blending, MaterialCullingMode.NONE, false, opacity).also { materials += it }
         val entity = ModelEntity(mesh, material).apply {
             setName(name)
             components[DrawOrderGroupComponent::class.java] = DrawOrderGroupComponent(drawOrderGroup, order)
@@ -238,7 +216,5 @@ internal class PaperPlace(private val drawOrderGroup: DrawOrderGroup, private va
         private const val BOAT_DEGREES = 0.5f
         private const val TICK_MILLIS = 33L
         private const val UNSEEN = 0.005f
-        /** Nobody sees this much white, and nothing skips it as empty. */
-        private const val MASK_OPACITY = 0.002f
     }
 }

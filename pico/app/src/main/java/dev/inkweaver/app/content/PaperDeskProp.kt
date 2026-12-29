@@ -57,6 +57,7 @@ internal class PaperDeskProp {
     private val leftRod = group("InkDeskRodLeft")
     private val rightRod = group("InkDeskRodRight")
     private var rodsThere = false
+    private var rodsAway = false
     /** The scroll in flight closed, blank or with its seal. */
     private lateinit var closedBlank: Entity
     private lateinit var closedSealed: Entity
@@ -285,8 +286,8 @@ internal class PaperDeskProp {
     }
 
     private fun showRods() {
-        leftRod.enabled = rodsThere
-        rightRod.enabled = rodsThere
+        leftRod.enabled = rodsThere && !rodsAway
+        rightRod.enabled = rodsThere && !rodsAway
     }
 
     /** [open] 0 both rods side by side in the middle, 1 at the sheet's edges. */
@@ -327,7 +328,10 @@ internal class PaperDeskProp {
     }
 
     /** [backed] is false while the sheet is on its way: what backs it would hide it as it sinks. */
-    fun setVisible(show: Boolean, opacity: Float = 1f, backed: Boolean = true) {
+    fun setVisible(show: Boolean, opacity: Float = 1f, backed: Boolean = true, rods: Boolean = true) {
+        // The way in's own rods have left from here: these would stay behind them as two seams.
+        rodsAway = !rods
+        showRods()
         backing?.enabled = backed
         // Desk and frame go as the timeline says, and come back the same way.
         val eff = if (show) opacity else 0f

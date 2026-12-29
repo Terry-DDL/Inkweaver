@@ -2,8 +2,8 @@ package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.TestSeed
 import dev.inkweaver.app.content.CocoonMotion
-import dev.inkweaver.app.content.ContractToWorldTransform
 import dev.inkweaver.app.content.EnterWorldTimeline
+import dev.inkweaver.app.content.SealPress
 import dev.inkweaver.app.form.Ridge
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -56,7 +56,7 @@ class PaperPlaceTonesTest {
     private fun way(silk: Boolean, stay: Float, dice: Random, seen: (returning: Boolean, waySec: Float, desk: Float, share: Float) -> Unit) {
         val timeline = EnterWorldTimeline()
         fun tell(returning: Boolean) =
-            seen(returning, timeline.waySec, timeline.paperOpacity, PaperPlaceTones.landShare(timeline.paperOpacity, timeline.waySec, returning))
+            seen(returning, timeline.waySec, timeline.paperOpacity, PaperPlaceTones.land(timeline.paperOpacity, returning, arriving = timeline.phase != EnterWorldTimeline.Phase.PAPER))
         timeline.onEnter()
         var time = 0f
         while (time < stay) {
@@ -80,7 +80,8 @@ class PaperPlaceTonesTest {
         repeat(40) {
             val silk = dice.nextBoolean()
             val stay = 2f + dice.nextFloat() * 70f
-            var before = 1f
+            // Gone already when the sheet starts: the seal's press took it.
+            var before = 0f
             var back = 0f
             way(silk, stay, dice) { returning, waySec, desk, share ->
                 val said = "seed=${TestSeed.value} silk=$silk stay=$stay way=$waySec returning=$returning"
@@ -94,25 +95,26 @@ class PaperPlaceTonesTest {
         }
     }
 
-    /** The person's eye at the height of the sheet's middle: direction and height at one metre. */
-    private fun seenAt(x: Float, y: Float, z: Float) =
-        kotlin.math.atan2(x, -z) to (y - ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y) / kotlin.math.hypot(x, z)
-
     @Test
-    fun theMaskCoversTheSheetAsSeenAndStandsBehindItsPaper() {
+    fun theLandIsGoneWhenTheSealStrikesAtAnyFrameRate() {
         val dice = Random(TestSeed.value)
-        repeat(500) {
-            val across = dice.nextFloat() * 2f - 1f
-            val side = if (dice.nextBoolean()) 1f else -1f
-            val mask = PaperPlaceTones.mask(across, side)
-            val (az, high) = seenAt(mask[0], mask[1], mask[2])
-            val (flatAz, flatHigh) = seenAt(
-                CocoonMotion.AHEAD * kotlin.math.tan(az), ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD.y + side * CocoonMotion.HALF_HIGH, -CocoonMotion.AHEAD,
-            )
-            assertEquals("seed=${TestSeed.value}", flatAz, az, 1e-4f)
-            assertEquals("seed=${TestSeed.value} across=$across", flatHigh, high, 1e-4f)
-            assertTrue(kotlin.math.hypot(mask[0], mask[2]) > CocoonMotion.RADIUS)
+        repeat(200) {
+            val press = SealPress()
+            assertEquals(1f, PaperPlaceTones.landBeforeSeal(press.pressSec), 0f)
+            press.press()
+            var last = 1f
+            var struck = false
+            while (!struck) {
+                struck = press.tick(0.004f + dice.nextFloat() * 0.046f)
+                val land = PaperPlaceTones.landBeforeSeal(press.pressSec)
+                assertTrue("seed=${TestSeed.value}", land <= last)
+                last = land
+            }
+            assertEquals("seed=${TestSeed.value}", 0f, last, 0f)
         }
+        // And it stays away once the sheet is on its way, whatever is left of the desk.
+        assertEquals(0f, PaperPlaceTones.land(1f, returning = false, arriving = true), 0f)
+        assertEquals(1f, PaperPlaceTones.land(1f, returning = true, arriving = true), 0f)
     }
 
     @Test

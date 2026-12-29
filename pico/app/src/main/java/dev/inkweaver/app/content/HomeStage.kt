@@ -842,6 +842,7 @@ fun HomeStage(
             if (firstPress.pressing && !flying) spot = freeSpot(inkState.strokes, FIRST_MARK_PLACES)
             flying = firstPress.pressing
             val struck = firstPress.tick(dt)
+            worldController.paperPlace.setBeforeSeal(PaperPlaceTones.landBeforeSeal(firstPress.pressSec))
             restingPress.tick(dt)
             val c = ContractToWorldTransform.PAPER_PANEL_CENTER_WORLD
             val target = onSheet(spot, canvasBounds)
@@ -1239,13 +1240,13 @@ fun HomeStage(
             desk[0]?.show(deskThingsShare(w, frame.paperOpacity))
             if (!usable) { firstPress.pointed = false; restingPress.pointed = false; deskFlow.pointed = null }
             paperProxy.update(proxyActive, frame, timeline.phase)
-            paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive)
+            paperDeskProp.setVisible(w < 0.999f, frame.paperOpacity.coerceIn(0f, 1f), backed = !proxyActive,
+                rods = !proxyActive || isReturning || frame.waySec < CocoonMotion.FIRST_FROM)
             // Stays whole under a world that fades, so that nothing else shows through; gone only under a whole one.
             worldController.paperPlace.setShown(w < 0.999f)
             worldController.paperPlace.setRangesShown(true)
             if (deskFlow.step == DeskStep.OPEN) worldController.paperPlace.open()
-            worldController.paperPlace.setSheetAway(proxyActive)
-            worldController.paperPlace.setLandShare(PaperPlaceTones.landShare(frame.paperOpacity, frame.waySec, isReturning))
+            worldController.paperPlace.setLandShare(PaperPlaceTones.land(frame.paperOpacity, isReturning, proxyActive))
             if (sharedReady) {
                 worldController.applyState(
                     frame.bloomProgress, w, frame.swellScaleZ, frame.handover, frame.inColour, frame.worldGather,
