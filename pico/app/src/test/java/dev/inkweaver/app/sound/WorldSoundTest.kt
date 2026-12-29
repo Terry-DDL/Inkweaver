@@ -752,31 +752,23 @@ class WorldSoundTest {
     }
 
     @Test
-    fun theMusicComesWithTheColourAndThenLeavesTheWorldToItsOwnSounds() {
+    fun theWorldHasNoMusicAndTheDeskGoesOnWhereItWas() {
         val fake = FakeSoundBackend()
         val sound = musicSound(fake, MusicPlan.PIECES)
         sound.setPaperOpen(true)
         ticks(sound, fake, 10f)
+        val desk = fake.controllerFor("mus_gold_thread_0")
         sound.onEnter()
         sound.setPaperOpen(false)
         sound.setPlan(musicPlan())
         ticks(sound, fake, 5f)
-        assertEquals("nothing while one waits", 0, sound.musicPlayerCount)
         sound.onBloom()
-        ticks(sound, fake, 0.5f)
-        assertEquals("the short silence of the colour", 0, sound.musicPlayerCount)
-        ticks(sound, fake, 3f)
-        assertEquals(MusicPiece.GOLD_THREAD, sound.activeMusicPiece)
-        ticks(sound, fake, SoundTuning.MUSIC_WORLD_SEC + SoundTuning.MUSIC_WORLD_FADE_MS / 1000f)
-        assertEquals("it has gone", 0, sound.musicPlayerCount)
-        ticks(sound, fake, 60f)
-        assertEquals("and stays away", 0, sound.musicPlayerCount)
+        ticks(sound, fake, 90f) { assertEquals("music in the world", 0, it.musicPlayerCount) }
         sound.onReturn()
         sound.setPaperOpen(true)
         ticks(sound, fake, 3f)
-        assertEquals("back at the desk it goes on", 1, sound.musicPlayerCount)
-        val desk = fake.controllers.last { it.label.startsWith("mus_") && it.isPlaying }
-        assertEquals("where the world left it, not from the beginning", 1, desk.playCount)
+        assertEquals(1, sound.musicPlayerCount)
+        assertEquals(1, desk.playCount)
         assertEquals(1, desk.resumeCount)
         sound.release()
         fake.assertEverythingClosedOnce()
