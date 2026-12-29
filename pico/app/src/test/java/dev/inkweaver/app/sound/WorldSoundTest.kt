@@ -580,7 +580,7 @@ class WorldSoundTest {
 
     private fun musicSound(
         fake: FakeSoundBackend,
-        table: Map<MusicPlace, MusicPiece> = MusicPlan.PIECES,
+        table: Map<MusicPlace, MusicPiece> = CROSS_FADED,
         seed: Int = 1,
     ) = WorldSound(originOffset, fake, kotlin.random.Random(seed), table, newWayIn = false).also { it.preloadNow() }
 
@@ -718,6 +718,71 @@ class WorldSoundTest {
     }
 
     @Test
+    fun aPieceWithARestIsPlayedToItsEndAndComesAgainAfterTheRest() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake, MusicPlan.PIECES)
+        val piece = MusicPiece.GOLD_THREAD
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 2.2f)
+        val states = ArrayList<Int>()
+        ticks(sound, fake, 3 * (piece.lengthSec + piece.restSec)) { states += it.musicPlayerCount }
+        assertTrue("never two at once", states.all { it <= 1 })
+        val runs = ArrayList<Pair<Int, Int>>()
+        for (s in states) if (runs.lastOrNull()?.first == s) runs[runs.size - 1] = s to runs.last().second + 1 else runs += s to 1
+        val rests = runs.filter { it.first == 0 }.map { it.second * 0.05f }
+        val plays = runs.dropLast(1).filter { it.first == 1 }.map { it.second * 0.05f }
+        assertTrue("rests $rests", rests.size >= 2 && rests.dropLast(1).all { it in piece.restSec - 1f..piece.restSec + 1f })
+        assertTrue("plays $plays", plays.all { it in piece.lengthSec - 4f..piece.lengthSec + 1f })
+        assertTrue("never faded out at its end", fake.controllers.filter { it.label.startsWith("mus_") }.flatMap { it.fades }.none { it.first == 0f })
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun aLostPlayerOfAPieceWithARestComesBackAtOnce() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake, MusicPlan.PIECES)
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 10f)
+        fake.controllerFor("mus_gold_thread_0").lost = true
+        ticks(sound, fake, 0.3f)
+        assertEquals(1, sound.musicPlayerCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
+    fun theMusicComesWithTheColourAndThenLeavesTheWorldToItsOwnSounds() {
+        val fake = FakeSoundBackend()
+        val sound = musicSound(fake, MusicPlan.PIECES)
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 10f)
+        sound.onEnter()
+        sound.setPaperOpen(false)
+        sound.setPlan(musicPlan())
+        ticks(sound, fake, 5f)
+        assertEquals("nothing while one waits", 0, sound.musicPlayerCount)
+        sound.onBloom()
+        ticks(sound, fake, 0.5f)
+        assertEquals("the short silence of the colour", 0, sound.musicPlayerCount)
+        ticks(sound, fake, 3f)
+        assertEquals(MusicPiece.GOLD_THREAD, sound.activeMusicPiece)
+        ticks(sound, fake, SoundTuning.MUSIC_WORLD_SEC + SoundTuning.MUSIC_WORLD_FADE_MS / 1000f)
+        assertEquals("it has gone", 0, sound.musicPlayerCount)
+        ticks(sound, fake, 60f)
+        assertEquals("and stays away", 0, sound.musicPlayerCount)
+        sound.onReturn()
+        sound.setPaperOpen(true)
+        ticks(sound, fake, 3f)
+        assertEquals("back at the desk it goes on", 1, sound.musicPlayerCount)
+        val desk = fake.controllers.last { it.label.startsWith("mus_") && it.isPlaying }
+        assertEquals("where the world left it, not from the beginning", 1, desk.playCount)
+        assertEquals(1, desk.resumeCount)
+        sound.release()
+        fake.assertEverythingClosedOnce()
+    }
+
+    @Test
     fun theMusicGoesQuietInTheBackgroundAndComesBack() {
         val fake = FakeSoundBackend()
         val sound = musicSound(fake)
@@ -754,7 +819,7 @@ class WorldSoundTest {
         val musicLoading = CompletableDeferred<Unit>()
         val finishMusic = CountDownLatch(1)
         val fake = FakeSoundBackend(beforeLoad = { name ->
-            if (name == "mus_lotus_pond_0") {
+            if (name == "mus_gold_thread_0") {
                 musicLoading.complete(Unit)
                 check(finishMusic.await(5, TimeUnit.SECONDS))
             }
@@ -795,7 +860,7 @@ class WorldSoundTest {
         val finishing = CompletableDeferred<Unit>()
         val finishLoad = CountDownLatch(1)
         val fake = FakeSoundBackend(beforeLoad = { name ->
-            if (name == "mus_lotus_pond_1") {
+            if (name == "mus_gold_thread_1") {
                 finishing.complete(Unit)
                 check(finishLoad.await(5, TimeUnit.SECONDS))
             }
@@ -977,12 +1042,13 @@ class WorldSoundTest {
             }
         var positionMs = 0L
         override val playbackPositionMs: Long get() = positionMs
-        override val durationMs: Long get() = 64_000L
+        /** As long as the file it stands for. */
+        override val durationMs: Long get() = if ("gold_thread" in label) 120_200L else 64_000L
 
         fun advance(ms: Long) {
             if (!isPlaying || !label.startsWith("mus_")) return
             positionMs += ms
-            if (positionMs >= 64_000) isPlaying = false
+            if (positionMs >= durationMs) isPlaying = false
         }
         var initialVolume = -1f
         var currentVolume = 1f
@@ -1001,7 +1067,7 @@ class WorldSoundTest {
         override fun fade(targetVolume: Float, durationMs: Long) { fades += targetVolume to durationMs }
         override fun play() { isPlaying = !lost; positionMs = 0; playCount++ }
         override fun pause() { isPlaying = false; pauseCount++ }
-        override fun resume() { isPlaying = !lost && positionMs < 64_000; resumeCount++ }
+        override fun resume() { isPlaying = !lost && positionMs < durationMs; resumeCount++ }
         override fun stop() { isPlaying = false; stopCount++ }
         override fun close() { closeCount++ }
     }
@@ -1076,5 +1142,10 @@ class WorldSoundTest {
             for (a in assets) assertEquals("asset ${a.label} closeCount", 1, a.closeCount)
             for (e in entities) assertEquals("entity ${e.name} destroyCount", 1, e.destroyCount)
         }
+    }
+
+    private companion object {
+        /** A piece that cross-fades at its joint, at the desk only: what the layer has to be able to do whatever is chosen. */
+        val CROSS_FADED = mapOf(MusicPlace.DESK to MusicPiece.LOTUS_POND, MusicPlace.WAIT to MusicPiece.STAND_IN, MusicPlace.WORLD to MusicPiece.STAND_IN)
     }
 }

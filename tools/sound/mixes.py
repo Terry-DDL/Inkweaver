@@ -80,7 +80,7 @@ class Mix:
 def way(assets, out_dir):
     """Seal, six-second wind, eight marks, colour, jade and the paper settling back."""
     mix = Mix(assets, 27.0, False)
-    rate, channels, samples = read_pcm(os.path.join(assets, 'music_lotus_pond.wav'))
+    rate, channels, samples = read_pcm(os.path.join(assets, 'music_gold_thread.wav'))
     # The listening mixes are mono. Take only the frames needed for this passage.
     music = [sum(samples[i:i + channels]) / (32768.0 * channels)
              for i in range(0, len(mix.buf) * rate // RATE * channels, channels)]
