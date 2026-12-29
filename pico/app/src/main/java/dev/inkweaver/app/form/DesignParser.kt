@@ -160,6 +160,7 @@ object DesignParser {
         val parsedNature = nature(o["nature"], kind, setting, legged)
         val details = entries(o["details"], MAX_DETAILS, ::detail)
         val tags = (normalizedParts.map { it.tag } + details.map { it.tag }).filterTo(HashSet()) { it.isNotEmpty() }
+        val mood = choice(world["mood"], Mood.DAWN)
         return FormDesign(
             name = name,
             story = story,
@@ -174,10 +175,10 @@ object DesignParser {
             parts = normalizedParts,
             details = details,
             world = WorldPlan(
-                mood = choice(world["mood"], Mood.DAWN),
+                mood = mood,
                 ground = choice(world["ground"], Ground.WATER),
                 ridge = choice(world["ridge"], Ridge.PEAKS),
-                light = choice(world["light"], SkyLight.SUN),
+                light = lightOf(mood, choice(world["light"], SkyLight.SUN)),
                 scatter = entries(world["scatter"], MAX_SCATTER) { o -> scatter(o)?.takeIf { known(it.kind) } },
                 place = entries(world["place"], MAX_PLACE) { o -> placement(o)?.takeIf { known(it.kind) } },
                 setting = setting,
@@ -189,6 +190,16 @@ object DesignParser {
             declaredLegs = declaredLegs,
             others = (o["subjects"] as? List<*>).orEmpty().asSequence().mapNotNull { other(it, o) }.take(MAX_OTHERS).toList(),
         )
+    }
+
+    /**
+     * The light that belongs to the hour. An answer often asks for a moon at dusk: that world had neither the painted
+     * sky nor shadows. Storm and snow keep what was asked for.
+     */
+    private fun lightOf(mood: Mood, asked: SkyLight): SkyLight = when (mood) {
+        Mood.DAWN, Mood.NOON, Mood.DUSK -> SkyLight.SUN
+        Mood.NIGHT -> SkyLight.MOON
+        Mood.STORM, Mood.SNOW -> asked
     }
 
     /**
