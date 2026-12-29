@@ -24,16 +24,15 @@ internal data class RollPose(val x: Float, val y: Float, val z: Float, val along
 internal enum class SheetPanel { SHOWN, UNSEEN, AWAY }
 
 /**
- * Where the sheet's panel is. While a sheet opens or comes back it stands unseen in its place already, so that the
- * first pen-down is drawn from its first point.
+ * Where the sheet's panel is. Even unseen it hides what lies behind it, so it is in its place only where a sheet covers
+ * it wholly: open, or on the way back behind the whole painted one ([comingBack]), so that the first pen-down there is
+ * drawn from its first point. While a sheet rolls, leaves or unrolls it is away.
  */
-internal fun sheetPanel(step: DeskStep, proxyActive: Boolean, worldOpacity: Float, comingBack: Boolean, drawnSince: Boolean, swift: Boolean = false): SheetPanel = when {
+internal fun sheetPanel(step: DeskStep, proxyActive: Boolean, worldOpacity: Float, comingBack: Boolean, drawnSince: Boolean): SheetPanel = when {
     comingBack && worldOpacity <= 0.5f -> if (drawnSince) SheetPanel.SHOWN else SheetPanel.UNSEEN
     proxyActive || worldOpacity > 0.005f -> SheetPanel.AWAY
     step == DeskStep.OPEN || step == DeskStep.STAMPED -> SheetPanel.SHOWN
-    // While a touched scroll is being exchanged there is no sheet to draw on until the next one unrolls.
-    swift && step != DeskStep.OPENING -> SheetPanel.AWAY
-    else -> SheetPanel.UNSEEN
+    else -> SheetPanel.AWAY
 }
 
 /** What is on one sheet: the person's lines, the story's and the seals' marks. Kept while the app runs; no pictures. */
