@@ -5,6 +5,12 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
 import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.touch.BrushAt
+import dev.inkweaver.app.touch.BrushFlight
+import dev.inkweaver.app.touch.Follow
+import dev.inkweaver.app.touch.LedShape
+import dev.inkweaver.app.touch.Shape
+import dev.inkweaver.app.touch.mix
 import dev.inkweaver.app.touch.BeingSpace
 import dev.inkweaver.app.touch.HandCall
 import dev.inkweaver.app.touch.HandEntity
@@ -19,6 +25,7 @@ import dev.inkweaver.app.touch.Tap
 import dev.inkweaver.app.touch.TapRules
 import dev.inkweaver.app.touch.cross
 import dev.inkweaver.app.touch.dot
+import dev.inkweaver.app.touch.fistReaches
 import dev.inkweaver.app.touch.Hands
 import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
@@ -27,18 +34,28 @@ import dev.inkweaver.app.touch.pointedAt
 import dev.inkweaver.app.touch.times
 import dev.inkweaver.app.touch.unit
 
+/** Which brush a hand may hold: the desk's, or the long one out of the stone's pot. */
+internal enum class Brush { DESK, STONE }
+
 /** What the hands find before them in one frame, in the metres they are measured in; null is not there. */
 internal class HandScene(
     val eyes: P3,
     val redSeal: P3? = null,
     val jadeSeal: P3? = null,
     val being: BeingSpace? = null,
-    /** Where the line now being drawn ends. */
+    /** Where the line now being drawn on paper ends. */
     val pen: P3? = null,
-    /** The brush from the stone is the long one, not the desk's. */
-    val longBrush: Boolean = false,
-    /** Where a seal is that a pointer holds or has sent off. */
-    val pointerSeal: P3? = null,
+    /** How far along the pointer lies what it points at. */
+    val far: (HandRay) -> Float = { 2f },
+    /** The pointer's hand is open here; else it points. */
+    val open: Boolean = true,
+    /** The pointer's hand is taking a seal. */
+    val takes: Boolean = false,
+    /** The brush the hand should hold now. */
+    val brush: Brush? = null,
+    /** Where each brush lies when no hand has it. */
+    val deskBrush: BrushAt? = null,
+    val stoneBrush: BrushAt? = null,
 )
 
 /** The hands of the stage: the tracked ones, or the one a pointer leads, and what they hold. [frame] once per frame. */
@@ -63,9 +80,6 @@ internal class HandStage(context: Context) : AutoCloseable {
         private set
     var jadeHeld = false
         private set
-    /** A hand is close to the jade seal: it should stay where it is. */
-    var jadeNear = false
-        private set
     /** Where a hand has just touched the being. */
     var petted: P3? = null
         private set
@@ -76,10 +90,34 @@ internal class HandStage(context: Context) : AutoCloseable {
     var pointed: P3? = null
         private set
     private var sealLetGoMs = -1_000L
-    /** What a pointer's hand shows for a moment: a stroke of the being, or a palm held up. */
-    private var shownAt: P3? = null
-    private var shownUp = false
-    private var shownUntil = 0L
+    /** The pointer's hand is turned palm up until then: it calls. */
+    private var upUntil = 0L
+    private val follow = Follow()
+    private val flight = BrushFlight()
+    private var lastMs = 0L
+    private var lastRay: HandRay? = null
+    private var dozing = true
+    private val ledShape = LedShape()
+    private var homeSeen: BrushAt? = null
+    /** How many times its real size the led hand is now made. */
+    private var ledSize = LED_SIZE
+
+    /** The brush that is out of its home, or on its way. */
+    var out: Brush = Brush.DESK
+        private set
+    /** No brush is out of its home. */
+    val brushHome: Boolean get() = flight.share == 0f
+
+    /** Where the pointer's ray goes, or last went: a controller that dozes off takes the hand nowhere. */
+    fun aim(): HandRay? {
+        val now = source?.pointer()
+        if ((now == null) != dozing) {
+            dozing = now == null
+            Log.i(TAG, "pointer found=${!dozing}")
+        }
+        if (now != null) lastRay = now
+        return lastRay
+    }
 
     fun resume() { source?.start() }
     fun pause() {
@@ -87,19 +125,23 @@ internal class HandStage(context: Context) : AutoCloseable {
         letGo()
     }
 
-    /** Whatever is held is let go of without acting, and every gesture has to be begun anew. */
-    fun letGo() {
+    /**
+     * Whatever is held is let go of without acting, and every gesture has to be begun anew. A brush that is out is at
+     * home at once, or with [flying] flies there as the person sees it.
+     */
+    fun letGo(flying: Boolean = false) {
         pinch.drop()
         fist.drop()
         call.reset()
         sealAt = null
         sealLetGo = false
         jadeHeld = false
-        jadeNear = false
         petted = null
         pointed = null
         calling = false
-        shownAt = null
+        upUntil = 0L
+        if (!flying) flight.home()
+        ledShape.reset()
     }
 
     /** The hand that touched the being at [petted]. */
@@ -119,14 +161,8 @@ internal class HandStage(context: Context) : AutoCloseable {
             Log.i(TAG, "tapped twice: call")
             wasCalling = false
         }
-        show(at, twice, nowMs + if (twice) CALL_SHOWN_MS else STROKE_MS)
+        if (twice) upUntil = nowMs + CALL_SHOWN_MS
         return !twice
-    }
-
-    private fun show(at: P3, up: Boolean, until: Long) {
-        shownAt = at
-        shownUp = up
-        shownUntil = until
     }
 
     fun frame(nowMs: Long, scene: HandScene) {
@@ -151,44 +187,92 @@ internal class HandStage(context: Context) : AutoCloseable {
         val jade = scene.jadeSeal
         val held = jadeHeld
         jadeHeld = if (jade == null) { fist.drop(); false } else {
-            // The palm has to be at it: a hand that points from afar does not crush it.
-            fist.update(nowMs, live) { (it.palm - jade).length() <= JADE_REACH_M } != null
+            // The palm has to be at it, or in front of it as the person sees them.
+            fist.update(nowMs, live) { fistReaches(it.palm, scene.eyes, jade, JADE_REACH_M) } != null
         }
         if (jadeHeld && !held) Log.i(TAG, "hand closed on the jade seal")
-        jadeNear = jade != null && HandSide.entries.any { side -> live[side]?.let { (it.palm - jade).length() < JADE_REACH_M * 2f } == true }
 
         being = scene.being
-        petted = pet.update(live, scene.being.takeUnless { scene.longBrush })?.takeIf { taps.stroked(nowMs) }
+        petted = pet.update(live, scene.being.takeIf { brushHome })?.takeIf { taps.stroked(nowMs) }
         pointed = scene.being?.let { being -> HandSide.entries.firstNotNullOfOrNull { live[it]?.pointedAt(being) } }
-        if (scene.being == null || scene.longBrush) call.reset()
-        val called = scene.being != null && !scene.longBrush && call.update(nowMs, live, scene.eyes.y)
+        if (scene.being == null || out == Brush.STONE && !brushHome) call.reset()
+        val called = scene.being != null && brushHome && call.update(nowMs, live, scene.eyes.y)
         calling = called && !wasCalling
         wasCalling = called
 
-        // The led hand: the pen first, then a seal, then what was last done in the world.
-        val at = scene.pen ?: scene.pointerSeal ?: shownAt?.takeIf { nowMs < shownUntil && scene.being != null }
-        val up = scene.pen == null && scene.pointerSeal == null && shownUp
-        // Held a little before the thing along the same line of sight: the sheet's panel covers what is within a few
-        // centimetres of it.
-        val before = at?.let { it - ((it - scene.eyes).unit() ?: return@let it) * LIFT_M }
-        val long = if (scene.longBrush) LONG_BRUSH else 1f
-        var led = if (seen || before == null) null else leading(scene.eyes, before, pressed = !up, up = up)
-        // With the long brush the led hand is smaller, so that the brush is what is seen.
-        if (scene.longBrush) led = led?.let { holding(it, scene.eyes) }
-        if (led != null && before != null && scene.pen != null) {
-            val shift = before - HandModel.brushTip(led, long)
-            led = led.copy(joints = led.joints.map { it + shift })
+        val dt = if (lastMs == 0L) 0f else ((nowMs - lastMs) / 1000f).coerceIn(0f, 0.1f)
+        lastMs = nowMs
+        // A brush that is out goes home before another one comes.
+        if (brushHome) scene.brush?.let { out = it }
+        val home = if (out == Brush.DESK) scene.deskBrush else scene.stoneBrush
+        if (home != null) homeSeen = home
+        flight.step(dt, scene.brush == out)
+
+        // The led hand is large enough as it is: either brush goes with it at the desk brush's measure.
+        val long = if (!seen || out == Brush.DESK) DESK_BRUSH else LONG_BRUSH
+        val led = if (seen) null else leading(scene, aim(), nowMs < upUntil, dt, long)
+        val holder = led ?: live.right?.takeIf { it.tracked || live.left == null } ?: live.left
+        val inAir = if (brushHome || holder == null) null else {
+            val tip = HandModel.brushTip(holder, long) - holder.pinchPoint
+            // The led hand's shaft lies a little deep in its grip, along the line of sight, so that the thumb is seen over it.
+            val deep = if (led == null) P3(0f, 0f, 0f) else (holder.pinchPoint - scene.eyes).unit()!! * (GRIP_DEEP_M * ledSize)
+            val inHand = BrushAt(holder.pinchPoint + deep, tip.unit()!!, tip.length() / HandModel.BRUSH_TIP)
+            flight.at(homeSeen ?: inHand, inHand)
         }
-        val brush = if (scene.pen == null) null else when {
-            led != null -> led.side
-            live.left?.pinch == true && live.right?.pinch != true -> HandSide.LEFT
-            else -> HandSide.RIGHT
-        }
-        entity.frame(live, led, brush, long)
+        entity.frame(live, led, inAir)
     }
 
     /**
-     * The led hand with the brush: a quarter smaller, and turned about its pinch so that the brush hangs across the view,
+     * The hand the pointer leads: always there while there is a pointer, its forefinger's tip, or the brush's hairs,
+     * where the pointer is seen to lie.
+     */
+    private fun leading(scene: HandScene, ray: HandRay?, up: Boolean, dt: Float, long: Float): HandPose? {
+        val eyes = scene.eyes
+        val target = scene.pen ?: ray?.let { it.origin + it.direction * scene.far(it) } ?: return null
+        val line = target - eyes
+        val sight = line.unit() ?: return null
+        // Before the thing along the line of sight: a sheet's panel covers what is within a few centimetres of it.
+        val tip = follow.to(eyes + sight * minOf(HAND_M, line.length() - LIFT_M).coerceAtLeast(0.3f), dt)
+        val view = (tip - eyes).unit() ?: return null
+        val right = P3(-view.z, 0f, view.x).unit() ?: return null
+        // It reaches in from the lower right, so that it is seen from the side and not down its own sleeve.
+        val way = (view * 0.6f - right * 0.7f + P3(0f, 0.4f, 0f)).unit() ?: return null
+        ledShape.step(
+            when {
+                up -> Shape.PALM_UP
+                flight.share >= 0.5f -> Shape.BRUSH
+                scene.takes -> Shape.PINCH
+                scene.open -> Shape.OPEN
+                else -> Shape.POINT
+            },
+            dt,
+        )
+        val grip = ledShape.weight(Shape.BRUSH)
+        val idle = ledShape.pose(tip, way) ?: return null
+        if (grip < 0.001f) return sized(idle, eyes, tip, 1f)
+        // With the brush the hand is turned and moved so that the hairs, not a finger, lie on the pointer.
+        val held = holding(idle, eyes)
+        val shift = tip - HandModel.brushTip(held, long)
+        val led = idle.copy(
+            joints = idle.joints.indices.map { mix(idle.joints[it], held.joints[it] + shift, grip) },
+            palmNormal = mix(idle.palmNormal, held.palmNormal, grip).unit() ?: held.palmNormal,
+        )
+        // At the desk the hairs go out to the sheet itself: from either eye they then lie where the ink lands.
+        val reach = if (out != Brush.DESK) 1f else (line.length() - PEN_LIFT_M) / (tip - eyes).length()
+        return sized(led, eyes, tip, 1f + (reach.coerceAtLeast(1f) - 1f) * grip)
+    }
+
+    /**
+     * The led hand made [LED_SIZE] times as large about [tip], which lies on the pointer, and then taken [farther] times
+     * as far from the eyes, larger by as much: it looks the same from there.
+     */
+    private fun sized(hand: HandPose, eyes: P3, tip: P3, farther: Float): HandPose {
+        ledSize = LED_SIZE * farther
+        return hand.copy(joints = hand.joints.map { eyes + (tip + (it - tip) * LED_SIZE - eyes) * farther })
+    }
+
+    /**
+     * The hand with the brush: a little smaller, and turned about its pinch so that the brush hangs across the view,
      * hair down, where all its length is seen and not end on.
      */
     private fun holding(hand: HandPose, eyes: P3): HandPose {
@@ -203,18 +287,9 @@ internal class HandStage(context: Context) : AutoCloseable {
         val c = from.dot(to)
         if (c < -0.99f) return small
         val pivot = small.pinchPoint
-        return small.copy(joints = small.joints.map {
-            val v = it - pivot
-            pivot + v * c + about.cross(v) + about * (about.dot(v) / (1f + c))
-        })
-    }
-
-    private fun leading(eyes: P3, at: P3, pressed: Boolean, up: Boolean): HandPose? {
-        val view = (at - eyes).unit() ?: return null
-        val right = P3(-view.z, 0f, view.x).unit() ?: return null
-        // It reaches in from the lower right, so that it is seen from the side and not down its own sleeve.
-        val way = (view * 0.6f - right * 0.7f + P3(0f, 0.4f, 0f)).unit() ?: return null
-        return HandPose.fromPointer(HandRay(at - way, way), 1f, pressed, turnedUp = up)
+        fun turned(v: P3) = v * c + about.cross(v) + about * (about.dot(v) / (1f + c))
+        val hung = small.copy(joints = small.joints.map { pivot + turned(it - pivot) }, palmNormal = turned(small.palmNormal))
+        return HandModel.fingersOver(hung, eyes)
     }
 
     override fun close() {
@@ -226,14 +301,21 @@ internal class HandStage(context: Context) : AutoCloseable {
         const val TAG = "InkweaverHands"
         /** A seal is 5.5 cm wide; a finger finds it within a little more. */
         const val SEAL_REACH_M = 0.09f
-        const val LIFT_M = 0.15f
+        const val LIFT_M = 0.12f
+        /** The drawing hand's hairs stay this far before the sheet, whose panel paints over what is nearer to it than about 0.3 m. */
+        const val PEN_LIFT_M = 0.35f
+        /** The led hand and its brush, as large on the screen as in the approved picture; a tracked hand is as it is. */
+        const val LED_SIZE = 1.7f
+        /** The led hand is no farther from the eyes than this. */
+        const val HAND_M = 0.72f
+        const val DESK_BRUSH = 1.7f
         const val JADE_REACH_M = 0.14f
         const val ONE_ACT_MS = 800L
-        const val STROKE_MS = 700L
         const val TAP_MARGIN_M = 0.25f
         /** By the hand's width: about 0.4 m of brush in the led hand. */
         const val LONG_BRUSH = 2.8f
-        const val BRUSH_HAND = 0.75f
+        const val BRUSH_HAND = 0.8f
+        const val GRIP_DEEP_M = 0.014f
         const val CALL_SHOWN_MS = 2_000L
 
         fun activityOf(context: Context): Activity? =

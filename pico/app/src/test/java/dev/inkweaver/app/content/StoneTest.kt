@@ -2,6 +2,9 @@ package dev.inkweaver.app.content
 
 import dev.inkweaver.app.form.P3
 import dev.inkweaver.app.touch.Press
+import dev.inkweaver.app.touch.cross
+import dev.inkweaver.app.touch.dot
+import dev.inkweaver.app.touch.length
 import dev.inkweaver.app.touch.minus
 import dev.inkweaver.app.touch.plus
 import dev.inkweaver.app.touch.times
@@ -24,86 +27,87 @@ class StoneTest {
 
     private fun points(mesh: StoneMesh) = List(mesh.positions.size / 3) { P3(mesh.positions[it * 3], mesh.positions[it * 3 + 1], mesh.positions[it * 3 + 2]) }
 
-    @Test fun stoneAndPotAreSmallMeshesOfTheAskedSize() {
+    @Test fun theStoneIsASmallRockThatFloats() {
         for (land in StoneLand.entries) {
             val stone = StoneShapes.stone(land)
             val pot = StoneShapes.pot()
             assertTrue("${stone.triangles} + ${pot.triangles}", stone.triangles + pot.triangles <= 6_000)
-            for (mesh in listOf(stone, pot, StoneShapes.shadow())) {
+            for (mesh in listOf(stone, pot, StoneShapes.mist())) {
                 assertEquals(mesh.positions.size / 3 * 4, mesh.colors.size)
                 assertTrue(mesh.indices.all { it in 0 until mesh.positions.size / 3 })
             }
             val p = points(stone)
-            assertEquals(StoneShapes.TOP_M, p.maxOf { it.y }, 1e-4f)
-            assertTrue("it reaches into the ground", p.minOf { it.y } < -0.1f)
-            val top = p.filter { it.y == StoneShapes.TOP_M }
-            assertTrue("width", top.maxOf { it.x } - top.minOf { it.x } in 0.3f..0.45f)
-            assertTrue("about 0.55 m wide", p.maxOf { it.x } - p.minOf { it.x } >= 0.5f)
+            assertTrue("grass stands only a little over its top", p.maxOf { it.y } in 0.02f..0.1f)
+            assertEquals("it narrows to a point under it", -StoneShapes.DEPTH_M, p.minOf { it.y }, 0.06f)
+            val low = p.filter { it.y < -StoneShapes.DEPTH_M * 0.8f }
+            assertTrue("point", low.maxOf { it.x } - low.minOf { it.x } < 0.1f)
+            val wide = (p.maxOf { it.x } - p.minOf { it.x }) * StoneShapes.SIZE
+            assertTrue("about a third of a metre: $wide", wide in 0.28f..0.42f)
         }
     }
 
-    @Test fun theStoneFacesOutward() {
-        // The signed volume of the closed side of the rock and of the pot's wall: faces wound outward count as positive.
-        val mesh = StoneShapes.stone(StoneLand.MEADOW)
-        val p = points(mesh)
-        var volume = 0f
-        for (t in 0 until StoneShapes.ROCK_TRIANGLES) {
-            val a = p[mesh.indices[t * 3]]; val b = p[mesh.indices[t * 3 + 1]]; val c = p[mesh.indices[t * 3 + 2]]
-            volume += (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)) / 6f
-        }
-        assertTrue("volume $volume", volume > 0.07f)
-    }
-
-    @Test fun itStandsAheadAndToTheRightAndClearOfWhatGrows() {
+    @Test fun itFloatsLowAtTheRightAboutAMetreOffWhereverTheHeadLooks() {
         repeat(300) {
             val head = head()
-            val spot = StoneSpot.beside(head) { _, _ -> true }
-            val dx = spot.x - head.x; val dz = spot.z - head.z
-            assertEquals("seed $seed", 2.45f, dx * head.rz - dz * head.rx, 1e-3f)
-            assertEquals("seed $seed", 1.15f, dx * head.rx + dz * head.rz, 1e-3f)
-            // Its front is towards the person.
-            val front = spot.at(P3(0f, 0f, 1f), 0f) - P3(spot.x, 0f, spot.z)
-            assertTrue("seed $seed", front.x * -dx + front.z * -dz > 0.99f * hypot(dx, dz))
-            // A tree stands where it would be.
-            val clear = { x: Float, z: Float -> hypot(x - spot.x, z - spot.z) > 0.4f }
-            val moved = StoneSpot.beside(head, clear = clear)
-            assertTrue("seed $seed", clear(moved.x, moved.z))
-            assertTrue("seed $seed: still at the right", (moved.x - head.x) * head.rx + (moved.z - head.z) * head.rz > 0.5f)
-            val nowhere = StoneSpot.beside(head) { _, _ -> false }
-            assertEquals("seed $seed", spot.x, nowhere.x, 1e-4f)
+            val stone = StoneFloat().also { it.step(head, 0f) }
+            val to = P3(stone.x - head.x, stone.y - head.y, stone.z - head.z)
+            assertEquals("seed $seed", 1.12f, to.length(), 0.08f)
+            assertTrue("seed $seed: right", to.x * head.rx + to.z * head.rz > 0.35f)
+            val ahead = to.dot(P3(head.fx, head.fy, head.fz))
+            assertTrue("seed $seed: ahead", ahead > 0.8f)
+            // Under the line of sight.
+            val up = P3(head.rx, 0f, head.rz).cross(P3(head.fx, head.fy, head.fz))
+            assertTrue("seed $seed: low", to.dot(up) < -0.3f)
+            // Its front is towards the person, its things on its top.
+            val front = stone.at(P3(0f, 0f, 1f)) - P3(stone.x, stone.y, stone.z)
+            assertTrue("seed $seed", front.x * -to.x + front.z * -to.z > 0.99f * front.length() * hypot(to.x, to.z))
+            val on = stone.at(StoneThings.SEAL)
+            assertEquals("seed $seed", stone.y, on.y, 1e-5f)
+            assertTrue("seed $seed", hypot(on.x - stone.x, on.z - stone.z) < StoneShapes.HALF_WIDE_M * StoneShapes.SIZE)
         }
     }
 
-    @Test fun whereTheFirstPlacesAreTakenItFindsAnotherClearOne() {
-        repeat(300) {
-            val head = head()
-            // Everything within some way of the wanted place is taken: trees, or a steep slope.
-            val first = StoneSpot.beside(head) { _, _ -> true }
-            val taken = range(0.5f, 0.9f)
-            val clear = { x: Float, z: Float -> hypot(x - first.x, z - first.z) > taken }
-            val spot = StoneSpot.beside(head, clear = clear)
-            assertTrue("seed $seed", clear(spot.x, spot.z))
-            assertTrue("seed $seed: at the right", (spot.x - head.x) * head.rx + (spot.z - head.z) * head.rz > 0f)
-            assertTrue("seed $seed: near", hypot(spot.x - head.x, spot.z - head.z) < 3.5f)
+    @Test fun itComesAfterATurningHeadLateAndSoftly() {
+        repeat(100) {
+            val from = range(-3.14f, 3.14f)
+            val by = range(0.4f, 2.5f) * if (random.nextBoolean()) 1f else -1f
+            val down = range(-0.6f, 0.2f)
+            val x = range(-2f, 2f); val z = range(-2f, 2f)
+            fun looking(turn: Float) = HeadView(x, 1.6f, z, -sin(turn) * cos(down), sin(down), -cos(turn) * cos(down), cos(turn), -sin(turn))
+            val stone = StoneFloat().also { it.step(looking(from), 0f) }
+            val goal = StoneFloat().also { it.step(looking(from + by), 0f) }
+            fun far() = hypot(stone.x - goal.x, stone.z - goal.z)
+            val all = far()
+            var last = P3(stone.x, stone.y, stone.z)
+            var most = 0f
+            repeat(12) { stone.step(looking(from + by), 1f / 90f) }
+            assertTrue("seed $seed: late", far() > all * 0.6f)
+            last = P3(stone.x, stone.y, stone.z)
+            repeat(360) {
+                stone.step(looking(from + by), 1f / 90f)
+                val now = P3(stone.x, stone.y, stone.z)
+                most = maxOf(most, (now - last).length())
+                last = now
+            }
+            assertTrue("seed $seed: there in four seconds, ${far()}", far() < 0.05f)
+            assertTrue("seed $seed: never a jump, $most", most < 0.06f)
         }
     }
 
-    @Test fun whereNoPlaceIsClearItStandsFreeAndInReach() {
-        repeat(300) {
-            val head = head()
-            // The place the world keeps free: somewhere before the person.
-            val kept = StoneSpot.beside(head) { _, _ -> true }.let { it.x + range(-0.5f, 0.5f) to it.z + range(-0.5f, 0.5f) }
-            val free = { x: Float, z: Float -> hypot(x - kept.first, z - kept.second) < 0.05f }
-            val spot = StoneSpot.beside(head, kept, free) { _, _ -> false }
-            assertEquals("seed $seed", kept.first, spot.x, 1e-4f)
-            assertEquals("seed $seed", kept.second, spot.z, 1e-4f)
-            // Far from it, the left side is taken before anything that is not clear.
-            val far = head.x + 20f to head.z
-            val left = { x: Float, z: Float -> (x - head.x) * head.rx + (z - head.z) * head.rz < -0.3f }
-            val other = StoneSpot.beside(head, far, free, left)
-            assertTrue("seed $seed", left(other.x, other.z))
-            assertTrue("seed $seed: near", hypot(other.x - head.x, other.z - head.z) < StoneSpot.REACH_M)
-        }
+    @Test fun oneThingGlowsAtATime() {
+        val desk = Doing(inWorld = false, ready = true)
+        assertNull("an empty sheet", nextThing(desk))
+        assertNull(nextThing(desk.copy(strokes = 1, restSec = REST_SEC - 0.1f)))
+        assertEquals(Next.RED_SEAL, nextThing(desk.copy(strokes = 1 + random.nextInt(40), restSec = REST_SEC)))
+        assertNull("sealed", nextThing(desk.copy(strokes = 3, restSec = 9f, marked = true)))
+        assertEquals(Next.PAPER, nextThing(desk.copy(strokes = 3, marked = true, finished = true)))
+        val world = Doing(inWorld = true, ready = true)
+        assertEquals(Next.BRUSH, nextThing(world.copy(worldSec = range(0f, 39f))))
+        assertNull("he has it", nextThing(world.copy(brushHeld = true)))
+        assertEquals(Next.JADE_SEAL, nextThing(world.copy(brushHeld = random.nextBoolean(), brushUsed = true)))
+        assertEquals(Next.JADE_SEAL, nextThing(world.copy(worldSec = BRUSH_GLOWS_SEC)))
+        assertNull(nextThing(world.copy(ready = false)))
+        assertNull(nextThing(world.copy(brushUsed = true, busy = true)))
     }
 
     @Test fun lettingGoLeavesNothingHeldAndDrawsNoWay() {
@@ -113,14 +117,14 @@ class StoneTest {
         val press = Press()
         val pads = booleanArrayOf(true)
         val seal = SealPress().also { it.pointed = true }
-        brush.tapPot(0)
-        brush.press(1, P3(0f, 0f, -1f))
-        brush.drag(2, P3(range(-1f, 1f), 0f, -2f))
+        brush.tapPot()
+        brush.press(P3(0f, 0f, -1f))
+        brush.drag(P3(range(-1f, 1f), 0f, -2f))
         crush.held = true
         repeat(10) { crush.tick(1f / 60f) }
         press.down()
         letGoOfHolds(brush, crush, pads, press, listOf(seal))
-        brush.release(3)
+        brush.release()
         assertEquals("seed $seed: an unfinished line is not ended", listOf(LineStep.BEGIN, LineStep.MOVE), lines)
         assertFalse(brush.held || brush.drawing || crush.held || pads[0] || press.down || seal.pointed)
         assertEquals(0f, crush.cracks, 0f)
@@ -134,31 +138,6 @@ class StoneTest {
         val burst = crush.burst
         letGoOfHolds(BrushHold { _, _ -> }, crush, booleanArrayOf(false), Press(), emptyList())
         assertEquals(burst, crush.burst, 0f)
-    }
-
-    @Test fun itIsLeftBehindOnlyWhenFarAndUnseen() {
-        repeat(300) {
-            val spot = StoneSpot(range(-2f, 2f), range(-2f, 2f), 0f)
-            val way = range(-3.14f, 3.14f)
-            fun looking(far: Float, at: Boolean): HeadView {
-                val x = spot.x + far * sin(way); val z = spot.z + far * cos(way)
-                val view = (P3(spot.x - x, StoneShapes.TOP_M - 1.6f, spot.z - z)).unit()!! * if (at) 1f else -1f
-                return HeadView(x, 1.6f, z, view.x, view.y, view.z)
-            }
-            assertFalse("seed $seed", spot.leftBehind(looking(range(0.3f, 5.9f), at = false)))
-            assertFalse("seed $seed: seen", spot.leftBehind(looking(range(6.1f, 30f), at = true)))
-            assertTrue("seed $seed", spot.leftBehind(looking(range(6.1f, 30f), at = false)))
-        }
-    }
-
-    @Test fun onASlopeEverythingStandsOnTheStone() {
-        repeat(100) {
-            val spot = StoneSpot(range(-4f, 4f), range(-4f, 4f), range(-180f, 180f))
-            val ground = range(-2f, 3f)
-            val on = spot.at(StoneThings.SEAL, ground)
-            assertEquals("seed $seed", ground + StoneShapes.TOP_M, on.y, 1e-4f)
-            assertTrue("seed $seed", hypot(on.x - spot.x, on.z - spot.z) < StoneShapes.HALF_WIDE_M)
-        }
     }
 
     @Test fun thePadsLieOverTheThingsAsThePersonSeesThem() {
@@ -177,22 +156,21 @@ class StoneTest {
         }
     }
 
-    @Test fun onlyAHeldBrushDrawsAndItGoesBack() {
+    @Test fun onlyAHeldBrushDrawsAndNothingButThePotTakesIt() {
         val lines = ArrayList<LineStep>()
         val brush = BrushHold { step, _ -> lines.add(step) }
         val at = P3(0f, 0f, -1f)
-        brush.press(0, at); brush.drag(10, at); brush.release(20)
+        brush.press(at); brush.drag(at); brush.release()
         assertTrue("an empty hand draws nothing", lines.isEmpty())
-        brush.tapPot(100)
+        brush.tapPot()
         assertTrue(brush.held)
-        brush.press(200, at); brush.drag(300, at)
-        brush.tick(20_000)
+        brush.press(at); brush.drag(at)
+        brush.tapPot()
         assertTrue("not while it draws", brush.held)
-        brush.release(20_000)
+        brush.release()
         assertEquals(listOf(LineStep.BEGIN, LineStep.MOVE, LineStep.END), lines)
-        brush.tick(20_000 + BrushHold.BACK_AFTER_MS - 1)
-        assertTrue(brush.held)
-        brush.tick(20_000 + BrushHold.BACK_AFTER_MS)
+        assertTrue("it stays in the hand", brush.held)
+        brush.tapPot()
         assertFalse(brush.held)
     }
 
@@ -200,40 +178,15 @@ class StoneTest {
         repeat(100) {
             val lines = ArrayList<Pair<LineStep, P3?>>()
             val brush = BrushHold { step, at -> lines.add(step to at) }
-            brush.tapPot(0)
+            brush.tapPot()
             // The ground does not answer when the drag begins. Then it does, some moves later.
-            brush.press(1, null)
+            brush.press(null)
             val places = List(1 + random.nextInt(20)) { P3(range(-3f, 3f), 0f, range(-3f, 3f)) }
-            places.forEachIndexed { i, p -> brush.drag(10L + i, p) }
-            brush.release(100); brush.release(101)
+            places.forEach { brush.drag(it) }
+            brush.release(); brush.release()
             assertEquals("seed $seed", listOf(LineStep.BEGIN) + List(places.size - 1) { LineStep.MOVE } + LineStep.END, lines.map { it.first })
             assertSame("seed $seed", places.first(), lines.first().second)
             assertSame("seed $seed", places.last(), lines.last().second)
-        }
-    }
-
-    @Test fun whileADragHasTheBrushNoTimerAndNoPotTapTakesIt() {
-        repeat(100) {
-            val lines = ArrayList<LineStep>()
-            val brush = BrushHold { step, _ -> lines.add(step) }
-            fun at() = P3(range(-3f, 3f), 0f, range(-3f, 3f))
-            brush.tapPot(0)
-            brush.press(1, at().takeIf { random.nextBoolean() })
-            var now = 1L
-            // It waits for the ground or draws, however long, and the other input taps the pot.
-            repeat(1 + random.nextInt(10)) {
-                now += random.nextLong(3 * BrushHold.BACK_AFTER_MS)
-                if (random.nextBoolean()) brush.tapPot(now)
-                brush.tick(now)
-                if (random.nextBoolean()) brush.drag(now, at().takeIf { random.nextBoolean() })
-                assertTrue("seed $seed: still in the hand", brush.held)
-            }
-            brush.drag(now, at())
-            brush.release(now)
-            assertEquals("seed $seed: $lines", listOf(LineStep.BEGIN), lines.filter { it != LineStep.MOVE && it != LineStep.END })
-            assertEquals("seed $seed: $lines", LineStep.END, lines.last())
-            brush.tick(now + BrushHold.BACK_AFTER_MS)
-            assertFalse("seed $seed: idle, it goes back", brush.held)
         }
     }
 
@@ -242,17 +195,17 @@ class StoneTest {
             val lines = ArrayList<LineStep>()
             val brush = BrushHold { step, _ -> lines.add(step) }
             fun at() = P3(range(-3f, 3f), 0f, range(-3f, 3f))
-            brush.tapPot(0)
-            brush.press(1, at().takeIf { random.nextBoolean() })
-            repeat(random.nextInt(5)) { brush.drag(2, at()) }
+            brush.tapPot()
+            brush.press(at().takeIf { random.nextBoolean() })
+            repeat(random.nextInt(5)) { brush.drag(at()) }
             // Return, pause or a cancelled drag; then the brush is taken again while the old drag still moves.
             brush.drop()
-            brush.tapPot(3)
+            brush.tapPot()
             val before = lines.toList()
-            repeat(1 + random.nextInt(5)) { brush.drag(4, at()) }
-            brush.release(5)
+            repeat(1 + random.nextInt(5)) { brush.drag(at()) }
+            brush.release()
             assertEquals("seed $seed: a new line needs a new down", before, lines)
-            brush.press(6, at()); brush.release(7)
+            brush.press(at()); brush.release()
             assertEquals("seed $seed", before + LineStep.BEGIN + LineStep.END, lines)
         }
     }
@@ -260,12 +213,27 @@ class StoneTest {
     /** The way back: whatever is done with the brush, holding the seal breaks it. */
     @Test fun theSealStillBreaksWithTheBrushInTheHand() {
         val brush = BrushHold { _, _ -> }
-        brush.tapPot(0)
-        brush.press(1, P3(0f, 0f, -1f))
+        brush.tapPot()
+        brush.press(P3(0f, 0f, -1f))
         val crush = SealCrush()
         crush.held = true
         var burst = false
         repeat(600) { burst = crush.tick(1f / 60f) || burst }
         assertTrue(burst)
+    }
+
+    @Test
+    fun aSealTakenWithTheBrushOutSendsTheBrushHomeAndThenCracks() {
+        val brush = BrushHold { _, _ -> }
+        val crush = SealCrush()
+        brush.tapPot()
+        var burst = false
+        repeat(60) {
+            brushBackFirst(true, brush)
+            crush.held = !brush.held
+            burst = crush.tick(0.05f) || burst
+        }
+        assertFalse("the brush is home", brush.held)
+        assertTrue("the seal broke", burst)
     }
 }

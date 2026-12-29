@@ -1,8 +1,6 @@
 package dev.inkweaver.app.content
 
 import dev.inkweaver.app.form.P3
-import dev.inkweaver.app.form.STONE_AHEAD_M
-import dev.inkweaver.app.form.STONE_ASIDE_M
 import dev.inkweaver.app.paint.Noise
 import dev.inkweaver.app.paint.Painter
 import dev.inkweaver.app.touch.Press
@@ -13,16 +11,15 @@ import dev.inkweaver.app.touch.plus
 import dev.inkweaver.app.touch.times
 import dev.inkweaver.app.touch.unit
 import kotlin.math.PI
-import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
-import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /*
- * The stone in the meadow (IW-252): what it looks like, where it stands, and what is done with the brush on it. Metres;
- * the stone's own frame has its foot at the origin, x to the person's right and z towards them.
+ * The floating stone (IW-252, IW-317): what it looks like, where it is, and what is done with the brush on it. Metres;
+ * the stone's own frame has the middle of its top at the origin, x to the person's right and z towards them.
  */
 
 /** A small painted mesh: x, y, z and linear r, g, b, a per vertex. */
@@ -34,26 +31,21 @@ internal class StoneMesh(val positions: FloatArray, val colors: FloatArray, val 
 internal enum class StoneLand { MEADOW, SAND, SEABED }
 
 internal object StoneShapes {
-    /** The flat top over the ground, and the boulder's half width and half depth. */
-    const val TOP_M = 0.5f
-    const val HALF_WIDE_M = 0.275f
-    private const val HALF_DEEP_M = 0.22f
+    /** The flat top's half width and half depth, and how deep the rock goes under it, in the stone's own metres. */
+    const val HALF_WIDE_M = 0.27f
+    const val HALF_DEEP_M = 0.2f
+    const val DEPTH_M = 0.34f
+    /** The whole stone with what is on it is shown this much of its own size. */
+    const val SIZE = 0.62f
     /** The pot, the seal and the scroll on it are this much larger than their meshes. */
     const val THINGS = 1.35f
     const val POT_HIGH_M = 0.11f
     private const val TAU = (2 * PI).toFloat()
-    /** Where the boulder is cut: the way the face looks, and how far out it is. */
-    private val CUTS = listOf(0.35f to 0.92f, 1.75f to 0.86f, 2.9f to 0.95f, 4.25f to 0.88f, 5.4f to 0.9f)
-    /** Height as a share of the top and width as a share of the half width, from in the ground to the top's middle. */
-    private val ROWS = listOf(
-        -0.24f to 0.98f, -0.06f to 1.03f, 0.1f to 1.05f, 0.22f to 1.03f, 0.34f to 0.99f, 0.46f to 0.97f,
-        0.58f to 0.96f, 0.7f to 0.93f, 0.8f to 0.89f, 0.89f to 0.83f, 0.96f to 0.76f, 1f to 0.68f,
-        1f to 0.45f, 1f to 0.22f, 1f to 0.005f,
-    )
-    private const val SIDES = 56
-    /** The rock's own triangles stand first in its mesh. */
-    val ROCK_TRIANGLES = SIDES * 2 * (ROWS.size - 1)
-    private const val INK_M = 0.006f
+    /** Height and width, as a share of the top's, from the rim down to the point. */
+    private val UNDER = listOf(0f to 1f, -0.035f to 1.03f, -0.09f to 0.8f, -0.17f to 0.56f, -0.25f to 0.3f, -DEPTH_M to 0.02f)
+    private const val SIDES = 28
+    private const val BLADES = 110
+    private val MIST = listOf(floatArrayOf(-0.16f, -0.2f, 0.14f, 0.24f), floatArrayOf(0.14f, -0.28f, 0.1f, 0.27f), floatArrayOf(0.02f, -0.36f, 0.05f, 0.2f))
 
     private class Build {
         val points = ArrayList<Float>()
@@ -69,6 +61,8 @@ internal object StoneShapes {
         fun face(a: Int, b: Int, c: Int) { faces.add(a); faces.add(b); faces.add(c) }
         fun mesh() = StoneMesh(points.toFloatArray(), colors.toFloatArray(), faces.toIntArray())
     }
+
+    private operator fun FloatArray.component4() = this[3]
 
     private fun mix(a: FloatArray, b: FloatArray, k: Float) = FloatArray(3) { Painter.mix(a[it], b[it], k.coerceIn(0f, 1f)) }
 
@@ -92,119 +86,72 @@ internal object StoneShapes {
         }
     }
 
-    /** The rock at angle [a] round it and row height [y], [r] of the half width out. Squarish and cut by upright faces. */
-    private fun rock(a: Float, y: Float, r: Float): P3 {
-        val x = cos(a); val z = -sin(a)
-        var k = (abs(x).pow(3f) + abs(z).pow(3f)).pow(-1f / 3f)
-        for (cut in CUTS) {
-            val facing = x * cos(cut.first) + z * sin(cut.first)
-            if (facing > 0.5f) k = minOf(k, cut.second / facing)
-        }
-        val rough = 0.78f + 0.3f * Noise.value(x * 1.9f + 5f, y * 3.2f, z * 1.9f) + 0.18f * Noise.value(x * 4.5f, y * 7f, z * 4.5f)
-        // The top stays flat and wide enough for what lies on it.
-        val flat = y >= 1f
-        val wide = k * r * if (flat) 0.8f + 0.2f * rough else rough
-        val high = if (flat) y else y + 0.09f * (Noise.value(x * 3f, y * 5f + 9f, z * 3f) - 0.5f)
-        return P3(x * wide * HALF_WIDE_M, high * TOP_M, z * wide * HALF_DEEP_M)
-    }
-
-    /** The boulder with its moss, its cracks, its ink line and the grass at its foot, one mesh. */
+    /**
+     * The small floating rock: grass on its flat top, which lies at height 0, rock that narrows to a point under it,
+     * and tufts that stand and hang round the rim.
+     */
     fun stone(land: StoneLand, light: FloatArray = Painter.LIGHT): StoneMesh {
         val b = Build()
-        val grey = Painter.rgb(if (land == StoneLand.SAND) 0xc4b092 else if (land == StoneLand.SEABED) 0x8ba2a8 else 0xb3b7ae)
-        val dark = Painter.rgb(if (land == StoneLand.SAND) 0x6e5a44 else 0x45524f)
-        val moss = Painter.rgb(if (land == StoneLand.SEABED) 0x2f6252 else 0x3f6a1e)
-        val young = Painter.rgb(if (land == StoneLand.SEABED) 0x6aa488 else 0x8fb637)
-        val ink = Painter.rgb(0x17201c)
+        val rock = Painter.rgb(if (land == StoneLand.SAND) 0x8d7457 else if (land == StoneLand.SEABED) 0x3f6670 else 0x55697a)
+        val deep = Painter.rgb(if (land == StoneLand.SAND) 0x4d3d2c else 0x24303f)
+        val low = Painter.rgb(if (land == StoneLand.SAND) 0xb39a5c else if (land == StoneLand.SEABED) 0x2c6a58 else 0x4d8a2c)
+        val tip = Painter.rgb(if (land == StoneLand.SAND) 0xe2cd8a else if (land == StoneLand.SEABED) 0x74b08a else 0xa9d34f)
 
-        val rings = ROWS.map { (y, r) -> List(SIDES) { rock(TAU * it / SIDES, y, r) } }
-        // Every face has its own colour, so that the edges of the rock, of the moss and of the light are sharp.
+        fun rim(a: Float) = 0.93f + 0.16f * Noise.value(cos(a) * 3f + 7f, 0.3f, sin(a) * 3f)
+        val rings = UNDER.mapIndexed { row, (y, r) ->
+            List(SIDES) {
+                val a = TAU * it / SIDES
+                val rough = if (row == 0) 1f else 0.68f + 0.64f * Noise.value(cos(a) * 3.5f, row * 2.3f, sin(a) * 3.5f)
+                val wide = r * rim(a) * rough
+                val high = if (row == 0) y else y * (0.85f + 0.3f * Noise.value(sin(a) * 5f, row * 1.7f, cos(a) * 5f))
+                P3(cos(a) * wide * HALF_WIDE_M, high, -sin(a) * wide * HALF_DEEP_M)
+            }
+        }
+        // Every face of the rock has its own colour, so that its edges are sharp.
         fun facet(p: P3, q: P3, r: P3) {
-            val cross = (q - p).cross(r - p)
-            val n = cross.unit() ?: P3(0f, 1f, 0f)
+            val n = (q - p).cross(r - p).unit() ?: P3(0f, -1f, 0f)
             val m = (p + q + r) * (1f / 3f)
-            val high = m.y / TOP_M
-            val patch = Noise.value(m.x * 8f + 3f, m.y * 8f, m.z * 8f) + 0.35f * Noise.value(m.x * 27f, m.y * 27f, m.z * 27f)
-            val grows = if (land == StoneLand.SAND) 0f else (patch - 0.7f + 0.3f * (high - 0.6f) + 0.08f * n.y) * 14f
-            val grain = Noise.value(m.x * 33f, m.y * 33f, m.z * 33f)
-            val stone = mix(dark, grey, 0.25f + 0.6f * high + 0.9f * (Noise.value(m.x * 6f, m.y * 11f, m.z * 6f) - 0.5f) + 0.35f * (grain - 0.5f))
-            val green = mix(moss, young, Noise.value(m.x * 41f, m.y * 41f, m.z * 41f) * 2f - 0.6f)
-            val colour = mix(stone, green, grows)
+            val colour = mix(rock, deep, -m.y / DEPTH_M + 0.7f * (Noise.value(m.x * 19f, m.y * 23f, m.z * 19f) - 0.5f))
             val shade = lit(n, light)
             b.face(b.point(p.x, p.y, p.z, colour, shade), b.point(q.x, q.y, q.z, colour, shade), b.point(r.x, r.y, r.z, colour, shade))
         }
-        for (row in 0 until ROWS.lastIndex) for (i in 0 until SIDES) {
+        for (row in 0 until rings.lastIndex) for (i in 0 until SIDES) {
             val j = (i + 1) % SIDES
-            facet(rings[row][i], rings[row + 1][j], rings[row + 1][i])
-            facet(rings[row][i], rings[row][j], rings[row + 1][j])
+            facet(rings[row][i], rings[row + 1][i], rings[row + 1][j])
+            facet(rings[row][i], rings[row + 1][j], rings[row][j])
         }
+        // The top, brighter in its middle.
+        val middle = b.point(0f, 0f, 0f, mix(low, tip, 0.55f))
+        val edge = rings[0].mapIndexed { i, p -> b.point(p.x, p.y, p.z, mix(low, tip, 0.4f * Noise.value(i * 0.9f, 0f, 2f))) }
+        for (i in 0 until SIDES) b.face(middle, edge[i], edge[(i + 1) % SIDES])
 
-        // Cracks: dark lines that wander down from the shoulder, thinning to nothing.
-        fun width(y: Float): Float {
-            val row = ROWS.indexOfLast { it.first <= y && it.second > 0.6f }.coerceIn(0, 10)
-            val (y0, r0) = ROWS[row]; val (y1, r1) = ROWS[row + 1]
-            return r0 + (r1 - r0) * ((y - y0) / (y1 - y0).coerceAtLeast(1e-3f)).coerceIn(0f, 1f)
-        }
-        for (crack in 0 until 9) {
-            fun dice(k: Int) = Noise.value(crack * 5.77f + k * 2.31f, k * 1.37f, crack * 0.91f)
-            var a = TAU * (crack + 0.6f * dice(1)) / 9
-            var y = 0.94f - 0.3f * dice(2)
-            val steps = 7 + (6 * dice(3)).toInt()
-            var last: Pair<Int, Int>? = null
-            for (step in 0..steps) {
-                val at = rock(a, y, width(y))
-                val out = P3(at.x, 0f, at.z).unit() ?: P3(0f, 0f, 1f)
-                val side = P3(out.z, 0f, -out.x) * (0.0045f * (1f - step / (steps + 1f)))
-                val on = at + out * 0.007f
-                val l = on - side; val r = on + side
-                val now = b.point(l.x, l.y, l.z, ink) to b.point(r.x, r.y, r.z, ink)
-                last?.let { (p, q) ->
-                    b.face(p, q, now.second); b.face(p, now.second, now.first)
-                    b.face(p, now.second, q); b.face(p, now.first, now.second)
-                }
-                last = now
-                a += 0.17f * (dice(10 + step) - 0.5f) * 2f
-                y = (y - 0.045f - 0.03f * dice(30 + step)).coerceAtLeast(0f)
-            }
-        }
-
-        // The ink line of the other rocks: the rock once more, a little larger and seen only from within.
-        val base = b.count
-        for ((row, ring) in rings.withIndex()) for ((i, p) in ring.withIndex()) {
-            val along = ring[(i + 1) % SIDES] - ring[(i + SIDES - 1) % SIDES]
-            val up = rings[minOf(row + 1, ROWS.lastIndex)][i] - rings[maxOf(row - 1, 0)][i]
-            val n = up.cross(along).unit() ?: P3(0f, 1f, 0f)
-            // Under the flat top it must not rise through it.
-            val q = p + n * INK_M
-            b.point(q.x, if (ROWS[row].first >= 1f) p.y - INK_M else q.y, q.z, ink)
-        }
-        for (row in 0 until ROWS.lastIndex) for (i in 0 until SIDES) {
-            val a = base + row * SIDES + i; val c = base + row * SIDES + (i + 1) % SIDES
-            b.face(a, a + SIDES, c + SIDES); b.face(a, c + SIDES, c)
-        }
-
-        // Grass round the foot, thickest before it; in the sea it is weed, on sand dry tufts.
-        val low = Painter.rgb(if (land == StoneLand.SAND) 0x8f7a46 else if (land == StoneLand.SEABED) 0x1f5a52 else 0x3f6f26)
-        val tip = Painter.rgb(if (land == StoneLand.SAND) 0xd8c27c else if (land == StoneLand.SEABED) 0x74b08a else 0xb6d55a)
-        val blades = if (land == StoneLand.SAND) 60 else 150
-        for (i in 0 until blades) {
+        for (i in 0 until BLADES) {
             fun dice(k: Int) = Noise.value(i * 7.31f + k * 3.17f, k * 1.93f, i * 0.57f)
-            // The front is towards +z: a third of the blades stand only there.
-            val a = if (i % 3 == 0) TAU * (0.07f + 0.36f * dice(1)) else TAU * (i + dice(1)) / blades
-            val x = cos(a) * (HALF_WIDE_M + 0.015f + 0.1f * dice(2)); val z = sin(a) * (HALF_DEEP_M + 0.02f + 0.1f * dice(6))
-            val high = 0.08f + 0.15f * dice(3)
-            val wide = 0.006f + 0.006f * dice(4)
-            val bend = 0.02f + 0.07f * dice(5)
-            val side = P3(-sin(a) * wide, 0f, cos(a) * wide)
-            val out = P3(cos(a) * bend, 0f, sin(a) * bend)
-            val foot = P3(x, -0.01f, z)
-            val middle = foot + out * 0.35f + P3(0f, high * 0.65f, 0f)
-            val end = foot + out + P3(0f, high, 0f)
-            val v = listOf(foot - side, foot + side, middle - side * 0.7f, middle + side * 0.7f, end)
-            val at = v.mapIndexed { n, p -> b.point(p.x, p.y, p.z, if (n < 2) low else if (n < 4) mix(low, tip, 0.55f) else tip) }
-            for ((p, q, s) in listOf(Triple(0, 1, 3), Triple(0, 3, 2), Triple(2, 3, 4))) {
-                b.face(at[p], at[q], at[s]); b.face(at[p], at[s], at[q])
-            }
+            val a = TAU * (i + dice(1)) / BLADES
+            val out = P3(cos(a), 0f, -sin(a))
+            val wide = rim(a) * (0.93f + 0.07f * dice(2))
+            val foot = P3(cos(a) * wide * HALF_WIDE_M, -0.004f, -sin(a) * wide * HALF_DEEP_M)
+            // Every third one hangs over the edge; in front they are short and hide nothing.
+            val hangs = i % 3 == 0
+            val high = if (hangs) -(0.04f + 0.07f * dice(3)) else (0.02f + 0.05f * dice(3)) * (if (out.z > 0.4f) 0.45f else 1f)
+            val side = P3(-out.z, 0f, out.x) * (0.006f + 0.005f * dice(4))
+            val end = foot + out * (0.012f + 0.03f * dice(5)) + P3(0f, high, 0f)
+            val at = listOf(foot - side, foot + side, end).mapIndexed { n, p -> b.point(p.x, p.y, p.z, if (n < 2) low else tip) }
+            b.face(at[0], at[1], at[2]); b.face(at[0], at[2], at[1])
+        }
+        return b.mesh()
+    }
+
+    /** A little mist under the rock: soft flat clouds that are nothing at their rims. */
+    fun mist(): StoneMesh {
+        val b = Build()
+        val white = Painter.rgb(0xf4f7fa)
+        val sides = 20
+        for (cloud in MIST) {
+            val (x, y, z, wide) = cloud
+            val middle = b.point(x, y, z, white, alpha = 0.5f)
+            val rim = List(sides) { val a = TAU * it / sides; b.point(x + cos(a) * wide, y + sin(a) * wide * 0.28f, z - sin(a) * wide * 0.3f, white, alpha = 0f) }
+            for (i in 0 until sides) b.face(middle, rim[i], rim[(i + 1) % sides])
         }
         return b.mesh()
     }
@@ -223,94 +170,126 @@ internal object StoneShapes {
         }
         return b.mesh()
     }
-
-    /** The soft shadow the stone lays on the ground, away from the light. */
-    fun shadow(light: FloatArray = Painter.LIGHT): StoneMesh {
-        val b = Build()
-        val ink = Painter.rgb(0x10281c)
-        val flat = hypot(light[0], light[2]).coerceAtLeast(1e-3f)
-        val reach = (0.32f * flat / light[1].coerceAtLeast(0.2f)).coerceAtMost(0.46f)
-        val cx = -light[0] / flat * reach; val cz = -light[2] / flat * reach
-        val middle = b.point(cx * 0.6f, 0.012f, cz * 0.6f, ink, alpha = 0.55f)
-        val sides = 24
-        val inner = List(sides) { val a = TAU * it / sides; b.point(cx * 0.6f + cos(a) * 0.37f, 0.012f, cz * 0.6f - sin(a) * 0.31f, ink, alpha = 0.4f) }
-        val outer = List(sides) { val a = TAU * it / sides; b.point(cx + cos(a) * 0.62f, 0.012f, cz - sin(a) * 0.54f, ink, alpha = 0f) }
-        for (i in 0 until sides) {
-            val j = (i + 1) % sides
-            b.face(middle, inner[i], inner[j]); b.face(inner[i], outer[i], outer[j]); b.face(inner[i], outer[j], inner[j])
-        }
-        return b.mesh()
-    }
 }
 
-/** Where the stone stands over the floor, in the head's metres, its front turned by [yawDeg] to where the person was. */
-internal class StoneSpot(val x: Float, val z: Float, val yawDeg: Float) {
-    /** [p] of the stone's own frame, over the floor height [ground]. */
-    fun at(p: P3, ground: Float): P3 {
+/**
+ * The stone floats in the lower right of the view. It goes where the head turns, late and damped, and is never stiff:
+ * [step] once a frame with the head, then [x], [y], [z] is the middle of its top and [yawDeg] turns its front to the
+ * person.
+ */
+internal class StoneFloat {
+    var x = 0f
+        private set
+    var y = 0f
+        private set
+    var z = 0f
+        private set
+    var yawDeg = 0f
+        private set
+    private var yaw = 0f
+    private var pitch = 0f
+    private var yawSpeed = 0f
+    private var pitchSpeed = 0f
+    private var eye: P3? = null
+    private var time = 0f
+
+    fun step(head: HeadView, dtSec: Float) {
+        val dt = dtSec.coerceIn(0f, 0.1f)
+        time += dt
+        // Looking straight up or down the head has no way it looks to: the yaw stays.
+        val level = hypot(head.fx, head.fz)
+        val wantYaw = if (level > 0.2f) atan2(head.fx, head.fz) else yaw
+        val wantPitch = atan2(head.fy, level).coerceIn(-MOST_PITCH, MOST_PITCH)
+        val at = P3(head.x, head.y, head.z)
+        val was = eye
+        if (was == null) {
+            yaw = wantYaw
+            pitch = wantPitch
+            eye = at
+        } else {
+            val turn = atan2(sin(wantYaw - yaw), cos(wantYaw - yaw))
+            // A spring that is damped just enough not to swing.
+            val k = 2f / LATE_S
+            yawSpeed += (k * k * turn - 2f * k * yawSpeed) * dt
+            pitchSpeed += (k * k * (wantPitch - pitch) - 2f * k * pitchSpeed) * dt
+            yaw += yawSpeed * dt
+            pitch += pitchSpeed * dt
+            eye = was + (at - was) * (1f - exp(-dt / WALK_S))
+        }
+        val from = eye!!
+        val ahead = P3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+        val right = P3(-cos(yaw), 0f, sin(yaw))
+        val up = right.cross(ahead)
+        val place = from + ahead * AHEAD_M + right * ASIDE_M - up * BELOW_M
+        x = place.x
+        y = place.y + BOB_M * sin(time * BOB_RATE)
+        z = place.z
+        yawDeg = atan2(from.x - x, from.z - z) / RAD
+    }
+
+    /** [p] of the stone's own frame, in stage metres. */
+    fun at(p: P3): P3 {
         val a = yawDeg * RAD
-        return P3(x + p.x * cos(a) + p.z * sin(a), ground + p.y, z - p.x * sin(a) + p.z * cos(a))
+        val s = StoneShapes.SIZE
+        return P3(x + (p.x * cos(a) + p.z * sin(a)) * s, y + p.y * s, z + (p.z * cos(a) - p.x * sin(a)) * s)
     }
 
     companion object {
         private const val RAD = (PI / 180.0).toFloat()
-        /** Ahead and to the right of the person; the first is the wanted one, the others where something stands there. */
-        private val PLACES = listOf(STONE_AHEAD_M to STONE_ASIDE_M, 2.6f to 0.95f, 2.3f to 1.3f, 2.7f to 1.25f, 2.2f to 1.0f, 2.8f to 0.9f, 2.0f to 1.2f)
-        const val LEFT_BEHIND_M = 6f
-        private const val SEEN_COS = 0.5f
-
-        /** A place farther from the person than this is not in reach. */
-        const val REACH_M = 3.5f
-
-        /**
-         * Beside the person at [head], on the first of the places to their right that [clear] allows. Where there is none,
-         * it stands on [home], the place the world keeps free for it, if that is in reach, then on a clear place to their
-         * left, and last on one that is [free] of things however steep.
-         */
-        fun beside(
-            head: HeadView, home: Pair<Float, Float>? = null, free: (Float, Float) -> Boolean = { _, _ -> false },
-            clear: (Float, Float) -> Boolean,
-        ): StoneSpot {
-            // By the head's right side, which stays level however deeply the person looks down.
-            val long = hypot(head.rx, head.rz)
-            val rx = if (long > 0.1f) head.rx / long else 1f
-            val rz = if (long > 0.1f) head.rz / long else 0f
-            fun facing(x: Float, z: Float) = StoneSpot(x, z, kotlin.math.atan2(head.x - x, head.z - z) / RAD)
-            fun spot(place: Pair<Float, Float>) =
-                facing(head.x + rz * place.first + rx * place.second, head.z - rx * place.first + rz * place.second)
-            // Then ever wider round the person's right: from straight before them to their side, near and far.
-            val wider = sequence {
-                for (far in intArrayOf(20, 18, 22, 16, 24, 14, 26, 12, 28)) for (turn in intArrayOf(28, 40, 20, 52, 12, 64, 76)) {
-                    val a = turn * RAD
-                    yield(far * 0.1f * cos(a) to far * 0.1f * sin(a))
-                }
-            }
-            val right = PLACES.asSequence() + wider
-            val left = right.map { it.first to -it.second }
-            right.map(::spot).firstOrNull { clear(it.x, it.z) }?.let { return it }
-            home?.takeIf { hypot(it.first - head.x, it.second - head.z) <= REACH_M && free(it.first, it.second) }
-                ?.let { return facing(it.first, it.second) }
-            left.map(::spot).firstOrNull { clear(it.x, it.z) }?.let { return it }
-            return (right + left).map(::spot).firstOrNull { free(it.x, it.z) } ?: spot(PLACES[0])
-        }
-    }
-
-    /** True once the person has gone far from it and does not see it: only then may it stand anew. */
-    fun leftBehind(head: HeadView): Boolean {
-        val dx = x - head.x; val dz = z - head.z
-        if (hypot(dx, dz) <= LEFT_BEHIND_M) return false
-        val dy = StoneShapes.TOP_M - head.y
-        val long = sqrt(dx * dx + dy * dy + dz * dz)
-        return (dx * head.fx + dy * head.fy + dz * head.fz) / long < SEEN_COS
+        /** About 1.1 m from the eyes. */
+        const val AHEAD_M = 0.95f
+        const val ASIDE_M = 0.46f
+        const val BELOW_M = 0.38f
+        private const val MOST_PITCH = 1.0f
+        private const val LATE_S = 0.45f
+        private const val WALK_S = 0.15f
+        private const val BOB_M = 0.008f
+        private const val BOB_RATE = 1.6f
     }
 }
+
+/** What the person should do next; only it glows. */
+internal enum class Next { RED_SEAL, BRUSH, JADE_SEAL, PAPER }
+
+/** What [nextThing] goes by. */
+internal data class Doing(
+    val inWorld: Boolean,
+    /** The desk's sheet lies open, or the world has arrived. */
+    val ready: Boolean,
+    val strokes: Int = 0,
+    val marked: Boolean = false,
+    /** The sheet bears the seal of a visit: it is finished. */
+    val finished: Boolean = false,
+    /** Since the last stroke ended. */
+    val restSec: Float = 0f,
+    val brushHeld: Boolean = false,
+    val brushUsed: Boolean = false,
+    val worldSec: Float = 0f,
+    val busy: Boolean = false,
+)
+
+internal fun nextThing(d: Doing): Next? = when {
+    !d.ready || d.busy -> null
+    d.inWorld -> when {
+        d.brushUsed -> Next.JADE_SEAL
+        d.brushHeld -> null
+        d.worldSec < BRUSH_GLOWS_SEC -> Next.BRUSH
+        else -> Next.JADE_SEAL
+    }
+    d.finished -> Next.PAPER
+    d.strokes > 0 && !d.marked && d.restSec >= REST_SEC -> Next.RED_SEAL
+    else -> null
+}
+
+internal const val REST_SEC = 2f
+internal const val BRUSH_GLOWS_SEC = 40f
 
 /** What a drag says to the line on the ground. */
 internal enum class LineStep { BEGIN, MOVE, END }
 
 /**
- * The brush stands in its pot until it is taken; only in the hand does a drag draw. A drag has the brush from its down
- * to its up: no timer and no tap on the pot takes it away meanwhile, and once the brush has left the hand that drag is
- * over for good.
+ * The brush stands in its pot until it is taken, and stays in the hand until it is given back; only in the hand does a
+ * drag draw. Once the brush has left the hand that drag is over for good.
  */
 internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
     var held = false
@@ -321,21 +300,14 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
     /** That drag has begun a line. */
     var drawing = false
         private set
-    var takenMs = 0L
-        private set
-    private var usedMs = 0L
     /** Where the line last was. */
     var tip: P3? = null
         private set
 
     /** A tap on the pot: the brush comes out, or goes back. */
-    fun tapPot(nowMs: Long) {
+    fun tapPot() {
         if (dragged) return
-        if (held) drop() else {
-            held = true
-            takenMs = nowMs
-            usedMs = nowMs
-        }
+        if (held) drop() else held = true
     }
 
     /** Out of the hand without a word to the line: what is unfinished is nobody's way. */
@@ -347,41 +319,38 @@ internal class BrushHold(private val line: (LineStep, P3?) -> Unit) {
     }
 
     /** A drag goes down, over the ground [at] or over none. */
-    fun press(nowMs: Long, at: P3?) {
+    fun press(at: P3?) {
         if (!held || dragged) return
         dragged = true
-        drag(nowMs, at)
+        drag(at)
     }
 
     /** The line begins at the first place that answers. A move of a drag that does not have the brush says nothing. */
-    fun drag(nowMs: Long, at: P3?) {
+    fun drag(at: P3?) {
         if (!dragged || at == null) return
-        usedMs = nowMs
         tip = at
         val step = if (drawing) LineStep.MOVE else LineStep.BEGIN
         drawing = true
         line(step, at)
     }
 
-    /** A line was drawn by a tap: the brush stays in the hand. */
-    fun used(nowMs: Long) { usedMs = nowMs }
-
-    fun release(nowMs: Long) {
+    fun release() {
         if (!dragged) return
         dragged = false
-        usedMs = nowMs
         if (!drawing) return
         drawing = false
         line(LineStep.END, tip)
     }
+}
 
-    fun tick(nowMs: Long) {
-        if (held && !dragged && nowMs - usedMs >= BACK_AFTER_MS) drop()
-    }
-
-    companion object {
-        const val BACK_AFTER_MS = 6_000L
-    }
+/**
+ * The jade seal is taken while the brush is out: the brush goes back first, then the seal can be crushed. True when it
+ * was sent back now.
+ */
+internal fun brushBackFirst(sealTaken: Boolean, brush: BrushHold): Boolean {
+    if (!sealTaken || !brush.held) return false
+    brush.tapPot()
+    return !brush.held
 }
 
 /**

@@ -1,6 +1,11 @@
 package dev.inkweaver.app.touch
 
 import dev.inkweaver.app.form.P3
+import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
 import kotlin.math.hypot
 
 /*
@@ -237,3 +242,133 @@ private const val BELOW_EYES_M = 0.55f
 internal const val RAISED_MS = 400L
 internal const val TWICE_MS = 1_500L
 internal const val STAY_MS = 8_000L
+
+/**
+ * A closed hand has the thing at [at]: it is there, or it is seen on it from [eyes], for the stone floats farther off
+ * than an arm reaches.
+ */
+internal fun fistReaches(palm: P3, eyes: P3, at: P3, reach: Float): Boolean {
+    if ((palm - at).length() <= reach) return true
+    val sight = (palm - eyes).unit() ?: return false
+    val along = (at - eyes).dot(sight)
+    return along > 0f && (eyes + sight * along - at).length() <= reach * 0.7f
+}
+
+/** A brush somewhere: where it is held, the way from its handle to its hairs, and the width of the hand it fits. */
+internal data class BrushAt(val center: P3, val axis: P3, val wide: Float) {
+    val across: P3 get() = axis.cross(P3(0f, 0f, 1f)).unit() ?: P3(1f, 0f, 0f)
+}
+
+/**
+ * The way of a brush between its home and a hand: it is never here one moment and there the next. Turning round on the
+ * way it goes back from where it is. [share] is 0 at home and 1 in the hand.
+ */
+internal class BrushFlight {
+    var share = 0f
+        private set
+
+    fun step(dtSec: Float, toHand: Boolean) {
+        val by = dtSec.coerceAtLeast(0f) / SECONDS
+        share = if (toHand) minOf(1f, share + by) else maxOf(0f, share - by)
+    }
+
+    fun home() { share = 0f }
+
+    /** On its arc between [home] and [hand], turned evenly from the one lie into the other. */
+    fun at(home: BrushAt, hand: BrushAt): BrushAt {
+        val k = share * share * (3f - 2f * share)
+        val c = home.axis.dot(hand.axis).coerceIn(-1f, 1f)
+        val side = (hand.axis - home.axis * c).unit() ?: home.across
+        val turn = acos(c) * k
+        val center = mix(home.center, hand.center, k) + P3(0f, ARC_M * sin(k * PI.toFloat()), 0f)
+        return BrushAt(center, home.axis * cos(turn) + side * sin(turn), home.wide + (hand.wide - home.wide) * k)
+    }
+
+    companion object {
+        const val SECONDS = 0.5f
+        const val ARC_M = 0.12f
+    }
+}
+
+/**
+ * Follows the pointer: within a tenth of a second it is there, and what only trembles by less than [STILL_M] does not
+ * move it.
+ */
+internal class Follow {
+    var at: P3? = null
+        private set
+
+    fun to(target: P3, dtSec: Float): P3 {
+        val old = at ?: return target.also { at = it }
+        val away = target - old
+        val far = away.length()
+        if (far <= STILL_M) return old
+        val share = (1f - exp(-dtSec / TAU_S)) * ((far - STILL_M) / far).coerceAtLeast(0.5f)
+        return (old + away * share).also { at = it }
+    }
+
+    companion object {
+        const val STILL_M = 0.0015f
+        const val TAU_S = 0.03f
+    }
+}
+
+/** The shapes the pointer's hand takes. [pinched] ones lie with the pinch on the pointer, the others with the forefinger's tip. */
+internal enum class Shape(val bend: () -> HandShape, val pinched: Boolean = false) {
+    POINT({ HandShape.POINT }), OPEN({ HandShape.OPEN }), PINCH({ HandShape.PINCH }, pinched = true),
+    PALM_UP({ HandShape.PALM_UP }), BRUSH({ HandShape.BRUSH }, pinched = true);
+
+    /** The joints about the point that lies on the pointer, made once. */
+    val joints: List<P3> by lazy {
+        val points = bend().joints()
+        val anchor = if (pinched) mix(points[HandJoint.THUMB_TIP.ordinal], points[HandJoint.INDEX_TIP.ordinal], 0.5f) else points[HandJoint.INDEX_TIP.ordinal]
+        points.map { it - anchor }
+    }
+}
+
+/** The pointer's hand on its way from one shape into the next: there in about [BLEND_S] seconds, never at once. */
+internal class LedShape {
+    private val weights = FloatArray(Shape.entries.size).also { it[Shape.OPEN.ordinal] = 1f }
+
+    fun weight(shape: Shape) = weights[shape.ordinal]
+
+    fun step(wanted: Shape, dtSec: Float) {
+        val share = 1f - exp(-dtSec / (BLEND_S / 3f))
+        for (i in weights.indices) weights[i] += ((if (i == wanted.ordinal) 1f else 0f) - weights[i]) * share
+    }
+
+    fun reset() {
+        weights.fill(0f)
+        weights[Shape.OPEN.ordinal] = 1f
+    }
+
+    /** The right hand in this shape at [at], reaching along [way]; a calling palm turns up about that line. */
+    fun pose(at: P3, way: P3): HandPose? {
+        val forward = way.unit() ?: return null
+        val level = forward.cross(UP).unit() ?: P3(1f, 0f, 0f)
+        val top = level.cross(forward)
+        val turn = PI.toFloat() * weight(Shape.PALM_UP)
+        val across = level * cos(turn) + top * sin(turn)
+        val normal = top * cos(turn) - level * sin(turn)
+        val points = List(HandJoint.entries.size) { joint ->
+            var x = 0f
+            var y = 0f
+            var z = 0f
+            for (shape in Shape.entries) {
+                val w = weights[shape.ordinal]
+                if (w < 0.001f) continue
+                val p = shape.joints[joint]
+                x += w * p.x
+                y += w * p.y
+                z += w * p.z
+            }
+            at + across * x + normal * y + forward * z
+        }
+        val frame = handFrame(HandSide.RIGHT, points) ?: return null
+        return HandPose(HandSide.RIGHT, points, frame.normal, tracked = false)
+    }
+
+    companion object {
+        const val BLEND_S = 0.15f
+    }
+}
