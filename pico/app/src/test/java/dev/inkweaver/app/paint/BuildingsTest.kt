@@ -103,6 +103,20 @@ class BuildingsTest {
     }
 
     @Test
+    fun aHouseShowsTwoWarmFrontWindowsAtEveryDetailLevel() {
+        for (level in 0..3) {
+            val batch = PaintedWorld.item(WorldKind.HOUSE, 0, level, palette = MoodPalette.NIGHT)
+                .first { it.texture == PaintTexture.GRAIN && !it.transparent }
+            val warm = (batch.colors.indices step 4).map { it / 4 }.filter { v ->
+                val i = v * 4
+                batch.positions[v * 3 + 2] > 1f && batch.colors[i] > 0.62f && batch.colors[i + 2] < batch.colors[i] * 0.36f
+            }
+            assertTrue("Left window at detail $level", warm.any { batch.positions[it * 3] < -0.5f })
+            assertTrue("Right window at detail $level", warm.any { batch.positions[it * 3] > 0.5f })
+        }
+    }
+
+    @Test
     fun everyHouseOfTheFamilyShowsAWarmFrontWindowAtEveryDetailLevel() {
         for (variant in 0 until HouseCraft.VARIANTS) for (level in 0..3) {
             val batch = PaintedWorld.item(WorldKind.HOUSE, variant, level, palette = MoodPalette.NIGHT)

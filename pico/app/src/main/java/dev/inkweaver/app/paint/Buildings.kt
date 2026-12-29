@@ -3,6 +3,7 @@ package dev.inkweaver.app.paint
 import dev.inkweaver.app.form.Land
 import dev.inkweaver.app.form.MeshBuffer
 import dev.inkweaver.app.form.WorldKind
+import dev.inkweaver.app.form.WorldLayout
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_EAVE
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_FOOT
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_LIT
@@ -21,6 +22,7 @@ import dev.inkweaver.app.paint.StandingBrush.shadedBox
 import dev.inkweaver.app.paint.StandingBrush.shadedColumn
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -182,7 +184,15 @@ internal object Buildings {
                 val radius = sqrt(SPILL_REACH * SPILL_REACH - dy * dy)
                 val cx = lamp.x + lamp.fx * radius * 0.44f
                 val cz = lamp.z + lamp.fz * radius * 0.44f
-                val extent = radius * if (lamp.fx == 0f && lamp.fz == 0f) 1f else 0.56f
+                val directional = lamp.fx != 0f || lamp.fz != 0f
+                var extent = radius * if (directional) 0.56f else 1f
+                if (directional) {
+                    // A wash projected out from a window has to clear the ring independently of the building.
+                    val fromCentre = hypot(cx, cz)
+                    val room = maxOf(WorldLayout.RING_INNER - fromCentre, fromCentre - WorldLayout.RING_OUTER)
+                    extent = minOf(extent, room - 0.001f)
+                }
+                if (extent <= 0f) continue
                 val sides = 8
                 if (!land.onTop(cx, cz) || lamp.falloff(cx, land.height(cx, cz), cz) <= 0f) continue
                 val at = FloatArray((1 + sides * 2) * 2)

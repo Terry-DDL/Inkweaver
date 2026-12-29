@@ -1,6 +1,7 @@
 package dev.inkweaver.app.paint
 
 import dev.inkweaver.app.form.MeshBuffer
+import dev.inkweaver.app.form.WorldKind
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_EAVE
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_FOOT
 import dev.inkweaver.app.paint.StandingBrush.PLASTER_LIT
@@ -27,8 +28,11 @@ internal object HouseCraft {
     const val LONG = 0
     const val TALL = 1
     const val SMALL = 2
+    private const val LONG_FRONT = 1.035f
+    private const val LONG_Z = LONG_FRONT - 0.625f
+    private const val WING_Z = LONG_Z + 0.95f
     /** The washing hangs in a plane of its own before the long wall, where no roof has a corner. */
-    private const val WASHING_Z = 1.4f
+    private const val WASHING_Z = LONG_Z + 1.55f
 
     private val windows: List<List<Buildings.Window>> = List(VARIANTS) { variant ->
         val m = mirror(variant)
@@ -36,7 +40,7 @@ internal object HouseCraft {
         fun side(x: Float, y: Float, z: Float, w: Float, h: Float) =
             Buildings.Window(m * x, y, z, w, h, yaw = m * TURN / 4, lit = false, panes = 2)
         when (variant % SHAPES) {
-            LONG -> listOf(front(-1.10f, 0.95f, 0.475f, 0.27f, 0.27f), front(0f, 0.95f, 0.475f, 0.27f, 0.27f), front(1.15f, 0.7f, 1.375f, 0.22f, 0.2f))
+            LONG -> listOf(front(-1.10f, 0.95f, LONG_FRONT, 0.27f, 0.27f), front(0f, 0.95f, LONG_FRONT, 0.27f, 0.27f), front(1.15f, 0.7f, WING_Z + 0.575f, 0.22f, 0.2f))
             TALL -> listOf(front(0f, 1.95f, 0.545f, 0.34f, 0.27f), front(0.5f, 0.8f, 0.675f, 0.24f, 0.26f), side(0.875f, 1.95f, 0f, 0.22f, 0.24f))
             else -> listOf(front(0.41f, 0.85f, 0.675f, 0.24f, 0.23f), side(0.875f, 0.9f, -0.1f, 0.2f, 0.2f))
         }
@@ -145,17 +149,22 @@ internal object HouseCraft {
 
     private fun ItemBuilder.long(m: Float, washing: Boolean) {
         solid {
-            block(0f, -0.15f, 1.55f, 0.6f, 1.55f)
+            block(0f, LONG_Z, 1.55f, 0.6f, 1.55f)
             // The wing that comes forward on one side.
-            block(m * 1.15f, 0.8f, 0.45f, 0.55f, 1.12f)
+            block(m * 1.15f, WING_Z, 0.45f, 0.55f, 1.12f)
         }
-        posts(0f, -0.15f, 1.55f, 0.6f, 1.55f)
-        posts(m * 1.15f, 0.8f, 0.45f, 0.55f, 1.12f)
-        door(-m * 0.55f, 0.47f, 0.98f)
-        gable(0f, -0.15f, 1.55f, 0.6f, 1.55f, 2.25f)
+        posts(0f, LONG_Z, 1.55f, 0.6f, 1.55f)
+        posts(m * 1.15f, WING_Z, 0.45f, 0.55f, 1.12f)
+        door(-m * 0.55f, LONG_FRONT - 0.005f, 0.98f)
+        gable(0f, LONG_Z, 1.55f, 0.6f, 1.55f, 2.25f)
         // The wing's roof is one plain slope that runs out from under the main eave.
-        solid(dark = 0.05f) { slope(m * 1.15f, 0.62f, 0.45f, 1.40f, 1.5f, 1.14f) }
-        solid(line = 0.6f) { shadedBox(-m * 0.95f, 2.3f, -0.35f, 0.13f, 0.3f, 0.13f, STONE_BASE, STONE_TOP) }
+        solid(dark = 0.05f) { slope(m * 1.15f, WING_Z - 0.18f, 0.45f, 1.40f, WING_Z + 0.7f, 1.14f) }
+        // The long roof stays low. Its chimney makes up the height of the house envelope.
+        val chimneyBase = 2f
+        val chimneyHalf = (WorldKind.HOUSE.height - chimneyBase) / 2
+        solid(line = 0.6f) {
+            shadedBox(-m * 0.95f, chimneyBase + chimneyHalf, LONG_Z - 0.2f, 0.13f, chimneyHalf, 0.13f, STONE_BASE, STONE_TOP)
+        }
         if (washing) washing(-m)
     }
 
@@ -180,7 +189,7 @@ internal object HouseCraft {
         solid(dark = 0.05f) { eave(1.38f, 1.64f, 1.24f, 0.9f, 0.82f, 0.48f) }
         solid { eaveShadedBox(0f, 1.58f, 2.4f, 0f, 0.85f, 0.52f, PLASTER_LIT, PLASTER_EAVE, shadowStart = 0.68f, footHex = PLASTER_FOOT) }
         posts(0f, 0f, 0.85f, 0.52f, 2.4f, 1.6f)
-        solid(dark = 0.05f) { roof(2.34f, 1.62f, 0.9f, 4, pick(8, 6, 4, 2), pick(6, 4, 3, 2), TURN / 8, 1.02f, 0.74f, 0.3f, 0.3f) }
+        solid(dark = 0.05f) { roof(2.34f, 1.62f, 0.9f, 4, pick(6, 4, 3, 2), pick(4, 3, 2, 2), TURN / 8, 1.02f, 0.74f, 0.3f, 0.3f) }
     }
 
     /** A tiled skirt all round, from the wall ([hx], [hz] at [high]) down and out to its edge ([wide], [deep] at [low]). */
@@ -202,10 +211,11 @@ internal object HouseCraft {
     }
 
     private fun ItemBuilder.small(m: Float) {
-        solid { block(m * 0.2f, 0f, 0.66f, 0.65f, 1.45f) }
-        posts(m * 0.2f, 0f, 0.66f, 0.65f, 1.45f)
+        val eave = 1.8f
+        solid { block(m * 0.2f, 0f, 0.66f, 0.65f, eave) }
+        posts(m * 0.2f, 0f, 0.66f, 0.65f, eave)
         door(-m * 0.12f, 0.67f, 0.92f)
-        gable(m * 0.2f, 0f, 0.66f, 0.65f, 1.45f, 2.15f)
+        gable(m * 0.2f, 0f, 0.66f, 0.65f, eave, WorldKind.HOUSE.height - 0.1f)
         // The lean-to against one gable: open posts, a single slope and the firewood under it.
         solid(line = 0.6f) {
             shadedBox(-m * 1.0f, 0.04f, 0f, 0.5f, 0.1f, 0.68f, STONE_BASE, STONE_TOP)
