@@ -363,8 +363,16 @@ class ChoiceSignsTest {
                 }
             }
             if (mustClear) {
-                val outside = maxL < -halfWidth + 0.01f || minL > halfWidth - 0.01f
-                val above = minH > top.y - 0.01f
+                // A lone sign clears with its word; of several the picture of each does.
+                val half = if (layout.places.size == 1) place.halfW else place.glyphH * 0.5f
+                val low = if (layout.places.size == 1) botY else -place.glyphH * 0.5f
+                val scale = if (horiz < 1e-3f) 1f else horiz / forward
+                val corners = listOf(-half, half).flatMap { x -> listOf(low, topY).map { y ->
+                    eye + (place.center + place.right * x + place.up * y - eye) * scale
+                } }
+                val sides = corners.map { signDot(it - top, right) }
+                val outside = sides.max() < -halfWidth + 0.01f || sides.min() > halfWidth - 0.01f
+                val above = corners.minOf { it.y } > top.y - 0.01f
                 assertTrue("overlaps the outline", outside || above)
             }
             boxes += floatArrayOf(minU, maxU, minV, maxV)

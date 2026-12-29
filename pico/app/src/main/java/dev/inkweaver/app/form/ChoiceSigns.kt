@@ -156,8 +156,10 @@ internal object ChoiceSignLayout {
             } else {
                 val usual = minOf((if (n == 3) SPREAD else SPREAD_TWO) * g, maxX)
                 val full = usual * RISE_OF_SPREAD * if (n == 3) 1f else 0.6f
-                if (beside <= maxX) {
-                    span = maxOf(usual, beside)
+                // Of two or three only the picture of a sign has to clear the thing; its word may reach over a corner.
+                val apart = width + g * (0.5f + MARGIN)
+                if (apart <= maxX) {
+                    span = maxOf(usual, apart)
                     yOuter = minOf(top.y, highest - if (n == 3) full else 0f)
                     rise = full
                 } else {
