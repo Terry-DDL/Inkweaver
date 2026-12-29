@@ -79,7 +79,7 @@ class PaperLandTest {
     }
 
     @Test
-    fun theCrestsAreTheWorldsOwnAndHaveNoStraightEdge() {
+    fun theCrestsAreTheWorldsOwn() {
         for (batch in Ridges.build(Ridge.PEAKS, MoodPalette.DAWN, seed, detail = 1f)) {
             val line = PaperLand.Skyline.of(batch)
             val p = batch.positions

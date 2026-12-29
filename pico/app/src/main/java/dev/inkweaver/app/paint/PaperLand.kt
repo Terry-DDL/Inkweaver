@@ -103,8 +103,8 @@ internal class PaperLand(seed: Long, private val centreZ: Float = -7f) {
                 }
                 // Summits are rounded as a wet brush turns, so that no straight edge ends in a point.
                 var soft = raw
-                repeat(3) {
-                    soft = FloatArray(BINS) { i -> var s = 0f; for (d in -3..3) s += soft[Math.floorMod(i + d, BINS)]; s / 7f }
+                repeat(2) {
+                    soft = FloatArray(BINS) { i -> var s = 0f; for (d in -2..2) s += soft[Math.floorMod(i + d, BINS)]; s / 5f }
                 }
                 return Skyline(radius, soft)
             }
