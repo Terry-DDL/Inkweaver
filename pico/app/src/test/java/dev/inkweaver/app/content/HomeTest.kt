@@ -107,4 +107,99 @@ class HomeTest {
             near(first, Home(yawDeg = yaw).toLocal(drawn), "seen")
         }
     }
+
+    /** Position in the camera's own view: right, up, forward. */
+    private fun seen(h: HeadView, p: Vec3): Vec3 {
+        val dx = p.x - h.x; val dy = p.y - h.y; val dz = p.z - h.z
+        val ux = -h.rz * h.fy; val uy = h.rz * h.fx - h.rx * h.fz; val uz = h.rx * h.fy
+        return Vec3(dx * h.rx + dz * h.rz, dx * ux + dy * uy + dz * uz, dx * h.fx + dy * h.fy + dz * h.fz)
+    }
+
+    private fun camera(x: Float, y: Float, z: Float, yawDeg: Float, pitchDeg: Float): HeadView {
+        val a = Math.toRadians(yawDeg / 2.0); val b = Math.toRadians(pitchDeg / 2.0)
+        return HeadView.of(
+            x, y, z,
+            (cos(a) * sin(b)).toFloat(), (sin(a) * cos(b)).toFloat(), (-sin(a) * sin(b)).toFloat(), (cos(a) * cos(b)).toFloat(),
+        )
+    }
+
+    private fun drawn(home: Home, p: Vec3, offX: Float, offZ: Float) = home.toStage(p).let { Vec3(it.x + offX, it.y, it.z + offZ) }
+
+    /** Wherever a still camera has gone and however it looks, each point is seen as at the first start. */
+    @Test
+    fun aStillCameraSeesTheWholePlaceAsAtTheStart() {
+        repeat(200) {
+            val offX = any(-0.5f, 0.5f); val offZ = any(-0.5f, 0.5f)
+            val eye = any(1f, 2f)
+            val start = camera(0f, eye, 0f, 0f, 0f)
+            val h = camera(any(-20f, 20f), any(-3f, 9f), any(-20f, 20f), any(-180f, 180f), any(-89f, 89f))
+            val home = Home.of(h, Home(), offX, offZ, eye)
+            for (p in listOf(sheet, Vec3(any(-9f, 9f), 0f, any(-9f, 9f)), Vec3(any(-2f, 2f), any(0f, 3f), any(-2f, 2f)))) {
+                near(seen(start, drawn(Home(), p, offX, offZ)), seen(h, drawn(home, p, offX, offZ)), "seen")
+            }
+        }
+    }
+
+    @Test
+    fun aHeadThatMovesGetsNoTiltAndAStillOneIsKnown() {
+        val still = HeadStill(); val worn = HeadStill()
+        repeat(200) {
+            still.step(camera(1f, 2f, 3f, 40f, -30f), 0.011f)
+            // A head held as quietly as one can: a millimetre and a tenth of a degree.
+            worn.step(camera(1f + any(-0.001f, 0.001f), 1.6f, 3f, 40f + any(-0.1f, 0.1f), -30f + any(-0.1f, 0.1f)), 0.011f)
+        }
+        assertTrue("seed=$seed", still.still)
+        assertTrue("seed=$seed", !worn.still)
+        val home = WayHome().arrive(camera(0f, 2.5f, 0f, 0f, -30f), worn.still, Home(), 0f, 0f, 1.6f)
+        assertEquals("seed=$seed", 0f, home.pitchDeg, 0f)
+        assertEquals("seed=$seed", 0f, home.y, 0f)
+    }
+
+    @Test
+    fun aTiltedPlaceRestsWithTheLookAndComesLevelSoftlyWhenItMoves() {
+        repeat(50) {
+            val pitch = any(5f, 80f) * if (random.nextBoolean()) 1f else -1f
+            val look = camera(any(-5f, 5f), any(0f, 4f), any(-5f, 5f), any(-180f, 180f), pitch)
+            val way = WayHome()
+            var home = way.arrive(look, true, Home(), 0.2f, -0.1f, 1.65f)
+            repeat(30) { assertTrue("rests, seed=$seed", way.level(look, 0.1f) == null) }
+            val moved = camera(look.x, look.y, look.z + 0.1f, 0f, 0f)
+            var frames = 0
+            while (true) {
+                val next = way.level(moved, 1f / 90f) ?: break
+                assertTrue("soft, seed=$seed", kotlin.math.abs(next.pitchDeg - home.pitchDeg) < 0.5f)
+                home = next
+                assertTrue("ends, seed=$seed", ++frames < 900)
+            }
+            assertEquals("level, seed=$seed", 0f, home.pitchDeg, 1e-3f)
+        }
+    }
+
+    @Test
+    fun nothingJumpsWhenATiltedHomeMoves() {
+        fun any() = Home(this.any(-9f, 9f), this.any(-9f, 9f), this.any(-180f, 180f), this.any(-3f, 3f), this.any(-80f, 80f))
+        repeat(200) {
+            val old = any(); val new = any()
+            val p = Vec3(this.any(-9f, 9f), this.any(0f, 3f), this.any(-9f, 9f))
+            near(old.toStage(p), new.toStage(new.holding(old).toStage(p)), "held")
+            // The entity is turned by the quaternion: it has to agree with the numbers.
+            val (qx, qy, qz, qw) = new.holding(old).quaternion().let { listOf(it[0], it[1], it[2], it[3]) }
+            val tx = 2f * (qy * p.z - qz * p.y); val ty = 2f * (qz * p.x - qx * p.z); val tz = 2f * (qx * p.y - qy * p.x)
+            val turned = Vec3(p.x + qw * tx + qy * tz - qz * ty, p.y + qw * ty + qz * tx - qx * tz, p.z + qw * tz + qx * ty - qy * tx)
+            val held = new.holding(old)
+            near(held.toStage(p), Vec3(turned.x + held.x, turned.y + held.y, turned.z + held.z), "quaternion")
+        }
+    }
+
+    @Test
+    fun theDeskOfAStillCameraStandsAsAtTheStart() {
+        repeat(100) {
+            val desk = DeskHeight()
+            val first = any(1f, 1.9f)
+            repeat(10) { desk.step(first, 0.1f, false) }
+            desk.take(any(0.9f, 2f))
+            desk.takeAsAtStart()
+            assertEquals("seed=$seed", first, desk.eye, 1e-4f)
+        }
+    }
 }

@@ -58,6 +58,7 @@ import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.container.SpatialViewContent
 import com.pico.spatial.core.ecs.ViewCoordinateSpace
 import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.tracking.hmd.HMDTrackingProvider
 import com.pico.spatial.ui.foundation.content.SpatialView
@@ -225,6 +226,8 @@ fun HomeStage(
     // Holds the world where it was while the home moves under it, and lets it go as it gathers into the sheet.
     val worldCarry = remember { Entity().apply { setName("InkWorldCarry") } }
     val home = remember { arrayOf(Home()) }
+    val headStill = remember { HeadStill() }
+    val wayHome = remember { WayHome() }
     val carriedFrom = remember { arrayOf<Home?>(null) }
     // What belongs to the desk hangs under this, and stands as high as the eyes were when one came to it (IW-397).
     val deskRise = remember { Entity().apply { setName("InkDeskRise") } }
@@ -513,10 +516,12 @@ fun HomeStage(
                 val old = home[0]
                 val off = stageOff()
                 val moveHome = {
-                    home[0] = Home.of(headView(hmdTracking), home[0], off.x, off.z)
+                    val head = headView(hmdTracking)
+                    val still = head != null && headStill.still
+                    if (if (still) deskHeight.takeAsAtStart() else deskHeight.take(head?.y)) standDesk()
+                    home[0] = wayHome.arrive(head, still, home[0], off.x, off.z, deskHeight.eye)
                     carriedFrom[0] = old
                     homeRoot.place(home[0])
-                    if (deskHeight.take(headView(hmdTracking)?.y)) standDesk()
                 }
                 if (frame.paperOpacity <= 0.5f) { moveHome(); carry(1f) }
                 returnedAt[0] = inkState.revision
@@ -527,7 +532,7 @@ fun HomeStage(
                     frame = next
                     carry(1f - next.worldGather)
                 }
-                Log.i(TAG, "home x=${home[0].x} z=${home[0].z} yaw=${home[0].yawDeg}")
+                Log.i(TAG, "home x=${home[0].x} y=${home[0].y} z=${home[0].z} yaw=${home[0].yawDeg} pitch=${home[0].pitchDeg} still=${headStill.still}")
                 handOver = true
             }
             isReturning = false; proxyActive = false
@@ -887,6 +892,10 @@ fun HomeStage(
             withFrameNanos { }
             if (!inFront[0]) continue
             val nowMs = SystemClock.elapsedRealtime()
+            val dt = if (handsMs == 0L) 0f else ((nowMs - handsMs) / 1000f).coerceIn(0f, 0.1f)
+            handsMs = nowMs
+            headStill.step(headView(hmdTracking), dt)
+            if (!proxyActive) wayHome.level(headView(hmdTracking), dt)?.let { home[0] = it; homeRoot.place(it) }
             val off = stageOff()
             byHead.place(Home(-off.x, -off.z))
             fun measured(at: Vector3): P3 {
@@ -899,10 +908,10 @@ fun HomeStage(
                 ?: ContractToWorldTransform.REFERENCE_EYE_WORLD.let { P3(it.x, it.y, it.z) }
             val atDesk = !isEntered && !proxyActive && deskFlow.step == DeskStep.OPEN
             val resting = Vector3(c.x + DeskLayout.SEAL_X, c.y + DeskLayout.LEDGE_TOP + DeskSeals.HALF_M, c.z + DeskLayout.SEAL_Z)
-            val dt = if (handsMs == 0L) 0f else ((nowMs - handsMs) / 1000f).coerceIn(0f, 0.1f)
-            handsMs = nowMs
             val busy = isEntered || proxyActive || inkState.activeStroke != null
-            if (deskHeight.step(headView(hmdTracking)?.y, dt, busy)) standDesk()
+            // The eyes' height over the floor of the place, which a still camera has moved.
+            val overFloor = headView(hmdTracking)?.let { home[0].toLocal(Vec3(it.x + off.x, it.y, it.z + off.z)).y }
+            if (deskHeight.step(overFloor, dt, busy)) standDesk()
             val active = inkState.activeStroke?.points?.lastOrNull()
             val pen = if (!atDesk) null else active?.let {
                 val spot = inkSpot(it.x, it.y, canvasBounds.width * density, canvasBounds.height * density)
@@ -1424,9 +1433,13 @@ private fun handTouching(kind: InteractionKindExtra): HandSide? = when (kind) {
     else -> null
 }
 
-/** Stands an entity as [at] says, over the floor. */
+/** Stands an entity as [at] says. */
 private fun Entity.place(at: Home) {
-    PaintedBatchRenderer.setTransform(this, pos = Vector3(at.x, 0f, at.z), eulerDeg = EulerAngles(0f, at.yawDeg, 0f))
+    val q = at.quaternion()
+    components[TransformComponent::class.java]?.apply {
+        setPosition(Vector3(at.x, at.y, at.z))
+        setQuaternion(Quat(q[0], q[1], q[2], q[3]))
+    }
 }
 
 /**
