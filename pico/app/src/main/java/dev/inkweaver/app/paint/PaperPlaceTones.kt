@@ -3,7 +3,11 @@ package dev.inkweaver.app.paint
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import com.pico.spatial.core.math.Color4
+import dev.inkweaver.app.content.CocoonMotion
 import dev.inkweaver.app.content.smoothstep
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.sqrt
 
 /** The tones of the waiting place: ink on rice paper, all of the paper paler than the sheet. */
@@ -46,15 +50,36 @@ internal object PaperPlaceTones {
     /** Seconds in which the land soaks into the paper. */
     const val ARRIVAL = 3f
 
-    /** How much of [part] is there, [time] seconds after the start: from the horizon inwards. */
-    fun arrival(part: InkPart, time: Float): Float {
+    /** The land soaks in by so many steps of direction, from behind the sheet to behind the person. */
+    const val BANDS = 6
+    private const val BAND_AFTER = 0.24f
+    private const val PART_SHARE = 0.4f
+    private const val SOAK = ARRIVAL - (BANDS - 1) * BAND_AFTER - 1.4f * PART_SHARE
+
+    /** The band of a direction, `0` ahead where the sheet stands. */
+    fun band(x: Float, z: Float): Int = (abs(atan2(x, -z)) / PI.toFloat() * BANDS).toInt().coerceIn(0, BANDS - 1)
+
+    /**
+     * How much of [part] is there in [band], [time] seconds after the sheet stood open: outward from behind it,
+     * and in each direction from the horizon inwards.
+     */
+    fun arrival(part: InkPart, band: Int, time: Float): Float {
         val from = when (part) {
             InkPart.FAR -> 0f
             InkPart.MIDDLE, InkPart.MIST -> 0.6f
             InkPart.WATER, InkPart.CRANES -> 1f
             InkPart.NEAR, InkPart.BOAT -> 1.4f
-        }
-        return smoothstep(from, from + ARRIVAL - 1.4f, time)
+        } * PART_SHARE + band * BAND_AFTER
+        return smoothstep(from, from + SOAK, time)
+    }
+
+    /**
+     * How much of the land is seen beside the arrival. On the way in it is gone before the sheet begins to grow,
+     * [waySec] seconds after the seal; on the way back it comes in as the desk does, [desk].
+     */
+    fun landShare(desk: Float, waySec: Float, returning: Boolean): Float {
+        val share = desk.coerceIn(0f, 1f)
+        return if (returning) share else minOf(share, 1f - smoothstep(0.05f, CocoonMotion.FIRST_FROM, waySec))
     }
 
     /** How much of its ink a range keeps in the world where a drawing waits: more than on paper, still soft. */

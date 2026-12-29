@@ -40,6 +40,29 @@ internal class InkMesh {
         indices[used++] = a; indices[used++] = b; indices[used++] = c
     }
 
+    /** The same triangles in the steps of direction of [PaperPlaceTones.band], empty steps left out. */
+    fun byBand(): Map<Int, InkMesh> {
+        val out = sortedMapOf<Int, InkMesh>()
+        val moved = HashMap<Int, IntArray>()
+        for (t in 0 until triangles) {
+            val corner = IntArray(3) { indices[t * 3 + it] }
+            val band = PaperPlaceTones.band(
+                corner.fold(0f) { s, v -> s + positions[v * 3] }, corner.fold(0f) { s, v -> s + positions[v * 3 + 2] },
+            )
+            val mesh = out.getOrPut(band) { InkMesh() }
+            val index = moved.getOrPut(band) { IntArray(vertices) { -1 } }
+            for (i in 0 until 3) {
+                val v = corner[i]
+                if (index[v] < 0) index[v] = mesh.vertex(
+                    positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2], colors.copyOfRange(v * 4, v * 4 + 3), colors[v * 4 + 3],
+                )
+                corner[i] = index[v]
+            }
+            mesh.triangle(corner[0], corner[1], corner[2])
+        }
+        return out
+    }
+
     /** Its corners lie on one line: it covers nothing. */
     private fun flat(a: Int, b: Int, c: Int): Boolean {
         val p = positions
