@@ -1,0 +1,148 @@
+package dev.inkweaver.app.touch
+
+import dev.inkweaver.app.TestSeed
+import dev.inkweaver.app.form.ActKind
+import dev.inkweaver.app.form.ActRule
+import dev.inkweaver.app.form.ActWhen
+import dev.inkweaver.app.form.ChoiceSignLayout
+import dev.inkweaver.app.form.ChoiceStrokes
+import dev.inkweaver.app.form.LifeAction
+import dev.inkweaver.app.form.LifePlan
+import dev.inkweaver.app.form.LifeStep
+import dev.inkweaver.app.form.P3
+import dev.inkweaver.app.form.SignV
+import dev.inkweaver.app.form.choicesOfRules
+import kotlin.random.Random
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class HandRestTest {
+    @get:Rule val seed = TestSeed
+
+    private fun HandRest.hold(from: Long, to: Long, under: Any?, among: Boolean = false, blocked: Boolean = false): Any? {
+        var out = shown
+        for (ms in from..to step 10) out = step(ms, under, among, blocked)
+        return out
+    }
+
+    @Test
+    fun signsComeAfterHalfASecondAndGoAfterTheHandHasLeft() {
+        val rest = HandRest()
+        assertNull(rest.hold(0, 490, "a"))
+        assertEquals("a", rest.step(500, "a", false, false))
+        assertEquals("a", rest.hold(510, 1290, null))
+        assertNull(rest.step(1310, null, false, false))
+    }
+
+    @Test
+    fun theWayToTheSignsKeepsThemEvenAcrossAnotherThing() {
+        val rest = HandRest()
+        rest.hold(0, 600, "a")
+        assertEquals("a", rest.hold(610, 3000, "b", among = true))
+        assertEquals("a", rest.hold(3010, 5000, null, among = true))
+        // Off the way, resting on another thing: its signs take the place.
+        assertEquals("b", rest.hold(5010, 5520, "b"))
+    }
+
+    @Test
+    fun aTakenSignPutsThemAwayUntilTheHandHasLeftTheThing() {
+        val rest = HandRest()
+        rest.hold(0, 600, "a")
+        rest.took()
+        assertNull(rest.hold(610, 2000, "a"))
+        rest.hold(2010, 2100, null)
+        assertEquals("a", rest.hold(2110, 2700, "a"))
+    }
+
+    @Test
+    fun noSignsWithTheBrushInTheHand() {
+        val rest = HandRest()
+        assertNull(rest.hold(0, 2000, "a", blocked = true))
+        rest.hold(2010, 2700, "a")
+        assertNull(rest.step(2710, "a", true, blocked = true))
+    }
+
+    @Test
+    fun theRayMeetsTheThingWhereverItStandsAndNotBesideIt() {
+        val random = Random(seed.value)
+        repeat(200) {
+            val eye = P3(0f, 1.6f, 7f)
+            val w = 0.2f + random.nextFloat() * 2f
+            val h = 0.2f + random.nextFloat() * 3f
+            val x = random.nextFloat() * 8f - 4f
+            val z = random.nextFloat() * 4f - 4f
+            val seen = Seen.of(corners(-w / 2, 0f, -w / 4, w / 2, h, w / 4, x, 0f, z, random.nextFloat() * 6f, 1f), eye)
+            fun to(at: P3) = HandRay(eye, (at - eye).unit()!!)
+            assertNotNull(to(P3(seen.top.x, h / 2, seen.top.z)).meets(seen))
+            assertNull(to(P3(seen.top.x + seen.halfWidth * 2.5f + 0.2f, h / 2, seen.top.z)).meets(seen))
+            assertNull(to(P3(seen.top.x, h * 1.3f + 0.4f, seen.top.z)).meets(seen))
+        }
+    }
+
+    @Test
+    fun everySignLiesInTheRoomThatKeepsThemOut() {
+        val words = listOf("Come closer", "Move away", "Change color", "Shed petals", "Blow bubbles", "Turn away", "Make mist", "Spread out", "Shine")
+            .filter { ChoiceStrokes.of(it) != null }
+        val random = Random(seed.value)
+        repeat(200) {
+            val eye = P3(0f, 1.6f, 7f)
+            val top = P3(random.nextFloat() * 6f - 3f, 0.5f + random.nextFloat() * 2f, random.nextFloat() * 6f - 6f)
+            val room = SignRoom.of(top, eye)
+            val seen = Seen(top, top.y - 1f, 0.1f)
+            val layout = ChoiceSignLayout.places(words.shuffled(random).take(3), SignV(top.x, top.y, top.z), SignV(eye.x, eye.y, eye.z))
+            for (sign in layout.places) for (side in listOf(-1f, 1f)) {
+                val c = sign.center + sign.right * (side * sign.halfW) + sign.up * (sign.glyphH * 0.5f)
+                val onSheet = signSheet(HandRay(eye, (P3(c.x, c.y, c.z) - eye).unit()!!), top, eye)!!
+                assertTrue("${sign.word} is outside", room.holds(onSheet, seen, eye))
+            }
+        }
+    }
+
+    @Test
+    fun sceneryNeverGetsAChoiceThatMovesIt() {
+        val random = Random(seed.value)
+        repeat(300) {
+            val rules = List(1 + random.nextInt(8)) {
+                val kind = ActKind.entries.random(random)
+                ActRule(
+                    ActWhen.TOUCH, kind, target = if (random.nextBoolean()) "" else "door", amount = 0.5f,
+                    step = if (kind == ActKind.STEP) LifeAction.entries.random(random) else null,
+                )
+            }
+            for (choice in choicesOfRules(rules)) {
+                val rule = choice.rule!!
+                val still = rule.kind in setOf(ActKind.LIGHT, ActKind.COLOR, ActKind.DROPS, ActKind.DUST) ||
+                    rule.kind == ActKind.TURN && rule.target.isNotEmpty() ||
+                    rule.kind == ActKind.STEP && rule.step in setOf(
+                        LifeAction.GLOW, LifeAction.PETALS, LifeAction.INK_RIPPLE, LifeAction.WATER_RING,
+                        LifeAction.MIST, LifeAction.BUBBLES, LifeAction.SPARKS,
+                    )
+                assertTrue("$rule moves it", still)
+            }
+        }
+    }
+
+    @Test
+    fun aChosenRuleBeginsWhileItsLastPlayingStillRuns() {
+        var fired = 0
+        val player = ActPlayer(listOf(ActRule(ActWhen.TOUCH, ActKind.LIGHT, amount = 1f, secs = 5f))) { fired++ }
+        player.choose(0)
+        repeat(20) { player.advance(0.05f) }
+        player.choose(0)
+        assertEquals(2, fired)
+    }
+
+    @Test
+    fun aChosenStepIsPerformedAtOnceWhateverElseItWasDoing() {
+        val player = LifePlayer(LifePlan(), 0.6f, emptyList(), alive = false)
+        player.choose(listOf(LifeStep(LifeAction.SWAY, strength = 1f, secs = 4f)), 0f, 7f)
+        repeat(20) { player.advance(0.05f, 0f, 7f) }
+        player.choose(listOf(LifeStep(LifeAction.GLOW)), 0f, 7f)
+        player.advance(0.05f, 0f, 7f)
+        assertEquals(LifeAction.GLOW, player.worldFx)
+    }
+}
