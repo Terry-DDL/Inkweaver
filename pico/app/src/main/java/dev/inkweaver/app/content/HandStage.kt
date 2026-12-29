@@ -6,6 +6,7 @@ import dev.inkweaver.app.form.ChoiceSignLayout
 import dev.inkweaver.app.form.SignLayout
 import dev.inkweaver.app.form.SignV
 import dev.inkweaver.app.form.signQuat
+import dev.inkweaver.app.touch.SignTurn
 import dev.inkweaver.app.touch.signUnder
 import com.pico.spatial.core.ecs.DrawOrderGroup
 import com.pico.spatial.core.ecs.Entity
@@ -451,11 +452,10 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     private val signs = ChoiceSigns(parent, order)
     /** One unseen pane to each sign, so that the thing itself is still clicked as before. They hang with the signs. */
     private val panes = TouchColliders.mount(signs.holder, List(3) { TouchTarget(TouchKind.ITEM, 0f, 0f, 0f, 0.5f, 0.5f, TouchShape.BOX) })
-    private val rest = HandRest()
+    private val turn = SignTurn()
     private var out: Out? = null
-    /** The last signs that came: still carried while they fade. */
+    /** The last signs that came: still carried until they have faded. */
     private var placed: Out? = null
-    private var stillAt = 0L
 
     /** What is shown; [layout] and [room] stay as they were made, [follow] says where that is now. */
     private class Out(var thing: HandThing, val layout: SignLayout, val room: SignRoom, val follow: SignFollow)
@@ -467,9 +467,6 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     fun owns(entity: Entity?): Boolean = entity != null && entity in panes.entities
 
     fun frame(nowMs: Long, dt: Float, ray: HandRay?, eye: P3, things: List<HandThing>, blocked: Boolean) {
-        val under = if (ray == null) null else things
-            .mapNotNull { thing -> ray.meets(Seen.of(thing.corners, eye))?.let { it to thing } }
-            .minByOrNull { it.first }?.second
         placed?.let { p ->
             val thing = things.firstOrNull { it.key == p.thing.key } ?: return@let
             p.thing = thing
@@ -477,8 +474,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
             signs.carry(p.follow)
         }
         val among = ray != null && out?.let { it.room.holds(ray.built(it.follow)) } == true
-        val key = rest.step(nowMs, under?.key, among, blocked)
-        val shown = things.firstOrNull { it.key == key }
+        val shown = turn.step(nowMs, ray, eye, things, among, blocked)
         val had = out
         if (shown == null) {
             if (had != null) away()
@@ -492,18 +488,15 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
             signs.show(layout)
             signs.carry(follow)
             layPanes(layout)
-            stillAt = nowMs
             Log.i(TAG, "signs ${words.joinToString()}")
         }
         val now = out
-        // So that one can choose, it does not set out for somewhere else while its signs are out.
-        if (now != null && nowMs >= stillAt) {
-            now.thing.play(STILL)
-            stillAt = nowMs + STILL_EVERY_MS
-        }
+        // So that one can choose, it does not set out for somewhere else while its signs are new.
+        if (now != null && turn.wait(nowMs, STILL_EVERY_MS)) now.thing.play(STILL)
         val on = if (ray == null || now == null) -1 else ray.built(now.follow).signUnder(now.layout)
         signs.resting(if (on < 0) null else now?.layout?.places?.get(on)?.center?.toVector())
         signs.advance(dt)
+        if (!onScreen) placed = null
     }
 
     /** A click on a pane: the sign there is taken. */
@@ -511,13 +504,12 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         val o = out ?: return
         val choice = signOrder(o.thing.choices).getOrNull(panes.entities.indexOf(entity)) ?: return
         Log.i(TAG, "sign taken: ${choice.word}")
-        o.thing.play(choice)
-        rest.took()
+        turn.take(o.thing, choice)
         away()
     }
 
     fun clear() {
-        rest.clear()
+        turn.clear()
         away()
     }
 
@@ -527,7 +519,7 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
         panes.setEnabled(false)
     }
 
-    private fun anchor(thing: HandThing, eye: P3) = Seen.of(thing.corners, eye).within(eye, SIGNS_FAR_M)
+    private fun anchor(thing: HandThing, eye: P3) = Seen.of(thing.corners, eye).within(eye, SignTurn.FAR_M)
 
     private fun layPanes(layout: SignLayout) {
         for ((i, entity) in panes.entities.withIndex()) {
@@ -554,7 +546,5 @@ internal class RestChoose(parent: Entity, order: DrawOrderGroup) : AutoCloseable
     private companion object {
         const val TAG = "InkweaverHands"
         const val PANE_THICK_M = 0.02f
-        /** A little farther than the being usually stands. */
-        const val SIGNS_FAR_M = 6f
     }
 }

@@ -996,7 +996,7 @@ fun HomeStage(
             choosing[0]?.let { choice ->
                 val inWorld = isEntered && !frame.waitingInk
                 val things = if (!inWorld) emptyList() else worldController.handThings().map { t ->
-                    HandThing(t.key, t.corners.map { P3(it.x - off.x, it.y, it.z - off.z) }, t.choices, t.play)
+                    t.at(t.corners.map { P3(it.x - off.x, it.y, it.z - off.z) })
                 }
                 val busy = brush.held || !hands.brushHome || crush.held || padHeld[0] || carried[0] != null
                 choice.frame(nowMs, dt, hands.ray, eyes, things, blocked = !inWorld || busy)

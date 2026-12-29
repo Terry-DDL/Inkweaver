@@ -1,5 +1,6 @@
 package dev.inkweaver.app.paint
 
+import dev.inkweaver.app.form.ActRule
 import dev.inkweaver.app.touch.HandThing
 import dev.inkweaver.app.touch.corners
 import com.pico.spatial.core.ecs.DrawOrderGroup
@@ -115,11 +116,14 @@ internal class SubjectStage(
             b.minX - prepared.midX, b.minY, b.minZ - prepared.midZ, b.maxX - prepared.midX, b.maxY, b.maxZ - prepared.midZ,
             x, life.offsetY, z, life.yaw, life.scale,
         )
-        return HandThing(this, corners, choices, ::choose)
+        return HandThing(this, corners, choices, ::choose, being = true, busy = { life.acting || chosenRule?.let(acts::subjectPlaying) == true })
     }
+
+    private var chosenRule: ActRule? = null
 
     private fun choose(choice: Choice) {
         val rule = choice.rule
+        chosenRule = rule
         val step = choice.step ?: rule?.takeIf { it.kind == ActKind.STEP }?.let(::stepOf)
         life.choose(step)
         if (rule != null) acts.chooseSubject(rule)

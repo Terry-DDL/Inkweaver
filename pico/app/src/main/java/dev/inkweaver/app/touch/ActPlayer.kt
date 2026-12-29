@@ -38,6 +38,15 @@ class ActPlayer(val rules: List<ActRule>, private val onFire: (ActRule) -> Unit 
     /** True while anything moves, glows or waits to start. */
     val busy: Boolean get() = runs.any { it.active || it.waiting >= 0f || it.shineAt >= 0f }
 
+    /** True while rule [i], or one that comes after it, is still under way; one that stays is over once it is there. */
+    fun playing(i: Int, after: Int = rules.size): Boolean {
+        val run = runs[i]
+        val r = rules[i]
+        if (run.waiting >= 0f || run.shineAt >= 0f) return true
+        if (run.active && (!r.stay || run.returning || run.at < rise(r))) return true
+        return after > 0 && rules.indices.any { rules[it].on == ActWhen.AFTER && rules[it].after == i && playing(it, after - 1) }
+    }
+
     /** True while the picture differs from rest. */
     val visible: Boolean get() = values.any { it != 0f } || runs.any { it.shine > 0f }
 

@@ -552,6 +552,8 @@ class LifePlayer(
         chosen = steps
     }
     private var chosen: List<LifeStep>? = null
+    /** True from the moment something is chosen until it has been done. */
+    val acting: Boolean get() = chosen != null || performing
 
     /** How near its middle it comes of its own accord: feet and head are both in a level view there. */
     fun comeDist(headX: Float, headZ: Float): Float = maxOf(viewDist(headX, headZ), SEEN_WHOLE)

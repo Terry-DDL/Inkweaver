@@ -235,7 +235,7 @@ class WorldSceneController {
                 val at = world.root.convertPositionTo(Vector3(c.x, c.y, c.z), null) ?: return@mapNotNull null
                 P3(at.x, at.y, at.z)
             }
-            HandThing(thing.key, staged, thing.choices, thing.play)
+            thing.at(staged)
         }
     }
 
